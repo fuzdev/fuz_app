@@ -370,7 +370,9 @@ export const perform_action = async (
 			auth: request_context,
 			request_id: id,
 			connection_id,
-			request_client,
+			// never beside an open transaction: a silent client would hold its
+			// connection and row locks until the request times out
+			request_client: use_transaction ? undefined : request_client,
 			db: effective_db,
 			pending_effects,
 			post_commit_effects,

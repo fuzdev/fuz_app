@@ -1243,7 +1243,8 @@ describe_spine_cross_suites(handle, {
 	rpc_endpoints: my_rpc_endpoints,
 	roles: my_roles,
 	exclude: {
-		actor_lookup: 'no actor_lookup resolver mounted'
+		actor_lookup: 'no actor_lookup resolver mounted',
+		actor_search: 'no actor_search resolver mounted'
 	},
 	// required: `{}` declares this backend owes no gated skip
 	expected_skips: {},

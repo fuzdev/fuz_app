@@ -81,8 +81,10 @@ export interface ActionContext {
 	 * Initiate a JSON-RPC request to the originating client and await its typed
 	 * reply — the server→client direction of ActionPeer. Present only on the
 	 * WebSocket transport (it targets the originating socket); `undefined` on
-	 * HTTP RPC, where there is no return socket. Handlers that depend on it
-	 * must handle its absence — e.g. `peer/ping` surfaces `peer_no_transport`.
+	 * HTTP RPC, where there is no return socket, and for a `side_effects: true`
+	 * action, whose transaction would stay open while the client is silent.
+	 * Handlers that depend on it must handle its absence — e.g. `peer/ping`
+	 * surfaces `peer_no_transport`.
 	 */
 	request_client?: RequestClient;
 	/**

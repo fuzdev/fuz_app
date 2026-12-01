@@ -905,8 +905,10 @@ holds them, `to_ws_actions` lists the notifications on the endpoint as
 
 A WebSocket handler can **send a request to its own client and await the
 typed reply** with `ctx.request_client(method, params, {timeout_ms?})`. It is
-`undefined` on HTTP RPC, where there's no return socket — a handler depending
-on it should refuse, as `peer/ping` does with `peer_no_transport`. It
+`undefined` on HTTP RPC, where there's no return socket, and in a
+`side_effects: true` action, which would hold its transaction open while the
+client is silent — a handler depending on it should refuse, as `peer/ping` does
+with `peer_no_transport`. It
 returns a `PeerRequestOutcome` (`{ok: true, value}` or `{ok: false, error}`)
 and never throws. `FrontendWebsocketTransport` answers `peer/ping` itself and
 routes any other inbound request through `peer.receive`. Correlation, the

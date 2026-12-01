@@ -124,10 +124,9 @@ export type PingResponse = Infer<typeof PingResponse>;
  *
  * Public is not ungoverned: `rate_limit: 'ip'` is the one throttle an
  * unauthenticated method can be given (there is no account to key on). It
- * bounds anonymous fan-out and keeps the class at parity with the Rust spec's
- * `RateLimitClass::Ip` — there the no-transport refusal costs two pool
- * checkouts per call; here the public auth shape skips the authorization
- * phase, so the refusal is free and the class is carried for the bound alone.
+ * bounds the pending requests and frames an address can make the server hold,
+ * at parity with the Rust spec's `RateLimitClass::Ip`. Neither spine's dispatch
+ * checks out a database client for the call.
  */
 export const peer_ping_action_spec = {
 	method: PEER_PING_METHOD,
@@ -196,7 +195,7 @@ export const peer_ping_handler = async (
 
 	const nonce = input.nonce ?? ++next_ping_nonce;
 	// Shorten-only clamp: a remote caller may make the server give up sooner,
-	// never hold the (pooled) connection longer than the default.
+	// never hold the pending entry longer than the default.
 	const timeout_ms =
 		input.timeout_ms == null
 			? DEFAULT_PEER_REQUEST_TIMEOUT

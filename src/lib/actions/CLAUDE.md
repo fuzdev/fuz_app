@@ -373,7 +373,8 @@ Twin of the Rust `fuz_realtime::ConnectionRegistry`, same method names. Not a
   one socket and resolves a `PeerRequestOutcome`, never throwing. Correlation
   (ids nested per connection, deadlines, the in-flight cap, auditing an
   unmatched reply) is `PendingPeerRequests` in `actions/peer_request.ts`.
-  Handlers reach it as `ctx.request_client`, WS only.
+  Handlers reach it as `ctx.request_client`, WS only and only for a
+  `side_effects: false` action (no transaction is open while a client is awaited).
 
 ## Connection closer (`actions/connection_closer.ts`)
 
