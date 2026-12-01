@@ -359,7 +359,7 @@ describe_db(
 				const { actor: in_foreign } = await create_test_account_with_actor(db, { username: 'm2' });
 				await set_actor_name(db, in_foreign.id, 'member-foreign');
 				await grant_scope(db, in_foreign.id, foreign);
-				const search = async (scope_ids: Array<Uuid>): Promise<Array<Uuid>> =>
+				const search = async (scope_ids?: Array<Uuid>): Promise<Array<Uuid>> =>
 					(
 						await query_actor_search(
 							{ db },
@@ -377,21 +377,27 @@ describe_db(
 				const db = get_db();
 				const { caller, held, foreign, in_held, search } = await seed(db);
 				assert.deepStrictEqual(await search([held, foreign]), [], 'nothing held');
-				assert.deepStrictEqual(await search([]), [], 'no scope is not everyone');
+				assert.deepStrictEqual(await search(), [], 'nothing held is not everyone');
 				await grant_scope(db, caller.actor.id, held);
 				assert.deepStrictEqual(await search([held]), [in_held.id]);
 				assert.deepStrictEqual(await search([foreign]), []);
 				assert.deepStrictEqual(await search([foreign, held]), [in_held.id]);
+				assert.deepStrictEqual(await search(), [in_held.id], 'no list is every held scope');
+				assert.deepStrictEqual(await search([]), [], 'an empty one is none');
 			});
 
 			test('a global grant is no scope', async () => {
 				const db = get_db();
-				const { caller, held, search } = await seed(db);
-				await query_create_role_grant(
-					{ db },
-					{ actor_id: caller.actor.id, role: 'classroom_student', granted_by: null }
-				);
+				const { caller, held, in_held, search } = await seed(db);
+				// on the searched side too, where a NULL scope could match a NULL
+				for (const actor_id of [caller.actor.id, in_held.id]) {
+					await query_create_role_grant(
+						{ db },
+						{ actor_id, role: 'classroom_student', granted_by: null }
+					);
+				}
 				assert.deepStrictEqual(await search([held]), []);
+				assert.deepStrictEqual(await search(), []);
 			});
 
 			test("any of the account's actors lends reach", async () => {
@@ -423,8 +429,10 @@ describe_db(
 					const { caller, held, in_held, search } = await seed(db);
 					await grant_scope(db, caller.actor.id, held);
 					assert.deepStrictEqual(await search([held]), [in_held.id], 'the live control');
+					assert.deepStrictEqual(await search(), [in_held.id], 'the live control, no list');
 					await db.query(sql, [caller.actor.id]);
 					assert.deepStrictEqual(await search([held]), []);
+					assert.deepStrictEqual(await search(), []);
 				});
 			}
 		});
@@ -462,7 +470,8 @@ describe_db(
 				const reaches: Array<ActorSearchReach> = [
 					{ kind: 'all' },
 					{ kind: 'scopes', scope_ids },
-					{ kind: 'held_scopes', account_id: holder.account.id, scope_ids }
+					{ kind: 'held_scopes', account_id: holder.account.id, scope_ids },
+					{ kind: 'held_scopes', account_id: holder.account.id }
 				];
 				for (const reach of reaches) {
 					const rows = await query_actor_search({ db }, { query: 'tomb-', reach, limit: 10 });

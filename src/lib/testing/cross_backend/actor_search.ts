@@ -3,20 +3,22 @@ import '../assert_dev_env.ts';
 /**
  * Cross-backend parity suite for `actor_search`'s reach.
  *
- * A non-admin reaches only the named scopes its account holds an active
- * role_grant on. A conformance row can't pin that: it needs a *populated* scope
+ * A non-admin reaches only the scopes its account holds an active role_grant
+ * on. A conformance row can't pin that: it needs a *populated* scope
  * the caller doesn't hold, since an empty one answers `[]` with or without the
  * check. Every grant here goes through `role_grant_assign` and
  * `role_grant_revoke`. The suite asserts every spine agrees on:
  *
  * - **a foreign scope answers `[]`** — alone, beside its own members' control
  *   (a member searching it finds them), and for an admin its members.
+ * - **no list is every held scope** (everyone, for an admin) — and an empty one
+ *   is none, for an admin too.
  * - **a mixed list answers its held part** — the foreign scope dropped, never
  *   refusing the call.
  * - **a revoked grant lends no reach** — the same call answering before the
  *   revoke and `[]` after.
  *
- * The scope gate and the input bounds are table rows
+ * The single-request reach rows and the input bounds are table rows
  * (`conformance_actor_cases.ts`). In-process leg:
  * `auth/actor_search_parity.db.test.ts`.
  *
@@ -105,14 +107,14 @@ export const describe_actor_search_cross_tests = (options: ActorSearchCrossTestO
 	const search = async (
 		fixture: Fixture,
 		caller: Caller,
-		scope_ids: ReadonlyArray<string>
+		scope_ids?: ReadonlyArray<string>
 	): Promise<Array<string>> =>
 		expect_output(
 			await cross_rpc_call(
 				fixture.transport,
 				rpc_path,
 				actor_search_action_spec.method,
-				{ query: 'reach_', scope_ids },
+				{ query: 'reach_', ...(scope_ids && { scope_ids }) },
 				caller.create_session_headers()
 			),
 			ActorSearchOutput
@@ -124,6 +126,7 @@ export const describe_actor_search_cross_tests = (options: ActorSearchCrossTestO
 			const { caller, in_foreign } = await seed(fixture);
 			assert.deepStrictEqual(await search(fixture, caller, [FOREIGN_SCOPE_ID]), []);
 			assert.deepStrictEqual(await search(fixture, caller, [HELD_SCOPE_ID, FOREIGN_SCOPE_ID]), []);
+			assert.deepStrictEqual(await search(fixture, caller), [], 'nothing held is not everyone');
 			assert.deepStrictEqual(
 				await search(fixture, in_foreign, [FOREIGN_SCOPE_ID]),
 				[in_foreign.actor.id],
@@ -134,6 +137,21 @@ export const describe_actor_search_cross_tests = (options: ActorSearchCrossTestO
 				[in_foreign.actor.id],
 				'an admin reaches a scope it holds nothing on'
 			);
+		});
+
+		test_if(enabled, 'no list is every held scope, an empty one none', async () => {
+			const fixture = await setup_test();
+			const { caller, in_held, in_foreign } = await seed(fixture);
+			await assign(fixture, caller.account.id, HELD_SCOPE_ID);
+			assert.deepStrictEqual(await search(fixture, caller), [in_held.actor.id]);
+			assert.deepStrictEqual(await search(fixture, caller, []), []);
+			// by display name: `reach_foreign`, then `reach_held`
+			assert.deepStrictEqual(
+				await search(fixture, fixture),
+				[in_foreign.actor.id, in_held.actor.id],
+				'an admin reaches everyone'
+			);
+			assert.deepStrictEqual(await search(fixture, fixture, []), [], "an admin's empty list too");
 		});
 
 		test_if(enabled, 'a mixed list answers its held part', async () => {

@@ -21,15 +21,14 @@
  *
  * - **An admin** (account-grain: any active actor on the caller's account
  *   holds a global `admin` role_grant, matching the `actor: 'none'` posture)
- *   searches everyone, or the scopes it names.
- * - **Anyone else** must name at least one scope, and reaches only the named
- *   scopes on which an active actor of its account holds an active role_grant
- *   — any role, so every holder on a scope may search that scope. Omitting
- *   `scope_ids` is refused `actor_search_scope_required`.
+ *   reaches everyone.
+ * - **Anyone else** reaches the scopes on which an active actor of its account
+ *   holds an active role_grant — any role, so every holder on a scope may
+ *   search that scope.
  *
- * `scope_ids` is a filter, never an authority claim: the server checks the
- * account's own grants in the search's statement, and a consumer pre-filters
- * only for its UI.
+ * `scope_ids` narrows either reach to the scopes it names, so an empty list
+ * answers no one. It is never an authority claim: the server checks the
+ * account's own grants in the search's statement.
  *
  * A scope the caller doesn't hold is dropped, not refused, so it answers as an
  * unknown scope does: no rows. For a scope the caller doesn't hold, the method
@@ -102,17 +101,10 @@ export const ACTOR_SEARCH_LIMIT_DEFAULT = 20;
 export const ACTOR_SEARCH_QUERY_LENGTH_MAX = 50;
 
 /**
- * Hard cap on `scope_ids`. Bounds the per-request work, and the most scopes a
- * caller can name at once.
+ * Hard cap on `scope_ids`, the most scopes a caller can name at once. Omitting
+ * them is not capped.
  */
 export const ACTOR_SEARCH_SCOPE_IDS_MAX = 100;
-
-/**
- * Reason: `scope_ids` was empty and the caller is not admin. Distinct from
- * standard `invalid_params` issues so the visiones picker can surface a
- * specific "pick a scope first" message rather than echoing validation issues.
- */
-export const ERROR_ACTOR_SEARCH_SCOPE_REQUIRED = 'actor_search_scope_required' as const;
 
 /** Input for `actor_search`, a `@fuzdev/fuz_schema` schema. */
 export const ActorSearchInput = object({
@@ -123,7 +115,7 @@ export const ActorSearchInput = object({
 		sensitivity: 'personal'
 	}),
 	scope_ids: meta(optional(pipe(array(Uuid), max_length(ACTOR_SEARCH_SCOPE_IDS_MAX))), {
-		description: `Restrict results to actors holding an active role_grant on any of these scopes, at most ${ACTOR_SEARCH_SCOPE_IDS_MAX}. Required (non-empty) for non-admin callers, for whom a scope counts only where the caller's account holds an active role_grant itself; admin callers may omit it or pass empty for unbounded search.`
+		description: `Narrow results to actors holding an active role_grant on any of these scopes, at most ${ACTOR_SEARCH_SCOPE_IDS_MAX}; an empty list matches no one. Omitted, an admin searches everyone and anyone else every scope their account holds an active role_grant on, the only scopes that count for them.`
 	}),
 	limit: meta(optional(pipe(number, integer, min_value(1), max_value(ACTOR_SEARCH_LIMIT_MAX))), {
 		description: `Maximum rows to return. Defaults to ${ACTOR_SEARCH_LIMIT_DEFAULT}, hard cap ${
@@ -149,8 +141,7 @@ export const actor_search_action_spec = {
 	output: ActorSearchOutput,
 	async: true,
 	rate_limit: 'account',
-	error_reasons: [ERROR_ACTOR_SEARCH_SCOPE_REQUIRED],
-	description: `Case-insensitive prefix search over actor.name, returning {id, username, display_name?} rows. Authenticated + per-account rate-limited; non-admin callers must pass at least one scope_id and reach only scopes their account holds an active grant on. Default limit ${
+	description: `Case-insensitive prefix search over actor.name, returning {id, username, display_name?} rows. Authenticated + per-account rate-limited; non-admin callers reach only scopes their account holds an active grant on. Default limit ${
 		ACTOR_SEARCH_LIMIT_DEFAULT
 	}, hard cap ${ACTOR_SEARCH_LIMIT_MAX}.`
 } satisfies RequestResponseActionSpec;

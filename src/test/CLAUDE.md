@@ -303,7 +303,7 @@ The conformance case files, each a `ConformanceCase` array:
 | `conformance_dead_credential_cases.ts` | each dead credential (`tampered_cookie`, `wrong_daemon`, `unknown_bearer`, `revoked_session`, `revoked_token`, `expired_token`) on an RPC read, an RPC mutation, `POST /logout` and `POST /password` → the 401 `anonymous` gets, byte-identical per target; the tampered cookie cleared; the session-cookie controls (a login mints, a login carrying a stale cookie clears then mints, a refused login clears only, a logout clears) |
 | `conformance_admin_cases.ts` | offer list and history across accounts, invite errors, admin-list pagination bounds, the `audit_log_list` `event_type` length cap |
 | `conformance_acting_cases.ts` | `actor_required`, `actor_not_on_account`, the role gate over the resolved actor |
-| `conformance_actor_cases.ts` | off-surface: `actor_lookup`'s empty-`ids` bound, the `actor_search` scope gate |
+| `conformance_actor_cases.ts` | off-surface: `actor_lookup`'s empty-`ids` bound, the `actor_search` reach rows |
 | `conformance_cell_cases.ts` | off-surface: the cell refusals one request reaches with no cell in place, the `cell_list` bounds |
 | `conformance_app_settings_cases.ts` | the admin gate on both app-settings methods: anonymous 401, non-admin 403, admin 200 |
 | `conformance_void_params_cases.ts` | a `void` input reads an absent `params` and `{}` alike, and refuses a declared key |

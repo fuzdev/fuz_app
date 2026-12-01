@@ -3,7 +3,7 @@
  *
  * Adversarial input + auth gates are covered by the generic suites in
  * ./actor_search_actions.rpc_suites.db.test.ts. This file pins the
- * handler-specific contracts: admin-only on empty `scope_ids`,
+ * handler-specific contracts: admin-only global arm,
  * scope-filtered visibility for non-admin callers, `display_name`
  * omitted-not-null, and the regression guard on the per-call cap.
  *
@@ -20,7 +20,6 @@ import {
 	ACTOR_SEARCH_LIMIT_DEFAULT,
 	ACTOR_SEARCH_LIMIT_MAX,
 	ACTOR_SEARCH_SCOPE_IDS_MAX,
-	ERROR_ACTOR_SEARCH_SCOPE_REQUIRED,
 	actor_search_action_spec
 } from '#lib/auth/actor_search_action_specs.ts';
 import { query_create_role_grant } from '#lib/auth/role_grant_queries.ts';
@@ -138,46 +137,29 @@ describe_db('actor_search_actions', (get_db) => {
 		assert.strictEqual(over.error.code, JSONRPC_ERROR_CODES.invalid_params);
 	});
 
-	test('non-admin caller with empty scope_ids is rejected with actor_search_scope_required', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
-		const caller = await test_app.create_account({ username: 'student' });
-
-		const res = await rpc_call_for_spec({
-			app: test_app.app,
-			path: RPC_PATH,
-			spec: actor_search_action_spec,
-			params: { query: 'a' },
-			headers: caller.create_session_headers()
-		});
-		assert.ok(!res.ok);
-		assert.strictEqual(res.error.code, JSONRPC_ERROR_CODES.invalid_params);
-		const data = res.error.data as { reason?: string } | undefined;
-		assert.strictEqual(data?.reason, ERROR_ACTOR_SEARCH_SCOPE_REQUIRED);
-	});
-
-	test('non-admin caller with scope_ids: [] is rejected — empty array is equivalent to omitted', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
-		const caller = await test_app.create_account({ username: 'student2' });
-
-		const res = await rpc_call_for_spec({
-			app: test_app.app,
-			path: RPC_PATH,
-			spec: actor_search_action_spec,
-			params: { query: 'a', scope_ids: [] },
-			headers: caller.create_session_headers()
-		});
-		assert.ok(!res.ok);
-		assert.strictEqual(res.error.code, JSONRPC_ERROR_CODES.invalid_params);
-		const data = res.error.data as { reason?: string } | undefined;
-		assert.strictEqual(data?.reason, ERROR_ACTOR_SEARCH_SCOPE_REQUIRED);
+	test('without scope_ids a non-admin searches every scope it holds, and with [] none', async () => {
+		const db = get_db();
+		const test_app = await create_test_app({ session_cookie_name, create_route_specs, db });
+		const caller = await test_app.create_account({ username: 'holder' });
+		const member = await test_app.create_account({ username: 'member_in' });
+		await test_app.create_account({ username: 'member_out' });
+		const scope = create_uuid();
+		await grant_student(db, member.actor.id, scope);
+		const search = async (params: { query: string; scope_ids?: Array<Uuid> }) => {
+			const res = await rpc_call_for_spec({
+				app: test_app.app,
+				path: RPC_PATH,
+				spec: actor_search_action_spec,
+				params,
+				headers: caller.create_session_headers()
+			});
+			assert.ok(res.ok, JSON.stringify(res));
+			return res.result.actors.map((a) => a.id);
+		};
+		assert.deepStrictEqual(await search({ query: 'member' }), [], 'nothing held is not everyone');
+		await grant_student(db, caller.actor.id, scope);
+		assert.deepStrictEqual(await search({ query: 'member' }), [member.actor.id]);
+		assert.deepStrictEqual(await search({ query: 'member', scope_ids: [] }), []);
 	});
 
 	test('admin caller may omit scope_ids for unbounded global search', async () => {
@@ -219,10 +201,15 @@ describe_db('actor_search_actions', (get_db) => {
 			app: test_app.app,
 			path: RPC_PATH,
 			spec: actor_search_action_spec,
-			params: { query: 'a' },
+			params: { query: 'admin' },
 			headers: admin.create_session_headers()
 		});
 		assert.ok(res.ok, JSON.stringify(res));
+		assert.deepStrictEqual(
+			res.result.actors.map((a) => a.id),
+			[admin.actor.id],
+			'the global arm finds the caller, who holds no scope'
+		);
 	});
 
 	test('a soft-deleted granting actor does not unlock the global arm', async () => {
@@ -233,7 +220,7 @@ describe_db('actor_search_actions', (get_db) => {
 		// admin here — the handler reads the active-only one instead.
 		//
 		// The caller's own primary actor stays live, so the session still
-		// resolves and the only thing that can refuse the call is the admin gate.
+		// resolves and the only thing that can empty the result is the admin gate.
 		const db = get_db();
 		const test_app = await create_test_app({
 			session_cookie_name,
@@ -260,13 +247,11 @@ describe_db('actor_search_actions', (get_db) => {
 			app: test_app.app,
 			path: RPC_PATH,
 			spec: actor_search_action_spec,
-			params: { query: 'a' },
+			params: { query: 'admin' },
 			headers: admin.create_session_headers()
 		});
-		assert.ok(!res.ok, JSON.stringify(res));
-		assert.strictEqual(res.error.code, JSONRPC_ERROR_CODES.invalid_params);
-		const data = res.error.data as { reason?: string } | undefined;
-		assert.strictEqual(data?.reason, ERROR_ACTOR_SEARCH_SCOPE_REQUIRED);
+		assert.ok(res.ok, JSON.stringify(res));
+		assert.deepStrictEqual(res.result.actors, [], 'the caller itself would match the global arm');
 	});
 
 	test('display_name is omitted (not null) when actor.name trims to empty', async () => {

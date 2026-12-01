@@ -21,10 +21,10 @@
  * - `all` — no `role_grant` join. The handler admits only an admin.
  * - `scopes` — actors holding an **active** role_grant on one of `scope_ids`.
  *   The handler uses it for an admin who names scopes.
- * - `held_scopes` — the same, over only those `scope_ids` on which an active
- *   actor of `account_id` holds an active role_grant itself. A scope the
- *   account holds nothing on contributes no row, whoever its members are, and
- *   a list with no held scope answers no rows.
+ * - `held_scopes` — actors holding one on a scope where an active actor of
+ *   `account_id` holds an active role_grant itself, narrowed to `scope_ids`
+ *   when given. A scope the account holds nothing on contributes no row,
+ *   whoever its members are, and with none held there are no rows.
  *
  * Active is `role_grant_active_sql` (`auth/role_grant_sql.ts`) on both the
  * searched actor's grant and the account's own: a revoked or expired grant
@@ -70,7 +70,8 @@ export type ActorSearchReach =
 			readonly kind: 'held_scopes';
 			/** The searching account. */
 			readonly account_id: Uuid;
-			readonly scope_ids: ReadonlyArray<Uuid>;
+			/** Narrows the held scopes to these; omitted is all of them. */
+			readonly scope_ids?: ReadonlyArray<Uuid>;
 	  };
 
 /** Inputs for `query_actor_search`. */
@@ -113,21 +114,26 @@ export const query_actor_search = async (
 		);
 	}
 
-	const params: Array<unknown> = [escaped_prefix, reach.scope_ids, limit];
-	let held = '';
+	const params: Array<unknown> = [escaped_prefix, limit];
+	// Which scopes the searched actor's grant may be on.
+	const in_reach: Array<string> = [];
 	if (reach.kind === 'held_scopes') {
 		params.push(reach.account_id);
-		held = `AND rg.scope_id IN (
+		in_reach.push(`rg.scope_id IN (
 		     SELECT own_rg.scope_id
 		     FROM role_grant own_rg
 		     JOIN actor own_act ON own_act.id = own_rg.actor_id
 		     JOIN account own_a ON own_a.id = own_act.account_id
-		     WHERE own_a.id = $4
+		     WHERE own_a.id = $${params.length}
 		       AND own_a.deleted_at IS NULL
 		       AND own_act.deleted_at IS NULL
-		       AND own_rg.scope_id = ANY($2)
+		       AND own_rg.scope_id IS NOT NULL
 		       AND ${role_grant_active_sql('own_rg')}
-		   )`;
+		   )`);
+	}
+	if (reach.scope_ids !== undefined) {
+		params.push(reach.scope_ids);
+		in_reach.push(`rg.scope_id = ANY($${params.length})`);
 	}
 
 	// DISTINCT collapses actors holding multiple matching role_grants in the
@@ -139,14 +145,13 @@ export const query_actor_search = async (
 		 FROM actor act
 		 JOIN account a ON a.id = act.account_id
 		 JOIN role_grant rg ON rg.actor_id = act.id
-		   AND rg.scope_id = ANY($2)
 		   AND ${role_grant_active_sql('rg')}
 		 WHERE act.deleted_at IS NULL
 		   AND a.deleted_at IS NULL
 		   AND LOWER(act.name) LIKE $1 || '%' ESCAPE '\\'
-		   ${held}
+		   AND ${in_reach.join(' AND ')}
 		 ORDER BY display_name, id
-		 LIMIT $3`,
+		 LIMIT $2`,
 		params
 	);
 };

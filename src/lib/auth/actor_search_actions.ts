@@ -11,11 +11,12 @@
  * - **Admin** — an account-grain check (any **active** actor on the caller's
  *   account holds a global `admin` role_grant), since the `actor: 'none'`
  *   posture doesn't load `auth.role_grants` for an in-memory check. An admin
- *   searches everyone, or the scopes it names.
- * - **Anyone else** — only the named scopes on which an active actor of the
- *   caller's account holds an active role_grant. No `scope_ids` is refused,
- *   `invalid_params` carrying `actor_search_scope_required`; scopes the account
- *   doesn't hold are dropped silently, so naming only those answers `[]`.
+ *   reaches everyone.
+ * - **Anyone else** — reaches the scopes on which an active actor of the
+ *   caller's account holds an active role_grant.
+ *
+ * `scope_ids` narrows either to the scopes it names. One the caller doesn't hold
+ * is dropped silently, so naming only those, or an empty list, answers `[]`.
  *
  * The schema bounds `limit` and `scope_ids`; the handler picks the default
  * `limit` when omitted.
@@ -29,7 +30,6 @@
 
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
-import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import { rpc_action, type ActionAuthContext, type RpcAction } from '../actions/action_types.ts';
 
 import { query_actor_search, type ActorSearchReach } from './actor_search_queries.ts';
@@ -38,7 +38,6 @@ import { ROLE_ADMIN } from './role_schema.ts';
 import type { ActorLookupEntryJson } from './actor_lookup_action_specs.ts';
 import {
 	ACTOR_SEARCH_LIMIT_DEFAULT,
-	ERROR_ACTOR_SEARCH_SCOPE_REQUIRED,
 	actor_search_action_spec,
 	type ActorSearchInput,
 	type ActorSearchOutput
@@ -54,7 +53,7 @@ export const create_actor_search_actions = (_deps: ActorSearchActionDeps): Array
 		input: ActorSearchInput,
 		ctx: ActionAuthContext
 	): Promise<ActorSearchOutput> => {
-		const scope_ids = input.scope_ids ?? [];
+		const { scope_ids } = input;
 		// The tombstone-aware query is what every admission gate reads:
 		// soft-delete leaves `role_grant` rows intact (undelete restores them),
 		// so the blind sibling would admit an account whose only admin grant
@@ -66,13 +65,8 @@ export const create_actor_search_actions = (_deps: ActorSearchActionDeps): Array
 		);
 		let reach: ActorSearchReach;
 		if (is_admin) {
-			reach = scope_ids.length === 0 ? { kind: 'all' } : { kind: 'scopes', scope_ids };
+			reach = scope_ids === undefined ? { kind: 'all' } : { kind: 'scopes', scope_ids };
 		} else {
-			if (scope_ids.length === 0) {
-				throw jsonrpc_errors.invalid_params('scope_ids required for non-admin callers', {
-					reason: ERROR_ACTOR_SEARCH_SCOPE_REQUIRED
-				});
-			}
 			reach = { kind: 'held_scopes', account_id: ctx.auth.account.id, scope_ids };
 		}
 

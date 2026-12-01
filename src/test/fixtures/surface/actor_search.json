@@ -15,7 +15,7 @@
 				"sensitivity": "personal"
 			},
 			"scope_ids": {
-				"description": "Restrict results to actors holding an active role_grant on any of these scopes, at most 100. Required (non-empty) for non-admin callers, for whom a scope counts only where the caller's account holds an active role_grant itself; admin callers may omit it or pass empty for unbounded search.",
+				"description": "Narrow results to actors holding an active role_grant on any of these scopes, at most 100; an empty list matches no one. Omitted, an admin searches everyone and anyone else every scope their account holds an active role_grant on, the only scopes that count for them.",
 				"type": "array",
 				"items": {
 					"type": "string",
@@ -70,6 +70,6 @@
 		"additionalProperties": false
 	},
 	"side_effects": false,
-	"description": "Case-insensitive prefix search over actor.name, returning {id, username, display_name?} rows. Authenticated + per-account rate-limited; non-admin callers must pass at least one scope_id and reach only scopes their account holds an active grant on. Default limit 20, hard cap 50.",
+	"description": "Case-insensitive prefix search over actor.name, returning {id, username, display_name?} rows. Authenticated + per-account rate-limited; non-admin callers reach only scopes their account holds an active grant on. Default limit 20, hard cap 50.",
 	"rate_limit_key": "account"
 }

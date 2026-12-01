@@ -5,8 +5,8 @@
  * `describe_rpc_round_trip_tests` (the default test database) against the single action
  * produced by `create_actor_search_actions`. Auto-covers per-method auth
  * enforcement, adversarial envelopes, adversarial params, and output-
- * schema validation. Method-specific wire semantics (admin-only on empty
- * `scope_ids`, scope filtering, display_name omitted-not-null) live in
+ * schema validation. Method-specific wire semantics (the admin-only
+ * global arm, scope filtering, display_name omitted-not-null) live in
  * ./actor_search_actions.db.test.ts.
  *
  * @module
