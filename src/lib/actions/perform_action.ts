@@ -78,7 +78,7 @@ import {
 	type ResolvedAuth
 } from '../auth/resolved_auth.ts';
 import type { Db } from '../db/db.ts';
-import { is_db_checkout_error } from '../db/db_checkout_error.ts';
+import { is_db_unavailable_error } from '../db/pg_error.ts';
 import { resolve_issues_invalid_reason } from '../schema_meta.ts';
 import { to_wire_issues } from '../schema_issues.ts';
 import { scan_json_value, to_input_params } from '../http/schema_helpers.ts';
@@ -416,7 +416,7 @@ export const perform_action = async (
 /**
  * The dispatcher's answer to a thrown value: the JSON-RPC error it carries
  * (`to_thrown_jsonrpc_error` — a `ThrownJsonrpcError` from any copy of
- * fuz_app, or a failed pool checkout's `service_unavailable`); else, once the
+ * fuz_app, or an unavailable database's `service_unavailable`); else, once the
  * request's `signal` has aborted, `request_cancelled`, since nobody is waiting
  * on the answer; else a logged, masked `internal_error`.
  *
@@ -441,8 +441,8 @@ const thrown_error_result = (
 ): PerformActionResult => {
 	const thrown = to_thrown_jsonrpc_error(err);
 	if (thrown) {
-		// a failed checkout is the server's to see, though the caller gets the 503
-		if (is_db_checkout_error(err)) log.error(context, err);
+		// the server's to see, though the caller gets the 503
+		if (is_db_unavailable_error(err)) log.error(context, err);
 		return {
 			kind: 'error',
 			status: jsonrpc_error_code_to_http_status(thrown.code),

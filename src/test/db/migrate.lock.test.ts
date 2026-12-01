@@ -58,6 +58,13 @@ const create_recording_db = (
 	return { db, statements };
 };
 
+/** The pool's session timeouts, lifted for the transaction alone. */
+const LIFTED = [
+	'SET LOCAL statement_timeout = 0',
+	'SET LOCAL idle_in_transaction_session_timeout = 0',
+	'SET LOCAL lock_timeout = 60000'
+];
+
 const lock_statement = (text: string): boolean => text.includes('pg_advisory');
 
 /** A `Logger` that records each `debug` as one joined string. */
@@ -90,7 +97,11 @@ describe('the namespace lock', () => {
 			'one transaction-scoped lock, with no unlock to leak'
 		);
 		const tx_statements = statements.filter((s) => s.scope === 0);
-		assert.ok(lock_statement(tx_statements[0]!.text), 'the transaction opens with the lock');
+		assert.deepStrictEqual(
+			tx_statements.slice(0, 4).map((s) => s.text),
+			[...LIFTED, 'SELECT pg_advisory_xact_lock($1)'],
+			'the transaction lifts the timeouts, then takes the lock'
+		);
 		assert.ok(tx_statements.some((s) => s.text.includes('CREATE TABLE m0_t')));
 		assert.ok(
 			statements.filter((s) => s.scope === 'pool').every((s) => !lock_statement(s.text)),
@@ -105,7 +116,10 @@ describe('the namespace lock', () => {
 		]);
 
 		const tx_statements = statements.filter((s) => s.scope === 0);
-		assert.strictEqual(tx_statements[0]!.text, 'SELECT pg_advisory_xact_lock($1)');
+		assert.deepStrictEqual(
+			tx_statements.slice(0, 4).map((s) => s.text),
+			[...LIFTED, 'SELECT pg_advisory_xact_lock($1)']
+		);
 		assert.ok(tx_statements.some((s) => s.text.includes('INSERT INTO schema_version')));
 		assert.ok(statements.filter((s) => s.scope === 'pool').every((s) => !lock_statement(s.text)));
 	});

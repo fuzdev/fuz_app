@@ -31,7 +31,7 @@ import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import type { Db } from '../db/db.ts';
 import { format_route_key } from './surface_query.ts';
-import { is_db_checkout_error } from '../db/db_checkout_error.ts';
+import { is_db_unavailable_error } from '../db/pg_error.ts';
 import {
 	type RestErrorDef,
 	type REST_AUTHENTICATION_REQUIRED,
@@ -1319,7 +1319,8 @@ export const apply_middleware_specs = (app: Hono, specs: Array<MiddlewareSpec>):
  * fuz_app, recognized by its brand (`to_thrown_jsonrpc_error`) — and maps it
  * to a flat REST error body (`{error: <reason>, message?, ...rest_data}`)
  * at the matching HTTP status.
- * A failed pool checkout (`DbCheckoutError`) answers the flat 503
+ * A failed pool checkout or a timed-out statement (`is_db_unavailable_error`)
+ * answers the flat 503
  * `{error: 'service_unavailable'}` with no `message`, byte for byte the Rust
  * spine's `db_unavailable_response`.
  * Catches anything else, a foreign error class carrying a JSON-RPC `code`
@@ -1350,10 +1351,10 @@ const wrap_error_catch = (handler: Handler, log: Logger): Handler => {
 		try {
 			return await handler(c, next);
 		} catch (err) {
-			// a failed pool checkout is the database unavailable: the flat 503 the
+			// the database unavailable: the flat 503 the
 			// Rust spine's `db_unavailable_response` answers, no message
-			if (is_db_checkout_error(err)) {
-				log.error('pool checkout failed:', err);
+			if (is_db_unavailable_error(err)) {
+				log.error('database unavailable:', err);
 				return c.json({ error: ERROR_SERVICE_UNAVAILABLE }, 503);
 			}
 			// recognized by brand, so a second fuz_app copy's error maps too

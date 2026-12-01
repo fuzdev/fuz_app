@@ -113,8 +113,9 @@ export const ERROR_INVALID_CREDENTIALS = 'invalid_credentials' as const;
 export const ERROR_PAYLOAD_TOO_LARGE = 'payload_too_large' as const;
 
 /**
- * A pool checkout failed — the database is unavailable (503). The flat REST
- * reason of the JSON-RPC `service_unavailable` a `DbCheckoutError` maps to;
+ * A pool checkout failed or a statement timed out — the database is unavailable
+ * (503). The flat REST reason of the JSON-RPC `service_unavailable` an
+ * `is_db_unavailable_error` maps to;
  * the Rust spine's `fuz_http::SERVICE_UNAVAILABLE_REASON`.
  */
 export const ERROR_SERVICE_UNAVAILABLE = 'service_unavailable' as const;
@@ -609,7 +610,7 @@ export const REST_INTERNAL_ERROR = rest_error(500, ERROR_INTERNAL_ERROR);
 /** Bootstrap's token matched and its file couldn't be burned; the bootstrap rolled back. */
 export const REST_TOKEN_FILE_UNDELETABLE = rest_error(500, ERROR_TOKEN_FILE_UNDELETABLE);
 
-// 503: a failed pool checkout any route can answer with, and the health and readiness checks
+// 503: a failed pool checkout or timed-out statement any route can answer with, and the health and readiness checks
 export const REST_SERVICE_UNAVAILABLE = rest_error(503, ERROR_SERVICE_UNAVAILABLE);
 /** `GET /health`'s failed check: the database is not connected, and its type. */
 export const REST_DATABASE_CONNECTION_FAILED = rest_error(503, ERROR_DATABASE_CONNECTION_FAILED, {

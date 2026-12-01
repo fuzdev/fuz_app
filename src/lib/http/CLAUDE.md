@@ -152,7 +152,7 @@ assembles this chain per spec, behind one stage that writes the spec's
 5. **Post-authorization guards** — `require_role` (403 `insufficient_permissions`), the one gate that reads the context step 4 built; multi-role specs admit any-of.
 6. **Input validation** — `read_json_body` + `spec.input`; 400 `invalid_json_body` or `invalid_request_body` (`issues` as `WireIssue`s, DEV only). Skipped on a null input.
 7. **Handler** — in a transaction when the spec says so; its result prepared inside it and emitted after the commit.
-8. **Error catch** — a failed pool checkout → 503 `service_unavailable` (flat, no message); a thrown `ThrownJsonrpcError` (recognized by `to_thrown_jsonrpc_error`) → its HTTP status and the flat REST body `{error: <reason>, message?, ...data}`, the reason from `err.data.reason` or the code's name; anything else → 500 `internal_error` (message in DEV only). The JSON-RPC dispatcher keeps its own envelope on the RPC mount.
+8. **Error catch** — a failed pool checkout or a timed-out statement → 503 `service_unavailable` (flat, no message); a thrown `ThrownJsonrpcError` (recognized by `to_thrown_jsonrpc_error`) → its HTTP status and the flat REST body `{error: <reason>, message?, ...data}`, the reason from `err.data.reason` or the code's name; anything else → 500 `internal_error` (message in DEV only). The JSON-RPC dispatcher keeps its own envelope on the RPC mount.
 9. **DEV-only output validation** — a 2xx JSON body against `spec.output`.
 
 **Ordering: 415 → params/query → 401 → authz → 403 → 400 → handler**; from 401

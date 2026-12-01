@@ -34,6 +34,30 @@ export const pg_error_code = (error: unknown): string | null => {
 };
 
 /**
+ * Whether a caught error is a statement Postgres ended for taking too long:
+ * `57014` (`statement_timeout`, or a cancel) or `55P03` (`lock_timeout`, or a
+ * `NOWAIT` refusal). Twin of the Rust `fuz_db::is_db_timeout_in_chain`.
+ *
+ * @param error - the caught error
+ * @returns `true` for a timed-out statement
+ */
+export const is_pg_timeout = (error: unknown): boolean => {
+	const code = pg_error_code(error);
+	return code === '57014' || code === '55P03';
+};
+
+/**
+ * Whether a caught error is the database being unavailable to a request, which
+ * every surface answers with a 503: a failed checkout (`DbCheckoutError`) or a
+ * timed-out statement (`is_pg_timeout`).
+ *
+ * @param error - the caught error
+ * @returns `true` when the request should answer 503
+ */
+export const is_db_unavailable_error = (error: unknown): boolean =>
+	is_db_checkout_error(error) || is_pg_timeout(error);
+
+/**
  * Check if an error is a PostgreSQL unique constraint violation (error code 23505).
  *
  * @param error - the caught error

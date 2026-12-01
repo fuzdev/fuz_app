@@ -138,7 +138,7 @@ describe('RouteSpec.response_headers', () => {
 		test(`${path}: ${status} carries them`, async () => {
 			if (path === '/throw')
 				expect_logged_error('Unhandled handler error Error: the handler failed');
-			if (path === '/unavailable') expect_logged_error('pool checkout failed: DbCheckoutError');
+			if (path === '/unavailable') expect_logged_error('database unavailable: DbCheckoutError');
 			const res = await app.request(path);
 			assert.strictEqual(res.status, status, path);
 			assert_declared(res, path);

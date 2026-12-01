@@ -1283,7 +1283,7 @@ message past the adapter's limit is refused without the `message too big`
 reason. What the server sends a socket is bounded separately —
 [Outbound Bounds](#outbound-bounds).
 
-## Database Unavailable (Pool Checkout Timeout)
+## Database Unavailable
 
 Every pool checkout a request makes — a per-statement query, a transaction's
 connection, a credential leg's read — gives up after
@@ -1294,10 +1294,13 @@ failed **checkout** answers 503 on every surface: the JSON-RPC envelope's
 `service_unavailable` (-32007, message `database unavailable`, no `data`) over
 HTTP RPC and WebSocket frames, and the flat `{"error": "service_unavailable"}`
 on REST routes, the SSE open, fact serving, and the credential walk — which
-still stops at the faulted leg rather than trying the next credential. A
-failed **query** on a connection already checked out keeps its 500 (the flat
-`internal_error`, or `text/plain` `Internal Server Error` from a credential
-leg). The cut is by phase, not error text. A WebSocket whose post-upgrade
+still stops at the faulted leg rather than trying the next credential. So
+does a statement Postgres ends for taking too long (`57014`, `55P03`: the pool's
+session timeouts, 30 s a statement and 10 s a lock wait, the db-admin browser's
+own 5 s, or a cancel). Any other failed **query** on a connection already
+checked out keeps its 500 (the flat `internal_error`, or `text/plain`
+`Internal Server Error` from a credential leg), a transaction the server ended
+for idling past 30 s included: its caller sees a closed connection. A WebSocket whose post-upgrade
 admission re-read cannot check out closes 1011. No `Retry-After`: an exhausted
 pool has no known reset time. The Rust spine answers byte for byte the same.
 The wait for a free connection and a new connection's connect are bounded one

@@ -40,9 +40,24 @@ const answer = async (
 
 describe('create_app_error_handler', () => {
 	test('a failed pool checkout answers the flat 503', async () => {
-		expect_logged_error('pool checkout failed: DbCheckoutError');
+		expect_logged_error('database unavailable: DbCheckoutError');
 		const reply = await answer(
 			create_app(new DbCheckoutError({ cause: new Error('timeout exceeded') }), true)
+		);
+		assert.deepStrictEqual(reply, {
+			status: 503,
+			content_type: 'application/json',
+			body: '{"error":"service_unavailable"}'
+		});
+	});
+
+	test('a timed-out statement answers the flat 503', async () => {
+		expect_logged_error('database unavailable: ');
+		const reply = await answer(
+			create_app(
+				Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }),
+				true
+			)
 		);
 		assert.deepStrictEqual(reply, {
 			status: 503,

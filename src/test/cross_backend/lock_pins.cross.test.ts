@@ -102,8 +102,11 @@ import { ERROR_AUTHENTICATION_REQUIRED } from '#lib/http/error_schemas.ts';
 
 const PASSWORD = 'lock-pin-password-1';
 
-/** How long the request gets to reach a lock or answer, a bound on a hang only. */
-const SETTLE_BOUND_MS = 10_000;
+/**
+ * How long the request gets to reach a lock or answer, a bound on a hang only.
+ * Under the pools' 10 s `lock_timeout`, past which the wait answers a 503.
+ */
+const SETTLE_BOUND_MS = 8_000;
 
 const parity = inject_parity_handles();
 

@@ -1448,7 +1448,7 @@ describe('events_to_surface', () => {
 
 describe('error catch layer', () => {
 	test('a failed pool checkout answers the flat 503, no message', async () => {
-		expect_logged_error('pool checkout failed: DbCheckoutError');
+		expect_logged_error('database unavailable: DbCheckoutError');
 		const app = new Hono();
 		const specs: Array<RouteSpec> = [
 			define_route({
@@ -1458,6 +1458,32 @@ describe('error catch layer', () => {
 				handler: () => {
 					throw new DbCheckoutError({
 						cause: new Error('timeout exceeded when trying to connect')
+					});
+				},
+				description: 'Test',
+				input: literal(null),
+				output: literal(null)
+			})
+		];
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+
+		const res = await app.request('/test');
+		assert.strictEqual(res.status, 503);
+		assert.strictEqual(res.headers.get('content-type'), 'application/json');
+		assert.strictEqual(await res.text(), '{"error":"service_unavailable"}');
+	});
+
+	test('a timed-out statement answers the flat 503, no message', async () => {
+		expect_logged_error('database unavailable: ');
+		const app = new Hono();
+		const specs: Array<RouteSpec> = [
+			define_route({
+				method: 'GET',
+				path: '/test',
+				auth: { account: 'none', actor: 'none' },
+				handler: () => {
+					throw Object.assign(new Error('canceling statement due to statement timeout'), {
+						code: '57014'
 					});
 				},
 				description: 'Test',

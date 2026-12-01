@@ -6,9 +6,15 @@
  */
 
 import { EventEmitter } from 'node:events';
+import pg from 'pg';
 import { describe, assert, test } from 'vitest';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
-import { create_pg_db, type DbCheckoutPool } from '#lib/db/db_pg.ts';
+import {
+	create_pg_db,
+	create_pg_pool,
+	DEFAULT_DB_SESSION_TIMEOUTS,
+	type DbCheckoutPool
+} from '#lib/db/db_pg.ts';
 
 /** Options for `create_stub_pool`. */
 interface StubPoolOptions {
@@ -144,5 +150,63 @@ describe('create_pg_db transaction', () => {
 		assert.strictEqual(err, original);
 		assert.deepStrictEqual(statements, ['BEGIN', 'ROLLBACK', 'release broken']);
 		assert.strictEqual(warnings.length, 2, 'the heard error and the failed rollback');
+	});
+});
+
+describe('create_pg_pool — the session timeouts', () => {
+	const create = (
+		connection_string: string,
+		session_timeouts?: typeof DEFAULT_DB_SESSION_TIMEOUTS
+	) => create_pg_pool(pg, { connection_string, checkout_timeout_ms: 1000, session_timeouts });
+
+	/** The three settings as pg itself resolves them for a connection. */
+	const resolved = (pool: DbCheckoutPool): Array<unknown> => {
+		const { connectionParameters: params } = new pg.Client(pool.options) as unknown as {
+			connectionParameters: Record<string, unknown>;
+		};
+		return [
+			params.statement_timeout,
+			params.lock_timeout,
+			params.idle_in_transaction_session_timeout
+		];
+	};
+
+	test('the defaults, and the options in their place', () => {
+		assert.deepStrictEqual(resolved(create('postgres://u@localhost/db')), [30_000, 10_000, 30_000]);
+		// 0 would turn each off
+		assert.deepStrictEqual(
+			resolved(
+				create('postgres://u@localhost/db', {
+					statement_ms: 0,
+					lock_ms: 0.2,
+					idle_in_transaction_ms: 1500.5
+				})
+			),
+			[1, 1, 1501]
+		);
+	});
+
+	test('a URL that sets one is refused, naming it and no password', () => {
+		for (const name of [
+			'statement_timeout',
+			'lock_timeout',
+			'idle_in_transaction_session_timeout',
+			// percent-encoded, as pg's parser reads it
+			'%73tatement_timeout',
+			// the WHATWG parser drops these
+			'statement_time\tout',
+			'lock_timeout\n'
+		]) {
+			let caught: unknown;
+			try {
+				create(`postgres://u:hunter2@localhost/db?application_name=x&${name}=0`);
+			} catch (err) {
+				caught = err;
+			}
+			assert.instanceOf(caught, Error, name);
+			assert.include(caught.message, decodeURIComponent(name).replace(/[\t\n]/g, ''));
+			assert.notInclude(caught.message, 'hunter2');
+		}
+		create('postgres://u@localhost/db?application_name=statement_timeout');
 	});
 });

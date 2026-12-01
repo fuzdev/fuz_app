@@ -100,7 +100,10 @@ throw. For `postgres://` the pool comes from `create_pg_pool`, whose every
 checkout is bounded (`checkout_timeout_ms`, the server env's
 `FUZ_DB_CHECKOUT_TIMEOUT_MS`, default 5 s) and throws `DbCheckoutError`
 (`db/db_checkout_error.ts`) when it fails — answered 503 on every surface,
-where a failed query keeps its 500 (./security.md §Database Unavailable).
+as is a statement past the pool's session timeouts (`session_timeouts`: 30 s a
+statement, 10 s a lock wait, 30 s idle in a transaction; a URL that sets one is
+refused), where any other failed query keeps its 500 (./security.md §Database
+Unavailable).
 `Db.with_checkout_timeout(ms)` lends a caller its own bound on the same pool —
 the audit emitter's pool writes (`FUZ_DB_AUDIT_CHECKOUT_TIMEOUT_MS`, 30 s).
 PGlite and pglet have no pool; the bounds are inert there.

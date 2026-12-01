@@ -127,6 +127,22 @@ describe('perform_action — a failed pool checkout', () => {
 		assert.deepStrictEqual(body, UNAVAILABLE);
 	});
 
+	test('a timed-out statement answers the 503 envelope in either phase, and is logged', async () => {
+		for (const method of ['authed_thing', 'public_thing']) {
+			expect_logged_error(`unhandled action handler error: ${method} Error: canceling statement`);
+			const { status, body } = await call(
+				create_app(
+					create_failing_db(() =>
+						Object.assign(new Error('canceling statement due to lock timeout'), { code: '55P03' })
+					)
+				),
+				method
+			);
+			assert.strictEqual(status, 503);
+			assert.deepStrictEqual(body, UNAVAILABLE);
+		}
+	});
+
 	test('any other throw in the authorization phase answers the envelope, not a flat REST body', async () => {
 		expect_logged_error(
 			'unhandled action handler error: authed_thing Error: relation "actor" does not exist'

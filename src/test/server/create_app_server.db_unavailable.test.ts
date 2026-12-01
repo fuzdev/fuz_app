@@ -83,9 +83,21 @@ const request_with_failing_db = async (
 
 describe('create_app_server — a failed credential read', () => {
 	test('a failed pool checkout answers the flat 503 and ends the walk', async () => {
-		expect_logged_error('pool checkout failed: DbCheckoutError');
+		expect_logged_error('database unavailable: DbCheckoutError');
 		const reply = await request_with_failing_db(
 			() => new DbCheckoutError({ cause: new Error('timeout exceeded') })
+		);
+		assert.strictEqual(reply.status, 503);
+		assert.strictEqual(reply.content_type, 'application/json');
+		assert.strictEqual(reply.body, '{"error":"service_unavailable"}');
+		assert.strictEqual(reply.statements.length, 1, 'only the session lookup ran');
+		assert.notInclude(reply.statements[0], 'api_token', 'the bearer leg never queried');
+	});
+
+	test('a timed-out query answers the flat 503 and ends the walk', async () => {
+		expect_logged_error('database unavailable: ');
+		const reply = await request_with_failing_db(() =>
+			Object.assign(new Error('canceling statement due to lock timeout'), { code: '55P03' })
 		);
 		assert.strictEqual(reply.status, 503);
 		assert.strictEqual(reply.content_type, 'application/json');

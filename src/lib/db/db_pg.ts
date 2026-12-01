@@ -11,7 +11,7 @@
  * (`connectionTimeoutMillis`; default `DEFAULT_DB_CHECKOUT_TIMEOUT_MS`, 5 s)
  * and throws a `DbCheckoutError` (`db/db_checkout_error.ts`), which every
  * request surface answers with a 503. A query that fails on a client already
- * checked out throws the driver's error as before (a 500). Per-statement
+ * checked out throws the driver's error (a 500, but for a timed-out statement). Per-statement
  * `pool.query` and each transaction's `pool.connect()` both check out through
  * the pool's `connect`, so both are bounded. The wait and the connect are
  * bounded one by one, so a checkout that waits and is then handed a slot to
@@ -22,6 +22,23 @@
  * A failure row is a fire-and-forget pool write (`auth/audit_emitter.ts`), so no
  * request waits on that bound outside `await_pending_effects`. Twin of the Rust
  * `fuz_db::create_pool` / `PoolOptions`.
+ *
+ * ## Session timeouts
+ *
+ * Every connection a `create_pg_pool` pool opens sets its `session_timeouts` at
+ * startup: a statement that runs too long or waits too long for a lock fails
+ * (`57014`, `55P03`), and a transaction left idle too long is ended by the
+ * server, which closes its connection. They are set at startup rather than with
+ * a `SET`, so they are what a `RESET` returns to, and here rather than on the
+ * role, so `psql` and `pg_dump` run unbounded; a CLI over a pool is bounded
+ * as a server is. A pooler that refuses unknown startup parameters (PgBouncer's
+ * default) refuses the connection. A request surface answers the first two with a
+ * 503 (`is_db_unavailable_error`); an idle transaction's end reaches the caller
+ * as a closed connection (or its `25P03`, when the process was too busy to hear
+ * the close first), a 500. The migration runner exempts
+ * its transactions (`db/migrate.ts`). A URL that sets one is refused, since pg
+ * lets a URL's parameter override the code's. Twin of the Rust
+ * `fuz_db::SessionTimeouts`.
  *
  * Statically imports only `pg` types; the `pg` runtime is dynamically
  * imported where needed — by callers (e.g., `create_db`) that construct the
@@ -49,6 +66,50 @@ export const DEFAULT_DB_AUDIT_CHECKOUT_TIMEOUT_MS = 30_000;
 
 /** The largest checkout bound either env var admits (10 minutes) — Rust `DB_CHECKOUT_TIMEOUT_MAX_MS`. */
 export const DB_CHECKOUT_TIMEOUT_MAX_MS = 600_000;
+
+/** The bounds Postgres holds a pooled session to (module doc, "Session timeouts"), in ms. */
+export interface DbSessionTimeouts {
+	/** `statement_timeout`: the longest one statement runs, lock waits included. */
+	statement_ms: number;
+	/** `lock_timeout`: the longest one lock wait. */
+	lock_ms: number;
+	/**
+	 * `idle_in_transaction_session_timeout`: the longest a transaction waits for
+	 * its client's next statement.
+	 */
+	idle_in_transaction_ms: number;
+}
+
+/** Default `DbSessionTimeouts` — Rust `fuz_db::DEFAULT_SESSION_TIMEOUTS`. */
+export const DEFAULT_DB_SESSION_TIMEOUTS: Readonly<DbSessionTimeouts> = Object.freeze({
+	statement_ms: 30_000,
+	lock_ms: 10_000,
+	idle_in_transaction_ms: 30_000
+});
+
+/** The session settings the pool states, which a URL may not. */
+const SESSION_TIMEOUT_PARAMS: ReadonlyArray<string> = [
+	'statement_timeout',
+	'lock_timeout',
+	'idle_in_transaction_session_timeout'
+];
+
+/** A Postgres timeout setting: at least 1 ms, since 0 turns the timeout off. */
+const to_timeout_setting = (ms: number): number => Math.max(1, Math.ceil(ms));
+
+/**
+ * Refuse a URL that sets one of the pool's session timeouts. The message names
+ * the parameter and nothing else of the URL, which may hold a password.
+ */
+const refuse_session_timeout_params = (connection_string: string): void => {
+	// pg parses the URL with the WHATWG parser, which drops tabs and newlines
+	const query = /\?([^#]*)/.exec(connection_string.replace(/[\t\n\r]/g, ''))?.[1] ?? '';
+	const params = new URLSearchParams(query);
+	const refused = SESSION_TIMEOUT_PARAMS.find((name) => params.has(name));
+	if (refused !== undefined) {
+		throw new Error(`database URL parameter ${refused} is refused: the pool sets it`);
+	}
+};
 
 /**
  * A `pg.Pool` from `create_pg_pool`: a failed checkout throws `DbCheckoutError`,
@@ -78,6 +139,8 @@ export interface CreatePgPoolOptions {
 	connection_string: string;
 	/** Bound on every checkout, in ms — `DEFAULT_DB_CHECKOUT_TIMEOUT_MS` in production. */
 	checkout_timeout_ms: number;
+	/** The session bounds (module doc) — `DEFAULT_DB_SESSION_TIMEOUTS` when omitted. */
+	session_timeouts?: DbSessionTimeouts;
 	/**
 	 * Where a lost connection — an idle client's, or a transaction's client's —
 	 * and a failed `ROLLBACK` are reported, at `warn`; unreported when omitted.
@@ -113,14 +176,20 @@ export interface CreatePgPoolOptions {
  * @param pg - the `pg` module (dynamically imported by the caller)
  * @param options - the URL, the checkout bound, and where connection loss is reported
  * @returns the pool
+ * @throws Error when the URL sets one of the session timeouts
  */
 export const create_pg_pool = (
 	pg: { Pool: typeof Pool },
 	options: CreatePgPoolOptions
 ): DbCheckoutPool => {
+	refuse_session_timeout_params(options.connection_string);
+	const session_timeouts = options.session_timeouts ?? DEFAULT_DB_SESSION_TIMEOUTS;
 	const config: PoolConfig = {
 		connectionString: options.connection_string,
-		connectionTimeoutMillis: options.checkout_timeout_ms
+		connectionTimeoutMillis: options.checkout_timeout_ms,
+		statement_timeout: to_timeout_setting(session_timeouts.statement_ms),
+		lock_timeout: to_timeout_setting(session_timeouts.lock_ms),
+		idle_in_transaction_session_timeout: to_timeout_setting(session_timeouts.idle_in_transaction_ms)
 	};
 	const to_checkout_error = (err: unknown): DbCheckoutError => new DbCheckoutError({ cause: err });
 	class CheckoutPool extends pg.Pool implements DbCheckoutPool {

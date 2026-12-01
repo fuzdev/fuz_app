@@ -25,24 +25,41 @@ import type { Logger } from '@fuzdev/fuz_util/log.ts';
 import {
 	create_pg_db,
 	create_pg_pool,
+	DEFAULT_DB_SESSION_TIMEOUTS,
 	register_pg_type_parsers,
-	type DbCheckoutPool
+	type DbCheckoutPool,
+	type DbSessionTimeouts
 } from '#lib/db/db_pg.ts';
 import { is_db_checkout_error } from '#lib/db/db_checkout_error.ts';
-import { pg_error_code } from '#lib/db/pg_error.ts';
-import { FUZ_TEST_POSTGRES_URL_ENV } from '#lib/testing/db.ts';
+import { run_migrations } from '#lib/db/migrate.ts';
+import { is_pg_timeout, pg_error_code } from '#lib/db/pg_error.ts';
+import { with_database_name } from '#lib/db/postgres_url.ts';
+import {
+	create_test_postgres_database,
+	drop_test_postgres_database,
+	FUZ_TEST_POSTGRES_URL_ENV,
+	TEST_DATABASE_PREFIX
+} from '#lib/testing/db.ts';
 
-// the server's admin database itself: every case here only reads and ends connections
+// the server's admin database itself: every case here only reads and ends connections,
+// but for the migration's, in a database of its own
 const url = process.env[FUZ_TEST_POSTGRES_URL_ENV];
 
 /** A pool of one client whose checkouts give up after `checkout_timeout_ms`. */
 const create_one_client_pool = async (
 	checkout_timeout_ms: number,
-	log?: Pick<Logger, 'warn'>
+	log?: Pick<Logger, 'warn'>,
+	session_timeouts?: Partial<DbSessionTimeouts>,
+	connection_string = url!
 ): Promise<DbCheckoutPool> => {
 	const { default: pg } = await import('pg');
 	await register_pg_type_parsers();
-	const pool = create_pg_pool(pg, { connection_string: url!, checkout_timeout_ms, log });
+	const pool = create_pg_pool(pg, {
+		connection_string,
+		checkout_timeout_ms,
+		log,
+		session_timeouts: { ...DEFAULT_DB_SESSION_TIMEOUTS, ...session_timeouts }
+	});
 	// one client, so a held checkout leaves the next one waiting (test-only:
 	// production keeps pg-pool's default size)
 	pool.options.max = 1;
@@ -173,5 +190,103 @@ describe.skipIf(!url)('create_pg_db — transactions', () => {
 		assert.include(warnings[0], 'lost its connection while idle');
 		const [next] = await db.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
 		assert.notStrictEqual(next!.pid, row!.pid, 'a fresh connection');
+	});
+});
+
+describe.skipIf(!url)('create_pg_pool — the session timeouts', () => {
+	const show = async (pool: DbCheckoutPool, name: string): Promise<unknown> =>
+		(await pool.query(`SHOW ${name}`)).rows[0][name];
+
+	test('a session holds the defaults through a reset', async () => {
+		const pool = await create_one_client_pool(5_000);
+		pools.push(pool);
+		await pool.query('SET statement_timeout = 0; SET lock_timeout = 0; RESET ALL');
+		assert.strictEqual(await show(pool, 'statement_timeout'), '30s');
+		assert.strictEqual(await show(pool, 'lock_timeout'), '10s');
+		assert.strictEqual(await show(pool, 'idle_in_transaction_session_timeout'), '30s');
+	});
+
+	test('a statement past its timeout fails, and the client stays usable', async () => {
+		const pool = await create_one_client_pool(5_000, undefined, { statement_ms: 250 });
+		pools.push(pool);
+		const { db } = create_pg_db(pool);
+		const err = await assert_rejects(() => db.query('SELECT pg_sleep(30)'));
+		assert.strictEqual(pg_error_code(err), '57014');
+		assert.isTrue(is_pg_timeout(err));
+		assert.deepStrictEqual(await db.query('SELECT 1 AS n'), [{ n: 1 }]);
+	});
+
+	test('a lock wait past its timeout fails', async () => {
+		const holder = await create_one_client_pool(5_000);
+		const pool = await create_one_client_pool(5_000, undefined, { lock_ms: 250 });
+		pools.push(holder, pool);
+		const key = 7_290_116_401;
+		const held = await holder.connect();
+		try {
+			await held.query('SELECT pg_advisory_lock($1)', [key]);
+			const err = await assert_rejects(() =>
+				create_pg_db(pool).db.query('SELECT pg_advisory_lock($1)', [key])
+			);
+			assert.strictEqual(pg_error_code(err), '55P03');
+		} finally {
+			await held.query('SELECT pg_advisory_unlock($1)', [key]);
+			held.release();
+		}
+	});
+
+	test('an idle transaction is ended, and its client never reused', async () => {
+		const warnings: Array<string> = [];
+		const log = { warn: (...args: Array<unknown>) => void warnings.push(args.join(' ')) };
+		const pool = await create_one_client_pool(5_000, log, { idle_in_transaction_ms: 250 });
+		pools.push(pool);
+		const { db } = create_pg_db(pool);
+		const pid = async (): Promise<number> =>
+			(await db.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'))[0]!.pid;
+		const ended = await pid();
+		const err = await assert_rejects(() =>
+			db.transaction(async (tx) => {
+				await new Promise((resolve) => setTimeout(resolve, 1000));
+				await tx.query('SELECT 1');
+			})
+		);
+		// the statement after it reports a lost connection, not the server's reason
+		assert.isFalse(is_pg_timeout(err), String(err));
+		assert.notStrictEqual(await pid(), ended);
+		assert.isAbove(warnings.length, 0, 'the lost connection is reported');
+	});
+
+	test('a migration outlasts the limits, which the pool keeps', async () => {
+		// a database of its own, since this one writes
+		const name = `${TEST_DATABASE_PREFIX}db_pg_${process.pid}`;
+		await create_test_postgres_database(url!, name);
+		const limits = { statement_ms: 250, lock_ms: 250, idle_in_transaction_ms: 250 };
+		const pool = await create_one_client_pool(
+			5_000,
+			undefined,
+			limits,
+			with_database_name(url!, name)
+		);
+		try {
+			const results = await run_migrations(create_pg_db(pool).db, [
+				{
+					namespace: 'exempt_ns',
+					migrations: [
+						{
+							name: 'slow',
+							up: async (tx) => {
+								await tx.query('SELECT pg_sleep(1)');
+								await new Promise((resolve) => setTimeout(resolve, 600));
+								await tx.query('CREATE TABLE slow_migration (id INT)');
+							}
+						}
+					]
+				}
+			]);
+			assert.strictEqual(results.length, 1);
+			assert.strictEqual(await show(pool, 'statement_timeout'), '250ms');
+		} finally {
+			await pool.end();
+			await drop_test_postgres_database(url!, name);
+		}
 	});
 });

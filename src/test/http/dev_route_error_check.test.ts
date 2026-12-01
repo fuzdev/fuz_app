@@ -242,7 +242,7 @@ describe('the DEV error check — exemptions', () => {
 		});
 		assert.strictEqual(got.status, 503);
 		assert.deepStrictEqual(JSON.parse(got.body), { error: ERROR_SERVICE_UNAVAILABLE });
-		assert.deepStrictEqual(got.errors, ['pool checkout failed:']);
+		assert.deepStrictEqual(got.errors, ['database unavailable:']);
 	});
 
 	test('only at their own status: internal_error at 502 and service_unavailable at 500 are not', async () => {

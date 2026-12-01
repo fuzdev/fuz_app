@@ -35,7 +35,8 @@ the code.
 - `db_pg.ts` / `db_pglite.ts` / `db_pglet.ts` — driver adapters. `db_pg.ts`'s
   `create_pg_pool` builds the pool with a bounded checkout
   (`connectionTimeoutMillis`, `DEFAULT_DB_CHECKOUT_TIMEOUT_MS`) whose failure
-  throws `DbCheckoutError`, plus `query_with_checkout_timeout` behind
+  throws `DbCheckoutError` and whose sessions carry `DEFAULT_DB_SESSION_TIMEOUTS`
+  (migrations lift them; a URL that sets one is refused), plus `query_with_checkout_timeout` behind
   `Db.with_checkout_timeout` (the audit emitter's longer wait,
   `DEFAULT_DB_AUDIT_CHECKOUT_TIMEOUT_MS`); PGlite and pglet have no pool. It also
   exports `register_pg_type_parsers`, the shared int8→number coercion (so

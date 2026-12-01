@@ -19,7 +19,7 @@
  */
 
 import { DEV } from 'esm-env';
-import { is_db_checkout_error } from '../db/db_checkout_error.ts';
+import { is_db_unavailable_error } from '../db/pg_error.ts';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 
 import {
@@ -254,7 +254,8 @@ export const jsonrpc_error_messages = Object.freeze({
 }) as Readonly<Record<JsonrpcErrorName, (...args: Array<any>) => JsonrpcErrorObject>>;
 
 /**
- * The message every failed pool checkout answers with, on both spines — the
+ * The message a failed pool checkout or a timed-out statement answers with, on
+ * both spines — the
  * Rust `fuz_http::DB_UNAVAILABLE_MESSAGE`.
  */
 export const DB_UNAVAILABLE_MESSAGE = 'database unavailable';
@@ -295,8 +296,8 @@ Object.defineProperty(ThrownJsonrpcError.prototype, THROWN_JSONRPC_ERROR_BRAND, 
  * (another library's RPC error), or a `ThrownJsonrpcError` whose `code` was
  * cast outside the JSON-RPC set — so each caller masks it.
  *
- * A failed pool checkout (`DbCheckoutError`, `db/db_checkout_error.ts`) is
- * the database unavailable: `service_unavailable` with
+ * A failed pool checkout or a timed-out statement (`is_db_unavailable_error`,
+ * `db/pg_error.ts`) is the database unavailable: `service_unavailable` with
  * `DB_UNAVAILABLE_MESSAGE` and no `data` (HTTP 503), the Rust spine's
  * `fuz_http::db_unavailable`.
  *
@@ -312,7 +313,7 @@ Object.defineProperty(ThrownJsonrpcError.prototype, THROWN_JSONRPC_ERROR_BRAND, 
  */
 export const to_thrown_jsonrpc_error = (err: unknown): JsonrpcErrorObject | null => {
 	if (!(err instanceof Error)) return null;
-	if (is_db_checkout_error(err)) {
+	if (is_db_unavailable_error(err)) {
 		return { code: JSONRPC_ERROR_CODES.service_unavailable, message: DB_UNAVAILABLE_MESSAGE };
 	}
 	const {

@@ -42,7 +42,8 @@
  *
  * **Forward-only**: No down-migrations. Schema changes are additive.
  *
- * **Advisory locking**: each namespace's chain transaction opens with
+ * **Advisory locking**: each namespace's chain transaction lifts the pool's
+ * session timeouts (a lock wait is bounded at a minute) and then takes
  * `pg_advisory_xact_lock` on the namespace's key, so concurrent boots over
  * one database take turns: the second waits for the first's commit, then
  * reads its migrations applied. The lock is transaction-scoped because a
@@ -270,10 +271,28 @@ export const namespace_lock_key = (namespace: string): number => {
 };
 
 /**
+ * How long the runner waits for a lock, its namespaces' advisory locks included:
+ * another boot's migrations can take a while. Finite, so a boot behind a stuck
+ * one fails rather than hangs. Rust `MIGRATION_LOCK_TIMEOUT`.
+ */
+const MIGRATION_LOCK_TIMEOUT_MS = 60_000;
+
+/**
+ * Exempt the open transaction `tx` from the pool's session timeouts
+ * (`db/db_pg.ts`): a migration may run or wait longer than a request may.
+ * `SET LOCAL`, so the settings end with the transaction, ahead of the lock.
+ */
+const lift_session_timeouts = async (tx: Db): Promise<void> => {
+	await tx.query('SET LOCAL statement_timeout = 0');
+	await tx.query('SET LOCAL idle_in_transaction_session_timeout = 0');
+	await tx.query(`SET LOCAL lock_timeout = ${MIGRATION_LOCK_TIMEOUT_MS}`);
+};
+
+/**
  * Take the namespace's advisory lock in the open transaction `tx` — held
  * until it commits or rolls back (module doc, "Advisory locking"). A failed
  * lock fails the run naming the namespace, the driver error as its `cause`
- * (a cancel, a `statement_timeout` or a `lock_timeout` keeps its SQLSTATE
+ * (a cancel, or a wait past the runner's own `lock_timeout`, keeps its SQLSTATE
  * there). Twin of the Rust `MigrationError::LockFailed`.
  *
  * @throws MigrationError with `kind` `migration-lock-failed`
@@ -285,8 +304,8 @@ const lock_namespace = async (tx: Db, namespace: string): Promise<void> => {
 		throw new MigrationError(
 			'migration-lock-failed',
 			`Namespace "${namespace}" could not take its advisory lock: ${to_error_message(err)}. ` +
-				`Hint: nothing in this namespace was applied; check the connection and any ` +
-				`\`lock_timeout\` or \`statement_timeout\` set for the role or database, then retry.`,
+				`Hint: nothing in this namespace was applied; another boot may be migrating it, ` +
+				`so check for one and the connection, then retry.`,
 			{ namespace, cause: err }
 		);
 	}
@@ -343,6 +362,7 @@ export const run_migrations = async (
 
 	for (const { namespace, migrations } of namespaces) {
 		const applied_names = await db.transaction(async (tx) => {
+			await lift_session_timeouts(tx);
 			await lock_namespace(tx, namespace);
 			const applied = await tx.query<{ name: string; sequence: number }>(
 				`SELECT name, sequence FROM schema_version
@@ -498,6 +518,7 @@ export const baseline = async (
 	}
 
 	await db.transaction(async (tx) => {
+		await lift_session_timeouts(tx);
 		await lock_namespace(tx, ns.namespace);
 		const existing = await tx.query<{ name: string }>(
 			'SELECT name FROM schema_version WHERE namespace = $1 LIMIT 1',
