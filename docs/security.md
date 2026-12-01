@@ -817,7 +817,8 @@ each implementation decides for itself:
   `WS_WRITE_HIGH_WATER_BYTES`, and discards the rest. A reply sent to an
   otherwise idle connection just before a self-revoking close still arrives; a
   reply queued behind more than that mark of unwritten bytes is not delivered.
-  The Rust spine discards every waiting frame.
+  The Rust spine discards every waiting frame but, at a revocation, the newest
+  64 KiB of responses to requests that settled with post-commit effects.
 - **Cutting a socket.** The cut needs the runtime to drop a socket without the
   closing handshake: Node's `ws` and Bun do. On a socket that cannot be cut (no
   `terminate`, as on a web-standard `WebSocket`) a stalled connection is closed

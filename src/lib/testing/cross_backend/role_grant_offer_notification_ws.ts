@@ -215,11 +215,8 @@ export const describe_role_grant_offer_notification_ws_tests = (
 	 * fan-out to every recipient in a single pass with no await in it (the TS
 	 * transport's `broadcast_filtered` loop, the Rust registry's
 	 * `deliver_all`), and neither writes a response ahead of a notification
-	 * already queued for the same connection. On the TS spine responses and
-	 * notifications share one outbound queue. On the Rust spine a response is
-	 * written directly, but the loop's completion arm first writes every
-	 * frame already queued for the connection (`flush_queued_frames` in
-	 * `fuz_realtime`'s `ws_endpoint.rs`). So a frame the pass addressed to the
+	 * already queued for the same connection: on both, responses and
+	 * notifications share one outbound queue. So a frame the pass addressed to the
 	 * bystander reaches it ahead of the barrier's response, and reading that
 	 * response first means the pass sent it nothing. On the TS spine this is
 	 * strict: a fan-out is sent in one synchronous closure. On the Rust spine

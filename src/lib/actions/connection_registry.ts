@@ -90,7 +90,8 @@
  *
  * The twin of the Rust `fuz_realtime` outbound queue — same budget, charge,
  * close code and deadlines. Where they differ: the Rust spine discards every
- * frame queued before any close, and queues every frame, where this registry
+ * frame queued before any close (but, at a revocation, the newest responses
+ * owed), and queues every frame, where this registry
  * writes the first frame of a run straight through and, at a close that is
  * not an overflow, the waiting frames its socket has room for.
  *
