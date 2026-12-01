@@ -125,10 +125,11 @@ the dispatcher's builder (`credential_type_required_error` /
 `fuz_auth::credential_type_required`). Because the gate is in the handler, it
 does not show in the action manifest's `credential_types`.
 
-**Defense in depth — audit metadata.** Every gated event records the
-minting `credential_type` in audit metadata (`token_create`,
-`token_revoke`, `session_revoke`, `session_revoke_all`, and all three
-`password_change` outcomes). The field is typed against
+**Defense in depth — audit metadata.** The self-service credential-lifecycle
+and password events record the request's `credential_type` in audit metadata
+(`token_create`, `token_revoke`, `session_revoke`, `session_revoke_all`, and
+all three `password_change` outcomes); the other gated endpoints' events
+don't. The field is typed against
 `BuiltinCredentialType`. Forensics survive a future loosening or
 bypass of the spec-level gate even though the prevention layer alone
 already restricts the channel.
@@ -155,16 +156,16 @@ a change to either error message fails the test suite.
 TS spine and the Rust spine by the conformance suite's `equivalence_group` gate
 (`login_enumeration_shadow`) — wrong-password and account-not-found must
 produce a wire-identical `{status, body}` on each impl, so a prober hitting
-either spine cannot distinguish them. (The timing floor stays a TS-internal
-property; it isn't wire-observable for the runner to compare.)
+either spine cannot distinguish them. (Each
+spine floors its login denials and tests the floor in-process; the conformance
+runner does not compare timing.)
 
 Beyond the constant-time Argon2id baseline, every 401 response is floored to
 `DEFAULT_LOGIN_FAIL_FLOOR_MS` (250ms) plus `DEFAULT_LOGIN_FAIL_JITTER_MS`
 (±25ms) random jitter. The handler starts the floor timer, then awaits it after
 the work, so observed response time is `max(work, delay)` — found-vs-not-found and
 rate-limit-skipped-vs-not paths all converge. 429 responses are intentionally
-not padded: they carry no oracle (the attacker just chose to overflow the
-bucket) and padding would let blocked attackers hold server resources open.
+not padded: padding would let blocked attackers hold server resources open.
 Both floor and jitter are configurable via `login_fail_floor_ms` /
 `login_fail_jitter_ms` on `AccountRouteOptions` — tests set them to `0`. A
 floor of `0` or less turns the defense off, so the route factory announces it
@@ -175,9 +176,10 @@ production server must never print it.
 
 ### Bootstrap
 
-First-user setup uses a one-shot filesystem token, not first-signup-wins. Server
-writes a secret token to a local file at startup. The operator enters it at
-`/bootstrap`; the file is deleted after use, permanently deactivating the endpoint.
+First-user setup uses a one-shot filesystem token, not first-signup-wins. The
+operator's setup step or deploy recipe writes a secret token to a file, which the
+server only reads and, on use, deletes. The operator enters it at `/bootstrap`;
+using it permanently deactivates the endpoint.
 This prevents a network attacker from creating the admin account before the
 legitimate operator.
 
@@ -287,12 +289,11 @@ legitimate operator.
   cookie forever at one request per window); the only recovery from an
   aged-out session is a fresh login
 - **Expiry and live connections**: an expired session is refused on every
-  request, but a WebSocket or SSE stream it opened does not read it again.
-  The auth cleanup deletes expired session rows and closes those connections
-  — within one cleanup interval of the expiry when it is scheduled
-  (`auth_cleanup` on `create_app_server`, required — `{every_ms}` in
-  production; see
-  [Connection Admission](#connection-admission), "What remains")
+  request, and a WebSocket or SSE stream it opened closes at the session's
+  deadline (`auth/credential_deadline.ts`). The auth cleanup (`auth_cleanup`
+  on `create_app_server`, required — `{every_ms}` in production) deletes
+  expired session rows and closes any connection still open on them; see
+  [Connection Admission](#connection-admission), "What remains"
 - **Session limits**: Per-account cap (default 5, configurable). Oldest session
   evicted on login when limit is reached, and the connections it opened are
   closed once the login commits. Logins of one account take turns on the
@@ -1052,7 +1053,10 @@ WebSocket suite holds both spines to the reply-then-close order.
 ## Rate Limiting
 
 In-memory sliding window. Applied to login, bootstrap, password change, and
-signup — the password-bearing surfaces. **Bearer auth carries no rate limiter**
+signup — the password-bearing surfaces. Every RPC and WebSocket action whose
+spec declares `rate_limit` is also charged to the per-IP or per-account action
+limiter, or both (`rate_limiter.ts`, `default_action_ip_rate_limit` and
+`default_action_account_rate_limit`). **Bearer auth carries no rate limiter**
 (see below).
 
 - Login IP rate limiter (5 attempts / 15 min) — Per resolved client IP, shared by login + password change (the same instance, mirroring the Rust spine's `login_ip_rate_limiter`)
@@ -1090,7 +1094,7 @@ address — throwaway accounts, each one a row and a session. An invite-gated
 success charges nothing: it spends an invite an admin minted, and a class
 signing up on its invites from one NAT egress would otherwise run the bucket dry.
 
-**One IP bucket per surface, not one shared across all four.** Because they are
+**One IP bucket per surface, not one shared by all.** Because they are
 monotone, a shared instance would mean a failure on any surface spends the budget that
 bounds guessing on every other one — a fumbled bootstrap token could leave the
 operator's login budget nearly exhausted on a deployment where their new account
@@ -1347,19 +1351,20 @@ metadata — an API token's `name`, a cell's `kind` — are length-capped at
 validation on both spines, counted in UTF-16 code units (`bounded_string`,
 `primitive_schemas.ts`; `Email` in UTF-8 bytes).
 
-| Role        | Granted how                                    | Scope                                                |
-| ----------- | ---------------------------------------------- | ---------------------------------------------------- |
-| `keeper`    | Bootstrap only; acts via the daemon token      | System-level: role_grants, audit, bootstrap recovery |
-| `admin`     | Bootstrap, or web (by admin)                   | App-level: users, content, config                    |
-| App-defined | Web (by admin)                                 | App-specific (`teacher`, `approved`, etc.)           |
+| Role        | Granted how                                             | Scope                                                 |
+| ----------- | ------------------------------------------------------- | ----------------------------------------------------- |
+| `keeper`    | Bootstrap only; acts via the daemon token               | `account_purge` and, by default, the db-admin browser |
+| `admin`     | Bootstrap, or web (by admin)                            | App-level: users, role_grants, audit, config          |
+| App-defined | Web (by admin, a consumer `authorize`, or self-service) | App-specific (`teacher`, `approved`, etc.)            |
 
 **Role grants vs flags**: Every capability comes from a time-bounded, revocable role_grant
 with a `granted_by` field. No role_grant = no capability (safe by default).
 
 **Grant authority enforcement**: The admin-grant-path gate
 (`RoleSpec.grant_paths` includes `'admin'`) is checked server-side on every
-web grant request — the offer-create flow and the immediate `role_grant_assign`
-alike. Direct API calls respect the same restrictions as the UI.
+offer-create and immediate `role_grant_assign` request alike. The opt-in
+`self_service_role_set` checks its own eligible set instead, which never holds
+a builtin role. Direct API calls respect the same restrictions as the UI.
 Keeper's `grant_paths` is `['bootstrap']` (no `'admin'`), so it cannot be
 granted via web.
 
@@ -1523,9 +1528,8 @@ Three ways a role grant is written, each with its own gate:
   power to hand it out) and a `role_grant_create` audit row, not consent — so
   it is never the path for membership-shaped roles.
 
-Keeper stays direct by design: keeper operations already need filesystem
-access, and waiting on consent to recover a locked-out instance would be
-worse, not better.
+Keeper stays direct by design: only bootstrap grants it, and neither web path
+admits it.
 
 Admin surface hardening on the offer flow:
 
@@ -1785,9 +1789,8 @@ case-insensitive account uniques shadowing a TOCTOU.
 `DEFAULT_SIGNUP_FAIL_FLOOR_MS` (250ms) ± `DEFAULT_SIGNUP_FAIL_JITTER_MS`
 (25ms) via the same `start_fail_floor` login uses — the timer starts before
 the work and is awaited after it, so response time is `max(work, delay)`.
-Without the floor, an attacker can distinguish `no_match` (~5ms, bails
-before tx) from `signup_conflict` (~50ms+, Argon2id + tx + rollback) by
-response time and use the gap as a username-enumeration oracle. The
+Without the floor, `no_match` and `signup_conflict` do different transaction
+work, which response time could tell apart as a username-enumeration oracle. The
 Argon2id hash runs before the tx so legitimate denial paths
 unconditionally pay the hash cost (bounded per address by the signup IP
 limiter, which every classified failure and every open-signup success
@@ -1795,8 +1798,8 @@ records), which
 also flattens the timing budget the floor has to cover. 429 (rate
 limit) stays fast — same precedent as login.
 
-Under `open_signup: true`, success (~150ms with Argon2id + tx + session
-create) is still measurably faster than `signup_conflict`
+Under `open_signup: true`, success (Argon2id + tx + session create)
+is still measurably faster than `signup_conflict`
 (`max(work, 250ms)`), so a username-existence oracle survives in
 open-signup mode. Considered acceptable because open-signup defeats
 invite-gated enumeration anyway — an attacker can sign up under any
@@ -1906,10 +1909,14 @@ socket upgrade for its origin.
 
 **Browser/CLI split**: Bearer and daemon tokens are silently discarded — not
 rejected — when the request carries any `Origin` or `Referer` line, an empty
-one included: browsers send these automatically and CLI tools don't, so
-browsers must use cookie auth. The middleware calls `next()` without setting a
-context, so public actions still work, and a token extracted by browser-side
-code (XSS) cannot be replayed from a browser context. A daemon token is
+one included. Browsers attach one of them to every unsafe-method request and
+to every cross-origin request that can carry the credential, and CLI tools don't,
+so browser code is expected to use cookie auth. The middleware calls `next()`
+without setting a context, so public actions still work, and a token held by
+browser-side code authenticates no request the browser marks. A same-origin
+`GET` can carry neither header, so the guard is defense in depth, not proof that
+the caller is no browser. A
+daemon token is
 loopback-only and never legitimately carries an `Origin`, so a header-bearing
 one is dropped the same way and the request falls through to
 `credential_type_required` downstream.
@@ -1975,20 +1982,19 @@ writes one line a minute and holds no per-host state.
 
 External traffic reaches the API over **both** cookie and bearer auth. The
 reference deployment recipes forward `Authorization` on the general `/api`
-block, and every deployed consumer builds its site from those recipes. This
-section describes that posture and names what it costs.
+block. This section describes that posture and names what it costs.
 
 **What is actually in force:**
 
 - **Browser callers** — cookie auth. A bearer or daemon-token credential
   presented alongside an `Origin`/`Referer` header is silently discarded by the
-  browser-context guard (see Browser/CLI split above), so a token exfiltrated by
-  XSS cannot be replayed from the page that stole it.
+  browser-context guard, which covers every unsafe-method request and is defense
+  in depth on reads (see Browser/CLI split above).
 - **Non-browser callers** — bearer auth works through the proxy. This is load
   bearing: `fuzf`'s repo commands, and any server-to-server client, authenticate
   this way.
 
-**What that costs.** The browser-context guard closes browser XSS exfiltration.
+**What that costs.** The browser-context guard narrows replay from browser code.
 It does **not** close replay of a token stolen from CI, an env var, a config
 file, or a backup — that attacker uses curl, sends no `Origin`, and is admitted.
 An API token is account-wide and lives until its minted `lifetime` says
@@ -2002,11 +2008,11 @@ compensating control below.
 **Compensating controls**, in the order they bite:
 
 1. **Credential-channel gating on the sensitive specs.** An action spec names
-   which credential types admit; the credential-lifecycle mutations
-   (`account_session_revoke`, `account_session_revoke_all`,
-   `account_token_create`, `account_token_revoke`) are `['session']` on both
-   spines, so a leaked token cannot mint another token, revoke one, or kill a
-   session. See §Credential-channel gating. Consumers should extend the same
+   which credential types admit, and one naming none admits any. The
+   credential-lifecycle and privilege-pivot mutations are `['session']` on both
+   spines, so a leaked token cannot mint another token, revoke one of its
+   account's, or end one of its sessions through the self-service verbs; the
+   endpoints are in §Credential-channel gating. Consumers should extend the same
    treatment to their own high-consequence mutations rather than leaving them at
    "any authenticated credential".
 2. **Per-token scoping.** A token minted with a narrowed scope calls only the
@@ -2361,9 +2367,9 @@ would have committed, and answers 500.
 - **Password complexity rules** — NIST 800-63B guidance: complexity requirements
   push users toward predictable patterns. Length-only validation is used
   (`PASSWORD_LENGTH_MIN`–`PASSWORD_LENGTH_MAX`).
-- **Timing attacks on token validation** — bearer token and session validation use
-  blake3 hash-then-compare (`===` on hex strings). Recovering a 64-char hex hash
-  character-by-character, then reversing blake3, against 32 bytes of token entropy
+- **Timing attacks on token validation** — bearer token and session validation
+  resolve by an indexed database lookup of the blake3 hash. Recovering a 64-char
+  hex hash from lookup timing, then reversing blake3, against 32 bytes of token entropy
   is not a practical attack. `timingSafeEqual` (from `node:crypto`) is used where
   it matters: daemon token validation and bootstrap token comparison. Cookie
   signature verification is constant-time too, but via a different primitive —

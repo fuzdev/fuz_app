@@ -38,10 +38,10 @@ import { start_fail_floor, warn_if_fail_floor_disabled } from './fail_floor.ts';
 /**
  * Default minimum wall-clock time (ms) for a signup denial (403 / 409) response.
  *
- * Parallel to login's `DEFAULT_LOGIN_FAIL_FLOOR_MS`. Without a floor, an
- * attacker can distinguish `ERROR_NO_MATCHING_INVITE` (cheap — bails before
- * Argon2 + tx) from `ERROR_SIGNUP_CONFLICT` (Argon2 + tx + rollback) via
- * response time and use the gap as a username-enumeration oracle. Picked
+ * Parallel to login's `DEFAULT_LOGIN_FAIL_FLOOR_MS`. Every attempt pays the
+ * Argon2 hash before the transaction, but `ERROR_NO_MATCHING_INVITE` and
+ * `ERROR_SIGNUP_CONFLICT` do different transaction work, which response time
+ * could tell apart as a username-enumeration oracle without a floor. Picked
  * to exceed the p99 of every denial code path (Argon2id dominates at
  * ~100ms, plus DB + overhead). 429 stays fast by design (same precedent
  * as login) so rate-limit DoS handling stays cheap.
@@ -195,9 +195,9 @@ export const create_signup_route_specs = (
 
 						// Start the denial-time floor concurrently with failure work.
 						// Observed response time for 403 / 409 is `max(work, delay)`
-						// so the cheap `no_match` path (no Argon2, find returns
-						// nothing) and the expensive `signup_conflict` path (Argon2
-						// + tx + rollback) converge — closes the username-enumeration
+						// so `no_match` (the invite find returns nothing) and
+						// `signup_conflict` (the insert fails), which do different
+						// transaction work, converge — closes the username-enumeration
 						// timing oracle. The same `start_fail_floor` as login. Started
 						// after rate-limit checks so 429 stays fast.
 						delay = start_fail_floor(signup_fail_floor_ms, signup_fail_jitter_ms);

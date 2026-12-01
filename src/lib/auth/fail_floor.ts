@@ -1,11 +1,10 @@
 /**
  * The wall-clock floor on auth-denial responses, shared by login and signup.
  *
- * Without a floor on denial paths, an attacker can tell cheap rejections
- * (signup's `no_matching_invite`, which bails before Argon2 and the
- * transaction) from expensive ones (`signup_conflict`, Argon2 + transaction +
- * rollback) by response time, and use the gap as a username-enumeration
- * oracle. Each route picks its own floor and jitter; this module holds the
+ * Denial paths do different work (signup's `no_matching_invite` rolls back
+ * after the invite lookup, `signup_conflict` after a failed insert), which
+ * response time could tell apart as a username-enumeration oracle without a
+ * floor. Each route picks its own floor and jitter; this module holds the
  * delay and the loud warning when a floor is turned off. Twin of the Rust
  * spine's `fuz_auth::timing`.
  *

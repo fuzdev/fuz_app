@@ -41,8 +41,9 @@ time-bounded, revocable role_grant with a `granted_by` field tracking who grante
 
 ## The Keep
 
-The keep is the fortified core — bootstrap state, audit trails, role_grant authority.
-The keeper role controls the keep.
+The keep is the core no web credential reaches: `account_purge` and, as mounted by
+default, the db-admin browser. The keeper role opens it, on a daemon token
+(./security.md §Daemon Token).
 
 **Key property: keeper role_grants come only from bootstrap**
 (`grant_paths: ['bootstrap']`), which needs the filesystem token. Compromising
@@ -50,11 +51,11 @@ the web layer does not compromise the keep. Admin cannot escalate to keeper.
 
 This creates a clean trust boundary:
 
-| Role        | Scope        | Granted how                       | Controls                                   |
-| ----------- | ------------ | --------------------------------- | ------------------------------------------ |
-| **keeper**  | System-level | Bootstrap only (filesystem token) | Role grants, audit, bootstrap recovery     |
-| **admin**   | App-level    | Bootstrap, or web (by admin)      | Users, content, config                     |
-| App-defined | Per-app      | Web (by admin)                    | App-specific (`teacher`, `approved`, etc.) |
+| Role        | Scope        | Granted how                                             | Controls                                              |
+| ----------- | ------------ | ------------------------------------------------------- | ----------------------------------------------------- |
+| **keeper**  | System-level | Bootstrap only (filesystem token)                       | `account_purge` and, by default, the db-admin browser |
+| **admin**   | App-level    | Bootstrap, or web (by admin)                            | Users, role_grants, audit, config                     |
+| App-defined | Per-app      | Web (by admin, a consumer `authorize`, or self-service) | App-specific (`teacher`, `approved`, etc.)            |
 
 Roles are declared at server init via `create_role_registry()`, not stored
 in a DB table; a `role` input is held to the `RoleName` grammar. Builtins
@@ -69,7 +70,7 @@ checking cell relationships, not the role_grant system.
 First-user setup uses a one-shot filesystem token, not first-signup-wins.
 
 ```
-1. Server writes secret_bootstrap_token to a local file
+1. Operator's setup step or deploy recipe writes secret_bootstrap_token to a local file
 2. Operator enters token at /bootstrap
 3. Token consumed (file deleted) — endpoint permanently inactive
 4. Creates: account + actor + keeper and admin role_grants (no expiry, granted_by=null)
@@ -77,7 +78,7 @@ First-user setup uses a one-shot filesystem token, not first-signup-wins.
 
 This avoids the race condition where a network attacker creates the admin account
 before the legitimate operator. The bootstrap role_grants have no expiry because
-they're the root of trust — the recovery mechanism if all other role_grants expire.
+they're the root of trust: no web path grants keeper again.
 
 ## Three Auth Transports
 
@@ -93,8 +94,9 @@ credentials by design:
   cross-process test harness (./security.md §Daemon Token).
 
 **Bearer and daemon tokens are discarded when `Origin` or `Referer` is
-present**, so a token stolen by browser-side code is useless from the browser,
-while bearer tokens from external non-browser traffic are accepted:
+present**, so a token held by browser-side code authenticates no request the
+browser marks (defense in depth: a same-origin `GET` can carry neither), while
+bearer tokens from external non-browser traffic are accepted:
 ./security.md §CSRF Protection ("Browser/CLI split") and
 §External Bearer Auth Is Enabled.
 
@@ -154,7 +156,7 @@ The choices that most affect consumers:
 
 ## Direct grant vs offer flow
 
-fuz_app exposes two paths for creating a role_grant. They're semantically
+fuz_app's two main paths for creating a role_grant are semantically
 distinct — one is an administrative fiat, the other is a consented
 transfer — and the split maps directly onto how recipients learn they
 have a new role.
@@ -192,15 +194,16 @@ grant.
 
 | Path             | How                                | Consent model                 | Typical use                                                     |
 | ---------------- | ---------------------------------- | ----------------------------- | --------------------------------------------------------------- |
-| Direct grant     | `query_create_role_grant`          | None — immediate              | bootstrap, keeper recovery                                      |
+| Direct grant     | `query_create_role_grant`          | None — immediate              | bootstrap, migrations, test fixtures                            |
 | Offer            | `role_grant_offer_create` + accept | Recipient accepts or declines | role_grants the recipient should opt into, classroom membership |
 | Immediate assign | `role_grant_assign`                | None — admin confers directly | unlocking a capability for a known account ("you may now post") |
 
-Both web conferral paths are **admin-only** and run the same
-admin-grantability gate (the role's `RoleSpec.grant_paths` must include
-`'admin'`); holding a role confers no power to hand it out. The split is
-**keeper-path stays direct (internal `query_create_role_grant`); web-path is
-admin-gated, via either the consent offer flow or the immediate assign.** The
+`role_grant_assign` requires a global admin. `role_grant_offer_create` requires
+one by default; a consumer `authorize` may admit other holders for app roles,
+never for a builtin. Both run the admin-grantability gate first (the role's
+`RoleSpec.grant_paths` must include `'admin'`). The opt-in
+`self_service_role_set` lets a caller grant itself an eligible app role.
+**Keeper has no web path** (internal `query_create_role_grant` at bootstrap). The
 admin UI drives `role_grant_offer_create` via RPC (there is no REST
 grant/revoke route); the recipient's UI gets a
 `role_grant_offer_received` WS notification, the admin sees a "pending —

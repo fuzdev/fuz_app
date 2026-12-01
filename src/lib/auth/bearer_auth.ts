@@ -1,10 +1,11 @@
 /**
  * Bearer auth middleware for API token authentication.
  *
- * Bearer tokens are rejected when `Origin` or `Referer` headers are present —
- * browsers must use cookie auth. This reduces attack surface: a stolen token
- * cannot be replayed from a browser context (the browser adds `Origin`
- * automatically). The discard is silent on the wire (anti-enumeration) and
+ * Bearer tokens are discarded when `Origin` or `Referer` headers are present —
+ * browser code is expected to use cookie auth. This reduces attack surface: a
+ * stolen token authenticates no request the browser marks. Defense in depth, not
+ * proof that the caller is no browser (`is_browser_context`). The discard is
+ * silent on the wire (anti-enumeration) and
  * logged at debug, the line the Rust spine logs.
  *
  * Token generation and hashing utilities live in `auth/api_token.ts`.
@@ -38,8 +39,7 @@ import { is_browser_context } from '../http/request_headers.ts';
  * and ensures public actions are not blocked by bad credentials.
  *
  * Discards bearer tokens when an `Origin` or `Referer` header is present —
- * `next()` with no identity, as for a bad token — so browsers must use cookie
- * auth, reducing attack surface.
+ * `next()` with no identity, as for a bad token — reducing attack surface.
  * The token is read by `read_bearer_token`: one `Authorization` line, the
  * scheme in any case (RFC 7235), one space, an `is_api_token_shaped` value. A
  * header that reads no token — sent twice included — soft-fails before the

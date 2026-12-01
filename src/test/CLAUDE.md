@@ -95,7 +95,7 @@ its npm package and link it over the installed one; an `npm install` puts the
 published package back:
 
 ```bash
-(cd ../pglet && deno task build:npm)
+(cd ../pglet && npm run build:npm)
 rm -rf node_modules/@fuzdev/pglet-wasm
 ln -s ../../../pglet/crates/pglet_wasm/pkg-npm node_modules/@fuzdev/pglet-wasm
 ```

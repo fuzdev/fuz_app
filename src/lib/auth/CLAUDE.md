@@ -395,8 +395,9 @@ a mounting surface; protocol specs excluded.
 - **Credential-channel gating** — which specs and routes are session-only,
   and why (`/logout` for forensic fidelity; `/audit/stream` because a
   long-lived admin feed is not handed to a channel the deployment never
-  chose): ../../../docs/security.md §Credential-channel gating. Every gated
-  event records `credential_type` in its metadata.
+  chose): ../../../docs/security.md §Credential-channel gating. The
+  self-service credential-lifecycle and password events record
+  `credential_type` in their metadata.
 - **Rate limits.** Admin specs and the spam-prone surfaces declare
   `rate_limit: 'account'`, which records every invocation whatever its
   outcome (`default_action_account_rate_limit`, keyed per account).

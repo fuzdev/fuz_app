@@ -26,8 +26,9 @@ only one for a few in-process-only assertions. See §Cross-Backend Integration.
 
 Both modes build the `AppSurfaceSpec` in TS from the same builder
 (`create_test_app_surface_spec` or a consumer equivalent). The committed
-`*_attack_surface.json` snapshot is for human review and drift detection
-(`assert_surface_matches_snapshot`); no test reads it at runtime.
+`*_attack_surface.json` snapshot is for human review and drift detection: the
+attack-surface suite compares the built surface with it
+(`assert_surface_matches_snapshot`), and the other suites read the built one.
 
 ## Prerequisites
 
@@ -1404,7 +1405,7 @@ fails the read. A key the event doesn't declare passes, since consumers may
 add fields to builtin events; pass `reject_unknown_audit_metadata_keys: true`
 to the setup to refuse those too.
 
-### TS spine binaries — two JS runtimes
+### TS spine binaries
 
 A consumer's TS backend can be spawned on Node
 (`create_node_testing_adapter`, `testing/cross_backend/testing_server_node.ts`)

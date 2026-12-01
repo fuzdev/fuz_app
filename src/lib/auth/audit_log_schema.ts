@@ -44,7 +44,7 @@ import { NAME_LENGTH_MAX } from './name_schema.ts';
 /**
  * Defense-in-depth audit field — records the credential channel
  * (`session` / `api_token` / `daemon_token`) the request arrived on.
- * Present on events whose specs declare `credential_types: ['session']`
+ * Recorded by the self-service credential-lifecycle and password events
  * so forensics survive a future loosening or bypass of the spec gate.
  * See `docs/security.md` §Credential-channel gating.
  */

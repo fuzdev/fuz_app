@@ -34,9 +34,9 @@ import { PERIODIC_INTERVAL_MS_MAX } from './periodic.ts';
  * is keyed on.
  *
  * - `'ip'` — per-IP rate limiting (login, bootstrap, password change, signup)
- * - `'account'` — per-account rate limiting. On REST auth routes the key is
- *   the submitted identifier (login). On RPC actions (post-auth) the key is
- *   the resolved actor id (`request_context.actor.id`) — separate namespace.
+ * - `'account'` — per-account rate limiting. On login the key is the account id
+ *   when the account exists, the submitted identifier otherwise. On RPC actions
+ *   (post-auth) the key is the account id, on a separate limiter.
  * - `'both'` — both keys.
  */
 export const RateLimitKey = one_of(['ip', 'account', 'both']);
@@ -78,11 +78,10 @@ export interface RateLimiterOptions {
 	 * bounded-size account table).
 	 *
 	 * LRU trade-off: every `check` / `record` call marks the key as
-	 * most-recently-used, so keys under active attack stay fresh and won't
-	 * be evicted. A slow-burn attacker spread across many low-volume keys
-	 * can, however, drop out of the table and reset their budget — set
-	 * `max_keys` high enough to fit the expected legitimate key set and
-	 * this stays theoretical.
+	 * most-recently-used, so a key in steady use stays resident. A key left
+	 * idle while `max_keys` others are touched is evicted and starts over
+	 * with a fresh budget, so set `max_keys` well above the distinct keys a
+	 * window can see.
 	 *
 	 * A number must be a positive safe integer.
 	 */

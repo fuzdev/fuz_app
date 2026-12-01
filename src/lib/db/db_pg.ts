@@ -19,8 +19,8 @@
  * a caller its own bound on the same pool — the audit emitter's pool writes
  * wait `DEFAULT_DB_AUDIT_CHECKOUT_TIMEOUT_MS` (30 s), so a pool saturated
  * enough to shed requests does not also drop the failure rows recording them.
- * A request that awaits its audit row — a failed login does — can therefore
- * wait up to that bound, not the request's. Twin of the Rust
+ * A failure row is a fire-and-forget pool write (`auth/audit_emitter.ts`), so no
+ * request waits on that bound outside `await_pending_effects`. Twin of the Rust
  * `fuz_db::create_pool` / `PoolOptions`.
  *
  * Statically imports only `pg` types; the `pg` runtime is dynamically

@@ -452,7 +452,7 @@ export interface CreateTestAppSurfaceSpecOptions {
  * Used by both in-process and cross-process tests as the schema source —
  * the cross-process-ness lives in the transport + per-test fixture, not
  * here. The on-disk `*_attack_surface.json` snapshot is observability
- * (gen-time drift detection via `assert_surface_matches_snapshot`); the
+ * (drift detection via `assert_surface_matches_snapshot`); the
  * suites consume the spec object this function returns, not the JSON
  * file.
  *
