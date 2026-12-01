@@ -77,7 +77,7 @@ describe_db('actor_lookup and actor_search on fuz_schema', (get_db) => {
 			rpc_endpoints,
 			db: get_db()
 		});
-		// a named actor with a role_grant on a scope, so a non-admin search finds it
+		// a named actor with a role_grant on a scope, so a scoped search finds it
 		const alpha = await test_app.create_account({ username: 'alpha' });
 		await get_db().query(`UPDATE actor SET name = $1 WHERE id = $2`, ['Alpha', alpha.actor.id]);
 		const scope = create_uuid();

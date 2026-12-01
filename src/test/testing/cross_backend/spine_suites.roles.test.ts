@@ -117,8 +117,12 @@ describe('describe_spine_cross_suites suite_roles', () => {
 		assert.deepStrictEqual(seeded_holder_roles(derived), [CELL_EDITOR_ROLE]);
 	});
 
-	test('suite_roles.conferral reaches both conferral suites', () => {
-		for (const name of ['role_grant_offer_lifecycle', 'role_grant_participation'] as const) {
+	test('suite_roles.conferral reaches the conferral suites and actor_search', () => {
+		for (const name of [
+			'actor_search',
+			'role_grant_offer_lifecycle',
+			'role_grant_participation'
+		] as const) {
 			assert.strictEqual(
 				derive(name, { suite_roles: { conferral: ROLE_ADMIN } }).role,
 				ROLE_ADMIN,

@@ -13,14 +13,19 @@
  *   the imperative `describe_actor_lookup_cross_tests`.
  * - **`actor_search` scope gate** — an unbounded search is admin-only: a
  *   non-admin with no `scope_ids` is refused `actor_search_scope_required`
- *   (400), a non-admin naming a scope reaches the search (an unheld scope
- *   answers an empty list, not a refusal — the gate keys on `scope_ids`
- *   being present), and an admin reaches the unbounded search.
+ *   (400), a non-admin naming an unknown scope answers an empty list, not a
+ *   refusal, and an admin reaches the unbounded search. `scope_ids` is bounded.
+ *   That a *populated* scope the caller doesn't hold answers the same empty
+ *   list needs seeded grants, so it is the imperative
+ *   `describe_actor_search_cross_tests`.
  *
  * @module
  */
 
-import { ERROR_ACTOR_SEARCH_SCOPE_REQUIRED } from '#lib/auth/actor_search_action_specs.ts';
+import {
+	ACTOR_SEARCH_SCOPE_IDS_MAX,
+	ERROR_ACTOR_SEARCH_SCOPE_REQUIRED
+} from '#lib/auth/actor_search_action_specs.ts';
 import type { ConformanceCase } from '#lib/testing/cross_backend/conformance_case.ts';
 
 /** A well-formed UUID no role grant is scoped to. */
@@ -40,14 +45,27 @@ export const conformance_actor_cases: ReadonlyArray<ConformanceCase> = [
 		note: 'security.md §Authorization — an unbounded actor search is admin-only'
 	},
 	{
-		name: 'fresh non-admin → actor_search with scope_ids → 200',
+		name: 'fresh non-admin → actor_search with an unknown scope → 200 []',
 		request: {
 			method: 'actor_search',
 			as: 'fresh_non_admin',
 			params: { query: 'a', scope_ids: [NIL_UUID] }
 		},
 		expect: { status: 200, fields: { actors: [] } },
-		note: 'security.md §Authorization — a scoped search needs no admin; an unheld scope matches no actor'
+		note: 'security.md §Authorization — a scoped search needs no admin; an unknown scope matches no actor (a populated foreign one: `describe_actor_search_cross_tests`)'
+	},
+	{
+		name: 'fresh non-admin → actor_search past the scope_ids cap → 400',
+		request: {
+			method: 'actor_search',
+			as: 'fresh_non_admin',
+			params: {
+				query: 'a',
+				scope_ids: Array.from({ length: ACTOR_SEARCH_SCOPE_IDS_MAX + 1 }, () => NIL_UUID)
+			}
+		},
+		expect: { status: 400, error_reason: null },
+		note: 'auth/actor_search_action_specs.ts — `scope_ids` is bounded by `ACTOR_SEARCH_SCOPE_IDS_MAX`'
 	},
 	{
 		name: 'admin → actor_search with no scope_ids → 200',

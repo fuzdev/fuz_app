@@ -1443,15 +1443,15 @@ here never reaches it.
 Each suite reads its own capability flags, so a backend's truthful
 `BackendConfig.capabilities` decides what runs. The role-shaped suites default
 to the spine's own roles — `cell_grant_role`'s `cell_editor`, the
-`participant` `role_grant_offer_lifecycle` offers and
-`role_grant_participation` confers — and take another through `suite_roles`
+`participant` `role_grant_offer_lifecycle` offers,
+`role_grant_participation` confers and `actor_search` assigns in scopes — and take another through `suite_roles`
 (`SpineSuiteRoles`: `cell_grant`, `conferral`), which the call also seeds on
 the holder each needs (set it there, not in `overrides`, which would leave the
 seed on the default). A backend with only the builtin roles passes
 `{cell_grant: ROLE_KEEPER, conferral: ROLE_ADMIN}`: keeper reach is not admin
 reach, so every `cell_grant_role` arm still turns on the grant, while an admin
 views and edits every cell — `describe_cell_grant_role_cross_tests` refuses
-`ROLE_ADMIN` — and the scoped-assign case of `role_grant_participation` and
+`ROLE_ADMIN` — and every `actor_search` case, the scoped-assign case of `role_grant_participation` and
 the scoped-revoke case of `role_grant_offer_notification_ws` skip for a
 builtin, and `sse_round_trip`'s other-role keep case for `ROLE_ADMIN`. fuz_app's own wiring is
 `src/test/cross_backend/spine_suites.cross.test.ts`.
@@ -1596,6 +1596,7 @@ without.
 | --- | --- | --- |
 | `account_lifecycle` | soft delete → undelete, keeper-confirmed purge, the `cannot_delete_keeper` guard, session-only self-delete, a deleted account's credentials refused — and still refused after the undelete, a fresh login working; role grants kept through the delete and conferring again after the undelete, offers made to the account staying superseded (and, on a purge, superseded and audited before the cascade), its unclaimed invites void (a claimed one untouched) — each audit row, the `include_deleted` listing; and, ungated, a password change ending every session and API token of the account while another account's stay live | `account_lifecycle` (all but the password case) |
 | `actor_lookup` | the keeper resolves its own actor in the leak-safe wire shape (the refusals are table rows) | — |
+| `actor_search` | a non-admin reaches only scopes its account holds a grant on: a populated foreign scope answers `[]`, a mixed list its held part, a revoked grant lends nothing, an admin is exempt; skips with a builtin-only conferral role | — |
 | `app_settings` | an anonymous signup reads `open_signup` fresh after `app_settings_update` | — |
 | `body_size` | the 1 MiB body cap: cap+1 → 413 `payload_too_large`, exactly the cap not size-rejected, an over-cap chunked body → 413, no upload racing the close | — |
 | `body_size_smuggling` | raw socket: an oversized `POST` + a pipelined `GET` → at most one response; `Content-Length` beside `Transfer-Encoding` → close (Bun 1.4.4 is the tested floor) | — |

@@ -1,12 +1,11 @@
 /**
  * Tests for `query_actor_search` — case-insensitive prefix search over
- * `actor.name`, optionally filtered by `scope_ids` against active
- * role_grants.
+ * `actor.name`, within a reach.
  *
  * Covers the prefix-only contract (LIKE wildcards in input are escaped),
- * the scope_ids JOIN (active-only role_grants, multi-grant DISTINCT
- * collapse), the empty-result fail-soft posture, and the wire-shape
- * audit (no `account_id` projection).
+ * the `scopes` reach (active-only role_grants, multi-grant DISTINCT
+ * collapse), the `held_scopes` reach over populated scopes, the empty-result
+ * fail-soft posture, and the wire-shape audit (no `account_id` projection).
  *
  * @module
  */
@@ -14,7 +13,7 @@
 import { describe, test, assert } from 'vitest';
 import { Uuid, create_uuid } from '#lib/primitive_schemas.ts';
 
-import { query_actor_search } from '#lib/auth/actor_search_queries.ts';
+import { query_actor_search, type ActorSearchReach } from '#lib/auth/actor_search_queries.ts';
 import { query_create_role_grant } from '#lib/auth/role_grant_queries.ts';
 import { create_test_account_with_actor } from '#lib/testing/db_entities.ts';
 import { query_account_soft_delete, query_actor_soft_delete } from '#lib/auth/account_queries.ts';
@@ -26,6 +25,19 @@ const set_actor_name = async (db: Db, actor_id: Uuid, name: string): Promise<voi
 	await db.query(`UPDATE actor SET name = $1 WHERE id = $2`, [name, actor_id]);
 };
 
+const grant_scope = async (db: Db, actor_id: Uuid, scope_id: Uuid): Promise<void> => {
+	await query_create_role_grant(
+		{ db },
+		{
+			actor_id,
+			role: 'classroom_student',
+			scope_kind: 'classroom',
+			scope_id,
+			granted_by: null
+		}
+	);
+};
+
 describe_db(
 	'actor_search_queries',
 	(get_db) => {
@@ -35,7 +47,10 @@ describe_db(
 				const { actor } = await create_test_account_with_actor(db, { username: 'alice' });
 				await set_actor_name(db, actor.id, 'Alice Anderson');
 
-				const rows = await query_actor_search({ db }, { query: 'ali', limit: 10 });
+				const rows = await query_actor_search(
+					{ db },
+					{ query: 'ali', reach: { kind: 'all' }, limit: 10 }
+				);
 				assert.strictEqual(rows.length, 1);
 				assert.strictEqual(rows[0]!.id, actor.id);
 				assert.strictEqual(rows[0]!.display_name, 'Alice Anderson');
@@ -46,7 +61,10 @@ describe_db(
 				const { actor } = await create_test_account_with_actor(db, { username: 'bob' });
 				await set_actor_name(db, actor.id, 'bob smith');
 
-				const rows = await query_actor_search({ db }, { query: 'BOB', limit: 10 });
+				const rows = await query_actor_search(
+					{ db },
+					{ query: 'BOB', reach: { kind: 'all' }, limit: 10 }
+				);
 				assert.strictEqual(rows.length, 1);
 				assert.strictEqual(rows[0]!.id, actor.id);
 			});
@@ -58,7 +76,10 @@ describe_db(
 				const { actor: b } = await create_test_account_with_actor(db, { username: 'bbb' });
 				await set_actor_name(db, b.id, 'Malice'); // contains "alice" but not prefix
 
-				const rows = await query_actor_search({ db }, { query: 'ali', limit: 10 });
+				const rows = await query_actor_search(
+					{ db },
+					{ query: 'ali', reach: { kind: 'all' }, limit: 10 }
+				);
 				assert.strictEqual(rows.length, 1);
 				assert.strictEqual(rows[0]!.id, a.id);
 			});
@@ -67,7 +88,10 @@ describe_db(
 				const db = get_db();
 				await create_test_account_with_actor(db, { username: 'alice' });
 
-				const rows = await query_actor_search({ db }, { query: 'zzz', limit: 10 });
+				const rows = await query_actor_search(
+					{ db },
+					{ query: 'zzz', reach: { kind: 'all' }, limit: 10 }
+				);
 				assert.deepStrictEqual(rows, []);
 			});
 		});
@@ -81,11 +105,17 @@ describe_db(
 				await set_actor_name(db, b.id, 'axb');
 
 				// "%b" must NOT match arbitrary "_b" — only literal "%b" prefix.
-				const rows = await query_actor_search({ db }, { query: '%b', limit: 10 });
+				const rows = await query_actor_search(
+					{ db },
+					{ query: '%b', reach: { kind: 'all' }, limit: 10 }
+				);
 				assert.strictEqual(rows.length, 0);
 
 				// Searching for the literal "a%" prefix matches "a%b".
-				const literal_rows = await query_actor_search({ db }, { query: 'a%', limit: 10 });
+				const literal_rows = await query_actor_search(
+					{ db },
+					{ query: 'a%', reach: { kind: 'all' }, limit: 10 }
+				);
 				assert.strictEqual(literal_rows.length, 1);
 				assert.strictEqual(literal_rows[0]!.id, a.id);
 			});
@@ -98,11 +128,17 @@ describe_db(
 				await set_actor_name(db, b.id, 'axb');
 
 				// "_b" must NOT match "xb" — only literal "_b" prefix.
-				const rows = await query_actor_search({ db }, { query: '_b', limit: 10 });
+				const rows = await query_actor_search(
+					{ db },
+					{ query: '_b', reach: { kind: 'all' }, limit: 10 }
+				);
 				assert.strictEqual(rows.length, 0);
 
 				// Literal "a_" prefix matches "a_b" only.
-				const literal_rows = await query_actor_search({ db }, { query: 'a_', limit: 10 });
+				const literal_rows = await query_actor_search(
+					{ db },
+					{ query: 'a_', reach: { kind: 'all' }, limit: 10 }
+				);
 				assert.strictEqual(literal_rows.length, 1);
 				assert.strictEqual(literal_rows[0]!.id, a.id);
 			});
@@ -112,7 +148,10 @@ describe_db(
 				const { actor: a } = await create_test_account_with_actor(db, { username: 'aaa' });
 				await set_actor_name(db, a.id, 'a\\b');
 
-				const rows = await query_actor_search({ db }, { query: 'a\\', limit: 10 });
+				const rows = await query_actor_search(
+					{ db },
+					{ query: 'a\\', reach: { kind: 'all' }, limit: 10 }
+				);
 				assert.strictEqual(rows.length, 1);
 				assert.strictEqual(rows[0]!.id, a.id);
 			});
@@ -154,7 +193,7 @@ describe_db(
 					{ db },
 					{
 						query: 'alp',
-						scope_ids: [scope_a],
+						reach: { kind: 'scopes', scope_ids: [scope_a] },
 						limit: 10
 					}
 				);
@@ -183,7 +222,7 @@ describe_db(
 					{ db },
 					{
 						query: 'ali',
-						scope_ids: [scope],
+						reach: { kind: 'scopes', scope_ids: [scope] },
 						limit: 10
 					}
 				);
@@ -214,7 +253,7 @@ describe_db(
 					{ db },
 					{
 						query: 'ali',
-						scope_ids: [scope],
+						reach: { kind: 'scopes', scope_ids: [scope] },
 						limit: 10
 					}
 				);
@@ -244,7 +283,7 @@ describe_db(
 					{ db },
 					{
 						query: 'ali',
-						scope_ids: [scope_a, scope_b],
+						reach: { kind: 'scopes', scope_ids: [scope_a, scope_b] },
 						limit: 10
 					}
 				);
@@ -273,7 +312,7 @@ describe_db(
 				}
 				const rows = await query_actor_search(
 					{ db },
-					{ query: 'scoped match', scope_ids: [scope], limit: 3 }
+					{ query: 'scoped match', reach: { kind: 'scopes', scope_ids: [scope] }, limit: 3 }
 				);
 				assert.strictEqual(rows.length, 3);
 			});
@@ -299,12 +338,95 @@ describe_db(
 					{ db },
 					{
 						query: 'ali',
-						scope_ids: [random_scope],
+						reach: { kind: 'scopes', scope_ids: [random_scope] },
 						limit: 10
 					}
 				);
 				assert.deepStrictEqual(rows, []);
 			});
+		});
+
+		describe('held_scopes reach', () => {
+			// Each scope is populated: an empty foreign one answers no rows with or
+			// without the authority check.
+			const seed = async (db: Db) => {
+				const caller = await create_test_account_with_actor(db, { username: 'caller' });
+				const held = create_uuid();
+				const foreign = create_uuid();
+				const { actor: in_held } = await create_test_account_with_actor(db, { username: 'm1' });
+				await set_actor_name(db, in_held.id, 'member-held');
+				await grant_scope(db, in_held.id, held);
+				const { actor: in_foreign } = await create_test_account_with_actor(db, { username: 'm2' });
+				await set_actor_name(db, in_foreign.id, 'member-foreign');
+				await grant_scope(db, in_foreign.id, foreign);
+				const search = async (scope_ids: Array<Uuid>): Promise<Array<Uuid>> =>
+					(
+						await query_actor_search(
+							{ db },
+							{
+								query: 'member',
+								reach: { kind: 'held_scopes', account_id: caller.account.id, scope_ids },
+								limit: 10
+							}
+						)
+					).map((r) => r.id);
+				return { caller, held, foreign, in_held, search };
+			};
+
+			test('reaches a held scope, not a foreign one, and a mixed list only the held part', async () => {
+				const db = get_db();
+				const { caller, held, foreign, in_held, search } = await seed(db);
+				assert.deepStrictEqual(await search([held, foreign]), [], 'nothing held');
+				assert.deepStrictEqual(await search([]), [], 'no scope is not everyone');
+				await grant_scope(db, caller.actor.id, held);
+				assert.deepStrictEqual(await search([held]), [in_held.id]);
+				assert.deepStrictEqual(await search([foreign]), []);
+				assert.deepStrictEqual(await search([foreign, held]), [in_held.id]);
+			});
+
+			test('a global grant is no scope', async () => {
+				const db = get_db();
+				const { caller, held, search } = await seed(db);
+				await query_create_role_grant(
+					{ db },
+					{ actor_id: caller.actor.id, role: 'classroom_student', granted_by: null }
+				);
+				assert.deepStrictEqual(await search([held]), []);
+			});
+
+			test("any of the account's actors lends reach", async () => {
+				const db = get_db();
+				const { caller, held, in_held, search } = await seed(db);
+				const second = await db.query_one<{ id: Uuid }>(
+					`INSERT INTO actor (account_id, name) VALUES ($1, 'second') RETURNING id`,
+					[caller.account.id]
+				);
+				assert.ok(second);
+				await grant_scope(db, second.id, held);
+				assert.deepStrictEqual(await search([held]), [in_held.id]);
+			});
+
+			for (const [name, sql] of [
+				['revoked', `UPDATE role_grant SET revoked_at = NOW() WHERE actor_id = $1`],
+				[
+					'expired',
+					`UPDATE role_grant SET expires_at = NOW() - INTERVAL '1 day' WHERE actor_id = $1`
+				],
+				['tombstoned', `UPDATE actor SET deleted_at = NOW() WHERE id = $1`],
+				[
+					'deleted-account',
+					`UPDATE account SET deleted_at = NOW() WHERE id = (SELECT account_id FROM actor WHERE id = $1)`
+				]
+			] as const) {
+				test(`a ${name} holder lends no reach`, async () => {
+					const db = get_db();
+					const { caller, held, in_held, search } = await seed(db);
+					await grant_scope(db, caller.actor.id, held);
+					assert.deepStrictEqual(await search([held]), [in_held.id], 'the live control');
+					await db.query(sql, [caller.actor.id]);
+					assert.deepStrictEqual(await search([held]), []);
+				});
+			}
 		});
 
 		describe('tombstones', () => {
@@ -334,12 +456,20 @@ describe_db(
 				assert.ok(await query_actor_soft_delete({ db }, actor_gone.actor.id, null));
 				assert.ok(await query_account_soft_delete({ db }, account_gone.account.id, null));
 
-				for (const scope_ids of [[], [scope]]) {
-					const rows = await query_actor_search({ db }, { query: 'tomb-', scope_ids, limit: 10 });
+				const holder = await create_test_account_with_actor(db, { username: 'other_holder' });
+				await grant_scope(db, holder.actor.id, scope);
+				const scope_ids = [scope];
+				const reaches: Array<ActorSearchReach> = [
+					{ kind: 'all' },
+					{ kind: 'scopes', scope_ids },
+					{ kind: 'held_scopes', account_id: holder.account.id, scope_ids }
+				];
+				for (const reach of reaches) {
+					const rows = await query_actor_search({ db }, { query: 'tomb-', reach, limit: 10 });
 					assert.deepStrictEqual(
 						rows.map((r) => r.id),
 						[live.actor.id],
-						`scope_ids: ${scope_ids.length}`
+						reach.kind
 					);
 				}
 			});
@@ -352,7 +482,10 @@ describe_db(
 					const { actor } = await create_test_account_with_actor(db, { username });
 					await set_actor_name(db, actor.id, username);
 				}
-				const rows = await query_actor_search({ db }, { query: 'ali', limit: 2 });
+				const rows = await query_actor_search(
+					{ db },
+					{ query: 'ali', reach: { kind: 'all' }, limit: 2 }
+				);
 				assert.strictEqual(rows.length, 2);
 			});
 
@@ -363,7 +496,10 @@ describe_db(
 					const { actor } = await create_test_account_with_actor(db, { username });
 					await set_actor_name(db, actor.id, username);
 				}
-				const rows = await query_actor_search({ db }, { query: 'alp', limit: 10 });
+				const rows = await query_actor_search(
+					{ db },
+					{ query: 'alp', reach: { kind: 'all' }, limit: 10 }
+				);
 				const found = rows.map((r) => r.display_name);
 				assert.deepStrictEqual(found, ['alpha-a', 'alpha-b', 'alpha-c']);
 			});
@@ -375,7 +511,10 @@ describe_db(
 				const { actor: b } = await create_test_account_with_actor(db, { username: 'tie_b' });
 				await set_actor_name(db, b.id, 'samename');
 
-				const rows = await query_actor_search({ db }, { query: 'samename', limit: 10 });
+				const rows = await query_actor_search(
+					{ db },
+					{ query: 'samename', reach: { kind: 'all' }, limit: 10 }
+				);
 				assert.strictEqual(rows.length, 2);
 				const actual = rows.map((r) => r.id);
 				const expected = [a.id, b.id].sort();
@@ -388,7 +527,10 @@ describe_db(
 				const db = get_db();
 				const { actor } = await create_test_account_with_actor(db, { username: 'alice' });
 				await set_actor_name(db, actor.id, 'Alice');
-				const rows = await query_actor_search({ db }, { query: 'ali', limit: 10 });
+				const rows = await query_actor_search(
+					{ db },
+					{ query: 'ali', reach: { kind: 'all' }, limit: 10 }
+				);
 				assert.ok(rows[0]);
 				const keys = Object.keys(rows[0]).sort();
 				assert.deepStrictEqual(keys, ['display_name', 'id', 'username']);

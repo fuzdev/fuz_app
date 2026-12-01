@@ -19,6 +19,7 @@ import { create_actor_search_actions } from '#lib/auth/actor_search_actions.ts';
 import {
 	ACTOR_SEARCH_LIMIT_DEFAULT,
 	ACTOR_SEARCH_LIMIT_MAX,
+	ACTOR_SEARCH_SCOPE_IDS_MAX,
 	ERROR_ACTOR_SEARCH_SCOPE_REQUIRED,
 	actor_search_action_spec
 } from '#lib/auth/actor_search_action_specs.ts';
@@ -27,6 +28,7 @@ import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
+import type { Db } from '#lib/db/db.ts';
 import type { RouteSpec } from '#lib/http/route_spec.ts';
 
 import { describe_db } from '../auth_db_default.ts';
@@ -45,6 +47,13 @@ const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
 	})
 ];
 
+const grant_student = async (db: Db, actor_id: Uuid, scope_id: Uuid): Promise<void> => {
+	await query_create_role_grant(
+		{ db },
+		{ actor_id, role: 'classroom_student', scope_kind: 'classroom', scope_id, granted_by: null }
+	);
+};
+
 describe_db('actor_search_actions', (get_db) => {
 	test('ACTOR_SEARCH_LIMIT_MAX regression guard — bumping requires re-deriving the enumeration threat model', () => {
 		assert.strictEqual(ACTOR_SEARCH_LIMIT_MAX, 50);
@@ -55,9 +64,8 @@ describe_db('actor_search_actions', (get_db) => {
 		const test_app = await create_test_app({ session_cookie_name, create_route_specs, db });
 		const caller = await test_app.create_account({ username: 'teacher' });
 		const scope = create_uuid();
-		// Caller's authority to pass this scope_id is the consumer's responsibility —
-		// fuz_app trusts the array as a filter, not an authority claim. This test
-		// only exercises the filter behavior.
+		// Any active grant on the scope lets its holder search it.
+		await grant_student(db, caller.actor.id, scope);
 		const alpha = await test_app.create_account({ username: 'alpha' });
 		await db.query(`UPDATE actor SET name = $1 WHERE id = $2`, ['Alpha', alpha.actor.id]);
 		await query_create_role_grant(
@@ -83,6 +91,51 @@ describe_db('actor_search_actions', (get_db) => {
 		assert.ok(res.ok, JSON.stringify(res));
 		const ids = res.result.actors.map((a) => a.id);
 		assert.deepStrictEqual(ids, [alpha.actor.id]);
+	});
+
+	test('a populated scope the caller holds nothing on answers no rows, for an admin its members', async () => {
+		const db = get_db();
+		const test_app = await create_test_app({ session_cookie_name, create_route_specs, db });
+		const caller = await test_app.create_account({ username: 'outsider' });
+		const admin = await test_app.create_account({ username: 'admin_in', roles: [ROLE_ADMIN] });
+		const member = await test_app.create_account({ username: 'member' });
+		const scope = create_uuid();
+		await grant_student(db, member.actor.id, scope);
+
+		const search = async (headers: Record<string, string>): Promise<Array<Uuid>> => {
+			const res = await rpc_call_for_spec({
+				app: test_app.app,
+				path: RPC_PATH,
+				spec: actor_search_action_spec,
+				params: { query: 'member', scope_ids: [scope] },
+				headers
+			});
+			assert.ok(res.ok, JSON.stringify(res));
+			return res.result.actors.map((a) => a.id);
+		};
+		assert.deepStrictEqual(await search(caller.create_session_headers()), []);
+		assert.deepStrictEqual(await search(admin.create_session_headers()), [member.actor.id]);
+	});
+
+	test('scope_ids is capped at ACTOR_SEARCH_SCOPE_IDS_MAX', async () => {
+		const test_app = await create_test_app({
+			session_cookie_name,
+			create_route_specs,
+			db: get_db()
+		});
+		const caller = await test_app.create_account({ username: 'caller_cap' });
+		const search = (n: number) =>
+			rpc_call_for_spec({
+				app: test_app.app,
+				path: RPC_PATH,
+				spec: actor_search_action_spec,
+				params: { query: 'a', scope_ids: Array.from({ length: n }, () => create_uuid()) },
+				headers: caller.create_session_headers()
+			});
+		assert.ok((await search(ACTOR_SEARCH_SCOPE_IDS_MAX)).ok);
+		const over = await search(ACTOR_SEARCH_SCOPE_IDS_MAX + 1);
+		assert.ok(!over.ok);
+		assert.strictEqual(over.error.code, JSONRPC_ERROR_CODES.invalid_params);
 	});
 
 	test('non-admin caller with empty scope_ids is rejected with actor_search_scope_required', async () => {

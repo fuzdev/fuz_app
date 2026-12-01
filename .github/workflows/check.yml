@@ -72,8 +72,8 @@ jobs:
   # `FUZ_TEST_CROSS_BACKEND=1`). Each spawns the spine test binary on an
   # in-memory database, so the job needs no service.
   #
-  # Not run here: `cross_backend_rust_spine_stub`, `cross_backend_parity` and
-  # `cross_backend_security`. They build and spawn the Rust spine's test binary
+  # Not run here: `cross_backend_rust_spine_stub`, `cross_backend_parity`,
+  # `cross_backend_security` and `cross_backend_timing`. They build and spawn the Rust spine's test binary
   # from the fuz repo's Cargo workspace, each over a `pglet_server` built there
   # (parity over PostgreSQL only, through `FUZ_TEST_POSTGRES_URL`). The fuz
   # repo's nightly `cross-contract` workflow runs them, checking out this

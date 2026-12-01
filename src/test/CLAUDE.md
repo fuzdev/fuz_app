@@ -254,6 +254,7 @@ runs cross-process only:
 | --- | --- |
 | `account_lifecycle` | `auth/account_lifecycle_parity.db.test.ts` (mounts the spine's account routes beside the RPC endpoint, so login and password change run in-process) |
 | `actor_lookup` | `auth/actor_lookup_parity.db.test.ts` |
+| `actor_search` | `auth/actor_search_parity.db.test.ts` |
 | `app_settings` | `auth/app_settings_parity.db.test.ts` |
 | `body_size` | `auth/body_size_parity.db.test.ts` |
 | `cell_crud` | `auth/cell_crud_parity.db.test.ts` |
@@ -449,8 +450,8 @@ version the suites are green on; a bump there is a deliberate re-measure.
 `.github/workflows/cross-canary.yml` runs the Bun leg and the Node-vs-Bun
 differential weekly (and by hand) on the latest Bun release and gates nothing.
 The Rust-backed projects run locally; the fuz repo's nightly `cross-contract`
-workflow also runs `cross_backend_rust_spine_stub`, `cross_backend_parity` and
-`cross_backend_security` against this repo's `main`. `cross_backend_timing`,
+workflow also runs `cross_backend_rust_spine_stub`, `cross_backend_parity`,
+`cross_backend_security` and `cross_backend_timing` against this repo's `main`.
 `cross_backend_swap` and `cross_backend_both_live` run locally only.
 
 The TS binary + the reusable test-server core/adapters it's built on live in

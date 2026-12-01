@@ -112,6 +112,10 @@ import {
 	type ActorLookupCrossTestOptions
 } from './actor_lookup.ts';
 import {
+	describe_actor_search_cross_tests,
+	type ActorSearchCrossTestOptions
+} from './actor_search.ts';
+import {
 	describe_app_settings_cross_tests,
 	type AppSettingsCrossTestOptions
 } from './app_settings.ts';
@@ -308,6 +312,7 @@ import { DB_INVARIANTS_EXCLUDE_ALL, type DbInvariantExclusions } from '../db_inv
 export const SUITE_NAMES = [
 	'account_lifecycle',
 	'actor_lookup',
+	'actor_search',
 	'app_settings',
 	'body_size',
 	'body_size_smuggling',
@@ -455,6 +460,7 @@ const UNEXCLUDABLE_OVERRIDE_KEYS: {
 export interface SuiteOptionsMap {
 	account_lifecycle: AccountLifecycleCrossTestOptions;
 	actor_lookup: ActorLookupCrossTestOptions;
+	actor_search: ActorSearchCrossTestOptions;
 	app_settings: AppSettingsCrossTestOptions;
 	body_size: BodySizeCrossTestOptions;
 	body_size_smuggling: BodySizeSmugglingCrossTestOptions;
@@ -574,12 +580,12 @@ export interface SpineSuiteRoles {
 	readonly cell_grant?: string;
 	/**
 	 * The admin-grantable role `role_grant_offer_lifecycle` offers,
-	 * `role_grant_participation` confers, `role_grant_offer_notification_ws`
-	 * assigns in a scope and revokes, and `sse_round_trip` assigns globally and
-	 * revokes, the audit stream staying open. Default `SPINE_PARTICIPANT_ROLE`;
+	 * `role_grant_participation` confers, `actor_search` assigns in scopes,
+	 * `role_grant_offer_notification_ws` assigns in a scope and revokes, and
+	 * `sse_round_trip` assigns globally and revokes, the audit stream staying open. Default `SPINE_PARTICIPANT_ROLE`;
 	 * `ROLE_ADMIN` serves a backend with only the builtin roles (the scoped
-	 * assign and scoped revoke cases then skip, as a builtin is global-only, and
-	 * so does `sse_round_trip`'s keep case, `admin` being the stream's gate).
+	 * assign, scoped revoke and `actor_search` cases then skip, as a builtin is
+	 * global-only, and so does `sse_round_trip`'s keep case, `admin` being the stream's gate).
 	 */
 	readonly conferral?: string;
 }
@@ -829,6 +835,16 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 	actor_lookup: {
 		derive: (c) => ({ setup_test: c.setup(), rpc_path: c.config.rpc_path }),
 		describe: describe_actor_lookup_cross_tests,
+		transcript: 'http',
+		required: { setup_test: true }
+	},
+	actor_search: {
+		derive: (c) => ({
+			setup_test: c.setup(),
+			rpc_path: c.config.rpc_path,
+			role: c.options.suite_roles?.conferral
+		}),
+		describe: describe_actor_search_cross_tests,
 		transcript: 'http',
 		required: { setup_test: true }
 	},

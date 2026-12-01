@@ -17,30 +17,23 @@
  * (default 1200/15min), and the `ACTOR_SEARCH_LIMIT_MAX` per-call cap
  * bound the enumeration surface this method would otherwise present.
  *
- * The handler additionally requires the caller to be admin when
- * `scope_ids` is empty (the unbounded global-search arm). Non-admin
- * callers must always pass at least one scope_id — the SQL filters
- * actors to those holding a role_grant on one of the supplied scopes, so
- * a non-admin caller is restricted to actors they share a scope with.
- * The admin check is account-grain (any actor on the caller's account
- * holds a global `admin` role_grant), matching the `actor: 'none'` posture.
+ * The handler bounds whose actors a caller can reach:
  *
- * ## Caller-passes-scope_ids design
+ * - **An admin** (account-grain: any active actor on the caller's account
+ *   holds a global `admin` role_grant, matching the `actor: 'none'` posture)
+ *   searches everyone, or the scopes it names.
+ * - **Anyone else** must name at least one scope, and reaches only the named
+ *   scopes on which an active actor of its account holds an active role_grant
+ *   — any role, so every holder on a scope may search that scope. Omitting
+ *   `scope_ids` is refused `actor_search_scope_required`.
  *
- * `scope_ids` is trusted as a filter, not as an authority claim — the
- * SQL filters to actors with role_grants on those scopes regardless of
- * whether the caller has authority over them. Consumers are responsible
- * for pre-filtering `scope_ids` against their own authority before
- * calling. Visiones passes the set of classrooms the teacher teaches,
- * sourced client-side from the teacher's role_grant list; the teacher
- * predicate stays in the visiones layer rather than baked into fuz_app.
+ * `scope_ids` is a filter, never an authority claim: the server checks the
+ * account's own grants in the search's statement, and a consumer pre-filters
+ * only for its UI.
  *
- * Crucially, this does **not** widen the scope-existence oracle: an
- * attacker passing a random scope_id cannot learn "this scope has
- * members matching X" because the join filters to actors holding a
- * role_grant on the scope, and the SQL surfaces neither "did the scope
- * exist" nor "did the scope have non-matching members" — only the
- * matching subset is returned.
+ * A scope the caller doesn't hold is dropped, not refused, so it answers as an
+ * unknown scope does: no rows. For a scope the caller doesn't hold, the method
+ * is no existence or membership oracle.
  *
  * ## Wire shape — info-leak audit
  *
@@ -76,6 +69,7 @@ import { meta } from '@fuzdev/fuz_schema/meta.ts';
 import {
 	array,
 	integer,
+	max_length,
 	max_value,
 	min_value,
 	number,
@@ -108,6 +102,12 @@ export const ACTOR_SEARCH_LIMIT_DEFAULT = 20;
 export const ACTOR_SEARCH_QUERY_LENGTH_MAX = 50;
 
 /**
+ * Hard cap on `scope_ids`. Bounds the per-request work, and the most scopes a
+ * caller can name at once.
+ */
+export const ACTOR_SEARCH_SCOPE_IDS_MAX = 100;
+
+/**
  * Reason: `scope_ids` was empty and the caller is not admin. Distinct from
  * standard `invalid_params` issues so the visiones picker can surface a
  * specific "pick a scope first" message rather than echoing validation issues.
@@ -122,9 +122,8 @@ export const ActorSearchInput = object({
 		}.`,
 		sensitivity: 'personal'
 	}),
-	scope_ids: meta(optional(array(Uuid)), {
-		description:
-			'Restrict results to actors holding a role_grant on any of these scopes. Required (non-empty) for non-admin callers; admin callers may omit or pass empty for unbounded search. Caller is responsible for pre-filtering against their own authority — the SQL filter does not enforce it.'
+	scope_ids: meta(optional(pipe(array(Uuid), max_length(ACTOR_SEARCH_SCOPE_IDS_MAX))), {
+		description: `Restrict results to actors holding an active role_grant on any of these scopes, at most ${ACTOR_SEARCH_SCOPE_IDS_MAX}. Required (non-empty) for non-admin callers, for whom a scope counts only where the caller's account holds an active role_grant itself; admin callers may omit it or pass empty for unbounded search.`
 	}),
 	limit: meta(optional(pipe(number, integer, min_value(1), max_value(ACTOR_SEARCH_LIMIT_MAX))), {
 		description: `Maximum rows to return. Defaults to ${ACTOR_SEARCH_LIMIT_DEFAULT}, hard cap ${
@@ -151,7 +150,7 @@ export const actor_search_action_spec = {
 	async: true,
 	rate_limit: 'account',
 	error_reasons: [ERROR_ACTOR_SEARCH_SCOPE_REQUIRED],
-	description: `Case-insensitive prefix search over actor.name, returning {id, username, display_name?} rows. Authenticated + per-account rate-limited; non-admin callers must pass at least one scope_id. Default limit ${
+	description: `Case-insensitive prefix search over actor.name, returning {id, username, display_name?} rows. Authenticated + per-account rate-limited; non-admin callers must pass at least one scope_id and reach only scopes their account holds an active grant on. Default limit ${
 		ACTOR_SEARCH_LIMIT_DEFAULT
 	}, hard cap ${ACTOR_SEARCH_LIMIT_MAX}.`
 } satisfies RequestResponseActionSpec;

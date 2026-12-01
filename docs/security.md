@@ -1488,12 +1488,14 @@ mask. The per-verb rules are `src/lib/auth/CLAUDE.md` §Cell layer.
 
 **Actor-search scope gate**: an **unbounded global `actor_search` is
 admin-only** (a global `admin` grant on any of the caller's actors). A
-non-admin must pass at least one `scope_id`, and sees only actors holding an
-_active_ grant on one of those scopes; omitting it is refused
-(`invalid_params` / `actor_search_scope_required`), a hard boundary rather
-than a silent empty result. The gate keys on `scope_ids` presence, not
-authority over the scope, so the result cap (`ACTOR_SEARCH_LIMIT_MAX`) and the
-per-account rate limit bound enumeration either way. `actor_lookup` needs no
+non-admin must pass at least one `scope_id` (omitting it is refused,
+`invalid_params` / `actor_search_scope_required`), and a scope counts only when
+an active actor of the caller's account holds an _active_ grant on it. Any role
+does, so every holder on a scope can search it, and sees the actors holding an
+active grant there. A scope the account doesn't hold is dropped silently, so it
+answers as an unknown one does. The result cap (`ACTOR_SEARCH_LIMIT_MAX`), the
+`scope_ids` cap (`ACTOR_SEARCH_SCOPE_IDS_MAX`) and the per-account rate limit
+bound enumeration within a held scope. `actor_lookup` needs no
 gate: it resolves only ids the caller already holds, and its rows omit
 `account_id`, `email`, timestamps and role state.
 

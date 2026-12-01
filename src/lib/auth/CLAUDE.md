@@ -551,7 +551,9 @@ Two opt-in, account-grain, rate-limited pure reads for surfaces that stamp
 actor ids (bylines, grantor labels, pickers): `create_actor_lookup_actions`
 (`actor_lookup({ids})`, batched) and `create_actor_search_actions`
 (`actor_search({query, scope_ids?, limit?})`, prefix). A non-admin search
-must pass `scope_ids` (`ERROR_ACTOR_SEARCH_SCOPE_REQUIRED`). The entry shape
+must pass `scope_ids` (`ERROR_ACTOR_SEARCH_SCOPE_REQUIRED`) and reaches only
+those its account holds an active grant on (`ActorSearchReach`, checked in the
+search's statement). The entry shape
 deliberately omits `account_id`, email, credentials, timestamps and role
 state, and LIKE wildcards in the query are escaped so `%`-inputs can't widen
 a call. Caps and limits are on the spec modules.
