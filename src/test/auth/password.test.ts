@@ -7,13 +7,41 @@
 import { describe, assert, test } from 'vitest';
 import { is } from '@fuzdev/fuz_schema/schema.ts';
 
-import { hash_password, verify_password, verify_dummy } from '#lib/auth/password_argon2.ts';
+import {
+	DUMMY_HASH,
+	hash_password,
+	verify_password,
+	verify_dummy
+} from '#lib/auth/password_argon2.ts';
 import {
 	PASSWORD_LENGTH_MIN,
 	PASSWORD_LENGTH_MAX,
 	Password,
 	PasswordProvided
 } from '#lib/auth/password.ts';
+
+/**
+ * The PHC prefix production hashes carry: algorithm, version and cost, spelled
+ * out rather than read off either constant so a drift of one fails. Twin of the
+ * Rust `PRODUCTION_PREFIX`.
+ */
+const PRODUCTION_PREFIX = '$argon2id$v=19$m=19456,t=2,p=1$';
+
+/** A PHC tail: a 16-byte salt and a 32-byte digest, as unpadded base64. */
+const PHC_TAIL = /^[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$/;
+
+describe('production parameters', () => {
+	test('a hash carries the pinned parameters and lengths', async () => {
+		const hashed = await hash_password('pinned-parameters-Qm4');
+		assert.ok(hashed.startsWith(PRODUCTION_PREFIX), hashed);
+		assert.match(hashed.slice(PRODUCTION_PREFIX.length), PHC_TAIL);
+	});
+
+	test('the dummy hash carries the same, so a lookup miss costs a real verify', () => {
+		assert.ok(DUMMY_HASH.startsWith(PRODUCTION_PREFIX), DUMMY_HASH);
+		assert.match(DUMMY_HASH.slice(PRODUCTION_PREFIX.length), PHC_TAIL);
+	});
+});
 
 describe('hash_password', () => {
 	test('returns an Argon2id hash string', async () => {

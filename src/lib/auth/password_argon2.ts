@@ -35,7 +35,7 @@ const ARGON2_OPTIONS = {
  * bytes). Precomputed, so the first miss costs no hash either. Byte-identical
  * with the Rust `DUMMY_HASH` (`fuz_auth`).
  */
-const DUMMY_HASH =
+export const DUMMY_HASH =
 	'$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
 /**
