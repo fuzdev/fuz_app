@@ -1013,8 +1013,15 @@ closes only connections an endpoint gated on the revoked role
 grants alone, so a scoped revoke closes nothing. An endpoint gated on several
 roles closes on the loss of any of them, whether or not the account still
 holds another; its client reconnects into the gate when it still qualifies.
-Nothing is sent on a socket after its close. A failed revocation (`revoked: false` — the id was wrong, or another
+Nothing is sent on a socket after its close. On the Rust spine the audit
+listener is a role revocation's only closer, its handlers queuing the close for
+every other target. A failed revocation (`revoked: false` — the id was wrong, or another
 account's) closes nothing: it carries a caller-supplied id.
+
+**Work already in flight finishes.** An action past its gate, or a WebSocket
+dispatch under way when the revocation commits, completes on the credential it
+was admitted with. Minting a credential and changing the password are the
+exceptions: each re-reads the caller's under the account's row lock.
 
 **Expired sessions.** One close is not a revocation: the auth cleanup's
 session sweep closes the connections of each expired session it deletes,
@@ -2138,6 +2145,11 @@ should own the app data directory and have no other privileges.
 
 Client IP is resolved from `X-Forwarded-For` before auth and rate limiting:
 
+- The proxy list is always stated: a required option on the TS spine, a required
+  env var on the Rust one, which refuses to boot without it. An empty list is
+  an explicit choice (`[]`, or `,` in the Rust var) and trusts no header
+- Only `X-Forwarded-For` is read; RFC 7239 `Forwarded` is not, so behind a proxy
+  that sends it alone every client keys on that proxy's address
 - Rightmost-first XFF walk — strip known trusted proxy entries (CIDR-aware)
 - A malformed entry (anything but a bare IP: `ip:port`, `[v6]:port`,
   `unknown`, `unix:`) **stops** the walk, and the request keys on the
