@@ -46,6 +46,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { ActingActor, Uuid } from '../primitive_schemas.ts';
+import type {} from '../id_access.ts';
 import type {
 	ActionSpecUnion,
 	RemoteNotificationActionSpec,
@@ -248,14 +249,14 @@ export type RoomOccupancy = Infer<typeof RoomOccupancy>;
 
 /** Input for `room_join`. */
 export const RoomJoinInput = object({
-	room_id: RoomId,
+	room_id: meta(RoomId, { id_access: { kind: 'delegated' } }),
 	/** The member's initial state; omitted, `null` to the room until it sets one. */
 	state: optional(string),
 	/**
 	 * The seat this join takes up again after a reconnect — refused as
 	 * `room_seat_moved` on an exclusive registry when that seat has moved since.
 	 */
-	rejoin_of: optional(MemberId),
+	rejoin_of: meta(optional(MemberId), { id_access: { kind: 'own', grain: 'actor' } }),
 	acting: ActingActor
 });
 export type RoomJoinInput = Infer<typeof RoomJoinInput>;
@@ -306,9 +307,13 @@ export const room_join_action_spec = {
 
 // -- room_leave ---------------------------------------------------------------------
 
-/** Input for `room_leave`, `room_watch`, and `room_unwatch`. */
+/**
+ * Input for `room_leave` and `room_unwatch`, which act on the connection's own
+ * seat or watch. `room_watch` takes `RoomWatchInput`, the same shape with the
+ * room's own access check.
+ */
 export const RoomIdInput = object({
-	room_id: RoomId,
+	room_id: meta(RoomId, { id_access: { kind: 'own', grain: 'connection' } }),
 	acting: ActingActor
 });
 export type RoomIdInput = Infer<typeof RoomIdInput>;
@@ -337,9 +342,9 @@ export const room_leave_action_spec = {
 
 /** Input for `room_send`. */
 export const RoomSendInput = object({
-	room_id: RoomId,
+	room_id: meta(RoomId, { id_access: { kind: 'own', grain: 'connection' } }),
 	/** The addressee's member id, or `null` for every other member of the room. Required. */
-	to: nullable(MemberId),
+	to: meta(nullable(MemberId), { id_access: { kind: 'bound', to: 'room_id' } }),
 	/** The client-encoded payload, at most the registry's `max_payload_bytes` in UTF-8. */
 	payload: string,
 	acting: ActingActor
@@ -369,7 +374,7 @@ export const room_send_action_spec = {
 
 /** Input for `room_state_set`. */
 export const RoomStateSetInput = object({
-	room_id: RoomId,
+	room_id: meta(RoomId, { id_access: { kind: 'own', grain: 'connection' } }),
 	/** The client-encoded state, at most the registry's `max_state_bytes` in UTF-8. */
 	state: string,
 	acting: ActingActor
@@ -401,6 +406,17 @@ export const room_state_set_action_spec = {
 // -- room_watch / room_unwatch ----------------------------------------------------
 
 /**
+ * Input for `room_watch`: `RoomIdInput`'s shape, apart because a watch's room
+ * is checked by the consumer's authorizer (`RoomAuthorize`), where a leave or an unwatch
+ * acts only on the connection's own seat or watch.
+ */
+export const RoomWatchInput = object({
+	room_id: meta(RoomId, { id_access: { kind: 'delegated' } }),
+	acting: ActingActor
+});
+export type RoomWatchInput = Infer<typeof RoomWatchInput>;
+
+/**
  * `room_watch` — see a room's members without joining: answers its occupancy,
  * then the member events. Two phases like a join, and on the per-account
  * rate-limit class; a watch fans out nothing, so the room limiter doesn't
@@ -412,7 +428,7 @@ export const room_watch_action_spec = {
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'required' },
 	side_effects: false,
-	input: RoomIdInput,
+	input: RoomWatchInput,
 	output: RoomOccupancy,
 	async: true,
 	rate_limit: 'account',

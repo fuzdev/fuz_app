@@ -101,7 +101,8 @@ describe('actor_lookup schemas', () => {
 			actor: 'none',
 			roles: [],
 			credential_types: [],
-			rate_limit: 'account'
+			rate_limit: 'account',
+			id_access: { 'ids[]': 'public' }
 		});
 	});
 

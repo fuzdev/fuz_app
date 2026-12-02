@@ -6,7 +6,8 @@
  * `'void'` for a void input (`s.void`) and `'object'`
  * for anything else, auth axes pass through, `roles` / `credential_types` flatten to sorted arrays (absent and
  * empty both → `[]`), `side_effects` passes through, `rate_limit` is always
- * present (`null` when undeclared), and entries sort by `method`. A drift in
+ * present (`null` when undeclared), `id_access` is always present (`{}`
+ * when none is declared, keys in byte order), and entries sort by `method`. A drift in
  * any of these would surface as a spurious cross-impl diff, so they're pinned
  * here in-process.
  *
@@ -16,6 +17,8 @@
 import { describe, test, assert } from 'vitest';
 import { is, object, string, void as fuz_void, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 import { meta } from '@fuzdev/fuz_schema/meta.ts';
+
+import { Uuid } from '#lib/primitive_schemas.ts';
 
 import {
 	ActionManifestEntry,
@@ -59,8 +62,29 @@ describe('action_manifest_entry', () => {
 			actor: 'required',
 			roles: ['admin'],
 			credential_types: [],
-			rate_limit: null
+			rate_limit: null,
+			id_access: {}
 		});
+	});
+
+	test('the id_access column is what the input declares, keys in byte order, always present', () => {
+		const auth: RouteAuth = { account: 'required', actor: 'required' };
+		const input = object({
+			z_id: meta(Uuid, { id_access: { kind: 'manage' } }),
+			a_id: meta(Uuid, { id_access: { kind: 'bound', to: 'z_id' } }),
+			undeclared_id: Uuid
+		});
+		const entry = action_manifest_entry(spec('x', auth, false, undefined, input));
+		assert.deepStrictEqual(entry.id_access, { a_id: 'bound:z_id', z_id: 'manage' });
+		assert.deepStrictEqual(Object.keys(entry.id_access), ['a_id', 'z_id']);
+		assert.deepStrictEqual(
+			action_manifest_entry(spec('v', auth, false, undefined, fuz_void)).id_access,
+			{}
+		);
+		// required, and its values are tokens
+		const { id_access: _omitted, ...without_id_access } = entry;
+		assert.notOk(is(ActionManifestEntry, without_id_access));
+		assert.notOk(is(ActionManifestEntry, { ...entry, id_access: { a_id: 'nope' } }));
 	});
 
 	test('an undeclared rate_limit normalizes to an explicit null, never absent', () => {
@@ -146,6 +170,16 @@ describe('build_action_manifest', () => {
 	});
 });
 
+/** The id-access column each room verb's entry carries. */
+const ROOM_ID_ACCESS: Record<string, Record<string, string>> = {
+	room_join: { rejoin_of: 'own:actor', room_id: 'delegated' },
+	room_leave: { room_id: 'own:connection' },
+	room_send: { room_id: 'own:connection', to: 'bound:room_id' },
+	room_state_set: { room_id: 'own:connection' },
+	room_watch: { room_id: 'delegated' },
+	room_unwatch: { room_id: 'own:connection' }
+};
+
 describe('the transport key', () => {
 	test('a WebSocket-only method says so; every other entry has no `transport` key', () => {
 		const manifest = build_action_manifest(
@@ -160,6 +194,7 @@ describe('the transport key', () => {
 			'account',
 			'actor',
 			'credential_types',
+			'id_access',
 			'input',
 			'method',
 			'rate_limit',
@@ -197,7 +232,8 @@ describe('the transport key', () => {
 				roles: [],
 				credential_types: [],
 				rate_limit: 'rate_limit' in room_spec ? room_spec.rate_limit : null,
-				transport: 'ws'
+				transport: 'ws',
+				id_access: ROOM_ID_ACCESS[room_spec.method]!
 			});
 		}
 		// the room verbs stay off the RPC endpoint

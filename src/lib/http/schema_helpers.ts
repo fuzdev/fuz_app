@@ -391,7 +391,8 @@ export interface SchemaToSurfaceOptions {
 
 /**
  * Convert a `@fuzdev/fuz_schema` schema to its JSON Schema for the surface
- * (`to_json_schema`), with `$schema` and `default` stripped at every depth.
+ * (`to_json_schema`), with `$schema`, `default` and `id_access` stripped from
+ * every node.
  *
  * A value that is no schema throws first (`assert_validation_schema`),
  * naming `options.source`, so a slot that surface generation reads before
@@ -451,20 +452,69 @@ export const schema_to_surface = (schema: AnySchema, options?: SchemaToSurfaceOp
 	return json;
 };
 
+/** The keys stripped from every JSON Schema node the surface writes. */
+const SURFACE_STRIPPED_KEYWORDS: ReadonlySet<string> = new Set(['$schema', 'default', 'id_access']);
+
+/** Keywords whose value is one subschema. */
+const SUBSCHEMA_KEYWORDS: ReadonlySet<string> = new Set([
+	'not',
+	'items',
+	'additionalProperties',
+	'propertyNames',
+	'contains',
+	'if',
+	'then',
+	'else'
+]);
+
+/** Keywords whose value is an array of subschemas. */
+const SUBSCHEMA_ARRAY_KEYWORDS: ReadonlySet<string> = new Set([
+	'anyOf',
+	'oneOf',
+	'allOf',
+	'prefixItems'
+]);
+
+/** Keywords whose value maps names to subschemas — the names are data, never stripped. */
+const SUBSCHEMA_MAP_KEYWORDS: ReadonlySet<string> = new Set([
+	'properties',
+	'patternProperties',
+	'$defs',
+	'definitions',
+	'dependentSchemas'
+]);
+
 /**
- * Recursively strip `$schema` and `default` from a JSON Schema value.
+ * Strip `$schema`, `default` and `id_access` from every node of a JSON Schema
+ * value — the schema nodes only, walked by keyword, so a property named
+ * `default` or `id_access` survives in `properties`, and a `const`, `enum` or
+ * metadata value is copied as written.
  *
- * `$schema` is noise for snapshots. `default` can be non-deterministic
- * when schemas use function defaults (e.g. `with_default_fn(string, () => new Date().toISOString())`),
- * and defaults are runtime behavior, not attack surface structure.
+ * `$schema` is noise for snapshots. `default` can be non-deterministic when
+ * schemas use function defaults (e.g.
+ * `with_default_fn(string, () => new Date().toISOString())`), and defaults
+ * are runtime behavior, not attack surface structure. `id_access`
+ * (`id_access.ts`) is the census's declaration, carried by the action
+ * manifest, not the surface.
  */
-const strip_json_schema_noise = (value: unknown): unknown => {
-	if (typeof value !== 'object' || value === null) return value;
-	if (Array.isArray(value)) return value.map(strip_json_schema_noise);
+const strip_json_schema_noise = (node: unknown): unknown => {
+	if (typeof node !== 'object' || node === null || Array.isArray(node)) return node;
 	const result: Record<string, unknown> = {};
-	for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-		if (k === '$schema' || k === 'default') continue;
-		result[k] = strip_json_schema_noise(v);
+	for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+		if (SURFACE_STRIPPED_KEYWORDS.has(k)) continue;
+		if (SUBSCHEMA_KEYWORDS.has(k)) {
+			result[k] = strip_json_schema_noise(v);
+		} else if (SUBSCHEMA_ARRAY_KEYWORDS.has(k) && Array.isArray(v)) {
+			result[k] = v.map(strip_json_schema_noise);
+		} else if (SUBSCHEMA_MAP_KEYWORDS.has(k) && typeof v === 'object' && v !== null) {
+			const map: Record<string, unknown> = {};
+			for (const [name, sub] of Object.entries(v as Record<string, unknown>)) {
+				map[name] = strip_json_schema_noise(sub);
+			}
+			result[k] = map;
+		} else {
+			result[k] = v;
+		}
 	}
 	return result;
 };

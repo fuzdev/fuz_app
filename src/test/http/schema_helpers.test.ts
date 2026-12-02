@@ -48,6 +48,7 @@ import {
 	schema_to_surface,
 	middleware_applies
 } from '#lib/http/schema_helpers.ts';
+import type {} from '#lib/id_access.ts';
 
 describe('is_null_schema', () => {
 	test('returns true for a fuz_schema literal(null)', () => {
@@ -612,6 +613,40 @@ describe('schema_to_surface', () => {
 				}
 			},
 			required: ['name', 'inner'],
+			additionalProperties: false
+		});
+	});
+
+	test('strips id_access from every node, as the surface carried none before it', () => {
+		const schema = object({
+			thing_id: meta(string, { id_access: { kind: 'view' } }),
+			ids: array(meta(string, { id_access: { kind: 'public' } }))
+		});
+		assert.deepStrictEqual(schema_to_surface(schema, { io: 'input' }), {
+			type: 'object',
+			properties: {
+				thing_id: { type: 'string' },
+				ids: { type: 'array', items: { type: 'string' } }
+			},
+			required: ['thing_id', 'ids'],
+			additionalProperties: false
+		});
+	});
+
+	test('a property named default or id_access survives, and so does a literal value', () => {
+		const schema = object({
+			default: string,
+			id_access: optional(number),
+			mode: literal('default')
+		});
+		assert.deepStrictEqual(schema_to_surface(schema, { io: 'input' }), {
+			type: 'object',
+			properties: {
+				default: { type: 'string' },
+				id_access: { type: 'number' },
+				mode: { type: 'string', const: 'default' }
+			},
+			required: ['default', 'mode'],
 			additionalProperties: false
 		});
 	});

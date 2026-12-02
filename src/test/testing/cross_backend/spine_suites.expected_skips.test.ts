@@ -19,6 +19,8 @@ import {
 import type { ReconstructedBootstrappedBackendHandle } from '#lib/testing/cross_backend/setup.ts';
 import {
 	describe_spine_cross_suites,
+	ID_ACCESS_CENSUS_TEST_NAME,
+	ID_ACCESS_CENSUS_TITLE,
 	RATE_LIMIT_CENSUS_TEST_PATH,
 	SPINE_SUITES_SKIPPED_TITLE,
 	SUITE_NAMES,
@@ -81,7 +83,10 @@ describe('every backdoor skip declared, the excludes declaring themselves', () =
 			...all_backdoor_skips,
 			[RATE_LIMIT_CENSUS_TEST_PATH]: 'the backend mounts no action manifest backdoor'
 		},
-		rate_limit_exemptions: {}
+		rate_limit_exemptions: {},
+		id_access_exemptions: {},
+		id_access_overrides: {},
+		rpc_endpoints: []
 	} as unknown as SpineCrossSuitesOptions);
 
 	test('the skipped suites are gated skips, excludes and backdoor skips alike', (ctx) => {
@@ -98,7 +103,10 @@ describe('a backdoor skip left undeclared', () => {
 	describe_spine_cross_suites(handle, {
 		exclude,
 		expected_skips: rest,
-		rate_limit_exemptions: {}
+		rate_limit_exemptions: {},
+		id_access_exemptions: {},
+		id_access_overrides: {},
+		rpc_endpoints: []
 	} as unknown as SpineCrossSuitesOptions);
 	const check = TestRunner.getCurrentSuite().tasks.at(-1);
 	assert.ok(check?.type === 'test' && check.name === DECLARED_SKIPS_CHECK_NAME);
@@ -127,11 +135,67 @@ describe('rate_limit_exemptions is required', () => {
 	});
 });
 
+describe('the id-access tables are required', () => {
+	test('a call without id_access_exemptions throws, so the id-access census always runs', () => {
+		assert.throws(
+			() =>
+				describe_spine_cross_suites(handle, {
+					exclude,
+					expected_skips: {},
+					rate_limit_exemptions: {},
+					id_access_overrides: {}
+				} as unknown as SpineCrossSuitesOptions),
+			/^describe_spine_cross_suites: id_access_exemptions is required — `\{\}` declares no exemption$/
+		);
+	});
+
+	test('a call without id_access_overrides throws', () => {
+		assert.throws(
+			() =>
+				describe_spine_cross_suites(handle, {
+					exclude,
+					expected_skips: {},
+					rate_limit_exemptions: {},
+					id_access_exemptions: {}
+				} as unknown as SpineCrossSuitesOptions),
+			/^describe_spine_cross_suites: id_access_overrides is required — `\{\}` declares no override$/
+		);
+	});
+});
+
+describe('the id-access census registers over the mounted RPC surface', () => {
+	describe_spine_cross_suites(handle, {
+		exclude,
+		expected_skips: {
+			...all_backdoor_skips,
+			[RATE_LIMIT_CENSUS_TEST_PATH]: 'the backend mounts no action manifest backdoor'
+		},
+		rate_limit_exemptions: {},
+		id_access_exemptions: {},
+		id_access_overrides: {},
+		rpc_endpoints: []
+	} as unknown as SpineCrossSuitesOptions);
+
+	test('as its own describe, one test that runs rather than skips', (ctx) => {
+		const census = ctx.task.suite!.tasks.find((t) => t.name === ID_ACCESS_CENSUS_TITLE);
+		assert.ok(census?.type === 'suite');
+		assert.deepStrictEqual(
+			census.tasks.map((t) => t.name),
+			[ID_ACCESS_CENSUS_TEST_NAME]
+		);
+		assert.notOk(is_gated_skip(census.tasks[0]!));
+		assert.notStrictEqual(census.tasks[0]!.mode, 'skip');
+	});
+});
+
 describe('the rate census on a backend without the manifest backdoor', () => {
 	describe_spine_cross_suites(handle, {
 		exclude,
 		expected_skips: all_backdoor_skips,
-		rate_limit_exemptions: {}
+		rate_limit_exemptions: {},
+		id_access_exemptions: {},
+		id_access_overrides: {},
+		rpc_endpoints: []
 	} as unknown as SpineCrossSuitesOptions);
 	const check = TestRunner.getCurrentSuite().tasks.at(-1);
 	assert.ok(check?.type === 'test' && check.name === DECLARED_SKIPS_CHECK_NAME);
@@ -143,7 +207,10 @@ describe('an empty expected_skips still checks', () => {
 	describe_spine_cross_suites(handle, {
 		exclude,
 		expected_skips: {},
-		rate_limit_exemptions: {}
+		rate_limit_exemptions: {},
+		id_access_exemptions: {},
+		id_access_overrides: {},
+		rpc_endpoints: []
 	} as unknown as SpineCrossSuitesOptions);
 	const check = TestRunner.getCurrentSuite().tasks.at(-1);
 	assert.ok(check?.type === 'test' && check.name === DECLARED_SKIPS_CHECK_NAME);

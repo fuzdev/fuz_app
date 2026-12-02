@@ -41,6 +41,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { ActingActor, Uuid, bounded_string } from '../primitive_schemas.ts';
+import type {} from '../id_access.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 import {
 	ERROR_AUTHENTICATION_REQUIRED,
@@ -150,18 +151,26 @@ const GrantScopePaired = message(check(is_grant_scope_paired), GRANT_SCOPE_PAIRE
  * `role_grant_offer_actor_mismatch`. The audit envelope's `target_actor_id` is
  * stamped from this column on the create / supersede / expire / retract
  * events. Omit (or pass null) for the account-grain default — any actor
- * on `to_account_id` may accept.
+ * on `to_account_id` may accept. Its id access is bound to `to_account_id`,
+ * and it carries one disclosure: a successful offer tells the grantor that
+ * the actor belongs to that account, the link `actor_lookup` and
+ * `actor_search` hide.
  */
 export const RoleGrantOfferCreateInput = pipe(
 	object({
-		to_account_id: meta(Uuid, { description: 'Account id of the recipient.' }),
+		to_account_id: meta(Uuid, {
+			id_access: { kind: 'target' },
+			description: 'Account id of the recipient.'
+		}),
 		to_actor_id: meta(optional(nullable(Uuid)), {
+			id_access: { kind: 'bound', to: 'to_account_id' },
 			description:
 				'Optional actor-grain target on the recipient account. When set, only this actor may accept and the audit envelope carries it on offer-shape events. Must belong to `to_account_id`.'
 		}),
 		role: meta(RoleName, { description: 'Role being offered.' }),
 		scope_kind: GrantScopeKind,
 		scope_id: meta(optional(nullable(Uuid)), {
+			id_access: { kind: 'delegated' },
 			description: 'Scope id for resource-scoped grants (e.g. classroom id). `null` for global.'
 		}),
 		message: meta(
@@ -178,14 +187,20 @@ export type RoleGrantOfferCreateInput = Infer<typeof RoleGrantOfferCreateInput>;
 
 /** Input for `role_grant_offer_accept`, a `@fuzdev/fuz_schema` schema. */
 export const RoleGrantOfferAcceptInput = object({
-	offer_id: meta(Uuid, { description: 'The offer to accept.' }),
+	offer_id: meta(Uuid, {
+		id_access: { kind: 'own', grain: 'account' },
+		description: 'The offer to accept.'
+	}),
 	acting: ActingActor
 });
 export type RoleGrantOfferAcceptInput = Infer<typeof RoleGrantOfferAcceptInput>;
 
 /** Input for `role_grant_offer_decline`, a `@fuzdev/fuz_schema` schema. */
 export const RoleGrantOfferDeclineInput = object({
-	offer_id: meta(Uuid, { description: 'The offer to decline.' }),
+	offer_id: meta(Uuid, {
+		id_access: { kind: 'own', grain: 'account' },
+		description: 'The offer to decline.'
+	}),
 	reason: meta(optional(nullable(bounded_string({ max: ROLE_GRANT_OFFER_MESSAGE_LENGTH_MAX }))), {
 		description: 'Optional free-form reason given on decline.'
 	}),
@@ -195,7 +210,10 @@ export type RoleGrantOfferDeclineInput = Infer<typeof RoleGrantOfferDeclineInput
 
 /** Input for `role_grant_offer_retract`, a `@fuzdev/fuz_schema` schema. */
 export const RoleGrantOfferRetractInput = object({
-	offer_id: meta(Uuid, { description: 'The offer to retract.' }),
+	offer_id: meta(Uuid, {
+		id_access: { kind: 'own', grain: 'actor' },
+		description: 'The offer to retract.'
+	}),
 	acting: ActingActor
 });
 export type RoleGrantOfferRetractInput = Infer<typeof RoleGrantOfferRetractInput>;
@@ -208,6 +226,7 @@ export type RoleGrantOfferRetractInput = Infer<typeof RoleGrantOfferRetractInput
 export const RoleGrantOfferListInput = with_default_fn(
 	object({
 		account_id: meta(optional(nullable(Uuid)), {
+			id_access: { kind: 'self_or_admin' },
 			description: 'Admin-only — list offers for another account. Defaults to the caller.'
 		}),
 		acting: ActingActor
@@ -224,8 +243,14 @@ export type RoleGrantOfferListInput = Infer<typeof RoleGrantOfferListInput>;
  * `account_id` would collapse under multi-actor accounts.
  */
 export const RoleGrantRevokeInput = object({
-	actor_id: meta(Uuid, { description: 'Actor whose role_grant to revoke.' }),
-	role_grant_id: meta(Uuid, { description: 'The role_grant to revoke.' }),
+	actor_id: meta(Uuid, {
+		id_access: { kind: 'admin', gate: 'role' },
+		description: 'Actor whose role_grant to revoke.'
+	}),
+	role_grant_id: meta(Uuid, {
+		id_access: { kind: 'admin', gate: 'role' },
+		description: 'The role_grant to revoke.'
+	}),
 	reason: meta(optional(nullable(bounded_string({ max: ROLE_GRANT_REVOKED_REASON_LENGTH_MAX }))), {
 		description:
 			'Optional free-form reason; stamped on `role_grant.revoked_reason` and surfaced on the revokee WS notification.'
@@ -247,6 +272,7 @@ export const ROLE_GRANT_OFFER_HISTORY_LIMIT_MAX = 500;
 export const RoleGrantOfferHistoryInput = with_default_fn(
 	object({
 		account_id: meta(optional(nullable(Uuid)), {
+			id_access: { kind: 'self_or_admin' },
 			description: 'Admin-only — history for another account. Defaults to the caller.'
 		}),
 		limit: meta(
@@ -313,8 +339,12 @@ export type RoleGrantRevokeOutput = Infer<typeof RoleGrantRevokeOutput>;
  */
 export const RoleGrantAssignInput = pipe(
 	object({
-		to_account_id: meta(Uuid, { description: 'Account id of the grantee.' }),
+		to_account_id: meta(Uuid, {
+			id_access: { kind: 'admin', gate: 'role' },
+			description: 'Account id of the grantee.'
+		}),
 		to_actor_id: meta(optional(nullable(Uuid)), {
+			id_access: { kind: 'admin', gate: 'role' },
 			description:
 				"Optional actor-grain target on the grantee account. When set, must belong to `to_account_id`. Omit to resolve the account's sole active actor — a multi-actor account must name one."
 		}),
@@ -323,6 +353,7 @@ export const RoleGrantAssignInput = pipe(
 		}),
 		scope_kind: GrantScopeKind,
 		scope_id: meta(optional(nullable(Uuid)), {
+			id_access: { kind: 'delegated' },
 			description:
 				'Scope id for resource-scoped grants. `null` for a global role_grant. Builtin roles are global-only.'
 		}),

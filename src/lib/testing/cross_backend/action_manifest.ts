@@ -3,8 +3,8 @@ import '../assert_dev_env.ts';
 /**
  * Cross-impl RPC **action-manifest** introspection — a normalized,
  * JSON-serializable dump of a backend's live RPC method set, one entry per
- * method carrying its input shape, auth shape, side-effect flag, and
- * rate-limit class.
+ * method carrying its input shape, auth shape, side-effect flag, rate-limit
+ * class, and the id access its input fields declare.
  *
  * The sibling of `schema_introspect.ts`'s `SchemaSnapshot`: where that
  * captures the live *database* shape for the schema-parity gate, this
@@ -48,6 +48,7 @@ import {
 	object,
 	one_of,
 	optional,
+	record,
 	string,
 	type Infer,
 	type AnySchema
@@ -55,6 +56,7 @@ import {
 
 import { AuthAxisState, type RouteAuth } from '../../http/auth_shape.ts';
 import { RateLimitKey } from '../../rate_limiter.ts';
+import { id_access_column, IdAccessToken } from '../../id_access.ts';
 import { is_void_schema } from '../../http/schema_helpers.ts';
 import type { RequestResponseActionSpec } from '../../actions/action_spec.ts';
 
@@ -95,7 +97,15 @@ export const ActionManifestEntry = object({
 	 * mount with no WebSocket-only method dumps exactly the keys it always has,
 	 * on both spines (the Rust stub marks its `ws_only` specs the same way).
 	 */
-	transport: optional(literal('ws'))
+	transport: optional(literal('ws')),
+	/**
+	 * The id access the input's fields declare, field path → token
+	 * (`id_access_token`), keys in byte order; `{}` when it declares none.
+	 * Always present. On the TS spine it is derived from the input schema
+	 * (`id_access_column`), on the Rust spine from the spec's declarations.
+	 * An override a mounting passes to the id-access census never enters it.
+	 */
+	id_access: record(IdAccessToken)
 });
 export type ActionManifestEntry = Infer<typeof ActionManifestEntry>;
 
@@ -119,7 +129,8 @@ export type ActionManifestSpec = Pick<
  * Normalize one spec's input shape + auth + side-effects into a manifest
  * entry. Reads the input shape off `is_void_schema(spec.input)`, pulls the
  * four auth axes off `RouteAuth` (the same shape the Rust `AuthSpec` mirrors),
- * and flattens optional `roles` / `credential_types` to sorted arrays.
+ * flattens optional `roles` / `credential_types` to sorted arrays, and reads
+ * the id-access column off the input schema (`id_access_column`).
  *
  * @param spec - the method's spec
  * @param ws_only - whether the method is served on the WebSocket transport
@@ -143,7 +154,8 @@ export const action_manifest_entry = (
 	roles: sorted_strings(spec.auth.roles),
 	credential_types: sorted_strings(spec.auth.credential_types),
 	rate_limit: spec.rate_limit ?? null,
-	...(ws_only && { transport: 'ws' as const })
+	...(ws_only && { transport: 'ws' as const }),
+	id_access: id_access_column(spec.input)
 });
 
 /** Deterministic byte-lexicographic method order — matches the Rust `str::cmp` the stub sorts by. */

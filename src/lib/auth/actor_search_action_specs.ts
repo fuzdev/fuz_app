@@ -79,6 +79,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { Uuid, bounded_string } from '../primitive_schemas.ts';
+import type {} from '../id_access.ts';
 
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 import { ActorLookupEntryJson } from './actor_lookup_action_specs.ts';
@@ -115,6 +116,7 @@ export const ActorSearchInput = object({
 		sensitivity: 'personal'
 	}),
 	scope_ids: meta(optional(pipe(array(Uuid), max_length(ACTOR_SEARCH_SCOPE_IDS_MAX))), {
+		id_access: { kind: 'member' },
 		description: `Narrow results to actors holding an active role_grant on any of these scopes, at most ${ACTOR_SEARCH_SCOPE_IDS_MAX}; an empty list matches no one. Omitted, an admin searches everyone and anyone else every scope their account holds an active role_grant on, the only scopes that count for them.`
 	}),
 	limit: meta(optional(pipe(number, integer, min_value(1), max_value(ACTOR_SEARCH_LIMIT_MAX))), {

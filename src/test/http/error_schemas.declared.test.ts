@@ -331,7 +331,8 @@ const MANIFEST_ENTRY = {
 	actor: 'none',
 	roles: ['admin'],
 	credential_types: [],
-	rate_limit: null
+	rate_limit: null,
+	id_access: {}
 };
 
 /** More valid samples: the definitions' other shapes, the enums, and the action manifest. */
@@ -367,7 +368,15 @@ const SAMPLES: Array<[name: string, schema: AnySchema, samples: ReadonlyArray<un
 	[
 		'ActionManifestEntry',
 		ActionManifestEntry,
-		[MANIFEST_ENTRY, { ...MANIFEST_ENTRY, input: 'object', rate_limit: 'both' }]
+		[
+			MANIFEST_ENTRY,
+			{
+				...MANIFEST_ENTRY,
+				input: 'object',
+				rate_limit: 'both',
+				id_access: { 'principal.actor_id': 'target', to_actor_id: 'bound:to_account_id' }
+			}
+		]
 	],
 	['ActionManifest', ActionManifest, [{ methods: [MANIFEST_ENTRY] }, { methods: [] }]]
 ];

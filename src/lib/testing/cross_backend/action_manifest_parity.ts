@@ -9,8 +9,8 @@ import '../assert_dev_env.ts';
  * reference. After both bootstrap, dump each one's live RPC method set, diff,
  * fail loudly on drift. The diff entries name the specific divergence (a
  * method only one impl mounts, a per-method input-shape, auth-axis,
- * side-effect, or rate-limit-class mismatch) so the error message points at
- * the source.
+ * side-effect, rate-limit-class, or id-access mismatch) so the error message
+ * points at the source.
  *
  * ```ts
  * const manifest_a = await capture_action_manifest(ts_handle);
@@ -19,9 +19,10 @@ import '../assert_dev_env.ts';
  * ```
  *
  * Non-coverage: the manifest captures `{method, input, side_effects, account,
- * actor, roles, credential_types, rate_limit}` — the wire-relevant auth shape
- * plus whether the method takes params at all. It does **not** capture the
- * input/output schemas themselves (the declared-surface wire shape is gated by
+ * actor, roles, credential_types, rate_limit, id_access}` — the wire-relevant
+ * auth shape, whether the method takes params at all, and the id access each
+ * input field declares (a declaration, not the handler's behavior). It does
+ * **not** capture the input/output schemas themselves (the declared-surface wire shape is gated by
  * `rpc_round_trip`) nor the protocol actions `heartbeat` / `cancel` (excluded
  * by construction — see `action_manifest.ts`).
  *
@@ -62,6 +63,12 @@ export type ActionManifestDiff =
 			readonly b: RateLimitKey | null;
 	  }
 	| {
+			readonly kind: 'id_access_differs';
+			readonly method: string;
+			readonly a: Readonly<Record<string, string>>;
+			readonly b: Readonly<Record<string, string>>;
+	  }
+	| {
 			readonly kind: 'auth_field_differs';
 			readonly method: string;
 			readonly field: 'account' | 'actor' | 'roles' | 'credential_types';
@@ -73,12 +80,30 @@ export type ActionManifestDiff =
 const string_lists_equal = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean =>
 	a.length === b.length && a.every((v, i) => v === b[i]);
 
+/** Whether two id-access columns hold the same keys with the same tokens. */
+const id_access_columns_equal = (
+	a: Readonly<Record<string, string>>,
+	b: Readonly<Record<string, string>>
+): boolean => {
+	const a_keys = Object.keys(a);
+	return (
+		a_keys.length === Object.keys(b).length &&
+		a_keys.every((key) => Object.hasOwn(b, key) && a[key] === b[key])
+	);
+};
+
+/** An id-access column as JSON with its keys sorted, so the rendering doesn't depend on key order. */
+const id_access_json = (column: Readonly<Record<string, string>>): string =>
+	JSON.stringify(
+		Object.fromEntries(Object.entries(column).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)))
+	);
+
 /**
  * Structural diff between two manifests — empty array means parity holds.
  *
  * Order is deterministic: methods in sorted order, with each method's
- * input-shape, side-effect, rate-limit, and auth-field sub-diffs grouped
- * together.
+ * input-shape, side-effect, rate-limit, id-access, and auth-field sub-diffs
+ * grouped together.
  */
 export const diff_action_manifests = (
 	a: ActionManifest,
@@ -107,6 +132,9 @@ export const diff_action_manifests = (
 		}
 		if (ea.rate_limit !== eb.rate_limit) {
 			diffs.push({ kind: 'rate_limit_differs', method, a: ea.rate_limit, b: eb.rate_limit });
+		}
+		if (!id_access_columns_equal(ea.id_access, eb.id_access)) {
+			diffs.push({ kind: 'id_access_differs', method, a: ea.id_access, b: eb.id_access });
 		}
 		for (const field of AUTH_SCALAR_FIELDS) {
 			if (ea[field] !== eb[field]) {
@@ -158,6 +186,13 @@ export const format_action_manifest_diffs = (
 					`  ${d.method} rate_limit differs: ${label_a}=${JSON.stringify(d.a)}, ${
 						label_b
 					}=${JSON.stringify(d.b)}`
+				);
+				break;
+			case 'id_access_differs':
+				lines.push(
+					`  ${d.method} id_access differs: ${label_a}=${id_access_json(d.a)}, ${
+						label_b
+					}=${id_access_json(d.b)}`
 				);
 				break;
 			case 'auth_field_differs':

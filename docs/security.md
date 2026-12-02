@@ -1524,6 +1524,31 @@ masks (the cell and conformance cross suites), and
 `cell_actions.authz.db.test.ts` pins the cell mask byte-identical across an
 unviewable cell, a view-but-not-edit cell, and a genuine miss.
 
+**Every id field an action takes declares how its access is checked.** A
+field carrying an id — a uuid, a hash, an API token id, or a string named
+`id`, `ids`, `*_id` or `*_ids` — declares an `id_access` kind on its spec
+(`id_access.ts`): `view`, `edit` or `manage` of the row, `member` of the scope,
+`own` (the caller's account, actor or connection), `self_or_admin`, `admin`,
+`target`, `public`, `bound` to another field, `possession`, or `delegated` to
+a predicate the mounting injects. The id-access census
+(`testing/cross_backend/id_access_census.ts`) holds a backend's specs to it:
+every id field declares one kind or carries an exemption with its reason, a
+`delegated` field is restated by the mounting in an override with its reason
+(`DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES` for the default offer
+predicate), `admin:role` sits only on an admin-gated method (every role
+`admin` or `keeper`, since a role gate admits any of its roles), and a `bound`
+field names another declared field. It runs in-process over the specs and in
+`describe_spine_cross_suites` over the mounted RPC surface (its
+`id_access_exemptions` and `id_access_overrides` options), and the action
+manifest carries each spec's declarations, so the manifest parity gates hold
+the Rust spine's to the TS spine's. WS-only verbs (the room verbs, say) are
+not on the RPC surface the cross call checks; the in-process census covers
+them, and a consumer mounting room verbs restates its own room authorizer's
+kind there. The census guarantees a declaration, not the handler's behavior:
+nothing yet sends a foreign id to check the handler keeps it. Names that aren't
+ids by this rule (`path`, `slug`, `ref`) and ids inside free-form `data` are
+not covered.
+
 **Slot verbs answer by slot, not by child.** An editor of a parent owns its
 item and field lists, not the children they name. `cell_item_move` reaches
 only the slots the forward `cell_item_list` shows the caller, so a slot

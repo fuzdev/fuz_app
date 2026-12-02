@@ -28,6 +28,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { ActingActor, Timestamp, Uuid } from '../primitive_schemas.ts';
+import type {} from '../id_access.ts';
 import { RoleName } from './role_schema.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 
@@ -82,12 +83,13 @@ export type CellGrantLevel = Infer<typeof CellGrantLevel>;
 export const CellGrantPrincipalInput = variant('kind', [
 	object({
 		kind: literal('actor'),
-		actor_id: Uuid
+		actor_id: meta(Uuid, { id_access: { kind: 'target' } })
 	}),
 	object({
 		kind: literal('role'),
 		role: RoleName,
 		scope_id: meta(optional(nullable(Uuid)), {
+			id_access: { kind: 'target' },
 			description: '`null` / omitted = any-scope grant (admits any matching-role role_grant).'
 		})
 	})
@@ -119,7 +121,7 @@ export type GrantJson = Infer<typeof GrantJson>;
  * `granted_by` rather than producing a duplicate row.
  */
 export const CellGrantCreateInput = object({
-	cell_id: meta(Uuid, { description: 'Cell to grant access on.' }),
+	cell_id: meta(Uuid, { id_access: { kind: 'manage' }, description: 'Cell to grant access on.' }),
 	level: meta(CellGrantLevel, { description: 'Grant level: `viewer` or `editor`.' }),
 	principal: meta(CellGrantPrincipalInput, {
 		description: 'Subject of the grant. Discriminated by `kind`.'
@@ -133,8 +135,12 @@ export type CellGrantCreateOutput = Infer<typeof CellGrantCreateOutput>;
 
 // -- cell_grant_revoke ------------------------------------------------------
 
+/**
+ * Input for `cell_grant_revoke`. `grant_id` declares `manage`: manage of the
+ * grant's cell, or the grant's own holder.
+ */
 export const CellGrantRevokeInput = object({
-	grant_id: meta(Uuid, { description: 'Grant to revoke.' }),
+	grant_id: meta(Uuid, { id_access: { kind: 'manage' }, description: 'Grant to revoke.' }),
 	acting: ActingActor
 });
 export type CellGrantRevokeInput = Infer<typeof CellGrantRevokeInput>;
@@ -154,7 +160,7 @@ export type CellGrantRevokeOutput = Infer<typeof CellGrantRevokeOutput>;
 // -- cell_grant_list --------------------------------------------------------
 
 export const CellGrantListInput = object({
-	cell_id: meta(Uuid, { description: 'Cell whose grants to list.' }),
+	cell_id: meta(Uuid, { id_access: { kind: 'manage' }, description: 'Cell whose grants to list.' }),
 	acting: ActingActor
 });
 export type CellGrantListInput = Infer<typeof CellGrantListInput>;

@@ -36,6 +36,7 @@ import {
 	Timestamp,
 	Uuid
 } from '../primitive_schemas.ts';
+import type {} from '../id_access.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 import {
 	all_cell_grant_action_specs,
@@ -400,6 +401,7 @@ export const CellCreateInput = object({
 		description: 'Admin-only named lookup alias. Globally unique on active rows.'
 	}),
 	parent_id: meta(optional(nullable(Uuid)), {
+		id_access: { kind: 'view' },
 		description:
 			'Immediate container — the directory this cell is created in. Omit / null = a root (parentless). The handler resolves `root_id` from it and gates the create through the parent-aware authorizer; `root_id` / `moderation` are handler-derived, never wire input.'
 	}),
@@ -426,7 +428,7 @@ export type CellCreateOutput = Infer<typeof CellCreateOutput>;
  */
 export const CellGetInput = meta(
 	object({
-		id: optional(Uuid),
+		id: meta(optional(Uuid), { id_access: { kind: 'view' } }),
 		path: optional(CellPath),
 		acting: ActingActor
 	}),
@@ -467,7 +469,7 @@ export type CellGetOutput = Infer<typeof CellGetOutput>;
  * `data` cannot flip visibility (`ERROR_CELL_VISIBILITY_MANAGE_ONLY`).
  */
 export const CellUpdateInput = object({
-	cell_id: meta(Uuid, { description: 'Cell to update.' }),
+	cell_id: meta(Uuid, { id_access: { kind: 'edit' }, description: 'Cell to update.' }),
 	data: optional(CellData),
 	visibility: meta(optional(CellVisibility), {
 		description: 'Access-control tag. Top-level column (not in `data`). Manage-tier write.'
@@ -483,7 +485,7 @@ export type CellUpdateOutput = Infer<typeof CellUpdateOutput>;
 // -- cell_delete ------------------------------------------------------------
 
 export const CellDeleteInput = object({
-	cell_id: meta(Uuid, { description: 'Cell to soft-delete.' }),
+	cell_id: meta(Uuid, { id_access: { kind: 'edit' }, description: 'Cell to soft-delete.' }),
 	acting: ActingActor
 });
 export type CellDeleteInput = Infer<typeof CellDeleteInput>;
@@ -515,10 +517,13 @@ export type CellDeleteOutput = Infer<typeof CellDeleteOutput>;
  * (owner is implicit, never appears as a grant principal); we don't
  * reject the combination at the schema layer because SQL emptiness is
  * correct.
+ *
+ * Every id filter declares `view`: it narrows a view-filtered set.
  */
 export const CellListInput = with_default_fn(
 	object({
 		ids: meta(optional(pipe(array(Uuid), max_length(CELL_LIST_LIMIT_MAX))), {
+			id_access: { kind: 'view' },
 			description: 'Batch-fetch by id. Visibility predicate still applies.'
 		}),
 		kind: meta(optional(bounded_string({ max: CELL_KIND_LENGTH_MAX })), {
@@ -529,12 +534,19 @@ export const CellListInput = with_default_fn(
 			description:
 				"Match `cell.visibility = ?`. The SQL-side auth-narrow already filters to public-or-admitted; this is an additional narrowing filter (e.g. `visibility: 'public'` on the discovery feed so authed callers don't see their own private entries mixed in)."
 		}),
-		ref: meta(optional(FactHashSchema), { description: 'Match cells referencing this fact hash.' }),
-		created_by: meta(optional(Uuid), { description: 'Filter to a specific creator.' }),
+		ref: meta(optional(FactHashSchema), {
+			id_access: { kind: 'view' },
+			description: 'Match cells referencing this fact hash.'
+		}),
+		created_by: meta(optional(Uuid), {
+			id_access: { kind: 'view' },
+			description: 'Filter to a specific creator.'
+		}),
 		path_prefix: meta(optional(CellPath), {
 			description: 'Match cells whose path starts with this.'
 		}),
 		root_id: meta(optional(Uuid), {
+			id_access: { kind: 'view' },
 			description:
 				'Scope to a directory subtree by governing root (`cell.root_id = ?`) — the feed + mod-queue key.'
 		}),
@@ -572,7 +584,7 @@ export type CellListOutput = Infer<typeof CellListOutput>;
  * fields are stamped into `data`.
  */
 export const CellCloneInput = object({
-	source_id: meta(Uuid, { description: 'Cell to clone.' }),
+	source_id: meta(Uuid, { id_access: { kind: 'view' }, description: 'Cell to clone.' }),
 	deep: meta(optional(boolean), {
 		description: 'Recurse into `items[]` (depth=1 — clones direct children only). Default false.'
 	}),
@@ -615,10 +627,11 @@ export type CellModerationDecision = Infer<typeof CellModerationDecision>;
  * it but isn't a root manager (the author lands here); 400 `cell_not_pending`
  * when a root manager names a transition the contribution's state doesn't
  * allow — approving one that is not pending, or rejecting one already rejected
- * or never moderated.
+ * or never moderated. `cell_id` declares `view`, the access on the input; the
+ * manage check is on the derived root.
  */
 export const CellModerateInput = object({
-	cell_id: meta(Uuid, { description: 'Contribution to moderate.' }),
+	cell_id: meta(Uuid, { id_access: { kind: 'view' }, description: 'Contribution to moderate.' }),
 	moderation: meta(CellModerationDecision, {
 		description: 'Terminal decision: `approved` (publishes, visibility → public) or `rejected`.'
 	}),
@@ -637,10 +650,11 @@ export type CellModerateOutput = Infer<typeof CellModerateOutput>;
  * 403 `ERROR_CELL_POLICY_MANAGE_ONLY` when they can but don't manage it (an
  * editor grant included), 400 `ERROR_CELL_POLICY_ROOT_ONLY` on a cell with a
  * parent, then the mounted authorizer's validation of a non-null policy
- * (`ERROR_CELL_POLICY_UNSUPPORTED` when none can).
+ * (`ERROR_CELL_POLICY_UNSUPPORTED` when none can). `cell_id` declares
+ * `manage`, answered view-then-manage (403 past the view mask).
  */
 export const CellPolicySetInput = object({
-	cell_id: meta(Uuid, { description: 'Root whose policy to set.' }),
+	cell_id: meta(Uuid, { id_access: { kind: 'manage' }, description: 'Root whose policy to set.' }),
 	policy: meta(nullable(CellPolicy), {
 		description: 'The new policy (a JSON object), or `null` to clear it.'
 	}),

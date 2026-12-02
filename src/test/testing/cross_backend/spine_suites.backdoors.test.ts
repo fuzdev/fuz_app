@@ -74,7 +74,10 @@ describe('a backend declaring only the shared backdoors', () => {
 				'no such backdoor here'
 			]).concat([[RATE_LIMIT_CENSUS_TEST_PATH, 'no action manifest backdoor here']])
 		),
-		rate_limit_exemptions: {}
+		rate_limit_exemptions: {},
+		id_access_exemptions: {},
+		id_access_overrides: {},
+		rpc_endpoints: []
 	} as unknown as SpineCrossSuitesOptions);
 
 	test('skips each suite needing an undeclared backdoor, naming it', (ctx) => {

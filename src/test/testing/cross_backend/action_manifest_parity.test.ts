@@ -30,6 +30,7 @@ const entry = (overrides: Partial<ActionManifestEntry> = {}): ActionManifestEntr
 	roles: [],
 	credential_types: [],
 	rate_limit: null,
+	id_access: {},
 	...overrides
 });
 
@@ -185,6 +186,46 @@ describe('diff_action_manifests', () => {
 	});
 });
 
+describe('id_access_differs', () => {
+	test('a missing key, an extra key, or a different token is one diff', () => {
+		const a = { cell_id: 'manage', 'principal.actor_id': 'target' };
+		for (const b of [
+			{ cell_id: 'manage' },
+			{ ...a, extra_id: 'view' },
+			{ ...a, cell_id: 'view' }
+		]) {
+			assert.deepStrictEqual(
+				diff_action_manifests(
+					manifest(entry({ method: 'cell_grant_create', id_access: a })),
+					manifest(entry({ method: 'cell_grant_create', id_access: b }))
+				),
+				[{ kind: 'id_access_differs', method: 'cell_grant_create', a, b }]
+			);
+		}
+	});
+
+	test('key order is no difference', () => {
+		assert.deepStrictEqual(
+			diff_action_manifests(
+				manifest(entry({ id_access: { a_id: 'view', b_id: 'edit' } })),
+				manifest(entry({ id_access: { b_id: 'edit', a_id: 'view' } }))
+			),
+			[]
+		);
+	});
+
+	test('it follows rate_limit_differs and precedes the auth fields', () => {
+		const diffs = diff_action_manifests(
+			manifest(entry({ rate_limit: 'ip', id_access: { x_id: 'view' }, account: 'none' })),
+			manifest(entry({ rate_limit: null, id_access: {}, account: 'required' }))
+		);
+		assert.deepStrictEqual(
+			diffs.map((d) => d.kind),
+			['rate_limit_differs', 'id_access_differs', 'auth_field_differs']
+		);
+	});
+});
+
 describe('format_action_manifest_diffs', () => {
 	test('empty diffs render an empty string', () => {
 		assert.strictEqual(format_action_manifest_diffs([]), '');
@@ -215,6 +256,24 @@ describe('format_action_manifest_diffs', () => {
 		assert.match(rendered, /peer\/ping rate_limit differs/);
 		assert.match(rendered, /ts="ip"/);
 		assert.match(rendered, /rust=null/);
+	});
+
+	test('id_access drift renders each side as JSON with sorted keys', () => {
+		const rendered = format_action_manifest_diffs(
+			[
+				{
+					kind: 'id_access_differs',
+					method: 'm',
+					a: { z_id: 'view', a_id: 'edit' },
+					b: {}
+				}
+			],
+			{ a: 'ts', b: 'rust' }
+		);
+		assert.strictEqual(
+			rendered,
+			'  m id_access differs: ts={"a_id":"edit","z_id":"view"}, rust={}'
+		);
 	});
 
 	test('renders a representative drift mix', () => {

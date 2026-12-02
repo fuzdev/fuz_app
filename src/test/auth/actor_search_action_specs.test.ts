@@ -113,7 +113,8 @@ describe('actor_search schemas', () => {
 			actor: 'none',
 			roles: [],
 			credential_types: [],
-			rate_limit: 'account'
+			rate_limit: 'account',
+			id_access: { 'scope_ids[]': 'member' }
 		});
 	});
 

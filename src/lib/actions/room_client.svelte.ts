@@ -121,6 +121,7 @@ import {
 	type RoomEvictReason,
 	type RoomId,
 	type RoomIdInput,
+	type RoomWatchInput,
 	type RoomJoinInput,
 	type RoomLeftReason,
 	type RoomMember,
@@ -145,7 +146,7 @@ export interface RoomRpc {
 	room_leave: (input: RoomIdInput) => Promise<RoomRpcResult<RoomLeaveOutput>>;
 	room_send: (input: RoomSendInput) => Promise<RoomRpcResult<null>>;
 	room_state_set: (input: RoomStateSetInput) => Promise<RoomRpcResult<RoomStateSetOutput>>;
-	room_watch: (input: RoomIdInput) => Promise<RoomRpcResult<RoomOccupancy>>;
+	room_watch: (input: RoomWatchInput) => Promise<RoomRpcResult<RoomOccupancy>>;
 	room_unwatch: (input: RoomIdInput) => Promise<RoomRpcResult<RoomUnwatchOutput>>;
 	/**
 	 * The open connection — a value that changes each time the socket opens,

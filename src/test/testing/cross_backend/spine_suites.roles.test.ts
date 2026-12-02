@@ -82,6 +82,8 @@ const derive = (
 			describe_spine_cross_suites(handle, {
 				expected_skips: {},
 				rate_limit_exemptions: {},
+				id_access_exemptions: {},
+				id_access_overrides: {},
 				...options,
 				exclude: Object.fromEntries(
 					SUITE_NAMES.filter((n) => n !== name && !(n in UNEXCLUDABLE_SPINE_SUITES)).map((n) => [

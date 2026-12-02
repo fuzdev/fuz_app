@@ -28,6 +28,7 @@ import {
 } from '@fuzdev/fuz_util/fractional_index.ts';
 
 import { ActingActor, bounded_string, Timestamp, Uuid } from '../primitive_schemas.ts';
+import type {} from '../id_access.ts';
 import { CellRelationListLimit } from './cell_relation_list_limit.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 
@@ -92,8 +93,8 @@ export type ItemJson = Infer<typeof ItemJson>;
  * position)` unique violation; client refreshes bracket and retries.
  */
 export const CellItemInsertInput = object({
-	parent_id: meta(Uuid, { description: 'Cell to insert into.' }),
-	child_id: meta(Uuid, { description: 'Cell to insert as a child.' }),
+	parent_id: meta(Uuid, { id_access: { kind: 'edit' }, description: 'Cell to insert into.' }),
+	child_id: meta(Uuid, { id_access: { kind: 'view' }, description: 'Cell to insert as a child.' }),
 	position: meta(CellItemPosition, {
 		description: 'Fractional-indexing key. Client-computed via `fractional_index_between`.'
 	}),
@@ -111,7 +112,7 @@ export type CellItemInsertOutput = Infer<typeof CellItemInsertOutput>;
  * moves are a future extension).
  */
 export const CellItemMoveInput = object({
-	parent_id: meta(Uuid, { description: 'Parent cell.' }),
+	parent_id: meta(Uuid, { id_access: { kind: 'edit' }, description: 'Parent cell.' }),
 	position: meta(CellItemPosition, { description: 'Current position of the row to move.' }),
 	new_position: meta(CellItemPosition, { description: 'New fractional-indexing key.' }),
 	acting: ActingActor
@@ -125,7 +126,7 @@ export type CellItemMoveOutput = Infer<typeof CellItemMoveOutput>;
 
 /** Input for `cell_item_delete`. Idempotent on the slot key. */
 export const CellItemDeleteInput = object({
-	parent_id: meta(Uuid, { description: 'Parent cell.' }),
+	parent_id: meta(Uuid, { id_access: { kind: 'edit' }, description: 'Parent cell.' }),
 	position: meta(CellItemPosition, { description: 'Slot to delete.' }),
 	acting: ActingActor
 });
@@ -156,9 +157,11 @@ export type CellItemDeleteOutput = Infer<typeof CellItemDeleteOutput>;
 export const CellItemListInput = meta(
 	object({
 		parent_id: meta(optional(Uuid), {
+			id_access: { kind: 'view' },
 			description: 'List forward items whose parent is this cell.'
 		}),
 		child_id: meta(optional(Uuid), {
+			id_access: { kind: 'view' },
 			description: 'List reverse parents whose child is this cell.'
 		}),
 		position_after: meta(optional(CellItemPosition), {

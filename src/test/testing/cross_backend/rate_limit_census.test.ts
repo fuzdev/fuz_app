@@ -55,6 +55,7 @@ const entry = (
 	roles: [],
 	credential_types: [],
 	rate_limit: null,
+	id_access: {},
 	...overrides
 });
 

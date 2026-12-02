@@ -31,6 +31,7 @@ import { assert } from 'vitest';
 
 import { inject_backend_handle } from '#lib/testing/cross_backend/provided_context.ts';
 import { describe_spine_cross_suites } from '#lib/testing/cross_backend/spine_suites.ts';
+import { DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES } from '#lib/testing/cross_backend/id_access_census.ts';
 
 import { CROSS_PROJECT_RESOURCES } from './cross_backend_projects.ts';
 import { create_spine_cross_suites_options } from './spine_cross_suites_options.ts';
@@ -85,6 +86,11 @@ describe_spine_cross_suites(handle, {
 	expected_skips,
 	// the spine's own exemptions are inherited (`SPINE_RATE_LIMIT_EXEMPTIONS`)
 	rate_limit_exemptions: {},
+	// the spine's own id-access exemptions are inherited (`SPINE_ID_ACCESS_EXEMPTIONS`)
+	id_access_exemptions: {},
+	// the RPC mounts' only `delegated` fields are the offer predicate's; the
+	// room verbs, WS-only, are on neither RPC mount
+	id_access_overrides: DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES,
 	// exactly what `standard_auth` leaves uncovered on every spine, so a
 	// dropped record or one covered code swapped for another fails; a code the
 	// suite comes to cover leaves this list, and a newly declared one is driven

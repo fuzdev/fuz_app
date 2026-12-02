@@ -37,6 +37,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { ActingActor, Timestamp, Uuid } from '../primitive_schemas.ts';
+import type {} from '../id_access.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 import { AuditEventTypeName, AuditOutcome } from './audit_log_schema.ts';
 
@@ -83,7 +84,10 @@ export const CELL_AUDIT_LIST_LIMIT_MAX = 200;
  * tier sees the same 400 an owner does.
  */
 export const CellAuditListInput = object({
-	cell_id: meta(Uuid, { description: 'Cell whose audit trail to fetch.' }),
+	cell_id: meta(Uuid, {
+		id_access: { kind: 'manage' },
+		description: 'Cell whose audit trail to fetch.'
+	}),
 	seq_before: meta(optional(pipe(number, safe_integer, min_value(1))), {
 		description:
 			'Exclusive cursor: return only events with `seq` below this. Page on with the last event of the previous page.'

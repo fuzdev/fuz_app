@@ -455,12 +455,13 @@ per-method auth shape.
 - `cross_backend/action_manifest.ts` — `ActionManifest` / `ActionManifestEntry`
   fuz_schema schema (the `_testing_action_manifest` wire validator) + `build_action_manifest(specs)`,
   which normalizes each spec to `{method, input, side_effects, account, actor, roles,
-  credential_types, rate_limit}` (`input` is `'void'` for an `s.void` input, by
+  credential_types, rate_limit, id_access}` (`input` is `'void'` for an `s.void` input, by
   `is_void_schema`, else `'object'` — the Rust
   `InputShape`; auth axes pass through; `roles` /
   `credential_types` flatten to sorted arrays; `rate_limit` is the declared
   class or an explicit `null`, so a missing key reads as drift rather than a
-  default), plus `transport: 'ws'` on a method served on the WebSocket
+  default; `id_access` is the input's declared column, field path → token,
+  `{}` when none, `id_access_column`), plus `transport: 'ws'` on a method served on the WebSocket
   endpoint alone (`build_action_manifest(specs, ws_only_specs)` — the room
   verbs; the Rust stub's `ws_only` specs) and no `transport` key on every other,
   so a mount with no WebSocket-only domain method dumps the entries it always
@@ -474,7 +475,7 @@ per-method auth shape.
   `format_action_manifest_diffs` / `assert_action_manifests_equal` (twin of
   `schema_parity.ts`) — asserts exact method-set + per-method input-shape and
   auth-shape parity. `ActionManifestDiff` kinds: `method_only_in`, `input_differs`, `side_effects_differ`,
-  `rate_limit_differs`, `auth_field_differs`.
+  `rate_limit_differs`, `id_access_differs`, `auth_field_differs`.
 - `cross_backend/setup.ts` `capture_action_manifest(handle)` — dumps a backend's
   manifest over the daemon-token `_testing_action_manifest` channel (twin of
   `capture_schema_snapshot`).
@@ -1355,7 +1356,7 @@ suites' shared options minus their in-process-only knobs
 One call that runs every shipped single-backend cross suite against one
 spawned backend: `describe_spine_cross_suites(handle, {surface_source,
 session_cookie_name, rpc_endpoints, live_rpc_endpoints?, roles?, setup?, exclude?,
-exclude_cases?, expected_skips, rate_limit_exemptions, overrides?, suite_roles?, ws_required_roles?, rpc_success_fixtures?,
+exclude_cases?, expected_skips, rate_limit_exemptions, id_access_exemptions, id_access_overrides, overrides?, suite_roles?, ws_required_roles?, rpc_success_fixtures?,
 rpc_skip_methods?, rpc_input_overrides?, rpc_max_body_bytes?, ws_max_message_bytes?})`.
 `live_rpc_endpoints` is the backend's whole live mount; given, `rpc_adversarial`
 also walks the methods it keeps off the declared surface. `rpc_input_overrides`
@@ -1444,6 +1445,27 @@ here never reaches it.
   `expected_skips` must name. fuz_app's own spine mount is held to the spine
   table in-process (`src/test/testing/cross_backend/rate_limit_census.test.ts`);
   the Rust spine keeps an identical table.
+- **`id_access_exemptions`** / **`id_access_overrides`** — required (`{}`
+  declares none): `{['method.field']: reason}` for the id fields of the
+  backend's mounted RPC specs that declare no `id_access`, and
+  `{['method.field']: {access, reason}}` restating a field's kind for this
+  mounting — every `delegated` spine field it mounts needs one
+  (`DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES` for the default offer
+  predicate). The call registers the id-access census
+  (`id_access_census.ts`: `check_id_access_census`, the throwing
+  `assert_id_access_census`) as `ID_ACCESS_CENSUS_TITLE` >
+  `ID_ACCESS_CENSUS_TEST_NAME`, over the request-response specs of
+  `rpc_endpoints` and `live_rpc_endpoints` (each method once); it reads no
+  live backend, so it never skips. It fails on an
+  undeclared, conflicting or misplaced declaration (a non-id field, `acting`),
+  `admin:role` on a method that isn't admin-gated (at least one role, every
+  one `admin` or `keeper`) or `admin:field` on one that is, a `bound` field naming no
+  declared non-`bound` field, a `delegated` field with no override, and a
+  stale, reasonless, malformed or redundant table entry; the line texts are
+  the module's. `_testing_*` and protocol methods are out of scope. The
+  spine's own registries are held to it in-process with the reference
+  mount's overrides (`src/test/testing/cross_backend/id_access_census.test.ts`);
+  the Rust spine checks its own declarations with the shared lines.
 - **`overrides`** — `SuiteOverrides`: per suite a `Partial` of its options, or a function of the derived options returning one (`SuiteOverride`), shallow-merged over the derived ones — a role list, an `xfail`, `ws: undefined` to drop optional socket cases. Every option a suite requires must survive the merge non-empty, or the call throws naming suite and key. The unexcludable suites take only what `check_unexcludable_override` allows, so an option added later is refused until classified.
 - **Inputs the handle doesn't carry.** The declared surface is a required
   option. Paths and roles that name the reference spines' mounts (the

@@ -26,6 +26,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { bounded_string, Timestamp } from '../primitive_schemas.ts';
+import type {} from '../id_access.ts';
 import { TokenScopeInput } from './token_scope.ts';
 import { TokenLifetimeInput } from './token_lifetime.ts';
 
@@ -59,7 +60,10 @@ export type SessionListOutput = Infer<typeof SessionListOutput>;
  * `session_id` is the blake3 hash.
  */
 export const SessionRevokeInput = object({
-	session_id: meta(SessionId, { description: 'Session id (blake3 hash) to revoke.' })
+	session_id: meta(SessionId, {
+		id_access: { kind: 'own', grain: 'account' },
+		description: 'Session id (blake3 hash) to revoke.'
+	})
 });
 export type SessionRevokeInput = Infer<typeof SessionRevokeInput>;
 
@@ -171,6 +175,7 @@ export type TokenListOutput = Infer<typeof TokenListOutput>;
 /** Input for `account_token_revoke`, a `@fuzdev/fuz_schema` schema. */
 export const TokenRevokeInput = object({
 	token_id: meta(ApiTokenId, {
+		id_access: { kind: 'own', grain: 'account' },
 		description: 'Public API token id (e.g. `tok_<12 chars>`).'
 	})
 });

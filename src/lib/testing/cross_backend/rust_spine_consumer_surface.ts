@@ -71,7 +71,9 @@ export interface RustSpineConsumerRpcEndpointsOptions {
 	 * Domain methods kept off the declared surface — ones the spec-derived
 	 * suites can't drive (an input whose `check` the generic body generator
 	 * can't satisfy). They stay mounted on the backend; this only leaves them
-	 * out of what the suites enumerate.
+	 * out of what the suites enumerate. An excluded method stays mounted but
+	 * leaves `rpc_endpoints`, so the cross id-access census skips it unless
+	 * `live_rpc_endpoints` carries it.
 	 */
 	readonly exclude_methods?: ReadonlyArray<string>;
 	/** The RPC endpoint's path. Default `SPINE_RPC_PATH`. */

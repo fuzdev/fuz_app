@@ -49,6 +49,17 @@ import '../assert_dev_env.ts';
  *   `SPINE_RATE_LIMIT_EXEMPTIONS`; on a backend not declaring the backdoor it
  *   is a gated skip, so `expected_skips` must name it
  *   (`RATE_LIMIT_CENSUS_TEST_PATH`).
+ * - `id_access_exemptions` / `id_access_overrides` are the backend's tables
+ *   for the id-access census: the id fields of its own specs that declare no
+ *   `id_access`, each with its reason, and the kinds its injected predicates
+ *   give `delegated` (or otherwise restated) fields, each with its reason.
+ *   Required — `{}` declares none. A census test (`assert_id_access_census`)
+ *   reads the specs of the mounted RPC surface (`rpc_endpoints` and
+ *   `live_rpc_endpoints`), never the live backend, so it never skips; the live
+ *   column is the action-manifest parity gates'. WS-only verbs (the room
+ *   verbs, say) are not on the RPC surface this call checks; the in-process
+ *   census covers them, and a consumer mounting room verbs restates its own
+ *   room authorizer's kind there.
  * - `overrides` replaces a suite's derived options, field by field (a shallow
  *   merge over what the handle gives) — a role list the backend's WS upgrade
  *   requires, an `xfail` for a tracked divergence, a narrower capability set.
@@ -141,6 +152,8 @@ import {
 	test_skip_gated
 } from './declared_skips.ts';
 import { assert_rate_limit_census, SPINE_RATE_LIMIT_EXEMPTIONS } from './rate_limit_census.ts';
+import { assert_id_access_census, SPINE_ID_ACCESS_EXEMPTIONS } from './id_access_census.ts';
+import type { IdAccessOverride } from '../../id_access.ts';
 import {
 	describe_capability_mounts_cross_tests,
 	resolve_capability_mounts_target,
@@ -661,6 +674,23 @@ export interface SpineCrossSuitesOptions {
 	 * here and on a stale entry (`rate_limit_census.ts`).
 	 */
 	readonly rate_limit_exemptions: Readonly<Record<string, string>>;
+	/**
+	 * The backend's own id-access exemptions — `method.field` → non-empty
+	 * reason, for each id field of its mounted RPC specs (`rpc_endpoints` and
+	 * `live_rpc_endpoints`) that declares no `id_access`; `{}` when it has none. The spine's own
+	 * (`SPINE_ID_ACCESS_EXEMPTIONS`) are inherited, so list only yours
+	 * (`id_access_census.ts`).
+	 */
+	readonly id_access_exemptions: Readonly<Record<string, string>>;
+	/**
+	 * The backend's id-access overrides — `method.field` → `{access, reason}`,
+	 * the concrete kind its injected predicate gives a field (every
+	 * `delegated` spine field it mounts needs one); `{}` when it has none. A
+	 * mounting keeping the default offer predicate passes
+	 * `DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES`. Census-side only: the
+	 * manifest keeps what the spec declares.
+	 */
+	readonly id_access_overrides: Readonly<Record<string, IdAccessOverride>>;
 	/** Per-suite option overrides, a shallow merge over what the handle gives. */
 	readonly overrides?: SuiteOverrides;
 	/** The roles the role-shaped suites use, when the backend lacks the spine's own. */
@@ -1987,20 +2017,30 @@ export interface SpineSuiteRegistration {
 	 * registered after the suites and ahead of the closing skip check.
 	 */
 	readonly rate_limit_exemptions?: Readonly<Record<string, string>>;
+	/**
+	 * Given, the id-access census runs over the mounted RPC surface's specs with
+	 * these tables (`describe_spine_cross_suites`' `id_access_exemptions` and
+	 * `id_access_overrides`), registered after the rate census.
+	 */
+	readonly id_access?: {
+		readonly exemptions: Readonly<Record<string, string>>;
+		readonly overrides: Readonly<Record<string, IdAccessOverride>>;
+	};
 }
 
 /**
  * `register_spine_suites`' options: `describe_spine_cross_suites`' with
  * `expected_skips` optional, since a runner over a subset of the suites
  * (fuz_app's transcript differential) holds the gated skips itself. Given,
- * they are checked as the one call checks them. It runs no rate census, so
- * takes no `rate_limit_exemptions`.
+ * they are checked as the one call checks them. It runs no rate or id-access
+ * census, so takes no `rate_limit_exemptions`, `id_access_exemptions` or
+ * `id_access_overrides`.
  *
  * @internal Used by fuz_app's transcript differential — not stable API.
  */
 export type SpineSuiteRegistrationOptions = Omit<
 	SpineCrossSuitesOptions,
-	'expected_skips' | 'rate_limit_exemptions'
+	'expected_skips' | 'rate_limit_exemptions' | 'id_access_exemptions' | 'id_access_overrides'
 > & {
 	readonly expected_skips?: Readonly<Record<string, string>>;
 };
@@ -2080,6 +2120,9 @@ export const register_spine_suites = (
 	if (registration.rate_limit_exemptions !== undefined) {
 		describe_rate_limit_census(handle, registration.rate_limit_exemptions);
 	}
+	if (registration.id_access !== undefined) {
+		describe_id_access_census(options, registration.id_access);
+	}
 	if (skipped.length > 0) {
 		describe(SPINE_SUITES_SKIPPED_TITLE, () => {
 			for (const [name, reason] of skipped) test_skip_gated(`${name}: ${reason}`, () => {});
@@ -2140,13 +2183,31 @@ export const describe_spine_cross_suites = (
 			'describe_spine_cross_suites: expected_skips is required — `{}` declares no gated skip'
 		);
 	}
-	const { rate_limit_exemptions, ...registration_options } = options;
+	const {
+		rate_limit_exemptions,
+		id_access_exemptions,
+		id_access_overrides,
+		...registration_options
+	} = options;
 	if ((rate_limit_exemptions as unknown) === undefined) {
 		throw new Error(
 			'describe_spine_cross_suites: rate_limit_exemptions is required — `{}` declares no exemption'
 		);
 	}
-	register_spine_suites(handle, registration_options, { rate_limit_exemptions });
+	if ((id_access_exemptions as unknown) === undefined) {
+		throw new Error(
+			'describe_spine_cross_suites: id_access_exemptions is required — `{}` declares no exemption'
+		);
+	}
+	if ((id_access_overrides as unknown) === undefined) {
+		throw new Error(
+			'describe_spine_cross_suites: id_access_overrides is required — `{}` declares no override'
+		);
+	}
+	register_spine_suites(handle, registration_options, {
+		rate_limit_exemptions,
+		id_access: { exemptions: id_access_exemptions, overrides: id_access_overrides }
+	});
 };
 
 /** The `describe` holding the rate census `describe_spine_cross_suites` registers. */
@@ -2183,6 +2244,49 @@ const describe_rate_limit_census = (
 			assert_rate_limit_census(manifest, {
 				exemptions,
 				inherited_exemptions: SPINE_RATE_LIMIT_EXEMPTIONS
+			});
+		});
+	});
+};
+
+/** The `describe` holding the id-access census `describe_spine_cross_suites` registers. */
+export const ID_ACCESS_CENSUS_TITLE = 'id access census';
+
+/** The id-access census test's name. */
+export const ID_ACCESS_CENSUS_TEST_NAME =
+	'every id field the mounted RPC surface takes declares its access, or an exemption gives its reason';
+
+/**
+ * Register the id-access census over the request-response specs of the
+ * mounted RPC surface: `rpc_endpoints`, then `live_rpc_endpoints`, each
+ * method once (the declared spec wins). It reads no live backend, so it
+ * never skips.
+ */
+const describe_id_access_census = (
+	options: SpineSuiteRegistrationOptions,
+	tables: NonNullable<SpineSuiteRegistration['id_access']>
+): void => {
+	describe(ID_ACCESS_CENSUS_TITLE, () => {
+		test(ID_ACCESS_CENSUS_TEST_NAME, () => {
+			const endpoints = [
+				...resolve_rpc_endpoints_for_setup(options.rpc_endpoints, options.session_cookie_name),
+				...(options.live_rpc_endpoints
+					? resolve_rpc_endpoints_for_setup(options.live_rpc_endpoints, options.session_cookie_name)
+					: [])
+			];
+			const seen: Set<string> = new Set();
+			const specs = endpoints.flatMap((endpoint) =>
+				endpoint.actions.flatMap((action) => {
+					const { spec } = action;
+					if (spec.kind !== 'request_response' || seen.has(spec.method)) return [];
+					seen.add(spec.method);
+					return [spec];
+				})
+			);
+			assert_id_access_census(specs, {
+				exemptions: tables.exemptions,
+				overrides: tables.overrides,
+				inherited_exemptions: SPINE_ID_ACCESS_EXEMPTIONS
 			});
 		});
 	});

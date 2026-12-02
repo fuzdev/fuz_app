@@ -26,6 +26,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { ActingActor, Timestamp, Uuid } from '../primitive_schemas.ts';
+import type {} from '../id_access.ts';
 import { CellRelationListLimit } from './cell_relation_list_limit.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 
@@ -62,11 +63,11 @@ export type FieldJson = Infer<typeof FieldJson>;
  * the same input updates `target_id` and bumps `created_at`.
  */
 export const CellFieldSetInput = object({
-	source_id: meta(Uuid, { description: 'Cell whose field to set.' }),
+	source_id: meta(Uuid, { id_access: { kind: 'edit' }, description: 'Cell whose field to set.' }),
 	name: meta(CellFieldName, {
 		description: 'Field name. snake_case identifier; max 64 chars.'
 	}),
-	target_id: meta(Uuid, { description: 'Cell the field points at.' }),
+	target_id: meta(Uuid, { id_access: { kind: 'view' }, description: 'Cell the field points at.' }),
 	acting: ActingActor
 });
 export type CellFieldSetInput = Infer<typeof CellFieldSetInput>;
@@ -81,7 +82,10 @@ export type CellFieldSetOutput = Infer<typeof CellFieldSetOutput>;
  * returned even when no row matched.
  */
 export const CellFieldDeleteInput = object({
-	source_id: meta(Uuid, { description: 'Cell whose field to delete.' }),
+	source_id: meta(Uuid, {
+		id_access: { kind: 'edit' },
+		description: 'Cell whose field to delete.'
+	}),
 	name: meta(CellFieldName, { description: 'Field name to delete.' }),
 	acting: ActingActor
 });
@@ -111,9 +115,11 @@ export type CellFieldDeleteOutput = Infer<typeof CellFieldDeleteOutput>;
 export const CellFieldListInput = meta(
 	object({
 		source_id: meta(optional(Uuid), {
+			id_access: { kind: 'view' },
 			description: 'List forward fields whose source is this cell.'
 		}),
 		target_id: meta(optional(Uuid), {
+			id_access: { kind: 'view' },
 			description: 'List reverse upfields whose target is this cell.'
 		}),
 		name_after: meta(optional(CellFieldName), {

@@ -97,7 +97,8 @@ describe('account_token_revoke schemas', () => {
 			actor: 'none',
 			roles: [],
 			credential_types: ['session'],
-			rate_limit: 'account'
+			rate_limit: 'account',
+			id_access: { token_id: 'own:account' }
 		});
 	});
 

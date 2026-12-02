@@ -35,6 +35,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { ActingActor, Email, Username, Uuid } from '../primitive_schemas.ts';
+import type {} from '../id_access.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 import { ROLE_ADMIN, ROLE_KEEPER, RoleName } from './role_schema.ts';
 import { CREDENTIAL_TYPE_DAEMON_TOKEN } from './credential_type_schema.ts';
@@ -143,7 +144,10 @@ export type AdminSessionListOutput = Infer<typeof AdminSessionListOutput>;
 
 /** Input for `admin_session_revoke_all`, a `@fuzdev/fuz_schema` schema. */
 export const AdminSessionRevokeAllInput = object({
-	account_id: meta(Uuid, { description: 'Account whose sessions to revoke.' }),
+	account_id: meta(Uuid, {
+		id_access: { kind: 'admin', gate: 'role' },
+		description: 'Account whose sessions to revoke.'
+	}),
 	acting: ActingActor
 });
 export type AdminSessionRevokeAllInput = Infer<typeof AdminSessionRevokeAllInput>;
@@ -157,7 +161,10 @@ export type AdminSessionRevokeAllOutput = Infer<typeof AdminSessionRevokeAllOutp
 
 /** Input for `admin_token_revoke_all`, a `@fuzdev/fuz_schema` schema. */
 export const AdminTokenRevokeAllInput = object({
-	account_id: meta(Uuid, { description: 'Account whose API tokens to revoke.' }),
+	account_id: meta(Uuid, {
+		id_access: { kind: 'admin', gate: 'role' },
+		description: 'Account whose API tokens to revoke.'
+	}),
 	acting: ActingActor
 });
 export type AdminTokenRevokeAllInput = Infer<typeof AdminTokenRevokeAllInput>;
@@ -186,6 +193,7 @@ export const AuditLogListInput = with_default_fn(
 			invalid_reason: ERROR_OUTCOME_INVALID
 		}),
 		account_id: meta(optional(nullable(Uuid)), {
+			id_access: { kind: 'admin', gate: 'role' },
 			description: 'Filter by account id — matches the actor or the target account.'
 		}),
 		limit: page_limit(
@@ -276,7 +284,10 @@ export type InviteListOutput = Infer<typeof InviteListOutput>;
 
 /** Input for `invite_delete`, a `@fuzdev/fuz_schema` schema. */
 export const InviteDeleteInput = object({
-	invite_id: meta(Uuid, { description: 'Invite to delete. Must be unclaimed.' }),
+	invite_id: meta(Uuid, {
+		id_access: { kind: 'admin', gate: 'role' },
+		description: 'Invite to delete. Must be unclaimed.'
+	}),
 	acting: ActingActor
 });
 export type InviteDeleteInput = Infer<typeof InviteDeleteInput>;
@@ -355,6 +366,7 @@ export const ERROR_CANNOT_DELETE_LAST_ADMIN = 'cannot_delete_last_admin' as cons
 export const AccountDeleteInput = with_default_fn(
 	object({
 		account_id: meta(optional(nullable(Uuid)), {
+			id_access: { kind: 'self_or_admin' },
 			description: 'Account to soft-delete. Omit for self-delete; another account requires admin.'
 		}),
 		acting: ActingActor
@@ -375,7 +387,10 @@ export type AccountDeleteOutput = Infer<typeof AccountDeleteOutput>;
  * `@fuzdev/fuz_schema` schema. Keeper-only.
  */
 export const AccountPurgeInput = object({
-	account_id: meta(Uuid, { description: 'Account to hard-purge.' }),
+	account_id: meta(Uuid, {
+		id_access: { kind: 'admin', gate: 'role' },
+		description: 'Account to hard-purge.'
+	}),
 	confirm: meta(optional(boolean), {
 		description: 'Must be `true` — fail-loud guard against an accidental irreversible purge.'
 	}),
@@ -398,7 +413,10 @@ export type AccountPurgeOutput = Infer<typeof AccountPurgeOutput>;
  * acting on another account.
  */
 export const AccountUndeleteInput = object({
-	account_id: meta(Uuid, { description: 'Soft-deleted account to reactivate.' }),
+	account_id: meta(Uuid, {
+		id_access: { kind: 'admin', gate: 'role' },
+		description: 'Soft-deleted account to reactivate.'
+	}),
 	acting: ActingActor
 });
 export type AccountUndeleteInput = Infer<typeof AccountUndeleteInput>;

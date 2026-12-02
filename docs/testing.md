@@ -1237,6 +1237,7 @@ export default create_cross_backend_global_setup({
 import { ROLE_ADMIN } from '@fuzdev/fuz_app/auth/role_schema.ts';
 import { inject_backend_handle } from '@fuzdev/fuz_app/testing/cross_backend/provided_context.ts';
 import { describe_spine_cross_suites } from '@fuzdev/fuz_app/testing/cross_backend/spine_suites.ts';
+import { DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES } from '@fuzdev/fuz_app/testing/cross_backend/id_access_census.ts';
 
 const handle = inject_backend_handle();
 
@@ -1257,6 +1258,12 @@ describe_spine_cross_suites(handle, {
 	rate_limit_exemptions: {
 		my_job_cancel: 'single-account daemon: the keeper is the only caller'
 	},
+	// required: your own specs' id fields that declare no `id_access`, each
+	// with its reason (the spine's are inherited)
+	id_access_exemptions: {},
+	// required: the kind your mounting's predicates give each `delegated`
+	// field; the default offer predicate's are exported
+	id_access_overrides: DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES,
 	// the WS upgrade requires admin: the suites' socket accounts hold it, and
 	// revoking it closes the socket
 	ws_required_roles: [ROLE_ADMIN]

@@ -151,7 +151,8 @@ describe('self_service_role_set schemas', () => {
 			actor: 'required',
 			roles: [],
 			credential_types: ['session'],
-			rate_limit: 'account'
+			rate_limit: 'account',
+			id_access: {}
 		});
 	});
 

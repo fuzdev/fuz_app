@@ -61,6 +61,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { Uuid } from '../primitive_schemas.ts';
+import type {} from '../id_access.ts';
 
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 
@@ -84,6 +85,7 @@ export type ActorLookupEntryJson = Infer<typeof ActorLookupEntryJson>;
 /** Input for `actor_lookup`, a `@fuzdev/fuz_schema` schema. */
 export const ActorLookupInput = object({
 	ids: meta(pipe(array(Uuid), min_length(1), max_length(ACTOR_LOOKUP_IDS_MAX)), {
+		id_access: { kind: 'public' },
 		description: `Actor ids to resolve. Capped at ${
 			ACTOR_LOOKUP_IDS_MAX
 		}; unknown ids are silently absent from the response.`
