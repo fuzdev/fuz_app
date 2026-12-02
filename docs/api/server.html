@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/DGWDGHf_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Ps7GoRyz.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.49Ph9Ui5.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.BljJV0WC.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.BazPrnk7.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.7JI5npZT.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/pg0D3VT_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BYMpAOEn.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CdZ8kYh_.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/BKIAojRg.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.CPXhBHrT.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/BPWm4Umn.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.D4DycbgG.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BKFGZtr7.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BkOGAUkd.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -97,10 +97,11 @@
 answers.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Route handlers and the RPC dispatcher map their own throws
 (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="module-link chip " href="/docs/api/http/route_spec.ts"><!--[0--><!--[-1-->http/route_spec.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->, <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="module-link chip " href="/docs/api/actions/perform_action.ts"><!--[0--><!--[-1-->actions/perform_action.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->); what reaches here is a
 throw from middleware — above all the credential legs, whose failed read
-ends the request rather than reading as anonymous. Two answers:<!--]--><!--]--><!----></p><!--]--><!--[9--><!--[-1--><ul><!--[--><!--[10--><li><!--[--><!--[2-->a failed pool checkout (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/db/db_checkout_error.ts#DbCheckoutError"><!--[0--><!--[-1-->DbCheckoutError<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->) is the database unavailable:
+ends the request rather than reading as anonymous. Two answers:<!--]--><!--]--><!----></p><!--]--><!--[9--><!--[-1--><ul><!--[--><!--[10--><li><!--[--><!--[2-->a failed pool checkout or a timed-out statement (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/db/pg_error.ts#is_db_unavailable_error"><!--[0--><!--[-1-->is_db_unavailable_error<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->)
+is the database unavailable:
 503 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->{"error": "service_unavailable"}<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, the Rust spine's
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fuz_http::db_unavailable_response<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> (and its <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->CredentialReadFault<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> of the
-checkout kind);<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[2-->anything else is Hono's default error handler, reproduced byte for byte —
+unavailable kind);<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[2-->anything else is Hono's default error handler, reproduced byte for byte —
 an <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->HTTPException<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->'s own response, else 500 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->text/plain; charset=UTF-8<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->Internal Server Error<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, the body the Rust <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->CredentialReadFault<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> of the
 query kind answers with.<!--]--><!--]--><!----></li><!--]--><!--]--><!----></ul><!--]--><!--]--><!--]--><!--]--><!----></div><!----><!--]--></li><li><h3><!--[0--><a class="module-link chip " href="/docs/api/server/app_server_context.ts"><!--[-1-->server/app_server_context.ts<!--]--></a><!--]--><!----></h3> <!--[-1--><!--]--><!----> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->The context threaded to route / RPC / WS endpoint factories.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Lives in its own module — separate from <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="module-link chip " href="/docs/api/server/app_server.ts"><!--[0--><!--[-1-->server/app_server.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> — so it can
@@ -331,16 +332,16 @@ the same fixture corpus.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!---
 			
 			<script>
 				{
-					__sveltekit_8rqhbc = {
+					__sveltekit_uvembs = {
 						base: "",
-						version: "1a6238a1aca77056956ad98ceae1f0902392e59c"
+						version: "f42d20fab34ac68db087d9ae8d3c465b5191dea0"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.Don10HnE.js").then(async (kit) => {
-						kit.init(__sveltekit_8rqhbc);
-						const app = await import("/_app/immutable/entry/app.49Ph9Ui5.js");
+						kit.init(__sveltekit_uvembs);
+						const app = await import("/_app/immutable/entry/app.BazPrnk7.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],

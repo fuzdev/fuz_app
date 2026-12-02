@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/DGWDGHf_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Ps7GoRyz.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.49Ph9Ui5.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.BljJV0WC.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.BazPrnk7.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.7JI5npZT.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/pg0D3VT_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BYMpAOEn.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CdZ8kYh_.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/BKIAojRg.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.CPXhBHrT.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/BPWm4Umn.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.D4DycbgG.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BKFGZtr7.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BkOGAUkd.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -204,7 +204,7 @@ or a new client's connect — gives up after <!--]--><!--[3--><!--[0--><!--[--><
 (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->connectionTimeoutMillis<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->; default <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/db/db_pg.ts#DEFAULT_DB_CHECKOUT_TIMEOUT_MS"><!--[0--><!--[-1-->DEFAULT_DB_CHECKOUT_TIMEOUT_MS<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->, 5 s)
 and throws a <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/db/db_checkout_error.ts#DbCheckoutError"><!--[0--><!--[-1-->DbCheckoutError<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="module-link chip " href="/docs/api/db/db_checkout_error.ts"><!--[0--><!--[-1-->db/db_checkout_error.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->), which every
 request surface answers with a 503. A query that fails on a client already
-checked out throws the driver's error as before (a 500). Per-statement
+checked out throws the driver's error (a 500, but for a timed-out statement). Per-statement
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->pool.query<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> and each transaction's <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->pool.connect()<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> both check out through
 the pool's <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->connect<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, so both are bounded. The wait and the connect are
 bounded one by one, so a checkout that waits and is then handed a slot to
@@ -212,9 +212,22 @@ connect in can take about twice the bound. <!--]--><!--[3--><!--[0--><!--[--><!-
 a caller its own bound on the same pool — the audit emitter's pool writes
 wait <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/db/db_pg.ts#DEFAULT_DB_AUDIT_CHECKOUT_TIMEOUT_MS"><!--[0--><!--[-1-->DEFAULT_DB_AUDIT_CHECKOUT_TIMEOUT_MS<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> (30 s), so a pool saturated
 enough to shed requests does not also drop the failure rows recording them.
-A request that awaits its audit row — a failed login does — can therefore
-wait up to that bound, not the request's. Twin of the Rust
-<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fuz_db::create_pool<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> / <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->PoolOptions<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Statically imports only <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->pg<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> types; the <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->pg<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> runtime is dynamically
+A failure row is a fire-and-forget pool write (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="module-link chip " href="/docs/api/auth/audit_emitter.ts"><!--[0--><!--[-1-->auth/audit_emitter.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->), so no
+request waits on that bound outside <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->await_pending_effects<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->. Twin of the Rust
+<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fuz_db::create_pool<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> / <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->PoolOptions<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->.<!--]--><!--]--><!----></p><!--]--><!--[14--><!----><h2 id="session-timeouts"><!--[--><!--[2-->Session timeouts<!--]--><!--]--><!----></h2><!----><!--]--><!--[8--><p><!--[--><!--[2-->Every connection a <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/db/db_pg.ts#create_pg_pool"><!--[0--><!--[-1-->create_pg_pool<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> pool opens sets its <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->session_timeouts<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> at
+startup: a statement that runs too long or waits too long for a lock fails
+(<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->57014<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->55P03<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->), and a transaction left idle too long is ended by the
+server, which closes its connection. They are set at startup rather than with
+a <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->SET<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, so they are what a <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->RESET<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> returns to, and here rather than on the
+role, so <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->psql<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> and <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->pg_dump<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> run unbounded; a CLI over a pool is bounded
+as a server is. A pooler that refuses unknown startup parameters (PgBouncer's
+default) refuses the connection. A request surface answers the first two with a
+503 (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/db/pg_error.ts#is_db_unavailable_error"><!--[0--><!--[-1-->is_db_unavailable_error<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->); an idle transaction's end reaches the caller
+as a closed connection (or its <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->25P03<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, when the process was too busy to hear
+the close first), a 500. The migration runner exempts
+its transactions (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="module-link chip " href="/docs/api/db/migrate.ts"><!--[0--><!--[-1-->db/migrate.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->). A URL that sets one is refused, since pg
+lets a URL's parameter override the code's. Twin of the Rust
+<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fuz_db::SessionTimeouts<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Statically imports only <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->pg<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> types; the <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->pg<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> runtime is dynamically
 imported where needed — by callers (e.g., <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/db/create_db.ts#create_db"><!--[0--><!--[-1-->create_db<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->) that construct the
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->Pool<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, and by <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/db/db_pg.ts#register_pg_type_parsers"><!--[0--><!--[-1-->register_pg_type_parsers<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> to reach <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->pg.types<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->. pglite-only
 consumers never reach either path, so <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->pg<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> stays an optional peer dep.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--></li><li><h3><!--[0--><a class="module-link chip " href="/docs/api/db/db_pglet.ts"><!--[-1-->db/db_pglet.ts<!--]--></a><!--]--><!----></h3> <!--[-1--><!--]--><!----> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->pglet driver adapter for <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/db/db.ts#Db"><!--[0--><!--[-1-->Db<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Provides <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->create_pglet_instance()<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, which loads <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->@fuzdev/pglet-wasm<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> on
@@ -350,7 +363,8 @@ temporarily produce intermediate state that a later migration reverses
 (e.g. v0's <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/auth_ddl.ts#ROLE_GRANT_INDEXES"><!--[0--><!--[-1-->ROLE_GRANT_INDEXES<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> recreates an index that v1 drops; chain-tx
 hides this from observers). What matters is that the *committed end state*
 matches; the in-tx steps may not be individually idempotent against an
-arbitrary mid-chain target.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[4--><strong><!--[--><!--[2-->Forward-only<!--]--><!--]--><!----></strong><!--]--><!--[2-->: No down-migrations. Schema changes are additive.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[4--><strong><!--[--><!--[2-->Advisory locking<!--]--><!--]--><!----></strong><!--]--><!--[2-->: each namespace's chain transaction opens with
+arbitrary mid-chain target.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[4--><strong><!--[--><!--[2-->Forward-only<!--]--><!--]--><!----></strong><!--]--><!--[2-->: No down-migrations. Schema changes are additive.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[4--><strong><!--[--><!--[2-->Advisory locking<!--]--><!--]--><!----></strong><!--]--><!--[2-->: each namespace's chain transaction lifts the pool's
+session timeouts (a lock wait is bounded at a minute) and then takes
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->pg_advisory_xact_lock<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> on the namespace's key, so concurrent boots over
 one database take turns: the second waits for the first's commit, then
 reads its migrations applied. The lock is transaction-scoped because a
@@ -434,16 +448,16 @@ renders <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->DIVERGED<!--
 			
 			<script>
 				{
-					__sveltekit_8rqhbc = {
+					__sveltekit_uvembs = {
 						base: "",
-						version: "1a6238a1aca77056956ad98ceae1f0902392e59c"
+						version: "f42d20fab34ac68db087d9ae8d3c465b5191dea0"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.Don10HnE.js").then(async (kit) => {
-						kit.init(__sveltekit_8rqhbc);
-						const app = await import("/_app/immutable/entry/app.49Ph9Ui5.js");
+						kit.init(__sveltekit_uvembs);
+						const app = await import("/_app/immutable/entry/app.BazPrnk7.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],

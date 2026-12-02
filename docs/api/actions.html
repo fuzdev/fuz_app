@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/DGWDGHf_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Ps7GoRyz.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.49Ph9Ui5.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.BljJV0WC.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.BazPrnk7.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.7JI5npZT.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/pg0D3VT_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BYMpAOEn.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CdZ8kYh_.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/BKIAojRg.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.CPXhBHrT.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/BPWm4Umn.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.D4DycbgG.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BKFGZtr7.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BkOGAUkd.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -292,7 +292,8 @@ per-account cap does not count it while its socket is still closing. What
 the runtime holds for such a socket is bounded by the writer
 (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="module-link chip " href="/docs/api/actions/ws_outbound_writer.ts"><!--[0--><!--[-1-->actions/ws_outbound_writer.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->, "Closing" and "Runtimes").<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->The twin of the Rust <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fuz_realtime<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> outbound queue — same budget, charge,
 close code and deadlines. Where they differ: the Rust spine discards every
-frame queued before any close, and queues every frame, where this registry
+frame queued before any close (but, at a revocation, the newest responses
+owed), and queues every frame, where this registry
 writes the first frame of a run straight through and, at a close that is
 not an overflow, the waiting frames its socket has room for.<!--]--><!--]--><!----></p><!--]--><!--[14--><!----><h2 id="shutdown"><!--[--><!--[2-->Shutdown<!--]--><!--]--><!----></h2><!----><!--]--><!--[8--><p><!--[--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->close_all_connections<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> — the close <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->AppServer.close<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> runs — closes every
 connection, pending or admitted, with <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/actions/transports.ts#WS_CLOSE_GOING_AWAY"><!--[0--><!--[-1-->WS_CLOSE_GOING_AWAY<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->, and leaves the
@@ -837,16 +838,16 @@ everything and answers nothing.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]-
 			
 			<script>
 				{
-					__sveltekit_8rqhbc = {
+					__sveltekit_uvembs = {
 						base: "",
-						version: "1a6238a1aca77056956ad98ceae1f0902392e59c"
+						version: "f42d20fab34ac68db087d9ae8d3c465b5191dea0"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.Don10HnE.js").then(async (kit) => {
-						kit.init(__sveltekit_8rqhbc);
-						const app = await import("/_app/immutable/entry/app.49Ph9Ui5.js");
+						kit.init(__sveltekit_uvembs);
+						const app = await import("/_app/immutable/entry/app.BazPrnk7.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],
