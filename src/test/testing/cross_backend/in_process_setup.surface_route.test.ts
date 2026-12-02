@@ -14,7 +14,7 @@ import { create_health_route_spec } from '#lib/http/common_routes.ts';
 import { default_in_process_suite_options } from '#lib/testing/cross_backend/in_process_setup.ts';
 import { create_spine_surface_spec } from '#lib/testing/cross_backend/default_spine_surface.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 for (const surface_route of [undefined, false, true] as const) {
 	test(`surface_source lists GET /api/surface iff the live app mounts it (surface_route: ${surface_route})`, () => {

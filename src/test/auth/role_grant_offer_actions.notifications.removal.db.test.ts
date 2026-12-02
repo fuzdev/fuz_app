@@ -36,7 +36,7 @@ import {
 	type CapturedNotificationCall
 } from './notification_helpers.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 const REMOVALS = ['admin delete', 'self delete', 'purge'] as const;
 

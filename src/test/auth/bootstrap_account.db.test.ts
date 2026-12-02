@@ -37,7 +37,7 @@ import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 
 const log = new Logger('test', { level: 'off' });
 const TEST_TOKEN = 'bootstrap_secret_token_abc123_xyz789';
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const keyring_result = create_keyring(TEST_COOKIE_SECRET);
 if (!keyring_result.ok) throw new Error('the test cookie secret builds a keyring');
 const keyring = keyring_result.keyring;
@@ -410,7 +410,7 @@ describe_db(
 			// outside the transaction fails here at once
 			const result = await run(create_deps(db), TEST_TOKEN);
 			assert.ok(result.ok);
-			assert.ok(result.set_cookie.startsWith('test_session='), result.set_cookie);
+			assert.ok(result.set_cookie.startsWith('__Host-test_session='), result.set_cookie);
 			const rows = await db.query<{ account_id: string }>('SELECT account_id FROM auth_session');
 			assert.deepEqual(
 				rows.map((r) => r.account_id),

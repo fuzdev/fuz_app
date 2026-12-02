@@ -221,7 +221,7 @@ describe('register_spine_suites setup wrapper', () => {
 		testing_backdoors: TESTING_BACKDOOR_METHODS
 	} as unknown as BackendCapabilities;
 	const handle = {
-		config: { capabilities, env: {}, cookie_name: 'fuz_session', rpc_path: '/api/rpc' }
+		config: { capabilities, env: {}, cookie_name: '__Host-fuz_session', rpc_path: '/api/rpc' }
 	} as unknown as ReconstructedBootstrappedBackendHandle;
 	const wrapped_with = (
 		name: SuiteName,
@@ -659,7 +659,12 @@ describe('describe_spine_cross_suites required options', () => {
 		testing_backdoors: TESTING_BACKDOOR_METHODS
 	} as unknown as BackendCapabilities;
 	const handle = {
-		config: { capabilities, env: {}, cookie_name: 'fuz_session', base_url: 'http://localhost:1' }
+		config: {
+			capabilities,
+			env: {},
+			cookie_name: '__Host-fuz_session',
+			base_url: 'http://localhost:1'
+		}
 	} as unknown as ReconstructedBootstrappedBackendHandle;
 	const only = (
 		name: SuiteName,

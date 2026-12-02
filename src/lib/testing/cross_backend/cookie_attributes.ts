@@ -51,7 +51,7 @@ export interface CookieAttributesCrossTestOptions {
 	readonly setup_test: SetupTest;
 	/**
 	 * The spine's session cookie name (`handle.config.cookie_name`, e.g.
-	 * `fuz_session`). The `Set-Cookie` under test is matched by this name so a
+	 * `__Host-fuz_session`). The `Set-Cookie` under test is matched by this name so a
 	 * future cookie-name change surfaces here as "no session cookie set" rather
 	 * than a silent miss.
 	 */

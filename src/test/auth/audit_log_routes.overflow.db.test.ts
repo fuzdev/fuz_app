@@ -27,7 +27,7 @@ import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 
 import { describe_db } from '../db_fixture.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const STREAM_PATH = '/api/admin/audit/stream';
 
 /** Poll until `predicate` holds, failing with `message` after two seconds. */

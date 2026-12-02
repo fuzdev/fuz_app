@@ -29,7 +29,7 @@ import type { RpcEndpointSpec } from '#lib/http/surface.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 
 const SURFACE_FIXTURE_PATH = new URL(

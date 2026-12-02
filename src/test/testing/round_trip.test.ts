@@ -28,7 +28,7 @@ import {
 	describe_round_trip_validation
 } from '#lib/testing/round_trip.ts';
 
-const COOKIE_NAME = 'test_round_trip_session';
+const COOKIE_NAME = '__Host-test_round_trip_session';
 
 const session_cookie_name = COOKIE_NAME;
 

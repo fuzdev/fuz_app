@@ -10,7 +10,7 @@ import { create_keyring, type Keyring } from '#lib/auth/keyring.ts';
 export const TEST_KEY = 'a'.repeat(32);
 export const OLD_KEY = 'b'.repeat(32);
 export const TEST_IDENTITY = 'user-123';
-export const TEST_COOKIE_NAME = 'test_session';
+export const TEST_COOKIE_NAME = '__Host-test_session';
 
 /**
  * Build a keyring for a test, throwing with the refusal reasons when `key` is

@@ -14,7 +14,7 @@ import type { UpgradeWebSocket } from 'hono/ws';
 import type { AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
-import { is_cookie_name } from '../auth/session_cookie.ts';
+import { HOST_COOKIE_PREFIX, is_cookie_name } from '../auth/session_cookie.ts';
 import type { BootstrapTokenStore } from '../auth/bootstrap_token_store.ts';
 import { create_sse_stream, type EventSpec } from '../realtime/sse.ts';
 import {
@@ -155,7 +155,8 @@ export interface AppServerOptions {
 	/**
 	 * The session cookie's name (`SESSION_COOKIE_NAME` is the spine default).
 	 * Assembly throws on a name that is no RFC 6265 cookie-name, which the
-	 * `Set-Cookie` grammar cannot carry.
+	 * `Set-Cookie` grammar cannot carry, and on one that doesn't start with
+	 * `HOST_COOKIE_PREFIX` (`__Host-`).
 	 */
 	session_cookie_name: string;
 	/**
@@ -1118,6 +1119,15 @@ const assemble_app_server = async (
 			`create_app_server: session cookie name ${JSON.stringify(
 				options.session_cookie_name
 			)} is not an RFC 6265 cookie-name`
+		);
+	}
+	if (!options.session_cookie_name.startsWith(HOST_COOKIE_PREFIX)) {
+		// a `__Host-` cookie can't be set or shadowed by another host, a sibling
+		// subdomain included; the attributes the spine writes always qualify
+		throw new Error(
+			`create_app_server: session cookie name ${JSON.stringify(
+				options.session_cookie_name
+			)} must start with ${JSON.stringify(HOST_COOKIE_PREFIX)}: the session cookie is host-only (Secure, Path=/, no Domain)`
 		);
 	}
 	if (options.allowed_origins.length === 0) {

@@ -30,7 +30,7 @@ import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { RouteSpec } from '#lib/http/route_spec.ts';
 
 /** Shared cookie name for the role-grant-offer integration suites. */
-export const session_cookie_name = 'test_session';
+export const session_cookie_name = '__Host-test_session';
 
 /** The RPC mount path used across every role-grant-offer integration suite. */
 export const RPC_PATH = '/api/rpc';

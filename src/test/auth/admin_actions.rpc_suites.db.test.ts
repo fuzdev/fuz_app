@@ -25,7 +25,7 @@ import type { RouteSpec } from '#lib/http/route_spec.ts';
 import { noop_connection_closer } from '#lib/actions/connection_closer.ts';
 
 const log = new Logger('test', { level: 'off' });
-const session_cookie_name = 'test_admin_actions_rpc';
+const session_cookie_name = '__Host-test_admin_actions_rpc';
 const RPC_PATH = '/api/rpc';
 
 // RPC endpoints are auto-mounted by create_app_server + create_test_app_surface_spec

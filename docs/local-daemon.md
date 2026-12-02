@@ -64,7 +64,7 @@ const origins = parse_allowed_origins('http://localhost:5173');
 if (!origins.ok) throw new Error('invalid allowed origins');
 const { app, close } = await create_app_server({
 	backend,
-	session_cookie_name: 'my_session',
+	session_cookie_name: '__Host-my_session',
 	allowed_origins: origins.origins,
 	proxy: {
 		trusted_proxies: ['127.0.0.1', '::1'],
@@ -121,7 +121,7 @@ request. The daemon leg never re-reads the keeper: one seeded by another process
 import { create_test_app } from '@fuzdev/fuz_app/testing/test_app.ts';
 
 const { app, create_session_headers, create_account, cleanup } = await create_test_app({
-	session_cookie_name: 'test_session',
+	session_cookie_name: '__Host-test_session',
 	create_route_specs: (ctx) => my_routes(ctx)
 });
 

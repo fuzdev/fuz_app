@@ -39,7 +39,7 @@ import type { Db } from '#lib/db/db.ts';
 import { describe_db } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 
 const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [

@@ -13,7 +13,7 @@ import { create_health_route_spec } from '#lib/http/common_routes.ts';
 import { default_in_process_suite_options } from '#lib/testing/cross_backend/in_process_setup.ts';
 import { plan_middleware_gate_probes } from '#lib/testing/middleware_gate_probes.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 /** Each gate probe the in-process options plan for `GET /health`, as `status code length`. */
 const health_probes = (

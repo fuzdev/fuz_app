@@ -41,9 +41,9 @@ import {
 import type { RpcTestTransport } from '#lib/testing/rpc_helpers.ts';
 import { ERROR_CREDENTIAL_TYPE_REQUIRED } from '#lib/http/error_schemas.ts';
 
-const session_cookie_name = 'test_rpc_round_trip_session';
+const session_cookie_name = '__Host-test_rpc_round_trip_session';
 
-const COOKIE_NAME = 'test_rpc_round_trip_session';
+const COOKIE_NAME = '__Host-test_rpc_round_trip_session';
 
 const to_method = (auth: AppSurfaceRpcMethod['auth']): AppSurfaceRpcMethod =>
 	({ name: 'x', auth }) as AppSurfaceRpcMethod;

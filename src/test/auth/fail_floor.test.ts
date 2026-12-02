@@ -23,7 +23,7 @@ const import_fresh = async () => {
 	return { ...fail_floor, create_account_route_specs, create_signup_route_specs };
 };
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 const route_deps = () => ({
 	...create_stub_app_deps(),

@@ -18,7 +18,7 @@ import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { RouteSpec } from '#lib/http/route_spec.ts';
 
-const session_cookie_name = 'test_extra_actors';
+const session_cookie_name = '__Host-test_extra_actors';
 const RPC_PATH = '/api/rpc';
 
 const make_setup = (extra_actors: Array<string>) =>

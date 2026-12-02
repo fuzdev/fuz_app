@@ -104,7 +104,7 @@ const parse_origins = (raw: string): Array<RegExp> => {
 
 const TEST_KEY = 'test-key-that-is-at-least-32-chars-long!!';
 const keyring = create_test_keyring(TEST_KEY);
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const log = new Logger('test', { level: 'off' });
 
 const factory = create_default_db_factory(async () => {});

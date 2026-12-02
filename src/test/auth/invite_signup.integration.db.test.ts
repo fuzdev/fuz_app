@@ -43,7 +43,7 @@ import type { Uuid } from '#lib/primitive_schemas.ts';
 import { describe_db } from '../auth_db_default.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const cookie_name = session_cookie_name;
 
 const RPC_PATH = '/api/rpc';

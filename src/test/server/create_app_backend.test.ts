@@ -23,7 +23,7 @@ import { create_test_keyring } from '../auth/session_test_helpers.ts';
 // 32+ char key for keyring
 const TEST_KEY = 'test-key-that-is-at-least-32-chars-long!!';
 const keyring = create_test_keyring(TEST_KEY);
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 /** Canonical default audit factory — every test uses this unless it cares about emitter wiring. */
 const test_audit_factory: AuditFactory = ({ db, log }) => create_audit_emitter({ db, log });

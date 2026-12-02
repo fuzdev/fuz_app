@@ -28,7 +28,7 @@ import { prefix_route_specs, type RouteSpec } from '#lib/http/route_spec.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const cookie_name = session_cookie_name;
 
 const RPC_PATH = '/api/rpc';

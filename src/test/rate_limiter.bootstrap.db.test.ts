@@ -64,7 +64,7 @@ const log = new Logger('test', { level: 'off' });
 // --- Shared fixtures ---
 
 const keyring = create_test_keyring('integration-test-key-at-least-32-chars');
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 // --- Bootstrap helpers ---
 
@@ -657,7 +657,7 @@ describe('the session bootstrap mints', () => {
 		const body = parse_or_throw(BootstrapOutput, await res.json());
 		const cookies = res.headers.getSetCookie();
 		assert.strictEqual(cookies.length, 1);
-		assert.ok(cookies[0]!.startsWith('test_session='));
+		assert.ok(cookies[0]!.startsWith('__Host-test_session='));
 		const sessions = await db.query<{ account_id: string }>('SELECT account_id FROM auth_session');
 		assert.deepEqual(
 			sessions.map((r) => r.account_id),

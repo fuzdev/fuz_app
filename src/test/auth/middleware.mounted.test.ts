@@ -40,7 +40,7 @@ import { create_loopback_app_server_options } from '#lib/testing/app_server.ts';
 
 type TransformMiddleware = (specs: Array<MiddlewareSpec>) => Array<MiddlewareSpec>;
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 const proxy_options = {
 	trusted_proxies: ['127.0.0.1'],

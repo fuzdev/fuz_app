@@ -104,7 +104,7 @@ import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 
 const TEST_KEY = 'test-key-that-is-at-least-32-chars-long!!';
 const keyring = create_test_keyring(TEST_KEY);
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const log = new Logger('test', { level: 'off' });
 
 const WS_PATH = '/api/ws';
@@ -519,7 +519,7 @@ describe('create_app_server.ws_endpoints dispatch through the assembled app', ()
 	test('an invalid session cookie is cleared on a refused upgrade, never on an accepted one', async () => {
 		const t = await create_test_server();
 		const alice = await t.create_account('alice');
-		const clear = 'test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
+		const clear = '__Host-test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
 		const stale = { cookie: `${session_cookie_name}=stale.invalidsignature` };
 		const upgrade = async (headers: Record<string, string>): Promise<Response> =>
 			t.server.app.request(WS_PATH, {

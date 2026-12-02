@@ -34,7 +34,7 @@ import { create_test_account } from '#lib/testing/entities.ts';
 
 const create_options = (overrides?: Partial<AuthMiddlewareOptions>): AuthMiddlewareOptions => ({
 	allowed_origins: [],
-	session_cookie_name: 'test_session',
+	session_cookie_name: '__Host-test_session',
 	...overrides
 });
 

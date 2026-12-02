@@ -25,7 +25,7 @@ import { create_loopback_app_server_options } from '#lib/testing/app_server.ts';
 import { create_test_keyring } from '../auth/session_test_helpers.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 /** A `Db` whose every statement throws `create_error()`, recording the statement first. */
 const create_failing_db = (create_error: () => Error): { db: Db; statements: Array<string> } => {

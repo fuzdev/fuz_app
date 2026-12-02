@@ -38,6 +38,7 @@ import { protocol_actions } from '#lib/actions/protocol.ts';
 import { ConnectionRegistry } from '#lib/actions/connection_registry.ts';
 import type { WsEndpointSpec } from '#lib/actions/ws_endpoint_spec.ts';
 import { RateLimiter } from '#lib/rate_limiter.ts';
+import { HOST_COOKIE_PREFIX, SESSION_COOKIE_NAME } from '#lib/auth/session_cookie.ts';
 import { PERIODIC_INTERVAL_MS_MAX } from '#lib/periodic.ts';
 import { default_audit_retention } from '#lib/auth/cleanup.ts';
 import { parse_allowed_origins } from '#lib/http/origin.ts';
@@ -95,7 +96,7 @@ const create_harness = (): Harness => {
 const acquiring_options = (backend: AppBackend): AppServerOptions => ({
 	...create_loopback_app_server_options(),
 	backend,
-	session_cookie_name: 'test_session',
+	session_cookie_name: '__Host-test_session',
 	auth_cleanup: 'off',
 	create_route_specs: () => [create_health_route_spec()],
 	rate_limiters: 'enforced',
@@ -528,6 +529,36 @@ describe('option checks fail before anything is acquired', () => {
 			assert.strictEqual(dispose.mock.contexts.length, 0, 'no limiter was built');
 		});
 	}
+
+	// any name a sibling subdomain could set, the lowercase spelling included
+	for (const cookie_name of ['fuz_session', 'test_session', '__host-fuz_session', '__Secure-x']) {
+		test(`a session cookie name without the __Host- prefix: ${JSON.stringify(cookie_name)}`, async () => {
+			const harness = create_harness();
+			const dispose = vi.spyOn(RateLimiter.prototype, 'dispose');
+			const thrown = await assemble_rejects({
+				...acquiring_options(harness.backend),
+				session_cookie_name: cookie_name
+			});
+			assert.instanceOf(thrown, Error);
+			assert.strictEqual(
+				thrown.message,
+				`create_app_server: session cookie name ${JSON.stringify(cookie_name)} must start with ` +
+					'"__Host-": the session cookie is host-only (Secure, Path=/, no Domain)'
+			);
+			assert.deepStrictEqual(current(harness), harness.baseline);
+			assert.strictEqual(dispose.mock.contexts.length, 0, 'no limiter was built');
+		});
+	}
+
+	test('the default session cookie name boots', async () => {
+		const harness = create_harness();
+		const server = await create_app_server({
+			...acquiring_options(harness.backend),
+			session_cookie_name: SESSION_COOKIE_NAME
+		});
+		assert.ok(SESSION_COOKIE_NAME.startsWith(HOST_COOKIE_PREFIX));
+		await server.close();
+	});
 
 	test('an empty allowed_origins', async () => {
 		const harness = create_harness();

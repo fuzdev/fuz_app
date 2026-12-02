@@ -54,7 +54,7 @@ const boot = async (overrides: Partial<AppServerOptions>): Promise<unknown> => {
 				request_tracker: create_request_tracker()
 			}
 		},
-		session_cookie_name: 'test_session',
+		session_cookie_name: '__Host-test_session',
 		auth_cleanup: 'off',
 		allowed_origins: origins.origins,
 		env_schema: object({}),

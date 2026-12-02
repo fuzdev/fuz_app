@@ -34,7 +34,7 @@ import {
 } from '#lib/http/error_schemas.ts';
 import { ActingActor } from '#lib/primitive_schemas.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 /** Route that requires any authenticated user. */
 const create_authenticated_route_spec = (): RouteSpec =>
@@ -126,7 +126,7 @@ describe('auth flow integration', () => {
 	test('authenticated route with valid session cookie returns 200 with correct context', async () => {
 		const res = await result.app.request('/api/me', {
 			headers: {
-				Cookie: `test_session=${test_server.session_cookie}`
+				Cookie: `__Host-test_session=${test_server.session_cookie}`
 			}
 		});
 		assert.strictEqual(res.status, 200);
@@ -151,7 +151,7 @@ describe('auth flow integration', () => {
 	test('keeper route with keeper role returns 200', async () => {
 		const res = await result.app.request('/api/keeper-only', {
 			headers: {
-				Cookie: `test_session=${test_server.session_cookie}`
+				Cookie: `__Host-test_session=${test_server.session_cookie}`
 			}
 		});
 		assert.strictEqual(res.status, 200);
@@ -162,7 +162,7 @@ describe('auth flow integration', () => {
 	test('admin route with admin role returns 200', async () => {
 		const res = await result.app.request('/api/admin-only', {
 			headers: {
-				Cookie: `test_session=${test_server.session_cookie}`
+				Cookie: `__Host-test_session=${test_server.session_cookie}`
 			}
 		});
 		assert.strictEqual(res.status, 200);
@@ -207,7 +207,7 @@ describe('auth flow integration', () => {
 		test('keeper route without keeper role returns 403', async () => {
 			const res = await non_keeper_result.app.request('/api/keeper-only', {
 				headers: {
-					Cookie: `test_session=${non_keeper_server.session_cookie}`
+					Cookie: `__Host-test_session=${non_keeper_server.session_cookie}`
 				}
 			});
 			assert.strictEqual(res.status, 403);
@@ -219,7 +219,7 @@ describe('auth flow integration', () => {
 		test('admin route with admin role still returns 200', async () => {
 			const res = await non_keeper_result.app.request('/api/admin-only', {
 				headers: {
-					Cookie: `test_session=${non_keeper_server.session_cookie}`
+					Cookie: `__Host-test_session=${non_keeper_server.session_cookie}`
 				}
 			});
 			assert.strictEqual(res.status, 200);
@@ -253,7 +253,7 @@ describe('auth flow integration', () => {
 	test('invalid session cookie returns 401', async () => {
 		const res = await result.app.request('/api/me', {
 			headers: {
-				Cookie: 'test_session=invalid-cookie-value'
+				Cookie: '__Host-test_session=invalid-cookie-value'
 			}
 		});
 		assert.strictEqual(res.status, 401);
@@ -306,7 +306,7 @@ describe('auth flow integration', () => {
 	test('simultaneous valid cookie and valid bearer uses cookie auth', async () => {
 		const res = await result.app.request('/api/me', {
 			headers: {
-				Cookie: `test_session=${test_server.session_cookie}`,
+				Cookie: `__Host-test_session=${test_server.session_cookie}`,
 				Authorization: `Bearer ${test_server.api_token}`
 			}
 		});

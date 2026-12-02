@@ -75,7 +75,7 @@ import { create_rate_limiter, type RateLimiter } from '#lib/rate_limiter.ts';
 import { describe_db, pg_factory } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 const OLD_PASSWORD = 'old-password-race-1';
 const NEW_PASSWORD = 'new-password-race-2';

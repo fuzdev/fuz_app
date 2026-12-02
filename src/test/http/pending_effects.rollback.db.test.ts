@@ -44,7 +44,7 @@ import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { Db } from '#lib/db/db.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 const REST_PATH = '/test/rollback_probe';
 const REST_BUILD_PATH = '/test/rollback_probe_build';

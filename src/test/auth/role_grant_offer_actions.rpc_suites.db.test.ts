@@ -23,7 +23,7 @@ import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { RouteSpec } from '#lib/http/route_spec.ts';
 
 const log = new Logger('test', { level: 'off' });
-const session_cookie_name = 'test_role_grant_offer_rpc';
+const session_cookie_name = '__Host-test_role_grant_offer_rpc';
 const RPC_PATH = '/api/rpc';
 
 // RPC endpoints are auto-mounted by create_app_server + create_test_app_surface_spec

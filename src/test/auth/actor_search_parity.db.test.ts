@@ -19,7 +19,7 @@ import {
 import { create_actor_search_actions } from '#lib/auth/actor_search_actions.ts';
 
 const setup_test = default_in_process_setup({
-	session_cookie_name: 'test_session',
+	session_cookie_name: '__Host-test_session',
 	create_route_specs: create_spine_route_specs,
 	rpc_endpoints: (ctx) =>
 		spine_rpc_endpoints(ctx).map((endpoint) => ({

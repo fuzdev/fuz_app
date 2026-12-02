@@ -32,7 +32,7 @@ import type { Db } from '#lib/db/db.ts';
 import { describe_db } from '../auth_db_default.ts';
 import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const STATUS_PATH = '/api/account/status';
 const ALLOWED_ORIGIN = 'http://localhost:3000';
 const log = new Logger('test', { level: 'off' });

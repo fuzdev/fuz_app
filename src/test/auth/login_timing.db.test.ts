@@ -28,7 +28,7 @@ import { prefix_route_specs, type RouteSpec } from '#lib/http/route_spec.ts';
 import type { PasswordHashDeps } from '#lib/auth/password.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 const login_headers = {
 	'Content-Type': 'application/json',

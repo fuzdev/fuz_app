@@ -31,8 +31,8 @@ import { create_test_keyring } from '../auth/session_test_helpers.ts';
 import { create_request_tracker } from '#lib/http/pending_effects.ts';
 
 const keyring = create_test_keyring('test-key-that-is-at-least-32-chars-long!!');
-const session_cookie_name = 'test_session';
-const STALE = 'test_session=stale.invalidsignature';
+const session_cookie_name = '__Host-test_session';
+const STALE = '__Host-test_session=stale.invalidsignature';
 
 const factory = create_default_db_factory(async () => {});
 
@@ -113,7 +113,7 @@ describe('the DEV Set-Cookie check in create_app_server', () => {
 	});
 
 	test('the same answer to a valid or an absent cookie is not', async () => {
-		const valid = `test_session=${await create_session_cookie_value(keyring, 'a_token')}`;
+		const valid = `__Host-test_session=${await create_session_cookie_value(keyring, 'a_token')}`;
 		for (const cookie of [valid, null]) {
 			await request('/api/own', cookie);
 			assert.deepStrictEqual(errors, [], String(cookie));

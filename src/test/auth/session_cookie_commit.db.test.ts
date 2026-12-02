@@ -27,9 +27,9 @@ import { describe_db } from '../auth_db_default.ts';
 import { create_gated_db, is_audit_insert, type GatedDb } from '../gated_db.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 
-const session_cookie_name = 'test_session';
-const CLEAR = 'test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
-const STALE = 'test_session=stale.invalidsignature';
+const session_cookie_name = '__Host-test_session';
+const CLEAR = '__Host-test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
+const STALE = '__Host-test_session=stale.invalidsignature';
 
 const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
 	// a success carrying a cookie from inside the route's own transaction
@@ -137,7 +137,7 @@ describe_db('session cookie lines and the commit', (get_db) => {
 			const lines = res.headers.getSetCookie();
 			assert.strictEqual(lines.length, 2);
 			assert.strictEqual(lines[0], CLEAR);
-			assert.ok(lines[1]!.startsWith('test_session=') && lines[1] !== CLEAR, lines[1]);
+			assert.ok(lines[1]!.startsWith('__Host-test_session=') && lines[1] !== CLEAR, lines[1]);
 		} finally {
 			await test_app.cleanup();
 		}

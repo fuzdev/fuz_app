@@ -32,7 +32,7 @@ const gizmo_register_spec: RequestResponseActionSpec = {
 describe_rpc_attack_surface_tests({
 	build: () =>
 		create_test_app_surface_spec({
-			session_cookie_name: 'test_rpc_overrides_session',
+			session_cookie_name: '__Host-test_rpc_overrides_session',
 			create_route_specs: () => [],
 			rpc_endpoints: [
 				{

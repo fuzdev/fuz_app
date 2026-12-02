@@ -122,7 +122,7 @@ const create_harness = (
 		options: {
 			...create_loopback_app_server_options(),
 			backend,
-			session_cookie_name: 'test_session',
+			session_cookie_name: '__Host-test_session',
 			create_route_specs: () => [create_health_route_spec()],
 			...overrides
 		},
@@ -400,7 +400,7 @@ describe_db('create_app_server auth_cleanup', (get_db) => {
 
 	test('create_test_app leaves it off, and its cleanup stops a schedule a suite opted into', async () => {
 		const db = get_db();
-		const session_cookie_name = 'test_session';
+		const session_cookie_name = '__Host-test_session';
 		const create_route_specs = () => [create_health_route_spec()];
 
 		// expired before the app exists, so a startup pass would sweep it

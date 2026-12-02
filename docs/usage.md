@@ -228,7 +228,7 @@ const backend = await create_app_backend({
 const connection_registry = new ConnectionRegistry();
 const { app, surface_spec, bootstrap_status, close } = await create_app_server({
 	backend,
-	session_cookie_name: 'my_session',
+	session_cookie_name: '__Host-my_session',
 	allowed_origins,
 	allow_origin_wildcards,
 	proxy: {

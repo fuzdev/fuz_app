@@ -16,7 +16,7 @@ import { describe_audit_completeness_tests } from '#lib/testing/audit_completene
 import { create_standard_rpc_actions } from '#lib/auth/standard_rpc_actions.ts';
 import { default_in_process_suite_options } from '#lib/testing/cross_backend/in_process_setup.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 
 // Factory form — create_app_server evaluates this at mount time and

@@ -31,7 +31,7 @@ import { describe_db } from '../auth_db_default.ts';
 import { create_gated_db, is_audit_insert, type GatedDb } from '../gated_db.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 /** What the refused audit INSERT throws. */
 const audit_refused = (): Error => new Error('audit insert refused');

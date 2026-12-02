@@ -18,6 +18,7 @@ import {
 	create_session_cookie_value,
 	format_session_clear_cookie,
 	format_session_set_cookie,
+	HOST_COOKIE_PREFIX,
 	is_cookie_name,
 	is_cookie_value,
 	parse_session_from_cookies,
@@ -61,15 +62,15 @@ describe('session Set-Cookie strings', () => {
 
 	test('set: the value verbatim, the attributes, then Max-Age', () => {
 		assert.strictEqual(
-			format_session_set_cookie('fuz_session', 'tok:1700000000.c2ln+/A=', 2592000),
-			'fuz_session=tok:1700000000.c2ln+/A=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000'
+			format_session_set_cookie('__Host-fuz_session', 'tok:1700000000.c2ln+/A=', 2592000),
+			'__Host-fuz_session=tok:1700000000.c2ln+/A=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000'
 		);
 	});
 
 	test('clear: an empty value and Max-Age=0', () => {
 		assert.strictEqual(
-			format_session_clear_cookie('fuz_session'),
-			'fuz_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'
+			format_session_clear_cookie('__Host-fuz_session'),
+			'__Host-fuz_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'
 		);
 	});
 
@@ -77,8 +78,8 @@ describe('session Set-Cookie strings', () => {
 		const keyring = create_test_keyring();
 		const value = await create_session_cookie_value(keyring, TEST_IDENTITY);
 		assert.ok(is_cookie_value(value), 'a signed value is cookie-octets as it is');
-		const header = format_session_set_cookie('fuz_session', value, SESSION_AGE_MAX);
-		assert.ok(header.startsWith(`fuz_session=${value}; `), header);
+		const header = format_session_set_cookie('__Host-fuz_session', value, SESSION_AGE_MAX);
+		assert.ok(header.startsWith(`__Host-fuz_session=${value}; `), header);
 		assert.ok(!header.includes('%'), 'nothing is percent-encoded');
 	});
 
@@ -95,7 +96,10 @@ describe('session Set-Cookie strings', () => {
 	];
 	test.each(refused_values)('set refuses a value holding %s', (_label, value) => {
 		assert.strictEqual(is_cookie_value(value), false);
-		assert.throws(() => format_session_set_cookie('fuz_session', value, 60), /cookie-octets/);
+		assert.throws(
+			() => format_session_set_cookie('__Host-fuz_session', value, 60),
+			/cookie-octets/
+		);
 	});
 
 	// the guards sit on a credential path and take a consumer's output: a
@@ -109,7 +113,7 @@ describe('session Set-Cookie strings', () => {
 	test.each(non_strings)('set refuses a value that is %s', (_label, value) => {
 		assert.strictEqual(is_cookie_value(value as string), false);
 		assert.throws(
-			() => format_session_set_cookie('fuz_session', value as string, 60),
+			() => format_session_set_cookie('__Host-fuz_session', value as string, 60),
 			/cookie-octets/
 		);
 	});
@@ -121,7 +125,7 @@ describe('session Set-Cookie strings', () => {
 
 	test('a refusal never quotes the value', () => {
 		try {
-			format_session_set_cookie('fuz_session', 'secret value', 60);
+			format_session_set_cookie('__Host-fuz_session', 'secret value', 60);
 		} catch (e) {
 			assert(e instanceof Error);
 			assert.ok(!e.message.includes('secret value'), e.message);
@@ -157,7 +161,7 @@ describe('session Set-Cookie strings', () => {
 	test.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
 		'set refuses a max_age of %s',
 		(max_age) => {
-			assert.throws(() => format_session_set_cookie('fuz_session', 'v', max_age), /max_age/);
+			assert.throws(() => format_session_set_cookie('__Host-fuz_session', 'v', max_age), /max_age/);
 		}
 	);
 });
@@ -215,16 +219,16 @@ describe('create_session_cookie_value', () => {
 describe('sign_session_cookie', () => {
 	test('the Set-Cookie line of a freshly signed cookie, with SESSION_AGE_MAX as Max-Age', async () => {
 		const keyring = create_test_keyring();
-		const line = await sign_session_cookie(keyring, TEST_IDENTITY, 'test_session');
-		const prefix = 'test_session=';
+		const line = await sign_session_cookie(keyring, TEST_IDENTITY, '__Host-test_session');
+		const prefix = '__Host-test_session=';
 		const suffix = `; ${SESSION_COOKIE_ATTRIBUTES}; Max-Age=${SESSION_AGE_MAX}`;
 		assert.ok(line.startsWith(prefix), line);
 		assert.ok(line.endsWith(suffix), line);
 		const value = line.slice(prefix.length, -suffix.length);
 		const read = await parse_session_from_cookies(
-			[`test_session=${value}`],
+			[`__Host-test_session=${value}`],
 			keyring,
-			'test_session'
+			'__Host-test_session'
 		);
 		assert.strictEqual(read.kind, 'valid');
 		assert.strictEqual(read.kind === 'valid' && read.cookie.token, TEST_IDENTITY);
@@ -236,6 +240,10 @@ describe('sign_session_cookie', () => {
 	});
 
 	test("the default name is the Rust spine's SESSION_COOKIE_NAME", () => {
-		assert.strictEqual(SESSION_COOKIE_NAME, 'fuz_session');
+		assert.strictEqual(SESSION_COOKIE_NAME, '__Host-fuz_session');
+	});
+
+	test("the prefix is the Rust spine's HOST_COOKIE_PREFIX", () => {
+		assert.strictEqual(HOST_COOKIE_PREFIX, '__Host-');
 	});
 });

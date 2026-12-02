@@ -20,7 +20,7 @@ import { TEST_ORIGIN } from '#lib/testing/test_origin.ts';
 import { ActingActor } from '#lib/primitive_schemas.ts';
 import { ERROR_ACTOR_NOT_ON_ACCOUNT } from '#lib/http/error_schemas.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 const whoami_spec = {
 	method: 'fuz_whoami',
@@ -73,7 +73,7 @@ describe('a fuz_schema input declaring the ActingActor twin', () => {
 			headers: {
 				'content-type': 'application/json',
 				origin: TEST_ORIGIN,
-				cookie: `test_session=${test_server.session_cookie}`
+				cookie: `__Host-test_session=${test_server.session_cookie}`
 			},
 			body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'fuz_whoami', params })
 		});

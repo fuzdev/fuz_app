@@ -37,7 +37,7 @@ import { route_ok } from '#lib/http/route_result.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const ACTING_PATH = '/api/test_acting_echo';
 
 const ActingEchoInput = s.object({ acting: ActingActor, note: s.string });

@@ -16,7 +16,7 @@ import {
 } from '#lib/auth/audit_emitter.ts';
 import { create_test_app } from '#lib/testing/test_app.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 // a success row on the pool counts as written outside a transaction
 test.fails('a success row written on the pool fails the test that built the app', async () => {

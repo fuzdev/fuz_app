@@ -15,7 +15,7 @@ import { describe_rpc_attack_surface_tests } from '#lib/testing/rpc_attack_surfa
 describe_rpc_attack_surface_tests({
 	build: () =>
 		create_test_app_surface_spec({
-			session_cookie_name: 'test_rpc_standard_actions_session',
+			session_cookie_name: '__Host-test_rpc_standard_actions_session',
 			create_route_specs: () => [],
 			rpc_endpoints: (ctx) => [{ path: '/api/rpc', actions: create_standard_rpc_actions(ctx.deps) }]
 		}),

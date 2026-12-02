@@ -33,7 +33,7 @@ const register = (cases: ReadonlyArray<ConformanceCase>): void =>
 		surface_source: {} as AppSurfaceSpec,
 		capabilities: in_process_capabilities,
 		rpc_endpoints: [],
-		session_cookie_name: 'fuz_session'
+		session_cookie_name: '__Host-fuz_session'
 	});
 
 describe('check_conformance_cases', () => {

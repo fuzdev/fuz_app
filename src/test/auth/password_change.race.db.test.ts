@@ -42,7 +42,7 @@ import { create_describe_db } from '#lib/testing/describe_db.ts';
 import { pg_factory } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const ORIGINAL_PW = 'original-pw-12345';
 const RACE_A_NEW_PW = 'race-a-pw-9876543';
 const RACE_B_NEW_PW = 'race-b-pw-1234567';

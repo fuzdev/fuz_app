@@ -162,7 +162,7 @@ const make_config = async (
 		ws_path: '/api/ws',
 		health_path: '/health',
 		bootstrap_path: '/api/account/bootstrap',
-		cookie_name: 'test_session',
+		cookie_name: '__Host-test_session',
 		startup_timeout_ms: 5_000,
 		env: {
 			MODE: mode,

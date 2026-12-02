@@ -24,7 +24,7 @@ import { route_ok } from '#lib/http/route_result.ts';
 import { describe_db } from '../auth_db_default.ts';
 import { ActingActor, Uuid } from '#lib/primitive_schemas.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 const MAX_UUID = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
 const MAX_UUID_CASES = [

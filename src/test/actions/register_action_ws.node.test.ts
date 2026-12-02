@@ -99,7 +99,7 @@ interface TestServer {
 	close: () => Promise<void>;
 }
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 /**
  * `session_middleware` mounts the session middleware on every path, ahead of
@@ -279,8 +279,8 @@ describe('register_action_ws on Node — a client that withholds its close frame
 });
 
 describe('register_action_ws on Node — the session cookie clear on an upgrade', () => {
-	const CLEAR = 'test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
-	const STALE_COOKIE_LINE = 'Cookie: test_session=stale.invalidsignature';
+	const CLEAR = '__Host-test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
+	const STALE_COOKIE_LINE = 'Cookie: __Host-test_session=stale.invalidsignature';
 	const clients: Array<RawWsClient> = [];
 	let server: TestServer | null = null;
 

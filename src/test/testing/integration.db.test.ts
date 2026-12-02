@@ -215,7 +215,9 @@ describe('create_test_app', () => {
 
 		// Session cookie works
 		assert.strictEqual(
-			await rpc_verify_status(test_app.app, { cookie: `fuz_session=${account.session_cookie}` }),
+			await rpc_verify_status(test_app.app, {
+				cookie: `__Host-fuz_session=${account.session_cookie}`
+			}),
 			200
 		);
 

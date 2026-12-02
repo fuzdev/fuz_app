@@ -180,7 +180,7 @@ describe('create_session_middleware', () => {
 			headers: { Cookie: `${cookie_name}=tampered.invalidsignature` }
 		});
 		assert.deepStrictEqual(res.headers.getSetCookie(), [
-			'test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'
+			'__Host-test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'
 		]);
 	});
 
@@ -251,8 +251,8 @@ describe('create_session_middleware', () => {
 			headers: { Cookie: `${cookie_name}=stale.invalidsignature` }
 		});
 		assert.deepStrictEqual(res.headers.getSetCookie(), [
-			'test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0',
-			`test_session=${minted}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_AGE_MAX}`
+			'__Host-test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0',
+			`__Host-test_session=${minted}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_AGE_MAX}`
 		]);
 		// and it reads back as itself
 		const verify = await create_test_app(keyring, cookie_name).request('/test', {
@@ -312,8 +312,8 @@ describe('create_session_middleware', () => {
 describe('the clear of an invalid session cookie', () => {
 	/** What Hono's default error handler logs for the `/throw` route. */
 	const THROWN = 'Error: boom';
-	const CLEAR = 'test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
-	const STALE = { Cookie: 'test_session=stale.invalidsignature' };
+	const CLEAR = '__Host-test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
+	const STALE = { Cookie: '__Host-test_session=stale.invalidsignature' };
 	const cookie_name = TEST_COOKIE_NAME;
 
 	/** One response object for every request. */
@@ -330,7 +330,7 @@ describe('the clear of an invalid session cookie', () => {
 		app.get('/not_modified', (c) => c.body(null, 304));
 		app.get('/refused', (c) => c.json({ error: 'authentication_required' }, 401));
 		app.get('/mint', (c) => {
-			c.header('Set-Cookie', 'test_session=new', { append: true });
+			c.header('Set-Cookie', '__Host-test_session=new', { append: true });
 			return c.json({ ok: true });
 		});
 		app.get('/two_cookies', (c) => {
@@ -371,7 +371,7 @@ describe('the clear of an invalid session cookie', () => {
 		['/not_modified', 304, []],
 		['/refused', 401, []],
 		// a cookie the handler mints stays after the clear
-		['/mint', 200, ['test_session=new']],
+		['/mint', 200, ['__Host-test_session=new']],
 		['/two_cookies', 200, ['a=1', 'b=2']],
 		// the error handler's response and the not-found handler's
 		['/throw', 500, []],
@@ -519,7 +519,7 @@ describe('the clear of an invalid session cookie', () => {
 		const valid = await create_session_cookie_value(keyring, 'user-42');
 		const sent: Array<Record<string, string>> = [
 			{},
-			{ Cookie: `test_session=${valid}` },
+			{ Cookie: `__Host-test_session=${valid}` },
 			{ Cookie: 'other=1' }
 		];
 		for (const headers of sent) {
@@ -540,7 +540,7 @@ describe('the clear of an invalid session cookie', () => {
 		);
 		const valid = await create_session_cookie_value(keyring, 'user-42');
 		const logout = await app.request('/logout', {
-			headers: { Cookie: `test_session=${valid}` }
+			headers: { Cookie: `__Host-test_session=${valid}` }
 		});
 		assert.deepStrictEqual(logout.headers.getSetCookie(), [CLEAR]);
 		// the middleware's clear and the handler's are independent, as on the Rust spine

@@ -41,7 +41,7 @@ import {
 	type CapturedNotificationCall
 } from './notification_helpers.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const RPC_PATH = NOTIFICATION_TEST_RPC_PATH;
 
 const send_rpc = async (

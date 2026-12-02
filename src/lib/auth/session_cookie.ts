@@ -15,11 +15,22 @@ import type { Keyring } from './keyring.ts';
 import { read_session_cookie_value } from './credential_headers.ts';
 
 /**
+ * The prefix every session cookie name carries — the Rust spine's
+ * `HOST_COOKIE_PREFIX`. A browser stores a `__Host-` cookie only when it is
+ * `Secure`, has `Path=/` and no `Domain`, and only from a secure origin, so no
+ * other host (a sibling subdomain included) can plant or shadow it.
+ * `create_app_server` refuses a session cookie name without it; the
+ * attributes the spine writes always qualify.
+ */
+export const HOST_COOKIE_PREFIX = '__Host-';
+
+/**
  * The default session cookie name — the Rust spine's `SESSION_COOKIE_NAME`,
  * so a cookie either spine mints reads on both. An app with its own name
- * passes it as `session_cookie_name` wherever the spine takes one.
+ * passes it as `session_cookie_name` wherever the spine takes one, and that
+ * name starts with `HOST_COOKIE_PREFIX`.
  */
-export const SESSION_COOKIE_NAME = 'fuz_session';
+export const SESSION_COOKIE_NAME = '__Host-fuz_session';
 
 /**
  * Cookie max age in seconds (30 days — aligned with AUTH_SESSION_LIFETIME_MS).

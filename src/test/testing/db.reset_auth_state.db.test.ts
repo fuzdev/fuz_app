@@ -149,7 +149,10 @@ describe_db(
 
 		// an app on a database of its own leaves the suite's check in place
 		test.fails('a test app over its own database leaves the suite check firing', async () => {
-			await create_test_app({ session_cookie_name: 'test_session', create_route_specs: () => [] });
+			await create_test_app({
+				session_cookie_name: '__Host-test_session',
+				create_route_specs: () => []
+			});
 			await make_account(get_db(), 'unbootstrapped_beside_app');
 		});
 
@@ -157,7 +160,7 @@ describe_db(
 		test('a test app over the suite database checks it in place of the suite', async () => {
 			const db = get_db();
 			await create_test_app({
-				session_cookie_name: 'test_session',
+				session_cookie_name: '__Host-test_session',
 				db,
 				create_route_specs: () => [],
 				exclude_db_invariants: {

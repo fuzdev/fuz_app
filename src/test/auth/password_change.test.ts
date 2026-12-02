@@ -98,7 +98,7 @@ vi.mock('#lib/auth/role_grant_queries.ts', () => ({
 // --- Shared fixtures ---
 
 const keyring = create_test_keyring('integration-test-key-at-least-32-chars');
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 /**
  * Transactions open on `db` right now — to pin that a request waiting for a
@@ -314,7 +314,7 @@ describe('password change handler', () => {
 		// session cookie cleared
 		const cookie = res.headers.get('Set-Cookie');
 		assert.ok(cookie, 'should set cookie header to clear session');
-		assert.ok(cookie.includes('test_session='), 'should reference session cookie name');
+		assert.ok(cookie.includes('__Host-test_session='), 'should reference session cookie name');
 	});
 
 	test('sessions_revoked reflects actual count', async () => {

@@ -34,7 +34,7 @@ import { route_ok } from '#lib/http/route_result.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const SESSION_ONLY_PATH = '/api/test_session_only';
 
 /** Session-gated and actor-grain — the combination that makes the order observable. */

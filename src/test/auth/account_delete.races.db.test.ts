@@ -106,7 +106,7 @@ const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
  */
 const setup = async (gated: GatedDb) => {
 	const test_app: TestApp = await create_test_app({
-		session_cookie_name: 'test_session',
+		session_cookie_name: '__Host-test_session',
 		db: gated.db,
 		create_route_specs
 	});

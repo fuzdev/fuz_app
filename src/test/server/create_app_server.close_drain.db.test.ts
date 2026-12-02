@@ -30,7 +30,7 @@ import { describe_db } from '../auth_db_default.ts';
 import { create_gated_db, is_audit_insert, type StalledQuery } from '../gated_db.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 describe_db('AppServer.close drains the effects in flight', (get_db) => {
 	test('close waits for a failure row a request left in flight, then the row is there', async () => {

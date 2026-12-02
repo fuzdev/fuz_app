@@ -6,10 +6,10 @@ import {
 	normalize_differential_response
 } from '#lib/testing/cross_backend/differential_normalize.ts';
 
-const COOKIE = 'fuz_session';
-const CLEAR = 'fuz_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
+const COOKIE = '__Host-fuz_session';
+const CLEAR = '__Host-fuz_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
 const MINT =
-	'fuz_session=tok:1700000000.c2ln; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=60';
+	'__Host-fuz_session=tok:1700000000.c2ln; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=60';
 
 const UUID_A = '0b1c2d3e-4f50-4617-8899-aabbccddeeff';
 const UUID_B = '11111111-2222-4333-8444-555555555555';

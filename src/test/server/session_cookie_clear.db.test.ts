@@ -28,9 +28,9 @@ import { REST_TABLE_NOT_FOUND } from '#lib/http/error_schemas.ts';
 import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
 import { check_db_invariants_after_suite } from '#lib/testing/db_invariants.ts';
 
-const session_cookie_name = 'test_session';
-const CLEAR = 'test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
-const STALE = 'test_session=stale.invalidsignature';
+const session_cookie_name = '__Host-test_session';
+const CLEAR = '__Host-test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
+const STALE = '__Host-test_session=stale.invalidsignature';
 
 /** Answers the credential type that authenticated the request. */
 const create_credential_route_spec = (): RouteSpec =>

@@ -80,7 +80,7 @@ import { create_gated_db, is_audit_insert, type GatedDb } from '../gated_db.ts';
 import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 const STREAM_PATH = '/api/admin/audit/stream';
 const REVOKED_CLOSE = { code: WS_CLOSE_SESSION_REVOKED, reason: WS_CLOSE_SESSION_REVOKED_REASON };

@@ -47,7 +47,7 @@ const register =
 				middleware_specs: [],
 				rpc_endpoints: endpoints
 			}),
-			session_cookie_name: 'test_session',
+			session_cookie_name: '__Host-test_session',
 			rpc_endpoints: endpoints,
 			skip_methods
 		});

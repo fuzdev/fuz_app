@@ -25,7 +25,7 @@ import { create_test_account_with_actor } from '#lib/testing/db_entities.ts';
 import { describe_db } from '../db_fixture.ts';
 import { TEST_KEY, create_test_keyring } from './session_test_helpers.ts';
 
-const COOKIE_NAME = 'test_session';
+const COOKIE_NAME = '__Host-test_session';
 
 /**
  * Mint a session with `create_capped_session` and return the `Set-Cookie`

@@ -19,7 +19,7 @@ import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { RouteSpec } from '#lib/http/route_spec.ts';
 
 const RPC_PATH = '/api/rpc';
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 const setup_test = default_in_process_setup({
 	session_cookie_name,

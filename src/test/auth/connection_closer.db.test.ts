@@ -126,7 +126,7 @@ import { create_test_identity } from '../actions/connection_identity_helpers.ts'
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 /** The role the mounted `self_service_role_set` toggles. */
 const SELF_SERVICE_ROLE = 'helper';

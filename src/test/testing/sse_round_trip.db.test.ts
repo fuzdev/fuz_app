@@ -28,7 +28,7 @@ import { rpc_call } from '#lib/testing/rpc_helpers.ts';
 
 import { db_factories } from '../db_fixture.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 const rpc_log = new Logger('sse-round-trip-rpc', { level: 'off' });
 

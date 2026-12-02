@@ -77,7 +77,7 @@ const create_backend = () => {
 const options_with = (overrides: Partial<AppServerOptions>): AppServerOptions => ({
 	...create_loopback_app_server_options(),
 	backend: create_backend(),
-	session_cookie_name: 'test_session',
+	session_cookie_name: '__Host-test_session',
 	auth_cleanup: 'off',
 	create_route_specs: () => [create_health_route_spec()],
 	rate_limiters: 'enforced',

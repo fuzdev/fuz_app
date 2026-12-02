@@ -46,7 +46,7 @@ import { create_test_keyring } from './session_test_helpers.ts';
 
 const table = load_credential_conformance();
 const keyring = create_test_keyring();
-const session_cookie_name = 'fuz_session';
+const session_cookie_name = '__Host-fuz_session';
 
 /** This leg's placeholders: credentials of its own, signed with its own keyring. */
 const build_placeholders = async () =>

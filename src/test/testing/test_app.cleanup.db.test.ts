@@ -22,7 +22,7 @@ import {
 } from '#lib/testing/test_app.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 /**
  * How far past the drain bound a give-up may land: the close's own steps

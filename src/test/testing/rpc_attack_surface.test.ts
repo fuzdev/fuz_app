@@ -43,7 +43,7 @@ import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { JSONRPC_VERSION } from '#lib/http/jsonrpc.ts';
 import { ActingActor } from '#lib/primitive_schemas.ts';
 
-const session_cookie_name = 'test_rpc_session';
+const session_cookie_name = '__Host-test_rpc_session';
 
 // --- Fixture action specs ---
 

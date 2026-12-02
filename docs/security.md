@@ -253,6 +253,13 @@ legitimate operator.
   no option weakens them, and both spines write the same `Set-Cookie` string,
   attribute order included (`SESSION_COOKIE_ATTRIBUTES`, pinned by exact-string
   tests on each)
+- **A `__Host-` name**: the session cookie's name must start with `__Host-`
+  (`HOST_COOKIE_PREFIX`, default `__Host-fuz_session`); a server configured
+  with any other name refuses to boot, on both spines. A browser stores a
+  `__Host-` cookie only from a secure origin, with `Secure`, `Path=/` and no
+  `Domain` — which the fixed attributes always satisfy — so no other host, a
+  sibling subdomain included, can set or shadow it. That keeps the
+  first-pair read below safe: a duplicate can only come from the same host
 - **One spelling on the wire**: the cookie value is written raw, never
   percent-encoded, and read back verbatim from the `Cookie` header — the first
   `name=` pair of the header's lines (several lines read as their `; ` join),

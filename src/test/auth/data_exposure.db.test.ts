@@ -16,7 +16,7 @@ import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import { describe_data_exposure_tests } from '#lib/testing/data_exposure.ts';
 import { default_in_process_suite_options } from '#lib/testing/cross_backend/in_process_setup.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 
 const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [

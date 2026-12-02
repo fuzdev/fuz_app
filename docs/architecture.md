@@ -37,7 +37,7 @@ A session is a server-side `auth_session` row and a signed cookie carrying its
 raw token; the server hashes the token (blake3) to find the row, which enables
 per-session revocation, admin session management, and audit trails. The only
 per-app choice is the cookie's name, a bare `session_cookie_name` string
-wherever the spine takes one (`SESSION_COOKIE_NAME`, `fuz_session`, is the
+wherever the spine takes one (`SESSION_COOKIE_NAME`, `__Host-fuz_session`, is the
 default), as on the Rust spine.
 
 Cookie value format: `${session_token}:${expires_at}` signed with HMAC-SHA256

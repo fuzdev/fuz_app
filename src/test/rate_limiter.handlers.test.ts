@@ -148,7 +148,7 @@ vi.mock('#lib/auth/role_grant_queries.ts', () => ({
 // --- Shared fixtures ---
 
 const keyring = create_test_keyring('integration-test-key-at-least-32-chars');
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 /**
  * Transactions open on `db` right now — to pin that a request waiting for a
@@ -614,7 +614,7 @@ describe('login handler rate limiting', () => {
 		const cookies = res.headers.get('Set-Cookie');
 		assert.ok(cookies, 'successful login should set session cookie');
 		assert.ok(
-			cookies.includes('test_session='),
+			cookies.includes('__Host-test_session='),
 			'cookie name should match the session cookie name'
 		);
 

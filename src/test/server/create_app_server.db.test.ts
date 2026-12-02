@@ -71,7 +71,7 @@ import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 // 32+ char key for keyring
 const TEST_KEY = 'test-key-that-is-at-least-32-chars-long!!';
 const keyring = create_test_keyring(TEST_KEY);
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 const log = new Logger('test', { level: 'off' });
 

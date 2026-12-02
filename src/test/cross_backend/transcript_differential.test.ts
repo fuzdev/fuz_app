@@ -408,7 +408,7 @@ describe('normalize_transcript: a token touch read by its own request', () => {
 	});
 	const tokens_of = (entries: Array<TranscriptEntry>, index: number) =>
 		(
-			normalize_transcript(entries, 'fuz_session').entries[index] as {
+			normalize_transcript(entries, '__Host-fuz_session').entries[index] as {
 				response: { body: { result: { tokens: Array<Record<string, unknown>> } } };
 			}
 		).response.body.result.tokens;

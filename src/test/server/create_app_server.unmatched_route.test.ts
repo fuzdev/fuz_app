@@ -23,7 +23,7 @@ import {
 	NOT_FOUND_TEXT
 } from '#lib/http/error_schemas.ts';
 
-const SESSION_COOKIE_NAME = 'test_session';
+const SESSION_COOKIE_NAME = '__Host-test_session';
 
 const servers: Array<AppServer> = [];
 afterEach(async () => {

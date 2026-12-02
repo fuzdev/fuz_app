@@ -88,7 +88,7 @@ describe('health route handler', () => {
 
 		// With cookie header
 		const res_cookie = await app.request('/health', {
-			headers: { cookie: 'test_session=some_value' }
+			headers: { cookie: '__Host-test_session=some_value' }
 		});
 		assert.strictEqual(res_cookie.status, 200);
 
@@ -100,7 +100,7 @@ describe('health route handler', () => {
 
 		// With both
 		const res_both = await app.request('/health', {
-			headers: { cookie: 'test_session=some_value', authorization: 'Bearer some_token' }
+			headers: { cookie: '__Host-test_session=some_value', authorization: 'Bearer some_token' }
 		});
 		assert.strictEqual(res_both.status, 200);
 	});

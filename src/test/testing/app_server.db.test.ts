@@ -35,7 +35,7 @@ import { query_role_grant_find_active_for_actor } from '#lib/auth/role_grant_que
 
 import { default_db_factory } from '../db_fixture.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 let db: Awaited<ReturnType<typeof default_db_factory.create>>;
 

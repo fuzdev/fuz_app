@@ -137,7 +137,7 @@ describe('the differential asks for uncompressed responses', () => {
 		],
 		surface_source: {} as AppSurfaceSpec,
 		rpc_endpoints: probe_rpc_endpoints,
-		session_cookie_name: 'test_differential_session'
+		session_cookie_name: '__Host-test_differential_session'
 	});
 });
 

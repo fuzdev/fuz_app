@@ -7,7 +7,7 @@ import {
 import type { ConformanceCase } from '#lib/testing/cross_backend/conformance_case.ts';
 import { format_session_set_cookie } from '#lib/auth/session_cookie.ts';
 
-const NAME = 'fuz_session';
+const NAME = '__Host-fuz_session';
 const MINT = format_session_set_cookie(NAME, 'tok:1700000000.sig', 60);
 
 const row = (set_cookie?: ConformanceCase['expect']['set_cookie']): ConformanceCase => ({

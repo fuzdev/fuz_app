@@ -89,9 +89,9 @@ export interface BackendConfig {
 	/** Bootstrap POST path. Default `/api/account/bootstrap`. */
 	readonly bootstrap_path: string;
 	/**
-	 * Session cookie name the backend issues. Default `fuz_session` per
-	 * the ecosystem convergence; consumers using a custom session name
-	 * (legacy `zzz_session`, etc.) override. `default_cross_process_setup`
+	 * Session cookie name the backend issues. Default `__Host-fuz_session` per
+	 * the ecosystem convergence; consumers with their own name
+	 * (e.g. zzz's `__Host-zzz_session_<port>`) override; it must start with `__Host-`. `default_cross_process_setup`
 	 * extracts the per-account session value from the transport jar by
 	 * this name so the cross-process `TestAccount.session_cookie` matches
 	 * the in-process shape.

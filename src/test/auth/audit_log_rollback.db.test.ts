@@ -25,7 +25,7 @@ import { define_route, type RouteSpec, type TypedRouteHandler } from '#lib/http/
 import { route_ok } from '#lib/http/route_result.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 /** What each probe route saw, in order, so a test can read the interleaving. */
 const timeline: Array<string> = [];

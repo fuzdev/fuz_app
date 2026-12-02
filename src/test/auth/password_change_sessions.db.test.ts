@@ -22,7 +22,7 @@ import { prefix_route_specs } from '#lib/http/route_spec.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { query_session_list_for_account } from '#lib/auth/session_queries.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 
 describe('password change multi-session invalidation', () => {

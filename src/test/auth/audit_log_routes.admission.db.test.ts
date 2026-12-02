@@ -54,7 +54,7 @@ import { describe_db } from '../db_fixture.ts';
 import { create_gated_db, is_session_read, type StalledQuery } from '../gated_db.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const STREAM_PATH = '/api/admin/audit/stream';
 
 interface Harness {

@@ -32,9 +32,9 @@ import { connect_raw_ws, type RawWsClient } from '#lib/testing/transports/ws_raw
 
 import { create_test_keyring } from './session_test_helpers.ts';
 
-const session_cookie_name = 'test_session';
-const CLEAR = 'test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
-const STALE = 'test_session=stale.invalidsignature';
+const session_cookie_name = '__Host-test_session';
+const CLEAR = '__Host-test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
+const STALE = '__Host-test_session=stale.invalidsignature';
 
 interface TestServer {
 	port: number;

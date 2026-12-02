@@ -28,7 +28,7 @@ import { auth_truncate_tables } from '#lib/testing/db.ts';
 import { default_db_factory } from '../../db_fixture.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 const DAEMON_TOKEN = generate_daemon_token();
 

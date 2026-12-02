@@ -54,7 +54,7 @@ import type { Db } from '#lib/db/db.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
 /** Shared cookie config for the cell integration suites. */
-export const session_cookie_name = 'test_session';
+export const session_cookie_name = '__Host-test_session';
 
 /** RPC mount path used across every cell integration suite. */
 export const RPC_PATH = '/api/rpc';

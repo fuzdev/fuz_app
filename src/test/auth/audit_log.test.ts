@@ -147,7 +147,7 @@ const ACC_TEST = '00000000-0000-4000-8000-000000000001' as Uuid;
 const ACT_TEST = '00000000-0000-4000-8000-000000000002' as Uuid;
 
 const keyring = create_test_keyring('audit-integration-test-key-at-least-32-chars');
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 
 const db = create_stub_db();
 

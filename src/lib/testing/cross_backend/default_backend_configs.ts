@@ -33,7 +33,7 @@ import '../assert_dev_env.ts';
  * `daemon_token_path` (`to_daemon_token_dir`).
  *
  * Common across both families: `/api/rpc`, `/api/ws`, `/health`,
- * `/api/account/bootstrap`, `cookie_name: 'fuz_session'`, the standard
+ * `/api/account/bootstrap`, `cookie_name: '__Host-fuz_session'`, the standard
  * bootstrap block keyed off `default_test_*` constants. Builders call
  * `default_test_backend_paths(name)` (a repo-namespaced tmpdir) internally
  * when the optional `paths` is omitted.
@@ -312,10 +312,10 @@ export interface MakeDefaultTsBackendConfigOptions extends DefaultBackendLogOpti
 	readonly port_env_var?: string;
 	/**
 	 * Session cookie name the binary's server is assembled with (`session_cookie_name`).
-	 * Defaults to `'fuz_session'`. Must match the consumer's session cookie name
+	 * Defaults to `'__Host-fuz_session'`. Must match the consumer's session cookie name
 	 * — the harness threads the `_testing_reset`-returned keeper cookie into
 	 * its jar under this name, so a mismatch surfaces as 401s on the
-	 * `create_account` path (e.g. fuz_forge uses `'fuz_forge_session'`).
+	 * `create_account` path (e.g. fuz_forge uses `'__Host-fuz_forge_session'`).
 	 */
 	readonly cookie_name?: string;
 	/**
@@ -357,7 +357,7 @@ export const make_default_ts_backend_config = (
 		paths = default_test_backend_paths(name),
 		bootstrap_overrides,
 		port_env_var = 'PORT',
-		cookie_name = 'fuz_session',
+		cookie_name = '__Host-fuz_session',
 		daemon_token_dir_env
 	} = opts;
 	const bootstrap = build_default_bootstrap(paths, bootstrap_overrides);
@@ -435,7 +435,7 @@ export interface MakeDefaultRustBackendConfigOptions extends DefaultBackendLogOp
 	 */
 	readonly rust_log?: string;
 	/**
-	 * Session cookie name the binary uses. Defaults to `'fuz_session'`.
+	 * Session cookie name the binary uses. Defaults to `'__Host-fuz_session'`.
 	 * Must match the consumer's session cookie name (see the TS builder's note).
 	 */
 	readonly cookie_name?: string;
@@ -469,7 +469,7 @@ export const make_default_rust_backend_config = (
 		bootstrap_overrides,
 		port_env_var = 'PORT',
 		rust_log = 'info',
-		cookie_name = 'fuz_session',
+		cookie_name = '__Host-fuz_session',
 		daemon_token_dir_env
 	} = opts;
 	const bootstrap = build_default_bootstrap(paths, bootstrap_overrides);

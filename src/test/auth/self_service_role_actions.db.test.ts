@@ -41,7 +41,7 @@ import {
 } from './notification_helpers.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
 
-const session_cookie_name = 'test_session';
+const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 
 const test_roles = create_role_registry([{ name: 'teacher', grant_paths: ['self_service'] }]);
