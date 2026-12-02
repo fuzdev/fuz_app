@@ -60,6 +60,11 @@
  * @module
  */
 
+import {
+	assert_inbound_cap_fits_process_budget,
+	inbound_bytes_budget_per_connection,
+	type InboundBytesBudget
+} from '../http/inbound_budget.ts';
 import type { Hono } from 'hono';
 import type { UpgradeWebSocket } from 'hono/ws';
 import { Logger, type Logger as LoggerType } from '@fuzdev/fuz_util/log.ts';
@@ -238,6 +243,18 @@ export interface RegisterActionWsOptions {
 	 * @default DEFAULT_WS_MAX_MESSAGE_BYTES
 	 */
 	max_message_bytes?: number;
+	/**
+	 * The server's in-flight budget on inbound JSON (`http/inbound_budget.ts`):
+	 * each request a socket admits holds its charge against it until it
+	 * answers, and one it can't hold is answered `queue_overflow`
+	 * (`WS_INBOUND_PROCESS_BYTES_OVERFLOW_MESSAGE`). Required, with no default:
+	 * one budget per server, so an endpoint that built its own would multiply
+	 * the process's cap. `create_app_server` passes
+	 * `AppServerContext.inbound_budget`, shared with its HTTP routes. Each
+	 * socket also holds its own budget, derived from `max_message_bytes`
+	 * (`inbound_bytes_budget_per_connection`).
+	 */
+	inbound_budget: InboundBytesBudget;
 	/** Optional logger; defaults to `[ws]` namespace. */
 	log?: LoggerType;
 	/**
@@ -378,7 +395,9 @@ export interface RegisterActionWsResult {
  *   mount has succeeded
  * @throws Error when `max_connections_per_account` or `outbound_queue_bytes`
  *   is passed alongside `registry`, when the cap is neither `null` nor a
- *   positive integer, when the budget is not a positive integer, or when
+ *   positive integer, when the budget is not a positive integer, when one
+ *   message at `max_message_bytes` can be charged past
+ *   `INBOUND_BYTES_BUDGET_PER_PROCESS` (`assert_inbound_cap_fits_process_budget`), or when
  *   `actions` fails to compile (`compile_action_registry`)
  */
 export const register_action_ws = (options: RegisterActionWsOptions): RegisterActionWsResult => {
@@ -405,6 +424,7 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 		receive_timeout = DEFAULT_WS_RECEIVE_TIMEOUT,
 		allowed_origins,
 		max_message_bytes = DEFAULT_WS_MAX_MESSAGE_BYTES,
+		inbound_budget,
 		log = new Logger('[ws]'),
 		on_socket_open,
 		on_socket_close,
@@ -433,6 +453,13 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 	const { action_map } = compile_action_registry(actions, 'WS action');
 
 	const pre_admission_queue_max_bytes = PRE_ADMISSION_QUEUE_BYTES_FACTOR * max_message_bytes;
+	// fail loud at assembly: a cap whose one message can't fit the process's
+	// budget would refuse that message even on an idle server
+	assert_inbound_cap_fits_process_budget(
+		max_message_bytes,
+		`register_action_ws: max_message_bytes for ${path}`
+	);
+	const inbound_bytes_per_connection = inbound_bytes_budget_per_connection(max_message_bytes);
 
 	if (
 		receive_timeout !== null &&
@@ -471,6 +498,8 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 		receive_tick_interval,
 		max_message_bytes,
 		pre_admission_queue_max_bytes,
+		inbound_budget,
+		inbound_bytes_per_connection,
 		on_socket_open,
 		on_socket_close,
 		action_ip_rate_limiter,

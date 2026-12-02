@@ -44,6 +44,7 @@ import {
 } from './rate_limiter_test_helpers.ts';
 import { create_test_keyring } from './auth/session_test_helpers.ts';
 import { create_request_tracker } from '#lib/http/pending_effects.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -231,7 +232,9 @@ const create_login_app = (
 
 	const app = new Hono();
 	app.use('*', test_proxy_middleware);
-	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db);
+	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
+		inbound_budget: new InboundBytesBudget()
+	});
 
 	return {
 		app,
@@ -1275,7 +1278,9 @@ const create_signup_app = (
 		await next();
 	});
 	app.use('*', test_proxy_middleware);
-	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db);
+	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
+		inbound_budget: new InboundBytesBudget()
+	});
 
 	return app;
 };

@@ -178,7 +178,8 @@ import {
 import type { ConnectionRegistry, ConnectionIdentity } from './connection_registry.ts';
 import { audit_unmatched_peer_response, type RequestClient } from './peer_request.ts';
 import { perform_action, serialize_action_result } from './perform_action.ts';
-import { parse_json_text } from '../http/json_text.ts';
+import { json_text_charge, parse_json_text } from '../http/json_text.ts';
+import type { InboundBytesBudget } from '../http/inbound_budget.ts';
 
 /**
  * Max inbound frames one socket may have queued while it is still opening —
@@ -250,6 +251,23 @@ export const WS_SHUTTING_DOWN_MESSAGE = 'server shutting down';
  */
 export const WS_INBOUND_DISPATCH_OVERFLOW_MESSAGE =
 	'too many concurrent requests on this connection';
+
+/**
+ * The `queue_overflow` message a request gets when its charge
+ * (`inbound_charge`, `http/inbound_budget.ts`) would put its socket's bytes in
+ * flight past the socket's budget (`inbound_bytes_budget_per_connection`).
+ * Same text as the Rust spine's `WS_INBOUND_CONNECTION_BYTES_OVERFLOW_MESSAGE`.
+ */
+export const WS_INBOUND_CONNECTION_BYTES_OVERFLOW_MESSAGE =
+	'too many request bytes in flight on this connection';
+
+/**
+ * The `queue_overflow` message a request gets when the server's in-flight
+ * budget (`InboundBytesBudget`) can't hold its charge. Same text as the Rust
+ * spine's `WS_INBOUND_PROCESS_BYTES_OVERFLOW_MESSAGE`.
+ */
+export const WS_INBOUND_PROCESS_BYTES_OVERFLOW_MESSAGE =
+	'too many request bytes in flight on this server';
 
 /**
  * The `data.reason` of the `invalid_request` a WebSocket request gets when its
@@ -361,6 +379,14 @@ export interface WsSocketEndpoint {
 	max_message_bytes: number;
 	/** Byte budget of one socket's pre-admission queue. */
 	pre_admission_queue_max_bytes: number;
+	/**
+	 * The server's in-flight budget on inbound JSON, shared with every other
+	 * socket and the HTTP routes: each request admitted to dispatch holds its
+	 * charge against it until it answers.
+	 */
+	inbound_budget: InboundBytesBudget;
+	/** The charge one socket may hold in flight (`inbound_bytes_budget_per_connection` of `max_message_bytes`). */
+	inbound_bytes_per_connection: number;
 	/** Hook called once per socket after admission; `undefined` for none. */
 	on_socket_open: ((ctx: SocketOpenContext) => void | Promise<void>) | undefined;
 	/** Hook called once per admitted socket after its connection is removed; `undefined` for none. */
@@ -425,6 +451,8 @@ export const create_ws_socket_events = (
 		receive_tick_interval,
 		max_message_bytes,
 		pre_admission_queue_max_bytes,
+		inbound_budget,
+		inbound_bytes_per_connection,
 		on_socket_open,
 		on_socket_close,
 		action_ip_rate_limiter,
@@ -466,6 +494,11 @@ export const create_ws_socket_events = (
 	// size is the in-flight count `MAX_INBOUND_DISPATCHES_PER_CONNECTION`
 	// bounds.
 	const pending_controllers: Map<JsonrpcRequestId, AbortController> = new Map();
+	// The running requests' charges (`inbound_charge`), against
+	// `inbound_bytes_per_connection`: charged at admission, credited when the
+	// request answers, is cancelled, or the socket ends — each in its handler's
+	// `finally`, which a socket's end reaches through the aborted signal.
+	let inflight_bytes = 0;
 
 	// Identity is assembled at upgrade time so `on_socket_close` can
 	// read it — by the time the hook runs the registry record is gone,
@@ -807,9 +840,20 @@ export const create_ws_socket_events = (
 			id: JsonrpcErrorResponse['id'],
 			error: JsonrpcErrorResponse['error']
 		): void => send_error_response(registry, connection_id, id, error);
+		// Count the tokens, then parse: past the token cap the frame is answered
+		// `parse_error` unparsed. Parsed before it is charged, as on the Rust
+		// spine: an overflow is answered on the request's id, which only
+		// classification reads; the tree built here is bounded by the token cap.
+		const text = String(data);
+		const charge = json_text_charge(text);
+		if (charge === null) {
+			log.debug('JSON past the token cap');
+			send_error(null, jsonrpc_error_messages.parse_error());
+			return;
+		}
 		let json;
 		try {
-			json = parse_json_text(String(data));
+			json = parse_json_text(text);
 		} catch (error) {
 			// a client's malformed frame is its own fault, answered `parse_error`: debug, as the
 			// HTTP RPC endpoint and the Rust spine log nothing for it
@@ -897,6 +941,24 @@ export const create_ws_socket_events = (
 			send_error(id, jsonrpc_error_messages.queue_overflow(WS_INBOUND_DISPATCH_OVERFLOW_MESSAGE));
 			return;
 		}
+		// The bytes in flight, the socket's then the server's: shed past either,
+		// the socket staying open. Credited in the `finally` below, or here on
+		// a refusal before it.
+		if (inflight_bytes + charge > inbound_bytes_per_connection) {
+			send_error(
+				id,
+				jsonrpc_error_messages.queue_overflow(WS_INBOUND_CONNECTION_BYTES_OVERFLOW_MESSAGE)
+			);
+			return;
+		}
+		const process_charge = inbound_budget.try_charge(charge);
+		if (!process_charge) {
+			send_error(
+				id,
+				jsonrpc_error_messages.queue_overflow(WS_INBOUND_PROCESS_BYTES_OVERFLOW_MESSAGE)
+			);
+			return;
+		}
 
 		// Per-action method lookup — return method_not_found before
 		// we engage the dispatch machinery. Specs without a handler
@@ -904,6 +966,7 @@ export const create_ws_socket_events = (
 		// surface as method_not_found just like unknown methods.
 		const action = action_map.get(method);
 		if (!action) {
+			process_charge.release();
 			send_error(id, jsonrpc_error_messages.method_not_found(method));
 			return;
 		}
@@ -947,10 +1010,12 @@ export const create_ws_socket_events = (
 		// on a socket the close-all didn't end (a hand mount).
 		const accepted = request_tracker ? request_tracker.accept() : undefined;
 		if (accepted === null) {
+			process_charge.release();
 			send_error(id, jsonrpc_error_messages.service_unavailable(WS_SHUTTING_DOWN_MESSAGE));
 			return;
 		}
 
+		inflight_bytes += charge;
 		try {
 			// Per-request controller — fires on explicit `cancel` or when the
 			// socket ends (via the socket_abort_controller chain below).
@@ -1001,6 +1066,8 @@ export const create_ws_socket_events = (
 			registry.send_to(connection_id, frame);
 		} finally {
 			pending_controllers.delete(id);
+			inflight_bytes -= charge;
+			process_charge.release();
 			// deferred first — see the ordering invariant above. Held on the
 			// tracker, since the reply is already sent: a shutdown waits for the
 			// flush, as it does an HTTP request's.

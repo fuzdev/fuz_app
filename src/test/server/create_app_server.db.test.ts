@@ -50,6 +50,7 @@ import { BaseServerEnv } from '#lib/server/env.ts';
 import { create_realtime_closer } from '#lib/actions/connection_closer.ts';
 import { create_realtime_notification_sender } from '#lib/actions/notification_sender.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
+import { INBOUND_BYTES_BUDGET_PER_PROCESS, MAX_JSON_TOKENS } from '#lib/http/inbound_budget.ts';
 import { create_test_keyring } from '../auth/session_test_helpers.ts';
 import {
 	create_file_bootstrap_token_store,
@@ -650,6 +651,16 @@ describe('create_app_server', () => {
 			assert.deepEqual(await res.json(), { error: ERROR_INVALID_CONTENT_LENGTH });
 			assert.strictEqual(res.headers.get('connection'), 'close');
 		}
+	});
+
+	test('a max_body_size whose one body could pass the process byte budget is refused at assembly', async () => {
+		const largest = INBOUND_BYTES_BUDGET_PER_PROCESS - MAX_JSON_TOKENS * 256;
+		const error = await assert_rejects(async () =>
+			create_app_server(await create_config({ max_body_size: largest + 1 }))
+		);
+		assert.include(error.message, 'create_app_server: max_body_size');
+		assert.include(error.message, "past the process's in-flight budget");
+		await create_app_server(await create_config({ max_body_size: largest }));
 	});
 
 	test('max_body_size: null disables body size limit', async () => {

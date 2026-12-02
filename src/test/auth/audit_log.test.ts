@@ -34,6 +34,7 @@ import { create_realtime_notification_sender } from '#lib/actions/notification_s
 import { TEST_CONNECTION_IP, test_proxy_middleware } from '../rate_limiter_test_helpers.ts';
 import { create_test_keyring } from './session_test_helpers.ts';
 import { create_request_tracker } from '#lib/http/pending_effects.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -258,7 +259,9 @@ describe('account route audit logging', () => {
 				await next();
 			});
 		}
-		apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 		return app;
 	};
 
@@ -420,7 +423,9 @@ describe('account route audit logging', () => {
 
 		const app = new Hono();
 		app.use('*', test_proxy_middleware);
-		apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/login', {
 			method: 'POST',

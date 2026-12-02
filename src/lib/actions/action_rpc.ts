@@ -26,7 +26,8 @@ import type { JsonrpcRequestId } from '../http/jsonrpc.ts';
 import {
 	jsonrpc_error_messages,
 	jsonrpc_error_code_to_http_status,
-	JSONRPC_ERROR_CODES
+	JSONRPC_ERROR_CODES,
+	INBOUND_BUDGET_EXHAUSTED_MESSAGE
 } from '../http/jsonrpc_errors.ts';
 import {
 	classify_jsonrpc_message,
@@ -35,7 +36,7 @@ import {
 import type { RateLimiter } from '../rate_limiter.ts';
 import { perform_action, serialize_action_result } from './perform_action.ts';
 import type { NotificationSender } from './notification_sender.ts';
-import { parse_json_text } from '../http/json_text.ts';
+import { admit_request_json_text, parse_json_text } from '../http/json_text.ts';
 import { query_first } from '../http/request_target.ts';
 
 /**
@@ -90,6 +91,25 @@ export interface CreateRpcEndpointOptions {
 	 */
 	notification_sender: NotificationSender;
 }
+
+/** The `invalid_params` a `GET` `?params=` that isn't JSON text answers, or one past `MAX_JSON_TOKENS`. */
+const params_not_json = () =>
+	jsonrpc_error_messages.invalid_params('params query parameter is not valid JSON');
+
+/**
+ * The answer to an RPC request the server's in-flight budget on inbound JSON
+ * can't hold (`http/inbound_budget.ts`): `service_unavailable` at 503 with
+ * `INBOUND_BUDGET_EXHAUSTED_MESSAGE`, as the Rust spine's
+ * `fuz_http::inbound_budget_exhausted` answers.
+ */
+const inbound_budget_exhausted_response = (id: JsonrpcRequestId | null): RouteRaw =>
+	envelope_response(
+		create_jsonrpc_error_response(
+			id,
+			jsonrpc_error_messages.service_unavailable(INBOUND_BUDGET_EXHAUSTED_MESSAGE)
+		),
+		jsonrpc_error_code_to_http_status(JSONRPC_ERROR_CODES.service_unavailable)
+	);
 
 /** The `Content-Type` `c.json` writes, which every envelope answers with. */
 const JSON_CONTENT_TYPE = { 'Content-Type': 'application/json' } as const;
@@ -251,8 +271,13 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 	// POST handler — parse JSON-RPC envelope from body
 	const post_handler = async (route: RouteContext): Promise<RouteRaw> => {
 		// step 1: parse envelope
+		// the token scan, the charge to the server's in-flight budget, then the
+		// parse (`read_json_body`): past the token cap the answer an unparseable
+		// body gets, past the budget `service_unavailable` at 503, id null as
+		// nothing is parsed yet
 		const read = await route.read_json_body();
 		if (!read.ok) {
+			if (read.refusal === 'server_busy') return inbound_budget_exhausted_response(null);
 			const error = create_jsonrpc_error_response(null, jsonrpc_error_messages.parse_error());
 			return envelope_response(error, 400);
 		}
@@ -323,14 +348,18 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 		const params_raw = query_first(query.value, 'params');
 		let params: unknown;
 		if (params_raw !== undefined) {
+			// read as the POST body is: the token scan and the charge to the
+			// server's in-flight budget ahead of the parse, the charge held with
+			// the request's until the response
+			const admitted = admit_request_json_text(route.request, params_raw);
+			if (!admitted.ok) {
+				if (admitted.refusal === 'server_busy') return inbound_budget_exhausted_response(id);
+				return envelope_response(create_jsonrpc_error_response(id, params_not_json()), 400);
+			}
 			try {
 				params = parse_json_text(params_raw);
 			} catch {
-				const error = create_jsonrpc_error_response(
-					id,
-					jsonrpc_error_messages.invalid_params('params query parameter is not valid JSON')
-				);
-				return envelope_response(error, 400);
+				return envelope_response(create_jsonrpc_error_response(id, params_not_json()), 400);
 			}
 		}
 

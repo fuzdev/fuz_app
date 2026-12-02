@@ -261,6 +261,13 @@ export const jsonrpc_error_messages = Object.freeze({
 export const DB_UNAVAILABLE_MESSAGE = 'database unavailable';
 
 /**
+ * The message of the `service_unavailable` an RPC request gets over `/rpc`
+ * when the server's in-flight budget on inbound JSON can't hold it
+ * (`http/inbound_budget.ts`) — the Rust `fuz_http::INBOUND_BUDGET_EXHAUSTED_MESSAGE`.
+ */
+export const INBOUND_BUDGET_EXHAUSTED_MESSAGE = 'server busy';
+
+/**
  * Realm-global brand on `ThrownJsonrpcError.prototype`. `Symbol.for` makes
  * every copy of this module that one process resolves mint the same key, so
  * `to_thrown_jsonrpc_error` recognizes a `ThrownJsonrpcError` from any copy

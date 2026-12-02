@@ -69,6 +69,7 @@ import {
 } from '#lib/http/error_schemas.ts';
 import { with_error_moves, type ErrorMove } from '../surface_test_helpers.ts';
 import { ActingActor } from '#lib/primitive_schemas.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const SURFACE_FIXTURE_PATH = new URL('../fixtures/surface/acting_query.json', import.meta.url);
 
@@ -245,7 +246,9 @@ describe('the ported `{acting}` queries', () => {
 			}
 		});
 		assert.doesNotThrow(() =>
-			apply_route_specs(new Hono(), specs, fuz_auth_guard_resolver, log, db)
+			apply_route_specs(new Hono(), specs, fuz_auth_guard_resolver, log, db, {
+				inbound_budget: new InboundBytesBudget()
+			})
 		);
 	});
 
@@ -407,7 +410,9 @@ describe('through the route stack, an invalid query', () => {
 		};
 		const db = new Db({ client: { query: refuse }, transaction: refuse });
 		const app = new Hono();
-		apply_route_specs(app, create_acting_query_route_specs(), fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, create_acting_query_route_specs(), fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 		return app;
 	};
 

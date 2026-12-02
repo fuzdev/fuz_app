@@ -73,7 +73,8 @@ import {
 	ERROR_CREDENTIAL_TYPE_REQUIRED,
 	ERROR_ACTOR_REQUIRED,
 	ERROR_ACTOR_NOT_ON_ACCOUNT,
-	ERROR_NO_ACTORS_ON_ACCOUNT
+	ERROR_NO_ACTORS_ON_ACCOUNT,
+	ERROR_SERVICE_UNAVAILABLE
 } from '../http/error_schemas.ts';
 import { read_json_body } from '../http/json_text.ts';
 
@@ -853,10 +854,16 @@ export const create_fuz_authorization_handler = (
 	return async (c, spec) => {
 		// the same skips `run_authorization_phase` makes, ahead of reading a body
 		if (has_test_context_preset(c) || is_public_auth(spec.auth)) return;
-		const acting_value = needs_actor(spec.auth) ? await read_route_acting(c, spec) : undefined;
-		return run_authorization_phase(c, deps, spec.auth, acting_value);
+		const acting = needs_actor(spec.auth) ? await read_route_acting(c, spec) : undefined;
+		// a body the server's in-flight budget can't hold is the 503 input
+		// validation would answer, not a missing selector's `actor_required`
+		if (acting === SERVER_BUSY) return c.json({ error: ERROR_SERVICE_UNAVAILABLE }, 503);
+		return run_authorization_phase(c, deps, spec.auth, acting);
 	};
 };
+
+// what `read_route_acting` answers for a body the in-flight budget refused
+const SERVER_BUSY = Symbol('server_busy');
 
 /**
  * Read the `acting` actor selector for the authorization phase.
@@ -878,17 +885,27 @@ export const create_fuz_authorization_handler = (
  * `parse_acting` owns what counts as a selector and why a malformed one reads
  * as omitted.
  *
+ * A body the server's in-flight budget can't hold now is `SERVER_BUSY`, not an
+ * omitted selector: the request is answered 503 rather than resolved with no
+ * actor.
+ *
  * @param c - the request context, after query validation
  * @param spec - the route being dispatched; decides where `acting` can live
- * @returns the actor id, or `undefined` when absent, malformed, or unreadable
+ * @returns the actor id, `undefined` when absent, malformed, or unreadable, or `SERVER_BUSY`
  */
-const read_route_acting = async (c: Context, spec: RouteSpec): Promise<string | undefined> => {
+const read_route_acting = async (
+	c: Context,
+	spec: RouteSpec
+): Promise<string | undefined | typeof SERVER_BUSY> => {
 	const validated_query = c.get('validated_query') as { acting?: unknown } | undefined;
 	if (validated_query && typeof validated_query.acting === 'string') return validated_query.acting;
 	if (is_null_schema(spec.input)) return undefined;
 	const read = await read_json_body(c.req);
-	// Malformed body — input validation answers with the 400.
-	if (!read.ok) return undefined;
+	if (!read.ok) {
+		if (read.refusal === 'server_busy') return SERVER_BUSY;
+		// Malformed body — input validation answers with the 400.
+		return undefined;
+	}
 	const body = read.value;
 	if (typeof body !== 'object' || body === null) return undefined;
 	return parse_acting((body as { acting?: unknown }).acting);

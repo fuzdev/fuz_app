@@ -27,7 +27,8 @@ declarative routes and DEV-only validation is in
 - `http/dev_route_error_check.ts` — `create_dev_route_error_check`, the DEV-only outer error check (`null` outside DEV), finding the route with Hono's own router (`create_route_lookup`).
 - `http/dev_set_cookie_check.ts` — `create_dev_set_cookie_check`, the DEV-only outer check that a response leads with the `Set-Cookie` line a middleware recorded (`EXPECTED_FIRST_SET_COOKIE_KEY`). Knows nothing of sessions.
 - `http/schema_helpers.ts` — shared schema introspection (§Schema Helpers).
-- `http/json_text.ts` — `parse_json_text`, JSON read as the Rust spine's `serde_json` reads it (refusing a lone escaped surrogate, an out-of-range number, nesting past `JSON_DEPTH_LIMIT`), and `read_json_body`, the once-per-request body read the authorization phase and input validation share. Every body and frame parse runs it. Hono-free.
+- `http/json_text.ts` — `parse_json_text`, JSON read as the Rust spine's `serde_json` reads it (refusing a lone escaped surrogate, an out-of-range number, nesting past `JSON_DEPTH_LIMIT`); `count_json_tokens`, the bounds-safe token pre-scan every body, `?params=` and frame runs before its parse (past `MAX_JSON_TOKENS`, the site's unparseable answer); and `read_json_body`, the once-per-request body read the authorization phase and input validation share, charged to the request's binding (`bind_inbound_json_budget`, made by `apply_route_specs`) between the scan and the parse. Hono-free.
+- `http/inbound_budget.ts` — the in-flight budgets on inbound JSON, twin of the Rust `fuz_http::inbound_budget`: a message is charged its bytes plus `JSON_TOKEN_HEAP_BYTES` per token, against the socket's budget (`inbound_bytes_budget_per_connection`) and one `InboundBytesBudget` per server (`AppServerContext.inbound_budget`, shared by every route and WebSocket endpoint), shed past either, never waiting: `queue_overflow` on a frame, 503 over HTTP. Assembly throws on a cap whose one message can't fit the process (`assert_inbound_cap_fits_process_budget`).
 - `http/middleware_spec.ts` — `MiddlewareSpec`, `MiddlewareCarveOut`.
 - `http/body_limit.ts` — `create_body_limit_middleware_spec(max_size)`, the `'*'` body cap `create_app_server` mounts ahead of everything else (absent with `max_body_size: null`): 413 `payload_too_large` past the cap and 400 `invalid_content_length` on an unreadable length, both with `Connection: close`, declared through its hono-free shape (`body_limit_schema.ts`) so every route's error map carries them. The per-runtime behavior and tested floors are its module TSDoc; the threat is ../../../docs/security.md §Body Size Limiting.
 - `http/surface.ts` — `AppSurface`, `AppSurfaceSpec`, `generate_app_surface`, `env_schema_to_surface`, `events_to_surface`, diagnostics.
@@ -140,9 +141,10 @@ password, signup, bootstrap — see `auth/signup_routes.ts`).
 
 ### Validation pipeline (per-route middleware order)
 
-`apply_route_specs(app, specs, resolve_auth_guards, log, db, {authorize?, open_sse?})`
-assembles this chain per spec, behind one stage that writes the spec's
-`response_headers` on the context:
+`apply_route_specs(app, specs, resolve_auth_guards, log, db, {inbound_budget, authorize?, open_sse?})`
+assembles this chain per spec, behind a stage that binds the request to the
+server's in-flight budget (released once the response is produced) and one
+that writes the spec's `response_headers` on the context:
 
 0. **Content type** — every `POST`: 415 `unsupported_content_type` before any credential or body read (`http/simple_request.ts`).
 1. **Params** — decoded strictly from the raw target (`read_request_route_params`), then `spec.params`; 400 `invalid_route_params` (with `issues` on a schema failure).
@@ -150,7 +152,7 @@ assembles this chain per spec, behind one stage that writes the spec's
 3. **Pre-authorization guards** — the gates that read only what the auth middleware set, coarse to fine: `require_auth` (401) when the account or actor is required; `require_credential_types` (403 `credential_type_required`); `require_token_scope` (403 `token_scope_required`). Before any body parse, so a refused caller learns no route shape, and before actor resolution, so a wrong channel costs no DB work. The `AuthGuardResolver` (`fuz_auth_guard_resolver`) returns them as `pre_authorization`.
 4. **Authorization phase** — when `auth.actor !== 'none'`, resolves the acting actor against the credential's account plus the `acting` selector (query on `GET`, raw body on mutations, since body validation comes later) and builds the `RequestContext`; an account-only context when only the account is declared. Refusals: 400 `actor_required` (with `available`) / `actor_not_on_account`, 500 `no_actors_on_account`, 401 when the account was removed after the credential leg read it. Public routes skip it.
 5. **Post-authorization guards** — `require_role` (403 `insufficient_permissions`), the one gate that reads the context step 4 built; multi-role specs admit any-of.
-6. **Input validation** — `read_json_body` + `spec.input`; 400 `invalid_json_body` or `invalid_request_body` (`issues` as `WireIssue`s, DEV only). Skipped on a null input.
+6. **Input validation** — `read_json_body` + `spec.input`; 400 `invalid_json_body` or `invalid_request_body` (`issues` as `WireIssue`s, DEV only), or 503 `service_unavailable` when the server's in-flight budget can't hold the body (`http/inbound_budget.ts`; the token cap's refusal comes first). Skipped on a null input.
 7. **Handler** — in a transaction when the spec says so; its result prepared inside it and emitted after the commit.
 8. **Error catch** — a failed pool checkout or a timed-out statement → 503 `service_unavailable` (flat, no message); a thrown `ThrownJsonrpcError` (recognized by `to_thrown_jsonrpc_error`) → its HTTP status and the flat REST body `{error: <reason>, message?, ...data}`, the reason from `err.data.reason` or the code's name; anything else → 500 `internal_error` (message in DEV only). The JSON-RPC dispatcher keeps its own envelope on the RPC mount.
 9. **DEV-only output validation** — a 2xx JSON body against `spec.output`.

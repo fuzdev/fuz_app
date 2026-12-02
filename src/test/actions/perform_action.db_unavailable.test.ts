@@ -29,6 +29,7 @@ import { Db } from '#lib/db/db.ts';
 import { DbCheckoutError } from '#lib/db/db_checkout_error.ts';
 import { create_uuid } from '#lib/primitive_schemas.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -87,7 +88,9 @@ const create_app = (db: Db): Hono => {
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null
 	});
-	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db);
+	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
+		inbound_budget: new InboundBytesBudget()
+	});
 	return app;
 };
 

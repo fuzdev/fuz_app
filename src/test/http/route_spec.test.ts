@@ -66,6 +66,7 @@ import {
 import { ForeignRpcError, SecondCopyThrownJsonrpcError } from './thrown_jsonrpc_error_helpers.ts';
 import { ActingActor, Uuid } from '#lib/primitive_schemas.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
 const db = create_stub_db();
@@ -84,7 +85,9 @@ describe('apply_route_specs', () => {
 				output: object({ ok: literal(true) })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/test');
 		assert.strictEqual(res.status, 200);
@@ -105,7 +108,9 @@ describe('apply_route_specs', () => {
 				output: object({ created: literal(true) })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/create', {
 			method: 'POST',
@@ -127,7 +132,9 @@ describe('apply_route_specs', () => {
 				output: object({ public: literal(true) })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/public');
 		assert.strictEqual(res.status, 200);
@@ -146,7 +153,9 @@ describe('apply_route_specs', () => {
 				output: object({ secret: literal(true) })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/protected');
 		assert.strictEqual(res.status, 401);
@@ -176,7 +185,9 @@ describe('apply_route_specs', () => {
 				output: object({ secret: literal(true) })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/protected');
 		assert.strictEqual(res.status, 200);
@@ -196,7 +207,9 @@ describe('apply_route_specs', () => {
 				output: object({ admin: literal(true) })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/admin', {
 			method: 'POST',
@@ -229,7 +242,9 @@ describe('apply_route_specs', () => {
 				output: object({ admin: literal(true) })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/admin', {
 			method: 'POST',
@@ -262,7 +277,9 @@ describe('apply_route_specs', () => {
 				output: object({ admin: literal(true) })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/admin', {
 			method: 'POST',
@@ -314,7 +331,9 @@ describe('auth.required_scope', () => {
 				output: object({ streamed: literal(true) })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 		return app;
 	};
 
@@ -362,7 +381,9 @@ describe('auth.required_scope', () => {
 					output: object({ ok: literal(true) })
 				})
 			];
-			apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+			apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+				inbound_budget: new InboundBytesBudget()
+			});
 			return app;
 		};
 		const refused = await build_account_only_app(token_scope_methods(['account_verify'])).request(
@@ -481,7 +502,9 @@ describe('query validation', () => {
 				output: object({ query: string })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/search?q=hello');
 		assert.strictEqual(res.status, 200);
@@ -503,7 +526,9 @@ describe('query validation', () => {
 				output: object({ ok: literal(true) })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/search');
 		assert.strictEqual(res.status, 400);
@@ -536,7 +561,9 @@ describe('query validation', () => {
 				output: object({ ok: literal(true) })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/search?q=test&extra=bad');
 		assert.strictEqual(res.status, 400);
@@ -568,7 +595,9 @@ describe('query validation', () => {
 				output: object({ ok: literal(true) })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/test?anything=works');
 		assert.strictEqual(res.status, 200);
@@ -590,7 +619,9 @@ describe('route params validation', () => {
 				output: object({ ok: literal(true) })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/things/nope');
 		assert.strictEqual(res.status, 400);
@@ -741,7 +772,10 @@ describe('prefix_route_specs', () => {
 			})
 		];
 		assert.throws(
-			() => apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db),
+			() =>
+				apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+					inbound_budget: new InboundBytesBudget()
+				}),
 			/Duplicate route: GET \/items/
 		);
 	});
@@ -779,7 +813,14 @@ describe('prefix_route_specs', () => {
 		};
 		assert.throws(
 			() =>
-				apply_route_specs(app, [valid_spec, violating_duplicate], fuz_auth_guard_resolver, log, db),
+				apply_route_specs(
+					app,
+					[valid_spec, violating_duplicate],
+					fuz_auth_guard_resolver,
+					log,
+					db,
+					{ inbound_budget: new InboundBytesBudget() }
+				),
 			/Duplicate route: GET \/items/
 		);
 	});
@@ -807,7 +848,9 @@ describe('prefix_route_specs', () => {
 			})
 		];
 		// should not throw
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 	});
 });
 
@@ -1247,7 +1290,9 @@ describe('input validation', () => {
 				handler: async () => route_ok({ ok: true })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 		return app;
 	};
 
@@ -1330,7 +1375,10 @@ describe('GET body validation guard', () => {
 		];
 		// a GET carries no body, so nothing would validate the input it declares
 		assert.throws(
-			() => apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db),
+			() =>
+				apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+					inbound_budget: new InboundBytesBudget()
+				}),
 			/^Route "GET \/items": input is not `literal\(null\)` — a GET carries no body; declare its fields on `query`$/
 		);
 	});
@@ -1348,7 +1396,9 @@ describe('GET body validation guard', () => {
 				handler: () => route_ok({ ok: true })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/health');
 		assert.strictEqual(res.status, 200);
@@ -1367,7 +1417,9 @@ describe('GET body validation guard', () => {
 				handler: () => route_ok({ ok: true })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		// POST with invalid body — should get 400
 		const res = await app.request('/create', {
@@ -1465,7 +1517,9 @@ describe('error catch layer', () => {
 				output: literal(null)
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/test');
 		assert.strictEqual(res.status, 503);
@@ -1491,7 +1545,9 @@ describe('error catch layer', () => {
 				output: literal(null)
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/test');
 		assert.strictEqual(res.status, 503);
@@ -1514,7 +1570,9 @@ describe('error catch layer', () => {
 				output: literal(null)
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/test');
 		assert.strictEqual(res.status, 404);
@@ -1542,7 +1600,9 @@ describe('error catch layer', () => {
 				output: literal(null)
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/test', {
 			method: 'POST',
@@ -1571,7 +1631,9 @@ describe('error catch layer', () => {
 				output: literal(null)
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/test');
 		assert.strictEqual(res.status, 401);
@@ -1605,7 +1667,9 @@ describe('error catch layer', () => {
 				output: literal(null)
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/test', {
 			method: 'POST',
@@ -1640,7 +1704,9 @@ describe('error catch layer', () => {
 				output: literal(null)
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/test', {
 			method: 'POST',
@@ -1670,7 +1736,9 @@ describe('error catch layer', () => {
 				output: literal(null)
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/test');
 		assert.strictEqual(res.status, 500);
@@ -1694,7 +1762,9 @@ describe('error catch layer', () => {
 				output: literal(null)
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/test');
 		assert.strictEqual(res.status, 500);
@@ -1717,7 +1787,9 @@ describe('error catch layer', () => {
 				output: literal(null)
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/test');
 		assert.strictEqual(res.status, 500);
@@ -1740,7 +1812,9 @@ describe('error catch layer', () => {
 				output: object({ ok: literal(true) })
 			})
 		];
-		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 
 		const res = await app.request('/test');
 		assert.strictEqual(res.status, 200);
@@ -1785,7 +1859,9 @@ describe('error catch layer', () => {
 					output: literal(null)
 				})
 			];
-			apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+			apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+				inbound_budget: new InboundBytesBudget()
+			});
 
 			const res = await app.request('/test');
 			assert.strictEqual(res.status, expected_status, `${name} should return ${expected_status}`);
@@ -1809,7 +1885,9 @@ describe('apply_route_specs content type', () => {
 
 	test('a POST requires application/json, bodyless or not', async () => {
 		const app = new Hono();
-		apply_route_specs(app, [post_route()], fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, [post_route()], fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 		const typed_or_not: Array<Record<string, string>> = [
 			{},
 			{ 'content-type': 'application/octet-stream' }
@@ -1833,7 +1911,8 @@ describe('apply_route_specs content type', () => {
 			[post_route({ auth: { account: 'required', actor: 'none' } })],
 			fuz_auth_guard_resolver,
 			log,
-			db
+			db,
+			{ inbound_budget: new InboundBytesBudget() }
 		);
 		const res = await app.request('/test', { method: 'POST' });
 		assert.strictEqual(res.status, 415);
@@ -1841,7 +1920,9 @@ describe('apply_route_specs content type', () => {
 
 	test('a raw_body POST takes any type', async () => {
 		const app = new Hono();
-		apply_route_specs(app, [post_route({ raw_body: true })], fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, [post_route({ raw_body: true })], fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 		const res = await app.request('/test', {
 			method: 'POST',
 			headers: { 'content-type': 'application/octet-stream' },
@@ -1852,7 +1933,9 @@ describe('apply_route_specs content type', () => {
 
 	test('a raw_body POST refuses what a browser sends without a preflight', async () => {
 		const app = new Hono();
-		apply_route_specs(app, [post_route({ raw_body: true })], fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, [post_route({ raw_body: true })], fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 		for (const content_type of [undefined, 'text/plain', 'multipart/form-data; boundary=x']) {
 			const res = await app.request('/test', {
 				method: 'POST',
@@ -1870,7 +1953,8 @@ describe('apply_route_specs content type', () => {
 			[post_route({ method: 'PUT' }), post_route({ method: 'DELETE' })],
 			fuz_auth_guard_resolver,
 			log,
-			db
+			db,
+			{ inbound_budget: new InboundBytesBudget() }
 		);
 		for (const method of ['PUT', 'DELETE']) {
 			const res = await app.request('/test', { method });

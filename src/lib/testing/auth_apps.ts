@@ -39,6 +39,7 @@ import { create_stub_db } from './stubs.ts';
 import { create_sse_stream } from '../realtime/sse.ts';
 import { flush_request_effects } from '../http/pending_effects.ts';
 import { create_test_context } from './entities.ts';
+import { InboundBytesBudget } from '../http/inbound_budget.ts';
 
 /**
  * Create a Hono test app from route specs with optional auth context. Each
@@ -83,6 +84,7 @@ export const create_test_app_from_specs = (
 		}
 	});
 	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
+		inbound_budget: new InboundBytesBudget(),
 		authorize: create_fuz_authorization_handler({ db }),
 		open_sse: create_sse_stream
 	});

@@ -18,6 +18,7 @@ import { route_ok } from '#lib/http/route_result.ts';
 import { fuz_auth_guard_resolver } from '#lib/auth/auth_guard_resolver.ts';
 import { create_stub_db } from '#lib/testing/stubs.ts';
 import { rest_error } from '#lib/http/error_schemas.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const base_route = define_route({
 	method: 'POST',
@@ -36,7 +37,8 @@ const register = (overrides: Record<string, unknown>): void => {
 		[{ ...base_route, ...overrides }],
 		fuz_auth_guard_resolver,
 		new Logger('test', { level: 'off' }),
-		create_stub_db()
+		create_stub_db(),
+		{ inbound_budget: new InboundBytesBudget() }
 	);
 };
 

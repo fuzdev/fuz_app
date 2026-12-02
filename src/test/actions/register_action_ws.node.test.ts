@@ -61,6 +61,7 @@ import {
 } from '#lib/testing/transports/ws_raw_client.ts';
 
 import { create_test_keyring } from '../auth/session_test_helpers.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -139,6 +140,7 @@ const start_server = async (
 	});
 	const recorded: Array<string> = [];
 	const { registry } = register_action_ws({
+		inbound_budget: new InboundBytesBudget(),
 		notification_sender: noop_notification_sender,
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,

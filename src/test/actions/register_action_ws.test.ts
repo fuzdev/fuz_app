@@ -43,7 +43,9 @@ import {
 	ERROR_DUPLICATE_REQUEST_ID,
 	MAX_INBOUND_DISPATCHES_PER_CONNECTION,
 	PRE_ADMISSION_QUEUE_BYTES_FACTOR,
+	WS_INBOUND_CONNECTION_BYTES_OVERFLOW_MESSAGE,
 	WS_INBOUND_DISPATCH_OVERFLOW_MESSAGE,
+	WS_INBOUND_PROCESS_BYTES_OVERFLOW_MESSAGE,
 	WS_SHUTTING_DOWN_MESSAGE,
 	type SocketCloseContext,
 	type SocketOpenContext
@@ -69,6 +71,14 @@ import {
 } from '#lib/actions/transports.ts';
 import type { BuiltinCredentialType } from '#lib/auth/credential_type_schema.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
+import {
+	inbound_bytes_budget_per_connection,
+	inbound_charge,
+	INBOUND_BYTES_BUDGET_PER_CONNECTION_MIN,
+	INBOUND_BYTES_BUDGET_PER_PROCESS,
+	InboundBytesBudget,
+	MAX_JSON_TOKENS
+} from '#lib/http/inbound_budget.ts';
 import { to_ws_actions } from '#lib/actions/protocol.ts';
 import { all_role_grant_offer_action_specs } from '#lib/auth/role_grant_offer_action_specs.ts';
 import { role_grant_offer_notification_actions } from '#lib/auth/role_grant_offer_notifications.ts';
@@ -194,6 +204,7 @@ const build_harness = async (opts: {
 	on_effect_error?: (error: unknown, context: EffectErrorContext) => void;
 	notification_sender?: NotificationSender;
 	request_tracker?: RequestTracker | null;
+	inbound_budget?: InboundBytesBudget;
 }): Promise<Harness> => {
 	const stub = create_stub_upgrade();
 	const actions =
@@ -215,6 +226,7 @@ const build_harness = async (opts: {
 		action_ip_rate_limiter: opts.action_ip_rate_limiter ?? null,
 		action_account_rate_limiter: opts.action_account_rate_limiter ?? null,
 		max_message_bytes: opts.max_message_bytes,
+		inbound_budget: opts.inbound_budget ?? new InboundBytesBudget(),
 		on_effect_error: opts.on_effect_error,
 		log
 	});
@@ -398,6 +410,7 @@ describe('register_action_ws', () => {
 		const stub = create_stub_upgrade();
 		const stub_db = create_stub_db();
 		register_action_ws({
+			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
@@ -966,6 +979,7 @@ describe('register_action_ws', () => {
 		// not the one `onOpen` registered
 		const stub = create_stub_upgrade();
 		const { registry } = register_action_ws({
+			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
@@ -995,6 +1009,7 @@ describe('register_action_ws', () => {
 		const stub = create_stub_upgrade();
 		const stub_db = create_stub_db();
 		const result = register_action_ws({
+			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
@@ -1121,6 +1136,7 @@ describe('register_action_ws max_connections_per_account', () => {
 		const closed: Array<SocketCloseContext> = [];
 		const opened: Array<SocketOpenContext> = [];
 		const { registry } = register_action_ws({
+			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
@@ -1179,6 +1195,7 @@ describe('register_action_ws max_connections_per_account', () => {
 		};
 		const stub = create_stub_upgrade();
 		register_action_ws({
+			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
@@ -1232,6 +1249,7 @@ describe('register_action_ws max_connections_per_account', () => {
 	test('null disables the cap on the created registry', async () => {
 		const stub = create_stub_upgrade();
 		const { registry } = register_action_ws({
+			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
@@ -1259,6 +1277,7 @@ describe('register_action_ws max_connections_per_account', () => {
 	test('defaults to DEFAULT_MAX_CONNECTIONS_PER_ACCOUNT', async () => {
 		const stub = create_stub_upgrade();
 		const { registry } = register_action_ws({
+			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
@@ -1291,6 +1310,7 @@ describe('register_action_ws max_connections_per_account', () => {
 			assert.throws(
 				() =>
 					register_action_ws({
+						inbound_budget: new InboundBytesBudget(),
 						notification_sender: noop_notification_sender,
 						action_ip_rate_limiter: null,
 						action_account_rate_limiter: null,
@@ -1319,6 +1339,7 @@ describe('register_action_ws connection_closer', () => {
 		connection_closer: ReturnType<typeof create_realtime_closer>
 	) =>
 		register_action_ws({
+			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
@@ -1625,6 +1646,7 @@ describe('register_action_ws self-revocation', () => {
 	): Promise<{ timeline: Array<string>; request: () => Promise<void> }> => {
 		const stub = create_stub_upgrade();
 		const { registry } = register_action_ws({
+			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
@@ -1801,6 +1823,7 @@ describe('register_action_ws a server-closed socket dispatches nothing', () => {
 		const stub = create_stub_upgrade();
 		const runs: Array<string> = [];
 		register_action_ws({
+			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
@@ -2260,6 +2283,16 @@ describe('register_action_ws receive timeout', () => {
 		}
 	});
 
+	test('a max_message_bytes whose one message could pass the process byte budget throws at registration', async () => {
+		// the largest cap whose worst charge fits: its bytes plus every token's estimate
+		const largest = INBOUND_BYTES_BUDGET_PER_PROCESS - MAX_JSON_TOKENS * 256;
+		await build_harness({ handlers: {}, max_message_bytes: largest });
+		await assert_rejects(
+			() => build_harness({ handlers: {}, max_message_bytes: largest + 1 }),
+			/max_message_bytes for \/ws: .* past the process's in-flight budget/
+		);
+	});
+
 	test('WS_RECEIVE_TIMEOUT_MAX itself registers', async () => {
 		// the longest delay a timer honors — 2³¹ − 1 ms
 		assert.strictEqual(WS_RECEIVE_TIMEOUT_MAX, 2 ** 31 - 1);
@@ -2370,6 +2403,7 @@ describe('register_action_ws rate limit', () => {
 		assert.throws(
 			() =>
 				register_action_ws({
+					inbound_budget: new InboundBytesBudget(),
 					notification_sender: noop_notification_sender,
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
@@ -2508,7 +2542,11 @@ describe('register_action_ws inbound dispatch', () => {
 	};
 
 	const build_inbound_harness = async (
-		opts: { action_account_rate_limiter?: RateLimiter; rate_limited?: boolean } = {}
+		opts: {
+			action_account_rate_limiter?: RateLimiter;
+			rate_limited?: boolean;
+			inbound_budget?: InboundBytesBudget;
+		} = {}
 	) => {
 		let release_all!: () => void;
 		const released = new Promise<void>((resolve) => {
@@ -2526,7 +2564,8 @@ describe('register_action_ws inbound dispatch', () => {
 				{ spec: { ...hold_spec, ...rate_limit }, handler: hold_handler },
 				{ spec: { ...quick_spec, ...rate_limit }, handler: () => 'quick' }
 			],
-			action_account_rate_limiter: opts.action_account_rate_limiter
+			action_account_rate_limiter: opts.action_account_rate_limiter,
+			inbound_budget: opts.inbound_budget
 		});
 		await h.on_open();
 		const request = (method: 'hold' | 'quick', id: string | number): Promise<void> =>
@@ -2672,5 +2711,143 @@ describe('register_action_ws inbound dispatch', () => {
 
 		release_all();
 		await Promise.all(held);
+	});
+
+	/**
+	 * A request for `method` padded with whitespace to `size` UTF-8 bytes, and
+	 * its charge: the object, the `jsonrpc` key and value, the `id` key and
+	 * value, the `method` key and value — seven tokens.
+	 */
+	const padded = (
+		method: 'hold' | 'quick',
+		id: number,
+		size: number
+	): { text: string; charge: number } => {
+		const bare = `{"jsonrpc":"2.0","id":${id},"method":"${method}"}`;
+		return {
+			text: bare.slice(0, -1) + ' '.repeat(size - bare.length) + '}',
+			charge: inbound_charge(size, 7)
+		};
+	};
+
+	test('a frame past the token cap is answered parse_error unparsed', async () => {
+		const { h } = await build_inbound_harness();
+		await h.on_message(
+			`{"jsonrpc":"2.0","id":1,"method":"quick","params":{"x":[${Array(MAX_JSON_TOKENS)
+				.fill('0')
+				.join(',')}]}}`
+		);
+		assert.deepStrictEqual(parse_json(h.fake.sends.at(-1)!), {
+			jsonrpc: '2.0',
+			id: null,
+			error: { code: JSONRPC_ERROR_CODES.parse_error, message: 'parse error' }
+		});
+		assert.strictEqual(h.fake.closes.length, 0);
+	});
+
+	test('past the socket byte budget a request is shed with queue_overflow, and completion credits it', async () => {
+		const budget = new InboundBytesBudget();
+		const { h, cancel, frames_for, release_all } = await build_inbound_harness({
+			inbound_budget: budget
+		});
+		const size = Math.floor(DEFAULT_WS_MAX_MESSAGE_BYTES * 0.95);
+		const { charge } = padded('hold', 0, size);
+		const socket_budget = inbound_bytes_budget_per_connection(DEFAULT_WS_MAX_MESSAGE_BYTES);
+		assert.strictEqual(socket_budget, INBOUND_BYTES_BUDGET_PER_CONNECTION_MIN);
+		const fits = Math.floor(socket_budget / charge);
+		const held: Array<Promise<void>> = [];
+		for (let n = 0; n < fits; n++) held.push(h.on_message(padded('hold', n, size).text));
+		assert.strictEqual(budget.available, INBOUND_BYTES_BUDGET_PER_PROCESS - fits * charge);
+
+		await h.on_message(padded('quick', fits, size).text);
+		assert.deepStrictEqual(frames_for(fits), [
+			{
+				jsonrpc: '2.0',
+				id: fits,
+				error: {
+					code: JSONRPC_ERROR_CODES.queue_overflow,
+					message: WS_INBOUND_CONNECTION_BYTES_OVERFLOW_MESSAGE
+				}
+			}
+		]);
+		assert.strictEqual(
+			WS_INBOUND_CONNECTION_BYTES_OVERFLOW_MESSAGE,
+			'too many request bytes in flight on this connection',
+			'the Rust twin literal'
+		);
+		assert.strictEqual(h.fake.closes.length, 0, 'shedding never closes the socket');
+		// the shed charged nothing
+		assert.strictEqual(budget.available, INBOUND_BYTES_BUDGET_PER_PROCESS - fits * charge);
+		// a small request still fits beside them
+		await h.on_message({ jsonrpc: '2.0', id: 'small', method: 'quick' });
+		assert.strictEqual(frames_for('small')[0]?.result, 'quick');
+
+		// a cancelled request is credited back, so the same request fits now
+		await cancel(0);
+		await held[0];
+		await h.on_message(padded('quick', fits, size).text);
+		assert.strictEqual(frames_for(fits)[1]?.result, 'quick');
+
+		release_all();
+		await Promise.all(held);
+		assert.strictEqual(budget.available, INBOUND_BYTES_BUDGET_PER_PROCESS);
+	});
+
+	test('past the server byte budget a request is shed with queue_overflow, and completion releases it', async () => {
+		const budget = new InboundBytesBudget();
+		const small = padded('hold', 0, 100);
+		// leave room for exactly two requests
+		const hog = budget.try_charge(INBOUND_BYTES_BUDGET_PER_PROCESS - 2 * small.charge);
+		assert.ok(hog);
+		const { h, frames_for, release_all } = await build_inbound_harness({
+			inbound_budget: budget
+		});
+		const held = [
+			h.on_message(padded('hold', 0, 100).text),
+			h.on_message(padded('hold', 1, 100).text)
+		];
+		assert.strictEqual(budget.available, 0);
+		await h.on_message(padded('quick', 2, 100).text);
+		assert.deepStrictEqual(frames_for(2), [
+			{
+				jsonrpc: '2.0',
+				id: 2,
+				error: {
+					code: JSONRPC_ERROR_CODES.queue_overflow,
+					message: WS_INBOUND_PROCESS_BYTES_OVERFLOW_MESSAGE
+				}
+			}
+		]);
+		assert.strictEqual(
+			WS_INBOUND_PROCESS_BYTES_OVERFLOW_MESSAGE,
+			'too many request bytes in flight on this server',
+			'the Rust twin literal'
+		);
+		// over the budget, an unknown method is shed too — the charge comes first
+		await h.on_message(padded('quick', 3, 100).text.replace('"quick"', '"nope!"'));
+		assert.strictEqual(frames_for(3)[0]?.error?.code, JSONRPC_ERROR_CODES.queue_overflow);
+		assert.strictEqual(h.fake.closes.length, 0);
+
+		release_all();
+		await Promise.all(held);
+		assert.strictEqual(budget.available, 2 * small.charge);
+		hog.release();
+		// an unknown method's charge is credited at once
+		await h.on_message({ jsonrpc: '2.0', id: 4, method: 'nope' });
+		assert.strictEqual(frames_for(4)[0]?.error?.code, JSONRPC_ERROR_CODES.method_not_found);
+		assert.strictEqual(budget.available, INBOUND_BYTES_BUDGET_PER_PROCESS);
+	});
+
+	test('a socket that closes credits what its requests held', async () => {
+		const budget = new InboundBytesBudget();
+		const { h } = await build_inbound_harness({ inbound_budget: budget });
+		const held = [
+			h.on_message(padded('hold', 0, 500).text),
+			h.on_message(padded('hold', 1, 500).text)
+		];
+		assert.isBelow(budget.available, INBOUND_BYTES_BUDGET_PER_PROCESS);
+		await h.on_close();
+		await Promise.all(held);
+		assert.strictEqual(budget.available, INBOUND_BYTES_BUDGET_PER_PROCESS);
 	});
 });

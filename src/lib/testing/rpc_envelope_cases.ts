@@ -83,10 +83,24 @@ const RPC_NON_OBJECT_PARAMS: ReadonlyArray<string> = ['42', '[1]', '"x"', 'true'
 const BACKSLASH = String.fromCharCode(92);
 
 /**
- * JSON object texts holding what `serde_json` refuses and `JSON.parse`
- * accepts — an escaped lone surrogate, a number out of `f64` range, nesting
- * 128 deep — each with a label. Both spines refuse them as invalid JSON
- * (`parse_json_text`, `@fuzdev/fuz_app/http/json_text.ts`).
+ * The token cap on one JSON message, both spines' `MAX_JSON_TOKENS` — an
+ * independent copy, so a value changed on one side fails here.
+ */
+const MAX_JSON_TOKENS_ON_THE_WIRE = 16_384;
+
+/**
+ * The `SERDE_REFUSED_PARAMS_JSON` entries too long for a `GET` query string:
+ * a server's header limit (Node's 16 KiB) refuses the request before the
+ * dispatcher reads it, so the `GET` cases leave them out.
+ */
+const RPC_GET_PARAMS_CASE_MAX_LENGTH = 4096;
+
+/**
+ * JSON object texts that both spines refuse as invalid JSON and `JSON.parse`
+ * accepts, each with a label: an escaped lone surrogate, a number out of `f64`
+ * range, nesting 128 deep (what `serde_json` refuses, `parse_json_text`), and
+ * more tokens than `MAX_JSON_TOKENS` (refused by the token pre-scan before any
+ * parse, `count_json_tokens`; both in `@fuzdev/fuz_app/http/json_text.ts`).
  */
 export const SERDE_REFUSED_PARAMS_JSON: ReadonlyArray<readonly [label: string, json: string]> = [
 	['a lone surrogate escape', `{"x":"${BACKSLASH}ud800"}`],
@@ -94,7 +108,12 @@ export const SERDE_REFUSED_PARAMS_JSON: ReadonlyArray<readonly [label: string, j
 	['a number out of f64 range', '{"x":1e400}'],
 	['nesting 128 deep', `{"x":${'['.repeat(127)}${']'.repeat(127)}}`],
 	// `JSON.parse` keeps the last key, so only reading the text sees the first
-	['a lone surrogate escape under a duplicated key', `{"x":"${BACKSLASH}ud800","x":1}`]
+	['a lone surrogate escape under a duplicated key', `{"x":"${BACKSLASH}ud800","x":1}`],
+	// the object, the key and the array beside the elements: three past the cap
+	[
+		'more tokens than the token cap',
+		`{"x":[${Array(MAX_JSON_TOKENS_ON_THE_WIRE).fill('0').join(',')}]}`
+	]
 ];
 
 /** The `data.reason` the dispatchers answer a `GET` of a `side_effects` method with. */
@@ -174,11 +193,13 @@ export const create_rpc_envelope_cases = (
 				`{"jsonrpc":"2.0","id":${JSON.stringify(id)},"method":${JSON.stringify(m)},"params":${params_json}}`,
 				{ status: 400, code: JSONRPC_ERROR_CODES.parse_error, id: null, reason: null }
 			);
-			get(
-				`GET ${label} in params → invalid_params`,
-				`?method=${q(m)}&id=${id}&params=${q(params_json)}`,
-				{ status: 400, code: JSONRPC_ERROR_CODES.invalid_params, id, reason: null }
-			);
+			if (params_json.length <= RPC_GET_PARAMS_CASE_MAX_LENGTH) {
+				get(
+					`GET ${label} in params → invalid_params`,
+					`?method=${q(m)}&id=${id}&params=${q(params_json)}`,
+					{ status: 400, code: JSONRPC_ERROR_CODES.invalid_params, id, reason: null }
+				);
+			}
 		}
 		post(
 			'wrong jsonrpc version → invalid_request',

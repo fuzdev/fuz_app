@@ -9,11 +9,22 @@
 import { assert, describe, test } from 'vitest';
 
 import {
+	admit_request_json_text,
+	bind_inbound_json_budget,
+	count_json_tokens,
+	json_text_charge,
 	JSON_DEPTH_LIMIT,
 	parse_json_text,
 	read_json_body,
-	type JsonBodyRequest
+	type JsonBodyRequest,
+	type JsonBodyResult
 } from '#lib/http/json_text.ts';
+import {
+	INBOUND_BYTES_BUDGET_PER_PROCESS,
+	InboundBytesBudget,
+	JSON_TOKEN_HEAP_BYTES,
+	MAX_JSON_TOKENS
+} from '#lib/http/inbound_budget.ts';
 
 // built from a char code so no tool or formatter decodes the escapes
 const BS = String.fromCharCode(92);
@@ -143,14 +154,94 @@ describe('parse_json_text', () => {
 	});
 });
 
+describe('count_json_tokens', () => {
+	const array = (n: number): string => `[${Array(n).fill('0').join(',')}]`;
+
+	test('counts each kind of token', () => {
+		assert.strictEqual(count_json_tokens(''), 0);
+		assert.strictEqual(count_json_tokens('  \n'), 0);
+		assert.strictEqual(count_json_tokens('{}'), 1);
+		assert.strictEqual(count_json_tokens('[]'), 1);
+		assert.strictEqual(count_json_tokens('[[],{},[{}]]'), 5);
+		assert.strictEqual(count_json_tokens('{"a":1,"b":[true,false,null]}'), 8);
+		assert.strictEqual(count_json_tokens('""'), 1);
+		assert.strictEqual(count_json_tokens('-'), 1);
+	});
+
+	test('a number with a fraction, a sign, and an exponent is one token', () => {
+		assert.strictEqual(count_json_tokens('[-1.5e+10,0,2E-3,7]'), 5);
+		assert.strictEqual(count_json_tokens('1e400'), 1);
+	});
+
+	test('structure inside a string is not counted', () => {
+		assert.strictEqual(count_json_tokens('["{[1,true]}"]'), 2);
+		assert.strictEqual(count_json_tokens('{"[{":"}]"}'), 3);
+	});
+
+	test('an escaped quote stays in its string, an escaped backslash does not', () => {
+		assert.strictEqual(count_json_tokens(`["a${BS}"b,1,2"]`), 2);
+		assert.strictEqual(count_json_tokens(`["a${BS}${BS}",1,2]`), 4);
+		assert.strictEqual(count_json_tokens(`["${BS}${BS}${BS}"",1]`), 3);
+		assert.strictEqual(count_json_tokens(`["${BS}u0022",1]`), 3);
+	});
+
+	test('invalid text terminates, counted as far as it goes', () => {
+		// an unclosed string runs to the end
+		assert.strictEqual(count_json_tokens('["abc'), 2);
+		assert.strictEqual(count_json_tokens('["'), 2);
+		assert.strictEqual(count_json_tokens('"'.repeat(1)), 1);
+		// a trailing backslash steps past the end without reading it
+		assert.strictEqual(count_json_tokens(`["${BS}`), 2);
+		assert.strictEqual(count_json_tokens(`"${BS}`), 1);
+		// stray and non-ASCII characters are skipped
+		assert.strictEqual(count_json_tokens('xyz ] } : , �'), 0);
+		assert.strictEqual(count_json_tokens('ÿ[Ã(]'), 1);
+		assert.strictEqual(count_json_tokens('truex nul'), 2);
+		// an unclosed string past the cap's length is one token
+		assert.strictEqual(count_json_tokens('"' + '['.repeat(2 * MAX_JSON_TOKENS)), 1);
+	});
+
+	test('refuses past the cap', () => {
+		// the array is one token
+		assert.strictEqual(count_json_tokens(array(MAX_JSON_TOKENS - 1)), MAX_JSON_TOKENS);
+		assert.strictEqual(count_json_tokens(array(MAX_JSON_TOKENS)), null);
+		const objects = (n: number): string => `[${Array(n).fill('{"":0}').join(',')}]`;
+		// the array, then three tokens each
+		assert.strictEqual(count_json_tokens(objects(5461)), 16_384);
+		assert.strictEqual(count_json_tokens(objects(5462)), null);
+		assert.strictEqual(count_json_tokens('['.repeat(MAX_JSON_TOKENS)), MAX_JSON_TOKENS);
+		assert.strictEqual(count_json_tokens('['.repeat(MAX_JSON_TOKENS + 1)), null);
+		// past the cap inside a string is one token
+		assert.strictEqual(count_json_tokens(`"${'['.repeat(2 * MAX_JSON_TOKENS)}"`), 1);
+	});
+});
+
+describe('json_text_charge', () => {
+	test('is the UTF-8 bytes plus the per-token estimate', () => {
+		assert.strictEqual(json_text_charge('[1,2]'), 5 + 3 * JSON_TOKEN_HEAP_BYTES);
+		// é is 2 bytes, 😀 4, a lone surrogate the 3 of U+FFFD
+		assert.strictEqual(json_text_charge('"é😀\uD800"'), 2 + 2 + 4 + 3 + JSON_TOKEN_HEAP_BYTES);
+		assert.strictEqual(json_text_charge('  '), 2);
+	});
+
+	test('is null past the token cap', () => {
+		assert.strictEqual(json_text_charge('['.repeat(MAX_JSON_TOKENS + 1)), null);
+	});
+});
+
 describe('read_json_body', () => {
-	const request = (text: string): JsonBodyRequest & { reads: number } => {
+	const request = (
+		text: string,
+		budget: InboundBytesBudget = new InboundBytesBudget()
+	): JsonBodyRequest & { reads: number; release: () => void } => {
+		const raw = new Request('http://localhost/');
 		const req = {
-			raw: new Request('http://localhost/'),
+			raw,
 			reads: 0,
-			text: () => {
+			release: bind_inbound_json_budget(raw, budget),
+			arrayBuffer: () => {
 				req.reads++;
-				return Promise.resolve(text);
+				return Promise.resolve(new TextEncoder().encode(text).buffer);
 			}
 		};
 		return req;
@@ -163,16 +254,102 @@ describe('read_json_body', () => {
 		assert.strictEqual(req.reads, 1);
 	});
 
-	test('a refused body is ok: false', async () => {
-		assert.deepStrictEqual(await read_json_body(request('{"a":1e400}')), { ok: false });
-		assert.deepStrictEqual(await read_json_body(request('nope')), { ok: false });
+	test('a refused body is invalid_json', async () => {
+		const invalid: JsonBodyResult = { ok: false, refusal: 'invalid_json' };
+		assert.deepStrictEqual(await read_json_body(request('{"a":1e400}')), invalid);
+		assert.deepStrictEqual(await read_json_body(request('nope')), invalid);
+		assert.deepStrictEqual(
+			await read_json_body(request(`{"x":[${Array(MAX_JSON_TOKENS).fill('0').join(',')}]}`)),
+			invalid
+		);
 	});
 
-	test('a body that fails to read is ok: false', async () => {
+	test('a body that fails to read is invalid_json', async () => {
+		const raw = new Request('http://localhost/');
+		bind_inbound_json_budget(raw, new InboundBytesBudget());
+		const req: JsonBodyRequest = { raw, arrayBuffer: () => Promise.reject(new Error('aborted')) };
+		assert.deepStrictEqual(await read_json_body(req), { ok: false, refusal: 'invalid_json' });
+	});
+
+	test('an unbound request throws', () => {
 		const req: JsonBodyRequest = {
 			raw: new Request('http://localhost/'),
-			text: () => Promise.reject(new Error('aborted'))
+			arrayBuffer: () => Promise.resolve(new ArrayBuffer(0))
 		};
-		assert.deepStrictEqual(await read_json_body(req), { ok: false });
+		assert.throws(() => read_json_body(req), /bound to no in-flight budget/);
+	});
+
+	test('the scan, then the charge, then the parse; the charge held until the release', async () => {
+		const budget = new InboundBytesBudget();
+		const hog = budget.try_charge(INBOUND_BYTES_BUDGET_PER_PROCESS);
+		assert.ok(hog);
+		const over_cap = `[${Array(MAX_JSON_TOKENS).fill('0').join(',')}]`;
+		// with the budget spent, a body past the token cap is still invalid, while
+		// an unparseable one and a valid one are both busy
+		assert.deepStrictEqual(await read_json_body(request(over_cap, budget)), {
+			ok: false,
+			refusal: 'invalid_json'
+		});
+		assert.deepStrictEqual(await read_json_body(request('nope', budget)), {
+			ok: false,
+			refusal: 'server_busy'
+		});
+		assert.deepStrictEqual(await read_json_body(request('{"a":1}', budget)), {
+			ok: false,
+			refusal: 'server_busy'
+		});
+		hog.release();
+
+		const req = request('{"a":1}', budget);
+		assert.deepStrictEqual(await read_json_body(req), { ok: true, value: { a: 1 } });
+		assert.strictEqual(
+			budget.available,
+			INBOUND_BYTES_BUDGET_PER_PROCESS - (7 + 3 * JSON_TOKEN_HEAP_BYTES)
+		);
+		req.release();
+		assert.strictEqual(budget.available, INBOUND_BYTES_BUDGET_PER_PROCESS);
+	});
+
+	test('a body is charged its raw bytes, and decoded as Body.text() decodes', async () => {
+		const budget = new InboundBytesBudget();
+		const raw = new Request('http://localhost/');
+		const release = bind_inbound_json_budget(raw, budget);
+		// a BOM, then `{"a":"` + one invalid byte + `"}`: decoded to U+FFFD (3 bytes),
+		// charged as the 1 byte sent
+		const bytes = new Uint8Array([
+			0xef,
+			0xbb,
+			0xbf,
+			...new TextEncoder().encode('{"a":"'),
+			0xff,
+			...new TextEncoder().encode('"}')
+		]);
+		const req: JsonBodyRequest = { raw, arrayBuffer: () => Promise.resolve(bytes.buffer) };
+		assert.deepStrictEqual(await read_json_body(req), { ok: true, value: { a: '\uFFFD' } });
+		assert.strictEqual(
+			budget.available,
+			INBOUND_BYTES_BUDGET_PER_PROCESS - (bytes.byteLength + 3 * JSON_TOKEN_HEAP_BYTES)
+		);
+		release();
+	});
+
+	test('admit_request_json_text charges to the same binding', () => {
+		const budget = new InboundBytesBudget();
+		const raw = new Request('http://localhost/');
+		const release = bind_inbound_json_budget(raw, budget);
+		assert.deepStrictEqual(admit_request_json_text(raw, '{}'), { ok: true });
+		assert.deepStrictEqual(admit_request_json_text(raw, '['.repeat(MAX_JSON_TOKENS + 1)), {
+			ok: false,
+			refusal: 'invalid_json'
+		});
+		assert.strictEqual(
+			budget.available,
+			INBOUND_BYTES_BUDGET_PER_PROCESS - (2 + JSON_TOKEN_HEAP_BYTES)
+		);
+		release();
+		assert.strictEqual(budget.available, INBOUND_BYTES_BUDGET_PER_PROCESS);
+		// a charge taken after the release is credited at once
+		assert.deepStrictEqual(admit_request_json_text(raw, '{}'), { ok: true });
+		assert.strictEqual(budget.available, INBOUND_BYTES_BUDGET_PER_PROCESS);
 	});
 });

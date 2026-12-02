@@ -34,6 +34,7 @@ import {
 	create_test_keyring
 } from './session_test_helpers.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 /** Create a Hono test app with session middleware and a test handler that echoes the identity. */
 const create_test_app = (keyring: Keyring, cookie_name: string): Hono => {
@@ -63,7 +64,8 @@ const mount_route = (app: Hono, path: string, handler: RouteHandler): void => {
 		],
 		fuz_auth_guard_resolver,
 		new Logger('test', { level: 'off' }),
-		create_stub_db()
+		create_stub_db(),
+		{ inbound_budget: new InboundBytesBudget() }
 	);
 };
 

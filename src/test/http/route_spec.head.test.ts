@@ -23,6 +23,7 @@ import { route_ok, route_raw, route_sse } from '#lib/http/route_result.ts';
 import { fuz_auth_guard_resolver } from '#lib/auth/auth_guard_resolver.ts';
 import { create_stub_db } from '#lib/testing/stubs.ts';
 import { create_sse_stream } from '#lib/realtime/sse.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const shape = {
 	method: 'GET',
@@ -83,7 +84,7 @@ apply_route_specs(
 	fuz_auth_guard_resolver,
 	new Logger('test', { level: 'off' }),
 	create_stub_db(),
-	{ open_sse: create_sse_stream }
+	{ inbound_budget: new InboundBytesBudget(), open_sse: create_sse_stream }
 );
 
 const reset = (): void => {

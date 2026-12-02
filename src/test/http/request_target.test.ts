@@ -23,6 +23,7 @@ import { apply_route_specs, define_route, type RouteSpec } from '#lib/http/route
 import { route_ok } from '#lib/http/route_result.ts';
 import { fuz_auth_guard_resolver } from '#lib/auth/auth_guard_resolver.ts';
 import { create_stub_db } from '#lib/testing/stubs.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
 const db = create_stub_db();
@@ -86,7 +87,9 @@ const create_app = (): Hono => {
 			output: object({ pairs: number })
 		})
 	];
-	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+		inbound_budget: new InboundBytesBudget()
+	});
 	return app;
 };
 

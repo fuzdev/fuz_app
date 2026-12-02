@@ -81,7 +81,8 @@ import {
 	type RouteAuth
 } from './auth_shape.ts';
 import { assert_validation_schema, to_wire_issues } from '../schema_issues.ts';
-import { read_json_body, type JsonBodyResult } from './json_text.ts';
+import { bind_inbound_json_budget, read_json_body, type JsonBodyResult } from './json_text.ts';
+import type { InboundBytesBudget } from './inbound_budget.ts';
 import { get_client_ip } from './client_ip.ts';
 import { get_header_lines } from './header_lines.ts';
 import {
@@ -1170,7 +1171,11 @@ const create_input_validation = (input_schema: AnySchema): Array<MiddlewareHandl
 
 	const validate: MiddlewareHandler = async (c, next): Promise<Response | void> => {
 		const read = await read_json_body(c.req);
-		if (!read.ok) return c.json({ error: ERROR_INVALID_JSON_BODY }, 400);
+		if (!read.ok) {
+			return read.refusal === 'server_busy'
+				? c.json({ error: ERROR_SERVICE_UNAVAILABLE }, 503)
+				: c.json({ error: ERROR_INVALID_JSON_BODY }, 400);
+		}
 		const body = read.value;
 		if (typeof body !== 'object' || body === null || Array.isArray(body)) {
 			return c.json({ error: ERROR_INVALID_JSON_BODY }, 400);
@@ -1471,7 +1476,7 @@ const build_rest_error_body = (err: JsonrpcErrorObject): Record<string, unknown>
  *
  * @param resolve_auth_guards - maps `RouteAuth` to middleware — use `fuz_auth_guard_resolver` from `auth/auth_guard_resolver.ts`
  * @param db - used for transaction wrapping and `RouteContext`
- * @param options - the authorization phase and the SSE opener
+ * @param options - the server's in-flight budget, the authorization phase, and the SSE opener
  * @mutates `app`
  * @throws Error if two specs share the same `method` + `path` (each combination must be unique), if a schema slot holds a value that is no schema or an `errors` entry is not a definition, if a `GET` declares an `input` other than `literal(null)`, if any spec violates a cross-axis auth invariant or the actor-acting biconditional, if a `params` or `query` is not an object schema, or if `response_headers` is off its rules
  */
@@ -1481,9 +1486,20 @@ export const apply_route_specs = (
 	resolve_auth_guards: AuthGuardResolver,
 	log: Logger,
 	db: Db,
-	options?: ApplyRouteSpecsOptions
+	options: ApplyRouteSpecsOptions
 ): void => {
-	const { authorize, open_sse } = options ?? {};
+	const { authorize, open_sse, inbound_budget } = options;
+	// first on every route: the request's JSON is charged to the server's
+	// in-flight budget from its first read, and credited once the response is
+	// produced, whichever stage answers
+	const bind_inbound_budget: MiddlewareHandler = async (c, next): Promise<void> => {
+		const release = bind_inbound_json_budget(c.req.raw, inbound_budget);
+		try {
+			await next();
+		} finally {
+			release();
+		}
+	};
 	const registered = new Set<string>();
 	for (const spec of specs) {
 		const route_key = format_route_key(spec);
@@ -1638,6 +1654,7 @@ export const apply_route_specs = (
 		app.on(
 			spec.method,
 			[spec.path],
+			bind_inbound_budget,
 			...response_headers_entry,
 			...content_type_check,
 			...params_validation,
@@ -1673,6 +1690,16 @@ export interface ApplyRouteSpecsOptions {
 	 * (`realtime/sse.ts`). Without it a route opening a stream throws.
 	 */
 	open_sse?: RouteSseOpener;
+	/**
+	 * The server's in-flight budget on inbound JSON (`http/inbound_budget.ts`),
+	 * which every request's body and `GET /rpc` `?params=` are charged to
+	 * between their token scan and their parse (`bind_inbound_json_budget`),
+	 * until the response is produced. Required, with no default: one budget per
+	 * server, so a call that built its own would multiply the process's cap.
+	 * `create_app_server` passes `AppServerContext.inbound_budget`, shared with
+	 * its WebSocket endpoints; a hand mount passes its server's one budget.
+	 */
+	inbound_budget: InboundBytesBudget;
 }
 
 // throws unless every schema slot holds a fuz_schema schema and every

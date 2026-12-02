@@ -40,6 +40,7 @@ import { create_test_keyring } from '../auth/session_test_helpers.ts';
 import { SERDE_REFUSED_PARAMS_JSON } from '#lib/testing/rpc_envelope_cases.ts';
 import { create_request_tracker } from '#lib/http/pending_effects.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const ThingParams = object({ thing_id: Uuid });
 const ThingQuery = object({ mode: one_of(['a', 'b']) });
@@ -101,7 +102,9 @@ const send = async (url: string, body: string, specs = [thing_route]): Promise<A
 		log
 	});
 	if (dev_check) app.use('*', dev_check);
-	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, create_stub_db());
+	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, create_stub_db(), {
+		inbound_budget: new InboundBytesBudget()
+	});
 	const res = await app.request(url, {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
@@ -303,7 +306,8 @@ describe('apply_route_specs on a fuz_schema params or query', () => {
 			[{ ...thing_route, ...overrides }],
 			fuz_auth_guard_resolver,
 			new Logger('test', { level: 'off' }),
-			create_stub_db()
+			create_stub_db(),
+			{ inbound_budget: new InboundBytesBudget() }
 		);
 	};
 

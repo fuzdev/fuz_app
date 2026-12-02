@@ -19,6 +19,7 @@ import type { AppBackend } from './app_backend.ts';
 import type { BootstrapStatus } from '../auth/bootstrap_routes.ts';
 import type { RateLimiter } from '../rate_limiter.ts';
 import type { AuditLogSse } from '../realtime/audit_log_sse.ts';
+import type { InboundBytesBudget } from '../http/inbound_budget.ts';
 
 /** Context passed to `create_route_specs`. */
 export interface AppServerContext {
@@ -58,4 +59,11 @@ export interface AppServerContext {
 	 * Use `require_audit_sse(ctx)` to assert the invariant.
 	 */
 	audit_sse: AuditLogSse | null;
+	/**
+	 * The process's in-flight budget on inbound JSON (`http/inbound_budget.ts`),
+	 * built once by `create_app_server` and shared by every route and WebSocket
+	 * endpoint it mounts. A consumer route that parses JSON outside the
+	 * pipeline (`RouteContext.read_json_body`) is already charged to it.
+	 */
+	inbound_budget: InboundBytesBudget;
 }

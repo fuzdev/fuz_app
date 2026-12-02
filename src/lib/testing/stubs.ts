@@ -9,6 +9,7 @@ import './assert_dev_env.ts';
  * @module
  */
 
+import { InboundBytesBudget } from '../http/inbound_budget.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import type { AnySchema } from '@fuzdev/fuz_schema/schema.ts';
@@ -331,7 +332,8 @@ export const create_stub_app_server_context = (
 		signup_account_rate_limiter: null,
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,
-		audit_sse
+		audit_sse,
+		inbound_budget: new InboundBytesBudget()
 	};
 };
 

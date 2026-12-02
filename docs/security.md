@@ -733,6 +733,46 @@ is written, while TypeScript answers it before the id is taken — a client that
 reuses the id in the very next pipelined frame can be refused as a duplicate on
 Rust and dispatched on TypeScript.
 
+## Inbound JSON Bounds
+
+The body cap bounds one message's text, not the tree a parse builds from it
+nor what the server holds while messages run, and a parsed tree costs many
+times its text. Both spines bound inbound JSON the same way
+(`http/inbound_budget.ts`, the Rust `fuz_http::inbound_budget`). The RPC
+endpoint reads its body ahead of every per-action auth check, so an anonymous
+caller is bounded too:
+
+- **Token cap**: every body, `GET /rpc` `?params=` and WebSocket frame is
+  scanned before its parse (`count_json_tokens`); past `MAX_JSON_TOKENS`
+  (16,384 `{`, `[`, strings, numbers and literals) it is refused with the
+  answer an unparseable one gets.
+- **The charge**: its UTF-8 bytes plus `JSON_TOKEN_HEAP_BYTES` (256) per token.
+- **Per socket**: a WebSocket holds at most 16 MiB of charges in flight, or one
+  message's worst charge at its cap where that is more; past it a request is
+  answered `queue_overflow` and the socket stays open.
+- **Per process**: one 128 MiB budget per server, shared by the WebSocket
+  endpoints, `/rpc` and REST bodies, charged after the scan and before the
+  parse and held until the response; past it the request is shed, never
+  queued: `queue_overflow` on a frame, 503 `service_unavailable` over HTTP.
+  Assembly throws on a body or message cap whose one message couldn't fit.
+
+The twins differ in three places:
+
+- **Credentials before the charge on TypeScript.** The TS auth middleware
+  resolves the session or bearer credential before any route reads a body, so
+  the charge comes after the credential walk; the Rust RPC and REST handlers
+  charge before theirs. With the budget spent, a request carrying a bad
+  credential can be answered differently by the two.
+- **A REST body's actor read.** On TypeScript the authorization phase reads
+  `acting` off the body, so on an actor route the charge comes after the
+  pre-authorization gates (a 401 before a 503).
+- **When a WebSocket request is credited.** TypeScript runs every accepted
+  message to completion, so both charges are credited when the handler
+  returns, a socket's close included. Rust credits the socket's count when the
+  dispatch completes or the socket ends, and releases the process charge when
+  the dispatch is dropped — for one past its commit, only once the background
+  write it was handed to finishes.
+
 ## Outbound Bounds
 
 A server never waits on a client to send to it: a broadcast is synchronous and

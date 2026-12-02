@@ -57,6 +57,7 @@ import {
 import { create_test_keyring } from './auth/session_test_helpers.ts';
 import { create_gated_db, is_audit_insert, type GatedDb } from './gated_db.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -165,7 +166,9 @@ const create_bootstrap_app = async (
 		},
 		transaction: (fn) => base_db.transaction(fn)
 	});
-	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, route_db);
+	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, route_db, {
+		inbound_budget: new InboundBytesBudget()
+	});
 
 	return { app, db, bootstrap_status, read_token };
 };

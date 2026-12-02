@@ -77,6 +77,7 @@ import { create_fake_ws, create_stub_upgrade, type FakeWs } from '#lib/testing/w
 
 import { pg_factory } from '../db_fixture.ts';
 import { create_gated_db, is_audit_insert, type GatedDb } from '../gated_db.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
 const session_cookie_name = 'test_session';
@@ -119,6 +120,7 @@ const create_ws_endpoint = (
 	const { deps } = h.test_app.backend;
 	const stub = create_stub_upgrade();
 	const { registry } = register_action_ws({
+		inbound_budget: new InboundBytesBudget(),
 		notification_sender: noop_notification_sender,
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,

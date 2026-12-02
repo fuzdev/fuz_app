@@ -74,6 +74,7 @@ import {
 	type WsClient,
 	type WsRequestResponder
 } from './transports/ws_client.ts';
+import { InboundBytesBudget } from '../http/inbound_budget.ts';
 
 // ---------------------------------------------------------------------
 // Primitives — used by fuz_app's own tests + consumer one-off tests.
@@ -459,6 +460,7 @@ export const create_ws_test_harness = (options: CreateWsTestHarnessOptions): WsT
 	const stub_db = create_stub_db();
 
 	register_action_ws({
+		inbound_budget: new InboundBytesBudget(),
 		path: '/test/ws',
 		app: stub_app,
 		upgradeWebSocket: stub.upgradeWebSocket,

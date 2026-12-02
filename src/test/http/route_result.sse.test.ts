@@ -21,6 +21,7 @@ import { create_sse_stream, type SseStream } from '#lib/realtime/sse.ts';
 import { SSE_CONNECTED_COMMENT } from '#lib/realtime/sse_constants.ts';
 import { ERROR_INTERNAL_ERROR, REST_ROW_NOT_FOUND } from '#lib/http/error_schemas.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const shape = {
 	method: 'GET',
@@ -38,7 +39,10 @@ const create_app = (specs: Array<RouteSpec>, with_opener = true): Hono => {
 		fuz_auth_guard_resolver,
 		new Logger('test', { level: 'off' }),
 		create_stub_db(),
-		with_opener ? { open_sse: create_sse_stream } : undefined
+		{
+			inbound_budget: new InboundBytesBudget(),
+			...(with_opener ? { open_sse: create_sse_stream } : {})
+		}
 	);
 	return app;
 };

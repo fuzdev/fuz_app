@@ -124,6 +124,7 @@ import { describe_db } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
 import { create_test_identity } from '../actions/connection_identity_helpers.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const session_cookie_name = 'test_session';
 const RPC_PATH = '/api/rpc';
@@ -1961,6 +1962,7 @@ describe_db('connection_closer wiring', (get_db) => {
 
 			const stub = create_stub_upgrade();
 			register_action_ws({
+				inbound_budget: new InboundBytesBudget(),
 				notification_sender: noop_notification_sender,
 				action_ip_rate_limiter: null,
 				action_account_rate_limiter: null,

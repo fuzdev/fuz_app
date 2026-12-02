@@ -521,14 +521,19 @@ the guards.
 The per-socket half is `actions/ws_socket_session.ts`
 (`create_ws_socket_events`): admission, the pre-admission queue, the receive
 watchdog, the credential deadline, frame dispatch and close, each on its
-TSDoc. Frame dispatch parses with `parse_json_text`, refuses a batch, and
+TSDoc. Frame dispatch counts the frame's tokens (`count_json_tokens`; past
+`MAX_JSON_TOKENS`, `parse_error` unparsed), parses with `parse_json_text`, refuses a batch, and
 classifies with `classify_jsonrpc_message` — the one classifier both
 transports run (`http/CLAUDE.md` §JSON-RPC) — then routes a reply to its
 pending peer request, a `cancel` to the request's controller, and a request
 to `perform_action` with a socket-scoped `notify` and
 `AbortSignal.any([socket_close, request_cancel])` as its signal. A request
-reusing a live id, or past `MAX_INBOUND_DISPATCHES_PER_CONNECTION`, is
-refused undispatched (../../../docs/security.md §WebSocket Request Bounds).
+reusing a live id, past `MAX_INBOUND_DISPATCHES_PER_CONNECTION`, or past the
+socket's or the server's in-flight byte budget (`http/inbound_budget.ts`,
+`queue_overflow` with `WS_INBOUND_CONNECTION_BYTES_OVERFLOW_MESSAGE` /
+`WS_INBOUND_PROCESS_BYTES_OVERFLOW_MESSAGE`; the charge held until the
+request answers) is refused undispatched (../../../docs/security.md
+§WebSocket Request Bounds).
 
 The rules a caller would miss:
 

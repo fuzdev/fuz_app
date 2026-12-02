@@ -22,6 +22,7 @@ import { generate_app_surface } from '#lib/http/surface.ts';
 import { DbCheckoutError } from '#lib/db/db_checkout_error.ts';
 import { REST_RATE_LIMIT_EXCEEDED, REST_ROW_NOT_FOUND } from '#lib/http/error_schemas.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const DECLARED = { 'Cache-Control': 'no-store', 'X-Route': 'declared' } as const;
 
@@ -42,7 +43,7 @@ const create_app = (specs: Array<RouteSpec>): Hono => {
 		fuz_auth_guard_resolver,
 		new Logger('test', { level: 'off' }),
 		create_stub_db(),
-		{ open_sse: create_sse_stream }
+		{ inbound_budget: new InboundBytesBudget(), open_sse: create_sse_stream }
 	);
 	return app;
 };

@@ -46,6 +46,7 @@ import {
 	test_proxy_middleware
 } from '../rate_limiter_test_helpers.ts';
 import { create_test_keyring } from './session_test_helpers.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -231,7 +232,9 @@ const create_password_change_app = (
 		await next();
 	});
 
-	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db);
+	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
+		inbound_budget: new InboundBytesBudget()
+	});
 
 	return {
 		app,

@@ -21,6 +21,7 @@ import { fuz_auth_guard_resolver } from '#lib/auth/auth_guard_resolver.ts';
 import { jsonrpc_errors } from '#lib/http/jsonrpc_errors.ts';
 import { create_stub_db } from '#lib/testing/stubs.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const db = create_stub_db();
 
@@ -60,7 +61,9 @@ const request = async (
 		output: Output,
 		errors: [REST_SLUG_TAKEN]
 	});
-	apply_route_specs(app, [spec], fuz_auth_guard_resolver, log, db);
+	apply_route_specs(app, [spec], fuz_auth_guard_resolver, log, db, {
+		inbound_budget: new InboundBytesBudget()
+	});
 	const res = await app.request('/v');
 	return {
 		status: res.status,

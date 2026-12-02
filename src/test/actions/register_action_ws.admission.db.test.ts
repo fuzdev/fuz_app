@@ -97,6 +97,7 @@ import {
 	type StalledQuery
 } from '../gated_db.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -246,6 +247,7 @@ const create_endpoint = (
 	const opened: Array<SocketOpenContext> = [];
 	const closed: Array<SocketCloseContext> = [];
 	const { registry } = register_action_ws({
+		inbound_budget: new InboundBytesBudget(),
 		notification_sender: noop_notification_sender,
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,

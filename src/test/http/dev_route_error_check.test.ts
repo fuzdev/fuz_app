@@ -53,6 +53,7 @@ import { create_test_keyring } from '../auth/session_test_helpers.ts';
 import { ActingActor } from '#lib/primitive_schemas.ts';
 import { create_request_tracker } from '#lib/http/pending_effects.ts';
 import type { ShutdownDrainGivenUp } from '#lib/server/shutdown_drain.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const db = create_stub_db();
 
@@ -121,7 +122,9 @@ const mount = (
 	assert.ok(check);
 	app.use('*', check);
 	for (const mw of middleware_specs) app.use(mw.path, mw.handler);
-	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+		inbound_budget: new InboundBytesBudget()
+	});
 	return { request: async (path, init) => app.request(path, init), errors };
 };
 
@@ -384,7 +387,9 @@ describe('the DEV error check never changes the response', () => {
 		});
 		assert.ok(check);
 		app.use('*', check);
-		apply_route_specs(app, [spec], fuz_auth_guard_resolver, log, db);
+		apply_route_specs(app, [spec], fuz_auth_guard_resolver, log, db, {
+			inbound_budget: new InboundBytesBudget()
+		});
 		const res = await app.request('/v');
 		assert.strictEqual(res.status, 418);
 		assert.deepStrictEqual(await res.json(), { error: 'teapot' });

@@ -62,6 +62,7 @@ import {
 	SecondCopyThrownJsonrpcError
 } from '../http/thrown_jsonrpc_error_helpers.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
 const db = create_stub_db();
@@ -167,7 +168,9 @@ const create_test_app = (
 		action_ip_rate_limiter: action_ip_rate_limiter ?? null,
 		action_account_rate_limiter: action_account_rate_limiter ?? null
 	});
-	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db);
+	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
+		inbound_budget: new InboundBytesBudget()
+	});
 	return app;
 };
 

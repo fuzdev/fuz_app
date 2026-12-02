@@ -664,7 +664,8 @@ export interface SpineCrossSuitesOptions {
 	/**
 	 * The backend's inbound WebSocket message cap on `ws_path`, in bytes, when
 	 * it isn't the spine default (`DEFAULT_WS_MAX_MESSAGE_BYTES`): the boundary
-	 * `ws_round_trip`'s oversized-message case sends past.
+	 * `ws_round_trip`'s oversized-message case sends past, and what
+	 * `ws_inbound_dispatch`'s byte-budget case sizes its requests by.
 	 */
 	readonly ws_max_message_bytes?: number;
 	/** Forwarded to `standard` (`StandardCrossTestOptions.rpc_success_fixtures`). */
@@ -1359,7 +1360,8 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 			setup_test: c.setup(),
 			capabilities: c.config.capabilities,
 			base_url: c.config.base_url,
-			ws_path: c.config.ws_path
+			ws_path: c.config.ws_path,
+			max_message_bytes: c.options.ws_max_message_bytes
 		}),
 		describe: describe_ws_inbound_dispatch_cross_tests,
 		transcript: TRANSCRIPT_WEBSOCKET,

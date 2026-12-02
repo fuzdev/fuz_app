@@ -30,6 +30,7 @@ import {
 import { create_test_resolved_auth } from '#lib/testing/resolved_auth.ts';
 import { create_stub_db } from '#lib/testing/stubs.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
 const db = create_stub_db();
@@ -54,7 +55,9 @@ const create_test_app = (
 			await next();
 		});
 	}
-	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+		inbound_budget: new InboundBytesBudget()
+	});
 	return app;
 };
 
@@ -125,7 +128,8 @@ describe('ready route handler', () => {
 			[create_ready_route_spec({ expected })],
 			fuz_auth_guard_resolver,
 			log,
-			db
+			db,
+			{ inbound_budget: new InboundBytesBudget() }
 		);
 		const res = await app.request('/ready');
 		return { status: res.status, body: await res.json() };

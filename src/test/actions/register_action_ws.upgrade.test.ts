@@ -31,6 +31,7 @@ import { token_scope_denied_body, token_scope_methods } from '#lib/auth/token_sc
 import { create_stub_upgrade } from '#lib/testing/ws_round_trip.ts';
 import { create_stub_db } from '#lib/testing/stubs.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 /** Parse an allowlist the test knows is valid. */
 const parse_origins = (raw: string): Array<RegExp> => {
@@ -84,6 +85,7 @@ const build_app = (opts: BuildOptions = {}) => {
 
 	const stub_db = create_stub_db();
 	register_action_ws({
+		inbound_budget: new InboundBytesBudget(),
 		notification_sender: noop_notification_sender,
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,
@@ -212,6 +214,7 @@ describe('composition', () => {
 
 		const stub_db = create_stub_db();
 		const result = register_action_ws({
+			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,

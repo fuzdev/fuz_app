@@ -71,6 +71,10 @@ import { create_auth_middleware_specs } from '../auth/middleware.ts';
 import { fuz_auth_guard_resolver } from '../auth/auth_guard_resolver.ts';
 import { create_fuz_authorization_handler } from '../auth/request_context.ts';
 import { create_body_limit_middleware_spec } from '../http/body_limit.ts';
+import {
+	assert_inbound_cap_fits_process_budget,
+	InboundBytesBudget
+} from '../http/inbound_budget.ts';
 import { admit_origin_wildcards, ALLOWED_ORIGINS_VAR } from '../http/origin_wildcard.ts';
 import { create_host_gate_middleware_spec } from '../http/host.ts';
 import { register_action_ws } from '../actions/register_action_ws.ts';
@@ -969,6 +973,18 @@ const assemble_app_server = async (
 		options.max_body_size === null
 			? null
 			: create_body_limit_middleware_spec(options.max_body_size ?? DEFAULT_BODY_LIMIT_BYTES);
+	// fail loud: a body cap whose one body can't fit the process's in-flight
+	// budget would answer such a body 503 even on an idle server. No cap
+	// (`max_body_size: null`) is its own diagnostic.
+	if (options.max_body_size != null) {
+		assert_inbound_cap_fits_process_budget(
+			options.max_body_size,
+			'create_app_server: max_body_size'
+		);
+	}
+	// the process's in-flight budget on inbound JSON — one per server, shared
+	// by every route and WebSocket endpoint it mounts (`http/inbound_budget.ts`)
+	const inbound_budget = new InboundBytesBudget();
 
 	const shutdown_drain_timeout_ms =
 		options.shutdown_drain_timeout_ms ?? DEFAULT_SHUTDOWN_DRAIN_TIMEOUT_MS;
@@ -1080,7 +1096,8 @@ const assemble_app_server = async (
 		bootstrap_status,
 		session_cookie_name: options.session_cookie_name,
 		...rate_limiters,
-		audit_sse
+		audit_sse,
+		inbound_budget
 	};
 
 	// Bootstrap routes — mounted for 'surface_only' and 'live'; omitted for
@@ -1301,7 +1318,8 @@ const assemble_app_server = async (
 	const authorize = create_fuz_authorization_handler({ db: deps.db });
 	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, deps.db, {
 		authorize,
-		open_sse: create_sse_stream
+		open_sse: create_sse_stream,
+		inbound_budget
 	});
 
 	// WS endpoint auto-mount — must run after `app` exists and
@@ -1328,6 +1346,7 @@ const assemble_app_server = async (
 				outbound_queue_bytes: endpoint.outbound_queue_bytes,
 				receive_timeout: endpoint.receive_timeout,
 				max_message_bytes: endpoint.max_message_bytes,
+				inbound_budget,
 				on_socket_open: endpoint.on_socket_open,
 				on_socket_close: endpoint.on_socket_close,
 				log,

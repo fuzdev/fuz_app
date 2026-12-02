@@ -30,6 +30,7 @@ import { create_sse_stream } from '#lib/realtime/sse.ts';
 import { SSE_CONNECTED_COMMENT } from '#lib/realtime/sse_constants.ts';
 import { REST_ROW_NOT_FOUND } from '#lib/http/error_schemas.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const shape = {
 	method: 'GET',
@@ -138,7 +139,7 @@ describe('an opened SSE stream over a real Node socket', () => {
 			fuz_auth_guard_resolver,
 			new Logger('test', { level: 'off' }),
 			create_stub_db(),
-			{ open_sse: create_sse_stream }
+			{ inbound_budget: new InboundBytesBudget(), open_sse: create_sse_stream }
 		);
 		const { promise, resolve } = Promise.withResolvers<AddressInfo>();
 		server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }, (info) => resolve(info));

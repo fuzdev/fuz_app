@@ -25,6 +25,7 @@ import { describe_db } from '../auth_db_default.ts';
 import { create_gated_db } from '../gated_db.ts';
 import { route_raw_admitted, route_raw_refusals } from './route_raw_refusals.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const shape = {
 	method: 'POST',
@@ -47,7 +48,8 @@ const create_app = (db: Db, specs: Array<RouteSpec>, log?: Logger): Hono => {
 		specs,
 		fuz_auth_guard_resolver,
 		log ?? new Logger('test', { level: 'off' }),
-		db
+		db,
+		{ inbound_budget: new InboundBytesBudget() }
 	);
 	return app;
 };

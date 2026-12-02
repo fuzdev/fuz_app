@@ -46,6 +46,7 @@ import {
 import { ActingActor, type Uuid } from '#lib/primitive_schemas.ts';
 import { create_stub_db } from '#lib/testing/stubs.ts';
 import { to_iso8601_seconds } from '#lib/timestamp.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 /** The content type every non-`raw_body` POST route requires. */
 const JSON_HEADERS = { 'content-type': 'application/json' };
@@ -120,7 +121,9 @@ const create_test_app = (
 			await next();
 		});
 	}
-	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, stub_db);
+	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, stub_db, {
+		inbound_budget: new InboundBytesBudget()
+	});
 	return app;
 };
 

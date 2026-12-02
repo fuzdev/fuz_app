@@ -52,6 +52,7 @@ import {
 	ERROR_OUTCOME_INVALID,
 	ERROR_SINCE_SEQ_INVALID
 } from '#lib/http/error_schemas.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
 const db = create_stub_db();
@@ -99,7 +100,8 @@ const create_app = (): Hono => {
 		}),
 		fuz_auth_guard_resolver,
 		log,
-		db
+		db,
+		{ inbound_budget: new InboundBytesBudget() }
 	);
 	return app;
 };

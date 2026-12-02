@@ -30,6 +30,7 @@ import { ERROR_ACTOR_REQUIRED } from '#lib/http/error_schemas.ts';
 import type { Db } from '#lib/db/db.ts';
 
 import { describe_db } from '../auth_db_default.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const session_cookie_name = 'test_session';
 const STATUS_PATH = '/api/account/status';
@@ -55,6 +56,7 @@ const build_ws_app = (db: Db, account_id: string) => {
 	const parsed = parse_allowed_origins(ALLOWED_ORIGIN);
 	if (!parsed.ok) throw new Error('invalid allowlist');
 	register_action_ws({
+		inbound_budget: new InboundBytesBudget(),
 		notification_sender: noop_notification_sender,
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,

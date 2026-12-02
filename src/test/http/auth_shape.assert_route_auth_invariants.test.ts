@@ -32,6 +32,7 @@ import { fuz_auth_guard_resolver } from '#lib/auth/auth_guard_resolver.ts';
 import { create_stub_app_backend, create_stub_db } from '#lib/testing/stubs.ts';
 import { create_loopback_app_server_options } from '#lib/testing/app_server.ts';
 import { create_app_server } from '#lib/server/app_server.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -255,7 +256,8 @@ describe('apply_route_specs refuses a spec breaking a cross-axis invariant', () 
 					[create_route_spec(auth)],
 					fuz_auth_guard_resolver,
 					log,
-					create_stub_db()
+					create_stub_db(),
+					{ inbound_budget: new InboundBytesBudget() }
 				);
 			assert.throws(apply, message);
 			assert.throws(apply, /^Route "POST \/things": /);
@@ -270,7 +272,8 @@ describe('apply_route_specs refuses a spec breaking a cross-axis invariant', () 
 					[create_route_spec({ account: 'none', actor: 'optional' })],
 					fuz_auth_guard_resolver,
 					log,
-					create_stub_db()
+					create_stub_db(),
+					{ inbound_budget: new InboundBytesBudget() }
 				),
 			INVARIANT_3
 		);

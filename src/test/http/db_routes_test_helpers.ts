@@ -21,6 +21,7 @@ import {
 } from '#lib/hono_context.ts';
 import { create_test_resolved_auth } from '#lib/testing/resolved_auth.ts';
 import type { Db } from '#lib/db/db.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 /** The request context the test app authenticates every request as — a keeper. */
 export const db_routes_keeper_ctx: RequestContext = create_test_context([{ role: 'keeper' }]);
@@ -55,6 +56,8 @@ export const create_db_routes_test_app = (specs: Array<RouteSpec>, db: Db, log: 
 		await next();
 		await flush_post_commit_effects(c.var.post_commit_effects, log);
 	});
-	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db);
+	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+		inbound_budget: new InboundBytesBudget()
+	});
 	return app;
 };
