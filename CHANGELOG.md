@@ -1,5 +1,45 @@
 # @fuzdev/fuz_app
 
+## 0.190.0
+
+### Minor Changes
+
+- break: a non-admin `actor_search` reaches only scopes its account holds an active grant on ([3b92ca6](https://github.com/fuzdev/fuz_app/commit/3b92ca6))
+  
+  - break: `actor_search` drops a non-admin's `scope_ids` on which no active actor of its account holds an active grant (any role), where it used to list any named scope's members; naming only such scopes answers `[]`. To migrate: nothing, unless a caller searches a scope it holds no grant on
+  - break: `actor_search`'s `scope_ids` only narrows: a non-admin omitting it searches every scope its account holds a grant on (it was refused; `ERROR_ACTOR_SEARCH_SCOPE_REQUIRED` is gone), and an empty list matches no one, for an admin too (it was everyone). To migrate: omit `scope_ids` where an admin passed `[]`
+  - break: `actor_search` refuses more than `ACTOR_SEARCH_SCOPE_IDS_MAX` `scope_ids` with `invalid_params`
+  - break: `query_actor_search` takes `reach: ActorSearchReach` in place of `scope_ids`, so an empty list no longer means everyone. To migrate: `{kind: 'all'}` for the unbounded search, `{kind: 'scopes', scope_ids}` for a trusted list, `{kind: 'held_scopes', account_id, scope_ids?}` to limit it to what the account holds
+  - feat: `actor_search` cross-backend suite (`describe_actor_search_cross_tests`), run by `describe_spine_cross_suites`. To migrate: a backend mounting no `actor_search` adds `actor_search: '<reason>'` to its `exclude`, and one whose `suite_roles.conferral` is a builtin role declares its skipped cases in `expected_skips`; one whose conferral role is global-only passes `overrides: {actor_search: {role, scope_kind}}` naming a scopable admin-grantable role, or `{scope_kind: null}` and declares the skips
+  - feat: export `DUMMY_HASH` from `auth/password_argon2.ts`
+- break: bound every pooled Postgres session, and answer a timed-out statement 503 ([49b481c](https://github.com/fuzdev/fuz_app/commit/49b481c))
+  
+  - break: `create_pg_pool` sets `statement_timeout` 30 s, `lock_timeout` 10 s and `idle_in_transaction_session_timeout` 30 s (`session_timeouts` overrides them), and throws on a URL that sets one. To migrate: remove the parameter from the URL, and don't wait inside a transaction
+  - break: a statement ended by a timeout, a cancel or `NOWAIT` (`57014`, `55P03`) answers 503 `service_unavailable` where it answered 500
+  - break: the server logs `database unavailable:` where it logged `pool checkout failed:`. To migrate: update a test that expects the old text
+  - feat: `is_pg_timeout` and `is_db_unavailable_error`
+  - fix: the migration runner is exempt from the limits, but for a 60 s lock wait
+- break: `ctx.request_client` is `undefined` in a `side_effects: true` action ([1d19149](https://github.com/fuzdev/fuz_app/commit/1d19149))
+  
+  - break: a WebSocket handler that runs in a transaction no longer gets `ctx.request_client`, which could hold the transaction open while its client was silent. To migrate: ask the client from a `side_effects: false` action
+- break: `SetupLogger` requires `warn`; feat: `seed_dev_account` warns when it leaves bootstrap closed with no live keeper or admin ([851e569](https://github.com/fuzdev/fuz_app/commit/851e569))
+  
+  - break: `SetupLogger` has a required `warn(msg)`, which `default_setup_logger` writes to `console.warn` as `  [warn] msg`. To migrate: add `warn` to a hand-written `SetupLogger`
+  - feat: `seed_dev_account` logs one `warn` when its transaction commits a database that is bootstrapped (the seed flips `bootstrap_lock`) with no live holder of the global `keeper` role, of the global `admin` role, or of both, naming each missing role. Bootstrap then refuses, so nothing will grant it; the line says to seed an account with `roles: ['keeper', 'admin']` or reset the database
+
+### Patch Changes
+
+- feat: `declare_skips(reason, paths)` in `testing/cross_backend/declared_skips.ts` ([a4e47fa](https://github.com/fuzdev/fuz_app/commit/a4e47fa))
+  
+  - feat: `declare_skips(reason, paths)` (`testing/cross_backend/declared_skips.ts`) — each test name path mapped to one reason, the entries an `expected_skips` spreads in per cause. To migrate: replace a local `declare_skips` helper in `spine_suites.cross.test.ts` with the import
+- feat: `SetupFlowLogger` and `default_setup_flow_logger` in `dev/setup.ts`, and the `create_recording_setup_flow_logger` test double in `testing/setup_logger_helpers.ts` ([fcfbf0a](https://github.com/fuzdev/fuz_app/commit/fcfbf0a))
+  
+  - feat: `SetupFlowLogger` extends `SetupLogger` with `print` (a plain line to stdout) and `print_error` (a plain line to stderr), the sink of a consumer's setup flow, passed to the `dev/setup.ts` helpers as their `SetupLogger` too; `default_setup_flow_logger` is `default_setup_logger` plus `console.log` and `console.error`
+  - feat: `create_recording_setup_flow_logger()` (`testing/setup_logger_helpers.ts`) records each call as `[method, msg]` in `entries`, and `setup_flow_log_messages(log, method)` reads one method's messages. To migrate: a consumer with its own copy deletes its local `SetupFlowLogger` module and recorder, imports these, and renames `console_setup_flow_logger` → `default_setup_flow_logger` and `messages_of` → `setup_flow_log_messages`
+- fix: `FrontendWebsocketClient.disconnect(code)` throws on a close code a browser refuses, before any state changes ([72715b1](https://github.com/fuzdev/fuz_app/commit/72715b1))
+  
+  - fix: `FrontendWebsocketClient.disconnect(code)` throws an `Error` for a `code` other than 1000 or an integer in 3000–4999, before it touches any state. A browser's `WebSocket.close` throws `InvalidAccessError` for such a code, and the client caught and logged it after dropping its listeners and recording the close, so the socket stayed open and untracked while the client read `closed`. To migrate: a caller passing another code (1001 going away, 1006, a code under 3000) passes 1000 or a 3000–4999 application code
+
 ## 0.189.0
 
 ### Minor Changes
