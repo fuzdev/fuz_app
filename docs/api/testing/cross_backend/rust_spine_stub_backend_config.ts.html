@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/DGWDGHf_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Ps7GoRyz.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.BazPrnk7.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.7JI5npZT.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.B6_1T6cN.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.CK2Dxi90.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/pg0D3VT_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BYMpAOEn.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CdZ8kYh_.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/BPWm4Umn.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.D4DycbgG.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/CfsmUQlC.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.BaYefrXC.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BKFGZtr7.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BkOGAUkd.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -141,7 +141,7 @@ The login-security project passes the loopback set explicitly.<!--]--><!--]--><!
 one per-IP and one per-account limiter shared by the RPC and WS
 endpoints. Off by default, like <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->enable_login_rate_limit<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->; set only for
 the dedicated security cross project, which drives them through
-<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->ws_action_rate_limit.ts<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->. Mirrors <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->TsSpineBackendConfigOptions.enable_action_rate_limit<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--> <!--[0--><p class="row gap_md"><strong>type</strong> <!--[-1--><code data-lang="ts" class="svelte-jqsy8a inline"><!--[-1--><!----><span class="token_builtin">boolean</span><!----><!--]--></code><!--]--><!----></p><!--]--> <!--[0--><div class="row_wrap gap_md"><!--[0--><!--[--><span class="chip">readonly</span><!--]--><!--]--> <!--[-1--><!--]--></div><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--><!----></section><section class="svelte-pitz0d"><h4><code>action_rate_limit_max_attempts<!--[0--><strong>?</strong><!--]--></code></h4> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Replace both action limiters' <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->max_attempts<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
+<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->ws_action_rate_limit.ts<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->. Mirrors <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->TsSpineBackendConfigOptions.enable_action_rate_limit<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--> <!--[0--><p class="row gap_md"><strong>type</strong> <!--[-1--><code data-lang="ts" class="svelte-jqsy8a inline"><!--[-1--><!----><span class="token_builtin">boolean</span><!----><!--]--></code><!--]--><!----></p><!--]--> <!--[0--><div class="row_wrap gap_md"><!--[0--><!--[--><span class="chip">readonly</span><!--]--><!--]--> <!--[-1--><!--]--></div><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--><!----></section><section class="svelte-pitz0d"><h4><code>action_rate_limit_max_attempts<!--[0--><strong>?</strong><!--]--></code></h4> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Replace every action limiter's <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->max_attempts<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> — IP, account and mutation
 (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->FUZ_ACTION_RATE_LIMIT_MAX_ATTEMPTS<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->) so a suite reaches the cap in a few
 calls. Requires <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->enable_action_rate_limit<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> — the binary refuses to boot
 otherwise. Mirrors <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->TsSpineBackendConfigOptions.action_rate_limit_max_attempts<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--> <!--[0--><p class="row gap_md"><strong>type</strong> <!--[-1--><code data-lang="ts" class="svelte-jqsy8a inline"><!--[-1--><!----><span class="token_builtin">number</span><!----><!--]--></code><!--]--><!----></p><!--]--> <!--[0--><div class="row_wrap gap_md"><!--[0--><!--[--><span class="chip">readonly</span><!--]--><!--]--> <!--[-1--><!--]--></div><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--><!----></section><section class="svelte-pitz0d"><h4><code>audit_sse_keep_alive_ms<!--[0--><strong>?</strong><!--]--></code></h4> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Replace the audit stream's keep-alive interval
@@ -154,16 +154,16 @@ Mirrors <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->TsSpineBacke
 			
 			<script>
 				{
-					__sveltekit_uvembs = {
+					__sveltekit_1lom64k = {
 						base: "",
-						version: "f42d20fab34ac68db087d9ae8d3c465b5191dea0"
+						version: "ff637f70ec6bfbb92507a4284a98a7b6a461ce13"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.Don10HnE.js").then(async (kit) => {
-						kit.init(__sveltekit_uvembs);
-						const app = await import("/_app/immutable/entry/app.BazPrnk7.js");
+						kit.init(__sveltekit_1lom64k);
+						const app = await import("/_app/immutable/entry/app.B6_1T6cN.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],

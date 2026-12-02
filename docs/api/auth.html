@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/DGWDGHf_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Ps7GoRyz.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.BazPrnk7.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.7JI5npZT.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.B6_1T6cN.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.CK2Dxi90.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/pg0D3VT_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BYMpAOEn.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CdZ8kYh_.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/BPWm4Umn.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.D4DycbgG.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/CfsmUQlC.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.BaYefrXC.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BKFGZtr7.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BkOGAUkd.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -637,9 +637,11 @@ a pending post), the relation endpoint gates, <!--]--><!--[3--><!--[0--><!--[-->
 (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="module-link chip " href="/docs/api/db/cell_view_sql.ts"><!--[0--><!--[-1-->db/cell_view_sql.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->),
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_list<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->'s <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->shared_with<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> semi-join (a grant footprint, not a moderation
 queue), and <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_grant_revoke<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->'s <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->still_admitted<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> recompute. Widening one of
-these is a decision, not a sweep. Twin of the Rust <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fuz_cell::cell_steward<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--></li><li><h3><!--[0--><a class="module-link chip " href="/docs/api/auth/cleanup.ts"><!--[-1-->auth/cleanup.ts<!--]--></a><!--]--><!----></h3> <!--[-1--><!--]--><!----> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Periodic auth cleanup — sweeps expired sessions and role_grant offers.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cleanup.ts#run_auth_cleanup"><!--[0--><!--[-1-->run_auth_cleanup<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> is one pass: it deletes expired sessions and closes the
-connections they opened (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cleanup.ts#cleanup_expired_sessions"><!--[0--><!--[-1-->cleanup_expired_sessions<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->), then audits newly
-expired offers (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cleanup.ts#cleanup_expired_role_grant_offers"><!--[0--><!--[-1-->cleanup_expired_role_grant_offers<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->), returning both counts.
+these is a decision, not a sweep. Twin of the Rust <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fuz_cell::cell_steward<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--></li><li><h3><!--[0--><a class="module-link chip " href="/docs/api/auth/cleanup.ts"><!--[-1-->auth/cleanup.ts<!--]--></a><!--]--><!----></h3> <!--[-1--><!--]--><!----> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Periodic auth cleanup — sweeps expired sessions, role_grant offers, and
+audit rows past their retention.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cleanup.ts#run_auth_cleanup"><!--[0--><!--[-1-->run_auth_cleanup<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> is one pass: it deletes expired sessions and closes the
+connections they opened (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cleanup.ts#cleanup_expired_sessions"><!--[0--><!--[-1-->cleanup_expired_sessions<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->), audits newly expired
+offers (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cleanup.ts#cleanup_expired_role_grant_offers"><!--[0--><!--[-1-->cleanup_expired_role_grant_offers<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->), then deletes audit rows past
+their retention (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cleanup.ts#cleanup_expired_audit_log"><!--[0--><!--[-1-->cleanup_expired_audit_log<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->), returning each sweep's count.
 <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cleanup.ts#start_auth_cleanup"><!--[0--><!--[-1-->start_auth_cleanup<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> schedules it — the one call a server makes, and what
 <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/server/app_server.ts#create_app_server"><!--[0--><!--[-1-->create_app_server<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->'s <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->auth_cleanup<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> option makes for it. The per-pass
 pieces stay exported for a consumer that wants its own cadence or error
@@ -684,7 +686,21 @@ exactly once — a second run finds nothing, and concurrent runs claim
 disjoint rows (row locks serialize them on the re-checked stamp). A failed
 audit insert rolls the stamps back with it and the next run retries. A
 re-offer clears the stamp, so the refreshed offer's own expiry is audited
-too.<!--]--><!--]--><!----></p><!--]--><!--[14--><!----><h2 id="scheduling"><!--[--><!--[2-->Scheduling<!--]--><!--]--><!----></h2><!----><!--]--><!--[8--><p><!--[--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cleanup.ts#start_auth_cleanup"><!--[0--><!--[-1-->start_auth_cleanup<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> runs the pass beside the server: a pass at once, then
+too.<!--]--><!--]--><!----></p><!--]--><!--[14--><!----><h2 id="audit-retention"><!--[--><!--[2-->Audit retention<!--]--><!--]--><!----></h2><!----><!--]--><!--[8--><p><!--[--><!--[2-->The audit log is append-only, so without a sweep it grows with every
+login, failed one included, for as long as the database lives. The
+retention sweep bounds it per outcome: a failure row lives
+<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->AuditRetention.failure_days<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, a success row <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->success_days<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
+(<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cleanup.ts#default_audit_retention"><!--[0--><!--[-1-->default_audit_retention<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->: 90 and 365). Failures go sooner — they are the
+rows an unauthenticated caller can make, and their worth is recent
+(an attack in progress); a success is a change someone made, kept for the
+history.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->The cutoff is the database's clock (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/audit_log_queries.ts#query_audit_log_delete_expired"><!--[0--><!--[-1-->query_audit_log_delete_expired<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->), so
+every spine on one database agrees on it. A pass deletes in batches of
+<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cleanup.ts#AUDIT_RETENTION_BATCH_SIZE"><!--[0--><!--[-1-->AUDIT_RETENTION_BATCH_SIZE<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->, at most <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cleanup.ts#AUDIT_RETENTION_MAX_BATCHES_PER_PASS"><!--[0--><!--[-1-->AUDIT_RETENTION_MAX_BATCHES_PER_PASS<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->
+per outcome, so one pass's work is bounded however large a backlog it
+meets; the rest is the next pass's. Each batch is its own statement, so a
+pass that fails midway keeps the batches before it. No audit row records
+the deletes — a row about deleting rows would itself need retention — and
+the pass logs the count.<!--]--><!--]--><!----></p><!--]--><!--[14--><!----><h2 id="scheduling"><!--[--><!--[2-->Scheduling<!--]--><!--]--><!----></h2><!----><!--]--><!--[8--><p><!--[--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cleanup.ts#start_auth_cleanup"><!--[0--><!--[-1-->start_auth_cleanup<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> runs the pass beside the server: a pass at once, then
 one per interval (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cleanup.ts#DEFAULT_AUTH_CLEANUP_INTERVAL_MS"><!--[0--><!--[-1-->DEFAULT_AUTH_CLEANUP_INTERVAL_MS<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> unless the consumer has
 a reason to differ), until its <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->stop<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> is called. A failed pass — the
 database out of reach — is logged and retried on the next interval.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Start it once migrations have run (the startup pass reads the auth tables),
@@ -692,11 +708,16 @@ with the app's bound <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a clas
 and the closer its revocation handlers close through. <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/deps.ts#AppDeps"><!--[0--><!--[-1-->AppDeps<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> is all of
 that, so the standard assembly is one option:<!--]--><!--]--><!----></p><!--]--><!--[15--><!--[0--><!--[--><code data-lang="ts" class="svelte-jqsy8a"><!--[-1--><!----><span class="token_keyword">const</span> server <span class="token_operator">=</span> <span class="token_special_keyword">await</span> <span class="token_function">create_app_server</span><span class="token_punctuation">({</span>
   backend<span class="token_punctuation">,</span>
-  auth_cleanup<span class="token_operator">:</span> <span class="token_punctuation">{</span>every_ms<span class="token_operator">:</span> <span class="token_constant">DEFAULT_AUTH_CLEANUP_INTERVAL_MS</span><span class="token_punctuation">},</span>
+  auth_cleanup<span class="token_operator">:</span> <span class="token_punctuation">{</span>
+    every_ms<span class="token_operator">:</span> <span class="token_constant">DEFAULT_AUTH_CLEANUP_INTERVAL_MS</span><span class="token_punctuation">,</span>
+    audit_retention<span class="token_operator">:</span> default_audit_retention<span class="token_punctuation">,</span>
+  <span class="token_punctuation">},</span>
   <span class="token_operator">...</span>
 <span class="token_punctuation">});</span>
 <span class="token_comment">// on shutdown: stops the schedule, then closes the database</span>
-<span class="token_special_keyword">await</span> server<span class="token_punctuation">.</span><span class="token_function">close</span><span class="token_punctuation">();</span><!----><!--]--></code><!--]--><!--]--><!--]--><!--[8--><p><!--[--><!--[2-->and a hand-assembled server calls it directly:<!--]--><!--]--><!----></p><!--]--><!--[15--><!--[0--><!--[--><code data-lang="ts" class="svelte-jqsy8a"><!--[-1--><!----><span class="token_keyword">const</span> auth_cleanup <span class="token_operator">=</span> <span class="token_function">start_auth_cleanup</span><span class="token_punctuation">(</span>backend<span class="token_punctuation">.</span>deps<span class="token_punctuation">);</span>
+<span class="token_special_keyword">await</span> server<span class="token_punctuation">.</span><span class="token_function">close</span><span class="token_punctuation">();</span><!----><!--]--></code><!--]--><!--]--><!--]--><!--[8--><p><!--[--><!--[2-->and a hand-assembled server calls it directly:<!--]--><!--]--><!----></p><!--]--><!--[15--><!--[0--><!--[--><code data-lang="ts" class="svelte-jqsy8a"><!--[-1--><!----><span class="token_keyword">const</span> auth_cleanup <span class="token_operator">=</span> <span class="token_function">start_auth_cleanup</span><span class="token_punctuation">(</span>backend<span class="token_punctuation">.</span>deps<span class="token_punctuation">,</span> <span class="token_punctuation">{</span>
+  audit_retention<span class="token_operator">:</span> default_audit_retention<span class="token_punctuation">,</span>
+<span class="token_punctuation">});</span>
 <span class="token_comment">// on shutdown, before the database closes</span>
 <span class="token_special_keyword">await</span> auth_cleanup<span class="token_punctuation">.</span><span class="token_function">stop</span><span class="token_punctuation">();</span><!----><!--]--></code><!--]--><!--]--><!--]--><!--[8--><p><!--[--><!--[2-->The loop is <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/periodic.ts#start_periodic"><!--[0--><!--[-1-->start_periodic<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="module-link chip " href="/docs/api/periodic.ts"><!--[0--><!--[-1-->periodic.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->), which keeps the Rust spine's
 schedule (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fuz_sys::periodic<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->): passes never overlap, and a pass that
@@ -1081,16 +1102,16 @@ the reads that answer it as anonymous and the server status read.<!--]--><!--]--
 			
 			<script>
 				{
-					__sveltekit_uvembs = {
+					__sveltekit_1lom64k = {
 						base: "",
-						version: "f42d20fab34ac68db087d9ae8d3c465b5191dea0"
+						version: "ff637f70ec6bfbb92507a4284a98a7b6a461ce13"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.Don10HnE.js").then(async (kit) => {
-						kit.init(__sveltekit_uvembs);
-						const app = await import("/_app/immutable/entry/app.BazPrnk7.js");
+						kit.init(__sveltekit_1lom64k);
+						const app = await import("/_app/immutable/entry/app.B6_1T6cN.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],
