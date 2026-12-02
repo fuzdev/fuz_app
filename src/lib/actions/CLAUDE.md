@@ -83,7 +83,9 @@ Optional fields:
   throttle-failures), ahead of param validation so malformed calls are
   charged too. The limiters are `AppServerOptions.action_ip_rate_limiter` /
   `action_account_rate_limiter` / `action_mutation_rate_limiter`, threaded into
-  both dispatchers.
+  both dispatchers, with `action_method_rate_limiters` (from
+  `AppServerOptions.action_method_rate_limits`): a method's own budget, charged
+  after the class limiters on the class's key, any refusal recording nothing.
 
 Canonical spec shape: module-scope `satisfies` declaration named
 `{method}_action_spec`, preserving the literal `method` type (readers

@@ -40,6 +40,7 @@ const setup_test = default_in_process_setup({
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
 			action_mutation_rate_limiter: null,
+			action_method_rate_limiters: new Map(),
 			path: RPC_PATH,
 			actions: create_standard_rpc_actions(ctx.deps),
 			log: ctx.deps.log

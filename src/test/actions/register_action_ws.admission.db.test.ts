@@ -252,6 +252,7 @@ const create_endpoint = (
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,
 		action_mutation_rate_limiter: null,
+		action_method_rate_limiters: new Map(),
 		path: '/ws',
 		connection_closer: null,
 		request_tracker: options.request_tracker ?? null,

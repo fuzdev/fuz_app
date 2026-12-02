@@ -155,6 +155,14 @@ export interface SpineStubBackendConfigOptions {
 	 */
 	readonly action_rate_limit_max_attempts?: number;
 	/**
+	 * Put a per-method budget of this many attempts on
+	 * `ACTION_METHOD_RATE_LIMIT_METHOD` (`FUZ_ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS`),
+	 * stacked on its class limiter. Requires `enable_action_rate_limit` — the
+	 * binary refuses to boot otherwise. Mirrors
+	 * `TsSpineBackendConfigOptions.action_method_rate_limit_max_attempts`.
+	 */
+	readonly action_method_rate_limit_max_attempts?: number;
+	/**
 	 * Replace the audit stream's keep-alive interval
 	 * (`FUZ_AUDIT_SSE_KEEP_ALIVE_MS`). Mirrors
 	 * `TsSpineBackendConfigOptions.audit_sse_keep_alive_ms`.

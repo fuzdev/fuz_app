@@ -12,6 +12,7 @@ import { WS_RECEIVE_TIMEOUT_MAX } from '#lib/actions/register_action_ws.ts';
 import { SSE_KEEP_ALIVE_INTERVAL_MS_MAX } from '#lib/realtime/sse_constants.ts';
 
 import {
+	parse_action_method_rate_limit_max_attempts,
 	parse_action_rate_limit_max_attempts,
 	parse_stringbool_env,
 	parse_timing_ms_env
@@ -71,6 +72,24 @@ describe('parse_action_rate_limit_max_attempts', () => {
 
 	test('refuses a cap without the enable flag', () => {
 		assert.throws(() => parse_action_rate_limit_max_attempts('3', false), 'is set but');
+	});
+});
+
+describe('parse_action_method_rate_limit_max_attempts', () => {
+	test('parses as its sibling, naming its own var', () => {
+		assert.strictEqual(parse_action_method_rate_limit_max_attempts(undefined, false), undefined);
+		assert.strictEqual(parse_action_method_rate_limit_max_attempts(' 2 ', true), 2);
+		assert.throws(
+			() => parse_action_method_rate_limit_max_attempts('0', true),
+			'FUZ_ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS: expected a positive integer, got "0"'
+		);
+	});
+
+	test('refuses a cap without the enable flag', () => {
+		assert.throws(
+			() => parse_action_method_rate_limit_max_attempts('2', false),
+			'FUZ_ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS is set but FUZ_ACTION_RATE_LIMIT_ENABLED is not'
+		);
 	});
 });
 

@@ -198,6 +198,15 @@ export interface PerformActionDeps {
 	 * transports). `null` disables.
 	 */
 	action_mutation_rate_limiter: RateLimiter | null;
+	/**
+	 * Per-method budgets, keyed by `spec.method` (shared across transports),
+	 * charged after the class limiters and on the class's key: the client
+	 * IP's rate-limit key for an `'ip'` spec, the account id for an
+	 * `'account'` or `'mutation'` one. Assembly refuses one on a `'both'`
+	 * spec; a direct caller that passes one anyway gets the IP key. Empty
+	 * turns every method budget off.
+	 */
+	action_method_rate_limiters: ReadonlyMap<string, RateLimiter>;
 }
 
 /**
@@ -243,7 +252,8 @@ export const perform_action = async (
 		notification_sender,
 		action_ip_rate_limiter,
 		action_account_rate_limiter,
-		action_mutation_rate_limiter
+		action_mutation_rate_limiter,
+		action_method_rate_limiters
 	} = deps;
 	const { spec, handler } = action;
 	const action_auth = spec.auth;
@@ -321,10 +331,22 @@ export const perform_action = async (
 					: rate_limit === 'mutation'
 						? action_mutation_rate_limiter
 						: null;
+		// the method's own budget, stacked on the class's and keyed as the class
+		// keys — assembly refuses one on a spec with no class or `'both'`; a
+		// direct caller that passes one on `'both'` gets the IP bucket, as the
+		// Rust twin keys it
+		const method_limiter = action_method_rate_limiters.get(spec.method) ?? null;
+		const method_ip_limiter = rate_limit === 'ip' || rate_limit === 'both' ? method_limiter : null;
+		const method_account_limiter =
+			request_context !== null && (rate_limit === 'account' || rate_limit === 'mutation')
+				? method_limiter
+				: null;
 		const account_key = request_context?.account.id ?? '';
 		// keyed by the address's rate-limit key (an IPv6 client's /64); the
 		// audit trail keeps `client_ip` whole
-		const ip_key = ip_limiter ? rate_limit_ip_key(client_ip) : '';
+		const ip_key = ip_limiter || method_ip_limiter ? rate_limit_ip_key(client_ip) : '';
+		// every axis is checked before any records, so a refusal charges none:
+		// the class IP, the class account, then the method
 		if (ip_limiter) {
 			const result = ip_limiter.check(ip_key);
 			if (!result.allowed) return rate_limited_result(result.retry_after);
@@ -333,8 +355,18 @@ export const perform_action = async (
 			const result = account_limiter.check(account_key);
 			if (!result.allowed) return rate_limited_result(result.retry_after);
 		}
+		if (method_ip_limiter) {
+			const result = method_ip_limiter.check(ip_key);
+			if (!result.allowed) return rate_limited_result(result.retry_after);
+		}
+		if (method_account_limiter) {
+			const result = method_account_limiter.check(account_key);
+			if (!result.allowed) return rate_limited_result(result.retry_after);
+		}
 		if (ip_limiter) ip_limiter.record(ip_key);
 		if (account_limiter) account_limiter.record(account_key);
+		if (method_ip_limiter) method_ip_limiter.record(ip_key);
+		if (method_account_limiter) method_account_limiter.record(account_key);
 	}
 
 	// step 5: validate params. JSON-RPC 2.0 §4.2 forbids `params: null`;

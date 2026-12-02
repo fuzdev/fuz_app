@@ -485,6 +485,7 @@ export const create_ws_test_harness = (options: CreateWsTestHarnessOptions): WsT
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,
 		action_mutation_rate_limiter: null,
+		action_method_rate_limiters: new Map(),
 		// the harness's one registry is every socket a handler's notification
 		// can reach
 		notification_sender: registry

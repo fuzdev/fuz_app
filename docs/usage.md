@@ -331,7 +331,7 @@ for surface and dispatch. Omit an endpoint's `actions` to serve the sole RPC
 endpoint's (`to_ws_actions`: the protocol actions first, then the RPC list) —
 one action set on both transports. Each endpoint charges the same
 `action_ip_rate_limiter` / `action_account_rate_limiter` /
-`action_mutation_rate_limiter` as the RPC endpoints,
+`action_mutation_rate_limiter` and per-method budgets as the RPC endpoints,
 checks the server's `allowed_origins` unless the spec sets a narrower list,
 and takes `required_roles` for a role gate at upgrade time. Its path, like an
 RPC endpoint's, must sit inside `AUTH_MIDDLEWARE_PATH` (`/api/*`) — assembly
@@ -377,7 +377,17 @@ account; `create_account_route_specs` requires it — pass
 `action_account_rate_limiter` 1200/15min, and `action_mutation_rate_limiter`
 2400/15min (the `'mutation'` class, per account). The `action_*` limiters back the
 per-action `rate_limit?` field on `ActionSpec` and are shared by the HTTP RPC
-and WebSocket dispatchers — one budget per action across transports. Under
+and WebSocket dispatchers — one budget per action across transports.
+`action_method_rate_limits` adds a budget of its own to a named method,
+stacked on its class's (./security.md §Rate Limiting):
+
+```ts
+action_method_rate_limits: {
+	thing_submit: { max_attempts: 300, window_ms: 60 * 60_000, cleanup_interval_ms: 5 * 60_000 }
+},
+```
+
+Under
 `'enforced'`, each explicitly-`null` limiter is a warning in the surface's
 diagnostics, logged at startup.
 

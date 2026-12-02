@@ -132,6 +132,7 @@ const create_test_app = (
 		action_ip_rate_limiter,
 		action_account_rate_limiter,
 		action_mutation_rate_limiter,
+		action_method_rate_limiters,
 		notification_sender,
 		endpoint_log
 	}: {
@@ -141,6 +142,7 @@ const create_test_app = (
 		action_ip_rate_limiter?: RateLimiter;
 		action_account_rate_limiter?: RateLimiter;
 		action_mutation_rate_limiter?: RateLimiter;
+		action_method_rate_limiters?: ReadonlyMap<string, RateLimiter>;
 		notification_sender?: NotificationSender;
 		endpoint_log?: Logger;
 	} = {}
@@ -169,7 +171,8 @@ const create_test_app = (
 		log: endpoint_log ?? log,
 		action_ip_rate_limiter: action_ip_rate_limiter ?? null,
 		action_account_rate_limiter: action_account_rate_limiter ?? null,
-		action_mutation_rate_limiter: action_mutation_rate_limiter ?? null
+		action_mutation_rate_limiter: action_mutation_rate_limiter ?? null,
+		action_method_rate_limiters: action_method_rate_limiters ?? new Map()
 	});
 	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
 		inbound_budget: new InboundBytesBudget()
@@ -184,6 +187,7 @@ describe('create_rpc_endpoint', () => {
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
 			action_mutation_rate_limiter: null,
+			action_method_rate_limiters: new Map(),
 			path: '/api/rpc',
 			actions: [{ spec: create_post_spec(), handler: () => ({}) }],
 			log
@@ -201,6 +205,7 @@ describe('create_rpc_endpoint', () => {
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
 			action_mutation_rate_limiter: null,
+			action_method_rate_limiters: new Map(),
 			path: '/api/rpc',
 			actions: [{ spec: create_post_spec(), handler: () => ({}) }],
 			log
@@ -219,6 +224,7 @@ describe('create_rpc_endpoint', () => {
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
 					action_mutation_rate_limiter: null,
+					action_method_rate_limiters: new Map(),
 					path: '/api/rpc',
 					actions: [
 						{ spec: create_post_spec(), handler: () => ({}) },
@@ -250,6 +256,7 @@ describe('create_rpc_endpoint', () => {
 						action_ip_rate_limiter: null,
 						action_account_rate_limiter: null,
 						action_mutation_rate_limiter: null,
+						action_method_rate_limiters: new Map(),
 						path: '/api/rpc',
 						actions: [{ spec, handler: () => undefined }],
 						log
@@ -278,6 +285,7 @@ describe('create_rpc_endpoint', () => {
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
 					action_mutation_rate_limiter: null,
+					action_method_rate_limiters: new Map(),
 					path: '/api/rpc',
 					actions: [{ spec, handler: () => ({ ok: true as const }) }],
 					log
@@ -303,6 +311,7 @@ describe('create_rpc_endpoint', () => {
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
 			action_mutation_rate_limiter: null,
+			action_method_rate_limiters: new Map(),
 			path: '/api/rpc',
 			actions: [{ spec, handler: () => ({ ok: true as const }) }],
 			log
@@ -316,6 +325,7 @@ describe('create_rpc_endpoint', () => {
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
 			action_mutation_rate_limiter: null,
+			action_method_rate_limiters: new Map(),
 			path: '/api/rpc',
 			actions: [
 				{ spec: create_post_spec(), handler: () => ({}) },
@@ -1235,7 +1245,8 @@ describe('GET dispatcher', () => {
 			log: new Logger('test', { level: 'off' }),
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
-			action_mutation_rate_limiter: null
+			action_mutation_rate_limiter: null,
+			action_method_rate_limiters: new Map()
 		});
 		assert.deepStrictEqual(get_spec!.response_headers, { 'Cache-Control': RPC_GET_CACHE_CONTROL });
 		assert.strictEqual(post_spec!.response_headers, undefined);
@@ -1499,6 +1510,7 @@ describe('RPC endpoint in app surface', () => {
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
 			action_mutation_rate_limiter: null,
+			action_method_rate_limiters: new Map(),
 			path: '/api/rpc',
 			actions: [
 				{ spec: create_post_spec(), handler: () => ({}) },
@@ -1529,7 +1541,8 @@ describe('RPC endpoint in app surface', () => {
 			log,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
-			action_mutation_rate_limiter: null
+			action_mutation_rate_limiter: null,
+			action_method_rate_limiters: new Map()
 		});
 
 		const surface = generate_app_surface({
@@ -1774,6 +1787,7 @@ describe('rate limit', () => {
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
 					action_mutation_rate_limiter: null,
+					action_method_rate_limiters: new Map(),
 					path: '/api/rpc',
 					actions: [{ spec: bad_spec, handler: () => ({ ok: true as const }) }],
 					log
@@ -1795,6 +1809,7 @@ describe('rate limit', () => {
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
 					action_mutation_rate_limiter: null,
+					action_method_rate_limiters: new Map(),
 					path: '/api/rpc',
 					actions: [{ spec: bad_spec, handler: () => ({ ok: true as const }) }],
 					log
@@ -1822,6 +1837,7 @@ describe('rate limit', () => {
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
 					action_mutation_rate_limiter: null,
+					action_method_rate_limiters: new Map(),
 					path: '/api/rpc',
 					actions: [{ spec: bad_spec, handler: () => ({ ok: true as const }) }],
 					log
@@ -1842,6 +1858,7 @@ describe('rate limit', () => {
 				action_ip_rate_limiter: null,
 				action_account_rate_limiter: null,
 				action_mutation_rate_limiter: null,
+				action_method_rate_limiters: new Map(),
 				path: '/api/rpc',
 				actions: [{ spec: ok_spec, handler: () => ({ ok: true as const }) }],
 				log
@@ -2096,6 +2113,7 @@ describe('rate limit', () => {
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
 					action_mutation_rate_limiter: null,
+					action_method_rate_limiters: new Map(),
 					path: '/api/rpc',
 					actions: [{ spec: bad_spec, handler: () => ({ ok: true as const }) }],
 					log
@@ -2204,7 +2222,8 @@ describe('rate limit', () => {
 			log,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
-			action_mutation_rate_limiter: null
+			action_mutation_rate_limiter: null,
+			action_method_rate_limiters: new Map()
 		});
 		const surface = generate_app_surface({
 			middleware_specs: [],

@@ -62,6 +62,13 @@ export interface AppServerContext {
 	 */
 	action_mutation_rate_limiter: RateLimiter | null;
 	/**
+	 * Per-method action budgets, keyed by method — what `create_app_server`
+	 * resolved from `AppServerOptions.action_method_rate_limits`, shared
+	 * across HTTP RPC + WS. Empty when none is configured, or under
+	 * `rate_limiters: 'disabled_for_testing'` for every budget given as options.
+	 */
+	action_method_rate_limiters: ReadonlyMap<string, RateLimiter>;
+	/**
 	 * Factory-managed audit log SSE. Non-null when the `audit_log_sse`
 	 * option was passed to `create_app_server`, `null` when omitted.
 	 * Use `require_audit_sse(ctx)` to assert the invariant.

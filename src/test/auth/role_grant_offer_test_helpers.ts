@@ -46,6 +46,7 @@ export const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,
 		action_mutation_rate_limiter: null,
+		action_method_rate_limiters: new Map(),
 		path: RPC_PATH,
 		actions: create_role_grant_offer_actions(ctx.deps),
 		log: ctx.deps.log
@@ -79,6 +80,7 @@ export const create_app_role_route_specs =
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
 			action_mutation_rate_limiter: null,
+			action_method_rate_limiters: new Map(),
 			path: RPC_PATH,
 			actions: create_role_grant_offer_actions(ctx.deps, {
 				roles: app_roles,

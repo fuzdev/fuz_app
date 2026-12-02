@@ -147,6 +147,14 @@ export interface TsSpineBackendConfigOptions {
 	 */
 	readonly action_rate_limit_max_attempts?: number;
 	/**
+	 * Put a per-method budget of this many attempts on
+	 * `ACTION_METHOD_RATE_LIMIT_METHOD` (`FUZ_ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS`),
+	 * stacked on its class limiter. Requires `enable_action_rate_limit` — the
+	 * binary refuses to boot otherwise. Mirrors
+	 * `SpineStubBackendConfigOptions.action_method_rate_limit_max_attempts`.
+	 */
+	readonly action_method_rate_limit_max_attempts?: number;
+	/**
 	 * Replace the audit stream's keep-alive interval
 	 * (`FUZ_AUDIT_SSE_KEEP_ALIVE_MS`), so a suite sees keep-alives without
 	 * waiting out the 15 s default. Mirrors

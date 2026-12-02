@@ -60,6 +60,7 @@ import {
 import {
 	ACTION_RATE_LIMIT_ENABLED_ENV,
 	ACTION_RATE_LIMIT_MAX_ATTEMPTS_ENV,
+	ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS_ENV,
 	AUDIT_SSE_KEEP_ALIVE_MS_ENV,
 	SPINE_ACCOUNT_BOOTSTRAP_PATH,
 	SPINE_RPC_PATH,
@@ -111,13 +112,15 @@ const daemon_token_dir_entry = (
 export interface ActionRateLimitEnvOptions {
 	readonly enable_action_rate_limit?: boolean;
 	readonly action_rate_limit_max_attempts?: number;
+	readonly action_method_rate_limit_max_attempts?: number;
 }
 
 /**
  * The `extra_env` entries carrying the action rate-limit toggles, shared by the
  * TS and Rust backend configs so one option pair drives both impls.
- * `action_rate_limit_max_attempts` is passed through even without the enable
- * flag, so the binary refuses the combination instead of the harness hiding it.
+ * `action_rate_limit_max_attempts` and `action_method_rate_limit_max_attempts`
+ * are passed through even without the enable flag, so the binary refuses the
+ * combination instead of the harness hiding it.
  */
 export const action_rate_limit_env = (
 	options: ActionRateLimitEnvOptions
@@ -125,6 +128,13 @@ export const action_rate_limit_env = (
 	...(options.enable_action_rate_limit ? { [ACTION_RATE_LIMIT_ENABLED_ENV]: 'true' } : {}),
 	...(options.action_rate_limit_max_attempts !== undefined
 		? { [ACTION_RATE_LIMIT_MAX_ATTEMPTS_ENV]: String(options.action_rate_limit_max_attempts) }
+		: {}),
+	...(options.action_method_rate_limit_max_attempts !== undefined
+		? {
+				[ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS_ENV]: String(
+					options.action_method_rate_limit_max_attempts
+				)
+			}
 		: {})
 });
 

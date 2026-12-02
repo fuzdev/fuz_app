@@ -117,6 +117,7 @@ export const create_cell_route_specs =
 				action_ip_rate_limiter: null,
 				action_account_rate_limiter: null,
 				action_mutation_rate_limiter: null,
+				action_method_rate_limiters: new Map(),
 				path: RPC_PATH,
 				actions: [
 					...create_all_cell_actions(

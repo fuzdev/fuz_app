@@ -37,6 +37,7 @@ declare module 'vitest' {
 		security_handle_a: SerializableBootstrappedBackendHandle;
 		security_handle_b: SerializableBootstrappedBackendHandle;
 		security_action_rate_limit_max_attempts: number;
+		security_action_method_rate_limit_max_attempts: number;
 		// each backend's bootstrap 429, gathered before its keeper bootstrap
 		// (`bootstrap_rate_limit_probe.ts`)
 		security_bootstrap_rate_limit: { a: BootstrapRateLimitProbe; b: BootstrapRateLimitProbe };

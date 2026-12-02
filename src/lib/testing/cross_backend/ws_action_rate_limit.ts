@@ -40,6 +40,16 @@ import '../assert_dev_env.ts';
  *   refused on both, and an `'account'`-classed `cell_create` on the same
  *   account still answers under its cap.
  *
+ * - **a per-method budget stacks on its class** (when `method_max_attempts`
+ *   is given) — `ACTION_METHOD_RATE_LIMIT_METHOD` (`cell_get`, `'ip'`-classed),
+ *   budgeted below the class cap by `ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS_ENV`,
+ *   with malformed params from one forwarded address: calls split between
+ *   HTTP RPC and WS spend the method budget, the call past it is refused on
+ *   both with the class refusal's shape, another `'ip'` method from the same
+ *   address still has exactly the class budget the method's charged calls
+ *   left (the refused calls charged it nothing), and a second address has a
+ *   method budget of its own.
+ *
  * - **the throttle precedes the dispatcher's own params checks** —
  *   `account_token_create` with a malformed `acting` selector, which each
  *   spine refuses in its dispatcher (TS's input schema, Rust's
@@ -75,7 +85,7 @@ import {
 	type WsClient
 } from '../transports/ws_client.ts';
 import type { SetupTest } from './setup.ts';
-import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
+import { ACTION_METHOD_RATE_LIMIT_METHOD, SPINE_RPC_PATH } from './spine_surface_constants.ts';
 import { open_session_ws, type WsEndpointTarget } from './ws_endpoint.ts';
 
 // Wire literals are deliberate independent copies of the producers'
@@ -133,6 +143,11 @@ const XFF_IP_FRESH = '198.51.100.2';
 const XFF_V6_EXHAUSTED = '2001:db8:e3a:1::1';
 const XFF_V6_SAME_64 = '2001:db8:e3a:1:8000::2';
 const XFF_V6_OTHER_64 = '2001:db8:e3a:2::1';
+/** TEST-NET-2 addresses for the per-method case alone. */
+const XFF_METHOD_EXHAUSTED = '198.51.100.3';
+const XFF_METHOD_FRESH = '198.51.100.4';
+/** Unknown key — refused by both spines' strict `cell_get` decode, after the throttle. */
+const METHOD_LIMITED_BAD_PARAMS = { not_a_param: true };
 
 /** Generous per-response wait — the cases assert the server's answer, not a timeout. */
 const RESPONSE_TIMEOUT_MS = 5000;
@@ -149,6 +164,13 @@ export interface WsActionRateLimitCrossTestOptions extends WsEndpointTarget {
 	 * the shared-bucket case splits the budget across the two transports.
 	 */
 	readonly max_attempts: number;
+	/**
+	 * The per-method budget on `ACTION_METHOD_RATE_LIMIT_METHOD`
+	 * (`action_method_rate_limit_max_attempts` on the backend config), at least 2
+	 * and below `max_attempts`, so the method budget is the one that refuses.
+	 * Omit to skip the per-method case, for a backend with no such budget.
+	 */
+	readonly method_max_attempts?: number;
 }
 
 /** A JSON-RPC outcome reduced to what the cases assert: the HTTP status (HTTP only) and the error. */
@@ -175,11 +197,18 @@ const outcome_from_frame = (
 export const describe_ws_action_rate_limit_cross_tests = (
 	options: WsActionRateLimitCrossTestOptions
 ): void => {
-	const { setup_test, max_attempts } = options;
+	const { setup_test, max_attempts, method_max_attempts } = options;
 	const rpc_path = options.rpc_path ?? SPINE_RPC_PATH;
 	assert(
 		Number.isInteger(max_attempts) && max_attempts >= 2,
 		'ws_action_rate_limit needs max_attempts >= 2 to split a budget across transports'
+	);
+	assert(
+		method_max_attempts === undefined ||
+			(Number.isInteger(method_max_attempts) &&
+				method_max_attempts >= 2 &&
+				method_max_attempts < max_attempts),
+		'ws_action_rate_limit needs 2 <= method_max_attempts < max_attempts'
 	);
 
 	type Fixture = Awaited<ReturnType<typeof setup_test>>;
@@ -504,6 +533,71 @@ export const describe_ws_action_rate_limit_cross_tests = (
 				await ws_fresh.close();
 			}
 		});
+
+		test.skipIf(method_max_attempts === undefined)(
+			'a per-method budget stacks on its class budget across HTTP RPC and WS',
+			async () => {
+				const method_cap = method_max_attempts!;
+				// addresses fixed per process, as in the IP case: no retry
+				const fixture = await setup_test();
+				const exhausted = { 'x-forwarded-for': XFF_METHOD_EXHAUSTED };
+				const http_calls = Math.floor(method_cap / 2);
+				for (let i = 1; i <= http_calls; i++) {
+					assert_charged_not_limited(
+						await call_http(
+							fixture,
+							ACTION_METHOD_RATE_LIMIT_METHOD,
+							METHOD_LIMITED_BAD_PARAMS,
+							exhausted
+						),
+						`HTTP call ${i} from ${XFF_METHOD_EXHAUSTED}`
+					);
+				}
+				const ws = await open_ws(fixture, XFF_METHOD_EXHAUSTED);
+				try {
+					for (let i = http_calls + 1; i <= method_cap; i++) {
+						assert_charged_not_limited(
+							await call_ws(ws, ACTION_METHOD_RATE_LIMIT_METHOD, METHOD_LIMITED_BAD_PARAMS),
+							`WS call ${i} from ${XFF_METHOD_EXHAUSTED}`
+						);
+					}
+					assert_rate_limited(
+						await call_ws(ws, ACTION_METHOD_RATE_LIMIT_METHOD, METHOD_LIMITED_BAD_PARAMS),
+						'WS call past the method budget'
+					);
+				} finally {
+					await ws.close();
+				}
+				assert_rate_limited(
+					await call_http(
+						fixture,
+						ACTION_METHOD_RATE_LIMIT_METHOD,
+						METHOD_LIMITED_BAD_PARAMS,
+						exhausted
+					),
+					'HTTP call past the method budget'
+				);
+				// the class budget of the address holds the method's charged calls
+				// and none of its refused ones: another ip method gets the rest
+				for (let i = method_cap + 1; i <= max_attempts; i++) {
+					assert_charged_not_limited(
+						await call_http(fixture, IP_LIMITED_METHOD, IP_LIMITED_BAD_PARAMS, exhausted),
+						`${IP_LIMITED_METHOD} call ${i} on the class budget`
+					);
+				}
+				assert_rate_limited(
+					await call_http(fixture, IP_LIMITED_METHOD, IP_LIMITED_BAD_PARAMS, exhausted),
+					`${IP_LIMITED_METHOD} call past the class budget`
+				);
+				// another address has a method budget of its own
+				assert_charged_not_limited(
+					await call_http(fixture, ACTION_METHOD_RATE_LIMIT_METHOD, METHOD_LIMITED_BAD_PARAMS, {
+						'x-forwarded-for': XFF_METHOD_FRESH
+					}),
+					`HTTP call from ${XFF_METHOD_FRESH}`
+				);
+			}
+		);
 
 		test('an IP-limited action buckets IPv6 clients by /64', async () => {
 			const fixture = await setup_test();

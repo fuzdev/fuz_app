@@ -75,6 +75,8 @@ import {
 import {
 	ACTION_RATE_LIMIT_ENABLED_ENV,
 	ACTION_RATE_LIMIT_MAX_ATTEMPTS_ENV,
+	ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS_ENV,
+	ACTION_METHOD_RATE_LIMIT_METHOD,
 	AUDIT_SSE_KEEP_ALIVE_MS_ENV,
 	LOGIN_RATE_LIMIT_ENABLED_ENV,
 	SPINE_ROLE_GATED_WS_PATH,
@@ -171,18 +173,39 @@ const U32_MAX = 0xffff_ffff;
 export const parse_action_rate_limit_max_attempts = (
 	raw: string | undefined,
 	enabled: boolean
+): number | undefined => parse_action_cap(ACTION_RATE_LIMIT_MAX_ATTEMPTS_ENV, raw, enabled);
+
+/**
+ * Parse `FUZ_ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS` against the enable flag,
+ * as `parse_action_rate_limit_max_attempts` parses its sibling. Mirrors the
+ * Rust stub's parse of the same var.
+ *
+ * @param raw - the env value, `undefined` when unset
+ * @param enabled - the parsed `FUZ_ACTION_RATE_LIMIT_ENABLED` flag
+ * @returns the cap, or `undefined` when unset
+ * @throws Error on a malformed or out-of-range cap, or a cap without the flag
+ */
+export const parse_action_method_rate_limit_max_attempts = (
+	raw: string | undefined,
+	enabled: boolean
+): number | undefined => parse_action_cap(ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS_ENV, raw, enabled);
+
+const parse_action_cap = (
+	name: string,
+	raw: string | undefined,
+	enabled: boolean
 ): number | undefined => {
 	if (raw === undefined) return undefined;
 	const trimmed = raw.trim();
 	const max_attempts = /^\+?[0-9]+$/.test(trimmed) ? Number(trimmed) : NaN;
 	if (!(max_attempts > 0 && max_attempts <= U32_MAX)) {
 		throw new Error(
-			`testing_spine_server: ${ACTION_RATE_LIMIT_MAX_ATTEMPTS_ENV}: expected a positive integer, got ${JSON.stringify(raw)}`
+			`testing_spine_server: ${name}: expected a positive integer, got ${JSON.stringify(raw)}`
 		);
 	}
 	if (!enabled) {
 		throw new Error(
-			`testing_spine_server: ${ACTION_RATE_LIMIT_MAX_ATTEMPTS_ENV} is set but ${ACTION_RATE_LIMIT_ENABLED_ENV} is not`
+			`testing_spine_server: ${name} is set but ${ACTION_RATE_LIMIT_ENABLED_ENV} is not`
 		);
 	}
 	return max_attempts;
@@ -376,6 +399,20 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 	const action_mutation_rate_limiter = action_rate_limit_enabled
 		? new RateLimiter(with_action_cap(default_action_mutation_rate_limit))
 		: null;
+	// `FUZ_ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS` stacks a budget of its own on
+	// one ip-classed method, as the Rust stub's does; an instance, since the
+	// mode below builds none from options
+	const action_method_rate_limit_max_attempts = parse_action_method_rate_limit_max_attempts(
+		runtime.env_get(ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS_ENV),
+		action_rate_limit_enabled
+	);
+	const action_method_rate_limiter =
+		action_method_rate_limit_max_attempts === undefined
+			? null
+			: new RateLimiter({
+					...default_action_ip_rate_limit,
+					max_attempts: action_method_rate_limit_max_attempts
+				});
 
 	// The timing overrides, unset outside the timing cross project: the audit
 	// stream's keep-alive interval and the WS endpoints' receive timeout, so
@@ -424,6 +461,9 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 		action_ip_rate_limiter,
 		action_account_rate_limiter,
 		action_mutation_rate_limiter,
+		action_method_rate_limits: action_method_rate_limiter
+			? { [ACTION_METHOD_RATE_LIMIT_METHOD]: action_method_rate_limiter }
+			: undefined,
 		daemon_token_state: daemon_token_file.state,
 		bootstrap: bootstrap_token_path
 			? {
@@ -528,6 +568,7 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 		action_ip_rate_limiter?.dispose();
 		action_account_rate_limiter?.dispose();
 		action_mutation_rate_limiter?.dispose();
+		action_method_rate_limiter?.dispose();
 		return given_up;
 	};
 

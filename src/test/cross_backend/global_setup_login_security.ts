@@ -56,6 +56,12 @@ const { ts: SECURITY_TS, stub: SECURITY_STUB } = CROSS_PROJECT_RESOURCES.cross_b
  */
 const ACTION_RATE_LIMIT_MAX_ATTEMPTS = 4;
 
+/**
+ * The per-method budget on `ACTION_METHOD_RATE_LIMIT_METHOD`, below the class
+ * cap so the method's is the budget that refuses.
+ */
+const ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS = 2;
+
 // The generic "spawn two backends, provide two handles" maker. Both backends
 // enable the login and action limiters; the Rust side also opts into XFF
 // resolution (the TS binary wires `trusted_proxies` unconditionally).
@@ -68,7 +74,8 @@ const create_dual_spawn = (probes: Map<string, BootstrapRateLimitProbe>) =>
 					port: SECURITY_TS.port,
 					enable_login_rate_limit: true,
 					enable_action_rate_limit: true,
-					action_rate_limit_max_attempts: ACTION_RATE_LIMIT_MAX_ATTEMPTS
+					action_rate_limit_max_attempts: ACTION_RATE_LIMIT_MAX_ATTEMPTS,
+					action_method_rate_limit_max_attempts: ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS
 				}),
 			b: (database_url) =>
 				rust_spine_stub_backend_config({
@@ -78,6 +85,7 @@ const create_dual_spawn = (probes: Map<string, BootstrapRateLimitProbe>) =>
 					enable_login_rate_limit: true,
 					enable_action_rate_limit: true,
 					action_rate_limit_max_attempts: ACTION_RATE_LIMIT_MAX_ATTEMPTS,
+					action_method_rate_limit_max_attempts: ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS,
 					trusted_proxies: '127.0.0.1,::1'
 				})
 		},
@@ -94,6 +102,10 @@ const setup = async (project: TestProject): Promise<() => Promise<void>> => {
 	// make the Rust stub binary current before the dual spawn
 	rebuild_rust_spine_stub({ crate: RUST_SPINE_STUB_CRATE });
 	project.provide('security_action_rate_limit_max_attempts', ACTION_RATE_LIMIT_MAX_ATTEMPTS);
+	project.provide(
+		'security_action_method_rate_limit_max_attempts',
+		ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS
+	);
 	const probes: Map<string, BootstrapRateLimitProbe> = new Map();
 	const teardown = await create_dual_spawn(probes)(project);
 	const a = probes.get(SECURITY_TS.name);

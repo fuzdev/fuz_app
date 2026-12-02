@@ -57,6 +57,7 @@ const create_route_factory =
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
 			action_mutation_rate_limiter: null,
+			action_method_rate_limiters: new Map(),
 			path: RPC_PATH,
 			actions: create_account_actions(ctx.deps, { max_tokens: limits.max_tokens }),
 			log: ctx.deps.log

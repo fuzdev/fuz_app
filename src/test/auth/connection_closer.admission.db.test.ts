@@ -125,6 +125,7 @@ const create_ws_endpoint = (
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,
 		action_mutation_rate_limiter: null,
+		action_method_rate_limiters: new Map(),
 		path: '/ws',
 		app: new Hono(),
 		upgradeWebSocket: stub.upgradeWebSocket,

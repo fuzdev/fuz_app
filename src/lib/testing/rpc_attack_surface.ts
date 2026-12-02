@@ -166,6 +166,7 @@ const stub_rpc_endpoint_handlers = (
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
 			action_mutation_rate_limiter: null,
+			action_method_rate_limiters: new Map(),
 			notification_sender: noop_notification_sender
 		});
 		for (const spec of rebuilt) rebuilt_by_key.set(format_route_key(spec), rebuilt);

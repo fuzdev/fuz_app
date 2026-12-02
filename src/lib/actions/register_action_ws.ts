@@ -305,6 +305,12 @@ export interface RegisterActionWsOptions {
 	 */
 	action_mutation_rate_limiter: RateLimiter | null;
 	/**
+	 * Per-method budgets keyed by `spec.method`, each charged after the class
+	 * limiters on the key the spec's class uses. Required: pass an empty map
+	 * for none. Share the map with the HTTP RPC dispatcher.
+	 */
+	action_method_rate_limiters: ReadonlyMap<string, RateLimiter>;
+	/**
 	 * What every handler's `ctx.notification_sender` sends through — the
 	 * backend's (`AppDeps.notification_sender`), the one `create_app_server`
 	 * passes, so a frame's action notifies sockets on every registry the
@@ -438,6 +444,7 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 		action_ip_rate_limiter,
 		action_account_rate_limiter,
 		action_mutation_rate_limiter,
+		action_method_rate_limiters,
 		notification_sender,
 		on_effect_error,
 		request_tracker,
@@ -513,6 +520,7 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 		action_ip_rate_limiter,
 		action_account_rate_limiter,
 		action_mutation_rate_limiter,
+		action_method_rate_limiters,
 		notification_sender,
 		on_effect_error,
 		request_tracker,

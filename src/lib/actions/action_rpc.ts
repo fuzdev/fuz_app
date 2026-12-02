@@ -90,6 +90,14 @@ export interface CreateRpcEndpointOptions {
 	 */
 	action_mutation_rate_limiter: RateLimiter | null;
 	/**
+	 * Per-method budgets keyed by `spec.method`, each charged after the class
+	 * limiters on the key the spec's class uses (the client IP's rate-limit key
+	 * for `'ip'`, the account id for `'account'` and `'mutation'`). Required:
+	 * pass an empty map for none. Share the map with the WebSocket action
+	 * dispatcher, so each method has one budget across both transports.
+	 */
+	action_method_rate_limiters: ReadonlyMap<string, RateLimiter>;
+	/**
 	 * What every handler's `ctx.notification_sender` sends through. Required,
 	 * with no default, like the limiters: a sender left out would drop every
 	 * notification silently. `create_app_server` passes the backend's
@@ -185,6 +193,7 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 		action_ip_rate_limiter,
 		action_account_rate_limiter,
 		action_mutation_rate_limiter,
+		action_method_rate_limiters,
 		notification_sender
 	} = options;
 
@@ -267,7 +276,8 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 				notification_sender,
 				action_ip_rate_limiter,
 				action_account_rate_limiter,
-				action_mutation_rate_limiter
+				action_mutation_rate_limiter,
+				action_method_rate_limiters
 			}
 		);
 

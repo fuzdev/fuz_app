@@ -1133,6 +1133,24 @@ backend's live action manifest (its `rate_limit_exemptions` option, beside the
 spine's own `SPINE_RATE_LIMIT_EXEMPTIONS`). The `_testing_*` backdoors are out
 of its scope.
 
+**A method can carry a budget of its own.** `action_method_rate_limits`
+(`AppServerOptions`, method → `RateLimiterOptions` or a `RateLimiter`) caps one
+method tighter than its class's shared budget allows — an anonymous write on a
+public read bucket, say. The budget is server configuration: specs, the surface
+and the attack surface don't carry it. It **stacks** on the class limiter,
+never replaces it, and is keyed as the class keys: the client IP's
+`rate_limit_ip_key` for `'ip'`, the account id for `'account'` and
+`'mutation'`. The dispatcher checks the class IP limiter, the class account
+limiter, then the method budget; a refusal at any step records nothing on any
+of them, and when all pass, all record. A refusal is the class refusal's
+`rate_limited` with `retry_after` (429 over HTTP RPC); nothing says which
+budget refused. Assembly throws on a budget naming a method no RPC or WS
+endpoint mounts, on a spec with no class or `'both'`, or on a method its
+endpoints mount with specs of different classes, in either `rate_limiters`
+mode. Options build no limiter under `'disabled_for_testing'`;
+a passed instance is used as given. One instance per method, shared across
+both transports. The Rust spine's twin is `ActionRateLimits::with_method`.
+
 **An IPv6 client is keyed by its `/64`.** Every IP-keyed limiter — the three
 listed above and the action dispatcher's — buckets by `rate_limit_ip_key`
 (`http/ip_canonical.ts`): an IPv6 address keys its `/64` network

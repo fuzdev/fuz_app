@@ -211,6 +211,25 @@ export const ACTION_RATE_LIMIT_ENABLED_ENV = 'FUZ_ACTION_RATE_LIMIT_ENABLED';
 export const ACTION_RATE_LIMIT_MAX_ATTEMPTS_ENV = 'FUZ_ACTION_RATE_LIMIT_MAX_ATTEMPTS';
 
 /**
+ * Env var putting a per-method budget (`AppServerOptions.action_method_rate_limits`
+ * on TS, `ActionRateLimits::with_method` on Rust) of this many attempts on
+ * `ACTION_METHOD_RATE_LIMIT_METHOD`, a positive integer; the window and
+ * `max_keys` stay `default_action_ip_rate_limit`'s. Both spine binaries refuse to
+ * boot when it is set without `ACTION_RATE_LIMIT_ENABLED_ENV` or is not a
+ * positive integer.
+ */
+export const ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS_ENV =
+	'FUZ_ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS';
+
+/**
+ * The method `ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS_ENV` budgets on both spine
+ * binaries: `cell_get`, an `'ip'`-classed public read mounted on both
+ * transports, and no other action rate-limit case's method, so its stacked
+ * budget changes no other case's counts.
+ */
+export const ACTION_METHOD_RATE_LIMIT_METHOD = 'cell_get';
+
+/**
  * Env var replacing the audit stream's keep-alive interval on both spine
  * binaries (a positive integer of ms up to 2³¹ − 1; unset keeps
  * `SSE_KEEP_ALIVE_INTERVAL_MS`). Both refuse to boot on anything else. The

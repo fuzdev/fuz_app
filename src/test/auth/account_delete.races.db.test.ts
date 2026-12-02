@@ -90,6 +90,7 @@ const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,
 		action_mutation_rate_limiter: null,
+		action_method_rate_limiters: new Map(),
 		path: RPC_PATH,
 		actions: create_standard_rpc_actions(ctx.deps, {
 			roles: create_role_registry([{ name: OFFERED_ROLE, grant_paths: ['admin'] }]),

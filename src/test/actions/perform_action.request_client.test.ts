@@ -59,7 +59,8 @@ const seen_request_client = async (side_effects: boolean): Promise<RequestClient
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
-			action_mutation_rate_limiter: null
+			action_mutation_rate_limiter: null,
+			action_method_rate_limiters: new Map()
 		}
 	);
 	assert.strictEqual(result.kind, 'ok');

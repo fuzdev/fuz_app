@@ -31,6 +31,7 @@ import {
 	default_action_account_rate_limit,
 	default_action_mutation_rate_limit,
 	default_action_ip_rate_limit,
+	type RateLimitKey,
 	type RateLimiterMode,
 	type RateLimiterOptions
 } from '../rate_limiter.ts';
@@ -307,6 +308,28 @@ export interface AppServerOptions {
 	 */
 	action_mutation_rate_limiter?: RateLimiter | null;
 	/**
+	 * Per-method budgets for the action dispatchers (HTTP RPC + WebSocket),
+	 * keyed by method: a tighter cap on one method than its class's shared
+	 * budget allows. Each is charged in addition to the class limiter, never
+	 * instead of it, after the class checks and on the key the spec's class
+	 * uses — the client IP's rate-limit key (an IPv6 client's /64) for `'ip'`,
+	 * the account id for `'account'` and `'mutation'`. A refusal is the class
+	 * refusal's `rate_limited` 429 with `retry_after`.
+	 *
+	 * A value given as `RateLimiterOptions` builds one limiter under
+	 * `rate_limiters: 'enforced'` (the server's to dispose) and none under
+	 * `'disabled_for_testing'`; a `RateLimiter` instance always wins over the
+	 * mode and stays the caller's to dispose, as with the class limiters.
+	 *
+	 * Throws at assembly when a named method is mounted on no RPC or WS
+	 * endpoint, when its spec declares no `rate_limit` class or `'both'`, or
+	 * when its endpoints mount specs of different classes (a method budget
+	 * takes its key from one class). The budgets are server
+	 * configuration: the specs, the surface and the attack surface don't
+	 * carry them. Resolved onto `AppServerContext.action_method_rate_limiters`.
+	 */
+	action_method_rate_limits?: Readonly<Record<string, RateLimiterOptions | RateLimiter>>;
+	/**
 	 * Maximum allowed request body size in bytes, a safe integer `0` or more
 	 * (anything else throws at assembly). Omit or `undefined` to use the
 	 * default (1 MiB). Pass `null` to explicitly disable body size limiting,
@@ -493,7 +516,7 @@ export interface AppServerOptions {
 	 * narrows them (a spec's own list gets the same wildcard check,
 	 * `allow_origin_wildcards`), and the same `action_ip_rate_limiter` /
 	 * `action_account_rate_limiter` / `action_mutation_rate_limiter` instances
-	 * the RPC endpoints charge — one
+	 * and `action_method_rate_limits` budgets the RPC endpoints charge — one
 	 * budget per action across both transports. The upgrade routes register
 	 * after the route specs and before `post_route_middleware` and
 	 * `static_serving`, so neither runs ahead of an upgrade.
@@ -799,6 +822,105 @@ export const resolve_rate_limiters = (
 };
 
 /**
+ * The per-method budgets `create_app_server` resolved from
+ * `AppServerOptions.action_method_rate_limits`.
+ *
+ * @internal
+ */
+export interface ResolvedActionMethodRateLimiters {
+	/** Each live budget by method. */
+	limiters: Map<string, RateLimiter>;
+	/** The limiters built here from options — the server's to dispose. */
+	built: Array<RateLimiter>;
+}
+
+/**
+ * Resolve each per-method budget: an instance is used as given; options build
+ * a limiter under `'enforced'` and none under `'disabled_for_testing'`, as an
+ * omitted class limiter resolves.
+ *
+ * @param method_rate_limits - `AppServerOptions.action_method_rate_limits`
+ * @param mode - the resolved `rate_limiters` mode
+ * @internal
+ */
+export const resolve_action_method_rate_limiters = (
+	method_rate_limits: Readonly<Record<string, RateLimiterOptions | RateLimiter>> | undefined,
+	mode: RateLimiterMode
+): ResolvedActionMethodRateLimiters => {
+	const limiters: Map<string, RateLimiter> = new Map();
+	const built: Array<RateLimiter> = [];
+	if (!method_rate_limits) return { limiters, built };
+	for (const [method, value] of Object.entries(method_rate_limits)) {
+		if (value instanceof RateLimiter) {
+			limiters.set(method, value);
+		} else if (mode === 'enforced') {
+			const limiter = new RateLimiter({ ...value });
+			built.push(limiter);
+			limiters.set(method, limiter);
+		}
+	}
+	return { limiters, built };
+};
+
+/**
+ * Refuse a per-method budget the server can't charge: one naming a method no
+ * endpoint mounts (a stale or misspelled name would silently budget nothing),
+ * or one on a spec with no `rate_limit` class or `'both'` (the budget takes
+ * its key from a single class), or one whose method the endpoints mount with
+ * specs of different classes (the one limiter would key IPs on one transport
+ * and accounts on another). Checked against every declared budget, in either
+ * `rate_limiters` mode.
+ *
+ * @param method_rate_limits - `AppServerOptions.action_method_rate_limits`
+ * @param specs - the spec of every action the RPC and WS endpoints mount
+ * @throws Error naming the first budget refused
+ * @internal
+ */
+export const assert_action_method_rate_limits_mounted = (
+	method_rate_limits: Readonly<Record<string, unknown>> | undefined,
+	specs: Iterable<{ method: string; rate_limit?: RateLimitKey }>
+): void => {
+	if (!method_rate_limits) return;
+	const classes: Map<string, Set<RateLimitKey | undefined>> = new Map();
+	for (const spec of specs) {
+		let set = classes.get(spec.method);
+		if (!set) classes.set(spec.method, (set = new Set()));
+		set.add(spec.rate_limit);
+	}
+	for (const method of Object.keys(method_rate_limits)) {
+		const mounted = classes.get(method);
+		if (!mounted) {
+			throw new Error(
+				`create_app_server: action_method_rate_limits: method rate limit names '${method}', ` +
+					'which the action registry does not mount'
+			);
+		}
+		for (const rate_limit of mounted) {
+			if (rate_limit === undefined) {
+				throw new Error(
+					`create_app_server: action_method_rate_limits: method rate limit on '${method}' ` +
+						'needs a rate-limit class on its spec to key the budget (ip, account or mutation)'
+				);
+			}
+			if (rate_limit === 'both') {
+				throw new Error(
+					`create_app_server: action_method_rate_limits: method rate limit on '${method}': ` +
+						"the spec's class 'both' keys two buckets, so the budget has no single key " +
+						'(use ip, account or mutation)'
+				);
+			}
+		}
+		if (mounted.size > 1) {
+			throw new Error(
+				`create_app_server: action_method_rate_limits: method rate limit on '${method}': ` +
+					`its endpoints mount specs of different classes (${[...mounted].join(', ')}), ` +
+					'so the budget has no single key'
+			);
+		}
+	}
+};
+
+/**
  * Inputs to `collect_config_diagnostics`.
  *
  * @internal
@@ -1064,6 +1186,11 @@ const assemble_app_server = async (
 		action_account_rate_limiter,
 		action_mutation_rate_limiter
 	} = rate_limiters;
+	const { limiters: action_method_rate_limiters, built: built_method_rate_limiters } =
+		resolve_action_method_rate_limiters(options.action_method_rate_limits, rate_limiter_mode);
+	for (const limiter of built_method_rate_limiters) {
+		releases.push(() => limiter.dispose());
+	}
 
 	// Factory-managed audit SSE — registers a listener on the bound emitter
 	// so SSE fan-out runs alongside the consumer's `on_audit_event`
@@ -1149,6 +1276,7 @@ const assemble_app_server = async (
 		bootstrap_status,
 		session_cookie_name: options.session_cookie_name,
 		...rate_limiters,
+		action_method_rate_limiters,
 		audit_sse,
 		inbound_budget
 	};
@@ -1178,6 +1306,7 @@ const assemble_app_server = async (
 	const {
 		route_specs,
 		middleware_specs,
+		rpc_endpoints: resolved_rpc_endpoints,
 		ws_endpoints: resolved_ws_endpoints,
 		surface_spec
 	} = assemble_app_surface({
@@ -1195,6 +1324,12 @@ const assemble_app_server = async (
 		env_schema: options.env_schema,
 		event_specs: options.event_specs
 	});
+
+	// Every per-method budget names a mounted method whose class keys it
+	assert_action_method_rate_limits_mounted(options.action_method_rate_limits, [
+		...(resolved_rpc_endpoints ?? []).flatMap((endpoint) => endpoint.actions.map((a) => a.spec)),
+		...(resolved_ws_endpoints ?? []).flatMap((endpoint) => endpoint.actions.map((a) => a.spec))
+	]);
 
 	// The WS endpoints to mount and the adapter helper they need — null when
 	// none resolve. The mount runs after `apply_route_specs` below, since
@@ -1407,6 +1542,7 @@ const assemble_app_server = async (
 				action_ip_rate_limiter,
 				action_account_rate_limiter,
 				action_mutation_rate_limiter,
+				action_method_rate_limiters,
 				notification_sender: deps.notification_sender,
 				on_effect_error,
 				request_tracker

@@ -6,7 +6,8 @@
  * spawned by the dual-spawn `global_setup_login_security.ts` with the action
  * limiters enabled at a small cap. It proves an action's throttle reaches the
  * WebSocket endpoint, keys the per-IP axis on the forwarded client IP, and
- * shares one budget with HTTP RPC, on both implementations.
+ * shares one budget with HTTP RPC, on both implementations — and that a
+ * per-method budget stacks on its class budget.
  *
  * Runs under the dedicated `cross_backend_security` project for the same
  * reason the login-security gate does: the standard suites share their
@@ -29,6 +30,7 @@ import './cross_test_types.ts';
 const ts = reconstruct_bootstrapped_handle(inject('security_handle_a'));
 const rust = reconstruct_bootstrapped_handle(inject('security_handle_b'));
 const max_attempts = inject('security_action_rate_limit_max_attempts');
+const method_max_attempts = inject('security_action_method_rate_limit_max_attempts');
 
 describe('TS spine (node)', () => {
 	describe_ws_action_rate_limit_cross_tests({
@@ -36,7 +38,8 @@ describe('TS spine (node)', () => {
 		base_url: ts.config.base_url,
 		ws_path: ts.config.ws_path,
 		rpc_path: ts.config.rpc_path,
-		max_attempts
+		max_attempts,
+		method_max_attempts
 	});
 	check_declared_skips({});
 });
@@ -47,7 +50,8 @@ describe('Rust spine_stub', () => {
 		base_url: rust.config.base_url,
 		ws_path: rust.config.ws_path,
 		rpc_path: rust.config.rpc_path,
-		max_attempts
+		max_attempts,
+		method_max_attempts
 	});
 	check_declared_skips({});
 });

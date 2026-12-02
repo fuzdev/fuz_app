@@ -8,6 +8,10 @@
  * `ws` server preparation, in-memory pglet) without binding a port. The
  * spawned binaries' WS behavior is covered by the cross-backend suites.
  *
+ * With `FUZ_ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS` set, the app assembles its
+ * per-method budget on `ACTION_METHOD_RATE_LIMIT_METHOD` (the assembly check
+ * passes) and sheds the call past it.
+ *
  * @module
  */
 
@@ -27,8 +31,13 @@ import {
 	assert_ws_notifications_have_null_auth
 } from '#lib/testing/surface_invariants.ts';
 import {
+	ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS_ENV,
+	ACTION_METHOD_RATE_LIMIT_METHOD,
+	ACTION_RATE_LIMIT_ENABLED_ENV,
+	ACTION_RATE_LIMIT_MAX_ATTEMPTS_ENV,
 	SPINE_ROLE_GATED_WS_PATH,
 	SPINE_ROLE_GATED_WS_ROLES,
+	SPINE_RPC_PATH,
 	SPINE_WS_PATH
 } from '#lib/testing/cross_backend/spine_surface_constants.ts';
 
@@ -66,6 +75,49 @@ test('the Node-built spine surface lists its WS endpoints and passes the surface
 		assert_ws_method_descriptions_present(built.surface);
 		assert_ws_endpoints_include_protocol_actions(built.surface);
 		assert_ws_notifications_have_null_auth(built.surface);
+	} finally {
+		await built.close();
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test('the method budget knob stacks a budget on its method', async () => {
+	const dir = await mkdtemp(join(tmpdir(), 'fuz_app_spine_method_budget_'));
+	const env: Record<string, string> = {
+		...SPINE_ENV,
+		[ACTION_RATE_LIMIT_ENABLED_ENV]: 'true',
+		[ACTION_RATE_LIMIT_MAX_ATTEMPTS_ENV]: '4',
+		[ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS_ENV]: '2'
+	};
+	const runtime = { ...create_node_runtime([]), env_get: (name: string) => env[name] };
+	const adapter = create_node_testing_adapter();
+	const built = await build_spine_app({
+		runtime,
+		// `app.request` carries no socket for the adapter to read
+		get_connection_ip: () => '127.0.0.1',
+		daemon_token_path: join(dir, 'run', 'daemon_token'),
+		prepare_websocket: (options) => adapter.prepare_websocket(options)
+	});
+	try {
+		const send = () =>
+			built.app.request(`http://localhost${SPINE_RPC_PATH}`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					jsonrpc: '2.0',
+					id: 1,
+					method: ACTION_METHOD_RATE_LIMIT_METHOD,
+					params: { not_a_param: true }
+				})
+			});
+		// malformed params are charged ahead of validation
+		assert.strictEqual((await send()).status, 400);
+		assert.strictEqual((await send()).status, 400);
+		assert.strictEqual(
+			(await send()).status,
+			429,
+			'the method budget of 2 refuses, under the class cap of 4'
+		);
 	} finally {
 		await built.close();
 		await rm(dir, { recursive: true, force: true });

@@ -61,6 +61,7 @@ const build_ws_app = (db: Db, account_id: string) => {
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,
 		action_mutation_rate_limiter: null,
+		action_method_rate_limiters: new Map(),
 		path: '/api/ws',
 		connection_closer: null,
 		request_tracker: null,
