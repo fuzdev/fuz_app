@@ -105,6 +105,7 @@ export const create_spine_route_specs = (ctx: AppServerContext): Array<RouteSpec
 			// `login_security.ts`).
 			login_ip_rate_limiter: ctx.login_ip_rate_limiter,
 			login_account_rate_limiter: ctx.login_account_rate_limiter,
+			login_success_rate_limiter: ctx.login_success_rate_limiter,
 			login_fail_floor_ms: 0,
 			bootstrap_status: ctx.bootstrap_status
 		}),

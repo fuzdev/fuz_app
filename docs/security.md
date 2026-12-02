@@ -291,7 +291,7 @@ legitimate operator.
 - **Expiry and live connections**: an expired session is refused on every
   request, and a WebSocket or SSE stream it opened closes at the session's
   deadline (`auth/credential_deadline.ts`). The auth cleanup (`auth_cleanup`
-  on `create_app_server`, required — `{every_ms}` in production) deletes
+  on `create_app_server`, required — `{every_ms, audit_retention}` in production) deletes
   expired session rows and closes any connection still open on them; see
   [Connection Admission](#connection-admission), "What remains"
 - **Session limits**: Per-account cap (default 5, configurable). Oldest session
@@ -1069,7 +1069,7 @@ session sweep closes the connections of each expired session it deletes,
 through the same `deps.connection_closer`, after its delete commits, and
 writes no audit row (nobody performed an expiry), so no listener repeats it.
 It runs only where the cleanup is scheduled (`auth_cleanup` on
-`create_app_server`, a required `{every_ms}` or `'off'`).
+`create_app_server`, a required `{every_ms, audit_retention}` or `'off'`).
 
 **One closer for every transport.** `deps.connection_closer` is a
 `RealtimeCloser`: each close fans out to every member added to it, and one
@@ -1113,6 +1113,7 @@ names — per IP, per account, both, or the per-account mutation limiter
 - Bootstrap IP rate limiter (5 attempts / 15 min) — Per resolved client IP, bootstrap only, on both spines (the Rust spine's `BootstrapOptions.bootstrap_ip_rate_limiter`). A refused attempt inside the open window is charged; a success and the lock race loser are not
 - Login account rate limiter (10 attempts / 30 min) — Per `account.id` when the account exists, per normalized submitted identifier otherwise. Per `account.id` on password change.
 - Signup account rate limiter (10 attempts / 30 min) — Per submitted username (lowercased), signup only
+- Login success rate limiter (30 successes / 15 min) — Per `account.id`, login only; charged only by a login that mints a session (below)
 
 **Every action spec declaring side effects, or callable without an account
 (`auth.account` `'none'` or `'optional'`), declares a class.** The room verbs
@@ -1146,6 +1147,20 @@ own typos, which is safe because the key **is** the account being attacked, so
 clearing it requires that account's credential. Bootstrap is the exception in
 the other direction: it has no account-grain bucket (it predates any account),
 so a successful bootstrap clears **nothing**.
+
+**Successful logins have a budget of their own.** The login success limiter
+(`default_login_success_rate_limit`) bounds the sessions, and the `login`
+audit rows, one account's credentials can mint — a leaked password otherwise
+mints without bound, each mint evicting a legitimate session past the cap and
+writing a row. A slot is reserved per account id after the failure buckets and
+before the Argon2 verify, recorded only once the session commits, and released
+on every other path, so wrong passwords never charge it. A full bucket answers
+the ordinary 429 with `Retry-After` — no fail floor and no audit row — to a
+right password and a wrong one alike, so it says nothing about the password.
+While a bucket is full, any caller who submits that username gets the 429
+instead of the 401, so the answer reveals the account exists — but only while
+its bucket is full, and filling it takes the password. Nothing resets it, and
+a success charges no other bucket.
 
 The **per-IP buckets are never cleared**. They are the distributed-spray
 backstop: if a success refunded one, an attacker holding any one credential
@@ -1197,8 +1212,9 @@ Costs to accept, bounded by the split but not eliminated by it:
   success-forgiveness the method's TSDoc forbids.
 
 Pinned on both spines by the `login_security` cross-backend suite (interleaved
-successes must still 429 within a bounded request budget, and a concurrent burst
-gets at most the cap past the limiter) and, in-process, by
+successes must still 429 within a bounded request budget, a concurrent burst
+gets at most the cap past the limiter, and the success budget is charged by
+successes alone) and, in-process, by
 `rate_limiter.handlers.test.ts` (login + signup), `password_change.test.ts`, and
 `rate_limiter.bootstrap.db.test.ts`.
 
@@ -2295,6 +2311,16 @@ above all, which it would otherwise serve as the password-hash corpus in
 bulk. Direct DB access remains out of scope.
 Each event records an `outcome` (`success` or `failure`), so login/bootstrap/password
 change failures are tracked without needing separate event types.
+
+**Retention.** The auth cleanup deletes audit rows past their outcome's
+retention (`AuditRetention`, `default_audit_retention`: failures 90 days,
+successes 365). Failure rows go sooner: an unauthenticated caller can write
+them, and their worth is recent. The cutoff is the database's clock, and a
+pass deletes in bounded batches, leaving a backlog past its cap to the next
+pass. Deletes write no audit row. It runs only where the cleanup is scheduled
+(`auth_cleanup` on `create_app_server`); with `'off'` the log grows until
+something else prunes it. A deployment that must keep a longer trail sets a
+longer retention or exports rows before the cutoff.
 
 Instrumented event types:
 

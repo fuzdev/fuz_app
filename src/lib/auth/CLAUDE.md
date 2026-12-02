@@ -74,7 +74,7 @@ read projects through its table's `*_COLUMNS` const (../../../docs/architecture.
 - `auth/session_queries.ts` — server-side sessions (blake3-hashed). `create_capped_session` is the one session minter (row, cap evictions, the raw token the caller signs with `sign_session_cookie`; Hono-free; twin of the Rust one). No touch or renewal: `expires_at` is an absolute cap on the database clock. The cap and the expiry sweep return the ids they remove, so the caller closes their connections after the commit.
 - `auth/api_token_queries.ts` — `query_validate_api_token` (records nothing, refuses an unreadable stored scope) and the separate usage touch the bearer leg runs only once the account is found live; `query_api_token_live_account`, the no-touch re-check sharing the validate query's liveness predicate; the token cap.
 - `auth/invite_queries.ts`, `auth/app_settings_queries.ts`.
-- `auth/audit_log_queries.ts` — `query_audit_log` (the insert), the list and history reads, the retention cleanup, and the drift counters.
+- `auth/audit_log_queries.ts` — `query_audit_log` (the insert), the list and history reads, the retention delete (`query_audit_log_delete_expired`, one batch of one outcome), and the drift counters.
 
 `_unscoped` (`query_session_revoke_by_hash_unscoped`, logout only;
 `query_invite_claim_unscoped`) is the safety signal: the SQL checks row
@@ -136,6 +136,15 @@ shapes without the `hono` peer. Shared limits (`DEFAULT_MAX_SESSIONS` /
 `auth/fail_floor.ts`, shared with signup's 403 / 409; twin of the Rust
 `fuz_auth::timing`) so found-wrong-password and not-found converge; 429
 stays fast by design. A disabled floor is announced once per process.
+
+**`POST /login` success budget.** `login_success_rate_limiter` (required on
+`AccountRouteOptions`; `default_login_success_rate_limit`) is keyed by the
+resolved account's id: a slot is reserved after the failure buckets and before
+the verify, recorded only once a session is minted, and released on every
+other path, so a wrong password never charges it. A full bucket answers the
+plain 429 with `Retry-After` — no fail floor, no audit row — even to a right
+password. Nothing resets it; the failure bucket still resets on success. It
+bounds the sessions and `login` audit rows one credential can mint.
 
 **`POST /password` revokes everything** — every session and API token —
 then clears the cookie. Session-only (../../../docs/security.md
@@ -563,11 +572,20 @@ a call. Caps and limits are on the spec modules.
 ## Cleanup
 
 `auth/cleanup.ts`, twin of the Rust `fuz_auth::auth_cleanup`:
-`run_auth_cleanup` (one pass — the session sweep, which closes the swept
-sessions' connections, then the offer-expiry sweep, audited exactly once)
-and `start_auth_cleanup` (scheduled on `start_periodic`, `periodic.ts`).
+`run_auth_cleanup(deps, {audit_retention})` (one pass — the session sweep,
+which closes the swept sessions' connections, then the offer-expiry sweep,
+audited exactly once, then the audit retention sweep,
+`cleanup_expired_audit_log`) and `start_auth_cleanup` (scheduled on
+`start_periodic`, `periodic.ts`). The retention sweep deletes each outcome's
+rows past its own `AuditRetention` days (`default_audit_retention`: failures
+90, successes 365; each at most `AUDIT_RETENTION_MAX_DAYS`, checked on every
+entry path), cut off by the database clock, oldest first in batches of
+`AUDIT_RETENTION_BATCH_SIZE` and at most `AUDIT_RETENTION_MAX_BATCHES_PER_PASS`
+per outcome per pass, writing no audit row; the `(outcome, created_at)` index
+(`audit_log_retention_index`) serves it.
 `create_app_server`'s `auth_cleanup` is required, an `AuthCleanupSchedule`
-(`{every_ms}` or `'off'`, twin of the Rust `fuz_auth::AuthCleanupSchedule`);
+(`{every_ms, audit_retention}` or `'off'`, twin of the Rust
+`fuz_auth::AuthCleanupSchedule`);
 `AppServer.close` waits for a pass in progress within its drain bound and
 counts one still running at the bound (`ShutdownDrainGivenUp.upkeep`). Run it
 in the process that holds the connections, never from another process

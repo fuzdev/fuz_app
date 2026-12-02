@@ -39,6 +39,7 @@ import { ConnectionRegistry } from '#lib/actions/connection_registry.ts';
 import type { WsEndpointSpec } from '#lib/actions/ws_endpoint_spec.ts';
 import { RateLimiter } from '#lib/rate_limiter.ts';
 import { PERIODIC_INTERVAL_MS_MAX } from '#lib/periodic.ts';
+import { default_audit_retention } from '#lib/auth/cleanup.ts';
 import { parse_allowed_origins } from '#lib/http/origin.ts';
 import { origin_wildcard_warning } from '#lib/http/origin_wildcard.ts';
 
@@ -586,13 +587,21 @@ describe('option checks fail before anything is acquired', () => {
 		}
 	});
 
-	// what a caller of the old option shape (`true`, `{interval_ms}`) sends too
+	// what a caller of an old option shape (`true`, `{interval_ms}`, or
+	// `{every_ms}` without `audit_retention`) sends too
+	const audit_retention = default_audit_retention;
 	for (const auth_cleanup of [
-		{ every_ms: 0 },
-		{ every_ms: -1 },
-		{ every_ms: Number.NaN },
-		{ every_ms: Number.POSITIVE_INFINITY },
-		{ every_ms: PERIODIC_INTERVAL_MS_MAX + 1 },
+		{ every_ms: 0, audit_retention },
+		{ every_ms: -1, audit_retention },
+		{ every_ms: Number.NaN, audit_retention },
+		{ every_ms: Number.POSITIVE_INFINITY, audit_retention },
+		{ every_ms: PERIODIC_INTERVAL_MS_MAX + 1, audit_retention },
+		{ every_ms: 1000 },
+		{ every_ms: 1000, audit_retention: { failure_days: 0, success_days: 365 } },
+		{ every_ms: 1000, audit_retention: { failure_days: 90, success_days: 0.5 } },
+		{ every_ms: 1000, audit_retention: { failure_days: 36501, success_days: 365 } },
+		{ every_ms: 1000, audit_retention: { failure_days: 90 } },
+		{ every_ms: 1000, audit_retention: null },
 		true,
 		{ interval_ms: 1000 },
 		undefined
@@ -600,7 +609,10 @@ describe('option checks fail before anything is acquired', () => {
 		const label =
 			typeof auth_cleanup === 'object'
 				? `{${Object.entries(auth_cleanup)
-						.map(([key, value]) => `${key}: ${String(value)}`)
+						.map(
+							([key, value]) =>
+								`${key}: ${typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value)}`
+						)
 						.join(', ')}}`
 				: String(auth_cleanup);
 		test(`an invalid auth_cleanup: ${label}`, async () => {
@@ -622,7 +634,7 @@ describe('option checks fail before anything is acquired', () => {
 		servers.push(
 			await create_app_server({
 				...acquiring_options(harness.backend),
-				auth_cleanup: { every_ms: PERIODIC_INTERVAL_MS_MAX }
+				auth_cleanup: { every_ms: PERIODIC_INTERVAL_MS_MAX, audit_retention }
 			})
 		);
 	});

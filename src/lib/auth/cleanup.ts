@@ -1,9 +1,11 @@
 /**
- * Periodic auth cleanup — sweeps expired sessions and role_grant offers.
+ * Periodic auth cleanup — sweeps expired sessions, role_grant offers, and
+ * audit rows past their retention.
  *
  * `run_auth_cleanup` is one pass: it deletes expired sessions and closes the
- * connections they opened (`cleanup_expired_sessions`), then audits newly
- * expired offers (`cleanup_expired_role_grant_offers`), returning both counts.
+ * connections they opened (`cleanup_expired_sessions`), audits newly expired
+ * offers (`cleanup_expired_role_grant_offers`), then deletes audit rows past
+ * their retention (`cleanup_expired_audit_log`), returning each sweep's count.
  * `start_auth_cleanup` schedules it — the one call a server makes, and what
  * `create_app_server`'s `auth_cleanup` option makes for it. The per-pass
  * pieces stay exported for a consumer that wants its own cadence or error
@@ -70,6 +72,26 @@
  * re-offer clears the stamp, so the refreshed offer's own expiry is audited
  * too.
  *
+ * ## Audit retention
+ *
+ * The audit log is append-only, so without a sweep it grows with every
+ * login, failed one included, for as long as the database lives. The
+ * retention sweep bounds it per outcome: a failure row lives
+ * `AuditRetention.failure_days`, a success row `success_days`
+ * (`default_audit_retention`: 90 and 365). Failures go sooner — they are the
+ * rows an unauthenticated caller can make, and their worth is recent
+ * (an attack in progress); a success is a change someone made, kept for the
+ * history.
+ *
+ * The cutoff is the database's clock (`query_audit_log_delete_expired`), so
+ * every spine on one database agrees on it. A pass deletes in batches of
+ * `AUDIT_RETENTION_BATCH_SIZE`, at most `AUDIT_RETENTION_MAX_BATCHES_PER_PASS`
+ * per outcome, so one pass's work is bounded however large a backlog it
+ * meets; the rest is the next pass's. Each batch is its own statement, so a
+ * pass that fails midway keeps the batches before it. No audit row records
+ * the deletes — a row about deleting rows would itself need retention — and
+ * the pass logs the count.
+ *
  * ## Scheduling
  *
  * `start_auth_cleanup` runs the pass beside the server: a pass at once, then
@@ -85,7 +107,10 @@
  * ```ts
  * const server = await create_app_server({
  *   backend,
- *   auth_cleanup: {every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS},
+ *   auth_cleanup: {
+ *     every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS,
+ *     audit_retention: default_audit_retention,
+ *   },
  *   ...
  * });
  * // on shutdown: stops the schedule, then closes the database
@@ -95,7 +120,9 @@
  * and a hand-assembled server calls it directly:
  *
  * ```ts
- * const auth_cleanup = start_auth_cleanup(backend.deps);
+ * const auth_cleanup = start_auth_cleanup(backend.deps, {
+ *   audit_retention: default_audit_retention,
+ * });
  * // on shutdown, before the database closes
  * await auth_cleanup.stop();
  * ```
@@ -123,7 +150,7 @@ import type { ConnectionCloser } from '../actions/connection_closer.ts';
 import { query_session_cleanup_expired } from './session_queries.ts';
 import { query_role_grant_offer_sweep_expired } from './role_grant_offer_queries.ts';
 import type { AuditEmitter } from './audit_emitter.ts';
-import { query_audit_log } from './audit_log_queries.ts';
+import { query_audit_log, query_audit_log_delete_expired } from './audit_log_queries.ts';
 import type { AuditLogEvent } from './audit_log_schema.ts';
 
 /**
@@ -137,6 +164,79 @@ import type { AuditLogEvent } from './audit_log_schema.ts';
  * how long dead rows linger.
  */
 export const DEFAULT_AUTH_CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
+
+/**
+ * How long the retention sweep keeps an audit row, per outcome, in days —
+ * each an integer from 1 to `AUDIT_RETENTION_MAX_DAYS`. Twin of the Rust
+ * `AuditRetention`.
+ */
+export interface AuditRetention {
+	/** Days a `failure` row is kept. */
+	failure_days: number;
+	/** Days a `success` row is kept. */
+	success_days: number;
+}
+
+/**
+ * The retention a production server runs: failures 90 days, successes 365.
+ * Equal to the Rust spine's default.
+ */
+export const default_audit_retention: AuditRetention = { failure_days: 90, success_days: 365 };
+
+/**
+ * The longest retention a day count may name: 36500 days, about a century.
+ * Past it the cutoff can fall outside Postgres's timestamp range, which
+ * would fail every pass. Equal to the Rust spine's.
+ */
+export const AUDIT_RETENTION_MAX_DAYS = 36500;
+
+/**
+ * Whether `value` is an `AuditRetention`: exactly `failure_days` and
+ * `success_days`, each an integer from 1 to `AUDIT_RETENTION_MAX_DAYS`.
+ *
+ * @param value - the candidate, unchecked
+ */
+export const audit_retention_is_valid = (value: unknown): value is AuditRetention => {
+	if (typeof value !== 'object' || value === null) return false;
+	const keys = Object.keys(value);
+	if (keys.length !== 2) return false;
+	const { failure_days, success_days } = value as Record<string, unknown>;
+	return is_retention_days(failure_days) && is_retention_days(success_days);
+};
+
+/**
+ * Throw unless `value` is an `AuditRetention` (`audit_retention_is_valid`).
+ *
+ * @param value - the candidate, unchecked
+ * @param caller - the function named in the error
+ * @throws Error naming `caller` and the value
+ */
+const assert_audit_retention: (
+	value: unknown,
+	caller: string
+) => asserts value is AuditRetention = (value, caller) => {
+	if (!audit_retention_is_valid(value)) {
+		throw new Error(
+			`${caller}: audit_retention must be {failure_days, success_days}, each an integer of days from 1 to ${AUDIT_RETENTION_MAX_DAYS}, got ${JSON.stringify(value)}`
+		);
+	}
+};
+
+const is_retention_days = (days: unknown): boolean =>
+	typeof days === 'number' &&
+	Number.isInteger(days) &&
+	days >= 1 &&
+	days <= AUDIT_RETENTION_MAX_DAYS;
+
+/** Rows one retention batch deletes at most. Equal to the Rust spine's. */
+export const AUDIT_RETENTION_BATCH_SIZE = 1000;
+
+/**
+ * Batches one pass runs per outcome at most — a backlog past
+ * `AUDIT_RETENTION_BATCH_SIZE` times this is left for the next pass. Equal to
+ * the Rust spine's.
+ */
+export const AUDIT_RETENTION_MAX_BATCHES_PER_PASS = 10;
 
 /**
  * Dependencies for the cleanup helpers. `AppDeps` satisfies it structurally,
@@ -172,6 +272,14 @@ export interface AuthCleanupResult {
 	expired_sessions: number;
 	/** Number of expired role_grant offer rows audit-stamped. */
 	expired_offers: number;
+	/** Number of audit rows deleted past their retention, both outcomes. */
+	expired_audit_rows: number;
+}
+
+/** Options for `run_auth_cleanup`. */
+export interface AuthCleanupOptions {
+	/** How long audit rows are kept — `default_audit_retention` unless a server has a reason to differ. */
+	audit_retention: AuditRetention;
 }
 
 /**
@@ -293,8 +401,51 @@ export const cleanup_expired_role_grant_offers = async (deps: AuthCleanupDeps): 
 };
 
 /**
+ * Delete the audit rows past their retention, each outcome on its own clock,
+ * returning how many were deleted.
+ *
+ * Per outcome (`failure` by `failure_days`, then `success` by
+ * `success_days`), batches of `AUDIT_RETENTION_BATCH_SIZE` through
+ * `query_audit_log_delete_expired`, until a batch deletes fewer than a full
+ * batch or `AUDIT_RETENTION_MAX_BATCHES_PER_PASS` batches have run — what is
+ * left waits for the next pass. Each batch commits on its own. No audit row
+ * is written. Twin of the Rust `cleanup_expired_audit_log`.
+ *
+ * @param deps - query dependencies
+ * @param retention - days each outcome's rows are kept
+ * @returns the number of audit rows deleted
+ * @mutates `audit_log` table - deletes rows older than their outcome's retention
+ * @throws Error if `retention` is not a valid `AuditRetention`, before any delete
+ * @throws Error from a batch's delete — the batches before it stay deleted
+ */
+export const cleanup_expired_audit_log = async (
+	deps: QueryDeps,
+	retention: AuditRetention
+): Promise<number> => {
+	assert_audit_retention(retention, 'cleanup_expired_audit_log');
+	let deleted = 0;
+	for (const [outcome, max_age_days] of [
+		['failure', retention.failure_days],
+		['success', retention.success_days]
+	] as const) {
+		for (let batch = 0; batch < AUDIT_RETENTION_MAX_BATCHES_PER_PASS; batch++) {
+			const count = await query_audit_log_delete_expired(
+				deps,
+				outcome,
+				max_age_days,
+				AUDIT_RETENTION_BATCH_SIZE
+			);
+			deleted += count;
+			if (count < AUDIT_RETENTION_BATCH_SIZE) break;
+		}
+	}
+	return deleted;
+};
+
+/**
  * Run every auth cleanup sweep — expired sessions, then expired role_grant
- * offers — and return both counts. Twin of the Rust `run_auth_cleanup`.
+ * offers, then audit rows past their retention — and return the counts. Twin
+ * of the Rust `run_auth_cleanup`.
  *
  * The session sweep (`cleanup_expired_sessions`) commits its delete and
  * closes the swept sessions' connections before the offer sweep starts, so a
@@ -304,17 +455,26 @@ export const cleanup_expired_role_grant_offers = async (deps: AuthCleanupDeps): 
  * `start_auth_cleanup` is the scheduler over this; call it directly for a
  * one-off pass or from a scheduler of your own. Errors are re-thrown so the
  * caller can log or alert; use the per-sweep helpers (`cleanup_expired_sessions`,
- * `cleanup_expired_role_grant_offers`) for error isolation per sweep.
+ * `cleanup_expired_role_grant_offers`, `cleanup_expired_audit_log`) for error
+ * isolation per sweep.
  *
+ * @param deps - what a pass needs; `backend.deps` in a server
+ * @param options - the audit retention
  * @mutates `auth_session` table - deletes expired sessions
  * @mutates `role_grant_offer` rows - stamps `expire_audited_at` on expired offers
- * @mutates `audit_log` table - emits `role_grant_offer_expire` rows for expired offers
+ * @mutates `audit_log` table - emits `role_grant_offer_expire` rows for expired offers, and deletes rows past their retention
+ * @throws Error if `options.audit_retention` is not a valid `AuditRetention`, before any sweep
  * @throws Error re-thrown from the first sweep that fails (no per-sweep isolation here)
  */
-export const run_auth_cleanup = async (deps: AuthCleanupDeps): Promise<AuthCleanupResult> => {
+export const run_auth_cleanup = async (
+	deps: AuthCleanupDeps,
+	options: AuthCleanupOptions
+): Promise<AuthCleanupResult> => {
+	assert_audit_retention(options.audit_retention, 'run_auth_cleanup');
 	const expired_sessions = await cleanup_expired_sessions(deps);
 	const expired_offers = await cleanup_expired_role_grant_offers(deps);
-	return { expired_sessions, expired_offers };
+	const expired_audit_rows = await cleanup_expired_audit_log(deps, options.audit_retention);
+	return { expired_sessions, expired_offers, expired_audit_rows };
 };
 
 /**
@@ -324,23 +484,25 @@ export const run_auth_cleanup = async (deps: AuthCleanupDeps): Promise<AuthClean
  * A required choice, with no default: every server names it, so none gets or
  * loses the sweeps without writing it out.
  *
- * - `{every_ms}` — `start_auth_cleanup` on that interval: a pass as the
- *   server finishes assembly, then one per `every_ms`
+ * - `{every_ms, audit_retention}` — `start_auth_cleanup` on that interval: a
+ *   pass as the server finishes assembly, then one per `every_ms`
  *   (`DEFAULT_AUTH_CLEANUP_INTERVAL_MS` unless the server has a reason to
- *   differ) — what a production server runs. Must be a positive finite
- *   number no greater than `PERIODIC_INTERVAL_MS_MAX`.
+ *   differ), each deleting audit rows past `audit_retention`
+ *   (`default_audit_retention` likewise) — what a production server runs.
+ *   `every_ms` must be a positive finite number no greater than
+ *   `PERIODIC_INTERVAL_MS_MAX`, and each retention an integer of days from 1 to
+ *   `AUDIT_RETENTION_MAX_DAYS`.
  * - `'off'` — no cleanup: an in-process test harness (a background pass
  *   deletes rows and writes audit rows mid-test), a test server held to a
  *   spine that schedules none, or a process whose sweeps run elsewhere
  *   (`run_auth_cleanup` on a schedule of its own).
  *
- * Twin of the Rust `fuz_auth::AuthCleanupSchedule` (`Every(Duration)` /
- * `Off`).
+ * Twin of the Rust `fuz_auth::AuthCleanupSchedule`.
  */
-export type AuthCleanupSchedule = { every_ms: number } | 'off';
+export type AuthCleanupSchedule = { every_ms: number; audit_retention: AuditRetention } | 'off';
 
 /** Options for `start_auth_cleanup`. */
-export interface AuthCleanupScheduleOptions {
+export interface AuthCleanupScheduleOptions extends AuthCleanupOptions {
 	/**
 	 * Milliseconds between the start of one pass and the start of the next.
 	 * Default `DEFAULT_AUTH_CLEANUP_INTERVAL_MS`. Must be a positive finite
@@ -372,22 +534,25 @@ export interface AuthCleanupScheduleOptions {
  * progress when its token is cancelled, which a promise cannot do.
  *
  * @param deps - what a pass needs; `backend.deps` in a server
- * @param options - the interval
+ * @param options - the interval and the audit retention
  * @returns the schedule's `stop`
- * @throws Error if `interval_ms` is not a positive finite number or exceeds `PERIODIC_INTERVAL_MS_MAX` — at the call site, before any pass starts
+ * @throws Error if `interval_ms` is not a positive finite number or exceeds `PERIODIC_INTERVAL_MS_MAX`, or `audit_retention` is not a valid `AuditRetention` (`audit_retention_is_valid`) — at the call site, before any pass starts
  */
 export const start_auth_cleanup = (
 	deps: AuthCleanupDeps,
-	options: AuthCleanupScheduleOptions = {}
-): PeriodicTask =>
-	start_periodic(
+	options: AuthCleanupScheduleOptions
+): PeriodicTask => {
+	const { audit_retention } = options;
+	assert_audit_retention(audit_retention, 'start_auth_cleanup');
+	return start_periodic(
 		'auth cleanup',
 		options.interval_ms ?? DEFAULT_AUTH_CLEANUP_INTERVAL_MS,
 		async () => {
-			const swept = await run_auth_cleanup(deps);
-			if (swept.expired_sessions > 0 || swept.expired_offers > 0) {
+			const swept = await run_auth_cleanup(deps, { audit_retention });
+			if (swept.expired_sessions > 0 || swept.expired_offers > 0 || swept.expired_audit_rows > 0) {
 				deps.log.info('auth cleanup swept expired rows', swept);
 			}
 		},
 		deps.log
 	);
+};

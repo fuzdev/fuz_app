@@ -43,6 +43,7 @@ describe('warn_if_fail_floor_disabled', () => {
 				session_cookie_name,
 				login_ip_rate_limiter: null,
 				login_account_rate_limiter: null,
+				login_success_rate_limiter: null,
 				login_fail_floor_ms
 			});
 		const signup = (signup_fail_floor_ms: number) =>
@@ -77,7 +78,8 @@ describe('warn_if_fail_floor_disabled', () => {
 		fresh.create_account_route_specs(route_deps(), {
 			session_cookie_name,
 			login_ip_rate_limiter: null,
-			login_account_rate_limiter: null
+			login_account_rate_limiter: null,
+			login_success_rate_limiter: null
 		});
 		fresh.create_signup_route_specs(route_deps(), {
 			session_cookie_name,

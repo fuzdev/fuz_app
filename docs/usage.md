@@ -161,7 +161,10 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { load_env } from '@fuzdev/fuz_app/env/load.ts';
 import { create_app_backend } from '@fuzdev/fuz_app/server/app_backend.ts';
 import { create_app_server } from '@fuzdev/fuz_app/server/app_server.ts';
-import { DEFAULT_AUTH_CLEANUP_INTERVAL_MS } from '@fuzdev/fuz_app/auth/cleanup.ts';
+import {
+	DEFAULT_AUTH_CLEANUP_INTERVAL_MS,
+	default_audit_retention
+} from '@fuzdev/fuz_app/auth/cleanup.ts';
 import { validate_server_env } from '@fuzdev/fuz_app/server/env.ts';
 import { create_audit_emitter } from '@fuzdev/fuz_app/auth/audit_emitter.ts';
 import { create_audit_log_config } from '@fuzdev/fuz_app/auth/audit_log_schema.ts';
@@ -252,7 +255,7 @@ const { app, surface_spec, bootstrap_status, close } = await create_app_server({
 	],
 	// surface_route: true,  // opt in to GET /api/surface — admin-only, refused to narrowed tokens (for AdminSurface.svelte)
 	audit_log_sse: true, // factory-managed audit SSE (§SSE Endpoints)
-	auth_cleanup: { every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS }, // required; 'off' in a test harness (§Auth cleanup)
+	auth_cleanup: { every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS, audit_retention: default_audit_retention }, // required; 'off' in a test harness (§Auth cleanup)
 	env_schema: app_env_schema,
 	event_specs: my_event_specs, // audit_log_event_specs auto-appended when audit_log_sse is set
 	// rpc_endpoints: the one source of RPC mounting — the server mounts each
@@ -368,7 +371,9 @@ An omitted one is a default instance, one per surface:
 `login_ip_rate_limiter` / `signup_ip_rate_limiter` / `bootstrap_ip_rate_limiter`
 5/15min each (./security.md §Rate Limiting says why they are separate
 buckets), `login_account_rate_limiter` / `signup_account_rate_limiter`
-10/30min each, `action_ip_rate_limiter` 600/15min,
+10/30min each, `login_success_rate_limiter` 30/15min (successful logins per
+account; `create_account_route_specs` requires it — pass
+`ctx.login_success_rate_limiter`), `action_ip_rate_limiter` 600/15min,
 `action_account_rate_limiter` 1200/15min, and `action_mutation_rate_limiter`
 2400/15min (the `'mutation'` class, per account). The `action_*` limiters back the
 per-action `rate_limit?` field on `ActionSpec` and are shared by the HTTP RPC
@@ -432,19 +437,26 @@ Each step is in the `AppServer.close` TSDoc (`server/app_server.ts`).
 
 ### Auth cleanup
 
-Two things in the auth schema need upkeep, and nothing does it unless the
+The auth schema needs upkeep, and nothing does it unless the
 server schedules it: expired session rows are deleted and the WebSockets and
-audit streams they opened are closed, and each expired role_grant offer gets
-its `role_grant_offer_expire` audit row. `auth_cleanup` on `create_app_server`
+audit streams they opened are closed, each expired role_grant offer gets
+its `role_grant_offer_expire` audit row, and audit rows past their retention
+are deleted (./security.md §Audit Logging). `auth_cleanup` on `create_app_server`
 — an `AuthCleanupSchedule`, twin of the Rust `fuz_auth::AuthCleanupSchedule` —
-schedules both, a pass as assembly finishes, then one per interval:
+schedules every sweep, a pass as assembly finishes, then one per interval:
 
 ```typescript
-import { DEFAULT_AUTH_CLEANUP_INTERVAL_MS } from '@fuzdev/fuz_app/auth/cleanup.ts';
+import {
+	DEFAULT_AUTH_CLEANUP_INTERVAL_MS,
+	default_audit_retention
+} from '@fuzdev/fuz_app/auth/cleanup.ts';
 
 const { app, close } = await create_app_server({
 	// …other options…
-	auth_cleanup: { every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS } // 10 minutes
+	auth_cleanup: {
+		every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS, // 10 minutes
+		audit_retention: default_audit_retention // failures 90 days, successes 365
+	}
 	// auth_cleanup: 'off', // a test harness, or sweeps run elsewhere
 });
 
@@ -455,7 +467,7 @@ await close();
 ```
 
 It is **required**, with no default, so no server gets or loses the sweeps
-without writing it out: `{every_ms}` in production, `'off'` in an in-process
+without writing it out: `{every_ms, audit_retention}` in production, `'off'` in an in-process
 test harness, where a background pass deletes rows and writes audit rows
 mid-test. A cross-process test binary may schedule it only when
 nothing its suites seed is already expired: fuz_app's own test binary and the
@@ -466,15 +478,25 @@ directly, in the process that holds the connections (`auth/cleanup.ts`'s TSDoc
 has why):
 
 ```typescript
-import { start_auth_cleanup, run_auth_cleanup } from '@fuzdev/fuz_app/auth/cleanup.ts';
+import {
+	default_audit_retention,
+	start_auth_cleanup,
+	run_auth_cleanup
+} from '@fuzdev/fuz_app/auth/cleanup.ts';
 
 // the scheduler — `backend.deps` carries everything a pass needs
-const auth_cleanup = start_auth_cleanup(backend.deps, { interval_ms: 60_000 });
+const auth_cleanup = start_auth_cleanup(backend.deps, {
+	interval_ms: 60_000,
+	audit_retention: default_audit_retention
+});
 // on shutdown, before the database closes
 await auth_cleanup.stop();
 
 // or one pass, from your own scheduler in the same process
-const { expired_sessions, expired_offers } = await run_auth_cleanup(backend.deps);
+const { expired_sessions, expired_offers, expired_audit_rows } = await run_auth_cleanup(
+	backend.deps,
+	{ audit_retention: default_audit_retention }
+);
 ```
 
 The loop under `start_auth_cleanup` is `start_periodic`

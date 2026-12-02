@@ -9,9 +9,11 @@
  * - A re-offer clears the stamp, so the refreshed offer's expiry is audited
  *   again under the same `offer_id`.
  * - A failed audit insert rolls the stamps back and the next run retries.
- * - `run_auth_cleanup` runs both session + offer sweeps and returns both
- *   counts in one pass, closing for the session it swept; a second pass
- *   sweeps and closes nothing.
+ * - `run_auth_cleanup` runs the session, offer, and audit retention sweeps and
+ *   returns their counts in one pass, closing for the session it swept; a
+ *   second pass sweeps and closes nothing.
+ * - `cleanup_expired_audit_log` deletes each outcome past its own retention,
+ *   and a backlog past one pass's batch cap is left for the next pass.
  * - An `on_audit_event` callback that throws on one row does not starve the
  *   rest — subsequent rows still land.
  *
@@ -31,7 +33,11 @@ import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import { query_role_grant_offer_create } from '#lib/auth/role_grant_offer_queries.ts';
 import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
 import {
+	AUDIT_RETENTION_BATCH_SIZE,
+	AUDIT_RETENTION_MAX_BATCHES_PER_PASS,
+	cleanup_expired_audit_log,
 	cleanup_expired_role_grant_offers,
+	default_audit_retention,
 	run_auth_cleanup,
 	type AuthCleanupDeps
 } from '#lib/auth/cleanup.ts';
@@ -62,6 +68,35 @@ const create_audit_with_listener = (
 	on_event: (event: AuditLogEvent) => void
 ): AuditEmitter => create_audit_emitter({ db, log, on_audit_event: on_event });
 const hour_ms = 60 * 60 * 1000;
+
+/** The event type the aged audit rows carry, so the counts below skip the sweeps' own rows. */
+const AGED_EVENT_TYPE = 'login';
+
+/**
+ * Insert `count` audit rows of `outcome` aged `age` (a Postgres interval) by
+ * the database's clock — backdated in SQL, as the retention cutoff is.
+ */
+const insert_aged_audit_rows = async (
+	db: Db,
+	outcome: 'success' | 'failure',
+	age: string,
+	count: number
+): Promise<void> => {
+	await db.query(
+		`INSERT INTO audit_log (event_type, outcome, created_at)
+		 SELECT $1, $2, NOW() - $3::interval FROM generate_series(1, $4)`,
+		[AGED_EVENT_TYPE, outcome, age, count]
+	);
+};
+
+/** Count the rows `insert_aged_audit_rows` wrote that remain. */
+const count_aged_audit_rows = async (db: Db): Promise<number> => {
+	const row = await db.query_one<{ count: number }>(
+		`SELECT COUNT(*)::int AS count FROM audit_log WHERE event_type = $1`,
+		[AGED_EVENT_TYPE]
+	);
+	return row!.count;
+};
 const past = (ms_ago: number): Date => new Date(Date.now() - ms_ago);
 const future = (ms_from_now: number): Date => new Date(Date.now() + ms_from_now);
 
@@ -452,6 +487,12 @@ describe_db('auth_cleanup', (get_db) => {
 			'moderator'
 		);
 
+		// Audit rows: a failure past its retention, a success past its own, and
+		// a success past only the failure retention, which stays.
+		await insert_aged_audit_rows(db, 'failure', '91 days', 1);
+		await insert_aged_audit_rows(db, 'success', '366 days', 1);
+		await insert_aged_audit_rows(db, 'success', '91 days', 1);
+
 		const { closer, calls } = create_recording_closer();
 		const deps: AuthCleanupDeps = {
 			db,
@@ -459,7 +500,17 @@ describe_db('auth_cleanup', (get_db) => {
 			connection_closer: closer,
 			audit: create_audit_with_listener(db, () => undefined)
 		};
-		assert.deepEqual(await run_auth_cleanup(deps), { expired_sessions: 1, expired_offers: 2 });
+		const options = { audit_retention: default_audit_retention };
+		assert.deepEqual(await run_auth_cleanup(deps, options), {
+			expired_sessions: 1,
+			expired_offers: 2,
+			expired_audit_rows: 2
+		});
+		assert.strictEqual(
+			await count_aged_audit_rows(db),
+			1,
+			'the success inside its retention stays'
+		);
 		const remaining = await db.query<{ id: string }>('SELECT id FROM auth_session');
 		assert.deepEqual(
 			remaining.map((r) => r.id),
@@ -469,7 +520,52 @@ describe_db('auth_cleanup', (get_db) => {
 		assert_close_call(calls[0], { kind: 'session', session_hash: expired_session });
 
 		// nothing left to sweep on a second pass, and nothing more to close
-		assert.deepEqual(await run_auth_cleanup(deps), { expired_sessions: 0, expired_offers: 0 });
+		assert.deepEqual(await run_auth_cleanup(deps, options), {
+			expired_sessions: 0,
+			expired_offers: 0,
+			expired_audit_rows: 0
+		});
 		assert.strictEqual(calls.length, 1);
+	});
+
+	test('cleanup_expired_audit_log deletes each outcome at its own retention boundary', async () => {
+		const db = get_db();
+		const retention = { failure_days: 90, success_days: 365 };
+		await insert_aged_audit_rows(db, 'failure', '90 days 1 minute', 2);
+		await insert_aged_audit_rows(db, 'failure', '89 days 23 hours 59 minutes', 1);
+		await insert_aged_audit_rows(db, 'success', '365 days 1 minute', 3);
+		await insert_aged_audit_rows(db, 'success', '364 days 23 hours 59 minutes', 1);
+		await insert_aged_audit_rows(db, 'success', '90 days 1 minute', 1);
+		assert.strictEqual(await cleanup_expired_audit_log({ db }, retention), 5);
+		const rows = await db.query<{ outcome: string; count: number }>(
+			`SELECT outcome, COUNT(*)::int AS count FROM audit_log WHERE event_type = $1 GROUP BY outcome ORDER BY outcome`,
+			[AGED_EVENT_TYPE]
+		);
+		assert.deepEqual(rows, [
+			{ outcome: 'failure', count: 1 },
+			{ outcome: 'success', count: 2 }
+		]);
+	});
+
+	test('a backlog past one pass is bounded by the batch cap and finished by the next pass', async (ctx) => {
+		const db = get_db();
+		const [version] = await db.query<{ version: string }>(`SELECT version() AS version`);
+		if (version!.version.includes('(pglet)')) {
+			ctx.skip(
+				"pglet runs the batch delete's uncorrelated `IN (SELECT … LIMIT)` sub-plan once per outer row, so a backlog this size is quadratic there"
+			);
+		}
+		const per_pass = AUDIT_RETENTION_BATCH_SIZE * AUDIT_RETENTION_MAX_BATCHES_PER_PASS;
+		const backlog = per_pass + 7;
+		await insert_aged_audit_rows(db, 'failure', '100 days', backlog);
+		await insert_aged_audit_rows(db, 'success', '400 days', 3);
+		const retention = default_audit_retention;
+
+		// the failure backlog stops at the cap; successes still get their batches
+		assert.strictEqual(await cleanup_expired_audit_log({ db }, retention), per_pass + 3);
+		assert.strictEqual(await count_aged_audit_rows(db), 7, 'the rest waits for the next pass');
+		assert.strictEqual(await cleanup_expired_audit_log({ db }, retention), 7);
+		assert.strictEqual(await count_aged_audit_rows(db), 0);
+		assert.strictEqual(await cleanup_expired_audit_log({ db }, retention), 0);
 	});
 });

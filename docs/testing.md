@@ -592,6 +592,9 @@ account actions beside admin and role-grant-offer —
 `describe_rate_limiting_tests` builds its own per-test `TestApp`s with
 rate-limiter overrides, reading the factory inputs straight from the options
 bag; the helper output covers them, so the call looks like the other suites'.
+Its limiters reach the routes through `AppServerContext`, so the account
+routes must pass `ctx.login_ip_rate_limiter`, `ctx.login_account_rate_limiter`
+and `ctx.login_success_rate_limiter` rather than `null`.
 
 ```typescript
 // src/test/server/rate_limiting.db.test.ts

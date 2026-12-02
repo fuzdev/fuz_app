@@ -92,7 +92,7 @@ const assert_login_refused = async (res: Response, label: string): Promise<void>
 /**
  * Standard rate limiting integration test suite.
  *
- * Creates 2 test groups:
+ * Creates these test groups:
  * 1. IP rate limiting on login — fires `max_attempts + 1` login requests,
  *    verifies the last returns 429 with a valid `REST_RATE_LIMIT_EXCEEDED` body
  *    and that another client IP (by `X-Forwarded-For` through the test app's
@@ -101,6 +101,11 @@ const assert_login_refused = async (res: Response, label: string): Promise<void>
  * 2. Per-account rate limiting on login — fires `max_attempts + 1` login
  *    requests with the same username, verifies the last returns 429 and that
  *    a different username still gets the credential refusal.
+ * 3. Per-account success rate limiting on login — wrong passwords leave the
+ *    success bucket alone; `max_attempts` correct logins then fill it, and
+ *    the next login, a correct or a wrong password, answers the 429 with
+ *    `Retry-After`. Needs the consumer's account routes to pass
+ *    `ctx.login_success_rate_limiter`.
  *
  * Every request under the limit must answer the 401
  * `REST_INVALID_CREDENTIALS` refusal, so a crash can't pass as "not limited".
@@ -136,7 +141,8 @@ export const describe_rate_limiting_tests = (options: RateLimitingTestOptions): 
 						app_options: {
 							...options.app_options,
 							login_ip_rate_limiter,
-							login_account_rate_limiter: null
+							login_account_rate_limiter: null,
+							login_success_rate_limiter: null
 						}
 					});
 					const login_route = find_auth_route(test_app.route_specs, '/login', 'POST');
@@ -211,7 +217,8 @@ export const describe_rate_limiting_tests = (options: RateLimitingTestOptions): 
 						app_options: {
 							...options.app_options,
 							login_ip_rate_limiter: null,
-							login_account_rate_limiter
+							login_account_rate_limiter,
+							login_success_rate_limiter: null
 						}
 					});
 					const login_route = find_auth_route(test_app.route_specs, '/login', 'POST');
@@ -263,6 +270,77 @@ export const describe_rate_limiting_tests = (options: RateLimitingTestOptions): 
 					await assert_login_refused(other_res, 'a different username');
 				} finally {
 					login_account_rate_limiter.dispose();
+				}
+			});
+		});
+
+		// --- 3. Per-account success rate limiting on login ---
+
+		describe('per-account success rate limiting on login', () => {
+			test(`login is blocked after ${max_attempts} successful logins to one account`, async () => {
+				const login_success_rate_limiter = create_test_rate_limiter();
+				try {
+					const test_app = await create_test_app({
+						session_cookie_name: options.session_cookie_name,
+						create_route_specs: options.create_route_specs,
+						db: get_db(),
+						rpc_endpoints: options.rpc_endpoints,
+						app_options: {
+							...options.app_options,
+							login_ip_rate_limiter: null,
+							login_account_rate_limiter: null,
+							login_success_rate_limiter
+						}
+					});
+					const login_route = find_auth_route(test_app.route_specs, '/login', 'POST');
+					assert.ok(
+						login_route,
+						'Expected POST /login route — ensure create_route_specs includes account routes'
+					);
+					const username = 'success_limit_target';
+					const password = 'success-limit-password';
+					await test_app.create_account({ username, password_value: password });
+					const login = (pw: string): Promise<Response> =>
+						Promise.resolve(
+							test_app.app.request(login_route.path, {
+								method: 'POST',
+								headers: create_test_request_headers({
+									'content-type': 'application/json'
+								}),
+								body: JSON.stringify({ username, password: pw })
+							})
+						);
+
+					// wrong passwords never charge the success bucket
+					for (let i = 0; i < max_attempts + 1; i++) {
+						await assert_login_refused(await login('wrong'), `wrong password ${i + 1}`);
+					}
+					for (let i = 0; i < max_attempts; i++) {
+						const res = await login(password);
+						assert.strictEqual(
+							res.status,
+							200,
+							`success ${i + 1}/${max_attempts} — ensure the account routes pass ` +
+								'`ctx.login_success_rate_limiter`'
+						);
+					}
+
+					for (const [label, pw] of [
+						['a correct password', password],
+						['a wrong password', 'wrong']
+					] as const) {
+						const blocked_res = await login(pw);
+						assert.strictEqual(blocked_res.status, 429, `${label} at a full success bucket`);
+						const body = await blocked_res.json();
+						parse_or_throw(REST_RATE_LIMIT_EXCEEDED.schema, body);
+						assert.ok(
+							typeof body.retry_after === 'number' && body.retry_after > 0,
+							'Expected positive retry_after'
+						);
+						assert_rate_limit_retry_after_header(blocked_res, body);
+					}
+				} finally {
+					login_success_rate_limiter.dispose();
 				}
 			});
 		});

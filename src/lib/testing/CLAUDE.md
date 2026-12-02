@@ -1004,6 +1004,7 @@ The groups:
 
 1. IP rate limiting on login — fires `max_attempts + 1` requests; last should be 429 with a `REST_RATE_LIMIT_EXCEEDED` body + valid `Retry-After` header. Another client IP (`X-Forwarded-For` through the test app's trusted loopback proxy) is not blocked — this control is left out when `app_options.proxy` replaces that proxy.
 2. Per-account rate limiting on login — same username exhausts the bucket; a different username is not blocked.
+3. Per-account success rate limiting on login — wrong passwords leave the success bucket alone, `max_attempts` correct logins fill it, and the next login, correct or wrong, is 429 with `Retry-After`. Needs the account routes to pass `ctx.login_success_rate_limiter`.
 
 Every login under the limit, and each "not blocked" control, must answer the
 401 `REST_INVALID_CREDENTIALS` refusal (status and body) — not merely a
@@ -2085,7 +2086,9 @@ spine backend configs, which set `ACTION_RATE_LIMIT_ENABLED_ENV`
 (`FUZ_ACTION_RATE_LIMIT_ENABLED`) and `ACTION_RATE_LIMIT_MAX_ATTEMPTS_ENV`
 (`FUZ_ACTION_RATE_LIMIT_MAX_ATTEMPTS`) from `spine_surface_constants.ts`, beside
 `enable_login_rate_limit` (`LOGIN_RATE_LIMIT_ENABLED_ENV`) and the
-trusted-proxy allowlist the login cases key on. Each spine binary then builds
+trusted-proxy allowlist the login cases key on; that flag builds every login
+limiter, the per-account success one (`default_login_success_rate_limit`)
+included, whose cases each fill a fresh account's budget. Each spine binary then builds
 the IP, account and mutation action limiters, each shared by its RPC and WS
 mounts, and refuses to boot on a cap without the flag. The mutation case pins
 the separate budget: `cell_update` shed past its cap while `cell_create`, on the

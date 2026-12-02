@@ -86,6 +86,7 @@ describe('login verify_dummy behavior', () => {
 						session_cookie_name,
 						login_ip_rate_limiter: ctx.login_ip_rate_limiter,
 						login_account_rate_limiter: ctx.login_account_rate_limiter,
+						login_success_rate_limiter: ctx.login_success_rate_limiter,
 						// these tests assert the verify-branch, not timing — skip the
 						// ~250ms denial floor so they stay fast (the floor has its own
 						// describe block below)
@@ -172,6 +173,7 @@ describe('login denial timing floor', () => {
 				session_cookie_name,
 				login_ip_rate_limiter: ctx.login_ip_rate_limiter,
 				login_account_rate_limiter: ctx.login_account_rate_limiter,
+				login_success_rate_limiter: ctx.login_success_rate_limiter,
 				login_fail_floor_ms: FLOOR_MS,
 				login_fail_jitter_ms: 0
 			})

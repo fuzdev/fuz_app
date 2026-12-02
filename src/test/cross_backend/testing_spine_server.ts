@@ -59,6 +59,7 @@ import {
 	default_action_mutation_rate_limit,
 	default_action_ip_rate_limit,
 	default_login_account_rate_limit,
+	default_login_success_rate_limit,
 	default_login_ip_rate_limit,
 	type RateLimiterOptions
 } from '#lib/rate_limiter.ts';
@@ -337,6 +338,9 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 	const login_account_rate_limiter = login_rate_limit_enabled
 		? new RateLimiter(default_login_account_rate_limit)
 		: null;
+	const login_success_rate_limiter = login_rate_limit_enabled
+		? new RateLimiter(default_login_success_rate_limit)
+		: null;
 	// The bootstrap limiter rides the same toggle, as the Rust stub's does: its
 	// `FUZ_LOGIN_RATE_LIMIT_ENABLED` selects the mode every spine limiter is
 	// built through, the per-IP bootstrap one included.
@@ -409,12 +413,13 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 		proxy: { trusted_proxies: ['127.0.0.1', '::1'], get_connection_ip },
 		// Every limiter not passed below stays off. The explicit ones win over
 		// the mode: each is null unless its env toggle (above) built it.
-		// `create_spine_route_specs` reads the login pair off `AppServerContext`
+		// `create_spine_route_specs` reads the login limiters off `AppServerContext`
 		// and wires them onto `POST /api/account/login`; the action pair is
 		// threaded to the RPC + WS endpoints.
 		rate_limiters: 'disabled_for_testing',
 		login_ip_rate_limiter,
 		login_account_rate_limiter,
+		login_success_rate_limiter,
 		bootstrap_ip_rate_limiter,
 		action_ip_rate_limiter,
 		action_account_rate_limiter,
@@ -518,6 +523,7 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 		// caller-injected limiters are the caller's to dispose
 		login_ip_rate_limiter?.dispose();
 		login_account_rate_limiter?.dispose();
+		login_success_rate_limiter?.dispose();
 		bootstrap_ip_rate_limiter?.dispose();
 		action_ip_rate_limiter?.dispose();
 		action_account_rate_limiter?.dispose();

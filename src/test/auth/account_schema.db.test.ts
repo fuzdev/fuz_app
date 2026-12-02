@@ -263,6 +263,8 @@ describe_db('auth schema', (get_db) => {
 			'audit_log.idx_audit_log_target_actor',
 			// appended by `audit_log_metadata_gin_index`
 			'audit_log.idx_audit_log_metadata',
+			// appended by `audit_log_retention_index`
+			'audit_log.idx_audit_log_outcome_created_at',
 			'invite.idx_invite_email_unclaimed',
 			'invite.idx_invite_username_unclaimed',
 			'invite.idx_invite_claimed',

@@ -364,6 +364,7 @@ describe('disabled rate limiter diagnostics', () => {
 			'signup IP rate limiter explicitly disabled (null)',
 			'bootstrap IP rate limiter explicitly disabled (null)',
 			'login account rate limiter explicitly disabled (null)',
+			'login success rate limiter explicitly disabled (null)',
 			'signup account rate limiter explicitly disabled (null)',
 			'action IP rate limiter explicitly disabled (null)',
 			'action account rate limiter explicitly disabled (null)',

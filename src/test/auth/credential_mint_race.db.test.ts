@@ -89,9 +89,10 @@ const json_headers = { 'content-type': 'application/json', host: 'localhost', or
 interface Limiters {
 	ip: RateLimiter | null;
 	account: RateLimiter | null;
+	success: RateLimiter | null;
 }
 
-const NO_LIMITERS: Limiters = { ip: null, account: null };
+const NO_LIMITERS: Limiters = { ip: null, account: null, success: null };
 
 const create_route_specs_with =
 	(limiters: Limiters) =>
@@ -102,6 +103,7 @@ const create_route_specs_with =
 				session_cookie_name,
 				login_ip_rate_limiter: limiters.ip,
 				login_account_rate_limiter: limiters.account,
+				login_success_rate_limiter: limiters.success,
 				login_fail_floor_ms: 0
 			})
 		),
@@ -300,7 +302,9 @@ describe_db('credential mint race', (get_db) => {
 	install_audit_drift_guard();
 
 	test('a login held across a password change is refused as a wrong password', async () => {
-		const s = await setup(get_db());
+		const SUCCESS_LIMIT = 5;
+		const success = create_rate_limiter({ max_attempts: SUCCESS_LIMIT, window_ms: 60_000 });
+		const s = await setup(get_db(), undefined, { ...NO_LIMITERS, success });
 		try {
 			const first = await login(s.test_app, OLD_PASSWORD);
 			assert.strictEqual(first.status, 200);
@@ -324,8 +328,15 @@ describe_db('credential mint race', (get_db) => {
 				failures_before + 1,
 				'audited as a failed login, as the wrong password was'
 			);
+			assert.strictEqual(
+				success.check(s.victim_id).remaining,
+				SUCCESS_LIMIT - 1,
+				'only the minted login charged the success bucket'
+			);
 			assert.strictEqual((await login(s.test_app, NEW_PASSWORD)).status, 200);
+			assert.strictEqual(success.check(s.victim_id).remaining, SUCCESS_LIMIT - 2);
 		} finally {
+			success.dispose();
 			await s.test_app.cleanup();
 		}
 	});
@@ -400,7 +411,8 @@ describe_db('credential mint race', (get_db) => {
 			const gated = create_gated_db(get_db());
 			const limiters: Limiters = {
 				ip: create_rate_limiter({ max_attempts: LIMIT, window_ms: 60_000 }),
-				account: create_rate_limiter({ max_attempts: LIMIT, window_ms: 60_000 })
+				account: create_rate_limiter({ max_attempts: LIMIT, window_ms: 60_000 }),
+				success: null
 			};
 			const s = await setup(gated.db, undefined, limiters);
 			try {
@@ -462,7 +474,8 @@ describe_db('credential mint race', (get_db) => {
 		const gated = create_gated_db(get_db());
 		const limiters: Limiters = {
 			ip: create_rate_limiter({ max_attempts: LIMIT, window_ms: 60_000 }),
-			account: create_rate_limiter({ max_attempts: LIMIT, window_ms: 60_000 })
+			account: create_rate_limiter({ max_attempts: LIMIT, window_ms: 60_000 }),
+			success: null
 		};
 		const s = await setup(gated.db, undefined, limiters);
 		try {

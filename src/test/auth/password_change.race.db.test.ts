@@ -128,6 +128,7 @@ describe_pg('password change concurrent race', (get_db) => {
 						session_cookie_name,
 						login_ip_rate_limiter: null,
 						login_account_rate_limiter: null,
+						login_success_rate_limiter: null,
 						login_fail_floor_ms: 0
 					})
 				)

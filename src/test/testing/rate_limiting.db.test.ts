@@ -31,6 +31,7 @@ const test_route_factory = (ctx: AppServerContext): Array<RouteSpec> => [
 			session_cookie_name: SESSION_COOKIE_NAME,
 			login_ip_rate_limiter: ctx.login_ip_rate_limiter,
 			login_account_rate_limiter: ctx.login_account_rate_limiter,
+			login_success_rate_limiter: ctx.login_success_rate_limiter,
 			login_fail_floor_ms: 0
 		})
 	)

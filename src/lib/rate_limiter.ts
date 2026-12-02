@@ -122,6 +122,21 @@ export const default_login_account_rate_limit: RateLimiterOptions = {
 };
 
 /**
+ * Default options for per-account successful-login rate limiting: 30 per 15
+ * minutes. Charged only by a login that mints a session, keyed by the
+ * account's id, and never reset — it bounds the sessions and `login` audit
+ * rows one account's credentials can mint, where the failure bucket
+ * (`default_login_account_rate_limit`) resets on every success. The Rust
+ * spine's default matches.
+ */
+export const default_login_success_rate_limit: RateLimiterOptions = {
+	max_attempts: 30,
+	window_ms: 15 * 60_000,
+	cleanup_interval_ms: 5 * 60_000,
+	max_keys: DEFAULT_RATE_LIMITER_MAX_KEYS
+};
+
+/**
  * Default options for per-IP action-dispatcher rate limiting: 600 attempts
  * per 15 minutes. Shared by the HTTP RPC and WebSocket action dispatchers
  * (one budget per action, not per transport). Permissive — catches runaway

@@ -26,6 +26,7 @@ import {
 	default_action_mutation_rate_limit,
 	default_action_ip_rate_limit,
 	default_login_account_rate_limit,
+	default_login_success_rate_limit,
 	default_login_ip_rate_limit,
 	type RateLimiterOptions
 } from '#lib/rate_limiter.ts';
@@ -74,6 +75,7 @@ describe('resolve_rate_limiters', () => {
 			signup_ip_rate_limiter: default_login_ip_rate_limit,
 			bootstrap_ip_rate_limiter: default_login_ip_rate_limit,
 			login_account_rate_limiter: default_login_account_rate_limit,
+			login_success_rate_limiter: default_login_success_rate_limit,
 			signup_account_rate_limiter: default_login_account_rate_limit,
 			action_ip_rate_limiter: default_action_ip_rate_limit,
 			action_account_rate_limiter: default_action_account_rate_limit,

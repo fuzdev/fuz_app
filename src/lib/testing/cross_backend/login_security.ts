@@ -62,6 +62,12 @@ import '../assert_dev_env.ts';
  *   bucket on success, which made that budget unbounded: one credential (or,
  *   under open signup, none) bought unlimited guesses against arbitrary victims
  *   from a single address. Only the account-grain bucket is forgiven now.
+ * - **a per-account success budget bounds the sessions one credential mints**
+ *   — `default_login_success_rate_limit` correct logins to one account each
+ *   answer `200`, and the next answers the `429` with `Retry-After`. Wrong
+ *   passwords never charge it (they answer `401` and the full budget of
+ *   successes still follows), and a wrong password at a full bucket answers
+ *   the `429`, not the `401`: the slot is reserved before the verify.
  *
  * **Determinism without a limiter reset.** Limiter state is in-memory and the
  * per-test `_testing_reset` wipes only the DB, never the buckets — so each
@@ -92,7 +98,8 @@ import {
 } from '../transports/raw_http.ts';
 import {
 	default_login_account_rate_limit,
-	default_login_ip_rate_limit
+	default_login_ip_rate_limit,
+	default_login_success_rate_limit
 } from '../../rate_limiter.ts';
 import type { SetupTest } from './setup.ts';
 import { list_audit_events } from './audit_cross_helpers.ts';
@@ -156,6 +163,9 @@ const XFF_BURST = '203.0.113.5';
 const XFF_CORRECT_BURST = '203.0.113.7';
 const XFF_REPEATED_LINES = '203.0.113.6';
 const XFF_MALFORMED_HOP = '203.0.113.8';
+const XFF_SUCCESS_LIMIT = '203.0.113.9';
+const XFF_SUCCESS_WRONG_PASSWORDS = '203.0.113.10';
+const XFF_SUCCESS_FULL_WRONG = '203.0.113.11';
 /** What a trusted hop that appends `ip:port` (an Azure App Gateway, IIS ARR) writes. */
 const XFF_PORT_SUFFIXED_HOP = '198.51.100.7:5555';
 /** RFC 5737 TEST-NET-2 — the address a client writes into its own first line. */
@@ -226,15 +236,23 @@ export const describe_login_security_cross_tests = (
 	 * returns `401` (or `429` once the bucket trips). Always reads the body so
 	 * the cross-process socket releases.
 	 */
-	const attempt = async (
+	const attempt = (
 		fixture: Fixture,
 		forwarded_for: string,
 		username: string
+	): Promise<LoginOutcome> => login_outcome(fixture, forwarded_for, username, PROBE_PASSWORD);
+
+	/** POST a login with the given credentials and `X-Forwarded-For`, parsed as `attempt` parses it. */
+	const login_outcome = async (
+		fixture: Fixture,
+		forwarded_for: string,
+		username: string,
+		password: string
 	): Promise<LoginOutcome> => {
 		const res = await fixture.fresh_transport()(login_path, {
 			method: 'POST',
 			headers: { 'content-type': 'application/json', 'x-forwarded-for': forwarded_for },
-			body: JSON.stringify({ username, password: PROBE_PASSWORD })
+			body: JSON.stringify({ username, password })
 		});
 		const body = (await res.json().catch(() => undefined)) as
 			{ error?: unknown; retry_after?: unknown } | undefined;
@@ -566,6 +584,92 @@ export const describe_login_security_cross_tests = (
 			assert(
 				budget <= ip_limit * 2 + 2,
 				`interleaved successes must not extend the per-IP budget (spent ${budget})`
+			);
+		});
+	});
+
+	describe('login success rate limiting', () => {
+		/** Per-account success cap shared by both impls (TS `default_login_success_rate_limit`). */
+		const success_limit = default_login_success_rate_limit.max_attempts;
+		/** Wrong passwords that stay under the per-IP and per-account failure caps. */
+		const wrong_count = ip_limit - 1;
+		const PASSWORD = 'success_limit_password';
+
+		/** Assert the canonical login 429: the body's reason, a positive `retry_after`, and its `Retry-After` header. */
+		const assert_rate_limited = (r: LoginOutcome, label: string): void => {
+			assert.strictEqual(r.status, 429, `${label} must be 429`);
+			assert.strictEqual(r.error, ERROR_RATE_LIMIT_EXCEEDED, `${label}: the 429 reason`);
+			assert(
+				r.retry_after !== undefined && r.retry_after > 0,
+				`${label}: a positive numeric retry_after`
+			);
+			assert.strictEqual(
+				Number(r.retry_after_header),
+				Math.ceil(r.retry_after),
+				`${label}: Retry-After must equal ceil(retry_after)`
+			);
+		};
+
+		/**
+		 * The logins `fixture.create_account` spends: cross-process it signs up
+		 * and then logs in over the production route once, which charges the
+		 * account's success budget like any other login.
+		 */
+		const FIXTURE_LOGINS = 1;
+
+		/** Log in correctly until the account's budget is full, each a `200`. */
+		const fill_success_bucket = async (
+			fixture: Fixture,
+			forwarded_for: string,
+			username: string
+		): Promise<void> => {
+			for (let i = FIXTURE_LOGINS; i < success_limit; i++) {
+				const r = await login_outcome(fixture, forwarded_for, username, PASSWORD);
+				assert.strictEqual(r.status, 200, `success ${i + 1}/${success_limit} must be 200`);
+			}
+		};
+
+		test(`${success_limit} successful logins fill the account's budget, and the next is 429 + Retry-After`, async () => {
+			const fixture = await setup_test();
+			const { account } = await fixture.create_account({
+				username: 'success_limit',
+				password_value: PASSWORD
+			});
+			await fill_success_bucket(fixture, XFF_SUCCESS_LIMIT, account.username);
+			assert_rate_limited(
+				await login_outcome(fixture, XFF_SUCCESS_LIMIT, account.username, PASSWORD),
+				`success ${success_limit + 1}`
+			);
+		});
+
+		test('wrong passwords do not charge the success budget', async () => {
+			const fixture = await setup_test();
+			const { account } = await fixture.create_account({
+				username: 'success_wrong_passwords',
+				password_value: PASSWORD
+			});
+			for (let i = 0; i < wrong_count; i++) {
+				const r = await attempt(fixture, XFF_SUCCESS_WRONG_PASSWORDS, account.username);
+				assert.strictEqual(r.status, 401, `wrong password ${i + 1}/${wrong_count} must be 401`);
+			}
+			// the whole budget still follows: a charged wrong password would 429 the last of these
+			await fill_success_bucket(fixture, XFF_SUCCESS_WRONG_PASSWORDS, account.username);
+			assert_rate_limited(
+				await login_outcome(fixture, XFF_SUCCESS_WRONG_PASSWORDS, account.username, PASSWORD),
+				'the success after the budget'
+			);
+		});
+
+		test('a wrong password at a full success bucket is 429, not 401', async () => {
+			const fixture = await setup_test();
+			const { account } = await fixture.create_account({
+				username: 'success_full_wrong',
+				password_value: PASSWORD
+			});
+			await fill_success_bucket(fixture, XFF_SUCCESS_FULL_WRONG, account.username);
+			assert_rate_limited(
+				await attempt(fixture, XFF_SUCCESS_FULL_WRONG, account.username),
+				'a wrong password at a full bucket'
 			);
 		});
 	});

@@ -7,7 +7,7 @@ import {
 	query_audit_log_list,
 	query_audit_log_list_with_usernames,
 	query_audit_log_list_role_grant_history,
-	query_audit_log_cleanup_before,
+	query_audit_log_delete_expired,
 	get_audit_metadata_validation_failures,
 	reset_audit_metadata_validation_failures,
 	get_audit_unknown_event_type_failures,
@@ -172,18 +172,48 @@ describe_db('AuditLogQueries', (get_db) => {
 		assert.strictEqual(alice_events.length, 2);
 	});
 
-	test('cleanup_before removes old entries and returns count', async () => {
-		// insert an entry, then manually backdate it
-		await query_audit_log(deps, { event_type: 'login' });
-		await query_audit_log(deps, { event_type: 'logout' });
-		await get_db().query(
-			`UPDATE audit_log SET created_at = '2020-01-01T00:00:00Z' WHERE event_type = 'login'`
-		);
-		const deleted = await query_audit_log_cleanup_before(deps, new Date('2024-01-01'));
+	/**
+	 * Write one audit row of `outcome` aged `age` (a Postgres interval, e.g.
+	 * `'90 days 1 minute'`) by the database's clock, tagged by `ip`.
+	 */
+	const insert_aged = async (outcome: 'success' | 'failure', age: string, ip: string) => {
+		await query_audit_log(deps, { event_type: 'login', outcome, ip });
+		await get_db().query(`UPDATE audit_log SET created_at = NOW() - $1::interval WHERE ip = $2`, [
+			age,
+			ip
+		]);
+	};
+	const remaining_ips = async (): Promise<Array<string | null>> =>
+		(await query_audit_log_list(deps))
+			.map((e) => e.ip)
+			.sort((a, b) => String(a).localeCompare(String(b)));
+
+	test('delete_expired deletes the outcome past its age, by the database clock, and counts', async () => {
+		await insert_aged('failure', '90 days 1 minute', 'failure-past');
+		await insert_aged('failure', '89 days 23 hours 59 minutes', 'failure-inside');
+		await insert_aged('success', '90 days 1 minute', 'success-other-outcome');
+		const deleted = await query_audit_log_delete_expired(deps, 'failure', 90, 1000);
 		assert.strictEqual(deleted, 1);
-		const remaining = await query_audit_log_list(deps);
-		assert.strictEqual(remaining.length, 1);
-		assert.strictEqual(remaining[0]!.event_type, 'logout');
+		assert.deepEqual(await remaining_ips(), ['failure-inside', 'success-other-outcome']);
+	});
+
+	test('delete_expired keeps a success inside its 365 days and deletes one past', async () => {
+		await insert_aged('success', '365 days 1 minute', 'success-past');
+		await insert_aged('success', '364 days 23 hours 59 minutes', 'success-inside');
+		await insert_aged('failure', '364 days', 'failure-other-outcome');
+		const deleted = await query_audit_log_delete_expired(deps, 'success', 365, 1000);
+		assert.strictEqual(deleted, 1);
+		assert.deepEqual(await remaining_ips(), ['failure-other-outcome', 'success-inside']);
+	});
+
+	test('delete_expired deletes at most its limit', async () => {
+		for (let i = 0; i < 5; i++) await insert_aged('failure', '100 days', `old-${i}`);
+		assert.strictEqual(await query_audit_log_delete_expired(deps, 'failure', 90, 2), 2);
+		assert.strictEqual((await query_audit_log_list(deps)).length, 3);
+		assert.strictEqual(await query_audit_log_delete_expired(deps, 'failure', 90, 2), 2);
+		assert.strictEqual(await query_audit_log_delete_expired(deps, 'failure', 90, 2), 1);
+		assert.strictEqual(await query_audit_log_delete_expired(deps, 'failure', 90, 2), 0);
+		assert.strictEqual((await query_audit_log_list(deps)).length, 0);
 	});
 
 	test('log generates UUID id and sets created_at', async () => {
@@ -259,12 +289,13 @@ describe_db('AuditLogQueries', (get_db) => {
 		assert.strictEqual(events.length, 2);
 	});
 
-	test('cleanup_before with no old entries returns 0', async () => {
+	test('delete_expired with nothing expired returns 0', async () => {
+		await query_audit_log(deps, { event_type: 'login', outcome: 'failure' });
 		await query_audit_log(deps, { event_type: 'login' });
-		const deleted = await query_audit_log_cleanup_before(deps, new Date('2020-01-01'));
-		assert.strictEqual(deleted, 0);
+		assert.strictEqual(await query_audit_log_delete_expired(deps, 'failure', 1, 1000), 0);
+		assert.strictEqual(await query_audit_log_delete_expired(deps, 'success', 1, 1000), 0);
 		const events = await query_audit_log_list(deps);
-		assert.strictEqual(events.length, 1);
+		assert.strictEqual(events.length, 2);
 	});
 
 	test('audit ids survive a hard account delete (no FK on identity columns)', async () => {

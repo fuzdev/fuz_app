@@ -34,6 +34,7 @@ const create_route_specs = create_admin_route_specs_with((ctx) => [
 			session_cookie_name,
 			login_ip_rate_limiter: ctx.login_ip_rate_limiter,
 			login_account_rate_limiter: ctx.login_account_rate_limiter,
+			login_success_rate_limiter: ctx.login_success_rate_limiter,
 			login_fail_floor_ms: 0
 		})
 	])

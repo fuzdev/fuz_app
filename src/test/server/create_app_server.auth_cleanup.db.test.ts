@@ -5,7 +5,7 @@
  *
  * Covers:
  * - `'off'`: no pass runs and no cleanup timer is set.
- * - `{every_ms}` on the default interval runs the startup pass through the
+ * - `{every_ms, audit_retention}` on the default interval runs the startup pass through the
  *   server's own deps (its `db`, its audit emitter, its `connection_closer`),
  *   with an unref'd timer.
  * - A short `every_ms` keeps sweeping on that interval, and `close()` ends it
@@ -15,7 +15,9 @@
  *   the report's `upkeep`.
  * - `create_test_app` leaves it off, and its `cleanup()` stops a schedule a
  *   suite opted into through `app_options`.
- * - An invalid interval fails assembly.
+ * - The startup pass deletes audit rows past `audit_retention`, each outcome
+ *   by its own days.
+ * - An invalid interval or retention fails assembly.
  *
  * The scheduler's own timing rules are `auth/cleanup.schedule.test.ts`; the
  * sweeps are `auth/cleanup.db.test.ts` and `auth/cleanup.sessions.db.test.ts`.
@@ -35,7 +37,7 @@ import { shutdown_gave_up } from '#lib/server/shutdown_drain.ts';
 import type { AppBackend } from '#lib/server/app_backend.ts';
 import { create_audit_emitter } from '#lib/auth/audit_emitter.ts';
 import type { AuditLogEvent } from '#lib/auth/audit_log_schema.ts';
-import { DEFAULT_AUTH_CLEANUP_INTERVAL_MS } from '#lib/auth/cleanup.ts';
+import { DEFAULT_AUTH_CLEANUP_INTERVAL_MS, default_audit_retention } from '#lib/auth/cleanup.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import { query_role_grant_offer_create } from '#lib/auth/role_grant_offer_queries.ts';
 import { hash_session_token } from '#lib/auth/session_queries.ts';
@@ -237,7 +239,10 @@ describe_db('create_app_server auth_cleanup', (get_db) => {
 		);
 		const gated = create_gated_db(db);
 		const h = create_harness(gated.db, {
-			auth_cleanup: { every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS }
+			auth_cleanup: {
+				every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS,
+				audit_retention: default_audit_retention
+			}
 		});
 
 		const set_timeout = vi.spyOn(globalThis, 'setTimeout');
@@ -278,7 +283,9 @@ describe_db('create_app_server auth_cleanup', (get_db) => {
 		const seeded = await seed_accounts(db);
 		const at_startup = await seed_expired_session(db, 'server-at-startup', seeded.account_id);
 		const gated = create_gated_db(db);
-		const h = create_harness(gated.db, { auth_cleanup: { every_ms: interval_ms } });
+		const h = create_harness(gated.db, {
+			auth_cleanup: { every_ms: interval_ms, audit_retention: default_audit_retention }
+		});
 		const server = await create_app_server(h.options);
 
 		await until(
@@ -316,7 +323,10 @@ describe_db('create_app_server auth_cleanup', (get_db) => {
 		// hold the startup pass inside its session sweep, the delete uncommitted
 		const hold = gated.hold_commit();
 		const h = create_harness(gated.db, {
-			auth_cleanup: { every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS }
+			auth_cleanup: {
+				every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS,
+				audit_retention: default_audit_retention
+			}
 		});
 		const server = await create_app_server(h.options);
 		await hold.reached;
@@ -365,7 +375,10 @@ describe_db('create_app_server auth_cleanup', (get_db) => {
 		// hold the startup pass inside its session sweep, the delete uncommitted
 		const hold = gated.hold_commit();
 		const h = create_harness(gated.db, {
-			auth_cleanup: { every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS },
+			auth_cleanup: {
+				every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS,
+				audit_retention: default_audit_retention
+			},
 			shutdown_drain_timeout_ms: 20
 		});
 		const server = await create_app_server(h.options);
@@ -409,7 +422,9 @@ describe_db('create_app_server auth_cleanup', (get_db) => {
 			create_route_specs,
 			db: gated_on.db,
 			username: 'keeper_on',
-			app_options: { auth_cleanup: { every_ms: interval_ms } }
+			app_options: {
+				auth_cleanup: { every_ms: interval_ms, audit_retention: default_audit_retention }
+			}
 		});
 		await until(
 			async () => !(await session_exists(db, untouched)),
@@ -422,10 +437,59 @@ describe_db('create_app_server auth_cleanup', (get_db) => {
 	});
 
 	test('an invalid interval fails assembly', async () => {
-		const h = create_harness(get_db(), { auth_cleanup: { every_ms: 0 } });
+		const h = create_harness(get_db(), {
+			auth_cleanup: { every_ms: 0, audit_retention: default_audit_retention }
+		});
 		await assert_rejects(
 			() => create_app_server(h.options),
-			/auth_cleanup must be 'off' or \{every_ms\}/
+			/auth_cleanup must be 'off' or \{every_ms, audit_retention\}/
 		);
+	});
+
+	test('an invalid audit retention fails assembly', async () => {
+		const h = create_harness(get_db(), {
+			auth_cleanup: {
+				every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS,
+				audit_retention: { failure_days: 0, success_days: 365 }
+			}
+		});
+		await assert_rejects(
+			() => create_app_server(h.options),
+			/auth_cleanup must be 'off' or \{every_ms, audit_retention\}/
+		);
+	});
+
+	test('the startup pass deletes audit rows past their retention', async () => {
+		const db = get_db();
+		await db.query(
+			`INSERT INTO audit_log (event_type, outcome, created_at) VALUES
+			 ('login', 'failure', NOW() - interval '8 days'),
+			 ('login', 'failure', NOW() - interval '6 days'),
+			 ('login', 'success', NOW() - interval '31 days'),
+			 ('login', 'success', NOW() - interval '29 days')`
+		);
+		const h = create_harness(db, {
+			auth_cleanup: {
+				every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS,
+				audit_retention: { failure_days: 7, success_days: 30 }
+			}
+		});
+		const server = await create_app_server(h.options);
+		const count_logins = async (): Promise<number> =>
+			(
+				await db.query_one<{ count: number }>(
+					`SELECT COUNT(*)::int AS count FROM audit_log WHERE event_type = 'login'`
+				)
+			)!.count;
+		await until(async () => (await count_logins()) === 2, 'the startup pass swept the old rows');
+		const ages = await db.query<{ outcome: string; days: number }>(
+			`SELECT outcome, EXTRACT(DAY FROM NOW() - created_at)::int AS days
+			   FROM audit_log WHERE event_type = 'login' ORDER BY outcome`
+		);
+		assert.deepEqual(ages, [
+			{ outcome: 'failure', days: 6 },
+			{ outcome: 'success', days: 29 }
+		]);
+		await server.close();
 	});
 });

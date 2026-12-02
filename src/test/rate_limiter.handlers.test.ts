@@ -45,6 +45,7 @@ import {
 import { create_test_keyring } from './auth/session_test_helpers.ts';
 import { create_request_tracker } from '#lib/http/pending_effects.ts';
 import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
+import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -61,8 +62,10 @@ const {
 	mock_invite_claim,
 	mock_create_account_with_actor,
 	mock_app_settings_load,
+	mock_lock_verified,
 	created_account_with_actor
 } = vi.hoisted(() => ({
+	mock_lock_verified: vi.fn((..._args: Array<any>): Promise<boolean> => Promise.resolve(true)),
 	mock_find_by_username_or_email: vi.fn((..._args: Array<any>) => Promise.resolve(null)),
 	mock_session_create: vi.fn((..._args: Array<any>) => Promise.resolve()),
 	mock_session_enforce_limit: vi.fn((..._args: Array<any>) => Promise.resolve([])),
@@ -104,7 +107,7 @@ vi.mock('#lib/auth/account_queries.ts', () => ({
 	},
 	query_create_account_with_actor: (...a: Array<any>) => mock_create_account_with_actor(...a),
 	// the login's locked re-read finds the account as its verify read it
-	query_account_lock_verified: async () => true
+	query_account_lock_verified: (...a: Array<any>) => mock_lock_verified(...a)
 }));
 
 vi.mock('#lib/auth/invite_queries.ts', () => ({
@@ -184,14 +187,18 @@ interface LoginTestApp {
 	session_create: ReturnType<typeof vi.fn>;
 	mock_verify_password: ReturnType<typeof vi.fn>;
 	mock_verify_dummy: ReturnType<typeof vi.fn>;
+	/** The audit emitter's `emit`, spied. */
+	audit_emit: ReturnType<typeof vi.fn>;
 }
 
 const create_login_app = (
 	login_ip_rate_limiter: RateLimiter | null,
-	login_account_rate_limiter: RateLimiter | null = null
+	login_account_rate_limiter: RateLimiter | null = null,
+	login_success_rate_limiter: RateLimiter | null = null
 ): LoginTestApp => {
 	// Reset module-level mocks for login tests
 	mock_find_by_username_or_email.mockReset().mockImplementation(() => Promise.resolve(null));
+	mock_lock_verified.mockReset().mockImplementation(() => Promise.resolve(true));
 	mock_session_create.mockReset().mockImplementation(() => Promise.resolve());
 	mock_session_enforce_limit.mockReset().mockImplementation(() => Promise.resolve([]));
 	// Login itself is account-only, but the request_context middleware that
@@ -205,6 +212,9 @@ const create_login_app = (
 
 	const mock_verify_password = vi.fn(() => Promise.resolve(false));
 	const mock_verify_dummy = vi.fn(() => Promise.resolve(false));
+	const audit = create_test_audit_emitter();
+	const audit_emit = vi.fn(audit.emit);
+	audit.emit = audit_emit;
 
 	const route_specs = create_account_route_specs(
 		{
@@ -215,7 +225,7 @@ const create_login_app = (
 				verify_password: mock_verify_password,
 				verify_dummy: mock_verify_dummy
 			},
-			audit: create_test_audit_emitter(),
+			audit,
 			connection_closer: create_realtime_closer(),
 			notification_sender: create_realtime_notification_sender(),
 			request_tracker: create_request_tracker()
@@ -224,6 +234,7 @@ const create_login_app = (
 			session_cookie_name,
 			login_ip_rate_limiter,
 			login_account_rate_limiter,
+			login_success_rate_limiter,
 			// disable the 401 minimum-delay floor so failure tests don't wait
 			// ~250ms × N attempts
 			login_fail_floor_ms: 0
@@ -241,7 +252,8 @@ const create_login_app = (
 		find_by_username_or_email: mock_find_by_username_or_email,
 		session_create: mock_session_create,
 		mock_verify_password,
-		mock_verify_dummy
+		mock_verify_dummy,
+		audit_emit
 	};
 };
 
@@ -1042,6 +1054,180 @@ describe('login handler per-account rate limiting', () => {
 
 		ip_limiter.dispose();
 		account_limiter.dispose();
+	});
+});
+
+describe('login handler per-account success rate limiting', () => {
+	/** A login that finds `fake_account` and verifies `correct`. */
+	const login_as = (
+		t: LoginTestApp,
+		correct: boolean,
+		headers?: Record<string, string>
+	): Response | Promise<Response> => {
+		t.find_by_username_or_email.mockResolvedValueOnce(fake_account);
+		t.mock_verify_password.mockResolvedValueOnce(correct);
+		return login_request(t.app, headers);
+	};
+
+	test('a full success bucket refuses the next correct login 429 with Retry-After, before the verify', async () => {
+		const success_limiter = create_test_limiter();
+		const t = create_login_app(null, null, success_limiter);
+
+		for (let i = 0; i < TEST_LIMITER_MAX_ATTEMPTS; i++) {
+			assert.strictEqual((await login_as(t, true)).status, 200);
+		}
+		const verifies = t.mock_verify_password.mock.calls.length;
+		const audits = t.audit_emit.mock.calls.length;
+
+		const res = await login_as(t, true);
+		assert.strictEqual(res.status, 429);
+		const body = await res.json();
+		assert.strictEqual(body.error, ERROR_RATE_LIMIT_EXCEEDED);
+		assert.ok(body.retry_after > 0);
+		assert.strictEqual(res.headers.get('Retry-After'), String(Math.ceil(body.retry_after)));
+		assert.strictEqual(t.mock_verify_password.mock.calls.length, verifies, 'no verify');
+		assert.strictEqual(t.audit_emit.mock.calls.length, audits, 'no audit row');
+
+		success_limiter.dispose();
+	});
+
+	test('a wrong password does not charge the success bucket', async () => {
+		const success_limiter = create_test_limiter();
+		const t = create_login_app(null, null, success_limiter);
+
+		for (let i = 0; i < TEST_LIMITER_MAX_ATTEMPTS * 2; i++) {
+			assert.strictEqual((await login_as(t, false)).status, 401);
+		}
+		assert.strictEqual(success_limiter.check(fake_account.id).remaining, TEST_LIMITER_MAX_ATTEMPTS);
+		assert.strictEqual((await login_as(t, true)).status, 200);
+		assert.strictEqual(
+			success_limiter.check(fake_account.id).remaining,
+			TEST_LIMITER_MAX_ATTEMPTS - 1
+		);
+
+		success_limiter.dispose();
+	});
+
+	test('a wrong password at a full success bucket gets the 429', async () => {
+		const success_limiter = create_test_limiter();
+		const t = create_login_app(null, null, success_limiter);
+
+		for (let i = 0; i < TEST_LIMITER_MAX_ATTEMPTS; i++) {
+			assert.strictEqual((await login_as(t, true)).status, 200);
+		}
+		const audits = t.audit_emit.mock.calls.length;
+		const res = await login_as(t, false);
+		assert.strictEqual(res.status, 429);
+		assert.strictEqual((await res.json()).error, ERROR_RATE_LIMIT_EXCEEDED);
+		assert.strictEqual(t.audit_emit.mock.calls.length, audits, 'no failure audit row');
+
+		success_limiter.dispose();
+	});
+
+	test('a right password whose account changed under it does not charge the success bucket', async () => {
+		const success_limiter = create_test_limiter();
+		const t = create_login_app(null, null, success_limiter);
+
+		// the verify passed, but the account row no longer holds the verified hash
+		mock_lock_verified.mockResolvedValueOnce(false);
+		assert.strictEqual((await login_as(t, true)).status, 401);
+		assert.strictEqual(success_limiter.check(fake_account.id).remaining, TEST_LIMITER_MAX_ATTEMPTS);
+
+		success_limiter.dispose();
+	});
+
+	test('a mint that fails does not charge the success bucket', async () => {
+		const success_limiter = create_test_limiter();
+		const t = create_login_app(null, null, success_limiter);
+
+		// a correct login's first audit row is its success row, written last in
+		// the mint's transaction: refusing it rolls the session back
+		expect_logged_error('the success audit row failed');
+		t.audit_emit.mockRejectedValueOnce(new Error('the success audit row failed'));
+		assert.strictEqual((await login_as(t, true)).status, 500);
+		assert.strictEqual(success_limiter.check(fake_account.id).remaining, TEST_LIMITER_MAX_ATTEMPTS);
+		assert.strictEqual((await login_as(t, true)).status, 200, 'the next login mints');
+		assert.strictEqual(
+			success_limiter.check(fake_account.id).remaining,
+			TEST_LIMITER_MAX_ATTEMPTS - 1
+		);
+
+		success_limiter.dispose();
+	});
+
+	test('an unknown username reserves nothing in the success bucket', async () => {
+		const success_limiter = new RateLimiter({
+			max_attempts: 0,
+			window_ms: TEST_LIMITER_WINDOW_MS,
+			cleanup_interval_ms: 0
+		});
+		const t = create_login_app(null, null, success_limiter);
+
+		// a zero-cap bucket refuses any key it is asked about, so a 401 here
+		// means the not-found path never asked
+		assert.strictEqual((await login_request(t.app)).status, 401);
+
+		success_limiter.dispose();
+	});
+
+	test('a success charges neither failure bucket, and resets the account one', async () => {
+		const ip_limiter = create_test_limiter();
+		const account_limiter = create_test_limiter();
+		const success_limiter = create_test_limiter();
+		const t = create_login_app(ip_limiter, account_limiter, success_limiter);
+		const headers = { 'X-Forwarded-For': '10.0.0.40' };
+
+		assert.strictEqual((await login_as(t, false, headers)).status, 401);
+		assert.strictEqual((await login_as(t, true, headers)).status, 200);
+
+		assert.strictEqual(ip_limiter.check('10.0.0.40').remaining, TEST_LIMITER_MAX_ATTEMPTS - 1);
+		assert.strictEqual(account_limiter.check(fake_account.id).remaining, TEST_LIMITER_MAX_ATTEMPTS);
+		assert.strictEqual(
+			success_limiter.check(fake_account.id).remaining,
+			TEST_LIMITER_MAX_ATTEMPTS - 1
+		);
+
+		ip_limiter.dispose();
+		account_limiter.dispose();
+		success_limiter.dispose();
+	});
+
+	test('a success-limited 429 gives back the per-IP and per-account reservations', async () => {
+		const ip_limiter = create_test_limiter();
+		const account_limiter = create_test_limiter();
+		const success_limiter = new RateLimiter({
+			max_attempts: 1,
+			window_ms: TEST_LIMITER_WINDOW_MS,
+			cleanup_interval_ms: 0
+		});
+		const t = create_login_app(ip_limiter, account_limiter, success_limiter);
+		const headers = { 'X-Forwarded-For': '10.0.0.41' };
+
+		assert.strictEqual((await login_as(t, true, headers)).status, 200);
+		for (let i = 0; i < TEST_LIMITER_MAX_ATTEMPTS + 1; i++) {
+			assert.strictEqual((await login_as(t, false, headers)).status, 429);
+		}
+		assert.strictEqual(ip_limiter.check('10.0.0.41').remaining, TEST_LIMITER_MAX_ATTEMPTS);
+		assert.strictEqual(account_limiter.check(fake_account.id).remaining, TEST_LIMITER_MAX_ATTEMPTS);
+
+		ip_limiter.dispose();
+		account_limiter.dispose();
+		success_limiter.dispose();
+	});
+
+	test('a concurrent burst of correct logins mints at most the cap', async () => {
+		const success_limiter = create_test_limiter();
+		const t = create_login_app(null, null, success_limiter);
+		t.find_by_username_or_email.mockImplementation(() => Promise.resolve(fake_account));
+		t.mock_verify_password.mockImplementation(() => Promise.resolve(true));
+
+		const statuses = await Promise.all(
+			Array.from({ length: TEST_LIMITER_MAX_ATTEMPTS * 2 }, async () => login_request(t.app))
+		).then((responses) => responses.map((r) => r.status));
+		assert.strictEqual(statuses.filter((s) => s === 200).length, TEST_LIMITER_MAX_ATTEMPTS);
+		assert.strictEqual(statuses.filter((s) => s === 429).length, TEST_LIMITER_MAX_ATTEMPTS);
+
+		success_limiter.dispose();
 	});
 });
 

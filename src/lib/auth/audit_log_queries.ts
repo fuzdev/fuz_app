@@ -26,6 +26,7 @@ import {
 	type AuditLogInput,
 	type AuditLogListOptions,
 	type AuditLogEventWithUsernamesJson,
+	type AuditOutcome,
 	type RoleGrantHistoryEventJson
 } from './audit_log_schema.ts';
 
@@ -330,20 +331,36 @@ export const query_audit_log_list_role_grant_history = async (
 };
 
 /**
- * Delete audit log entries older than the given date.
+ * Delete up to `limit` audit rows of one outcome older than `max_age_days`,
+ * oldest first, returning how many it deleted — one batch of the retention
+ * sweep (`cleanup_expired_audit_log`).
+ *
+ * The cutoff is computed by the database (`NOW() - $2::int * INTERVAL '1 day'`),
+ * never from this process's clock, so every spine sweeping one database
+ * agrees on it. The `id IN (... ORDER BY created_at LIMIT $3)` subquery
+ * bounds the batch, since Postgres has no `DELETE ... LIMIT`: each batch
+ * deletes the oldest expired rows first, a range scan of the
+ * `(outcome, created_at)` index that stops at the limit. Twin of the Rust
+ * `query_audit_log_delete_expired`, which runs the same statement; this one
+ * adds `RETURNING id` to count, since `Db.query` reports rows, not an
+ * affected-row count.
  *
  * @param deps - query dependencies
- * @param before - delete entries created before this date
- * @returns the number of entries deleted
- * @mutates `audit_log` table - deletes every row with `created_at < before`
+ * @param outcome - the outcome whose rows expire
+ * @param max_age_days - rows created more than this many days ago expire
+ * @param limit - the most rows one call deletes
+ * @returns the number of rows deleted
+ * @mutates `audit_log` table - deletes up to `limit` expired rows of `outcome`
  */
-export const query_audit_log_cleanup_before = async (
+export const query_audit_log_delete_expired = async (
 	deps: QueryDeps,
-	before: Date
+	outcome: AuditOutcome,
+	max_age_days: number,
+	limit: number
 ): Promise<number> => {
 	const rows = await deps.db.query<{ id: string }>(
-		`DELETE FROM audit_log WHERE created_at < $1 RETURNING id`,
-		[before.toISOString()]
+		`DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE outcome = $1 AND created_at < NOW() - $2::int * INTERVAL '1 day' ORDER BY created_at LIMIT $3) RETURNING id`,
+		[outcome, max_age_days, limit]
 	);
 	return rows.length;
 };

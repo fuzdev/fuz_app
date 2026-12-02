@@ -202,6 +202,7 @@ const create_password_change_app = (
 			session_cookie_name,
 			login_ip_rate_limiter,
 			login_account_rate_limiter,
+			login_success_rate_limiter: null,
 			login_fail_floor_ms: 0
 		}
 	);

@@ -27,6 +27,7 @@ import {
 	announce_rate_limiters_disabled,
 	default_login_ip_rate_limit,
 	default_login_account_rate_limit,
+	default_login_success_rate_limit,
 	default_action_account_rate_limit,
 	default_action_mutation_rate_limit,
 	default_action_ip_rate_limit,
@@ -82,7 +83,13 @@ import { register_action_ws } from '../actions/register_action_ws.ts';
 import { type ResolvedWsEndpointSpec, type WsEndpointSpec } from '../actions/ws_endpoint_spec.ts';
 import { create_revocation_guard } from '../actions/connection_closer.ts';
 import type { ConnectionRegistry } from '../actions/connection_registry.ts';
-import { start_auth_cleanup, type AuthCleanupSchedule } from '../auth/cleanup.ts';
+import {
+	AUDIT_RETENTION_MAX_DAYS,
+	audit_retention_is_valid,
+	start_auth_cleanup,
+	type AuditRetention,
+	type AuthCleanupSchedule
+} from '../auth/cleanup.ts';
 import { PERIODIC_INTERVAL_MS_MAX } from '../periodic.ts';
 import {
 	DEFAULT_SHUTDOWN_DRAIN_TIMEOUT_MS,
@@ -248,6 +255,15 @@ export interface AppServerOptions {
 	 */
 	login_account_rate_limiter?: RateLimiter | null;
 	/**
+	 * Per-account rate limiter for successful logins, keyed by the account's
+	 * id: charged only when a login mints a session, and never reset, so it
+	 * bounds the sessions and audit rows one account's credentials can mint.
+	 * Omit or `undefined` for the mode's default (30 per 15 minutes under
+	 * `rate_limiters: 'enforced'`). Pass `null` to explicitly disable.
+	 * Also available on `AppServerContext` for route factory callbacks.
+	 */
+	login_success_rate_limiter?: RateLimiter | null;
+	/**
 	 * Per-account rate limiter for signup attempts, keyed by submitted username.
 	 * Omit or `undefined` for the mode's default (10 attempts per 30 minutes
 	 * under `rate_limiters: 'enforced'`). Pass `null` to explicitly disable.
@@ -376,18 +392,20 @@ export interface AppServerOptions {
 	/**
 	 * Whether the auth cleanup runs beside the server — required, with no
 	 * default, so a server neither gets nor loses the sweeps without writing
-	 * it out. `{every_ms}` runs `start_auth_cleanup` over `backend.deps` — a
-	 * pass as assembly finishes, then one per `every_ms` — stopped by
-	 * `AppServer.close` within its drain bound. Each pass deletes expired
-	 * sessions and closes the connections they opened through
+	 * it out. `{every_ms, audit_retention}` runs `start_auth_cleanup` over
+	 * `backend.deps` — a pass as assembly finishes, then one per `every_ms` —
+	 * stopped by `AppServer.close` within its drain bound. Each pass deletes
+	 * expired sessions and closes the connections they opened through
 	 * `deps.connection_closer` (every WebSocket connection registry and audit
-	 * stream this server mounts), and audits each newly expired role_grant
-	 * offer once.
+	 * stream this server mounts), audits each newly expired role_grant offer
+	 * once, and deletes audit rows older than `audit_retention` gives their
+	 * outcome, in bounded batches.
 	 *
 	 * **A production server passes
-	 * `{every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS}`.** With `'off'` nothing
-	 * sweeps: expired session rows accumulate and an offer's expiry is never
-	 * audited. Connections do not depend on it — each closes at its
+	 * `{every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS, audit_retention: default_audit_retention}`.**
+	 * With `'off'` nothing sweeps: expired session rows accumulate, an offer's
+	 * expiry is never audited, and the audit log grows without bound.
+	 * Connections do not depend on it — each closes at its
 	 * credential's deadline (`auth/credential_deadline.ts`), and the sweep's
 	 * close repeats that one. Twin of the Rust spine's
 	 * `AuthCleanupSchedule::Every`, which a server's backend options carry and
@@ -399,7 +417,8 @@ export interface AppServerOptions {
 	 *
 	 * Checked with the other options, before assembly acquires anything:
 	 * `every_ms` must be a positive finite number of ms no greater than
-	 * `PERIODIC_INTERVAL_MS_MAX`.
+	 * `PERIODIC_INTERVAL_MS_MAX`, and `audit_retention` an `AuditRetention`
+	 * whose days are integers from 1 to `AUDIT_RETENTION_MAX_DAYS`.
 	 */
 	auth_cleanup: AuthCleanupSchedule;
 
@@ -693,6 +712,10 @@ const rate_limiter_slots = {
 		label: 'login account',
 		defaults: default_login_account_rate_limit
 	},
+	login_success_rate_limiter: {
+		label: 'login success',
+		defaults: default_login_success_rate_limit
+	},
 	signup_account_rate_limiter: {
 		label: 'signup account',
 		defaults: default_login_account_rate_limit
@@ -874,7 +897,7 @@ export const collect_config_diagnostics = (
  * so far runs, last acquired first (one that throws is logged and the rest
  * still run), and the original error is rethrown: a failed assembly leaves
  * the backend's emitter, closer and notification sender as it found them and
- * no limiter timer running. When `auth_cleanup` is `{every_ms}`, the
+ * no limiter timer running. When `auth_cleanup` is `{every_ms, audit_retention}`, the
  * auth cleanup schedule starts as the last step of assembly — nothing after
  * it can throw, so an assembly that throws leaves no schedule running.
  *
@@ -898,29 +921,36 @@ export const create_app_server = async (options: AppServerOptions): Promise<AppS
 };
 
 /**
- * Read `auth_cleanup`: `null` for `'off'`, else its `every_ms`.
+ * Read `auth_cleanup`: `null` for `'off'`, else its `every_ms` and
+ * `audit_retention`.
  *
- * @throws Error unless it is `'off'` or `{every_ms}` with a positive finite
- *   number no greater than `PERIODIC_INTERVAL_MS_MAX`
+ * @throws Error unless it is `'off'` or `{every_ms, audit_retention}` with
+ *   `every_ms` a positive finite number no greater than
+ *   `PERIODIC_INTERVAL_MS_MAX` and each retention an integer of days from 1
+ *   to `AUDIT_RETENTION_MAX_DAYS`
  */
-const parse_auth_cleanup = (auth_cleanup: unknown): number | null => {
+const parse_auth_cleanup = (
+	auth_cleanup: unknown
+): { every_ms: number; audit_retention: AuditRetention } | null => {
 	if (auth_cleanup === 'off') return null;
-	const every_ms: unknown =
-		typeof auth_cleanup === 'object' &&
-		auth_cleanup !== null &&
-		Object.hasOwn(auth_cleanup, 'every_ms')
-			? (auth_cleanup as { every_ms: unknown }).every_ms
-			: undefined;
+	const fields: Record<string, unknown> | null =
+		typeof auth_cleanup === 'object' && auth_cleanup !== null
+			? (auth_cleanup as Record<string, unknown>)
+			: null;
+	const every_ms = fields && Object.hasOwn(fields, 'every_ms') ? fields.every_ms : undefined;
+	const audit_retention =
+		fields && Object.hasOwn(fields, 'audit_retention') ? fields.audit_retention : undefined;
 	if (
 		typeof every_ms === 'number' &&
 		Number.isFinite(every_ms) &&
 		every_ms > 0 &&
-		every_ms <= PERIODIC_INTERVAL_MS_MAX
+		every_ms <= PERIODIC_INTERVAL_MS_MAX &&
+		audit_retention_is_valid(audit_retention)
 	) {
-		return every_ms;
+		return { every_ms, audit_retention };
 	}
 	throw new Error(
-		`create_app_server: auth_cleanup must be 'off' or {every_ms} with a positive finite number of ms no greater than ${PERIODIC_INTERVAL_MS_MAX}, got ${
+		`create_app_server: auth_cleanup must be 'off' or {every_ms, audit_retention} with every_ms a positive finite number of ms no greater than ${PERIODIC_INTERVAL_MS_MAX} and audit_retention {failure_days, success_days}, each an integer of days from 1 to ${AUDIT_RETENTION_MAX_DAYS}, got ${
 			typeof auth_cleanup === 'object' && auth_cleanup !== null
 				? JSON.stringify(auth_cleanup, (_key, value: unknown) =>
 						typeof value === 'number' && !Number.isFinite(value) ? String(value) : value
@@ -1016,7 +1046,7 @@ const assemble_app_server = async (
 	// anything is acquired — as the Rust backend build refuses a zero `Every`
 	// first. A caller of the old option shape (`true`, `{interval_ms}`) lands
 	// here too, rather than on a schedule it didn't name.
-	const auth_cleanup_every_ms = parse_auth_cleanup(options.auth_cleanup);
+	const auth_cleanup_schedule = parse_auth_cleanup(options.auth_cleanup);
 
 	// Rate limiters — the ones built here are the server's to dispose, on
 	// close or when assembly fails.
@@ -1415,9 +1445,12 @@ const assemble_app_server = async (
 	// other options, so it cannot throw either. Its closes go through
 	// `deps.connection_closer`, which the mounts above have filled.
 	const auth_cleanup =
-		auth_cleanup_every_ms === null
+		auth_cleanup_schedule === null
 			? null
-			: start_auth_cleanup(deps, { interval_ms: auth_cleanup_every_ms });
+			: start_auth_cleanup(deps, {
+					interval_ms: auth_cleanup_schedule.every_ms,
+					audit_retention: auth_cleanup_schedule.audit_retention
+				});
 
 	// One shutdown, shared by every call — see `AppServer.close` for the order.
 	let closing: Promise<ShutdownDrainGivenUp> | null = null;

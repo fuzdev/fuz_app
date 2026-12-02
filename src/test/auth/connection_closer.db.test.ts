@@ -171,6 +171,7 @@ const make_create_route_specs =
 					session_cookie_name,
 					login_ip_rate_limiter: ctx.login_ip_rate_limiter,
 					login_account_rate_limiter: ctx.login_account_rate_limiter,
+					login_success_rate_limiter: ctx.login_success_rate_limiter,
 					login_fail_floor_ms: 0,
 					max_sessions: options.max_sessions
 				})
@@ -862,6 +863,7 @@ describe_db('connection_closer wiring', (get_db) => {
 									session_cookie_name,
 									login_ip_rate_limiter: ctx.login_ip_rate_limiter,
 									login_account_rate_limiter: ctx.login_account_rate_limiter,
+									login_success_rate_limiter: ctx.login_success_rate_limiter,
 									login_fail_floor_ms: 0
 								}
 							)
@@ -1061,6 +1063,7 @@ describe_db('connection_closer wiring', (get_db) => {
 								session_cookie_name,
 								login_ip_rate_limiter: ctx.login_ip_rate_limiter,
 								login_account_rate_limiter: ctx.login_account_rate_limiter,
+								login_success_rate_limiter: ctx.login_success_rate_limiter,
 								login_fail_floor_ms: 0
 							})
 						),

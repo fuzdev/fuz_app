@@ -233,6 +233,18 @@ export interface AccountRouteOptions extends AuthSessionRouteOptions {
 	login_ip_rate_limiter: RateLimiter | null;
 	/** Rate limiter for login attempts, keyed by submitted username. Pass `null` to disable. */
 	login_account_rate_limiter: RateLimiter | null;
+	/**
+	 * Rate limiter for successful logins, keyed by the resolved account's id.
+	 * Pass `null` to disable. Bounds the sessions and `login` audit rows one
+	 * account's credentials can mint: a slot is reserved before the password
+	 * is verified and recorded only once a session is minted, so a wrong
+	 * password never charges it, and a full bucket refuses even a right one
+	 * (429, no fail floor, no audit row). Nothing resets it. Independent of
+	 * `login_account_rate_limiter`, which counts failures and resets on
+	 * success. No default here: pass `ctx.login_success_rate_limiter`, which
+	 * `create_app_server` builds from `default_login_success_rate_limit`.
+	 */
+	login_success_rate_limiter: RateLimiter | null;
 	/** Max active sessions per account. Evicts oldest on login. Default 5, `null` disables. */
 	max_sessions?: number | null;
 	/**
@@ -282,7 +294,7 @@ export interface AccountRouteOptions extends AuthSessionRouteOptions {
  * a refused row rolls the change back and closes nothing.
  *
  * @param deps - capabilities (keyring, password, log, audit, connection_closer)
- * @param options - per-factory configuration (session_cookie_name, login_ip_rate_limiter, login_account_rate_limiter, bootstrap_status)
+ * @param options - per-factory configuration (session_cookie_name, login_ip_rate_limiter, login_account_rate_limiter, login_success_rate_limiter, bootstrap_status)
  * @returns route specs (not yet applied to Hono)
  */
 export const create_account_route_specs = (
@@ -294,6 +306,7 @@ export const create_account_route_specs = (
 		session_cookie_name,
 		login_ip_rate_limiter,
 		login_account_rate_limiter,
+		login_success_rate_limiter,
 		max_sessions = DEFAULT_MAX_SESSIONS,
 		login_fail_floor_ms = DEFAULT_LOGIN_FAIL_FLOOR_MS,
 		login_fail_jitter_ms = DEFAULT_LOGIN_FAIL_JITTER_MS,
@@ -332,6 +345,7 @@ export const create_account_route_specs = (
 				return route_fail(REST_RATE_LIMIT_EXCEEDED, { retry_after: ip_reserved.retry_after });
 			}
 			let account_reservation: RateLimitReservation | null = null;
+			let success_reservation: RateLimitReservation | null = null;
 			try {
 				// `UsernameProvided` canonicalizes via `.trim().toLowerCase()` at
 				// parse time — the validated value lands canonical in
@@ -358,6 +372,26 @@ export const create_account_route_specs = (
 					});
 				}
 				account_reservation = account_reserved.reservation;
+
+				// Per-account success budget, keyed by the resolved account's id —
+				// an unknown username has no account to mint for, so it reserves
+				// nothing. Reserved before the verify, so a full bucket refuses a
+				// right password too and a burst can't all mint before any of it
+				// records; recorded only once a session is minted, and released by
+				// the `finally` on every other path, so a wrong password never
+				// charges it. Its refusal is the plain 429: no fail floor, no audit
+				// row.
+				const success_reserved = await reserve_optional(
+					login_success_rate_limiter,
+					account ? account.id : null,
+					{ signal: route.signal }
+				);
+				if (!success_reserved.ok) {
+					return route_fail(REST_RATE_LIMIT_EXCEEDED, {
+						retry_after: success_reserved.retry_after
+					});
+				}
+				success_reservation = success_reserved.reservation;
 
 				// Start the minimum-delay timer concurrently with failure work.
 				// Observed response time is max(work, delay) so all 401 paths
@@ -425,6 +459,10 @@ export const create_account_route_specs = (
 				if (!minted) {
 					ip_reserved.reservation.record();
 					account_reservation?.record();
+					// nothing was minted: give the success slot back before the
+					// fail floor's wait, as the Rust login does (the `finally`
+					// release is then a no-op)
+					success_reservation?.release();
 					await deps.audit.emit(route, {
 						event_type: 'login',
 						outcome: 'failure',
@@ -441,10 +479,12 @@ export const create_account_route_specs = (
 				// The IP aggregate is deliberately left standing: it is the
 				// distributed-spray backstop, so a success on one account must not
 				// refund the budget shared by every other account reachable from
-				// that address. See `RateLimiter.reset`. A success records nothing:
-				// both reservations are released.
+				// that address. See `RateLimiter.reset`. A success records nothing
+				// on the failure buckets: both reservations are released. It
+				// records its slot in the success bucket, which nothing resets.
 				ip_reserved.reservation.release();
 				account_reservation?.release();
+				success_reservation?.record();
 				if (login_account_rate_limiter) login_account_rate_limiter.reset(account_rate_key);
 				// The sessions the cap evicted are gone from the table, but not
 				// from the connections they opened — a WebSocket keeps the
@@ -465,6 +505,7 @@ export const create_account_route_specs = (
 			} finally {
 				ip_reserved.reservation.release();
 				account_reservation?.release();
+				success_reservation?.release();
 			}
 		}),
 		attach_route_handler(logout_shape, async (route) => {

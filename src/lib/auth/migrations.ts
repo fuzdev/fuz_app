@@ -371,6 +371,23 @@ const AUTH_MIGRATIONS: Array<Migration> = [
 				await db.query(sql);
 			}
 		}
+	},
+	// Serves the audit retention sweep (`cleanup_expired_audit_log`), which
+	// deletes one outcome's rows older than its retention, oldest first, in
+	// bounded batches — without it each batch scans the whole log. A plain
+	// `CREATE INDEX` holds a SHARE lock on `audit_log` until the migration
+	// chain commits, blocking audit inserts (logins included) meanwhile; on a
+	// large log or a live shared database, build it out of band first —
+	// `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_audit_log_outcome_created_at
+	// ON audit_log (outcome, created_at)`, then check `pg_index.indisvalid` —
+	// and this is a no-op.
+	{
+		name: 'audit_log_retention_index',
+		up: async (db: Db): Promise<void> => {
+			await db.query(
+				'CREATE INDEX IF NOT EXISTS idx_audit_log_outcome_created_at ON audit_log (outcome, created_at)'
+			);
+		}
 	}
 ];
 

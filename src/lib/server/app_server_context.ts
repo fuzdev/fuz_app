@@ -44,6 +44,8 @@ export interface AppServerContext {
 	bootstrap_ip_rate_limiter: RateLimiter | null;
 	/** Per-account login rate limiter. `null` when disabled. */
 	login_account_rate_limiter: RateLimiter | null;
+	/** Per-account successful-login rate limiter. `null` when disabled. */
+	login_success_rate_limiter: RateLimiter | null;
 	/** Per-account signup rate limiter. `null` when disabled. */
 	signup_account_rate_limiter: RateLimiter | null;
 	/** Per-IP action-dispatcher rate limiter — shared across HTTP RPC + WS. `null` when disabled. */
