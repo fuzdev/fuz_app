@@ -89,30 +89,52 @@ export const query_cell_item_insert = async (
 };
 
 /**
- * Move an item row from `position_old` to `position_new` (same parent).
+ * Move an item row from `position_old` to `position_new` (same parent),
+ * reaching only a slot the forward list shows `viewer`.
  *
- * Implemented as an UPDATE on the PK; throws `23505` on collision with
- * an existing row at `position_new` so handlers can surface
- * `cell_item_position_taken`. The caller-supplied `position_new` is what
- * fractional-indexing produced for the new slot — collisions are rare
- * but the error path keeps the client truthful.
+ * The child's liveness and the view predicate (`can_view_cell_sql`) sit in
+ * the UPDATE's own `WHERE`, so one statement decides under the slot's row
+ * lock, reading the child's visibility from the statement's snapshot: a slot whose child is tombstoned or hidden from `viewer` matches no
+ * row and answers `null`, exactly as an empty slot does, whether or not
+ * `position_new` is taken. A check after the write would refuse a hidden
+ * slot moved onto a taken position as a collision and so tell it from an
+ * empty one.
  *
- * @returns the updated row, or `null` when the source row was missing
- *   (raced with a deleter)
+ * Throws `23505` when a matched row collides with an existing row at
+ * `position_new`, so handlers can surface `cell_item_position_taken`. The
+ * caller-supplied `position_new` is what fractional-indexing produced for
+ * the new slot — collisions are rare but the error path keeps the client
+ * truthful. The parent-edit gate is the caller's responsibility.
+ *
+ * @param deps - query deps
+ * @param viewer - who is moving; `CELL_VIEWER_UNRESTRICTED` filters nothing
+ * @param parent_id - parent cell id
+ * @param position_old - the slot to move
+ * @param position_new - the slot to move it to
+ * @returns the updated row, or `null` when no slot at `position_old` holds a
+ *   live child `viewer` may view (including a race with a deleter)
  * @mutates `cell_item` - updates one row's `position`
  */
 export const query_cell_item_move = async (
 	deps: QueryDeps,
+	viewer: CellViewer,
 	parent_id: Uuid,
 	position_old: string,
 	position_new: string
 ): Promise<CellItemRow | null> => {
 	const row = await deps.db.query_one<CellItemRow>(
-		`UPDATE cell_item
+		`WITH ${caller_role_grants_cte('$6', '$7')}
+		 UPDATE cell_item
 		 SET position = $3
 		 WHERE parent_id = $1 AND position = $2
+		   AND EXISTS (
+		     SELECT 1 FROM cell c
+		     WHERE c.id = cell_item.child_id
+		       AND c.deleted_at IS NULL
+		       AND ${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })}
+		   )
 		 RETURNING ${columns_sql(CELL_ITEM_COLUMNS, cell_item_expr(''))}`,
-		[parent_id, position_old, position_new]
+		[parent_id, position_old, position_new, ...cell_viewer_params(viewer)]
 	);
 	return row ?? null;
 };

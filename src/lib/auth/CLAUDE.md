@@ -206,6 +206,13 @@ Rules a caller would miss:
   writes as a parentless create.
 - **Every miss and denial on a gated read is a 404**, so a private cell's
   existence doesn't leak.
+- **Slot verbs answer by slot.** `cell_item_move` reaches only the slots
+  the forward `cell_item_list` shows the caller — the view check and the
+  child's liveness sit in the move's one `UPDATE`, so a slot holding a hidden
+  or tombstoned child answers as an empty one, even onto a taken position.
+  Occupancy alone is the editor's to see: `cell_item_delete` /
+  `cell_field_delete` answer `deleted: true` on a hidden edge, and a hidden
+  occupant still refuses `cell_item_position_taken`.
 
 Modules:
 

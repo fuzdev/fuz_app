@@ -65,6 +65,12 @@ import '../assert_dev_env.ts';
  *   sees only independently-viewable children in the `cell_get` bundle and the
  *   forward `cell_item_list` / `cell_field_list`. The cross twin of the
  *   in-process `auth/cell_relation_visibility.db.test.ts`.
+ * - **slot verbs over a hidden child** — `cell_item_move` reaches only
+ *   the slots the forward list shows the caller: a slot holding a child an
+ *   editor can't view, or a tombstoned one, answers exactly as an empty slot
+ *   (404 `cell_item`), onto a free or a taken position. Pinned as accepted:
+ *   a hidden occupant still refuses `cell_item_position_taken`, and deleting
+ *   a hidden item or field edge answers `deleted: true`.
  * - **clone D8** — a cloner who can view a public parent but not a private child
  *   silently drops that child: an admin (who *can* view it) reading the clone
  *   still sees only the viewable edge/child, and the `cell_clone` audit row
@@ -86,6 +92,7 @@ import {
 
 import {
 	CellCreateOutput,
+	CellDeleteOutput,
 	CellUpdateOutput,
 	CellCloneOutput,
 	CellGetOutput,
@@ -1419,6 +1426,163 @@ export const describe_cell_relations_cross_tests = (
 					[shared_child],
 					'viewer bundle leaked the un-granted child field'
 				);
+			}
+		);
+
+		test_if(
+			capabilities.cell_relations,
+			'item move reaches listed slots only: a hidden-child slot answers as an empty slot',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_slot_owner' });
+				const editor = await fixture.create_account({ username: 'cell_slot_editor' });
+				const insider = await fixture.create_account({ username: 'cell_slot_insider' });
+				const t = fixture.fresh_transport();
+				const owner_h = owner.create_session_headers();
+				const editor_h = editor.create_session_headers();
+				const insider_h = insider.create_session_headers();
+
+				// `editor` and `insider` edit the parent; `insider` links its own
+				// private child beside a public one, so only `insider` views both.
+				const parent = await create_cell(t, rpc_path, owner_h, { kind: 'collection', data: {} });
+				for (const grantee of [editor, insider]) {
+					expect_output(
+						await cross_rpc_call(
+							t,
+							rpc_path,
+							'cell_grant_create',
+							{
+								cell_id: parent,
+								level: 'editor',
+								principal: { kind: 'actor', actor_id: grantee.actor.id }
+							},
+							owner_h
+						),
+						CellGrantCreateOutput
+					);
+				}
+				const visible = await create_cell(t, rpc_path, owner_h, {
+					kind: 'note',
+					data: {},
+					visibility: 'public'
+				});
+				const hidden = await create_cell(t, rpc_path, insider_h, { kind: 'note', data: {} });
+				const pos_visible = fractional_index_between(null, null, { jitter: false });
+				const pos_hidden = fractional_index_between(pos_visible, null, { jitter: false });
+				const pos_empty = fractional_index_between(pos_hidden, null, { jitter: false });
+				const pos_free = fractional_index_between(pos_empty, null, { jitter: false });
+				for (const [child_id, position] of [
+					[visible, pos_visible],
+					[hidden, pos_hidden]
+				] as const) {
+					expect_output(
+						await cross_rpc_call(
+							t,
+							rpc_path,
+							'cell_item_insert',
+							{ parent_id: parent, child_id, position },
+							insider_h
+						),
+						CellItemInsertOutput
+					);
+				}
+				expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_field_set',
+						{ source_id: parent, name: 'hidden_link', target_id: hidden },
+						insider_h
+					),
+					CellFieldSetOutput
+				);
+				const move = (position: string, new_position: string, h: Record<string, string>) =>
+					cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_item_move',
+						{ parent_id: parent, position, new_position },
+						h
+					);
+				const slots = async (): Promise<Array<[string, string]>> =>
+					expect_output(
+						await cross_rpc_call(t, rpc_path, 'cell_item_list', { parent_id: parent }, insider_h),
+						CellItemListOutput
+					).items.map((i) => [i.position, i.child_id]);
+
+				// the hidden slot answers as the empty one, onto a free or a taken position
+				const empty_free = await move(pos_empty, pos_free, editor_h);
+				assert.ok(!empty_free.ok, 'an empty slot moved');
+				assert.strictEqual(empty_free.status, 404);
+				assert.deepStrictEqual(empty_free.error, {
+					code: JSONRPC_ERROR_CODES.not_found,
+					message: 'cell_item not found',
+					data: { reason: 'cell_not_found' }
+				});
+				for (const [label, r] of Object.entries({
+					hidden_free: await move(pos_hidden, pos_free, editor_h),
+					empty_taken: await move(pos_empty, pos_visible, editor_h),
+					hidden_taken: await move(pos_hidden, pos_visible, editor_h)
+				})) {
+					assert.strictEqual(r.status, empty_free.status, `${label}: status`);
+					assert.deepStrictEqual(r.error, empty_free.error, `${label}: error`);
+				}
+				const before = [
+					[pos_visible, visible],
+					[pos_hidden, hidden]
+				];
+				assert.deepStrictEqual(await slots(), before, 'a refused move changed a slot');
+
+				// accepted: a hidden occupant refuses position_taken
+				const taken = await move(pos_visible, pos_hidden, editor_h);
+				assert.ok(!taken.ok, 'a move onto a hidden occupant succeeded');
+				assert.strictEqual(error_reason(taken), 'cell_item_position_taken');
+
+				// a caller who views the child moves it
+				const moved = expect_output(
+					await move(pos_hidden, pos_free, insider_h),
+					CellItemMoveOutput
+				);
+				assert.strictEqual(moved.item.child_id, hidden);
+				expect_output(await move(pos_free, pos_hidden, insider_h), CellItemMoveOutput);
+
+				// accepted: deleting a hidden edge answers deleted: true
+				const field_del = expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_field_delete',
+						{ source_id: parent, name: 'hidden_link' },
+						editor_h
+					),
+					CellFieldDeleteOutput
+				);
+				assert.strictEqual(field_del.deleted, true);
+
+				// a tombstoned child's slot answers as an empty slot, to its owner too
+				expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_delete', { cell_id: hidden }, insider_h),
+					CellDeleteOutput
+				);
+				for (const h of [insider_h, editor_h]) {
+					for (const new_position of [pos_free, pos_visible]) {
+						const r = await move(pos_hidden, new_position, h);
+						assert.strictEqual(r.status, empty_free.status, 'tombstoned: status');
+						assert.deepStrictEqual(r.error, empty_free.error, 'tombstoned: error');
+					}
+				}
+
+				const item_del = expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_item_delete',
+						{ parent_id: parent, position: pos_hidden },
+						editor_h
+					),
+					CellItemDeleteOutput
+				);
+				assert.strictEqual(item_del.deleted, true);
 			}
 		);
 

@@ -1524,6 +1524,14 @@ masks (the cell and conformance cross suites), and
 `cell_actions.authz.db.test.ts` pins the cell mask byte-identical across an
 unviewable cell, a view-but-not-edit cell, and a genuine miss.
 
+**Slot verbs answer by slot, not by child.** An editor of a parent owns its
+item and field lists, not the children they name. `cell_item_move` reaches
+only the slots the forward `cell_item_list` shows the caller, so a slot
+holding a child the caller can't view, or a tombstoned one, answers as an
+empty slot (404 `cell_item`), even when moved onto a taken position.
+Occupancy alone stays visible to an editor: deleting a hidden edge answers
+`deleted: true`, and a hidden occupant refuses `cell_item_position_taken`.
+
 **Moderation gates reads.** A cell's effective audience is its visibility or
 grants **and** its moderation admission (unmoderated or `approved`), so a
 pending or rejected contribution reaches its author and admins alone, even

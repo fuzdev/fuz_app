@@ -5,7 +5,8 @@
  * reverse reads) are exercised end-to-end by the RPC parity suites
  * (`../auth/cell_relations_parity.db.test.ts`, `../auth/cell_relation_reverse.db.test.ts`);
  * the const is pinned to the live schema by ./column_projections.db.test.ts.
- * This file pins the aliased JOIN read and the reverse read's tiebreak.
+ * This file pins the aliased JOIN read, the reverse read's tiebreak, and the
+ * move's view filter.
  *
  * @module
  */
@@ -16,10 +17,11 @@ import {
 	CELL_ITEM_COLUMNS,
 	query_cell_item_insert,
 	query_cell_item_list_for_child,
-	query_cell_item_list_for_parent
+	query_cell_item_list_for_parent,
+	query_cell_item_move
 } from '#lib/db/cell_item_queries.ts';
-import { query_cell_create } from '#lib/db/cell_queries.ts';
-import { CELL_VIEWER_UNRESTRICTED } from '#lib/db/cell_view_sql.ts';
+import { query_cell_create, query_cell_delete } from '#lib/db/cell_queries.ts';
+import { CELL_VIEWER_ANONYMOUS, CELL_VIEWER_UNRESTRICTED } from '#lib/db/cell_view_sql.ts';
 
 import { describe_db } from '../cell_db_fixture.ts';
 
@@ -66,6 +68,44 @@ describe_db('CellItemQueries', (get_db) => {
 				[high, 'a1'],
 				[high, 'a2']
 			]
+		);
+	});
+
+	test('the move reaches only a slot whose child is live and viewable', async () => {
+		const deps = { db: get_db() };
+		const parent = await query_cell_create(deps, { data: {} });
+		const child = await query_cell_create(deps, { data: {} });
+		await query_cell_item_insert(deps, {
+			parent_id: parent.id,
+			position: 'a0',
+			child_id: child.id
+		});
+		await query_cell_item_insert(deps, {
+			parent_id: parent.id,
+			position: 'a1',
+			child_id: child.id
+		});
+
+		// a private child is no slot to an anonymous viewer, even onto a taken position
+		assert.isNull(await query_cell_item_move(deps, CELL_VIEWER_ANONYMOUS, parent.id, 'a0', 'a2'));
+		assert.isNull(await query_cell_item_move(deps, CELL_VIEWER_ANONYMOUS, parent.id, 'a0', 'a1'));
+
+		const moved = await query_cell_item_move(deps, CELL_VIEWER_UNRESTRICTED, parent.id, 'a0', 'a2');
+		assert.deepEqual(Object.keys(moved!).sort(), [...CELL_ITEM_COLUMNS].sort());
+		assert.strictEqual(moved!.position, 'a2');
+
+		// a tombstoned child is no slot even to the unrestricted viewer
+		assert.ok(await query_cell_delete(deps, child.id));
+		assert.isNull(
+			await query_cell_item_move(deps, CELL_VIEWER_UNRESTRICTED, parent.id, 'a2', 'a3')
+		);
+		const listed = await deps.db.query<{ position: string }>(
+			`SELECT position FROM cell_item WHERE parent_id = $1 ORDER BY position`,
+			[parent.id]
+		);
+		assert.deepEqual(
+			listed.map((r) => r.position),
+			['a1', 'a2']
 		);
 	});
 });

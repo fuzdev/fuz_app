@@ -9,9 +9,15 @@
  *   `cell_item_position_taken` on `(parent_id, position)` unique
  *   violation; client refreshes bracket and retries.
  * - `cell_item_move` — admin / owner / editor-grant on `parent`. Same
- *   collision-error shape as insert.
+ *   collision-error shape as insert. Reaches only the slots the forward
+ *   list shows the caller: a slot whose child is hidden from the caller or
+ *   tombstoned answers as an empty slot (404 `cell_item`), decided inside
+ *   the move's one statement so a taken `new_position` can't tell them apart.
  * - `cell_item_delete` — admin / owner / editor-grant on `parent`.
- *   Idempotent: `deleted: false` when no row matched.
+ *   Idempotent: `deleted: false` when no row matched. Answers by slot, not
+ *   child: a slot holding a child the caller can't view deletes as
+ *   `deleted: true`, so an editor can clear edges to hidden or tombstoned
+ *   children.
  * - `cell_item_list` — bidirectional, a page of up to `limit` items whose
  *   other end the caller may view (filtered in SQL, before the limit).
  *   Forward (pass `parent_id`) is gated on `can_view_cell(parent)` and
@@ -133,13 +139,20 @@ export const create_cell_item_actions = (deps: CellItemActionDeps): Array<RpcAct
 		await require_editable_cell(ctx, auth, input.parent_id);
 		let row: CellItemRow | null;
 		try {
-			row = await query_cell_item_move(ctx, input.parent_id, input.position, input.new_position);
+			row = await query_cell_item_move(
+				ctx,
+				cell_viewer_from_auth(auth),
+				input.parent_id,
+				input.position,
+				input.new_position
+			);
 		} catch (err) {
 			if (is_pg_unique_violation(err)) throw position_taken_error();
 			throw err;
 		}
 		if (!row) {
-			// Source row missing — raced with deleter. 404 covers the gap.
+			// No slot the caller's forward list shows: empty, raced with a deleter,
+			// or holding a child hidden from the caller or tombstoned — one answer.
 			throw jsonrpc_errors.not_found('cell_item', { reason: ERROR_CELL_NOT_FOUND });
 		}
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_item_move', {

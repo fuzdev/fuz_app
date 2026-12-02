@@ -8,7 +8,9 @@
  *   `target` must be view-admitted (so a caller can't link to a cell they
  *   couldn't otherwise see). Idempotent UPSERT on `(source_id, name)`.
  * - `cell_field_delete` — admin / owner / editor-grant on `source`.
- *   Idempotent: `deleted: false` when no row matched.
+ *   Idempotent: `deleted: false` when no row matched. Answers by name, not
+ *   target: an edge to a target the caller can't view deletes as
+ *   `deleted: true`, since the field list is the source editor's.
  * - `cell_field_list` — bidirectional, a page of up to `limit` fields
  *   whose other end the caller may view (filtered in SQL, before the
  *   limit). Forward (pass `source_id`) is gated on `can_view_cell(source)`
