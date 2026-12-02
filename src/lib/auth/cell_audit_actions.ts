@@ -9,7 +9,8 @@
  * leaks who-touched-what. Gating to admin / owner mirrors
  * `cell_grant_list` ("the audit trail is the manager's to read"). Misses +
  * unauthorized reads both 404 with `cell_not_found` — private-cell
- * existence stays masked. No audit side effect (read-only).
+ * existence stays masked. No audit side effect (read-only). One page per
+ * call, newest first; the caller pages on with `seq_before`.
  *
  * @module
  */
@@ -19,7 +20,7 @@ import type { AuditLogEvent } from './audit_log_schema.ts';
 
 import {
 	cell_audit_list_action_spec,
-	CELL_AUDIT_LIST_EVENTS_MAX,
+	CELL_AUDIT_LIST_LIMIT_DEFAULT,
 	type CellAuditEventJson,
 	type CellAuditListInput,
 	type CellAuditListOutput
@@ -56,7 +57,8 @@ export const create_cell_audit_actions = (): Array<RpcAction> => {
 		// aren't consulted (manage tier is owner/admin only).
 		const cell = await require_manageable_cell(ctx, auth, input.cell_id);
 		const rows = await query_audit_log_list_by_cell(ctx, cell.id, {
-			limit: CELL_AUDIT_LIST_EVENTS_MAX
+			limit: input.limit ?? CELL_AUDIT_LIST_LIMIT_DEFAULT,
+			seq_before: input.seq_before
 		});
 		return { events: rows.map(to_cell_audit_event_json) };
 	};

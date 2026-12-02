@@ -39,13 +39,13 @@ const CELL_AUDIT_METADATA_KEYS: ReadonlyArray<string> = [
 
 export interface CellAuditListOptions {
 	limit: number;
-	/** Cursor — return rows with `seq < before`. */
-	before?: number;
+	/** Exclusive cursor — return rows with `seq < seq_before`. */
+	seq_before?: number;
 }
 
 /**
  * Fetch audit rows mentioning `cell_id` on any cell-domain metadata key.
- * Ordered newest-first by `seq` for cursor pagination through `before`.
+ * Ordered newest-first by `seq` for cursor pagination through `seq_before`.
  */
 export const query_audit_log_list_by_cell = async (
 	deps: QueryDeps,
@@ -64,9 +64,9 @@ export const query_audit_log_list_by_cell = async (
 		(key) => `metadata @> jsonb_build_object('${key}', ${cell_id_placeholder}::text)`
 	);
 	const conditions = [`(${containment_predicates.join(' OR ')})`];
-	if (options.before !== undefined) {
+	if (options.seq_before !== undefined) {
 		conditions.push(`seq < $${i++}`);
-		params.push(options.before);
+		params.push(options.seq_before);
 	}
 	const where = `WHERE ${conditions.join(' AND ')}`;
 	const limit_placeholder = `$${i++}`;

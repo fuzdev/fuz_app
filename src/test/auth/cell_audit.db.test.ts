@@ -14,6 +14,9 @@
  * - `cell_audit_list` relation keys: a cell named only as a relation event's
  *   `target_id` / `child_id` / `new_id` still reaches its own timeline, so
  *   `CELL_AUDIT_METADATA_KEYS` can't lose a key silently.
+ * - `cell_audit_list` paging: `seq_before` walks every row with no gap or
+ *   duplicate, a flood of newer rows hides no older one, and the bounds on
+ *   `limit` / `seq_before` refuse with `invalid_params` before the manage gate.
  *
  * @module
  */
@@ -47,8 +50,11 @@ import {
 } from '#lib/auth/cell_item_action_specs.ts';
 import {
 	cell_audit_list_action_spec,
+	CELL_AUDIT_LIST_LIMIT_DEFAULT,
+	CELL_AUDIT_LIST_LIMIT_MAX,
 	CellAuditEventJson
 } from '#lib/auth/cell_audit_action_specs.ts';
+import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { cell_audit_events } from '#lib/auth/cell_audit_events.ts';
 import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
 import { fractional_index_between } from '@fuzdev/fuz_util/fractional_index.ts';
@@ -57,6 +63,20 @@ import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { create_cell_test_app, create_cell, call } from './cell_test_helpers.ts';
 import { error_reason } from './rpc_test_helpers.ts';
 import { describe_db } from '../cell_db_fixture.ts';
+import type { Db } from '#lib/db/db.ts';
+
+/**
+ * Write `count` audit rows naming `cell_id`, as a flood of relation events
+ * pointing at it would, in one statement.
+ */
+const flood_audit_rows = async (db: Db, cell_id: Uuid, count: number): Promise<void> => {
+	await db.query(
+		`INSERT INTO audit_log (event_type, outcome, metadata)
+		 SELECT 'cell_field_set', 'success', jsonb_build_object('target_id', $1::text)
+		 FROM generate_series(1, $2::int)`,
+		[cell_id, count]
+	);
+};
 
 describe_db('cell audit', (get_db) => {
 	describe('emission + completeness', () => {
@@ -378,6 +398,133 @@ describe_db('cell audit', (get_db) => {
 			assert.ok(parent_events.has('cell_clone'), 'reached via source_id');
 			// `parent_id` names it on the item event.
 			assert.ok(parent_events.has('cell_item_insert'), 'reached via parent_id');
+		});
+	});
+	describe('cell_audit_list paging', () => {
+		test('seq_before walks every row once, newest first', async () => {
+			const app = await create_cell_test_app(get_db);
+			const owner = await app.create_account({ username: 'ap_walk_owner' });
+			const h = owner.create_session_headers();
+			const { id } = await create_cell(app, { kind: 'note', data: {}, headers: h });
+			await flood_audit_rows(get_db(), id, 10);
+
+			const all = await call(
+				app,
+				cell_audit_list_action_spec,
+				{ cell_id: id, limit: CELL_AUDIT_LIST_LIMIT_MAX },
+				h
+			);
+			assert.ok(all.ok, JSON.stringify(all));
+			const expected = all.result.events.map((e) => e.seq);
+			assert.strictEqual(expected.length, 11, 'the create and the ten flood rows');
+
+			const walked: Array<number> = [];
+			let seq_before: number | undefined;
+			for (;;) {
+				const page = await call(
+					app,
+					cell_audit_list_action_spec,
+					{ cell_id: id, seq_before, limit: 3 },
+					h
+				);
+				assert.ok(page.ok, JSON.stringify(page));
+				const seqs = page.result.events.map((e) => e.seq);
+				assert.ok(seqs.length <= 3);
+				if (seqs.length === 0) break;
+				walked.push(...seqs);
+				seq_before = seqs.at(-1);
+			}
+			assert.deepStrictEqual(walked, expected);
+			for (let i = 1; i < walked.length; i++) {
+				assert.ok(walked[i]! < walked[i - 1]!, 'strictly newest first');
+			}
+		});
+
+		test('a flood of newer rows hides no older one', async () => {
+			const app = await create_cell_test_app(get_db);
+			const owner = await app.create_account({ username: 'ap_flood_owner' });
+			const h = owner.create_session_headers();
+			const { id } = await create_cell(app, { kind: 'note', data: {}, headers: h });
+			const flood = CELL_AUDIT_LIST_LIMIT_MAX + CELL_AUDIT_LIST_LIMIT_DEFAULT;
+			await flood_audit_rows(get_db(), id, flood);
+
+			const first = await call(app, cell_audit_list_action_spec, { cell_id: id }, h);
+			assert.ok(first.ok, JSON.stringify(first));
+			assert.strictEqual(first.result.events.length, CELL_AUDIT_LIST_LIMIT_DEFAULT);
+			assert.ok(!first.result.events.some((e) => e.event_type === 'cell_create'));
+
+			const types: Array<string> = [];
+			let seq_before: number | undefined;
+			for (;;) {
+				const page = await call(
+					app,
+					cell_audit_list_action_spec,
+					{ cell_id: id, seq_before, limit: CELL_AUDIT_LIST_LIMIT_MAX },
+					h
+				);
+				assert.ok(page.ok, JSON.stringify(page));
+				if (page.result.events.length === 0) break;
+				types.push(...page.result.events.map((e) => e.event_type));
+				seq_before = page.result.events.at(-1)!.seq;
+			}
+			assert.strictEqual(types.length, flood + 1);
+			assert.strictEqual(types.at(-1), 'cell_create', 'the oldest row is reachable');
+		});
+
+		test('limit and seq_before bounds', async () => {
+			const app = await create_cell_test_app(get_db);
+			const owner = await app.create_account({ username: 'ap_bounds_owner' });
+			const stranger = await app.create_account({ username: 'ap_bounds_stranger' });
+			const h = owner.create_session_headers();
+			const { id } = await create_cell(app, { kind: 'note', data: {}, headers: h });
+
+			for (const limit of [1, CELL_AUDIT_LIST_LIMIT_MAX]) {
+				const res = await call(app, cell_audit_list_action_spec, { cell_id: id, limit }, h);
+				assert.ok(res.ok, JSON.stringify(res));
+				assert.ok(res.result.events.length <= limit);
+			}
+			// The smallest cursor is valid and leaves nothing below it.
+			const empty = await call(app, cell_audit_list_action_spec, { cell_id: id, seq_before: 1 }, h);
+			assert.ok(empty.ok, JSON.stringify(empty));
+			assert.deepStrictEqual(empty.result.events, []);
+
+			const refused: Array<Record<string, unknown>> = [
+				{ limit: 0 },
+				{ limit: CELL_AUDIT_LIST_LIMIT_MAX + 1 },
+				{ limit: 1.5 },
+				{ limit: null },
+				{ seq_before: 0 },
+				{ seq_before: 1.5 },
+				{ seq_before: Number.MAX_SAFE_INTEGER + 1 },
+				{ seq_before: null },
+				{ before: 1 },
+				{ offset: 0 }
+			];
+			for (const extra of refused) {
+				// The schema step runs before the manage gate: a stranger is refused
+				// the same 400 as the owner, not the 404.
+				for (const headers of [h, stranger.create_session_headers()]) {
+					const res = await call(
+						app,
+						cell_audit_list_action_spec,
+						{ cell_id: id, ...extra },
+						headers
+					);
+					assert.ok(!res.ok, JSON.stringify(extra));
+					assert.strictEqual(res.status, 400, JSON.stringify(extra));
+					assert.strictEqual(res.error.code, JSONRPC_ERROR_CODES.invalid_params);
+					assert.strictEqual(error_reason(res), undefined, 'a bounds refusal carries no reason');
+				}
+			}
+			// In bounds, the stranger meets the 404 mask.
+			const masked = await call(
+				app,
+				cell_audit_list_action_spec,
+				{ cell_id: id, limit: 1 },
+				stranger.create_session_headers()
+			);
+			assert.ok(!masked.ok);
+			assert.strictEqual(masked.status, 404);
 		});
 	});
 });

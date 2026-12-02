@@ -22,6 +22,11 @@ import {
 	all_cell_action_specs
 } from '#lib/auth/cell_action_specs.ts';
 import { CellGrantCreateInput } from '#lib/auth/cell_grant_action_specs.ts';
+import {
+	CELL_AUDIT_LIST_LIMIT_MAX,
+	CellAuditListInput,
+	cell_audit_list_action_spec
+} from '#lib/auth/cell_audit_action_specs.ts';
 import { CellItemPosition } from '#lib/auth/cell_item_action_specs.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
 
@@ -207,7 +212,7 @@ describe('cell inputs', () => {
 		cell_item_move: { parent_id: ID, position: 'a0', new_position: 'a1' },
 		cell_item_delete: { parent_id: ID, position: 'a0' },
 		cell_item_list: { parent_id: ID },
-		cell_audit_list: { cell_id: ID }
+		cell_audit_list: { cell_id: ID, seq_before: 1, limit: 1 }
 	};
 
 	for (const spec of all_cell_action_specs) {
@@ -217,6 +222,31 @@ describe('cell inputs', () => {
 			assert.ok(!is(spec.input, { ...input, zzz: 1 }));
 		});
 	}
+
+	test('CellAuditListInput holds its paging bounds', () => {
+		const ok = (extra: Record<string, unknown>) =>
+			is(CellAuditListInput, { cell_id: ID, ...extra });
+		assert.ok(ok({}));
+		assert.ok(ok({ limit: 1 }));
+		assert.ok(ok({ limit: CELL_AUDIT_LIST_LIMIT_MAX }));
+		assert.ok(ok({ seq_before: 1 }));
+		assert.ok(ok({ seq_before: Number.MAX_SAFE_INTEGER }));
+		assert.ok(!ok({ limit: 0 }));
+		assert.ok(!ok({ limit: CELL_AUDIT_LIST_LIMIT_MAX + 1 }));
+		assert.ok(!ok({ limit: 1.5 }));
+		assert.ok(!ok({ limit: null }), 'optional, not nullable');
+		assert.ok(!ok({ seq_before: 0 }));
+		assert.ok(!ok({ seq_before: -1 }));
+		assert.ok(!ok({ seq_before: 1.5 }));
+		assert.ok(!ok({ seq_before: Number.MAX_SAFE_INTEGER + 1 }));
+		assert.ok(!ok({ seq_before: null }), 'optional, not nullable');
+		assert.ok(!ok({ before: 1 }), 'unknown key');
+		assert.ok(!ok({ offset: 0 }), 'unknown key');
+	});
+
+	test('cell_audit_list is rate-classed per account', () => {
+		assert.strictEqual(cell_audit_list_action_spec.rate_limit, 'account');
+	});
 
 	test('CellListInput holds its paging bounds', () => {
 		assert.ok(is(CellListInput, { limit: 1, offset: 0 }));

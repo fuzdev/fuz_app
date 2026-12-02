@@ -413,6 +413,9 @@ a mounting surface; protocol specs excluded.
   (`default_action_account_rate_limit`, keyed per account). The cell writes
   (`cell_update`, `cell_delete`, grants, fields, items) declare `'mutation'`,
   a per-account budget of its own (`default_action_mutation_rate_limit`).
+  `cell_audit_list` is a read but declares `'account'` too: it pages
+  (`seq_before`, `limit` up to `CELL_AUDIT_LIST_LIMIT_MAX`), so one caller
+  can walk a cell's whole history.
 
 ### Admin actions
 

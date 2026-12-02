@@ -179,7 +179,8 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `audit_log` rows whose `metadata` names the cell on any of the cell-domain
   keys (`cell_id` / `source_id` / `new_id` / `parent_id` / `child_id` /
   `target_id`), bitmap-OR over `idx_audit_log_metadata` (the `jsonb_path_ops`
-  GIN the `audit_log_metadata_gin_index` auth migration ships).
+  GIN the `audit_log_metadata_gin_index` auth migration ships), newest first,
+  paged by `{limit, seq_before}` (exclusive on `seq`).
 
 **Named projections** (rationale + helpers: ../../../docs/architecture.md
 §Query Modules). The consts on this side: `CELL_COLUMNS`,

@@ -50,7 +50,11 @@ import '../assert_dev_env.ts';
  *   the in-process `auth/cell_actions.list.db.test.ts` §"shared_with: me".
  * - **audit** — `cell_audit_list` is manage-tier: the owner reads the cell's
  *   timeline; a viewer-grant holder who can `cell_get` the cell still gets the
- *   IDOR 404 on the timeline (D14).
+ *   IDOR 404 on the timeline (D14). It pages: `seq_before` walks every row
+ *   newest first with no gap or duplicate, `seq_before: 1` is an empty page,
+ *   and an out-of-range `limit` or `seq_before`, a `null` for either, or an
+ *   unknown key is `invalid_params` — the same for a stranger as for the
+ *   owner, since the bounds are checked before the manage gate.
  * - **relation-read visibility (D8)** — listing edges toward a cell the caller
  *   can't view filters them out (no-existence-leak-via-edge): an anonymous
  *   viewer of a public parent — and a viewer-grant holder of a private parent —
@@ -100,7 +104,10 @@ import {
 	CellItemListOutput,
 	CellItemMoveOutput
 } from '../../auth/cell_item_action_specs.ts';
-import { CellAuditListOutput } from '../../auth/cell_audit_action_specs.ts';
+import {
+	CELL_AUDIT_LIST_LIMIT_MAX,
+	CellAuditListOutput
+} from '../../auth/cell_audit_action_specs.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
 import { JSONRPC_INVALID_PARAMS } from '../../http/jsonrpc.ts';
 import {
@@ -1126,6 +1133,109 @@ export const describe_cell_relations_cross_tests = (
 				);
 				assert.ok(!denied.ok, 'viewer read the audit timeline');
 				assert.strictEqual(error_reason(denied), 'cell_not_found');
+			}
+		);
+
+		test_if(
+			capabilities.cell_relations,
+			'audit_list pages by seq_before; out-of-range paging is invalid_params before the gate',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_audit_page_owner' });
+				const stranger = await fixture.create_account({ username: 'cell_audit_page_stranger' });
+				const t = fixture.fresh_transport();
+				const owner_h = owner.create_session_headers();
+				const stranger_h = stranger.create_session_headers();
+
+				const cell_id = await create_cell(t, rpc_path, owner_h, { kind: 'note', data: {} });
+				for (let i = 0; i < 4; i++) {
+					expect_output(
+						await cross_rpc_call(
+							t,
+							rpc_path,
+							'cell_update',
+							{ cell_id, data: { label: `v${i}` } },
+							owner_h
+						),
+						CellUpdateOutput
+					);
+				}
+
+				const all = expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_audit_list',
+						{ cell_id, limit: CELL_AUDIT_LIST_LIMIT_MAX },
+						owner_h
+					),
+					CellAuditListOutput
+				).events.map((e) => e.seq);
+				assert.strictEqual(all.length, 5, 'the create and four updates');
+
+				const walked: Array<number> = [];
+				let seq_before: number | undefined;
+				for (;;) {
+					const page = expect_output(
+						await cross_rpc_call(
+							t,
+							rpc_path,
+							'cell_audit_list',
+							seq_before === undefined ? { cell_id, limit: 2 } : { cell_id, seq_before, limit: 2 },
+							owner_h
+						),
+						CellAuditListOutput
+					).events.map((e) => e.seq);
+					assert.ok(page.length <= 2, 'page past its limit');
+					if (page.length === 0) break;
+					walked.push(...page);
+					seq_before = page.at(-1);
+				}
+				assert.deepStrictEqual(walked, all, 'the walk skipped or repeated a row');
+
+				const empty = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_audit_list', { cell_id, seq_before: 1 }, owner_h),
+					CellAuditListOutput
+				);
+				assert.deepStrictEqual(empty.events, []);
+
+				const refused: Array<Record<string, unknown>> = [
+					{ limit: 0 },
+					{ limit: CELL_AUDIT_LIST_LIMIT_MAX + 1 },
+					{ limit: 1.5 },
+					{ limit: null },
+					{ seq_before: 0 },
+					{ seq_before: 1.5 },
+					{ seq_before: Number.MAX_SAFE_INTEGER + 1 },
+					{ seq_before: null },
+					{ before: 1 },
+					{ offset: 0 }
+				];
+				for (const extra of refused) {
+					for (const h of [owner_h, stranger_h]) {
+						const res = await cross_rpc_call(
+							t,
+							rpc_path,
+							'cell_audit_list',
+							{ cell_id, ...extra },
+							h
+						);
+						assert.ok(!res.ok, `cell_audit_list accepted ${JSON.stringify(extra)}`);
+						assert.strictEqual(res.error?.code, JSONRPC_INVALID_PARAMS, JSON.stringify(extra));
+						assert.strictEqual(error_reason(res), undefined, 'a paging refusal carries no reason');
+					}
+				}
+
+				// In bounds, the stranger meets the IDOR 404.
+				const masked = await cross_rpc_call(
+					t,
+					rpc_path,
+					'cell_audit_list',
+					{ cell_id, limit: 1 },
+					stranger_h
+				);
+				assert.ok(!masked.ok, 'a stranger read the audit timeline');
+				assert.strictEqual(error_reason(masked), 'cell_not_found');
 			}
 		);
 

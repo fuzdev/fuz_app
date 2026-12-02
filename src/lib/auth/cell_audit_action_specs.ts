@@ -8,11 +8,15 @@
  * admin / owner) — the timeline reveals who-touched-the-cell, so it is
  * gated above `can_view_cell`.
  *
- * Read-only; no audit side effect. Returns the most-recent
- * `CELL_AUDIT_LIST_EVENTS_MAX` events; pagination is intentionally
- * not on the wire yet — the only consumer renders a single page. Add
- * `{before, limit}` input + `{next_before}` output together when a
- * paginating consumer surfaces.
+ * Read-only; no audit side effect. Returns one page, newest first: at most
+ * `limit` events (default `CELL_AUDIT_LIST_LIMIT_DEFAULT`, at most
+ * `CELL_AUDIT_LIST_LIMIT_MAX`) with `seq < seq_before` when the cursor is
+ * given. The output carries no cursor: the caller pages on with the last
+ * event's `seq`, so every row stays reachable however many newer rows name
+ * the cell. A walk is not a snapshot: a row whose transaction commits after a
+ * page covering its `seq` was read is missed by that walk and appears on the
+ * next walk from the top. Rate-classed `'account'`, since a caller can page
+ * the whole history.
  *
  * @module
  */
@@ -20,9 +24,13 @@
 import { meta } from '@fuzdev/fuz_schema/meta.ts';
 import {
 	array,
+	integer,
+	max_value,
+	min_value,
 	nullable,
 	number,
 	object,
+	optional,
 	pipe,
 	safe_integer,
 	type Infer
@@ -61,15 +69,28 @@ export const CellAuditEventJson = object({
 });
 export type CellAuditEventJson = Infer<typeof CellAuditEventJson>;
 
-/**
- * The most events `cell_audit_list` returns, the most recent first. Fixed:
- * the input takes no `limit` and the output no cursor, so this is the whole
- * timeline a caller sees.
- */
-export const CELL_AUDIT_LIST_EVENTS_MAX = 50;
+/** The page size `cell_audit_list` returns when the input gives no `limit`. */
+export const CELL_AUDIT_LIST_LIMIT_DEFAULT = 50;
 
+/** The largest `limit` `cell_audit_list` accepts. */
+export const CELL_AUDIT_LIST_LIMIT_MAX = 200;
+
+/**
+ * Input for `cell_audit_list`. `limit` and `seq_before` are optional, not
+ * nullable: an explicit `null` is refused. Like the other cell list bounds,
+ * a refusal is the plain `invalid_params` with no declared reason, and the
+ * schema step runs before the manage gate, so a caller outside the manage
+ * tier sees the same 400 an owner does.
+ */
 export const CellAuditListInput = object({
 	cell_id: meta(Uuid, { description: 'Cell whose audit trail to fetch.' }),
+	seq_before: meta(optional(pipe(number, safe_integer, min_value(1))), {
+		description:
+			'Exclusive cursor: return only events with `seq` below this. Page on with the last event of the previous page.'
+	}),
+	limit: meta(optional(pipe(number, integer, min_value(1), max_value(CELL_AUDIT_LIST_LIMIT_MAX))), {
+		description: `Max events to return (default ${CELL_AUDIT_LIST_LIMIT_DEFAULT}, max ${CELL_AUDIT_LIST_LIMIT_MAX}).`
+	}),
 	acting: ActingActor
 });
 export type CellAuditListInput = Infer<typeof CellAuditListInput>;
@@ -88,8 +109,9 @@ export const cell_audit_list_action_spec = {
 	input: CellAuditListInput,
 	output: CellAuditListOutput,
 	async: true,
+	rate_limit: 'account',
 	description:
-		'List the most-recent audit events referencing the cell on any of `cell_id`, `source_id`, `parent_id`, `child_id`, `target_id`, or `new_id` metadata keys. Manage-tier only (admin / owner) — the timeline reveals who touched the cell, so viewers and editors get the IDOR-mask 404. 404 on miss or unauthorized — same shape as `cell_get` so private-cell existence does not leak.'
+		'List a page of the audit events referencing the cell on any of `cell_id`, `source_id`, `parent_id`, `child_id`, `target_id`, or `new_id` metadata keys, newest first; `seq_before` pages back. Manage-tier only (admin / owner) — the timeline reveals who touched the cell, so viewers and editors get the IDOR-mask 404. 404 on miss or unauthorized — same shape as `cell_get` so private-cell existence does not leak.'
 } satisfies RequestResponseActionSpec;
 
 /** Registry export to compose into `all_cell_action_specs`. */
