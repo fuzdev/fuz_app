@@ -18,6 +18,8 @@
  * - **An offer or an invite across a delete of its account** — an offer to a
  *   deleted recipient or from a deleted grantor, and an invite from a deleted
  *   issuer, are refused and leave nothing pending.
+ * - **A cell grant across a delete of its grantee's account** — refused, no
+ *   grant row: the grant takes the grantee's account row `FOR SHARE`.
  * - **The last-admin guard** — two removals of the last two admins, one
  *   played (its count share-locked, its write made once the other waits) and
  *   one requested, for every pairing of delete, revoke and purge: the
@@ -336,6 +338,33 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 			assert.ok(!answer.ok, 'the invite waited and met the tombstone');
 			assert.strictEqual(
 				await count(`SELECT COUNT(*) AS n FROM invite WHERE created_by = $1`, [issuer.actor.id]),
+				0
+			);
+		});
+
+		test('a cell grant across an uncommitted delete of its grantee is refused', async () => {
+			const f = await setup_test();
+			const owner = await f.create_account({ username: 'pin_cell_owner' });
+			const grantee = await f.create_account({ username: 'pin_cell_grantee' });
+			const created = await rpc(
+				f,
+				'cell_create',
+				{ kind: 'note', data: {} },
+				owner.create_session_headers()
+			);
+			assert.ok(created.ok, JSON.stringify(created));
+			const cell_id = (created.result as { cell: { id: string } }).cell.id;
+			const answer = await against_held(delete_account(grantee.account.id), () =>
+				rpc(
+					f,
+					'cell_grant_create',
+					{ cell_id, level: 'viewer', principal: { kind: 'actor', actor_id: grantee.actor.id } },
+					owner.create_session_headers()
+				)
+			);
+			assert.strictEqual(answer.status, 404, 'the grant waited and met the tombstone');
+			assert.strictEqual(
+				await count(`SELECT COUNT(*) AS n FROM cell_grant WHERE actor_id = $1`, [grantee.actor.id]),
 				0
 			);
 		});

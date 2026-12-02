@@ -12,7 +12,9 @@
  * - `cell_grant_create` — admin / owner only. Refuses a cell whose
  *   `moderation` doesn't admit an audience (403 `cell_grant_unapproved`,
  *   after the manage gate). Validates role-shaped
- *   principals against the role registry; rejects owner-as-principal.
+ *   principals against the role registry and actor-shaped ones against the
+ *   live actors (404 `actor not found` for a missing or deleted actor, its
+ *   account row held `FOR SHARE` to the commit); rejects owner-as-principal.
  *   Actor-shaped principals carry a pre-resolved `actor_id` (callers pick
  *   via `actor_search`). Idempotent — re-granting the same principal
  *   updates `level` via UPSERT. A mounted `authorize_grant_create` is asked
@@ -69,6 +71,7 @@ import {
 	type GrantJson
 } from './cell_grant_action_specs.ts';
 import { emit_cell_audit, require_manageable_cell } from './cell_action_helpers.ts';
+import { query_account_lock_live_parties } from './account_queries.ts';
 import { can_view_cell, can_manage_cell } from './cell_authorize.ts';
 import { query_cell_get, type CellRow } from '../db/cell_queries.ts';
 import { cell_moderation_admits_audience } from '../db/cell_moderation.ts';
@@ -105,7 +108,8 @@ export interface CellGrantCreateAuthorizeInput {
  * Opt-in gate on `cell_grant_create` — the TS twin of the Rust
  * `CellGrantCreateAuthorize` trait. Asked after the spine's own gates — the
  * manage tier (a non-manager gets the 404 mask and never reaches it), the
- * moderation admission, and the role registry — and before the owner check
+ * moderation admission, and the role registry or the live-actor check — and
+ * before the owner check
  * and the write, for a new grant and a level change alike. `false` refuses
  * with 403 `ERROR_CELL_GRANT_NOT_AUTHORIZED`, writing neither the grant nor an
  * audit row. A consumer narrows sharing with it (say, role-shaped grants only
@@ -315,6 +319,20 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 			throw jsonrpc_errors.invalid_params(`unknown role "${principal.role}"`, {
 				reason: ERROR_CELL_GRANT_UNKNOWN_ROLE
 			});
+		}
+		// Actor validity, the actor twin of the role check: a missing actor, a
+		// tombstoned one, and one on a removed account answer alike (no tombstone
+		// oracle), so no grant waits to wake on an undelete. The grantee's
+		// account row is held `FOR SHARE` to the commit, so a delete of it in
+		// flight is waited for and seen, and one still to come waits for the
+		// grant. After the manage gate, so a non-manager can't probe actors.
+		if (principal.kind === 'actor') {
+			const parties = await query_account_lock_live_parties(ctx, {
+				actor_ids: [principal.actor_id]
+			});
+			if (!parties.actor_is_live(principal.actor_id)) {
+				throw jsonrpc_errors.not_found('actor');
+			}
 		}
 		// The consumer's gate, asked only of a manager past the spine's gates;
 		// a refusal writes nothing.

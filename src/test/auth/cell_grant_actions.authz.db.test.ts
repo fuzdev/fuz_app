@@ -11,6 +11,11 @@
  * - self-revoke ("leave shared cell") works for one's own actor-grant and
  *   reports `still_admitted: false` when no other path remains.
  * - owner-as-principal and unknown-role are rejected.
+ * - an actor-shaped grant names a live actor: a missing actor, a tombstoned
+ *   one, and one whose account is deleted (a deleted owner's included) are
+ *   one 404 `actor not found` with no data, writing nothing, after the manage
+ *   gate — a non-manager gets the same cell mask for a live actor and a
+ *   missing one.
  * - a role-shaped grant admits a holder of that role.
  * - a cell whose `moderation` doesn't admit an audience refuses every grant —
  *   owner and admin alike, actor- and role-shaped — after the manage gate.
@@ -57,6 +62,13 @@ import {
 	ERROR_CELL_GRANT_UNKNOWN_ROLE
 } from '#lib/auth/cell_grant_action_specs.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
+import {
+	query_account_soft_delete,
+	query_actor_soft_delete,
+	query_create_actor
+} from '#lib/auth/account_queries.ts';
+import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
+import { create_test_account_with_actor } from '#lib/testing/db_entities.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import type { TestApp, TestAccount } from '#lib/testing/test_app.ts';
 import type {
@@ -372,6 +384,124 @@ describe_db('cell_grant_actions authz', (get_db) => {
 			assert.ok(!res.ok);
 			assert.strictEqual(res.status, 400);
 			assert.strictEqual(error_reason(res), ERROR_CELL_GRANT_UNKNOWN_ROLE);
+		});
+	});
+
+	describe('the grantee actor must be live', () => {
+		const NIL_ACTOR = '00000000-0000-0000-0000-000000000000' as Uuid;
+		const ACTOR_NOT_FOUND = {
+			code: JSONRPC_ERROR_CODES.not_found,
+			message: 'actor not found',
+			data: undefined
+		};
+
+		const count_rows = async (): Promise<{ grants: number; audits: number }> => {
+			const [grants] = await get_db().query<{ n: number }>(
+				'SELECT count(*)::int AS n FROM cell_grant'
+			);
+			const [audits] = await get_db().query<{ n: number }>(
+				`SELECT count(*)::int AS n FROM audit_log WHERE event_type = 'cell_grant_create'`
+			);
+			return { grants: grants!.n, audits: audits!.n };
+		};
+
+		/** An actor whose account is deleted, tombstoned as a delete leaves it. */
+		const deleted_account_actor = async (username: string): Promise<Uuid> => {
+			const db = get_db();
+			const gone = await create_test_account_with_actor(db, { username });
+			assert.ok(await query_actor_soft_delete({ db }, gone.actor.id, null));
+			assert.ok(await query_account_soft_delete({ db }, gone.account.id, null));
+			return gone.actor.id;
+		};
+
+		test('a missing actor and a deleted account’s actor are refused alike, writing nothing', async () => {
+			const app = await create_cell_test_app(get_db);
+			const owner = await app.create_account({ username: 'l_owner' });
+			const live = await app.create_account({ username: 'l_live' });
+			const gone_actor_id = await deleted_account_actor('l_gone');
+			const { id } = await create_cell(app, {
+				kind: 'note',
+				data: {},
+				headers: owner.create_session_headers()
+			});
+			const before = await count_rows();
+
+			const missing = await grant_actor(app, owner, id, 'viewer', NIL_ACTOR);
+			assert.ok(!missing.ok);
+			assert.strictEqual(missing.status, 404);
+			assert.deepStrictEqual(missing.error, ACTOR_NOT_FOUND, 'not_found with no data');
+			const gone = await grant_actor(app, owner, id, 'viewer', gone_actor_id);
+			assert.ok(!gone.ok);
+			assert.strictEqual(gone.status, 404);
+			assert.deepStrictEqual(gone.error, missing.error, 'no tombstone oracle');
+			assert.deepStrictEqual(await count_rows(), before, 'no grant and no audit row');
+
+			const granted = await grant_actor(app, owner, id, 'viewer', live.actor.id);
+			assert.ok(granted.ok, JSON.stringify(granted));
+		});
+
+		test('a tombstoned actor of a live account is refused as a missing one', async () => {
+			const app = await create_cell_test_app(get_db, {
+				exclude_db_invariants: {
+					actor_tombstone_disagrees_with_account:
+						'the test tombstones one actor of a live account by query'
+				}
+			});
+			const owner = await app.create_account({ username: 't_owner' });
+			const grantee = await app.create_account({ username: 't_grantee' });
+			const second = await query_create_actor({ db: get_db() }, grantee.account.id, 'second');
+			assert.ok(await query_actor_soft_delete({ db: get_db() }, second.id, null));
+			const { id } = await create_cell(app, {
+				kind: 'note',
+				data: {},
+				headers: owner.create_session_headers()
+			});
+			const res = await grant_actor(app, owner, id, 'viewer', second.id);
+			assert.ok(!res.ok);
+			assert.strictEqual(res.status, 404);
+			assert.deepStrictEqual(res.error, ACTOR_NOT_FOUND);
+		});
+
+		test('a non-manager gets the cell mask whether or not the actor exists', async () => {
+			const app = await create_cell_test_app(get_db);
+			const owner = await app.create_account({ username: 'm_owner' });
+			const stranger = await app.create_account({ username: 'm_stranger' });
+			const editor = await app.create_account({ username: 'm_editor' });
+			const target = await app.create_account({ username: 'm_target' });
+			const { id } = await create_cell(app, {
+				kind: 'note',
+				data: {},
+				visibility: 'public',
+				headers: owner.create_session_headers()
+			});
+			assert.ok((await grant_actor(app, owner, id, 'editor', editor.actor.id)).ok);
+			for (const caller of [stranger, editor]) {
+				const live = await grant_actor(app, caller, id, 'viewer', target.actor.id);
+				const missing = await grant_actor(app, caller, id, 'viewer', NIL_ACTOR);
+				assert.ok(!live.ok && !missing.ok);
+				assert.strictEqual(live.status, 404);
+				assert.strictEqual(error_reason(live), ERROR_CELL_NOT_FOUND);
+				assert.strictEqual(missing.status, live.status);
+				assert.deepStrictEqual(missing.error, live.error, 'byte-identical answers');
+			}
+		});
+
+		test('an admin granting to a deleted owner’s actor gets the actor refusal, not the owner’s', async () => {
+			const app = await create_cell_test_app(get_db);
+			const admin = await app.create_account({ username: 'd_admin', roles: [ROLE_ADMIN] });
+			const db = get_db();
+			const owner = await create_test_account_with_actor(db, { username: 'd_owner' });
+			// a cell the owner made, then the owner deleted: admin-managed
+			const [cell] = await db.query<{ id: Uuid }>(
+				`INSERT INTO cell (kind, data, created_by) VALUES ('note', '{}'::jsonb, $1) RETURNING id`,
+				[owner.actor.id]
+			);
+			assert.ok(await query_actor_soft_delete({ db }, owner.actor.id, null));
+			assert.ok(await query_account_soft_delete({ db }, owner.account.id, null));
+			const res = await grant_actor(app, admin, cell!.id, 'viewer', owner.actor.id);
+			assert.ok(!res.ok);
+			assert.strictEqual(res.status, 404);
+			assert.deepStrictEqual(res.error, ACTOR_NOT_FOUND);
 		});
 	});
 

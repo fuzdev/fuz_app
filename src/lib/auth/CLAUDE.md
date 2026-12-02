@@ -441,7 +441,8 @@ a mounting surface; protocol specs excluded.
 - **Failure rows on a miss.** `admin_session_revoke_all`,
   `admin_token_revoke_all`, account delete / purge and `invite_delete` write
   a failure row on a missing target, the probed id in metadata
-  (`attempted_account_id`, `attempted_invite_id`) since the FK rejects it.
+  (`attempted_account_id`, `attempted_invite_id`), since a target column
+  names only a row acted on.
 - **Closure state.** `grantable_roles` is derived once from
   `options.roles?.role_specs ?? builtin_role_specs`. App settings are read and
   written in the database; signup reads `open_signup` fresh per request, so

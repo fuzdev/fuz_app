@@ -226,9 +226,9 @@ export const create_admin_actions = (
 				event_type,
 				outcome: 'failure',
 				account_id: auth.account.id,
-				// `target_account_id` is null: the FK to `account` would reject
-				// a probe for a non-existent id. The probed value is preserved
-				// under `metadata.attempted_account_id` for forensics.
+				// `target_account_id` is null: it names an account the event
+				// acted on, and a probed id names none. The probed value is
+				// preserved under `metadata.attempted_account_id` for forensics.
 				target_account_id: null,
 				ip: ctx.client_ip,
 				metadata: {
@@ -248,15 +248,11 @@ export const create_admin_actions = (
 			kind: 'account',
 			account_id: input.account_id
 		});
-		// TOCTOU window — admin B hard-deletes `input.account_id` between the
-		// pre-check above and this emit; the FK rejects the row, the audit
-		// emitter logs + swallows, and the operation goes unaudited. Bounded
-		// by the audit emitter's failure logging (operator-visible) and by
-		// the rarity of concurrent admin hard-deletes. Not switching to the
-		// failure-shape (`target_account_id: null + metadata.attempted_account_id`)
-		// because the FK linkage powers the username-join in
-		// `audit_log_list_with_usernames`; losing it on every success row
-		// to harden a corner case isn't worth the query-shape change.
+		// `audit_log` has no FK on its id columns, so a concurrent hard-delete
+		// of `input.account_id` between the pre-check above and this emit only
+		// leaves a success row naming an account that no longer exists; the
+		// username join in `audit_log_list_with_usernames` is by value and
+		// finds no username for it.
 		await deps.audit.emit(ctx, {
 			event_type,
 			account_id: auth.account.id,

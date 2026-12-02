@@ -108,7 +108,7 @@ import {
 	query_role_grant_find_active_role_for_actor,
 	query_scope_lock_shared
 } from './role_grant_queries.ts';
-import { query_account_lock_live_many, query_active_actors_by_account } from './account_queries.ts';
+import { query_account_lock_live_parties } from './account_queries.ts';
 import type { AuditLogEvent } from './audit_log_schema.ts';
 import {
 	has_scoped_role,
@@ -992,16 +992,14 @@ export const create_role_grant_offer_actions = (
 		// waits for the grant to commit — so no grant lands on a tombstone (an
 		// undelete would bring it back) or meets a purged actor's foreign key.
 		// Judged recipient first, then the caller, as offer-create judges them.
-		const live = await query_account_lock_live_many(ctx, [input.to_account_id, auth.account.id]);
+		const parties = await query_account_lock_live_parties(ctx, {
+			account_ids: [input.to_account_id, auth.account.id]
+		});
 		// The recipient: a live account with an active actor (the named one, when
 		// an actor is named). A missing or removed recipient 404-masks.
-		const actors = live.has(input.to_account_id)
-			? await query_active_actors_by_account(ctx, input.to_account_id)
-			: [];
+		const actor_ids = parties.account_live_actor_ids(input.to_account_id);
 		if (
-			input.to_actor_id != null
-				? !actors.some((a) => a.id === input.to_actor_id)
-				: actors.length === 0
+			input.to_actor_id != null ? !actor_ids.includes(input.to_actor_id) : actor_ids.length === 0
 		) {
 			throw recipient_not_found_error(input.to_actor_id);
 		}
@@ -1009,12 +1007,7 @@ export const create_role_grant_offer_actions = (
 		// credential was read is refused as the dead credential it now is, as
 		// offer-create refuses its grantor, with no audit row from an account
 		// that is gone.
-		if (
-			!live.has(auth.account.id) ||
-			!(await query_active_actors_by_account(ctx, auth.account.id)).some(
-				(a) => a.id === auth.actor.id
-			)
-		) {
+		if (!parties.account_live_actor_ids(auth.account.id).includes(auth.actor.id)) {
 			throw jsonrpc_errors.unauthenticated('unauthenticated', {
 				reason: ERROR_AUTHENTICATION_REQUIRED
 			});
@@ -1025,8 +1018,8 @@ export const create_role_grant_offer_actions = (
 		let target_actor_id: Uuid;
 		if (input.to_actor_id != null) {
 			target_actor_id = input.to_actor_id;
-		} else if (actors.length === 1) {
-			target_actor_id = actors[0]!.id;
+		} else if (actor_ids.length === 1) {
+			target_actor_id = actor_ids[0]!;
 		} else {
 			throw jsonrpc_errors.invalid_params('to_actor_id is required for a multi-actor account');
 		}

@@ -313,7 +313,7 @@ export const audit_metadata_schemas = Object.freeze({
 		// Omitted on `outcome='failure'` (no revocation attempted — e.g. target
 		// account not found); `reason` carries the failure category, and
 		// `attempted_account_id` preserves the probed id (the `target_account_id`
-		// column is null in that case because it's a FK to `account`).
+		// column is null in that case: it names only an account acted on).
 		count: meta(optional(number), {
 			description:
 				'Number of sessions revoked. Omitted on `outcome=failure` because no revocation was attempted.'
@@ -323,7 +323,7 @@ export const audit_metadata_schemas = Object.freeze({
 		}),
 		attempted_account_id: meta(optional(Uuid), {
 			description:
-				'Probed account id when the target lookup missed (FK constraint forces `target_account_id` to null).'
+				'Probed account id when the target lookup missed (`target_account_id` is null in that case: it names only an account acted on).'
 		}),
 		credential_type: credential_type_meta
 	}),
@@ -347,7 +347,7 @@ export const audit_metadata_schemas = Object.freeze({
 		}),
 		attempted_account_id: meta(optional(Uuid), {
 			description:
-				'Probed account id when the target lookup missed (FK constraint forces `target_account_id` to null).'
+				'Probed account id when the target lookup missed (`target_account_id` is null in that case: it names only an account acted on).'
 		})
 	}),
 	// `role_grant_id` is optional on `role_grant_create` because failed grants

@@ -20,6 +20,10 @@ import '../assert_dev_env.ts';
  * - **no owner principal** — a grant naming the cell's owner is refused
  *   `cell_grant_principal_is_owner`, with the owner's actor id sent lowercase
  *   or uppercase.
+ * - **a live grantee** — a grant to a missing actor, and to one whose account
+ *   the keeper deleted (a deleted owner's on the cell an admin now manages
+ *   included), is one 404 `actor not found` with no data; a non-manager gets
+ *   the same cell mask for a live actor and a missing one.
  * - **`cell_visibility_manage_only`** — the editor-grant holder can edit
  *   content but flipping `visibility` is 403 (the case the 5-verb CRUD cut
  *   couldn't reach without a grant principal).
@@ -110,6 +114,7 @@ import {
 } from '../../auth/cell_audit_action_specs.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
 import { JSONRPC_INVALID_PARAMS } from '../../http/jsonrpc.ts';
+import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
 import {
 	CELL_RELATION_LIST_LIMIT_DEFAULT,
 	CELL_RELATION_LIST_LIMIT_MAX
@@ -318,6 +323,70 @@ export const describe_cell_relations_cross_tests = (
 					assert.ok(!res.ok, `a grant to the owner must be refused (${actor_id})`);
 					assert.strictEqual(error_reason(res), ERROR_CELL_GRANT_PRINCIPAL_IS_OWNER, actor_id);
 				}
+			}
+		);
+
+		test_if(
+			capabilities.cell_relations,
+			'a grant to a missing or deleted actor is refused 404 actor not found, after the manage mask',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_grant_dead_owner' });
+				const stranger = await fixture.create_account({ username: 'cell_grant_dead_stranger' });
+				const live = await fixture.create_account({ username: 'cell_grant_dead_live' });
+				const gone = await fixture.create_account({ username: 'cell_grant_dead_gone' });
+				const t = fixture.fresh_transport();
+				const owner_h = owner.create_session_headers();
+				const keeper_h = fixture.create_session_headers();
+				const NIL = '00000000-0000-0000-0000-000000000000';
+				const grant = (cell_id: string, actor_id: string, h: Record<string, string>) =>
+					cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_grant_create',
+						{ cell_id, level: 'viewer', principal: { kind: 'actor', actor_id } },
+						h
+					);
+				const delete_account = async (account_id: string) =>
+					assert.ok(
+						(await cross_rpc_call(t, rpc_path, 'account_delete', { account_id }, keeper_h)).ok,
+						'the keeper deletes the account'
+					);
+				const cell = await create_cell(t, rpc_path, owner_h, {
+					kind: 'note',
+					data: {},
+					visibility: 'public'
+				});
+				await delete_account(gone.account.id);
+
+				const missing = await grant(cell, NIL, owner_h);
+				assert.ok(!missing.ok, 'a grant to a missing actor is refused');
+				assert.strictEqual(missing.status, 404);
+				assert.deepStrictEqual(missing.error, {
+					code: JSONRPC_ERROR_CODES.not_found,
+					message: 'actor not found'
+				});
+				const deleted = await grant(cell, gone.actor.id, owner_h);
+				assert.strictEqual(deleted.status, missing.status);
+				assert.deepStrictEqual(deleted.error, missing.error, 'a deleted actor answers alike');
+
+				// a non-manager meets the cell mask first, whatever the actor
+				const masked_live = await grant(cell, live.actor.id, stranger.create_session_headers());
+				const masked_nil = await grant(cell, NIL, stranger.create_session_headers());
+				assert.strictEqual(masked_live.status, 404);
+				assert.strictEqual(error_reason(masked_live), 'cell_not_found');
+				assert.strictEqual(masked_nil.status, masked_live.status);
+				assert.deepStrictEqual(masked_nil.error, masked_live.error);
+
+				// the actor check precedes the owner check: a deleted owner's actor,
+				// on the cell an admin now manages, is a missing actor
+				await delete_account(owner.account.id);
+				const orphan = await grant(cell, owner.actor.id, keeper_h);
+				assert.strictEqual(orphan.status, 404);
+				assert.deepStrictEqual(orphan.error, missing.error);
+
+				const granted = await grant(cell, live.actor.id, keeper_h);
+				expect_output(granted, CellGrantCreateOutput);
 			}
 		);
 

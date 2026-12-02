@@ -176,7 +176,7 @@ export const cell_grant_create_action_spec = {
 	output: CellGrantCreateOutput,
 	async: true,
 	description:
-		'Grant view or edit access on a cell. Manage-tier only (admin / owner) — editor-grant holders cannot manage grants. Idempotent on `(cell_id, principal)`. Owner-as-principal rejected. Actor-shaped principals carry a pre-resolved `actor_id` (callers pick via `actor_search`); no name resolver on this verb.',
+		'Grant view or edit access on a cell. Manage-tier only (admin / owner) — editor-grant holders cannot manage grants. Idempotent on `(cell_id, principal)`. Owner-as-principal rejected, and an actor that is missing or deleted is `not_found`. Actor-shaped principals carry a pre-resolved `actor_id` (callers pick via `actor_search`); no name resolver on this verb.',
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 

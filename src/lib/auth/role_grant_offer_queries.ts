@@ -44,7 +44,7 @@ import { query_audit_log, type AuditLogQueryDeps } from './audit_log_queries.ts'
 import {
 	query_account_lock_for_offer_accept,
 	query_account_lock_for_revoke,
-	query_account_lock_live_many
+	query_account_lock_live_parties
 } from './account_queries.ts';
 import type { AuditLogEvent } from './audit_log_schema.ts';
 import { is_builtin_role, ROLE_ADMIN, ROLE_KEEPER } from './role_schema.ts';
@@ -228,13 +228,14 @@ export class RoleGrantOfferGrantorNotActiveError extends Error {
  * Both parties must be active accounts, checked here so every caller — the
  * spine's handler and a consumer creating offers on its own path — gets the
  * rule. Both account rows are read under `FOR SHARE` before the insert, in one
- * statement in id order (`query_account_lock_live_many`): an account delete
+ * statement in id order (`query_account_lock_live_parties`): an account delete
  * writes its tombstone first, so a delete committed before the read is waited
  * for and seen (the offer is refused), and one after it waits for this
  * transaction to commit and then supersedes the offer with the party's
- * others. Run it inside the caller's transaction, which the lock spans. The
- * self-target check comes first, so an offer to one's own account is refused
- * as that whatever else it names.
+ * others. The actors are read after the lock, so a delete it waited on is seen
+ * there too. Run it inside the caller's transaction, which the lock spans.
+ * The self-target check comes first among the refusals, so an offer to one's
+ * own account is refused as that whatever else it names.
  *
  * A scoped offer takes the scope lock shared before anything else
  * (`query_scope_lock_shared`), so a teardown of the scope
@@ -255,50 +256,32 @@ export const query_role_grant_offer_create = async (
 	input: CreateRoleGrantOfferInput
 ): Promise<RoleGrantOffer> => {
 	if (input.scope_id != null) await query_scope_lock_shared(deps, input.scope_id);
-	// Self-target check resolves the **grantor** actor's account and
-	// compares against to_account_id. This is multi-actor-correct:
-	// a single account may host many actors, and self-target means
-	// "the offering actor's account == the recipient account",
-	// regardless of how many other actors live on either account.
-	// (The earlier shape — "look up an actor on to_account_id, compare
-	// to from_actor_id" — silently picked one actor on a multi-actor
-	// recipient account, missing the self-target case when the picked
-	// actor wasn't the offering one.)
-	const grantor = await deps.db.query_one<{ account_id: Uuid }>(
-		`SELECT account_id FROM actor WHERE id = $1`,
-		[input.from_actor_id]
-	);
-	if (grantor && grantor.account_id === input.to_account_id) {
+	// Both parties' account rows — the recipient by id, the grantor's through
+	// its actor — locked in one statement in id order (the order the
+	// last-admin guard locks its rows in, so the two never wait on each
+	// other), and their actors read under the lock.
+	const parties = await query_account_lock_live_parties(deps, {
+		account_ids: [input.to_account_id],
+		actor_ids: [input.from_actor_id]
+	});
+	// Self-target compares the **grantor** actor's account with
+	// `to_account_id`: on a multi-actor account, "the offering actor's
+	// account is the recipient" holds whichever of its actors offers. An
+	// actor's account never changes, so its liveness doesn't matter here.
+	if (parties.actor_account_id(input.from_actor_id) === input.to_account_id) {
 		throw new RoleGrantOfferSelfTargetError();
 	}
-	// Both parties' account rows, locked in one statement in id order — the
-	// order the last-admin guard locks its rows in, so the two never wait on
-	// each other — then judged recipient first, grantor second.
-	const live = await query_account_lock_live_many(
-		deps,
-		grantor ? [input.to_account_id, grantor.account_id] : [input.to_account_id]
-	);
-	// The recipient: a live account with an active actor (the named one, when
-	// an actor is named).
-	if (!live.has(input.to_account_id)) {
+	// Then recipient first, grantor second. The recipient: a live account
+	// with an active actor (the named one, when an actor is named).
+	const recipient_actor_ids = parties.account_live_actor_ids(input.to_account_id);
+	if (recipient_actor_ids.length === 0) {
 		throw new RoleGrantOfferRecipientNotActiveError();
 	}
-	const recipient_actors = await deps.db.query<{ id: Uuid }>(
-		`SELECT id FROM actor WHERE account_id = $1 AND deleted_at IS NULL`,
-		[input.to_account_id]
-	);
-	if (recipient_actors.length === 0) {
-		throw new RoleGrantOfferRecipientNotActiveError();
-	}
-	if (input.to_actor_id != null && !recipient_actors.some((a) => a.id === input.to_actor_id)) {
+	if (input.to_actor_id != null && !recipient_actor_ids.includes(input.to_actor_id)) {
 		throw new RoleGrantOfferActorAccountMismatchError();
 	}
 	// The grantor: a live actor of a live account.
-	const grantor_actor = await deps.db.query_one<{ id: Uuid }>(
-		`SELECT id FROM actor WHERE id = $1 AND deleted_at IS NULL`,
-		[input.from_actor_id]
-	);
-	if (!grantor || !grantor_actor || !live.has(grantor.account_id)) {
+	if (!parties.actor_is_live(input.from_actor_id)) {
 		throw new RoleGrantOfferGrantorNotActiveError();
 	}
 	const row = await deps.db.query_one<RoleGrantOffer>(

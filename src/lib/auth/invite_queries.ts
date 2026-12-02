@@ -13,7 +13,7 @@ import { assert_row } from '../db/assert_row.ts';
 import { is_pg_unique_violation } from '../db/pg_error.ts';
 import { columns_sql, iso8601_timestamp_expr, qualify_columns } from '../db/sql_columns.ts';
 import type { Invite, CreateInviteInput, InviteWithUsernamesJson } from './invite_schema.ts';
-import { query_account_lock_live_many } from './account_queries.ts';
+import { query_account_lock_live_parties } from './account_queries.ts';
 
 /**
  * The full `invite` column set, named explicitly so a row read fails loud on
@@ -72,7 +72,7 @@ export class InviteIssuerNotActiveError extends Error {
  * on its own path — gets the rule: an invite records no authority, so one
  * minted for an issuer deleted mid-flight would outlive the delete that should
  * have voided it. The issuer's account row is read under `FOR SHARE`
- * (`query_account_lock_live_many`) before the insert: an account delete writes
+ * (`query_account_lock_live_parties`) before the insert: an account delete writes
  * its tombstone first, so a delete that wrote its tombstone before the read is
  * waited for if uncommitted and seen (the invite is refused), and one that
  * reaches the row after it waits for this transaction to
@@ -105,23 +105,10 @@ export const query_create_invite = async (
 	deps: QueryDeps,
 	input: CreateInviteInput
 ): Promise<Invite> => {
-	// An actor's account never changes, so it is read unlocked.
-	const issuer = await deps.db.query_one<{ account_id: Uuid }>(
-		`SELECT account_id FROM actor WHERE id = $1`,
-		[input.created_by]
-	);
-	if (
-		!issuer ||
-		!(await query_account_lock_live_many(deps, [issuer.account_id])).has(issuer.account_id)
-	) {
-		throw new InviteIssuerNotActiveError();
-	}
-	// After the lock, so a delete it waited on is seen.
-	const issuer_actor = await deps.db.query_one<{ id: Uuid }>(
-		`SELECT id FROM actor WHERE id = $1 AND deleted_at IS NULL`,
-		[input.created_by]
-	);
-	if (!issuer_actor) {
+	// The issuer's account row, through its actor, then its actors read under
+	// the lock, so a delete it waited on is seen.
+	const parties = await query_account_lock_live_parties(deps, { actor_ids: [input.created_by] });
+	if (!parties.actor_is_live(input.created_by)) {
 		throw new InviteIssuerNotActiveError();
 	}
 	let row;

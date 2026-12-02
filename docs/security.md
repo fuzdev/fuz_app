@@ -1555,12 +1555,15 @@ cross-backend conformance row (module detail: `src/lib/http/CLAUDE.md`
 **Cell grants can't be minted inert or widened by a hook.** A role-shaped
 `cell_grant` (`{role, scope_id?}`) for an unregistered role is refused
 (`invalid_params` / `cell_grant_unknown_role`), an actor-shaped grant to the
-cell's own owner is refused (`cell_grant_principal_is_owner`), and a grant on
-a contribution whose moderation doesn't admit an audience is refused
-(`forbidden` / `cell_grant_unapproved`, no admin exemption) — each after the
-manage-tier authorization, so a non-manager still gets the 404 mask, not a
-role-registry probe. A consumer's `authorize_grant_create` hook can narrow
-who a manager may share with, never widen it; `authorize_grant_revoke` is
+cell's own owner is refused (`cell_grant_principal_is_owner`), one to an
+actor that is missing or deleted is refused as `not_found` (`actor not
+found`, the same answer for both, so no grant waits to wake on an undelete),
+and a grant on a contribution whose moderation doesn't admit an audience is
+refused (`forbidden` / `cell_grant_unapproved`, no admin exemption) — each
+after the manage-tier authorization, so a non-manager still gets the 404
+mask, not a role-registry or actor probe. A consumer's
+`authorize_grant_create` hook can narrow who a manager may share with, never
+widen it; `authorize_grant_revoke` is
 asked only of a caller who is neither the manager nor the self-revoker, and
 only for a role-shaped grant with a `scope_id`, and its refusal keeps the 404
 mask. The per-verb rules are `src/lib/auth/CLAUDE.md` §Cell layer.
@@ -2385,12 +2388,15 @@ guard).
   delete takes — then the guards again (§Last-admin guard), a
   `self_service_role_set` through `query_account_lock_live` too (refused on a
   removed account as the dead credential), a revoke through its revokee's
-  row (`query_account_lock_for_revoke`), an offer, invite or assign create
-  through `query_account_lock_live_many`
-  (`FOR SHARE`) — `query_role_grant_offer_create` and `query_create_invite`
-  take it themselves (a caller that locks an actor or grant row first takes
-  the account row before it), and `role_grant_assign` takes it on its
-  recipient and its caller, refusing either one removed — and an accept
+  row (`query_account_lock_for_revoke`), an offer, invite, assign or cell
+  grant create through `query_account_lock_live_parties` (`FOR SHARE`, its
+  parties' account rows in one statement, then their actors read under it)
+  — `query_role_grant_offer_create` and `query_create_invite` take it
+  themselves (a caller that locks an actor or grant row first takes the
+  account row before it, `query_account_lock_live_many`),
+  `role_grant_assign` takes it on its recipient and its caller, refusing
+  either one removed, and `cell_grant_create` on an actor grantee's account,
+  refusing a missing or removed actor — and an accept
   through both parties' rows, lower id first
   (`query_account_lock_for_offer_accept`). A purge first takes the advisory
   lock only purges take (`query_account_purge_advisory_lock`, holding no

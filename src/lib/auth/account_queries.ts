@@ -250,14 +250,16 @@ export const query_update_account_password = async (
  * account does not conflict with it, so no write that merely references the
  * account waits on a login. Besides the writers it orders against, it
  * conflicts with `query_account_lock_live` (the token mint, the same
- * strength), the `FOR SHARE` of `query_account_lock_live_many` (an offer,
- * invite or assign create), an offer accept's locks
+ * strength), the `FOR SHARE` of `query_account_lock_live_many` (a write that
+ * knows its account ids) and `query_account_lock_live_parties` (a write naming
+ * parties by actor or account: an offer, invite, assign or cell grant
+ * create), an offer accept's locks
  * (`query_account_lock_for_offer_accept`, the recipient's at this strength, a
  * grantor's shared), and the last-admin guard's `FOR NO KEY UPDATE`. None of
  * those waits on an account row while holding a session row, and once a mint
  * holds the lock it waits on nothing but the session rows its eviction
  * deletes, so no cycle runs through it. Twin of the Rust
- * `fuz_auth::query_account_lock_verified`.
+ * `fuz_auth::account_queries::query_account_lock_verified`.
  *
  * @param deps - query dependencies (must be the mint's transaction)
  * @param id - the account the credential is for
@@ -291,13 +293,14 @@ export const query_account_lock_verified = async (
  * `FOR NO KEY UPDATE` for the token cap, as the login's lock is for the session
  * cap — `query_account_lock_verified` has why, and what it conflicts with; a
  * token mint and a login of one account take turns too. A write that only
- * needs ordering against a delete takes `query_account_lock_live_many`, which
- * lets such writes run together. A delete takes it too, after its last-admin
+ * needs ordering against a delete takes `query_account_lock_live_parties`
+ * (parties named by actor or account) or `query_account_lock_live_many`
+ * (account ids known), which let such writes run together. A delete takes it too, after its last-admin
  * guard and before the guards' second pass (`account_delete` in
  * `admin_actions.ts`): the guard reads whether the target is an admin
  * unlocked. And `self_service_role_set` takes it first, so a toggle is refused
  * on a removed account, or a removal waits for it. Twin of the Rust
- * `fuz_auth::query_account_lock_live`.
+ * `fuz_auth::account_queries::query_account_lock_live`.
  *
  * @param deps - query dependencies (must be the mint's, the delete's, or the toggle's transaction)
  * @param id - the account the credential is for, or the account the delete removes
@@ -356,7 +359,7 @@ export const query_account_purge_advisory_lock = async (deps: QueryDeps): Promis
  * Every revoke of a grant takes it, before it locks the offers it supersedes
  * and before it updates the grant. It keeps those offers from growing: an offer
  * to or from the account takes the row `FOR SHARE`
- * (`query_account_lock_live_many`), so none is made while the revoke runs, and
+ * (`query_account_lock_live_parties`), so none is made while the revoke runs, and
  * an accept by the account takes it `FOR NO KEY UPDATE`
  * (`query_account_lock_for_offer_accept`), so none claims one. And it is the
  * lock an accept of an offer from the revokee is ordered by: the accept reads
@@ -421,11 +424,14 @@ export const query_account_lock_for_purge = async (
 
 /**
  * Lock live account rows in one statement, in id order, for a write that must
- * be ordered against a delete of any of them.
+ * be ordered against a delete of any of them — a write that locks accounts it
+ * already knows by id.
  *
- * An offer locks its two parties (`query_role_grant_offer_create`), an invite
- * its issuer (`query_create_invite`, one id), a `role_grant_assign` its
- * recipient and its caller (`create_role_grant_offer_actions`).
+ * A write that names its parties by actor, or needs their actors read under
+ * the lock, takes `query_account_lock_live_parties` instead, which takes the
+ * same lock: the spine's offer, invite, assign and cell grant creates do. A
+ * caller may also take this one first, over an account a later query of
+ * theirs locks again (`query_create_invite`).
  *
  * `FOR SHARE`: the weakest lock that conflicts with a delete's `UPDATE` of the
  * row, so these writes don't wait on one another. It also waits on a
@@ -443,7 +449,7 @@ export const query_account_lock_for_purge = async (
  * concurrent update could move is not one of them. As with
  * `query_account_lock_live`, a delete committed before the read is waited for
  * and its tombstone seen; one after it waits for the caller's commit. Twin of
- * the Rust `fuz_auth::query_account_lock_live_many`.
+ * the Rust `fuz_auth::account_queries::query_account_lock_live_many`.
  *
  * @param deps - query dependencies (must be the write's transaction)
  * @param ids - the accounts to lock
@@ -461,6 +467,126 @@ export const query_account_lock_live_many = async (
 	return new Set(rows.map((row) => row.id));
 };
 
+/** An actor `query_account_lock_live_parties` read after its lock. */
+export interface LockedPartyActor {
+	id: Uuid;
+	account_id: Uuid;
+	/** The actor is not tombstoned (its account may still be). */
+	live: boolean;
+}
+
+/**
+ * What `query_account_lock_live_parties` locked and read: the live account
+ * rows it holds `FOR SHARE`, and the parties' actors as read after the lock.
+ * Twin of the Rust `fuz_auth::account_queries::LockedParties`.
+ */
+export class LockedParties {
+	/** The ids of the account rows locked: neither deleted nor tombstoned. */
+	readonly live_account_ids: ReadonlySet<Uuid>;
+	/**
+	 * The named actors, whatever their liveness, and every actor of a locked
+	 * account, oldest first.
+	 */
+	readonly actors: ReadonlyArray<LockedPartyActor>;
+
+	constructor(live_account_ids: ReadonlySet<Uuid>, actors: ReadonlyArray<LockedPartyActor>) {
+		this.live_account_ids = live_account_ids;
+		this.actors = actors;
+	}
+
+	/** The account's row is locked: neither deleted nor tombstoned. */
+	account_is_live(account_id: Uuid): boolean {
+		return this.live_account_ids.has(account_id);
+	}
+
+	/** The actor is live and its account's row is locked live. */
+	actor_is_live(actor_id: Uuid): boolean {
+		const actor = this.actors.find((a) => a.id === actor_id);
+		return !!actor && actor.live && this.live_account_ids.has(actor.account_id);
+	}
+
+	/**
+	 * The account a named actor belongs to, live or not — for a binding check
+	 * (an offer's self-target) only, never as a liveness answer.
+	 *
+	 * @returns the account id, or `null` when no such actor exists
+	 */
+	actor_account_id(actor_id: Uuid): Uuid | null {
+		return this.actors.find((a) => a.id === actor_id)?.account_id ?? null;
+	}
+
+	/** The live actors of a live account, oldest first; empty when the account isn't live. */
+	account_live_actor_ids(account_id: Uuid): Array<Uuid> {
+		if (!this.live_account_ids.has(account_id)) return [];
+		return this.actors.filter((a) => a.account_id === account_id && a.live).map((a) => a.id);
+	}
+}
+
+/**
+ * Lock the live account rows of a write's parties — accounts named by id and
+ * the accounts of actors named by id — in one statement in id order, then
+ * read the parties' actors under the lock.
+ *
+ * The lock is `query_account_lock_live_many`'s, which has why it is
+ * `FOR SHARE` and taken in id order: an actor's account is resolved inside
+ * the locking statement, and an actor's account never changes, so the
+ * snapshot that resolution reads under decides nothing. Accounts named twice,
+ * directly or through an actor, are locked once.
+ *
+ * The actors are read in a second statement after the lock: a statement that
+ * waited on a row lock rechecks only the rows it locked, so actor rows read in
+ * it would be the pre-wait snapshot's, while a fresh statement sees the actor
+ * tombstones of a delete it waited on. A named actor is read whatever its
+ * liveness (`LockedParties.actor_account_id`); every actor of every locked
+ * account is read too (`LockedParties.account_live_actor_ids`). No actor row
+ * is locked: actors are tombstoned and restored only under their account's
+ * row lock, which this holds.
+ *
+ * Run it in the write's transaction, before it locks any actor, grant, offer
+ * or cell grant row — the last-admin guard's order
+ * (`query_count_active_accounts_with_global_role_locked`). Both lists empty
+ * runs no statement. Twin of the Rust
+ * `fuz_auth::account_queries::query_account_lock_live_parties`.
+ *
+ * @param deps - query dependencies (must be the write's transaction)
+ * @param input - the accounts and the actors whose accounts to lock
+ * @returns what was locked, and the parties' actors as read after the lock
+ */
+export const query_account_lock_live_parties = async (
+	deps: QueryDeps,
+	input: { account_ids?: ReadonlyArray<Uuid>; actor_ids?: ReadonlyArray<Uuid> }
+): Promise<LockedParties> => {
+	const account_ids = input.account_ids ?? [];
+	const actor_ids = input.actor_ids ?? [];
+	if (account_ids.length === 0 && actor_ids.length === 0) {
+		return new LockedParties(new Set(), []);
+	}
+	// `IN (… UNION ALL …)`, not `OR a.id IN (…)`: the `OR` form defeats the
+	// primary key and scans `account`. The rows are locked as the sort returns
+	// them, in id order.
+	const locked = await deps.db.query<{ id: Uuid }>(
+		`SELECT a.id FROM account a
+		 WHERE a.deleted_at IS NULL
+		   AND a.id IN (SELECT u.id FROM unnest($1::uuid[]) AS u(id)
+		                UNION ALL
+		                SELECT act.account_id FROM actor act WHERE act.id = ANY($2::uuid[]))
+		 ORDER BY a.id
+		 FOR SHARE OF a`,
+		[account_ids, actor_ids]
+	);
+	const live_account_ids = new Set(locked.map((row) => row.id));
+	if (actor_ids.length === 0 && live_account_ids.size === 0) {
+		return new LockedParties(live_account_ids, []);
+	}
+	const actors = await deps.db.query<LockedPartyActor>(
+		`SELECT id, account_id, deleted_at IS NULL AS live FROM actor
+		 WHERE id = ANY($1::uuid[]) OR account_id = ANY($2::uuid[])
+		 ORDER BY created_at, id`,
+		[actor_ids, [...live_account_ids]]
+	);
+	return new LockedParties(live_account_ids, actors);
+};
+
 /**
  * Lock the account rows an offer accept is ordered by, in id order: the
  * recipient's `FOR NO KEY UPDATE`, and — when the offer confers the global
@@ -475,7 +601,7 @@ export const query_account_lock_live_many = async (
  * the recipient waits here or is waited for whole, and never meets the accept
  * at its offers or its actor; with a revoke's `query_account_lock_for_revoke`,
  * so a revoke of the recipient's grant and the accept take turns; and with
- * `query_account_lock_live_many`, so no offer to the recipient is made or
+ * `query_account_lock_live_parties`, so no offer to the recipient is made or
  * refreshed while the accept holds it. Cost: an accept waits behind the
  * recipient's own logins and token mints, which take the same lock.
  *
@@ -492,11 +618,11 @@ export const query_account_lock_live_many = async (
  * Two statements, as the two strengths can't share one locking clause, the
  * lower id first — the order the last-admin guard
  * (`query_count_active_accounts_with_global_role_locked`) and
- * `query_account_lock_live_many` take account rows in — so an accept and a
+ * `query_account_lock_live_parties` take account rows in — so an accept and a
  * guard over an admin recipient and its grantor never wait on each other in
  * opposite orders. Neither is filtered on the grantor's tombstone: the
  * authority read judges it. Twin of the Rust
- * `fuz_auth::query_account_lock_for_offer_accept`.
+ * `fuz_auth::account_queries::query_account_lock_for_offer_accept`.
  *
  * @param deps - query dependencies (must be the accept's transaction)
  * @param recipient_id - the accepting account

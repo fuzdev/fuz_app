@@ -29,7 +29,9 @@
  *   grammar, and a `cell_list` `moderation` filter outside `CellModeration`,
  *   are the reason-less 400 the schema step answers; an unregistered role on
  *   the grammar reaches the handler, which masks a missing cell as 404; an
- *   anonymous caller is the 401 whatever the role, ahead of the input.
+ *   anonymous caller is the 401 whatever the role, ahead of the input. An
+ *   actor principal naming no actor on no cell is the cell's 404: the manage
+ *   gate answers before the live-actor check.
  * - **prototype keys** — an own `__proto__` key in cell `data`, `policy`, or a
  *   clone patch, at any depth, or at the top of `cell_list`'s params, is the
  *   dispatcher's `params_proto_key` refusal (400), ahead of every schema.
@@ -217,6 +219,20 @@ const input_cases: Array<ConformanceCase> = [
 		},
 		expect: { status: 404, error_reason: ERROR_CELL_NOT_FOUND },
 		note: grant_role_note
+	},
+	{
+		name: 'keeper → cell_grant_create, NIL actor, NIL cell → 404 cell_not_found',
+		request: {
+			method: 'cell_grant_create',
+			as: 'keeper',
+			params: {
+				cell_id: NIL_UUID,
+				level: 'viewer',
+				principal: { kind: 'actor', actor_id: NIL_UUID }
+			}
+		},
+		expect: { status: 404, error_reason: ERROR_CELL_NOT_FOUND },
+		note: 'auth/cell_grant_actions.ts `create_cell_grant_actions` — the manage gate answers before the live-actor check, so a missing cell masks a missing actor'
 	},
 	{
 		name: 'anonymous → cell_grant_create with a role off the name grammar → 401',
