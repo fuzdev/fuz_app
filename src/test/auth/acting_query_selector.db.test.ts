@@ -60,6 +60,7 @@ const build_ws_app = (db: Db, account_id: string) => {
 		notification_sender: noop_notification_sender,
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,
+		action_mutation_rate_limiter: null,
 		path: '/api/ws',
 		connection_closer: null,
 		request_tracker: null,

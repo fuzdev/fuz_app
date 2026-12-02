@@ -327,7 +327,8 @@ serve({ fetch: app.fetch, port, websocket: { server: wss } });
 for surface and dispatch. Omit an endpoint's `actions` to serve the sole RPC
 endpoint's (`to_ws_actions`: the protocol actions first, then the RPC list) —
 one action set on both transports. Each endpoint charges the same
-`action_ip_rate_limiter` / `action_account_rate_limiter` as the RPC endpoints,
+`action_ip_rate_limiter` / `action_account_rate_limiter` /
+`action_mutation_rate_limiter` as the RPC endpoints,
 checks the server's `allowed_origins` unless the spec sets a narrower list,
 and takes `required_roles` for a role gate at upgrade time. Its path, like an
 RPC endpoint's, must sit inside `AUTH_MIDDLEWARE_PATH` (`/api/*`) — assembly
@@ -367,8 +368,9 @@ An omitted one is a default instance, one per surface:
 `login_ip_rate_limiter` / `signup_ip_rate_limiter` / `bootstrap_ip_rate_limiter`
 5/15min each (./security.md §Rate Limiting says why they are separate
 buckets), `login_account_rate_limiter` / `signup_account_rate_limiter`
-10/30min each, `action_ip_rate_limiter` 600/15min, and
-`action_account_rate_limiter` 1200/15min. The two `action_*` limiters back the
+10/30min each, `action_ip_rate_limiter` 600/15min,
+`action_account_rate_limiter` 1200/15min, and `action_mutation_rate_limiter`
+2400/15min (the `'mutation'` class, per account). The `action_*` limiters back the
 per-action `rate_limit?` field on `ActionSpec` and are shared by the HTTP RPC
 and WebSocket dispatchers — one budget per action across transports. Under
 `'enforced'`, each explicitly-`null` limiter is a warning in the surface's

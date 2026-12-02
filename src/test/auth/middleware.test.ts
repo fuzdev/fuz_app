@@ -354,7 +354,8 @@ describe('assert_credential_routes_in_auth_scope', () => {
 			actions: [],
 			log,
 			action_ip_rate_limiter: null,
-			action_account_rate_limiter: null
+			action_account_rate_limiter: null,
+			action_mutation_rate_limiter: null
 		});
 		assert.strictEqual(in_scope.length, 2);
 		for (const spec of in_scope) {
@@ -369,7 +370,8 @@ describe('assert_credential_routes_in_auth_scope', () => {
 			actions: [],
 			log,
 			action_ip_rate_limiter: null,
-			action_account_rate_limiter: null
+			action_account_rate_limiter: null,
+			action_mutation_rate_limiter: null
 		});
 		for (const spec of off_api) {
 			assert.throws(

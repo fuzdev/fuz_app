@@ -28,6 +28,7 @@ const setup_test = default_in_process_setup({
 			notification_sender: ctx.deps.notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
+			action_mutation_rate_limiter: null,
 			path: RPC_PATH,
 			actions: create_standard_rpc_actions(ctx.deps),
 			log: ctx.deps.log

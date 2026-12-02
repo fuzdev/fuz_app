@@ -144,7 +144,8 @@ export const cell_field_set_action_spec = {
 	output: CellFieldSetOutput,
 	async: true,
 	description:
-		'Set a named relation `(source.name) → target`. UPSERT on `(source_id, name)`: re-pointing replaces in place. Caller must be able to edit `source` and view `target`; both gate via `can_edit_cell` / `can_view_cell`.'
+		'Set a named relation `(source.name) → target`. UPSERT on `(source_id, name)`: re-pointing replaces in place. Caller must be able to edit `source` and view `target`; both gate via `can_edit_cell` / `can_view_cell`.',
+	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
 export const cell_field_delete_action_spec = {
@@ -157,7 +158,8 @@ export const cell_field_delete_action_spec = {
 	output: CellFieldDeleteOutput,
 	async: true,
 	description:
-		'Delete a named relation. Idempotent — `deleted: false` when no row matched. Caller must be able to edit `source`.'
+		'Delete a named relation. Idempotent — `deleted: false` when no row matched. Caller must be able to edit `source`.',
+	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
 export const cell_field_list_action_spec = {

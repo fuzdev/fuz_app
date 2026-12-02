@@ -188,7 +188,8 @@ export const cell_item_insert_action_spec = {
 	output: CellItemInsertOutput,
 	async: true,
 	description:
-		'Insert a cell as an ordered child at `position` under `parent`. Caller must be able to edit `parent` and view `child`. Returns `cell_item_position_taken` on `(parent_id, position)` unique violation; client refreshes bracket and retries.'
+		'Insert a cell as an ordered child at `position` under `parent`. Caller must be able to edit `parent` and view `child`. Returns `cell_item_position_taken` on `(parent_id, position)` unique violation; client refreshes bracket and retries.',
+	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
 export const cell_item_move_action_spec = {
@@ -201,7 +202,8 @@ export const cell_item_move_action_spec = {
 	output: CellItemMoveOutput,
 	async: true,
 	description:
-		'Move an item within its parent to a new position. Caller must be able to edit `parent`. Returns `cell_item_position_taken` on the new-position unique violation.'
+		'Move an item within its parent to a new position. Caller must be able to edit `parent`. Returns `cell_item_position_taken` on the new-position unique violation.',
+	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
 export const cell_item_delete_action_spec = {
@@ -214,7 +216,8 @@ export const cell_item_delete_action_spec = {
 	output: CellItemDeleteOutput,
 	async: true,
 	description:
-		'Delete the item at `(parent, position)`. Idempotent — `deleted: false` when no row matched. Caller must be able to edit `parent`.'
+		'Delete the item at `(parent, position)`. Idempotent — `deleted: false` when no row matched. Caller must be able to edit `parent`.',
+	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
 export const cell_item_list_action_spec = {

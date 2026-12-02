@@ -102,7 +102,9 @@ export const compile_action_registry = (
 				);
 			}
 			if (
-				(spec.rate_limit === 'account' || spec.rate_limit === 'both') &&
+				(spec.rate_limit === 'account' ||
+					spec.rate_limit === 'both' ||
+					spec.rate_limit === 'mutation') &&
 				spec.auth.account !== 'required'
 			) {
 				throw new Error(

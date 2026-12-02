@@ -45,6 +45,7 @@ describe('password change multi-session invalidation', () => {
 					notification_sender: ctx.deps.notification_sender,
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
+					action_mutation_rate_limiter: null,
 					path: RPC_PATH,
 					actions: create_account_actions({
 						log: ctx.deps.log,

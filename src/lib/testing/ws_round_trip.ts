@@ -484,6 +484,7 @@ export const create_ws_test_harness = (options: CreateWsTestHarnessOptions): WsT
 		// assembled-app tests cover the limiters `create_app_server` threads
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,
+		action_mutation_rate_limiter: null,
 		// the harness's one registry is every socket a handler's notification
 		// can reach
 		notification_sender: registry

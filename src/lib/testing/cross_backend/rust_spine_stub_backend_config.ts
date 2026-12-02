@@ -148,7 +148,7 @@ export interface SpineStubBackendConfigOptions {
 	 */
 	readonly enable_action_rate_limit?: boolean;
 	/**
-	 * Replace both action limiters' `max_attempts`
+	 * Replace every action limiter's `max_attempts` — IP, account and mutation
 	 * (`FUZ_ACTION_RATE_LIMIT_MAX_ATTEMPTS`) so a suite reaches the cap in a few
 	 * calls. Requires `enable_action_rate_limit` — the binary refuses to boot
 	 * otherwise. Mirrors `TsSpineBackendConfigOptions.action_rate_limit_max_attempts`.

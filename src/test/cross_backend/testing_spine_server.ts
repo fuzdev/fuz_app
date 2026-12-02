@@ -56,6 +56,7 @@ import { create_file_bootstrap_token_store } from '#lib/auth/bootstrap_token_sto
 import {
 	RateLimiter,
 	default_action_account_rate_limit,
+	default_action_mutation_rate_limit,
 	default_action_ip_rate_limit,
 	default_login_account_rate_limit,
 	default_login_ip_rate_limit,
@@ -344,9 +345,9 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 		: null;
 
 	// Action rate limiting is OFF by default for the same reason. The security
-	// project's `FUZ_ACTION_RATE_LIMIT_ENABLED=true` builds one IP + one account
-	// limiter (the action defaults' windows, `FUZ_ACTION_RATE_LIMIT_MAX_ATTEMPTS`
-	// replacing both caps) that `create_app_server` threads to the RPC endpoint
+	// project's `FUZ_ACTION_RATE_LIMIT_ENABLED=true` builds the IP, account and
+	// mutation limiters (the action defaults' windows,
+	// `FUZ_ACTION_RATE_LIMIT_MAX_ATTEMPTS` replacing every cap) that `create_app_server` threads to the RPC endpoint
 	// and the WS endpoint alike — one budget per axis across both transports,
 	// which `testing/cross_backend/ws_action_rate_limit.ts` drives. The Rust stub
 	// reads the same two env vars.
@@ -367,6 +368,9 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 		: null;
 	const action_account_rate_limiter = action_rate_limit_enabled
 		? new RateLimiter(with_action_cap(default_action_account_rate_limit))
+		: null;
+	const action_mutation_rate_limiter = action_rate_limit_enabled
+		? new RateLimiter(with_action_cap(default_action_mutation_rate_limit))
 		: null;
 
 	// The timing overrides, unset outside the timing cross project: the audit
@@ -414,6 +418,7 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 		bootstrap_ip_rate_limiter,
 		action_ip_rate_limiter,
 		action_account_rate_limiter,
+		action_mutation_rate_limiter,
 		daemon_token_state: daemon_token_file.state,
 		bootstrap: bootstrap_token_path
 			? {
@@ -516,6 +521,7 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 		bootstrap_ip_rate_limiter?.dispose();
 		action_ip_rate_limiter?.dispose();
 		action_account_rate_limiter?.dispose();
+		action_mutation_rate_limiter?.dispose();
 		return given_up;
 	};
 

@@ -224,7 +224,8 @@ export const account_session_revoke_action_spec = {
 	input: SessionRevokeInput,
 	output: SessionRevokeOutput,
 	async: true,
-	description: 'Revoke a single auth session for the current account (IDOR-guarded).'
+	description: 'Revoke a single auth session for the current account (IDOR-guarded).',
+	rate_limit: 'account'
 } satisfies RequestResponseActionSpec;
 
 // `credential_types: ['session']` — see `docs/security.md` §Credential-channel gating.
@@ -237,7 +238,8 @@ export const account_session_revoke_all_action_spec = {
 	input: SessionRevokeAllInput,
 	output: SessionRevokeAllOutput,
 	async: true,
-	description: 'Revoke every auth session for the current account.'
+	description: 'Revoke every auth session for the current account.',
+	rate_limit: 'account'
 } satisfies RequestResponseActionSpec;
 
 /**
@@ -285,7 +287,8 @@ export const account_token_revoke_action_spec = {
 	input: TokenRevokeInput,
 	output: TokenRevokeOutput,
 	async: true,
-	description: 'Revoke an API token for the current account (IDOR-guarded).'
+	description: 'Revoke an API token for the current account (IDOR-guarded).',
+	rate_limit: 'account'
 } satisfies RequestResponseActionSpec;
 
 /**

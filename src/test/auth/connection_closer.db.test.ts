@@ -179,6 +179,7 @@ const make_create_route_specs =
 				notification_sender: ctx.deps.notification_sender,
 				action_ip_rate_limiter: null,
 				action_account_rate_limiter: null,
+				action_mutation_rate_limiter: null,
 				path: RPC_PATH,
 				actions: [
 					...create_account_actions(ctx.deps, { max_tokens: options.max_tokens }),
@@ -869,6 +870,7 @@ describe_db('connection_closer wiring', (get_db) => {
 							notification_sender: ctx.deps.notification_sender,
 							action_ip_rate_limiter: null,
 							action_account_rate_limiter: null,
+							action_mutation_rate_limiter: null,
 							path: RPC_PATH,
 							actions: create_account_actions(ctx.deps),
 							log: ctx.deps.log
@@ -1066,6 +1068,7 @@ describe_db('connection_closer wiring', (get_db) => {
 							notification_sender: ctx.deps.notification_sender,
 							action_ip_rate_limiter: null,
 							action_account_rate_limiter: null,
+							action_mutation_rate_limiter: null,
 							path: RPC_PATH,
 							actions: create_standard_rpc_actions(ctx.deps),
 							log: ctx.deps.log
@@ -1966,6 +1969,7 @@ describe_db('connection_closer wiring', (get_db) => {
 				notification_sender: noop_notification_sender,
 				action_ip_rate_limiter: null,
 				action_account_rate_limiter: null,
+				action_mutation_rate_limiter: null,
 				path: '/ws',
 				app: new Hono(),
 				upgradeWebSocket: stub.upgradeWebSocket,
@@ -2045,6 +2049,7 @@ describe_db('connection_closer wiring', (get_db) => {
 						notification_sender: ctx.deps.notification_sender,
 						action_ip_rate_limiter: null,
 						action_account_rate_limiter: null,
+						action_mutation_rate_limiter: null,
 						path: RPC_PATH,
 						actions: [
 							rpc_action(revoke_unserializable_spec, async (_input, action_ctx) => {

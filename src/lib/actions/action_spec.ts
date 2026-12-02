@@ -89,6 +89,10 @@ export interface ActionSpec {
 	 *   Registration-time error if paired with `auth.account !== 'required'`
 	 *   (no account to key on).
 	 * - `'both'` — both checks run; either can block.
+	 * - `'mutation'` — keyed on the post-auth account id, on the separate
+	 *   mutation limiter (`default_action_mutation_rate_limit`), the budget
+	 *   for an account's content writes. Same registration-time requirement
+	 *   as `'account'`.
 	 *
 	 * Throttle-requests semantics — every invocation records, regardless of
 	 * outcome (different from REST login's throttle-failures, which resets

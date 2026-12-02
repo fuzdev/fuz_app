@@ -13,6 +13,7 @@ import { assert, describe, test, vi } from 'vitest';
 
 import {
 	describe_spine_cross_suites,
+	RATE_LIMIT_CENSUS_TEST_PATH,
 	SPINE_SUITES_SKIPPED_TITLE,
 	SUITE_NAMES,
 	UNEXCLUDABLE_SPINE_SUITES,
@@ -71,8 +72,9 @@ describe('a backend declaring only the shared backdoors', () => {
 			SELF_SKIPPING_BACKDOORS.map(([name, backdoor]) => [
 				`${SPINE_SUITES_SKIPPED_TITLE} > ${skip_line(name, backdoor)}`,
 				'no such backdoor here'
-			])
-		)
+			]).concat([[RATE_LIMIT_CENSUS_TEST_PATH, 'no action manifest backdoor here']])
+		),
+		rate_limit_exemptions: {}
 	} as unknown as SpineCrossSuitesOptions);
 
 	test('skips each suite needing an undeclared backdoor, naming it', (ctx) => {

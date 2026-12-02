@@ -348,7 +348,10 @@ describe('describe_spine_cross_suites option validation', () => {
 	const handle = {
 		config: { capabilities: { testing_backdoors: [] }, env: {} }
 	} as unknown as ReconstructedBootstrappedBackendHandle;
-	const base = { expected_skips: {} } as unknown as SpineCrossSuitesOptions;
+	const base = {
+		expected_skips: {},
+		rate_limit_exemptions: {}
+	} as unknown as SpineCrossSuitesOptions;
 	const call = (options: Partial<SpineCrossSuitesOptions>) => () =>
 		describe_spine_cross_suites(handle, { ...base, ...options });
 
@@ -456,7 +459,10 @@ const HARNESS_ONLY: ReadonlyArray<TestingBackdoorMethod> = [
 ];
 
 describe('describe_spine_cross_suites backdoor declaration', () => {
-	const base = { expected_skips: {} } as unknown as SpineCrossSuitesOptions;
+	const base = {
+		expected_skips: {},
+		rate_limit_exemptions: {}
+	} as unknown as SpineCrossSuitesOptions;
 	const call =
 		(handle: ReconstructedBootstrappedBackendHandle, options: Partial<SpineCrossSuitesOptions>) =>
 		() =>
@@ -603,6 +609,7 @@ describe('describe_spine_cross_suites exclude_cases validation', () => {
 	const call = (options: Partial<SpineCrossSuitesOptions>) => () =>
 		describe_spine_cross_suites(handle, {
 			expected_skips: {},
+			rate_limit_exemptions: {},
 			...options
 		} as SpineCrossSuitesOptions);
 
@@ -660,7 +667,8 @@ describe('describe_spine_cross_suites required options', () => {
 				])
 			),
 			overrides,
-			expected_skips: {}
+			expected_skips: {},
+			rate_limit_exemptions: {}
 		}) as unknown as SpineCrossSuitesOptions;
 
 	test('an override that clears a required option throws, naming suite and key', () => {
@@ -757,7 +765,8 @@ describe('describe_spine_cross_suites unexcludable overrides', () => {
 			describe_spine_cross_suites(h, {
 				exclude: exclude(keep),
 				overrides,
-				expected_skips: {}
+				expected_skips: {},
+				rate_limit_exemptions: {}
 			} as SpineCrossSuitesOptions);
 
 	test('an override changing a probed flag is refused', () => {

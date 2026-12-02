@@ -440,8 +440,8 @@ definition derives the `Retry-After` HTTP header from the body.
 unlike `RouteSpec.rate_limit` (metadata only, with imperative limiter wiring
 in handlers), the action dispatchers (`create_rpc_endpoint` and
 `register_action_ws`) consult the field directly via the shared
-`action_ip_rate_limiter` / `action_account_rate_limiter` deps on
-`AppServerOptions`. One budget per action across both transports
+`action_ip_rate_limiter` / `action_account_rate_limiter` /
+`action_mutation_rate_limiter` deps on `AppServerOptions`. One budget per action across both transports
 (./usage.md §Rate limiters covers defaults and turning them off). Surface
 exposes `rate_limit_key` on `AppSurfaceRpcMethod` for introspection.
 

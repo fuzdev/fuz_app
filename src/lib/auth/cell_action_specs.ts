@@ -691,7 +691,8 @@ export const cell_update_action_spec = {
 	output: CellUpdateOutput,
 	async: true,
 	description:
-		'Update a cell. Per-row `can_edit_cell` (admin / owner / editor-grant). `visibility` writes require the manage tier (admin / owner). `path` writes are admin-only. Stamps `updated_by`.'
+		'Update a cell. Per-row `can_edit_cell` (admin / owner / editor-grant). `visibility` writes require the manage tier (admin / owner). `path` writes are admin-only. Stamps `updated_by`.',
+	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
 export const cell_delete_action_spec = {
@@ -703,7 +704,8 @@ export const cell_delete_action_spec = {
 	input: CellDeleteInput,
 	output: CellDeleteOutput,
 	async: true,
-	description: 'Soft-delete a cell. Per-row `can_edit_cell` (admin / owner / editor-grant).'
+	description: 'Soft-delete a cell. Per-row `can_edit_cell` (admin / owner / editor-grant).',
+	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
 export const cell_list_action_spec = {

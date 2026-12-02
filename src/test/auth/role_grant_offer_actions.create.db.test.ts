@@ -199,6 +199,7 @@ describe_db('role_grant_offer_actions.create', (get_db) => {
 					notification_sender: ctx.deps.notification_sender,
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
+					action_mutation_rate_limiter: null,
 					path: RPC_PATH,
 					actions: create_role_grant_offer_actions(ctx.deps, {
 						authorize: async (auth) => auth.role_grants.some((p) => p.role === ROLE_ADMIN)

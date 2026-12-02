@@ -395,6 +395,8 @@ export interface WsSocketEndpoint {
 	action_ip_rate_limiter: RateLimiter | null;
 	/** Per-account action rate limiter; `null` turns the account check off. */
 	action_account_rate_limiter: RateLimiter | null;
+	/** Per-account mutation rate limiter; `null` turns the mutation check off. */
+	action_mutation_rate_limiter: RateLimiter | null;
 	/** What every handler's `ctx.notification_sender` sends through. */
 	notification_sender: NotificationSender;
 	/** Called when an eager pending effect of a frame's action rejects; `undefined` for none. */
@@ -457,6 +459,7 @@ export const create_ws_socket_events = (
 		on_socket_close,
 		action_ip_rate_limiter,
 		action_account_rate_limiter,
+		action_mutation_rate_limiter,
 		notification_sender,
 		on_effect_error,
 		request_tracker,
@@ -1056,7 +1059,8 @@ export const create_ws_socket_events = (
 					log,
 					notification_sender,
 					action_ip_rate_limiter,
-					action_account_rate_limiter
+					action_account_rate_limiter,
+					action_mutation_rate_limiter
 				}
 			);
 			const { body: frame } = serialize_action_result(id, result, method, log);

@@ -131,6 +131,7 @@ const create_test_app = (
 		token_scope,
 		action_ip_rate_limiter,
 		action_account_rate_limiter,
+		action_mutation_rate_limiter,
 		notification_sender,
 		endpoint_log
 	}: {
@@ -139,6 +140,7 @@ const create_test_app = (
 		token_scope?: TokenScope;
 		action_ip_rate_limiter?: RateLimiter;
 		action_account_rate_limiter?: RateLimiter;
+		action_mutation_rate_limiter?: RateLimiter;
 		notification_sender?: NotificationSender;
 		endpoint_log?: Logger;
 	} = {}
@@ -166,7 +168,8 @@ const create_test_app = (
 		actions,
 		log: endpoint_log ?? log,
 		action_ip_rate_limiter: action_ip_rate_limiter ?? null,
-		action_account_rate_limiter: action_account_rate_limiter ?? null
+		action_account_rate_limiter: action_account_rate_limiter ?? null,
+		action_mutation_rate_limiter: action_mutation_rate_limiter ?? null
 	});
 	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
 		inbound_budget: new InboundBytesBudget()
@@ -180,6 +183,7 @@ describe('create_rpc_endpoint', () => {
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
+			action_mutation_rate_limiter: null,
 			path: '/api/rpc',
 			actions: [{ spec: create_post_spec(), handler: () => ({}) }],
 			log
@@ -196,6 +200,7 @@ describe('create_rpc_endpoint', () => {
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
+			action_mutation_rate_limiter: null,
 			path: '/api/rpc',
 			actions: [{ spec: create_post_spec(), handler: () => ({}) }],
 			log
@@ -213,6 +218,7 @@ describe('create_rpc_endpoint', () => {
 					notification_sender: noop_notification_sender,
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
+					action_mutation_rate_limiter: null,
 					path: '/api/rpc',
 					actions: [
 						{ spec: create_post_spec(), handler: () => ({}) },
@@ -243,6 +249,7 @@ describe('create_rpc_endpoint', () => {
 						notification_sender: noop_notification_sender,
 						action_ip_rate_limiter: null,
 						action_account_rate_limiter: null,
+						action_mutation_rate_limiter: null,
 						path: '/api/rpc',
 						actions: [{ spec, handler: () => undefined }],
 						log
@@ -270,6 +277,7 @@ describe('create_rpc_endpoint', () => {
 					notification_sender: noop_notification_sender,
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
+					action_mutation_rate_limiter: null,
 					path: '/api/rpc',
 					actions: [{ spec, handler: () => ({ ok: true as const }) }],
 					log
@@ -294,6 +302,7 @@ describe('create_rpc_endpoint', () => {
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
+			action_mutation_rate_limiter: null,
 			path: '/api/rpc',
 			actions: [{ spec, handler: () => ({ ok: true as const }) }],
 			log
@@ -306,6 +315,7 @@ describe('create_rpc_endpoint', () => {
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
+			action_mutation_rate_limiter: null,
 			path: '/api/rpc',
 			actions: [
 				{ spec: create_post_spec(), handler: () => ({}) },
@@ -1224,7 +1234,8 @@ describe('GET dispatcher', () => {
 			actions: [],
 			log: new Logger('test', { level: 'off' }),
 			action_ip_rate_limiter: null,
-			action_account_rate_limiter: null
+			action_account_rate_limiter: null,
+			action_mutation_rate_limiter: null
 		});
 		assert.deepStrictEqual(get_spec!.response_headers, { 'Cache-Control': RPC_GET_CACHE_CONTROL });
 		assert.strictEqual(post_spec!.response_headers, undefined);
@@ -1487,6 +1498,7 @@ describe('RPC endpoint in app surface', () => {
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
+			action_mutation_rate_limiter: null,
 			path: '/api/rpc',
 			actions: [
 				{ spec: create_post_spec(), handler: () => ({}) },
@@ -1516,7 +1528,8 @@ describe('RPC endpoint in app surface', () => {
 			actions,
 			log,
 			action_ip_rate_limiter: null,
-			action_account_rate_limiter: null
+			action_account_rate_limiter: null,
+			action_mutation_rate_limiter: null
 		});
 
 		const surface = generate_app_surface({
@@ -1760,6 +1773,7 @@ describe('rate limit', () => {
 					notification_sender: noop_notification_sender,
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
+					action_mutation_rate_limiter: null,
 					path: '/api/rpc',
 					actions: [{ spec: bad_spec, handler: () => ({ ok: true as const }) }],
 					log
@@ -1780,6 +1794,7 @@ describe('rate limit', () => {
 					notification_sender: noop_notification_sender,
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
+					action_mutation_rate_limiter: null,
 					path: '/api/rpc',
 					actions: [{ spec: bad_spec, handler: () => ({ ok: true as const }) }],
 					log
@@ -1806,6 +1821,7 @@ describe('rate limit', () => {
 					notification_sender: noop_notification_sender,
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
+					action_mutation_rate_limiter: null,
 					path: '/api/rpc',
 					actions: [{ spec: bad_spec, handler: () => ({ ok: true as const }) }],
 					log
@@ -1825,6 +1841,7 @@ describe('rate limit', () => {
 				notification_sender: noop_notification_sender,
 				action_ip_rate_limiter: null,
 				action_account_rate_limiter: null,
+				action_mutation_rate_limiter: null,
 				path: '/api/rpc',
 				actions: [{ spec: ok_spec, handler: () => ({ ok: true as const }) }],
 				log
@@ -2066,6 +2083,118 @@ describe('rate limit', () => {
 		}
 	});
 
+	test('registration rejects public + mutation', () => {
+		const bad_spec: RequestResponseActionSpec = {
+			...account_keyed_spec(),
+			auth: { account: 'optional', actor: 'none' },
+			rate_limit: 'mutation'
+		};
+		assert.throws(
+			() =>
+				create_rpc_endpoint({
+					notification_sender: noop_notification_sender,
+					action_ip_rate_limiter: null,
+					action_account_rate_limiter: null,
+					action_mutation_rate_limiter: null,
+					path: '/api/rpc',
+					actions: [{ spec: bad_spec, handler: () => ({ ok: true as const }) }],
+					log
+				}),
+			/rate_limit: 'mutation' but auth\.account !== 'required'/
+		);
+	});
+
+	describe('the mutation class', () => {
+		const mutation_spec = (): RequestResponseActionSpec => ({
+			...account_keyed_spec(),
+			method: 'thing_mutated',
+			rate_limit: 'mutation'
+		});
+		const second_account_context = () => {
+			const base = create_test_context();
+			return {
+				...base,
+				account: { ...base.account, id: 'acc_2' as Uuid, username: 'beta' },
+				actor: create_test_actor({ id: 'act_2', account_id: 'acc_2' })
+			};
+		};
+		const sender =
+			(app: Hono, method = 'thing_mutated') =>
+			() =>
+				app.request(
+					new Request('http://localhost/api/rpc', {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: rpc_request(method, { name: 'a' })
+					})
+				);
+
+		test('a burst under the budget passes, the call past it is shed, per account', async () => {
+			const mutation_limiter = make_limiter(3);
+			const make_app = (auth_context: ReturnType<typeof create_test_context>) =>
+				create_test_app([{ spec: mutation_spec(), handler: () => ({ ok: true as const }) }], {
+					auth_context,
+					credential_type: 'session',
+					action_mutation_rate_limiter: mutation_limiter
+				});
+			const send_a = sender(make_app(create_test_context()));
+			const send_b = sender(make_app(second_account_context()));
+			for (let i = 0; i < 3; i++) {
+				assert.strictEqual((await (await send_a()).json()).result?.ok, true, `call ${i}`);
+			}
+			const shed = await send_a();
+			assert.strictEqual(shed.status, 429);
+			const body = await shed.json();
+			assert.strictEqual(body.error?.code, JSONRPC_ERROR_CODES.rate_limited);
+			assert.strictEqual(typeof body.error?.data?.retry_after, 'number');
+			// another account's budget is its own
+			assert.strictEqual((await (await send_b()).json()).result?.ok, true);
+		});
+
+		test('charges the mutation limiter alone, never the account one', async () => {
+			const account_limiter = make_limiter(1);
+			const mutation_limiter = make_limiter(5);
+			const auth_context = create_test_context();
+			const app = create_test_app(
+				[
+					{ spec: mutation_spec(), handler: () => ({ ok: true as const }) },
+					{ spec: account_keyed_spec(), handler: () => ({ ok: true as const }) }
+				],
+				{
+					auth_context,
+					credential_type: 'session',
+					action_account_rate_limiter: account_limiter,
+					action_mutation_rate_limiter: mutation_limiter
+				}
+			);
+			const send_mutation = sender(app);
+			const send_account = sender(app, 'thing_throttled');
+			for (let i = 0; i < 3; i++) {
+				assert.strictEqual((await (await send_mutation()).json()).result?.ok, true);
+			}
+			// the account budget of 1 is untouched by the mutations
+			assert.strictEqual((await (await send_account()).json()).result?.ok, true);
+			assert.strictEqual((await send_account()).status, 429);
+			// and exhausting it leaves the mutation budget open
+			assert.strictEqual((await (await send_mutation()).json()).result?.ok, true);
+		});
+
+		test('a null mutation limiter turns the check off', async () => {
+			const app = create_test_app(
+				[{ spec: mutation_spec(), handler: () => ({ ok: true as const }) }],
+				{
+					auth_context: create_test_context(),
+					credential_type: 'session',
+					action_account_rate_limiter: make_limiter(1)
+				}
+			);
+			const send = sender(app);
+			for (let i = 0; i < 3; i++) {
+				assert.strictEqual((await (await send()).json()).result?.ok, true);
+			}
+		});
+	});
+
 	test('surface exposes rate_limit_key on RPC method', () => {
 		const actions = [{ spec: account_keyed_spec(), handler: () => ({ ok: true as const }) }];
 		const route_specs = create_rpc_endpoint({
@@ -2074,7 +2203,8 @@ describe('rate limit', () => {
 			actions,
 			log,
 			action_ip_rate_limiter: null,
-			action_account_rate_limiter: null
+			action_account_rate_limiter: null,
+			action_mutation_rate_limiter: null
 		});
 		const surface = generate_app_surface({
 			middleware_specs: [],

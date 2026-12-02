@@ -1248,6 +1248,12 @@ describe_spine_cross_suites(handle, {
 	},
 	// required: `{}` declares this backend owes no gated skip
 	expected_skips: {},
+	// required: your own methods with side effects or callable without an
+	// account that declare no `rate_limit`, each with its reason (the spine's
+	// are inherited)
+	rate_limit_exemptions: {
+		my_job_cancel: 'single-account daemon: the keeper is the only caller'
+	},
 	// the WS upgrade requires admin: the suites' socket accounts hold it, and
 	// revoking it closes the socket
 	ws_required_roles: [ROLE_ADMIN]

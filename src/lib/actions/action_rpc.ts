@@ -82,6 +82,14 @@ export interface CreateRpcEndpointOptions {
 	 */
 	action_account_rate_limiter: RateLimiter | null;
 	/**
+	 * Per-account rate limiter consulted for actions whose spec declares
+	 * `rate_limit: 'mutation'` — the content-write budget, separate from the
+	 * account one. Keyed on `request_context.account.id`. Required, with no
+	 * default: pass `null` to turn the mutation check off. Share one instance
+	 * with the WebSocket action dispatcher.
+	 */
+	action_mutation_rate_limiter: RateLimiter | null;
+	/**
 	 * What every handler's `ctx.notification_sender` sends through. Required,
 	 * with no default, like the limiters: a sender left out would drop every
 	 * notification silently. `create_app_server` passes the backend's
@@ -176,6 +184,7 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 		log,
 		action_ip_rate_limiter,
 		action_account_rate_limiter,
+		action_mutation_rate_limiter,
 		notification_sender
 	} = options;
 
@@ -257,7 +266,8 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 				log,
 				notification_sender,
 				action_ip_rate_limiter,
-				action_account_rate_limiter
+				action_account_rate_limiter,
+				action_mutation_rate_limiter
 			}
 		);
 

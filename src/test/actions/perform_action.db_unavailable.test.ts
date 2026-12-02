@@ -86,7 +86,8 @@ const create_app = (db: Db): Hono => {
 		],
 		log,
 		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null
+		action_account_rate_limiter: null,
+		action_mutation_rate_limiter: null
 	});
 	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
 		inbound_budget: new InboundBytesBudget()

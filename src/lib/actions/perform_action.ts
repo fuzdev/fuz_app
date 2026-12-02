@@ -193,6 +193,11 @@ export interface PerformActionDeps {
 	action_ip_rate_limiter: RateLimiter | null;
 	/** Per-account limiter (shared across transports). `null` disables. */
 	action_account_rate_limiter: RateLimiter | null;
+	/**
+	 * Per-account mutation limiter, the `'mutation'` class's (shared across
+	 * transports). `null` disables.
+	 */
+	action_mutation_rate_limiter: RateLimiter | null;
 }
 
 /**
@@ -237,7 +242,8 @@ export const perform_action = async (
 		log,
 		notification_sender,
 		action_ip_rate_limiter,
-		action_account_rate_limiter
+		action_account_rate_limiter,
+		action_mutation_rate_limiter
 	} = deps;
 	const { spec, handler } = action;
 	const action_auth = spec.auth;
@@ -306,12 +312,16 @@ export const perform_action = async (
 	const rate_limit = spec.rate_limit;
 	if (rate_limit) {
 		const ip_limiter = rate_limit === 'ip' || rate_limit === 'both' ? action_ip_rate_limiter : null;
-		const account_keyed_context =
-			action_account_rate_limiter &&
-			request_context !== null &&
-			(rate_limit === 'account' || rate_limit === 'both')
-				? request_context
-				: null;
+		// the account-keyed limiter the class charges: `'mutation'` has its own
+		const account_limiter =
+			request_context === null
+				? null
+				: rate_limit === 'account' || rate_limit === 'both'
+					? action_account_rate_limiter
+					: rate_limit === 'mutation'
+						? action_mutation_rate_limiter
+						: null;
+		const account_key = request_context?.account.id ?? '';
 		// keyed by the address's rate-limit key (an IPv6 client's /64); the
 		// audit trail keeps `client_ip` whole
 		const ip_key = ip_limiter ? rate_limit_ip_key(client_ip) : '';
@@ -319,14 +329,12 @@ export const perform_action = async (
 			const result = ip_limiter.check(ip_key);
 			if (!result.allowed) return rate_limited_result(result.retry_after);
 		}
-		if (account_keyed_context) {
-			const result = action_account_rate_limiter!.check(account_keyed_context.account.id);
+		if (account_limiter) {
+			const result = account_limiter.check(account_key);
 			if (!result.allowed) return rate_limited_result(result.retry_after);
 		}
 		if (ip_limiter) ip_limiter.record(ip_key);
-		if (account_keyed_context) {
-			action_account_rate_limiter!.record(account_keyed_context.account.id);
-		}
+		if (account_limiter) account_limiter.record(account_key);
 	}
 
 	// step 5: validate params. JSON-RPC 2.0 §4.2 forbids `params: null`;

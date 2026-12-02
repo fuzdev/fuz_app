@@ -67,7 +67,8 @@ const dispatch = async (thrown: (reason: unknown) => unknown) => {
 			log,
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
-			action_account_rate_limiter: null
+			action_account_rate_limiter: null,
+			action_mutation_rate_limiter: null
 		}
 	);
 	assert.strictEqual(controller.signal.reason, reason);

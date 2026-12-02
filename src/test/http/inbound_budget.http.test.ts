@@ -69,7 +69,8 @@ const create_app = (
 		],
 		log,
 		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null
+		action_account_rate_limiter: null,
+		action_mutation_rate_limiter: null
 	});
 	const rest = define_route({
 		method: 'POST',

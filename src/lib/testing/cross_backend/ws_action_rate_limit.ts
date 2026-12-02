@@ -4,7 +4,8 @@ import '../assert_dev_env.ts';
  * Cross-backend parity suite for **action rate limiting over a real
  * WebSocket**, and its budget shared with HTTP RPC.
  *
- * An action spec's `rate_limit` class (`'ip'` / `'account'` / `'both'`) is
+ * An action spec's `rate_limit` class (`'ip'` / `'account'` / `'both'` /
+ * `'mutation'`) is
  * charged by the dispatcher on both transports, and a server holds one
  * limiter per axis, so an action's budget is per caller, not per transport.
  * The in-process tests pin that through an assembled app; this suite pins it
@@ -33,6 +34,12 @@ import '../assert_dev_env.ts';
  *   split between the two transports exhaust one budget, and a budget split
  *   between `cell_create` and `account_token_create` is one bucket.
  *
+ * - **the mutation budget is its own** — `cell_update` (`rate_limit:
+ *   'mutation'` on both spines) with malformed params: calls split between
+ *   HTTP RPC and WS exhaust the account's mutation budget, the call past it is
+ *   refused on both, and an `'account'`-classed `cell_create` on the same
+ *   account still answers under its cap.
+ *
  * - **the throttle precedes the dispatcher's own params checks** —
  *   `account_token_create` with a malformed `acting` selector, which each
  *   spine refuses in its dispatcher (TS's input schema, Rust's
@@ -52,7 +59,7 @@ import '../assert_dev_env.ts';
  * also on in this project; nothing here logs in.
  *
  * Cross-process only: the composition under test is the spawned binary's
- * (`create_app_server` threading one limiter pair to both mounts on TS; the
+ * (`create_app_server` threading one limiter per axis to both mounts on TS; the
  * stub's dispatcher states on Rust).
  *
  * @module
@@ -99,6 +106,13 @@ const ACCOUNT_LIMITED_BAD_ACTING = { acting: 'not-a-uuid' };
  */
 const DISPATCHER_ACCOUNT_LIMITED_METHOD = 'cell_create';
 
+/**
+ * A `mutation`-classed action on both spines' RPC and WS mounts, actor-grain
+ * like `cell_create`; the same unknown-key params are refused after the
+ * throttle.
+ */
+const MUTATION_LIMITED_METHOD = 'cell_update';
+
 /** The `ip`-classed public protocol action on both spines. */
 const IP_LIMITED_METHOD = 'peer/ping';
 /** Wrong-typed `nonce` — refused by both spines' params decode, after the throttle. */
@@ -130,7 +144,7 @@ export interface WsActionRateLimitCrossTestOptions extends WsEndpointTarget {
 	/** JSON-RPC endpoint path. Default `/api/rpc` (the spine convention). */
 	readonly rpc_path?: string;
 	/**
-	 * The `max_attempts` both action limiters were started with
+	 * The `max_attempts` every action limiter was started with
 	 * (`action_rate_limit_max_attempts` on the backend config). At least 2 —
 	 * the shared-bucket case splits the budget across the two transports.
 	 */
@@ -155,7 +169,7 @@ const outcome_from_frame = (
 
 /**
  * Register the action rate-limit suite: the account axis over WS, one account
- * bucket across HTTP RPC and WS, the per-IP axis keyed by `X-Forwarded-For`
+ * bucket across HTTP RPC and WS, the separate mutation budget, the per-IP axis keyed by `X-Forwarded-For`
  * across both transports, and the account axis at the RPC and WS dispatchers.
  */
 export const describe_ws_action_rate_limit_cross_tests = (
@@ -398,6 +412,51 @@ export const describe_ws_action_rate_limit_cross_tests = (
 					`HTTP ${method} call past the shared cap`
 				);
 			}
+		});
+
+		test('a mutation-limited action draws its own budget, apart from the account one', async () => {
+			const fixture = await setup_test();
+			const session = fixture.create_session_headers();
+			const http_calls = Math.floor(max_attempts / 2);
+			for (let i = 1; i <= http_calls; i++) {
+				assert_charged_not_limited(
+					await call_http(fixture, MUTATION_LIMITED_METHOD, ACCOUNT_LIMITED_BAD_PARAMS, session),
+					`HTTP mutation call ${i}`
+				);
+			}
+			const ws = await open_ws(fixture);
+			try {
+				for (let i = http_calls + 1; i <= max_attempts; i++) {
+					assert_charged_not_limited(
+						await call_ws(ws, MUTATION_LIMITED_METHOD, ACCOUNT_LIMITED_BAD_PARAMS),
+						`WS mutation call ${i}`
+					);
+				}
+				assert_rate_limited(
+					await call_ws(ws, MUTATION_LIMITED_METHOD, ACCOUNT_LIMITED_BAD_PARAMS),
+					'WS mutation call past the cap'
+				);
+				// the account budget of the same account is untouched
+				assert_charged_not_limited(
+					await call_ws(ws, DISPATCHER_ACCOUNT_LIMITED_METHOD, ACCOUNT_LIMITED_BAD_PARAMS),
+					'WS account-class call after the mutation budget is spent'
+				);
+			} finally {
+				await ws.close();
+			}
+			assert_rate_limited(
+				await call_http(fixture, MUTATION_LIMITED_METHOD, ACCOUNT_LIMITED_BAD_PARAMS, session),
+				'HTTP mutation call past the cap'
+			);
+			assert_charged_not_limited(
+				await call_http(
+					fixture,
+					DISPATCHER_ACCOUNT_LIMITED_METHOD,
+					ACCOUNT_LIMITED_BAD_PARAMS,
+					session
+				),
+				'HTTP account-class call after the mutation budget is spent'
+			);
 		});
 
 		test('an IP-limited action is keyed by the forwarded client IP on both transports', async () => {

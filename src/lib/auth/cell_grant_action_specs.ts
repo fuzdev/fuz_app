@@ -176,7 +176,8 @@ export const cell_grant_create_action_spec = {
 	output: CellGrantCreateOutput,
 	async: true,
 	description:
-		'Grant view or edit access on a cell. Manage-tier only (admin / owner) — editor-grant holders cannot manage grants. Idempotent on `(cell_id, principal)`. Owner-as-principal rejected. Actor-shaped principals carry a pre-resolved `actor_id` (callers pick via `actor_search`); no name resolver on this verb.'
+		'Grant view or edit access on a cell. Manage-tier only (admin / owner) — editor-grant holders cannot manage grants. Idempotent on `(cell_id, principal)`. Owner-as-principal rejected. Actor-shaped principals carry a pre-resolved `actor_id` (callers pick via `actor_search`); no name resolver on this verb.',
+	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
 export const cell_grant_revoke_action_spec = {
@@ -189,7 +190,8 @@ export const cell_grant_revoke_action_spec = {
 	output: CellGrantRevokeOutput,
 	async: true,
 	description:
-		'Revoke a grant. Manage-tier only (admin / owner), plus self for actor-shaped grants ("leave shared cell"), plus the steward of a scoped role-shaped grant\'s scope when the consumer mounts a revoke authorizer. Returns `still_admitted` so the UI can tell the recipient whether other admit paths remain.'
+		'Revoke a grant. Manage-tier only (admin / owner), plus self for actor-shaped grants ("leave shared cell"), plus the steward of a scoped role-shaped grant\'s scope when the consumer mounts a revoke authorizer. Returns `still_admitted` so the UI can tell the recipient whether other admit paths remain.',
+	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
 export const cell_grant_list_action_spec = {

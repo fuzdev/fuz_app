@@ -19,6 +19,8 @@
  * - the supersede notification's `reason` trades `scope_destroyed`, which no
  *   spine sends, for `account_deleted`, and its description names both parties
  * - the offer's `superseded_at` description names every cascade that sets it
+ * - `role_grant_offer_decline` and `role_grant_offer_retract` declare
+ *   `rate_limit: 'account'`, where the captured ones declared none
  *
  * @module
  */
@@ -125,6 +127,15 @@ const with_superseded_at_description = (value: unknown): unknown => {
 const with_declared_moves = (value: unknown): unknown =>
 	with_superseded_at_description(with_timestamp_format(with_strict_scope_kind(value)));
 
+// declared: the decline and retract are account-rate-limited
+const ACCOUNT_CLASSED_DECISIONS = ['role_grant_offer_decline', 'role_grant_offer_retract'];
+const with_decision_rate_limit = (entries: unknown): unknown =>
+	(entries as Array<Record<string, any>>).map((entry) => {
+		if (!ACCOUNT_CLASSED_DECISIONS.includes(entry.name)) return entry;
+		assert.strictEqual(entry.rate_limit_key, null, entry.name);
+		return { ...entry, rate_limit_key: 'account' };
+	});
+
 // the method the revokee's notification had in the capture, the admin action's
 const HEAD_REVOKE_NOTIFICATION_METHOD = 'role_grant_revoke';
 
@@ -193,7 +204,10 @@ describe('role_grant_offer surface', () => {
 	});
 
 	test('the RPC entries are the captured ones but for the declared moves', () => {
-		assert.deepStrictEqual(surface.rpc_endpoints[0]!.methods, with_declared_moves(head.rpc));
+		assert.deepStrictEqual(
+			surface.rpc_endpoints[0]!.methods,
+			with_decision_rate_limit(with_declared_moves(head.rpc))
+		);
 	});
 
 	test('the events are the captured ones but for the declared moves', () => {
@@ -216,7 +230,7 @@ describe('role_grant_offer surface', () => {
 		const protocol = protocol_actions.length;
 		assert.deepStrictEqual(
 			methods.slice(protocol, protocol + METHODS.size),
-			with_declared_moves(head.ws)
+			with_decision_rate_limit(with_declared_moves(head.ws))
 		);
 		const notifications = methods.slice(protocol + METHODS.size);
 		// every notification, `role_grant_revoked` among them

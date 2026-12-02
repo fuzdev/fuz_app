@@ -83,6 +83,8 @@ const SPINE_UNCOVERED_ERRORS: Array<string> = [
 describe_spine_cross_suites(handle, {
 	...create_spine_cross_suites_options(),
 	expected_skips,
+	// the spine's own exemptions are inherited (`SPINE_RATE_LIMIT_EXEMPTIONS`)
+	rate_limit_exemptions: {},
 	// exactly what `standard_auth` leaves uncovered on every spine, so a
 	// dropped record or one covered code swapped for another fails; a code the
 	// suite comes to cover leaves this list, and a newly declared one is driven

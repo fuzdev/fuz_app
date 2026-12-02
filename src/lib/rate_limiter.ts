@@ -38,8 +38,14 @@ import { PERIODIC_INTERVAL_MS_MAX } from './periodic.ts';
  *   when the account exists, the submitted identifier otherwise. On RPC actions
  *   (post-auth) the key is the account id, on a separate limiter.
  * - `'both'` — both keys.
+ * - `'mutation'` — RPC actions only: per-account, on a third limiter of its
+ *   own (`default_action_mutation_rate_limit`), so a high-rate write path
+ *   (a map pin dragged at a few calls a second) neither pinches nor is
+ *   pinched by the `'account'` budget. Only the action dispatcher charges
+ *   it; a route spec's `rate_limit` is metadata, and its handler wires its
+ *   own limiter.
  */
-export const RateLimitKey = one_of(['ip', 'account', 'both']);
+export const RateLimitKey = one_of(['ip', 'account', 'both', 'mutation']);
 export type RateLimitKey = Infer<typeof RateLimitKey>;
 
 /**
@@ -138,6 +144,20 @@ export const default_action_ip_rate_limit: RateLimiterOptions = {
  */
 export const default_action_account_rate_limit: RateLimiterOptions = {
 	max_attempts: 1200,
+	window_ms: 15 * 60_000,
+	cleanup_interval_ms: 5 * 60_000,
+	max_keys: DEFAULT_RATE_LIMITER_MAX_KEYS
+};
+
+/**
+ * Default options for the per-account mutation budget — the limiter the
+ * `'mutation'` class charges: 2400 attempts per 15 minutes. Shared by the
+ * HTTP RPC and WebSocket action dispatchers. Sized for interactive writes
+ * (a dragged map pin is ~3 calls a second) while bounding the rows and
+ * audit entries one account can write. The Rust spine's default matches.
+ */
+export const default_action_mutation_rate_limit: RateLimiterOptions = {
+	max_attempts: 2400,
 	window_ms: 15 * 60_000,
 	cleanup_interval_ms: 5 * 60_000,
 	max_keys: DEFAULT_RATE_LIMITER_MAX_KEYS

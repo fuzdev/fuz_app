@@ -54,6 +54,12 @@ export interface AppServerContext {
 	 */
 	action_account_rate_limiter: RateLimiter | null;
 	/**
+	 * Per-account mutation rate limiter — the `'mutation'` class's budget,
+	 * keyed on the authenticated account's id and shared across HTTP RPC + WS.
+	 * `null` when disabled.
+	 */
+	action_mutation_rate_limiter: RateLimiter | null;
+	/**
 	 * Factory-managed audit log SSE. Non-null when the `audit_log_sse`
 	 * option was passed to `create_app_server`, `null` when omitted.
 	 * Use `require_audit_sse(ctx)` to assert the invariant.

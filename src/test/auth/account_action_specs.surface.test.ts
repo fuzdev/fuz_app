@@ -11,6 +11,8 @@
  *   and the `iso_datetime` `pattern` (an `anyOf` with `null` where nullable)
  * - an `account_token_list` row's `id` is an `ApiTokenId`, gaining its
  *   `pattern`
+ * - the session and token revokes declare `rate_limit: 'account'`, where the
+ *   captured ones declared none
  *
  * The diagnostics are the capture's.
  *
@@ -85,8 +87,24 @@ const with_token_id_pattern = (entry: Record<string, any>): Record<string, any> 
 	return { ...entry, output_schema: { ...output, properties: { ...output.properties, tokens } } };
 };
 
+// declared: the revokes are account-rate-limited
+const ACCOUNT_CLASSED_REVOKES = [
+	'account_session_revoke',
+	'account_session_revoke_all',
+	'account_token_revoke'
+];
+const with_revoke_rate_limit = (entry: Record<string, any>): Record<string, any> => {
+	if (!ACCOUNT_CLASSED_REVOKES.includes(entry.name)) return entry;
+	assert.strictEqual(entry.rate_limit_key, null, entry.name);
+	return { ...entry, rate_limit_key: 'account' };
+};
+
 const expected_entries = (head: Array<Record<string, any>>): unknown =>
-	head.map(with_integer_count).map(with_token_timestamps).map(with_token_id_pattern);
+	head
+		.map(with_integer_count)
+		.map(with_token_timestamps)
+		.map(with_token_id_pattern)
+		.map(with_revoke_rate_limit);
 
 describe('account surface', () => {
 	const head: SurfaceCapture = JSON.parse(readFileSync(FIXTURE_PATH, 'utf8'));

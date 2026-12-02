@@ -298,6 +298,13 @@ export interface RegisterActionWsOptions {
 	 */
 	action_account_rate_limiter: RateLimiter | null;
 	/**
+	 * Per-account rate limiter consulted for actions whose spec declares
+	 * `rate_limit: 'mutation'`. Keyed on `request_context.account.id`.
+	 * Required, with no default: pass `null` to turn the mutation check off.
+	 * Share one instance with the HTTP RPC dispatcher.
+	 */
+	action_mutation_rate_limiter: RateLimiter | null;
+	/**
 	 * What every handler's `ctx.notification_sender` sends through — the
 	 * backend's (`AppDeps.notification_sender`), the one `create_app_server`
 	 * passes, so a frame's action notifies sockets on every registry the
@@ -430,6 +437,7 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 		on_socket_close,
 		action_ip_rate_limiter,
 		action_account_rate_limiter,
+		action_mutation_rate_limiter,
 		notification_sender,
 		on_effect_error,
 		request_tracker,
@@ -504,6 +512,7 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 		on_socket_close,
 		action_ip_rate_limiter,
 		action_account_rate_limiter,
+		action_mutation_rate_limiter,
 		notification_sender,
 		on_effect_error,
 		request_tracker,

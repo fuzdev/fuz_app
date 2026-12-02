@@ -23,6 +23,7 @@ import {
 	RateLimiter,
 	create_rate_limiter,
 	default_action_account_rate_limit,
+	default_action_mutation_rate_limit,
 	default_action_ip_rate_limit,
 	default_login_account_rate_limit,
 	default_login_ip_rate_limit,
@@ -75,7 +76,8 @@ describe('resolve_rate_limiters', () => {
 			login_account_rate_limiter: default_login_account_rate_limit,
 			signup_account_rate_limiter: default_login_account_rate_limit,
 			action_ip_rate_limiter: default_action_ip_rate_limit,
-			action_account_rate_limiter: default_action_account_rate_limit
+			action_account_rate_limiter: default_action_account_rate_limit,
+			action_mutation_rate_limiter: default_action_mutation_rate_limit
 		};
 		const { limiters } = resolve({ rate_limiters: 'enforced' });
 		for (const key of APP_SERVER_RATE_LIMITER_KEYS) {

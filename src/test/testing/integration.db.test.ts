@@ -264,7 +264,7 @@ describe('create_test_app', () => {
 		await test_app.cleanup();
 	});
 
-	/** The seven limiter fields of `AppServerContext`. */
+	/** The limiter fields of `AppServerContext`. */
 	const LIMITER_NAMES = [
 		'login_ip_rate_limiter',
 		'signup_ip_rate_limiter',
@@ -272,7 +272,8 @@ describe('create_test_app', () => {
 		'login_account_rate_limiter',
 		'signup_account_rate_limiter',
 		'action_ip_rate_limiter',
-		'action_account_rate_limiter'
+		'action_account_rate_limiter',
+		'action_mutation_rate_limiter'
 	] as const;
 
 	test('disables every rate limiter, the action limiters included', async () => {

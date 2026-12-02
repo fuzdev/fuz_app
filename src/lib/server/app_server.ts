@@ -28,6 +28,7 @@ import {
 	default_login_ip_rate_limit,
 	default_login_account_rate_limit,
 	default_action_account_rate_limit,
+	default_action_mutation_rate_limit,
 	default_action_ip_rate_limit,
 	type RateLimiterMode,
 	type RateLimiterOptions
@@ -277,6 +278,19 @@ export interface AppServerOptions {
 	 */
 	action_account_rate_limiter?: RateLimiter | null;
 	/**
+	 * Per-account mutation rate limiter for the action dispatchers (HTTP RPC +
+	 * WebSocket). Consulted for actions whose spec declares
+	 * `rate_limit: 'mutation'` — the content writes (cell updates, deletes,
+	 * grants, fields, items) — on a budget of its own, so a high-rate write
+	 * path and the `'account'` class don't pinch each other. Keyed on the
+	 * authenticated account's id. Omit or `undefined` for the mode's default
+	 * (2400 attempts per 15 minutes under `rate_limiters: 'enforced'`). Pass
+	 * `null` to explicitly disable.
+	 * Threaded into every endpoint mounted from `rpc_endpoints` and
+	 * `ws_endpoints`; also available on `AppServerContext`.
+	 */
+	action_mutation_rate_limiter?: RateLimiter | null;
+	/**
 	 * Maximum allowed request body size in bytes, a safe integer `0` or more
 	 * (anything else throws at assembly). Omit or `undefined` to use the
 	 * default (1 MiB). Pass `null` to explicitly disable body size limiting,
@@ -459,7 +473,8 @@ export interface AppServerOptions {
 	 * `rpc_endpoints`), the server's `allowed_origins` unless the spec
 	 * narrows them (a spec's own list gets the same wildcard check,
 	 * `allow_origin_wildcards`), and the same `action_ip_rate_limiter` /
-	 * `action_account_rate_limiter` instances the RPC endpoints charge — one
+	 * `action_account_rate_limiter` / `action_mutation_rate_limiter` instances
+	 * the RPC endpoints charge — one
 	 * budget per action across both transports. The upgrade routes register
 	 * after the route specs and before `post_route_middleware` and
 	 * `static_serving`, so neither runs ahead of an upgrade.
@@ -686,6 +701,10 @@ const rate_limiter_slots = {
 	action_account_rate_limiter: {
 		label: 'action account',
 		defaults: default_action_account_rate_limit
+	},
+	action_mutation_rate_limiter: {
+		label: 'action mutation',
+		defaults: default_action_mutation_rate_limit
 	}
 } as const satisfies Record<string, { label: string; defaults: RateLimiterOptions }>;
 
@@ -1009,8 +1028,12 @@ const assemble_app_server = async (
 	for (const limiter of built_rate_limiters) {
 		releases.push(() => limiter.dispose());
 	}
-	const { bootstrap_ip_rate_limiter, action_ip_rate_limiter, action_account_rate_limiter } =
-		rate_limiters;
+	const {
+		bootstrap_ip_rate_limiter,
+		action_ip_rate_limiter,
+		action_account_rate_limiter,
+		action_mutation_rate_limiter
+	} = rate_limiters;
 
 	// Factory-managed audit SSE — registers a listener on the bound emitter
 	// so SSE fan-out runs alongside the consumer's `on_audit_event`
@@ -1353,6 +1376,7 @@ const assemble_app_server = async (
 				required_roles: endpoint.required_roles,
 				action_ip_rate_limiter,
 				action_account_rate_limiter,
+				action_mutation_rate_limiter,
 				notification_sender: deps.notification_sender,
 				on_effect_error,
 				request_tracker

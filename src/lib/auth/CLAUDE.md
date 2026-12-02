@@ -398,9 +398,12 @@ a mounting surface; protocol specs excluded.
   chose): ../../../docs/security.md §Credential-channel gating. The
   self-service credential-lifecycle and password events record
   `credential_type` in their metadata.
-- **Rate limits.** Admin specs and the spam-prone surfaces declare
-  `rate_limit: 'account'`, which records every invocation whatever its
-  outcome (`default_action_account_rate_limit`, keyed per account).
+- **Rate limits.** Admin specs, the spam-prone surfaces and the session and
+  token revokes and offer decline / retract declare `rate_limit: 'account'`,
+  which records every invocation whatever its outcome
+  (`default_action_account_rate_limit`, keyed per account). The cell writes
+  (`cell_update`, `cell_delete`, grants, fields, items) declare `'mutation'`,
+  a per-account budget of its own (`default_action_mutation_rate_limit`).
 
 ### Admin actions
 

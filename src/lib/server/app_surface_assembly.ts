@@ -145,6 +145,7 @@ export const assemble_app_surface = (options: AssembleAppSurfaceOptions): AppSur
 					log: context.deps.log,
 					action_ip_rate_limiter: context.action_ip_rate_limiter,
 					action_account_rate_limiter: context.action_account_rate_limiter,
+					action_mutation_rate_limiter: context.action_mutation_rate_limiter,
 					notification_sender: context.deps.notification_sender
 				})
 			);

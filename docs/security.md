@@ -1102,10 +1102,11 @@ WebSocket suite holds both spines to the reply-then-close order.
 
 In-memory sliding window. Applied to login, bootstrap, password change, and
 signup — the password-bearing surfaces. Every RPC and WebSocket action whose
-spec declares `rate_limit` is also charged to the per-IP or per-account action
-limiter, or both (`rate_limiter.ts`, `default_action_ip_rate_limit` and
-`default_action_account_rate_limit`). **Bearer auth carries no rate limiter**
-(see below).
+spec declares `rate_limit` is also charged to the action limiter its class
+names — per IP, per account, both, or the per-account mutation limiter
+(`rate_limiter.ts`, `default_action_ip_rate_limit`,
+`default_action_account_rate_limit` and `default_action_mutation_rate_limit`).
+**Bearer auth carries no rate limiter** (see below).
 
 - Login IP rate limiter (5 attempts / 15 min) — Per resolved client IP, shared by login + password change (the same instance, mirroring the Rust spine's `login_ip_rate_limiter`)
 - Signup IP rate limiter (5 attempts / 15 min) — Per resolved client IP, signup only
@@ -1113,8 +1114,26 @@ limiter, or both (`rate_limiter.ts`, `default_action_ip_rate_limit` and
 - Login account rate limiter (10 attempts / 30 min) — Per `account.id` when the account exists, per normalized submitted identifier otherwise. Per `account.id` on password change.
 - Signup account rate limiter (10 attempts / 30 min) — Per submitted username (lowercased), signup only
 
-**An IPv6 client is keyed by its `/64`.** Every IP-keyed limiter — these three
-and the action dispatcher's — buckets by `rate_limit_ip_key`
+**Every action spec declaring side effects, or callable without an account
+(`auth.account` `'none'` or `'optional'`), declares a class.** The room verbs
+are outside it: they are `side_effects: false` with a required account, and
+`room_join`, `room_send` and `room_state_set` charge the per-connection room
+limiter (`DEFAULT_ROOM_RATE_LIMIT`) instead. The `'mutation'`
+class charges a third, per-account limiter (`default_action_mutation_rate_limit`,
+2400 / 15 min) — the budget for content writes: `cell_update`, `cell_delete`,
+the grant, field and item verbs. It is separate from the account budget so an
+interactive write path (a dragged map pin is a few calls a second) neither
+exhausts nor is exhausted by the `'account'` class, which the session and token
+revokes and the offer decline and retract carry. The rate census
+(`testing/cross_backend/rate_limit_census.ts`) holds a backend to it: every
+method declaring side effects or callable without an account carries a class or
+an exemption with its reason, and `describe_spine_cross_suites` runs it over the
+backend's live action manifest (its `rate_limit_exemptions` option, beside the
+spine's own `SPINE_RATE_LIMIT_EXEMPTIONS`). The `_testing_*` backdoors are out
+of its scope.
+
+**An IPv6 client is keyed by its `/64`.** Every IP-keyed limiter — the three
+listed above and the action dispatcher's — buckets by `rate_limit_ip_key`
 (`http/ip_canonical.ts`): an IPv6 address keys its `/64` network
 (`2001:db8:1:2::/64`), the smallest block a host is commonly handed, so cycling
 through one's own subnet buys no fresh budget; an IPv4 address keys itself.

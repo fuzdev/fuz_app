@@ -75,12 +75,15 @@ Optional fields:
   (codegen, UI form-state matching, docs); no runtime enforcement, drift
   caught per-module by source-scanning unit tests (e.g.
   ../../test/auth/role_grant_offer_actions.error_reasons.test.ts).
-- `rate_limit?: 'ip' | 'account' | 'both'` — opts the action into the
-  dispatcher's per-action rate limit. **Throttle-requests semantics**: every
+- `rate_limit?: 'ip' | 'account' | 'both' | 'mutation'` — opts the action
+  into the dispatcher's per-action rate limit. `'mutation'` is per account on
+  a limiter of its own, the content-write budget; it and `'account'` /
+  `'both'` need `auth.account: 'required'` (`compile_action_registry`). **Throttle-requests semantics**: every
   invocation records regardless of outcome (unlike REST login's
   throttle-failures), ahead of param validation so malformed calls are
   charged too. The limiters are `AppServerOptions.action_ip_rate_limiter` /
-  `action_account_rate_limiter`, threaded into both dispatchers.
+  `action_account_rate_limiter` / `action_mutation_rate_limiter`, threaded into
+  both dispatchers.
 
 Canonical spec shape: module-scope `satisfies` declaration named
 `{method}_action_spec`, preserving the literal `method` type (readers

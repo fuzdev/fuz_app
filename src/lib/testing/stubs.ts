@@ -332,6 +332,7 @@ export const create_stub_app_server_context = (
 		signup_account_rate_limiter: null,
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,
+		action_mutation_rate_limiter: null,
 		audit_sse,
 		inbound_budget: new InboundBytesBudget()
 	};

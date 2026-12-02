@@ -50,13 +50,15 @@ describe_db('account_token_revoke', (get_db) => {
 			db: get_db()
 		});
 
-	test('the assembled surface carries the captured entry', async () => {
+	test('the assembled surface carries the captured entry but for the declared move', async () => {
 		const test_app = await setup();
 		const method = test_app.surface.rpc_endpoints
 			.flatMap((ep) => ep.methods)
 			.find((m) => m.name === account_token_revoke_action_spec.method);
 		assert.ok(method);
-		assert.deepStrictEqual(method, JSON.parse(readFileSync(SURFACE_FIXTURE_PATH, 'utf8')));
+		const captured = JSON.parse(readFileSync(SURFACE_FIXTURE_PATH, 'utf8'));
+		// declared: the revoke is account-rate-limited, where the capture declared none
+		assert.deepStrictEqual(method, { ...captured, rate_limit_key: 'account' });
 	});
 
 	test('revokes a minted token, then answers revoked: false for it', async () => {

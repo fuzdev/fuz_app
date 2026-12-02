@@ -39,6 +39,16 @@ import '../assert_dev_env.ts';
  *   doesn't list and on an entry whose test runs or that names no test, and a
  *   skip is never only a skipped line in the report. An `exclude` entry
  *   declares its suite's skip itself.
+ * - `rate_limit_exemptions` names the backend's own methods that have side
+ *   effects or are callable without an account yet carry no rate class, each
+ *   with its reason.
+ *   Required — `{}` declares none. A closing census test
+ *   (`assert_rate_limit_census`) reads the backend's live action manifest over
+ *   `_testing_action_manifest` and fails on every such method neither classed
+ *   nor exempted, on a stale entry, and on one repeating the spine's inherited
+ *   `SPINE_RATE_LIMIT_EXEMPTIONS`; on a backend not declaring the backdoor it
+ *   is a gated skip, so `expected_skips` must name it
+ *   (`RATE_LIMIT_CENSUS_TEST_PATH`).
  * - `overrides` replaces a suite's derived options, field by field (a shallow
  *   merge over what the handle gives) — a role list the backend's WS upgrade
  *   requires, an `xfail` for a tracked divergence, a narrower capability set.
@@ -130,6 +140,7 @@ import {
 	check_declared_skips,
 	test_skip_gated
 } from './declared_skips.ts';
+import { assert_rate_limit_census, SPINE_RATE_LIMIT_EXEMPTIONS } from './rate_limit_census.ts';
 import {
 	describe_capability_mounts_cross_tests,
 	resolve_capability_mounts_target,
@@ -234,6 +245,7 @@ import {
 	type SessionCookieCodecCrossTestOptions
 } from './session_cookie_codec.ts';
 import {
+	capture_action_manifest,
 	default_cross_process_setup,
 	type CrossProcessSetupOptions,
 	type ReconstructedBootstrappedBackendHandle,
@@ -640,6 +652,15 @@ export interface SpineCrossSuitesOptions {
 	 * skip is declared by its `exclude` entry.
 	 */
 	readonly expected_skips: Readonly<Record<string, string>>;
+	/**
+	 * The backend's own rate-limit exemptions — method → non-empty reason, for
+	 * each method it mounts that has side effects or is callable without an
+	 * account (`auth.account` `'none'` or `'optional'`) yet declares no `rate_limit`; `{}` when it has
+	 * none. The spine's own (`SPINE_RATE_LIMIT_EXEMPTIONS`) are inherited, so
+	 * list only yours. The census test fails on an unclassed method missing
+	 * here and on a stale entry (`rate_limit_census.ts`).
+	 */
+	readonly rate_limit_exemptions: Readonly<Record<string, string>>;
 	/** Per-suite option overrides, a shallow merge over what the handle gives. */
 	readonly overrides?: SuiteOverrides;
 	/** The roles the role-shaped suites use, when the backend lacks the spine's own. */
@@ -1960,17 +1981,27 @@ export interface SpineSuiteRegistration {
 	 * level, isn't wrapped.
 	 */
 	readonly wrap_setup_test?: (setup_test: SetupTest) => SetupTest;
+	/**
+	 * Given, the rate census runs over the backend's live action manifest with
+	 * these exemptions (`describe_spine_cross_suites`' `rate_limit_exemptions`),
+	 * registered after the suites and ahead of the closing skip check.
+	 */
+	readonly rate_limit_exemptions?: Readonly<Record<string, string>>;
 }
 
 /**
  * `register_spine_suites`' options: `describe_spine_cross_suites`' with
  * `expected_skips` optional, since a runner over a subset of the suites
  * (fuz_app's transcript differential) holds the gated skips itself. Given,
- * they are checked as the one call checks them.
+ * they are checked as the one call checks them. It runs no rate census, so
+ * takes no `rate_limit_exemptions`.
  *
  * @internal Used by fuz_app's transcript differential — not stable API.
  */
-export type SpineSuiteRegistrationOptions = Omit<SpineCrossSuitesOptions, 'expected_skips'> & {
+export type SpineSuiteRegistrationOptions = Omit<
+	SpineCrossSuitesOptions,
+	'expected_skips' | 'rate_limit_exemptions'
+> & {
 	readonly expected_skips?: Readonly<Record<string, string>>;
 };
 
@@ -2046,6 +2077,9 @@ export const register_spine_suites = (
 	if (Object.keys(options.exclude_cases ?? {}).length > 0) {
 		register_spine_case_exclusions(options.exclude_cases!, ranges);
 	}
+	if (registration.rate_limit_exemptions !== undefined) {
+		describe_rate_limit_census(handle, registration.rate_limit_exemptions);
+	}
 	if (skipped.length > 0) {
 		describe(SPINE_SUITES_SKIPPED_TITLE, () => {
 			for (const [name, reason] of skipped) test_skip_gated(`${name}: ${reason}`, () => {});
@@ -2106,7 +2140,52 @@ export const describe_spine_cross_suites = (
 			'describe_spine_cross_suites: expected_skips is required — `{}` declares no gated skip'
 		);
 	}
-	register_spine_suites(handle, options, {});
+	const { rate_limit_exemptions, ...registration_options } = options;
+	if ((rate_limit_exemptions as unknown) === undefined) {
+		throw new Error(
+			'describe_spine_cross_suites: rate_limit_exemptions is required — `{}` declares no exemption'
+		);
+	}
+	register_spine_suites(handle, registration_options, { rate_limit_exemptions });
+};
+
+/** The `describe` holding the rate census `describe_spine_cross_suites` registers. */
+export const RATE_LIMIT_CENSUS_TITLE = 'rate limit census';
+
+/** The census test's name. */
+export const RATE_LIMIT_CENSUS_TEST_NAME =
+	'every method with side effects or callable without an account has a rate class or an exemption';
+
+/**
+ * The census test's name path, the `expected_skips` key a backend not
+ * declaring `_testing_action_manifest` owes.
+ */
+export const RATE_LIMIT_CENSUS_TEST_PATH = `${RATE_LIMIT_CENSUS_TITLE} > ${RATE_LIMIT_CENSUS_TEST_NAME}`;
+
+/**
+ * Register the rate census over the backend's live action manifest — a gated
+ * skip on a backend not declaring `_testing_action_manifest`.
+ */
+const describe_rate_limit_census = (
+	handle: ReconstructedBootstrappedBackendHandle,
+	exemptions: Readonly<Record<string, string>>
+): void => {
+	const declared = handle.config.capabilities.testing_backdoors.includes(
+		'_testing_action_manifest'
+	);
+	describe(RATE_LIMIT_CENSUS_TITLE, () => {
+		if (!declared) {
+			test_skip_gated(RATE_LIMIT_CENSUS_TEST_NAME, () => {});
+			return;
+		}
+		test(RATE_LIMIT_CENSUS_TEST_NAME, async () => {
+			const manifest = await capture_action_manifest(handle);
+			assert_rate_limit_census(manifest, {
+				exemptions,
+				inherited_exemptions: SPINE_RATE_LIMIT_EXEMPTIONS
+			});
+		});
+	});
 };
 
 /** The `describe` holding one skipped test per suite the call leaves out. */

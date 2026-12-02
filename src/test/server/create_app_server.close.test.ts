@@ -366,7 +366,8 @@ describe('disabled rate limiter diagnostics', () => {
 			'login account rate limiter explicitly disabled (null)',
 			'signup account rate limiter explicitly disabled (null)',
 			'action IP rate limiter explicitly disabled (null)',
-			'action account rate limiter explicitly disabled (null)'
+			'action account rate limiter explicitly disabled (null)',
+			'action mutation rate limiter explicitly disabled (null)'
 		]);
 		for (const d of server.surface_spec.surface.diagnostics) {
 			if (d.message.includes('rate limiter')) assert.strictEqual(d.category, 'security');

@@ -19,6 +19,7 @@ import {
 import type { ReconstructedBootstrappedBackendHandle } from '#lib/testing/cross_backend/setup.ts';
 import {
 	describe_spine_cross_suites,
+	RATE_LIMIT_CENSUS_TEST_PATH,
 	SPINE_SUITES_SKIPPED_TITLE,
 	SUITE_NAMES,
 	UNEXCLUDABLE_SPINE_SUITES,
@@ -76,7 +77,11 @@ const all_backdoor_skips = Object.fromEntries(
 describe('every backdoor skip declared, the excludes declaring themselves', () => {
 	describe_spine_cross_suites(handle, {
 		exclude,
-		expected_skips: all_backdoor_skips
+		expected_skips: {
+			...all_backdoor_skips,
+			[RATE_LIMIT_CENSUS_TEST_PATH]: 'the backend mounts no action manifest backdoor'
+		},
+		rate_limit_exemptions: {}
 	} as unknown as SpineCrossSuitesOptions);
 
 	test('the skipped suites are gated skips, excludes and backdoor skips alike', (ctx) => {
@@ -92,7 +97,8 @@ describe('a backdoor skip left undeclared', () => {
 		all_backdoor_skips;
 	describe_spine_cross_suites(handle, {
 		exclude,
-		expected_skips: rest
+		expected_skips: rest,
+		rate_limit_exemptions: {}
 	} as unknown as SpineCrossSuitesOptions);
 	const check = TestRunner.getCurrentSuite().tasks.at(-1);
 	assert.ok(check?.type === 'test' && check.name === DECLARED_SKIPS_CHECK_NAME);
@@ -108,10 +114,36 @@ describe('expected_skips is required', () => {
 	});
 });
 
+describe('rate_limit_exemptions is required', () => {
+	test('a call without it throws, so the rate census always runs', () => {
+		assert.throws(
+			() =>
+				describe_spine_cross_suites(handle, {
+					exclude,
+					expected_skips: {}
+				} as unknown as SpineCrossSuitesOptions),
+			/rate_limit_exemptions is required/
+		);
+	});
+});
+
+describe('the rate census on a backend without the manifest backdoor', () => {
+	describe_spine_cross_suites(handle, {
+		exclude,
+		expected_skips: all_backdoor_skips,
+		rate_limit_exemptions: {}
+	} as unknown as SpineCrossSuitesOptions);
+	const check = TestRunner.getCurrentSuite().tasks.at(-1);
+	assert.ok(check?.type === 'test' && check.name === DECLARED_SKIPS_CHECK_NAME);
+	// the census is a gated skip the backend owes a declaration for
+	check.fails = true;
+});
+
 describe('an empty expected_skips still checks', () => {
 	describe_spine_cross_suites(handle, {
 		exclude,
-		expected_skips: {}
+		expected_skips: {},
+		rate_limit_exemptions: {}
 	} as unknown as SpineCrossSuitesOptions);
 	const check = TestRunner.getCurrentSuite().tasks.at(-1);
 	assert.ok(check?.type === 'test' && check.name === DECLARED_SKIPS_CHECK_NAME);

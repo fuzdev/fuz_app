@@ -433,7 +433,8 @@ export const role_grant_offer_decline_action_spec = {
 	output: RoleGrantOfferDeclineOutput,
 	async: true,
 	description: 'Decline an offer. Recipient-only.',
-	error_reasons: [ERROR_ROLE_GRANT_OFFER_NOT_FOUND, ERROR_ROLE_GRANT_OFFER_TERMINAL]
+	error_reasons: [ERROR_ROLE_GRANT_OFFER_NOT_FOUND, ERROR_ROLE_GRANT_OFFER_TERMINAL],
+	rate_limit: 'account'
 } satisfies RequestResponseActionSpec;
 
 export const role_grant_offer_retract_action_spec = {
@@ -446,7 +447,8 @@ export const role_grant_offer_retract_action_spec = {
 	output: RoleGrantOfferRetractOutput,
 	async: true,
 	description: 'Retract an offer. Grantor-only, pre-decision.',
-	error_reasons: [ERROR_ROLE_GRANT_OFFER_NOT_FOUND, ERROR_ROLE_GRANT_OFFER_TERMINAL]
+	error_reasons: [ERROR_ROLE_GRANT_OFFER_NOT_FOUND, ERROR_ROLE_GRANT_OFFER_TERMINAL],
+	rate_limit: 'account'
 } satisfies RequestResponseActionSpec;
 
 export const role_grant_offer_list_action_spec = {

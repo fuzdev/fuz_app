@@ -193,8 +193,8 @@ export const LOGIN_RATE_LIMIT_ENABLED_ENV = 'FUZ_LOGIN_RATE_LIMIT_ENABLED';
 
 /**
  * Env var both spine binaries read to enable their action rate limiters
- * (`'true'` on / unset off) — one per-IP and one per-account limiter, shared by
- * the RPC and WS endpoints. The cross-language contract for the action
+ * (`'true'` on / unset off) — the per-IP, per-account and per-account mutation
+ * limiters, shared by the RPC and WS endpoints. The cross-language contract for the action
  * rate-limit cross suite (`ws_action_rate_limit.ts`); same delivery as
  * `LOGIN_RATE_LIMIT_ENABLED_ENV`. Off, neither spine builds an action
  * limiter.
@@ -202,9 +202,9 @@ export const LOGIN_RATE_LIMIT_ENABLED_ENV = 'FUZ_LOGIN_RATE_LIMIT_ENABLED';
 export const ACTION_RATE_LIMIT_ENABLED_ENV = 'FUZ_ACTION_RATE_LIMIT_ENABLED';
 
 /**
- * Env var replacing both action limiters' `max_attempts` (a positive integer;
+ * Env var replacing every action limiter's `max_attempts` (a positive integer;
  * the windows stay `default_action_ip_rate_limit`'s /
- * `default_action_account_rate_limit`'s). Both spine binaries refuse to boot
+ * `default_action_account_rate_limit`'s / `default_action_mutation_rate_limit`'s). Both spine binaries refuse to boot
  * when it is set without `ACTION_RATE_LIMIT_ENABLED_ENV` or is not a positive
  * integer, so a suite never asserts a throttle the backend didn't build.
  */

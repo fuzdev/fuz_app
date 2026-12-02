@@ -96,7 +96,8 @@ const create_app = (): Hono => {
 			actions: [{ spec: thing_spec, handler: () => ({ ok: true }) }],
 			log,
 			action_ip_rate_limiter: null,
-			action_account_rate_limiter: null
+			action_account_rate_limiter: null,
+			action_mutation_rate_limiter: null
 		}),
 		fuz_auth_guard_resolver,
 		log,

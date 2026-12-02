@@ -58,7 +58,8 @@ const seen_request_client = async (side_effects: boolean): Promise<RequestClient
 			log: new Logger('[perform-action-test]', { level: 'off' }),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
-			action_account_rate_limiter: null
+			action_account_rate_limiter: null,
+			action_mutation_rate_limiter: null
 		}
 	);
 	assert.strictEqual(result.kind, 'ok');

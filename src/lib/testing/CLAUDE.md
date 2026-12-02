@@ -1354,7 +1354,7 @@ suites' shared options minus their in-process-only knobs
 One call that runs every shipped single-backend cross suite against one
 spawned backend: `describe_spine_cross_suites(handle, {surface_source,
 session_cookie_name, rpc_endpoints, live_rpc_endpoints?, roles?, setup?, exclude?,
-exclude_cases?, expected_skips, overrides?, suite_roles?, ws_required_roles?, rpc_success_fixtures?,
+exclude_cases?, expected_skips, rate_limit_exemptions, overrides?, suite_roles?, ws_required_roles?, rpc_success_fixtures?,
 rpc_skip_methods?, rpc_input_overrides?, rpc_max_body_bytes?, ws_max_message_bytes?})`.
 `live_rpc_endpoints` is the backend's whole live mount; given, `rpc_adversarial`
 also walks the methods it keeps off the declared surface. `rpc_input_overrides`
@@ -1429,6 +1429,20 @@ here never reaches it.
   and holds the skips itself. fuz_app's own call keys the
   list by backend name, so a capability flipped by mistake fails rather than
   declaring its own skip.
+- **`rate_limit_exemptions`** — `{[method]: reason}`, required (`{}` declares
+  none): the backend's own methods that have side effects or are callable
+  without an account (`auth.account` `'none'` or `'optional'`) yet declare no
+  `rate_limit`. The call registers the
+  rate census (`rate_limit_census.ts`: `check_rate_limit_census`, the throwing
+  `assert_rate_limit_census`) as `RATE_LIMIT_CENSUS_TEST_PATH`, which captures
+  the live manifest over `_testing_action_manifest` and fails on every
+  unclassed method, a stale or reasonless entry, and an entry repeating the
+  inherited `SPINE_RATE_LIMIT_EXEMPTIONS` (an inherited entry is stale only
+  when its method is mounted and needs none). `_testing_*` methods are out of
+  scope. On a backend not declaring the backdoor the census is a gated skip
+  `expected_skips` must name. fuz_app's own spine mount is held to the spine
+  table in-process (`src/test/testing/cross_backend/rate_limit_census.test.ts`);
+  the Rust spine keeps an identical table.
 - **`overrides`** — `SuiteOverrides`: per suite a `Partial` of its options, or a function of the derived options returning one (`SuiteOverride`), shallow-merged over the derived ones — a role list, an `xfail`, `ws: undefined` to drop optional socket cases. Every option a suite requires must survive the merge non-empty, or the call throws naming suite and key. The unexcludable suites take only what `check_unexcludable_override` allows, so an option added later is refused until classified.
 - **Inputs the handle doesn't carry.** The declared surface is a required
   option. Paths and roles that name the reference spines' mounts (the
@@ -2071,9 +2085,11 @@ spine backend configs, which set `ACTION_RATE_LIMIT_ENABLED_ENV`
 (`FUZ_ACTION_RATE_LIMIT_ENABLED`) and `ACTION_RATE_LIMIT_MAX_ATTEMPTS_ENV`
 (`FUZ_ACTION_RATE_LIMIT_MAX_ATTEMPTS`) from `spine_surface_constants.ts`, beside
 `enable_login_rate_limit` (`LOGIN_RATE_LIMIT_ENABLED_ENV`) and the
-trusted-proxy allowlist the login cases key on. Each spine binary then builds one
-IP and one account action limiter shared by its RPC and WS mounts, and refuses
-to boot on a cap without the flag.
+trusted-proxy allowlist the login cases key on. Each spine binary then builds
+the IP, account and mutation action limiters, each shared by its RPC and WS
+mounts, and refuses to boot on a cap without the flag. The mutation case pins
+the separate budget: `cell_update` shed past its cap while `cell_create`, on the
+account budget, still answers.
 
 Neither suite resets a limiter: each case isolates itself with its own
 forwarded IP or the fresh keeper `_testing_reset` seeds. The IP cases'

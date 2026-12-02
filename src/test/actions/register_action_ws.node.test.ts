@@ -144,6 +144,7 @@ const start_server = async (
 		notification_sender: noop_notification_sender,
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,
+		action_mutation_rate_limiter: null,
 		path: '/ws',
 		connection_closer: null,
 		request_tracker: null,
