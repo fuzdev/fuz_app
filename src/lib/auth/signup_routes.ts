@@ -3,7 +3,10 @@
  *
  * Public endpoint that creates an account. When `open_signup` is disabled
  * (default), a matching unclaimed invite is required. When enabled, anyone
- * can sign up without an invite. Follows the `auth/bootstrap_routes.ts` pattern.
+ * can sign up without an invite. An open read is read again inside the
+ * transaction, so a switch to invite-only made while a signup waits on its
+ * hash governs that signup: it needs an invite. Follows the
+ * `auth/bootstrap_routes.ts` pattern.
  *
  * @module
  */
@@ -246,6 +249,13 @@ export const create_signup_route_specs = (
 					try {
 						result = await transaction_with_post_commit_rollback(route, async (tx_ctx) => {
 							tx_began = true;
+							// The settings were read before the hash, which can wait
+							// on an Argon2 permit: a switch to invite-only committed
+							// since then governs this signup, so an open read is read
+							// again here, and a closed answer takes the invite path.
+							if (open_signup) {
+								({ open_signup } = await query_app_settings_load(tx_ctx));
+							}
 							// Find + claim run inside the same transaction so the
 							// row lock makes them atomic. Concurrent signups for
 							// the same (username, email) tuple block on the lock

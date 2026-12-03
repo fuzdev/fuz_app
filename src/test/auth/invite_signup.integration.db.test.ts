@@ -39,6 +39,8 @@ import {
 import { prefix_route_specs, type RouteSpec } from '#lib/http/route_spec.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
+import { stub_password_deps } from '#lib/testing/app_server.ts';
+import type { Db } from '#lib/db/db.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
@@ -1035,6 +1037,83 @@ describe_db('invite + signup integration', (get_db) => {
 			assert.strictEqual(res.status, 403);
 			const body = await res.json();
 			assert.strictEqual(body.error, ERROR_NO_MATCHING_INVITE);
+		});
+
+		/**
+		 * A switch to invite-only that lands while a signup waits on its hash
+		 * governs that signup: the hash runs after the settings read, so this
+		 * hasher closes signup between the read and the transaction.
+		 */
+		const signup_closed_mid_hash = async (
+			with_invite: boolean
+		): Promise<{ res: Response; db: Db; invite_id: Uuid | null }> => {
+			const db = get_db();
+			let close_on_hash = false;
+			const test_app = await create_test_app({
+				session_cookie_name,
+				create_route_specs,
+				db,
+				password: {
+					...stub_password_deps,
+					hash_password: async (pw) => {
+						if (close_on_hash) {
+							close_on_hash = false;
+							await db.query(`UPDATE app_settings SET open_signup = false WHERE id = 1`);
+						}
+						return stub_password_deps.hash_password(pw);
+					}
+				}
+			});
+			const enable_res = await rpc_call_for_spec({
+				app: test_app.app,
+				path: RPC_PATH,
+				spec: app_settings_update_action_spec,
+				params: { open_signup: true },
+				headers: test_app.create_session_headers()
+			});
+			assert.ok(enable_res.ok);
+			const invite_id = with_invite
+				? (
+						await query_create_invite(
+							{ db },
+							{ username: 'racer', created_by: test_app.backend.actor.id }
+						)
+					).id
+				: null;
+			close_on_hash = true;
+			const res = await json_request(
+				test_app.app,
+				'/api/account/signup',
+				{ username: 'racer', password: 'securepassword123' },
+				create_test_request_headers()
+			);
+			assert.isFalse(close_on_hash, 'the hash closed signup');
+			return { res, db, invite_id };
+		};
+
+		test('signup closed during its hash needs an invite', async () => {
+			const { res, db } = await signup_closed_mid_hash(false);
+			assert.strictEqual(res.status, 403);
+			assert.strictEqual((await res.json()).error, ERROR_NO_MATCHING_INVITE);
+			const account = await db.query_one(`SELECT id FROM account WHERE username = 'racer'`);
+			assert.isUndefined(account, 'no account');
+			// the refusal is recorded as an invite-gated one: no `open_signup` flag
+			const audit = await db.query_one<{ metadata: Record<string, unknown> }>(
+				`SELECT metadata FROM audit_log WHERE event_type = 'signup' AND outcome = 'failure'`
+			);
+			assert.ok(audit, 'a failure row');
+			assert.strictEqual(audit.metadata.reason, 'no_match');
+			assert.notProperty(audit.metadata, 'open_signup');
+		});
+
+		test('signup closed during its hash spends a matching invite', async () => {
+			const { res, db, invite_id } = await signup_closed_mid_hash(true);
+			assert.strictEqual(res.status, 200);
+			const row = await db.query_one<{ claimed_by: string | null }>(
+				`SELECT claimed_by FROM invite WHERE id = $1`,
+				[invite_id]
+			);
+			assert.isNotNull(row?.claimed_by, 'the invite was spent');
 		});
 
 		test('open signup audit log records open_signup metadata', async () => {
