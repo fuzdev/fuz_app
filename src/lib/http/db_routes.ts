@@ -177,6 +177,12 @@ export const NON_BROWSABLE_TABLES: ReadonlyArray<string> = Object.freeze([
  *   role past the keeper and last-admin guards of `role_grant_revoke` and
  *   `account_delete`, and writes none of their audit events, so the
  *   revocation guard closes no live connection. Revoke through those verbs.
+ * - `role_grant_offer` and `invite` — the paths to authority. A row delete
+ *   only narrows access, but it writes no `role_grant_offer_retract` or
+ *   `invite_delete` row and sends the offer's recipient nothing, and deleting
+ *   an accepted offer erases the provenance of the grant it made
+ *   (`role_grant.source_offer_id` goes null). Retract or delete through
+ *   `role_grant_offer_retract` and `invite_delete`.
  * - `schema_version` — the migration tracker. Already refused by the
  *   single-column-primary-key rule (its key is `(namespace, name)`), but that
  *   is incidental: naming it here keeps the protection if the key shape ever
@@ -191,6 +197,8 @@ export const NON_DELETABLE_TABLES: ReadonlyArray<string> = Object.freeze([
 	'app_settings',
 	'actor',
 	'role_grant',
+	'role_grant_offer',
+	'invite',
 	'schema_version'
 ]);
 

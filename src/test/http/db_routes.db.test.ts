@@ -742,6 +742,54 @@ describe('DELETE /tables/:name/rows/:id handler', () => {
 		assert.strictEqual(parseInt(remaining[0]!.grants, 10), 1);
 	});
 
+	test('the paths to authority are refused and survive: role_grant_offer and invite', async () => {
+		// a row delete would write no retract or invite_delete row, and deleting
+		// an accepted offer would null the provenance of the grant it made
+		const [account] = await db.query<{ id: string }>(
+			`INSERT INTO account (username, password_hash) VALUES ('u', 'h') RETURNING id`
+		);
+		const [actor] = await db.query<{ id: string }>(
+			`INSERT INTO actor (account_id, name) VALUES ($1, 'u') RETURNING id`,
+			[account!.id]
+		);
+		const [grant] = await db.query<{ id: string }>(
+			`INSERT INTO role_grant (actor_id, role) VALUES ($1, 'admin') RETURNING id`,
+			[actor!.id]
+		);
+		const [offer] = await db.query<{ id: string }>(
+			`INSERT INTO role_grant_offer
+			   (from_actor_id, to_account_id, role, expires_at, accepted_at, resulting_role_grant_id)
+			 VALUES ($1, $2, 'admin', NOW() + INTERVAL '1 day', NOW(), $3) RETURNING id`,
+			[actor!.id, account!.id, grant!.id]
+		);
+		await db.query(`UPDATE role_grant SET source_offer_id = $1 WHERE id = $2`, [
+			offer!.id,
+			grant!.id
+		]);
+		const [invite] = await db.query<{ id: string }>(
+			`INSERT INTO invite (username) VALUES ('invited') RETURNING id`
+		);
+		const app = create_test_app(
+			create_specs({ browsable_tables: [...TEST_BROWSABLE, 'role_grant_offer', 'invite'] })
+		);
+		for (const [table, id] of [
+			['role_grant_offer', offer!.id],
+			['invite', invite!.id]
+		] as const) {
+			const res = await app.request(`/tables/${table}/rows/${id}`, { method: 'DELETE' });
+			assert.strictEqual(res.status, 400, table);
+			assert.strictEqual((await res.json()).error, 'table_not_deletable', table);
+		}
+		const remaining = await db.query<{ offers: string; invites: string; sourced: string }>(
+			`SELECT (SELECT COUNT(*) FROM role_grant_offer) AS offers,
+			 (SELECT COUNT(*) FROM invite) AS invites,
+			 (SELECT COUNT(*) FROM role_grant WHERE source_offer_id IS NOT NULL) AS sourced`
+		);
+		assert.strictEqual(parseInt(remaining[0]!.offers, 10), 1);
+		assert.strictEqual(parseInt(remaining[0]!.invites, 10), 1);
+		assert.strictEqual(parseInt(remaining[0]!.sourced, 10), 1, "the grant's provenance survives");
+	});
+
 	test('the exclusion is checked before the primary-key shape', async () => {
 		// `schema_version` is composite, so both refusals apply; the policy one
 		// must win, or removing a table from the exclusion set would silently
