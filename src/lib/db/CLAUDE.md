@@ -17,7 +17,8 @@ the code.
   (realm-global brand, `is_transaction_commit_error`): every adapter throws one
   when the commit step itself fails — the `COMMIT` is refused or unanswered;
   a `COMMIT` answered `ROLLBACK` (a swallowed statement error) is a plain
-  error — never for a throw from the callback, where one from a transaction
+  error, which pglet and PGlite, whose engines send their own `COMMIT`, find
+  by a probe before it (`assert_transaction_not_aborted`) — never for a throw from the callback, where one from a transaction
   the callback ran is rewrapped plain (`to_transaction_callback_error`); `pg_error_code`
   reads through to its `cause`.
 - `db_checkout_error.ts` — `DbCheckoutError` (a failed pool checkout,

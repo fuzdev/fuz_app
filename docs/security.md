@@ -978,9 +978,10 @@ revocation the re-read sees.
   lost with the connection — a revocation's closes run anyway, and nothing
   else it queued does: a commit with no answer may have landed, and a close
   for a refused one only drops connections that reconnect on a credential
-  still good. A handler throw, a refused statement (on PostgreSQL, a
-  swallowed one included, whose `COMMIT` is answered with `ROLLBACK`), or a
-  refused audit row rolls back for certain and closes nothing. The adapters throw a
+  still good. A handler throw, a refused statement (a swallowed one
+  included: the pg adapter reads the `COMMIT` answered `ROLLBACK`, and the
+  pglet and PGlite adapters probe the transaction before their engine's own
+  `COMMIT`), or a refused audit row rolls back for certain and closes nothing. The adapters throw a
   `TransactionCommitError` for the commit step, which is how the dispatchers
   tell it apart. A consumer's close queued through a raw `emit_after_commit`
   thunk is dropped with the other effects — close with

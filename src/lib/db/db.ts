@@ -125,6 +125,33 @@ export const to_transaction_callback_error = (err: unknown): unknown =>
 		: err;
 
 /**
+ * Refuse a transaction a swallowed statement error aborted, before its
+ * `COMMIT`: for an adapter whose engine sends the `COMMIT` itself and hides
+ * its tag (pglet's and PGlite's `transaction()`), where that `COMMIT` would
+ * roll back silently and the transaction resolve as if it landed. A
+ * `SELECT 1` answers `25P02` in an aborted transaction, and the throw rolls it
+ * back as a plain error: nothing committed, for certain, so not a
+ * `TransactionCommitError`. Twin of the pg adapter's `ROLLBACK`-tag check and
+ * the Rust spine's `commit_checked` probe. A probe failing any other way is
+ * rethrown as it is.
+ *
+ * @param tx_db - the transaction's `Db`, after its callback returned
+ * @throws Error `transaction aborted before COMMIT` when the transaction is aborted
+ */
+export const assert_transaction_not_aborted = async (tx_db: Db): Promise<void> => {
+	try {
+		await tx_db.query('SELECT 1');
+	} catch (err) {
+		if ((err as { code?: unknown } | null)?.code === '25P02') {
+			throw new Error('transaction aborted before COMMIT: an earlier statement failed', {
+				cause: err
+			});
+		}
+		throw err;
+	}
+};
+
+/**
  * Sentinel transaction function for transaction-scoped `Db` instances.
  *
  * Used by driver adapters when constructing the inner `Db` passed

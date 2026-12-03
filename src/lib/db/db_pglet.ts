@@ -13,6 +13,7 @@
 import type { CoercionOptions, PgletDb } from '@fuzdev/pglet-wasm';
 
 import {
+	assert_transaction_not_aborted,
 	Db,
 	no_nested_transaction,
 	to_transaction_callback_error,
@@ -48,7 +49,9 @@ export const create_pglet_instance = async (): Promise<PgletDb> => {
  * Create a transaction implementation for pglet.
  *
  * Delegates to the adapter's single-flight `transaction()` (`BEGIN` / `COMMIT`,
- * `ROLLBACK` on throw). A rejection after `fn` returned is the commit step's,
+ * `ROLLBACK` on throw). Once `fn` returns, a transaction a swallowed statement
+ * error aborted throws (`assert_transaction_not_aborted`), since the adapter's
+ * `COMMIT` would roll it back and resolve. A rejection after that is the commit step's,
  * thrown as a `TransactionCommitError`; a throw from `fn` is rethrown as it was
  * (`to_transaction_callback_error`).
  */
@@ -58,7 +61,9 @@ const create_pglet_transaction =
 		let returned = false;
 		try {
 			return await pglet.transaction(async (tx) => {
-				const result = await fn(new Db({ client: tx, transaction: no_nested_transaction }));
+				const tx_db = new Db({ client: tx, transaction: no_nested_transaction });
+				const result = await fn(tx_db);
+				await assert_transaction_not_aborted(tx_db);
 				returned = true;
 				return result;
 			});
