@@ -77,6 +77,8 @@ describe('a backend declaring only the shared backdoors', () => {
 		rate_limit_exemptions: {},
 		id_access_exemptions: {},
 		id_access_overrides: {},
+		id_seeders: {},
+		id_seeding_skips: {},
 		rpc_endpoints: []
 	} as unknown as SpineCrossSuitesOptions);
 

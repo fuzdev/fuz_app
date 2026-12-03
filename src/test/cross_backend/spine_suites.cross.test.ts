@@ -91,6 +91,10 @@ describe_spine_cross_suites(handle, {
 	// the RPC mounts' only `delegated` fields are the offer predicate's; the
 	// room verbs, WS-only, are on neither RPC mount
 	id_access_overrides: DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES,
+	// the spine's own seeders are inherited (`SPINE_ID_SEEDERS`); the room
+	// verbs' `own:connection` fields are WS-only, on neither RPC mount
+	id_seeders: {},
+	id_seeding_skips: {},
 	// exactly what `standard_auth` leaves uncovered on every spine, so a
 	// dropped record or one covered code swapped for another fails; a code the
 	// suite comes to cover leaves this list, and a newly declared one is driven

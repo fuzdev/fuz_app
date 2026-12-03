@@ -1578,10 +1578,25 @@ manifest carries each spec's declarations, so the manifest parity gates hold
 the Rust spine's to the TS spine's. WS-only verbs (the room verbs, say) are
 not on the RPC surface the cross call checks; the in-process census covers
 them, and a consumer mounting room verbs restates its own room authorizer's
-kind there. The census guarantees a declaration, not the handler's behavior:
-nothing yet sends a foreign id to check the handler keeps it. Names that aren't
-ids by this rule (`path`, `slug`, `ref`) and ids inside free-form `data` are
-not covered.
+kind there. The census guarantees a declaration, not the handler's behavior.
+
+**A masked id answers a real row the caller can't reach as it answers a nil
+id.** The id seeding runner (`testing/cross_backend/id_seeding.ts`, in
+`describe_spine_cross_suites` with its `id_seeders` and `id_seeding_skips`
+options) checks the handler keeps each masked declaration (`view`, `edit`,
+`manage`, `member`, `own`, `self_or_admin`, and `bound` to one of those). Per
+method it seeds two worlds through the public verbs and, as the first world's
+owner, sends each masked field once naming the second world's row and once
+naming the nil id: the two `{status, body}` answers must match exactly,
+headers aside. A last call naming the owner's own rows must answer
+otherwise, which proves the worlds planted what the params name. A world's
+owner holds no global admin or keeper role unless the seeder says why. Every
+masked method of the mounted RPC surface has a seeder (the spine's are
+inherited) or a skip with its reason. `admin`, `target`, `public` and
+`possession` fields stay declared, not tested; WS-only verbs are not on the
+RPC surface it runs over. A name alone doesn't make a field an id
+(`path`, `slug`, forge's `ref`), and ids inside free-form `data` are covered
+by neither.
 
 **Slot verbs answer by slot, not by child.** An editor of a parent owns its
 item and field lists, not the children they name. `cell_item_move` reaches

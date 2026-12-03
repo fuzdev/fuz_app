@@ -154,6 +154,8 @@ import {
 import { assert_rate_limit_census, SPINE_RATE_LIMIT_EXEMPTIONS } from './rate_limit_census.ts';
 import { assert_id_access_census, SPINE_ID_ACCESS_EXEMPTIONS } from './id_access_census.ts';
 import type { IdAccessOverride } from '../../id_access.ts';
+import type { RequestResponseActionSpec } from '../../actions/action_spec.ts';
+import { register_id_seeding_tests, type IdSeeder, type IdWorldSeeder } from './id_seeding.ts';
 import {
 	describe_capability_mounts_cross_tests,
 	resolve_capability_mounts_target,
@@ -267,7 +269,8 @@ import {
 	type CrossProcessSetupOptions,
 	type ReconstructedBootstrappedBackendHandle,
 	type RpcPathCapabilityGatedCrossSuiteOptions,
-	type SetupTest
+	type SetupTest,
+	type TestFixture
 } from './setup.ts';
 import {
 	describe_simple_request_cross_tests,
@@ -697,6 +700,20 @@ export interface SpineCrossSuitesOptions {
 	 * manifest keeps what the spec declares.
 	 */
 	readonly id_access_overrides: Readonly<Record<string, IdAccessOverride>>;
+	/**
+	 * The backend's own id seeders — method → `IdSeeder`, for each method of
+	 * its mounted RPC surface with a masked id field the spine's seeders
+	 * (`SPINE_ID_SEEDERS`, inherited) don't cover; `{}` when it adds none. A
+	 * seeder at an inherited key replaces the spine's only with
+	 * `replaces_inherited` saying why (`id_seeding.ts`).
+	 */
+	readonly id_seeders: Readonly<Record<string, IdSeeder>>;
+	/**
+	 * Masked methods the backend can't seed — method → non-empty reason; `{}`
+	 * when it has none. An entry for an inherited method drops the spine's
+	 * seeder there.
+	 */
+	readonly id_seeding_skips: Readonly<Record<string, string>>;
 	/** Per-suite option overrides, a shallow merge over what the handle gives. */
 	readonly overrides?: SuiteOverrides;
 	/** The roles the role-shaped suites use, when the backend lacks the spine's own. */
@@ -758,6 +775,11 @@ interface SuiteContext {
 	} | null;
 	/** `{base_url, ws_path}` when the backend mounts WS, for suites whose socket cases are optional. */
 	readonly ws: { readonly base_url: string; readonly ws_path: string } | undefined;
+	/**
+	 * The backend's own `actor_search` seeder's world, when it replaces the
+	 * spine's — the reach suite's scopes.
+	 */
+	readonly actor_search_world: IdWorldSeeder | undefined;
 	/**
 	 * A suite's options, derived and merged with its override — computed once
 	 * per suite, so a suite reading a sibling's (the mount suite reads the
@@ -900,7 +922,14 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 		derive: (c) => ({
 			setup_test: c.setup(),
 			rpc_path: c.config.rpc_path,
-			role: c.options.suite_roles?.conferral
+			role: c.options.suite_roles?.conferral,
+			scope_world:
+				c.actor_search_world &&
+				((fixture: TestFixture) =>
+					c.actor_search_world!(fixture, {
+						rpc_path: c.config.rpc_path,
+						capabilities: c.config.capabilities
+					}))
 		}),
 		describe: describe_actor_search_cross_tests,
 		transcript: 'http',
@@ -2038,6 +2067,18 @@ export interface SpineSuiteRegistration {
 		readonly exemptions: Readonly<Record<string, string>>;
 		readonly overrides: Readonly<Record<string, IdAccessOverride>>;
 	};
+	/**
+	 * Given, the seeded-foreign runner runs over the mounted RPC surface's
+	 * specs (`describe_spine_cross_suites`' `id_seeders` and
+	 * `id_seeding_skips`, with the census overrides), registered after the
+	 * id-access census; a backend's own `actor_search` world is the reach
+	 * suite's scopes.
+	 */
+	readonly id_seeding?: {
+		readonly seeders: Readonly<Record<string, IdSeeder>>;
+		readonly skips: Readonly<Record<string, string>>;
+		readonly overrides: Readonly<Record<string, IdAccessOverride>>;
+	};
 }
 
 /**
@@ -2045,14 +2086,20 @@ export interface SpineSuiteRegistration {
  * `expected_skips` optional, since a runner over a subset of the suites
  * (fuz_app's transcript differential) holds the gated skips itself. Given,
  * they are checked as the one call checks them. It runs no rate or id-access
- * census, so takes no `rate_limit_exemptions`, `id_access_exemptions` or
- * `id_access_overrides`.
+ * census and no id seeding, so takes no `rate_limit_exemptions`,
+ * `id_access_exemptions`, `id_access_overrides`, `id_seeders` or
+ * `id_seeding_skips`.
  *
  * @internal Used by fuz_app's transcript differential — not stable API.
  */
 export type SpineSuiteRegistrationOptions = Omit<
 	SpineCrossSuitesOptions,
-	'expected_skips' | 'rate_limit_exemptions' | 'id_access_exemptions' | 'id_access_overrides'
+	| 'expected_skips'
+	| 'rate_limit_exemptions'
+	| 'id_access_exemptions'
+	| 'id_access_overrides'
+	| 'id_seeders'
+	| 'id_seeding_skips'
 > & {
 	readonly expected_skips?: Readonly<Record<string, string>>;
 };
@@ -2100,6 +2147,7 @@ export const register_spine_suites = (
 				? null
 				: { wrap: registration.wrap_setup_test, derived_setups },
 		ws: config.capabilities.ws ? { base_url: config.base_url, ws_path: config.ws_path } : undefined,
+		actor_search_world: to_actor_search_world(registration.id_seeding),
 		merged: <K extends SuiteName>(name: K): SuiteOptionsMap[K] => {
 			if (!merged.has(name)) merged.set(name, merge_suite_options(name, context));
 			return merged.get(name) as SuiteOptionsMap[K];
@@ -2134,6 +2182,17 @@ export const register_spine_suites = (
 	}
 	if (registration.id_access !== undefined) {
 		describe_id_access_census(options, registration.id_access);
+	}
+	if (registration.id_seeding !== undefined) {
+		register_id_seeding_tests({
+			specs: to_mounted_rpc_specs(options),
+			seeders: registration.id_seeding.seeders,
+			skips: registration.id_seeding.skips,
+			overrides: registration.id_seeding.overrides,
+			setup_test: context.setup(),
+			rpc_path: config.rpc_path,
+			capabilities: config.capabilities
+		});
 	}
 	if (skipped.length > 0) {
 		describe(SPINE_SUITES_SKIPPED_TITLE, () => {
@@ -2199,6 +2258,8 @@ export const describe_spine_cross_suites = (
 		rate_limit_exemptions,
 		id_access_exemptions,
 		id_access_overrides,
+		id_seeders,
+		id_seeding_skips,
 		...registration_options
 	} = options;
 	if ((rate_limit_exemptions as unknown) === undefined) {
@@ -2216,9 +2277,18 @@ export const describe_spine_cross_suites = (
 			'describe_spine_cross_suites: id_access_overrides is required — `{}` declares no override'
 		);
 	}
+	if ((id_seeders as unknown) === undefined) {
+		throw new Error('describe_spine_cross_suites: id_seeders is required — `{}` adds no seeder');
+	}
+	if ((id_seeding_skips as unknown) === undefined) {
+		throw new Error(
+			'describe_spine_cross_suites: id_seeding_skips is required — `{}` declares no skip'
+		);
+	}
 	register_spine_suites(handle, registration_options, {
 		rate_limit_exemptions,
-		id_access: { exemptions: id_access_exemptions, overrides: id_access_overrides }
+		id_access: { exemptions: id_access_exemptions, overrides: id_access_overrides },
+		id_seeding: { seeders: id_seeders, skips: id_seeding_skips, overrides: id_access_overrides }
 	});
 };
 
@@ -2280,22 +2350,7 @@ const describe_id_access_census = (
 ): void => {
 	describe(ID_ACCESS_CENSUS_TITLE, () => {
 		test(ID_ACCESS_CENSUS_TEST_NAME, () => {
-			const endpoints = [
-				...resolve_rpc_endpoints_for_setup(options.rpc_endpoints, options.session_cookie_name),
-				...(options.live_rpc_endpoints
-					? resolve_rpc_endpoints_for_setup(options.live_rpc_endpoints, options.session_cookie_name)
-					: [])
-			];
-			const seen: Set<string> = new Set();
-			const specs = endpoints.flatMap((endpoint) =>
-				endpoint.actions.flatMap((action) => {
-					const { spec } = action;
-					if (spec.kind !== 'request_response' || seen.has(spec.method)) return [];
-					seen.add(spec.method);
-					return [spec];
-				})
-			);
-			assert_id_access_census(specs, {
+			assert_id_access_census(to_mounted_rpc_specs(options), {
 				exemptions: tables.exemptions,
 				overrides: tables.overrides,
 				inherited_exemptions: SPINE_ID_ACCESS_EXEMPTIONS
@@ -2303,6 +2358,43 @@ const describe_id_access_census = (
 		});
 	});
 };
+
+/**
+ * The request-response specs of the mounted RPC surface: `rpc_endpoints`,
+ * then `live_rpc_endpoints`, each method once (the declared spec wins).
+ */
+const to_mounted_rpc_specs = (
+	options: SpineSuiteRegistrationOptions
+): Array<RequestResponseActionSpec> => {
+	const endpoints = [
+		...resolve_rpc_endpoints_for_setup(options.rpc_endpoints, options.session_cookie_name),
+		...(options.live_rpc_endpoints
+			? resolve_rpc_endpoints_for_setup(options.live_rpc_endpoints, options.session_cookie_name)
+			: [])
+	];
+	const seen: Set<string> = new Set();
+	return endpoints.flatMap((endpoint) =>
+		endpoint.actions.flatMap((action) => {
+			const { spec } = action;
+			if (spec.kind !== 'request_response' || seen.has(spec.method)) return [];
+			seen.add(spec.method);
+			return [spec];
+		})
+	);
+};
+
+/**
+ * The `actor_search` world a registration's id seeding gives the reach suite:
+ * the backend's own replacement's, or none, so the suite keeps its fixed ids —
+ * the spine's world grants the spine's participant role, which a backend with
+ * other roles needn't register.
+ */
+const to_actor_search_world = (
+	id_seeding: SpineSuiteRegistration['id_seeding']
+): IdWorldSeeder | undefined =>
+	id_seeding !== undefined && Object.hasOwn(id_seeding.seeders, 'actor_search')
+		? id_seeding.seeders.actor_search!.world
+		: undefined;
 
 /** The `describe` holding one skipped test per suite the call leaves out. */
 export const SPINE_SUITES_SKIPPED_TITLE = 'spine cross suites excluded on this backend';

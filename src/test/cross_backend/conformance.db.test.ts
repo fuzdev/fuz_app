@@ -31,7 +31,6 @@ import { conformance_proto_params_cases } from './conformance_proto_params_cases
 import { conformance_admin_cases } from './conformance_admin_cases.ts';
 import { ACTING_EXTRA_ACTOR_NAME, conformance_acting_cases } from './conformance_acting_cases.ts';
 import { describe_invite_duplicate_tests } from './invite_duplicate.ts';
-import { describe_offer_cross_account_tests } from './offer_cross_account.ts';
 
 const suite_options = default_in_process_suite_options({
 	session_cookie_name: SESSION_COOKIE_NAME,
@@ -77,4 +76,3 @@ describe_conformance_table_tests({
 });
 
 describe_invite_duplicate_tests({ setup_test: suite_options.setup_test });
-describe_offer_cross_account_tests({ setup_test: suite_options.setup_test });

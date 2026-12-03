@@ -1356,7 +1356,7 @@ suites' shared options minus their in-process-only knobs
 One call that runs every shipped single-backend cross suite against one
 spawned backend: `describe_spine_cross_suites(handle, {surface_source,
 session_cookie_name, rpc_endpoints, live_rpc_endpoints?, roles?, setup?, exclude?,
-exclude_cases?, expected_skips, rate_limit_exemptions, id_access_exemptions, id_access_overrides, overrides?, suite_roles?, ws_required_roles?, rpc_success_fixtures?,
+exclude_cases?, expected_skips, rate_limit_exemptions, id_access_exemptions, id_access_overrides, id_seeders, id_seeding_skips, overrides?, suite_roles?, ws_required_roles?, rpc_success_fixtures?,
 rpc_skip_methods?, rpc_input_overrides?, rpc_max_body_bytes?, ws_max_message_bytes?})`.
 `live_rpc_endpoints` is the backend's whole live mount; given, `rpc_adversarial`
 also walks the methods it keeps off the declared surface. `rpc_input_overrides`
@@ -1466,6 +1466,38 @@ here never reaches it.
   spine's own registries are held to it in-process with the reference
   mount's overrides (`src/test/testing/cross_backend/id_access_census.test.ts`);
   the Rust spine checks its own declarations with the shared lines.
+- **`id_seeders`** / **`id_seeding_skips`** — required (`{}` adds none):
+  `{[method]: IdSeeder}` for the backend's own masked methods, and
+  `{[method]: reason}` for those it can't seed (an entry for an inherited
+  method drops the spine's seeder there). The call registers the id seeding
+  runner (`id_seeding.ts`, `register_id_seeding_tests`) as `ID_SEEDING_TITLE`
+  after the id-access census, over the same specs, with the
+  `id_access_overrides` applied: the coverage test
+  (`check_id_seeding_coverage`, the throwing `assert_id_seeding_coverage`;
+  line texts the module's) and one test per seeded method. A field is masked
+  when its effective kind is `view`, `edit`, `manage`, `member`, `own:*` or
+  `self_or_admin`, or `bound` to such a field (`find_masked_id_fields`). Per
+  method the runner seeds two worlds (`IdSeeder.world`, an `IdWorldSeeder`
+  given the fixture and `IdSeedingContext` `{rpc_path, capabilities}`), then
+  as world A's owner sends each masked field foreign (B's value, `[b]` for
+  an array path) and nil (`to_nil_id` by detected format, or the seeder's
+  `nil`), asserting `{status, body}` equal and below 500, then A's params
+  unchanged once per arm (`params` may return one params per arm, for an
+  input taking exactly one of its masked fields), asserting each differs
+  from every nil of its arm. The owner may hold no global `admin` or
+  `keeper` (read over `admin_account_list`) unless `admin_owner` says why;
+  `unseeded` names a masked field the params may leave out, with its reason
+  (one they do name is tested all the same); an
+  own seeder at an inherited key needs `replaces_inherited`. A seeder on a
+  method with no masked field runs its control call alone. `SPINE_ID_SEEDERS`
+  covers the spine's masked RPC methods (sessions, tokens, the account,
+  offers, cells and their relations and grants, `actor_search`); its
+  `actor_search` world grants the spine's participant role, so a backend
+  mounting `actor_search` without it replaces or skips that seeder, and a
+  replacement's world names its scope at `rows.scope_id`, where the reach
+  suite then takes its scopes from (the fixed ids otherwise). A filter-style
+  input whose masked fields jointly narrow a result puts each in its own arm
+  (`cell_list`), or a foreign id answers empty whatever the mask does.
 - **`overrides`** — `SuiteOverrides`: per suite a `Partial` of its options, or a function of the derived options returning one (`SuiteOverride`), shallow-merged over the derived ones — a role list, an `xfail`, `ws: undefined` to drop optional socket cases. Every option a suite requires must survive the merge non-empty, or the call throws naming suite and key. The unexcludable suites take only what `check_unexcludable_override` allows, so an option added later is refused until classified.
 - **Inputs the handle doesn't carry.** The declared surface is a required
   option. Paths and roles that name the reference spines' mounts (the
@@ -1601,12 +1633,10 @@ wire-shape check passes green on even when behavior is wrong.
   `capabilities.ts`.
 
 Wire from a `.db.test.ts` (in-process) and a `.cross.test.ts`
-(cross-process) with the same case array. Two checks the table can't express
-ride beside it in fuz_app's wiring, on both legs: the duplicate-invite refusal
-(two requests, `describe_invite_duplicate_tests`) and the offer reads'
-cross-account refusal being identical for a real id and the nil id
-(`describe_offer_cross_account_tests` — the existing id is known only to the
-fixture). fuz_app's own case files and wiring are
+(cross-process) with the same case array. A check the table can't express
+rides beside it in fuz_app's wiring, on both legs: the duplicate-invite refusal
+(two requests, `describe_invite_duplicate_tests`). A real id answering as the
+nil id is the id seeding runner's (`id_seeding.ts`). fuz_app's own case files and wiring are
 `src/test/cross_backend/conformance.{db,cross}.test.ts` and the
 `conformance_*_cases.ts` beside them.
 
@@ -1633,7 +1663,7 @@ without.
 | --- | --- | --- |
 | `account_lifecycle` | soft delete → undelete, keeper-confirmed purge, the `cannot_delete_keeper` guard, session-only self-delete, a deleted account's credentials refused — and still refused after the undelete, a fresh login working; role grants kept through the delete and conferring again after the undelete, offers made to the account staying superseded (and, on a purge, superseded and audited before the cascade), its unclaimed invites void (a claimed one untouched) — each audit row, the `include_deleted` listing; and, ungated, a password change ending every session and API token of the account while another account's stay live | `account_lifecycle` (all but the password case) |
 | `actor_lookup` | the keeper resolves its own actor in the leak-safe wire shape (the refusals are table rows) | — |
-| `actor_search` | a non-admin reaches only scopes its account holds a grant on: a populated foreign scope answers `[]`, a mixed list its held part, no list every held scope and an empty one none, a revoked grant lends nothing, an admin is exempt; skips with a builtin-only conferral role | — |
+| `actor_search` | a non-admin reaches only scopes its account holds a grant on: a populated foreign scope answers `[]`, a mixed list its held part, no list every held scope and an empty one none, a revoked grant lends nothing, an admin is exempt; its held and foreign scopes are fixed ids, or two worlds of a backend's own `actor_search` id seeder when it replaces the spine's; skips with a builtin-only conferral role | — |
 | `app_settings` | an anonymous signup reads `open_signup` fresh after `app_settings_update` | — |
 | `body_size` | the 1 MiB body cap: cap+1 → 413 `payload_too_large`, exactly the cap not size-rejected, an over-cap chunked body → 413, no upload racing the close | — |
 | `body_size_smuggling` | raw socket: an oversized `POST` + a pipelined `GET` → at most one response; `Content-Length` beside `Transfer-Encoding` → close (Bun 1.4.4 is the tested floor) | — |

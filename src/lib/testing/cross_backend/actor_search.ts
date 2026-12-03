@@ -24,7 +24,12 @@ import '../assert_dev_env.ts';
  *
  * The cases need a role grantable in a scope (`role`, `scope_kind`); a backend
  * with only the builtin roles, which are global-only, passes `scope_kind: null`
- * or a builtin `role`, and they skip.
+ * or a builtin `role`, and they skip. The held and foreign scopes are fixed ids
+ * by default; given `scope_world` (`describe_spine_cross_suites` passes the
+ * world of a backend's own `actor_search` id seeder, one replacing the
+ * spine's), each test seeds two worlds and uses their `rows.scope_id`, so a
+ * backend whose authorizer admits a grant only in a real scope (a classroom)
+ * runs the cases.
  *
  * @module
  */
@@ -38,7 +43,8 @@ import {
 import { is_builtin_role } from '../../auth/role_schema.ts';
 import { test_if } from './capabilities.ts';
 import { cross_rpc_call, expect_output } from './cross_rpc.ts';
-import type { RpcPathCrossSuiteOptions } from './setup.ts';
+import type { IdSeededWorld } from './id_seeding.ts';
+import type { RpcPathCrossSuiteOptions, TestFixture } from './setup.ts';
 import { SPINE_PARTICIPANT_ROLE, SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
 /** The scope the searching account comes to hold. */
@@ -59,10 +65,17 @@ export interface ActorSearchCrossTestOptions extends RpcPathCrossSuiteOptions {
 	 * `'space'` (the spine participant's), or `null` for a builtin role.
 	 */
 	readonly scope_kind?: string | null;
+	/**
+	 * Seeds a world whose `rows.scope_id` is a real scope of `scope_kind`;
+	 * given, each test takes its held and foreign scopes from two worlds
+	 * instead of the fixed ids. Its accounts' usernames must not start with
+	 * `reach_`, the prefix the cases search by.
+	 */
+	readonly scope_world?: (fixture: TestFixture) => Promise<IdSeededWorld>;
 }
 
 export const describe_actor_search_cross_tests = (options: ActorSearchCrossTestOptions): void => {
-	const { setup_test } = options;
+	const { setup_test, scope_world } = options;
 	const rpc_path = options.rpc_path ?? SPINE_RPC_PATH;
 	const role = options.role ?? SPINE_PARTICIPANT_ROLE;
 	const scope_kind =
@@ -94,14 +107,24 @@ export const describe_actor_search_cross_tests = (options: ActorSearchCrossTestO
 		return (assigned.result as { role_grant_id: string }).role_grant_id;
 	};
 
+	const to_scope = async (fixture: Fixture, fixed: string): Promise<string> => {
+		if (scope_world === undefined) return fixed;
+		const { rows } = await scope_world(fixture);
+		const scope_id = rows.scope_id;
+		assert.ok(scope_id, 'actor_search reach: the scope world names no rows.scope_id');
+		return scope_id;
+	};
+
 	/** A caller and, in each scope, one member; the caller holds nothing yet. */
 	const seed = async (fixture: Fixture) => {
+		const held = await to_scope(fixture, HELD_SCOPE_ID);
+		const foreign = await to_scope(fixture, FOREIGN_SCOPE_ID);
 		const caller = await fixture.create_account({ username: 'search_caller' });
 		const in_held = await fixture.create_account({ username: 'reach_held' });
 		const in_foreign = await fixture.create_account({ username: 'reach_foreign' });
-		await assign(fixture, in_held.account.id, HELD_SCOPE_ID);
-		await assign(fixture, in_foreign.account.id, FOREIGN_SCOPE_ID);
-		return { caller, in_held, in_foreign };
+		await assign(fixture, in_held.account.id, held);
+		await assign(fixture, in_foreign.account.id, foreign);
+		return { caller, in_held, in_foreign, held, foreign };
 	};
 
 	const search = async (
@@ -123,17 +146,17 @@ export const describe_actor_search_cross_tests = (options: ActorSearchCrossTestO
 	describe('actor_search reach parity', () => {
 		test_if(enabled, 'a populated scope the caller does not hold answers []', async () => {
 			const fixture = await setup_test();
-			const { caller, in_foreign } = await seed(fixture);
-			assert.deepStrictEqual(await search(fixture, caller, [FOREIGN_SCOPE_ID]), []);
-			assert.deepStrictEqual(await search(fixture, caller, [HELD_SCOPE_ID, FOREIGN_SCOPE_ID]), []);
+			const { caller, in_foreign, held, foreign } = await seed(fixture);
+			assert.deepStrictEqual(await search(fixture, caller, [foreign]), []);
+			assert.deepStrictEqual(await search(fixture, caller, [held, foreign]), []);
 			assert.deepStrictEqual(await search(fixture, caller), [], 'nothing held is not everyone');
 			assert.deepStrictEqual(
-				await search(fixture, in_foreign, [FOREIGN_SCOPE_ID]),
+				await search(fixture, in_foreign, [foreign]),
 				[in_foreign.actor.id],
 				'the scope is populated: its own member finds it'
 			);
 			assert.deepStrictEqual(
-				await search(fixture, fixture, [FOREIGN_SCOPE_ID]),
+				await search(fixture, fixture, [foreign]),
 				[in_foreign.actor.id],
 				'an admin reaches a scope it holds nothing on'
 			);
@@ -141,8 +164,8 @@ export const describe_actor_search_cross_tests = (options: ActorSearchCrossTestO
 
 		test_if(enabled, 'no list is every held scope, an empty one none', async () => {
 			const fixture = await setup_test();
-			const { caller, in_held, in_foreign } = await seed(fixture);
-			await assign(fixture, caller.account.id, HELD_SCOPE_ID);
+			const { caller, in_held, in_foreign, held } = await seed(fixture);
+			await assign(fixture, caller.account.id, held);
 			assert.deepStrictEqual(await search(fixture, caller), [in_held.actor.id]);
 			assert.deepStrictEqual(await search(fixture, caller, []), []);
 			// by display name: `reach_foreign`, then `reach_held`
@@ -156,19 +179,17 @@ export const describe_actor_search_cross_tests = (options: ActorSearchCrossTestO
 
 		test_if(enabled, 'a mixed list answers its held part', async () => {
 			const fixture = await setup_test();
-			const { caller, in_held } = await seed(fixture);
-			await assign(fixture, caller.account.id, HELD_SCOPE_ID);
-			assert.deepStrictEqual(await search(fixture, caller, [FOREIGN_SCOPE_ID, HELD_SCOPE_ID]), [
-				in_held.actor.id
-			]);
-			assert.deepStrictEqual(await search(fixture, caller, [FOREIGN_SCOPE_ID]), []);
+			const { caller, in_held, held, foreign } = await seed(fixture);
+			await assign(fixture, caller.account.id, held);
+			assert.deepStrictEqual(await search(fixture, caller, [foreign, held]), [in_held.actor.id]);
+			assert.deepStrictEqual(await search(fixture, caller, [foreign]), []);
 		});
 
 		test_if(enabled, 'a revoked grant lends no reach', async () => {
 			const fixture = await setup_test();
-			const { caller, in_held } = await seed(fixture);
-			const role_grant_id = await assign(fixture, caller.account.id, HELD_SCOPE_ID);
-			assert.deepStrictEqual(await search(fixture, caller, [HELD_SCOPE_ID]), [in_held.actor.id]);
+			const { caller, in_held, held } = await seed(fixture);
+			const role_grant_id = await assign(fixture, caller.account.id, held);
+			assert.deepStrictEqual(await search(fixture, caller, [held]), [in_held.actor.id]);
 			const revoked = await cross_rpc_call(
 				fixture.transport,
 				rpc_path,
@@ -177,7 +198,7 @@ export const describe_actor_search_cross_tests = (options: ActorSearchCrossTestO
 				fixture.create_session_headers()
 			);
 			assert.ok(revoked.ok, `role_grant_revoke failed: ${JSON.stringify(revoked.error)}`);
-			assert.deepStrictEqual(await search(fixture, caller, [HELD_SCOPE_ID]), []);
+			assert.deepStrictEqual(await search(fixture, caller, [held]), []);
 		});
 	});
 };

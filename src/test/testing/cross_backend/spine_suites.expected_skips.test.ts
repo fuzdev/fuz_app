@@ -86,6 +86,8 @@ describe('every backdoor skip declared, the excludes declaring themselves', () =
 		rate_limit_exemptions: {},
 		id_access_exemptions: {},
 		id_access_overrides: {},
+		id_seeders: {},
+		id_seeding_skips: {},
 		rpc_endpoints: []
 	} as unknown as SpineCrossSuitesOptions);
 
@@ -106,6 +108,8 @@ describe('a backdoor skip left undeclared', () => {
 		rate_limit_exemptions: {},
 		id_access_exemptions: {},
 		id_access_overrides: {},
+		id_seeders: {},
+		id_seeding_skips: {},
 		rpc_endpoints: []
 	} as unknown as SpineCrossSuitesOptions);
 	const check = TestRunner.getCurrentSuite().tasks.at(-1);
@@ -143,7 +147,9 @@ describe('the id-access tables are required', () => {
 					exclude,
 					expected_skips: {},
 					rate_limit_exemptions: {},
-					id_access_overrides: {}
+					id_access_overrides: {},
+					id_seeders: {},
+					id_seeding_skips: {}
 				} as unknown as SpineCrossSuitesOptions),
 			/^describe_spine_cross_suites: id_access_exemptions is required — `\{\}` declares no exemption$/
 		);
@@ -161,6 +167,36 @@ describe('the id-access tables are required', () => {
 			/^describe_spine_cross_suites: id_access_overrides is required — `\{\}` declares no override$/
 		);
 	});
+
+	test('a call without id_seeders throws', () => {
+		assert.throws(
+			() =>
+				describe_spine_cross_suites(handle, {
+					exclude,
+					expected_skips: {},
+					rate_limit_exemptions: {},
+					id_access_exemptions: {},
+					id_access_overrides: {},
+					id_seeding_skips: {}
+				} as unknown as SpineCrossSuitesOptions),
+			/^describe_spine_cross_suites: id_seeders is required — `\{\}` adds no seeder$/
+		);
+	});
+
+	test('a call without id_seeding_skips throws', () => {
+		assert.throws(
+			() =>
+				describe_spine_cross_suites(handle, {
+					exclude,
+					expected_skips: {},
+					rate_limit_exemptions: {},
+					id_access_exemptions: {},
+					id_access_overrides: {},
+					id_seeders: {}
+				} as unknown as SpineCrossSuitesOptions),
+			/^describe_spine_cross_suites: id_seeding_skips is required — `\{\}` declares no skip$/
+		);
+	});
 });
 
 describe('the id-access census registers over the mounted RPC surface', () => {
@@ -173,6 +209,8 @@ describe('the id-access census registers over the mounted RPC surface', () => {
 		rate_limit_exemptions: {},
 		id_access_exemptions: {},
 		id_access_overrides: {},
+		id_seeders: {},
+		id_seeding_skips: {},
 		rpc_endpoints: []
 	} as unknown as SpineCrossSuitesOptions);
 
@@ -195,6 +233,8 @@ describe('the rate census on a backend without the manifest backdoor', () => {
 		rate_limit_exemptions: {},
 		id_access_exemptions: {},
 		id_access_overrides: {},
+		id_seeders: {},
+		id_seeding_skips: {},
 		rpc_endpoints: []
 	} as unknown as SpineCrossSuitesOptions);
 	const check = TestRunner.getCurrentSuite().tasks.at(-1);
@@ -210,6 +250,8 @@ describe('an empty expected_skips still checks', () => {
 		rate_limit_exemptions: {},
 		id_access_exemptions: {},
 		id_access_overrides: {},
+		id_seeders: {},
+		id_seeding_skips: {},
 		rpc_endpoints: []
 	} as unknown as SpineCrossSuitesOptions);
 	const check = TestRunner.getCurrentSuite().tasks.at(-1);

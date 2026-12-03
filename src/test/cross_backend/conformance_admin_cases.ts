@@ -10,9 +10,8 @@
  *   reaches the handler, which refuses a non-admin naming another account
  *   (403) and admits an admin. The rows name the nil id, which no account
  *   holds; that the refusal is identical for an account that exists is the
- *   imperative `describe_offer_cross_account_tests`, since the existing id is
- *   the keeper's and only the fixture knows it. The refusal carries no
- *   `data.reason` on either spine, so `status` pins it.
+ *   id seeding runner's (`id_seeding.ts`, under `describe_spine_cross_suites`).
+ *   The refusal carries no `data.reason` on either spine, so `status` pins it.
  * - **invite errors** — an absent invite id and an invite for an existing
  *   username. The duplicate-invite refusal needs a first invite in place, so
  *   it is the imperative `describe_invite_duplicate_tests`.

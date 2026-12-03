@@ -352,7 +352,9 @@ describe('describe_spine_cross_suites option validation', () => {
 		expected_skips: {},
 		rate_limit_exemptions: {},
 		id_access_exemptions: {},
-		id_access_overrides: {}
+		id_access_overrides: {},
+		id_seeders: {},
+		id_seeding_skips: {}
 	} as unknown as SpineCrossSuitesOptions;
 	const call = (options: Partial<SpineCrossSuitesOptions>) => () =>
 		describe_spine_cross_suites(handle, { ...base, ...options });
@@ -465,7 +467,9 @@ describe('describe_spine_cross_suites backdoor declaration', () => {
 		expected_skips: {},
 		rate_limit_exemptions: {},
 		id_access_exemptions: {},
-		id_access_overrides: {}
+		id_access_overrides: {},
+		id_seeders: {},
+		id_seeding_skips: {}
 	} as unknown as SpineCrossSuitesOptions;
 	const call =
 		(handle: ReconstructedBootstrappedBackendHandle, options: Partial<SpineCrossSuitesOptions>) =>
@@ -616,6 +620,8 @@ describe('describe_spine_cross_suites exclude_cases validation', () => {
 			rate_limit_exemptions: {},
 			id_access_exemptions: {},
 			id_access_overrides: {},
+			id_seeders: {},
+			id_seeding_skips: {},
 			...options
 		} as SpineCrossSuitesOptions);
 
@@ -681,7 +687,9 @@ describe('describe_spine_cross_suites required options', () => {
 			expected_skips: {},
 			rate_limit_exemptions: {},
 			id_access_exemptions: {},
-			id_access_overrides: {}
+			id_access_overrides: {},
+			id_seeders: {},
+			id_seeding_skips: {}
 		}) as unknown as SpineCrossSuitesOptions;
 
 	test('an override that clears a required option throws, naming suite and key', () => {
@@ -781,7 +789,9 @@ describe('describe_spine_cross_suites unexcludable overrides', () => {
 				expected_skips: {},
 				rate_limit_exemptions: {},
 				id_access_exemptions: {},
-				id_access_overrides: {}
+				id_access_overrides: {},
+				id_seeders: {},
+				id_seeding_skips: {}
 			} as SpineCrossSuitesOptions);
 
 	test('an override changing a probed flag is refused', () => {

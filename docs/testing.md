@@ -1264,6 +1264,12 @@ describe_spine_cross_suites(handle, {
 	// required: the kind your mounting's predicates give each `delegated`
 	// field; the default offer predicate's are exported
 	id_access_overrides: DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES,
+	// required: a seeder per masked method of your own (the spine's are
+	// inherited, `SPINE_ID_SEEDERS`) — two worlds through your public verbs,
+	// then a foreign id must answer as the nil id
+	id_seeders: {},
+	// required: masked methods you can't seed, each with its reason
+	id_seeding_skips: {},
 	// the WS upgrade requires admin: the suites' socket accounts hold it, and
 	// revoking it closes the socket
 	ws_required_roles: [ROLE_ADMIN]
