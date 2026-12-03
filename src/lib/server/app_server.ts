@@ -313,7 +313,7 @@ export interface AppServerOptions {
 	 * keyed by method: a tighter cap on one method than its class's shared
 	 * budget allows. Each is charged in addition to the class limiter, never
 	 * instead of it, after the class checks and on the key the spec's class
-	 * uses — the client IP's rate-limit key (an IPv6 client's /64) for `'ip'`,
+	 * uses — the client IP's rate-limit key (an IPv6 client's `/64`) for `'ip'`,
 	 * the account id for `'account'` and `'mutation'`. A refusal is the class
 	 * refusal's `rate_limited` 429 with `retry_after`.
 	 *
