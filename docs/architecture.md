@@ -463,7 +463,8 @@ as `internal_error`:
   from `err.data.reason` (handler override) or falls back to
   `jsonrpc_error_code_to_name(err.code)` (e.g. `-32600` →
   `invalid_request`). HTTP status comes from
-  `jsonrpc_error_code_to_http_status`.
+  `jsonrpc_error_code_to_http_status`, and the headers the error derives from
+  `jsonrpc_error_http_headers` (a `rate_limited` answers `Retry-After`).
 - **JSON-RPC + WebSocket** — the shared `perform_action` core in
   `actions/perform_action.ts` catches handler throws, preserves
   `err.code` and `err.data` for `ThrownJsonrpcError`, and folds them

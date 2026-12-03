@@ -55,6 +55,7 @@ import { is_post_content_type_refused } from './simple_request.ts';
 import {
 	jsonrpc_error_code_to_http_status,
 	jsonrpc_error_code_to_name,
+	jsonrpc_error_http_headers,
 	dev_only,
 	to_thrown_jsonrpc_error
 } from './jsonrpc_errors.ts';
@@ -1323,7 +1324,8 @@ export const apply_middleware_specs = (app: Hono, specs: Array<MiddlewareSpec>):
  * Catches a thrown JSON-RPC error — a `ThrownJsonrpcError` from any copy of
  * fuz_app, recognized by its brand (`to_thrown_jsonrpc_error`) — and maps it
  * to a flat REST error body (`{error: <reason>, message?, ...rest_data}`)
- * at the matching HTTP status.
+ * at the matching HTTP status, with the headers the error derives
+ * (`jsonrpc_error_http_headers`: a `rate_limited` answers `Retry-After`).
  * A failed pool checkout or a timed-out statement (`is_db_unavailable_error`)
  * answers the flat 503
  * `{error: 'service_unavailable'}` with no `message`, byte for byte the Rust
@@ -1366,7 +1368,7 @@ const wrap_error_catch = (handler: Handler, log: Logger): Handler => {
 			const thrown = to_thrown_jsonrpc_error(err);
 			if (thrown) {
 				const status = jsonrpc_error_code_to_http_status(thrown.code);
-				return c.json(build_rest_error_body(thrown), status);
+				return c.json(build_rest_error_body(thrown), status, jsonrpc_error_http_headers(thrown));
 			}
 			// generic error — internal_error. Raw exception messages can leak
 			// internals; surface them only in development (same gate as the

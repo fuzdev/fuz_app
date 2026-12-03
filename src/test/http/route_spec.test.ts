@@ -1867,6 +1867,50 @@ describe('error catch layer', () => {
 			assert.strictEqual(res.status, expected_status, `${name} should return ${expected_status}`);
 		}
 	});
+
+	test('a thrown rate_limited answers Retry-After from its retry_after, as RPC does', async () => {
+		const cases: Array<{ name: string; error: unknown; expected: string | null }> = [
+			{
+				name: 'fractional seconds round up',
+				error: jsonrpc_errors.rate_limited('rate limited', { retry_after: 41.2 }),
+				expected: '42'
+			},
+			{
+				name: 'a second fuz_app copy',
+				error: new SecondCopyThrownJsonrpcError(-32006, 'rate limited', { retry_after: 7 }),
+				expected: '7'
+			},
+			{ name: 'no retry_after', error: jsonrpc_errors.rate_limited(), expected: null },
+			{
+				name: 'another code carrying retry_after',
+				error: jsonrpc_errors.forbidden('no', { retry_after: 7 }),
+				expected: null
+			}
+		];
+
+		for (const { name, error, expected } of cases) {
+			const app = new Hono();
+			const specs: Array<RouteSpec> = [
+				define_route({
+					method: 'GET',
+					path: '/test',
+					auth: { account: 'none', actor: 'none' },
+					handler: () => {
+						throw error;
+					},
+					description: 'Test',
+					input: literal(null),
+					output: literal(null)
+				})
+			];
+			apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+				inbound_budget: new InboundBytesBudget()
+			});
+
+			const res = await app.request('/test');
+			assert.strictEqual(res.headers.get('Retry-After'), expected, name);
+		}
+	});
 });
 
 describe('apply_route_specs content type', () => {
