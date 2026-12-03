@@ -712,6 +712,36 @@ describe('DELETE /tables/:name/rows/:id handler', () => {
 		assert.strictEqual(parseInt(remaining[0]!.count, 10), 2, 'the trail must survive the refusal');
 	});
 
+	test('authority rows are refused and survive: actor and role_grant', async () => {
+		// a listed authority table: a row delete would skip the keeper and
+		// last-admin guards and write no revocation event
+		const [account] = await db.query<{ id: string }>(
+			`INSERT INTO account (username, password_hash) VALUES ('u', 'h') RETURNING id`
+		);
+		const [actor] = await db.query<{ id: string }>(
+			`INSERT INTO actor (account_id, name) VALUES ($1, 'u') RETURNING id`,
+			[account!.id]
+		);
+		const [grant] = await db.query<{ id: string }>(
+			`INSERT INTO role_grant (actor_id, role) VALUES ($1, 'admin') RETURNING id`,
+			[actor!.id]
+		);
+		const app = create_test_app(create_specs());
+		for (const [table, id] of [
+			['role_grant', grant!.id],
+			['actor', actor!.id]
+		] as const) {
+			const res = await app.request(`/tables/${table}/rows/${id}`, { method: 'DELETE' });
+			assert.strictEqual(res.status, 400, table);
+			assert.strictEqual((await res.json()).error, 'table_not_deletable', table);
+		}
+		const remaining = await db.query<{ actors: string; grants: string }>(
+			`SELECT (SELECT COUNT(*) FROM actor) AS actors, (SELECT COUNT(*) FROM role_grant) AS grants`
+		);
+		assert.strictEqual(parseInt(remaining[0]!.actors, 10), 1);
+		assert.strictEqual(parseInt(remaining[0]!.grants, 10), 1);
+	});
+
 	test('the exclusion is checked before the primary-key shape', async () => {
 		// `schema_version` is composite, so both refusals apply; the policy one
 		// must win, or removing a table from the exclusion set would silently

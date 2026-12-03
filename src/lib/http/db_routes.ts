@@ -161,7 +161,7 @@ export const NON_BROWSABLE_TABLES: ReadonlyArray<string> = Object.freeze([
 /**
  * Tables this endpoint refuses to delete rows from, whatever their key shape.
  *
- * Two kinds, one rule — a generic storage endpoint has no business deleting a
+ * One rule — a generic storage endpoint has no business deleting a
  * row whose meaning lives in the domain layer:
  *
  * - `audit_log` — the trail and the tamper path would otherwise be the same
@@ -173,6 +173,10 @@ export const NON_BROWSABLE_TABLES: ReadonlyArray<string> = Object.freeze([
  *   error), so a database that has not bootstrapped never can until the row
  *   is restored.
  * - `app_settings` — deleting the singleton makes every settings read throw.
+ * - `actor` and `role_grant` — authority. A row delete removes a persona or a
+ *   role past the keeper and last-admin guards of `role_grant_revoke` and
+ *   `account_delete`, and writes none of their audit events, so the
+ *   revocation guard closes no live connection. Revoke through those verbs.
  * - `schema_version` — the migration tracker. Already refused by the
  *   single-column-primary-key rule (its key is `(namespace, name)`), but that
  *   is incidental: naming it here keeps the protection if the key shape ever
@@ -185,6 +189,8 @@ export const NON_DELETABLE_TABLES: ReadonlyArray<string> = Object.freeze([
 	'audit_log',
 	'bootstrap_lock',
 	'app_settings',
+	'actor',
+	'role_grant',
 	'schema_version'
 ]);
 

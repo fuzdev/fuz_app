@@ -285,10 +285,11 @@ export const ERROR_TABLE_NOT_FOUND = 'table_not_found' as const;
 export const ERROR_TABLE_NO_PRIMARY_KEY = 'table_no_primary_key' as const;
 
 /**
- * Table is excluded from row deletion by policy — the audit trail and the
- * framework's singleton bookkeeping rows (`bootstrap_lock`, `app_settings`,
- * `schema_version`), whose invariants live in the domain layer rather than in
- * a generic storage endpoint. See `http/db_routes.ts`'s `NON_DELETABLE_TABLES`.
+ * Table is excluded from row deletion by policy — the audit trail, the
+ * authority tables (`actor`, `role_grant`), and the framework's singleton
+ * bookkeeping rows (`bootstrap_lock`, `app_settings`, `schema_version`), whose
+ * invariants live in the domain layer rather than in a generic storage
+ * endpoint. See `http/db_routes.ts`'s `NON_DELETABLE_TABLES`.
  */
 export const ERROR_TABLE_NOT_DELETABLE = 'table_not_deletable' as const;
 
