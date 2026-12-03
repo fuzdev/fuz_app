@@ -17,7 +17,7 @@
  * @module
  */
 
-import { Db, no_nested_transaction } from '#lib/db/db.ts';
+import { Db, no_nested_transaction, TransactionCommitError } from '#lib/db/db.ts';
 
 /** One armed stall — see `GatedDb.stall`. */
 export interface StalledQuery {
@@ -52,7 +52,8 @@ export interface HeldCommit {
 	/**
 	 * Fail the held transaction with `error` instead of committing it: the
 	 * callback has returned, its writes roll back, and the transaction call
-	 * rejects — what its caller sees when a `COMMIT` fails.
+	 * rejects with a `TransactionCommitError` whose `cause` is `error` — what
+	 * its caller sees when a `COMMIT` fails.
 	 */
 	fail: (error: Error) => void;
 }
@@ -157,6 +158,9 @@ export const create_gated_db = (inner: Db): GatedDb => {
 				await begin.held;
 			}
 			open_transactions++;
+			// set when a held commit is failed: the inner rollback's rejection is
+			// then the commit step's, as an adapter throws it
+			let commit_failed = false;
 			try {
 				return await inner.transaction(async (inner_tx) => {
 					// the callback's statements reach `inner_tx` through a refusal
@@ -180,10 +184,18 @@ export const create_gated_db = (inner: Db): GatedDb => {
 						armed_commit = null;
 						hold.transaction(inner_tx);
 						hold.reached();
-						await hold.held;
+						try {
+							await hold.held;
+						} catch (err) {
+							commit_failed = true;
+							throw err;
+						}
 					}
 					return result;
 				});
+			} catch (err) {
+				if (commit_failed) throw new TransactionCommitError({ cause: err });
+				throw err;
 			} finally {
 				// the inner promise settles only once the commit or rollback has
 				// landed, so the count drops after it

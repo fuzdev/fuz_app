@@ -17,7 +17,8 @@
  *    wrapper both dispatch sites use. Unit-level coverage of the
  *    truncate-**not**-clear semantics (pre-seeded entries survive), the
  *    error re-throw identity, the success path (effects stay queued for
- *    the flush), and the undefined-queue bare-harness guard. The
+ *    the flush), the undefined-queue bare-harness guard, and the
+ *    revocation closes a failed commit step keeps. The
  *    integration coupling across both real dispatch sites lives in
  *    `pending_effects.rollback.db.test.ts`.
  * 5. `create_request_tracker` — a request is held from `accept` until its
@@ -34,6 +35,7 @@ import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
 import {
 	emit_after_commit,
+	emit_revocation_close,
 	dispatch_with_post_commit_rollback,
 	flush_pending_effects,
 	flush_post_commit_effects,
@@ -41,6 +43,7 @@ import {
 	create_request_tracker_view
 } from '#lib/http/pending_effects.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { TransactionCommitError } from '#lib/db/db.ts';
 
 const create_recording_logger = (): { log: Logger; errors: Array<Array<unknown>> } => {
 	const errors: Array<Array<unknown>> = [];
@@ -219,6 +222,62 @@ describe('dispatch_with_post_commit_rollback', () => {
 			2,
 			'committed effects stay queued — the helper discards only on throw; the flush drains on success'
 		);
+	});
+
+	test('a failed commit step keeps the revocation closes it queued, and only those, and warns', async () => {
+		const pre_seeded = (): void => {};
+		const post_commit_effects: Array<() => void | Promise<void>> = [pre_seeded];
+		const close = (): void => {};
+		const broadcast = (): void => {};
+		const warnings: Array<Array<unknown>> = [];
+		const log = new Logger('pending_effects_test', {
+			level: 'warn',
+			console: {
+				error: () => {},
+				warn: (...args: Array<unknown>) => {
+					warnings.push(args);
+				},
+				log: () => {}
+			}
+		});
+		const commit_error = new TransactionCommitError({ cause: new Error('connection lost') });
+
+		const err = await assert_rejects(() =>
+			dispatch_with_post_commit_rollback(
+				post_commit_effects,
+				() => {
+					emit_after_commit({ post_commit_effects }, broadcast);
+					emit_revocation_close({ post_commit_effects }, close);
+					throw commit_error;
+				},
+				{ log, label: 'account_session_revoke' }
+			)
+		);
+
+		assert.strictEqual(err, commit_error, 're-throws the original error unchanged');
+		assert.deepStrictEqual(
+			post_commit_effects,
+			[pre_seeded, close],
+			'the close stays queued for the flush; the broadcast is discarded'
+		);
+		assert.strictEqual(warnings.length, 1);
+		assert.include(
+			String(warnings[0]!.at(-1)),
+			"commit failed: closing the revocation's connections anyway: account_session_revoke"
+		);
+	});
+
+	test('a handler throw discards the revocation closes too', async () => {
+		const post_commit_effects: Array<() => void | Promise<void>> = [];
+		await assert_rejects(
+			() =>
+				dispatch_with_post_commit_rollback(post_commit_effects, () => {
+					emit_revocation_close({ post_commit_effects }, () => {});
+					throw new Error('handler boom');
+				}),
+			/handler boom/
+		);
+		assert.deepStrictEqual(post_commit_effects, [], 'a rolled-back revocation closes nothing');
 	});
 
 	test('tolerates an undefined queue (bare-harness dispatch) on both the success and throw paths', async () => {

@@ -9,8 +9,14 @@
  * implementation. Close is handled externally (returned alongside the `Db`
  * as `DbDriverResult`), not as a method on this class.
  *
+ * Every adapter throws a `TransactionCommitError` when the commit step itself
+ * fails, so a caller can tell a commit that may have landed from a callback
+ * that threw.
+ *
  * @module
  */
+
+import { to_error_message } from '@fuzdev/fuz_util/error.ts';
 
 /**
  * Minimal interface that pg, pglite and pglet satisfy.
@@ -54,6 +60,69 @@ export interface DbDriverResult {
 
 /** Database driver type. */
 export type DbType = 'postgres' | 'pglite-file' | 'pglet-memory';
+
+/**
+ * Realm-global brand on `TransactionCommitError.prototype`, so
+ * `is_transaction_commit_error` recognizes one from any copy of fuz_app.
+ */
+const TRANSACTION_COMMIT_ERROR_BRAND: unique symbol = Symbol.for(
+	'@fuzdev/fuz_app/TransactionCommitError'
+);
+
+/**
+ * The commit step of a transaction failed: the `COMMIT` was refused or got no
+ * answer. The callback had returned, so its writes were sent. A refused commit
+ * landed nothing; one that got no answer (a lost connection) may have landed.
+ * A `COMMIT` PostgreSQL answers with `ROLLBACK` (a swallowed statement error)
+ * is not one: nothing committed, for certain. `cause` carries the driver's error, and
+ * the message repeats it for the server's log.
+ *
+ * A callback that throws is never wrapped: its error reaches the caller as it
+ * was thrown, and its transaction certainly rolled back — one of these thrown
+ * by a transaction the callback ran is rewrapped (`to_transaction_callback_error`). The request
+ * dispatchers read the difference: on this error they still run the
+ * revocation closes the request queued (`http/pending_effects.ts`). Twin of
+ * the Rust spine's commit-failed settle arm. `pg_error_code` reads through to
+ * `cause`, so a SQLSTATE the commit failed with is still classified.
+ */
+export class TransactionCommitError extends Error {
+	constructor(options: ErrorOptions) {
+		super(`transaction commit failed: ${to_error_message(options.cause)}`, options);
+		this.name = 'TransactionCommitError';
+	}
+}
+
+Object.defineProperty(TransactionCommitError.prototype, TRANSACTION_COMMIT_ERROR_BRAND, {
+	value: true
+});
+
+/**
+ * Whether `err` is a `TransactionCommitError` from any copy of fuz_app,
+ * recognized by its realm-global brand.
+ *
+ * @param err - the thrown value
+ * @returns `true` when the commit step of a transaction failed
+ */
+export const is_transaction_commit_error = (err: unknown): err is TransactionCommitError =>
+	err instanceof Error &&
+	(err as { [TRANSACTION_COMMIT_ERROR_BRAND]?: unknown })[TRANSACTION_COMMIT_ERROR_BRAND] === true;
+
+/**
+ * What a transaction adapter rethrows for a throw from its callback: the error
+ * as it was, unless it is a `TransactionCommitError` — a commit of another
+ * transaction the callback ran failing — which is rewrapped as a plain error
+ * (`cause` kept), so it can't pass for the failure of this transaction's own
+ * commit, which never ran.
+ *
+ * @param err - what the callback threw
+ * @returns the error to rethrow
+ */
+export const to_transaction_callback_error = (err: unknown): unknown =>
+	is_transaction_commit_error(err)
+		? new Error(`a transaction inside the callback failed to commit: ${err.message}`, {
+				cause: err
+			})
+		: err;
 
 /**
  * Sentinel transaction function for transaction-scoped `Db` instances.
@@ -158,7 +227,8 @@ export class Db {
 	 * @param fn - async function receiving a transaction-scoped `Db`
 	 * @returns the value returned by `fn`
 	 * @throws Error propagated from `fn` after `ROLLBACK`, or from the driver
-	 *   if `BEGIN` / `COMMIT` / `ROLLBACK` itself fails
+	 *   if `BEGIN` itself fails
+	 * @throws TransactionCommitError when the commit step fails after `fn` returned
 	 */
 	async transaction<T>(fn: (tx_db: Db) => Promise<T>): Promise<T> {
 		return this.#transaction(fn);

@@ -51,6 +51,7 @@ import { resolved_auth_session_hash } from './resolved_auth.ts';
 import { attach_route_handler, type RouteSpec } from '../http/route_spec.ts';
 import { route_fail, route_ok } from '../http/route_result.ts';
 import { transaction_with_post_commit_rollback } from '../http/pending_effects.ts';
+import { is_transaction_commit_error } from '../db/db.ts';
 import { rate_limit_ip_key } from '../http/ip_canonical.ts';
 import { parse_acting } from '../http/auth_shape.ts';
 import { reserve_optional, type RateLimiter, type RateLimitReservation } from '../rate_limiter.ts';
@@ -283,15 +284,17 @@ export interface AccountRouteOptions extends AuthSessionRouteOptions {
  * Self-service session/token management is on `auth/account_actions.ts`.
  *
  * `/login` closes the connections of the sessions its cap evicts, `/logout`
- * those of the session it ends, and `/password` the account's, each once its revocation has
- * committed: `/logout` through the route transaction's post-commit queue
- * (`queue_connection_close`), `/login` and `/password` — which open their own
- * transaction around just their writes — straight after it commits
- * (`close_connections_after_commit`, which logs a failing close rather than
- * failing the committed request), so a later throw can't drop a close a
- * committed revocation owes. All on `deps.connection_closer`. Each success
- * audit row is written last in the transaction of the change it reports, so
- * a refused row rolls the change back and closes nothing.
+ * those of the session it ends, and `/password` the account's, each once its
+ * revocation has committed: `/logout` through the route transaction's
+ * post-commit queue (`queue_connection_close`), `/login` and `/password` —
+ * which open their own transaction around just their writes — straight after it
+ * commits (`close_connections_after_commit`, which logs a failing close rather
+ * than failing the committed request), so a later throw can't drop a close a
+ * committed revocation owes. All three close also when the commit step itself
+ * fails (`TransactionCommitError`), then answer the 500. All on
+ * `deps.connection_closer`. Each success audit row is written last in the
+ * transaction of the change it reports, so a refused row rolls the change back
+ * and closes nothing.
  *
  * @param deps - capabilities (keyring, password, log, audit, connection_closer)
  * @param options - per-factory configuration (session_cookie_name, login_ip_rate_limiter, login_account_rate_limiter, login_success_rate_limiter, bootstrap_status)
@@ -429,6 +432,9 @@ export const create_account_route_specs = (
 				// refuses rolls the session back, and rides the success, which is
 				// answered only once the commit has landed. The audit row is
 				// written last, so a refused row mints no session.
+				// the hashes the cap evicted, read once the eviction ran — what a
+				// failed commit step still closes
+				let evicting: Array<string> = [];
 				const minted = valid
 					? await transaction_with_post_commit_rollback(route, async (tx_ctx) => {
 							if (!(await query_account_lock_verified(tx_ctx, account.id, account.password_hash))) {
@@ -439,6 +445,7 @@ export const create_account_route_specs = (
 								account_id: account.id,
 								max_sessions
 							});
+							evicting = session.evicted;
 							const set_cookie = await sign_session_cookie(
 								keyring,
 								session.token,
@@ -450,6 +457,24 @@ export const create_account_route_specs = (
 								ip: route.client_ip
 							});
 							return { evicted: session.evicted, set_cookie };
+						}).catch((err: unknown) => {
+							// A commit step that fails may still have landed the
+							// eviction, so the evicted sessions' connections close
+							// before the 500, as `/password` and `/logout` close theirs.
+							// Twin of the Rust login's commit-failed arm.
+							if (is_transaction_commit_error(err) && evicting.length > 0) {
+								deps.log.warn(
+									`commit failed: closing the revocation's connections anyway: POST ${new URL(route.request.url).pathname}`
+								);
+								for (const session_hash of evicting) {
+									close_connections_after_commit(
+										connection_closer,
+										{ kind: 'session', session_hash },
+										deps.log
+									);
+								}
+							}
+							throw err;
 						})
 					: null;
 
@@ -696,6 +721,22 @@ export const create_account_route_specs = (
 						metadata: { sessions_revoked, tokens_revoked, credential_type }
 					});
 					return { sessions_revoked, tokens_revoked };
+				}).catch((err: unknown) => {
+					// A commit step that fails may still have landed the change, so
+					// the account's connections close before the 500: the revocation
+					// is the one effect that runs anyway. Twin of the Rust spine's
+					// `change_password` commit-failed arm.
+					if (is_transaction_commit_error(err)) {
+						deps.log.warn(
+							`commit failed: closing the revocation's connections anyway: POST ${new URL(route.request.url).pathname}`
+						);
+						close_connections_after_commit(
+							connection_closer,
+							{ kind: 'account', account_id: ctx.account.id },
+							deps.log
+						);
+					}
+					throw err;
 				});
 
 				// Verify-success contract — the caller proved knowledge, so wipe

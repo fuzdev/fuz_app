@@ -11,7 +11,10 @@
  *
  * A transaction whose statement failed with the error swallowed has nothing to
  * commit: Postgres answers its `COMMIT` with `ROLLBACK`, and the transaction
- * must throw rather than report success. A transaction whose connection dies
+ * must throw rather than report success, with a plain error: nothing
+ * committed, for certain. A `COMMIT` the server refuses throws a
+ * `TransactionCommitError`; a statement failing inside the callback throws its
+ * own error. A transaction whose connection dies
  * mid-statement throws that statement's error, not the failed `ROLLBACK`'s,
  * and a connection lost there or while idle in the pool ends no process.
  *
@@ -31,6 +34,7 @@ import {
 	type DbSessionTimeouts
 } from '#lib/db/db_pg.ts';
 import { is_db_checkout_error } from '#lib/db/db_checkout_error.ts';
+import { is_transaction_commit_error } from '#lib/db/db.ts';
 import { run_migrations } from '#lib/db/migrate.ts';
 import { is_pg_timeout, pg_error_code } from '#lib/db/pg_error.ts';
 import { with_database_name } from '#lib/db/postgres_url.ts';
@@ -132,9 +136,48 @@ describe.skipIf(!url)('create_pg_db — transactions', () => {
 				return 'done';
 			})
 		);
+		assert.isFalse(
+			is_transaction_commit_error(err),
+			'a swallowed statement error: certainly not committed'
+		);
 		assert.include(err.message, 'transaction aborted before COMMIT');
 		// the client went back to the pool clean
 		assert.deepStrictEqual(await db.query<{ n: number }>('SELECT 1 AS n'), [{ n: 1 }]);
+	});
+
+	test('a COMMIT the server refuses throws a TransactionCommitError keeping its code', async () => {
+		const pool = await create_one_client_pool(5_000);
+		pools.push(pool);
+		const { db } = create_pg_db(pool);
+		const err = await assert_rejects(() =>
+			db.transaction(async (tx_db) => {
+				// a deferred constraint is checked at COMMIT, so the statements pass
+				// and the commit itself is refused
+				await tx_db.query(
+					'CREATE TEMP TABLE commit_refusal (id int UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP'
+				);
+				await tx_db.query('INSERT INTO commit_refusal VALUES (1), (1)');
+				return 'done';
+			})
+		);
+		assert.ok(is_transaction_commit_error(err), 'the commit step failed');
+		// read through to the driver's error
+		assert.strictEqual(pg_error_code(err), '23505', String(err));
+		assert.deepStrictEqual(await db.query<{ n: number }>('SELECT 1 AS n'), [{ n: 1 }]);
+	});
+
+	test('a statement refused inside the callback is not the commit step', async () => {
+		const pool = await create_one_client_pool(5_000);
+		pools.push(pool);
+		const { db } = create_pg_db(pool);
+		const err = await assert_rejects(() =>
+			db.transaction(async (tx_db) => {
+				await tx_db.query('SELECT 1 / 0');
+				return 'done';
+			})
+		);
+		assert.isFalse(is_transaction_commit_error(err), 'a throw from the callback is never wrapped');
+		assert.strictEqual(pg_error_code(err), '22012', String(err));
 	});
 
 	test('a connection killed mid-transaction surfaces its own error, not the failed ROLLBACK', async () => {
@@ -159,6 +202,7 @@ describe.skipIf(!url)('create_pg_db — transactions', () => {
 			);
 			// 57P01 admin_shutdown — the statement's own error, not pg's "not queryable"
 			assert.strictEqual(pg_error_code(err), '57P01', String(err));
+			assert.isFalse(is_transaction_commit_error(err), 'the callback threw, before any commit');
 			await removed;
 		} finally {
 			await killer.end();

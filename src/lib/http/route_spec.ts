@@ -1610,7 +1610,8 @@ export const apply_route_specs = (
 			try {
 				const prepared = await dispatch_with_post_commit_rollback(
 					c.var.post_commit_effects,
-					async () => (use_transaction ? db.transaction(run) : run(db))
+					async () => (use_transaction ? db.transaction(run) : run(db)),
+					{ log, label }
 				);
 				if (close_requested) c.header('Connection', 'close');
 				// after the commit: a failure here answers the error catch's 500 for

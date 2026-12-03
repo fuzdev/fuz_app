@@ -700,9 +700,11 @@ describe('the daemon-token keeper', () => {
 
 	test('a bootstrap whose commit fails leaves the keeper null', async () => {
 		expect_logged_error(
-			'bootstrap rolled back after its token file at /fake/bootstrap_token was deleted (commit refused)'
+			'bootstrap rolled back after its token file at /fake/bootstrap_token was deleted (transaction commit failed: commit refused)'
 		);
-		expect_logged_error('Unhandled handler error Error: commit refused');
+		expect_logged_error(
+			'Unhandled handler error TransactionCommitError: transaction commit failed: commit refused'
+		);
 		const daemon_token_state = create_keeperless_daemon_token_state();
 		let gated: GatedDb | undefined;
 		const { app, db } = await create_bootstrap_app(null, MATCHING_TOKEN(), {

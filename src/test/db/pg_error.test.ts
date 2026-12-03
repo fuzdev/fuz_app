@@ -1,7 +1,8 @@
 import { describe, assert, test } from 'vitest';
 
-import { pg_error_code, is_pg_unique_violation } from '#lib/db/pg_error.ts';
+import { pg_error_code, is_pg_timeout, is_pg_unique_violation } from '#lib/db/pg_error.ts';
 import { DbCheckoutError } from '#lib/db/db_checkout_error.ts';
+import { to_transaction_callback_error, TransactionCommitError } from '#lib/db/db.ts';
 
 /** Build an `Error` carrying a `code` property, the shape `pg`/PGlite throw. */
 const error_with_code = (code: unknown): Error => Object.assign(new Error('pg error'), { code });
@@ -22,6 +23,18 @@ describe('pg_error_code', () => {
 		const err = new DbCheckoutError({ cause: error_with_code('3D000') });
 		assert.strictEqual(pg_error_code(err), '3D000');
 		assert.isNull(pg_error_code(new DbCheckoutError({ cause: new Error('timeout') })));
+	});
+
+	test('reads a failed commit through to the driver error, nested in another callback too', () => {
+		const commit_error = new TransactionCommitError({ cause: error_with_code('57014') });
+		assert.strictEqual(pg_error_code(commit_error), '57014');
+		const nested = to_transaction_callback_error(commit_error);
+		assert.strictEqual(pg_error_code(nested), '57014');
+		assert.ok(is_pg_timeout(nested), 'a nested commit timeout still answers 503');
+		assert.isNull(
+			pg_error_code(Object.assign(new Error('plain'), { cause: error_with_code('57014') })),
+			'a plain cause chain is not read through'
+		);
 	});
 
 	test('returns null for non-errors and errors without a string code', () => {

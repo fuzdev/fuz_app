@@ -260,9 +260,9 @@ Rules a handler author would miss:
   open, and the dispatcher opens one only for a `side_effects: true` action
   (`auth/CLAUDE.md` §Audit emitter).
 - **Post-commit work goes on `ctx.post_commit_effects`** (`emit_after_commit`,
-  `queue_connection_close`); the queue is discarded when the action rolls
-  back. The eager and deferred queues have one home: `http/CLAUDE.md`
-  §Pending Effects.
+  `queue_connection_close`); the queue is discarded when the action rolls back,
+  but for the revocation closes when the commit step itself fails. The eager and
+  deferred queues have one home: `http/CLAUDE.md` §Pending Effects.
 - **Authorization refusals fold to JSON-RPC.** The auth domain's
   `{status, body}` becomes an error whose code is
   `http_status_to_jsonrpc_error_code(status)` and whose `data` carries the
@@ -408,16 +408,19 @@ whose `required_roles` include the role with `WS_CLOSE_PERMISSION_REVOKED`
 `SseRegistry`. Closing is idempotent and synchronous. `close_all_connections`
 is the one method no revocation calls — `AppServer.close` runs it.
 
-**Every revocation closes after its commit.** A handler inside a route or
-action transaction never calls a closer inline: it calls
-`queue_connection_close(ctx, deps.connection_closer, target)`, which puts the
-close on the post-commit queue, so a rolled-back revocation closes nothing. A
-handler that opens its own transaction (`/login`, `/password`) calls
+**Every revocation closes after its commit.** A handler inside a route or action
+transaction never calls a closer inline: it calls `queue_connection_close(ctx,
+deps.connection_closer, target)`, which puts the close on the post-commit queue,
+so a rolled-back revocation closes nothing. When the commit step itself fails
+(`TransactionCommitError`), refused or unanswered, the queued close runs anyway
+— the one effect kept — since that commit may have landed. A handler that opens
+its own transaction (`/login`, `/password`) calls
 `close_connections_after_commit(closer, target, log)` straight after that
-commit. The order is load-bearing for admission: a connection registers, then
-re-reads its credential, so a close that missed the registration must belong
-to a revocation the re-read can see (../../../docs/security.md §Closing on
-Revocation). Failure outcomes queue no close — they carry caller-supplied ids.
+commit, and on a failed commit step too. The order is load-bearing for
+admission: a connection registers, then re-reads its credential, so a close that
+missed the registration must belong to a revocation the re-read can see
+(../../../docs/security.md §Closing on Revocation). Failure outcomes queue no
+close — they carry caller-supplied ids.
 
 **One closer for every transport.** `create_realtime_closer()` returns a
 `RealtimeCloser`, a `ConnectionCloser` that fans each close out to its members

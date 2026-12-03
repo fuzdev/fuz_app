@@ -22,7 +22,10 @@
  * handler's transaction rolls back (a thrown handler) — it must not announce
  * state that never committed. Both dispatch sites enforce this by wrapping
  * their handler in `dispatch_with_post_commit_rollback` (see its TSDoc below
- * for the full two-sided contract and the Rust-twin parity note). The eager
+ * for the full two-sided contract and the Rust-twin parity note). Effects run
+ * iff the transaction committed; a revocation's connection closes
+ * (`queue_connection_close`) also run when the commit step itself fails
+ * (`TransactionCommitError`), since that commit may have landed. The eager
  * `pending_effects` queue is the deliberate opposite: its pool writes run
  * outside the transaction and intentionally **survive** rollback (attempt
  * audits).
@@ -48,7 +51,7 @@
 
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
-import type { Db } from '../db/db.ts';
+import { is_transaction_commit_error, type Db } from '../db/db.ts';
 
 /**
  * Context passed to `on_effect_error` when an eager pending effect rejects.
@@ -106,12 +109,58 @@ export const emit_after_commit = (
 };
 
 /**
+ * The thunks queued by `emit_revocation_close` — the ones a
+ * failed commit step keeps.
+ */
+const revocation_closes: WeakSet<() => void | Promise<void>> = new WeakSet();
+
+/**
+ * Defer a revocation's connection close until after the handler's transaction
+ * commits — `emit_after_commit` for the one effect that also runs when the
+ * commit step itself fails (`TransactionCommitError`): a commit whose outcome
+ * is unknown may have landed the revocation, and a close that over-fires only
+ * drops connections that reconnect on a credential that still works.
+ *
+ * Queue closes through `queue_connection_close`, its one caller; a close
+ * queued as a plain `emit_after_commit` thunk is discarded with the rest
+ * when the commit fails. Never queue anything but a close here: a broadcast
+ * must not announce rows that may not exist.
+ *
+ * @param ctx - context carrying the `post_commit_effects` queue
+ * @param fn - the close
+ * @mutates `ctx.post_commit_effects` - appends `fn` verbatim
+ */
+export const emit_revocation_close = (ctx: EmitAfterCommitContext, fn: () => void): void => {
+	revocation_closes.add(fn);
+	ctx.post_commit_effects.push(fn);
+};
+
+/** Options for `dispatch_with_post_commit_rollback`. */
+export interface DispatchWithPostCommitRollbackOptions {
+	/** Warned when a failed commit step keeps the revocation closes. */
+	log: Logger;
+	/** The method or route the dispatch runs, named in the warning. */
+	label: string;
+}
+
+/**
  * Run a handler dispatch (the handler plus its wrapping `db.transaction`),
  * discarding any `post_commit_effects` it queued via `emit_after_commit` if it
  * throws. A thrown handler rolls back its transaction, so firing those deferred
  * effects would announce state that never committed. On any throw the queue is
  * truncated back to its pre-dispatch depth — **not** cleared, so entries a
  * surrounding scope pre-seeded survive — and the error re-thrown unchanged.
+ *
+ * **Revocation closes survive a failed commit step.** When the throw is a
+ * `TransactionCommitError` — the callback returned and the commit itself
+ * failed, refused or unanswered — the revocation closes the dispatch queued
+ * (`emit_revocation_close`, through `queue_connection_close`)
+ * stay queued for the flush, and only they: every other effect is still
+ * discarded. A handler throw, a refused statement, and a refused audit row
+ * close nothing. So effects run iff committed, and revocation closes also run
+ * when the commit step fails. A close made through a raw `emit_after_commit`
+ * thunk is not covered; use the close helpers. Twin of the Rust spine's
+ * commit-failed settle arm.
  *
  * The eager `pending_effects` queue is deliberately never touched here: its
  * pool writes run outside the transaction and intentionally survive rollback
@@ -131,17 +180,31 @@ export const emit_after_commit = (
  *
  * @param post_commit_effects - the deferred queue to truncate on throw, or `undefined`
  * @param dispatch - invokes the handler (and any wrapping transaction)
- * @mutates `post_commit_effects` - truncated to its pre-dispatch depth on throw
+ * @param options - where a failed commit that keeps closes is warned
+ * @mutates `post_commit_effects` - truncated to its pre-dispatch depth on
+ *   throw, keeping only revocation closes when the commit step failed
  */
 export const dispatch_with_post_commit_rollback = async <T>(
 	post_commit_effects: Array<() => void | Promise<void>> | undefined,
-	dispatch: () => T | Promise<T>
+	dispatch: () => T | Promise<T>,
+	options?: DispatchWithPostCommitRollbackOptions
 ): Promise<Awaited<T>> => {
 	const depth = post_commit_effects?.length ?? 0;
 	try {
 		return await dispatch();
 	} catch (err) {
-		if (post_commit_effects) post_commit_effects.length = depth;
+		if (post_commit_effects) {
+			const kept = is_transaction_commit_error(err)
+				? post_commit_effects.slice(depth).filter((fn) => revocation_closes.has(fn))
+				: [];
+			post_commit_effects.length = depth;
+			if (kept.length > 0) {
+				post_commit_effects.push(...kept);
+				options?.log.warn(
+					`commit failed: closing the revocation's connections anyway: ${options.label}`
+				);
+			}
+		}
 		throw err;
 	}
 };
@@ -169,7 +232,9 @@ export interface RequestEffectsContext extends EmitAfterCommitContext {
  * refusal (signup's classified conflicts, bootstrap's undeletable token file)
  * would otherwise leave a queued fan-out — a success row's announcement — to
  * fire for writes that rolled back. The truncation is the same: back to the
- * depth before the transaction, the error rethrown unchanged.
+ * depth before the transaction, the error rethrown unchanged, and a failed
+ * commit step keeps the revocation closes the transaction queued. That arm
+ * warns nowhere; a dispatch the error reaches warns.
  *
  * @param ctx - the request's `db` and queues; `ctx.db` must not already be a transaction
  * @param fn - the transaction's work, given `ctx` with `db` the transaction

@@ -974,15 +974,18 @@ revocation the re-read sees.
   [Single-Process Architecture](#single-process-architecture)): a second
   process serving the same database keeps its connections on a credential this
   one revoked.
-- A commit whose outcome the server never learns closes nothing: the queued
-  closes are dropped whenever the transaction call throws, and a `COMMIT`
-  whose acknowledgement was lost throws like one that failed. Repeating an
-  admin revoke-all closes the connections; repeating a single revoke or an
-  account delete finds nothing left to revoke, so those connections stay open
-  until they disconnect — and the admin revoke-alls refuse an account no
-  longer active, so a deleted account's connections stay open until they
-  disconnect too. The expired-session sweep is the exception: it closes
-  for the sessions its delete returned whatever became of its commit.
+- When the commit step itself fails — the `COMMIT` refused, or its answer
+  lost with the connection — a revocation's closes run anyway, and nothing
+  else it queued does: a commit with no answer may have landed, and a close
+  for a refused one only drops connections that reconnect on a credential
+  still good. A handler throw, a refused statement (on PostgreSQL, a
+  swallowed one included, whose `COMMIT` is answered with `ROLLBACK`), or a
+  refused audit row rolls back for certain and closes nothing. The adapters throw a
+  `TransactionCommitError` for the commit step, which is how the dispatchers
+  tell it apart. A consumer's close queued through a raw `emit_after_commit`
+  thunk is dropped with the other effects — close with
+  `queue_connection_close`. The expired-session sweep closes for the sessions
+  its delete returned whatever became of its commit.
 - A role that ends any other way closes nothing: a grant reaching its
   `expires_at`, or a `role_grant` or `actor` row deleted through the db-admin
   browser, whose `db_admin_row_delete` event declares no revocation scope. The
@@ -1014,7 +1017,10 @@ A WebSocket and an SSE stream are authorized once, at open, so revoking the
 credential behind one does nothing to it unless something closes it. Every
 revocation handler in fuz_app does, and each close runs **after the
 revocation's transaction commits** — never before it, and never for a
-revocation that rolled back. What ends a credential without a handler —
+revocation that rolled back. When the commit step itself fails, the
+handler's close runs anyway, since a commit with no answer may have landed
+([Connection Admission](#connection-admission), "What remains"). What ends a
+credential without a handler —
 expiry, a raw row delete — is under
 [Connection Admission](#connection-admission), "What remains".
 
@@ -1023,9 +1029,11 @@ expiry, a raw row delete — is under
 - **The handler.** Every handler that ends a credential queues a close on the
   request's post-commit queue (`queue_connection_close(ctx,
   deps.connection_closer, target)`), run once its transaction commits and
-  discarded when it throws; `/login` and `/password`, which open their own
-  transaction, close straight after that commit
-  (`close_connections_after_commit`). The close depends on no audit row: a
+  discarded when it throws — but kept when the commit step itself fails
+  (`TransactionCommitError`), the one queued effect that runs then; `/login`
+  and `/password`, which open their own transaction, close straight after
+  that commit (`close_connections_after_commit`), and both close on a failed
+  commit step too, before their 500. The close depends on no audit row: a
   revocation's success row is in its transaction, so a failed audit INSERT
   rolls the revocation back and no close runs, and the queue runs before the
   request's failure rows are awaited.
@@ -1061,9 +1069,10 @@ closes only connections an endpoint gated on the revoked role
 grants alone, so a scoped revoke closes nothing. An endpoint gated on several
 roles closes on the loss of any of them, whether or not the account still
 holds another; its client reconnects into the gate when it still qualifies.
-Nothing is sent on a socket after its close. On the Rust spine the audit
-listener is a role revocation's only closer, its handlers queuing the close for
-every other target. A failed revocation (`revoked: false` — the id was wrong, or another
+Nothing is sent on a socket after its close. On the Rust spine a role
+revocation's handler queues no close of its own: its audit row, emitted in the
+transaction, queues the close its revocation scope names, which a failed
+commit step keeps as it keeps a handler's. A failed revocation (`revoked: false` — the id was wrong, or another
 account's) closes nothing: it carries a caller-supplied id.
 
 **Work already in flight finishes.** An action past its gate, or a WebSocket

@@ -442,11 +442,14 @@ export const perform_action = async (
 	// handler discards the post-commit effects it queued (`emit_after_commit`):
 	// its transaction rolled back, so those effects must not announce state that
 	// never committed. The eager `pending_effects` queue survives rollback
-	// (attempt audits). See `dispatch_with_post_commit_rollback` (canonical
-	// contract) and docs/security.md §"Post-commit WS fan-out".
+	// (attempt audits). A failed commit step keeps the revocation closes it
+	// queued. See `dispatch_with_post_commit_rollback` (canonical contract) and
+	// docs/security.md §"Post-commit WS fan-out".
 	try {
-		return await dispatch_with_post_commit_rollback(post_commit_effects, () =>
-			use_transaction ? db.transaction((tx) => execute(tx)) : execute(db)
+		return await dispatch_with_post_commit_rollback(
+			post_commit_effects,
+			() => (use_transaction ? db.transaction((tx) => execute(tx)) : execute(db)),
+			{ log, label: spec.method }
 		);
 	} catch (err) {
 		return thrown_error_result(err, `unhandled action handler error: ${spec.method}`, log, signal);

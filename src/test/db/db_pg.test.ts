@@ -15,6 +15,7 @@ import {
 	DEFAULT_DB_SESSION_TIMEOUTS,
 	type DbCheckoutPool
 } from '#lib/db/db_pg.ts';
+import { is_transaction_commit_error, TransactionCommitError } from '#lib/db/db.ts';
 
 /** Options for `create_stub_pool`. */
 interface StubPoolOptions {
@@ -68,10 +69,14 @@ describe('create_pg_db transaction', () => {
 		assert.deepStrictEqual(statements, ['BEGIN', 'COMMIT', 'release']);
 	});
 
-	test('a COMMIT answered with ROLLBACK throws instead of reporting success', async () => {
+	test('a COMMIT answered with ROLLBACK throws instead of reporting success, and not as a commit error', async () => {
 		const { pool, statements } = create_stub_pool({ commit_command: 'ROLLBACK' });
 		const { db } = create_pg_db(pool);
 		const err = await assert_rejects(() => db.transaction(async () => 'done'));
+		assert.isFalse(
+			is_transaction_commit_error(err),
+			'a swallowed statement error: certainly not committed'
+		);
 		assert.include(err.message, 'transaction aborted before COMMIT');
 		assert.strictEqual(statements.at(-1), 'release', 'the client went back to the pool');
 	});
@@ -88,21 +93,37 @@ describe('create_pg_db transaction', () => {
 			})
 		);
 		assert.strictEqual(err, original);
+		assert.isFalse(is_transaction_commit_error(err), 'a throw from the callback is never wrapped');
 		assert.deepStrictEqual(statements, ['BEGIN', 'ROLLBACK', 'release broken']);
 		assert.deepStrictEqual(warnings, [
 			'database transaction rollback failed: Client has encountered a connection error and is not queryable'
 		]);
 	});
 
-	test('a COMMIT lost with the connection surfaces the COMMIT error, not the ROLLBACK one', async () => {
+	test('a COMMIT lost with the connection throws a TransactionCommitError over the COMMIT error, not the ROLLBACK one', async () => {
 		const commit_error = create_connection_error();
 		const { pool, statements } = create_stub_pool({
 			reject: { COMMIT: commit_error, ROLLBACK: create_connection_error() }
 		});
 		const { db } = create_pg_db(pool);
 		const err = await assert_rejects(() => db.transaction(async () => 'done'));
-		assert.strictEqual(err, commit_error);
+		assert.ok(is_transaction_commit_error(err), 'the commit step failed');
+		assert.strictEqual(err.cause, commit_error);
 		assert.deepStrictEqual(statements, ['BEGIN', 'COMMIT', 'ROLLBACK', 'release broken']);
+	});
+
+	test('a commit error from a transaction inside the callback is rewrapped plain', async () => {
+		const { pool, statements } = create_stub_pool();
+		const { db } = create_pg_db(pool);
+		const inner = new TransactionCommitError({ cause: new Error('inner COMMIT lost') });
+		const err = await assert_rejects(() =>
+			db.transaction(async () => {
+				throw inner;
+			})
+		);
+		assert.isFalse(is_transaction_commit_error(err), 'it must not pass for the outer commit');
+		assert.strictEqual(err.cause, inner);
+		assert.deepStrictEqual(statements, ['BEGIN', 'ROLLBACK', 'release']);
 	});
 
 	test('a ROLLBACK that succeeds releases the client for reuse', async () => {

@@ -52,7 +52,13 @@ import type { Pool, PoolClient, PoolConfig } from 'pg';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 import { to_error_message } from '@fuzdev/fuz_util/error.ts';
 
-import { Db, no_nested_transaction, type DbDriverResult } from './db.ts';
+import {
+	Db,
+	no_nested_transaction,
+	to_transaction_callback_error,
+	TransactionCommitError,
+	type DbDriverResult
+} from './db.ts';
 import { DbCheckoutError } from './db_checkout_error.ts';
 
 /** Default bound on one request's pool checkout — Rust `fuz_db::DEFAULT_CHECKOUT_TIMEOUT`. */
@@ -291,12 +297,15 @@ export const register_pg_type_parsers = async (): Promise<void> => {
  * `ROLLBACK` and the heard `error` go to the pool's `connection_log` at `warn`
  * (the Rust spine warns on both).
  *
- * Throws when PostgreSQL answers the `COMMIT` with `ROLLBACK` — a statement in
- * the transaction failed and its error was swallowed (an un-awaited promise, a
- * `catch` that never rethrew), so nothing committed. Without the check the
- * caller would read the rolled-back transaction as a success. A handler that
- * answers normally from a failed statement runs it under a savepoint and rolls
- * back to it (`http/db_routes.ts`'s row delete does).
+ * A `COMMIT` that rejects, refused or never answered, throws a
+ * `TransactionCommitError`, the driver's error its `cause`. A `COMMIT`
+ * PostgreSQL answers with `ROLLBACK` throws a plain error: a statement in the
+ * transaction failed and its error was swallowed (an un-awaited promise, a
+ * `catch` that never rethrew), so nothing committed, for certain. Without that
+ * check the caller would read the rolled-back transaction as a success. A
+ * handler that answers normally from a failed statement runs it under a
+ * savepoint and rolls back to it (`http/db_routes.ts`'s row delete does). A
+ * throw from `fn` is rethrown as it was (`to_transaction_callback_error`).
  */
 const create_pg_transaction =
 	(pool: DbCheckoutPool) =>
@@ -314,9 +323,21 @@ const create_pg_transaction =
 		try {
 			await client.query('BEGIN');
 			const tx_db = new Db({ client, transaction: no_nested_transaction });
-			const result = await fn(tx_db);
-			const commit = await client.query('COMMIT');
+			let result: T;
+			try {
+				result = await fn(tx_db);
+			} catch (err) {
+				throw to_transaction_callback_error(err);
+			}
+			let commit;
+			try {
+				commit = await client.query('COMMIT');
+			} catch (err) {
+				throw new TransactionCommitError({ cause: err });
+			}
 			if (commit.command === 'ROLLBACK') {
+				// a swallowed statement error: certainly not committed, so not the
+				// commit step's failure
 				throw new Error('transaction aborted before COMMIT: PostgreSQL rolled it back');
 			}
 			return result;

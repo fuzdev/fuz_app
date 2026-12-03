@@ -13,7 +13,13 @@ the code.
 ## Generic db infrastructure
 
 - `db.ts` — `Db` abstraction over pg, PGlite and pglet, `query` / `query_one` /
-  `transaction`, `no_nested_transaction` guard.
+  `transaction`, `no_nested_transaction` guard, and `TransactionCommitError`
+  (realm-global brand, `is_transaction_commit_error`): every adapter throws one
+  when the commit step itself fails — the `COMMIT` is refused or unanswered;
+  a `COMMIT` answered `ROLLBACK` (a swallowed statement error) is a plain
+  error — never for a throw from the callback, where one from a transaction
+  the callback ran is rewrapped plain (`to_transaction_callback_error`); `pg_error_code`
+  reads through to its `cause`.
 - `db_checkout_error.ts` — `DbCheckoutError` (a failed pool checkout,
   realm-global brand) + `is_db_checkout_error`; `to_thrown_jsonrpc_error` maps
   it to `service_unavailable` (503), the route catch and the server's

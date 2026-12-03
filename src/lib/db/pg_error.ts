@@ -8,13 +8,21 @@
  */
 
 import { is_db_checkout_error } from './db_checkout_error.ts';
+import { is_transaction_commit_error } from './db.ts';
+
+/** How many wrappers `pg_error_code` reads through before giving up. */
+const PG_ERROR_UNWRAP_DEPTH_MAX = 8;
 
 /**
  * Extract the error-code string from a caught error, for SQLSTATE checks.
  *
  * A failed pool checkout (`DbCheckoutError`) is read through to its cause, so
  * a connect the server refused (`3D000` for a missing database, `28P01` for a
- * bad password) keeps its code.
+ * bad password) keeps its code. So is a failed commit
+ * (`TransactionCommitError`), so a commit that timed out still answers 503,
+ * and the plain error `to_transaction_callback_error` wraps one in, so a
+ * transaction's commit timing out inside another's callback does too. The
+ * wrappers are read through in a loop, in any nesting.
  *
  * Other error families also carry string `code`s (Node FS errors:
  * `ENOENT`, `ENOSPC`, …) — compare the result against specific SQLSTATE
@@ -25,7 +33,17 @@ import { is_db_checkout_error } from './db_checkout_error.ts';
  * or carries no string `code`
  */
 export const pg_error_code = (error: unknown): string | null => {
-	const err = is_db_checkout_error(error) ? (error as Error).cause : error;
+	let err = error;
+	// bounded, so a cyclic `cause` chain can't loop forever
+	for (let depth = 0; depth < PG_ERROR_UNWRAP_DEPTH_MAX; depth++) {
+		if (is_db_checkout_error(err) || is_transaction_commit_error(err)) {
+			err = (err as Error).cause;
+		} else if (err instanceof Error && is_transaction_commit_error(err.cause)) {
+			err = err.cause;
+		} else {
+			break;
+		}
+	}
 	return err instanceof Error &&
 		'code' in err &&
 		typeof (err as { code: unknown }).code === 'string'

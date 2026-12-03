@@ -12,7 +12,13 @@
 
 import type { CoercionOptions, PgletDb } from '@fuzdev/pglet-wasm';
 
-import { Db, no_nested_transaction, type DbDriverResult } from './db.ts';
+import {
+	Db,
+	no_nested_transaction,
+	to_transaction_callback_error,
+	TransactionCommitError,
+	type DbDriverResult
+} from './db.ts';
 
 /**
  * The value coercion fuz_app creates every pglet instance with.
@@ -42,12 +48,25 @@ export const create_pglet_instance = async (): Promise<PgletDb> => {
  * Create a transaction implementation for pglet.
  *
  * Delegates to the adapter's single-flight `transaction()` (`BEGIN` / `COMMIT`,
- * `ROLLBACK` on throw).
+ * `ROLLBACK` on throw). A rejection after `fn` returned is the commit step's,
+ * thrown as a `TransactionCommitError`; a throw from `fn` is rethrown as it was
+ * (`to_transaction_callback_error`).
  */
 const create_pglet_transaction =
 	(pglet: PgletDb) =>
-	async <T>(fn: (tx_db: Db) => Promise<T>): Promise<T> =>
-		pglet.transaction(async (tx) => fn(new Db({ client: tx, transaction: no_nested_transaction })));
+	async <T>(fn: (tx_db: Db) => Promise<T>): Promise<T> => {
+		let returned = false;
+		try {
+			return await pglet.transaction(async (tx) => {
+				const result = await fn(new Db({ client: tx, transaction: no_nested_transaction }));
+				returned = true;
+				return result;
+			});
+		} catch (err) {
+			if (returned) throw new TransactionCommitError({ cause: err });
+			throw to_transaction_callback_error(err);
+		}
+	};
 
 /**
  * Create a `Db` backed by a pglet instance.

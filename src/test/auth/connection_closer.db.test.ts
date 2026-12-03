@@ -1832,8 +1832,8 @@ describe_db('connection_closer wiring', (get_db) => {
 					await h.test_app.cleanup();
 				});
 
-				test('a failed commit closes nothing', async () => {
-					expect_logged_error('Error: injected commit failure');
+				test('a failed commit still closes', async () => {
+					expect_logged_error('injected commit failure');
 					const { h, arranged, ...connections } = await arrange_site(site, get_db());
 
 					const held = h.gated.hold_commit();
@@ -1841,12 +1841,12 @@ describe_db('connection_closer wiring', (get_db) => {
 					await held.reached;
 					held.fail(new Error('injected commit failure'));
 					assert.strictEqual(await acting, false, 'the request failed');
-
-					assert.deepStrictEqual(h.closes, [], 'no close for a revocation that rolled back');
 					assert.strictEqual(await arranged.committed(h.db), false, 'and nothing was revoked');
-					assert_open(connections.victim, 'victim');
-					assert_open(connections.sibling, 'sibling');
-					assert_open(connections.bystander, 'bystander');
+
+					// a commit with no answer may have landed: the handler's close
+					// runs anyway, alone — the audit row's announcement, which the
+					// guard repeats it on, is discarded with every other effect
+					assert_site_closed(h, arranged, connections, true);
 					await h.test_app.cleanup();
 				});
 

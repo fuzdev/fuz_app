@@ -20,7 +20,12 @@
  * A revocation must not close a connection until its transaction commits.
  * `queue_connection_close` defers the close onto the request's post-commit
  * queue (`emit_after_commit`): it runs after the commit and is dropped on
- * rollback, so a revocation that never happened closes nothing. A handler
+ * rollback, so a revocation that never happened closes nothing. When the
+ * commit step itself fails, refused or unanswered, the close runs anyway
+ * (`dispatch_with_post_commit_rollback`): an unanswered commit may have
+ * landed, and a close for a refused one only drops connections that reconnect
+ * on a credential still good. A handler throw, a refused statement, or a
+ * refused audit row still closes nothing. A handler
  * that opens its own transaction around just its writes (`/login`,
  * `/password`) closes straight after that commit instead
  * (`close_connections_after_commit`).
@@ -61,7 +66,7 @@ import type { Uuid } from '../primitive_schemas.ts';
 import { UnreachableError } from '@fuzdev/fuz_util/error.ts';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
-import { emit_after_commit, type EmitAfterCommitContext } from '../http/pending_effects.ts';
+import { emit_revocation_close, type EmitAfterCommitContext } from '../http/pending_effects.ts';
 import {
 	to_global_role_revocation,
 	to_revocation_scope,
@@ -242,6 +247,12 @@ export const close_connections_after_commit = (
  * Queue a connection close on `ctx`'s post-commit queue, so it runs only after
  * the request's transaction commits and never when the handler throws.
  *
+ * It also runs when the commit step itself fails (`TransactionCommitError`):
+ * that commit may have landed the revocation, and the close is the one effect
+ * the dispatcher keeps (`emit_revocation_close`). A close queued
+ * through a raw `emit_after_commit` thunk is discarded with the rest, so a
+ * revocation closes through this.
+ *
  * The one way a revocation handler closes connections — see the module doc for
  * why an in-transaction revocation must not close inline.
  *
@@ -260,7 +271,7 @@ export const queue_connection_close = (
 	closer: ConnectionCloser,
 	target: ConnectionCloseTarget
 ): void => {
-	emit_after_commit(ctx, () => {
+	emit_revocation_close(ctx, () => {
 		closer.close_connections(target);
 	});
 };

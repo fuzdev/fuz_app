@@ -177,7 +177,9 @@ describe_db('a route result and its transaction', (get_db) => {
 	});
 
 	test('a stream body whose commit fails is cancelled', async () => {
-		expect_logged_error('Unhandled handler error Error: commit refused');
+		expect_logged_error(
+			'Unhandled handler error TransactionCommitError: transaction commit failed: commit refused'
+		);
 		const gated = create_gated_db(get_db());
 		await setup_marker(get_db());
 		const watched = watched_stream();
