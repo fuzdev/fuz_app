@@ -1,5 +1,14 @@
 # @fuzdev/fuz_app
 
+## 0.193.1
+
+### Patch Changes
+
+- fix: `NON_DELETABLE_TABLES` adds `actor` and `role_grant`, so the db-admin browser refuses a row delete there with 400 `table_not_deletable`; revoke through `role_grant_revoke` and `account_delete`, which keep the keeper and last-admin guards and the revocation event ([4d15922](https://github.com/fuzdev/fuz_app/commit/4d15922))
+- fix: a REST handler that throws `rate_limited` with a `data.retry_after` answers `Retry-After: ceil(retry_after)`, as a returned `route_fail` and the RPC 429 do ([4135527](https://github.com/fuzdev/fuz_app/commit/4135527))
+- fix: signup reads `open_signup` again inside its transaction when the read before the hash found it open, so turning open signup off governs a signup already waiting on its hash: it needs a matching invite (403 `no_matching_invite` without one) ([ce2e221](https://github.com/fuzdev/fuz_app/commit/ce2e221))
+- feat: every SSE response answers `X-Accel-Buffering: no` (`SSE_RESPONSE_HEADERS`), so an nginx in front passes events on unbuffered with no stream-specific location; `SseTransport` exposes the response `headers`, and the cross-process `sse_round_trip` suite asserts the header on every backend ([a449cb5](https://github.com/fuzdev/fuz_app/commit/a449cb5))
+
 ## 0.193.0
 
 ### Minor Changes
