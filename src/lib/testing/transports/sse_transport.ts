@@ -45,6 +45,8 @@ export interface SseTransportOptions {
 
 /** A cross-process SSE client: read frames, await server close, cancel. */
 export interface SseTransport {
+	/** The response headers the stream was answered with. */
+	readonly headers: Headers;
 	/**
 	 * Read one complete SSE frame (up to the next `\n\n`), without the
 	 * trailing terminator. Throws if the per-read timeout elapses or the
@@ -98,5 +100,5 @@ export const create_sse_transport = async (options: SseTransportOptions): Promis
 		res.body.getReader(),
 		default_timeout_ms
 	);
-	return { read_frame, wait_for_close, close: cancel };
+	return { headers: res.headers, read_frame, wait_for_close, close: cancel };
 };

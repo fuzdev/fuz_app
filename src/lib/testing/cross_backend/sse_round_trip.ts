@@ -360,6 +360,9 @@ export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOpt
 				origin
 			});
 			try {
+				// an nginx in front passes events on unbuffered with no
+				// stream-specific location
+				assert.strictEqual(sse.headers.get('X-Accel-Buffering'), 'no', 'X-Accel-Buffering');
 				await assert_connected_comment(sse, 'stream');
 			} finally {
 				await sse.close();

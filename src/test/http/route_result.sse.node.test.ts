@@ -92,7 +92,7 @@ const header_names = (head: string): Array<string> =>
 		.slice(1)
 		.map((line) => line.slice(0, line.indexOf(':')).toLowerCase());
 
-const SSE_ONLY = ['cache-control', 'transfer-encoding'];
+const SSE_ONLY = ['cache-control', 'transfer-encoding', 'x-accel-buffering'];
 
 describe('an opened SSE stream over a real Node socket', () => {
 	let server: ServerType;

@@ -677,6 +677,15 @@ The audit log SSE route (`/audit/stream`) registers each stream with
 `scope = session_hash` and `groups = [account_id]`, plus the API token id for
 a bearer on a route widened to admit one.
 
+**Behind nginx.** Every SSE response answers `X-Accel-Buffering: no`
+(`SSE_RESPONSE_HEADERS`; the Rust spine's audit stream sends it too), so nginx
+passes each event on as it is written, and the keep-alive comment every
+`SSE_KEEP_ALIVE_INTERVAL_MS` keeps an idle stream inside nginx's default 60 s
+read timeout. A deploy's ordinary proxied `/api` location carries the stream;
+it needs no location of its own. A proxy that ignores the header (anything but
+nginx) needs response buffering off for the stream's path, or an event waits
+in its buffer, and the audit feed with it.
+
 ## WebSocket Connection Cap
 
 `ConnectionRegistry` bounds concurrent WebSocket connections per

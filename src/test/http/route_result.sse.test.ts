@@ -76,7 +76,8 @@ describe('route_sse', () => {
 				['cache-control', 'no-cache'],
 				['connection', 'keep-alive'],
 				['content-type', 'text/event-stream'],
-				['transfer-encoding', 'chunked']
+				['transfer-encoding', 'chunked'],
+				['x-accel-buffering', 'no']
 			]
 		);
 		assert.ok(opened, 'the route opened a stream');

@@ -17,15 +17,19 @@
 export const SSE_CONNECTED_COMMENT = `: connected\n\n`;
 
 /**
- * The headers an SSE response answers with, in the order Hono's `streamSSE`
- * writes them: chunked framing, the event-stream type, no caching, and a
- * kept-alive connection.
+ * The headers an SSE response answers with: those Hono's `streamSSE` writes,
+ * in its order (chunked framing, the event-stream type, no caching, a
+ * kept-alive connection), then `X-Accel-Buffering: no`, which tells an nginx
+ * in front to pass each event on as it is written rather than buffer the
+ * stream, so a deploy needs no stream-specific location. Twin of the Rust
+ * spine's audit stream response (`fuz_realtime`).
  */
 export const SSE_RESPONSE_HEADERS: Readonly<Record<string, string>> = Object.freeze({
 	'Transfer-Encoding': 'chunked',
 	'Content-Type': 'text/event-stream',
 	'Cache-Control': 'no-cache',
-	Connection: 'keep-alive'
+	Connection: 'keep-alive',
+	'X-Accel-Buffering': 'no'
 });
 
 /**
