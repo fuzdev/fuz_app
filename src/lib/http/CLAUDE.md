@@ -44,7 +44,7 @@ declarative routes and DEV-only validation is in
 - `http/origin_wildcard.ts` — the wildcard-entry policy: `origin_wildcard_kind`, `origin_wildcard_warning` (the Rust text word for word), `admit_origin_wildcards` (a wildcard boots only with `FUZ_ALLOW_ORIGIN_WILDCARDS=true`; an unbranded matcher is refused).
 - `http/host.ts` — the host gate (DNS rebinding): `is_loopback_host`, `allows_host`, `create_host_gate_middleware_spec` (`'*'`, 403 `forbidden_host`, on by default). Twin of the Rust `fuz_http::host`, pinned by `origin_conformance.json` and `request_header_conformance.json` (../../../docs/security.md §DNS Rebinding (Host Gate)).
 - `http/jsonrpc.ts` — JSON-RPC 2.0 envelope schemas (MCP superset), `JsonrpcErrorCode`.
-- `http/jsonrpc_errors.ts` — `ThrownJsonrpcError`, `jsonrpc_errors` throwers, status mappings, `register_jsonrpc_error_code`.
+- `http/jsonrpc_errors.ts` — `ThrownJsonrpcError`, `jsonrpc_errors` throwers, status mappings, `jsonrpc_error_http_headers` (`Retry-After` on an HTTP RPC `rate_limited`, as REST's 429), `register_jsonrpc_error_code`.
 - `http/jsonrpc_helpers.ts` — builders, type guards, normalizers, and `classify_jsonrpc_message`, the one envelope classifier both transports run.
 - `http/health_schema.ts` — `HEALTH_PATH` + `HealthResponse`, browser-safe, shared by the health route and `ui/backend_probe.svelte.ts`.
 - `http/common_routes.ts` — health, readiness (`/ready`) and server-status route specs.

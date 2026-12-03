@@ -249,7 +249,7 @@ is `invalid_params`:
 1. Pre-authorization auth (401)
 2. Authorization phase — `apply_authorization_phase` against the account and `read_acting(auth, raw_params)`, which reads the selector off the raw params (malformed reads as omitted) since validation runs later
 3. Post-authorization auth (403) — credential-type gate, then token scope (`rpc:<method>`), then role
-4. Rate limit (429) — charged ahead of validation, so a throttled caller pays no schema work
+4. Rate limit (429) — charged ahead of validation, so a throttled caller pays no schema work; the refusal carries `data.retry_after`, and over HTTP also `Retry-After` (`jsonrpc_error_http_headers`)
 5. Validate params (400) — `scan_json_value` (the `__proto__` and NUL refusals), then `to_input_params` (the void-input normalization; both `http/schema_helpers.ts`, `http/CLAUDE.md` §Schema Helpers), then `spec.input`; a refusal is `to_invalid_params_error`, its `data.reason` the field's declared `invalid_reason` (../../../docs/architecture.md §Error Schema System)
 6. Dispatch — `spec.side_effects` picks a transaction or the pool; DEV-only output validation
 

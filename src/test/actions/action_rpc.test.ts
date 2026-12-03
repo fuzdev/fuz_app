@@ -55,6 +55,7 @@ import {
 	ERROR_TOKEN_SCOPE_REQUIRED
 } from '#lib/http/error_schemas.ts';
 import { RateLimiter } from '#lib/rate_limiter.ts';
+import { assert_rate_limit_retry_after_header } from '#lib/testing/integration_helpers.ts';
 import { ActingActor, create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 
 import {
@@ -1892,6 +1893,57 @@ describe('rate limit', () => {
 		assert.strictEqual(third_response.status, 429);
 		assert.strictEqual(third.error?.code, JSONRPC_ERROR_CODES.rate_limited);
 		assert.strictEqual(typeof third.error?.data?.retry_after, 'number');
+	});
+
+	test('a 429 answers Retry-After as the ceiling of data.retry_after, on POST and GET', async () => {
+		const auth_context = create_test_context();
+		const read_spec: RequestResponseActionSpec = {
+			...account_keyed_spec(),
+			method: 'thing_read_throttled',
+			side_effects: false
+		};
+		const app = create_test_app(
+			[
+				{ spec: account_keyed_spec(), handler: () => ({ ok: true as const }) },
+				{ spec: read_spec, handler: () => ({ ok: true as const }) }
+			],
+			{ auth_context, credential_type: 'session', action_account_rate_limiter: make_limiter(1) }
+		);
+		const post = () =>
+			app.request(
+				new Request('http://localhost/api/rpc', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: rpc_request('thing_throttled', { name: 'a' })
+				})
+			);
+		const get = () =>
+			app.request(
+				`/api/rpc?method=thing_read_throttled&id=1&params=${encodeURIComponent('{"name":"a"}')}`
+			);
+		const allowed = await post();
+		assert.strictEqual(allowed.status, 200);
+		assert.isNull(allowed.headers.get('retry-after'));
+		for (const [label, send] of [
+			['POST', post],
+			['GET', get]
+		] as const) {
+			const res = await send();
+			assert.strictEqual(res.status, 429, label);
+			const body = await res.json();
+			assert.strictEqual(body.error?.code, JSONRPC_ERROR_CODES.rate_limited, label);
+			assert_rate_limit_retry_after_header(res, body.error.data);
+		}
+		// another refusal derives no header
+		const invalid = await app.request(
+			new Request('http://localhost/api/rpc', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: rpc_request('no_such_method', {})
+			})
+		);
+		assert.strictEqual(invalid.status, 404);
+		assert.isNull(invalid.headers.get('retry-after'));
 	});
 
 	test('per-account isolation — separate budgets', async () => {

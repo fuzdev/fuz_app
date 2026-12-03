@@ -1283,6 +1283,15 @@ returns `429 {error: "rate_limit_exceeded", retry_after}` with a
 (`route_fail(REST_RATE_LIMIT_EXCEEDED, {retry_after})` ↔
 `route_response::rate_limit_exceeded`).
 
+**RPC refusals carry the header too.** Every `rate_limited` error answered over
+HTTP RPC, `POST` or `GET`, that carries a `data.retry_after` — every action
+limiter's does, and a handler's own may — is `429` with
+`Retry-After: ceil(retry_after)` (up to `Number.MAX_SAFE_INTEGER`), derived from the
+envelope by `jsonrpc_error_http_headers` ↔ `fuz_http::jsonrpc_error_http_response`.
+A WS frame has no headers and carries `data.retry_after` alone; neither spine
+takes a batch. The `ws_action_rate_limit` cross suite pins the header on every
+HTTP refusal and its absence under the cap, on both spines.
+
 ### Why bearer auth is not rate limited
 
 An API token is 32 bytes of CSPRNG output (`secret_fuz_token_` + 43 base64url

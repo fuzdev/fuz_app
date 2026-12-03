@@ -18,6 +18,7 @@ import {
 	jsonrpc_errors,
 	jsonrpc_error_messages,
 	jsonrpc_error_code_to_http_status,
+	jsonrpc_error_http_headers,
 	jsonrpc_error_code_to_name,
 	register_jsonrpc_error_code,
 	to_thrown_jsonrpc_error,
@@ -398,6 +399,52 @@ describe('HTTP_STATUS_TO_JSONRPC_ERROR_CODE', () => {
 		// `rate_limited` so the last-wins reverse map resolves 429 to the
 		// server-side code. Anyone re-sorting the forward table must preserve this.
 		assert.strictEqual(HTTP_STATUS_TO_JSONRPC_ERROR_CODE[429], JSONRPC_ERROR_CODES.rate_limited);
+	});
+});
+
+describe('jsonrpc_error_http_headers', () => {
+	const limited = (data?: unknown) => jsonrpc_error_messages.rate_limited('rate limited', data);
+
+	test('rate_limited derives Retry-After as the ceiling of data.retry_after', () => {
+		assert.deepStrictEqual(jsonrpc_error_http_headers(limited({ retry_after: 7 })), {
+			'Retry-After': '7'
+		});
+		assert.deepStrictEqual(jsonrpc_error_http_headers(limited({ retry_after: 0 })), {
+			'Retry-After': '0'
+		});
+		assert.deepStrictEqual(jsonrpc_error_http_headers(limited({ retry_after: 2.1 })), {
+			'Retry-After': '3'
+		});
+		// the largest exact whole number, the Rust twin's cap too
+		assert.deepStrictEqual(
+			jsonrpc_error_http_headers(limited({ retry_after: Number.MAX_SAFE_INTEGER })),
+			{ 'Retry-After': '9007199254740991' }
+		);
+	});
+
+	test('no number of seconds, or another error, derives none', () => {
+		for (const data of [
+			undefined,
+			null,
+			{},
+			{ retry_after: -1 },
+			{ retry_after: '7' },
+			{ retry_after: Infinity },
+			{ retry_after: NaN },
+			{ retry_after: 2 ** 53 },
+			{ retry_after: 1e21 },
+			7
+		]) {
+			assert.deepStrictEqual(jsonrpc_error_http_headers(limited(data)), {}, JSON.stringify(data));
+		}
+		assert.deepStrictEqual(
+			jsonrpc_error_http_headers(jsonrpc_error_messages.queue_overflow('full', { retry_after: 7 })),
+			{}
+		);
+		assert.deepStrictEqual(
+			jsonrpc_error_http_headers(jsonrpc_error_messages.invalid_request()),
+			{}
+		);
 	});
 });
 

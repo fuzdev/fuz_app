@@ -45,16 +45,20 @@ import '../assert_dev_env.ts';
  *   budgeted below the class cap by `ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS_ENV`,
  *   with malformed params from one forwarded address: calls split between
  *   HTTP RPC and WS spend the method budget, the call past it is refused on
- *   both with the class refusal's shape, another `'ip'` method from the same
- *   address still has exactly the class budget the method's charged calls
- *   left (the refused calls charged it nothing), and a second address has a
- *   method budget of its own.
+ *   both (and on an RPC `GET`) with the class refusal's shape, another `'ip'`
+ *   method from the same address still has exactly the class budget the
+ *   method's charged calls left (the refused calls charged it nothing), and a
+ *   second address has a method budget of its own.
  *
  * - **the throttle precedes the dispatcher's own params checks** —
  *   `account_token_create` with a malformed `acting` selector, which each
  *   spine refuses in its dispatcher (TS's input schema, Rust's
  *   `check_acting_selector`) rather than in the handler: the call past the cap
  *   still answers `rate_limited`, so the refusals charged.
+ *
+ * Every HTTP refusal answers `429` with `Retry-After: ceil(data.retry_after)`,
+ * as REST's 429 does, and every HTTP call under the cap carries no
+ * `Retry-After`; a WS frame has no headers and carries `data.retry_after` alone.
  *
  * **Charge site.** Both spines charge every classed action — the auth
  * families included — in the shared dispatch core (`perform_action`), after
@@ -173,18 +177,23 @@ export interface WsActionRateLimitCrossTestOptions extends WsEndpointTarget {
 	readonly method_max_attempts?: number;
 }
 
-/** A JSON-RPC outcome reduced to what the cases assert: the HTTP status (HTTP only) and the error. */
+/**
+ * A JSON-RPC outcome reduced to what the cases assert: the HTTP status and
+ * `Retry-After` header (HTTP only, `null` over WS) and the error.
+ */
 interface RpcOutcome {
 	readonly status: number | null;
+	readonly retry_after_header: string | null;
 	readonly code: number | null;
 	readonly retry_after: unknown;
 }
 
 const outcome_from_frame = (
-	status: number | null,
+	response: Response | null,
 	frame: Partial<JsonrpcSuccessResponseFrame & JsonrpcErrorResponseFrame> | undefined
 ): RpcOutcome => ({
-	status,
+	status: response?.status ?? null,
+	retry_after_header: response?.headers.get('retry-after') ?? null,
 	code: frame?.error?.code ?? null,
 	retry_after: (frame?.error?.data as { retry_after?: unknown } | undefined)?.retry_after
 });
@@ -229,7 +238,25 @@ export const describe_ws_action_rate_limit_cross_tests = (
 		});
 		const body = (await res.json().catch(() => undefined)) as
 			Partial<JsonrpcSuccessResponseFrame & JsonrpcErrorResponseFrame> | undefined;
-		return outcome_from_frame(res.status, body);
+		return outcome_from_frame(res, body);
+	};
+
+	/** `GET` one JSON-RPC read call on a fresh (cookie-jar-free) transport. */
+	const call_http_get = async (
+		fixture: Fixture,
+		method: string,
+		params: unknown,
+		headers: Record<string, string>
+	): Promise<RpcOutcome> => {
+		const query = new URLSearchParams({
+			method,
+			id: String(next_id++),
+			params: JSON.stringify(params)
+		});
+		const res = await fixture.fresh_transport()(`${rpc_path}?${query}`, { method: 'GET', headers });
+		const body = (await res.json().catch(() => undefined)) as
+			Partial<JsonrpcSuccessResponseFrame & JsonrpcErrorResponseFrame> | undefined;
+		return outcome_from_frame(res, body);
 	};
 
 	/** Send one JSON-RPC call over an open socket and read its response. */
@@ -256,7 +283,10 @@ export const describe_ws_action_rate_limit_cross_tests = (
 			CODE_INVALID_PARAMS,
 			`${label}: expected invalid_params (charged, under the cap), got ${JSON.stringify(outcome)}`
 		);
-		if (outcome.status !== null) assert.strictEqual(outcome.status, 400, `${label}: HTTP status`);
+		if (outcome.status !== null) {
+			assert.strictEqual(outcome.status, 400, `${label}: HTTP status`);
+			assert.isNull(outcome.retry_after_header, `${label}: no Retry-After under the cap`);
+		}
 	};
 
 	const assert_rate_limited = (outcome: RpcOutcome, label: string): void => {
@@ -269,7 +299,15 @@ export const describe_ws_action_rate_limit_cross_tests = (
 			typeof outcome.retry_after === 'number' && outcome.retry_after > 0,
 			`${label}: rate_limited carries a positive data.retry_after, got ${String(outcome.retry_after)}`
 		);
-		if (outcome.status !== null) assert.strictEqual(outcome.status, 429, `${label}: HTTP status`);
+		if (outcome.status !== null) {
+			assert.strictEqual(outcome.status, 429, `${label}: HTTP status`);
+			// the header REST's 429 carries, derived from the envelope's data
+			assert.strictEqual(
+				outcome.retry_after_header,
+				String(Math.ceil(outcome.retry_after)),
+				`${label}: Retry-After is ceil(data.retry_after)`
+			);
+		}
 	};
 
 	describe('action rate limiting (cross-process, real socket)', () => {
@@ -576,6 +614,15 @@ export const describe_ws_action_rate_limit_cross_tests = (
 						exhausted
 					),
 					'HTTP call past the method budget'
+				);
+				assert_rate_limited(
+					await call_http_get(
+						fixture,
+						ACTION_METHOD_RATE_LIMIT_METHOD,
+						METHOD_LIMITED_BAD_PARAMS,
+						exhausted
+					),
+					'HTTP GET call past the method budget'
 				);
 				// the class budget of the address holds the method's charged calls
 				// and none of its refused ones: another ip method gets the rest

@@ -541,6 +541,29 @@ export const jsonrpc_error_code_to_http_status = (code: JsonrpcErrorCode): Conte
 	(jsonrpc_error_code_http_statuses.get(code) ?? 500) as ContentfulStatusCode;
 
 /**
+ * The HTTP headers a JSON-RPC error derives from itself over HTTP: a
+ * `rate_limited` error carrying a `data.retry_after` (seconds) whose ceiling is
+ * a whole number from 0 to `Number.MAX_SAFE_INTEGER` answers
+ * `Retry-After: ceil(retry_after)`, as REST's 429 does. A WS frame has no
+ * headers and carries `data.retry_after` alone. Twin of the Rust spine's
+ * `jsonrpc_error_http_response` (`fuz_http`), which takes the same range.
+ *
+ * @param error - the error the envelope carries
+ * @returns the headers to add; empty for any other error, and for a
+ *   `rate_limited` without a `retry_after` in range
+ */
+export const jsonrpc_error_http_headers = (error: JsonrpcErrorObject): Record<string, string> => {
+	if (error.code !== JSONRPC_ERROR_CODES.rate_limited) return {};
+	const data = error.data;
+	if (typeof data !== 'object' || data === null) return {};
+	const retry_after = (data as { retry_after?: unknown }).retry_after;
+	if (typeof retry_after !== 'number' || !(retry_after >= 0)) return {};
+	const seconds = Math.ceil(retry_after);
+	if (seconds > Number.MAX_SAFE_INTEGER) return {};
+	return { 'Retry-After': String(seconds) };
+};
+
+/**
  * Map an HTTP status code to a JSON-RPC error code.
  *
  * Returns `internal_error` (-32603) for unrecognized status codes.

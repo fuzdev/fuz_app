@@ -26,6 +26,7 @@ import type { JsonrpcRequestId } from '../http/jsonrpc.ts';
 import {
 	jsonrpc_error_messages,
 	jsonrpc_error_code_to_http_status,
+	jsonrpc_error_http_headers,
 	JSONRPC_ERROR_CODES,
 	INBOUND_BUDGET_EXHAUSTED_MESSAGE
 } from '../http/jsonrpc_errors.ts';
@@ -207,7 +208,8 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 	 * 3. Hand off to `perform_action` for the post-parse pipeline.
 	 * 4. Bind the result through `serialize_action_result` — `'ok'` returns the
 	 *    result envelope, `'error'` the error envelope at the `result.status`
-	 *    HTTP code, and a result that cannot be serialized `internal_error`
+	 *    HTTP code with the headers the error derives (`Retry-After` on
+	 *    `rate_limited`), and a result that cannot be serialized `internal_error`
 	 *    rather than a throw that would discard the committed action's
 	 *    post-commit effects.
 	 *
@@ -284,8 +286,14 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 		const { body, status } = serialize_action_result(id, result, method_name, log);
 		// `status` is 200 or one of the JSON-RPC → HTTP status codes the
 		// dispatcher emits (the value space is verified by
-		// `jsonrpc_error_code_to_http_status`). The content type is `c.json`'s.
-		return route_raw({ status, headers: JSON_CONTENT_TYPE, body });
+		// `jsonrpc_error_code_to_http_status`). The content type is `c.json`'s;
+		// an error whose envelope was written adds the headers it derives
+		// (`Retry-After` on `rate_limited`, as REST's 429).
+		const headers =
+			result.kind === 'error' && status === result.status
+				? { ...JSON_CONTENT_TYPE, ...jsonrpc_error_http_headers(result.error) }
+				: JSON_CONTENT_TYPE;
+		return route_raw({ status, headers, body });
 	};
 
 	// POST handler — parse JSON-RPC envelope from body
