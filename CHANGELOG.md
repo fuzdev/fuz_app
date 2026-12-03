@@ -1,5 +1,16 @@
 # @fuzdev/fuz_app
 
+## 0.193.0
+
+### Minor Changes
+
+- break: `describe_spine_cross_suites` requires `id_seeders` and `id_seeding_skips` and runs the seeded-foreign id runner (`testing/cross_backend/id_seeding.ts`): each masked id field must answer a real row the caller can't reach exactly as it answers a nil id; the spine's seeders (`SPINE_ID_SEEDERS`) are inherited, and the `actor_search` reach suite reads its scopes from a backend's own `actor_search` seeder's world ([cd3bc9d](https://github.com/fuzdev/fuz_app/commit/cd3bc9d))
+
+### Patch Changes
+
+- fix: the pglet and PGlite adapters refuse a transaction a swallowed statement error aborted, as the pg adapter does, instead of resolving it as committed ([972c4bb](https://github.com/fuzdev/fuz_app/commit/972c4bb))
+- feat: an HTTP RPC `rate_limited` refusal (`POST` and `GET`) answers `Retry-After: ceil(data.retry_after)`, as REST's 429 does (`jsonrpc_error_http_headers`), and the `ws_action_rate_limit` cross suite asserts it on every HTTP refusal, so a backend whose RPC 429 lacks it fails there ([78d7fbf](https://github.com/fuzdev/fuz_app/commit/78d7fbf))
+
 ## 0.192.0
 
 ### Minor Changes
