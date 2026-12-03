@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/DGWDGHf_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Ps7GoRyz.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.B6_1T6cN.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.CK2Dxi90.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.cwZRDD7g.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.BsF9442U.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/pg0D3VT_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BYMpAOEn.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CdZ8kYh_.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/CfsmUQlC.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.BaYefrXC.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/DnIKNvpI.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.D2AIyGSr.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BKFGZtr7.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BkOGAUkd.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -209,7 +209,12 @@ on the revoked role. The auth cleanup holds one too
 connections of each expired session it deletes, after that delete commits.<!--]--><!--]--><!----></p><!--]--><!--[14--><!----><h2 id="closing-after-commit"><!--[--><!--[2-->Closing after commit<!--]--><!--]--><!----></h2><!----><!--]--><!--[8--><p><!--[--><!--[2-->A revocation must not close a connection until its transaction commits.
 <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/actions/connection_closer.ts#queue_connection_close"><!--[0--><!--[-1-->queue_connection_close<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> defers the close onto the request's post-commit
 queue (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/http/pending_effects.ts#emit_after_commit"><!--[0--><!--[-1-->emit_after_commit<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->): it runs after the commit and is dropped on
-rollback, so a revocation that never happened closes nothing. A handler
+rollback, so a revocation that never happened closes nothing. When the
+commit step itself fails, refused or unanswered, the close runs anyway
+(<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/http/pending_effects.ts#dispatch_with_post_commit_rollback"><!--[0--><!--[-1-->dispatch_with_post_commit_rollback<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->): an unanswered commit may have
+landed, and a close for a refused one only drops connections that reconnect
+on a credential still good. A handler throw, a refused statement, or a
+refused audit row still closes nothing. A handler
 that opens its own transaction around just its writes (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->/login<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->,
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->/password<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->) closes straight after that commit instead
 (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/actions/connection_closer.ts#close_connections_after_commit"><!--[0--><!--[-1-->close_connections_after_commit<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->).<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Two things rest on that order. A client told "revoked" rechecks its session
@@ -838,16 +843,16 @@ everything and answers nothing.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]-
 			
 			<script>
 				{
-					__sveltekit_1lom64k = {
+					__sveltekit_1lav012 = {
 						base: "",
-						version: "ff637f70ec6bfbb92507a4284a98a7b6a461ce13"
+						version: "2cf98598d222d97d483d8b77f98d675b16d3cd9c"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.Don10HnE.js").then(async (kit) => {
-						kit.init(__sveltekit_1lom64k);
-						const app = await import("/_app/immutable/entry/app.B6_1T6cN.js");
+						kit.init(__sveltekit_1lav012);
+						const app = await import("/_app/immutable/entry/app.cwZRDD7g.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],
