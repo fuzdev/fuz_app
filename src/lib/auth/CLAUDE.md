@@ -146,6 +146,12 @@ plain 429 with `Retry-After` — no fail floor, no audit row — even to a right
 password. Nothing resets it; the failure bucket still resets on success. It
 bounds the sessions and `login` audit rows one credential can mint.
 
+**The per-account failure limiter's key spaces** (`auth/account_rate_keys.ts`):
+a login's resolved account, a missed login's submitted identifier, and
+`POST /password`, each its own prefix, so a username's spent login bucket
+never blocks its owner's password change (../../../docs/security.md §Account
+lockout).
+
 **`POST /password` revokes everything** — every session and API token —
 then clears the cookie. Session-only (../../../docs/security.md
 §Credential-channel gating).

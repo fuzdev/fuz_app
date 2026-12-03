@@ -1268,7 +1268,10 @@ rather than the submitted identifier — otherwise an attacker could alternate
 between the account's username and email (different strings, same account) to
 double the per-account bucket. When the account does not exist, the normalized
 identifier itself is the key (keeps case variants `alice` / `Alice` / `ALICE` in
-the same bucket).
+the same bucket). The two are separate key spaces (`login_account:<id>` and
+`login_name:<identifier>`, `auth/account_rate_keys.ts`, the same strings on the
+Rust spine), so a miss that submits an account's id as its username charges
+nothing of that account's.
 
 **Enumeration prevention**: Both failure paths (account not found, wrong password)
 record equally on the per-account limiter. The 429 response shape is identical
@@ -1300,6 +1303,33 @@ envelope by `jsonrpc_error_http_headers` ↔ `fuz_http::jsonrpc_error_http_respo
 A WS frame has no headers and carries `data.retry_after` alone; neither spine
 takes a batch. The `ws_action_rate_limit` cross suite pins the header on every
 HTTP refusal and its absence under the cap, on both spines.
+
+### Account lockout
+
+The per-account failure bucket (`login_account_rate_limiter`,
+`default_login_account_rate_limit`) bounds password guessing against one account
+from any number of addresses, and that same bound is a lockout anyone can
+trigger: knowing a username is enough to spend its bucket (about two addresses'
+worth of the per-IP budget) and refuse the owner's logins until the window
+passes. Lockout is the accepted cost of the bound. Without the per-account cap,
+a distributed guesser is limited only per address.
+
+What limits the damage:
+
+- **Password change has a bucket of its own** (`password:<id>`, the same
+  limiter), so failed logins against a username never block a signed-in owner
+  from changing the password.
+- **No escalation**: a refused request records nothing, so holding an account
+  locked costs one failed request per `window / max_attempts`, and the lock
+  never outlasts the window of the failures that set it.
+- **Restart clears it**: the counters are in memory (§Rate Limiter
+  Limitations).
+
+**A login 429 can link an email to a username.** Every identifier that resolves
+to one account shares its bucket, so after spending the bucket through an email,
+a login with a username answers 429 exactly when the two name the same account.
+Keying by the submitted string instead would close the link and reopen the
+username/email alternation the account key exists to stop; the link is kept.
 
 ### Why bearer auth is not rate limited
 

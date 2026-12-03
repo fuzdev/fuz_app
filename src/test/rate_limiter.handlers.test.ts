@@ -20,6 +20,7 @@ import {
 	RESERVATION_WAIT_MAX_MS
 } from '#lib/rate_limiter.ts';
 import { create_account_route_specs } from '#lib/auth/account_routes.ts';
+import { login_account_rate_key, login_name_rate_key } from '#lib/auth/account_rate_keys.ts';
 import { create_signup_route_specs } from '#lib/auth/signup_routes.ts';
 import { apply_route_specs } from '#lib/http/route_spec.ts';
 import { fuz_auth_guard_resolver } from '#lib/auth/auth_guard_resolver.ts';
@@ -795,9 +796,15 @@ describe('login handler per-account rate limiting', () => {
 
 		// Path 1: account not found — keyed by normalized input 'testuser'
 		await login_request(app);
-		assert.strictEqual(account_limiter.check('testuser').remaining, TEST_LIMITER_MAX_ATTEMPTS - 1);
+		assert.strictEqual(
+			account_limiter.check(login_name_rate_key('testuser')).remaining,
+			TEST_LIMITER_MAX_ATTEMPTS - 1
+		);
 		// fake_account.id bucket is untouched
-		assert.strictEqual(account_limiter.check(fake_account.id).remaining, TEST_LIMITER_MAX_ATTEMPTS);
+		assert.strictEqual(
+			account_limiter.check(login_account_rate_key(fake_account.id)).remaining,
+			TEST_LIMITER_MAX_ATTEMPTS
+		);
 
 		// Path 2: account found, wrong password — keyed by account.id, NOT by
 		// the submitted identifier. This is the security fix: alternating
@@ -805,11 +812,35 @@ describe('login handler per-account rate limiting', () => {
 		find_by_username_or_email.mockResolvedValueOnce(fake_account);
 		await login_request(app);
 		assert.strictEqual(
-			account_limiter.check(fake_account.id).remaining,
+			account_limiter.check(login_account_rate_key(fake_account.id)).remaining,
 			TEST_LIMITER_MAX_ATTEMPTS - 1
 		);
 		// 'testuser' bucket still holds only path-1's record
-		assert.strictEqual(account_limiter.check('testuser').remaining, TEST_LIMITER_MAX_ATTEMPTS - 1);
+		assert.strictEqual(
+			account_limiter.check(login_name_rate_key('testuser')).remaining,
+			TEST_LIMITER_MAX_ATTEMPTS - 1
+		);
+
+		account_limiter.dispose();
+	});
+
+	test("misses submitting an account's id leave that account's bucket alone", async () => {
+		const account_limiter = create_test_limiter();
+		const { app, find_by_username_or_email } = create_login_app(null, account_limiter);
+
+		// no account has this username, so each misses — keyed by the string
+		for (let i = 0; i < TEST_LIMITER_MAX_ATTEMPTS; i++) {
+			const res = await app.request('/login', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ username: fake_account.id, password: 'valid_password_123' })
+			});
+			assert.strictEqual(res.status, 401);
+		}
+
+		// a login that resolves to the account still has its whole budget
+		find_by_username_or_email.mockResolvedValueOnce(fake_account);
+		assert.strictEqual((await login_request(app)).status, 401, 'not 429');
 
 		account_limiter.dispose();
 	});
@@ -830,7 +861,7 @@ describe('login handler per-account rate limiting', () => {
 		await login_request(app);
 		find_by_username_or_email.mockResolvedValueOnce(fake_account);
 		await login_request(app);
-		assert.strictEqual(account_limiter.check(fake_account.id).remaining, 1);
+		assert.strictEqual(account_limiter.check(login_account_rate_key(fake_account.id)).remaining, 1);
 
 		// Succeed
 		find_by_username_or_email.mockResolvedValueOnce(fake_account);
@@ -840,7 +871,10 @@ describe('login handler per-account rate limiting', () => {
 		assert.strictEqual(res.status, 200);
 
 		// Per-account counter fully reset for canonical account.id key
-		assert.strictEqual(account_limiter.check(fake_account.id).remaining, TEST_LIMITER_MAX_ATTEMPTS);
+		assert.strictEqual(
+			account_limiter.check(login_account_rate_key(fake_account.id)).remaining,
+			TEST_LIMITER_MAX_ATTEMPTS
+		);
 
 		account_limiter.dispose();
 	});
@@ -901,7 +935,7 @@ describe('login handler per-account rate limiting', () => {
 		}
 
 		// All 3 count against 'testuser' (lowercased) — max_attempts exhausted
-		assert.strictEqual(account_limiter.check('testuser').remaining, 0);
+		assert.strictEqual(account_limiter.check(login_name_rate_key('testuser')).remaining, 0);
 
 		// Next request with any case variant should be rate-limited
 		const res = await app.request('/login', {
@@ -936,7 +970,7 @@ describe('login handler per-account rate limiting', () => {
 
 		// Both count against the same lowercased key
 		assert.strictEqual(
-			account_limiter.check('alice@example.com').remaining,
+			account_limiter.check(login_name_rate_key('alice@example.com')).remaining,
 			TEST_LIMITER_MAX_ATTEMPTS - 2
 		);
 
@@ -958,7 +992,10 @@ describe('login handler per-account rate limiting', () => {
 			body: JSON.stringify({ username: '  TestUser  ', password: 'valid_password_123' })
 		});
 
-		assert.strictEqual(account_limiter.check('testuser').remaining, TEST_LIMITER_MAX_ATTEMPTS - 1);
+		assert.strictEqual(
+			account_limiter.check(login_name_rate_key('testuser')).remaining,
+			TEST_LIMITER_MAX_ATTEMPTS - 1
+		);
 
 		account_limiter.dispose();
 	});
@@ -1027,7 +1064,7 @@ describe('login handler per-account rate limiting', () => {
 		assert.strictEqual(res.status, 429);
 
 		// Account limiter should have recorded the 3 failures
-		assert.strictEqual(account_limiter.check('testuser').remaining, 2);
+		assert.strictEqual(account_limiter.check(login_name_rate_key('testuser')).remaining, 2);
 
 		ip_limiter.dispose();
 		account_limiter.dispose();
@@ -1181,7 +1218,10 @@ describe('login handler per-account success rate limiting', () => {
 		assert.strictEqual((await login_as(t, true, headers)).status, 200);
 
 		assert.strictEqual(ip_limiter.check('10.0.0.40').remaining, TEST_LIMITER_MAX_ATTEMPTS - 1);
-		assert.strictEqual(account_limiter.check(fake_account.id).remaining, TEST_LIMITER_MAX_ATTEMPTS);
+		assert.strictEqual(
+			account_limiter.check(login_account_rate_key(fake_account.id)).remaining,
+			TEST_LIMITER_MAX_ATTEMPTS
+		);
 		assert.strictEqual(
 			success_limiter.check(fake_account.id).remaining,
 			TEST_LIMITER_MAX_ATTEMPTS - 1
@@ -1208,7 +1248,10 @@ describe('login handler per-account success rate limiting', () => {
 			assert.strictEqual((await login_as(t, false, headers)).status, 429);
 		}
 		assert.strictEqual(ip_limiter.check('10.0.0.41').remaining, TEST_LIMITER_MAX_ATTEMPTS);
-		assert.strictEqual(account_limiter.check(fake_account.id).remaining, TEST_LIMITER_MAX_ATTEMPTS);
+		assert.strictEqual(
+			account_limiter.check(login_account_rate_key(fake_account.id)).remaining,
+			TEST_LIMITER_MAX_ATTEMPTS
+		);
 
 		ip_limiter.dispose();
 		account_limiter.dispose();

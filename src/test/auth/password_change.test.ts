@@ -47,6 +47,7 @@ import {
 } from '../rate_limiter_test_helpers.ts';
 import { create_test_keyring } from './session_test_helpers.ts';
 import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
+import { login_account_rate_key, password_rate_key } from '#lib/auth/account_rate_keys.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -682,9 +683,26 @@ describe('password change per-account rate limiting', () => {
 
 		// account ID is the rate limit key — one attempt consumed
 		assert.strictEqual(
-			account_limiter.check(fake_account.id).remaining,
+			account_limiter.check(password_rate_key(fake_account.id)).remaining,
 			TEST_LIMITER_MAX_ATTEMPTS - 1
 		);
+
+		account_limiter.dispose();
+	});
+
+	test("an account's spent login bucket leaves its password change open", async () => {
+		const account_limiter = create_test_limiter();
+		const { app, mock_verify_password } = create_password_change_app(null, account_limiter);
+
+		// anyone who knows the username can spend its login bucket
+		for (let i = 0; i < TEST_LIMITER_MAX_ATTEMPTS; i++) {
+			account_limiter.record(login_account_rate_key(fake_account.id));
+		}
+		assert.strictEqual(account_limiter.check(login_account_rate_key(fake_account.id)).remaining, 0);
+
+		mock_verify_password.mockResolvedValueOnce(true);
+		const res = await password_change_request(app);
+		assert.strictEqual(res.status, 200);
 
 		account_limiter.dispose();
 	});
@@ -696,7 +714,7 @@ describe('password change per-account rate limiting', () => {
 		// accumulate failures
 		await password_change_request(app);
 		await password_change_request(app);
-		assert.strictEqual(account_limiter.check(fake_account.id).remaining, 1);
+		assert.strictEqual(account_limiter.check(password_rate_key(fake_account.id)).remaining, 1);
 
 		// succeed
 		mock_verify_password.mockResolvedValueOnce(true);
@@ -704,7 +722,10 @@ describe('password change per-account rate limiting', () => {
 		assert.strictEqual(res.status, 200);
 
 		// per-account counter fully reset
-		assert.strictEqual(account_limiter.check(fake_account.id).remaining, TEST_LIMITER_MAX_ATTEMPTS);
+		assert.strictEqual(
+			account_limiter.check(password_rate_key(fake_account.id)).remaining,
+			TEST_LIMITER_MAX_ATTEMPTS
+		);
 
 		account_limiter.dispose();
 	});
@@ -728,7 +749,7 @@ describe('password change per-account rate limiting', () => {
 		assert.strictEqual(res.status, 429);
 
 		// account limiter should have recorded the 3 failures (they passed IP check)
-		assert.strictEqual(account_limiter.check(fake_account.id).remaining, 2);
+		assert.strictEqual(account_limiter.check(password_rate_key(fake_account.id)).remaining, 2);
 
 		ip_limiter.dispose();
 		account_limiter.dispose();

@@ -68,6 +68,11 @@ import {
 	REST_RATE_LIMIT_EXCEEDED
 } from '../http/error_schemas.ts';
 import { query_first } from '../http/request_target.ts';
+import {
+	login_account_rate_key,
+	login_name_rate_key,
+	password_rate_key
+} from './account_rate_keys.ts';
 
 /**
  * Create the account status route spec.
@@ -232,7 +237,12 @@ export interface AccountRouteOptions extends AuthSessionRouteOptions {
 	 * Rust spine shares the same instance across both.
 	 */
 	login_ip_rate_limiter: RateLimiter | null;
-	/** Rate limiter for login attempts, keyed by submitted username. Pass `null` to disable. */
+	/**
+	 * Per-account failure limiter for login and password change, one bucket
+	 * per key space of `auth/account_rate_keys.ts`: a login's resolved
+	 * account (or its submitted identifier on a miss), and each account's
+	 * password changes apart from its logins. Pass `null` to disable.
+	 */
 	login_account_rate_limiter: RateLimiter | null;
 	/**
 	 * Rate limiter for successful logins, keyed by the resolved account's id.
@@ -361,7 +371,9 @@ export const create_account_route_specs = (
 				// (account.id) rather than the submitted identifier. Otherwise an attacker could
 				// alternate between username and email to double the per-account bucket.
 				const account = await query_account_by_username_or_email(route, username);
-				const account_rate_key = account ? account.id : username;
+				const account_rate_key = account
+					? login_account_rate_key(account.id)
+					: login_name_rate_key(username);
 
 				// Per-account rate limit (after DB lookup so the key is canonical)
 				const account_reserved = await reserve_optional(
@@ -592,10 +604,12 @@ export const create_account_route_specs = (
 				// Defense in depth — see `docs/security.md` §Credential-channel gating.
 				const credential_type = route.credential?.credential_type;
 
-				// per-account rate limit (after context resolution, before argon2 work)
+				// per-account rate limit (after context resolution, before argon2 work),
+				// in a key space apart from login's, so failed logins against the
+				// username don't block its owner here
 				const account_reserved = await reserve_optional(
 					login_account_rate_limiter,
-					ctx.account.id,
+					password_rate_key(ctx.account.id),
 					{ signal: route.signal }
 				);
 				if (!account_reserved.ok) {
@@ -751,7 +765,9 @@ export const create_account_route_specs = (
 				// through a route that only needs the caller's *own* password. Its
 				// record on the race-loser branch below therefore accumulates
 				// rather than netting out, which is the intent.
-				if (login_account_rate_limiter) login_account_rate_limiter.reset(ctx.account.id);
+				if (login_account_rate_limiter) {
+					login_account_rate_limiter.reset(password_rate_key(ctx.account.id));
+				}
 
 				// A concurrent password change committed after the hash was read —
 				// our `current_password` was correct then, but the row's

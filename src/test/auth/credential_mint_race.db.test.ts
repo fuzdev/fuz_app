@@ -74,6 +74,7 @@ import { create_rate_limiter, type RateLimiter } from '#lib/rate_limiter.ts';
 
 import { describe_db, pg_factory } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
+import { password_rate_key } from '#lib/auth/account_rate_keys.ts';
 
 const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
@@ -451,7 +452,7 @@ describe_db('credential mint race', (get_db) => {
 					'audited as a lost race'
 				);
 				assert.strictEqual(
-					limiters.account!.check(s.victim_id).remaining,
+					limiters.account!.check(password_rate_key(s.victim_id)).remaining,
 					LIMIT - 1,
 					'charged to the account'
 				);
@@ -522,7 +523,10 @@ describe_db('credential mint race', (get_db) => {
 				['concurrent_change'],
 				'audited as a lost race'
 			);
-			assert.strictEqual(limiters.account!.check(s.victim_id).remaining, LIMIT - 1);
+			assert.strictEqual(
+				limiters.account!.check(password_rate_key(s.victim_id)).remaining,
+				LIMIT - 1
+			);
 			assert.strictEqual(limiters.ip!.check(TEST_CLIENT_IP).remaining, LIMIT - 1);
 			assert.ok(!verified, 'answered at the read, with no hash to verify');
 		} finally {
