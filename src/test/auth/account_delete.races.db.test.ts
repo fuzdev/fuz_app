@@ -69,6 +69,7 @@ import type { AppServerContext } from '#lib/server/app_server_context.ts';
 
 import { describe_db, pg_factory } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
+import { offer_grantor_check_refuse_all } from './offer_grantor_check_helpers.ts';
 
 const RPC_PATH = '/api/rpc';
 
@@ -806,7 +807,13 @@ describe_pg('a purge against the rows its cascade reaches', (get_db) => {
 				() =>
 					db
 						.transaction((tx) =>
-							query_revoke_role_grant({ db: tx }, granted, grantee.actor.id, admin.actor.id)
+							query_revoke_role_grant(
+								{ db: tx },
+								offer_grantor_check_refuse_all,
+								granted,
+								grantee.actor.id,
+								admin.actor.id
+							)
 						)
 						.then(
 							(value) => ({ ok: true as const, value }),

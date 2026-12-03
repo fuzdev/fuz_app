@@ -39,6 +39,7 @@ import { create_test_account_with_actor } from '#lib/testing/db_entities.ts';
 
 import { describe_db } from '../db_fixture.ts';
 import { token_scope_full } from '../../lib/auth/token_scope.ts';
+import { offer_grantor_check_refuse_all } from './offer_grantor_check_helpers.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -388,7 +389,13 @@ describe_db('CrossAccountIsolation', (get_db) => {
 		});
 
 		// bob's actor_id doesn't match — revoke should fail
-		const result = await query_revoke_role_grant(deps, role_grant.id, bob.actor_id, bob.actor_id);
+		const result = await query_revoke_role_grant(
+			deps,
+			offer_grantor_check_refuse_all,
+			role_grant.id,
+			bob.actor_id,
+			bob.actor_id
+		);
 		assert.strictEqual(result, null);
 
 		// alice's role_grant is still active

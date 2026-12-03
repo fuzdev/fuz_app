@@ -24,6 +24,7 @@ import {
 import { describe_db } from '../db_fixture.ts';
 import { make_account, create_pending_offer } from './role_grant_offer_queries.fixtures.ts';
 import { query_role_grant_has_role, select_role_grant_offer } from './auth_test_queries.ts';
+import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -36,11 +37,15 @@ describe_db('role_grant_offer_queries.accept', (get_db) => {
 
 		const offer = await create_pending_offer(db, grantor, recipient);
 
-		const result = await query_accept_offer(deps, {
-			offer_id: offer.id,
-			to_account_id: recipient.account_id,
-			actor_id: recipient.actor_id
-		});
+		const result = await query_accept_offer(
+			deps,
+			{
+				offer_id: offer.id,
+				to_account_id: recipient.account_id,
+				actor_id: recipient.actor_id
+			},
+			offer_grantor_check_admit_all
+		);
 
 		assert.strictEqual(result.created, true);
 		assert.strictEqual(result.role_grant.actor_id, recipient.actor_id);
@@ -84,19 +89,27 @@ describe_db('role_grant_offer_queries.accept', (get_db) => {
 
 		const offer = await create_pending_offer(db, grantor, recipient);
 
-		const first = await query_accept_offer(deps, {
-			offer_id: offer.id,
-			to_account_id: recipient.account_id,
-			actor_id: recipient.actor_id
-		});
+		const first = await query_accept_offer(
+			deps,
+			{
+				offer_id: offer.id,
+				to_account_id: recipient.account_id,
+				actor_id: recipient.actor_id
+			},
+			offer_grantor_check_admit_all
+		);
 		// Second call simulates the losing side of a race — the offer is now
 		// accepted and has a resulting_role_grant_id; the helper should return that
 		// role_grant rather than throwing.
-		const second = await query_accept_offer(deps, {
-			offer_id: offer.id,
-			to_account_id: recipient.account_id,
-			actor_id: recipient.actor_id
-		});
+		const second = await query_accept_offer(
+			deps,
+			{
+				offer_id: offer.id,
+				to_account_id: recipient.account_id,
+				actor_id: recipient.actor_id
+			},
+			offer_grantor_check_admit_all
+		);
 		assert.strictEqual(first.created, true);
 		assert.strictEqual(second.created, false);
 		assert.strictEqual(second.role_grant.id, first.role_grant.id);
@@ -113,19 +126,27 @@ describe_db('role_grant_offer_queries.accept', (get_db) => {
 		const recipient = await make_account(db, 'recipient_replay_revoked');
 
 		const offer = await create_pending_offer(db, grantor, recipient);
-		const first = await query_accept_offer(deps, {
-			offer_id: offer.id,
-			to_account_id: recipient.account_id,
-			actor_id: recipient.actor_id
-		});
-		await db.query('UPDATE role_grant SET revoked_at = NOW() WHERE id = $1', [first.role_grant.id]);
-
-		const err = await assert_rejects(() =>
-			query_accept_offer(deps, {
+		const first = await query_accept_offer(
+			deps,
+			{
 				offer_id: offer.id,
 				to_account_id: recipient.account_id,
 				actor_id: recipient.actor_id
-			})
+			},
+			offer_grantor_check_admit_all
+		);
+		await db.query('UPDATE role_grant SET revoked_at = NOW() WHERE id = $1', [first.role_grant.id]);
+
+		const err = await assert_rejects(() =>
+			query_accept_offer(
+				deps,
+				{
+					offer_id: offer.id,
+					to_account_id: recipient.account_id,
+					actor_id: recipient.actor_id
+				},
+				offer_grantor_check_admit_all
+			)
 		);
 		assert.ok(err instanceof RoleGrantOfferAlreadyTerminalError);
 		assert.strictEqual(await query_role_grant_has_role(deps, recipient.actor_id, 'teacher'), false);
@@ -141,11 +162,15 @@ describe_db('role_grant_offer_queries.accept', (get_db) => {
 		await query_role_grant_offer_decline(deps, declined.id, recipient.account_id, null);
 
 		const err = await assert_rejects(() =>
-			query_accept_offer(deps, {
-				offer_id: declined.id,
-				to_account_id: recipient.account_id,
-				actor_id: recipient.actor_id
-			})
+			query_accept_offer(
+				deps,
+				{
+					offer_id: declined.id,
+					to_account_id: recipient.account_id,
+					actor_id: recipient.actor_id
+				},
+				offer_grantor_check_admit_all
+			)
 		);
 		assert.ok(err instanceof RoleGrantOfferAlreadyTerminalError);
 	});
@@ -160,11 +185,15 @@ describe_db('role_grant_offer_queries.accept', (get_db) => {
 		const offer = await create_pending_offer(db, grantor, recipient);
 
 		const err = await assert_rejects(() =>
-			query_accept_offer(deps, {
-				offer_id: offer.id,
-				to_account_id: attacker.account_id,
-				actor_id: attacker.actor_id
-			})
+			query_accept_offer(
+				deps,
+				{
+					offer_id: offer.id,
+					to_account_id: attacker.account_id,
+					actor_id: attacker.actor_id
+				},
+				offer_grantor_check_admit_all
+			)
 		);
 		assert.ok(err instanceof RoleGrantOfferNotFoundError);
 		// offer is still pending — the wrong-recipient call must not accept it.
@@ -208,11 +237,15 @@ describe_db('role_grant_offer_queries.accept', (get_db) => {
 		const offer = await create_pending_offer(db, grantor, recipient);
 
 		const err = await assert_rejects(() =>
-			query_accept_offer(deps, {
-				offer_id: offer.id,
-				to_account_id: recipient.account_id,
-				actor_id: stranger.actor_id
-			})
+			query_accept_offer(
+				deps,
+				{
+					offer_id: offer.id,
+					to_account_id: recipient.account_id,
+					actor_id: stranger.actor_id
+				},
+				offer_grantor_check_admit_all
+			)
 		);
 		// Plain Error (no dedicated subclass — direct callers are expected to
 		// be rare). Match on the documented message shape so a refactor to a

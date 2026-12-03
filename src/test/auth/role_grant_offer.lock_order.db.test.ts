@@ -59,6 +59,10 @@ import type { Db } from '#lib/db/db.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { pg_factory } from '../db_fixture.ts';
+import {
+	offer_grantor_check_admit_all,
+	offer_grantor_check_refuse_all
+} from './offer_grantor_check_helpers.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -211,7 +215,8 @@ describe_pg(
 				(tx) =>
 					query_accept_offer(
 						{ db: tx, log },
-						{ offer_id: sent, to_account_id: r.account_id, actor_id: r.actor_id }
+						{ offer_id: sent, to_account_id: r.account_id, actor_id: r.actor_id },
+						offer_grantor_check_admit_all
 					),
 				async (tx) => {
 					await tx.query(`UPDATE role_grant_offer SET superseded_at = NOW() WHERE id = $1`, [sent]);
@@ -243,7 +248,8 @@ describe_pg(
 				(tx) =>
 					query_accept_offer(
 						{ db: tx, log },
-						{ offer_id: offer, to_account_id: r.account_id, actor_id: r.actor_id }
+						{ offer_id: offer, to_account_id: r.account_id, actor_id: r.actor_id },
+						offer_grantor_check_admit_all
 					),
 				async (tx) => {
 					await query_count_active_accounts_with_global_role_locked({ db: tx }, ROLE_ADMIN);
@@ -283,7 +289,8 @@ describe_pg(
 				(tx) =>
 					query_accept_offer(
 						{ db: tx, log },
-						{ offer_id: offer, to_account_id: r.account_id, actor_id: r.actor_id }
+						{ offer_id: offer, to_account_id: r.account_id, actor_id: r.actor_id },
+						offer_grantor_check_admit_all
 					),
 				async (tx) => {
 					await tx.query(`DELETE FROM account WHERE id = $1`, [r.account_id]);
@@ -354,7 +361,14 @@ describe_pg(
 			const result = await against_held(
 				db,
 				claim(offer),
-				(tx) => query_revoke_role_grant({ db: tx }, held_grant, r.actor_id, null),
+				(tx) =>
+					query_revoke_role_grant(
+						{ db: tx },
+						offer_grantor_check_refuse_all,
+						held_grant,
+						r.actor_id,
+						null
+					),
 				async (tx) => {
 					await tx.query(
 						`INSERT INTO role_grant (actor_id, role, granted_by, source_offer_id)
@@ -413,7 +427,14 @@ describe_pg(
 						[g.account_id, r.account_id]
 					]);
 				},
-				(tx) => query_revoke_role_grant({ db: tx }, held_grant, r.actor_id, null),
+				(tx) =>
+					query_revoke_role_grant(
+						{ db: tx },
+						offer_grantor_check_refuse_all,
+						held_grant,
+						r.actor_id,
+						null
+					),
 				async (tx) => {
 					await tx.query(
 						`INSERT INTO role_grant_offer (from_actor_id, to_account_id, role, expires_at)

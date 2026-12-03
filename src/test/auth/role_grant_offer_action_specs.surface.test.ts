@@ -21,6 +21,8 @@
  * - the offer's `superseded_at` description names every cascade that sets it
  * - `role_grant_offer_decline` and `role_grant_offer_retract` declare
  *   `rate_limit: 'account'`, where the captured ones declared none
+ * - `role_grant_revoke`'s description names the re-check of the revokee's
+ *   outgoing offers and the `revoked_with` cascade
  *
  * @module
  */
@@ -28,7 +30,10 @@
 import { describe, test, assert } from 'vitest';
 import { readFileSync } from 'node:fs';
 
-import { all_role_grant_offer_action_specs } from '#lib/auth/role_grant_offer_action_specs.ts';
+import {
+	all_role_grant_offer_action_specs,
+	role_grant_revoke_action_spec
+} from '#lib/auth/role_grant_offer_action_specs.ts';
 import {
 	role_grant_offer_notification_actions,
 	role_grant_offer_notification_specs,
@@ -45,7 +50,7 @@ import { with_timestamp_format } from '../surface_test_helpers.ts';
 
 /** The offer's `superseded_at` description, as the schema now declares it. */
 const SUPERSEDED_AT_DESCRIPTION =
-	'ISO timestamp when a cascade ended this pending offer: a sibling accept, a revoke of the recipient’s grant of its role and scope, an admin revoke of any grant of its grantor’s actor, the removal of either party’s account, or the teardown of its scope.';
+	'ISO timestamp when a cascade ended this pending offer: a sibling accept, a revoke of the recipient’s grant of its role and scope, a revoke that left its grantor unable to confer it, the removal of either party’s account, or the teardown of its scope.';
 
 const FIXTURE_PATH = new URL('../fixtures/surface/role_grant_offer.json', import.meta.url);
 
@@ -122,6 +127,19 @@ const with_superseded_at_description = (value: unknown): unknown => {
 	}
 	return out;
 };
+
+// `role_grant_revoke`'s description at capture
+const HEAD_REVOKE_DESCRIPTION =
+	"Revoke an active role_grant on a target actor. Admin-only. Refuses the keeper account's global admin grant and the last active admin's. Supersedes any pending offers for the same (account, role, scope), and every pending offer the target actor made. Fires role_grant_revoke + role_grant_offer_supersede notifications.";
+
+// declared: `role_grant_revoke`'s description names the re-check of the
+// revokee's offers and the `revoked_with` cascade
+const with_revoke_description = (entries: unknown): unknown =>
+	(entries as Array<Record<string, any>>).map((entry) => {
+		if (entry.name !== role_grant_revoke_action_spec.method) return entry;
+		assert.strictEqual(entry.description, HEAD_REVOKE_DESCRIPTION);
+		return { ...entry, description: role_grant_revoke_action_spec.description };
+	});
 
 /** The scope_kind, timestamp and `superseded_at` moves, which every entry and event takes. */
 const with_declared_moves = (value: unknown): unknown =>
@@ -206,7 +224,7 @@ describe('role_grant_offer surface', () => {
 	test('the RPC entries are the captured ones but for the declared moves', () => {
 		assert.deepStrictEqual(
 			surface.rpc_endpoints[0]!.methods,
-			with_decision_rate_limit(with_declared_moves(head.rpc))
+			with_revoke_description(with_decision_rate_limit(with_declared_moves(head.rpc)))
 		);
 	});
 
@@ -230,7 +248,7 @@ describe('role_grant_offer surface', () => {
 		const protocol = protocol_actions.length;
 		assert.deepStrictEqual(
 			methods.slice(protocol, protocol + METHODS.size),
-			with_decision_rate_limit(with_declared_moves(head.ws))
+			with_revoke_description(with_decision_rate_limit(with_declared_moves(head.ws)))
 		);
 		const notifications = methods.slice(protocol + METHODS.size);
 		// every notification, `role_grant_revoked` among them

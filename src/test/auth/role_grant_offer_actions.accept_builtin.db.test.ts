@@ -15,8 +15,9 @@
  *
  * Each refusal leaves the offer pending and is audited as a failed
  * `role_grant_offer_accept` with `{offer_id, role, scope_id, reason}`. The
- * re-check is builtin-only: an app-role offer from a non-admin grantor still
- * accepts. Twin of the Rust `fuz_auth` accept suite.
+ * grantor re-check covers every role, not builtins alone
+ * (`role_grant_offer_actions.reauthorize.db.test.ts`). Twin of the Rust
+ * `fuz_auth` accept suite.
  *
  * @module
  */
@@ -49,11 +50,11 @@ import type { Db } from '#lib/db/db.ts';
 import { describe_db } from '../auth_db_default.ts';
 import {
 	RPC_PATH,
-	TEST_APP_ROLE,
 	create_app_role_route_specs,
 	session_cookie_name
 } from './role_grant_offer_test_helpers.ts';
 import { error_reason } from './rpc_test_helpers.ts';
+import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -165,7 +166,8 @@ describe_db('role_grant_offer_actions.accept_builtin', (get_db) => {
 			db.transaction((tx) =>
 				query_accept_offer(
 					{ db: tx, log },
-					{ offer_id, to_account_id: recipient.account.id, actor_id: recipient.actor.id }
+					{ offer_id, to_account_id: recipient.account.id, actor_id: recipient.actor.id },
+					offer_grantor_check_admit_all
 				)
 			)
 		);
@@ -283,16 +285,5 @@ describe_db('role_grant_offer_actions.accept_builtin', (get_db) => {
 				assert.ok(await is_pending(db, offer_id));
 			});
 		}
-	});
-
-	test('an app-role offer from a non-admin grantor still accepts', async () => {
-		const test_app = await create_app(get_db);
-		const db = get_db();
-		const grantor = await test_app.create_account({ username: 'app_role_grantor' });
-		const recipient = await test_app.create_account({ username: 'app_role_recipient' });
-		const offer_id = await offer_directly(db, grantor, recipient, TEST_APP_ROLE);
-
-		const res = await accept(test_app, recipient, offer_id);
-		assert.ok(res.ok, JSON.stringify(res));
 	});
 });

@@ -23,6 +23,7 @@ import {
 } from '#lib/testing/db_entities.ts';
 
 import { describe_db } from '../db_fixture.ts';
+import { offer_grantor_check_refuse_all } from './offer_grantor_check_helpers.ts';
 
 describe_db(
 	'query_actor_has_active_global_role',
@@ -128,7 +129,13 @@ describe_db(
 				granted_by: null
 			});
 			assert.isTrue(await query_actor_has_active_global_role(deps, revoked.actor.id, ROLE_ADMIN));
-			await query_revoke_role_grant(deps, grant.id, revoked.actor.id, null);
+			await query_revoke_role_grant(
+				deps,
+				offer_grantor_check_refuse_all,
+				grant.id,
+				revoked.actor.id,
+				null
+			);
 			assert.isFalse(await query_actor_has_active_global_role(deps, revoked.actor.id, ROLE_ADMIN));
 		});
 	},

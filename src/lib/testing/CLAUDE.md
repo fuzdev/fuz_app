@@ -1667,6 +1667,7 @@ without.
 | `role_grant_role_grammar` | an off-grammar `role` or scope kind on the grant verbs → `invalid_params` with no reason and no audit row | — |
 | `rooms_ws` | the room verbs and their notifications in `seq` order, the refusals' codes and reasons, exclusivity, eviction, disconnect, the per-connection limiter | `ws` + `rooms` |
 | `rpc_adversarial` | malformed envelopes and generated invalid params sent as a principal the method admits: status, code, echoed `id`, `data.reason` | — |
+| `self_service_role` | an admin's revoke sticks: the self-service enable after the keeper's revoke is 403 `role_self_service_revoked` with one `role_grant_create` failure row and no grant, and an admin's `role_grant_assign` or an accepted admin offer clears it; the `revoked_with` cascade — a global `participant` revoke revokes the actor's `participant_lead` grant, audited with `reason` `role_grant_revoked_with` and the anchor as `cause_id` | — |
 | `session_cap` | a login past the per-account session cap evicts the oldest session and only it, closing its socket with the revoked reason while a kept session's socket stays open; the session list marks the caller's own | — (the socket case runs when given a `ws` target) |
 | `session_cookie_codec` | exactly one accepted spelling of a signed cookie: non-canonical signature or `expires_at` spellings refused | — |
 | `simple_request` | an untyped, CORS-safelisted, or non-JSON `POST` to a JSON route → 415 `unsupported_content_type` | — |

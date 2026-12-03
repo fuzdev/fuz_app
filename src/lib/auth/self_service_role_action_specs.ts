@@ -18,6 +18,13 @@ import { RoleName } from './role_schema.ts';
 /** Error reason — caller asked to self-toggle a role outside the configured allowlist. */
 export const ERROR_ROLE_NOT_SELF_SERVICE_ELIGIBLE = 'role_not_self_service_eligible' as const;
 
+/**
+ * Error reason — caller asked to self-enable a role an admin revoked from the
+ * account, and no admin has granted it since
+ * (`query_account_global_role_revoke_stands`).
+ */
+export const ERROR_ROLE_SELF_SERVICE_REVOKED = 'role_self_service_revoked' as const;
+
 /** Input for `self_service_role_set`, a `@fuzdev/fuz_schema` schema. */
 export const SelfServiceRoleSetInput = object({
 	role: meta(RoleName, { description: 'Role to toggle. Must be in the configured allowlist.' }),

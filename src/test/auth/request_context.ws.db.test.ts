@@ -19,6 +19,7 @@ import {
 import { refresh_role_grants, build_request_context } from '#lib/auth/request_context.ts';
 
 import { describe_db } from '../db_fixture.ts';
+import { offer_grantor_check_refuse_all } from './offer_grantor_check_helpers.ts';
 
 const STUB_HASH = 'stub_hash_password';
 
@@ -81,7 +82,13 @@ describe_db('refresh_role_grants', (get_db) => {
 
 		// revoke admin
 		const admin_grant = ctx.role_grants.find((g) => g.role === ROLE_ADMIN)!;
-		await query_revoke_role_grant(deps, admin_grant.id, actor.id, null);
+		await query_revoke_role_grant(
+			deps,
+			offer_grantor_check_refuse_all,
+			admin_grant.id,
+			actor.id,
+			null
+		);
 
 		const refreshed = await refresh_role_grants(ctx, deps);
 		assert.strictEqual(refreshed.role_grants.length, 1);
@@ -107,7 +114,13 @@ describe_db('refresh_role_grants', (get_db) => {
 		assert.strictEqual(ctx.role_grants.length, 1);
 
 		const admin_grant = ctx.role_grants.find((g) => g.role === ROLE_ADMIN)!;
-		await query_revoke_role_grant(deps, admin_grant.id, actor.id, null);
+		await query_revoke_role_grant(
+			deps,
+			offer_grantor_check_refuse_all,
+			admin_grant.id,
+			actor.id,
+			null
+		);
 
 		const refreshed = await refresh_role_grants(ctx, deps);
 		assert.strictEqual(refreshed.role_grants.length, 0);

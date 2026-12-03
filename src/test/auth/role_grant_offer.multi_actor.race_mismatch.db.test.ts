@@ -31,6 +31,7 @@ import {
 	session_cookie_name
 } from './role_grant_offer_test_helpers.ts';
 import { create_multi_actor_helpers } from './role_grant_offer.multi_actor.fixtures.ts';
+import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -72,7 +73,8 @@ describe_db('role_grant_offer.multi_actor — race_mismatch', (get_db) => {
 						to_account_id: recipient.account.id,
 						actor_id: recipient.actor.id,
 						ip: null
-					}
+					},
+					offer_grantor_check_admit_all
 				)
 			);
 			assert.strictEqual(winner.role_grant.actor_id, recipient.actor.id);
@@ -89,7 +91,8 @@ describe_db('role_grant_offer.multi_actor — race_mismatch', (get_db) => {
 							to_account_id: recipient.account.id,
 							actor_id: second_actor_id,
 							ip: null
-						}
+						},
+						offer_grantor_check_admit_all
 					)
 				)
 			);
@@ -127,7 +130,8 @@ describe_db('role_grant_offer.multi_actor — race_mismatch', (get_db) => {
 						to_account_id: recipient.account.id,
 						actor_id: recipient.actor.id,
 						ip: null
-					}
+					},
+					offer_grantor_check_admit_all
 				)
 			);
 			const second = await get_db().transaction(async (tx) =>
@@ -138,7 +142,8 @@ describe_db('role_grant_offer.multi_actor — race_mismatch', (get_db) => {
 						to_account_id: recipient.account.id,
 						actor_id: recipient.actor.id,
 						ip: null
-					}
+					},
+					offer_grantor_check_admit_all
 				)
 			);
 			assert.strictEqual(first.created, true);

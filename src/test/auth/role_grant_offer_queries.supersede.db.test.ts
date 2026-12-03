@@ -42,6 +42,10 @@ import {
 	insert_superseded_offer
 } from './role_grant_offer_queries.fixtures.ts';
 import { select_role_grant_offer } from './auth_test_queries.ts';
+import {
+	offer_grantor_check_admit_all,
+	offer_grantor_check_refuse_all
+} from './offer_grantor_check_helpers.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -106,11 +110,15 @@ describe_db('role_grant_offer_queries.supersede', (get_db) => {
 		});
 
 		const err = await assert_rejects(() =>
-			query_accept_offer(deps, {
-				offer_id: expired_offer.id,
-				to_account_id: recipient.account_id,
-				actor_id: recipient.actor_id
-			})
+			query_accept_offer(
+				deps,
+				{
+					offer_id: expired_offer.id,
+					to_account_id: recipient.account_id,
+					actor_id: recipient.actor_id
+				},
+				offer_grantor_check_admit_all
+			)
 		);
 		assert.ok(err instanceof RoleGrantOfferExpiredError);
 
@@ -156,11 +164,15 @@ describe_db('role_grant_offer_queries.supersede', (get_db) => {
 			scope_id: classroom
 		});
 
-		const result = await query_accept_offer(deps, {
-			offer_id: offer_a.id,
-			to_account_id: recipient.account_id,
-			actor_id: recipient.actor_id
-		});
+		const result = await query_accept_offer(
+			deps,
+			{
+				offer_id: offer_a.id,
+				to_account_id: recipient.account_id,
+				actor_id: recipient.actor_id
+			},
+			offer_grantor_check_admit_all
+		);
 
 		assert.strictEqual(result.superseded_offers.length, 2);
 		const superseded_ids = result.superseded_offers.map((o) => o.id).sort();
@@ -228,11 +240,15 @@ describe_db('role_grant_offer_queries.supersede', (get_db) => {
 
 		// attempting to accept a superseded sibling throws already-terminal.
 		const err = await assert_rejects(() =>
-			query_accept_offer(deps, {
-				offer_id: offer_b.id,
-				to_account_id: recipient.account_id,
-				actor_id: recipient.actor_id
-			})
+			query_accept_offer(
+				deps,
+				{
+					offer_id: offer_b.id,
+					to_account_id: recipient.account_id,
+					actor_id: recipient.actor_id
+				},
+				offer_grantor_check_admit_all
+			)
 		);
 		assert.ok(err instanceof RoleGrantOfferAlreadyTerminalError);
 	});
@@ -355,11 +371,15 @@ describe_db('role_grant_offer_queries.supersede', (get_db) => {
 		});
 
 		// Accept A → B becomes superseded.
-		const result = await query_accept_offer(deps, {
-			offer_id: offer_a.id,
-			to_account_id: recipient.account_id,
-			actor_id: recipient.actor_id
-		});
+		const result = await query_accept_offer(
+			deps,
+			{
+				offer_id: offer_a.id,
+				to_account_id: recipient.account_id,
+				actor_id: recipient.actor_id
+			},
+			offer_grantor_check_admit_all
+		);
 		assert.strictEqual(result.superseded_offers.length, 1);
 		assert.strictEqual(result.superseded_offers[0]!.id, offer_b.id);
 
@@ -416,17 +436,22 @@ describe_db('role_grant_offer_queries.supersede', (get_db) => {
 		});
 
 		// Recipient accepts A — B is superseded in the same transaction.
-		const accept = await query_accept_offer(deps, {
-			offer_id: offer_a.id,
-			to_account_id: recipient.account_id,
-			actor_id: recipient.actor_id
-		});
+		const accept = await query_accept_offer(
+			deps,
+			{
+				offer_id: offer_a.id,
+				to_account_id: recipient.account_id,
+				actor_id: recipient.actor_id
+			},
+			offer_grantor_check_admit_all
+		);
 		assert.strictEqual(accept.superseded_offers.length, 1);
 		assert.strictEqual(accept.superseded_offers[0]!.id, offer_b.id);
 
 		// Admin revokes the resulting role_grant.
 		const revoke = await query_revoke_role_grant(
 			deps,
+			offer_grantor_check_refuse_all,
 			accept.role_grant.id,
 			recipient.actor_id,
 			null,
@@ -452,11 +477,15 @@ describe_db('role_grant_offer_queries.supersede', (get_db) => {
 		// Attempting to accept the stale B offer must throw already_terminal —
 		// closed by the accept-time sibling supersede.
 		const err = await assert_rejects(() =>
-			query_accept_offer(deps, {
-				offer_id: offer_b.id,
-				to_account_id: recipient.account_id,
-				actor_id: recipient.actor_id
-			})
+			query_accept_offer(
+				deps,
+				{
+					offer_id: offer_b.id,
+					to_account_id: recipient.account_id,
+					actor_id: recipient.actor_id
+				},
+				offer_grantor_check_admit_all
+			)
 		);
 		assert.ok(err instanceof RoleGrantOfferAlreadyTerminalError);
 

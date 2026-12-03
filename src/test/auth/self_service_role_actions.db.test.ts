@@ -78,22 +78,6 @@ describe_db('self_service_role_actions', (get_db) => {
 				/eligible_roles entry "nonexistent" is not registered/
 			);
 		});
-
-		test('accepts eligible_roles when no roles registry is supplied', () => {
-			// Without `roles`, no validation runs — a typo at startup goes
-			// undetected. Documented as the tradeoff for callers without a
-			// full role registry.
-			assert.doesNotThrow(() =>
-				create_self_service_role_actions(
-					{
-						log: console as never,
-						audit: create_test_audit_emitter(),
-						connection_closer: noop_connection_closer
-					},
-					{ eligible_roles: ['anything'] }
-				)
-			);
-		});
 	});
 
 	describe('self_service_role_set — enabled:true (grant)', () => {

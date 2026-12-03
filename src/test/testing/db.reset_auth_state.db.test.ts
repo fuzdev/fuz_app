@@ -38,6 +38,7 @@ import { create_test_app } from '#lib/testing/test_app.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 import { create_pending_offer, make_account } from '../auth/role_grant_offer_queries.fixtures.ts';
+import { offer_grantor_check_admit_all } from '../auth/offer_grantor_check_helpers.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -79,7 +80,8 @@ describe_db(
 			const offer = await create_pending_offer(db, grantor, recipient);
 			await query_accept_offer(
 				{ db, log },
-				{ offer_id: offer.id, to_account_id: recipient.account_id, actor_id: recipient.actor_id }
+				{ offer_id: offer.id, to_account_id: recipient.account_id, actor_id: recipient.actor_id },
+				offer_grantor_check_admit_all
 			);
 			await query_create_invite({ db }, { username: 'invitee', created_by: keeper.actor.id });
 			await db.query("INSERT INTO audit_log (event_type, outcome) VALUES ('login', 'success')");

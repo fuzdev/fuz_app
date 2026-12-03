@@ -406,6 +406,98 @@ export const query_account_has_active_global_role = async (
 };
 
 /**
+ * Whether an admin's revoke of `account_id`'s global `role` still stands — the
+ * check that keeps the self-service toggle from re-granting what an admin took
+ * away (`self_service_role_set`).
+ *
+ * True when some actor of the account had a global grant of `role` revoked by
+ * an actor **outside** the account, and no global grant of `role` was created
+ * on the account since that revoke by anyone outside it. Keyed by account, so
+ * a second actor can't sidestep an admin's revoke of the first's grant. Read
+ * as transitions, not the latest row: a self grant and self revoke after the
+ * admin's revoke clear nothing.
+ *
+ * - An expiry (`revoked_by` null) never stands, nor a revoke by the account's
+ *   own actor (a self-disable).
+ * - A revoker purged since leaves a dangling `revoked_by` that matches no
+ *   actor of the account, so the revoke still stands — fail closed.
+ * - A later grant by an admin (`role_grant_assign`, an accepted offer) clears
+ *   it, and so does one with no grantor (bootstrap, CLI, seed); a self grant
+ *   doesn't. A grant made in the same instant as the revoke counts as later.
+ *
+ * Reads the provenance stamps (`revoked_by`, `granted_by`) for an
+ * authorization decision — the one reader of them that authorizes
+ * (`docs/security.md`). Unlocked: the toggle holds the account row
+ * (`query_account_lock_live`), which every writer that ends or re-confers the
+ * account's grants takes too. Twin of the Rust
+ * `query_account_global_role_revoke_stands`.
+ *
+ * @param deps - query dependencies
+ * @param account_id - the account to check
+ * @param role - the role to check
+ * @returns `true` if an admin's revoke of the account's global `role` stands
+ */
+export const query_account_global_role_revoke_stands = async (
+	deps: QueryDeps,
+	account_id: Uuid,
+	role: string
+): Promise<boolean> => {
+	const row = await deps.db.query_one<{ revoked: boolean }>(
+		`SELECT EXISTS (
+			SELECT 1 FROM role_grant r
+			JOIN actor ra ON ra.id = r.actor_id
+			WHERE ra.account_id = $1
+			  AND r.role = $2
+			  AND r.scope_id IS NULL
+			  AND r.revoked_at IS NOT NULL
+			  AND r.revoked_by IS NOT NULL
+			  AND NOT EXISTS (SELECT 1 FROM actor own WHERE own.id = r.revoked_by AND own.account_id = $1)
+			  AND NOT EXISTS (
+				SELECT 1 FROM role_grant g
+				JOIN actor ga ON ga.id = g.actor_id
+				WHERE ga.account_id = $1
+				  AND g.role = $2
+				  AND g.scope_id IS NULL
+				  AND g.created_at >= r.revoked_at
+				  AND (g.granted_by IS NULL
+				       OR NOT EXISTS (SELECT 1 FROM actor own WHERE own.id = g.granted_by AND own.account_id = $1))
+			  )
+		 ) AS revoked`,
+		[account_id, role]
+	);
+	return row?.revoked ?? false;
+};
+
+/**
+ * The unrevoked grants of `actor_id` in any of `roles`, at any scope, in id
+ * order — what an admin's revoke of a `RoleSpec.revoked_with` anchor revokes
+ * with it.
+ *
+ * Unlocked: the revoke holds the revokee's account row
+ * (`query_account_lock_for_revoke`), and each grant read here is then revoked
+ * through `query_revoke_role_grant`, whose update re-checks it. Twin of the
+ * Rust `query_role_grant_list_unrevoked_for_actor_roles`.
+ *
+ * @param deps - query dependencies
+ * @param actor_id - the revokee actor
+ * @param roles - the dependent roles
+ * @returns each grant's id and scope
+ */
+export const query_role_grant_list_unrevoked_for_actor_roles = async (
+	deps: QueryDeps,
+	actor_id: Uuid,
+	roles: ReadonlyArray<string>
+): Promise<Array<{ id: Uuid; scope_id: Uuid | null }>> => {
+	if (roles.length === 0) return [];
+	return deps.db.query<{ id: Uuid; scope_id: Uuid | null }>(
+		`SELECT id, scope_id FROM role_grant
+		 WHERE actor_id = $1 AND role = ANY($2) AND revoked_at IS NULL
+		 ORDER BY id`,
+		[actor_id, roles]
+	);
+};
+
+/**
  * Actor-grain check: does `actor_id` hold an active **global** role_grant for
  * `role`, with the actor and its account both active (`deleted_at IS NULL`)?
  *

@@ -53,6 +53,7 @@ import { create_sse_frame_reader } from '#lib/testing/transports/sse_frame_reade
 import { describe_db } from '../db_fixture.ts';
 import { create_gated_db, is_session_read, type StalledQuery } from '../gated_db.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { offer_grantor_check_refuse_all } from './offer_grantor_check_helpers.ts';
 
 const session_cookie_name = '__Host-test_session';
 const STREAM_PATH = '/api/admin/audit/stream';
@@ -208,7 +209,13 @@ describe_db(
 			// the grant goes and no close is delivered; the credential is still live
 			const grants = await query_role_grant_find_active_for_actor({ db }, h.admin.actor.id);
 			const admin_grant = grants.find((g) => g.role === ROLE_ADMIN)!;
-			await query_revoke_role_grant({ db }, admin_grant.id, h.admin.actor.id, null);
+			await query_revoke_role_grant(
+				{ db },
+				offer_grantor_check_refuse_all,
+				admin_grant.id,
+				h.admin.actor.id,
+				null
+			);
 			stalled.release();
 			const res = await response;
 

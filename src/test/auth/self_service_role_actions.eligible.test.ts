@@ -14,7 +14,7 @@ import {
 	create_self_service_role_actions,
 	validate_self_service_eligible_roles
 } from '#lib/auth/self_service_role_actions.ts';
-import { ROLE_ADMIN, ROLE_KEEPER } from '#lib/auth/role_schema.ts';
+import { create_role_registry, ROLE_ADMIN, ROLE_KEEPER } from '#lib/auth/role_schema.ts';
 import { create_test_audit_emitter } from '#lib/testing/stubs.ts';
 import { noop_connection_closer } from '#lib/actions/connection_closer.ts';
 
@@ -50,16 +50,25 @@ describe('validate_self_service_eligible_roles', () => {
 	});
 });
 
+const educator_roles = create_role_registry([{ name: 'educator', grant_paths: ['self_service'] }]);
+
 describe('create_self_service_role_actions eligible-role guard', () => {
 	test('builds over app roles', () => {
-		const actions = create_self_service_role_actions(deps, { eligible_roles: ['educator'] });
+		const actions = create_self_service_role_actions(deps, {
+			eligible_roles: ['educator'],
+			roles: educator_roles
+		});
 		assert.strictEqual(actions.length, 1);
 	});
 
 	test('throws at construction on a builtin eligible role', () => {
 		for (const builtin of [ROLE_ADMIN, ROLE_KEEPER]) {
 			assert.throws(
-				() => create_self_service_role_actions(deps, { eligible_roles: ['educator', builtin] }),
+				() =>
+					create_self_service_role_actions(deps, {
+						eligible_roles: ['educator', builtin],
+						roles: educator_roles
+					}),
 				/builtin role/
 			);
 		}
@@ -67,7 +76,11 @@ describe('create_self_service_role_actions eligible-role guard', () => {
 
 	test('throws at construction on an invalid eligible role name', () => {
 		assert.throws(
-			() => create_self_service_role_actions(deps, { eligible_roles: ['Not Valid'] }),
+			() =>
+				create_self_service_role_actions(deps, {
+					eligible_roles: ['Not Valid'],
+					roles: educator_roles
+				}),
 			/not a valid role name/
 		);
 	});

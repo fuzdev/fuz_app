@@ -17,6 +17,15 @@
  * the eligible set are rejected with `forbidden` + reason
  * `role_not_self_service_eligible`.
  *
+ * **An admin's revoke sticks.** Enabling a role refuses 403
+ * `role_self_service_revoked` while an admin's revoke of the account's global
+ * grant of it stands — no admin has granted it since
+ * (`query_account_global_role_revoke_stands`). An expiry or the account's own
+ * disable never sticks; an admin's `role_grant_assign` or an accepted admin
+ * offer clears it. Each refusal writes a `role_grant_create` failure row
+ * (`self_service: true`, the wire `reason`); the action's account rate limit
+ * bounds them.
+ *
  * Audit metadata carries `self_service: true` so admin reviewers can
  * distinguish self-toggled role_grants from admin grants/offers. The
  * `role_grant_create` / `role_grant_revoke` metadata schemas declare
@@ -43,7 +52,6 @@ import { rpc_action, type ActionActorContext, type RpcAction } from '../actions/
 import { queue_connection_close } from '../actions/connection_closer.ts';
 import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import {
-	builtin_role_specs,
 	is_builtin_role,
 	list_roles_with_grant_path,
 	RoleName,
@@ -51,11 +59,19 @@ import {
 } from './role_schema.ts';
 import { GRANT_PATH_SELF_SERVICE } from './grant_path_schema.ts';
 import type { RevokingActionFactoryDeps } from './deps.ts';
-import { query_create_role_grant } from './role_grant_queries.ts';
+import {
+	query_account_global_role_revoke_stands,
+	query_create_role_grant
+} from './role_grant_queries.ts';
 import { query_account_lock_live } from './account_queries.ts';
 import { ERROR_AUTHENTICATION_REQUIRED } from '../http/error_schemas.ts';
 import { query_revoke_role_grant } from './role_grant_offer_queries.ts';
-import { emit_supersede_audits } from './role_grant_offer_actions.ts';
+import {
+	admin_offer_authorize,
+	create_offer_grantor_check,
+	emit_supersede_audits,
+	type RoleGrantOfferCreateAuthorize
+} from './role_grant_offer_actions.ts';
 import { is_role_grant_active } from './account_schema.ts';
 import { has_scoped_role } from './request_context.ts';
 import {
@@ -64,6 +80,7 @@ import {
 } from './role_grant_offer_notifications.ts';
 import {
 	ERROR_ROLE_NOT_SELF_SERVICE_ELIGIBLE,
+	ERROR_ROLE_SELF_SERVICE_REVOKED,
 	self_service_role_set_action_spec,
 	type SelfServiceRoleSetInput,
 	type SelfServiceRoleSetOutput
@@ -99,22 +116,37 @@ export interface SelfServiceRoleActionsOptions {
 	/**
 	 * Optional override allowlist of role strings eligible for
 	 * self-service. When omitted, eligibility is derived from
-	 * `roles.role_specs` (or `builtin_role_specs` when `roles`
-	 * is also omitted) by selecting every role whose
+	 * `roles.role_specs` by selecting every role whose
 	 * `RoleSpec.grant_paths` includes `'self_service'`. Pass an empty
 	 * array to lock the surface down (every call comes back as
 	 * `forbidden` with reason `role_not_self_service_eligible`).
 	 *
-	 * When supplied alongside `roles`, every entry is checked against
-	 * `roles.role_specs` at factory time so typos throw at startup.
+	 * Every entry is checked against `roles.role_specs` at factory time so
+	 * typos throw at startup.
 	 */
 	eligible_roles?: ReadonlyArray<string>;
 	/**
-	 * Optional role registry. Drives default eligibility derivation from
-	 * `RoleSpec.grant_paths` and validates the `eligible_roles` override
-	 * (when supplied) against the registered role set.
+	 * The role registry — the one the offer actions gate on. Drives default
+	 * eligibility derivation from `RoleSpec.grant_paths`, validates the
+	 * `eligible_roles` override, and is what a disable's re-check of the
+	 * caller's outgoing offers reads (`create_offer_grantor_check`), so it is
+	 * required: a registry left out would re-check those offers against the
+	 * builtins alone and end every app-role offer.
 	 */
-	roles?: RoleRegistry;
+	roles: RoleRegistry;
+	/**
+	 * The mounting's offer authorization — `RoleGrantOfferActionOptions.authorize`,
+	 * the same callback. A disable revokes a grant, and every revoke re-checks
+	 * the caller's outgoing pending offers (`create_offer_grantor_check`), so
+	 * this mount needs the policy the offer actions run. Defaults to
+	 * `admin_offer_authorize`.
+	 */
+	authorize?: RoleGrantOfferCreateAuthorize;
+	/**
+	 * The mounting's offer re-check — `RoleGrantOfferActionOptions.reauthorize`,
+	 * the same callback. Defaults to `authorize`.
+	 */
+	reauthorize?: RoleGrantOfferCreateAuthorize;
 }
 
 /**
@@ -124,16 +156,17 @@ export interface SelfServiceRoleActionsOptions {
  *   `connection_closer`); `audit.emit` writes a success row in the request
  *   transaction and a failure row via the captured pool, and a disable closes the caller's connections gated on the role
  *   through `connection_closer`.
- * @param options - optional eligible-role override plus optional role registry for default-eligibility derivation
+ * @param options - the role registry, an optional eligible-role override, and the offer policy the disable's re-check runs
  * @returns the `RpcAction` array to spread into a `create_rpc_endpoint` call
  * @throws Error at factory time if any `eligible_roles` entry is missing from `options.roles.role_specs`
  * @throws Error at factory time if the eligible set names a builtin role or an invalid role name
  */
 export const create_self_service_role_actions = (
 	deps: RevokingActionFactoryDeps,
-	options: SelfServiceRoleActionsOptions = {}
+	options: SelfServiceRoleActionsOptions
 ): Array<RpcAction> => {
-	const role_specs = options.roles?.role_specs ?? builtin_role_specs;
+	const role_specs = options.roles.role_specs;
+	const reauthorize = options.reauthorize ?? options.authorize ?? admin_offer_authorize;
 
 	const eligible: ReadonlySet<string> = options.eligible_roles
 		? new Set(options.eligible_roles)
@@ -141,7 +174,7 @@ export const create_self_service_role_actions = (
 
 	validate_self_service_eligible_roles(eligible);
 
-	if (options.eligible_roles && options.roles) {
+	if (options.eligible_roles) {
 		for (const r of eligible) {
 			if (!role_specs.has(r)) {
 				throw new Error(
@@ -196,6 +229,33 @@ export const create_self_service_role_actions = (
 				return { ok: true, enabled: true, changed: false };
 			}
 
+			// An admin's revoke sticks: what an admin took away, the toggle doesn't
+			// hand back until an admin grants it again. Read under the account row
+			// the lock above holds, which every writer that ends or re-confers the
+			// account's grants takes too, so a revoke that committed first is seen.
+			// The refusal is audited like an offer refusal — a pool-written failure
+			// row the refusal never waits on.
+			if (await query_account_global_role_revoke_stands(ctx, auth.account.id, input.role)) {
+				await deps.audit.emit(ctx, {
+					event_type: 'role_grant_create',
+					outcome: 'failure',
+					actor_id: auth.actor.id,
+					account_id: auth.account.id,
+					target_account_id: auth.account.id,
+					target_actor_id: auth.actor.id,
+					ip: ctx.client_ip,
+					metadata: {
+						role: input.role,
+						scope_id: null,
+						self_service: true,
+						reason: ERROR_ROLE_SELF_SERVICE_REVOKED
+					}
+				});
+				throw jsonrpc_errors.forbidden('role was revoked by an admin', {
+					reason: ERROR_ROLE_SELF_SERVICE_REVOKED
+				});
+			}
+
 			const role_grant = await query_create_role_grant(ctx, {
 				actor_id: auth.actor.id,
 				role: input.role,
@@ -242,7 +302,13 @@ export const create_self_service_role_actions = (
 			return { ok: true, enabled: false, changed: false };
 		}
 
-		const result = await query_revoke_role_grant(ctx, target.id, auth.actor.id, auth.actor.id);
+		const result = await query_revoke_role_grant(
+			ctx,
+			create_offer_grantor_check(ctx, { reauthorize, role_specs, log: deps.log }),
+			target.id,
+			auth.actor.id,
+			auth.actor.id
+		);
 		if (!result) {
 			// Raced with another revoker — treat as already revoked.
 			return { ok: true, enabled: false, changed: false };
@@ -277,8 +343,8 @@ export const create_self_service_role_actions = (
 		});
 		// Supersede cascade — the revoke ended the caller's pending offers of the
 		// role (only a role both offerable and self-service-eligible has any) and
-		// every offer the caller's actor made, whatever its role, as the admin
-		// revoke ends them (`query_revoke_role_grant`). Each gets its forensic row
+		// each offer the caller's actor made that its remaining grants no longer
+		// authorize, as the admin revoke ends them (`query_revoke_role_grant`). Each gets its forensic row
 		// like the admin revoke's, and both parties of each are told: the caller
 		// is one party of every offer, but its answer lists none, so its other
 		// connections learn of them here.

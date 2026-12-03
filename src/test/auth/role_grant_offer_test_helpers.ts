@@ -70,10 +70,15 @@ export const admit_all_authorize: RoleGrantOfferCreateAuthorize = () => true;
 
 /**
  * `create_route_specs` over the `app_roles` registry, optionally with a
- * consumer `authorize` callback.
+ * consumer `authorize` callback and `reauthorize` re-check.
  */
 export const create_app_role_route_specs =
-	(options: { authorize?: RoleGrantOfferCreateAuthorize } = {}) =>
+	(
+		options: {
+			authorize?: RoleGrantOfferCreateAuthorize;
+			reauthorize?: RoleGrantOfferCreateAuthorize;
+		} = {}
+	) =>
 	(ctx: AppServerContext): Array<RouteSpec> => [
 		...create_rpc_endpoint({
 			notification_sender: ctx.deps.notification_sender,
@@ -84,7 +89,8 @@ export const create_app_role_route_specs =
 			path: RPC_PATH,
 			actions: create_role_grant_offer_actions(ctx.deps, {
 				roles: app_roles,
-				authorize: options.authorize
+				authorize: options.authorize,
+				reauthorize: options.reauthorize
 			}),
 			log: ctx.deps.log
 		})

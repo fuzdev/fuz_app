@@ -1154,7 +1154,9 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 
 		test('an accept claims its offer and the siblings it supersedes in id order', async () => {
 			const f = await setup_test();
-			const g1 = await f.create_account({ username: 'pin_ord_ac_g1' });
+			// the claimed offer's grantor holds the authority it confers, which
+			// the accept re-checks
+			const g1 = await f.create_account({ username: 'pin_ord_ac_g1', roles: ['admin'] });
 			const g2 = await f.create_account({ username: 'pin_ord_ac_g2' });
 			const r = await f.create_account({ username: 'pin_ord_ac_r' });
 			const [sibling, own] = ascending_ids(2) as [string, string];

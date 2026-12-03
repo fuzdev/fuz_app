@@ -12,6 +12,7 @@ import {
 	builtin_role_specs,
 	create_role_registry,
 	is_builtin_role,
+	list_roles_revoked_with,
 	list_roles_with_grant_path,
 	role_has_grant_path,
 	ROLE_ADMIN,
@@ -60,6 +61,45 @@ describe('create_role_registry', () => {
 	test('throws on builtin collision', () => {
 		assert.throws(() => create_role_registry([{ name: ROLE_ADMIN }]), /collides with builtin/);
 		assert.throws(() => create_role_registry([{ name: ROLE_KEEPER }]), /collides with builtin/);
+	});
+
+	describe('revoked_with', () => {
+		test('accepts an anchor that is a registered app or builtin role', () => {
+			const { role_specs } = create_role_registry([
+				{ name: 'educator' },
+				{ name: 'classroom_teacher', revoked_with: 'educator' },
+				{ name: 'moderator', revoked_with: ROLE_ADMIN }
+			]);
+			assert.deepEqual(list_roles_revoked_with(role_specs, 'educator'), ['classroom_teacher']);
+			assert.deepEqual(list_roles_revoked_with(role_specs, ROLE_ADMIN), ['moderator']);
+			assert.deepEqual(list_roles_revoked_with(role_specs, 'classroom_teacher'), []);
+		});
+
+		test('throws on an unregistered anchor', () => {
+			assert.throws(
+				() => create_role_registry([{ name: 'classroom_teacher', revoked_with: 'educator' }]),
+				/^role "classroom_teacher" is revoked with unregistered role "educator"$/
+			);
+		});
+
+		test('throws on a role revoked with itself', () => {
+			assert.throws(
+				() => create_role_registry([{ name: 'educator', revoked_with: 'educator' }]),
+				/^role "educator" is revoked with itself$/
+			);
+		});
+
+		test('throws on a chain', () => {
+			assert.throws(
+				() =>
+					create_role_registry([
+						{ name: 'educator' },
+						{ name: 'classroom_teacher', revoked_with: 'educator' },
+						{ name: 'classroom_aide', revoked_with: 'classroom_teacher' }
+					]),
+				/^role "classroom_aide" is revoked with "classroom_teacher", which is itself revoked with another role$/
+			);
+		});
 	});
 
 	test('throws on duplicate consumer role names', () => {

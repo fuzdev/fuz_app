@@ -203,6 +203,16 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 	{ method: 'actor_lookup', tier: 'off_surface', suite: 'describe_actor_lookup_cross_tests' },
 	{ method: 'actor_search', tier: 'off_surface', suite: 'describe_actor_search_cross_tests' },
 
+	// --- Off-surface: opt-in self-service role toggle (ungated) ---
+	// Not in `create_standard_rpc_actions`; mounted on every spine over
+	// `spine_roles`, so `volunteer` toggles. Its suite pins an admin's revoke
+	// sticking, and the `revoked_with` cascade beside it.
+	{
+		method: 'self_service_role_set',
+		tier: 'off_surface',
+		suite: 'describe_self_service_role_cross_tests'
+	},
+
 	// --- Off-surface: peer/ping protocol action (capability `peer_request`) ---
 	// A protocol action (filtered from the action manifest), but live-mounted on
 	// the HTTP RPC endpoint too — so an HTTP invocation refuses `peer_no_transport`

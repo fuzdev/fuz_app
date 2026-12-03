@@ -1695,10 +1695,32 @@ Admin surface hardening on the offer flow:
   failed `role_grant_offer_create`, so self-grant probes leave a trail.
 - **Builtin roles are global-only, and every builtin gate reads the global
   grant** — a scoped `admin` row confers nothing, no grant path mints one
-  (400 `role_grant_builtin_scoped`), offering a builtin needs a global-admin
-  caller whatever the consumer `authorize` says, and accept re-checks the
-  grantor's active global `admin` under the grantor's account lock (§Row
-  Locks).
+  (400 `role_grant_builtin_scoped`), and offering a builtin needs a
+  global-admin caller whatever the consumer `authorize` says.
+- **An offer carries its grantor's authority.** Accept re-runs the offer
+  rules against the grantor's current grants under the grantor's account lock
+  (§Row Locks) — the admin-grant-path gate, a global `admin` for a builtin, the
+  mounting's `reauthorize` (by default its `authorize`) for an app role — and
+  refuses an offer whose grantor can no longer confer it (403
+  `role_grant_offer_not_authorized`, audited, the offer left pending), so a
+  grant that expired or was revoked since the offer confers nothing through
+  it.
+- **An admin's revoke sticks.** `self_service_role_set` refuses to re-enable
+  a role (403 `role_self_service_revoked`) while an actor outside the account
+  has revoked the account's global grant of it and no one outside the account
+  has granted it since (`query_account_global_role_revoke_stands`). An expiry
+  and the account's own disable never stick; an admin's `role_grant_assign`
+  or an accepted admin offer clears it. This makes the provenance stamps
+  `role_grant.revoked_by` and `granted_by` an input to an authorization
+  decision — the one: a stamp whose actor is gone (purged) counts as not the
+  account's, so the revoke still sticks. Each refusal writes a
+  `role_grant_create` failure row.
+- **A role can be revoked with another** (`RoleSpec.revoked_with`): an admin's
+  `role_grant_revoke` of an actor's global grant of the anchor role revokes the
+  actor's grants of every role declaring it, at any scope, in the same
+  transaction, each audited as its own `role_grant_revoke` (`reason`
+  `role_grant_revoked_with`, `cause_id` the anchor grant). A self-service
+  disable of the anchor cascades nothing.
 - **A replayed accept confers nothing**: it answers the grant it minted while
   that grant stands, writing no row and sending no notification; once the
   grant is revoked the offer is terminal (400 `role_grant_offer_terminal`).
@@ -1718,9 +1740,10 @@ as `role_grant_offer_supersede` with its `reason` and `cause_id`:
 - accepting an offer supersedes its pending siblings (`sibling_accepted`);
 - revoking a grant — by an admin or by its holder through
   `self_service_role_set` — supersedes the pending offers for that
-  `(account, role, scope)` **and every pending offer the revokee's actor
-  made**, since an offer records no authority and one made under the revoked
-  grant would still confer on accept (`role_grant_revoked`);
+  `(account, role, scope)` **and every pending offer the revokee's actor made
+  that its remaining grants no longer authorize** — each re-checked as accept
+  re-checks it, so an offer made under the revoked grant ends with it, and one
+  another kept grant authorizes stays (`role_grant_revoked`);
 - deleting or purging an account supersedes every pending offer to or from it
   (`account_deleted`; purge before its cascade, so each leaves a row), and no
   offer can be created to a deleted account or actor;
@@ -2474,8 +2497,8 @@ guard).
   guard).
 - **Provenance stamps carry no foreign key.** `role_grant.granted_by`,
   `revoked_by` and `source_offer_id`, `actor.updated_by` and `deleted_by`,
-  `cell.updated_by` and `cell_grant.granted_by` record who did a thing and
-  authorize nothing, so they keep a purged actor's (or offer's) id, as
+  `cell.updated_by` and `cell_grant.granted_by` record who did a thing, so
+  they keep a purged actor's (or offer's) id, as
   `audit_log`'s identity columns do. A purge's cascade therefore writes no
   other account's row through a stamp, and a write stamping an actor being
   purged takes no lock on that actor: neither waits on the other. With
@@ -2485,6 +2508,10 @@ guard).
   failed. The references that carry meaning keep theirs: every `actor_id`
   and `account_id`, an offer's parties, an invite's issuer, a cell's
   `created_by`.
+  One authorization reads two of them: the self-service toggle's
+  admin-revoke check (`query_account_global_role_revoke_stands`) reads
+  `revoked_by` and `granted_by`, and treats a stamp whose actor is gone as not
+  the account's — so a purged admin's revoke still sticks.
 - **Multi-row writes lock first, in id order.** Every multi-row delete of
   `auth_session` or `api_token` rows (the revoke-alls, the cap evictions,
   the expiry sweep) and every transaction writing more than one offer row
@@ -2493,9 +2520,16 @@ guard).
   writes only rows it holds: a scope teardown supersedes only the offers it
   locked, and a purge revokes the account's credentials before its
   `DELETE`, so the cascade finds none to lock.
-- **A grantor's authority is read under its account row.** An accept of a
-  builtin offer reads the grantor's global `admin` under the grantor's
-  `FOR SHARE`, which every removal of a global admin takes first.
+- **A grantor's authority is read under its account row.** An accept reads
+  the grantor's current grants under the grantor's `FOR SHARE`, which every
+  revoke of a grantor's grant and every removal of the grantor takes first —
+  except a scope teardown, which ends the grants at its scope under the scope
+  lock exclusive; an accept of an offer at that scope holds it shared, and the
+  teardown supersedes every offer at its scope — and a revoke re-checks its revokee's offers under the `FOR NO KEY UPDATE` it
+  took. The revoke-time re-check runs without the scope lock — the revoke
+  already holds the offer rows, and a teardown takes the scope lock before
+  them — and converges: a teardown in flight waits on those rows and then
+  supersedes what the revoke left pending.
 
 ### Last-admin guard
 

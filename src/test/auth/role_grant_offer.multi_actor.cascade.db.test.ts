@@ -37,6 +37,7 @@ import {
 	session_cookie_name
 } from './role_grant_offer_test_helpers.ts';
 import { create_multi_actor_helpers } from './role_grant_offer.multi_actor.fixtures.ts';
+import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -209,7 +210,8 @@ describe_db('role_grant_offer.multi_actor — cascade', (get_db) => {
 						to_account_id: recipient.account.id,
 						actor_id: recipient.actor.id,
 						ip: null
-					}
+					},
+					offer_grantor_check_admit_all
 				)
 			);
 			assert.strictEqual(accept_result.superseded_offers.length, 1);

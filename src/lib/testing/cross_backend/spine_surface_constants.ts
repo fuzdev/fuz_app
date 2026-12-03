@@ -145,6 +145,26 @@ export const SPINE_CELL_EDITOR_ROLE = 'cell_editor';
 export const SPINE_PARTICIPANT_ROLE = 'participant';
 
 /**
+ * Admin-grantable app role declared `revoked_with` `SPINE_PARTICIPANT_ROLE`:
+ * an admin's revoke of an actor's global `participant` grant revokes its
+ * `participant_lead` grants with it. The cross-backend proof of the
+ * `RoleSpec.revoked_with` cascade (`describe_self_service_role_cross_tests`).
+ * Must match the `participant_lead` entry in the Rust stub's `RoleRegistry` —
+ * a cross-language test contract.
+ */
+export const SPINE_PARTICIPANT_LEAD_ROLE = 'participant_lead';
+
+/**
+ * Self-service app role, also admin-grantable (`grant_paths: ['admin',
+ * 'self_service']`): the role the spine binaries' off-surface
+ * `self_service_role_set` toggles, so the cross-backend suite can show an
+ * admin's revoke sticking (`describe_self_service_role_cross_tests`). Must
+ * match the `volunteer` entry in the Rust stub's `RoleRegistry` — a
+ * cross-language test contract.
+ */
+export const SPINE_SELF_SERVICE_ROLE = 'volunteer';
+
+/**
  * Mount path of the spine binaries' second, role-gated WebSocket endpoint —
  * the same actions as the ungated `/api/ws`, behind
  * `SPINE_ROLE_GATED_WS_ROLES`. Both spines mount it (the TS binary sharing

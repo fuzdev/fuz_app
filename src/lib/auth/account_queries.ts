@@ -589,8 +589,8 @@ export const query_account_lock_live_parties = async (
 
 /**
  * Lock the account rows an offer accept is ordered by, in id order: the
- * recipient's `FOR NO KEY UPDATE`, and — when the offer confers the global
- * `admin` its grantor must still hold — the grantor's `FOR SHARE`.
+ * recipient's `FOR NO KEY UPDATE`, and the grantor's `FOR SHARE` — the
+ * grantor's authority the offer must still carry is re-checked under it.
  *
  * The recipient's lock is a credential mint's strength
  * (`query_account_lock_verified`), so it conflicts with itself: two accepts
@@ -606,12 +606,15 @@ export const query_account_lock_live_parties = async (
  * recipient's own logins and token mints, which take the same lock.
  *
  * The grantor's share lock is what the grantor's authority is read under (an
- * unlocked read after this one): every write that ends a grantor's global
- * `admin` takes the grantor's account row first — a revoke of the grant through
+ * unlocked read after this one, `query_offer_grantor_context`): every write
+ * that ends a grantor's grant takes the grantor's account row first — a revoke of the grant through
  * `query_account_lock_for_revoke` (whether or not its last-admin guard ran), a
  * delete through its write of the row, a purge through the last-admin guard
  * and `query_account_lock_for_purge` — so it either commits before the read,
- * which sees it, or waits for the accept to commit. A share lock on the
+ * which sees it, or waits for the accept to commit. The one exception is a
+ * scope teardown, which ends the grants at its scope under the scope lock
+ * exclusive: an accept of an offer at that scope holds that lock shared, and
+ * the teardown supersedes every offer at its scope. A share lock on the
  * account, not on the grant: every removal takes the account first, so it
  * waits there holding nothing the accept needs.
  *
@@ -626,24 +629,23 @@ export const query_account_lock_live_parties = async (
  *
  * @param deps - query dependencies (must be the accept's transaction)
  * @param recipient_id - the accepting account
- * @param grantor_id - the grantor's account, or `null` when the offer needs no grantor authority
+ * @param grantor_id - the grantor's account
  * @returns `true` when the recipient's row is locked and live, `false` when it was deleted or tombstoned
  */
 export const query_account_lock_for_offer_accept = async (
 	deps: QueryDeps,
 	recipient_id: string,
-	grantor_id: string | null
+	grantor_id: string
 ): Promise<boolean> => {
 	const lock_grantor = async (): Promise<void> => {
-		if (grantor_id === null) return;
 		await deps.db.query(`SELECT id FROM account WHERE id = $1 FOR SHARE`, [grantor_id]);
 	};
-	if (grantor_id !== null && grantor_id < recipient_id) await lock_grantor();
+	if (grantor_id < recipient_id) await lock_grantor();
 	const recipient = await deps.db.query_one<{ id: string }>(
 		`SELECT id FROM account WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`,
 		[recipient_id]
 	);
-	if (grantor_id !== null && grantor_id > recipient_id) await lock_grantor();
+	if (grantor_id > recipient_id) await lock_grantor();
 	return recipient !== undefined;
 };
 

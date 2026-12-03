@@ -524,7 +524,7 @@ export const role_grant_revoke_action_spec = {
 	output: RoleGrantRevokeOutput,
 	async: true,
 	description:
-		"Revoke an active role_grant on a target actor. Admin-only. Refuses the keeper account's global admin grant and the last active admin's. Supersedes any pending offers for the same (account, role, scope), and every pending offer the target actor made. Fires role_grant_revoke + role_grant_offer_supersede notifications.",
+		"Revoke an active role_grant on a target actor. Admin-only. Refuses the keeper account's global admin grant and the last active admin's. Supersedes any pending offers for the same (account, role, scope), and each pending offer the target actor made that its remaining grants no longer authorize. An admin revoke of a global grant also revokes the actor's grants of every role declared revoked with its role. Fires role_grant_revoke + role_grant_offer_supersede notifications.",
 	error_reasons: [
 		ERROR_ROLE_GRANT_NOT_FOUND,
 		ERROR_ROLE_NOT_WEB_GRANTABLE,

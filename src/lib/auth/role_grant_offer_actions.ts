@@ -20,9 +20,13 @@
  *   admin, both decided before the callback runs.
  * - `role_grant_offer_accept` / `role_grant_offer_decline` — keyed to the caller's
  *   account; `query_*` helpers enforce the IDOR guard. Accept also refuses a
- *   builtin-role offer that must not mint (`keeper`, scoped, or a grantor who
- *   no longer holds a global admin), auditing the refusal and leaving the
- *   offer pending.
+ *   builtin-role offer that must not mint (`keeper`, or scoped) and an offer
+ *   whose grantor can no longer confer it — the grantor's current grants
+ *   re-checked through `reauthorize` (`create_offer_grantor_check`) —
+ *   auditing the refusal and leaving the offer pending.
+ * - Every grant revoke re-checks the revokee's outgoing pending offers the
+ *   same way and supersedes the ones its remaining grants no longer
+ *   authorize.
  * - `role_grant_offer_retract` — keyed to the caller's actor.
  * - `role_grant_offer_list` / `role_grant_offer_history` — self by default;
  *   `{account_id}` is admin-only.
@@ -71,15 +75,19 @@ import { queue_connection_close } from '../actions/connection_closer.ts';
 import {
 	builtin_role_specs,
 	is_builtin_role,
+	list_roles_revoked_with,
 	ROLE_ADMIN,
+	ROLE_GRANT_REVOKED_WITH_REASON,
 	ROLE_KEEPER,
 	role_has_grant_path,
-	type RoleRegistry
+	type RoleRegistry,
+	type RoleSpec
 } from './role_schema.ts';
 import { GRANT_PATH_ADMIN } from './grant_path_schema.ts';
 import {
 	ROLE_GRANT_OFFER_DEFAULT_TTL_MS,
 	to_role_grant_offer_json,
+	type RoleGrantOffer,
 	type SupersededOffer
 } from './role_grant_offer_schema.ts';
 import {
@@ -95,10 +103,15 @@ import {
 	RoleGrantOfferRecipientNotActiveError,
 	RoleGrantOfferAlreadyTerminalError,
 	RoleGrantOfferBuiltinRefusedError,
+	RoleGrantOfferGrantorNotAuthorizedError,
 	RoleGrantOfferExpiredError,
 	RoleGrantOfferNotFoundError,
 	RoleGrantOfferSelfTargetError,
-	query_revoke_role_grant
+	query_offer_grantor_context,
+	query_revoke_role_grant,
+	query_role_grant_offer_lock_for_revoke_cascade,
+	type OfferGrantorCheck,
+	type RevokeRoleGrantResult
 } from './role_grant_offer_queries.ts';
 import {
 	query_account_has_active_global_role,
@@ -106,9 +119,13 @@ import {
 	query_count_active_accounts_with_global_role_locked,
 	query_create_role_grant,
 	query_role_grant_find_active_role_for_actor,
+	query_role_grant_list_unrevoked_for_actor_roles,
 	query_scope_lock_shared
 } from './role_grant_queries.ts';
-import { query_account_lock_live_parties } from './account_queries.ts';
+import {
+	query_account_lock_for_revoke,
+	query_account_lock_live_parties
+} from './account_queries.ts';
 import type { AuditLogEvent } from './audit_log_schema.ts';
 import {
 	has_scoped_role,
@@ -227,6 +244,19 @@ export const emit_supersede_audits = async (
  * scope teardown (`query_role_grant_revoke_for_scope`) supersedes only that
  * scope's offers, so a revokee's offers elsewhere survive it.
  *
+ * **Re-run on a pending offer**, as `RoleGrantOfferActionOptions.reauthorize`
+ * (this callback unless the mounting gives its own): an offer carries its
+ * grantor's authority, so the accept re-checks it before it mints, and every
+ * grant revoke re-checks the revokee's outgoing offers and supersedes the ones
+ * that fail (`create_offer_grantor_check`). There `auth` is the grantor's
+ * current state built from the database (`query_offer_grantor_context`),
+ * `input` the offer's, and `ctx` the accept's or the revoke's request. The
+ * revoke-time call runs **without** the scope lock: the revoke holds the offer
+ * rows by then, and taking a scope lock after them would deadlock with a
+ * teardown, which takes the scope lock and then the offers. It converges: a
+ * teardown in flight waits on the held offer rows and then supersedes what the
+ * revoke left pending, and one that committed first left nothing pending here.
+ *
  * `ctx` is the request's: both verbs have side effects, so `ctx.db` is the
  * request transaction, and a callback needing the database (a scope-existence
  * check, say) reads through it. **Read-only** — the callback decides, it never
@@ -267,6 +297,16 @@ export interface RoleGrantOfferActionOptions {
 	roles?: RoleRegistry;
 	/** TTL applied to newly-created offers. Defaults to `ROLE_GRANT_OFFER_DEFAULT_TTL_MS`. */
 	default_ttl_ms?: number;
+	/**
+	 * The re-check of a pending offer's grantor against its current grants —
+	 * run by the accept before it mints and by every grant revoke over the
+	 * revokee's outgoing offers (`create_offer_grantor_check`). Defaults to
+	 * `authorize`. A mounting whose offers are made off the create verb (a
+	 * consumer writing offers directly, under a policy of its own) gives one
+	 * that admits those too, leaving `authorize` as strict as the create verb
+	 * needs. Twin of the Rust `OfferCreateAuthorize::reauthorize`.
+	 */
+	reauthorize?: RoleGrantOfferCreateAuthorize;
 	/**
 	 * Custom authorization for `role_grant_offer_create` and `role_grant_assign`. The default requires the
 	 * caller to hold a **global** `admin` grant; the role's
@@ -310,14 +350,75 @@ const builtin_scoped_error = (): ThrownJsonrpcError =>
 		reason: ERROR_ROLE_GRANT_BUILTIN_SCOPED
 	});
 
+/**
+ * The default offer authorization — admin-only conferral: the caller must hold
+ * a **global** `admin` grant. Holding the offered role itself confers no power
+ * to offer it (no holder-propagation), and the global check (`scope_id` null)
+ * stops a scoped `admin` escalating into global authority over the offer
+ * surface. Reads the `auth.role_grants` snapshot; no database. Twin of the
+ * Rust `AdminOfferAuthorize`.
+ */
 // eslint-disable-next-line @typescript-eslint/require-await
-const default_authorize: RoleGrantOfferCreateAuthorize = async (auth, _input, _deps, _ctx) => {
-	// Admin-only conferral: the caller must hold a *global* `admin` grant. Holding
-	// the offered role itself confers no power to offer it (no holder-propagation).
-	// The global check (scope_id null) stops a scoped `admin` escalating into
-	// global authority over the offer surface. Reads the in-memory
-	// `auth.role_grants` snapshot; no DB roundtrip.
-	return has_scoped_role(auth, ROLE_ADMIN, null);
+export const admin_offer_authorize: RoleGrantOfferCreateAuthorize = async (auth) =>
+	has_scoped_role(auth, ROLE_ADMIN, null);
+
+/** What `create_offer_grantor_check` judges an offer by. */
+export interface OfferGrantorCheckOptions {
+	/** The mounting's offer re-check — `RoleGrantOfferActionOptions.reauthorize`. */
+	reauthorize: RoleGrantOfferCreateAuthorize;
+	/** The role registry the offer verbs gate on. */
+	role_specs: ReadonlyMap<string, RoleSpec>;
+	/** Handed to the hook. */
+	log: Logger;
+}
+
+/**
+ * Build the re-check of a pending offer's grantor for one request — what
+ * `query_accept_offer` and `query_revoke_role_grant` run. The spine's offer
+ * rules re-run against the grantor's current state, in create's order: a role
+ * no longer admin-grantable fails, and so does a scoped builtin; a grantor
+ * whose actor or account is gone fails; a builtin role passes only on a global
+ * `admin` (the spine decides builtins itself, as create does); any other role
+ * is the mounting's `reauthorize`. Twin of the Rust `OfferGrantorCheck::admits`.
+ *
+ * @param ctx - the request; the hook reads through its `db`, the transaction
+ * @param options - the hook, the role registry, the logger
+ * @returns the check
+ */
+export const create_offer_grantor_check = (
+	ctx: ActionContext,
+	options: OfferGrantorCheckOptions
+): OfferGrantorCheck => {
+	// the rules that need no grantor: the role is still admin-grantable, and no
+	// builtin is bound to a scope
+	const admits_shape = (offer: RoleGrantOffer): boolean =>
+		role_has_grant_path(options.role_specs, offer.role, GRANT_PATH_ADMIN) &&
+		!is_scoped_builtin(offer.role, offer.scope_id);
+	const admits_with = async (
+		grantor: RequestActorContext | null,
+		offer: RoleGrantOffer
+	): Promise<boolean> => {
+		if (!admits_shape(offer) || !grantor) return false;
+		if (is_builtin_role(offer.role)) return has_scoped_role(grantor, ROLE_ADMIN, null);
+		return options.reauthorize(
+			grantor,
+			{
+				to_account_id: offer.to_account_id,
+				role: offer.role,
+				scope_kind: offer.scope_kind,
+				scope_id: offer.scope_id
+			},
+			{ log: options.log },
+			ctx
+		);
+	};
+	return {
+		admits: async (offer) => {
+			if (!admits_shape(offer)) return false;
+			return admits_with(await query_offer_grantor_context(ctx, offer.from_actor_id), offer);
+		},
+		admits_with
+	};
 };
 
 // -- Action factory ---------------------------------------------------------
@@ -337,7 +438,10 @@ export const create_role_grant_offer_actions = (
 	const { log, audit, connection_closer } = deps;
 	const role_specs = options.roles?.role_specs ?? builtin_role_specs;
 	const default_ttl_ms = options.default_ttl_ms ?? ROLE_GRANT_OFFER_DEFAULT_TTL_MS;
-	const authorize = options.authorize ?? default_authorize;
+	const authorize = options.authorize ?? admin_offer_authorize;
+	const reauthorize = options.reauthorize ?? authorize;
+	const grantor_check = (ctx: ActionContext): OfferGrantorCheck =>
+		create_offer_grantor_check(ctx, { reauthorize, role_specs, log });
 
 	// Every denial path (admin-grant-path gate, scoped builtin, builtin without a
 	// global admin, authorize, self-target, actor-account mismatch) emits the
@@ -365,21 +469,22 @@ export const create_role_grant_offer_actions = (
 		});
 	};
 
-	// Answer (and audit) an accept the query refused as a builtin-role offer that
-	// must not mint. The refusal is a forensic event — someone holds an offer of a
-	// builtin role the spine won't confer — so it is audited as a failed
-	// `role_grant_offer_accept` (pool-routed, surviving the rollback), like
-	// offer-create refusals. Metadata is the success row's shape minus
-	// `role_grant_id` (no grant was minted), plus the wire `reason`. The offer
-	// stays pending. Returns the error the verb answers.
-	const refuse_builtin_accept = async (
+	// Answer (and audit) an accept the query refused: a builtin-role offer that
+	// must not mint, or an offer whose grantor can no longer confer it. The
+	// refusal is a forensic event — someone holds an offer the spine won't
+	// confer — so it is audited as a failed `role_grant_offer_accept`
+	// (pool-routed, surviving the rollback), like offer-create refusals.
+	// Metadata is the success row's shape minus `role_grant_id` (no grant was
+	// minted), plus the wire `reason`. The offer stays pending. Returns the
+	// error the verb answers.
+	const refuse_accept = async (
 		ctx: ActionContext,
 		auth: RequestActorContext,
-		err: RoleGrantOfferBuiltinRefusedError
+		err: RoleGrantOfferBuiltinRefusedError | RoleGrantOfferGrantorNotAuthorizedError
 	): Promise<ThrownJsonrpcError> => {
 		let error: ThrownJsonrpcError;
 		let data: { reason: string };
-		switch (err.refusal) {
+		switch (err instanceof RoleGrantOfferGrantorNotAuthorizedError ? 'grantor' : err.refusal) {
 			case 'bootstrap_only':
 				// `keeper`'s grant path is bootstrap-only — the offer-create answer
 				// for a role no offer may confer
@@ -390,7 +495,7 @@ export const create_role_grant_offer_actions = (
 				data = { reason: ERROR_ROLE_GRANT_BUILTIN_SCOPED };
 				error = jsonrpc_errors.invalid_request(data);
 				break;
-			case 'grantor_not_authorized':
+			case 'grantor':
 				data = { reason: ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED };
 				error = jsonrpc_errors.forbidden(
 					"the offer's grantor can no longer confer this role",
@@ -559,12 +664,16 @@ export const create_role_grant_offer_actions = (
 		const auth = ctx.auth;
 		let result;
 		try {
-			result = await query_accept_offer(ctx, {
-				offer_id: input.offer_id,
-				to_account_id: auth.account.id,
-				actor_id: auth.actor.id,
-				ip: ctx.client_ip
-			});
+			result = await query_accept_offer(
+				ctx,
+				{
+					offer_id: input.offer_id,
+					to_account_id: auth.account.id,
+					actor_id: auth.actor.id,
+					ip: ctx.client_ip
+				},
+				grantor_check(ctx)
+			);
 		} catch (err) {
 			if (err instanceof RoleGrantOfferNotFoundError) {
 				throw jsonrpc_errors.not_found('offer', { reason: ERROR_ROLE_GRANT_OFFER_NOT_FOUND });
@@ -580,8 +689,11 @@ export const create_role_grant_offer_actions = (
 					reason: ERROR_ROLE_GRANT_OFFER_ACTOR_MISMATCH
 				});
 			}
-			if (err instanceof RoleGrantOfferBuiltinRefusedError) {
-				throw await refuse_builtin_accept(ctx, auth, err);
+			if (
+				err instanceof RoleGrantOfferBuiltinRefusedError ||
+				err instanceof RoleGrantOfferGrantorNotAuthorizedError
+			) {
+				throw await refuse_accept(ctx, auth, err);
 			}
 			// The caller's own account was deleted while the request was in flight:
 			// refused as the dead credential it now is, as offer-create refuses a
@@ -760,6 +872,74 @@ export const create_role_grant_offer_actions = (
 		return { offers: offers.map(to_role_grant_offer_json) };
 	};
 
+	// Everything an admin revoke reports, once its grant is revoked: the
+	// role-gated close of a global grant, the `role_grant_revoke` row (with the
+	// anchor's id as `cause_id` when a `revoked_with` cascade caused it), a
+	// supersede row per offer it ended, the revokee's `role_grant_revoked`, and
+	// both parties of each superseded offer told.
+	const report_revoke = async (
+		ctx: ActionActorContext,
+		auth: RequestActorContext,
+		target_account_id: Uuid,
+		target_actor_id: Uuid,
+		result: RevokeRoleGrantResult,
+		cause: { reason: string | null; cause_id: Uuid | null }
+	): Promise<void> => {
+		// Close the revokee's connections gated on the role once the revoke has
+		// committed — queued, so never before the commit or on rollback, and not
+		// riding on the audit row's announcement below (the revocation guard
+		// repeats it when the row is announced). Global grants only: a role gate
+		// admits on global grants alone, so a scoped revoke has nothing to close.
+		if (result.scope_id === null) {
+			queue_connection_close(ctx, connection_closer, {
+				kind: 'role',
+				account_id: target_account_id,
+				role: result.role
+			});
+		}
+
+		await audit.emit_role_grant_target(ctx, auth, {
+			event_type: 'role_grant_revoke',
+			target_account_id,
+			target_actor_id,
+			metadata: {
+				role: result.role,
+				role_grant_id: result.id,
+				scope_id: result.scope_id,
+				reason: cause.reason ?? undefined,
+				cause_id: cause.cause_id ?? undefined
+			}
+		});
+		// Supersede cascade — one row per offer the revoke ended.
+		await emit_supersede_audits(
+			ctx,
+			audit,
+			result.superseded_offers,
+			'role_grant_revoked',
+			result.id
+		);
+
+		queue_offer_notification(
+			ctx,
+			target_account_id,
+			build_role_grant_revoked_notification({
+				role_grant_id: result.id,
+				role: result.role,
+				scope_kind: result.scope_kind,
+				scope_id: result.scope_id,
+				reason: cause.reason
+			})
+		);
+		// Both parties of each superseded offer: the revokee is the recipient of
+		// its incoming siblings and the grantor of its outgoing offers, and the
+		// other party of each is told as well.
+		const revoked_grant: SupersedeCause = { kind: 'id', id: result.id };
+		queue_supersede_notifications(ctx, result.superseded_offers, 'role_grant_revoked', {
+			grantor: revoked_grant,
+			recipient: revoked_grant
+		});
+	};
+
 	const revoke_handler = async (
 		input: RoleGrantRevokeInput,
 		ctx: ActionActorContext
@@ -833,12 +1013,34 @@ export const create_role_grant_offer_actions = (
 			}
 		}
 
-		// The revoke ends the revokee's incoming siblings and every offer its
-		// actor made, taking the revokee's account row and then those offers
-		// before the grant (`query_revoke_role_grant` has the order). After the
+		// The revoke ends the revokee's incoming siblings and each offer its
+		// actor made that its remaining grants no longer authorize, taking the
+		// revokee's account row and then those offers before the grant
+		// (`query_revoke_role_grant` has the order). After the
 		// guard, which holds an admin revokee's row already.
+		// A global anchor with `revoked_with` dependents: lock every offer the
+		// anchor's revoke and its cascade supersede in one id-ordered statement
+		// first, under the revokee's account row, so the cascade never locks
+		// offers batch by batch (a scope teardown locking the offers at one of
+		// the dependents' scopes would meet it in the opposite order).
+		const dependent_roles =
+			role_grant_row.scope_id === null
+				? list_roles_revoked_with(role_specs, role_grant_row.role)
+				: [];
+		if (dependent_roles.length > 0) {
+			await query_account_lock_for_revoke(ctx, input.actor_id);
+			await query_role_grant_offer_lock_for_revoke_cascade(
+				ctx,
+				input.actor_id,
+				role_grant_row.role,
+				dependent_roles
+			);
+		}
+
+		const check = grantor_check(ctx);
 		const result = await query_revoke_role_grant(
 			ctx,
+			check,
 			input.role_grant_id,
 			input.actor_id,
 			auth.actor.id,
@@ -849,58 +1051,39 @@ export const create_role_grant_offer_actions = (
 			// the IDOR check and the UPDATE.
 			throw jsonrpc_errors.not_found('role_grant', { reason: ERROR_ROLE_GRANT_NOT_FOUND });
 		}
-		// Close the revokee's connections gated on the role once the revoke has
-		// committed — queued, so never before the commit or on rollback, and not
-		// riding on the audit row's announcement below (the revocation guard
-		// repeats it when the row is announced). Global grants only: a role gate admits on global grants
-		// alone, so a scoped revoke has nothing to close.
-		if (result.scope_id === null) {
-			queue_connection_close(ctx, connection_closer, {
-				kind: 'role',
-				account_id: target_account_id,
-				role: result.role
-			});
-		}
+		await report_revoke(ctx, auth, target_account_id, target_actor_id, result, {
+			reason: input.reason ?? null,
+			cause_id: null
+		});
 
-		await audit.emit_role_grant_target(ctx, auth, {
-			event_type: 'role_grant_revoke',
-			target_account_id,
-			target_actor_id,
-			metadata: {
-				role: result.role,
-				role_grant_id: result.id,
-				scope_id: result.scope_id,
-				reason: input.reason ?? undefined
+		// A global grant's revoke takes the actor's grants of every role
+		// declared `revoked_with` its role, in this transaction, each reported
+		// as its own revoke caused by this one. Under the revokee's account row,
+		// taken above, so a dependent granted by a request in flight committed
+		// first (read here) or waits for this revoke; their offers are locked
+		// already.
+		if (dependent_roles.length > 0) {
+			const dependents = await query_role_grant_list_unrevoked_for_actor_roles(
+				ctx,
+				target_actor_id,
+				dependent_roles
+			);
+			for (const dependent of dependents) {
+				const dependent_result = await query_revoke_role_grant(
+					ctx,
+					check,
+					dependent.id,
+					target_actor_id,
+					auth.actor.id,
+					ROLE_GRANT_REVOKED_WITH_REASON
+				);
+				if (!dependent_result) continue;
+				await report_revoke(ctx, auth, target_account_id, target_actor_id, dependent_result, {
+					reason: ROLE_GRANT_REVOKED_WITH_REASON,
+					cause_id: result.id
+				});
 			}
-		});
-		// Supersede cascade — one row per offer the revoke ended.
-		await emit_supersede_audits(
-			ctx,
-			audit,
-			result.superseded_offers,
-			'role_grant_revoked',
-			result.id
-		);
-
-		queue_offer_notification(
-			ctx,
-			target_account_id,
-			build_role_grant_revoked_notification({
-				role_grant_id: result.id,
-				role: result.role,
-				scope_kind: result.scope_kind,
-				scope_id: result.scope_id,
-				reason: input.reason ?? null
-			})
-		);
-		// Both parties of each superseded offer: the revokee is the recipient of
-		// its incoming siblings and the grantor of its outgoing offers, and the
-		// other party of each is told as well.
-		const revoked_grant: SupersedeCause = { kind: 'id', id: result.id };
-		queue_supersede_notifications(ctx, result.superseded_offers, 'role_grant_revoked', {
-			grantor: revoked_grant,
-			recipient: revoked_grant
-		});
+		}
 
 		return { ok: true, revoked: true };
 	};

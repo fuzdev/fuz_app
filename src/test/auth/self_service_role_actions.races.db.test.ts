@@ -20,6 +20,11 @@
  * connection, so a second transaction would queue behind the held one whatever
  * it locks.
  *
+ * On `pg` only too, an admin's revoke sticks across the account lock: an
+ * enable by the account's other actor that waits on an admin's uncommitted
+ * revoke is refused once it commits, and a revoke that waits on an
+ * uncommitted enable commits after it and sticks once that grant is disabled.
+ *
  * Twin of the Rust `fuz_auth` `tests/self_service_role_races.rs`.
  *
  * @module
@@ -37,6 +42,9 @@ import { rpc_call } from '#lib/testing/rpc_helpers.ts';
 import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { ERROR_AUTHENTICATION_REQUIRED } from '#lib/http/error_schemas.ts';
+import { ERROR_ROLE_SELF_SERVICE_REVOKED } from '#lib/auth/self_service_role_action_specs.ts';
+import { query_create_actor } from '#lib/auth/account_queries.ts';
+import { create_test_role_grant_direct } from '#lib/testing/db_entities.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import { create_describe_db } from '#lib/testing/describe_db.ts';
@@ -54,7 +62,8 @@ const ROLE = 'race_self_role';
 /** How long a lock wait the test arranged may take to show, a bound on a hang only. */
 const LOCK_WAIT_DEADLINE_MS = 20_000;
 
-const roles = create_role_registry([{ name: ROLE, grant_paths: ['self_service'] }]);
+/** `ROLE`, self-service and admin-grantable, so an admin can revoke it. */
+const roles = create_role_registry([{ name: ROLE, grant_paths: ['admin', 'self_service'] }]);
 
 const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
 	create_rpc_endpoint({
@@ -406,6 +415,75 @@ describe_pg('self_service_role_set across a removal: the account lock serializes
 			assert_ok(accept_first.first, 'the accept');
 			assert.ok(accept_first.waited, "the enable waits on the accept's share lock");
 			assert_ok(accept_first.second, 'the enable');
+		} finally {
+			await s.test_app.cleanup();
+		}
+	});
+});
+
+describe_pg("self_service_role_set across an admin's revoke: the revoke sticks", (get_db) => {
+	install_audit_drift_guard();
+
+	/** The caller's account gains a second actor; the first holds `ROLE` by a direct grant. */
+	const setup_two_actors = async (gated: GatedDb) => {
+		const s = await setup(gated);
+		const grant = await create_test_role_grant_direct(s.db, {
+			actor_id: s.caller.actor.id,
+			role: ROLE,
+			granted_by: null
+		});
+		const second = await query_create_actor({ db: s.db }, s.caller.account.id, 'second');
+		const toggle_second = (enabled: boolean) =>
+			s.call(
+				'self_service_role_set',
+				{ role: ROLE, enabled, acting: second.id },
+				s.caller.create_session_headers()
+			);
+		const admin_revoke = () =>
+			s.call(
+				'role_grant_revoke',
+				{ actor_id: s.caller.actor.id, role_grant_id: grant.id },
+				s.test_app.create_session_headers()
+			);
+		const second_grants = () =>
+			s.db.query<{ id: string }>(
+				`SELECT id FROM role_grant WHERE actor_id = $1 AND role = $2 AND revoked_at IS NULL`,
+				[second.id, ROLE]
+			);
+		return { ...s, toggle_second, admin_revoke, second_grants };
+	};
+
+	const assert_revoke_sticks = (answer: Answer, label: string): void => {
+		assert.ok(!answer.ok, `${label} is refused: ${JSON.stringify(answer)}`);
+		assert.strictEqual(answer.status, 403, label);
+		assert.deepStrictEqual(answer.error.data, { reason: ERROR_ROLE_SELF_SERVICE_REVOKED }, label);
+	};
+
+	test("an enable waiting on an admin's revoke of another actor's grant is refused", async () => {
+		const gated = create_gated_db(get_db());
+		const s = await setup_two_actors(gated);
+		try {
+			const r = await race(gated, s.db, s.admin_revoke, () => s.toggle_second(true));
+			assert_ok(r.first, 'the revoke');
+			assert.ok(r.waited, 'the enable waits on the account row');
+			assert_revoke_sticks(r.second, 'the enable after the revoke');
+			assert.strictEqual((await s.second_grants()).length, 0, 'no grant');
+		} finally {
+			await s.test_app.cleanup();
+		}
+	});
+
+	test("an admin's revoke waiting on an enable commits after it and sticks", async () => {
+		const gated = create_gated_db(get_db());
+		const s = await setup_two_actors(gated);
+		try {
+			const r = await race(gated, s.db, () => s.toggle_second(true), s.admin_revoke);
+			assert_ok(r.first, 'the enable');
+			assert.ok(r.waited, 'the revoke waits on the account row');
+			assert_ok(r.second, 'the revoke');
+			assert.strictEqual((await s.second_grants()).length, 1, "the enable's grant stands");
+			assert_ok(await s.toggle_second(false), 'the disable');
+			assert_revoke_sticks(await s.toggle_second(true), 'the enable after the disable');
 		} finally {
 			await s.test_app.cleanup();
 		}

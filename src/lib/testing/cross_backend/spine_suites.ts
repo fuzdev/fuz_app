@@ -250,6 +250,10 @@ import {
 	type RpcAdversarialCrossTestOptions
 } from './rpc_adversarial.ts';
 import {
+	describe_self_service_role_cross_tests,
+	type SelfServiceRoleCrossTestOptions
+} from './self_service_role.ts';
+import {
 	describe_session_cap_cross_tests,
 	type SessionCapCrossTestOptions
 } from './session_cap.ts';
@@ -371,6 +375,7 @@ export const SUITE_NAMES = [
 	'role_grant_role_grammar',
 	'rooms_ws',
 	'rpc_adversarial',
+	'self_service_role',
 	'session_cap',
 	'session_cookie_codec',
 	'simple_request',
@@ -519,6 +524,7 @@ export interface SuiteOptionsMap {
 	role_grant_role_grammar: RoleGrantRoleGrammarCrossTestOptions;
 	rooms_ws: RoomsWsCrossTestOptions;
 	rpc_adversarial: RpcAdversarialCrossTestOptions;
+	self_service_role: SelfServiceRoleCrossTestOptions;
 	session_cap: SessionCapCrossTestOptions;
 	session_cookie_codec: SessionCookieCodecCrossTestOptions;
 	simple_request: SimpleRequestCrossTestOptions;
@@ -1265,6 +1271,12 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 		describe: describe_rpc_adversarial_cross_tests,
 		transcript: 'http',
 		required: { setup_test: true, surface_source: true }
+	},
+	self_service_role: {
+		derive: (c) => ({ setup_test: c.setup(), rpc_path: c.config.rpc_path }),
+		describe: describe_self_service_role_cross_tests,
+		transcript: 'http',
+		required: { setup_test: true }
 	},
 	session_cap: {
 		derive: (c) => ({

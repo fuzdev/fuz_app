@@ -33,6 +33,7 @@ import {
 
 import { describe_db } from '../db_fixture.ts';
 import { query_role_grant_has_role } from './auth_test_queries.ts';
+import { offer_grantor_check_refuse_all } from './offer_grantor_check_helpers.ts';
 
 /** Per-test convenience: returns just the ids the assertions care about. */
 const create_test_actor = async (
@@ -106,7 +107,13 @@ describe_db(
 				role: ROLE_ADMIN,
 				granted_by: null
 			});
-			const result = await query_revoke_role_grant(deps, role_grant.id, actor_id, null);
+			const result = await query_revoke_role_grant(
+				deps,
+				offer_grantor_check_refuse_all,
+				role_grant.id,
+				actor_id,
+				null
+			);
 			assert.strictEqual(result?.id, role_grant.id);
 			assert.strictEqual(result?.role, ROLE_ADMIN);
 		});
@@ -120,8 +127,23 @@ describe_db(
 				role: ROLE_ADMIN,
 				granted_by: null
 			});
-			await query_revoke_role_grant(deps, role_grant.id, actor_id, null);
-			assert.strictEqual(await query_revoke_role_grant(deps, role_grant.id, actor_id, null), null);
+			await query_revoke_role_grant(
+				deps,
+				offer_grantor_check_refuse_all,
+				role_grant.id,
+				actor_id,
+				null
+			);
+			assert.strictEqual(
+				await query_revoke_role_grant(
+					deps,
+					offer_grantor_check_refuse_all,
+					role_grant.id,
+					actor_id,
+					null
+				),
+				null
+			);
 		});
 
 		test('find_active_for_actor returns only active role_grants', async () => {
@@ -134,7 +156,13 @@ describe_db(
 				role: ROLE_ADMIN,
 				granted_by: null
 			});
-			await query_revoke_role_grant(deps, revokable.id, actor_id, null);
+			await query_revoke_role_grant(
+				deps,
+				offer_grantor_check_refuse_all,
+				revokable.id,
+				actor_id,
+				null
+			);
 			const past = new Date(Date.now() - 1000);
 			await query_create_role_grant(deps, {
 				actor_id,
@@ -194,7 +222,7 @@ describe_db(
 				role: ROLE_ADMIN,
 				granted_by: null
 			});
-			await query_revoke_role_grant(deps, first.id, actor_id, null);
+			await query_revoke_role_grant(deps, offer_grantor_check_refuse_all, first.id, actor_id, null);
 			const second = await query_create_role_grant(deps, {
 				actor_id,
 				role: ROLE_ADMIN,
@@ -379,7 +407,13 @@ describe_db(
 				role: 'teacher',
 				granted_by: null
 			});
-			await query_revoke_role_grant(deps, role_grant.id, actor_id, null);
+			await query_revoke_role_grant(
+				deps,
+				offer_grantor_check_refuse_all,
+				role_grant.id,
+				actor_id,
+				null
+			);
 			const result = await query_role_grant_find_account_id_for_role(deps, 'teacher');
 			assert.strictEqual(result, null);
 		});
@@ -429,7 +463,13 @@ describe_db(
 							role,
 							granted_by: null
 						});
-						await query_revoke_role_grant(deps, role_grant.id, actor_id, null);
+						await query_revoke_role_grant(
+							deps,
+							offer_grantor_check_refuse_all,
+							role_grant.id,
+							actor_id,
+							null
+						);
 					}
 					// 'not_granted' — no grant at all
 
@@ -453,7 +493,13 @@ describe_db(
 			});
 
 			// actor B tries to revoke actor A's role_grant
-			const result = await query_revoke_role_grant(deps, role_grant.id, actor_b, null);
+			const result = await query_revoke_role_grant(
+				deps,
+				offer_grantor_check_refuse_all,
+				role_grant.id,
+				actor_b,
+				null
+			);
 			assert.strictEqual(result, null);
 
 			// role_grant is still active for actor A
@@ -471,7 +517,14 @@ describe_db(
 				role: ROLE_ADMIN,
 				granted_by: null
 			});
-			await query_revoke_role_grant(deps, role_grant.id, actor_id, null, 'misconduct');
+			await query_revoke_role_grant(
+				deps,
+				offer_grantor_check_refuse_all,
+				role_grant.id,
+				actor_id,
+				null,
+				'misconduct'
+			);
 			const rows = await db.query<{ revoked_reason: string | null }>(
 				`SELECT revoked_reason FROM role_grant WHERE id = $1`,
 				[role_grant.id]
@@ -526,6 +579,7 @@ describe_db(
 
 			const result = await query_revoke_role_grant(
 				deps,
+				offer_grantor_check_refuse_all,
 				role_grant.id,
 				actor_id,
 				null,
@@ -575,7 +629,13 @@ describe_db(
 				role: ROLE_ADMIN,
 				granted_by: null
 			});
-			const result = await query_revoke_role_grant(deps, role_grant.id, actor_id, null);
+			const result = await query_revoke_role_grant(
+				deps,
+				offer_grantor_check_refuse_all,
+				role_grant.id,
+				actor_id,
+				null
+			);
 			assert.ok(result);
 			assert.deepStrictEqual(result.superseded_offers, []);
 		});
@@ -612,6 +672,7 @@ describe_db(
 
 			const revoke_global = await query_revoke_role_grant(
 				deps,
+				offer_grantor_check_refuse_all,
 				global_role_grant.id,
 				actor_id,
 				null
@@ -645,6 +706,7 @@ describe_db(
 
 			const revoke_scoped = await query_revoke_role_grant(
 				deps,
+				offer_grantor_check_refuse_all,
 				scoped_role_grant.id,
 				actor_id,
 				null
@@ -714,7 +776,14 @@ describe_db(
 				scope_id: classroom,
 				granted_by: null
 			});
-			await query_revoke_role_grant(deps, stale.id, student_a, null, 'pre-cascade');
+			await query_revoke_role_grant(
+				deps,
+				offer_grantor_check_refuse_all,
+				stale.id,
+				student_a,
+				null,
+				'pre-cascade'
+			);
 
 			const result = await query_role_grant_revoke_for_scope(
 				deps,

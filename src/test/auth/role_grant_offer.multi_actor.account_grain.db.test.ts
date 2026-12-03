@@ -20,6 +20,7 @@ import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { describe_db } from '../auth_db_default.ts';
 import { RPC_PATH } from './role_grant_offer_test_helpers.ts';
 import { create_multi_actor_helpers } from './role_grant_offer.multi_actor.fixtures.ts';
+import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -53,7 +54,8 @@ describe_db('role_grant_offer.multi_actor — account_grain', (get_db) => {
 						to_account_id: recipient.account.id,
 						actor_id: second_actor_id,
 						ip: null
-					}
+					},
+					offer_grantor_check_admit_all
 				)
 			);
 			assert.strictEqual(accepted.role_grant.actor_id, second_actor_id);

@@ -24,6 +24,7 @@ import { create_test_account_with_actor } from '#lib/testing/db_entities.ts';
 
 import { describe_db } from '../db_fixture.ts';
 import { query_role_grant_has_role } from './auth_test_queries.ts';
+import { offer_grantor_check_refuse_all } from './offer_grantor_check_helpers.ts';
 
 /** Per-test convenience: returns just the ids the assertions care about. */
 const create_test_actor = async (
@@ -108,7 +109,7 @@ describe_db('RoleEscalation', (get_db) => {
 			role: ROLE_ADMIN,
 			granted_by: granter_a
 		});
-		await query_revoke_role_grant(deps, first.id, target, null);
+		await query_revoke_role_grant(deps, offer_grantor_check_refuse_all, first.id, target, null);
 
 		const second = await query_create_role_grant(deps, {
 			actor_id: target,

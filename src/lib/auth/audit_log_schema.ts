@@ -374,6 +374,10 @@ export const audit_metadata_schemas = Object.freeze({
 		}),
 		self_service: meta(optional(boolean), {
 			description: 'True when the grant came from the self-service role toggle.'
+		}),
+		reason: meta(optional(string), {
+			description:
+				'Wire error reason of a refused self-service grant (`role_self_service_revoked`). Set only on `outcome=failure`.'
 		})
 	}),
 	role_grant_revoke: loose_object({
@@ -383,10 +387,15 @@ export const audit_metadata_schemas = Object.freeze({
 			description: 'Scope of the revoked role_grant; null for global role_grants.'
 		}),
 		reason: meta(optional(string), {
-			description: 'Optional admin-supplied or self-service reason text.'
+			description:
+				'Optional admin-supplied or self-service reason text; `role_grant_revoked_with` on a grant a `revoked_with` cascade revoked.'
 		}),
 		self_service: meta(optional(boolean), {
 			description: 'True when the revoke came from the self-service role toggle.'
+		}),
+		cause_id: meta(optional(Uuid), {
+			description:
+				'The revoked anchor grant whose `RoleSpec.revoked_with` cascade revoked this one. Omitted on a direct revoke.'
 		})
 	}),
 	// `offer_id` is optional because failed creates (e.g. admin-grant-path

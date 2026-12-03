@@ -145,7 +145,29 @@ export interface RoleSpec {
 	 * exists for diagnostic / future use).
 	 */
 	grant_paths?: ReadonlyArray<string>;
+	/**
+	 * The role this one is revoked with: when an admin's `role_grant_revoke`
+	 * ends an actor's **global** grant of that role, the same transaction
+	 * revokes every grant of this role the actor holds, at any scope — each
+	 * audited as its own `role_grant_revoke` with the anchor grant as
+	 * `cause_id` and `reason` `role_grant_revoked_with`
+	 * (`ROLE_GRANT_REVOKED_WITH_REASON`), and the revokee told of each.
+	 *
+	 * Fires on the admin verb only: a self-service disable of the anchor, a
+	 * scoped anchor grant's revoke, and a consumer's direct
+	 * `query_revoke_role_grant` cascade nothing, and a grant of this role
+	 * made without the anchor is never touched by it. The anchor must be a
+	 * registered role other than this one, and must not itself declare
+	 * `revoked_with` (no chains) — `create_role_registry` throws otherwise.
+	 */
+	revoked_with?: string;
 }
+
+/**
+ * The `revoked_reason`, audit `reason` and notification `reason` of a grant
+ * revoked because its role's `RoleSpec.revoked_with` anchor was revoked.
+ */
+export const ROLE_GRANT_REVOKED_WITH_REASON = 'role_grant_revoked_with';
 
 /**
  * Builtin role specs, keyed by role name. Not overridable by consumers
@@ -242,6 +264,9 @@ const validate_registry_membership = (
  *    `'admin'` and `'bootstrap'`, both of which are builtin grant
  *    paths, so they pass the default registry from
  *    `create_grant_path_registry()`.)
+ * 7. A `revoked_with` names a registered role (a builtin included) other
+ *    than the role itself, and that role declares no `revoked_with` of its
+ *    own (no chains).
  *
  * @param consumer_roles - app-defined role specs
  * @param options - optional registries for cross-axis validation
@@ -313,7 +338,43 @@ export const create_role_registry = (
 		role_specs.set(spec.name, spec);
 	}
 
+	for (const spec of consumer_roles) {
+		const anchor = spec.revoked_with;
+		if (anchor === undefined) continue;
+		if (anchor === spec.name) {
+			throw new Error(`role "${spec.name}" is revoked with itself`);
+		}
+		const anchor_spec = role_specs.get(anchor);
+		if (!anchor_spec) {
+			throw new Error(`role "${spec.name}" is revoked with unregistered role "${anchor}"`);
+		}
+		if (anchor_spec.revoked_with !== undefined) {
+			throw new Error(
+				`role "${spec.name}" is revoked with "${anchor}", which is itself revoked with another role`
+			);
+		}
+	}
+
 	return { role_specs };
+};
+
+/**
+ * The roles that declare `anchor` as their `RoleSpec.revoked_with` — what an
+ * admin's revoke of a global `anchor` grant revokes with it.
+ *
+ * @param role_specs - the registry's spec map
+ * @param anchor - the revoked grant's role
+ * @returns the dependent role names, in registry order
+ */
+export const list_roles_revoked_with = (
+	role_specs: ReadonlyMap<string, RoleSpec>,
+	anchor: string
+): Array<string> => {
+	const out: Array<string> = [];
+	for (const [name, spec] of role_specs) {
+		if (spec.revoked_with === anchor) out.push(name);
+	}
+	return out;
 };
 
 /**

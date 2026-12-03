@@ -98,6 +98,7 @@ import {
 } from '../gated_db.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
+import { offer_grantor_check_refuse_all } from '../auth/offer_grantor_check_helpers.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -1022,7 +1023,15 @@ describe_db(
 				// the grant goes and *no* close is delivered — the shape of a role
 				// revocation whose close ran before the connection registered; the
 				// request context still lists the grant, as the gate saw it
-				assert.ok(await query_revoke_role_grant({ db }, role_grant_id, actor_id, null));
+				assert.ok(
+					await query_revoke_role_grant(
+						{ db },
+						offer_grantor_check_refuse_all,
+						role_grant_id,
+						actor_id,
+						null
+					)
+				);
 				stalled.release();
 				await socket.opening;
 
@@ -1146,7 +1155,15 @@ describe_db(
 			test('an ungated endpoint reads no role', async () => {
 				const db = get_db();
 				const { actor_id, role_grant_id, c } = await create_admin_upgrade(db);
-				assert.ok(await query_revoke_role_grant({ db }, role_grant_id, actor_id, null));
+				assert.ok(
+					await query_revoke_role_grant(
+						{ db },
+						offer_grantor_check_refuse_all,
+						role_grant_id,
+						actor_id,
+						null
+					)
+				);
 				const endpoint = create_endpoint(db);
 
 				const socket = await open_socket(endpoint, c);

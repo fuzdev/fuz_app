@@ -28,6 +28,7 @@ import {
 	future,
 	hour
 } from './role_grant_offer_queries.fixtures.ts';
+import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -59,7 +60,8 @@ describe_db('role_grant_offer_queries.list', (get_db) => {
 					offer_id: acceptable.id,
 					to_account_id: recipient.account_id,
 					actor_id: recipient.actor_id
-				}
+				},
+				offer_grantor_check_admit_all
 			)
 		);
 

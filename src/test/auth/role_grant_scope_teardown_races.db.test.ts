@@ -31,6 +31,16 @@
  *   its rows, and a scoped assign and offer create against a delete and a
  *   purge of their recipient, in both orders: the second waits, and neither
  *   answers 500.
+ * - **A `revoked_with` cascade** — an admin's revoke of the recipient's global
+ *   anchor grant, which revokes its grants at two scopes, against a teardown
+ *   of one of them, in both orders: the cascade locks every offer it reaches
+ *   in one id-ordered statement first, so the second waits, and both commit.
+ *   And the cycle itself: the cascade paused in its anchor revoke's re-check
+ *   of an offer it made at a scope, a teardown of that scope started — it
+ *   waits — then the cascade released. Locking offers batch by batch, the
+ *   teardown would take the lower-id offer to the recipient that the
+ *   dependent revoke comes for next, and wait on the higher-id offer the
+ *   cascade holds: a deadlock.
  * - **The key** — the lock lands in `pg_locks` under the two-`int4` form with
  *   the folded key, asserted as literals; the vectors themselves are pinned in
  *   `scope_advisory_lock_key.test.ts`.
@@ -76,6 +86,7 @@ import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 
 import { pg_factory } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
+import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts';
 
 const RPC_PATH = '/api/rpc';
 
@@ -91,7 +102,13 @@ const SCOPE_TABLE = 'scope_race_scope';
 /** How long a lock wait the test arranged may take to show, a bound on a hang only. */
 const LOCK_WAIT_DEADLINE_MS = 20_000;
 
-const roles = create_role_registry([{ name: ROLE, grant_paths: ['admin'] }]);
+/** The anchor role whose admin revoke of a global grant takes `ROLE` grants with it. */
+const ANCHOR = 'scope_race_anchor';
+
+const roles = create_role_registry([
+	{ name: ANCHOR, grant_paths: ['admin'] },
+	{ name: ROLE, grant_paths: ['admin'], revoked_with: ANCHOR }
+]);
 
 /**
  * A consumer's scope-existence check: a scoped input is admitted only while
@@ -103,6 +120,30 @@ const authorize: RoleGrantOfferCreateAuthorize = async (_auth, input, _deps, ctx
 	return rows.length > 0;
 };
 
+/**
+ * A pause the next `reauthorize` call for an offer at `scope_id` takes: it
+ * reports its transaction's backend pid, then waits for `release`. Armed by
+ * the cascade barrier race; `null` otherwise, so every other call passes
+ * straight through to `authorize`.
+ */
+let reauthorize_barrier: {
+	scope_id: Uuid;
+	reached: PromiseWithResolvers<number>;
+	release: PromiseWithResolvers<void>;
+} | null = null;
+
+/** `authorize`, with the one-shot pause `reauthorize_barrier` arms. */
+const reauthorize: RoleGrantOfferCreateAuthorize = async (auth, input, deps, ctx) => {
+	const barrier = reauthorize_barrier;
+	if (barrier && input.scope_id === barrier.scope_id) {
+		reauthorize_barrier = null;
+		const [row] = await ctx.db.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+		barrier.reached.resolve(row!.pid);
+		await barrier.release.promise;
+	}
+	return authorize(auth, input, deps, ctx);
+};
+
 const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
 	create_rpc_endpoint({
 		notification_sender: ctx.deps.notification_sender,
@@ -111,7 +152,7 @@ const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
 		action_mutation_rate_limiter: null,
 		action_method_rate_limiters: new Map(),
 		path: RPC_PATH,
-		actions: create_standard_rpc_actions(ctx.deps, { roles, authorize }),
+		actions: create_standard_rpc_actions(ctx.deps, { roles, authorize, reauthorize }),
 		log: ctx.deps.log
 	});
 
@@ -587,7 +628,8 @@ describe_pg('an accept in flight against a teardown: no cycle', (get_db) => {
 				to_account_id: s.recipient.account.id,
 				actor_id: s.recipient.actor.id,
 				ip: null
-			}
+			},
+			offer_grantor_check_admit_all
 		);
 
 	const is_claim = (sql: string): boolean => sql.includes('FOR UPDATE OF o');
@@ -910,5 +952,186 @@ describe_pg('the scope lock key', (get_db) => {
 				mode: 'ExclusiveLock'
 			}
 		]);
+	});
+});
+
+describe_pg('a revoked_with cascade against a teardown: no cycle', (get_db) => {
+	install_audit_drift_guard();
+
+	/**
+	 * The recipient holds a global anchor grant and a dependent grant at two
+	 * scopes, has a pending offer to it at each, and has made one at each: the
+	 * rows both the cascade and a teardown reach. Returns the scopes and the
+	 * anchor grant.
+	 */
+	const cascade_reaching = async (s: Setup): Promise<{ scopes: Array<Uuid>; anchor: Uuid }> => {
+		const scopes: Array<Uuid> = [];
+		for (let i = 0; i < 2; i++) {
+			const { scope_id } = await s.offer_at_new_scope();
+			await query_create_role_grant(
+				{ db: s.db },
+				{
+					actor_id: s.recipient.actor.id,
+					role: ROLE,
+					scope_kind: SCOPE_KIND,
+					scope_id,
+					granted_by: s.caller.actor.id
+				}
+			);
+			await query_role_grant_offer_create(
+				{ db: s.db },
+				{
+					from_actor_id: s.recipient.actor.id,
+					to_account_id: s.caller.account.id,
+					role: ROLE,
+					scope_kind: SCOPE_KIND,
+					scope_id,
+					message: null,
+					expires_at: new Date(Date.now() + 60 * 60 * 1000)
+				}
+			);
+			scopes.push(scope_id);
+		}
+		const anchor = await query_create_role_grant(
+			{ db: s.db },
+			{ actor_id: s.recipient.actor.id, role: ANCHOR, granted_by: null }
+		);
+		return { scopes, anchor: anchor.id };
+	};
+
+	const cascade_revoke = (s: Setup, anchor: Uuid) => () =>
+		rpc_call({
+			app: s.test_app.app,
+			path: RPC_PATH,
+			method: 'role_grant_revoke',
+			params: { actor_id: s.recipient.actor.id, role_grant_id: anchor },
+			headers: s.test_app.create_session_headers()
+		});
+
+	/**
+	 * What both leave: no grant of the recipient's, and no offer to it,
+	 * outlives; the torn-down scope keeps no offer; and the recipient's own
+	 * offer at the other scope stays pending — the scope row is still there,
+	 * so the re-check admits it.
+	 */
+	const assert_ended = async (s: Setup, scopes: Array<Uuid>): Promise<void> => {
+		for (const scope_id of scopes) {
+			assert.strictEqual(await s.active_grants(scope_id), 0, 'no grant outlives');
+			const incoming = await s.db.query(
+				`SELECT 1 FROM role_grant_offer
+				 WHERE scope_id = $1 AND to_account_id = $2 AND accepted_at IS NULL
+				   AND declined_at IS NULL AND retracted_at IS NULL AND superseded_at IS NULL`,
+				[scope_id, s.recipient.account.id]
+			);
+			assert.strictEqual(incoming.length, 0, 'no offer to the recipient outlives');
+		}
+		// the torn-down scope keeps no offer at all
+		assert.strictEqual(await s.pending_offers(scopes[0]!), 0, 'the torn-down scope is empty');
+		const kept = await s.db.query(
+			`SELECT 1 FROM role_grant_offer
+			 WHERE scope_id = $1 AND from_actor_id = $2 AND accepted_at IS NULL
+			   AND declined_at IS NULL AND retracted_at IS NULL AND superseded_at IS NULL`,
+			[scopes[1], s.recipient.actor.id]
+		);
+		assert.strictEqual(kept.length, 1, "the recipient's offer at the other scope stays pending");
+	};
+
+	test('a cascade held: the teardown waits, then both commit', async () => {
+		const gated = create_gated_db(get_db());
+		const s = await setup(gated);
+		try {
+			const { scopes, anchor } = await cascade_reaching(s);
+			const r = await race(gated, s.db, cascade_revoke(s, anchor), () => s.teardown(scopes[0]!));
+			assert_ok(r.first, 'the cascade');
+			assert.ok(r.waited, 'the teardown waits on the cascade');
+			assert.ok(r.second.revoked, 'the teardown');
+			await assert_ended(s, scopes);
+		} finally {
+			await s.cleanup();
+		}
+	});
+
+	test('a teardown held: the cascade waits, then both commit', async () => {
+		const gated = create_gated_db(get_db());
+		const s = await setup(gated);
+		try {
+			const { scopes, anchor } = await cascade_reaching(s);
+			const r = await race(gated, s.db, () => s.teardown(scopes[0]!), cascade_revoke(s, anchor));
+			assert.ok(r.first.revoked, 'the teardown');
+			assert.ok(r.waited, 'the cascade waits on the teardown');
+			assert_no_server_error(r.second, 'the cascade');
+			assert_ok(r.second, 'the cascade');
+			await assert_ended(s, scopes);
+		} finally {
+			await s.cleanup();
+		}
+	});
+
+	/** The lowest and the highest offer ids, so a teardown locks `o_in` before `o_out`. */
+	const O_IN = '00000000-0000-4000-8000-000000000000' as Uuid;
+	const O_OUT = 'ffffffff-ffff-4fff-bfff-ffffffffffff' as Uuid;
+
+	test('a cascade paused in its re-check: a teardown waits on its offers, then both commit', async () => {
+		const gated = create_gated_db(get_db());
+		const s = await setup(gated);
+		try {
+			const { scopes, anchor } = await cascade_reaching(s);
+			// a third scope the cascade reaches with the two offers whose order
+			// decides the cycle: `o_in` to the recipient (a dependent revoke's
+			// incoming sibling), `o_out` made by it (the anchor revoke re-checks it)
+			const scope = await s.create_scope();
+			await query_create_role_grant(
+				{ db: s.db },
+				{
+					actor_id: s.recipient.actor.id,
+					role: ROLE,
+					scope_kind: SCOPE_KIND,
+					scope_id: scope,
+					granted_by: s.caller.actor.id
+				}
+			);
+			const insert_offer = (id: Uuid, from_actor_id: Uuid, to_account_id: Uuid) =>
+				s.db.query(
+					`INSERT INTO role_grant_offer
+					   (id, from_actor_id, to_account_id, role, scope_kind, scope_id, expires_at)
+					 VALUES ($1, $2, $3, $4, $5, $6, NOW() + INTERVAL '1 day')`,
+					[id, from_actor_id, to_account_id, ROLE, SCOPE_KIND, scope]
+				);
+			await insert_offer(O_IN, s.caller.actor.id, s.recipient.account.id);
+			await insert_offer(O_OUT, s.recipient.actor.id, s.caller.account.id);
+
+			// the anchor revoke pauses re-checking `o_out`, holding what it locked
+			const barrier = {
+				scope_id: scope,
+				reached: Promise.withResolvers<number>(),
+				release: Promise.withResolvers<void>()
+			};
+			reauthorize_barrier = barrier;
+			const cascade = cascade_revoke(s, anchor)();
+			const holder_pid = await barrier.reached.promise;
+			let started: { waited: boolean; result: Promise<RevokeForScopeResult> };
+			try {
+				started = await start_second(s.db, holder_pid, () => s.teardown(scope));
+				assert.ok(started.waited, 'the teardown waits on the paused cascade');
+			} finally {
+				reauthorize_barrier = null;
+				barrier.release.resolve();
+			}
+			const [cascaded, torn_down] = await Promise.allSettled([cascade, started.result]);
+			assert.strictEqual(cascaded.status, 'fulfilled', 'the cascade answers');
+			assert.ok(cascaded.status === 'fulfilled');
+			assert_no_server_error(cascaded.value, 'the cascade');
+			assert_ok(cascaded.value, 'the cascade');
+			assert.strictEqual(
+				torn_down.status,
+				'fulfilled',
+				`the teardown commits: ${torn_down.status === 'rejected' ? String(torn_down.reason) : ''}`
+			);
+			await assert_ended(s, [scope, scopes[1]!]);
+			assert.strictEqual(await s.active_grants(scopes[0]!), 0, 'no grant outlives');
+		} finally {
+			reauthorize_barrier = null;
+			await s.cleanup();
+		}
 	});
 });

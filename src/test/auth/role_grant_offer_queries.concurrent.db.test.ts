@@ -21,6 +21,10 @@ import { create_describe_db } from '#lib/testing/describe_db.ts';
 
 import { pg_factory } from '../db_fixture.ts';
 import { make_account, create_pending_offer } from './role_grant_offer_queries.fixtures.ts';
+import {
+	offer_grantor_check_admit_all,
+	offer_grantor_check_refuse_all
+} from './offer_grantor_check_helpers.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -68,13 +72,15 @@ describe_pg('role_grant_offer_queries.concurrent', (get_db) => {
 			db.transaction((tx) =>
 				query_accept_offer(
 					{ db: tx, log },
-					{ offer_id: offer.id, to_account_id: recipient.account_id, actor_id: recipient.actor_id }
+					{ offer_id: offer.id, to_account_id: recipient.account_id, actor_id: recipient.actor_id },
+					offer_grantor_check_admit_all
 				)
 			),
 			db.transaction((tx) =>
 				query_accept_offer(
 					{ db: tx, log },
-					{ offer_id: offer.id, to_account_id: recipient.account_id, actor_id: recipient.actor_id }
+					{ offer_id: offer.id, to_account_id: recipient.account_id, actor_id: recipient.actor_id },
+					offer_grantor_check_admit_all
 				)
 			)
 		]);
@@ -123,6 +129,7 @@ describe_pg('role_grant_offer_queries.concurrent', (get_db) => {
 			run_with_deadlock_retry(db, (tx) =>
 				query_revoke_role_grant(
 					{ db: tx },
+					offer_grantor_check_refuse_all,
 					role_grant.id,
 					recipient.actor_id,
 					grantor.actor_id,
@@ -136,7 +143,8 @@ describe_pg('role_grant_offer_queries.concurrent', (get_db) => {
 						offer_id: offer.id,
 						to_account_id: recipient.account_id,
 						actor_id: recipient.actor_id
-					}
+					},
+					offer_grantor_check_admit_all
 				)
 			)
 		]);

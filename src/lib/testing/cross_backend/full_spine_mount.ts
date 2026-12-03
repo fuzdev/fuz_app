@@ -15,6 +15,7 @@ import '../assert_dev_env.ts';
  * - the `_testing_*` daemon-token backdoors (`create_testing_actions`),
  * - the full cell verb set (CRUD + grant + field + item + audit),
  * - the opt-in `actor_lookup` / `actor_search` resolvers,
+ * - the opt-in `self_service_role_set` toggle,
  * - the `_testing_origin_check` probe the origin conformance table drives,
  * - the `_testing_credential_read` probe the credential conformance table drives,
  * - the `_testing_shorten_credential_expiry` seam the credential-deadline
@@ -60,6 +61,7 @@ import { create_standard_rpc_actions } from '../../auth/standard_rpc_actions.ts'
 import { create_all_cell_actions } from '../../auth/all_cell_actions.ts';
 import { create_actor_lookup_actions } from '../../auth/actor_lookup_actions.ts';
 import { create_actor_search_actions } from '../../auth/actor_search_actions.ts';
+import { create_self_service_role_actions } from '../../auth/self_service_role_actions.ts';
 import type { Db } from '../../db/db.ts';
 import type { RpcEndpointSpec } from '../../http/surface.ts';
 import { create_stub_app_deps } from '../stubs.ts';
@@ -203,6 +205,10 @@ const build_full_spine_actions = (
 		),
 		...create_actor_lookup_actions(deps),
 		...create_actor_search_actions(deps),
+		// the self-service toggle over `spine_roles` (eligible by grant path:
+		// `SPINE_SELF_SERVICE_ROLE`), off the declared surface like the actor
+		// resolvers — `describe_self_service_role_cross_tests` covers it
+		...create_self_service_role_actions(deps, { roles: spine_roles }),
 		// the origin conformance table's probe — kept out of
 		// `create_testing_actions` (see its spec doc)
 		create_testing_origin_check_action(),

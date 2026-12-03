@@ -24,7 +24,7 @@ import { create_account_route_specs } from '../../auth/account_routes.ts';
 import { SESSION_COOKIE_NAME } from '../../auth/session_cookie.ts';
 import { create_audit_log_route_specs } from '../../auth/audit_log_routes.ts';
 import { create_role_registry, type RoleRegistry } from '../../auth/role_schema.ts';
-import { GRANT_PATH_ADMIN } from '../../auth/grant_path_schema.ts';
+import { GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE } from '../../auth/grant_path_schema.ts';
 import { create_signup_route_specs } from '../../auth/signup_routes.ts';
 import { create_standard_rpc_actions } from '../../auth/standard_rpc_actions.ts';
 import { create_ready_route_spec, load_expected_schema } from '../../http/common_routes.ts';
@@ -42,16 +42,21 @@ import {
 	SPINE_ACCOUNT_PATH_PREFIX,
 	SPINE_CELL_EDITOR_ROLE,
 	SPINE_EXPECTED_SCHEMA_URL,
+	SPINE_PARTICIPANT_LEAD_ROLE,
 	SPINE_PARTICIPANT_ROLE,
-	SPINE_RPC_PATH
+	SPINE_RPC_PATH,
+	SPINE_SELF_SERVICE_ROLE
 } from './spine_surface_constants.ts';
 
 /**
- * The spine's closed role registry: built-ins plus two app roles —
+ * The spine's closed role registry: built-ins plus four app roles —
  * `SPINE_CELL_EDITOR_ROLE` (no grant path; the role-shaped-`cell_grant`
- * suite's bootstrap-seeded role) and `SPINE_PARTICIPANT_ROLE`
+ * suite's bootstrap-seeded role), `SPINE_PARTICIPANT_ROLE`
  * (`grant_paths: ['admin']`; the role-gated-participation suite's
- * admin-grantable role). Threaded into the cell spec set's role-validity gate
+ * admin-grantable role), `SPINE_PARTICIPANT_LEAD_ROLE` (admin-grantable,
+ * revoked with `participant`) and `SPINE_SELF_SERVICE_ROLE` (admin and
+ * self-service; the off-surface `self_service_role_set` toggles it) — the last
+ * two for `describe_self_service_role_cross_tests`. Threaded into the cell spec set's role-validity gate
  * **and** the auth grantability gates; the same membership is in the Rust
  * stub's `RoleRegistry` (which the cell spec set also reads). The `participant`
  * entry also gives the admin suite real app-role grant-path coverage
@@ -59,7 +64,13 @@ import {
  */
 export const spine_roles: RoleRegistry = create_role_registry([
 	{ name: SPINE_CELL_EDITOR_ROLE, grant_paths: [] },
-	{ name: SPINE_PARTICIPANT_ROLE, grant_paths: [GRANT_PATH_ADMIN] }
+	{ name: SPINE_PARTICIPANT_ROLE, grant_paths: [GRANT_PATH_ADMIN] },
+	{
+		name: SPINE_PARTICIPANT_LEAD_ROLE,
+		grant_paths: [GRANT_PATH_ADMIN],
+		revoked_with: SPINE_PARTICIPANT_ROLE
+	},
+	{ name: SPINE_SELF_SERVICE_ROLE, grant_paths: [GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE] }
 ]);
 
 /**

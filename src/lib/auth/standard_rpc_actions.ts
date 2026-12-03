@@ -8,7 +8,7 @@
  * `create_account_actions`).
  *
  * Option routing: shared `roles` flows to both admin and role-grant-offer;
- * `default_ttl_ms` and `authorize` go to role-grant-offer only; `max_tokens`
+ * `default_ttl_ms`, `authorize` and `reauthorize` go to role-grant-offer only; `max_tokens`
  * goes to account only. `deps.connection_closer` is read by admin, account,
  * and role-grant-offer, whose revocation handlers close live connections
  * through it. WS notifications go through each handler context's
@@ -32,7 +32,7 @@ import type { RpcAction } from '../actions/action_types.ts';
  * Options for `create_standard_rpc_actions`.
  *
  * Composes `AdminActionOptions` (`roles`),
- * `RoleGrantOfferActionOptions` (`roles`, `default_ttl_ms`, `authorize`), and
+ * `RoleGrantOfferActionOptions` (`roles`, `default_ttl_ms`, `authorize`, `reauthorize`), and
  * `AccountActionOptions` (`max_tokens`). `roles` is shared between admin
  * and role-grant-offer — the caller supplies it once and the helper threads
  * the same reference to both.
@@ -44,7 +44,7 @@ export interface StandardRpcActionsOptions
  * Build the combined admin + role-grant-offer + account RPC action set.
  *
  * Spreads `create_admin_actions(deps, {roles})`,
- * `create_role_grant_offer_actions(deps, {roles, default_ttl_ms, authorize})`,
+ * `create_role_grant_offer_actions(deps, {roles, default_ttl_ms, authorize, reauthorize})`,
  * and `create_account_actions(deps, {max_tokens})`. The shared `roles`
  * option flows to admin + role-grant-offer.
  *
