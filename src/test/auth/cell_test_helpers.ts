@@ -144,7 +144,8 @@ export const create_cell_route_specs =
 			}),
 			create_serve_cell_fact_route_spec({
 				facts_dir,
-				log: ctx.deps.log
+				log: ctx.deps.log,
+				roles
 			}),
 			create_serve_fact_route_spec({
 				facts_dir,

@@ -87,9 +87,9 @@ export const cell_viewer_params = (
 /**
  * The `caller_role_grants` CTE body (no `WITH`): the caller's
  * `(role, scope_id)` pairs, unnested once per query from the parallel arrays
- * at placeholders `roles` and `scope_ids`. PG 12+ inlines a non-recursive
- * single-use CTE, so this is planner-equivalent to a subquery — the form is
- * for clarity.
+ * at placeholders `roles` and `scope_ids`, so the grant arms and the steward
+ * arm's moderator check read one set of pairs rather than each re-scanning
+ * `unnest`.
  *
  * @param roles - the placeholder of the roles array (`text[]`)
  * @param scope_ids - the placeholder of the scope-id array (`uuid[]`)

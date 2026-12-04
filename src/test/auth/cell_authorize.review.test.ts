@@ -7,8 +7,9 @@
  * CHECK would refuse too). The public and viewer-grant arms require it; an
  * `editor` grant admits under `cell_review_admits_editor` (a pending
  * contribution too); the owner and global-admin arms don't. Beside it,
- * `can_steward_cell` admits the governing root's manager to a pending or
- * rejected contribution, and nobody else. Twin of the Rust
+ * `can_steward_cell` admits a reviewer of the governing root (`root_reviewer`:
+ * its manager, or a moderator holding an active scoped grant at it) to a
+ * pending or rejected contribution, and nobody else. Twin of the Rust
  * `fuz_cell::cell_authz` review tables.
  *
  * @module
@@ -17,8 +18,17 @@
 import { describe, test, assert } from 'vitest';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
-import { can_edit_cell, can_steward_cell, can_view_cell } from '#lib/auth/cell_authorize.ts';
-import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
+import {
+	can_edit_cell,
+	can_manage_cell,
+	can_steward_cell,
+	can_view_cell,
+	root_reviewer
+} from '#lib/auth/cell_authorize.ts';
+import { builtin_role_registry, create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
+import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
+import { create_cell_scope_kind } from '#lib/auth/grant_scope.ts';
+import type { TestRoleGrantOverrides } from '#lib/testing/entities.ts';
 import type { CellRow } from '#lib/db/cell_queries.ts';
 import type { CellGrantRow } from '#lib/db/cell_grant_queries.ts';
 import type { CellVisibility } from '#lib/auth/cell_action_specs.ts';
@@ -45,6 +55,25 @@ const ROOT_ID = '99999999-9999-4999-8999-999999999999' as Uuid;
 const REVIEW_STATES: Array<string | null> = [null, 'admitted', 'pending', 'rejected', 'unknown'];
 
 const VISIBILITIES: Array<CellVisibility> = ['public', 'private'];
+
+const MODERATOR = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' as Uuid;
+const OTHER_ROOT_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' as Uuid;
+const MODERATOR_ROLE = 'moderator';
+
+/** A registry with one moderator role at the cell-backed `space` kind. */
+const moderated_roles = create_role_registry(
+	[
+		{ name: MODERATOR_ROLE, scope_authority: 'moderator', applicable_scope_kinds: ['space'] },
+		{ name: 'member', applicable_scope_kinds: ['space'] }
+	],
+	{ scope_kinds: create_scope_kind_registry({ space: create_cell_scope_kind('space') }) }
+);
+
+/** A caller holding the given grants (each overriding the default global `admin` one). */
+const ctx_with = (actor_id: Uuid, grants: Array<TestRoleGrantOverrides>): RequestActorContext => {
+	const base = create_test_context(grants.map((g) => ({ actor_id, ...g })));
+	return { ...base, actor: { ...base.actor, id: actor_id } };
+};
 
 const ctx = (actor_id: Uuid, roles: Array<string> = []): RequestActorContext => {
 	const base = create_test_context(roles.map((role) => ({ role, actor_id })));
@@ -192,15 +221,23 @@ describe('can_steward_cell', () => {
 		const admitted = review_state === null || review_state === 'admitted';
 		test(`${review_state ?? 'unreviewed'}: the root manager alone stewards`, () => {
 			const c = contribution(review_state);
-			assert.isFalse(can_steward_cell(null, c, root), 'anon');
-			assert.strictEqual(can_steward_cell(ctx(ROOT_OWNER), c, root), stewardable, 'root owner');
+			assert.isFalse(can_steward_cell(null, c, root, moderated_roles), 'anon');
+			assert.strictEqual(
+				can_steward_cell(ctx(ROOT_OWNER), c, root, moderated_roles),
+				stewardable,
+				'root owner'
+			);
 			assert.isFalse(can_view_cell(ctx(ROOT_OWNER), c, []), 'the root owner gains no view arm');
-			assert.strictEqual(can_steward_cell(ctx(ADMIN, [ROLE_ADMIN]), c, root), stewardable, 'admin');
+			assert.strictEqual(
+				can_steward_cell(ctx(ADMIN, [ROLE_ADMIN]), c, root, moderated_roles),
+				stewardable,
+				'admin'
+			);
 			// the author reads through the owner arm, never the steward arm
-			assert.isFalse(can_steward_cell(ctx(OWNER), c, root), 'author');
+			assert.isFalse(can_steward_cell(ctx(OWNER), c, root, moderated_roles), 'author');
 			assert.isTrue(can_view_cell(ctx(OWNER), c, []), 'author views');
-			assert.isFalse(can_steward_cell(ctx(STRANGER), c, root), 'stranger');
-			assert.isFalse(can_steward_cell(ctx(HOLDER), c, root), 'grant holder');
+			assert.isFalse(can_steward_cell(ctx(STRANGER), c, root, moderated_roles), 'stranger');
+			assert.isFalse(can_steward_cell(ctx(HOLDER), c, root, moderated_roles), 'grant holder');
 			assert.strictEqual(can_view_cell(ctx(HOLDER), c, GRANTS), admitted, 'grant holder views');
 		});
 	}
@@ -208,15 +245,93 @@ describe('can_steward_cell', () => {
 	test('needs the live governing root', () => {
 		const c = contribution('pending');
 		const owner = ctx(ROOT_OWNER);
-		assert.isTrue(can_steward_cell(owner, c, root), 'control');
+		assert.isTrue(can_steward_cell(owner, c, root, moderated_roles), 'control');
 		assert.isFalse(
-			can_steward_cell(owner, c, { ...root, deleted_at: '2026-01-02T00:00:00Z' }),
+			can_steward_cell(owner, c, { ...root, deleted_at: '2026-01-02T00:00:00Z' }, moderated_roles),
 			'a tombstoned root'
 		);
 		assert.isFalse(
-			can_steward_cell(owner, c, { ...root, id: CELL_ID }),
+			can_steward_cell(owner, c, { ...root, id: CELL_ID }, moderated_roles),
 			'a root the cell does not belong to'
 		);
-		assert.isFalse(can_steward_cell(owner, { ...c, root_id: null }, root), 'a root itself');
+		assert.isFalse(
+			can_steward_cell(owner, { ...c, root_id: null }, root, moderated_roles),
+			'a root itself'
+		);
+	});
+});
+
+describe('root_reviewer', () => {
+	const root = cell('public', null, { id: ROOT_ID, created_by: ROOT_OWNER });
+	const scoped = (overrides: TestRoleGrantOverrides = {}): TestRoleGrantOverrides => ({
+		role: MODERATOR_ROLE,
+		scope_kind: 'space',
+		scope_id: ROOT_ID,
+		...overrides
+	});
+
+	test('a manager is the root owner or a global admin', () => {
+		assert.strictEqual(root_reviewer(ctx(ROOT_OWNER), root, moderated_roles), 'manager');
+		assert.strictEqual(root_reviewer(ctx(ADMIN, [ROLE_ADMIN]), root, moderated_roles), 'manager');
+		// a moderator who owns the root is its manager
+		assert.strictEqual(
+			root_reviewer(ctx_with(ROOT_OWNER, [scoped()]), root, moderated_roles),
+			'manager'
+		);
+	});
+
+	test('a moderator holds an active moderator-role grant scoped to the live root', () => {
+		const moderator = ctx_with(MODERATOR, [scoped()]);
+		assert.strictEqual(root_reviewer(moderator, root, moderated_roles), 'moderator');
+		assert.isFalse(can_manage_cell(moderator, root), 'a moderator never manages');
+		assert.isNull(
+			root_reviewer(moderator, { ...root, deleted_at: '2026-01-02T00:00:00Z' }, moderated_roles),
+			'a tombstoned root'
+		);
+		assert.isNull(root_reviewer(moderator, root, builtin_role_registry), 'a registry with none');
+		assert.isNull(root_reviewer(null, root, moderated_roles), 'anon');
+	});
+
+	test('a NULL-owner root is moderatable', () => {
+		const system_root = { ...root, created_by: null };
+		assert.strictEqual(
+			root_reviewer(ctx_with(MODERATOR, [scoped()]), system_root, moderated_roles),
+			'moderator'
+		);
+		assert.isNull(root_reviewer(ctx(STRANGER), system_root, moderated_roles));
+	});
+
+	test('another root, a global grant, an expired or revoked grant, or another role confer nothing', () => {
+		const refused: Array<[string, TestRoleGrantOverrides]> = [
+			['another root', scoped({ scope_id: OTHER_ROOT_ID })],
+			['a global grant row', scoped({ scope_kind: null, scope_id: null })],
+			['an expired grant', scoped({ expires_at: '2020-01-01T00:00:00Z' })],
+			['a revoked grant', scoped({ revoked_at: '2020-01-01T00:00:00Z' })],
+			['a role with no scope authority', scoped({ role: 'member' })]
+		];
+		for (const [label, grant] of refused) {
+			assert.isNull(root_reviewer(ctx_with(MODERATOR, [grant]), root, moderated_roles), label);
+		}
+	});
+
+	test('can_steward_cell admits a moderator to a pending or rejected contribution alone', () => {
+		const moderator = ctx_with(MODERATOR, [scoped()]);
+		for (const review_state of REVIEW_STATES) {
+			const c = cell('private', review_state, { parent_id: ROOT_ID, root_id: ROOT_ID });
+			assert.strictEqual(
+				can_steward_cell(moderator, c, root, moderated_roles),
+				cell_review_is_stewardable(review_state),
+				String(review_state)
+			);
+			assert.isFalse(
+				can_steward_cell(
+					ctx_with(MODERATOR, [scoped({ scope_id: OTHER_ROOT_ID })]),
+					c,
+					root,
+					moderated_roles
+				),
+				`another root's moderator ${String(review_state)}`
+			);
+		}
 	});
 });

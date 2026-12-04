@@ -7,6 +7,8 @@
 import { describe, assert, test } from 'vitest';
 import { Hono } from 'hono';
 
+import { builtin_role_registry } from '#lib/auth/role_schema.ts';
+
 import {
 	assert_credential_routes_in_auth_scope,
 	create_auth_middleware_specs,
@@ -326,7 +328,8 @@ describe('assert_credential_routes_in_auth_scope', () => {
 	test('the cell-scoped fact read is marked as reading, and refused off /api', () => {
 		const spec = create_serve_cell_fact_route_spec({
 			facts_dir: '/tmp/facts',
-			log: new Logger('test', { level: 'off' })
+			log: new Logger('test', { level: 'off' }),
+			roles: builtin_role_registry
 		});
 		assert.strictEqual(spec.auth.account, 'none');
 		assert.isTrue(spec.reads_credential);

@@ -30,8 +30,8 @@ test('the cell factories refuse a deps with no authorize_contribution', () => {
 		],
 		[
 			// @ts-expect-error — `authorize_contribution` is required (`undefined` when none is mounted)
-			create_cell_proposal_actions({ log, audit }),
-			create_cell_proposal_actions(named)
+			create_cell_proposal_actions({ log, audit }, { roles }),
+			create_cell_proposal_actions(named, { roles })
 		],
 		[
 			// @ts-expect-error — `authorize_contribution` is required (`undefined` when none is mounted)

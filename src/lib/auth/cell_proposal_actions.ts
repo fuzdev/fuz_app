@@ -6,11 +6,13 @@
  * `auth/cell_proposal_staging.ts`.
  *
  * Who sees a proposal: its author (the acting actor that staged it), and a
- * manager of its governing root (`can_manage_cell(root)` — a global admin or
- * the root's owner), the same authority `cell_review` asks. Anyone else, and
- * everyone once the cell is deleted, gets the 404 mask
- * (`cell_proposal_not_found`). Reviewing is the managers' alone (403
- * `cell_review_forbidden` to an author who can see it); withdrawing is the
+ * reviewer of its governing root (`root_reviewer` — a global admin, the
+ * root's owner, or a moderator of the root), the same authority `cell_review`
+ * asks. Anyone else, and everyone once the cell is deleted, gets the 404 mask
+ * (`cell_proposal_not_found`). Reviewing is the reviewers' alone (403
+ * `cell_review_forbidden` to an author who can see it), and a moderator
+ * decides no proposal its account authored nor one on a contribution its
+ * account authored (403 `cell_review_own_contribution`); withdrawing is the
  * author's alone (the 404 mask to anyone else).
  *
  * A review records a `cell_review_decision` row and computes the proposal's
@@ -50,9 +52,15 @@ import { CELL_REVIEW_ADMITTED, CELL_REVIEW_REJECTED } from '../db/cell_review.ts
 import { query_cell_grant_list_for_cell } from '../db/cell_grant_queries.ts';
 import type { ActionFactoryDeps } from './deps.ts';
 import { has_scoped_role, type RequestActorContext } from './request_context.ts';
-import { ROLE_ADMIN } from './role_schema.ts';
-import { can_manage_cell, can_view_cell } from './cell_authorize.ts';
+import { ROLE_ADMIN, type RoleRegistry } from './role_schema.ts';
+import {
+	can_manage_cell,
+	can_view_cell,
+	cell_viewer_from_auth,
+	type RootReviewer
+} from './cell_authorize.ts';
 import { cell_review_authority, cell_steward_admits } from './cell_steward.ts';
+import { query_actor_on_account } from './account_queries.ts';
 import {
 	cell_not_found_error,
 	emit_cell_audit,
@@ -67,7 +75,7 @@ import {
 	require_cell_proposal_author_edits,
 	to_cell_proposal_json
 } from './cell_proposal_staging.ts';
-import { to_cell_json } from './cell_actions.ts';
+import { to_cell_json, type CellActionsOptions } from './cell_actions.ts';
 import type { CellReviewDecisionJson } from './cell_proposal_schema.ts';
 import {
 	cell_proposal_list_action_spec,
@@ -80,6 +88,7 @@ import {
 	ERROR_CELL_PROPOSAL_NOT_OPEN,
 	ERROR_CELL_PROPOSAL_STALE,
 	ERROR_CELL_REVIEW_FORBIDDEN,
+	ERROR_CELL_REVIEW_OWN_CONTRIBUTION,
 	type CellProposalListInput,
 	type CellProposalListOutput,
 	type CellProposalReviewInput,
@@ -107,7 +116,8 @@ export type CellProposalActionDeps = ActionFactoryDeps & {
 
 /**
  * Wire form for a `cell_review_decision` row. `decided_by` is shown only to
- * a reviewer of the cell's root (a global admin among them); a cell owner or
+ * a reviewer of the cell's root (a global admin and its moderators among
+ * them); a cell owner or
  * a proposal author reads the verdict, reason and time with `decided_by:
  * null` — reviewers stay pseudonymous to whom they review.
  *
@@ -136,42 +146,58 @@ const cell_proposal_not_found_error = (): ReturnType<typeof jsonrpc_errors.not_f
 const cell_proposal_not_open_error = (): ReturnType<typeof jsonrpc_errors.conflict> =>
 	jsonrpc_errors.conflict('proposal is not open', { reason: ERROR_CELL_PROPOSAL_NOT_OPEN });
 
-/** A proposal, its live cell, its root (when live), and whether the caller reviews it. */
+/** A proposal, its live cell, its root (when live), and how the caller reviews it. */
 interface SeenProposal {
 	proposal: CellProposalRow;
 	cell: CellRow;
 	root: CellRow | null;
-	is_reviewer: boolean;
+	reviewer: RootReviewer | null;
 }
 
 /**
- * Load a proposal and gate the caller on seeing it — its author, or a manager
+ * Load a proposal and gate the caller on seeing it — its author, or a reviewer
  * of its live governing root — on a live cell; anything else is the 404 mask.
  */
 const require_seen_proposal = async (
 	deps: QueryDeps,
 	auth: RequestActorContext,
-	proposal_id: Uuid
+	proposal_id: Uuid,
+	roles: RoleRegistry
 ): Promise<SeenProposal> => {
 	const proposal = await query_cell_proposal_get(deps, proposal_id);
 	if (!proposal) throw cell_proposal_not_found_error();
 	const cell = await query_cell_get(deps, proposal.cell_id);
 	if (!cell) throw cell_proposal_not_found_error();
-	const { root, is_reviewer } = await cell_review_authority(deps, auth, cell);
-	if (!is_reviewer && proposal.created_by !== auth.actor.id) {
+	const { root, reviewer } = await cell_review_authority(deps, auth, cell, roles);
+	if (reviewer === null && proposal.created_by !== auth.actor.id) {
 		throw cell_proposal_not_found_error();
 	}
-	return { proposal, cell, root, is_reviewer };
+	return { proposal, cell, root, reviewer };
 };
+
+/**
+ * Whether the caller's account authored `actor_id`'s work — the self-review
+ * test a moderator's decision takes. A NULL author is no one's.
+ */
+const authored_by_caller = async (
+	deps: QueryDeps,
+	auth: RequestActorContext,
+	actor_id: Uuid | null
+): Promise<boolean> => actor_id !== null && query_actor_on_account(deps, actor_id, auth.account.id);
 
 /**
  * Create the proposal and review-record RPC actions.
  *
  * @param deps - `CellProposalActionDeps`
+ * @param options - the role registry the review authority reads its moderator roles from
  * @returns `cell_proposal_list`, `cell_proposal_withdraw`, `cell_proposal_review`, `cell_review_list`
  */
-export const create_cell_proposal_actions = (deps: CellProposalActionDeps): Array<RpcAction> => {
+export const create_cell_proposal_actions = (
+	deps: CellProposalActionDeps,
+	options: CellActionsOptions
+): Array<RpcAction> => {
 	const { validate_data, authorize_contribution } = deps;
+	const { roles } = options;
 
 	const list_handler = async (
 		input: CellProposalListInput,
@@ -182,7 +208,8 @@ export const create_cell_proposal_actions = (deps: CellProposalActionDeps): Arra
 			cell_id: input.cell_id,
 			root_id: input.root_id,
 			state: input.state ?? CELL_PROPOSAL_OPEN,
-			viewer: { actor_id: auth.actor.id, is_admin: has_scoped_role(auth, ROLE_ADMIN, null) },
+			viewer: cell_viewer_from_auth(auth),
+			moderator_roles: roles.moderator_roles,
 			limit: input.limit ?? CELL_REVIEW_LIST_LIMIT_DEFAULT,
 			offset: input.offset
 		});
@@ -214,12 +241,24 @@ export const create_cell_proposal_actions = (deps: CellProposalActionDeps): Arra
 		ctx: ActionActorContext
 	): Promise<CellProposalReviewOutput> => {
 		const auth = ctx.auth;
-		const seen = await require_seen_proposal(ctx, auth, input.proposal_id);
-		if (!seen.is_reviewer) {
+		const seen = await require_seen_proposal(ctx, auth, input.proposal_id, roles);
+		if (seen.reviewer === null) {
 			throw jsonrpc_errors.forbidden(
 				'cell_proposal_review requires review authority over the governing root',
 				{ reason: ERROR_CELL_REVIEW_FORBIDDEN }
 			);
+		}
+		// a moderator decides nothing changing their own post: neither a proposal
+		// their account authored nor one on a contribution it authored. Before
+		// the locks, so the lock order and the revision binding are untouched
+		if (
+			seen.reviewer === 'moderator' &&
+			((await authored_by_caller(ctx, auth, seen.proposal.created_by)) ||
+				(await authored_by_caller(ctx, auth, seen.cell.created_by)))
+		) {
+			throw jsonrpc_errors.forbidden('a moderator does not decide their own contribution', {
+				reason: ERROR_CELL_REVIEW_OWN_CONTRIBUTION
+			});
 		}
 		// cell row first, then the proposal row — every proposal writer's order
 		const cell = await query_cell_lock_for_write(ctx, seen.proposal.cell_id);
@@ -285,7 +324,7 @@ export const create_cell_proposal_actions = (deps: CellProposalActionDeps): Arra
 		// review authority reaches cells its holder can't read
 		const sees_cell =
 			can_view_cell(auth, after_cell, await query_cell_grant_list_for_cell(ctx, after_cell.id)) ||
-			(await cell_steward_admits(ctx, auth, after_cell));
+			(await cell_steward_admits(ctx, auth, after_cell, roles));
 		return {
 			proposal: to_cell_proposal_json(after_proposal),
 			...(sees_cell && { cell: to_cell_json(after_cell) })
@@ -299,16 +338,17 @@ export const create_cell_proposal_actions = (deps: CellProposalActionDeps): Arra
 		const auth = ctx.auth;
 		const cell = await query_cell_get(ctx, input.cell_id);
 		if (!cell) throw cell_not_found_error();
-		const { is_reviewer } = await cell_review_authority(ctx, auth, cell);
+		const { reviewer } = await cell_review_authority(ctx, auth, cell, roles);
+		const is_reviewer = reviewer !== null;
 		const is_admin = has_scoped_role(auth, ROLE_ADMIN, null);
 		if (!is_reviewer) {
 			const grants = await query_cell_grant_list_for_cell(ctx, cell.id);
 			const sees =
-				can_view_cell(auth, cell, grants) || (await cell_steward_admits(ctx, auth, cell));
+				can_view_cell(auth, cell, grants) || (await cell_steward_admits(ctx, auth, cell, roles));
 			if (!sees) throw cell_not_found_error();
 		}
-		// the owner and the root's reviewers read every decision; anyone else
-		// the decisions on the proposals it authored
+		// the owner and the root's reviewers (managers and moderators) read every
+		// decision; anyone else the decisions on the proposals it authored
 		const reads_all = is_reviewer || can_manage_cell(auth, cell);
 		const rows = await query_cell_review_decision_list(ctx, cell.id, {
 			proposal_author: reads_all ? null : auth.actor.id,

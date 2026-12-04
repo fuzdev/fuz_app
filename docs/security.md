@@ -1730,9 +1730,9 @@ Occupancy alone stays visible to an editor: deleting a hidden edge answers
 **Review gates reads.** A cell's effective audience is its visibility or
 grants **and** its review admission (unreviewed or `admitted`), so a
 pending or rejected contribution reaches its author and admins alone, even
-after its author makes it public. The governing root's manager reads it
-through a separate steward arm (`can_steward_cell`) at the review
-surfaces only — never clone, a create under it, the relation reads, or the
+after its author makes it public. A reviewer of the governing root (its
+manager, or a moderator of it) reads it through a separate steward arm
+(`can_steward_cell`) at the review surfaces only — never clone, a create under it, the relation reads, or the
 grant paths — so reviewing a contribution never lets the reviewer copy it
 out or build under it.
 
@@ -1750,15 +1750,28 @@ checking the author still edits the cell (409
 `cell_proposal_author_forbidden`: a revoked editor grant stops its staged
 writes too) — and fails whole. A content write re-checks the edit gate on
 the locked row, so a grant revoked between the gate and the write refuses.
-The root's manager decides any contribution under the root whatever its
+A reviewer of the root decides any contribution under it whatever its
 visibility (one authority check, `cell_review_authority`), so a
 contribution narrowed to private after admission can still be taken down.
 The review verbs don't return a cell the caller can neither view nor
 steward: a verdict that leaves such a contribution admitted (a reject of a
 proposal on it, say) returns no cell. A takedown is the exception in effect,
 not in rule — it leaves the cell rejected, which the steward rule then reads,
-as it reads any rejected contribution, so the root's manager reads a
+as it reads any rejected contribution, so the root's reviewer reads a
 contribution it took down.
+
+**A moderator reviews, never manages.** A root's reviewers are its manager
+(a global admin or its owner) and its moderators: actors holding an active
+grant of a role with `scope_authority: 'moderator'` scoped to the root
+(`root_reviewer`). Only a scoped grant counts — a global grant row of such a
+role, which the grant verbs refuse but a lower writer could leave, confers
+authority over no root. A moderator decides, reads as a steward, lists both
+review queues and sees `decided_by`, but holds no manage power (policy,
+grants, visibility, delete, the audit timeline), its own edits are still
+reviewed, and it decides nothing its own account authored: a contribution,
+a proposal, or another author's proposal on its contribution answers 403
+`cell_review_own_contribution`. Accounts are compared, so a second actor is
+no way around it. A root's owner and admins keep deciding their own.
 
 **Reviewers are pseudonymous to whom they review.** Decisions are
 append-only and name their reviewer (`decided_by`) only to reviewers of the

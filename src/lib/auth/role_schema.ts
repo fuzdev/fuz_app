@@ -255,12 +255,20 @@ export interface RoleRegistry {
 	 * verbs check a scoped grant or offer against (`auth/grant_scope.ts`).
 	 */
 	scope_kinds: ReadonlyMap<string, ScopeKindMeta>;
+	/**
+	 * The roles declaring `scope_authority: 'moderator'`, in registry order —
+	 * the roles whose active grant at a root makes its holder a moderator of
+	 * the cells under it (`root_reviewer` in `auth/cell_authorize.ts`, and the
+	 * review queues' SQL arm). Twin of the Rust `RoleRegistry::moderator_roles`.
+	 */
+	moderator_roles: ReadonlyArray<string>;
 }
 
 /** The role registry of the builtin roles alone, with no scope kinds — what a factory falls back to when no `roles` is supplied. */
 export const builtin_role_registry: RoleRegistry = {
 	role_specs: builtin_role_specs,
-	scope_kinds: new Map()
+	scope_kinds: new Map(),
+	moderator_roles: []
 };
 
 const validate_registry_membership = (
@@ -444,7 +452,12 @@ export const create_role_registry = (
 		}
 	}
 
-	return { role_specs, scope_kinds: scope_kinds_registry ?? new Map() };
+	const moderator_roles: Array<string> = [];
+	for (const [name, spec] of role_specs) {
+		if (spec.scope_authority === 'moderator') moderator_roles.push(name);
+	}
+
+	return { role_specs, scope_kinds: scope_kinds_registry ?? new Map(), moderator_roles };
 };
 
 /**

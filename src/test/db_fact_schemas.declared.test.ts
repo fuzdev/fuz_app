@@ -22,6 +22,7 @@ import {
 	create_serve_cell_fact_route_spec,
 	create_serve_fact_route_spec
 } from '#lib/server/serve_fact_route.ts';
+import { builtin_role_registry } from '#lib/auth/role_schema.ts';
 
 const HEX = 'a1'.repeat(32);
 const HASH = `${FACT_HASH_PREFIX}${HEX}`;
@@ -47,7 +48,8 @@ const db_slot = (key: string, slot: 'params' | 'output'): AnySchema =>
 
 const fact_params = fuz_slot(create_serve_fact_route_spec({ facts_dir: '/facts', log }).params);
 const cell_fact_params = fuz_slot(
-	create_serve_cell_fact_route_spec({ facts_dir: '/facts', log }).params
+	create_serve_cell_fact_route_spec({ facts_dir: '/facts', log, roles: builtin_role_registry })
+		.params
 );
 const table_params = db_slot('GET /tables/:name', 'params');
 const row_params = db_slot('DELETE /tables/:name/rows/:id', 'params');

@@ -30,9 +30,11 @@
  *   review — a pending one admitted or rejected, an admitted one taken down —
  *   for the `expected_revision` reviewed (a content write landing first
  *   refuses it 409 `cell_review_stale`), and writes the outcome the cell's
- *   decisions add up to. Its authority is `cell_review_authority`: a manager
- *   of the governing root reaches any contribution under it. It never
- *   touches `visibility`.
+ *   decisions add up to. Its authority is `cell_review_authority`: a reviewer
+ *   of the governing root (its manager, or a moderator of it) reaches any
+ *   contribution under it, and a moderator is refused one their own account
+ *   authored (403 `cell_review_own_contribution`). It never touches
+ *   `visibility`.
  *
  * - **Content writes and review.** `cell_update` carrying `data` or `path`
  *   moves the cell's `revision`, as the field and item verbs do for the cell
@@ -110,6 +112,7 @@ import {
 	ERROR_CELL_KIND_EMPTY,
 	ERROR_CELL_CREATE_FORBIDDEN,
 	ERROR_CELL_REVIEW_FORBIDDEN,
+	ERROR_CELL_REVIEW_OWN_CONTRIBUTION,
 	ERROR_CELL_NOT_A_CONTRIBUTION,
 	ERROR_CELL_NOT_PENDING,
 	ERROR_CELL_REVIEW_STALE,
@@ -187,6 +190,7 @@ import {
 import { filter_visible_target_ids } from './cell_relation_visibility.ts';
 import { CELL_VIEWER_UNRESTRICTED } from '../db/cell_view_sql.ts';
 import { cell_review_authority, cell_steward_admits } from './cell_steward.ts';
+import { query_actor_on_account } from './account_queries.ts';
 import {
 	cell_not_found_error,
 	emit_cell_audit,
@@ -281,6 +285,12 @@ const cell_review_stale_error = (): ReturnType<typeof jsonrpc_errors.conflict> =
 		reason: ERROR_CELL_REVIEW_STALE
 	});
 
+/** The `cell_review` refusal of a moderator deciding their own account's contribution. */
+const cell_review_own_contribution_error = (): ReturnType<typeof jsonrpc_errors.forbidden> =>
+	jsonrpc_errors.forbidden('a moderator does not decide their own contribution', {
+		reason: ERROR_CELL_REVIEW_OWN_CONTRIBUTION
+	});
+
 export const to_cell_json = (row: CellRow): CellJson => ({
 	id: row.id,
 	path: row.path as CellPath | null,
@@ -318,8 +328,8 @@ const cell_mutation_metadata = (row: CellRow, proposal_id?: Uuid): CellAuditMeta
 
 /**
  * Gate a loaded cell on `can_view_cell` or, when that denies, the steward arm
- * (`cell_steward_admits` — the governing root's manager reading a pending or
- * rejected contribution), 404-masking a denial.
+ * (`cell_steward_admits` — a reviewer of the governing root reading a pending
+ * or rejected contribution), 404-masking a denial.
  *
  * The read gate a reviewer reads through: `cell_get`, and `cell_review`'s
  * mask for a caller without review authority. It is **not** for `cell_clone`'s source, a
@@ -332,20 +342,23 @@ const admit_viewable_or_stewarded_cell = async (
 	deps: QueryDeps,
 	auth: RequestContext | null,
 	row: CellRow,
-	grants: ReadonlyArray<CellGrantRow> | null
+	grants: ReadonlyArray<CellGrantRow> | null,
+	roles: RoleRegistry
 ): Promise<void> => {
 	if (can_view_cell(auth, row, grants)) return;
-	if (await cell_steward_admits(deps, auth, row)) return;
+	if (await cell_steward_admits(deps, auth, row, roles)) return;
 	throw cell_not_found_error();
 };
 
 /**
- * Options for `create_cell_actions`.
+ * Options for `create_cell_actions`, and for `create_cell_proposal_actions`
+ * and `create_cell_audit_actions`, which read the same registry.
  *
  * `roles` is the mounting's role registry — the one its auth surface is built
  * over. `cell_delete` reads its scope kinds (`cell_kind_is_scope`): deleting a
  * cell of a kind a registered scope kind's scopes are
- * (`create_cell_scope_kind`) tears that scope down. Twin of the Rust
+ * (`create_cell_scope_kind`) tears that scope down. `cell_get` and
+ * `cell_review` read its `moderator_roles` (`root_reviewer`). Twin of the Rust
  * `CellSpecSetOptions.roles`.
  */
 export interface CellActionsOptions {
@@ -356,7 +369,8 @@ export interface CellActionsOptions {
  * Create the generic cell RPC actions.
  *
  * @param deps - `CellActionDeps`
- * @param options - the role registry `cell_delete` reads its scope kinds from
+ * @param options - the role registry: `cell_delete`'s scope kinds, the review
+ *   verbs' moderator roles
  * @returns the cell CRUD, clone, review and policy actions
  */
 export const create_cell_actions = (
@@ -559,11 +573,11 @@ export const create_cell_actions = (
 			})
 		]);
 		// 404 covers both "no such cell" and "exists but caller can't view"
-		// — same response code so private-cell existence doesn't leak. The
-		// governing root's manager also reads a pending or rejected
+		// — same response code so private-cell existence doesn't leak. A
+		// reviewer of the governing root also reads a pending or rejected
 		// contribution here (the steward arm); `can_edit` / `can_grant` stay on
 		// the base predicates, so a steward reads `false` / `false`.
-		await admit_viewable_or_stewarded_cell(ctx, auth, row, grants);
+		await admit_viewable_or_stewarded_cell(ctx, auth, row, grants, roles);
 		const can_edit = can_edit_cell(auth, row, grants);
 		// `can_grant` gates the share UI — managing grants is a manage-tier
 		// affordance (admin / owner), so it tracks `can_manage_cell` rather
@@ -753,15 +767,16 @@ export const create_cell_actions = (
 		const auth = ctx.auth;
 		const existing = await query_cell_get(ctx, input.cell_id);
 		if (!existing) throw cell_not_found_error();
-		// The one root-authority check of the review verbs: a manager of the
-		// governing root reaches any contribution under it, whatever its marker
-		// or visibility (a takedown of an admitted post narrowed to private).
-		// Anyone else is masked unless they can read the cell (view, or the
-		// steward arm), so a pending contribution doesn't leak existence.
-		const { root, is_reviewer } = await cell_review_authority(ctx, auth, existing);
-		if (!is_reviewer) {
+		// The one root-authority check of the review verbs: a reviewer of the
+		// governing root (its manager or a moderator) reaches any contribution
+		// under it, whatever its marker or visibility (a takedown of an admitted
+		// post narrowed to private). Anyone else is masked unless they can read
+		// the cell (view, or the steward arm), so a pending contribution doesn't
+		// leak existence.
+		const { root, reviewer } = await cell_review_authority(ctx, auth, existing, roles);
+		if (reviewer === null) {
 			const grants = await query_cell_grant_list_for_cell(ctx, existing.id);
-			await admit_viewable_or_stewarded_cell(ctx, auth, existing, grants);
+			await admit_viewable_or_stewarded_cell(ctx, auth, existing, grants, roles);
 		}
 		// Only a contribution (with a governing root) is reviewable.
 		if (existing.root_id === null) {
@@ -771,14 +786,24 @@ export const create_cell_actions = (
 			);
 		}
 		if (!root) throw cell_not_found_error();
-		// Authority is over the governing ROOT (admin / root owner), not the
-		// contribution — the author manages the contribution and could otherwise
-		// self-admit. A viewable-but-unauthorized caller (incl. the author) → 403.
-		if (!is_reviewer) {
+		// Authority is over the governing ROOT (admin / root owner / moderator),
+		// not the contribution — the author manages the contribution and could
+		// otherwise self-admit. A viewable-but-unauthorized caller (incl. the
+		// author) → 403.
+		if (reviewer === null) {
 			throw jsonrpc_errors.forbidden(
 				'cell_review requires review authority over the governing root',
 				{ reason: ERROR_CELL_REVIEW_FORBIDDEN }
 			);
+		}
+		// a moderator decides no contribution their own account authored; before
+		// the lock, so the lock order and the revision binding are untouched
+		if (
+			reviewer === 'moderator' &&
+			existing.created_by !== null &&
+			(await query_actor_on_account(ctx, existing.created_by, auth.account.id))
+		) {
+			throw cell_review_own_contribution_error();
 		}
 		// Classify under the row lock, so a content write or another decision
 		// either lands first (and is read here) or waits for this one.
@@ -821,10 +846,10 @@ export const create_cell_actions = (
 		// the output shows the cell only to a caller who views or stewards it
 		// after the verdict. A takedown leaves the cell rejected, which the
 		// steward rule then reads (as any rejected contribution), so the root's
-		// manager gets it back; an admit of a private one returns none
+		// reviewer gets it back; an admit of a private one returns none
 		const sees_cell =
 			can_view_cell(auth, updated, await query_cell_grant_list_for_cell(ctx, updated.id)) ||
-			(await cell_steward_admits(ctx, auth, updated));
+			(await cell_steward_admits(ctx, auth, updated, roles));
 		return sees_cell ? { cell: to_cell_json(updated) } : {};
 	};
 
@@ -1129,6 +1154,7 @@ export const create_cell_actions = (
 			root_id: input.root_id,
 			review_state: input.review_state,
 			viewer,
+			moderator_roles: roles.moderator_roles,
 			shared_with_caller_only: input.shared_with === 'me',
 			order_by: input.order_by,
 			order_direction: input.order_direction,

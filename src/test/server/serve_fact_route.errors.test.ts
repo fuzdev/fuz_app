@@ -27,6 +27,7 @@ import {
 	ERROR_INVALID_ROUTE_PARAMS
 } from '#lib/http/error_schemas.ts';
 import { resolve_route_error_map } from '#lib/http/route_errors.ts';
+import { builtin_role_registry } from '#lib/auth/role_schema.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -38,7 +39,7 @@ const route_400_schemas = [
 describe('fact route 400 error schema', () => {
 	for (const [label, create] of route_400_schemas) {
 		describe(label, () => {
-			const spec = create({ facts_dir: '/tmp/facts', log });
+			const spec = create({ facts_dir: '/tmp/facts', log, roles: builtin_role_registry });
 			const schema = resolve_route_error_map(spec).schemas[400];
 
 			test('declares a 400 schema', () => {

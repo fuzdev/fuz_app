@@ -65,7 +65,7 @@ describe('grant_scope_kind_applies', () => {
 	});
 
 	test('a role listing a kind the registry lost does not apply there', () => {
-		const lost = { role_specs: roles.role_specs, scope_kinds: new Map() };
+		const lost = { ...roles, scope_kinds: new Map() };
 		assert.ok(!grant_scope_kind_applies(lost, 'member', 'space'));
 	});
 });

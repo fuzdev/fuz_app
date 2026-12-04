@@ -24,10 +24,14 @@
  * - `can_manage_cell` — admin / owner only. Not delegable, not a grant
  *   level. Gates the manage tier: `visibility` writes and all grant
  *   management (`cell_grant_create` / `_list` / `_revoke`).
- * - `can_steward_cell` — the governing root's manager reading a pending or
- *   rejected contribution under it. A separate read arm beside
- *   `can_view_cell`, composed only at the surfaces a reviewer works from
- *   (`auth/cell_steward.ts` names them).
+ * - `root_reviewer` — whether `auth` reviews the contributions under a
+ *   root: `'manager'` (`can_manage_cell` on the root) or `'moderator'` (an
+ *   active grant of a `scope_authority: 'moderator'` role scoped to the live
+ *   root). A moderator reviews but never manages.
+ * - `can_steward_cell` — a reviewer of the governing root (`root_reviewer`)
+ *   reading a pending or rejected contribution under it. A separate read arm
+ *   beside `can_view_cell`, composed only at the surfaces a reviewer works
+ *   from (`auth/cell_steward.ts` names them).
  *
  * Grant-admit branches: per-`actor_id` grants admit the matching
  * actor; `(role, scope_id?)` grants admit any holder of an active
@@ -49,9 +53,9 @@
  * @module
  */
 
-import { has_scoped_role, type RequestContext } from './request_context.ts';
+import { has_any_scoped_role, has_scoped_role, type RequestContext } from './request_context.ts';
 import { is_role_grant_active } from './account_schema.ts';
-import { ROLE_ADMIN } from './role_schema.ts';
+import { ROLE_ADMIN, type RoleRegistry } from './role_schema.ts';
 
 import type { CellRow, CellViewRow } from '../db/cell_queries.ts';
 import { CELL_VIEWER_ANONYMOUS, type CellViewer } from '../db/cell_view_sql.ts';
@@ -257,33 +261,78 @@ export const can_manage_cell = (auth: RequestContext | null, cell: CellRow): boo
 };
 
 /**
- * Steward authorization: whether `auth` manages `root` — the governing root of
- * `cell` — and `cell` is a pending or rejected contribution under it.
+ * How a caller reviews the contributions under a root — what `root_reviewer`
+ * answers. A `'manager'` manages the root (`can_manage_cell`); a
+ * `'moderator'` holds review authority alone, never the manage tier.
+ * Twin of the Rust `fuz_cell::cell_authz::RootReviewer`.
+ */
+export type RootReviewer = 'manager' | 'moderator';
+
+/**
+ * Whether, and how, `auth` reviews the contributions under `root`.
+ *
+ * - `'manager'` when `can_manage_cell` admits `auth` on `root` (a global
+ *   admin or the root's owner).
+ * - `'moderator'` when `root` is live and `auth` holds an active grant of a
+ *   `roles.moderator_roles` role scoped to `root.id`. Only a scoped grant
+ *   counts: a global grant row of a moderator role (which the grant verbs
+ *   refuse, but a lower writer may leave) confers authority over no root. The
+ *   arm doesn't go through the owner check, so a root with a NULL
+ *   `created_by` is moderatable.
+ * - `null` otherwise, unauthenticated callers included.
+ *
+ * Twin of the Rust `fuz_cell::cell_authz::root_reviewer`.
+ *
+ * @param auth - request context, or `null` for unauthenticated callers
+ * @param root - the governing root
+ * @param roles - the role registry, for its `moderator_roles`
+ * @returns the caller's review authority under `root`, or `null`
+ */
+export const root_reviewer = (
+	auth: RequestContext | null,
+	root: CellRow,
+	roles: RoleRegistry
+): RootReviewer | null => {
+	if (auth === null) return null;
+	if (can_manage_cell(auth, root)) return 'manager';
+	if (root.deleted_at === null && has_any_scoped_role(auth, roles.moderator_roles, root.id)) {
+		return 'moderator';
+	}
+	return null;
+};
+
+/**
+ * Steward authorization: whether `auth` reviews under `root` — the governing
+ * root of `cell` — and `cell` is a pending or rejected contribution under it.
  *
  * The reviewer's read of a contribution its audience can't see: true when
  * `cell.root_id` is `root.id`, `cell.review_state` is exactly `'pending'` or
  * `'rejected'` (`cell_review_is_stewardable`), `root` is not soft-deleted,
- * and `can_manage_cell` admits `auth` on `root` (global admin or the root's
- * owner — no grant tier confers manage). Unauthenticated callers are never
+ * and `root_reviewer` admits `auth` on `root` (a global admin, the root's
+ * owner, or a moderator of the root). Unauthenticated callers are never
  * stewards. An admitted contribution later narrowed to private is not
  * stewarded — it reads like any cell its author narrowed.
  *
  * Not part of `can_view_cell`: the steward arm admits only where a reviewer
  * works (`auth/cell_steward.ts` names the sites), so the relation gates, clone,
- * contribution parents, and the grant paths keep the narrower predicate.
+ * contribution parents, and the grant paths keep the narrower predicate. The
+ * review queues' SQL steward arm (`query_cell_list`, `query_cell_proposal_list`)
+ * is its twin.
  *
  * @param auth - request context, or `null` for unauthenticated callers
  * @param cell - the contribution
  * @param root - the cell's governing root
+ * @param roles - the role registry, for its `moderator_roles`
  * @returns whether the caller stewards the contribution
  */
 export const can_steward_cell = (
 	auth: RequestContext | null,
 	cell: CellRow,
-	root: CellRow
+	root: CellRow,
+	roles: RoleRegistry
 ): boolean =>
 	auth !== null &&
 	cell.root_id === root.id &&
 	cell_review_is_stewardable(cell.review_state) &&
 	root.deleted_at === null &&
-	can_manage_cell(auth, root);
+	root_reviewer(auth, root, roles) !== null;

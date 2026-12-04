@@ -237,8 +237,14 @@ Rules a caller would miss:
 - **One review authority.** `cell_review`,
   `cell_proposal_review`, the `decided_by` arm of `cell_review_list` and the
   reviewer arm of `cell_audit_list` share `cell_review_authority`
-  (`cell_steward.ts`): managing the governing root reaches any contribution
-  under it, whatever its visibility. Reads keep the steward rule, and the
+  (`cell_steward.ts`): reviewing the governing root (`root_reviewer` — its
+  manager, or a moderator holding an active grant of a `scope_authority`
+  role scoped to it; a global grant row counts for nothing) reaches any
+  contribution under it, whatever its visibility. A moderator manages
+  nothing and decides nothing its account authored (403
+  `cell_review_own_contribution`, checked before any lock); the review
+  queues' SQL steward arms read `RoleRegistry.moderator_roles` over the
+  viewer's grants. Reads keep the steward rule, and the
   review verbs' outputs carry the cell only to a caller who views or
   stewards it — a takedown leaves the cell rejected, which the steward rule
   then reads, as any rejected contribution.
@@ -250,12 +256,12 @@ Modules:
 - `auth/cell_data_schema.ts` — `CellData`, the base a per-kind schema spreads.
 - `auth/cell_action_specs.ts` — `CellJson`, `CellPolicy`, the generic verb specs (`cell_create / get / update / delete / list / clone / review / policy_set`), the proposal and review-record specs (`cell_proposal_list / withdraw / review`, `cell_review_list`), and `all_cell_action_specs`, which spreads the grant, field, item and audit registries in so codegen sees one cell namespace.
 - `auth/cell_grant_action_specs.ts` / `cell_field_action_specs.ts` / `cell_item_action_specs.ts` / `cell_audit_action_specs.ts` — the relation, ACL and audit-timeline specs.
-- `auth/cell_authorize.ts` — the pure view / edit / manage predicates. Manage (global admin or the `created_by` actor) is not a grant level and not delegable; "admin" is always the **global** grant. `can_steward_cell` is the separate reviewer read.
+- `auth/cell_authorize.ts` — the pure view / edit / manage predicates. Manage (global admin or the `created_by` actor) is not a grant level and not delegable; "admin" is always the **global** grant. `root_reviewer` answers `'manager'` or `'moderator'`; `can_steward_cell` is the separate reviewer read.
 - `auth/cell_steward.ts` — `cell_steward_admits` (its module doc names where the steward arm applies and where it must not) and `cell_review_authority`, the one root-authority check the review verbs share.
 - `auth/cell_contribution_authorize.ts` — `CellContributionAuthorize` (the `authorize_contribution` seam: `authorize` on create and edit, `validate_policy`, the optional `review_outcome`), `cell_edit_needs_review`, `resolve_cell_review_outcome`.
 - `auth/cell_proposal_schema.ts` — the leaf wire schemas of the review record (`CellRevision`, `CellReviewVerdict`, `CellReviewReason`, `CellProposalJson`, `CellReviewDecisionJson`, `CELL_PROPOSAL_OPS_MAX`).
 - `auth/cell_proposal_staging.ts` — `prepare_cell_content_write` (lock, then stage-or-write), `stage_cell_proposal_op`, `bump_cell_revision`, and `apply_cell_proposal_ops`, the replay.
-- `auth/cell_proposal_actions.ts` — `create_cell_proposal_actions`, the `cell_proposal_list / withdraw / review` and `cell_review_list` handlers.
+- `auth/cell_proposal_actions.ts` — `create_cell_proposal_actions(deps, {roles})`, the `cell_proposal_list / withdraw / review` and `cell_review_list` handlers.
 - `auth/cell_relation_visibility.ts`, `auth/cell_relation_list_limit.ts` — strict relation-read visibility: every relation read drops edges whose far endpoint the caller can't view.
 - `auth/cell_actions.ts` — `create_cell_actions(deps, {roles})`, the CRUD, clone, review and policy handlers; `cell_delete` of a cell-backed scope tears it down.
 - `auth/cell_action_helpers.ts` — the shared load-and-404-mask gates and `emit_cell_audit`; twins of the Rust `fuz_cell_actions` helpers.

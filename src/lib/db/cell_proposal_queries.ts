@@ -16,6 +16,7 @@ import type { QueryDeps } from './query_deps.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 import { assert_row } from './assert_row.ts';
 import { columns_sql, iso8601_timestamp_expr, qualify_columns } from './sql_columns.ts';
+import { caller_role_grants_cte, cell_viewer_params, type CellViewer } from './cell_view_sql.ts';
 
 /** `cell_proposal.state` — open, or how it ended. */
 export type CellProposalStateValue = 'open' | 'applied' | 'rejected' | 'withdrawn';
@@ -222,20 +223,28 @@ export interface CellProposalListQueryOptions {
 	root_id?: Uuid;
 	state: CellProposalStateValue;
 	/**
-	 * The caller: its own proposals, and every one under a root it owns, are
-	 * listed; `is_admin` lists all.
+	 * The caller (`cell_viewer_from_auth`): its own proposals (`actor_id`),
+	 * and every one under a root it owns or moderates, are listed; `is_admin`
+	 * lists all. Its role grants feed the moderator arm.
 	 */
-	viewer: { actor_id: Uuid; is_admin: boolean };
+	viewer: CellViewer;
+	/**
+	 * The registry's `RoleRegistry.moderator_roles` — a caller holding one of
+	 * them scoped to a root lists the proposals under it. Empty admits no
+	 * moderator.
+	 */
+	moderator_roles: ReadonlyArray<string>;
 	limit: number;
 	offset?: number;
 }
 
 /**
  * List the proposals a caller may see — its own (`created_by`), every one
- * under a live root it owns (`can_manage_cell(root)`: the root's
- * `created_by`), or, for a global admin, all — on a live cell, oldest first
- * (the review queue's order, `idx_cell_proposal_open_root` for the open
- * queue).
+ * under a live root it reviews (`root_reviewer`: it owns the root's
+ * `created_by`, or holds one of `moderator_roles` scoped to the root — a
+ * global grant never matches), or, for a global admin, all — on a live cell,
+ * oldest first (the review queue's order, `idx_cell_proposal_open_root` for
+ * the open queue).
  *
  * @param deps - query deps
  * @param options - filters, the caller, and the page
@@ -244,17 +253,25 @@ export interface CellProposalListQueryOptions {
 export const query_cell_proposal_list = async (
 	deps: QueryDeps,
 	options: CellProposalListQueryOptions
-): Promise<Array<CellProposalRow>> =>
-	deps.db.query<CellProposalRow>(
-		`SELECT ${qualify_columns(CELL_PROPOSAL_COLUMNS, 'p', cell_proposal_expr('p'))}
+): Promise<Array<CellProposalRow>> => {
+	const [is_admin, actor_id, role_grant_roles, role_grant_scope_ids] = cell_viewer_params(
+		options.viewer
+	);
+	return deps.db.query<CellProposalRow>(
+		`WITH ${caller_role_grants_cte('$8', '$9')}
+		 SELECT ${qualify_columns(CELL_PROPOSAL_COLUMNS, 'p', cell_proposal_expr('p'))}
 		 FROM cell_proposal p
 		 JOIN cell c ON c.id = p.cell_id AND c.deleted_at IS NULL
 		 WHERE p.state = $1
 		   AND ($2::uuid IS NULL OR p.cell_id = $2::uuid)
 		   AND ($3::uuid IS NULL OR p.root_id = $3::uuid)
-		   AND ($5::bool OR p.created_by = $4 OR EXISTS (
+		   AND ($5::bool OR p.created_by = $4::uuid OR EXISTS (
 		     SELECT 1 FROM cell r
-		     WHERE r.id = p.root_id AND r.deleted_at IS NULL AND r.created_by = $4
+		     WHERE r.id = p.root_id AND r.deleted_at IS NULL
+		       AND (r.created_by = $4::uuid OR EXISTS (
+		         SELECT 1 FROM caller_role_grants m
+		         WHERE m.role = ANY($10::text[]) AND m.scope_id = r.id
+		       ))
 		   ))
 		 ORDER BY p.created_at ASC, p.id ASC
 		 LIMIT $6 OFFSET $7`,
@@ -262,9 +279,13 @@ export const query_cell_proposal_list = async (
 			options.state,
 			options.cell_id ?? null,
 			options.root_id ?? null,
-			options.viewer.actor_id,
-			options.viewer.is_admin,
+			actor_id,
+			is_admin,
 			options.limit,
-			options.offset ?? 0
+			options.offset ?? 0,
+			role_grant_roles,
+			role_grant_scope_ids,
+			options.moderator_roles
 		]
 	);
+};

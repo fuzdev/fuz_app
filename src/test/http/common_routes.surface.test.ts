@@ -48,6 +48,7 @@ import {
 	REST_SCHEMA_DRIFT
 } from '#lib/http/error_schemas.ts';
 import { with_error_moves, type ErrorMove } from '../surface_test_helpers.ts';
+import { builtin_role_registry } from '#lib/auth/role_schema.ts';
 
 const FIXTURE_PATH = new URL('../fixtures/surface/common_routes.json', import.meta.url);
 
@@ -66,7 +67,7 @@ const capture_surface = () => {
 			surface: generate_app_surface({ route_specs: [], middleware_specs: [] })
 		}),
 		stub_route_spec(create_audit_log_route_shape()),
-		create_serve_cell_fact_route_spec({ facts_dir: '/facts', log }),
+		create_serve_cell_fact_route_spec({ facts_dir: '/facts', log, roles: builtin_role_registry }),
 		create_serve_fact_route_spec({ facts_dir: '/facts', log })
 	];
 	return generate_app_surface({ route_specs, middleware_specs: [] });

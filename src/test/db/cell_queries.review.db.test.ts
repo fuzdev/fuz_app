@@ -9,7 +9,14 @@
  * and the owner and admin arms don't. The general predicate's steward arm (the
  * SQL twin of `can_steward_cell`) admits the owner of a live governing root to
  * the pending and rejected contributions under it — the review queue — and
- * the `shared_with` semi-join has no steward arm. Twin of the Rust
+ * the `shared_with` semi-join has no steward arm. A moderator of the root —
+ * one of the registry's `moderator_roles` among the viewer's role grants,
+ * scoped to the root — is admitted alike, and the arm agrees with
+ * `can_steward_cell` cell for cell over the same grants, whatever their scope.
+ * Revoked and expired grants never reach the SQL arm: `cell_viewer_from_auth`
+ * drops them, as the predicate does, so those rows hold the two filters to
+ * each other (the request loader's own filter is the action tests'). Twin of
+ * the Rust
  * `fuz_cell/tests/cell_review_reads.rs`.
  *
  * @module
@@ -20,6 +27,7 @@ import { assert, test } from 'vitest';
 import {
 	query_cell_create,
 	query_cell_delete,
+	query_cell_get,
 	query_cell_list,
 	type CellListParams
 } from '#lib/db/cell_queries.ts';
@@ -31,6 +39,16 @@ import {
 	cell_review_is_stewardable
 } from '#lib/db/cell_review.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
+import {
+	can_steward_cell,
+	can_view_cell,
+	cell_viewer_from_auth
+} from '#lib/auth/cell_authorize.ts';
+import { create_role_registry } from '#lib/auth/role_schema.ts';
+import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
+import { create_cell_scope_kind } from '#lib/auth/grant_scope.ts';
+import { create_test_context, type TestRoleGrantOverrides } from '#lib/testing/entities.ts';
+import type { RequestActorContext } from '#lib/auth/request_context.ts';
 import type { CellVisibility } from '#lib/auth/cell_action_specs.ts';
 import type { QueryDeps } from '#lib/db/query_deps.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
@@ -51,8 +69,14 @@ const seed_actor = async (deps: QueryDeps, username: string): Promise<Uuid> =>
 		})
 	).actor.id;
 
-const list_ids = async (deps: QueryDeps, params: CellListParams): Promise<Set<Uuid>> =>
-	new Set((await query_cell_list(deps, { limit: 500, ...params })).map((c) => c.id));
+/** `CellListParams` with the moderator roles defaulting to none. */
+type ListParams = Omit<CellListParams, 'moderator_roles'> &
+	Partial<Pick<CellListParams, 'moderator_roles'>>;
+
+const list_ids = async (deps: QueryDeps, params: ListParams): Promise<Set<Uuid>> =>
+	new Set(
+		(await query_cell_list(deps, { limit: 500, moderator_roles: [], ...params })).map((c) => c.id)
+	);
 
 interface ReviewStateCells {
 	review_state: string | null;
@@ -136,8 +160,8 @@ describe_db('query_cell_list review_state gating', (get_db) => {
 			role_grant_roles: roles,
 			role_grant_scope_ids: roles.map(() => null)
 		});
-		const viewer = (actor: Uuid | null): CellListParams => ({ viewer: as_actor(actor) });
-		const as_role_holder: CellListParams = { viewer: as_actor(role_holder, [ROLE]) };
+		const viewer = (actor: Uuid | null): ListParams => ({ viewer: as_actor(actor) });
+		const as_role_holder: ListParams = { viewer: as_actor(role_holder, [ROLE]) };
 		const anon = await list_ids(deps, viewer(null));
 		const strangers = await list_ids(deps, viewer(stranger));
 		const holders = await list_ids(deps, viewer(holder));
@@ -247,7 +271,7 @@ describe_db('query_cell_list review_state gating', (get_db) => {
 			'pending'
 		);
 
-		const viewer = (actor: Uuid): CellListParams => ({
+		const viewer = (actor: Uuid): ListParams => ({
 			viewer: { actor_id: actor, is_admin: false, role_grant_roles: [], role_grant_scope_ids: [] },
 			root_id: root
 		});
@@ -284,5 +308,120 @@ describe_db('query_cell_list review_state gating', (get_db) => {
 			'no steward arm under a deleted root'
 		);
 		assert.strictEqual((await list_ids(deps, viewer(author))).size, posts.length);
+	});
+
+	test('the steward arm admits a moderator of the root, as can_steward_cell does', async () => {
+		const deps = { db: get_db() };
+		const MODERATOR_ROLE = 'moderator';
+		const roles = create_role_registry(
+			[
+				{ name: 'member', applicable_scope_kinds: ['space'] },
+				{ name: MODERATOR_ROLE, scope_authority: 'moderator', applicable_scope_kinds: ['space'] }
+			],
+			{ scope_kinds: create_scope_kind_registry({ space: create_cell_scope_kind('forum') }) }
+		);
+		const root_owner = await seed_actor(deps, 'mst_root_owner');
+		const author = await seed_actor(deps, 'mst_author');
+		const moderator = await seed_actor(deps, 'mst_moderator');
+		const create = async (
+			owner: Uuid | null,
+			kind: string,
+			root_id: Uuid | null,
+			review_state: string | null
+		) =>
+			(
+				await query_cell_create(deps, {
+					data: {},
+					kind,
+					visibility: 'private',
+					parent_id: root_id,
+					root_id,
+					review_state,
+					created_by: owner
+				})
+			).id;
+		const root_a = await create(root_owner, 'forum', null, null);
+		const root_b = await create(root_owner, 'forum', null, null);
+		// a root with no owner is moderatable
+		const root_system = await create(null, 'forum', null, null);
+		const cells: Array<Uuid> = [];
+		for (const root of [root_a, root_b, root_system]) {
+			for (const review_state of REVIEW_STATES) {
+				cells.push(await create(author, 'post', root, review_state));
+			}
+		}
+		const in_a = async (review_state: string | null): Promise<Array<Uuid>> => {
+			const out: Array<Uuid> = [];
+			for (const id of cells) {
+				const row = (await query_cell_get(deps, id))!;
+				if (row.root_id === root_a && row.review_state === review_state) out.push(id);
+			}
+			return out;
+		};
+
+		const scoped = (
+			scope_id: Uuid,
+			overrides: TestRoleGrantOverrides = {}
+		): TestRoleGrantOverrides => ({
+			role: MODERATOR_ROLE,
+			scope_kind: 'space',
+			scope_id,
+			...overrides
+		});
+		const as_moderator = (grants: Array<TestRoleGrantOverrides>): RequestActorContext => {
+			const base = create_test_context(grants.map((g) => ({ actor_id: moderator, ...g })));
+			return { ...base, actor: { ...base.actor, id: moderator } };
+		};
+		const PAST = '2020-01-01T00:00:00Z';
+		const callers: Array<[string, RequestActorContext, number]> = [
+			// [label, caller, how many of the cells the arm admits]
+			['moderator of A', as_moderator([scoped(root_a)]), 2],
+			['moderator of the ownerless root', as_moderator([scoped(root_system)]), 2],
+			['moderator of B', as_moderator([scoped(root_b)]), 2],
+			// both filters drop these before the SQL arm sees them
+			['a revoked grant, filtered out', as_moderator([scoped(root_a, { revoked_at: PAST })]), 0],
+			['an expired grant, filtered out', as_moderator([scoped(root_a, { expires_at: PAST })]), 0],
+			['a global grant row', as_moderator([{ role: MODERATOR_ROLE }]), 0],
+			['a role with no scope authority', as_moderator([scoped(root_a, { role: 'member' })]), 0],
+			['no grant', as_moderator([]), 0]
+		];
+		for (const [label, auth, count] of callers) {
+			const listed = await list_ids(deps, {
+				ids: cells,
+				viewer: cell_viewer_from_auth(auth),
+				moderator_roles: roles.moderator_roles
+			});
+			const admitted = new Set<Uuid>();
+			for (const id of cells) {
+				const row = (await query_cell_get(deps, id))!;
+				const root = (await query_cell_get(deps, row.root_id!))!;
+				if (can_view_cell(auth, row, []) || can_steward_cell(auth, row, root, roles)) {
+					admitted.add(id);
+				}
+			}
+			assert.deepStrictEqual(listed, admitted, `${label}: the SQL arm agrees with the predicate`);
+			assert.strictEqual(listed.size, count, label);
+		}
+		const by_a = await list_ids(deps, {
+			ids: cells,
+			viewer: cell_viewer_from_auth(as_moderator([scoped(root_a)])),
+			moderator_roles: roles.moderator_roles
+		});
+		assert.deepStrictEqual(
+			by_a,
+			new Set([...(await in_a('pending')), ...(await in_a('rejected'))]),
+			"A's pending and rejected posts"
+		);
+		// without the registry's moderator roles the arm admits no moderator
+		assert.strictEqual(
+			(
+				await list_ids(deps, {
+					ids: cells,
+					viewer: cell_viewer_from_auth(as_moderator([scoped(root_a)]))
+				})
+			).size,
+			0,
+			'no moderator roles'
+		);
 	});
 });

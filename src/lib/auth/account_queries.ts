@@ -922,6 +922,30 @@ export const query_actor_by_id = async (
 };
 
 /**
+ * Whether actor `actor_id` belongs to account `account_id`. A soft-deleted
+ * actor still belongs to its account: what this answers is authorship, which
+ * outlives the actor's removal.
+ *
+ * Twin of the Rust `fuz_auth::actor_queries::query_actor_on_account`.
+ *
+ * @param deps - query dependencies
+ * @param actor_id - the actor
+ * @param account_id - the account
+ * @returns whether the actor is the account's
+ */
+export const query_actor_on_account = async (
+	deps: QueryDeps,
+	actor_id: string,
+	account_id: string
+): Promise<boolean> => {
+	const row = await deps.db.query_one(`SELECT 1 FROM actor WHERE id = $1 AND account_id = $2`, [
+		actor_id,
+		account_id
+	]);
+	return row !== undefined;
+};
+
+/**
  * Create an account and its actor in a single operation.
  *
  * For v1, every account gets exactly one actor with the same name as the username.

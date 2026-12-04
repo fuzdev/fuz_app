@@ -28,7 +28,7 @@
  *
  * **Stewardship** — `cell_review_is_stewardable` and
  * `cell_review_is_stewardable_sql`: exactly `'pending'` or `'rejected'`, the
- * states in which the governing root's manager reads a contribution its
+ * states in which a reviewer of the governing root reads a contribution its
  * audience can't (`can_steward_cell`).
  *
  * The pure and SQL forms are written once each here, next to each other, over
@@ -91,7 +91,7 @@ export const cell_review_admits_editor_sql = (alias: string): string =>
 	`(${alias}.review_state IS NULL OR ${alias}.review_state IN ('${CELL_REVIEW_ADMITTED}', '${CELL_REVIEW_PENDING}'))`;
 
 /**
- * Whether a cell's `review_state` marker is one its governing root's manager
+ * Whether a cell's `review_state` marker is one its governing root's reviewer
  * stewards — exactly `'pending'` or `'rejected'`.
  *
  * @param review_state - the cell's `review_state` column

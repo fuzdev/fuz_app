@@ -1484,7 +1484,7 @@ Once a contribution is admitted, a content write the authorizer gates is
 `cell_proposal` (one per cell and author), and the verb answers
 `{proposal}` with the cell's content untouched — a `visibility` in the same
 `cell_update` patch applies at once (a staged delete answers
-`deleted: false`). The root's manager and global admins write directly.
+`deleted: false`). The root's owner and global admins write directly.
 The editor gate runs again on the locked row, so an edit authority lost
 between the check and the write refuses as the gate does.
 `cell_proposal_review` decides a proposal at its `expected_revision` (409
@@ -1500,7 +1500,15 @@ The output of `cell_review` and `cell_proposal_review` carries the cell only
 when the caller can view it or the steward rule admits it: a verdict on an
 admitted contribution its author narrowed to private returns no cell. A
 takedown leaves the cell rejected, which the steward rule then reads, as it
-reads any rejected contribution. The author withdraws with
+reads any rejected contribution.
+
+A root's reviewers are its manager (a global admin or its owner) and its
+moderators: actors holding an active grant of a `scope_authority:
+'moderator'` role scoped to the root (`root_reviewer`). A moderator decides
+and reads as a steward but manages nothing, and is refused (403
+`cell_review_own_contribution`) a decision on a contribution or proposal its
+account authored, or on another author's proposal to its contribution. The
+author withdraws with
 `cell_proposal_withdraw`, and
 `cell_proposal_list` is the review queue (by `root_id`) and the author's own
 list.
@@ -1509,8 +1517,9 @@ list.
 
 Access control is pure predicates over `(auth, cell, grants)` — no DB I/O —
 in tiers: `can_view_cell` (admin, owner, `public`, or a `viewer`+ grant, the
-last two only for an unreviewed or admitted cell), `can_steward_cell` (the
-governing root's manager reading a pending or rejected contribution),
+last two only for an unreviewed or admitted cell), `can_steward_cell` (a
+reviewer of the governing root — its manager or a moderator — reading a
+pending or rejected contribution),
 `can_edit_cell` (owner, admin, or an `editor` grant), and `can_manage_cell`
 (admin or owner, not delegable). Reads are IDOR-masking: a miss and an
 unauthorized read both answer `cell_not_found`, and relation reads filter
@@ -1603,13 +1612,15 @@ const serve_options = {
 		: undefined,
 	log
 };
-create_serve_cell_fact_route_spec(serve_options); // GET /api/cells/:cell_id/facts/:hash
+// `roles` is the registry the cell actions take, so a moderator reads here too
+create_serve_cell_fact_route_spec({ ...serve_options, roles }); // GET /api/cells/:cell_id/facts/:hash
 create_serve_fact_route_spec(serve_options); // GET /api/facts/:hash — admin only
 ```
 
-`GET /api/cells/:cell_id/facts/:hash` admits the caller only when they can
-view the named cell and that cell references the hash, every refusal the same
-`404`; the bare-hash route is admin-only. Embedded facts stream from
+`GET /api/cells/:cell_id/facts/:hash` admits the caller only when the named
+cell references the hash and the caller can view the cell, or reviews its
+governing root and the cell is a pending or rejected contribution (the
+steward arm); every refusal is the same `404`; the bare-hash route is admin-only. Embedded facts stream from
 Postgres; external facts answer an `X-Accel-Redirect` in production (nginx
 serves the bytes) or stream from disk in dev and tests. The fact directory
 and the redirect prefix are the app's own env vars (extend `BaseServerEnv`);

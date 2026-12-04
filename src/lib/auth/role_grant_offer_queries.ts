@@ -18,6 +18,7 @@ import type { QueryDeps } from '../db/query_deps.ts';
 import { assert_row } from '../db/assert_row.ts';
 import { columns_sql, qualify_columns } from '../db/sql_columns.ts';
 import type { RoleGrant } from './account_schema.ts';
+import { query_actor_on_account } from './account_queries.ts';
 import {
 	ROLE_GRANT_OFFER_COLUMNS,
 	role_grant_offer_expr,
@@ -940,11 +941,7 @@ export const query_accept_offer = async (
 	// already session-bound, but enforcing the invariant here protects
 	// direct callers (tests, future consumers) from cross-account binding
 	// bugs that would silently grant a role_grant to the wrong actor.
-	const actor_check = await deps.db.query_one<{ id: Uuid }>(
-		`SELECT id FROM actor WHERE id = $1 AND account_id = $2`,
-		[actor_id, to_account_id]
-	);
-	if (!actor_check) {
+	if (!(await query_actor_on_account(deps, actor_id, to_account_id))) {
 		throw new Error(
 			`Accepting actor ${actor_id} does not belong to account ${to_account_id} (offer ${offer_id})`
 		);

@@ -597,7 +597,7 @@
 				"actor": "none"
 			},
 			"applicable_middleware": [],
-			"description": "Serve content-addressed fact bytes through a named referencing cell. 404 unless the cell admits the caller via can_view_cell (or the steward arm: the governing root's manager reading a pending or rejected contribution) AND references the hash (per-reference, never union-of-referrers).",
+			"description": "Serve content-addressed fact bytes through a named referencing cell. 404 unless the cell admits the caller via can_view_cell (or the steward arm: a reviewer of the governing root, its manager or a moderator, reading a pending or rejected contribution) AND references the hash (per-reference, never union-of-referrers).",
 			"is_mutation": false,
 			"transaction": false,
 			"raw_body": false,

@@ -215,6 +215,7 @@ describe_db('can_view_cell_sql', (get_db) => {
 			const listed = await query_cell_list(deps, {
 				ids: matrix,
 				viewer,
+				moderator_roles: [],
 				limit: 1000
 			});
 			assert.deepEqual(sorted(listed.map((c) => c.id)), expected, `${label}: query_cell_list`);
@@ -384,7 +385,9 @@ describe_db('can_view_cell_sql', (get_db) => {
 			role_grant_scope_ids: [null]
 		};
 		const cell = await query_cell_create(deps, { data: {}, created_by: holder });
-		const list_error = await assert_rejects(() => query_cell_list(deps, { viewer }));
+		const list_error = await assert_rejects(() =>
+			query_cell_list(deps, { viewer, moderator_roles: [] })
+		);
 		assert.include(list_error.message, 'must be parallel arrays');
 		const grants_error = await assert_rejects(() =>
 			query_cell_grants_for_caller_in_cells(deps, [cell.id], viewer)

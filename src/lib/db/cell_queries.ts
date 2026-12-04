@@ -659,14 +659,16 @@ export const query_cell_list_by_kind = async (
  *  OR (<review_state admits an editor> AND viewer.actor_id IS NOT NULL
  *      AND <editor grant admits caller>)
  *  OR (viewer.actor_id IS NOT NULL AND <pending or rejected contribution>
- *      AND <viewer owns its live governing root>))
+ *      AND <viewer owns or moderates its live governing root>))
  * ```
  *
  * The review rules are `cell_review_admits_audience_sql`,
  * `cell_review_admits_editor_sql` and `cell_review_is_stewardable_sql`
  * (`db/cell_review.ts`). The last arm
- * is the steward arm (`auth/cell_steward.ts`) — a root owner reads the
- * review queue under their root; a global admin is already admitted.
+ * is the steward arm (`auth/cell_steward.ts`) — a root owner or a moderator
+ * of the root (one of `moderator_roles` among the viewer's role grants,
+ * scoped to the root; a global grant never matches) reads the review queue
+ * under it; a global admin is already admitted.
  *
  * The grants branch closes parity with `can_view_cell`: a SQL `EXISTS`
  * over `cell_grant`, parameterized by the caller's `actor_id` and the
@@ -716,7 +718,7 @@ export const query_cell_list = async (
 	// supplied wildcards (`%`, `_`, `\`) match literally — Postgres 11+ has
 	// the function and pglite/PG 16 supports it.
 	//
-	// Two SQL shapes share the same 15-param positional layout, the viewer at
+	// Two SQL shapes share the same 16-param positional layout, the viewer at
 	// `$6`–`$9` (`cell_viewer_params`, which refuses non-parallel role-grant
 	// arrays — `unnest` would null-pad them into any-scope grants):
 	//
@@ -743,7 +745,8 @@ export const query_cell_list = async (
 		params.ids ?? null,
 		params.visibility ?? null,
 		params.root_id ?? null,
-		params.review_state ?? null
+		params.review_state ?? null,
+		params.moderator_roles
 	]);
 };
 
@@ -757,8 +760,10 @@ const CALLER_ROLE_GRANTS_CTE = `WITH ${caller_role_grants_cte('$8', '$9')}`;
 /**
  * General `cell_list` SQL: cell-driven scan, full visibility predicate — the
  * `can_view_cell` arms (`can_view_cell_sql`), then the steward arm
- * (`can_steward_cell`: the caller owns the live governing root of a pending or
- * rejected contribution; a global admin is already in through `$6`).
+ * (`can_steward_cell`: the caller owns or moderates the live governing root of
+ * a pending or rejected contribution — a moderator holding one of the `$16`
+ * roles at the root's id in `caller_role_grants`; a global admin is already in
+ * through `$6`).
  */
 const build_general_sql = (order_column: string, order_direction: string): string =>
 	`${CALLER_ROLE_GRANTS_CTE}
@@ -777,7 +782,11 @@ const build_general_sql = (order_column: string, order_direction: string): strin
 	     OR ($7::uuid IS NOT NULL AND c.root_id IS NOT NULL AND ${cell_review_is_stewardable_sql('c')}
 	       AND EXISTS (
 	         SELECT 1 FROM cell r
-	         WHERE r.id = c.root_id AND r.deleted_at IS NULL AND r.created_by = $7
+	         WHERE r.id = c.root_id AND r.deleted_at IS NULL
+	           AND (r.created_by = $7 OR EXISTS (
+	             SELECT 1 FROM caller_role_grants m
+	             WHERE m.role = ANY($16::text[]) AND m.scope_id = r.id
+	           ))
 	       ))
 	   )
 	 ORDER BY c.${order_column} ${order_direction} NULLS LAST
@@ -826,8 +835,11 @@ const build_shared_with_sql = (order_column: string, order_direction: string): s
 	   -- $6 (viewer.is_admin) intentionally not consulted: an admin
 	   -- asking "what's shared with me" wants their grant footprint, not
 	   -- every cell. Cast-only reference keeps the param's type known to
-	   -- the planner so the shared 15-param positional layout stays valid.
+	   -- the planner so the shared 16-param positional layout stays valid.
+	   -- $16 (moderator_roles) likewise: the steward arm doesn't apply to a
+	   -- grant footprint.
 	   AND $6::bool IS NOT NULL
+	   AND $16::text[] IS NOT NULL
 	 ORDER BY c.${order_column} ${order_direction} NULLS LAST
 	 LIMIT $10 OFFSET $11`;
 
@@ -860,8 +872,8 @@ export interface CellListParams {
 	 *
 	 * The visibility predicate still applies, so `{root_id, review_state:
 	 * 'pending'}` is the queue for the callers who review it — a global admin,
-	 * and the governing root's owner through the steward arm — while each author
-	 * sees only their own entries.
+	 * and the governing root's owner and moderators through the steward arm —
+	 * while each author sees only their own entries.
 	 */
 	review_state?: string;
 	/**
@@ -881,6 +893,13 @@ export interface CellListParams {
 	 * alone, `CELL_VIEWER_UNRESTRICTED` every row.
 	 */
 	viewer: CellViewer;
+	/**
+	 * The registry's `RoleRegistry.moderator_roles` — the steward arm admits a
+	 * caller holding one of them scoped to the governing root (`root_reviewer`'s
+	 * moderator arm), read from the viewer's role grants. Empty admits no
+	 * moderator.
+	 */
+	moderator_roles: ReadonlyArray<string>;
 	/**
 	 * When `true`, narrow to cells admitting the caller via a
 	 * `cell_grant` row AND that the caller does not own. Authenticated

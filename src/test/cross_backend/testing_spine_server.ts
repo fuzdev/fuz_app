@@ -66,7 +66,8 @@ import {
 import { BaseServerEnv, validate_server_env } from '#lib/server/env.ts';
 import {
 	create_spine_ready_route_spec,
-	create_spine_route_specs
+	create_spine_route_specs,
+	spine_roles
 } from '#lib/testing/cross_backend/default_spine_surface.ts';
 import {
 	build_full_spine_mount,
@@ -492,7 +493,7 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 			// driven by the dedicated `describe_ready_cross_tests` suite, not the
 			// generic round-trip.
 			create_spine_ready_route_spec(log),
-			create_serve_cell_fact_route_spec({ facts_dir, log }),
+			create_serve_cell_fact_route_spec({ facts_dir, log, roles: spine_roles }),
 			create_serve_fact_route_spec({ facts_dir, log })
 		],
 		// The full live RPC mount: the standard bundle plus the off-declared-surface

@@ -25,8 +25,9 @@ export type AllCellActionDeps = CellActionDeps & {
  * Options for `create_all_cell_actions`.
  *
  * `roles` flows to the CRUD factory — `cell_delete` tears down a cell that is
- * a registered cell-backed scope (`cell_kind_is_scope`) — and to the
- * `cell_grant_*` sub-factory, which role-validates actor-shaped grants against
+ * a registered cell-backed scope (`cell_kind_is_scope`) — to the review
+ * authority of the CRUD, proposal and audit factories (its
+ * `moderator_roles`), and to the `cell_grant_*` sub-factory, which role-validates actor-shaped grants against
  * it, so callers thread their app's role schema (the same one
  * `create_standard_rpc_actions` takes).
  */
@@ -53,7 +54,7 @@ export interface AllCellActionsOptions {
  *
  * @param deps - `AllCellActionDeps` (`log`, `audit`, the optional `validate_data`,
  *   `authorize_contribution`, `authorize_grant_create`, and `authorize_grant_revoke`)
- * @param options - the role registry for the scope teardown and grant validation
+ * @param options - the role registry for the scope teardown, the review authority, and grant validation
  * @returns every cell `RpcAction`, in mount order
  */
 export const create_all_cell_actions = (
@@ -61,9 +62,9 @@ export const create_all_cell_actions = (
 	options: AllCellActionsOptions
 ): Array<RpcAction> => [
 	...create_cell_actions(deps, options),
-	...create_cell_proposal_actions(deps),
+	...create_cell_proposal_actions(deps, options),
 	...create_cell_grant_actions({ ...deps, roles: options.roles }),
 	...create_cell_field_actions(deps),
 	...create_cell_item_actions(deps),
-	...create_cell_audit_actions()
+	...create_cell_audit_actions(options)
 ];

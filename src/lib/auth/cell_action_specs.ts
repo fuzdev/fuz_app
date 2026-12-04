@@ -168,12 +168,25 @@ export const ERROR_CELL_CREATE_FORBIDDEN = 'cell_create_forbidden' as const;
 
 /**
  * Error reason — `cell_review` caller can view the contribution but lacks
- * review authority over its governing root (not admin / not the root's
- * manager). A **403** `forbidden`. The author can view their own pending
- * contribution, so they reach this gate — and are denied here, which is the
- * guard against reviewing one's own (twin of the Rust `ERROR_CELL_REVIEW_FORBIDDEN`).
+ * review authority over its governing root (not admin, not the root's owner,
+ * not a moderator of the root). A **403** `forbidden`. The author can view
+ * their own pending contribution, so they reach this gate — and are denied
+ * here, which is the guard against reviewing one's own (twin of the Rust
+ * `ERROR_CELL_REVIEW_FORBIDDEN`).
  */
 export const ERROR_CELL_REVIEW_FORBIDDEN = 'cell_review_forbidden' as const;
+
+/**
+ * Error reason — a moderator of the governing root (`root_reviewer` answers
+ * `'moderator'`) deciding a contribution or proposal one of their own account's
+ * actors authored. A **403** `forbidden`, on `cell_review` (the contribution's
+ * `created_by`) and `cell_proposal_review` (the proposal's `created_by`, or
+ * the contribution's — a moderator decides nothing changing their own post).
+ * Accounts are compared, so a moderator's second actor is no way around it; a
+ * NULL author is no one's. A manager (a global admin or the root's owner) is
+ * not refused. Twin of the Rust `ERROR_CELL_REVIEW_OWN_CONTRIBUTION`.
+ */
+export const ERROR_CELL_REVIEW_OWN_CONTRIBUTION = 'cell_review_own_contribution' as const;
 
 /**
  * Error reason — a non-admin write's `data` introduces a fact ref the acting
@@ -698,19 +711,22 @@ export type CellCloneOutput = Infer<typeof CellCloneOutput>;
  * create review: on a `'pending'` one (`admit` or `reject`), or a `reject` on
  * an `'admitted'` one (the takedown), for the revision the reviewer read
  * (`expected_revision`). Gated on review authority over the **governing
- * root** (admin / root owner in v1), not the contribution (which the author
- * manages, and could otherwise self-admit). Records a `cell_review_decision`
+ * root** (`root_reviewer`: admin, root owner, or a moderator of the root), not
+ * the contribution (which the author manages, and could otherwise
+ * self-admit). Records a `cell_review_decision`
  * row and writes the outcome the cell's decisions add up to
  * (`cell_review_outcome`, or the authorizer's `review_outcome`) as
  * `review_state`. 404 when the caller neither views the target nor stewards
- * it (a root manager reads a pending or rejected contribution through the
- * steward arm); 403 when the caller reaches it but isn't a root manager (the
- * author lands here); 400 `cell_not_pending` when a root manager names a
+ * it (a root reviewer reads a pending or rejected contribution through the
+ * steward arm); 403 `cell_review_forbidden` when the caller reaches it but
+ * isn't a root reviewer (the author lands here); 403
+ * `cell_review_own_contribution` when a moderator's account authored it; 400
+ * `cell_not_pending` when a root reviewer names a
  * verdict the contribution's state doesn't allow — admitting one that is not
  * pending, or rejecting one already rejected or never reviewed; 409
  * `cell_review_stale` when the verdict is allowed but the contribution's
  * `revision` has moved past `expected_revision`. `cell_id` declares `view`,
- * the access on the input; the manage check is on the derived root.
+ * the access on the input; the review check is on the derived root.
  */
 export const CellReviewInput = object({
 	cell_id: meta(Uuid, { id_access: { kind: 'view' }, description: 'Contribution to review.' }),
@@ -756,8 +772,8 @@ const CellReviewListLimit = pipe(
 
 /**
  * Input for `cell_proposal_list` — the proposals the caller may see: its own
- * (by acting actor), every one under a root it manages, or, for a global
- * admin, all; never one on a deleted cell. Oldest first (the review queue's
+ * (by acting actor), every one under a root it manages or moderates, or, for
+ * a global admin, all; never one on a deleted cell. Oldest first (the review queue's
  * order), paged by `limit` / `offset` as `cell_list` is. Offset pages over the
  * `open` queue shift as proposals end between calls: a page can skip or repeat
  * a proposal, so a reviewer re-reads from the start after deciding.
@@ -810,9 +826,11 @@ export type CellProposalWithdrawOutput = Infer<typeof CellProposalWithdrawOutput
 /**
  * Input for `cell_proposal_review` — a reviewer's verdict on an open
  * proposal, for the amendment the reviewer read (`expected_revision`). The
- * authority is `cell_review`'s: a manager of the proposal's governing root.
- * Order: 404 mask (a proposal the caller can't see, or one on a deleted
- * cell) → 403 `cell_review_forbidden` (its author, not a reviewer) → 409
+ * authority is `cell_review`'s: a reviewer of the proposal's governing root
+ * (its manager, or a moderator of it). Order: 404 mask (a proposal the caller
+ * can't see, or one on a deleted cell) → 403 `cell_review_forbidden` (its
+ * author, not a reviewer) → 403 `cell_review_own_contribution` (a moderator
+ * whose account authored the proposal or the contribution) → 409
  * `cell_proposal_not_open` → 409 `cell_proposal_stale` (amended since) → for
  * `admit`, 409 `cell_proposal_base_stale` (the cell moved since it opened) →
  * the decision. When the proposal's decisions add up to admitted
@@ -851,8 +869,8 @@ export type CellProposalReviewOutput = Infer<typeof CellProposalReviewOutput>;
 
 /**
  * Input for `cell_review_list` — a cell's review decisions with their
- * reasons, newest first. The cell's owner and its root's managers (a global
- * admin among them) read them all; any other caller reads the decisions on
+ * reasons, newest first. The cell's owner and its root's reviewers (its
+ * managers, a global admin among them, and its moderators) read them all; any other caller reads the decisions on
  * the proposals it authored. 404 on a cell the caller neither views nor
  * stewards. Paged by `limit` / `offset`.
  */
@@ -991,7 +1009,7 @@ export const cell_review_action_spec = {
 	async: true,
 	rate_limit: 'account',
 	description:
-		"Review a gated contribution (`admit` or `reject` a pending one, `reject` an admitted one — the takedown) at the revision reviewed (`expected_revision`), with an optional `reason`. Gated on review authority over the governing root (admin / root owner), not the contribution — so the author cannot self-admit. Records a decision and writes the outcome the cell's decisions add up to as `review_state`; never touches visibility. 404 on a target the caller neither views nor stewards (a root manager reads a pending or rejected contribution), 403 for a viewable target whose caller is not a root manager, 400 `cell_not_pending` for a verdict the target does not allow, 409 `cell_review_stale` when the contribution has moved past `expected_revision`. The output carries `cell` only to a caller who reads it (`can_view_cell` or the steward arm)."
+		"Review a gated contribution (`admit` or `reject` a pending one, `reject` an admitted one — the takedown) at the revision reviewed (`expected_revision`), with an optional `reason`. Gated on review authority over the governing root (admin, root owner, or a moderator of the root), not the contribution — so the author cannot self-admit. Records a decision and writes the outcome the cell's decisions add up to as `review_state`; never touches visibility. 404 on a target the caller neither views nor stewards (a root reviewer reads a pending or rejected contribution), 403 `cell_review_forbidden` for a viewable target whose caller is not a root reviewer, 403 `cell_review_own_contribution` for a moderator whose account authored the contribution, 400 `cell_not_pending` for a verdict the target does not allow, 409 `cell_review_stale` when the contribution has moved past `expected_revision`. The output carries `cell` only to a caller who reads it (`can_view_cell` or the steward arm)."
 } satisfies RequestResponseActionSpec;
 
 export const cell_proposal_list_action_spec = {
@@ -1005,7 +1023,7 @@ export const cell_proposal_list_action_spec = {
 	async: true,
 	rate_limit: 'account',
 	description:
-		'List the proposals the caller may see — its own, and every one under a root it manages (a global admin: all) — oldest first; `state` defaults to `open`. Narrow by `cell_id` or `root_id` (the review queue).'
+		'List the proposals the caller may see — its own, and every one under a root it manages or moderates (a global admin: all) — oldest first; `state` defaults to `open`. Narrow by `cell_id` or `root_id` (the review queue).'
 } satisfies RequestResponseActionSpec;
 
 export const cell_proposal_withdraw_action_spec = {
@@ -1033,7 +1051,7 @@ export const cell_proposal_review_action_spec = {
 	async: true,
 	rate_limit: 'account',
 	description:
-		"Review an open proposal at the amendment read (`expected_revision`), with an optional `reason`; the governing root's manager only. Records a decision; when the proposal's decisions add up to admitted its ops replay on the cell in one transaction and `revision` moves once. 404 mask, 403 `cell_review_forbidden`, 409 `cell_proposal_not_open`, 409 `cell_proposal_stale` (amended since), 409 `cell_proposal_base_stale` (the cell moved since it opened; admit only), 409 `cell_proposal_author_forbidden` (the author no longer edits the cell; admit only), 409 `cell_proposal_conflict` (an op failed on replay; `data.op_index`, `data.op_reason`). The output carries `cell` only to a caller who reads it."
+		"Review an open proposal at the amendment read (`expected_revision`), with an optional `reason`; the governing root's reviewers only (its manager, or a moderator of it). Records a decision; when the proposal's decisions add up to admitted its ops replay on the cell in one transaction and `revision` moves once. 404 mask, 403 `cell_review_forbidden`, 403 `cell_review_own_contribution` (a moderator whose account authored the proposal or the contribution), 409 `cell_proposal_not_open`, 409 `cell_proposal_stale` (amended since), 409 `cell_proposal_base_stale` (the cell moved since it opened; admit only), 409 `cell_proposal_author_forbidden` (the author no longer edits the cell; admit only), 409 `cell_proposal_conflict` (an op failed on replay; `data.op_index`, `data.op_reason`). The output carries `cell` only to a caller who reads it."
 } satisfies RequestResponseActionSpec;
 
 export const cell_review_list_action_spec = {
@@ -1047,7 +1065,7 @@ export const cell_review_list_action_spec = {
 	async: true,
 	rate_limit: 'account',
 	description:
-		"A cell's review decisions with their reasons, newest first: all of them to its owner and its root's managers, a proposal author's own proposals' to anyone else. 404 on a cell the caller neither views nor stewards."
+		"A cell's review decisions with their reasons, newest first: all of them to its owner and its root's reviewers (managers and moderators), a proposal author's own proposals' to anyone else. 404 on a cell the caller neither views nor stewards."
 } satisfies RequestResponseActionSpec;
 
 export const cell_policy_set_action_spec = {
