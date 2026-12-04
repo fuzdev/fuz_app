@@ -23,6 +23,7 @@ import type { Db } from '#lib/db/db.ts';
 import { pg_error_code } from '#lib/db/pg_error.ts';
 import { run_migrations } from '#lib/db/migrate.ts';
 import { AUTH_MIGRATION_NS } from '#lib/auth/migrations.ts';
+import { CELL_MIGRATION_NS } from '#lib/db/cell_ddl.ts';
 import { create_pglite_db } from '#lib/db/db_pglite.ts';
 import { create_default_db_factory } from '#lib/testing/db.ts';
 import { create_db_routes_test_app, db_routes_keeper_ctx } from './db_routes_test_helpers.ts';
@@ -33,6 +34,11 @@ const log = new Logger('test', { level: 'off' });
 // The default factory: migrated once, a fresh database per create().
 const factory = create_default_db_factory(async (db) => {
 	await run_migrations(db, [AUTH_MIGRATION_NS]);
+});
+
+/** Auth and cell namespaces, for the cases whose subject is a cell table. */
+const cell_factory = create_default_db_factory(async (db) => {
+	await run_migrations(db, [AUTH_MIGRATION_NS, CELL_MIGRATION_NS]);
 });
 
 let db: Db;
@@ -788,6 +794,40 @@ describe('DELETE /tables/:name/rows/:id handler', () => {
 		assert.strictEqual(parseInt(remaining[0]!.offers, 10), 1);
 		assert.strictEqual(parseInt(remaining[0]!.invites, 10), 1);
 		assert.strictEqual(parseInt(remaining[0]!.sourced, 10), 1, "the grant's provenance survives");
+	});
+
+	test('cell content is refused and survives: cell and cell_grant', async () => {
+		// a row delete would hard-delete past `cell_delete`'s scope lock and
+		// write no `cell_delete` or `cell_grant_revoke` row
+		const cell_db = await cell_factory.create();
+		try {
+			const [cell] = await cell_db.query<{ id: string }>(
+				`INSERT INTO cell (data) VALUES ('{}'::jsonb) RETURNING id`
+			);
+			const [grant] = await cell_db.query<{ id: string }>(
+				`INSERT INTO cell_grant (cell_id, level, role) VALUES ($1, 'viewer', 'admin') RETURNING id`,
+				[cell!.id]
+			);
+			const app = create_test_app(
+				create_specs({ browsable_tables: [...TEST_BROWSABLE, 'cell', 'cell_grant'] }),
+				cell_db
+			);
+			for (const [table, id] of [
+				['cell_grant', grant!.id],
+				['cell', cell!.id]
+			] as const) {
+				const res = await app.request(`/tables/${table}/rows/${id}`, { method: 'DELETE' });
+				assert.strictEqual(res.status, 400, table);
+				assert.strictEqual((await res.json()).error, 'table_not_deletable', table);
+			}
+			const remaining = await cell_db.query<{ cells: string; grants: string }>(
+				`SELECT (SELECT COUNT(*) FROM cell) AS cells, (SELECT COUNT(*) FROM cell_grant) AS grants`
+			);
+			assert.strictEqual(parseInt(remaining[0]!.cells, 10), 1);
+			assert.strictEqual(parseInt(remaining[0]!.grants, 10), 1);
+		} finally {
+			await cell_factory.close(cell_db);
+		}
 	});
 
 	test('the exclusion is checked before the primary-key shape', async () => {

@@ -183,6 +183,12 @@ export const NON_BROWSABLE_TABLES: ReadonlyArray<string> = Object.freeze([
  *   an accepted offer erases the provenance of the grant it made
  *   (`role_grant.source_offer_id` goes null). Retract or delete through
  *   `role_grant_offer_retract` and `invite_delete`.
+ * - `cell` and `cell_grant` — content whose delete is a domain verb. A row
+ *   delete hard-deletes the cell (cascading its grants, fields and items)
+ *   where `cell_delete` soft-deletes it under the cell's scope lock, so a
+ *   grant or offer racing it at that cell-backed scope is not serialized
+ *   against it, and it writes no `cell_delete` or `cell_grant_revoke` row.
+ *   Delete through `cell_delete` and `cell_grant_revoke`.
  * - `schema_version` — the migration tracker. Already refused by the
  *   single-column-primary-key rule (its key is `(namespace, name)`), but that
  *   is incidental: naming it here keeps the protection if the key shape ever
@@ -199,6 +205,8 @@ export const NON_DELETABLE_TABLES: ReadonlyArray<string> = Object.freeze([
 	'role_grant',
 	'role_grant_offer',
 	'invite',
+	'cell',
+	'cell_grant',
 	'schema_version'
 ]);
 
