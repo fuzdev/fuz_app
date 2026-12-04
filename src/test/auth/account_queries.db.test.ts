@@ -13,7 +13,8 @@ import {
 	query_account_by_id,
 	query_account_by_username,
 	query_account_by_email,
-	query_account_by_username_or_email,
+	query_account_with_password_hash,
+	query_account_summary,
 	query_update_account_password,
 	query_account_soft_delete,
 	query_account_undelete,
@@ -27,7 +28,18 @@ import {
 	query_admin_account_list
 } from '#lib/auth/account_queries.ts';
 
+import type { Db } from '#lib/db/db.ts';
+
 import { describe_db } from '../db_fixture.ts';
+
+/** The stored hash, read past every account query — none of them but the login lookup returns it. */
+const read_password_hash = async (db: Db, id: string): Promise<string | undefined> =>
+	(
+		await db.query_one<{ password_hash: string }>(
+			'SELECT password_hash FROM account WHERE id = $1',
+			[id]
+		)
+	)?.password_hash;
 
 describe_db(
 	'account queries',
@@ -42,7 +54,8 @@ describe_db(
 				});
 				assert.ok(account.id);
 				assert.strictEqual(account.username, 'alice');
-				assert.strictEqual(account.password_hash, 'hash123');
+				assert.ok(!Object.hasOwn(account, 'password_hash'), 'the row returned omits the hash');
+				assert.strictEqual(await read_password_hash(db, account.id), 'hash123');
 				assert.strictEqual(account.email, null);
 				assert.ok(account.created_at);
 				assert.ok(account.updated_at);
@@ -122,9 +135,7 @@ describe_db(
 					'old_hash'
 				);
 				assert.strictEqual(updated, true);
-				const reread = await query_account_by_id(deps, account.id);
-				assert.ok(reread);
-				assert.strictEqual(reread.password_hash, 'new_hash');
+				assert.strictEqual(await read_password_hash(db, account.id), 'new_hash');
 			});
 
 			test('update_password refuses when expected_hash is stale (verify-write atomic)', async () => {
@@ -143,10 +154,8 @@ describe_db(
 					'wrong_hash'
 				);
 				assert.strictEqual(updated, false, 'mismatched expected_hash must not update');
-				const reread = await query_account_by_id(deps, account.id);
-				assert.ok(reread);
 				assert.strictEqual(
-					reread.password_hash,
+					await read_password_hash(db, account.id),
 					'current_hash',
 					'password_hash must remain unchanged'
 				);
@@ -274,29 +283,24 @@ describe_db(
 				assert.strictEqual(await query_account_has_any(deps), true);
 			});
 
-			test('find_by_username_or_email finds by username', async () => {
+			test('with_password_hash finds by username, case-insensitively', async () => {
 				const db = get_db();
 				const deps = { db };
-				await query_create_account(deps, { username: 'alice', password_hash: 'hash' });
-				const found = await query_account_by_username_or_email(deps, 'alice');
-				assert.ok(found);
-				assert.strictEqual(found.username, 'alice');
-			});
-
-			test('find_by_username_or_email finds by email', async () => {
-				const db = get_db();
-				const deps = { db };
-				await query_create_account(deps, {
-					username: 'bob',
-					password_hash: 'hash',
-					email: 'bob@school.edu'
+				const created = await query_create_account(deps, {
+					username: 'alice',
+					password_hash: 'hash'
 				});
-				const found = await query_account_by_username_or_email(deps, 'bob@school.edu');
-				assert.ok(found);
-				assert.strictEqual(found.username, 'bob');
+				for (const input of ['alice', 'ALICE', 'Alice']) {
+					const found = await query_account_with_password_hash(deps, input);
+					assert.deepStrictEqual(
+						found,
+						{ id: created.id, username: 'alice', password_hash: 'hash' },
+						input
+					);
+				}
 			});
 
-			test('find_by_username_or_email is case-insensitive for email', async () => {
+			test('with_password_hash finds by email, case-insensitively', async () => {
 				const db = get_db();
 				const deps = { db };
 				await query_create_account(deps, {
@@ -304,30 +308,108 @@ describe_db(
 					password_hash: 'hash',
 					email: 'Carol@School.Edu'
 				});
-				const found = await query_account_by_username_or_email(deps, 'carol@school.edu');
-				assert.ok(found);
-				assert.strictEqual(found.username, 'carol');
+				for (const input of ['carol@school.edu', 'Carol@School.Edu', 'CAROL@SCHOOL.EDU']) {
+					const found = await query_account_with_password_hash(deps, input);
+					assert.ok(found, input);
+					assert.strictEqual(found.username, 'carol');
+				}
 			});
 
-			test('find_by_username_or_email returns undefined when not found', async () => {
-				const db = get_db();
-				const deps = { db };
-				const found = await query_account_by_username_or_email(deps, 'nobody@nowhere.com');
-				assert.strictEqual(found, undefined);
-			});
-
-			test('find_by_username_or_email prefers email when input contains @', async () => {
+			test('with_password_hash returns exactly id, username and password_hash', async () => {
 				const db = get_db();
 				const deps = { db };
 				await query_create_account(deps, {
-					username: 'user1',
+					username: 'bob',
 					password_hash: 'hash',
-					email: 'shared@test.com'
+					email: 'bob@school.edu'
 				});
-				// Input contains @, so email lookup runs first
-				const found = await query_account_by_username_or_email(deps, 'shared@test.com');
+				const found = await query_account_with_password_hash(deps, 'bob@school.edu');
 				assert.ok(found);
-				assert.strictEqual(found.username, 'user1');
+				assert.deepStrictEqual(Object.keys(found).sort(), ['id', 'password_hash', 'username']);
+			});
+
+			test('with_password_hash returns undefined when not found', async () => {
+				const db = get_db();
+				const deps = { db };
+				const found = await query_account_with_password_hash(deps, 'nobody@nowhere.com');
+				assert.strictEqual(found, undefined);
+			});
+
+			test('with_password_hash excludes a tombstoned account, by username and by email', async () => {
+				const db = get_db();
+				const deps = { db };
+				const { account, actor } = await query_create_account_with_actor(deps, {
+					username: 'tomb',
+					password_hash: 'hash',
+					email: 'tomb@example.com'
+				});
+				assert.ok(await query_account_with_password_hash(deps, 'tomb'));
+				assert.ok(await query_account_soft_delete(deps, account.id, actor.id));
+				assert.strictEqual(await query_account_with_password_hash(deps, 'tomb'), undefined);
+				assert.strictEqual(
+					await query_account_with_password_hash(deps, 'tomb@example.com'),
+					undefined
+				);
+			});
+
+			test('no account read but the login lookup returns the password hash', async () => {
+				const db = get_db();
+				const deps = { db };
+				const { account } = await query_create_account_with_actor(deps, {
+					username: 'hashless',
+					password_hash: 'secret_hash',
+					email: 'hashless@example.com'
+				});
+				const created = await query_create_account(deps, {
+					username: 'hashless_two',
+					password_hash: 'secret_hash'
+				});
+				const by_id = await query_account_by_id(deps, account.id);
+				assert.ok(by_id);
+				assert.deepStrictEqual(Object.keys(by_id).sort(), ['id', 'username']);
+				const summary = await query_account_summary(deps, account.id);
+				assert.ok(summary);
+				assert.deepStrictEqual(Object.keys(summary).sort(), [
+					'created_at',
+					'email',
+					'email_verified',
+					'id',
+					'username'
+				]);
+				const by_username = await query_account_by_username(deps, 'hashless');
+				const by_email = await query_account_by_email(deps, 'hashless@example.com');
+				const listed = await query_admin_account_list(deps);
+				const rows: Array<[string, object | undefined]> = [
+					['query_create_account_with_actor', account],
+					['query_create_account', created],
+					['query_account_by_username', by_username],
+					['query_account_by_email', by_email],
+					...listed.map((entry): [string, object] => ['query_admin_account_list', entry.account])
+				];
+				for (const [name, row] of rows) {
+					assert.ok(row, name);
+					assert.ok(!Object.hasOwn(row, 'password_hash'), name);
+				}
+			});
+
+			test('summary reads a live account and skips a tombstoned one', async () => {
+				const db = get_db();
+				const deps = { db };
+				const { account, actor } = await query_create_account_with_actor(deps, {
+					username: 'summarized',
+					password_hash: 'hash',
+					email: 'summarized@example.com'
+				});
+				const summary = await query_account_summary(deps, account.id);
+				assert.deepStrictEqual(summary, {
+					id: account.id,
+					username: 'summarized',
+					email: 'summarized@example.com',
+					email_verified: false,
+					created_at: account.created_at
+				});
+				assert.ok(await query_account_soft_delete(deps, account.id, actor.id));
+				assert.strictEqual(await query_account_summary(deps, account.id), undefined);
 			});
 
 			test('rejects duplicate emails (case-insensitive)', async () => {
@@ -399,17 +481,11 @@ describe_db(
 					actor_account.id,
 					'old_hash'
 				);
-				const updated = await query_account_by_id(deps, account.id);
+				assert.strictEqual(await read_password_hash(db, account.id), 'new_hash');
+				const updated = await query_account_by_username(deps, 'pw_actor');
 				assert.ok(updated);
-				assert.strictEqual(updated.password_hash, 'new_hash');
 				assert.strictEqual(updated.updated_by, actor_account.id);
 			});
-
-			// Skipped: query_account_by_username_or_email fallback from email to username
-			// when input contains '@'. The Username schema regex
-			// /^[a-zA-Z][0-9a-zA-Z_-]*[0-9a-zA-Z]$/ disallows '@' and '.',
-			// so a username like 'user@name' cannot exist in the DB.
-			// The email-to-username fallback path is unreachable for valid data.
 		});
 
 		describe('ActorQueries', () => {

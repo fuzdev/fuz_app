@@ -52,7 +52,7 @@ const log = new Logger('test', { level: 'off' });
 
 // --- Mock wrappers for module-level query functions ---
 const {
-	mock_find_by_username_or_email,
+	mock_account_with_password_hash,
 	mock_session_create,
 	mock_session_enforce_limit,
 	mock_validate_api_token,
@@ -67,7 +67,7 @@ const {
 	created_account_with_actor
 } = vi.hoisted(() => ({
 	mock_lock_verified: vi.fn((..._args: Array<any>): Promise<boolean> => Promise.resolve(true)),
-	mock_find_by_username_or_email: vi.fn((..._args: Array<any>) => Promise.resolve(null)),
+	mock_account_with_password_hash: vi.fn((..._args: Array<any>) => Promise.resolve(null)),
 	mock_session_create: vi.fn((..._args: Array<any>) => Promise.resolve()),
 	mock_session_enforce_limit: vi.fn((..._args: Array<any>) => Promise.resolve([])),
 	mock_validate_api_token: vi.fn((..._args: Array<any>) => Promise.resolve(undefined)),
@@ -99,7 +99,7 @@ const {
 }));
 
 vi.mock('#lib/auth/account_queries.ts', () => ({
-	query_account_by_username_or_email: (...a: Array<any>) => mock_find_by_username_or_email(...a),
+	query_account_with_password_hash: (...a: Array<any>) => mock_account_with_password_hash(...a),
 	query_account_by_id: (...a: Array<any>) => mock_account_by_id(...a),
 	query_actor_by_id: (...a: Array<any>) => mock_resolve_actor(...a),
 	query_active_actors_by_account: async (..._a: Array<any>) => {
@@ -168,23 +168,18 @@ const db = new Db({
 	}
 });
 
+/** What the login lookup (`query_account_with_password_hash`) answers. */
 const fake_account = {
 	id: 'acc_test',
 	username: 'testuser',
-	email: null,
-	email_verified: false,
-	password_hash: 'fake_hash',
-	created_at: '2025-01-01T00:00:00Z',
-	updated_at: '2025-01-01T00:00:00Z',
-	created_by: null,
-	updated_by: null
+	password_hash: 'fake_hash'
 };
 
 // --- Login helpers ---
 
 interface LoginTestApp {
 	app: Hono;
-	find_by_username_or_email: ReturnType<typeof vi.fn>;
+	find_account_with_password_hash: ReturnType<typeof vi.fn>;
 	session_create: ReturnType<typeof vi.fn>;
 	mock_verify_password: ReturnType<typeof vi.fn>;
 	mock_verify_dummy: ReturnType<typeof vi.fn>;
@@ -198,7 +193,7 @@ const create_login_app = (
 	login_success_rate_limiter: RateLimiter | null = null
 ): LoginTestApp => {
 	// Reset module-level mocks for login tests
-	mock_find_by_username_or_email.mockReset().mockImplementation(() => Promise.resolve(null));
+	mock_account_with_password_hash.mockReset().mockImplementation(() => Promise.resolve(null));
 	mock_lock_verified.mockReset().mockImplementation(() => Promise.resolve(true));
 	mock_session_create.mockReset().mockImplementation(() => Promise.resolve());
 	mock_session_enforce_limit.mockReset().mockImplementation(() => Promise.resolve([]));
@@ -250,7 +245,7 @@ const create_login_app = (
 
 	return {
 		app,
-		find_by_username_or_email: mock_find_by_username_or_email,
+		find_account_with_password_hash: mock_account_with_password_hash,
 		session_create: mock_session_create,
 		mock_verify_password,
 		mock_verify_dummy,
@@ -348,7 +343,7 @@ describe('login handler rate limiting', () => {
 
 	test('blocked request skips auth queries and password verification', async () => {
 		const limiter = create_test_limiter();
-		const { app, find_by_username_or_email, mock_verify_password, mock_verify_dummy } =
+		const { app, find_account_with_password_hash, mock_verify_password, mock_verify_dummy } =
 			create_login_app(limiter);
 
 		// Exhaust the limit
@@ -356,7 +351,7 @@ describe('login handler rate limiting', () => {
 			await login_request(app);
 		}
 
-		const db_calls = find_by_username_or_email.mock.calls.length;
+		const db_calls = find_account_with_password_hash.mock.calls.length;
 		const pw_calls = mock_verify_password.mock.calls.length;
 		const dummy_calls = mock_verify_dummy.mock.calls.length;
 
@@ -365,7 +360,7 @@ describe('login handler rate limiting', () => {
 		assert.strictEqual(res.status, 429);
 
 		assert.strictEqual(
-			find_by_username_or_email.mock.calls.length,
+			find_account_with_password_hash.mock.calls.length,
 			db_calls,
 			'should not query DB when rate-limited'
 		);
@@ -410,8 +405,9 @@ describe('login handler rate limiting', () => {
 		// correct logins meets the cap too. The ones past it wait for a slot (at
 		// most the cap of them) rather than being refused.
 		const limiter = create_test_limiter();
-		const { app, find_by_username_or_email, mock_verify_password } = create_login_app(limiter);
-		find_by_username_or_email.mockImplementation(() => Promise.resolve(fake_account));
+		const { app, find_account_with_password_hash, mock_verify_password } =
+			create_login_app(limiter);
+		find_account_with_password_hash.mockImplementation(() => Promise.resolve(fake_account));
 		mock_verify_password.mockImplementation(() => Promise.resolve(true));
 
 		const responses = await Promise.all(
@@ -429,8 +425,9 @@ describe('login handler rate limiting', () => {
 
 	test('a login waiting for a slot, or in its verify, holds no database transaction', async () => {
 		const limiter = create_test_limiter();
-		const { app, find_by_username_or_email, mock_verify_password } = create_login_app(limiter);
-		find_by_username_or_email.mockImplementation(() => Promise.resolve(fake_account));
+		const { app, find_account_with_password_hash, mock_verify_password } =
+			create_login_app(limiter);
+		find_account_with_password_hash.mockImplementation(() => Promise.resolve(fake_account));
 		const verifies: Array<(valid: boolean) => void> = [];
 		mock_verify_password.mockImplementation(
 			() => new Promise<boolean>((resolve) => verifies.push(resolve))
@@ -455,8 +452,9 @@ describe('login handler rate limiting', () => {
 		vi.useFakeTimers();
 		try {
 			const limiter = create_test_limiter();
-			const { app, find_by_username_or_email, mock_verify_password } = create_login_app(limiter);
-			find_by_username_or_email.mockImplementation(() => Promise.resolve(fake_account));
+			const { app, find_account_with_password_hash, mock_verify_password } =
+				create_login_app(limiter);
+			find_account_with_password_hash.mockImplementation(() => Promise.resolve(fake_account));
 			// The first logins hold their slots in the verify until released.
 			const verifies: Array<(valid: boolean) => void> = [];
 			mock_verify_password.mockImplementation(
@@ -489,7 +487,7 @@ describe('login handler rate limiting', () => {
 		const limiter = create_test_limiter();
 		const { app } = create_login_app(limiter);
 
-		// find_by_username_or_email returns null by default (account not found)
+		// find_account_with_password_hash returns null by default (account not found)
 		const res = await login_request(app);
 		assert.strictEqual(res.status, 401);
 
@@ -501,10 +499,10 @@ describe('login handler rate limiting', () => {
 
 	test('failed login (wrong password) records an attempt', async () => {
 		const limiter = create_test_limiter();
-		const { app, find_by_username_or_email } = create_login_app(limiter);
+		const { app, find_account_with_password_hash } = create_login_app(limiter);
 
 		// Account exists but password verification fails (mock default is false)
-		find_by_username_or_email.mockResolvedValueOnce(fake_account);
+		find_account_with_password_hash.mockResolvedValueOnce(fake_account);
 
 		const res = await login_request(app);
 		assert.strictEqual(res.status, 401);
@@ -532,7 +530,8 @@ describe('login handler rate limiting', () => {
 		// pinned over real HTTP on both spines by the `login_security`
 		// cross-backend suite.
 		const limiter = create_test_limiter();
-		const { app, find_by_username_or_email, mock_verify_password } = create_login_app(limiter);
+		const { app, find_account_with_password_hash, mock_verify_password } =
+			create_login_app(limiter);
 
 		let budget = 0;
 		let limited = false;
@@ -563,7 +562,7 @@ describe('login handler rate limiting', () => {
 		for (let i = 0; i < TEST_LIMITER_MAX_ATTEMPTS * 4; i++) {
 			// The attacker's own successful login — the move that used to refund
 			// the whole IP window.
-			find_by_username_or_email.mockResolvedValueOnce(fake_account);
+			find_account_with_password_hash.mockResolvedValueOnce(fake_account);
 			mock_verify_password.mockResolvedValueOnce(true);
 			if (await spend(200)) {
 				limited = true;
@@ -587,7 +586,8 @@ describe('login handler rate limiting', () => {
 
 	test('successful login does NOT reset the per-IP counter', async () => {
 		const limiter = create_test_limiter();
-		const { app, find_by_username_or_email, mock_verify_password } = create_login_app(limiter);
+		const { app, find_account_with_password_hash, mock_verify_password } =
+			create_login_app(limiter);
 
 		// Accumulate failures
 		await login_request(app);
@@ -595,7 +595,7 @@ describe('login handler rate limiting', () => {
 		assert.strictEqual(limiter.check(TEST_CONNECTION_IP).remaining, 1);
 
 		// Succeed: account found + password valid
-		find_by_username_or_email.mockResolvedValueOnce(fake_account);
+		find_account_with_password_hash.mockResolvedValueOnce(fake_account);
 		mock_verify_password.mockResolvedValueOnce(true);
 
 		const res = await login_request(app);
@@ -792,7 +792,7 @@ describe('login handler per-account rate limiting', () => {
 			window_ms: TEST_LIMITER_WINDOW_MS,
 			cleanup_interval_ms: 0
 		});
-		const { app, find_by_username_or_email } = create_login_app(null, account_limiter);
+		const { app, find_account_with_password_hash } = create_login_app(null, account_limiter);
 
 		// Path 1: account not found — keyed by normalized input 'testuser'
 		await login_request(app);
@@ -809,7 +809,7 @@ describe('login handler per-account rate limiting', () => {
 		// Path 2: account found, wrong password — keyed by account.id, NOT by
 		// the submitted identifier. This is the security fix: alternating
 		// username/email for the same account can no longer double the bucket.
-		find_by_username_or_email.mockResolvedValueOnce(fake_account);
+		find_account_with_password_hash.mockResolvedValueOnce(fake_account);
 		await login_request(app);
 		assert.strictEqual(
 			account_limiter.check(login_account_rate_key(fake_account.id)).remaining,
@@ -826,7 +826,7 @@ describe('login handler per-account rate limiting', () => {
 
 	test("misses submitting an account's id leave that account's bucket alone", async () => {
 		const account_limiter = create_test_limiter();
-		const { app, find_by_username_or_email } = create_login_app(null, account_limiter);
+		const { app, find_account_with_password_hash } = create_login_app(null, account_limiter);
 
 		// no account has this username, so each misses — keyed by the string
 		for (let i = 0; i < TEST_LIMITER_MAX_ATTEMPTS; i++) {
@@ -839,7 +839,7 @@ describe('login handler per-account rate limiting', () => {
 		}
 
 		// a login that resolves to the account still has its whole budget
-		find_by_username_or_email.mockResolvedValueOnce(fake_account);
+		find_account_with_password_hash.mockResolvedValueOnce(fake_account);
 		assert.strictEqual((await login_request(app)).status, 401, 'not 429');
 
 		account_limiter.dispose();
@@ -851,20 +851,20 @@ describe('login handler per-account rate limiting', () => {
 			window_ms: TEST_LIMITER_WINDOW_MS,
 			cleanup_interval_ms: 0
 		});
-		const { app, find_by_username_or_email, mock_verify_password } = create_login_app(
+		const { app, find_account_with_password_hash, mock_verify_password } = create_login_app(
 			null,
 			account_limiter
 		);
 
 		// Accumulate failures while the account exists — keyed by account.id.
-		find_by_username_or_email.mockResolvedValueOnce(fake_account);
+		find_account_with_password_hash.mockResolvedValueOnce(fake_account);
 		await login_request(app);
-		find_by_username_or_email.mockResolvedValueOnce(fake_account);
+		find_account_with_password_hash.mockResolvedValueOnce(fake_account);
 		await login_request(app);
 		assert.strictEqual(account_limiter.check(login_account_rate_key(fake_account.id)).remaining, 1);
 
 		// Succeed
-		find_by_username_or_email.mockResolvedValueOnce(fake_account);
+		find_account_with_password_hash.mockResolvedValueOnce(fake_account);
 		mock_verify_password.mockResolvedValueOnce(true);
 
 		const res = await login_request(app);
@@ -1012,7 +1012,10 @@ describe('login handler per-account rate limiting', () => {
 			window_ms: TEST_LIMITER_WINDOW_MS,
 			cleanup_interval_ms: 0
 		});
-		const { app: app_a, find_by_username_or_email: find_a } = create_login_app(null, limiter_a);
+		const { app: app_a, find_account_with_password_hash: find_a } = create_login_app(
+			null,
+			limiter_a
+		);
 		for (let i = 0; i < TEST_LIMITER_MAX_ATTEMPTS; i++) {
 			find_a.mockResolvedValueOnce(fake_account);
 			await login_request(app_a);
@@ -1101,7 +1104,7 @@ describe('login handler per-account success rate limiting', () => {
 		correct: boolean,
 		headers?: Record<string, string>
 	): Response | Promise<Response> => {
-		t.find_by_username_or_email.mockResolvedValueOnce(fake_account);
+		t.find_account_with_password_hash.mockResolvedValueOnce(fake_account);
 		t.mock_verify_password.mockResolvedValueOnce(correct);
 		return login_request(t.app, headers);
 	};
@@ -1261,7 +1264,7 @@ describe('login handler per-account success rate limiting', () => {
 	test('a concurrent burst of correct logins mints at most the cap', async () => {
 		const success_limiter = create_test_limiter();
 		const t = create_login_app(null, null, success_limiter);
-		t.find_by_username_or_email.mockImplementation(() => Promise.resolve(fake_account));
+		t.find_account_with_password_hash.mockImplementation(() => Promise.resolve(fake_account));
 		t.mock_verify_password.mockImplementation(() => Promise.resolve(true));
 
 		const statuses = await Promise.all(
@@ -1276,14 +1279,14 @@ describe('login handler per-account success rate limiting', () => {
 
 describe('login error response consistency (account enumeration prevention)', () => {
 	test('account-not-found and wrong-password produce identical responses', async () => {
-		const { app, find_by_username_or_email } = create_login_app(null);
+		const { app, find_account_with_password_hash } = create_login_app(null);
 
-		// Path 1: account not found (find_by_username_or_email returns null by default)
+		// Path 1: account not found (find_account_with_password_hash returns null by default)
 		const no_account = await login_request(app);
 		const no_account_body = await no_account.json();
 
 		// Path 2: account found, wrong password
-		find_by_username_or_email.mockResolvedValueOnce(fake_account);
+		find_account_with_password_hash.mockResolvedValueOnce(fake_account);
 		const wrong_pw = await login_request(app);
 		const wrong_pw_body = await wrong_pw.json();
 
@@ -1311,7 +1314,7 @@ describe('login error response consistency (account enumeration prevention)', ()
 	});
 
 	test('account-not-found calls verify_dummy, wrong-password calls verify_password', async () => {
-		const { app, find_by_username_or_email, mock_verify_password, mock_verify_dummy } =
+		const { app, find_account_with_password_hash, mock_verify_password, mock_verify_dummy } =
 			create_login_app(null);
 
 		// Path 1: account not found → verify_dummy called, verify_password not called
@@ -1328,7 +1331,7 @@ describe('login error response consistency (account enumeration prevention)', ()
 		);
 
 		// Path 2: account found, wrong password → verify_password called, verify_dummy not called again
-		find_by_username_or_email.mockResolvedValueOnce(fake_account);
+		find_account_with_password_hash.mockResolvedValueOnce(fake_account);
 		await login_request(app);
 		assert.strictEqual(
 			mock_verify_password.mock.calls.length,
@@ -1349,7 +1352,7 @@ describe('login error response consistency (account enumeration prevention)', ()
 		const plain_res = await login_request(app);
 		const plain_body = await plain_res.json();
 
-		// Email-format username (not found) — exercises the @-branch in find_by_username_or_email
+		// Email-format username (not found) — exercises the @-branch in find_account_with_password_hash
 		const email_res = await app.request('/login', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -1409,8 +1412,8 @@ describe('bearer auth has no rate limiter', () => {
 
 describe('session cookie security attributes', () => {
 	test('successful login sets cookie with HttpOnly, Secure, SameSite=Strict, Path=/', async () => {
-		const { app, find_by_username_or_email, mock_verify_password } = create_login_app(null);
-		find_by_username_or_email.mockResolvedValueOnce(fake_account);
+		const { app, find_account_with_password_hash, mock_verify_password } = create_login_app(null);
+		find_account_with_password_hash.mockResolvedValueOnce(fake_account);
 		mock_verify_password.mockResolvedValueOnce(true);
 
 		const res = await login_request(app);

@@ -24,28 +24,42 @@ import { create_test_resolved_auth } from '#lib/testing/resolved_auth.ts';
 import { token_scope_full, token_scope_methods, type TokenScope } from '#lib/auth/token_scope.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { create_stub_db } from '#lib/testing/stubs.ts';
+import { Db } from '#lib/db/db.ts';
 import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
-const db = create_stub_db();
 
 const TEST_ACCOUNT_ID = '00000000-0000-4000-8000-00000000a001' as Uuid;
 
+/** The row `query_account_summary` reads for the test account. */
+const TEST_ACCOUNT_SUMMARY = {
+	id: TEST_ACCOUNT_ID,
+	username: 'alice',
+	email: 'alice@example.com',
+	email_verified: false,
+	created_at: '2025-01-01T00:00:00Z'
+};
+
+/**
+ * A stub `Db` holding the test account: an account read answers its summary
+ * row, every other read (the actor list) answers none — so the route answers
+ * account-only, as for an account with no actor to pick.
+ */
+const create_status_db = (): Db => {
+	const stub = create_stub_db();
+	return new Db({
+		client: {
+			query: async <T>(text: string) => ({
+				rows: (/\bFROM account\b/.test(text) ? [TEST_ACCOUNT_SUMMARY] : []) as Array<T>
+			})
+		},
+		transaction: (fn) => stub.transaction(fn)
+	});
+};
+
 /** Create a test request context for an authenticated user. */
 const create_test_ctx = (): RequestContext => ({
-	account: {
-		id: TEST_ACCOUNT_ID,
-		username: 'alice',
-		email: 'alice@example.com',
-		email_verified: false,
-		password_hash: 'hash',
-		created_at: '2025-01-01T00:00:00Z',
-		updated_at: '2025-01-01T00:00:00Z',
-		created_by: null,
-		updated_by: null,
-		deleted_at: null,
-		deleted_by: null
-	},
+	account: { id: TEST_ACCOUNT_ID, username: 'alice' },
 	actor: {
 		id: '00000000-0000-4000-8000-00000000b001' as Uuid,
 		account_id: TEST_ACCOUNT_ID,
@@ -86,7 +100,7 @@ const create_test_app = (
 			await next();
 		});
 	}
-	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, create_status_db(), {
 		inbound_budget: new InboundBytesBudget()
 	});
 	return app;
@@ -207,17 +221,10 @@ describe('account status authenticated', () => {
 		assert.strictEqual(body.account.created_at, '2025-01-01T00:00:00Z');
 	});
 
-	test('strips sensitive fields', async () => {
-		const spec = create_account_status_route_spec();
-		const ctx = create_test_ctx();
-		const app = create_test_app([spec], ctx);
-		const res = await app.request('/status');
-		const body = await res.json();
-		assert.strictEqual(body.account.password_hash, undefined);
-		assert.strictEqual(body.account.updated_at, undefined);
-		assert.strictEqual(body.account.created_by, undefined);
-		assert.strictEqual(body.account.updated_by, undefined);
-	});
+	// That the answer carries no hash or audit column is the summary read's
+	// projection, which a stub database can't show: `query_account_summary` is
+	// pinned in ./account_queries.db.test.ts, and the strict status body by
+	// `describe_standard_integration_tests` (`testing/integration.ts`).
 
 	test('does not include bootstrap_available', async () => {
 		const spec = create_account_status_route_spec({ bootstrap_status: { available: true } });

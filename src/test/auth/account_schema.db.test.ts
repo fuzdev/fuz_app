@@ -431,13 +431,12 @@ describe_db('auth schema', (get_db) => {
 });
 
 describe('to_session_account', () => {
-	test('strips sensitive and audit fields', () => {
+	test('strips the audit fields', () => {
 		const account: Account = {
 			id: 'abc' as Uuid,
 			username: 'alice',
 			email: 'alice@example.com',
 			email_verified: false,
-			password_hash: '$argon2id$secret',
 			created_at: '2024-01-01',
 			created_by: null,
 			updated_at: '2024-01-02',
@@ -453,7 +452,6 @@ describe('to_session_account', () => {
 			email_verified: false,
 			created_at: '2024-01-01'
 		});
-		assert.strictEqual('password_hash' in client, false);
 		assert.strictEqual('updated_at' in client, false);
 	});
 });

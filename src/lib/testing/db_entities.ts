@@ -26,6 +26,7 @@ import {
 import { query_create_role_grant } from '../auth/role_grant_queries.ts';
 import type { Account, Actor, CreateRoleGrantInput, RoleGrant } from '../auth/account_schema.ts';
 import type { Db } from '../db/db.ts';
+import { assert_username_not_email_shaped } from '../primitive_schemas.ts';
 
 /** The `{account, actor}` row pair returned by `create_test_account_with_actor`. */
 export interface TestAccountWithActor {
@@ -42,16 +43,18 @@ export interface TestAccountWithActor {
  * `create_test_account` helpers that had accumulated across the auth
  * test suite. The username is stored lowercased, as every production
  * creation path stores it and the `account_username_lowercase` CHECK
- * requires.
+ * requires; one holding `@` is refused (`assert_username_not_email_shaped`).
  */
 export const create_test_account_with_actor = async (
 	db: Db,
 	options: { username: string; password_hash?: string }
-): Promise<TestAccountWithActor> =>
-	query_create_account_with_actor(
+): Promise<TestAccountWithActor> => {
+	assert_username_not_email_shaped(options.username);
+	return query_create_account_with_actor(
 		{ db },
 		{ username: options.username.toLowerCase(), password_hash: options.password_hash ?? 'hash' }
 	);
+};
 
 /**
  * Materialize a `role_grant` directly via `query_create_role_grant`,

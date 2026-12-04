@@ -20,7 +20,10 @@ import {
 import {
 	to_admin_account,
 	type Account,
+	type AccountRow,
+	type AccountWithPasswordHash,
 	type Actor,
+	type SessionAccount,
 	type CreateAccountInput,
 	type AdminAccountEntryJson
 } from './account_schema.ts';
@@ -30,18 +33,16 @@ import { offer_pending_predicate, role_grant_active_sql } from './role_grant_sql
 
 /**
  * The full `account` column set, named explicitly so a row read fails loud
- * on schema drift.
- *
- * `SELECT *` silently omits a dropped column, which the login lookups then
- * misread: `query_account_by_username_or_email` filters its result with
- * `account.deleted_at === null`, so a missing `deleted_at` column reads back
- * as `undefined`, `undefined === null` is `false`, and *every* login resolves
- * to "not found" (401) — a silent, total auth outage instead of an error.
- * Selecting named columns turns that drift into a hard Postgres
- * `column "..." does not exist`. Mirrors the Rust side
+ * on schema drift — `SELECT *` silently omits a dropped column, which a read
+ * then misreads as `undefined`. Selecting named columns turns that drift into
+ * a hard Postgres `column "..." does not exist`. Mirrors the Rust side
  * (`fuz_auth/src/account_queries.rs`), which selects named columns and
- * decodes them positionally. Keep in sync with `Account` and the `account`
- * DDL in `auth/auth_ddl.ts`.
+ * decodes them positionally. Keep in sync with `Account` (the row less the
+ * hash), `AccountWithPasswordHash`, and the `account` DDL in
+ * `auth/auth_ddl.ts`.
+ *
+ * No read projects the whole set: `ACCOUNT_READ_COLUMNS` is the row less the
+ * hash, and the narrower projections below name their columns.
  */
 export const ACCOUNT_COLUMNS = [
 	'id',
@@ -55,7 +56,41 @@ export const ACCOUNT_COLUMNS = [
 	'updated_by',
 	'deleted_at',
 	'deleted_by'
-] as const satisfies ReadonlyArray<keyof Account>;
+] as const satisfies ReadonlyArray<keyof Account | keyof AccountWithPasswordHash>;
+
+/**
+ * `ACCOUNT_COLUMNS` less `password_hash` — what every read returning an
+ * `Account` projects, derived so the hash stays off it by construction.
+ */
+const ACCOUNT_READ_COLUMNS = omit_columns(ACCOUNT_COLUMNS, 'password_hash');
+
+/**
+ * The `AccountRow` projection — the identity pair a request context holds.
+ * Twin of the Rust `ACCOUNT_ROW_COLUMNS`.
+ */
+const ACCOUNT_ROW_COLUMNS = ['id', 'username'] as const satisfies ReadonlyArray<keyof AccountRow>;
+
+/**
+ * The `AccountWithPasswordHash` projection — the login lookup. Twin of the
+ * Rust `ACCOUNT_WITH_PASSWORD_HASH_COLUMNS`.
+ */
+const ACCOUNT_WITH_PASSWORD_HASH_COLUMNS = [
+	'id',
+	'username',
+	'password_hash'
+] as const satisfies ReadonlyArray<keyof AccountWithPasswordHash>;
+
+/**
+ * The `SessionAccount` projection — `/status` and `account_verify`. Twin of
+ * the Rust `ACCOUNT_SUMMARY_COLUMNS`.
+ */
+const ACCOUNT_SUMMARY_COLUMNS = [
+	'id',
+	'username',
+	'email',
+	'email_verified',
+	'created_at'
+] as const satisfies ReadonlyArray<keyof SessionAccount>;
 
 /**
  * The full `actor` column set — the same fail-loud discipline as
@@ -101,27 +136,51 @@ export const query_create_account = async (
 	const row = await deps.db.query_one<Account>(
 		`INSERT INTO account (username, password_hash, email)
 		 VALUES ($1, $2, $3)
-		 RETURNING ${columns_sql(ACCOUNT_COLUMNS, account_actor_expr)}`,
+		 RETURNING ${columns_sql(ACCOUNT_READ_COLUMNS, account_actor_expr)}`,
 		[input.username, input.password_hash, input.email ?? null]
 	);
 	return assert_row(row, 'INSERT INTO account');
 };
 
 /**
- * Find an **active** account by id (`deleted_at IS NULL`).
+ * Find an **active** account by id (`deleted_at IS NULL`), as its identity
+ * pair — the `AccountRow` a request context holds.
  *
  * This is the auth-resolution workhorse (every credential leg reads the
  * account through it) and the admin-target lookup, so it
  * deliberately excludes soft-deleted accounts: a tombstoned account must
  * not authenticate (`delete` = soft, `purge` = hard). Purge, which must operate on
- * soft-deleted rows too, uses `query_purge_account` directly.
+ * soft-deleted rows too, uses `query_purge_account` directly. Projects
+ * `id, username` only, so no handler holding a context account holds the
+ * password hash. Twin of the Rust `query_account_by_id`.
  */
 export const query_account_by_id = async (
 	deps: QueryDeps,
 	id: string
-): Promise<Account | undefined> => {
-	return deps.db.query_one<Account>(
-		`SELECT ${columns_sql(ACCOUNT_COLUMNS, account_actor_expr)} FROM account WHERE id = $1 AND deleted_at IS NULL`,
+): Promise<AccountRow | undefined> => {
+	return deps.db.query_one<AccountRow>(
+		`SELECT ${columns_sql(ACCOUNT_ROW_COLUMNS)} FROM account WHERE id = $1 AND deleted_at IS NULL`,
+		[id]
+	);
+};
+
+/**
+ * Load the client-safe summary of a live account (`deleted_at IS NULL`),
+ * for `/status` and `account_verify` — the `SessionAccount` fields, never the
+ * hash or the audit columns. A tombstoned account reads as gone, as a purged
+ * one does: both callers answer an account removed since its credential was
+ * read as the dead credential. Twin of the Rust `query_account_summary`.
+ *
+ * @param deps - query dependencies
+ * @param id - the account id
+ * @returns the summary, or `undefined` when the account is gone or tombstoned
+ */
+export const query_account_summary = async (
+	deps: QueryDeps,
+	id: string
+): Promise<SessionAccount | undefined> => {
+	return deps.db.query_one<SessionAccount>(
+		`SELECT ${columns_sql(ACCOUNT_SUMMARY_COLUMNS, account_actor_expr)} FROM account WHERE id = $1 AND deleted_at IS NULL`,
 		[id]
 	);
 };
@@ -134,7 +193,7 @@ export const query_account_by_username = async (
 	username: string
 ): Promise<Account | undefined> => {
 	return deps.db.query_one<Account>(
-		`SELECT ${columns_sql(ACCOUNT_COLUMNS, account_actor_expr)} FROM account WHERE LOWER(username) = LOWER($1)`,
+		`SELECT ${columns_sql(ACCOUNT_READ_COLUMNS, account_actor_expr)} FROM account WHERE LOWER(username) = LOWER($1)`,
 		[username]
 	);
 };
@@ -147,40 +206,42 @@ export const query_account_by_email = async (
 	email: string
 ): Promise<Account | undefined> => {
 	return deps.db.query_one<Account>(
-		`SELECT ${columns_sql(ACCOUNT_COLUMNS, account_actor_expr)} FROM account WHERE LOWER(email) = LOWER($1)`,
+		`SELECT ${columns_sql(ACCOUNT_READ_COLUMNS, account_actor_expr)} FROM account WHERE LOWER(email) = LOWER($1)`,
 		[email]
 	);
 };
 
 /**
- * Find an account by username or email.
+ * Find an **active** account by username **or** email (case-insensitive),
+ * with its password hash — the login lookup, the one account read that
+ * returns the hash, for a single login field accepting either identifier.
  *
- * If the input contains `@`, tries email lookup first then username.
- * Otherwise tries username first then email. This supports a single
- * login field that accepts either format.
+ * One `OR` query: the two value spaces are disjoint on `@` (the `Username`
+ * creation grammar forbids it, and an email always holds one), so at most one
+ * row matches either identifier and no lookup order can change the answer.
+ * The creation paths that bypass `Username` — `seed_dev_account` and the
+ * testing fixtures — refuse `@` (`assert_username_not_email_shaped`).
  *
- * Excludes soft-deleted accounts (`deleted_at IS NULL`) — this is the
- * login lookup, and a tombstoned account must not authenticate. The
- * underlying `query_account_by_username` / `query_account_by_email` stay
- * unfiltered because the invite-collision checks need to see soft-deleted
- * accounts (usernames/emails stay reserved after a soft-delete).
+ * Excludes soft-deleted accounts (`deleted_at IS NULL`): a tombstoned account
+ * must not authenticate. `query_account_by_username` / `query_account_by_email`
+ * stay unfiltered because the invite-collision checks need to see soft-deleted
+ * accounts (usernames and emails stay reserved after a soft-delete). Twin of
+ * the Rust `query_account_with_password_hash`.
  *
  * @param deps - query dependencies
- * @param input - username or email address
- * @returns the matching active account, or `undefined`
+ * @param username_or_email - username or email address
+ * @returns the matching active account's id, username and hash, or `undefined`
  */
-export const query_account_by_username_or_email = async (
+export const query_account_with_password_hash = async (
 	deps: QueryDeps,
-	input: string
-): Promise<Account | undefined> => {
-	const account = input.includes('@')
-		? ((await query_account_by_email(deps, input)) ??
-			(await query_account_by_username(deps, input)))
-		: ((await query_account_by_username(deps, input)) ??
-			(await query_account_by_email(deps, input)));
-	// Login must not resolve a soft-deleted account, but the bare
-	// username/email lookups stay unfiltered for invite-collision checks.
-	return account && account.deleted_at === null ? account : undefined;
+	username_or_email: string
+): Promise<AccountWithPasswordHash | undefined> => {
+	return deps.db.query_one<AccountWithPasswordHash>(
+		`SELECT ${columns_sql(ACCOUNT_WITH_PASSWORD_HASH_COLUMNS)} FROM account
+		 WHERE (LOWER(username) = LOWER($1) OR LOWER(email) = LOWER($1))
+		   AND deleted_at IS NULL`,
+		[username_or_email]
+	);
 };
 
 /**
@@ -194,8 +255,8 @@ export const query_account_by_username_or_email = async (
  * the second UPDATE matches zero rows; the route reads the boolean
  * return and surfaces 401 instead of pretending success.
  *
- * Pass the same hash the verify ran against — typically
- * `ctx.account.password_hash` from the request context.
+ * Pass the same hash the verify ran against — the password change reads it
+ * through its own session (`query_session_live_password_hash`).
  *
  * A tombstoned account matches nothing either: a delete can commit between
  * the authorization and the UPDATE, and a waiting UPDATE rereads the row the
@@ -986,11 +1047,11 @@ export const query_admin_account_list = async (
 	const account_query =
 		limit == null
 			? deps.db.query<Account>(
-					`SELECT ${columns_sql(ACCOUNT_COLUMNS, account_actor_expr)} FROM account ${where} ORDER BY account.created_at, account.username OFFSET $1`,
+					`SELECT ${columns_sql(ACCOUNT_READ_COLUMNS, account_actor_expr)} FROM account ${where} ORDER BY account.created_at, account.username OFFSET $1`,
 					[offset]
 				)
 			: deps.db.query<Account>(
-					`SELECT ${columns_sql(ACCOUNT_COLUMNS, account_actor_expr)} FROM account ${where} ORDER BY account.created_at, account.username LIMIT $1 OFFSET $2`,
+					`SELECT ${columns_sql(ACCOUNT_READ_COLUMNS, account_actor_expr)} FROM account ${where} ORDER BY account.created_at, account.username LIMIT $1 OFFSET $2`,
 					[limit, offset]
 				);
 	const accounts = await account_query;

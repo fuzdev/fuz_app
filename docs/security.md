@@ -167,6 +167,15 @@ and a huge memory cost would allocate whatever it asks. A change of the
 production cost adds the previous set to the check, or every stored hash stops
 verifying.
 
+**The hash stays in two reads.** Only the login lookup
+(`query_account_with_password_hash`) and the password change's read through
+its own session (`query_session_live_password_hash`) return a stored hash.
+Every other account read leaves it out — `Account` has no `password_hash` —
+and the account a request context holds (`RequestContext.account`, the
+`ResolvedAuth` row every credential leg reads) is `AccountRow`, `{id,
+username}` alone, on every transport, so no route or action handler holds a
+hash it could return, as on the Rust spine.
+
 ### Account Enumeration Prevention
 
 Both login failure paths — account not found and wrong password — return identical
@@ -1304,7 +1313,7 @@ differ. A regression test verifies the response is indistinguishable.
 
 **Ordering**: IP rate limit check runs first — blocked requests pay no DB or
 crypto cost. Per-account rate limit check runs **after** an indexed
-`account_by_username_or_email` lookup so the bucket can be keyed by canonical
+`query_account_with_password_hash` lookup so the bucket can be keyed by canonical
 `account.id`. Blocked requests therefore still pay one indexed DB lookup, but
 skip the expensive Argon2 verification. This is a deliberate tradeoff to close
 the username/email alternation bypass.

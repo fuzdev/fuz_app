@@ -104,6 +104,25 @@ export const Username = pipe(
 export type Username = Infer<typeof Username>;
 
 /**
+ * Refuse a username holding `@`, for a creation path that bypasses
+ * `Username` (a dev seeder, a test fixture). The login lookup
+ * (`query_account_with_password_hash`) matches username or email in one
+ * query, sound only while the two value spaces are disjoint on `@`: a
+ * username holding one could equal another account's email, and the lookup
+ * would match two rows.
+ *
+ * @param username - the username about to be stored
+ * @throws Error when `username` contains `@`
+ */
+export const assert_username_not_email_shaped = (username: string): void => {
+	if (username.includes('@')) {
+		throw new Error(
+			`username "${username}" contains "@" — a username must never match the email side of the login lookup`
+		);
+	}
+};
+
+/**
  * A username's canonical grammar, `USERNAME_REGEX` in lowercase: a lowercase
  * letter, then lowercase letters, digits, `_` or `-`, ending in a lowercase
  * letter or digit. What `Username` outputs, and what an `account` row holds

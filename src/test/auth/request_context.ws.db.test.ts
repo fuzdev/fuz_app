@@ -10,7 +10,6 @@ import { assert, test } from 'vitest';
 
 import { ROLE_ADMIN, ROLE_KEEPER } from '#lib/auth/role_schema.ts';
 import { query_create_account_with_actor, query_account_by_id } from '#lib/auth/account_queries.ts';
-import { to_session_account } from '#lib/auth/account_schema.ts';
 import { query_revoke_role_grant } from '#lib/auth/role_grant_offer_queries.ts';
 import {
 	query_create_role_grant,
@@ -149,7 +148,7 @@ describe_db('build_request_context', (get_db) => {
 		assert.strictEqual(ctx.role_grants[0]!.role, ROLE_ADMIN);
 	});
 
-	test('account contains password_hash — use to_session_account before client exposure', async () => {
+	test('the context account is the identity pair — no password_hash, no audit columns', async () => {
 		const db = get_db();
 		const deps = { db };
 		const { account, actor } = await query_create_account_with_actor(deps, {
@@ -158,20 +157,14 @@ describe_db('build_request_context', (get_db) => {
 		});
 		await query_create_role_grant(deps, { actor_id: actor.id, role: ROLE_ADMIN, granted_by: null });
 
-		const ctx = await build_request_context(deps, account, actor);
+		// the row every credential leg reads
+		const row = await query_account_by_id(deps, account.id);
+		assert.ok(row);
+		const ctx = await build_request_context(deps, row, actor);
 
-		// raw context includes password_hash (needed for internal operations)
-		assert.ok('password_hash' in ctx.account);
-
-		// to_session_account strips sensitive fields for client exposure
-		const safe = to_session_account(ctx.account);
-		assert.ok(!('password_hash' in safe), 'session account must not include password_hash');
-		assert.ok(!('updated_at' in safe), 'session account must not include updated_at');
-		assert.ok(!('updated_by' in safe), 'session account must not include updated_by');
-		assert.ok(!('created_by' in safe), 'session account must not include created_by');
-		// preserved fields
-		assert.strictEqual(safe.id, ctx.account.id);
-		assert.strictEqual(safe.username, ctx.account.username);
+		assert.deepStrictEqual(Object.keys(ctx.account).sort(), ['id', 'username']);
+		assert.strictEqual(ctx.account.id, account.id);
+		assert.strictEqual(ctx.account.username, 'ws_hash_check');
 	});
 
 	test('returns empty role_grants when account has no grants', async () => {

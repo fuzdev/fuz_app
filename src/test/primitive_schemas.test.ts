@@ -226,8 +226,8 @@ describe('UsernameProvided', () => {
 
 	test('admits email-shaped input (login allows username-or-email)', () => {
 		// `UsernameProvided` is the permissive login schema — `@` / `.` are
-		// allowed so `query_account_by_username_or_email` can route to either
-		// lookup. Canonical lowering applies uniformly.
+		// allowed so `query_account_with_password_hash` can match either
+		// column. Canonical lowering applies uniformly.
 		assert.strictEqual(provided('User@Example.com'), 'user@example.com');
 		assert.strictEqual(provided(' USER@EXAMPLE.com '), 'user@example.com');
 	});

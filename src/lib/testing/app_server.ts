@@ -21,7 +21,7 @@ import './assert_dev_env.ts';
 
 import { object } from '@fuzdev/fuz_schema/schema.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
-import type { Uuid } from '../primitive_schemas.ts';
+import { assert_username_not_email_shaped, type Uuid } from '../primitive_schemas.ts';
 
 import { DEFAULT_TEST_PASSWORD } from './test_credentials.ts';
 import { close_after_error } from './close_after_error.ts';
@@ -174,7 +174,8 @@ export interface TestAccountCredentials {
  * Creates an account with actor, grants roles, creates an API token,
  * creates a session, and signs a session cookie. The username is stored
  * lowercased, as every production creation path stores it, so the returned
- * `account.username` is the lowercase of `options.username`.
+ * `account.username` is the lowercase of `options.username`; one holding `@`
+ * is refused (`assert_username_not_email_shaped`).
  *
  * @mutates the underlying `options.db` — inserts rows into `account`, `actor`,
  *   `role_grant` (one per role), `api_token`, and `auth_session`.
@@ -193,6 +194,7 @@ export const create_test_account_with_credentials = async (
 		api_token_scope = token_scope_full()
 	} = options;
 
+	assert_username_not_email_shaped(username);
 	const deps = { db };
 	const password_hash = await password.hash_password(password_value);
 	// lowercase, as `Username` stores every name production creates, and as the

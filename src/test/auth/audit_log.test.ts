@@ -40,7 +40,7 @@ const log = new Logger('test', { level: 'off' });
 
 // --- Mock module-level query functions ---
 const {
-	mock_find_by_username_or_email,
+	mock_account_with_password_hash,
 	mock_update_password,
 	mock_session_create,
 	mock_session_enforce_limit,
@@ -58,7 +58,7 @@ const {
 	mock_audit_log_list_with_usernames,
 	mock_audit_log_list_role_grant_history
 } = vi.hoisted(() => ({
-	mock_find_by_username_or_email: vi.fn((..._args: Array<any>): Promise<any> =>
+	mock_account_with_password_hash: vi.fn((..._args: Array<any>): Promise<any> =>
 		Promise.resolve(undefined)
 	),
 	mock_update_password: vi.fn((..._args: Array<any>) => Promise.resolve(true)),
@@ -96,7 +96,7 @@ let audit_log_capture: RecordingAuditEmitter = create_recording_audit_emitter();
 let audit_log_calls: Array<AuditLogInput> = audit_log_capture.calls;
 
 vi.mock('#lib/auth/account_queries.ts', () => ({
-	query_account_by_username_or_email: mock_find_by_username_or_email,
+	query_account_with_password_hash: mock_account_with_password_hash,
 	query_update_account_password: mock_update_password,
 	query_account_lock_live: vi.fn(() => Promise.resolve(true)),
 	query_admin_account_list: vi.fn(() => Promise.resolve([])),
@@ -151,19 +151,11 @@ const session_cookie_name = '__Host-test_session';
 
 const db = create_stub_db();
 
-const fake_account = {
-	id: ACC_TEST,
-	username: 'testuser',
-	email: null,
-	email_verified: false,
-	password_hash: 'fake_hash',
-	created_at: '2025-01-01T00:00:00Z',
-	updated_at: '2025-01-01T00:00:00Z',
-	created_by: null,
-	updated_by: null,
-	deleted_at: null,
-	deleted_by: null
-};
+/** The context account — the identity pair a credential leg reads. */
+const fake_account = { id: ACC_TEST, username: 'testuser' };
+
+/** What the login lookup (`query_account_with_password_hash`) answers. */
+const fake_login_account = { ...fake_account, password_hash: 'fake_hash' };
 
 const fake_actor = {
 	id: ACT_TEST,
@@ -195,7 +187,7 @@ afterEach(() => {
 
 describe('account route audit logging', () => {
 	beforeEach(() => {
-		mock_find_by_username_or_email.mockImplementation(() => Promise.resolve(fake_account));
+		mock_account_with_password_hash.mockImplementation(() => Promise.resolve(fake_login_account));
 		mock_session_revoke_for_account.mockImplementation(() => Promise.resolve(true));
 		mock_session_revoke_all.mockImplementation(() => Promise.resolve(2));
 		// Refresh the alias to the fresh capture's internal array (the outer
@@ -210,7 +202,7 @@ describe('account route audit logging', () => {
 		login_ip_rate_limiter?: RateLimiter | null;
 	}): Hono => {
 		if (options?.find_account) {
-			mock_find_by_username_or_email.mockImplementation(options.find_account as any);
+			mock_account_with_password_hash.mockImplementation(options.find_account as any);
 		}
 		const verify_password = options?.verify_password ?? vi.fn(() => Promise.resolve(true));
 

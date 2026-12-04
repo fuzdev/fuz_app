@@ -41,7 +41,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import {
-	type Account,
+	type AccountRow,
 	type Actor,
 	is_role_grant_active,
 	type RoleGrant
@@ -94,7 +94,12 @@ import { read_json_body } from '../http/json_text.ts';
  * `actor_not_on_account` before reaching the handler.
  */
 export interface RequestContext {
-	account: Account;
+	/**
+	 * The account the credential resolved, as its identity pair — never the
+	 * password hash or the audit columns, on every transport. A handler that
+	 * answers more of the account reads it (`query_account_summary`).
+	 */
+	account: AccountRow;
 	actor: Actor | null;
 	role_grants: Array<RoleGrant>;
 }
@@ -473,7 +478,7 @@ export const token_scope_surface_denial = (c: Context, capability: string): Resp
  */
 export const get_public_account = (route: {
 	readonly credential: ResolvedAuth | null;
-}): Account | null => {
+}): AccountRow | null => {
 	const auth = route.credential;
 	if (auth === null) return null;
 	if (!token_scope_admits_non_rpc(resolved_auth_scope(auth)!)) return null;
@@ -654,7 +659,7 @@ export const refresh_role_grants = async (
  */
 export const build_request_context = async (
 	deps: QueryDeps,
-	account: Account,
+	account: AccountRow,
 	actor: Actor
 ): Promise<RequestActorContext> => {
 	const role_grants = await query_role_grant_find_active_for_actor(deps, actor.id);
@@ -742,7 +747,7 @@ export type AuthorizationResult =
  */
 export const apply_authorization_phase = async (
 	deps: QueryDeps,
-	account: Account | null,
+	account: AccountRow | null,
 	auth: RouteAuth,
 	acting_value: string | undefined
 ): Promise<AuthorizationResult> => {

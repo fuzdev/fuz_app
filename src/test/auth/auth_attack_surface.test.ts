@@ -58,16 +58,7 @@ const stub_db = create_stub_db();
 const create_test_ctx_with_role_grants = (roles: ReadonlyArray<string>): RequestContext => ({
 	account: {
 		id: 'acc_1' as Uuid,
-		username: 'alice',
-		password_hash: 'hash',
-		created_at: to_iso8601_seconds(new Date()),
-		updated_at: to_iso8601_seconds(new Date()),
-		created_by: null,
-		updated_by: null,
-		deleted_at: null,
-		deleted_by: null,
-		email: null,
-		email_verified: false
+		username: 'alice'
 	},
 	actor: {
 		id: 'act_1' as Uuid,

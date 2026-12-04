@@ -9,7 +9,7 @@ import './assert_dev_env.ts';
  */
 
 import { create_uuid } from '../primitive_schemas.ts';
-import type { Account } from '../auth/account_schema.ts';
+import type { AccountRow } from '../auth/account_schema.ts';
 import type { BuiltinCredentialType } from '../auth/credential_type_schema.ts';
 import type { ResolvedAuth } from '../auth/resolved_auth.ts';
 import { hash_session_token } from '../auth/session_queries.ts';
@@ -19,7 +19,7 @@ import { token_scope_full, type TokenScope } from '../auth/token_scope.ts';
 export interface TestResolvedAuthOptions {
 	credential_type: BuiltinCredentialType;
 	/** The account the credential resolved — the row the authorization phase builds on. */
-	account: Account;
+	account: AccountRow;
 	/**
 	 * The raw session token a `session` credential carries, hashed into its
 	 * `session_hash` the way the session leg hashes the cookie's. Default a

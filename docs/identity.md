@@ -116,7 +116,8 @@ refused. The endpoint list and each one's threat are in ./security.md
 §Credential-channel gating.
 
 Sessions reference accounts, not actors. Authentication middleware sets only
-account-grain identity (one `ResolvedAuth`, `get_resolved_auth`); the acting
+account-grain identity (one `ResolvedAuth`, `get_resolved_auth`, whose account
+is `AccountRow` — `{id, username}`, no hash or audit columns); the acting
 actor is resolved by the route-spec wrapper / RPC dispatcher's authorization
 phase against the validated `acting` value (or transparently when the account
 has a single actor). Account-grain operations (logout, password change,

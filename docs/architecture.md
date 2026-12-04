@@ -271,10 +271,12 @@ table to carry a const or a reasoned exemption. Every const twins a Rust
 `fuz_db::qualify_columns` / `omit_columns`, decodes it positionally with each
 index resolved by column name at compile time (`fuz_db::col!`), and pins it
 with the same registry shape (`tests/columns.rs` over
-`fuz_db::column_projection_mismatches`). The one twin difference is that Rust
-also reads deliberately narrow purpose rows (an `id, username` identity pair
-rather than the full account) through private per-shape lists checked as
-subsets of the table const. Consumers adding their own tables should follow
+`fuz_db::column_projection_mismatches`). Both spines also read deliberately
+narrow purpose rows — the `id, username` identity pair a request context
+holds, the login lookup's `id, username, password_hash`, the `SessionAccount`
+summary — through private per-shape lists; Rust checks each as a subset of the
+table const, TS types each against its row interface
+(`satisfies ReadonlyArray<keyof …>`). Consumers adding their own tables should follow
 the same shape on whichever spine they run.
 
 ## Bootstrap

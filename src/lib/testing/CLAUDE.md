@@ -56,7 +56,7 @@ casts — the factory brands internally. Exported as `TestAccountOverrides` /
 `TestActorOverrides` / `TestRoleGrantOverrides` / `TestAuditEventOverrides` /
 `TestValidatedApiTokenOverrides`.
 
-- `create_test_account(overrides?)` — `{id: 'acct-test', username: 'test_user', …}`
+- `create_test_account(overrides?)` — the `AccountRow` a context holds, `{id: 'acct-test', username: 'test_user'}`
 - `create_test_actor(overrides?)` — `{id: 'actor-test', account_id: 'acct-test', …}`
 - `create_test_role_grant(overrides?)` — `{id: 'role-grant-test', actor_id: 'actor-test', role: 'admin', scope_id: null, …}`
 - `create_test_context(role_grants?)` — `{account, actor, role_grants}`, no role grants by default; pass `[{role: 'admin'}]` for one role, `[{role: 'keeper'}, {role: 'admin'}]` for multi-role.

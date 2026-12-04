@@ -44,6 +44,7 @@ import {
 	query_role_grant_find_account_id_for_role
 } from '../auth/role_grant_queries.ts';
 import { BUILTIN_ROLES } from '../auth/role_schema.ts';
+import { assert_username_not_email_shaped } from '../primitive_schemas.ts';
 
 /**
  * Optional logger for setup helpers.
@@ -643,7 +644,8 @@ export const reset_database = async (
 export interface SeedDevAccountInput {
 	/**
 	 * Account username, stored lowercased, as the `account_username_lowercase`
-	 * CHECK requires. Its length and grammar (`Username`) are not checked.
+	 * CHECK requires. Its length and grammar (`Username`) are not checked, but
+	 * one holding `@` is refused (`assert_username_not_email_shaped`).
 	 */
 	username: string;
 	/** Account password, hashed as given — the password policy is bypassed. */
@@ -669,8 +671,8 @@ export interface SeedDevAccountDeps extends QueryDeps {
 /**
  * Seed a development test account, bypassing the username and password
  * policy: the username is stored lowercased, for the account and its actor's
- * `name`, its length and grammar unchecked, and the password is hashed as
- * given.
+ * `name`, its length and grammar unchecked but for `@`, which it refuses, and
+ * the password is hashed as given.
  *
  * Idempotent by username, compared case-insensitively — if an account with
  * the given username already exists, reuses it and only reconciles the
@@ -690,6 +692,7 @@ export interface SeedDevAccountDeps extends QueryDeps {
  * Intended for a dev setup task — do not call in production.
  *
  * @mutates database - inserts an account/actor pair when missing, grants any requested role role_grants, and flips `bootstrap_lock.bootstrapped`
+ * @throws Error if the username contains `@` (it could equal another account's email, which the login lookup matches too)
  * @throws Error if an existing account is found without an associated actor row
  */
 export const seed_dev_account = async (
@@ -698,6 +701,7 @@ export const seed_dev_account = async (
 	options?: { log?: SetupLogger }
 ): Promise<SeedDevAccountResult> => {
 	const log = options?.log ?? default_setup_logger;
+	assert_username_not_email_shaped(input.username);
 	const username = input.username.toLowerCase();
 
 	const { missing_roles, ...seeded } = await deps.db.transaction(async (tx) => {

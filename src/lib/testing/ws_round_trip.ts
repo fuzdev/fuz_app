@@ -389,16 +389,7 @@ const build_multi_role_request_context = (
 	return {
 		account: {
 			id: account_id,
-			username: 'ws-test',
-			email: null,
-			email_verified: false,
-			password_hash: '',
-			created_at: now,
-			created_by: null,
-			updated_at: now,
-			updated_by: null,
-			deleted_at: null,
-			deleted_by: null
+			username: 'ws-test'
 		},
 		actor: {
 			id: actor_id,

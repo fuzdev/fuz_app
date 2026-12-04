@@ -305,8 +305,16 @@ export type HandlerForSpec<TSpec extends RequestResponseActionSpec> = HandlerFor
  * });
  *
  * // account-grain spec → ctx.auth: RequestContext (actor: null)
- * rpc_action(account_verify_action_spec, (_input, ctx) => {
- *   return to_session_account(ctx.auth.account); // no narrowing needed
+ * rpc_action(account_verify_action_spec, async (_input, ctx) => {
+ *   // no narrowing needed; the context account is `{id, username}`, so the
+ *   // answer's other fields are read
+ *   const account = await query_account_summary(ctx, ctx.auth.account.id);
+ *   if (!account) {
+ *     throw jsonrpc_errors.unauthenticated('unauthenticated', {
+ *       reason: ERROR_AUTHENTICATION_REQUIRED
+ *     });
+ *   }
+ *   return account;
  * });
  * ```
  */

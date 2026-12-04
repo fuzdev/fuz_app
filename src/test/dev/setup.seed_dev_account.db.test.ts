@@ -4,12 +4,14 @@
  * `account_username_lowercase` CHECK requires, and a rerun in another case
  * reuses that account; the seed flips `bootstrap_lock` in the transaction
  * that writes the account, so an account never exists beside an open
- * bootstrap window.
+ * bootstrap window; a username holding `@` is refused before any write, since
+ * it could equal another account's email in the login lookup.
  *
  * @module
  */
 
 import { assert, test } from 'vitest';
+import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
 import { query_actors_by_account } from '#lib/auth/account_queries.ts';
 import { seed_dev_account, type SetupLogger } from '#lib/dev/setup.ts';
@@ -63,6 +65,23 @@ describe_db(
 			assert.strictEqual(again.created, false);
 			assert.strictEqual(again.account_id, seeded.account_id);
 			assert.strictEqual(again.actor_id, seeded.actor_id);
+		});
+
+		test('refuses a username holding @, writing nothing', async () => {
+			const db = get_db();
+			const deps = { db, hash_password: async (password: string) => `hash:${password}` };
+			// the email of another account, which the login lookup matches too
+			await db.query(
+				"INSERT INTO account (username, password_hash, email) VALUES ('mail_holder', 'h', 'dev@example.com')"
+			);
+			const err = await assert_rejects(() =>
+				seed_dev_account(deps, { username: 'Dev@Example.com', password: 'pw' }, { log: silent_log })
+			);
+			assert.include(err.message, 'contains "@"');
+			const rows = await db.query<{ username: string }>(
+				"SELECT username FROM account WHERE username LIKE '%@%'"
+			);
+			assert.deepEqual(rows, []);
 		});
 
 		const read_lock = async (db: ReturnType<typeof get_db>): Promise<boolean> => {

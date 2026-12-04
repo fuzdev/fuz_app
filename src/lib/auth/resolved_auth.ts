@@ -19,7 +19,7 @@ import type { Context } from 'hono';
 import type { QueryDeps } from '../db/query_deps.ts';
 import { RESOLVED_AUTH_KEY } from '../hono_context.ts';
 import { query_account_by_id, query_active_actors_by_account } from './account_queries.ts';
-import type { Account, SessionId } from './account_schema.ts';
+import type { AccountRow, SessionId } from './account_schema.ts';
 import { query_api_token_live_account } from './api_token_queries.ts';
 import {
 	has_any_scoped_role,
@@ -33,7 +33,8 @@ import { token_scope_full, type TokenScope } from './token_scope.ts';
 interface ResolvedAuthBase {
 	/**
 	 * The authenticated account, as the credential leg read it — live, not
-	 * tombstoned. The authorization phase builds its request context on this
+	 * tombstoned, and only its identity pair (`AccountRow`), so no handler
+	 * reading it holds the password hash. The authorization phase builds its request context on this
 	 * row rather than reading the account again, so a request reads its account
 	 * once, and an account removed after the leg is no torn read. On a
 	 * long-lived connection it is the row read at the upgrade: a revocation
@@ -41,7 +42,7 @@ interface ResolvedAuthBase {
 	 * revocation the same way. The twin of the Rust spine's
 	 * `ResolvedAuth::account`.
 	 */
-	readonly account: Account;
+	readonly account: AccountRow;
 	/**
 	 * When the credential stops authenticating, as a monotonic
 	 * `performance.now()` timestamp — the moment a long-lived connection opened

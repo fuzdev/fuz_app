@@ -99,6 +99,16 @@ interface TestBootstrapDeps extends BootstrapAccountDeps {
 	db: Db;
 }
 
+/** The stored hash — no account read but the login lookup returns it. */
+const read_password_hash = async (db: Db, id: string): Promise<string> => {
+	const row = await db.query_one<{ password_hash: string }>(
+		'SELECT password_hash FROM account WHERE id = $1',
+		[id]
+	);
+	assert.ok(row);
+	return row.password_hash;
+};
+
 const create_deps = (
 	db: Db,
 	overrides: {
@@ -199,8 +209,9 @@ describe_db(
 			assert.strictEqual(result.ok, true);
 			if (!result.ok) return;
 
-			assert.notStrictEqual(result.account.password_hash, 'my_password_1234');
-			assert.ok(result.account.password_hash.startsWith('stub_hash_'));
+			const stored = await read_password_hash(db, result.account.id);
+			assert.notStrictEqual(stored, 'my_password_1234');
+			assert.ok(stored.startsWith('stub_hash_'));
 		});
 
 		test('password is hashed with argon2 when using argon2_password_deps', async () => {
@@ -213,7 +224,7 @@ describe_db(
 			assert.strictEqual(result.ok, true);
 			if (!result.ok) return;
 
-			assert.ok(result.account.password_hash.startsWith('$argon2id$'));
+			assert.ok((await read_password_hash(db, result.account.id)).startsWith('$argon2id$'));
 		});
 
 		test('burns the token file on success', async () => {

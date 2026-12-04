@@ -139,10 +139,11 @@ export const token_scope_admits_method = (scope: TokenScope, method: string): bo
  * shorthand. See `docs/security.md` §Token scoping.
  *
  * A method-name allowlist alone would have been a false promise: the db-admin
- * browser serves paginated rows of any `public` table (including
- * `account.password_hash`, `auth_session`, and `api_token`) plus row `DELETE`,
- * gated on a global role a bearer credential satisfies. A token whose UI badge
- * read "scoped to `cell_get`" could still delete an account row.
+ * browser serves paginated rows of every table its deployment allowlists (the
+ * credential tables never among them, `NON_BROWSABLE_TABLES`) plus row
+ * `DELETE`, gated on a global role a bearer credential satisfies. A token
+ * whose UI badge read "scoped to `cell_get`" could still read and delete those
+ * rows.
  *
  * The predicate is all-or-nothing: no per-surface vocabulary decides anything,
  * so it fits in one sentence a user can hold — *a scoped token is RPC-only*.

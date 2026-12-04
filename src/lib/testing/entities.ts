@@ -1,7 +1,7 @@
 import './assert_dev_env.ts';
 
 /**
- * Shared test entity factories for `Account`, `Actor`, `RoleGrant`, `AuditLogEvent`,
+ * Shared test entity factories for `AccountRow`, `Actor`, `RoleGrant`, `AuditLogEvent`,
  * `RequestContext`, and API tokens.
  *
  * Override types widen branded `Uuid` fields to `string` so tests can pass
@@ -15,34 +15,26 @@ import './assert_dev_env.ts';
 
 import type { Uuid } from '../primitive_schemas.ts';
 
-import type { Account, Actor, RoleGrant } from '../auth/account_schema.ts';
+import type { AccountRow, Actor, RoleGrant } from '../auth/account_schema.ts';
 import type { AuditLogEvent } from '../auth/audit_log_schema.ts';
 import type { RequestActorContext } from '../auth/request_context.ts';
 import { API_TOKEN_BODY_LENGTH, API_TOKEN_PREFIX } from '../auth/api_token.ts';
 import type { ValidatedApiToken } from '../auth/api_token_queries.ts';
 import { token_scope_full } from '../auth/token_scope.ts';
 
-/** Override type for `create_test_account` — id-like fields accept plain `string`. */
-export type TestAccountOverrides = Partial<Omit<Account, 'id' | 'created_by' | 'updated_by'>> & {
+/** Override type for `create_test_account` — the id accepts a plain `string`. */
+export type TestAccountOverrides = Partial<Omit<AccountRow, 'id'>> & {
 	id?: string;
-	created_by?: string | null;
-	updated_by?: string | null;
 };
 
-/** Create a test `Account` with sensible defaults. */
-export const create_test_account = (overrides?: TestAccountOverrides): Account => ({
+/**
+ * Create a test `AccountRow` — the account a request context holds — with
+ * sensible defaults.
+ */
+export const create_test_account = (overrides?: TestAccountOverrides): AccountRow => ({
 	id: 'acct-test' as Uuid,
 	username: 'test_user',
-	email: null,
-	email_verified: false,
-	password_hash: 'hash',
-	created_at: '2024-01-01T00:00:00Z',
-	created_by: null,
-	updated_at: '2024-01-01T00:00:00Z',
-	updated_by: null,
-	deleted_at: null,
-	deleted_by: null,
-	...(overrides as Partial<Account>)
+	...(overrides as Partial<AccountRow>)
 });
 
 /** Override type for `create_test_actor` — id-like fields accept plain `string`. */

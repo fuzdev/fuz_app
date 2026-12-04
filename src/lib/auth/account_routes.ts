@@ -21,7 +21,7 @@
  */
 
 import { format_session_clear_cookie, sign_session_cookie } from './session_cookie.ts';
-import { RoleGrantSummaryJson, to_session_account } from './account_schema.ts';
+import type { RoleGrantSummaryJson } from './account_schema.ts';
 import {
 	account_status_route_shape,
 	create_account_route_shapes,
@@ -35,9 +35,9 @@ import {
 	query_session_revoke_by_hash_unscoped
 } from './session_queries.ts';
 import {
-	query_account_by_id,
-	query_account_by_username_or_email,
 	query_account_lock_live,
+	query_account_summary,
+	query_account_with_password_hash,
 	query_account_lock_verified,
 	query_update_account_password
 } from './account_queries.ts';
@@ -110,27 +110,6 @@ export const create_account_status_route_spec = (options?: AccountStatusOptions)
 			// a narrowed token is the anonymous caller here, never a refusal
 			const account_id = get_public_account(route)?.id;
 			if (!account_id) return fail_anonymous();
-			// Honor a pre-populated request context. The dispatcher's authorization
-			// phase doesn't run for `auth: 'none'` routes, but a caller (test
-			// harness, or future middleware) may still populate the context — use
-			// it directly to avoid redundant lookups.
-			const existing = route.auth;
-			if (existing && existing.account.id === account_id) {
-				const role_grants: Array<RoleGrantSummaryJson> = existing.role_grants.map((p) => ({
-					id: p.id,
-					role: p.role,
-					scope_kind: p.scope_kind,
-					scope_id: p.scope_id,
-					created_at: p.created_at,
-					expires_at: p.expires_at,
-					granted_by: p.granted_by
-				}));
-				return route_ok({
-					account: to_session_account(existing.account),
-					actor: existing.actor ? { id: existing.actor.id, name: existing.actor.name } : null,
-					role_grants
-				});
-			}
 			// Resolve actor + role_grants when the caller is unambiguous (single-actor
 			// account, or supplied `?acting=<uuid>`). On multi-actor accounts
 			// without `acting`, fall back to account-only so the frontend can
@@ -143,17 +122,22 @@ export const create_account_status_route_spec = (options?: AccountStatusOptions)
 			if (!route.query_pairs.ok) return route_fail(REST_INVALID_QUERY_PARAMS);
 			const acting_raw = query_first(route.query_pairs.value, 'acting');
 			const acting = parse_acting(acting_raw);
-			// The account read again for the answer, live (`deleted_at IS NULL`),
-			// as the Rust twin's summary read is: one deleted or purged since the
-			// credential leg is the anonymous caller.
-			const account = await query_account_by_id(route, account_id);
+			// The account's summary read for the answer, live (`deleted_at IS
+			// NULL`), as the Rust twin's is: one deleted or purged since the
+			// credential leg is the anonymous caller. The credential's own row is
+			// the identity pair alone, never the answer's fields.
+			const account = await query_account_summary(route, account_id);
 			if (!account) return fail_anonymous();
 			const acting_result =
 				acting_raw !== undefined && acting === undefined
 					? null
 					: await resolve_acting_actor(route, account.id, acting);
 			if (acting_result?.ok) {
-				const ctx = await build_request_context(route, account, acting_result.actor);
+				const ctx = await build_request_context(
+					route,
+					{ id: account.id, username: account.username },
+					acting_result.actor
+				);
 				const role_grants: Array<RoleGrantSummaryJson> = ctx.role_grants.map((p) => ({
 					id: p.id,
 					role: p.role,
@@ -164,13 +148,13 @@ export const create_account_status_route_spec = (options?: AccountStatusOptions)
 					granted_by: p.granted_by
 				}));
 				return route_ok({
-					account: to_session_account(ctx.account),
+					account,
 					actor: { id: ctx.actor.id, name: ctx.actor.name },
 					role_grants
 				});
 			}
 			return route_ok({
-				account: to_session_account(account),
+				account,
 				actor: null,
 				role_grants: []
 			});
@@ -381,7 +365,7 @@ export const create_account_route_specs = (
 				// DB lookup first so we can key the per-account rate limit by a canonical value
 				// (account.id) rather than the submitted identifier. Otherwise an attacker could
 				// alternate between username and email to double the per-account bucket.
-				const account = await query_account_by_username_or_email(route, username);
+				const account = await query_account_with_password_hash(route, username);
 				const account_rate_key = account
 					? login_account_rate_key(account.id)
 					: login_name_rate_key(username);

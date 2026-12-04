@@ -2,7 +2,8 @@
  * Auth entity types and client-safe schemas.
  *
  * Defines the runtime types for the fuz identity system:
- * `Account`, `Actor`, `RoleGrant`, `AuthSession`, and `ApiToken`.
+ * `Account`, `AccountRow`, `AccountWithPasswordHash`, `Actor`, `RoleGrant`,
+ * `AuthSession`, and `ApiToken`.
  *
  * Identifier primitives (`Username`, `UsernameProvided`, `Email`) and the
  * request-contract primitive `ActingActor` live in `primitive_schemas.ts` —
@@ -45,13 +46,18 @@ import { is_iso8601_seconds_live } from '../timestamp.ts';
 
 // Types
 
-/** Account — authentication identity. You log in as an account. */
+/**
+ * Account — authentication identity. You log in as an account.
+ *
+ * The row without `password_hash`: no account read returns the hash but
+ * the login lookup (`AccountWithPasswordHash`), so a handler holding an
+ * account has none to leak.
+ */
 export interface Account {
 	id: Uuid;
 	username: Username;
 	email: Email | null;
 	email_verified: boolean;
-	password_hash: string;
 	created_at: string;
 	created_by: Uuid | null;
 	updated_at: string;
@@ -71,7 +77,32 @@ export interface Account {
 	deleted_by: Uuid | null;
 }
 
-/** Account without sensitive fields, scoped to the authenticated user's own session. */
+/**
+ * The account a request context holds — the identity pair, no more, so a
+ * handler reading `ctx.auth.account` holds no secret and no audit column.
+ * What `query_account_by_id` reads, and every credential leg through it.
+ * Twin of the Rust `fuz_auth::AccountRow`.
+ */
+export interface AccountRow {
+	id: Uuid;
+	username: Username;
+}
+
+/**
+ * The login lookup's row — the one account read that carries the
+ * password hash (`query_account_with_password_hash`). Twin of the Rust
+ * `fuz_auth::AccountWithPasswordHash`.
+ */
+export interface AccountWithPasswordHash {
+	id: Uuid;
+	username: Username;
+	password_hash: string;
+}
+
+/**
+ * Account without sensitive fields, scoped to the authenticated user's own
+ * session. What `query_account_summary` reads.
+ */
 export interface SessionAccount {
 	id: Uuid;
 	username: Username;

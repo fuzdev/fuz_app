@@ -36,10 +36,8 @@ import '../assert_dev_env.ts';
  *   distinct, non-existent username → 401 on every backend.
  *
  * **Username-or-email login lookup:** the login identifier resolves against
- * **username or email** — TS `query_account_by_username_or_email`, Rust the
- * converged `query_account_with_password_hash` OR-lookup (this was the
- * divergence the suite closed: the Rust spine previously matched username
- * only). An account created with an email logs in via that email,
+ * **username or email** — `query_account_with_password_hash`'s `OR` lookup on
+ * both spines. An account created with an email logs in via that email,
  * case-insensitively (`Email` stores the original case; folding rides the
  * `LOWER(email) = LOWER($1)` lookup), and username login keeps working when an
  * email is present. A non-existent email → 401.
@@ -516,12 +514,10 @@ export const describe_identity_parity_cross_tests = (
 	});
 
 	describe('username-or-email login parity', () => {
-		// The login identifier matches against **username or email** (TS
-		// `query_account_by_username_or_email`, Rust the converged
-		// `query_account_with_password_hash` OR-lookup). An account that carries
-		// an email logs in via that email, case-insensitively, on every backend —
-		// the property that was unpinned (and divergent: the Rust spine matched
-		// username only) until this suite. Email is stored with its original case
+		// The login identifier matches against **username or email**
+		// (`query_account_with_password_hash`'s `OR` lookup on both spines). An
+		// account that carries an email logs in via that email,
+		// case-insensitively, on every backend. Email is stored with its original case
 		// (`Email` does not lowercase), so case folding rides entirely on the
 		// `LOWER(email) = LOWER($1)` lookup, exercised by the mixed-case cases.
 

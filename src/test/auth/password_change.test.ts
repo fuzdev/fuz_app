@@ -61,7 +61,7 @@ const { mock_update_password, mock_revoke_all, mock_revoke_all_tokens } = vi.hoi
 }));
 
 vi.mock('#lib/auth/account_queries.ts', () => ({
-	query_account_by_username_or_email: vi.fn(),
+	query_account_with_password_hash: vi.fn(),
 	query_update_account_password: mock_update_password,
 	query_account_lock_live: vi.fn(() => Promise.resolve(true)),
 	query_account_by_id: vi.fn(),
@@ -76,7 +76,7 @@ vi.mock('#lib/auth/session_queries.ts', async (importOriginal) => {
 		query_create_session: vi.fn(() => Promise.resolve()),
 		query_session_enforce_limit: vi.fn(() => Promise.resolve([])),
 		query_session_revoke_all_for_account: mock_revoke_all,
-		// the hash the session lives under — `fake_account`'s
+		// the hash the session lives under — `fake_account`'s stored hash
 		query_session_live_password_hash: vi.fn(() => Promise.resolve('fake_hash')),
 		query_session_is_live: vi.fn(() => Promise.resolve(true))
 	};
@@ -120,19 +120,8 @@ const db = new Db({
 	}
 });
 
-const fake_account = {
-	id: 'acc_test' as Uuid,
-	username: 'testuser',
-	email: null,
-	email_verified: false,
-	password_hash: 'fake_hash',
-	created_at: '2025-01-01T00:00:00Z',
-	updated_at: '2025-01-01T00:00:00Z',
-	created_by: null,
-	updated_by: null,
-	deleted_at: null,
-	deleted_by: null
-};
+/** The context account — the identity pair a credential leg reads. */
+const fake_account = { id: 'acc_test' as Uuid, username: 'testuser' };
 
 const fake_actor = {
 	id: 'act_test' as Uuid,
