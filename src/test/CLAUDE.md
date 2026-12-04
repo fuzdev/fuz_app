@@ -452,6 +452,9 @@ differential weekly (and by hand) on the latest Bun release and gates nothing.
 The Rust-backed projects run locally; the fuz repo's nightly `cross-contract`
 workflow also runs `cross_backend_rust_spine_stub`, `cross_backend_parity`,
 `cross_backend_security` and `cross_backend_timing` against this repo's `main`.
+Nothing runs them on a push, so a release needs a green `cross-contract` run at
+fuz's and fuz_app's current `main` (its summary names the commits it tested;
+dispatch one by hand when stale).
 `cross_backend_swap` and `cross_backend_both_live` run locally only.
 
 The TS binary + the reusable test-server core/adapters it's built on live in
