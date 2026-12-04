@@ -321,8 +321,6 @@ describe('create_app_server', () => {
 		};
 		const daemon_token_state: DaemonTokenState = {
 			current_token: generate_daemon_token(),
-			previous_token: null,
-			rotated_at: new Date(),
 			keeper_account_id: null
 		};
 		const server = await create_app_server(
@@ -345,8 +343,6 @@ describe('create_app_server', () => {
 	test('assembly resolves the keeper of a daemon-token state that has none', async () => {
 		const daemon_token_state: DaemonTokenState = {
 			current_token: generate_daemon_token(),
-			previous_token: null,
-			rotated_at: new Date(),
 			keeper_account_id: null
 		};
 		const config = await create_config({

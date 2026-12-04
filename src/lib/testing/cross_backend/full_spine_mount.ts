@@ -299,8 +299,6 @@ export const build_full_spine_mount = (
  */
 const RESOLUTION_ONLY_DAEMON_TOKEN_STATE: DaemonTokenState = {
 	current_token: 'resolution_only',
-	previous_token: null,
-	rotated_at: new Date(0),
 	keeper_account_id: null
 };
 

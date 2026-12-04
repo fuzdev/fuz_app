@@ -74,7 +74,7 @@ export const resolve_keeper_account_id = async (deps: QueryDeps): Promise<string
  *   never carry an `Origin` in production, so a header-bearing request is not
  *   a legitimate daemon caller. Silent on the wire (anti-enumeration), logged
  *   at debug as on the Rust spine.
- * - Header present + invalid value (not the current/previous token): soft-fail
+ * - Header present + invalid value (not the current token): soft-fail
  *   discard (pass through, not 401) — same downstream behavior.
  * - Header present + valid + `keeper_account_id` null (pre-bootstrap — the
  *   keeper is resolved at assembly and set by the bootstrap route after its
@@ -136,7 +136,7 @@ export const create_daemon_token_middleware = (
 			return;
 		}
 
-		// Well-formed but not the current/previous token — soft-fail discard, not
+		// Well-formed but not the current token — soft-fail discard, not
 		// a 401, for the same reason: no downgrade, falls through to downstream
 		// `credential_type_required` (matching the Rust spine's `None`).
 		if (!validate_daemon_token(token_header, state)) {

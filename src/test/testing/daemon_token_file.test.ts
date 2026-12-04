@@ -44,7 +44,6 @@ test('writes the token at mode 0600 under a created directory, matching the stat
 	const content = await readFile(token_path, 'utf8');
 	assert.deepEqual(JSON.parse(content), { token: file.state.current_token });
 	assert.strictEqual((await stat(token_path)).mode & 0o777, 0o600);
-	assert.isNull(file.state.previous_token);
 	// no keeper in the stub database
 	assert.isNull(file.state.keeper_account_id);
 	await file.stop();

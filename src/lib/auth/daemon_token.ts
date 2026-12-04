@@ -45,12 +45,8 @@ export const DAEMON_TOKEN_HEADER = 'X-Daemon-Token';
  * operation. Created at server startup, passed to the middleware factory.
  */
 export interface DaemonTokenState {
-	/** Current valid token. */
+	/** The one valid token, static for the process's life. */
 	current_token: string;
-	/** Always `null` from the test-only producer; kept for the validator's shape. */
-	previous_token: string | null;
-	/** When the token was minted. */
-	rotated_at: Date;
 	/**
 	 * The account ID of the keeper: resolved by `create_app_server` at
 	 * assembly when null (`resolve_keeper_account_id`), set by the bootstrap
@@ -71,8 +67,8 @@ export const generate_daemon_token = (): string => {
 /**
  * Validate a daemon token against the current state.
  *
- * Accepts both the current and previous token (2-token race window).
- * Uses timing-safe comparison.
+ * Accepts only `state.current_token` — one token per process, no rotation
+ * window. Uses timing-safe comparison.
  *
  * @param provided - the token from the `X-Daemon-Token` header
  * @param state - the daemon token state
@@ -81,17 +77,5 @@ export const generate_daemon_token = (): string => {
 export const validate_daemon_token = (provided: string, state: DaemonTokenState): boolean => {
 	const provided_buf = Buffer.from(provided);
 	const current_buf = Buffer.from(state.current_token);
-	if (provided_buf.length === current_buf.length && timingSafeEqual(provided_buf, current_buf)) {
-		return true;
-	}
-	if (state.previous_token !== null) {
-		const previous_buf = Buffer.from(state.previous_token);
-		if (
-			provided_buf.length === previous_buf.length &&
-			timingSafeEqual(provided_buf, previous_buf)
-		) {
-			return true;
-		}
-	}
-	return false;
+	return provided_buf.length === current_buf.length && timingSafeEqual(provided_buf, current_buf);
 };

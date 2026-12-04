@@ -37,8 +37,6 @@ const spine_manifest = async (): Promise<ActionManifest> => {
 		login_account_rate_limiter: null,
 		daemon_token_state: {
 			current_token: 'stub',
-			previous_token: null,
-			rotated_at: new Date(0),
 			keeper_account_id: null
 		}
 	});

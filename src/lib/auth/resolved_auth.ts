@@ -160,7 +160,7 @@ export const get_resolved_auth = (c: Context): ResolvedAuth | null =>
  * - **API token** — the `api_token` row still exists, is unexpired, and
  *   belongs to the resolved account (by id; the raw token is not kept).
  * - **Daemon token** — nothing of its own. The token has no row, and no
- *   revocation event: rotation closes no connection, so there is no close an
+ *   revocation event: nothing closes its connections, so there is no close an
  *   opening connection could have missed. Its keeper account is still
  *   re-read.
  * - **Every credential** — the account row still exists and is not

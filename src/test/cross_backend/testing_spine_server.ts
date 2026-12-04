@@ -104,7 +104,7 @@ export interface BuildSpineAppOptions {
 	/** Extract the raw TCP connection IP from a Hono context (adapter-specific). */
 	readonly get_connection_ip: (c: Context) => string | undefined;
 	/**
-	 * Path where daemon-token rotation writes the deterministic token. The
+	 * Path where the daemon-token producer writes the deterministic token. The
 	 * cross-process harness reads it after the health probe, so it must equal
 	 * `BackendConfig.bootstrap.daemon_token_path` (`{root}/run/daemon_token`).
 	 */
@@ -316,7 +316,7 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 	const facts_dir = join(dirname(dirname(daemon_token_path)), 'facts');
 
 	// Ensure the daemon-token dir exists — `spawn_backend` creates the
-	// bootstrap token's own directory but not the `run/` subdir the rotation
+	// bootstrap token's own directory but not the `run/` subdir the daemon-token
 	// writer lands the token in.
 	await runtime.mkdir(dirname(daemon_token_path), { recursive: true });
 

@@ -62,8 +62,6 @@ vi.mock('#lib/auth/role_grant_queries.ts', () => ({
 
 const create_state = (overrides: Partial<DaemonTokenState> = {}): DaemonTokenState => ({
 	current_token: generate_daemon_token(),
-	previous_token: null,
-	rotated_at: new Date(),
 	keeper_account_id: 'acct-keeper',
 	...overrides
 });
@@ -192,20 +190,8 @@ describe('validate_daemon_token', () => {
 		assert.strictEqual(validate_daemon_token(state.current_token, state), true);
 	});
 
-	test('accepts previous token', () => {
-		const previous = generate_daemon_token();
-		const state = create_state({ previous_token: previous });
-		assert.strictEqual(validate_daemon_token(previous, state), true);
-	});
-
 	test('rejects unknown token', () => {
 		const state = create_state();
-		const other = generate_daemon_token();
-		assert.strictEqual(validate_daemon_token(other, state), false);
-	});
-
-	test('rejects when previous_token is null and token does not match current', () => {
-		const state = create_state({ previous_token: null });
 		const other = generate_daemon_token();
 		assert.strictEqual(validate_daemon_token(other, state), false);
 	});
@@ -213,6 +199,13 @@ describe('validate_daemon_token', () => {
 	test('rejects empty string', () => {
 		const state = create_state();
 		assert.strictEqual(validate_daemon_token('', state), false);
+	});
+
+	test('rejects token differing by one character from current', () => {
+		const state = create_state();
+		const chars = state.current_token.split('');
+		chars[0] = chars[0] === 'A' ? 'B' : 'A';
+		assert.strictEqual(validate_daemon_token(chars.join(''), state), false);
 	});
 });
 
@@ -314,21 +307,6 @@ describe('create_daemon_token_middleware', () => {
 			null,
 			'no credential — the keeper row is what it resolves to'
 		);
-	});
-
-	test('valid previous token sets account_id and credential_type', async () => {
-		const previous = generate_daemon_token();
-		const state = create_state({ previous_token: previous });
-		const app = create_daemon_app(state);
-
-		const res = await app.request('/test', {
-			headers: { [DAEMON_TOKEN_HEADER]: previous }
-		});
-		assert.strictEqual(res.status, 200);
-		const body = await res.json();
-		assert.ok(body.context);
-		assert.strictEqual(body.context.account_id, 'acct-keeper');
-		assert.strictEqual(body.credential_type, 'daemon_token');
 	});
 
 	test('invalid token value soft-fails (pass-through, no context)', async () => {
@@ -552,155 +530,5 @@ describe('browser-context discard', () => {
 		assert.strictEqual(body.context.account_id, 'acct-keeper');
 		assert.strictEqual(body.credential_type, 'daemon_token');
 		assert.deepStrictEqual(debug_lines, []);
-	});
-});
-
-describe('daemon token rotation lifecycle', () => {
-	test('after one rotation, previous token is still accepted', () => {
-		const initial_token = generate_daemon_token();
-		const state: DaemonTokenState = {
-			current_token: initial_token,
-			previous_token: null,
-			rotated_at: new Date(),
-			keeper_account_id: 'acct-keeper'
-		};
-
-		// simulate one rotation
-		const new_token = generate_daemon_token();
-		state.previous_token = state.current_token;
-		state.current_token = new_token;
-		state.rotated_at = new Date();
-
-		assert.strictEqual(validate_daemon_token(initial_token, state), true);
-		assert.strictEqual(validate_daemon_token(new_token, state), true);
-	});
-
-	test('after two rotations, two-ago token is rejected', () => {
-		const initial_token = generate_daemon_token();
-		const state: DaemonTokenState = {
-			current_token: initial_token,
-			previous_token: null,
-			rotated_at: new Date(),
-			keeper_account_id: 'acct-keeper'
-		};
-
-		// first rotation
-		const second_token = generate_daemon_token();
-		state.previous_token = state.current_token;
-		state.current_token = second_token;
-		state.rotated_at = new Date();
-
-		// second rotation
-		const third_token = generate_daemon_token();
-		state.previous_token = state.current_token;
-		state.current_token = third_token;
-		state.rotated_at = new Date();
-
-		assert.strictEqual(validate_daemon_token(initial_token, state), false);
-		assert.strictEqual(validate_daemon_token(second_token, state), true);
-		assert.strictEqual(validate_daemon_token(third_token, state), true);
-	});
-
-	test('rotation sets previous_token to old current_token', () => {
-		const initial_token = generate_daemon_token();
-		const state: DaemonTokenState = {
-			current_token: initial_token,
-			previous_token: null,
-			rotated_at: new Date(),
-			keeper_account_id: 'acct-keeper'
-		};
-
-		const new_token = generate_daemon_token();
-		state.previous_token = state.current_token;
-		state.current_token = new_token;
-
-		assert.strictEqual(state.previous_token, initial_token);
-		assert.strictEqual(state.current_token, new_token);
-	});
-
-	test('rejects token differing by one character from current', () => {
-		const state = create_state();
-		const chars = state.current_token.split('');
-		// flip one character
-		chars[0] = chars[0] === 'A' ? 'B' : 'A';
-		const tampered = chars.join('');
-
-		assert.strictEqual(validate_daemon_token(tampered, state), false);
-	});
-
-	test('concurrent rotation: previous token accepted via middleware during rotation', async () => {
-		const initial = generate_daemon_token();
-		const state: DaemonTokenState = {
-			current_token: initial,
-			previous_token: null,
-			rotated_at: new Date(),
-			keeper_account_id: 'acct-keeper'
-		};
-
-		// first rotation
-		const second = generate_daemon_token();
-		state.previous_token = state.current_token;
-		state.current_token = second;
-		state.rotated_at = new Date();
-
-		const app = create_daemon_app(state);
-
-		// both tokens should work via middleware
-		const res_current = await app.request('/test', {
-			headers: { [DAEMON_TOKEN_HEADER]: second }
-		});
-		assert.strictEqual(res_current.status, 200);
-		const body_current = await res_current.json();
-		assert.strictEqual(body_current.credential_type, 'daemon_token');
-
-		const res_previous = await app.request('/test', {
-			headers: { [DAEMON_TOKEN_HEADER]: initial }
-		});
-		assert.strictEqual(res_previous.status, 200);
-		const body_previous = await res_previous.json();
-		assert.strictEqual(body_previous.credential_type, 'daemon_token');
-	});
-
-	test('concurrent rotation: two-ago token rejected via middleware', async () => {
-		const initial = generate_daemon_token();
-		const state: DaemonTokenState = {
-			current_token: initial,
-			previous_token: null,
-			rotated_at: new Date(),
-			keeper_account_id: 'acct-keeper'
-		};
-
-		// first rotation
-		const second = generate_daemon_token();
-		state.previous_token = state.current_token;
-		state.current_token = second;
-
-		// second rotation
-		const third = generate_daemon_token();
-		state.previous_token = state.current_token;
-		state.current_token = third;
-
-		const app = create_daemon_app(state);
-
-		// initial (two-ago) should be discarded — soft-fail pass-through (no
-		// identity set), not a 401. The token no longer matches current/previous.
-		const res = await app.request('/test', {
-			headers: { [DAEMON_TOKEN_HEADER]: initial }
-		});
-		assert.strictEqual(res.status, 200);
-		const body = await res.json();
-		assert.strictEqual(body.context, null);
-		assert.strictEqual(body.credential_type, null);
-
-		// second (previous) and third (current) should work
-		const res2 = await app.request('/test', {
-			headers: { [DAEMON_TOKEN_HEADER]: second }
-		});
-		assert.strictEqual(res2.status, 200);
-
-		const res3 = await app.request('/test', {
-			headers: { [DAEMON_TOKEN_HEADER]: third }
-		});
-		assert.strictEqual(res3.status, 200);
 	});
 });

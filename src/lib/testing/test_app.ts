@@ -326,8 +326,6 @@ export const create_test_app = async (options: CreateTestAppOptions): Promise<Te
 	const test_daemon_token = generate_daemon_token();
 	const daemon_token_state: DaemonTokenState = {
 		current_token: test_daemon_token,
-		previous_token: null,
-		rotated_at: new Date(),
 		keeper_account_id: test_server.account.id
 	};
 

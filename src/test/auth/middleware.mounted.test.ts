@@ -49,8 +49,6 @@ const proxy_options = {
 
 const create_daemon_token_state = (): DaemonTokenState => ({
 	current_token: 'tok',
-	previous_token: null,
-	rotated_at: new Date(),
 	keeper_account_id: null
 });
 

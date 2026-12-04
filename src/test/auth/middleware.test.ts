@@ -144,8 +144,6 @@ describe('create_auth_middleware_specs', () => {
 			create_options({
 				daemon_token_state: {
 					current_token: 'tok123',
-					previous_token: null,
-					rotated_at: new Date(),
 					keeper_account_id: null
 				}
 			})
@@ -166,8 +164,6 @@ describe('create_auth_middleware_specs', () => {
 				path: '/custom/*',
 				daemon_token_state: {
 					current_token: 'tok',
-					previous_token: null,
-					rotated_at: new Date(),
 					keeper_account_id: null
 				}
 			})
@@ -211,8 +207,6 @@ describe('create_auth_middleware_specs', () => {
 			create_options({
 				daemon_token_state: {
 					current_token: 'tok',
-					previous_token: null,
-					rotated_at: new Date(),
 					keeper_account_id: null
 				}
 			})
@@ -245,8 +239,6 @@ describe('create_auth_middleware_specs — the chain starts from a clean slate',
 						? {
 								daemon_token_state: {
 									current_token: 'tok123',
-									previous_token: null,
-									rotated_at: new Date(),
 									keeper_account_id: null
 								}
 							}

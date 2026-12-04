@@ -90,8 +90,6 @@ export const create_daemon_token_file = async (
 
 	const state: DaemonTokenState = {
 		current_token: token,
-		previous_token: null,
-		rotated_at: new Date(),
 		keeper_account_id
 	};
 

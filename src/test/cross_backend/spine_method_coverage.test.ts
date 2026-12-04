@@ -15,8 +15,6 @@ import { SPINE_METHOD_COVERAGE } from './spine_method_coverage.ts';
  */
 const stub_daemon_token_state: DaemonTokenState = {
 	current_token: 'stub_token',
-	previous_token: null,
-	rotated_at: new Date(0),
 	keeper_account_id: null
 };
 

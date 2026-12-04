@@ -668,8 +668,6 @@ describe('the session bootstrap mints', () => {
 
 const create_keeperless_daemon_token_state = (): DaemonTokenState => ({
 	current_token: generate_daemon_token(),
-	previous_token: null,
-	rotated_at: new Date(),
 	keeper_account_id: null
 });
 

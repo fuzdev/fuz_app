@@ -57,8 +57,6 @@ const create_reset_server = async () => {
 	const backend = await create_test_app_server({ db });
 	const daemon_token_state: DaemonTokenState = {
 		current_token: DAEMON_TOKEN,
-		previous_token: null,
-		rotated_at: new Date(),
 		keeper_account_id: backend.account.id
 	};
 	const control = { fail_reset_state: false };
