@@ -165,6 +165,17 @@ export const SPINE_PARTICIPANT_LEAD_ROLE = 'participant_lead';
 export const SPINE_SELF_SERVICE_ROLE = 'volunteer';
 
 /**
+ * Admin-grantable moderating role (`scope_authority: 'moderator'`) at
+ * `SPINE_SCOPE_KIND`: a grant of it scoped to a `space` cell reviews the
+ * contributions and proposals under that root, with no manage power
+ * (`describe_cell_moderator_cross_tests`). Scoped only — a global grant or
+ * offer of it is refused, and `admin_account_list.grantable_roles` leaves it
+ * out. Must match the `moderator` entry in the Rust stub's `RoleRegistry` —
+ * a cross-language test contract.
+ */
+export const SPINE_MODERATOR_ROLE = 'moderator';
+
+/**
  * The scope kind the spine binaries' grantable roles apply at
  * (`applicable_scope_kinds`), and the `cell.kind` of its scopes: a scope of it
  * exists while a live `space` cell has its id (`create_cell_scope_kind`, the

@@ -44,6 +44,7 @@ import {
 	SPINE_ACCOUNT_PATH_PREFIX,
 	SPINE_CELL_EDITOR_ROLE,
 	SPINE_EXPECTED_SCHEMA_URL,
+	SPINE_MODERATOR_ROLE,
 	SPINE_PARTICIPANT_LEAD_ROLE,
 	SPINE_PARTICIPANT_ROLE,
 	SPINE_RPC_PATH,
@@ -52,14 +53,16 @@ import {
 } from './spine_surface_constants.ts';
 
 /**
- * The spine's closed role registry: built-ins plus four app roles —
+ * The spine's closed role registry: built-ins plus its app roles —
  * `SPINE_CELL_EDITOR_ROLE` (no grant path; the role-shaped-`cell_grant`
  * suite's bootstrap-seeded role), `SPINE_PARTICIPANT_ROLE`
  * (`grant_paths: ['admin']`; the role-gated-participation suite's
  * admin-grantable role), `SPINE_PARTICIPANT_LEAD_ROLE` (admin-grantable,
- * revoked with `participant`) and `SPINE_SELF_SERVICE_ROLE` (admin and
- * self-service; the off-surface `self_service_role_set` toggles it) — the last
- * two for `describe_self_service_role_cross_tests`. Threaded into the cell spec set's role-validity gate
+ * revoked with `participant`), `SPINE_SELF_SERVICE_ROLE` (admin and
+ * self-service; the off-surface `self_service_role_set` toggles it) — those
+ * two for `describe_self_service_role_cross_tests` — and
+ * `SPINE_MODERATOR_ROLE` (admin-grantable, scoped only, `scope_authority:
+ * 'moderator'`; `describe_cell_moderator_cross_tests`). Threaded into the cell spec set's role-validity gate
  * **and** the auth grantability gates; the same membership is in the Rust
  * stub's `RoleRegistry` (which the cell spec set also reads). The `participant`
  * entry also gives the admin suite real app-role grant-path coverage
@@ -83,7 +86,13 @@ export const spine_roles: RoleRegistry = create_role_registry(
 		},
 		// global-only (no scope kinds): the participation table's
 		// `role_grant_scope_kind_not_applicable` row for a registered kind
-		{ name: SPINE_SELF_SERVICE_ROLE, grant_paths: [GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE] }
+		{ name: SPINE_SELF_SERVICE_ROLE, grant_paths: [GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE] },
+		{
+			name: SPINE_MODERATOR_ROLE,
+			grant_paths: [GRANT_PATH_ADMIN],
+			applicable_scope_kinds: [SPINE_SCOPE_KIND],
+			scope_authority: 'moderator'
+		}
 	],
 	{
 		scope_kinds: create_scope_kind_registry({

@@ -15,3 +15,5 @@ feat: scoped moderators — an active grant of a `scope_authority: 'moderator'` 
 - breaking: `create_cell_proposal_actions(deps, {roles})` and `create_cell_audit_actions({roles})` take `CellActionsOptions`; `create_all_cell_actions` passes its `roles` on
 - breaking: `create_serve_cell_fact_route_spec` takes `CreateServeCellFactRouteSpecOptions`, the serving options plus `roles`
 - breaking: `query_cell_list`'s `CellListParams` requires `moderator_roles`, and `query_cell_proposal_list`'s `viewer` is a `CellViewer` beside a required `moderator_roles`
+- testing: `spine_roles` gains `SPINE_MODERATOR_ROLE` (`moderator`, admin-grantable at `SPINE_SCOPE_KIND`, `scope_authority: 'moderator'`)
+- breaking: `describe_spine_cross_suites` runs a new `cell_moderator` suite (`describe_cell_moderator_cross_tests`), gated on `capabilities.cell_gated_create` (its fact case also on `fact_serving`). To migrate: a backend without `cell_gated_create` adds the suite's `cell moderator (parity) > …` name paths to `expected_skips` beside its other `cell_gated_create` skips; the closing `check_declared_skips` names each one

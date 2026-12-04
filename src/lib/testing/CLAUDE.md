@@ -1679,6 +1679,7 @@ without.
 | `cell_gated_create` | the parent-aware `CellContributionAuthorize` on creates: admin-only `space` root, contributions gated by the root's `policy[kind]`, 404 on a hidden parent vs 403 on a visible one, `cell_policy_set` | `cell_gated_create` |
 | `cell_grant_role` | role-shaped `cell_grant`: holder admitted, non-holder excluded, unregistered role refused, the `cell_list shared_with:'me'` role arm | `cell_relations` |
 | `cell_grant_steward` | a scoped `participant` grant's holder revokes a role grant bound to its scope, audited `steward: true`; any other holder gets the 404 mask | `cell_relations` + `cell_gated_create` |
+| `cell_moderator` | a `SPINE_MODERATOR_ROLE` grant at a `space` root, made through `role_grant_assign`: admit and reject, a proposal decided, both review queues (its root's only), `decided_by` named to it, no manage verb, 403 `cell_review_own_contribution` on its own post, its own proposal and another's proposal on its post, another space's moderator answered as a stranger, a revoked grant conferring nothing, a global grant or offer refused 400 `role_grant_scope_kind_not_applicable`, the space's delete revoking the grant, a pending post's fact served to it | `cell_gated_create` (the fact case also `fact_serving`) |
 | `cell_proposal` | an edit needing review staged in the author's open proposal (amended, the live cell untouched), direct edits by an admin, who sees a proposal (the 404 mask, the 403 to its author), admit replaying every op with one revision, the stale, base-stale and conflict refusals, reject with a reason, withdraw, the admit refused once the author loses its edit grant, a verdict on a narrowed post carrying no cell, and the owner's audit timeline naming no reviewer | `cell_gated_create` |
 | `cell_ref_admission` | possession-gated fact refs: one refusal for stored and unstored hashes, holders by upload, clones per row, the admin bypass, the ref grammar | `fact_serving` (grant, item, clone cases also `cell_relations`) |
 | `cell_relations` | grant / field / item / clone / audit verbs, the relation-read visibility filter (a child the reader can't view is absent, never an edge), a clone dropping children its cloner can't view | `cell_relations` |
@@ -1780,7 +1781,8 @@ What the suites share:
   and `cross_backend/test_room_authorize.ts` are the policies the reference
   spine binaries mount, each the twin of the Rust stub's. A suite gated on
   `cell_gated_create` or `rooms` assumes them, which is why those flags are
-  cross-only.
+  cross-only; `cell_moderator` also assumes the spine's `SPINE_MODERATOR_ROLE`
+  at `SPINE_SCOPE_KIND`.
 - **Shared fixtures** — `cross_backend/credential_conformance.json` is the
   statement of how both spines read the three credential headers: read rows
   (`{name, lines, read, authenticates, clears_session_cookie}` — raw header
