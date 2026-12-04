@@ -23,19 +23,19 @@
 		<link href="/_app/immutable/chunks/DGWDGHf_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Ps7GoRyz.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.BcPg4nHm.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.CeFbY22h.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.CyWSMyXP.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.DMJWqq02.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/pg0D3VT_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BYMpAOEn.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CdZ8kYh_.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/-zwmT3Zc.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.thVHLQKn.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/DOFcG24r.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.D0r9twKq.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BKFGZtr7.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BkOGAUkd.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/2cLBYWta.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/7MHk5jDI.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BAFjihPA.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/8Ezm2U4e.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/bNY_P0ZZ.js" rel="modulepreload">
@@ -139,9 +139,9 @@ without them.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->The
 literals.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--></li><li><h3><!--[0--><a class="module-link chip " href="/docs/api/server/serve_fact_route.ts"><!--[-1-->server/serve_fact_route.ts<!--]--></a><!--]--><!----></h3> <!--[-1--><!--]--><!----> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Content-addressed fact serving — cell-scoped, per-reference reads.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Two routes serve fact bytes from the PG-backed fact store:<!--]--><!--]--><!----></p><!--]--><!--[9--><!--[-1--><ul><!--[--><!--[10--><li><!--[--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->GET /api/cells/:cell_id/facts/:hash<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> — the <!--]--><!--[4--><strong><!--[--><!--[2-->per-reference read<!--]--><!--]--><!----></strong><!--]--><!--[2-->.
 The request names the referencing cell. Authz is scoped to that one
 reference: `(can_view_cell(caller, cell) OR the steward arm) AND
-cell.refs includes hash`, the steward arm being the governing root's
-manager reading a pending or rejected contribution
-(<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="module-link chip " href="/docs/api/auth/cell_steward.ts"><!--[0--><!--[-1-->auth/cell_steward.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->). This is the path non-admin callers use, and the only path for
+cell.refs includes hash`, the steward arm being a reviewer of the
+governing root (its manager, or a moderator of it) reading a pending or
+rejected contribution (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="module-link chip " href="/docs/api/auth/cell_steward.ts"><!--[0--><!--[-1-->auth/cell_steward.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->). This is the path non-admin callers use, and the only path for
 confidential content.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->GET /api/facts/:hash<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> — the <!--]--><!--[4--><strong><!--[--><!--[2-->bare-hash read<!--]--><!--]--><!----></strong><!--]--><!--[2-->, restricted to admins.<!--]--><!--]--><!----></li><!--]--><!--]--><!----></ul><!--]--><!--]--><!--[8--><p><!--[--><!--[2-->Embedded facts stream from the <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fact.bytes<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> PG column; external facts
 (filesystem-backed <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->file:&lt;shard>/&lt;rest><!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> URLs) either return an
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->X-Accel-Redirect<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> header pointing into nginx's internal facts location
@@ -332,16 +332,16 @@ the same fixture corpus.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!---
 			
 			<script>
 				{
-					__sveltekit_19g2ane = {
+					__sveltekit_1wzn945 = {
 						base: "",
-						version: "9672f1b5a7753ffb290318d03757bd543e1224cd"
+						version: "c8aaca249cbbe5233602c2466f5c4f74173c06fa"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.Don10HnE.js").then(async (kit) => {
-						kit.init(__sveltekit_19g2ane);
-						const app = await import("/_app/immutable/entry/app.BcPg4nHm.js");
+						kit.init(__sveltekit_1wzn945);
+						const app = await import("/_app/immutable/entry/app.CyWSMyXP.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],
