@@ -1,5 +1,41 @@
 # @fuzdev/fuz_app
 
+## 0.195.0
+
+### Minor Changes
+
+- feat: capability-keyed skip declarations — a backend declares each capability flag it lacks once, not every case the flag skips ([6212317](https://github.com/fuzdev/fuz_app/commit/6212317))
+  
+  - `requires(capabilities, flags, residue?)` returns a `CapabilityGate` (`{ok, missing}`), and `test_if` takes one beside a boolean: a gate's skip is tagged with the flags the backend lacks (`TaskMeta.fuz_gated_skip: {missing}`); a boolean, or a gate whose flags hold but whose residue fails, registers a skip with none missing, held by its path as before. Every shipped cross suite gates through it
+  - new `GatingCapability` (every boolean `BackendCapabilities` flag but the answer-picking `AnswerCapability`s, `ws_refusal_body` and `runtime_resolves_dot_segments`), `ExpectedCapabilitySkips`, `read_gated_skip`, `assert_declared_capability_skips`
+  - `check_declared_skips(expected_skips, {expected_capability_skips, capabilities}?)`: a skip lacking flags passes only when every one is declared; a declared flag no skip in the run lacks fails as stale; a declared flag the config holds `true` throws at collection; a path in `expected_skips` naming a capability skip fails
+  - breaking: `describe_spine_cross_suites` takes a required `expected_capability_skips` (`{}` for none), and `expected_skips` keeps only the skips no flag explains (option-derived predicates, residues, backdoor suite skips, the rate census). `register_spine_suites` takes the two optional, together
+  - breaking: `describe_session_cap_cross_tests` takes a required `capabilities` (`ws`, `ws_account_actions`) in place of its `ws_account_actions` option; its socket cases and `describe_testing_backdoor_cross_tests`' session-socket cases gate on `ws` by flag, a dropped `ws` target held by path
+  - `assert_declared_capability_skips` refuses an `AnswerCapability` key (`ANSWER_CAPABILITIES`): it picks an answer and skips nothing
+  - breaking: `find_declared_skip_problems(declared, tests)` takes `{expected_skips, expected_capability_skips}`; `CollectedTest.gated_skip` is a `GatedSkip | null`; `test_skip_gated` takes the missing flags as a third argument; `AccountRevocation.gate` is `needs` (the flags a row needs), and `create_account_revocations` no longer takes `capabilities`; `TransportCompositionCase.gate` is a `GatingCapability`
+  
+  To migrate: delete every capability `declare_skips` group from `expected_skips`, and add one `expected_capability_skips` line per flag your backend lacks, reusing the existing reason constants — a constant naming several flags goes on each of them (`expected_capability_skips: {cell_crud: NO_CELLS, cell_relations: NO_CELLS, rooms: NO_ROOMS}`); the closing check names any capability path left behind and any flag declared in excess. Your own `test_if(capabilities.X, …)` calls keep working, held by path; move them to `requires(capabilities, ['X'])` to declare them by flag.
+- feat: `RoleSpec.scope_authority` — `'moderator'`, a role whose grant confers review authority over the cells under the root it is granted at ([204c1fa](https://github.com/fuzdev/fuz_app/commit/204c1fa))
+  
+  - a role with a `scope_authority` is scoped-only: `role_grant_offer_create` and `role_grant_assign` refuse a global grant or offer of it 400 `role_grant_scope_kind_not_applicable` (`grant_scope_kind_applies` answers `false` for its global scope), and the accept refuses such a pending offer as its grantor no longer authorizing it
+  - `create_role_registry` throws on a `scope_authority` role that lists no `applicable_scope_kinds`, lists a kind with no `ScopeKindMeta.cell_kind`, or declares the `self_service` grant path; `create_self_service_role_actions` throws on an `eligible_roles` entry with one (a self-service grant is global)
+  - `admin_account_list`'s `grantable_roles` leaves out a role with a `scope_authority`, since the admin UI's control offers globally
+- feat: scoped moderators — an active grant of a `scope_authority: 'moderator'` role scoped to a root makes its holder a reviewer of the cells under it ([c78f27c](https://github.com/fuzdev/fuz_app/commit/c78f27c))
+  
+  - `RoleRegistry.moderator_roles` lists the registry's moderator roles; `root_reviewer(auth, root, roles)` answers `'manager'` (`can_manage_cell`), `'moderator'` (a live root and an active grant of one of them scoped to its id — a global grant row counts for nothing; a root with no owner is moderatable) or `null`
+  - a moderator reviews (`cell_review`, `cell_proposal_review`), reads as a steward (`cell_get`, the review verbs' outputs, the cell-scoped fact route), lists both review queues (`cell_list`'s steward arm, `cell_proposal_list`) and sees `decided_by` and `cell_audit_list`'s reviewers; it gains no manage power and its own edits are still reviewed
+  - new 403 reason `cell_review_own_contribution` (`ERROR_CELL_REVIEW_OWN_CONTRIBUTION`): a moderator deciding a contribution, a proposal, or a proposal on a contribution its own account authored; managers are not refused
+  - new `query_actor_on_account(deps, actor_id, account_id)`
+  - breaking: `RoleRegistry` gains a required `moderator_roles`; a hand-built `RoleRegistry` literal adds it (`[]` for none)
+  - breaking: `create_serve_cell_fact_route_spec` must get the same registry the cell actions take, or a moderator's reads of a pending or rejected contribution's facts answer `404`
+  - breaking: `cell_review_authority(deps, auth, cell, roles)` takes the registry and returns `{root, reviewer}` (`RootReviewer | null`) in place of `{root, is_reviewer}`
+  - breaking: `can_steward_cell(auth, cell, root, roles)` and `cell_steward_admits(deps, auth, cell, roles)` take the registry
+  - breaking: `create_cell_proposal_actions(deps, {roles})` and `create_cell_audit_actions({roles})` take `CellActionsOptions`; `create_all_cell_actions` passes its `roles` on
+  - breaking: `create_serve_cell_fact_route_spec` takes `CreateServeCellFactRouteSpecOptions`, the serving options plus `roles`
+  - breaking: `query_cell_list`'s `CellListParams` requires `moderator_roles`, and `query_cell_proposal_list`'s `viewer` is a `CellViewer` beside a required `moderator_roles`
+  - testing: `spine_roles` gains `SPINE_MODERATOR_ROLE` (`moderator`, admin-grantable at `SPINE_SCOPE_KIND`, `scope_authority: 'moderator'`)
+  - breaking: `describe_spine_cross_suites` runs a new `cell_moderator` suite (`describe_cell_moderator_cross_tests`), gated on `capabilities.cell_gated_create` (its fact case also on `fact_serving`). To migrate: a backend without `cell_gated_create` adds the suite's `cell moderator (parity) > …` name paths to `expected_skips` beside its other `cell_gated_create` skips; the closing `check_declared_skips` names each one
+
 ## 0.194.0
 
 ### Minor Changes
