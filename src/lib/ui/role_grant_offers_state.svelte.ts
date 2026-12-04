@@ -193,6 +193,18 @@ export class RoleGrantOffersState {
 
 	readonly incoming_count: number = $derived(this.incoming.length);
 
+	/**
+	 * Whether `offer` names another actor on the account — targeted
+	 * (`to_actor_id` set) to an actor that isn't the current one. Only its
+	 * target may accept or decline it; the server refuses anyone else with
+	 * `role_grant_offer_actor_mismatch`. `false` when the current actor is
+	 * unknown, leaving the decision to the server.
+	 */
+	is_for_another_actor(offer: RoleGrantOfferJson): boolean {
+		const actor_id = this.#get_actor_id();
+		return actor_id !== null && offer.to_actor_id !== null && offer.to_actor_id !== actor_id;
+	}
+
 	constructor(options: RoleGrantOffersStateOptions) {
 		this.#rpc = options.rpc;
 		this.#get_account_id = options.account_id;

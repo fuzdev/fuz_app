@@ -53,7 +53,10 @@ const incoming_offer = (id: string) =>
 		expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
 	});
 
-const mount_inbox = async (rpc: Partial<RoleGrantOffersRpc>): Promise<HTMLElement> => {
+const mount_inbox = async (
+	rpc: Partial<RoleGrantOffersRpc>,
+	actor_id: Uuid | null = null
+): Promise<HTMLElement> => {
 	const state = new RoleGrantOffersState({
 		rpc: create_stub_api<RoleGrantOffersRpc>({
 			list: async () => ({ offers: [] }),
@@ -61,7 +64,7 @@ const mount_inbox = async (rpc: Partial<RoleGrantOffersRpc>): Promise<HTMLElemen
 			...rpc
 		}),
 		account_id: () => RECIPIENT_ID,
-		actor_id: () => null
+		actor_id: () => actor_id
 	});
 	await state.fetch();
 	const target = document.createElement('div');
@@ -77,6 +80,9 @@ const accept_buttons = (target: HTMLElement): Array<HTMLButtonElement> =>
 	Array.from(target.querySelectorAll<HTMLButtonElement>('li button')).filter(
 		(b) => b.textContent?.trim() === 'accept'
 	);
+
+const ACTOR_ID = '22222222-2222-4222-8222-222222222222' as Uuid;
+const SIBLING_ACTOR_ID = '33333333-3333-4333-8333-333333333333' as Uuid;
 
 describe('RoleGrantOfferInbox', () => {
 	test("a row's accept failure shows on that row only, and never blocks another row", async () => {
@@ -104,5 +110,39 @@ describe('RoleGrantOfferInbox', () => {
 		assert.notInclude(row_second!.textContent, 'first failed');
 		pending.reject(new Error('cleanup'));
 		await settle();
+	});
+
+	test("a row targeted to another of the account's actors disables both decisions", async () => {
+		const mine = {
+			...incoming_offer('00000000-0000-4000-8000-000000000001'),
+			to_actor_id: ACTOR_ID
+		};
+		const sibling = {
+			...incoming_offer('00000000-0000-4000-8000-000000000002'),
+			to_actor_id: SIBLING_ACTOR_ID
+		};
+		const account_grain = incoming_offer('00000000-0000-4000-8000-000000000003');
+		const target = await mount_inbox(
+			{ list: async () => ({ offers: [mine, sibling, account_grain] }) },
+			ACTOR_ID
+		);
+		const rows = Array.from(target.querySelectorAll<HTMLElement>('li'));
+		assert.strictEqual(rows.length, 3, 'every pending offer on the account is listed');
+		let checked = 0;
+		for (const row of rows) {
+			const is_sibling = row.textContent.includes('for another of your actors');
+			for (const button of row.querySelectorAll<HTMLButtonElement>('button')) {
+				const label = button.textContent?.trim();
+				if (label !== 'accept' && label !== 'decline') continue;
+				assert.strictEqual(button.disabled, is_sibling, `${label} on a row`);
+				checked++;
+			}
+		}
+		assert.strictEqual(checked, 6, 'an accept and a decline per row');
+		assert.strictEqual(
+			rows.filter((row) => row.textContent.includes('for another of your actors')).length,
+			1,
+			"only the sibling's offer is marked"
+		);
 	});
 });

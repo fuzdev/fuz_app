@@ -760,6 +760,9 @@ export const create_role_grant_offer_actions = (
 			if (err instanceof RoleGrantOfferAlreadyTerminalError) {
 				throw jsonrpc_errors.invalid_request({ reason: ERROR_ROLE_GRANT_OFFER_TERMINAL });
 			}
+			if (err instanceof RoleGrantOfferExpiredError) {
+				throw jsonrpc_errors.invalid_request({ reason: ERROR_ROLE_GRANT_OFFER_EXPIRED });
+			}
 			if (err instanceof RoleGrantOfferActorMismatchError) {
 				throw jsonrpc_errors.forbidden('offer is targeted to a different actor', {
 					reason: ERROR_ROLE_GRANT_OFFER_ACTOR_MISMATCH

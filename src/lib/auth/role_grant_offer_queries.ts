@@ -429,7 +429,9 @@ export interface DeclineOfferInput {
  * Guarded by `to_account_id` (IDOR). Returns `null` if the offer does not
  * exist or belongs to a different account. An actor-targeted offer declined
  * by another actor on the account is refused as accept refuses it, with the
- * offer left pending; a terminal one answers terminal before the mismatch.
+ * offer left pending. A pending offer past `expires_at` is refused as expired,
+ * as accept refuses it. The order is accept's: terminal, then expired, then
+ * the mismatch.
  *
  * Returns the declined offer with the grantor's `from_account_id` joined
  * in via CTE — the decline audit envelope populates **both**
@@ -439,6 +441,7 @@ export interface DeclineOfferInput {
  *
  * @mutates `role_grant_offer` row - sets `declined_at` and `decline_reason`
  * @throws RoleGrantOfferAlreadyTerminalError if the offer is already accepted, declined, retracted, or superseded
+ * @throws RoleGrantOfferExpiredError if the offer is pending but past `expires_at`
  * @throws RoleGrantOfferActorMismatchError if the offer is pending and targeted to a different actor
  */
 export const query_role_grant_offer_decline = async (
@@ -453,6 +456,7 @@ export const query_role_grant_offer_decline = async (
 			WHERE id = $1
 			  AND to_account_id = $2
 			  AND (to_actor_id IS NULL OR to_actor_id = $4)
+			  AND expires_at > NOW()
 			  AND ${offer_pending_predicate('')}
 			-- raw columns; the outer grantor select formats them
 			RETURNING ${columns_sql(ROLE_GRANT_OFFER_COLUMNS)}
@@ -498,8 +502,10 @@ export const query_role_grant_offer_retract = async (
 
 /**
  * Helper: distinguish "not found / different owner" from "already terminal", and,
- * given `recipient_actor_id`, a pending offer targeted to another actor
- * (`RoleGrantOfferActorMismatchError`). Twin of the Rust `classify_missed_transition`.
+ * given `recipient_actor_id` (a recipient's decision), a pending offer past
+ * `expires_at` (`RoleGrantOfferExpiredError`) and then one targeted to another
+ * actor (`RoleGrantOfferActorMismatchError`) — accept's order. Twin of the Rust
+ * `classify_missed_transition`.
  */
 const resolve_terminal_or_missing = async (
 	deps: QueryDeps,
@@ -517,13 +523,16 @@ const resolve_terminal_or_missing = async (
 		conditions.push(`from_actor_id = $${idx++}`);
 		params.push(scope.from_actor_id);
 	}
-	const row = await deps.db.query_one<RoleGrantOffer>(
-		`SELECT ${columns_sql(ROLE_GRANT_OFFER_COLUMNS, role_grant_offer_expr(''))} FROM role_grant_offer WHERE ${conditions.join(' AND ')}`,
+	const row = await deps.db.query_one<RoleGrantOffer & { still_valid: boolean }>(
+		`SELECT ${columns_sql(ROLE_GRANT_OFFER_COLUMNS, role_grant_offer_expr(''))}, expires_at > NOW() AS still_valid FROM role_grant_offer WHERE ${conditions.join(' AND ')}`,
 		params
 	);
 	if (!row) return null;
 	if (row.accepted_at || row.declined_at || row.retracted_at || row.superseded_at) {
 		throw new RoleGrantOfferAlreadyTerminalError(offer_id);
+	}
+	if (scope.recipient_actor_id && !row.still_valid) {
+		throw new RoleGrantOfferExpiredError(offer_id);
 	}
 	// a pending offer the recipient account owns, targeted to another of its actors
 	if (

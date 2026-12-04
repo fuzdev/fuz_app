@@ -28,7 +28,8 @@ import {
 	query_role_grant_offer_decline,
 	RoleGrantOfferActorAccountMismatchError,
 	RoleGrantOfferActorMismatchError,
-	RoleGrantOfferAlreadyTerminalError
+	RoleGrantOfferAlreadyTerminalError,
+	RoleGrantOfferExpiredError
 } from '#lib/auth/role_grant_offer_queries.ts';
 import type { AuditLogEvent } from '#lib/auth/audit_log_schema.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
@@ -105,7 +106,7 @@ describe_db('role_grant_offer.multi_actor — actor_grain', (get_db) => {
 			assert.strictEqual(accepted.role_grant.actor_id, recipient.actor.id);
 		});
 
-		test('only the named actor may decline; a sibling is refused and the offer stays pending', async () => {
+		test('only the named actor may decline; a sibling is refused and the offer stays pending; terminal and expired answer first', async () => {
 			const test_app = await create_test_app({
 				session_cookie_name,
 				create_route_specs,
@@ -164,6 +165,33 @@ describe_db('role_grant_offer.multi_actor — actor_grain', (get_db) => {
 				})
 			);
 			assert.ok(terminal_err instanceof RoleGrantOfferAlreadyTerminalError);
+
+			// expired answers before mismatch, as on accept
+			const expiring = await rpc_call_for_spec({
+				app: test_app.app,
+				path: RPC_PATH,
+				spec: role_grant_offer_create_action_spec,
+				params: {
+					to_account_id: recipient.account.id,
+					to_actor_id: recipient.actor.id,
+					role: ROLE_ADMIN
+				},
+				headers: test_app.create_session_headers()
+			});
+			assert.ok(expiring.ok);
+			await get_db().query(
+				`UPDATE role_grant_offer SET expires_at = NOW() - interval '1 minute' WHERE id = $1`,
+				[expiring.result.offer.id]
+			);
+			const expired_err = await assert_rejects(() =>
+				query_role_grant_offer_decline(deps, {
+					offer_id: expiring.result.offer.id,
+					to_account_id: recipient.account.id,
+					actor_id: second_actor_id,
+					reason: null
+				})
+			);
+			assert.ok(expired_err instanceof RoleGrantOfferExpiredError);
 		});
 
 		test('action-level accept succeeds when the caller passes acting: actor_b', async () => {

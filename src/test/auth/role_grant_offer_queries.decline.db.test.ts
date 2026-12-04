@@ -12,7 +12,8 @@ import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
 import {
 	query_role_grant_offer_decline,
-	RoleGrantOfferAlreadyTerminalError
+	RoleGrantOfferAlreadyTerminalError,
+	RoleGrantOfferExpiredError
 } from '#lib/auth/role_grant_offer_queries.ts';
 
 import { describe_db } from '../db_fixture.ts';
@@ -79,5 +80,31 @@ describe_db('role_grant_offer_queries.decline', (get_db) => {
 			reason: null
 		});
 		assert.strictEqual(result, null);
+	});
+
+	test('decline of a pending offer past expires_at throws expired, the offer untouched', async () => {
+		const db = get_db();
+		const deps = { db };
+		const grantor = await make_account(db, 'grantor_decline_expired');
+		const recipient = await make_account(db, 'recipient_decline_expired');
+		const offer = await create_pending_offer(db, grantor, recipient);
+		await db.query(
+			`UPDATE role_grant_offer SET expires_at = NOW() - interval '1 minute' WHERE id = $1`,
+			[offer.id]
+		);
+		const err = await assert_rejects(() =>
+			query_role_grant_offer_decline(deps, {
+				offer_id: offer.id,
+				to_account_id: recipient.account_id,
+				actor_id: recipient.actor_id,
+				reason: null
+			})
+		);
+		assert.ok(err instanceof RoleGrantOfferExpiredError);
+		const row = await db.query_one<{ declined_at: string | null }>(
+			'SELECT declined_at FROM role_grant_offer WHERE id = $1',
+			[offer.id]
+		);
+		assert.strictEqual(row?.declined_at, null, 'the refused decline left the offer undeclined');
 	});
 });

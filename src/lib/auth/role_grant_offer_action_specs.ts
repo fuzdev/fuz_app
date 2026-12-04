@@ -467,6 +467,7 @@ export const role_grant_offer_decline_action_spec = {
 	error_reasons: [
 		ERROR_ROLE_GRANT_OFFER_NOT_FOUND,
 		ERROR_ROLE_GRANT_OFFER_TERMINAL,
+		ERROR_ROLE_GRANT_OFFER_EXPIRED,
 		ERROR_ROLE_GRANT_OFFER_ACTOR_MISMATCH
 	],
 	rate_limit: 'account'

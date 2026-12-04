@@ -174,6 +174,9 @@ destructive actions.
   popover contains a textarea (max `ROLE_GRANT_OFFER_MESSAGE_LENGTH_MAX`).
   Each row reads its own pending state and error from the keyed `accept` /
   `decline` slots, so one row's failure never shows on another.
+  A row targeted to another of the account's actors
+  (`RoleGrantOffersState.is_for_another_actor`) keeps both disabled, since
+  the server refuses anyone but its target.
 - `RoleGrantOfferForm.svelte` — grantor-side create form. Props:
   `to_account_id`, `to_actor_id = null` (optional — narrows the offer
   to a specific actor on the recipient account; default account-grain),

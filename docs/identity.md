@@ -182,9 +182,9 @@ would be a footgun:
 after `role_grant_offer_accept` runs atomically: one transaction inserts
 the role_grant, stamps the offer with `resulting_role_grant_id`, supersedes
 any sibling pending offers for the same `(actor, role, scope)`, and
-emits the audit events. The recipient can always decline
-(`role_grant_offer_decline`; an actor-targeted offer only as its target
-actor, as with accept) or let the offer expire — by default 30 days
+emits the audit events. Until the offer expires the recipient can decline
+it (`role_grant_offer_decline`; an actor-targeted offer only as its target
+actor, as with accept), or let it expire — by default 30 days
 (`ROLE_GRANT_OFFER_DEFAULT_TTL_MS`, matching GitHub org-invite semantics).
 
 Offers replace direct grants wherever the recipient would be surprised
