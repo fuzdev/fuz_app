@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/DGWDGHf_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Ps7GoRyz.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.CfBv8gss.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.DJPbcSoJ.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.BcPg4nHm.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.CeFbY22h.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/pg0D3VT_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BYMpAOEn.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CdZ8kYh_.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/BJmD44qy.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.Dy_IhIIE.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/-zwmT3Zc.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.thVHLQKn.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BKFGZtr7.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BkOGAUkd.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -97,8 +97,8 @@
 answers.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Route handlers and the RPC dispatcher map their own throws
 (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="module-link chip " href="/docs/api/http/route_spec.ts"><!--[0--><!--[-1-->http/route_spec.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->, <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="module-link chip " href="/docs/api/actions/perform_action.ts"><!--[0--><!--[-1-->actions/perform_action.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->); what reaches here is a
 throw from middleware — above all the credential legs, whose failed read
-ends the request rather than reading as anonymous. Two answers:<!--]--><!--]--><!----></p><!--]--><!--[9--><!--[-1--><ul><!--[--><!--[10--><li><!--[--><!--[2-->a failed pool checkout or a timed-out statement (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/db/pg_error.ts#is_db_unavailable_error"><!--[0--><!--[-1-->is_db_unavailable_error<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->)
-is the database unavailable:
+ends the request rather than reading as anonymous. Two answers:<!--]--><!--]--><!----></p><!--]--><!--[9--><!--[-1--><ul><!--[--><!--[10--><li><!--[--><!--[2-->a failed pool checkout, a timed-out statement, or a capability at capacity
+(<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/http/service_unavailable.ts#is_service_unavailable_error"><!--[0--><!--[-1-->is_service_unavailable_error<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->) is the server unavailable for now:
 503 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->{"error": "service_unavailable"}<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, the Rust spine's
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fuz_http::db_unavailable_response<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> (and its <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->CredentialReadFault<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> of the
 unavailable kind);<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[2-->anything else is Hono's default error handler, reproduced byte for byte —
@@ -190,8 +190,8 @@ so the handler builds the <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a
 (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/request_context.ts#get_public_account"><!--[0--><!--[-1-->get_public_account<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->, over what the <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->/api/*<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> auth middleware set) by
 resolving the caller's single actor and loading their role_grants.
 Unauthed callers pass through with <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->req_ctx: null<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> and are admitted only by
-a <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell.visibility === 'public'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> cell whose <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->moderation<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> admits an audience (unmoderated or
-<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->'approved'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->). Multi-actor accounts fall through with <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->req_ctx: null<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
+a <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell.visibility === 'public'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> cell whose <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->review_state<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> admits an audience (unreviewed or
+<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->'admitted'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->). Multi-actor accounts fall through with <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->req_ctx: null<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
 — there's no <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->acting?<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> slot on a pure-public route, so multi-actor
 callers are treated as anonymous. A scope-narrowed API token is treated as
 anonymous too, not refused (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/request_context.ts#get_public_account"><!--[0--><!--[-1-->get_public_account<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->): a narrowed token
@@ -332,16 +332,16 @@ the same fixture corpus.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!---
 			
 			<script>
 				{
-					__sveltekit_1z0b5c4 = {
+					__sveltekit_19g2ane = {
 						base: "",
-						version: "dc10c27db4a8a73ce73e0665d6e49463f83f2249"
+						version: "9672f1b5a7753ffb290318d03757bd543e1224cd"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.Don10HnE.js").then(async (kit) => {
-						kit.init(__sveltekit_1z0b5c4);
-						const app = await import("/_app/immutable/entry/app.CfBv8gss.js");
+						kit.init(__sveltekit_19g2ane);
+						const app = await import("/_app/immutable/entry/app.BcPg4nHm.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],

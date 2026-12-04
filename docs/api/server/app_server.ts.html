@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/DGWDGHf_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Ps7GoRyz.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.CfBv8gss.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.DJPbcSoJ.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.BcPg4nHm.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.CeFbY22h.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/pg0D3VT_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BYMpAOEn.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CdZ8kYh_.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/BJmD44qy.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.Dy_IhIIE.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/-zwmT3Zc.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.thVHLQKn.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BKFGZtr7.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BkOGAUkd.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -322,7 +322,7 @@ whose days are integers from 1 to <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!-
 <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/actions/action_rpc.ts#create_rpc_endpoint"><!--[0--><!--[-1-->create_rpc_endpoint<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> themselves inside <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->create_route_specs<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Accepts either an array (evaluated eagerly) or a factory
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->(ctx: AppServerContext) => Array&lt;RpcEndpointSpec><!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> (evaluated after the
 server context is assembled). Use the factory form when action lists
-depend on <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->ctx.deps<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> — e.g. <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->create_standard_rpc_actions(ctx.deps)<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Each path must sit inside the auth middleware's scope
+depend on <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->ctx.deps<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> — e.g. <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->create_standard_rpc_actions(ctx.deps, …)<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Each path must sit inside the auth middleware's scope
 (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/middleware.ts#AUTH_MIDDLEWARE_PATH"><!--[0--><!--[-1-->AUTH_MIDDLEWARE_PATH<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->, <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->'/api/*'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->) — assembly throws otherwise, since
 an endpoint outside it would see every caller as unauthenticated.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--> <!--[0--><p class="row gap_md"><strong>type</strong> <!--[0--><!--[-1--><code class="type-json-view svelte-jzdoj9" title="RpcEndpointSpec[] | ((context: AppServerContext) => RpcEndpointSpec[])"><!--[--><!--[1--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/http/surface.ts#RpcEndpointSpec"><!--[-1-->RpcEndpointSpec<!--]--></a><!--]--><!--]--><!--]--><!--[0-->[] | (<!--]--><!--[-1--><code data-lang="ts" class="svelte-jqsy8a inline"><!--[-1--><!----><span class="token_punctuation">(</span>context<span class="token_type_annotation"><span class="token_operator">:</span> <span class="token_type"><span class="token_type_name token_class_name">AppServerContext</span></span></span><span class="token_punctuation">)</span> <span class="token_operator">=></span> <span class="token_capitalized_identifier token_class_name">RpcEndpointSpec</span><span class="token_punctuation">[]</span><!----><!--]--></code><!--]--><!--[0-->)<!--]--><!--]--></code><!--]--><!--]--><!----></p><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--><!----></section><section class="svelte-pitz0d"><h4><code>upgrade_websocket<!--[0--><strong>?</strong><!--]--></code></h4> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->The Hono runtime adapter's <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->upgradeWebSocket<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> helper, which services
 every mounted <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->ws_endpoints<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> entry. Required when <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->ws_endpoints<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
@@ -345,7 +345,7 @@ unless exactly one RPC endpoint resolves.<!--]--><!--]--><!----></p><!--]--><!--
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->(ctx: AppServerContext) => ReadonlyArray&lt;WsEndpointSpec><!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
 (evaluated after the server context is assembled). Use the factory
 form when action lists depend on <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->ctx.deps<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> — e.g. when spreading
-<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->create_standard_rpc_actions(ctx.deps)<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> over WS.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->When non-empty, <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->upgrade_websocket<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> must be supplied (throws
+<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->create_standard_rpc_actions(ctx.deps, …)<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> over WS.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->When non-empty, <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->upgrade_websocket<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> must be supplied (throws
 otherwise). A factory returning <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->[]<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> does NOT trip the check —
 feature-flag gated WS surfaces stay safe.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Every mount gets what the HTTP surface gets: the auth middleware (a
 path outside <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/middleware.ts#AUTH_MIDDLEWARE_PATH"><!--[0--><!--[-1-->AUTH_MIDDLEWARE_PATH<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> throws at assembly, like
@@ -459,16 +459,16 @@ server's to dispose. Never one passed in, which its caller owns.<!--]--><!--]-->
 			
 			<script>
 				{
-					__sveltekit_1z0b5c4 = {
+					__sveltekit_19g2ane = {
 						base: "",
-						version: "dc10c27db4a8a73ce73e0665d6e49463f83f2249"
+						version: "9672f1b5a7753ffb290318d03757bd543e1224cd"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.Don10HnE.js").then(async (kit) => {
-						kit.init(__sveltekit_1z0b5c4);
-						const app = await import("/_app/immutable/entry/app.CfBv8gss.js");
+						kit.init(__sveltekit_19g2ane);
+						const app = await import("/_app/immutable/entry/app.BcPg4nHm.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],

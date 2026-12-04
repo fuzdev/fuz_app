@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/DGWDGHf_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Ps7GoRyz.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.CfBv8gss.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.DJPbcSoJ.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.BcPg4nHm.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.CeFbY22h.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/pg0D3VT_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BYMpAOEn.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CdZ8kYh_.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/BJmD44qy.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.Dy_IhIIE.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/-zwmT3Zc.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.thVHLQKn.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BKFGZtr7.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BkOGAUkd.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -184,7 +184,7 @@ are asserted per call site.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!
 a factory that takes an <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/server/app_server_context.ts#AppServerContext"><!--[0--><!--[-1-->AppServerContext<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> and returns endpoint specs. The
 factory form is required when action handlers must close over the
 per-test <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->ctx.deps<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> (e.g. the canonical
-<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->create_standard_rpc_actions(ctx.deps)<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> pattern). <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/server/app_server.ts#create_app_server"><!--[0--><!--[-1-->create_app_server<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->
+<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->create_standard_rpc_actions(ctx.deps, …)<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> pattern). <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/server/app_server.ts#create_app_server"><!--[0--><!--[-1-->create_app_server<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->
 resolves either shape natively; test helpers
 forward the raw value to the top-level <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->rpc_endpoints<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> slot on
 <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/testing/test_app.ts#CreateTestAppOptions"><!--[0--><!--[-1-->CreateTestAppOptions<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> for live dispatch.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--><!----></article><!----></section><section><header><!----><h3 class="tome-section-header svelte-dz8ld7"><div class="flex:1"><!--[0--><div class="word-break:break-all">RpcTestTransport</div><!----><!--]--></div> <a aria-label="hashlink" class="hashlink  svelte-1aeep1w" href="#RpcTestTransport"><!--[-1-->#<!--]--></a> <span class="hashlink-scroll-target svelte-1aeep1w" id="RpcTestTransport" aria-hidden="true"></span><!----><!----></h3><!----></header><!----> <article id="RpcTestTransport"><p class="row justify-content:space-between"><!--[0--><a class="module-link chip " href="/docs/api/testing/rpc_helpers.ts"><!--[-1-->testing/rpc_helpers.ts<!--]--></a><!--]--><!----> <!--[0--><a class="chip" href="https://github.com/fuzdev/fuz_app/blob/main/src/lib/testing/rpc_helpers.ts#L216" target="_blank" rel="noopener">view source</a><!--]--></p>  <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[0--><code data-lang="ts" class="svelte-jqsy8a"><!--[-1--><!----><span class="token_capitalized_identifier token_class_name">RpcTestTransport</span><!----><!--]--></code><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <code data-lang="ts" class="svelte-jqsy8a"><!--[-1--><!----><span class="token_special_keyword">import</span> <span class="token_import_type_keyword token_special_keyword">type</span> <span class="token_punctuation">{</span><span class="token_capitalized_identifier token_class_name">RpcTestTransport</span><span class="token_punctuation">}</span> <span class="token_special_keyword">from</span> <span class="token_string">'@fuzdev/fuz_app/testing/rpc_helpers.js'</span><span class="token_punctuation">;</span><!----><!--]--></code><!----> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Minimal transport surface — the duck type <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->Hono.request<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> already satisfies.
@@ -193,16 +193,16 @@ a different dispatcher without changing call sites.<!--]--><!--]--><!----></p><!
 			
 			<script>
 				{
-					__sveltekit_1z0b5c4 = {
+					__sveltekit_19g2ane = {
 						base: "",
-						version: "dc10c27db4a8a73ce73e0665d6e49463f83f2249"
+						version: "9672f1b5a7753ffb290318d03757bd543e1224cd"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.Don10HnE.js").then(async (kit) => {
-						kit.init(__sveltekit_1z0b5c4);
-						const app = await import("/_app/immutable/entry/app.CfBv8gss.js");
+						kit.init(__sveltekit_19g2ane);
+						const app = await import("/_app/immutable/entry/app.BcPg4nHm.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],
