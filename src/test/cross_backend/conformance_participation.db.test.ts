@@ -14,7 +14,11 @@
  */
 
 import { SESSION_COOKIE_NAME } from '#lib/auth/session_cookie.ts';
-import { create_audit_emitter } from '#lib/auth/audit_emitter.ts';
+import { create_cell_actions } from '#lib/auth/cell_actions.ts';
+import {
+	SPINE_SCOPE_MIGRATION_NAMESPACES,
+	spine_scope_audit_factory
+} from './spine_scope_setup.ts';
 import { describe_conformance_table_tests } from '#lib/testing/cross_backend/conformance_table.ts';
 import { describe_role_grant_participation_cross_tests } from '#lib/testing/cross_backend/role_grant_participation.ts';
 import { describe_role_grant_offer_lifecycle_cross_tests } from '#lib/testing/cross_backend/role_grant_offer_lifecycle.ts';
@@ -42,6 +46,7 @@ const extra_accounts = [
 ];
 
 const suite_options = default_in_process_suite_options({
+	migration_namespaces: SPINE_SCOPE_MIGRATION_NAMESPACES,
 	session_cookie_name: SESSION_COOKIE_NAME,
 	create_route_specs: create_spine_route_specs,
 	rpc_endpoints: spine_rpc_endpoints,
@@ -60,15 +65,21 @@ describe_conformance_table_tests({
 // declared surface — so it is mounted here, over a tracked emitter, for these
 // suites alone, leaving the table's surface as declared.
 const drained_setup_test = default_in_process_setup({
+	migration_namespaces: SPINE_SCOPE_MIGRATION_NAMESPACES,
 	reject_unknown_audit_metadata_keys: true,
 	session_cookie_name: SESSION_COOKIE_NAME,
 	create_route_specs: create_spine_route_specs,
 	rpc_endpoints: (ctx) =>
 		spine_rpc_endpoints(ctx).map((endpoint) => ({
 			...endpoint,
-			actions: [...endpoint.actions, create_testing_drain_effects_action(ctx.deps)]
+			// cell CRUD too: the scoped-assign case's scope is a live `space` cell
+			actions: [
+				...endpoint.actions,
+				...create_cell_actions(ctx.deps),
+				create_testing_drain_effects_action(ctx.deps)
+			]
 		})),
-	audit_factory: ({ db, log }) => create_audit_emitter({ db, log }),
+	audit_factory: spine_scope_audit_factory,
 	extra_accounts
 });
 

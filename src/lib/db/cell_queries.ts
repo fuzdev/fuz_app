@@ -251,6 +251,28 @@ export const query_cell_get = async (
 };
 
 /**
+ * Whether a live (not soft-deleted) cell of `kind` has this id — what a
+ * cell-backed scope kind's `exists` reads (`create_cell_scope_exists`). Twin of
+ * the Rust `fuz_cell::cell_queries::query_cell_live_of_kind`.
+ *
+ * @param deps - query deps
+ * @param id - cell id
+ * @param kind - the `cell.kind` it must have
+ * @returns whether such a cell exists
+ */
+export const query_cell_live_of_kind = async (
+	deps: QueryDeps,
+	id: Uuid,
+	kind: string
+): Promise<boolean> => {
+	const row = await deps.db.query_one<{ id: Uuid }>(
+		`SELECT id FROM cell WHERE id = $1 AND kind = $2 AND deleted_at IS NULL`,
+		[id, kind]
+	);
+	return row !== undefined;
+};
+
+/**
  * Fetch a cell by `path`. Excludes soft-deleted rows; the global partial
  * unique index on `path WHERE deleted_at IS NULL` guarantees at most one
  * result.

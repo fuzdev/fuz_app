@@ -109,7 +109,12 @@ import {
 import { cross_account_purge } from './revocation_drivers.ts';
 import type { TestAccount } from '../test_app.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
-import { SPINE_PARTICIPANT_ROLE, SPINE_RPC_PATH } from './spine_surface_constants.ts';
+import {
+	SPINE_PARTICIPANT_ROLE,
+	SPINE_RPC_PATH,
+	SPINE_SCOPE_KIND
+} from './spine_surface_constants.ts';
+import { create_spine_space_scope, type CreateTestScope } from './test_scope.ts';
 import { open_session_ws, type WsEndpointTarget, type WsSessionAccount } from './ws_endpoint.ts';
 
 /** The request id the bystander's barrier `heartbeat` goes out under. */
@@ -156,10 +161,16 @@ export interface RoleGrantOfferNotificationWsTestOptions extends WsEndpointTarge
 	readonly scoped_role?: string;
 	/**
 	 * A scope kind `scoped_role` applies to, for the scoped-revoke case; `null`
-	 * skips that case. Default `'space'` (the spine participant's), or `null`
-	 * for a builtin role, which is global-only.
+	 * skips that case. Default `SPINE_SCOPE_KIND` (the spine participant's), or
+	 * `null` for a builtin role, which is global-only.
 	 */
 	readonly scope_kind?: string | null;
+	/**
+	 * Makes a live scope of `scope_kind` for the scoped-revoke case — the grant
+	 * verbs refuse a scope that doesn't exist. Default
+	 * `create_spine_space_scope` (a `space` cell, the spine's scope kind).
+	 */
+	readonly create_scope?: CreateTestScope;
 }
 
 /**
@@ -181,8 +192,9 @@ export const describe_role_grant_offer_notification_ws_tests = (
 		options.scope_kind === undefined
 			? is_builtin_role(scoped_role)
 				? null
-				: 'space'
+				: SPINE_SCOPE_KIND
 			: options.scope_kind;
+	const create_scope = options.create_scope ?? create_spine_space_scope();
 
 	// -- shared helpers -------------------------------------------------------
 
@@ -579,7 +591,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 				// `ROLE_ADMIN` opens a socket gated on it; the scoped revoke below takes
 				// no global grant, so a gated socket stays open
 				const revokee = await fixture.create_account({ roles: [ROLE_ADMIN] });
-				const scope_id = '44444444-4444-4444-8444-444444444444';
+				const scope_id = await create_scope(fixture);
 				const assigned = await rpc(
 					fixture,
 					'role_grant_assign',

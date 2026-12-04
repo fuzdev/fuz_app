@@ -25,6 +25,8 @@ import {
 	type RoleGrantOfferCreateAuthorize
 } from '#lib/auth/role_grant_offer_actions.ts';
 import { create_role_registry, type RoleRegistry } from '#lib/auth/role_schema.ts';
+import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
+import { test_scope_kind } from './scope_kind_test_helpers.ts';
 import { GRANT_PATH_ADMIN } from '#lib/auth/grant_path_schema.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { RouteSpec } from '#lib/http/route_spec.ts';
@@ -56,10 +58,29 @@ export const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
 /** An admin-grantable app role — the shape a classroom- or space-scoped consumer declares. */
 export const TEST_APP_ROLE = 'teacher';
 
-/** A consumer registry with one admin-grantable app role (`TEST_APP_ROLE`). */
-export const app_roles: RoleRegistry = create_role_registry([
-	{ name: TEST_APP_ROLE, grant_paths: [GRANT_PATH_ADMIN] }
-]);
+/**
+ * The scope kinds `TEST_APP_ROLE` applies at. Every scope of them exists
+ * (`scope_exists_any`): the tests over this registry scope offers at fresh
+ * uuids, and the scope rules have tests of their own.
+ */
+export const TEST_APP_SCOPE_KINDS = ['classroom', 'space'] as const;
+
+/** A consumer registry with one admin-grantable app role (`TEST_APP_ROLE`), applying at `TEST_APP_SCOPE_KINDS`. */
+export const app_roles: RoleRegistry = create_role_registry(
+	[
+		{
+			name: TEST_APP_ROLE,
+			grant_paths: [GRANT_PATH_ADMIN],
+			applicable_scope_kinds: TEST_APP_SCOPE_KINDS
+		}
+	],
+	{
+		scope_kinds: create_scope_kind_registry({
+			classroom: test_scope_kind,
+			space: test_scope_kind
+		})
+	}
+);
 
 /**
  * An offer-create callback that admits everything — proves a refusal happens
@@ -77,6 +98,8 @@ export const create_app_role_route_specs =
 		options: {
 			authorize?: RoleGrantOfferCreateAuthorize;
 			reauthorize?: RoleGrantOfferCreateAuthorize;
+			/** The registry; default `app_roles`. */
+			roles?: RoleRegistry;
 		} = {}
 	) =>
 	(ctx: AppServerContext): Array<RouteSpec> => [
@@ -88,7 +111,7 @@ export const create_app_role_route_specs =
 			action_method_rate_limiters: new Map(),
 			path: RPC_PATH,
 			actions: create_role_grant_offer_actions(ctx.deps, {
-				roles: app_roles,
+				roles: options.roles ?? app_roles,
 				authorize: options.authorize,
 				reauthorize: options.reauthorize
 			}),

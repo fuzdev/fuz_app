@@ -24,6 +24,7 @@ import { create_credential_type_registry } from '#lib/auth/credential_type_schem
 import { create_grant_path_registry } from '#lib/auth/grant_path_schema.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
 import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
+import { test_scope_kind } from './scope_kind_test_helpers.ts';
 
 describe('create_role_registry', () => {
 	test('merges app role specs with builtins', () => {
@@ -196,7 +197,7 @@ describe('create_role_registry', () => {
 		});
 
 		test('scope_kinds: unknown entry throws', () => {
-			const scope_kinds = create_scope_kind_registry({ classroom: {} });
+			const scope_kinds = create_scope_kind_registry({ classroom: test_scope_kind });
 			assert.throws(
 				() =>
 					create_role_registry([{ name: 'tenant_admin', applicable_scope_kinds: ['tenant'] }], {
@@ -206,8 +207,25 @@ describe('create_role_registry', () => {
 			);
 		});
 
+		test('scope_kinds: a role listing a kind with no registry throws', () => {
+			assert.throws(
+				() => create_role_registry([{ name: 'teacher', applicable_scope_kinds: ['classroom'] }]),
+				/no scope_kinds registry/
+			);
+		});
+
+		test('scope_kinds: the registry carries the scope kinds, empty without one', () => {
+			const scope_kinds = create_scope_kind_registry({ classroom: test_scope_kind });
+			const registry = create_role_registry(
+				[{ name: 'teacher', applicable_scope_kinds: ['classroom'] }],
+				{ scope_kinds }
+			);
+			assert.strictEqual(registry.scope_kinds, scope_kinds.scope_kinds);
+			assert.strictEqual(create_role_registry([]).scope_kinds.size, 0);
+		});
+
 		test('scope_kinds: known entry passes', () => {
-			const scope_kinds = create_scope_kind_registry({ classroom: {} });
+			const scope_kinds = create_scope_kind_registry({ classroom: test_scope_kind });
 			assert.ok(
 				create_role_registry([{ name: 'teacher', applicable_scope_kinds: ['classroom'] }], {
 					scope_kinds
@@ -244,7 +262,7 @@ describe('create_role_registry', () => {
 
 		test('builtins always pass against any registry permutation', () => {
 			const credential_types = create_credential_type_registry();
-			const scope_kinds = create_scope_kind_registry({ classroom: {} });
+			const scope_kinds = create_scope_kind_registry({ classroom: test_scope_kind });
 			const grant_paths = create_grant_path_registry();
 			assert.ok(create_role_registry([], { credential_types, scope_kinds, grant_paths }));
 		});

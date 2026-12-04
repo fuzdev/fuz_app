@@ -26,20 +26,22 @@ import {
 	type RoleGrantOfferCreateAuthorize
 } from '#lib/auth/role_grant_offer_actions.ts';
 import type { OfferGrantorCheck } from '#lib/auth/role_grant_offer_queries.ts';
-import { builtin_role_specs, type RoleSpec } from '#lib/auth/role_schema.ts';
+import { builtin_role_registry, type RoleRegistry } from '#lib/auth/role_schema.ts';
 
 const log = new Logger('test', { level: 'off' });
 
 /** Admits every offer — for an accept test whose subject isn't the grantor's authority. */
 export const offer_grantor_check_admit_all: OfferGrantorCheck = {
 	admits: async () => true,
-	admits_with: async () => true
+	admits_with: async () => true,
+	scope_exists: async () => true
 };
 
 /** Refuses every offer — a revoke supersedes every outgoing offer of its revokee. */
 export const offer_grantor_check_refuse_all: OfferGrantorCheck = {
 	admits: async () => false,
-	admits_with: async () => false
+	admits_with: async () => false,
+	scope_exists: async () => true
 };
 
 /**
@@ -53,7 +55,7 @@ export const offer_grantor_check_refuse_all: OfferGrantorCheck = {
 export const create_spine_offer_grantor_check = (
 	db: Db,
 	options: {
-		role_specs?: ReadonlyMap<string, RoleSpec>;
+		roles?: RoleRegistry;
 		reauthorize?: RoleGrantOfferCreateAuthorize;
 	} = {}
 ): OfferGrantorCheck => {
@@ -73,7 +75,7 @@ export const create_spine_offer_grantor_check = (
 	};
 	return create_offer_grantor_check(ctx, {
 		reauthorize: options.reauthorize ?? admin_offer_authorize,
-		role_specs: options.role_specs ?? builtin_role_specs,
+		roles: options.roles ?? builtin_role_registry,
 		log
 	});
 };

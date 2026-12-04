@@ -30,6 +30,10 @@
  *   `admin` is refused on assign and offer create → 400
  *   `role_grant_builtin_scoped`, and a builtin offer from a caller without a
  *   global `admin` → 403 `role_grant_offer_not_authorized`.
+ * - **(e) the scope kind applies and the scope exists** — an unregistered kind,
+ *   or a registered one the role doesn't list, is refused on both grant verbs
+ *   → 400 `role_grant_scope_kind_not_applicable`; a scope no live `space` cell
+ *   has → 404 `role_grant_scope_not_found`, ahead of the recipient lookup.
  *
  * Derived from the participation-gates design (Decisions 6–7) — referenced
  * by intent, not embedded here.
@@ -46,10 +50,16 @@ import {
 	ERROR_ROLE_GRANT_BUILTIN_SCOPED,
 	ERROR_ROLE_GRANT_OFFER_ACTOR_ACCOUNT_MISMATCH,
 	ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED,
-	ERROR_ROLE_GRANT_OFFER_ROLE_NOT_GRANTABLE
+	ERROR_ROLE_GRANT_OFFER_ROLE_NOT_GRANTABLE,
+	ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE,
+	ERROR_ROLE_GRANT_SCOPE_NOT_FOUND
 } from '#lib/auth/role_grant_offer_action_specs.ts';
 import { ROLE_ADMIN, ROLE_KEEPER } from '#lib/auth/role_schema.ts';
-import { SPINE_PARTICIPANT_ROLE } from '#lib/testing/cross_backend/spine_surface_constants.ts';
+import {
+	SPINE_PARTICIPANT_ROLE,
+	SPINE_SCOPE_KIND,
+	SPINE_SELF_SERVICE_ROLE
+} from '#lib/testing/cross_backend/spine_surface_constants.ts';
 import type { ConformanceCase } from '#lib/testing/cross_backend/conformance_case.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
 
@@ -66,8 +76,11 @@ const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 /** A distinct well-formed (v4-shaped) UUID for an actor that never belongs to `NIL_UUID`. */
 const STRANGER_ACTOR_UUID = '11111111-1111-4111-8111-111111111111';
 
-/** A well-formed scope id for the scoped-grant rows — never resolved, so any uuid serves. */
+/** A well-formed scope id no live cell has — the scoped-grant rows' nonexistent scope. */
 const SCOPE_UUID = '22222222-2222-4222-8222-222222222222';
+
+/** A scope kind on the grammar that no registry declares. */
+const UNREGISTERED_SCOPE_KIND = 'not_a_registered_kind';
 
 /** A role string deliberately absent from the registry. */
 const UNREGISTERED_ROLE = 'not_a_registered_role';
@@ -237,7 +250,7 @@ export const conformance_participation_cases: ReadonlyArray<ConformanceCase> = [
 		note: 'scope_kind + scope_id are paired on role_grant_offer_create'
 	},
 	{
-		name: 'assign with a scope_kind at the length cap passes validation (404 past it)',
+		name: 'assign with a scope_kind at the length cap passes validation (refused past it)',
 		request: {
 			method: 'role_grant_assign',
 			as: 'keeper',
@@ -248,9 +261,11 @@ export const conformance_participation_cases: ReadonlyArray<ConformanceCase> = [
 				scope_id: SCOPE_UUID
 			}
 		},
-		// The control for the row below: the same input one unit shorter reaches
-		// target resolution and 404s on the nonexistent account.
-		expect: { status: 404, error_reason: null },
+		// The control for the row below: the same input one unit shorter passes
+		// validation and reaches the handler's scope-kind check — no registry
+		// declares the kind, so the role doesn't apply at it (a reason, where the
+		// validation refusal below carries none).
+		expect: { status: 400, error_reason: ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE },
 		note: 'a scope_kind at the cap is admitted on role_grant_assign'
 	},
 	{
@@ -338,5 +353,83 @@ export const conformance_participation_cases: ReadonlyArray<ConformanceCase> = [
 		},
 		expect: { status: 403, error_reason: ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED },
 		note: 'a builtin offer needs a global-admin caller on both spines'
+	},
+
+	// -- (e) the scope kind applies and the scope exists ---------------------
+	{
+		name: 'assign at an unregistered scope kind is refused before any read',
+		request: {
+			method: 'role_grant_assign',
+			as: 'keeper',
+			params: {
+				to_account_id: NIL_UUID,
+				role: SPINE_PARTICIPANT_ROLE,
+				scope_kind: UNREGISTERED_SCOPE_KIND,
+				scope_id: SCOPE_UUID
+			}
+		},
+		expect: { status: 400, error_reason: ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE },
+		note: 'no registry declares the kind, so no role applies at it'
+	},
+	{
+		name: 'assign of a global-only role at a registered scope kind is refused',
+		request: {
+			method: 'role_grant_assign',
+			as: 'keeper',
+			params: {
+				to_account_id: NIL_UUID,
+				role: SPINE_SELF_SERVICE_ROLE,
+				scope_kind: SPINE_SCOPE_KIND,
+				scope_id: SCOPE_UUID
+			}
+		},
+		expect: { status: 400, error_reason: ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE },
+		note: 'a role listing no scope kinds is global-only'
+	},
+	{
+		name: 'offer create at an unregistered scope kind is refused before any read',
+		request: {
+			method: 'role_grant_offer_create',
+			as: 'keeper',
+			params: {
+				to_account_id: NIL_UUID,
+				role: SPINE_PARTICIPANT_ROLE,
+				scope_kind: UNREGISTERED_SCOPE_KIND,
+				scope_id: SCOPE_UUID
+			}
+		},
+		expect: { status: 400, error_reason: ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE },
+		note: 'offer create holds the same scope-kind rule as assign'
+	},
+	{
+		name: 'assign at a scope that does not exist is not found (before the recipient)',
+		request: {
+			method: 'role_grant_assign',
+			as: 'keeper',
+			params: {
+				to_account_id: NIL_UUID,
+				role: SPINE_PARTICIPANT_ROLE,
+				scope_kind: SPINE_SCOPE_KIND,
+				scope_id: SCOPE_UUID
+			}
+		},
+		// the scope is checked after `authorize`, ahead of the recipient lookup
+		expect: { status: 404, error_reason: ERROR_ROLE_GRANT_SCOPE_NOT_FOUND },
+		note: 'no live space cell has the id'
+	},
+	{
+		name: 'offer create at a scope that does not exist is not found (before the recipient)',
+		request: {
+			method: 'role_grant_offer_create',
+			as: 'keeper',
+			params: {
+				to_account_id: NIL_UUID,
+				role: SPINE_PARTICIPANT_ROLE,
+				scope_kind: SPINE_SCOPE_KIND,
+				scope_id: SCOPE_UUID
+			}
+		},
+		expect: { status: 404, error_reason: ERROR_ROLE_GRANT_SCOPE_NOT_FOUND },
+		note: 'offer create holds the same existence rule as assign'
 	}
 ];

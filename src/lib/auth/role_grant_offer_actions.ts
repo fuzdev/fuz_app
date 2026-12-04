@@ -75,16 +75,16 @@ import { jsonrpc_errors, type ThrownJsonrpcError } from '../http/jsonrpc_errors.
 import { emit_after_commit } from '../http/pending_effects.ts';
 import { queue_connection_close } from '../actions/connection_closer.ts';
 import {
-	builtin_role_specs,
+	builtin_role_registry,
 	is_builtin_role,
 	list_roles_revoked_with,
 	ROLE_ADMIN,
 	ROLE_GRANT_REVOKED_WITH_REASON,
 	ROLE_KEEPER,
 	role_has_grant_path,
-	type RoleRegistry,
-	type RoleSpec
+	type RoleRegistry
 } from './role_schema.ts';
+import { grant_scope_exists, grant_scope_kind_applies } from './grant_scope.ts';
 import { GRANT_PATH_ADMIN } from './grant_path_schema.ts';
 import {
 	ROLE_GRANT_OFFER_DEFAULT_TTL_MS,
@@ -108,6 +108,7 @@ import {
 	RoleGrantOfferGrantorNotAuthorizedError,
 	RoleGrantOfferExpiredError,
 	RoleGrantOfferNotFoundError,
+	RoleGrantOfferScopeNotFoundError,
 	RoleGrantOfferSelfTargetError,
 	query_offer_grantor_context,
 	query_revoke_role_grant,
@@ -157,6 +158,8 @@ import {
 	ERROR_CANNOT_REVOKE_KEEPER_ADMIN,
 	ERROR_CANNOT_REVOKE_LAST_ADMIN,
 	ERROR_ROLE_GRANT_BUILTIN_SCOPED,
+	ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE,
+	ERROR_ROLE_GRANT_SCOPE_NOT_FOUND,
 	ERROR_ROLE_GRANT_OFFER_ACTOR_ACCOUNT_MISMATCH,
 	ERROR_ROLE_GRANT_OFFER_ACTOR_MISMATCH,
 	ERROR_ROLE_GRANT_OFFER_EXPIRED,
@@ -239,7 +242,9 @@ export const emit_supersede_audits = async (
  * policies like "teacher may offer classroom_student only in classrooms they
  * teach". `role_grant_assign` — the global-admin path that confers a grant
  * with no offer — runs it too, so a policy over which grants may exist (a
- * role that must be scoped, a scope that must be real) holds on both paths.
+ * role that must be scoped) holds on both paths. Whether the scope's kind
+ * applies to the role and the scope exists is the spine's, not the callback's:
+ * both verbs check them whatever it answers (`auth/grant_scope.ts`).
  * Twin of the Rust `OfferCreateAuthorize`.
  *
  * An offer authorized by a scoped grant must stay at that grant's scope: a
@@ -260,8 +265,8 @@ export const emit_supersede_audits = async (
  * revoke left pending, and one that committed first left nothing pending here.
  *
  * `ctx` is the request's: both verbs have side effects, so `ctx.db` is the
- * request transaction, and a callback needing the database (a scope-existence
- * check, say) reads through it. **Read-only** — the callback decides, it never
+ * request transaction, and a callback needing the database (a read of the
+ * caller's standing in the scope, say) reads through it. **Read-only** — the callback decides, it never
  * writes; a write would commit or roll back with the request, and nothing
  * enforces this but the callback.
  *
@@ -352,6 +357,16 @@ const builtin_scoped_error = (): ThrownJsonrpcError =>
 		reason: ERROR_ROLE_GRANT_BUILTIN_SCOPED
 	});
 
+/** The `invalid_params` a grant input answers when its role doesn't apply at its scope kind. */
+const scope_kind_not_applicable_error = (): ThrownJsonrpcError =>
+	jsonrpc_errors.invalid_params('the role does not apply at this scope kind', {
+		reason: ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE
+	});
+
+/** The `not_found` a grant answers when its scope doesn't exist. */
+const scope_not_found_error = (): ThrownJsonrpcError =>
+	jsonrpc_errors.not_found('scope', { reason: ERROR_ROLE_GRANT_SCOPE_NOT_FOUND });
+
 /**
  * The default offer authorization — admin-only conferral: the caller must hold
  * a **global** `admin` grant. Holding the offered role itself confers no power
@@ -368,8 +383,8 @@ export const admin_offer_authorize: RoleGrantOfferCreateAuthorize = async (auth)
 export interface OfferGrantorCheckOptions {
 	/** The mounting's offer re-check — `RoleGrantOfferActionOptions.reauthorize`. */
 	reauthorize: RoleGrantOfferCreateAuthorize;
-	/** The role registry the offer verbs gate on. */
-	role_specs: ReadonlyMap<string, RoleSpec>;
+	/** The role registry the offer verbs gate on — its roles and the scope kinds they apply at. */
+	roles: RoleRegistry;
 	/** Handed to the hook. */
 	log: Logger;
 }
@@ -378,10 +393,14 @@ export interface OfferGrantorCheckOptions {
  * Build the re-check of a pending offer's grantor for one request — what
  * `query_accept_offer` and `query_revoke_role_grant` run. The spine's offer
  * rules re-run against the grantor's current state, in create's order: a role
- * no longer admin-grantable fails, and so does a scoped builtin; a grantor
+ * no longer admin-grantable fails, and so does a scoped builtin or a scope
+ * kind the role no longer applies at (`grant_scope_kind_applies`); a grantor
  * whose actor or account is gone fails; a builtin role passes only on a global
  * `admin` (the spine decides builtins itself, as create does); any other role
- * is the mounting's `reauthorize`. Twin of the Rust `OfferGrantorCheck::admits`.
+ * is the mounting's `reauthorize`. Its `scope_exists` is the scope's
+ * `ScopeKindMeta.exists` (`grant_scope_exists`), which the accept and the
+ * revoke run after it, as create runs it after `authorize`. Twin of the Rust
+ * `OfferGrantorCheck`.
  *
  * @param ctx - the request; the hook reads through its `db`, the transaction
  * @param options - the hook, the role registry, the logger
@@ -391,11 +410,12 @@ export const create_offer_grantor_check = (
 	ctx: ActionContext,
 	options: OfferGrantorCheckOptions
 ): OfferGrantorCheck => {
-	// the rules that need no grantor: the role is still admin-grantable, and no
-	// builtin is bound to a scope
+	// the rules that need no grantor: the role is still admin-grantable, no
+	// builtin is bound to a scope, and the role still applies at the kind
 	const admits_shape = (offer: RoleGrantOffer): boolean =>
-		role_has_grant_path(options.role_specs, offer.role, GRANT_PATH_ADMIN) &&
-		!is_scoped_builtin(offer.role, offer.scope_id);
+		role_has_grant_path(options.roles.role_specs, offer.role, GRANT_PATH_ADMIN) &&
+		!is_scoped_builtin(offer.role, offer.scope_id) &&
+		grant_scope_kind_applies(options.roles, offer.role, offer.scope_kind);
 	const admits_with = async (
 		grantor: RequestActorContext | null,
 		offer: RoleGrantOffer
@@ -419,7 +439,9 @@ export const create_offer_grantor_check = (
 			if (!admits_shape(offer)) return false;
 			return admits_with(await query_offer_grantor_context(ctx, offer.from_actor_id), offer);
 		},
-		admits_with
+		admits_with,
+		scope_exists: (offer) =>
+			grant_scope_exists(ctx, options.roles, offer.scope_kind, offer.scope_id)
 	};
 };
 
@@ -438,12 +460,13 @@ export const create_role_grant_offer_actions = (
 	options: RoleGrantOfferActionOptions = {}
 ): Array<RpcAction> => {
 	const { log, audit, connection_closer } = deps;
-	const role_specs = options.roles?.role_specs ?? builtin_role_specs;
+	const roles = options.roles ?? builtin_role_registry;
+	const role_specs = roles.role_specs;
 	const default_ttl_ms = options.default_ttl_ms ?? ROLE_GRANT_OFFER_DEFAULT_TTL_MS;
 	const authorize = options.authorize ?? admin_offer_authorize;
 	const reauthorize = options.reauthorize ?? authorize;
 	const grantor_check = (ctx: ActionContext): OfferGrantorCheck =>
-		create_offer_grantor_check(ctx, { reauthorize, role_specs, log });
+		create_offer_grantor_check(ctx, { reauthorize, roles, log });
 
 	// Every denial path (admin-grant-path gate, scoped builtin, builtin without a
 	// global admin, authorize, self-target, actor-account mismatch) emits the
@@ -482,11 +505,20 @@ export const create_role_grant_offer_actions = (
 	const refuse_accept = async (
 		ctx: ActionContext,
 		auth: RequestActorContext,
-		err: RoleGrantOfferBuiltinRefusedError | RoleGrantOfferGrantorNotAuthorizedError
+		err:
+			| RoleGrantOfferBuiltinRefusedError
+			| RoleGrantOfferGrantorNotAuthorizedError
+			| RoleGrantOfferScopeNotFoundError
 	): Promise<ThrownJsonrpcError> => {
 		let error: ThrownJsonrpcError;
 		let data: { reason: string };
-		switch (err instanceof RoleGrantOfferGrantorNotAuthorizedError ? 'grantor' : err.refusal) {
+		switch (
+			err instanceof RoleGrantOfferGrantorNotAuthorizedError
+				? 'grantor'
+				: err instanceof RoleGrantOfferScopeNotFoundError
+					? 'scope'
+					: err.refusal
+		) {
 			case 'bootstrap_only':
 				// `keeper`'s grant path is bootstrap-only — the offer-create answer
 				// for a role no offer may confer
@@ -503,6 +535,10 @@ export const create_role_grant_offer_actions = (
 					"the offer's grantor can no longer confer this role",
 					data
 				);
+				break;
+			case 'scope':
+				data = { reason: ERROR_ROLE_GRANT_SCOPE_NOT_FOUND };
+				error = jsonrpc_errors.not_found('scope', data);
 				break;
 		}
 		await audit.emit_role_grant_target(ctx, auth, {
@@ -569,6 +605,14 @@ export const create_role_grant_offer_actions = (
 			});
 		}
 
+		// The scope kind must be one the role applies at — read from the registry
+		// alone, so refused before any read, and before the callback, so no
+		// consumer policy can admit a role at a kind it doesn't list.
+		if (!grant_scope_kind_applies(roles, input.role, input.scope_kind ?? null)) {
+			await emit_create_failure_audit(ctx, auth, input);
+			throw scope_kind_not_applicable_error();
+		}
+
 		// A scoped offer takes the scope lock before the callback reads the scope,
 		// so a teardown that committed first is seen (the callback refuses the
 		// dead scope) and one still to come waits for this offer, then supersedes
@@ -590,6 +634,14 @@ export const create_role_grant_offer_actions = (
 			throw jsonrpc_errors.forbidden('not authorized to offer this role', {
 				reason: ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED
 			});
+		}
+
+		// The scope must exist — checked by the spine whatever the callback
+		// decided, after it, so a caller refused the offer never learns whether
+		// the scope exists. Under the scope lock taken above.
+		if (!(await grant_scope_exists(ctx, roles, input.scope_kind ?? null, input.scope_id ?? null))) {
+			await emit_create_failure_audit(ctx, auth, input);
+			throw scope_not_found_error();
 		}
 
 		// Both parties' rules live in the query, after every authority gate above,
@@ -693,7 +745,8 @@ export const create_role_grant_offer_actions = (
 			}
 			if (
 				err instanceof RoleGrantOfferBuiltinRefusedError ||
-				err instanceof RoleGrantOfferGrantorNotAuthorizedError
+				err instanceof RoleGrantOfferGrantorNotAuthorizedError ||
+				err instanceof RoleGrantOfferScopeNotFoundError
 			) {
 				throw await refuse_accept(ctx, auth, err);
 			}
@@ -1150,10 +1203,17 @@ export const create_role_grant_offer_actions = (
 			});
 		}
 
+		// The scope kind must be one the role applies at, as on offer-create:
+		// refused before any read and before the callback.
+		if (!grant_scope_kind_applies(roles, input.role, input.scope_kind ?? null)) {
+			await emit_assign_failure_audit();
+			throw scope_kind_not_applicable_error();
+		}
+
 		// The consumer's offer policy binds the immediate path too: assign is an
 		// offer the grantee doesn't get to decline, so a grant the `authorize`
-		// callback would refuse as an offer (a scope that doesn't exist, a role
-		// that must be scoped) is refused here, with the offer path's reason. A
+		// callback would refuse as an offer (a role that must be scoped) is
+		// refused here, with the offer path's reason. A
 		// scoped grant takes the scope lock first, as offer-create does, so the
 		// callback reads the scope after any teardown that committed first, and a
 		// teardown still to come waits for this grant and then revokes it.
@@ -1174,6 +1234,13 @@ export const create_role_grant_offer_actions = (
 			throw jsonrpc_errors.forbidden('not authorized to grant this role', {
 				reason: ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED
 			});
+		}
+
+		// The scope must exist, whatever the callback decided — after it, under
+		// the scope lock, as on offer-create.
+		if (!(await grant_scope_exists(ctx, roles, input.scope_kind ?? null, input.scope_id ?? null))) {
+			await emit_assign_failure_audit();
+			throw scope_not_found_error();
 		}
 
 		// Both parties' account rows, locked in one statement in id order — the

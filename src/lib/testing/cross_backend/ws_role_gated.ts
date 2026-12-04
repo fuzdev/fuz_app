@@ -43,7 +43,8 @@ import {
 } from './role_grant_cross_helpers.ts';
 import type { TestAccount } from '../test_app.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
-import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
+import { SPINE_RPC_PATH, SPINE_SCOPE_KIND } from './spine_surface_constants.ts';
+import { create_spine_space_scope, type CreateTestScope } from './test_scope.ts';
 import {
 	assert_ws_upgrade_refused,
 	open_session_ws,
@@ -70,6 +71,13 @@ export interface WsRoleGatedCrossTestOptions extends WsEndpointTarget {
 	readonly gated_roles: ReadonlyArray<string>;
 	/** A role in `gated_roles` an admin can grant both globally and scoped. */
 	readonly scoped_role: string;
+	/** A scope kind `scoped_role` applies at. Default `SPINE_SCOPE_KIND`. */
+	readonly scope_kind?: string;
+	/**
+	 * Makes a live scope of `scope_kind` — the grant verbs refuse a scope that
+	 * doesn't exist. Default `create_spine_space_scope` (a `space` cell).
+	 */
+	readonly create_scope?: CreateTestScope;
 	/** JSON-RPC endpoint path. Default `SPINE_RPC_PATH`. */
 	readonly rpc_path?: string;
 }
@@ -92,8 +100,10 @@ export const describe_ws_role_gated_cross_tests = (options: WsRoleGatedCrossTest
 		gated_ws_path,
 		gated_roles,
 		scoped_role,
+		scope_kind = SPINE_SCOPE_KIND,
 		rpc_path = SPINE_RPC_PATH
 	} = options;
+	const create_scope = options.create_scope ?? create_spine_space_scope(rpc_path);
 	const enabled = capabilities.ws && capabilities.ws_role_gated;
 	if (enabled && (!gated_roles.includes(ROLE_ADMIN) || !gated_roles.includes(scoped_role))) {
 		throw new Error(
@@ -190,8 +200,8 @@ export const describe_ws_role_gated_cross_tests = (options: WsRoleGatedCrossTest
 			};
 			await assign({});
 			const role_grant_id = await assign({
-				scope_kind: 'space',
-				scope_id: '33333333-3333-4333-8333-333333333333'
+				scope_kind,
+				scope_id: await create_scope(fixture)
 			});
 
 			const gated = await open(gated_target, target);

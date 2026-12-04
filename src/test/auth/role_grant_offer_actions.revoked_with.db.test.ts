@@ -29,6 +29,7 @@ import type { RouteSpec } from '#lib/http/route_spec.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 import { create_capture_sender, type CapturedNotificationCall } from './notification_helpers.ts';
+import { scope_exists_any } from './scope_kind_test_helpers.ts';
 
 const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
@@ -48,7 +49,11 @@ const roles = create_role_registry(
 		},
 		{ name: OTHER, grant_paths: ['admin'], applicable_scope_kinds: ['space'] }
 	],
-	{ scope_kinds: create_scope_kind_registry({ space: { description: 'a test scope' } }) }
+	{
+		scope_kinds: create_scope_kind_registry({
+			space: { description: 'a test scope', exists: scope_exists_any }
+		})
+	}
 );
 
 const create_route_specs =

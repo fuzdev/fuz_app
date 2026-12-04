@@ -3,9 +3,12 @@
  *
  * Role grants have a polymorphic `scope_id` that references whatever entity
  * the consumer chooses (a classroom, a tenant, a workspace, etc.); the
- * `scope_kind` column tags each row with a machine-readable kind so
- * admin UIs, codegen, and (in v2) registry-time `(role, scope_kind)`
- * compatibility checks can read it without re-deriving from `scope_id`.
+ * `scope_kind` column tags each row with a machine-readable kind, and each
+ * registered kind says how to tell whether a scope of it exists
+ * (`ScopeKindMeta.exists`). The grant verbs hold every scoped grant and offer
+ * to both: the kind must be one the role lists
+ * (`RoleSpec.applicable_scope_kinds`), and the scope must exist
+ * (`auth/grant_scope.ts`).
  *
  * `scope_kind` is encoded as nullable paired with the existing nullable
  * `scope_id` — both null for global, both non-null for scoped, mismatch
@@ -16,9 +19,10 @@
  *
  * Open registry, no builtins. Consumers declare their kinds via
  * `create_scope_kind_registry(consumer_kinds)` and pass the result to
- * `create_role_registry` so `RoleSpec.applicable_scope_kinds` can be
- * validated at construction time. Mirrors the open-string registry
- * pattern used for `RoleName`, `AuditEventTypeName`, and `CredentialTypeName`.
+ * `create_role_registry`, which checks every `RoleSpec.applicable_scope_kinds`
+ * entry against it and carries it to the grant verbs. Mirrors the
+ * open-string registry pattern used for `RoleName`, `AuditEventTypeName`, and
+ * `CredentialTypeName`. Twin of the Rust `fuz_auth::scope_kind`.
  *
  * The literal `'GLOBAL'` (uppercase) appears as an index expression
  * inside the partial unique indexes on `role_grant` and `role_grant_offer`
@@ -33,6 +37,9 @@
  */
 
 import { format_issue, parse, type Infer } from '@fuzdev/fuz_schema/schema.ts';
+
+import type { QueryDeps } from '../db/query_deps.ts';
+import type { Uuid } from '../primitive_schemas.ts';
 
 import {
 	create_name_schema,
@@ -62,21 +69,42 @@ export const ScopeKindName = create_name_schema('Scope-kind');
 export type ScopeKindName = Infer<typeof ScopeKindName>;
 
 /**
- * Per-scope-kind metadata. `description` is admin-UI-facing copy
- * (mirrors `RoleSpec.description`). Open shape so v2 can extend without
- * a breaking change.
+ * Whether a scope of a kind exists — a live row of whatever the kind names (a
+ * classroom, a space cell). The grant verbs call it for a scoped
+ * `role_grant_offer_create` and `role_grant_assign` (after the caller's
+ * `authorize` admits it, under the scope lock shared), and the offer re-check
+ * calls it for a pending scoped offer at accept and at its grantor's next
+ * revoke (`OfferGrantorCheck.scope_exists`).
+ *
+ * `deps` is the request's transaction: read through it, so the answer sees the
+ * request's snapshot. **Read-only**, as `RoleGrantOfferCreateAuthorize` is.
+ * Under the scope lock (create, assign, accept) a teardown that committed first
+ * is seen and one still to come waits — given a teardown that ends the scope's
+ * grants (`query_role_grant_revoke_for_scope`) or takes
+ * `query_scope_lock_exclusive` before it removes the scope's row. A throw
+ * aborts the request: the verb answers a 500, and a revoke whose re-check
+ * throws revokes nothing. Twin of the Rust `fuz_auth::scope_kind::ScopeExists`.
  */
+export type ScopeExists = (deps: QueryDeps, scope_id: Uuid) => Promise<boolean>;
+
+/** Per-scope-kind metadata. */
 export interface ScopeKindMeta {
+	/** Admin-UI-facing copy (mirrors `RoleSpec.description`). */
 	description?: string;
+	/**
+	 * Whether a scope of this kind exists. Required: a kind the spine can't
+	 * check would let a grant land at a scope that was never made.
+	 */
+	exists: ScopeExists;
 }
 
 /** The result of `create_scope_kind_registry` — the metadata map. */
 export interface ScopeKindRegistry {
 	/**
 	 * Map of every registered scope-kind to its metadata. Keyed by name.
-	 * Read at startup by admin / codegen surfaces, and by
-	 * `create_role_registry` to check every `RoleSpec.applicable_scope_kinds`
-	 * entry.
+	 * Read by `create_role_registry` to check every
+	 * `RoleSpec.applicable_scope_kinds` entry, and by the grant verbs through
+	 * the role registry (`RoleRegistry.scope_kinds`).
 	 */
 	scope_kinds: ReadonlyMap<string, ScopeKindMeta>;
 }
@@ -90,23 +118,22 @@ export interface ScopeKindRegistry {
  * declare it because the regex rejects uppercase.
  *
  * Call once at server init. Pass the result into `create_role_registry`'s
- * optional `scope_kinds` parameter so each role's
- * `applicable_scope_kinds` entries are validated against this set at
- * construction time. v1 keeps `applicable_scope_kinds` informative-only
- * (registry-membership validation only); v2 may add INSERT-time
- * `(role, scope_kind)` enforcement once the shape is clear from real
- * consumer usage.
+ * `scope_kinds` option: it checks each role's `applicable_scope_kinds`
+ * against this set, and the role registry carries it to the grant verbs.
  *
  * @param consumer_kinds - the consumer-declared scope-kind set with optional metadata
  * @returns `{scope_kinds}` — the metadata map
  *
- * @throws Error if any `consumer_kinds` key fails `ScopeKindName` (its grammar or its length cap) or appears more than once
+ * @throws Error if any `consumer_kinds` key fails `ScopeKindName` (its grammar or its length cap) or appears more than once, or a kind has no `exists` function
  *
  * @example
  * ```ts
  * // visiones
  * const {scope_kinds} = create_scope_kind_registry({
- *   classroom: {description: 'A classroom — teacher and student role_grants scope here.'},
+ *   classroom: {
+ *     description: 'A classroom — teacher and student role_grants scope here.',
+ *     exists: (deps, scope_id) => query_classroom_exists(deps, scope_id),
+ *   },
  * });
  * ```
  */
@@ -123,6 +150,9 @@ export const create_scope_kind_registry = (
 		}
 		if (seen.has(name)) {
 			throw new Error(`Duplicate scope-kind name "${name}"`);
+		}
+		if (typeof consumer_kinds[name]?.exists !== 'function') {
+			throw new Error(`Scope kind "${name}" has no exists resolver`);
 		}
 		seen.add(name);
 	}

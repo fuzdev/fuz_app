@@ -24,8 +24,8 @@ import '../assert_dev_env.ts';
  *
  * The cases need a role grantable in a scope (`role`, `scope_kind`); a backend
  * with only the builtin roles, which are global-only, passes `scope_kind: null`
- * or a builtin `role`, and they skip. The held and foreign scopes are fixed ids
- * by default; given `scope_world` (`describe_spine_cross_suites` passes the
+ * or a builtin `role`, and they skip. The held and foreign scopes are made by
+ * `create_scope` (a `space` cell each, by default); given `scope_world` (`describe_spine_cross_suites` passes the
  * world of a backend's own `actor_search` id seeder, one replacing the
  * spine's), each test seeds two worlds and uses their `rows.scope_id`, so a
  * backend whose authorizer admits a grant only in a real scope (a classroom)
@@ -45,13 +45,12 @@ import { test_if } from './capabilities.ts';
 import { cross_rpc_call, expect_output } from './cross_rpc.ts';
 import type { IdSeededWorld } from './id_seeding.ts';
 import type { RpcPathCrossSuiteOptions, TestFixture } from './setup.ts';
-import { SPINE_PARTICIPANT_ROLE, SPINE_RPC_PATH } from './spine_surface_constants.ts';
-
-/** The scope the searching account comes to hold. */
-const HELD_SCOPE_ID = '77777777-7777-4777-8777-777777777777';
-
-/** A populated scope the searching account never holds. */
-const FOREIGN_SCOPE_ID = '88888888-8888-4888-8888-888888888888';
+import {
+	SPINE_PARTICIPANT_ROLE,
+	SPINE_RPC_PATH,
+	SPINE_SCOPE_KIND
+} from './spine_surface_constants.ts';
+import { create_spine_space_scope, type CreateTestScope } from './test_scope.ts';
 
 /** Options for the actor-search reach suite. */
 export interface ActorSearchCrossTestOptions extends RpcPathCrossSuiteOptions {
@@ -72,17 +71,24 @@ export interface ActorSearchCrossTestOptions extends RpcPathCrossSuiteOptions {
 	 * `reach_`, the prefix the cases search by.
 	 */
 	readonly scope_world?: (fixture: TestFixture) => Promise<IdSeededWorld>;
+	/**
+	 * Makes a live scope of `scope_kind` when no `scope_world` is given — the
+	 * grant verbs refuse a scope that doesn't exist. Default
+	 * `create_spine_space_scope` (a `space` cell, the spine's scope kind).
+	 */
+	readonly create_scope?: CreateTestScope;
 }
 
 export const describe_actor_search_cross_tests = (options: ActorSearchCrossTestOptions): void => {
 	const { setup_test, scope_world } = options;
 	const rpc_path = options.rpc_path ?? SPINE_RPC_PATH;
 	const role = options.role ?? SPINE_PARTICIPANT_ROLE;
+	const create_scope = options.create_scope ?? create_spine_space_scope(rpc_path);
 	const scope_kind =
 		options.scope_kind === undefined
 			? is_builtin_role(role)
 				? null
-				: 'space'
+				: SPINE_SCOPE_KIND
 			: options.scope_kind;
 	const enabled = scope_kind !== null;
 
@@ -107,8 +113,8 @@ export const describe_actor_search_cross_tests = (options: ActorSearchCrossTestO
 		return (assigned.result as { role_grant_id: string }).role_grant_id;
 	};
 
-	const to_scope = async (fixture: Fixture, fixed: string): Promise<string> => {
-		if (scope_world === undefined) return fixed;
+	const to_scope = async (fixture: Fixture): Promise<string> => {
+		if (scope_world === undefined) return create_scope(fixture);
 		const { rows } = await scope_world(fixture);
 		const scope_id = rows.scope_id;
 		assert.ok(scope_id, 'actor_search reach: the scope world names no rows.scope_id');
@@ -117,8 +123,8 @@ export const describe_actor_search_cross_tests = (options: ActorSearchCrossTestO
 
 	/** A caller and, in each scope, one member; the caller holds nothing yet. */
 	const seed = async (fixture: Fixture) => {
-		const held = await to_scope(fixture, HELD_SCOPE_ID);
-		const foreign = await to_scope(fixture, FOREIGN_SCOPE_ID);
+		const held = await to_scope(fixture);
+		const foreign = await to_scope(fixture);
 		const caller = await fixture.create_account({ username: 'search_caller' });
 		const in_held = await fixture.create_account({ username: 'reach_held' });
 		const in_foreign = await fixture.create_account({ username: 'reach_foreign' });

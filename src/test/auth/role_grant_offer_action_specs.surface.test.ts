@@ -23,6 +23,9 @@
  *   `rate_limit: 'account'`, where the captured ones declared none
  * - `role_grant_revoke`'s description names the re-check of the revokee's
  *   outgoing offers and the `revoked_with` cascade
+ * - `role_grant_offer_create`'s, `role_grant_offer_accept`'s and
+ *   `role_grant_assign`'s descriptions name the scope rules: the kind is one
+ *   the role applies at, and the scope exists
  *
  * @module
  */
@@ -30,10 +33,7 @@
 import { describe, test, assert } from 'vitest';
 import { readFileSync } from 'node:fs';
 
-import {
-	all_role_grant_offer_action_specs,
-	role_grant_revoke_action_spec
-} from '#lib/auth/role_grant_offer_action_specs.ts';
+import { all_role_grant_offer_action_specs } from '#lib/auth/role_grant_offer_action_specs.ts';
 import {
 	role_grant_offer_notification_actions,
 	role_grant_offer_notification_specs,
@@ -128,17 +128,28 @@ const with_superseded_at_description = (value: unknown): unknown => {
 	return out;
 };
 
-// `role_grant_revoke`'s description at capture
-const HEAD_REVOKE_DESCRIPTION =
-	"Revoke an active role_grant on a target actor. Admin-only. Refuses the keeper account's global admin grant and the last active admin's. Supersedes any pending offers for the same (account, role, scope), and every pending offer the target actor made. Fires role_grant_revoke + role_grant_offer_supersede notifications.";
+// the moved descriptions at capture, by method
+const HEAD_DESCRIPTIONS: Record<string, string> = {
+	role_grant_revoke:
+		"Revoke an active role_grant on a target actor. Admin-only. Refuses the keeper account's global admin grant and the last active admin's. Supersedes any pending offers for the same (account, role, scope), and every pending offer the target actor made. Fires role_grant_revoke + role_grant_offer_supersede notifications.",
+	role_grant_offer_create:
+		"Offer a role_grant to another account. Admin-only by default (a consumer authorize callback may widen it for app roles); role's `grant_paths` must include `'admin'`. A builtin role is global-only and offered only by a global admin, whatever the callback says.",
+	role_grant_offer_accept:
+		'Accept an offer. Atomically marks the offer accepted, inserts the role_grant, and supersedes sibling pending offers for the same (account, role, scope). A builtin-role offer is refused (and stays pending) when it is `keeper`, scoped, or its grantor no longer holds a global admin.',
+	role_grant_assign:
+		"Immediately assign a role_grant to a target account — global-admin-only, no consent step (the capability-unlock UX). The role's `grant_paths` must include `'admin'`, and the consumer's offer `authorize` callback must admit it; `scope_kind` + `scope_id` are paired, and a builtin role is global-only. Idempotent: re-assigning an active grant returns it. Emits a role_grant_create audit event."
+};
 
 // declared: `role_grant_revoke`'s description names the re-check of the
-// revokee's offers and the `revoked_with` cascade
-const with_revoke_description = (entries: unknown): unknown =>
+// revokee's offers and the `revoked_with` cascade; create's, accept's and
+// assign's name the scope rules (the kind applies, the scope exists)
+const with_moved_descriptions = (entries: unknown): unknown =>
 	(entries as Array<Record<string, any>>).map((entry) => {
-		if (entry.name !== role_grant_revoke_action_spec.method) return entry;
-		assert.strictEqual(entry.description, HEAD_REVOKE_DESCRIPTION);
-		return { ...entry, description: role_grant_revoke_action_spec.description };
+		const head_description = HEAD_DESCRIPTIONS[entry.name];
+		if (head_description === undefined) return entry;
+		assert.strictEqual(entry.description, head_description, entry.name);
+		const spec = all_role_grant_offer_action_specs.find((s) => s.method === entry.name)!;
+		return { ...entry, description: spec.description };
 	});
 
 /** The scope_kind, timestamp and `superseded_at` moves, which every entry and event takes. */
@@ -224,7 +235,7 @@ describe('role_grant_offer surface', () => {
 	test('the RPC entries are the captured ones but for the declared moves', () => {
 		assert.deepStrictEqual(
 			surface.rpc_endpoints[0]!.methods,
-			with_revoke_description(with_decision_rate_limit(with_declared_moves(head.rpc)))
+			with_moved_descriptions(with_decision_rate_limit(with_declared_moves(head.rpc)))
 		);
 	});
 
@@ -248,7 +259,7 @@ describe('role_grant_offer surface', () => {
 		const protocol = protocol_actions.length;
 		assert.deepStrictEqual(
 			methods.slice(protocol, protocol + METHODS.size),
-			with_revoke_description(with_decision_rate_limit(with_declared_moves(head.ws)))
+			with_moved_descriptions(with_decision_rate_limit(with_declared_moves(head.ws)))
 		);
 		const notifications = methods.slice(protocol + METHODS.size);
 		// every notification, `role_grant_revoked` among them

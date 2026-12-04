@@ -1523,7 +1523,13 @@ reach, so every `cell_grant_role` arm still turns on the grant, while an admin
 views and edits every cell — `describe_cell_grant_role_cross_tests` refuses
 `ROLE_ADMIN` — and every `actor_search` case, the scoped-assign case of `role_grant_participation` and
 the scoped-revoke case of `role_grant_offer_notification_ws` skip for a
-builtin, and `sse_round_trip`'s other-role keep case for `ROLE_ADMIN`. fuz_app's own wiring is
+builtin, and `sse_round_trip`'s other-role keep case for `ROLE_ADMIN`. A
+scoped case scopes at a live scope, since the grant verbs refuse one that
+doesn't exist: each scoped suite takes `create_scope` (`cross_backend/test_scope.ts`),
+by default `create_spine_space_scope` — a `space` cell through `cell_create`,
+the spine binaries' cell-backed scope kind (`SPINE_SCOPE_KIND`). A backend
+scoping at another kind overrides `scope_kind` with its own `create_scope`
+(or `actor_search`'s `scope_world`). fuz_app's own wiring is
 `src/test/cross_backend/spine_suites.cross.test.ts`.
 
 ### `cross_backend/rust_spine_consumer_surface.ts` — `create_rust_spine_consumer_surface_spec`
@@ -1694,7 +1700,7 @@ without.
 | `role_grant_offer_enumeration` | `role_grant_offer_accept`'s deliberate split: a nonexistent offer → 404 `role_grant_offer_not_found`, a sibling actor's on the caller's own account → 403 `role_grant_offer_actor_mismatch` | — |
 | `role_grant_offer_lifecycle` | a decline or retract by a non-party → 404 identical to a missing offer; of a decided offer → 400 `role_grant_offer_terminal`; a re-offer while pending answering the same offer, its `to_actor_id` narrowed or widened to the request's, and a new offer once decided; an accept after a decline or a retract the same, granting nothing, and a replayed accept answering the first grant; one audit row per success, none per refusal; lost grantor authority supersedes pending offers; a recipient's delete supersedes every pending offer to it, and an offer to a deleted account or actor answers as one to a missing one | — |
 | `role_grant_offer_notification_ws` | each offer and role-grant notification strict-parsed against its params schema — a revoke's supersedes reaching every party's socket, and (with `account_lifecycle`) a delete's and a purge's reaching the live parties while the removed account's socket closes having heard nothing — the target socket hearing exactly the expected notifications once each, in order, and a bystander socket that must receive nothing, both behind a `heartbeat` barrier | `ws` |
-| `role_grant_participation` | the success paths of app-role conferral: assign + idempotency, a scoped assign, offer → accept, offer replay | — |
+| `role_grant_participation` | the success paths of app-role conferral: assign + idempotency, a scoped assign, offer → accept, offer replay; an offer at a scope ended since (`delete_scope`) refused at accept, left pending | — |
 | `role_grant_role_grammar` | an off-grammar `role` or scope kind on the grant verbs → `invalid_params` with no reason and no audit row | — |
 | `rooms_ws` | the room verbs and their notifications in `seq` order, the refusals' codes and reasons, exclusivity, eviction, disconnect, the per-connection limiter | `ws` + `rooms` |
 | `rpc_adversarial` | malformed envelopes and generated invalid params sent as a principal the method admits: status, code, echoed `id`, `data.reason` | — |

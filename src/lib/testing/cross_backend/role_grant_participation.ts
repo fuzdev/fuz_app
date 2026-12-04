@@ -27,7 +27,12 @@ import '../assert_dev_env.ts';
  *   grantor's account.
  * - **scoped assign** — `role_grant_assign` of `participant` with a paired
  *   `scope_kind` + `scope_id` lands a scoped grant carrying both, read back
- *   through `admin_account_list`, distinct from the global grant.
+ *   through `admin_account_list`, distinct from the global grant. Its scope is
+ *   a live one `create_scope` makes (a `space` cell by default): the grant
+ *   verbs refuse a scope that doesn't exist.
+ * - **an offer at a dead scope** — a scoped offer whose scope ended since
+ *   (`delete_scope`, a `cell_delete` by default) is refused at accept with 404
+ *   `role_grant_scope_not_found` and stays pending.
  *
  * The single-request gate/denial matrix (grantability refusal, admin-only
  * conferral, dispatcher admin gate, auth) lives in the declarative table
@@ -51,12 +56,23 @@ import { is_builtin_role } from '../../auth/role_schema.ts';
 import { rpc_call, type RpcCallResult } from '../rpc_helpers.ts';
 import {
 	ERROR_ROLE_GRANT_OFFER_SELF_TARGET,
-	ERROR_ROLE_GRANT_OFFER_TERMINAL
+	ERROR_ROLE_GRANT_OFFER_TERMINAL,
+	ERROR_ROLE_GRANT_SCOPE_NOT_FOUND
 } from '../../auth/role_grant_offer_action_specs.ts';
 import { JSONRPC_INVALID_PARAMS, JSONRPC_INVALID_REQUEST } from '../../http/jsonrpc.ts';
 import { list_audit_events } from './audit_cross_helpers.ts';
 import { test_if } from './capabilities.ts';
-import { SPINE_PARTICIPANT_ROLE, SPINE_RPC_PATH } from './spine_surface_constants.ts';
+import {
+	SPINE_PARTICIPANT_ROLE,
+	SPINE_RPC_PATH,
+	SPINE_SCOPE_KIND
+} from './spine_surface_constants.ts';
+import {
+	create_spine_space_scope,
+	delete_spine_space_scope,
+	type CreateTestScope,
+	type DeleteTestScope
+} from './test_scope.ts';
 import type { SetupTest } from './setup.ts';
 
 /** Options for the role-gated-participation success-path parity suite. */
@@ -78,6 +94,18 @@ export interface RoleGrantParticipationCrossTestOptions {
 	 * `role_grant_builtin_scoped`).
 	 */
 	readonly scope_kind?: string | null;
+	/**
+	 * Makes a live scope of `scope_kind` for the scoped-assign case — the grant
+	 * verbs refuse a scope that doesn't exist. Default
+	 * `create_spine_space_scope` (a `space` cell, the spine's scope kind).
+	 */
+	readonly create_scope?: CreateTestScope;
+	/**
+	 * Ends a scope `create_scope` made, for the dead-scope accept case. Default
+	 * `delete_spine_space_scope` when `create_scope` is the default; a backend
+	 * passing its own `create_scope` and no `delete_scope` skips that case.
+	 */
+	readonly delete_scope?: DeleteTestScope;
 }
 
 export const describe_role_grant_participation_cross_tests = (
@@ -86,11 +114,15 @@ export const describe_role_grant_participation_cross_tests = (
 	const { setup_test } = options;
 	const rpc_path = options.rpc_path ?? SPINE_RPC_PATH;
 	const role = options.role ?? SPINE_PARTICIPANT_ROLE;
+	const create_scope = options.create_scope ?? create_spine_space_scope(rpc_path);
+	const delete_scope =
+		options.delete_scope ??
+		(options.create_scope === undefined ? delete_spine_space_scope(rpc_path) : null);
 	const scope_kind =
 		options.scope_kind === undefined
 			? is_builtin_role(role)
 				? null
-				: 'space'
+				: SPINE_SCOPE_KIND
 			: options.scope_kind;
 
 	const rpc = (
@@ -145,7 +177,7 @@ export const describe_role_grant_participation_cross_tests = (
 			async () => {
 				const fixture = await setup_test();
 				const recipient = await fixture.create_account({ username: 'participation_scoped' });
-				const scope_id = '33333333-3333-4333-8333-333333333333';
+				const scope_id = await create_scope(fixture);
 
 				const scoped = await rpc(
 					fixture.transport,
@@ -234,6 +266,50 @@ export const describe_role_grant_participation_cross_tests = (
 				'accept lands a role_grant for the app-role'
 			);
 		});
+
+		test_if(
+			scope_kind !== null && delete_scope !== null,
+			`an offer of ${role} at a scope ended since refuses at accept, and stays pending`,
+			async () => {
+				const fixture = await setup_test();
+				const recipient = await fixture.create_account({ username: 'participation_dead_scope' });
+				const scope_id = await create_scope(fixture);
+				const created = await rpc(
+					fixture.transport,
+					'role_grant_offer_create',
+					{ to_account_id: recipient.account.id, role, scope_kind, scope_id },
+					fixture.create_session_headers()
+				);
+				assert.ok(created.ok, `offer create must succeed: ${JSON.stringify(created)}`);
+				const offer_id = (created.result as { offer: { id: string } }).offer.id;
+
+				await delete_scope!(fixture, scope_id);
+
+				const accepted = await rpc(
+					fixture.fresh_transport(),
+					'role_grant_offer_accept',
+					{ offer_id },
+					recipient.create_session_headers()
+				);
+				assert.ok(!accepted.ok, `accept must refuse: ${JSON.stringify(accepted)}`);
+				assert.strictEqual(accepted.status, 404);
+				assert.deepStrictEqual(accepted.error.data, { reason: ERROR_ROLE_GRANT_SCOPE_NOT_FOUND });
+
+				// still pending: the recipient's incoming list carries it
+				const listed = await rpc(
+					fixture.fresh_transport(),
+					'role_grant_offer_list',
+					{},
+					recipient.create_session_headers()
+				);
+				assert.ok(listed.ok, JSON.stringify(listed));
+				const offers = (listed.result as { offers: Array<{ id: string }> }).offers;
+				assert.ok(
+					offers.some((o) => o.id === offer_id),
+					'the refused offer stays pending'
+				);
+			}
+		);
 
 		/** Offer `role` to `recipient` as the keeper and accept it; returns the ids. */
 		const offer_and_accept = async (

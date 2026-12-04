@@ -17,14 +17,26 @@ import {
 	spine_rpc_endpoints
 } from '#lib/testing/cross_backend/default_spine_surface.ts';
 import { create_actor_search_actions } from '#lib/auth/actor_search_actions.ts';
+import { create_cell_actions } from '#lib/auth/cell_actions.ts';
+import {
+	SPINE_SCOPE_MIGRATION_NAMESPACES,
+	spine_scope_audit_factory
+} from '../cross_backend/spine_scope_setup.ts';
 
 const setup_test = default_in_process_setup({
+	audit_factory: spine_scope_audit_factory,
+	migration_namespaces: SPINE_SCOPE_MIGRATION_NAMESPACES,
 	session_cookie_name: '__Host-test_session',
 	create_route_specs: create_spine_route_specs,
 	rpc_endpoints: (ctx) =>
 		spine_rpc_endpoints(ctx).map((endpoint) => ({
 			...endpoint,
-			actions: [...endpoint.actions, ...create_actor_search_actions(ctx.deps)]
+			// cell CRUD too: each case's scopes are live `space` cells
+			actions: [
+				...endpoint.actions,
+				...create_actor_search_actions(ctx.deps),
+				...create_cell_actions(ctx.deps)
+			]
 		}))
 });
 

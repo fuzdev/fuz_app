@@ -304,7 +304,7 @@ export const create_self_service_role_actions = (
 
 		const result = await query_revoke_role_grant(
 			ctx,
-			create_offer_grantor_check(ctx, { reauthorize, role_specs, log: deps.log }),
+			create_offer_grantor_check(ctx, { reauthorize, roles: options.roles, log: deps.log }),
 			target.id,
 			auth.actor.id,
 			auth.actor.id

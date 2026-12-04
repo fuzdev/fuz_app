@@ -174,9 +174,26 @@ export class RoleGrantOfferGrantorNotAuthorizedError extends Error {
 }
 
 /**
+ * Error thrown by `query_accept_offer` when a scoped offer's scope no longer
+ * exists (`OfferGrantorCheck.scope_exists` answered `false`) — torn down since
+ * the offer was made, or never made by a writer that skipped the create verb.
+ * Checked after the grantor, as create checks the scope after `authorize`.
+ * Carries the locked (still pending, untouched) offer so the caller can audit
+ * the refusal. Twin of the Rust `RoleGrantOfferError::ScopeNotFound`.
+ */
+export class RoleGrantOfferScopeNotFoundError extends Error {
+	readonly offer: RoleGrantOffer;
+	constructor(offer: RoleGrantOffer) {
+		super(`Offer ${offer.id} is refused: its scope no longer exists`);
+		this.name = 'RoleGrantOfferScopeNotFoundError';
+		this.offer = offer;
+	}
+}
+
+/**
  * The re-check of a pending offer's grantor against its current grants — the
  * spine's offer rules and the mounting's `reauthorize` hook, in create's
- * order. `query_accept_offer` runs it before it mints, and
+ * order — and of its scope (`scope_exists`). `query_accept_offer` runs it before it mints, and
  * `query_revoke_role_grant` runs it over the revokee's outgoing offers after
  * the grant's update, superseding the ones it refuses. Built per request by
  * `create_offer_grantor_check` (`auth/role_grant_offer_actions.ts`), which
@@ -199,6 +216,13 @@ export interface OfferGrantorCheck {
 	 * @throws Error when the hook fails
 	 */
 	admits_with: (grantor: RequestActorContext | null, offer: RoleGrantOffer) => Promise<boolean>;
+	/**
+	 * Whether `offer`'s scope still exists — its kind's `ScopeKindMeta.exists`
+	 * (`grant_scope_exists`); `true` for a global offer.
+	 *
+	 * @throws Error when the resolver fails
+	 */
+	scope_exists: (offer: RoleGrantOffer) => Promise<boolean>;
 }
 
 /**
@@ -742,6 +766,7 @@ export interface AcceptOfferResult {
  * @throws RoleGrantOfferActorMismatchError if the offer is actor-targeted to a different actor
  * @throws RoleGrantOfferBuiltinRefusedError if a builtin-role offer must not mint (see `BuiltinOfferRefusal`)
  * @throws RoleGrantOfferGrantorNotAuthorizedError if the grantor can no longer confer the offer
+ * @throws RoleGrantOfferScopeNotFoundError if the offer's scope no longer exists
  * @throws Error if the accepting `actor_id` does not belong to `to_account_id`, or invariant assertions fail
  */
 export const query_accept_offer = async (
@@ -902,6 +927,12 @@ export const query_accept_offer = async (
 	// refuses it.
 	if (!(await check.admits(locked))) {
 		throw new RoleGrantOfferGrantorNotAuthorizedError(locked);
+	}
+	// The offer's scope, after its grantor, as create checks it after
+	// `authorize`: read under the scope lock taken before the claim, so a
+	// teardown that committed first is seen and one still to come waits.
+	if (!(await check.scope_exists(locked))) {
+		throw new RoleGrantOfferScopeNotFoundError(locked);
 	}
 
 	// Verify the accepting actor belongs to the recipient account.
@@ -1239,8 +1270,8 @@ export interface RevokeRoleGrantResult {
 	/**
 	 * The pending offers the revoke ended: the revokee account's incoming
 	 * offers of the revoked grant's `(role, scope)`, then each offer the
-	 * revokee's actor made that its remaining grants no longer authorize
-	 * (`OfferGrantorCheck.admits`). Each entry carries its grantor's `from_account_id`
+	 * revokee's actor made that its remaining grants no longer authorize, or
+	 * whose scope is gone (`OfferGrantorCheck`). Each entry carries its grantor's `from_account_id`
 	 * so callers can fan out `role_grant_offer_supersede` notifications without
 	 * a second round-trip. The caller emits a `role_grant_offer_supersede`
 	 * audit event per entry (with `reason: 'role_grant_revoked'` and
@@ -1265,9 +1296,10 @@ export interface RevokeRoleGrantResult {
  * - the revokee account's pending offers of the grant's `(role, scope)` — an
  *   offer accepted after the revoke would hand the role straight back;
  * - each pending offer the revokee's actor made that the grants it keeps no
- *   longer authorize: after the grant's update, `check`
- *   (`OfferGrantorCheck.admits`) re-runs the offer rules and the mounting's
- *   `reauthorize` hook for each, and exactly the refused ones are superseded.
+ *   longer authorize, or whose scope is gone: after the grant's update,
+ *   `check` (`OfferGrantorCheck.admits_with`, then `scope_exists`) re-runs the
+ *   offer rules and the mounting's `reauthorize` hook for each, and exactly the
+ *   refused ones are superseded.
  *   An offer authorized by another grant the actor still holds stays pending;
  *   the accept re-checks it again before it mints anything. (Removing an
  *   account ends every offer its actors made instead:
@@ -1294,7 +1326,7 @@ export interface RevokeRoleGrantResult {
  * @param reason - optional free-form reason, stamped on `role_grant.revoked_reason` and surfaced to the revokee notification.
  * @mutates `role_grant` row - sets `revoked_at`, `revoked_by`, and `revoked_reason`
  * @mutates `role_grant_offer` rows - stamps `superseded_at` on every pending incoming sibling for the same `(account, role, scope)` and every pending offer from `actor_id` that `check` refuses
- * @throws Error when `check` fails hard
+ * @throws Error when `check` fails hard — a hook or a scope resolver; the revoke then revokes nothing
  */
 export const query_revoke_role_grant = async (
 	deps: QueryDeps,
@@ -1361,7 +1393,9 @@ export const query_revoke_role_grant = async (
 		// the revokee's authority as it stands now, read once for its offers
 		const grantor = await query_offer_grantor_context(deps, actor_id);
 		for (const offer of pending_outgoing) {
-			if (!(await check.admits_with(grantor, offer))) unauthorized.push(offer.id);
+			if (!(await check.admits_with(grantor, offer)) || !(await check.scope_exists(offer))) {
+				unauthorized.push(offer.id);
+			}
 		}
 	}
 	const outgoing =

@@ -165,6 +165,16 @@ export const SPINE_PARTICIPANT_LEAD_ROLE = 'participant_lead';
 export const SPINE_SELF_SERVICE_ROLE = 'volunteer';
 
 /**
+ * The scope kind the spine binaries' grantable roles apply at
+ * (`applicable_scope_kinds`), and the `cell.kind` of its scopes: a scope of it
+ * exists while a live `space` cell has its id (`create_cell_scope_exists`, the
+ * Rust `CellScopeExists`). The scoped cross suites make one per test through
+ * `cell_create` (`create_spine_space_scope`). Must match the Rust stub's
+ * registry — a cross-language test contract.
+ */
+export const SPINE_SCOPE_KIND = 'space';
+
+/**
  * Mount path of the spine binaries' second, role-gated WebSocket endpoint —
  * the same actions as the ungated `/api/ws`, behind
  * `SPINE_ROLE_GATED_WS_ROLES`. Both spines mount it (the TS binary sharing

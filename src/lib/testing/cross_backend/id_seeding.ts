@@ -64,7 +64,8 @@ import type { TestAccount } from '../test_app.ts';
 import type { BackendCapabilities } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
 import { cross_put_fact } from './fact_serving.ts';
-import { SPINE_PARTICIPANT_ROLE } from './spine_surface_constants.ts';
+import { SPINE_PARTICIPANT_ROLE, SPINE_SCOPE_KIND } from './spine_surface_constants.ts';
+import { create_spine_space_scope } from './test_scope.ts';
 
 /** A world an `IdWorldSeeder` built: who owns it, and the handles its params read. */
 export interface IdSeededWorld {
@@ -820,7 +821,7 @@ const cell_world: IdWorldSeeder = async (fixture, context) => {
  * `actor_search` reach suite reads.
  */
 const actor_search_world: IdWorldSeeder = async (fixture, context) => {
-	const scope_id = crypto.randomUUID();
+	const scope_id = await create_spine_space_scope(context.rpc_path)(fixture);
 	const owner = await fixture.create_account({ username: `seeded_owner_${seed_suffix()}` });
 	const member = await fixture.create_account({ username: `seeded_member_${seed_suffix()}` });
 	for (const account of [owner, member]) {
@@ -831,7 +832,7 @@ const actor_search_world: IdWorldSeeder = async (fixture, context) => {
 			{
 				to_account_id: account.account.id,
 				role: SPINE_PARTICIPANT_ROLE,
-				scope_kind: 'space',
+				scope_kind: SPINE_SCOPE_KIND,
 				scope_id
 			},
 			fixture.create_session_headers()

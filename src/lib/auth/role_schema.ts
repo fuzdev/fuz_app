@@ -37,7 +37,7 @@ import {
 	format_name_length_message,
 	format_name_pattern_message
 } from './name_schema.ts';
-import type { ScopeKindRegistry } from './scope_kind_schema.ts';
+import type { ScopeKindMeta, ScopeKindRegistry } from './scope_kind_schema.ts';
 
 /** The message of a role name longer than `NAME_LENGTH_MAX`. */
 export const ROLE_NAME_LENGTH_MESSAGE = format_name_length_message('Role');
@@ -102,7 +102,7 @@ export const is_builtin_role = (name: string): name is BuiltinRole =>
  * - `required_credential_types: []` — any authenticated credential type
  *   may exercise the role (the default for app-defined roles).
  * - `applicable_scope_kinds: []` — the role applies at the global scope
- *   only (no `scope_kind` / `scope_id` set on its role_grants). This is the
+ *   only: the grant verbs refuse any `scope_kind` for it. This is the
  *   default for app-defined roles; consumers add scope kinds explicitly.
  * - `grant_paths: []` — the role has no grant path declared in this
  *   registry; it is unreachable through admin / self-service / system
@@ -127,10 +127,14 @@ export interface RoleSpec {
 	 */
 	required_credential_types?: ReadonlyArray<string>;
 	/**
-	 * Scope kinds at which this role's role_grants may be granted. Each
-	 * entry is checked at construction time against the `scope_kinds`
-	 * registry passed to `create_role_registry`. Empty array = global only.
-	 * v1 keeps this informative-only (no INSERT-time enforcement).
+	 * Scope kinds at which this role's role_grants may be granted, besides
+	 * the global scope. Each entry must be registered in the `scope_kinds`
+	 * registry passed to `create_role_registry`. Enforced by the grant verbs
+	 * (`role_grant_offer_create`, `role_grant_assign`, and an offer's re-check
+	 * at accept): a scoped grant or offer of a kind the role doesn't list is
+	 * refused `role_grant_scope_kind_not_applicable`
+	 * (`grant_scope_kind_applies`). Empty array = global only. Twin of the
+	 * Rust `RoleSpec::applicable_scope_kinds`.
 	 */
 	applicable_scope_kinds?: ReadonlyArray<string>;
 	/**
@@ -206,17 +210,35 @@ export const builtin_role_specs: ReadonlyMap<string, RoleSpec> = new Map<string,
 export interface CreateRoleRegistryOptions {
 	/** Pass `create_credential_type_registry()` to validate `RoleSpec.required_credential_types` entries. */
 	credential_types?: CredentialTypeRegistry;
-	/** Pass `create_scope_kind_registry()` to validate `RoleSpec.applicable_scope_kinds` entries. */
+	/**
+	 * The scope kinds the roles apply at (`create_scope_kind_registry()`).
+	 * Every `RoleSpec.applicable_scope_kinds` entry must be registered here,
+	 * and the registry carries it to the grant verbs as
+	 * `RoleRegistry.scope_kinds`. Required when any role lists a scope kind;
+	 * omitted, every role is global-only.
+	 */
 	scope_kinds?: ScopeKindRegistry;
 	/** Pass `create_grant_path_registry()` to validate `RoleSpec.grant_paths` entries. */
 	grant_paths?: GrantPathRegistry;
 }
 
-/** The result of `create_role_registry` — the spec map for all roles. */
+/** The result of `create_role_registry` — the spec map for all roles, and the scope kinds they apply at. */
 export interface RoleRegistry {
 	/** Specs for every role (builtins + app-defined). Keyed by role name. */
 	role_specs: ReadonlyMap<string, RoleSpec>;
+	/**
+	 * Every registered scope kind and its `exists` resolver — the
+	 * `scope_kinds` option's map, empty when none was passed. What the grant
+	 * verbs check a scoped grant or offer against (`auth/grant_scope.ts`).
+	 */
+	scope_kinds: ReadonlyMap<string, ScopeKindMeta>;
 }
+
+/** The role registry of the builtin roles alone, with no scope kinds — what a factory falls back to when no `roles` is supplied. */
+export const builtin_role_registry: RoleRegistry = {
+	role_specs: builtin_role_specs,
+	scope_kinds: new Map()
+};
 
 const validate_registry_membership = (
 	role_name: string,
@@ -256,9 +278,9 @@ const validate_registry_membership = (
  * 3. No consumer role collides with a builtin (`keeper` / `admin`).
  * 4. When `options.credential_types` is supplied, every entry in
  *    `required_credential_types` is registered in that map.
- * 5. When `options.scope_kinds` is supplied, every entry in
- *    `applicable_scope_kinds` is registered in that map. (Builtins
- *    declare empty `applicable_scope_kinds`, so they pass any registry.)
+ * 5. Every entry in `applicable_scope_kinds` is registered in
+ *    `options.scope_kinds` — so a role listing a kind needs the registry.
+ *    (Builtins declare empty `applicable_scope_kinds`, so they pass.)
  * 6. When `options.grant_paths` is supplied, every entry in
  *    `grant_paths` is registered in that map. (Builtins use only
  *    `'admin'` and `'bootstrap'`, both of which are builtin grant
@@ -270,7 +292,7 @@ const validate_registry_membership = (
  *
  * @param consumer_roles - app-defined role specs
  * @param options - optional registries for cross-axis validation
- * @returns `{role_specs}` — the full spec map
+ * @returns `{role_specs, scope_kinds}` — the full spec map, and the scope kinds the grant verbs check against
  *
  * @throws Error if any `consumer_roles` entry fails any of the construction-time guards above
  *
@@ -279,7 +301,10 @@ const validate_registry_membership = (
  * // visiones — opt into all four registries for full construction-time validation
  * const credential_types = create_credential_type_registry();
  * const scope_kinds = create_scope_kind_registry({
- *   classroom: {description: 'A classroom — teacher and student role_grants scope here.'},
+ *   classroom: {
+ *     description: 'A classroom — teacher and student role_grants scope here.',
+ *     exists: (deps, scope_id) => query_classroom_exists(deps, scope_id),
+ *   },
  * });
  * const grant_paths = create_grant_path_registry();
  *
@@ -324,6 +349,11 @@ export const create_role_registry = (
 			spec.required_credential_types,
 			credential_types_registry
 		);
+		if (spec.applicable_scope_kinds?.length && !scope_kinds_registry) {
+			throw new Error(
+				`Role "${spec.name}" declares applicable_scope_kinds but no scope_kinds registry was passed`
+			);
+		}
 		validate_registry_membership(
 			spec.name,
 			'applicable_scope_kinds',
@@ -355,7 +385,7 @@ export const create_role_registry = (
 		}
 	}
 
-	return { role_specs };
+	return { role_specs, scope_kinds: scope_kinds_registry ?? new Map() };
 };
 
 /**

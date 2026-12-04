@@ -24,6 +24,8 @@ import { create_account_route_specs } from '../../auth/account_routes.ts';
 import { SESSION_COOKIE_NAME } from '../../auth/session_cookie.ts';
 import { create_audit_log_route_specs } from '../../auth/audit_log_routes.ts';
 import { create_role_registry, type RoleRegistry } from '../../auth/role_schema.ts';
+import { create_scope_kind_registry } from '../../auth/scope_kind_schema.ts';
+import { create_cell_scope_exists } from '../../auth/grant_scope.ts';
 import { GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE } from '../../auth/grant_path_schema.ts';
 import { create_signup_route_specs } from '../../auth/signup_routes.ts';
 import { create_standard_rpc_actions } from '../../auth/standard_rpc_actions.ts';
@@ -45,6 +47,7 @@ import {
 	SPINE_PARTICIPANT_LEAD_ROLE,
 	SPINE_PARTICIPANT_ROLE,
 	SPINE_RPC_PATH,
+	SPINE_SCOPE_KIND,
 	SPINE_SELF_SERVICE_ROLE
 } from './spine_surface_constants.ts';
 
@@ -60,18 +63,37 @@ import {
  * **and** the auth grantability gates; the same membership is in the Rust
  * stub's `RoleRegistry` (which the cell spec set also reads). The `participant`
  * entry also gives the admin suite real app-role grant-path coverage
- * (`admin_account_list.grantable_roles` carries it on both spines).
+ * (`admin_account_list.grantable_roles` carries it on both spines). The
+ * grantable roles apply at `SPINE_SCOPE_KIND`, whose scopes are live `space`
+ * cells.
  */
-export const spine_roles: RoleRegistry = create_role_registry([
-	{ name: SPINE_CELL_EDITOR_ROLE, grant_paths: [] },
-	{ name: SPINE_PARTICIPANT_ROLE, grant_paths: [GRANT_PATH_ADMIN] },
+export const spine_roles: RoleRegistry = create_role_registry(
+	[
+		{ name: SPINE_CELL_EDITOR_ROLE, grant_paths: [] },
+		{
+			name: SPINE_PARTICIPANT_ROLE,
+			grant_paths: [GRANT_PATH_ADMIN],
+			applicable_scope_kinds: [SPINE_SCOPE_KIND]
+		},
+		{
+			name: SPINE_PARTICIPANT_LEAD_ROLE,
+			grant_paths: [GRANT_PATH_ADMIN],
+			applicable_scope_kinds: [SPINE_SCOPE_KIND],
+			revoked_with: SPINE_PARTICIPANT_ROLE
+		},
+		// global-only (no scope kinds): the participation table's
+		// `role_grant_scope_kind_not_applicable` row for a registered kind
+		{ name: SPINE_SELF_SERVICE_ROLE, grant_paths: [GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE] }
+	],
 	{
-		name: SPINE_PARTICIPANT_LEAD_ROLE,
-		grant_paths: [GRANT_PATH_ADMIN],
-		revoked_with: SPINE_PARTICIPANT_ROLE
-	},
-	{ name: SPINE_SELF_SERVICE_ROLE, grant_paths: [GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE] }
-]);
+		scope_kinds: create_scope_kind_registry({
+			[SPINE_SCOPE_KIND]: {
+				description: 'A space cell — the scope the spine suites grant participation at.',
+				exists: create_cell_scope_exists(SPINE_SCOPE_KIND)
+			}
+		})
+	}
+);
 
 /**
  * Factory-form RPC endpoints over the per-test `ctx.deps`. `create_app_server`

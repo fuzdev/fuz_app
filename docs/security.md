@@ -1570,6 +1570,22 @@ a builtin role. Direct API calls respect the same restrictions as the UI.
 Keeper's `grant_paths` is `['bootstrap']` (no `'admin'`), so it cannot be
 granted via web.
 
+**Scope rules**: a scoped grant or offer must name a scope kind its role lists
+in `RoleSpec.applicable_scope_kinds` and a scope that kind's `exists` resolver
+admits. The spine checks both on offer-create and `role_grant_assign`
+whatever a consumer `authorize` decides — the kind before the callback, the
+scope after it under the scope lock, so a caller the callback refuses never
+learns whether a scope exists — and again at accept, so an offer whose scope
+was torn down refuses rather than minting a grant there. A resolver that
+fails during a revoke's re-check of the revokee's outgoing offers aborts the
+revoke (fail closed): while a kind's resolver is broken, revoking a grant of an
+actor with pending scoped offers fails, though `account_delete` still works (it
+supersedes every offer without a re-check). A cell-backed kind
+(`create_cell_scope_exists`) gets the lock guarantee only from a teardown that
+takes `query_scope_lock_exclusive` or runs `query_role_grant_revoke_for_scope`
+before deleting the cell; a bare `cell_delete` takes neither, so a grant racing
+it can land at the cell it deletes.
+
 **Admin self-replication**: The admin role is self-replicating — any admin can
 grant admin to another user. The admin-grant-path gate prevents admin from
 granting `keeper`, but does not prevent admin-to-admin grants. For deployments

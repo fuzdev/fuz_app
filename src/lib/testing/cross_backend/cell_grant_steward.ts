@@ -48,22 +48,20 @@ import { test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output } from './cross_rpc.ts';
 import { list_audit_events } from './audit_cross_helpers.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
-import { SPINE_PARTICIPANT_ROLE, SPINE_RPC_PATH } from './spine_surface_constants.ts';
-
-/** The scope the shared grant is bound to. */
-const STEWARDED_SCOPE_ID = '55555555-5555-4555-8555-555555555555';
-
-/** A scope the shared grant isn't bound to. */
-const OTHER_SCOPE_ID = '66666666-6666-4666-8666-666666666666';
-
-/** The scope kind the test `participant` grants carry. */
-const STEWARD_SCOPE_KIND = 'space';
+import {
+	SPINE_PARTICIPANT_ROLE,
+	SPINE_RPC_PATH,
+	SPINE_SCOPE_KIND
+} from './spine_surface_constants.ts';
+import { create_spine_space_scope } from './test_scope.ts';
 
 export const describe_cell_grant_steward_cross_tests = (
 	options: RpcPathCapabilityGatedCrossSuiteOptions
 ): void => {
 	const { setup_test, capabilities } = options;
 	const rpc_path = options.rpc_path ?? SPINE_RPC_PATH;
+	// the participant grants' scopes: live space cells, as the grant verbs require
+	const create_scope = create_spine_space_scope(rpc_path);
 	const enabled = capabilities.cell_relations && capabilities.cell_gated_create;
 
 	type Fixture = Awaited<ReturnType<typeof setup_test>>;
@@ -85,7 +83,7 @@ export const describe_cell_grant_steward_cross_tests = (
 					: {
 							to_account_id: account.account.id,
 							role: SPINE_PARTICIPANT_ROLE,
-							scope_kind: STEWARD_SCOPE_KIND,
+							scope_kind: SPINE_SCOPE_KIND,
 							scope_id
 						},
 				fixture.create_session_headers()
@@ -157,8 +155,9 @@ export const describe_cell_grant_steward_cross_tests = (
 	describe('cell_grant_steward revoke parity', () => {
 		test_if(enabled, "the scope's steward revokes, audited steward: true", async () => {
 			const fixture = await setup_test();
-			const { owner, cell_id, grant_id } = await create_shared_cell(fixture, STEWARDED_SCOPE_ID);
-			const steward = await create_participant(fixture, 'steward_of_scope', [STEWARDED_SCOPE_ID]);
+			const stewarded = await create_scope(fixture);
+			const { owner, cell_id, grant_id } = await create_shared_cell(fixture, stewarded);
+			const steward = await create_participant(fixture, 'steward_of_scope', [stewarded]);
 
 			const revoked = expect_output(
 				await revoke(fixture, steward, grant_id),
@@ -180,8 +179,10 @@ export const describe_cell_grant_steward_cross_tests = (
 
 		test_if(enabled, "another scope's steward gets the 404 mask", async () => {
 			const fixture = await setup_test();
-			const { owner, cell_id, grant_id } = await create_shared_cell(fixture, STEWARDED_SCOPE_ID);
-			const outsider = await create_participant(fixture, 'steward_elsewhere', [OTHER_SCOPE_ID]);
+			const stewarded = await create_scope(fixture);
+			const other = await create_scope(fixture);
+			const { owner, cell_id, grant_id } = await create_shared_cell(fixture, stewarded);
+			const outsider = await create_participant(fixture, 'steward_elsewhere', [other]);
 
 			const refused = await revoke(fixture, outsider, grant_id);
 			assert.strictEqual(refused.status, 404);
@@ -191,13 +192,11 @@ export const describe_cell_grant_steward_cross_tests = (
 
 		test_if(enabled, 'a scopeless role grant never reaches the hook', async () => {
 			const fixture = await setup_test();
+			const stewarded = await create_scope(fixture);
 			const { owner, cell_id, grant_id } = await create_shared_cell(fixture, null);
 			// a global `participant` grant would satisfy the policy asked with a
 			// null scope, so only the fence keeps this caller out
-			const caller = await create_participant(fixture, 'steward_global', [
-				null,
-				STEWARDED_SCOPE_ID
-			]);
+			const caller = await create_participant(fixture, 'steward_global', [null, stewarded]);
 
 			const refused = await revoke(fixture, caller, grant_id);
 			assert.strictEqual(refused.status, 404);

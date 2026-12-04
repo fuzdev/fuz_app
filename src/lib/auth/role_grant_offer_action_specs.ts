@@ -85,6 +85,26 @@ export const ERROR_ROLE_GRANT_OFFER_ACTOR_ACCOUNT_MISMATCH =
  */
 export const ERROR_ROLE_GRANT_BUILTIN_SCOPED = 'role_grant_builtin_scoped' as const;
 /**
+ * Error reason — a scoped grant input names a scope kind its role doesn't
+ * apply at: one no registry declares, or one the role's
+ * `RoleSpec.applicable_scope_kinds` doesn't list (any kind, for a global-only
+ * role). An `invalid_params` (400), refused before any read by
+ * `role_grant_offer_create` and `role_grant_assign` (`grant_scope_kind_applies`);
+ * a pending offer that no longer passes refuses at accept as its grantor no
+ * longer authorizing it. Twin of the Rust `ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE`.
+ */
+export const ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE =
+	'role_grant_scope_kind_not_applicable' as const;
+/**
+ * Error reason — a scoped grant's scope doesn't exist: its kind's
+ * `ScopeKindMeta.exists` answered `false` (`grant_scope_exists`). A
+ * `not_found` (404) on `role_grant_offer_create` and `role_grant_assign`, after
+ * the caller's `authorize` admitted the grant, and on `role_grant_offer_accept`
+ * for a pending offer whose scope is gone (the offer stays pending). Twin of
+ * the Rust `ERROR_ROLE_GRANT_SCOPE_NOT_FOUND`.
+ */
+export const ERROR_ROLE_GRANT_SCOPE_NOT_FOUND = 'role_grant_scope_not_found' as const;
+/**
  * Error reason — `role_grant_revoke` targeted the **keeper** account's global
  * `admin` grant. A **403**: no web path grants `admin` to the keeper again
  * (bootstrap is one-shot and keeper is not web-grantable), so revoking it would
@@ -403,13 +423,15 @@ export const role_grant_offer_create_action_spec = {
 	output: RoleGrantOfferCreateOutput,
 	async: true,
 	description:
-		"Offer a role_grant to another account. Admin-only by default (a consumer authorize callback may widen it for app roles); role's `grant_paths` must include `'admin'`. A builtin role is global-only and offered only by a global admin, whatever the callback says.",
+		"Offer a role_grant to another account. Admin-only by default (a consumer authorize callback may widen it for app roles); role's `grant_paths` must include `'admin'`. A builtin role is global-only and offered only by a global admin, whatever the callback says. A scoped offer's kind must be one the role applies at, and its scope must exist.",
 	error_reasons: [
 		ERROR_ROLE_GRANT_OFFER_SELF_TARGET,
 		ERROR_ROLE_GRANT_OFFER_ROLE_NOT_GRANTABLE,
 		ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED,
 		ERROR_ROLE_GRANT_OFFER_ACTOR_ACCOUNT_MISMATCH,
 		ERROR_ROLE_GRANT_BUILTIN_SCOPED,
+		ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE,
+		ERROR_ROLE_GRANT_SCOPE_NOT_FOUND,
 		ERROR_AUTHENTICATION_REQUIRED
 	],
 	rate_limit: 'account'
@@ -440,7 +462,7 @@ export const role_grant_offer_accept_action_spec = {
 	output: RoleGrantOfferAcceptOutput,
 	async: true,
 	description:
-		'Accept an offer. Atomically marks the offer accepted, inserts the role_grant, and supersedes sibling pending offers for the same (account, role, scope). A builtin-role offer is refused (and stays pending) when it is `keeper`, scoped, or its grantor no longer holds a global admin.',
+		'Accept an offer. Atomically marks the offer accepted, inserts the role_grant, and supersedes sibling pending offers for the same (account, role, scope). A builtin-role offer is refused (and stays pending) when it is `keeper`, scoped, or its grantor no longer holds a global admin; any offer is refused (and stays pending) when its grantor can no longer confer it or its scope no longer exists.',
 	error_reasons: [
 		ERROR_ROLE_GRANT_OFFER_NOT_FOUND,
 		ERROR_ROLE_GRANT_OFFER_TERMINAL,
@@ -449,6 +471,7 @@ export const role_grant_offer_accept_action_spec = {
 		ERROR_ROLE_GRANT_OFFER_ROLE_NOT_GRANTABLE,
 		ERROR_ROLE_GRANT_BUILTIN_SCOPED,
 		ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED,
+		ERROR_ROLE_GRANT_SCOPE_NOT_FOUND,
 		ERROR_AUTHENTICATION_REQUIRED
 	],
 	rate_limit: 'account'
@@ -554,12 +577,14 @@ export const role_grant_assign_action_spec = {
 	output: RoleGrantAssignOutput,
 	async: true,
 	description:
-		"Immediately assign a role_grant to a target account — global-admin-only, no consent step (the capability-unlock UX). The role's `grant_paths` must include `'admin'`, and the consumer's offer `authorize` callback must admit it; `scope_kind` + `scope_id` are paired, and a builtin role is global-only. Idempotent: re-assigning an active grant returns it. Emits a role_grant_create audit event.",
+		"Immediately assign a role_grant to a target account — global-admin-only, no consent step (the capability-unlock UX). The role's `grant_paths` must include `'admin'`, and the consumer's offer `authorize` callback must admit it; `scope_kind` + `scope_id` are paired, the kind must be one the role applies at, the scope must exist, and a builtin role is global-only. Idempotent: re-assigning an active grant returns it. Emits a role_grant_create audit event.",
 	error_reasons: [
 		ERROR_INSUFFICIENT_PERMISSIONS,
 		ERROR_ROLE_NOT_WEB_GRANTABLE,
 		ERROR_ROLE_GRANT_BUILTIN_SCOPED,
+		ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE,
 		ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED,
+		ERROR_ROLE_GRANT_SCOPE_NOT_FOUND,
 		ERROR_ROLE_GRANT_OFFER_ACTOR_ACCOUNT_MISMATCH,
 		ERROR_AUTHENTICATION_REQUIRED
 	],
