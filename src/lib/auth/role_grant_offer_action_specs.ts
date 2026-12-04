@@ -85,13 +85,14 @@ export const ERROR_ROLE_GRANT_OFFER_ACTOR_ACCOUNT_MISMATCH =
  */
 export const ERROR_ROLE_GRANT_BUILTIN_SCOPED = 'role_grant_builtin_scoped' as const;
 /**
- * Error reason — a scoped grant input names a scope kind its role doesn't
- * apply at: one no registry declares, or one the role's
+ * Error reason — a grant input names a scope kind its role doesn't apply at:
+ * one no registry declares, or one the role's
  * `RoleSpec.applicable_scope_kinds` doesn't list (any kind, for a global-only
- * role). An `invalid_params` (400), refused before any read by
- * `role_grant_offer_create` and `role_grant_assign` (`grant_scope_kind_applies`);
- * a pending offer that no longer passes refuses at accept as its grantor no
- * longer authorizing it. Twin of the Rust `ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE`.
+ * role), or the global scope for a role with a `RoleSpec.scope_authority`. An
+ * `invalid_params` (400), refused before any read by `role_grant_offer_create`
+ * and `role_grant_assign` (`grant_scope_kind_applies`); a pending offer that
+ * no longer passes refuses at accept as its grantor no longer authorizing it.
+ * Twin of the Rust `ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE`.
  */
 export const ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE =
 	'role_grant_scope_kind_not_applicable' as const;

@@ -30,6 +30,7 @@ import {
 import {
 	GRANT_PATH_ADMIN,
 	GRANT_PATH_BOOTSTRAP,
+	GRANT_PATH_SELF_SERVICE,
 	type GrantPathRegistry
 } from './grant_path_schema.ts';
 import {
@@ -165,6 +166,20 @@ export interface RoleSpec {
 	 * `revoked_with` (no chains) — `create_role_registry` throws otherwise.
 	 */
 	revoked_with?: string;
+	/**
+	 * The authority a grant of this role confers over the scope it is granted
+	 * at. `'moderator'` confers review authority over the cells under the root
+	 * the grant names.
+	 *
+	 * A scope authority is meaningful only at a scope, so the role is
+	 * scoped-only: the grant verbs refuse a global grant or offer of it
+	 * `role_grant_scope_kind_not_applicable` (`grant_scope_kind_applies`), and
+	 * `create_role_registry` throws unless the role lists at least one scope
+	 * kind, every one cell-backed (`ScopeKindMeta.cell_kind`), and declares no
+	 * `self_service` grant path (a self-service grant is global). Twin of the
+	 * Rust `RoleSpec::scope_authority`.
+	 */
+	scope_authority?: 'moderator';
 }
 
 /**
@@ -268,6 +283,35 @@ const validate_registry_membership = (
 };
 
 /**
+ * Guard 8 of `create_role_registry`: a scope authority is held at a cell, so
+ * its role must be grantable only at cell-backed kinds, and never globally.
+ * Runs after the `applicable_scope_kinds` membership check, so every kind is
+ * registered. Twin of the Rust `RoleRegistry::with_scope_kinds` checks.
+ */
+const validate_scope_authority = (
+	spec: RoleSpec,
+	scope_kinds_registry: ReadonlyMap<string, ScopeKindMeta> | null
+): void => {
+	if (!spec.applicable_scope_kinds?.length) {
+		throw new Error(
+			`role "${spec.name}" declares scope_authority but lists no applicable_scope_kinds`
+		);
+	}
+	for (const kind of spec.applicable_scope_kinds) {
+		if (scope_kinds_registry?.get(kind)?.cell_kind === undefined) {
+			throw new Error(
+				`role "${spec.name}" declares scope_authority at applicable_scope_kinds="${kind}", which is not a cell-backed scope kind`
+			);
+		}
+	}
+	if (spec.grant_paths?.includes(GRANT_PATH_SELF_SERVICE)) {
+		throw new Error(
+			`role "${spec.name}" declares scope_authority and the self_service grant path, whose grants are global`
+		);
+	}
+};
+
+/**
  * Create the role spec map that extends the builtins with app-defined
  * roles.
  *
@@ -297,6 +341,10 @@ const validate_registry_membership = (
  * 7. A `revoked_with` names a registered role (a builtin included) other
  *    than the role itself, and that role declares no `revoked_with` of its
  *    own (no chains).
+ * 8. A `scope_authority` role lists at least one scope kind, every one
+ *    cell-backed (`ScopeKindMeta.cell_kind`), and declares no
+ *    `self_service` grant path. (Builtins declare none, and a consumer role
+ *    can't be a builtin by guard 3.)
  *
  * @param consumer_roles - app-defined role specs
  * @param options - optional registries for cross-axis validation
@@ -369,6 +417,9 @@ export const create_role_registry = (
 			scope_kinds_registry
 		);
 		validate_registry_membership(spec.name, 'grant_paths', spec.grant_paths, grant_paths_registry);
+		if (spec.scope_authority !== undefined) {
+			validate_scope_authority(spec, scope_kinds_registry);
+		}
 	}
 
 	const role_specs: Map<string, RoleSpec> = new Map(builtin_role_specs);

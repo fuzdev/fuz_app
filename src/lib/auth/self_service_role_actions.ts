@@ -122,7 +122,8 @@ export interface SelfServiceRoleActionsOptions {
 	 * `forbidden` with reason `role_not_self_service_eligible`).
 	 *
 	 * Every entry is checked against `roles.role_specs` at factory time so
-	 * typos throw at startup.
+	 * typos throw at startup, and so does one with a
+	 * `RoleSpec.scope_authority` (a self-service grant is global).
 	 */
 	eligible_roles?: ReadonlyArray<string>;
 	/**
@@ -160,6 +161,7 @@ export interface SelfServiceRoleActionsOptions {
  * @returns the `RpcAction` array to spread into a `create_rpc_endpoint` call
  * @throws Error at factory time if any `eligible_roles` entry is missing from `options.roles.role_specs`
  * @throws Error at factory time if the eligible set names a builtin role or an invalid role name
+ * @throws Error at factory time if any `eligible_roles` entry declares a `scope_authority`
  */
 export const create_self_service_role_actions = (
 	deps: RevokingActionFactoryDeps,
@@ -181,6 +183,13 @@ export const create_self_service_role_actions = (
 					`create_self_service_role_actions: eligible_roles entry "${
 						r
 					}" is not registered in roles.role_specs — typo or missing call to create_role_registry`
+				);
+			}
+			// a self-service grant is global, which a scope authority never is
+			// (`create_role_registry` refuses the `self_service` path for one)
+			if (role_specs.get(r)?.scope_authority !== undefined) {
+				throw new Error(
+					`create_self_service_role_actions: eligible_roles entry "${r}" declares scope_authority, whose grants are scoped-only — self-service grants are global`
 				);
 			}
 		}

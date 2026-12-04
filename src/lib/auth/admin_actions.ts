@@ -38,7 +38,7 @@ import { login_account_rate_key, password_change_rate_key } from './account_rate
 import { credential_type_required_error } from '../actions/perform_action.ts';
 import { jsonrpc_errors, ThrownJsonrpcError } from '../http/jsonrpc_errors.ts';
 import {
-	builtin_role_specs,
+	builtin_role_registry,
 	list_roles_with_grant_path,
 	ROLE_ADMIN,
 	ROLE_KEEPER,
@@ -53,6 +53,7 @@ import {
 import type { Uuid } from '../primitive_schemas.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
 import { GRANT_PATH_ADMIN } from './grant_path_schema.ts';
+import { grant_scope_kind_applies } from './grant_scope.ts';
 import {
 	query_role_grant_offer_lock_for_account_removal,
 	query_role_grant_offer_supersede_incoming,
@@ -168,7 +169,8 @@ export interface AdminActionOptions {
 	/**
 	 * Role registry from `create_role_registry()`. Defaults to builtin
 	 * roles only. Used to derive `grantable_roles` (the subset whose
-	 * `RoleSpec.grant_paths` includes `'admin'`) returned by
+	 * `RoleSpec.grant_paths` includes `'admin'` and that may be granted
+	 * globally — no `RoleSpec.scope_authority`) returned by
 	 * `admin_account_list`.
 	 */
 	roles?: RoleRegistry;
@@ -201,8 +203,12 @@ export const create_admin_actions = (
 	deps: RevokingActionFactoryDeps,
 	options: AdminActionOptions
 ): Array<RpcAction> => {
-	const role_specs = options.roles?.role_specs ?? builtin_role_specs;
-	const grantable_roles = list_roles_with_grant_path(role_specs, GRANT_PATH_ADMIN);
+	const roles = options.roles ?? builtin_role_registry;
+	// the roles the UI's global offer control can confer: a scope-authority
+	// role is scoped-only, so a global offer of it would be refused
+	const grantable_roles = list_roles_with_grant_path(roles.role_specs, GRANT_PATH_ADMIN).filter(
+		(role) => grant_scope_kind_applies(roles, role, null)
+	);
 	const { connection_closer } = deps;
 	const { login_account_rate_limiter } = options;
 

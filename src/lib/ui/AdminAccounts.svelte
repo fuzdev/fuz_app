@@ -6,7 +6,9 @@
 	 * grant role (`role_grant_offer_create`), revoke role_grant (`role_grant_revoke`,
 	 * keyed by `actor_id`), retract pending offer (`role_grant_offer_retract`).
 	 * The grant button offers the role globally, so `can_offer_global_role`
-	 * hides it only for a global grant or pending global offer of that role.
+	 * hides it only for a global grant or pending global offer of that role;
+	 * `grantable_roles` lists only roles grantable globally (none with a
+	 * `RoleSpec.scope_authority`).
 	 *
 	 * @module
 	 */

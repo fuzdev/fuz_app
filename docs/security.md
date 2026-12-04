@@ -1582,8 +1582,10 @@ Keeper's `grant_paths` is `['bootstrap']` (no `'admin'`), so it cannot be
 granted via web.
 
 **Scope rules**: a scoped grant or offer must name a scope kind its role lists
-in `RoleSpec.applicable_scope_kinds` and a scope that kind's `exists` resolver
-admits. The spine checks both on offer-create and `role_grant_assign`
+in `RoleSpec.applicable_scope_kinds` (and a role with a
+`RoleSpec.scope_authority` is granted at such a kind only, never globally) and
+a scope that kind's `exists` resolver admits. The spine checks both on
+offer-create and `role_grant_assign`
 whatever a consumer `authorize` decides — the kind before the callback, the
 scope after it under the scope lock, so a caller the callback refuses never
 learns whether a scope exists — and again at accept, so an offer whose scope

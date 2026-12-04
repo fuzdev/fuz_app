@@ -4,7 +4,8 @@
  * them:
  *
  * - **the kind applies** (`grant_scope_kind_applies`): a registered scope kind
- *   the role lists in `RoleSpec.applicable_scope_kinds`. Read from the
+ *   the role lists in `RoleSpec.applicable_scope_kinds` — and, for a role with
+ *   a `RoleSpec.scope_authority`, never the global scope. Read from the
  *   registry alone, so `role_grant_offer_create` and `role_grant_assign`
  *   refuse it before any read (`role_grant_scope_kind_not_applicable`).
  * - **the scope exists** (`grant_scope_exists`): the kind's
@@ -31,10 +32,12 @@ import type { RoleRegistry } from './role_schema.ts';
 import type { ScopeKindMeta } from './scope_kind_schema.ts';
 
 /**
- * Whether `role` may be granted at `scope_kind`: a global grant (`null`)
- * always may; a scoped one only at a registered kind the role lists in its
- * `applicable_scope_kinds`. A builtin role lists none, so it is global-only
- * here too. Twin of the Rust `RoleRegistry::scope_kind_applies`.
+ * Whether `role` may be granted at `scope_kind`: a global grant (`null`) may
+ * unless the role declares a `RoleSpec.scope_authority` (an authority over a
+ * scope means nothing held globally); a scoped one only at a registered kind
+ * the role lists in its `applicable_scope_kinds`. A builtin role lists none,
+ * so it is global-only here too. Twin of the Rust
+ * `RoleRegistry::scope_kind_applies`.
  *
  * @param roles - the mounting's role registry
  * @param role - the role granted
@@ -45,10 +48,11 @@ export const grant_scope_kind_applies = (
 	roles: RoleRegistry,
 	role: string,
 	scope_kind: string | null
-): boolean =>
-	scope_kind === null ||
-	(roles.scope_kinds.has(scope_kind) &&
-		!!roles.role_specs.get(role)?.applicable_scope_kinds?.includes(scope_kind));
+): boolean => {
+	const spec = roles.role_specs.get(role);
+	if (scope_kind === null) return spec?.scope_authority === undefined;
+	return roles.scope_kinds.has(scope_kind) && !!spec?.applicable_scope_kinds?.includes(scope_kind);
+};
 
 /**
  * Whether a grant's scope exists — its kind's `ScopeKindMeta.exists`; a global

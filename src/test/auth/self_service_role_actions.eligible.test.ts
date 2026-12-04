@@ -15,6 +15,8 @@ import {
 	validate_self_service_eligible_roles
 } from '#lib/auth/self_service_role_actions.ts';
 import { create_role_registry, ROLE_ADMIN, ROLE_KEEPER } from '#lib/auth/role_schema.ts';
+import { create_cell_scope_kind } from '#lib/auth/grant_scope.ts';
+import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
 import { create_test_audit_emitter } from '#lib/testing/stubs.ts';
 import { noop_connection_closer } from '#lib/actions/connection_closer.ts';
 
@@ -82,6 +84,24 @@ describe('create_self_service_role_actions eligible-role guard', () => {
 					roles: educator_roles
 				}),
 			/not a valid role name/
+		);
+	});
+
+	test('throws at construction on an eligible role with a scope authority', () => {
+		const roles = create_role_registry(
+			[
+				{ name: 'educator', grant_paths: ['self_service'] },
+				{ name: 'moderator', scope_authority: 'moderator', applicable_scope_kinds: ['space'] }
+			],
+			{ scope_kinds: create_scope_kind_registry({ space: create_cell_scope_kind('space') }) }
+		);
+		assert.throws(
+			() =>
+				create_self_service_role_actions(deps, {
+					eligible_roles: ['educator', 'moderator'],
+					roles
+				}),
+			/"moderator" declares scope_authority/
 		);
 	});
 });

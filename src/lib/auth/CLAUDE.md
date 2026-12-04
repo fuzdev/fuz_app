@@ -44,7 +44,7 @@ output.
 
 - `auth/account_schema.ts` — `Account` (the row less `password_hash`), `AccountRow` (`{id, username}`, the context account), `AccountWithPasswordHash` (the login lookup's row), `SessionAccount`, `Actor`, `RoleGrant`, `AuthSession`, `ApiToken` and their client-safe `*Json` shapes; `SessionId` (the blake3 session hash, branded); the grant predicates `is_role_grant_active` and `has_global_role` (the client-side bare-list form of `has_scoped_role(_, role, null)`).
 - `auth/name_schema.ts` — the one name grammar the auth vocabularies share (runs of lowercase letters joined by single underscores, capped at `NAME_LENGTH_MAX`) and `create_name_schema(label)`, so each domain keeps its own label in messages. Twin of the Rust `fuz_auth::is_valid_name`.
-- `auth/role_schema.ts` — `RoleName`, `RoleSpec` (with `revoked_with`, the role an admin's revoke of a global grant cascades from), the builtins (`ROLE_KEEPER`, `ROLE_ADMIN`, `is_builtin_role`), `create_role_registry`, and the lookups (`role_has_grant_path`, `list_roles_with_grant_path`, `list_roles_revoked_with`).
+- `auth/role_schema.ts` — `RoleName`, `RoleSpec` (with `revoked_with`, the role an admin's revoke of a global grant cascades from, and `scope_authority`, the authority a scoped grant confers over its cell scope — `'moderator'`; such a role is scoped-only, at cell-backed kinds, never self-service), the builtins (`ROLE_KEEPER`, `ROLE_ADMIN`, `is_builtin_role`), `create_role_registry`, and the lookups (`role_has_grant_path`, `list_roles_with_grant_path`, `list_roles_revoked_with`).
 - `auth/scope_kind_schema.ts`, `auth/credential_type_schema.ts`, `auth/grant_path_schema.ts` — the other open name registries (§Open-registry composition) and their builtins. A `scope_kind` is copied into the row and its audit metadata; the grammar keeps out the partial unique indexes' `'GLOBAL'` token. Each scope kind carries a required `exists` resolver, which the grant verbs run (`auth/grant_scope.ts`).
 - `auth/token_lifetime.ts` — `TokenLifetimeInput` (`eternal` or `ttl`), required on `account_token_create`: no default, so `expires_at IS NULL` always means deliberately eternal.
 - `auth/token_scope.ts` — per-credential authority narrowing on `api_token.scope`: `TokenScope` / `TokenScopeInput`, `parse_stored_token_scope` (fail-closed, byte-capped at mint and read as on the Rust spine), and the `<section>:<id>` capability vocabulary (`rpc:<method>`, `surface:<name>`). Not an open registry — ../../../docs/security.md §Token scoping says why.
@@ -529,10 +529,11 @@ its module TSDoc, the threat model ../../../docs/security.md §Authorization
   them; the self-service mount takes the same `authorize` / `reauthorize`.
 - **Scope rules the spine holds, whatever `authorize` decides**
   (`auth/grant_scope.ts`): a scoped grant or offer names a kind its role lists
-  in `RoleSpec.applicable_scope_kinds` (a role listing none is global-only) —
-  refused 400 `role_grant_scope_kind_not_applicable` before the callback — and
-  a scope its kind's `ScopeKindMeta.exists` admits, checked after `authorize`
-  under the scope lock (404 `role_grant_scope_not_found`), so a refused caller
+  in `RoleSpec.applicable_scope_kinds` (a role listing none is global-only;
+  a role with a `scope_authority` is never global) — refused 400
+  `role_grant_scope_kind_not_applicable` before the callback — and a scope
+  its kind's `ScopeKindMeta.exists` admits, checked after `authorize` under
+  the scope lock (404 `role_grant_scope_not_found`), so a refused caller
   learns nothing of the scope. `OfferGrantorCheck` re-checks both at accept
   and at the grantor's next revoke; a resolver that throws aborts the revoke.
   A cell-backed kind registers `create_cell_scope_kind(cell_kind)`, which

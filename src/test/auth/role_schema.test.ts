@@ -24,6 +24,7 @@ import { create_credential_type_registry } from '#lib/auth/credential_type_schem
 import { create_grant_path_registry } from '#lib/auth/grant_path_schema.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
 import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
+import { create_cell_scope_kind } from '#lib/auth/grant_scope.ts';
 import { test_scope_kind } from './scope_kind_test_helpers.ts';
 
 describe('create_role_registry', () => {
@@ -62,6 +63,91 @@ describe('create_role_registry', () => {
 	test('throws on builtin collision', () => {
 		assert.throws(() => create_role_registry([{ name: ROLE_ADMIN }]), /collides with builtin/);
 		assert.throws(() => create_role_registry([{ name: ROLE_KEEPER }]), /collides with builtin/);
+	});
+
+	describe('scope_authority', () => {
+		const scope_kinds = create_scope_kind_registry({
+			space: create_cell_scope_kind('space'),
+			room: create_cell_scope_kind('room'),
+			classroom: test_scope_kind
+		});
+
+		test('accepts a role scoped only at cell-backed kinds', () => {
+			const { role_specs } = create_role_registry(
+				[
+					{
+						name: 'moderator',
+						scope_authority: 'moderator',
+						applicable_scope_kinds: ['space', 'room'],
+						grant_paths: ['admin']
+					}
+				],
+				{ scope_kinds }
+			);
+			assert.strictEqual(role_specs.get('moderator')!.scope_authority, 'moderator');
+		});
+
+		test('a builtin name collides before its scope_authority is read', () => {
+			assert.throws(
+				() =>
+					create_role_registry(
+						[{ name: ROLE_ADMIN, scope_authority: 'moderator', applicable_scope_kinds: ['space'] }],
+						{ scope_kinds }
+					),
+				/collides with builtin/
+			);
+			for (const spec of builtin_role_specs.values()) {
+				assert.strictEqual(spec.scope_authority, undefined, spec.name);
+			}
+		});
+
+		test('throws on a role listing no scope kind', () => {
+			for (const applicable_scope_kinds of [undefined, []]) {
+				assert.throws(
+					() =>
+						create_role_registry(
+							[{ name: 'moderator', scope_authority: 'moderator', applicable_scope_kinds }],
+							{ scope_kinds }
+						),
+					/declares scope_authority but lists no applicable_scope_kinds/
+				);
+			}
+		});
+
+		test('throws on any listed kind that is not cell-backed', () => {
+			assert.throws(
+				() =>
+					create_role_registry(
+						[
+							{
+								name: 'moderator',
+								scope_authority: 'moderator',
+								applicable_scope_kinds: ['space', 'classroom']
+							}
+						],
+						{ scope_kinds }
+					),
+				/applicable_scope_kinds="classroom", which is not a cell-backed scope kind/
+			);
+		});
+
+		test('throws on the self_service grant path', () => {
+			assert.throws(
+				() =>
+					create_role_registry(
+						[
+							{
+								name: 'moderator',
+								scope_authority: 'moderator',
+								applicable_scope_kinds: ['space'],
+								grant_paths: ['admin', 'self_service']
+							}
+						],
+						{ scope_kinds }
+					),
+				/scope_authority and the self_service grant path/
+			);
+		});
 	});
 
 	describe('revoked_with', () => {

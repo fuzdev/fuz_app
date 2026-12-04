@@ -8,7 +8,11 @@
 
 import { assert, describe, test } from 'vitest';
 
-import { grant_scope_exists, grant_scope_kind_applies } from '#lib/auth/grant_scope.ts';
+import {
+	create_cell_scope_kind,
+	grant_scope_exists,
+	grant_scope_kind_applies
+} from '#lib/auth/grant_scope.ts';
 import { builtin_role_registry, create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
@@ -48,6 +52,16 @@ describe('grant_scope_kind_applies', () => {
 		assert.ok(!grant_scope_kind_applies(roles, 'member', 'classroom'), 'unregistered');
 		assert.ok(!grant_scope_kind_applies(roles, 'nobody', 'space'), 'unregistered role');
 		assert.ok(!grant_scope_kind_applies(roles, ROLE_ADMIN, 'space'), 'a builtin role');
+	});
+
+	test('a role with a scope authority applies only at its kinds, never globally', () => {
+		const moderated = create_role_registry(
+			[{ name: 'moderator', scope_authority: 'moderator', applicable_scope_kinds: ['space'] }],
+			{ scope_kinds: create_scope_kind_registry({ space: create_cell_scope_kind('space') }) }
+		);
+		assert.ok(grant_scope_kind_applies(moderated, 'moderator', 'space'));
+		assert.ok(!grant_scope_kind_applies(moderated, 'moderator', null));
+		assert.ok(grant_scope_kind_applies(moderated, ROLE_ADMIN, null), 'a role without one');
 	});
 
 	test('a role listing a kind the registry lost does not apply there', () => {

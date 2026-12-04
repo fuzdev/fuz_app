@@ -3,7 +3,8 @@
  * the mounting's `authorize` decides (`auth/grant_scope.ts`):
  *
  * - **the kind applies** — `role_grant_offer_create` and `role_grant_assign`
- *   refuse an unregistered kind, or one the role doesn't list, 400
+ *   refuse an unregistered kind, one the role doesn't list, or the global
+ *   scope for a role with a scope authority, 400
  *   `role_grant_scope_kind_not_applicable`, before the callback runs;
  * - **the scope exists** — both refuse a scope its kind's `exists` denies, 404
  *   `role_grant_scope_not_found`, after the callback admits the grant (a
@@ -29,6 +30,8 @@ import { GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE } from '#lib/auth/grant_path_
 import { query_role_grant_offer_create } from '#lib/auth/role_grant_offer_queries.ts';
 import type { RoleGrantOfferCreateAuthorize } from '#lib/auth/role_grant_offer_actions.ts';
 import { create_self_service_role_actions } from '#lib/auth/self_service_role_actions.ts';
+import { create_admin_actions } from '#lib/auth/admin_actions.ts';
+import { admin_account_list_action_spec } from '#lib/auth/admin_action_specs.ts';
 import { self_service_role_set_action_spec } from '#lib/auth/self_service_role_action_specs.ts';
 import {
 	ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED,
@@ -58,10 +61,13 @@ type TestAccount = Awaited<ReturnType<TestApp['create_account']>>;
 const SCOPED_ROLE = 'member';
 /** Global-only: lists no scope kind. Self-service too, for the disable's re-check. */
 const GLOBAL_ROLE = 'helper';
+/** A scope authority, so scoped-only: applies at the cell-backed `forum`. */
+const MODERATOR_ROLE = 'moderator';
 
 /**
- * A `space` kind whose scopes are the ids in `live`, and a `room` kind no role
- * lists. `calls` counts the `space` resolver's runs; `fail` makes it throw.
+ * A `space` kind whose scopes are the ids in `live`, a `room` kind no role
+ * lists, and a cell-backed `forum` kind whose every scope exists. `calls`
+ * counts the `space` resolver's runs; `fail` makes it throw.
  */
 const create_world = () => {
 	const live: Set<Uuid> = new Set();
@@ -74,12 +80,19 @@ const create_world = () => {
 	const roles: RoleRegistry = create_role_registry(
 		[
 			{ name: SCOPED_ROLE, grant_paths: [GRANT_PATH_ADMIN], applicable_scope_kinds: ['space'] },
-			{ name: GLOBAL_ROLE, grant_paths: [GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE] }
+			{ name: GLOBAL_ROLE, grant_paths: [GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE] },
+			{
+				name: MODERATOR_ROLE,
+				grant_paths: [GRANT_PATH_ADMIN],
+				applicable_scope_kinds: ['forum'],
+				scope_authority: 'moderator'
+			}
 		],
 		{
 			scope_kinds: create_scope_kind_registry({
 				space: { exists },
-				room: { exists: async () => true }
+				room: { exists: async () => true },
+				forum: { exists: async () => true, cell_kind: 'forum' }
 			})
 		}
 	);
@@ -166,8 +179,8 @@ describe_db('role_grant_offer_actions.scope_rules', (get_db) => {
 		from_actor_id: Uuid,
 		recipient: TestAccount,
 		role: string,
-		scope_kind: string,
-		scope_id: Uuid
+		scope_kind: string | null,
+		scope_id: Uuid | null
 	): Promise<Uuid> =>
 		(
 			await query_role_grant_offer_create(
@@ -217,6 +230,26 @@ describe_db('role_grant_offer_actions.scope_rules', (get_db) => {
 				assert.ok(!res.ok, `${role} at ${kind}`);
 				assert.strictEqual(error_reason(res), ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE);
 			}
+		});
+
+		test(`${verb}: a global grant of a scope-authority role is refused before the callback`, async () => {
+			let authorize_calls = 0;
+			const { test_app, recipient, db } = await setup({
+				authorize: () => {
+					authorize_calls++;
+					return true;
+				}
+			});
+			const res = await call(test_app, recipient, MODERATOR_ROLE, null, null);
+			assert.ok(!res.ok);
+			assert.strictEqual(res.error.code, JSONRPC_ERROR_CODES.invalid_params);
+			assert.strictEqual(error_reason(res), ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE);
+			assert.strictEqual(authorize_calls, 0, 'no consumer policy can admit it');
+			assert.strictEqual(await failure_count(db, event_type), 1, 'audited');
+			// at its kind, the role is granted
+			const scoped = await call(test_app, recipient, MODERATOR_ROLE, 'forum', create_uuid());
+			assert.ok(scoped.ok, JSON.stringify(scoped));
+			assert.strictEqual(authorize_calls, 1);
 		});
 
 		test(`${verb}: a scope that doesn't exist is not found, whatever the callback says`, async () => {
@@ -293,6 +326,87 @@ describe_db('role_grant_offer_actions.scope_rules', (get_db) => {
 		assert.ok(!res.ok);
 		assert.strictEqual(res.error.code, JSONRPC_ERROR_CODES.forbidden);
 		assert.strictEqual(error_reason(res), ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED);
+	});
+
+	test('accept refuses a global offer of a scope-authority role, as an unconferrable one', async () => {
+		const { test_app, recipient, db } = await setup();
+		const offer_id = await write_offer(
+			db,
+			test_app.backend.actor.id,
+			recipient,
+			MODERATOR_ROLE,
+			null,
+			null
+		);
+		const res = await accept(test_app, recipient, offer_id);
+		assert.ok(!res.ok);
+		assert.strictEqual(res.error.code, JSONRPC_ERROR_CODES.forbidden);
+		assert.strictEqual(error_reason(res), ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED);
+		assert.strictEqual((await offer_state(db, offer_id)).accepted_at, null, 'nothing minted');
+	});
+
+	test("a revoke supersedes the revokee's global offer of a scope-authority role", async () => {
+		const { test_app, recipient, db } = await setup();
+		const grantor = await test_app.create_account({ username: 'scope_grantor_moderator' });
+		await create_test_role_grant_direct(db, {
+			actor_id: grantor.actor.id,
+			role: ROLE_ADMIN,
+			granted_by: null
+		});
+		const helper = await create_test_role_grant_direct(db, {
+			actor_id: grantor.actor.id,
+			role: GLOBAL_ROLE,
+			granted_by: null
+		});
+		const global = await write_offer(db, grantor.actor.id, recipient, MODERATOR_ROLE, null, null);
+		const scoped = await write_offer(
+			db,
+			grantor.actor.id,
+			recipient,
+			MODERATOR_ROLE,
+			'forum',
+			create_uuid()
+		);
+		const res = await rpc_call_for_spec({
+			app: test_app.app,
+			path: RPC_PATH,
+			spec: role_grant_revoke_action_spec,
+			params: { actor_id: grantor.actor.id, role_grant_id: helper.id },
+			headers: test_app.create_session_headers()
+		});
+		assert.ok(res.ok, JSON.stringify(res));
+		assert.ok((await offer_state(db, global)).superseded_at, 'the global offer ends');
+		assert.strictEqual(
+			(await offer_state(db, scoped)).superseded_at,
+			null,
+			'the scoped offer stays pending'
+		);
+	});
+
+	test('admin_account_list omits a scope-authority role from grantable_roles', async () => {
+		const { roles } = create_world();
+		const test_app = await create_test_app({
+			session_cookie_name,
+			create_route_specs: create_app_role_route_specs({
+				roles,
+				extra_actions: (ctx) =>
+					create_admin_actions(ctx.deps, { roles, login_account_rate_limiter: null })
+			}),
+			db: get_db()
+		});
+		const res = await rpc_call_for_spec({
+			app: test_app.app,
+			path: RPC_PATH,
+			spec: admin_account_list_action_spec,
+			params: {},
+			headers: test_app.create_session_headers()
+		});
+		assert.ok(res.ok, JSON.stringify(res));
+		assert.deepEqual([...res.result.grantable_roles].sort(), [
+			ROLE_ADMIN,
+			GLOBAL_ROLE,
+			SCOPED_ROLE
+		]);
 	});
 
 	test("a revoke supersedes the revokee's outgoing offers at a dead scope", async () => {
