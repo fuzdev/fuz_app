@@ -26,7 +26,7 @@
  *   naming a `shared_with` other than `'me'`, and an `order_by` /
  *   `order_direction` outside its enum is refused rather than defaulted.
  * - **closed input values** — a grant principal's `role` off the name
- *   grammar, and a `cell_list` `moderation` filter outside `CellModeration`,
+ *   grammar, and a `cell_list` `review_state` filter outside `CellReviewState`,
  *   are the reason-less 400 the schema step answers; an unregistered role on
  *   the grammar reaches the handler, which masks a missing cell as 404; an
  *   anonymous caller is the 401 whatever the role, ahead of the input. An
@@ -39,7 +39,7 @@
  *   the integers they spell and refuse a fraction, sent through `params_json`
  *   so the spelling survives.
  *
- * Refusals that need a cell in place — a taken item position, moderating a
+ * Refusals that need a cell in place — a taken item position, reviewing a
  * non-contribution, the IDOR masks — stay in the imperative cell suites.
  *
  * Each `note` cites the spec module that states its property.
@@ -180,8 +180,8 @@ const schema_first_cases: Array<ConformanceCase> = [
 const grant_role_note =
 	'auth/cell_grant_action_specs.ts `CellGrantPrincipalInput` — a role-shaped principal’s `role` is a `RoleName`, so a string off the name grammar is the reason-less schema refusal, ahead of the manage-tier 404 mask; a name on the grammar reaches the handler';
 
-const moderation_filter_note =
-	'auth/cell_action_specs.ts `CellListInput` — the `moderation` filter is a `CellModeration`, so another value is the reason-less schema refusal rather than a filter matching nothing';
+const review_state_filter_note =
+	'auth/cell_action_specs.ts `CellListInput` — the `review_state` filter is a `CellReviewState`, so another value is the reason-less schema refusal rather than a filter matching nothing';
 
 /** A role-shaped `cell_grant_create` on a cell that doesn't exist. */
 const grant_role_params = (role: string) => ({
@@ -244,20 +244,20 @@ const input_cases: Array<ConformanceCase> = [
 		expect: { status: 401, error_reason: ERROR_AUTHENTICATION_REQUIRED },
 		note: `${grant_role_note}; authentication answers before the input is decoded`
 	},
-	...(['bogus', 'Pending', '', null, 1] as const).map((moderation): ConformanceCase => {
-		const shown = typeof moderation === 'string' ? `'${moderation}'` : String(moderation);
+	...(['bogus', 'Pending', '', null, 1] as const).map((review_state): ConformanceCase => {
+		const shown = typeof review_state === 'string' ? `'${review_state}'` : String(review_state);
 		return {
-			name: `keeper → cell_list {moderation: ${shown}} → 400`,
-			request: { method: 'cell_list', as: 'keeper', params: { moderation } },
+			name: `keeper → cell_list {review_state: ${shown}} → 400`,
+			request: { method: 'cell_list', as: 'keeper', params: { review_state } },
 			expect: { status: 400, error_reason: null },
-			note: moderation_filter_note
+			note: review_state_filter_note
 		};
 	}),
 	{
-		name: "keeper → cell_list {moderation: 'pending'} → 200",
-		request: { method: 'cell_list', as: 'keeper', params: { moderation: 'pending' } },
+		name: "keeper → cell_list {review_state: 'pending'} → 200",
+		request: { method: 'cell_list', as: 'keeper', params: { review_state: 'pending' } },
 		expect: { status: 200 },
-		note: moderation_filter_note
+		note: review_state_filter_note
 	}
 ];
 

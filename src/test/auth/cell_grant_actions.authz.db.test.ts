@@ -17,7 +17,7 @@
  *   gate — a non-manager gets the same cell mask for a live actor and a
  *   missing one.
  * - a role-shaped grant admits a holder of that role.
- * - a cell whose `moderation` doesn't admit an audience refuses every grant —
+ * - a cell whose `review_state` doesn't admit an audience refuses every grant —
  *   owner and admin alike, actor- and role-shaped — after the manage gate.
  * - a mounted `authorize_grant_create` runs only for a manager past the spine's
  *   gates (a non-manager's 404 and an unknown role's 400 never reach it), for a
@@ -58,7 +58,7 @@ import {
 	ERROR_CELL_GRANT_NOT_AUTHORIZED,
 	ERROR_CELL_GRANT_NOT_FOUND,
 	ERROR_CELL_GRANT_PRINCIPAL_IS_OWNER,
-	ERROR_CELL_GRANT_UNAPPROVED,
+	ERROR_CELL_GRANT_UNADMITTED,
 	ERROR_CELL_GRANT_UNKNOWN_ROLE
 } from '#lib/auth/cell_grant_action_specs.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
@@ -249,7 +249,7 @@ describe_db('cell_grant_actions authz', (get_db) => {
 				owner.create_session_headers()
 			);
 			assert.ok(r.ok, JSON.stringify(r));
-			await get_db().query('UPDATE cell SET moderation = $2 WHERE id = $1', [id, 'rejected']);
+			await get_db().query('UPDATE cell SET review_state = $2 WHERE id = $1', [id, 'rejected']);
 
 			const self_revoke = await call(
 				app,
@@ -262,7 +262,7 @@ describe_db('cell_grant_actions authz', (get_db) => {
 		});
 	});
 
-	describe('moderation gates the editor grant', () => {
+	describe('review_state gates the editor grant', () => {
 		test('an editor grant stops admitting writes once its cell is rejected', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'mr_owner' });
@@ -284,7 +284,7 @@ describe_db('cell_grant_actions authz', (get_db) => {
 			const h = editor.create_session_headers();
 			const control = await call(app, cell_update_action_spec, { cell_id: id }, h);
 			assert.ok(control.ok, JSON.stringify(control));
-			await get_db().query('UPDATE cell SET moderation = $2 WHERE id = $1', [id, 'rejected']);
+			await get_db().query('UPDATE cell SET review_state = $2 WHERE id = $1', [id, 'rejected']);
 
 			const results = [
 				await call(app, cell_update_action_spec, { cell_id: id }, h),
@@ -336,7 +336,10 @@ describe_db('cell_grant_actions authz', (get_db) => {
 			const post_id = post.result.cell.id;
 			const e = await grant_actor(app, author, post_id, 'editor', root_owner.actor.id);
 			assert.ok(e.ok, JSON.stringify(e));
-			await get_db().query('UPDATE cell SET moderation = $2 WHERE id = $1', [post_id, 'rejected']);
+			await get_db().query('UPDATE cell SET review_state = $2 WHERE id = $1', [
+				post_id,
+				'rejected'
+			]);
 
 			const h = root_owner.create_session_headers();
 			const got = await call(app, cell_get_action_spec, { id: post_id }, h);
@@ -505,8 +508,8 @@ describe_db('cell_grant_actions authz', (get_db) => {
 		});
 	});
 
-	describe('grant on an unapproved contribution', () => {
-		test('pending, rejected, and unknown markers refuse every grant after the manage gate', async () => {
+	describe('grant on an unadmitted contribution', () => {
+		test('pending and rejected markers refuse every grant after the manage gate', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'm_owner' });
 			const admin = await app.create_account({ username: 'm_admin', roles: [ROLE_ADMIN] });
@@ -517,8 +520,8 @@ describe_db('cell_grant_actions authz', (get_db) => {
 				data: {},
 				headers: owner.create_session_headers()
 			});
-			const set_moderation = (moderation: string | null) =>
-				get_db().query('UPDATE cell SET moderation = $2 WHERE id = $1', [id, moderation]);
+			const set_review_state = (review_state: string | null) =>
+				get_db().query(`UPDATE cell SET review_state = $2 WHERE id = $1`, [id, review_state]);
 			const grant_role = (granter: typeof owner) =>
 				call(
 					app,
@@ -527,21 +530,21 @@ describe_db('cell_grant_actions authz', (get_db) => {
 					granter.create_session_headers()
 				);
 
-			for (const moderation of ['pending', 'rejected', 'unknown']) {
-				await set_moderation(moderation);
+			for (const review_state of ['pending', 'rejected']) {
+				await set_review_state(review_state);
 				for (const granter of [owner, admin]) {
 					const actor_shaped = await grant_actor(app, granter, id, 'viewer', target.actor.id);
-					assert.ok(!actor_shaped.ok, moderation);
-					assert.strictEqual(actor_shaped.status, 403, moderation);
-					assert.strictEqual(error_reason(actor_shaped), ERROR_CELL_GRANT_UNAPPROVED);
+					assert.ok(!actor_shaped.ok, review_state);
+					assert.strictEqual(actor_shaped.status, 403, review_state);
+					assert.strictEqual(error_reason(actor_shaped), ERROR_CELL_GRANT_UNADMITTED);
 					const role_shaped = await grant_role(granter);
-					assert.ok(!role_shaped.ok, moderation);
-					assert.strictEqual(role_shaped.status, 403, moderation);
-					assert.strictEqual(error_reason(role_shaped), ERROR_CELL_GRANT_UNAPPROVED);
+					assert.ok(!role_shaped.ok, review_state);
+					assert.strictEqual(role_shaped.status, 403, review_state);
+					assert.strictEqual(error_reason(role_shaped), ERROR_CELL_GRANT_UNADMITTED);
 				}
 				// A non-manager keeps the 404 mask — the refusal comes after it.
 				const masked = await grant_actor(app, stranger, id, 'viewer', target.actor.id);
-				assert.strictEqual(masked.status, 404, moderation);
+				assert.strictEqual(masked.status, 404, review_state);
 				assert.strictEqual(error_reason(masked), ERROR_CELL_NOT_FOUND);
 			}
 			const listed = await call(
@@ -553,8 +556,8 @@ describe_db('cell_grant_actions authz', (get_db) => {
 			assert.ok(listed.ok, JSON.stringify(listed));
 			assert.strictEqual(listed.result.grants.length, 0, 'no refused grant wrote a row');
 
-			for (const moderation of ['approved', null]) {
-				await set_moderation(moderation);
+			for (const review_state of ['admitted', null]) {
+				await set_review_state(review_state);
 				const actor_shaped = await grant_actor(app, owner, id, 'viewer', target.actor.id);
 				assert.ok(actor_shaped.ok, JSON.stringify(actor_shaped));
 				const role_shaped = await grant_role(admin);

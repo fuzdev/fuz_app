@@ -710,7 +710,7 @@ describe_db('serve_fact_route', (get_db) => {
 				visibility: 'public',
 				parent_id: root.id,
 				root_id: root.id,
-				moderation: 'pending',
+				review_state: 'pending',
 				created_by: author.actor.id
 			}
 		);

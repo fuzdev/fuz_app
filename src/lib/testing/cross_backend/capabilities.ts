@@ -134,7 +134,7 @@ export interface BackendCapabilities {
 	 * admit via a viewable cell, cross-owner-dedup-no-leak, 404-mask),
 	 * `describe_cell_ref_admission_cross_tests` (its grant, item, and clone
 	 * cases with `cell_relations`), and the fact cases of the
-	 * moderation suite. Like cells, the serve route stays off the standard
+	 * review suite. Like cells, the serve route stays off the standard
 	 * declared surface. The admin bare-hash route is its own flag,
 	 * `fact_serving_admin_hash`. The suite's missing-disk-file case assumes the
 	 * backend serves external facts from disk: one with X-Accel delivery on
@@ -225,7 +225,7 @@ export interface BackendCapabilities {
 	 */
 	readonly ws_account_actions: boolean;
 	/**
-	 * A test `CellCreateAuthorize` policy is live-mounted on the backend's cell
+	 * A test `CellContributionAuthorize` policy is live-mounted on the backend's cell
 	 * layer — creating a `kind: 'gated'` cell requires the `participant` role
 	 * or admin; every other kind (and a typeless cell) is open. Gates
 	 * `describe_cell_gated_create_cross_tests`, the TS↔Rust cell-creation-
@@ -432,7 +432,7 @@ export const in_process_capabilities: BackendCapabilities = Object.freeze({
 	ws_handshake_pipelining: false,
 	// Cross-process-only: the case reads a real socket's frames in wire order.
 	ws_account_actions: false,
-	// Cross-process-only: the test `CellCreateAuthorize` policy is mounted on the
+	// Cross-process-only: the test `CellContributionAuthorize` policy is mounted on the
 	// spine binaries' full mount + the Rust stub, not the in-process default app.
 	cell_gated_create: false,
 	// Cross-process-only: the gated endpoint is a spine-binary mount, and the

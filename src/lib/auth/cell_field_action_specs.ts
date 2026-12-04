@@ -28,6 +28,7 @@ import {
 import { ActingActor, Timestamp, Uuid } from '../primitive_schemas.ts';
 import type {} from '../id_access.ts';
 import { CellRelationListLimit } from './cell_relation_list_limit.ts';
+import { CellProposalJson } from './cell_proposal_schema.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 
 // -- Error reasons ----------------------------------------------------------
@@ -72,7 +73,17 @@ export const CellFieldSetInput = object({
 });
 export type CellFieldSetInput = Infer<typeof CellFieldSetInput>;
 
-export const CellFieldSetOutput = object({ field: FieldJson });
+/**
+ * Output for `cell_field_set` — `field` when the write applied, `proposal`
+ * when it was staged for review instead (the source is an admitted
+ * contribution the writer may not change unreviewed).
+ */
+export const CellFieldSetOutput = object({
+	field: meta(optional(FieldJson), { description: 'The field as written; absent when staged.' }),
+	proposal: meta(optional(CellProposalJson), {
+		description: 'The open proposal the write was staged in; absent when applied.'
+	})
+});
 export type CellFieldSetOutput = Infer<typeof CellFieldSetOutput>;
 
 // -- cell_field_delete ------------------------------------------------------
@@ -91,9 +102,16 @@ export const CellFieldDeleteInput = object({
 });
 export type CellFieldDeleteInput = Infer<typeof CellFieldDeleteInput>;
 
+/**
+ * Output for `cell_field_delete` — `deleted: false` and `proposal` when the
+ * write was staged for review instead of applied.
+ */
 export const CellFieldDeleteOutput = object({
 	ok: literal(true),
-	deleted: boolean
+	deleted: boolean,
+	proposal: meta(optional(CellProposalJson), {
+		description: 'The open proposal the delete was staged in; absent when applied.'
+	})
 });
 export type CellFieldDeleteOutput = Infer<typeof CellFieldDeleteOutput>;
 

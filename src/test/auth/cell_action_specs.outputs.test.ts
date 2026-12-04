@@ -1,6 +1,6 @@
 /**
  * The cell wire outputs refuse what neither spine writes: each row timestamp
- * is a `Timestamp`, `moderation` one of its three markers, `kind` within
+ * is a `Timestamp`, `review_state` one of its three markers, `kind` within
  * `CELL_KIND_LENGTH_MAX`, a field's `name` a `CellFieldName`, a grant's
  * `role` a `RoleName`, and an audit row's `seq`, `event_type`, and `outcome`
  * those of `AuditLogEventJson`. Each case is a value the output took before
@@ -33,7 +33,8 @@ const cell = {
 	refs: null,
 	parent_id: null,
 	root_id: null,
-	moderation: null,
+	review_state: null,
+	revision: 0,
 	policy: null,
 	created_by: ID,
 	updated_by: null,
@@ -68,7 +69,11 @@ const refused: Array<[name: string, schema: AnySchema, row: object, key: string,
 		['CellJson created_at', CellJson, cell, 'created_at', PG_AT],
 		['CellJson updated_at', CellJson, cell, 'updated_at', PG_AT],
 		['CellJson deleted_at', CellJson, cell, 'deleted_at', PG_AT],
-		['CellJson moderation', CellJson, cell, 'moderation', 'archived'],
+		['CellJson review_state', CellJson, cell, 'review_state', 'archived'],
+		['CellJson review_state approved', CellJson, cell, 'review_state', 'approved'],
+		['CellJson revision negative', CellJson, cell, 'revision', -1],
+		['CellJson revision fractional', CellJson, cell, 'revision', 1.5],
+		['CellJson revision past int4', CellJson, cell, 'revision', 2_147_483_648],
 		['CellJson kind', CellJson, cell, 'kind', 'a'.repeat(CELL_KIND_LENGTH_MAX + 1)],
 		['GrantJson created_at', GrantJson, grant, 'created_at', PG_AT],
 		['GrantJson role', GrantJson, grant, 'role', 'Not A Role'],
@@ -84,10 +89,10 @@ const refused: Array<[name: string, schema: AnySchema, row: object, key: string,
 describe('cell wire outputs', () => {
 	test('take the rows both spines write', () => {
 		assert.ok(is(CellJson, cell));
-		assert.ok(is(CellJson, { ...cell, kind: null, moderation: 'pending', deleted_at: AT }));
+		assert.ok(is(CellJson, { ...cell, kind: null, review_state: 'pending', deleted_at: AT }));
 		assert.ok(is(CellJson, { ...cell, kind: 'a'.repeat(CELL_KIND_LENGTH_MAX) }));
-		for (const moderation of ['pending', 'approved', 'rejected', null]) {
-			assert.ok(is(CellJson, { ...cell, moderation }), String(moderation));
+		for (const review_state of ['pending', 'admitted', 'rejected', null]) {
+			assert.ok(is(CellJson, { ...cell, review_state }), String(review_state));
 		}
 		assert.ok(is(GrantJson, grant));
 		assert.ok(is(GrantJson, { ...grant, role: null, actor_id: ID }));

@@ -14,7 +14,7 @@
  */
 
 import type { Uuid } from '../primitive_schemas.ts';
-import { cell_moderation_admits_audience_sql } from './cell_moderation.ts';
+import { cell_review_admits_audience_sql, cell_review_admits_editor_sql } from './cell_review.ts';
 
 /**
  * The caller a view predicate binds — what `can_view_cell` reads off the
@@ -125,10 +125,11 @@ export const cell_grant_admits_caller_sql = (g_alias: string, actor_id: string):
 
 /**
  * `can_view_cell` over the cell alias `c_alias`: admin, the owner, or — while
- * the cell's `moderation` admits an audience — `public` or a `cell_grant`
- * admitting the caller.
+ * the cell's `review_state` admits an audience — `public` or a `cell_grant` of
+ * any level admitting the caller, or — while it admits an editor (a pending
+ * contribution too) — an `editor` grant admitting the caller.
  *
- * Reads the caller at `params`; the grant arm needs the
+ * Reads the caller at `params`; the grant arms need the
  * `caller_role_grants_cte` in scope. Liveness (`deleted_at IS NULL`) is the
  * query's own clause, as `can_view_cell` reads a loaded live row.
  *
@@ -141,12 +142,17 @@ export const can_view_cell_sql = (c_alias: string, params: CellViewerSqlParams):
 	return `(
 	     ${is_admin}::bool
 	     OR (${actor_id}::uuid IS NOT NULL AND ${c_alias}.created_by = ${actor_id})
-	     OR (${cell_moderation_admits_audience_sql(c_alias)} AND (
+	     OR (${cell_review_admits_audience_sql(c_alias)} AND (
 	       ${c_alias}.visibility = 'public'
 	       OR (${actor_id}::uuid IS NOT NULL AND EXISTS (
 	         SELECT 1 FROM cell_grant g
 	         WHERE g.cell_id = ${c_alias}.id AND ${cell_grant_admits_caller_sql('g', actor_id)}
 	       ))
+	     ))
+	     OR (${cell_review_admits_editor_sql(c_alias)} AND ${actor_id}::uuid IS NOT NULL AND EXISTS (
+	       SELECT 1 FROM cell_grant g
+	       WHERE g.cell_id = ${c_alias}.id AND g.level = 'editor'
+	         AND ${cell_grant_admits_caller_sql('g', actor_id)}
 	     ))
 	   )`;
 };

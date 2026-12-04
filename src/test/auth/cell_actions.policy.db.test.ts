@@ -4,7 +4,7 @@
  *
  * - **A policy write needs an authorizer that accepts it.** A non-null policy
  *   at a root's `cell_create` or through `cell_policy_set` is
- *   `cell_policy_unsupported` with no `authorize_create` mounted or one
+ *   `cell_policy_unsupported` with no `authorize_contribution` mounted or one
  *   without `validate_policy`, and the validator's own refusal otherwise;
  *   clearing needs no authorizer.
  * - **The policy is the manager's.** `cell_policy_set` 404-masks a caller who
@@ -13,7 +13,7 @@
  *   `cell_policy_root_only` (as `cell_create` refuses a policy beside a
  *   `parent_id`).
  * - **The authorizer reads the column.** An editor rewriting the root's
- *   `data.policy` leaves the column and moderation as they were; each set is
+ *   `data.policy` leaves the column and review state as they were; each set is
  *   audited with the new and the previous policy; a clone is born without one.
  *
  * The cross-backend `cell_gated_create` suite runs the same rules on both
@@ -38,7 +38,7 @@ import {
 	ERROR_CELL_POLICY_UNSUPPORTED,
 	type CellPolicy
 } from '#lib/auth/cell_action_specs.ts';
-import type { CellCreateAuthorize } from '#lib/auth/cell_actions.ts';
+import type { CellContributionAuthorize } from '#lib/auth/cell_contribution_authorize.ts';
 import { cell_grant_create_action_spec } from '#lib/auth/cell_grant_action_specs.ts';
 import { jsonrpc_errors } from '#lib/http/jsonrpc_errors.ts';
 import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
@@ -48,17 +48,17 @@ import { describe_db } from '../cell_db_fixture.ts';
 
 /**
  * Reads the root's `policy` column: a contribution is admitted when
- * `root_policy[kind]` exists, born pending when its `moderation_required` is
+ * `root_policy[kind]` exists, born pending when its `review_required` is
  * true. Accepts a policy whose entries are all objects.
  */
-const reads_root_policy: CellCreateAuthorize = {
+const reads_root_policy: CellContributionAuthorize = {
 	authorize: (_auth, input) => {
-		if (input.root_id === null) return { allow: true, moderation_required: false };
+		if (input.root_id === null) return { allow: true, review_required: false };
 		const rule = input.root_policy?.[input.kind ?? ''];
 		if (rule === null || typeof rule !== 'object') return { allow: false };
 		return {
 			allow: true,
-			moderation_required: (rule as { moderation_required?: boolean }).moderation_required === true
+			review_required: (rule as { review_required?: boolean }).review_required === true
 		};
 	},
 	validate_policy: (policy) => {
@@ -69,29 +69,29 @@ const reads_root_policy: CellCreateAuthorize = {
 };
 
 /** An authorizer that reads no policy, so keeps no `validate_policy`. */
-const no_policy_reader: CellCreateAuthorize = {
-	authorize: () => ({ allow: true, moderation_required: false })
+const no_policy_reader: CellContributionAuthorize = {
+	authorize: () => ({ allow: true, review_required: false })
 };
 
-const MODERATED: CellPolicy = { post: { moderation_required: true } };
-const OPEN: CellPolicy = { post: { moderation_required: false } };
+const REVIEWED: CellPolicy = { post: { review_required: true } };
+const OPEN: CellPolicy = { post: { review_required: false } };
 
 describe_db('cell root policy', (get_db) => {
 	install_audit_drift_guard();
 
 	describe('a policy write needs an authorizer that accepts it', () => {
-		for (const [label, authorize_create] of [
+		for (const [label, authorize_contribution] of [
 			['no authorizer', undefined],
 			['no validate_policy', no_policy_reader]
 		] as const) {
 			test(`${label} → cell_policy_unsupported, and clearing still works`, async () => {
-				const app = await create_cell_test_app(get_db, { authorize_create });
+				const app = await create_cell_test_app(get_db, { authorize_contribution });
 				const owner = await app.create_account({ username: 'p_owner' });
 				const h = owner.create_session_headers();
 				const created = await call(
 					app,
 					cell_create_action_spec,
-					{ kind: 'forum', data: {}, policy: MODERATED },
+					{ kind: 'forum', data: {}, policy: REVIEWED },
 					h
 				);
 				assert.ok(!created.ok);
@@ -119,7 +119,7 @@ describe_db('cell root policy', (get_db) => {
 		}
 
 		test("the validator's refusal answers, and an accepted policy is stored", async () => {
-			const app = await create_cell_test_app(get_db, { authorize_create: reads_root_policy });
+			const app = await create_cell_test_app(get_db, { authorize_contribution: reads_root_policy });
 			const owner = await app.create_account({ username: 'p_validated' });
 			const h = owner.create_session_headers();
 			const refused = await call(
@@ -133,17 +133,17 @@ describe_db('cell root policy', (get_db) => {
 			const created = await call(
 				app,
 				cell_create_action_spec,
-				{ kind: 'forum', data: {}, policy: MODERATED },
+				{ kind: 'forum', data: {}, policy: REVIEWED },
 				h
 			);
 			assert.ok(created.ok, JSON.stringify(created));
-			assert.deepStrictEqual(created.result.cell.policy, MODERATED);
+			assert.deepStrictEqual(created.result.cell.policy, REVIEWED);
 		});
 	});
 
 	describe('the policy is the manager’s', () => {
 		test('manage-tier, root-only, and read from the column', async () => {
-			const app = await create_cell_test_app(get_db, { authorize_create: reads_root_policy });
+			const app = await create_cell_test_app(get_db, { authorize_contribution: reads_root_policy });
 			const owner = await app.create_account({ username: 'p_mgr_owner' });
 			const editor = await app.create_account({ username: 'p_mgr_editor' });
 			const stranger = await app.create_account({ username: 'p_mgr_stranger' });
@@ -153,7 +153,7 @@ describe_db('cell root policy', (get_db) => {
 			const created = await call(
 				app,
 				cell_create_action_spec,
-				{ kind: 'forum', data: {}, visibility: 'public', policy: MODERATED },
+				{ kind: 'forum', data: {}, visibility: 'public', policy: REVIEWED },
 				owner_h
 			);
 			assert.ok(created.ok, JSON.stringify(created));
@@ -185,11 +185,7 @@ describe_db('cell root policy', (get_db) => {
 				editor_h
 			);
 			assert.ok(edited.ok, JSON.stringify(edited));
-			assert.deepStrictEqual(
-				edited.result.cell.policy,
-				MODERATED,
-				'a data write leaves the policy'
-			);
+			assert.deepStrictEqual(edited.result.cell.policy, REVIEWED, 'a data write leaves the policy');
 			const post = await call(
 				app,
 				cell_create_action_spec,
@@ -198,7 +194,7 @@ describe_db('cell root policy', (get_db) => {
 			);
 			assert.ok(post.ok, JSON.stringify(post));
 			assert.strictEqual(
-				post.result.cell.moderation,
+				post.result.cell.review_state,
 				'pending',
 				'the authorizer reads the column, not `data.policy`'
 			);
@@ -243,7 +239,7 @@ describe_db('cell root policy', (get_db) => {
 				author.create_session_headers()
 			);
 			assert.ok(live.ok, JSON.stringify(live));
-			assert.strictEqual(live.result.cell.moderation, 'approved', 'the new policy governs');
+			assert.strictEqual(live.result.cell.review_state, 'admitted', 'the new policy governs');
 			const cleared = await call(
 				app,
 				cell_policy_set_action_spec,
@@ -257,18 +253,13 @@ describe_db('cell root policy', (get_db) => {
 			assert.deepStrictEqual(
 				rows.map((r) => r.metadata),
 				[
-					{ cell_id: root_id, policy: OPEN, previous_policy: MODERATED },
+					{ cell_id: root_id, policy: OPEN, previous_policy: REVIEWED },
 					{ cell_id: root_id, policy: null, previous_policy: OPEN }
 				]
 			);
 
 			// Readable by a viewer; a clone is born without it.
-			await call(
-				app,
-				cell_policy_set_action_spec,
-				{ cell_id: root_id, policy: MODERATED },
-				owner_h
-			);
+			await call(app, cell_policy_set_action_spec, { cell_id: root_id, policy: REVIEWED }, owner_h);
 			const read = await call(
 				app,
 				cell_get_action_spec,
@@ -276,7 +267,7 @@ describe_db('cell root policy', (get_db) => {
 				stranger.create_session_headers()
 			);
 			assert.ok(read.ok, JSON.stringify(read));
-			assert.deepStrictEqual(read.result.cell.policy, MODERATED);
+			assert.deepStrictEqual(read.result.cell.policy, REVIEWED);
 			const clone = await call(
 				app,
 				cell_clone_action_spec,

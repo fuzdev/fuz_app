@@ -189,6 +189,10 @@ export const NON_BROWSABLE_TABLES: ReadonlyArray<string> = Object.freeze([
  *   grant or offer racing it at that cell-backed scope is not serialized
  *   against it, and it writes no `cell_delete` or `cell_grant_revoke` row.
  *   Delete through `cell_delete` and `cell_grant_revoke`.
+ * - `cell_proposal` and `cell_review_decision` — the review record.
+ *   A decision row is append-only, and a proposal row ends only through its
+ *   verbs (`cell_proposal_review`, `cell_proposal_withdraw`); a row delete
+ *   would erase who decided what, or a staged edit, with no audit row.
  * - `schema_version` — the migration tracker. Already refused by the
  *   single-column-primary-key rule (its key is `(namespace, name)`), but that
  *   is incidental: naming it here keeps the protection if the key shape ever
@@ -207,6 +211,8 @@ export const NON_DELETABLE_TABLES: ReadonlyArray<string> = Object.freeze([
 	'invite',
 	'cell',
 	'cell_grant',
+	'cell_proposal',
+	'cell_review_decision',
 	'schema_version'
 ]);
 

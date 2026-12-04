@@ -1,5 +1,5 @@
 /**
- * In-process coverage of the cell-creation authorizer (`CellCreateAuthorize`)
+ * In-process coverage of the cell-creation authorizer (`CellContributionAuthorize`)
  * and the `kind`-as-a-top-level-column invariants.
  *
  * The cross-backend `describe_cell_gated_create_cross_tests` proves TS↔Rust
@@ -27,7 +27,7 @@ import {
 	type CellPath,
 	type CellUpdateInput
 } from '#lib/auth/cell_action_specs.ts';
-import type { CellCreateAuthorize } from '#lib/auth/cell_actions.ts';
+import type { CellContributionAuthorize } from '#lib/auth/cell_contribution_authorize.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import type { TestApp } from '#lib/testing/test_app.ts';
@@ -35,26 +35,26 @@ import { create_cell_test_app, create_cell, call } from './cell_test_helpers.ts'
 import { error_reason } from './rpc_test_helpers.ts';
 import { describe_db } from '../cell_db_fixture.ts';
 
-// Authorizer doubles — pure functions of the input returning a `CellCreateVerdict`
+// Authorizer doubles — pure functions of the input returning a `CellContributionVerdict`
 // (no role logic; the directory-policy gating is the cross suite's
 // `test_cell_gated_create_authorize`). These creates are parentless (roots), so
 // a `{allow: false}` verdict surfaces as the 403 `cell_create_forbidden` (the
 // 404 mask is reserved for a *hidden parent*, which never runs the authorizer).
-const deny_all: CellCreateAuthorize = { authorize: () => ({ allow: false }) };
-const allow_all: CellCreateAuthorize = {
-	authorize: () => ({ allow: true, moderation_required: false })
+const deny_all: CellContributionAuthorize = { authorize: () => ({ allow: false }) };
+const allow_all: CellContributionAuthorize = {
+	authorize: () => ({ allow: true, review_required: false })
 };
-const deny_gated: CellCreateAuthorize = {
+const deny_gated: CellContributionAuthorize = {
 	authorize: (_auth, input) =>
-		input.kind === 'gated' ? { allow: false } : { allow: true, moderation_required: false }
+		input.kind === 'gated' ? { allow: false } : { allow: true, review_required: false }
 };
 
 describe_db('cell create authorizer + kind invariants', (get_db) => {
 	install_audit_drift_guard();
 
-	describe('authorize_create gate', () => {
+	describe('authorize_contribution gate', () => {
 		test('deny-all → cell_create is forbidden (403) for a parentless create', async () => {
-			const app = await create_cell_test_app(get_db, { authorize_create: deny_all });
+			const app = await create_cell_test_app(get_db, { authorize_contribution: deny_all });
 			const actor = await app.create_account({ username: 'authz_deny' });
 			const res = await call(
 				app,
@@ -67,7 +67,7 @@ describe_db('cell create authorizer + kind invariants', (get_db) => {
 		});
 
 		test('allow-all → create succeeds and stamps the kind column', async () => {
-			const app = await create_cell_test_app(get_db, { authorize_create: allow_all });
+			const app = await create_cell_test_app(get_db, { authorize_contribution: allow_all });
 			const actor = await app.create_account({ username: 'authz_allow' });
 			const res = await call(
 				app,
@@ -80,7 +80,7 @@ describe_db('cell create authorizer + kind invariants', (get_db) => {
 		});
 
 		test('gate-by-kind → gated denied, ungated open, typeless open', async () => {
-			const app = await create_cell_test_app(get_db, { authorize_create: deny_gated });
+			const app = await create_cell_test_app(get_db, { authorize_contribution: deny_gated });
 			const actor = await app.create_account({ username: 'authz_gate' });
 			const h = actor.create_session_headers();
 			const gated = await call(app, cell_create_action_spec, { kind: 'gated', data: {} }, h);
@@ -106,10 +106,10 @@ describe_db('cell create authorizer + kind invariants', (get_db) => {
 		});
 
 		test('an async authorizer is awaited', async () => {
-			const async_deny: CellCreateAuthorize = {
+			const async_deny: CellContributionAuthorize = {
 				authorize: () => Promise.resolve({ allow: false })
 			};
-			const app = await create_cell_test_app(get_db, { authorize_create: async_deny });
+			const app = await create_cell_test_app(get_db, { authorize_contribution: async_deny });
 			const actor = await app.create_account({ username: 'authz_async' });
 			const res = await call(
 				app,
@@ -317,13 +317,13 @@ describe_db('cell create authorizer + kind invariants', (get_db) => {
 
 		test('an authorizer mounted → cell_not_found before it is consulted', async () => {
 			let calls = 0;
-			const counting_allow: CellCreateAuthorize = {
+			const counting_allow: CellContributionAuthorize = {
 				authorize: (auth, input, ctx) => {
 					calls++;
 					return allow_all.authorize(auth, input, ctx);
 				}
 			};
-			const app = await create_cell_test_app(get_db, { authorize_create: counting_allow });
+			const app = await create_cell_test_app(get_db, { authorize_contribution: counting_allow });
 			const actor = await app.create_account({ username: 'tomb_gated' });
 			const h = actor.create_session_headers();
 			const post_id = await seed_post_under_deleted_space(app, h);

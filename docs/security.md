@@ -1669,7 +1669,7 @@ resource-scoped lookup where existence itself is privileged returns the
 can't view it" — never a `forbidden` that would confirm the id. The cell
 surface applies it uniformly: `cell_get` / `cell_clone` (failing
 `can_view_cell`) and `cell_update` / `cell_delete` (failing `can_edit_cell`,
-whose editor arm requires moderation admission as the read does) answer
+whose editor arm requires review admission as the read does) answer
 `ERROR_CELL_NOT_FOUND`, identical to a genuine miss. The uniform property is
 the **wire shape**, not one shared predicate: a caller cannot enumerate
 private cells, offers, or another actor's grants by id. Both spines hold the
@@ -1725,20 +1725,50 @@ empty slot (404 `cell_item`), even when moved onto a taken position.
 Occupancy alone stays visible to an editor: deleting a hidden edge answers
 `deleted: true`, and a hidden occupant refuses `cell_item_position_taken`.
 
-**Moderation gates reads.** A cell's effective audience is its visibility or
-grants **and** its moderation admission (unmoderated or `approved`), so a
+**Review gates reads.** A cell's effective audience is its visibility or
+grants **and** its review admission (unreviewed or `admitted`), so a
 pending or rejected contribution reaches its author and admins alone, even
 after its author makes it public. The governing root's manager reads it
-through a separate steward arm (`can_steward_cell`) at the moderation
+through a separate steward arm (`can_steward_cell`) at the review
 surfaces only — never clone, a create under it, the relation reads, or the
-grant paths — so moderating a contribution never lets the moderator copy it
+grant paths — so reviewing a contribution never lets the reviewer copy it
 out or build under it.
+
+**Review binds to what was reviewed.** An admitted contribution's content
+can't change behind its admission: a content write by its author (or an
+editor) that the contribution authorizer gates is staged as a
+`cell_proposal`, and reaches readers only when a reviewer admits that
+proposal at the revision they read. A verdict names `expected_revision`, so
+a reviewer never admits content they didn't see (409 on a moved cell or an
+amended proposal), and the outcome counts only the decisions made at the
+target's current revision, so a decision on content since replaced adds to
+no quorum. Replay re-runs each op's checks — the data validator, and ref
+possession and the view checks as the author, whose write it is, after
+checking the author still edits the cell (409
+`cell_proposal_author_forbidden`: a revoked editor grant stops its staged
+writes too) — and fails whole. A content write re-checks the edit gate on
+the locked row, so a grant revoked between the gate and the write refuses.
+The root's manager decides any contribution under the root whatever its
+visibility (one authority check, `cell_review_authority`), so a
+contribution narrowed to private after admission can still be taken down.
+The review verbs don't return a cell the caller can neither view nor
+steward: a verdict that leaves such a contribution admitted (a reject of a
+proposal on it, say) returns no cell. A takedown is the exception in effect,
+not in rule — it leaves the cell rejected, which the steward rule then reads,
+as it reads any rejected contribution, so the root's manager reads a
+contribution it took down.
+
+**Reviewers are pseudonymous to whom they review.** Decisions are
+append-only and name their reviewer (`decided_by`) only to reviewers of the
+root and admins; `cell_audit_list` answers `actor_id: null` on `cell_review`
+and `cell_proposal_review` rows to anyone else; and a review-state write
+leaves `cell.updated_by` alone (a proposal's apply stamps its author).
 
 **A root's contribution policy is manage-tier.** It lives in the root's
 `policy` column, never in `data` (an editor grant can rewrite `data`).
 `cell_policy_set` is its one writer past creation: the 404 mask, then 403
 `cell_policy_manage_only`, 400 `cell_policy_root_only`, and
-`cell_policy_unsupported` when no create authorizer is mounted to interpret
+`cell_policy_unsupported` when no contribution authorizer is mounted to interpret
 it — a policy nothing enforces would look like a rule. A clone is born
 without a policy.
 
@@ -1759,8 +1789,8 @@ cross-backend conformance row (module detail: `src/lib/http/CLAUDE.md`
 cell's own owner is refused (`cell_grant_principal_is_owner`), one to an
 actor that is missing or deleted is refused as `not_found` (`actor not
 found`, the same answer for both, so no grant waits to wake on an undelete),
-and a grant on a contribution whose moderation doesn't admit an audience is
-refused (`forbidden` / `cell_grant_unapproved`, no admin exemption) — each
+and a grant on a contribution whose review doesn't admit an audience is
+refused (`forbidden` / `cell_grant_unadmitted`, no admin exemption) — each
 after the manage-tier authorization, so a non-manager still gets the 404
 mask, not a role-registry or actor probe. A consumer's
 `authorize_grant_create` hook can narrow who a manager may share with, never

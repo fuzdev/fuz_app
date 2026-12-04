@@ -1,13 +1,15 @@
 /**
- * How `cell.moderation` gates `can_view_cell`'s read arms.
+ * How `cell.review_state` gates `can_view_cell`'s read arms.
  *
  * A cell's effective audience is its visibility or grants **and** its
- * moderation admission (`cell_moderation_admits_audience`: unmoderated or
- * `'approved'`, an allowlist — the column has no CHECK). The public and grant
- * arms require it; the owner and global-admin arms don't. Beside it,
+ * review admission (`cell_review_admits_audience`: unreviewed or
+ * `'admitted'`, an allowlist — the pure predicate reads markers the column's
+ * CHECK would refuse too). The public and viewer-grant arms require it; an
+ * `editor` grant admits under `cell_review_admits_editor` (a pending
+ * contribution too); the owner and global-admin arms don't. Beside it,
  * `can_steward_cell` admits the governing root's manager to a pending or
  * rejected contribution, and nobody else. Twin of the Rust
- * `fuz_cell::cell_authz` moderation tables.
+ * `fuz_cell::cell_authz` review tables.
  *
  * @module
  */
@@ -21,9 +23,12 @@ import type { CellRow } from '#lib/db/cell_queries.ts';
 import type { CellGrantRow } from '#lib/db/cell_grant_queries.ts';
 import type { CellVisibility } from '#lib/auth/cell_action_specs.ts';
 import {
-	cell_moderation_admits_audience,
-	cell_moderation_is_stewardable
-} from '#lib/db/cell_moderation.ts';
+	cell_review_admits_audience,
+	cell_review_admits_editor,
+	cell_review_is_decidable,
+	cell_review_is_stewardable,
+	cell_review_outcome
+} from '#lib/db/cell_review.ts';
 import type { RequestActorContext } from '#lib/auth/request_context.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
 
@@ -36,8 +41,8 @@ const CELL_ID = '66666666-6666-4666-8666-666666666666' as Uuid;
 const ROOT_OWNER = '88888888-8888-4888-8888-888888888888' as Uuid;
 const ROOT_ID = '99999999-9999-4999-8999-999999999999' as Uuid;
 
-/** Unmoderated, the three literals, and a marker no rule names. */
-const MODERATIONS: Array<string | null> = [null, 'approved', 'pending', 'rejected', 'unknown'];
+/** Unreviewed, the three literals, and a marker no rule names. */
+const REVIEW_STATES: Array<string | null> = [null, 'admitted', 'pending', 'rejected', 'unknown'];
 
 const VISIBILITIES: Array<CellVisibility> = ['public', 'private'];
 
@@ -48,7 +53,7 @@ const ctx = (actor_id: Uuid, roles: Array<string> = []): RequestActorContext => 
 
 const cell = (
 	visibility: CellVisibility,
-	moderation: string | null,
+	review_state: string | null,
 	overrides: Partial<CellRow> = {}
 ): CellRow => ({
 	id: CELL_ID,
@@ -59,7 +64,8 @@ const cell = (
 	refs: null,
 	parent_id: null,
 	root_id: null,
-	moderation,
+	review_state,
+	revision: 0,
 	policy: null,
 	created_at: '2026-01-01T00:00:00Z',
 	updated_at: null,
@@ -85,32 +91,67 @@ const grant = (overrides: Partial<CellGrantRow>): CellGrantRow => ({
 const GRANTS: Array<CellGrantRow> = [grant({ actor_id: HOLDER }), grant({ role: 'member' })];
 const EDITOR_GRANTS: Array<CellGrantRow> = [grant({ role: 'member', level: 'editor' })];
 
-describe('cell_moderation_admits_audience', () => {
+describe('cell_review_admits_audience', () => {
 	test('stewardship is exactly pending or rejected', () => {
-		assert.isTrue(cell_moderation_is_stewardable('pending'));
-		assert.isTrue(cell_moderation_is_stewardable('rejected'));
-		assert.isFalse(cell_moderation_is_stewardable(null));
-		assert.isFalse(cell_moderation_is_stewardable('approved'));
-		assert.isFalse(cell_moderation_is_stewardable('Pending'));
+		assert.isTrue(cell_review_is_stewardable('pending'));
+		assert.isTrue(cell_review_is_stewardable('rejected'));
+		assert.isFalse(cell_review_is_stewardable(null));
+		assert.isFalse(cell_review_is_stewardable('admitted'));
+		assert.isFalse(cell_review_is_stewardable('Pending'));
 	});
 
-	test('is an allowlist over unmoderated and approved', () => {
-		assert.isTrue(cell_moderation_admits_audience(null));
-		assert.isTrue(cell_moderation_admits_audience('approved'));
-		assert.isFalse(cell_moderation_admits_audience('pending'));
-		assert.isFalse(cell_moderation_admits_audience('rejected'));
-		assert.isFalse(cell_moderation_admits_audience('Approved'));
-		assert.isFalse(cell_moderation_admits_audience(''));
+	test('is an allowlist over unreviewed and admitted', () => {
+		assert.isTrue(cell_review_admits_audience(null));
+		assert.isTrue(cell_review_admits_audience('admitted'));
+		assert.isFalse(cell_review_admits_audience('pending'));
+		assert.isFalse(cell_review_admits_audience('rejected'));
+		assert.isFalse(cell_review_admits_audience('approved'));
+		assert.isFalse(cell_review_admits_audience('Admitted'));
+		assert.isFalse(cell_review_admits_audience(''));
+	});
+
+	test('editor admission adds pending, never rejected', () => {
+		assert.isTrue(cell_review_admits_editor(null));
+		assert.isTrue(cell_review_admits_editor('admitted'));
+		assert.isTrue(cell_review_admits_editor('pending'));
+		assert.isFalse(cell_review_admits_editor('rejected'));
+		assert.isFalse(cell_review_admits_editor('Pending'));
+		assert.isFalse(cell_review_admits_editor(''));
+	});
+
+	test('a verdict decides pending, and a reject admitted', () => {
+		for (const verdict of ['admit', 'reject'] as const) {
+			assert.isTrue(cell_review_is_decidable('pending', verdict), verdict);
+			assert.isFalse(cell_review_is_decidable(null, verdict), verdict);
+			assert.isFalse(cell_review_is_decidable('rejected', verdict), verdict);
+		}
+		assert.isFalse(cell_review_is_decidable('admitted', 'admit'));
+		assert.isTrue(cell_review_is_decidable('admitted', 'reject'));
+	});
+
+	test('the default outcome: the latest verdict decides, none is pending', () => {
+		assert.strictEqual(cell_review_outcome([]), 'pending');
+		assert.strictEqual(cell_review_outcome([{ verdict: 'admit' }]), 'admitted');
+		assert.strictEqual(cell_review_outcome([{ verdict: 'reject' }]), 'rejected');
+		assert.strictEqual(
+			cell_review_outcome([{ verdict: 'reject' }, { verdict: 'admit' }]),
+			'admitted'
+		);
+		assert.strictEqual(
+			cell_review_outcome([{ verdict: 'admit' }, { verdict: 'reject' }]),
+			'rejected'
+		);
 	});
 });
 
-describe('can_view_cell moderation gating', () => {
-	for (const moderation of MODERATIONS) {
+describe('can_view_cell review_state gating', () => {
+	for (const review_state of REVIEW_STATES) {
 		for (const visibility of VISIBILITIES) {
-			const admitted = moderation === null || moderation === 'approved';
+			const admitted = review_state === null || review_state === 'admitted';
+			const editor_admitted = admitted || review_state === 'pending';
 			const is_public = visibility === 'public';
-			const c = cell(visibility, moderation);
-			test(`${visibility} ${moderation ?? 'unmoderated'}`, () => {
+			const c = cell(visibility, review_state);
+			test(`${visibility} ${review_state ?? 'unreviewed'}`, () => {
 				assert.strictEqual(can_view_cell(null, c, null), is_public && admitted, 'anon');
 				assert.strictEqual(
 					can_view_cell(ctx(STRANGER), c, GRANTS),
@@ -127,8 +168,13 @@ describe('can_view_cell moderation gating', () => {
 				);
 				assert.strictEqual(
 					can_edit_cell(ctx(ROLE_HOLDER, ['member']), c, EDITOR_GRANTS),
-					admitted,
+					editor_admitted,
 					'role editor grant edits'
+				);
+				assert.strictEqual(
+					can_view_cell(ctx(ROLE_HOLDER, ['member']), c, EDITOR_GRANTS),
+					editor_admitted,
+					'role editor grant reads what it edits'
 				);
 				assert.isTrue(can_edit_cell(ctx(OWNER), c, []), 'owner edits');
 			});
@@ -138,14 +184,14 @@ describe('can_view_cell moderation gating', () => {
 
 describe('can_steward_cell', () => {
 	const root = cell('public', null, { id: ROOT_ID, created_by: ROOT_OWNER });
-	const contribution = (moderation: string | null, overrides: Partial<CellRow> = {}): CellRow =>
-		cell('private', moderation, { parent_id: ROOT_ID, root_id: ROOT_ID, ...overrides });
+	const contribution = (review_state: string | null, overrides: Partial<CellRow> = {}): CellRow =>
+		cell('private', review_state, { parent_id: ROOT_ID, root_id: ROOT_ID, ...overrides });
 
-	for (const moderation of MODERATIONS) {
-		const stewardable = moderation === 'pending' || moderation === 'rejected';
-		const admitted = moderation === null || moderation === 'approved';
-		test(`${moderation ?? 'unmoderated'}: the root manager alone stewards`, () => {
-			const c = contribution(moderation);
+	for (const review_state of REVIEW_STATES) {
+		const stewardable = review_state === 'pending' || review_state === 'rejected';
+		const admitted = review_state === null || review_state === 'admitted';
+		test(`${review_state ?? 'unreviewed'}: the root manager alone stewards`, () => {
+			const c = contribution(review_state);
 			assert.isFalse(can_steward_cell(null, c, root), 'anon');
 			assert.strictEqual(can_steward_cell(ctx(ROOT_OWNER), c, root), stewardable, 'root owner');
 			assert.isFalse(can_view_cell(ctx(ROOT_OWNER), c, []), 'the root owner gains no view arm');

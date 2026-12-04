@@ -8,9 +8,10 @@
  * @module
  */
 
-import { loose_object, string, type Infer } from '@fuzdev/fuz_schema/schema.ts';
+import { loose_object, optional, string, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 
 import { Uuid } from '../primitive_schemas.ts';
+import { CellStagedProposalId } from './cell_audit_metadata.ts';
 
 /**
  * Metadata envelope for `cell_field_set`. Emitted on every successful
@@ -21,14 +22,19 @@ import { Uuid } from '../primitive_schemas.ts';
 export const CellFieldSetAuditMetadata = loose_object({
 	source_id: Uuid,
 	name: string,
-	target_id: Uuid
+	target_id: Uuid,
+	proposal_id: CellStagedProposalId
 });
 export type CellFieldSetAuditMetadata = Infer<typeof CellFieldSetAuditMetadata>;
 
-/** Metadata envelope for `cell_field_delete`. */
+/**
+ * Metadata envelope for `cell_field_delete`. `target_id` is the removed
+ * edge's target — absent on a staged delete, which removes nothing yet.
+ */
 export const CellFieldDeleteAuditMetadata = loose_object({
 	source_id: Uuid,
 	name: string,
-	target_id: Uuid
+	target_id: optional(Uuid),
+	proposal_id: CellStagedProposalId
 });
 export type CellFieldDeleteAuditMetadata = Infer<typeof CellFieldDeleteAuditMetadata>;

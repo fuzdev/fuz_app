@@ -10,7 +10,7 @@
  * widen access or mint peer editors and escape the manager's authority.
  *
  * - `cell_grant_create` — admin / owner only. Refuses a cell whose
- *   `moderation` doesn't admit an audience (403 `cell_grant_unapproved`,
+ *   `review_state` doesn't admit an audience (403 `cell_grant_unadmitted`,
  *   after the manage gate). Validates role-shaped
  *   principals against the role registry and actor-shaped ones against the
  *   live actors (404 `actor not found` for a missing or deleted actor, its
@@ -59,7 +59,7 @@ import {
 	ERROR_CELL_GRANT_NOT_AUTHORIZED,
 	ERROR_CELL_GRANT_NOT_FOUND,
 	ERROR_CELL_GRANT_PRINCIPAL_IS_OWNER,
-	ERROR_CELL_GRANT_UNAPPROVED,
+	ERROR_CELL_GRANT_UNADMITTED,
 	ERROR_CELL_GRANT_UNKNOWN_ROLE,
 	type CellGrantCreateInput,
 	type CellGrantCreateOutput,
@@ -74,7 +74,7 @@ import { emit_cell_audit, require_manageable_cell } from './cell_action_helpers.
 import { query_account_lock_live_parties } from './account_queries.ts';
 import { can_view_cell, can_manage_cell } from './cell_authorize.ts';
 import { query_cell_get, type CellRow } from '../db/cell_queries.ts';
-import { cell_moderation_admits_audience } from '../db/cell_moderation.ts';
+import { cell_review_admits_audience } from '../db/cell_review.ts';
 import {
 	query_cell_grant_create,
 	query_cell_grant_get,
@@ -108,7 +108,7 @@ export interface CellGrantCreateAuthorizeInput {
  * Opt-in gate on `cell_grant_create` — the TS twin of the Rust
  * `CellGrantCreateAuthorize` trait. Asked after the spine's own gates — the
  * manage tier (a non-manager gets the 404 mask and never reaches it), the
- * moderation admission, and the role registry or the live-actor check — and
+ * review admission, and the role registry or the live-actor check — and
  * before the owner check
  * and the write, for a new grant and a level change alike. `false` refuses
  * with 403 `ERROR_CELL_GRANT_NOT_AUTHORIZED`, writing neither the grant nor an
@@ -301,15 +301,15 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 		// probing for cells via the share endpoint is no easier than via
 		// cell_get.
 		const cell = await require_manageable_cell(ctx, auth, input.cell_id);
-		// A grant extends a cell's audience, and a contribution whose moderation
+		// A grant extends a cell's audience, and a contribution whose review
 		// doesn't admit one (pending or rejected) has none past its author and
 		// admins — `can_view_cell`'s grant arm wouldn't admit on it —
 		// so refuse the grant rather than mint a row that would wake up on
-		// approval. After the manage gate, so a non-manager keeps the 404 mask; no
+		// admission. After the manage gate, so a non-manager keeps the 404 mask; no
 		// admin exemption.
-		if (!cell_moderation_admits_audience(cell.moderation)) {
-			throw jsonrpc_errors.forbidden('cell_grant_create requires an unmoderated or approved cell', {
-				reason: ERROR_CELL_GRANT_UNAPPROVED
+		if (!cell_review_admits_audience(cell.review_state)) {
+			throw jsonrpc_errors.forbidden('cell_grant_create requires an unreviewed or admitted cell', {
+				reason: ERROR_CELL_GRANT_UNADMITTED
 			});
 		}
 		const principal = to_query_principal(input.principal);

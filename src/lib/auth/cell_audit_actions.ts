@@ -12,6 +12,12 @@
  * existence stays masked. No audit side effect (read-only). One page per
  * call, newest first; the caller pages on with `seq_before`.
  *
+ * Reviewers stay pseudonymous here as in `cell_review_list`: a
+ * `cell_review` or `cell_proposal_review` row answers `actor_id: null`
+ * unless the caller has review authority over the cell's governing root
+ * (`cell_review_authority`, a global admin among them) — the contribution's
+ * owner reads the timeline, not who reviewed it.
+ *
  * @module
  */
 
@@ -27,6 +33,9 @@ import {
 } from './cell_audit_action_specs.ts';
 import { query_audit_log_list_by_cell } from '../db/cell_audit_queries.ts';
 import { require_manageable_cell } from './cell_action_helpers.ts';
+import { cell_review_authority } from './cell_steward.ts';
+import { has_scoped_role } from './request_context.ts';
+import { ROLE_ADMIN } from './role_schema.ts';
 
 /**
  * Project a DB row onto the narrowed wire shape. `account_id` /
@@ -34,14 +43,23 @@ import { require_manageable_cell } from './cell_action_helpers.ts';
  * deliberately omitted — see `CellAuditEventJson` docstring for the
  * rationale.
  */
-const to_cell_audit_event_json = (row: AuditLogEvent): CellAuditEventJson => ({
+const to_cell_audit_event_json = (
+	row: AuditLogEvent,
+	shows_reviewer: boolean
+): CellAuditEventJson => ({
 	id: row.id,
 	seq: row.seq,
 	event_type: row.event_type,
 	outcome: row.outcome,
-	actor_id: row.actor_id,
+	actor_id: shows_reviewer || !CELL_REVIEW_EVENT_TYPES.has(row.event_type) ? row.actor_id : null,
 	created_at: row.created_at
 });
+
+/** The event types whose actor is a reviewer, redacted to anyone who doesn't review the cell. */
+const CELL_REVIEW_EVENT_TYPES: ReadonlySet<string> = new Set([
+	'cell_review',
+	'cell_proposal_review'
+]);
 
 export const create_cell_audit_actions = (): Array<RpcAction> => {
 	const handler = async (
@@ -60,7 +78,10 @@ export const create_cell_audit_actions = (): Array<RpcAction> => {
 			limit: input.limit ?? CELL_AUDIT_LIST_LIMIT_DEFAULT,
 			seq_before: input.seq_before
 		});
-		return { events: rows.map(to_cell_audit_event_json) };
+		const shows_reviewer =
+			has_scoped_role(auth, ROLE_ADMIN, null) ||
+			(await cell_review_authority(ctx, auth, cell)).is_reviewer;
+		return { events: rows.map((row) => to_cell_audit_event_json(row, shows_reviewer)) };
 	};
 
 	return [rpc_action(cell_audit_list_action_spec, handler)];

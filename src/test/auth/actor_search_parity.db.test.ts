@@ -36,7 +36,10 @@ const setup_test = default_in_process_setup({
 			actions: [
 				...endpoint.actions,
 				...create_actor_search_actions(ctx.deps),
-				...create_cell_actions(ctx.deps, { roles: spine_roles })
+				...create_cell_actions(
+					{ ...ctx.deps, authorize_contribution: undefined },
+					{ roles: spine_roles }
+				)
 			]
 		}))
 });

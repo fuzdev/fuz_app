@@ -32,7 +32,8 @@ import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { describe_db } from '../cell_db_fixture.ts';
 
-const MODERATIONS: Array<string | null> = [null, 'approved', 'pending', 'rejected', 'unknown'];
+/** Every marker the column admits (`cell_review_state_known`). */
+const REVIEW_STATES: Array<string | null> = [null, 'admitted', 'pending', 'rejected'];
 const VISIBILITIES: Array<CellVisibility> = ['public', 'private'];
 
 const seed_actor = async (deps: QueryDeps, username: string): Promise<Uuid> =>
@@ -51,7 +52,7 @@ describe_db('query_cell_view_load_many', (get_db) => {
 			data: { secret: 'payload' },
 			kind: 'post',
 			visibility: 'private',
-			moderation: 'pending',
+			review_state: 'pending',
 			created_by: owner
 		});
 		const dead = await query_cell_create(deps, { data: {}, kind: 'post', created_by: owner });
@@ -64,7 +65,7 @@ describe_db('query_cell_view_load_many', (get_db) => {
 		assert.deepEqual(rows[0], {
 			id: live.id,
 			visibility: 'private',
-			moderation: 'pending',
+			review_state: 'pending',
 			created_by: owner
 		});
 	});
@@ -75,14 +76,14 @@ describe_db('query_cell_view_load_many', (get_db) => {
 		const holder = await seed_actor(deps, 'view_parity_holder');
 		const stranger = await seed_actor(deps, 'view_parity_stranger');
 		const ids: Array<Uuid> = [];
-		for (const moderation of MODERATIONS) {
+		for (const review_state of REVIEW_STATES) {
 			for (const visibility of VISIBILITIES) {
 				for (const granted of [false, true]) {
 					const { id } = await query_cell_create(deps, {
 						data: {},
 						kind: 'post',
 						visibility,
-						moderation,
+						review_state,
 						created_by: owner
 					});
 					if (granted) {

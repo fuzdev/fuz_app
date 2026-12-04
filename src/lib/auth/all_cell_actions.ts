@@ -8,6 +8,7 @@ import {
 import { create_cell_field_actions } from './cell_field_actions.ts';
 import { create_cell_item_actions } from './cell_item_actions.ts';
 import { create_cell_audit_actions } from './cell_audit_actions.ts';
+import { create_cell_proposal_actions } from './cell_proposal_actions.ts';
 import type { RoleRegistry } from './role_schema.ts';
 
 /**
@@ -35,11 +36,12 @@ export interface AllCellActionsOptions {
 
 /**
  * Build the full cell RPC action set — CRUD (`create_cell_actions`,
- * which also carries `cell_clone`) + grant ACL + field + item relations +
- * per-cell audit — as a single handler-bound bundle.
+ * which also carries `cell_clone` and `cell_review`) + proposals and the
+ * review record (`create_cell_proposal_actions`) + grant ACL + field + item
+ * relations + per-cell audit — as a single handler-bound bundle.
  *
  * The handler-side twin of the `all_cell_action_specs` spec bundle and the
- * sibling of `create_standard_rpc_actions`. Assembling the five cell factories
+ * sibling of `create_standard_rpc_actions`. Assembling the cell factories
  * here means an HTTP-RPC mount and a WS mount (or two different backends)
  * can't silently diverge on which cell verbs they expose — the
  * `spine_method_coverage` reconciliation gate enforces that the spine's live
@@ -50,7 +52,7 @@ export interface AllCellActionsOptions {
  * reach for this whenever a backend mounts the complete cell layer.
  *
  * @param deps - `AllCellActionDeps` (`log`, `audit`, the optional `validate_data`,
- *   `authorize_create`, `authorize_grant_create`, and `authorize_grant_revoke`)
+ *   `authorize_contribution`, `authorize_grant_create`, and `authorize_grant_revoke`)
  * @param options - the role registry for the scope teardown and grant validation
  * @returns every cell `RpcAction`, in mount order
  */
@@ -59,6 +61,7 @@ export const create_all_cell_actions = (
 	options: AllCellActionsOptions
 ): Array<RpcAction> => [
 	...create_cell_actions(deps, options),
+	...create_cell_proposal_actions(deps),
 	...create_cell_grant_actions({ ...deps, roles: options.roles }),
 	...create_cell_field_actions(deps),
 	...create_cell_item_actions(deps),

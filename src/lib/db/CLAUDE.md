@@ -124,30 +124,45 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   (nullable self-FKs to `cell.id`) are the **directory tree** — immediate
   container + governing root (`root_id = parent.root_id ?? parent.id`, null for a
   root), immutable in v1 (`idx_cell_root` partial-active for subtree feeds).
-  `cell.moderation text` (nullable — `pending` / `approved` / `rejected`) is the
-  approval-lifecycle marker, peer to `visibility` (partial `idx_cell_moderation_pending`
-  on `root_id WHERE moderation = 'pending'` for the mod queue), set by the create
-  authorizer's verdict + the `cell_moderate` verb, never in `data`.
+  `cell.review_state text` (nullable — `pending` / `admitted` / `rejected`) is
+  the review marker, peer to `visibility` (partial `idx_cell_review_pending` on
+  `root_id WHERE review_state = 'pending'` for the review queue), set by the
+  contribution authorizer's create verdict and the outcome of `cell_review`'s
+  decisions, never in `data`. `cell.revision integer` is the content version:
+  `+ 1` per applied content write (`data` / `path`, a field or item write on
+  the cell) and once per applied proposal; visibility, review, grant, policy
+  and soft-delete writes leave it.
+  `cell_proposal` holds a staged edit of an admitted contribution — its ops
+  (`jsonb`, each `{op, input}`), `base_revision`, an amendment `revision`, and
+  `state` (`open` / `applied` / `rejected` / `withdrawn`); at most one `open`
+  per cell and author (`idx_cell_proposal_open_unique`). `cell_review_decision`
+  is the append-only verdict record (`admit` / `reject`, a reason,
+  `decided_revision`, `proposal_id` null for the create review; `decided_by`
+  a provenance stamp with no FK). Both cascade with their cell and sit on the
+  db-admin delete floor.
   `cell.policy jsonb` (nullable) is a root's contribution policy, opaque to the
   spine — a table CHECK holds it to roots and to JSON objects (`policy @> '{}'`,
   the object test pglet runs too). Nullable `created_by` FK to `actor` (NULL =
   system origin); `updated_by` and `cell_grant.granted_by` are provenance stamps
   with no FK. GIN on `data` / `refs`; global partial-unique on `path`.
 - **`cell_queries.ts`** —
-  `query_cell_create / get / get_by_path / update / delete / set_moderation`,
+  `query_cell_create / get / get_by_path / update / delete / set_review_state`,
+  `query_cell_lock_for_write` (the content writers' first lock), `query_cell_bump_revision`,
   `_list_by_kind`, the generic `query_cell_list` (filter + SQL-side visibility
-  predicate mirroring `can_view_cell`, moderation admission included, bound
+  predicate mirroring `can_view_cell`, review admission included, bound
   through one `viewer: CellViewer`; the `kind` filter narrows by the `cell.kind`
-  column, the `ref` filter by `cell.refs`, plus `root_id` / `moderation` filters
-  for the per-root feed + mod queue), `query_cell_load_many` (bulk id load of
+  column, the `ref` filter by `cell.refs`, plus `root_id` / `review_state`
+  filters for the per-root feed and review queue), `query_cell_load_many` (bulk id load of
   full rows, no visibility filter — the deep-clone walk), and
   `query_cell_view_load_many` (the `CELL_VIEW_COLUMNS` view facts alone — feeds
   `filter_visible_target_ids`, the in-memory relation filter the `cell_get`
-  bundle and the clone walk run). `query_cell_set_moderation` is the dedicated
-  `cell_moderate` write (`moderation` is absent from `CellUpdatePatch`, so an
-  author can't self-approve via `cell_update`); approval moves only a `pending`
-  row and rejection a `pending` or `approved` one (the takedown) — the `WHERE`
-  carries the from-state. `query_cell_set_policy` is the dedicated
+  bundle and the clone walk run). `query_cell_update` moves `revision` in its
+  own statement when the patch writes `data` or `path`.
+  `query_cell_set_review_state` is the dedicated `cell_review` write
+  (`review_state` is absent from `CellUpdatePatch`, so an author can't admit
+  their own via `cell_update`); admission moves only a `pending` row and
+  rejection a `pending` or `admitted` one (the takedown), at the revision
+  reviewed — the `WHERE` carries the from-state and the revision. `query_cell_set_policy` is the dedicated
   `cell_policy_set` write (`policy` is absent from `CellUpdatePatch`; its
   `WHERE` matches roots only). `query_cell_delete` is a one-row soft delete
   that takes no scope lock and tears no scope down — the `cell_delete` action
@@ -156,13 +171,19 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `derive_cell_refs` on create/update (exact whole-string hashes, sorted —
   byte-identical with the Rust `extract_refs`). `CellRow.grant_count` is a
   derived projection (correlated subquery on `idx_cell_grant_cell`).
-- **`cell_moderation.ts`** — the `cell.moderation` read rules in pure and
-  SQL form side by side (`cell_moderation_admits_audience` /
-  `_sql`: the allowlist unmoderated ‖ `'approved'`), composed by
+- **`cell_proposal_queries.ts`** / **`cell_review_decision_queries.ts`** —
+  the proposal row (open, lock, amend, end, the visibility-masked list) and
+  the decision record (create, the per-target read the outcome folds, the
+  paged list). Twins of the Rust `fuz_cell` proposal and decision queries.
+- **`cell_review.ts`** — the `cell.review_state` read rules in pure and
+  SQL form side by side (`cell_review_admits_audience` /
+  `_sql`: the allowlist unreviewed ‖ `'admitted'`), composed by
   `auth/cell_authorize.ts` and `query_cell_list` so the two can't drift; the
-  `CELL_MODERATION_*` literals. Twin of the Rust `fuz_cell::cell_moderation`.
+  `CELL_REVIEW_*` literals, `cell_review_is_decidable`, and
+  `cell_review_outcome` (the default fold of a target's decisions: the latest
+  verdict decides). Twin of the Rust `fuz_cell::cell_review`.
 - **`cell_view_sql.ts`** — `can_view_cell` in SQL: `can_view_cell_sql`
-  (admin ‖ owner ‖ moderation-admitted public or grant), the
+  (admin ‖ owner ‖ review-admitted public or grant), the
   `caller_role_grants_cte` its role-shaped grant arm reads, and `CellViewer`
   (the caller it binds — `auth/cell_authorize.ts`'s `cell_viewer_from_auth`
   builds one; `CELL_VIEWER_UNRESTRICTED` filters nothing). `query_cell_list`

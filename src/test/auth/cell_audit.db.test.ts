@@ -29,7 +29,9 @@ import {
 	cell_update_action_spec,
 	cell_delete_action_spec,
 	cell_clone_action_spec,
-	cell_moderate_action_spec,
+	cell_review_action_spec,
+	cell_proposal_review_action_spec,
+	cell_proposal_withdraw_action_spec,
 	cell_policy_set_action_spec,
 	ERROR_CELL_NOT_FOUND
 } from '#lib/auth/cell_action_specs.ts';
@@ -64,6 +66,7 @@ import { create_cell_test_app, create_cell, call } from './cell_test_helpers.ts'
 import { error_reason } from './rpc_test_helpers.ts';
 import { describe_db } from '../cell_db_fixture.ts';
 import type { Db } from '#lib/db/db.ts';
+import { query_cell_proposal_open } from '#lib/db/cell_proposal_queries.ts';
 
 /**
  * Write `count` audit rows naming `cell_id`, as a flood of relation events
@@ -165,10 +168,10 @@ describe_db('cell audit', (get_db) => {
 			// cell_clone
 			assert.ok((await call(app, cell_clone_action_spec, { source_id: parent }, h)).ok);
 
-			// cell_moderate — create a contribution under `parent` (the owner owns
-			// `parent`, so it manages the governing root), then moderate it. No
+			// cell_review — create a contribution under `parent` (the owner owns
+			// `parent`, so it manages the governing root), then review it. No
 			// authorizer is mounted in-process, so the contribution is born
-			// unmoderated; the marker is set to `pending` directly (the verb decides
+			// unreviewed; the marker is set to `pending` directly (the verb decides
 			// only a pending contribution), and the decision emits the event the
 			// completeness check counts.
 			const contribution = await call(
@@ -178,15 +181,48 @@ describe_db('cell audit', (get_db) => {
 				h
 			);
 			assert.ok(contribution.ok, JSON.stringify(contribution));
-			await get_db().query(`UPDATE cell SET moderation = 'pending' WHERE id = $1`, [
+			await get_db().query(`UPDATE cell SET review_state = 'pending' WHERE id = $1`, [
 				contribution.result.cell.id
 			]);
 			assert.ok(
 				(
 					await call(
 						app,
-						cell_moderate_action_spec,
-						{ cell_id: contribution.result.cell.id, moderation: 'approved' },
+						cell_review_action_spec,
+						{ cell_id: contribution.result.cell.id, verdict: 'admit', expected_revision: 0 },
+						h
+					)
+				).ok
+			);
+
+			// cell_proposal_withdraw / cell_proposal_review — no authorizer is
+			// mounted, so nothing stages; the contribution's owner opens the
+			// proposals directly, withdraws one, and (managing the root) rejects
+			// the other.
+			const contribution_id = contribution.result.cell.id;
+			const owner_actor = contribution.result.cell.created_by!;
+			const open_proposal = async () =>
+				query_cell_proposal_open(
+					{ db: get_db() },
+					{
+						cell_id: contribution_id,
+						root_id: parent,
+						created_by: owner_actor,
+						base_revision: 0,
+						op: { op: 'cell_update', input: { data: { label: 'staged' } } }
+					}
+				);
+			const withdrawn = await open_proposal();
+			assert.ok(
+				(await call(app, cell_proposal_withdraw_action_spec, { proposal_id: withdrawn.id }, h)).ok
+			);
+			const reviewed = await open_proposal();
+			assert.ok(
+				(
+					await call(
+						app,
+						cell_proposal_review_action_spec,
+						{ proposal_id: reviewed.id, verdict: 'reject', expected_revision: 0 },
 						h
 					)
 				).ok

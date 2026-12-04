@@ -30,7 +30,8 @@ import type {
 	CellGrantCreateAuthorize,
 	CellGrantRevokeAuthorize
 } from '#lib/auth/cell_grant_actions.ts';
-import type { CellActionDeps, CellCreateAuthorize } from '#lib/auth/cell_actions.ts';
+import type { CellActionDeps } from '#lib/auth/cell_actions.ts';
+import type { CellContributionAuthorize } from '#lib/auth/cell_contribution_authorize.ts';
 import { cell_audit_events } from '#lib/auth/cell_audit_events.ts';
 import {
 	cell_create_action_spec,
@@ -83,7 +84,7 @@ export const CELL_TEST_FACTS_DIR_UNUSED = '/nonexistent/fuz_app_cell_test_facts'
 /** The optional cell seams a cell test app mounts. */
 export interface CellTestAppOptions {
 	/** The creation gate (default: open create, every policy write refused). */
-	authorize_create?: CellCreateAuthorize;
+	authorize_contribution?: CellContributionAuthorize;
 	/** The grant gate (default: none past the spine's). */
 	authorize_grant_create?: CellGrantCreateAuthorize;
 	/** The steward revoke widening (default: none — managers and self only). */
@@ -110,7 +111,7 @@ export const create_cell_route_specs =
 	(options: CellTestAppOptions = {}) =>
 	(ctx: AppServerContext): Array<RouteSpec> => {
 		const {
-			authorize_create,
+			authorize_contribution,
 			authorize_grant_create,
 			authorize_grant_revoke,
 			validate_data,
@@ -130,7 +131,7 @@ export const create_cell_route_specs =
 					...create_all_cell_actions(
 						{
 							...ctx.deps,
-							authorize_create,
+							authorize_contribution,
 							authorize_grant_create,
 							authorize_grant_revoke,
 							validate_data

@@ -207,7 +207,7 @@ const build_full_spine_actions = (
 		...create_all_cell_actions(
 			{
 				...deps,
-				authorize_create: test_cell_gated_create_authorize,
+				authorize_contribution: test_cell_gated_create_authorize,
 				authorize_grant_revoke: test_cell_grant_steward_revoke_authorize
 			},
 			{ roles: spine_roles }

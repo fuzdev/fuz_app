@@ -103,7 +103,7 @@ describe_db('cell actions global-admin authority', (get_db) => {
 
 	test('cell_clone runs the create authorizer for every cell it writes', async () => {
 		const app = await create_cell_test_app(get_db, {
-			authorize_create: test_cell_gated_create_authorize
+			authorize_contribution: test_cell_gated_create_authorize
 		});
 		const member = await app.create_account({ username: 'clone_member' });
 		const member_headers = member.create_session_headers();
@@ -156,7 +156,7 @@ describe_db('cell actions global-admin authority', (get_db) => {
 
 	test('a scoped admin gets no clone bypass of the creation policy', async () => {
 		const app = await create_cell_test_app(get_db, {
-			authorize_create: test_cell_gated_create_authorize
+			authorize_contribution: test_cell_gated_create_authorize
 		});
 		const space = await create_cell(app, { kind: SPACE_CELL_KIND, data: {}, visibility: 'public' });
 		const scoped = await app.create_account({ username: 'clone_scoped_admin' });

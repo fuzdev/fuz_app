@@ -203,12 +203,12 @@ describe_db('cell_item_move over a hidden child slot', (get_db) => {
 		const w = await create_hidden_slot_world(get_db);
 		const moved = await move(w, w.pos_hidden, w.pos_free, w.insider.create_session_headers());
 		assert.ok(moved.ok, JSON.stringify(moved));
-		assert.strictEqual(moved.result.item.child_id, w.hidden);
-		assert.strictEqual(moved.result.item.position, w.pos_free);
+		assert.strictEqual(moved.result.item!.child_id, w.hidden);
+		assert.strictEqual(moved.result.item!.position, w.pos_free);
 
 		const back = await move(w, w.pos_free, w.pos_hidden, w.app.create_session_headers());
 		assert.ok(back.ok, JSON.stringify(back));
-		assert.strictEqual(back.result.item.child_id, w.hidden);
+		assert.strictEqual(back.result.item!.child_id, w.hidden);
 
 		// a viewable child onto the hidden child's taken slot is still a collision
 		const taken = await move(w, w.pos_visible, w.pos_hidden, w.insider.create_session_headers());

@@ -1,12 +1,13 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend parity suite for the **`cell_moderate` verb** and the
- * moderation read gate, over the directory-model test authorizer both spines
- * mount (`test_cell_gated_create_authorize.ts`) — the sibling of
+ * Cross-backend parity suite for the **`cell_review` verb** and the review
+ * read gate, over the directory-model test authorizer both spines mount
+ * (`test_cell_gated_create_authorize.ts`) — the sibling of
  * `describe_cell_gated_create_cross_tests` in `cell_gated_create.ts`, whose
- * authorizer is what produces a `pending` contribution. The suite's cases are
- * listed on `describe_cell_moderate_cross_tests`.
+ * authorizer is what produces a `pending` contribution, and of
+ * `describe_cell_proposal_cross_tests` in `cell_proposal.ts`. The suite's
+ * cases are listed on `describe_cell_review_cross_tests`.
  *
  * @module
  */
@@ -19,7 +20,8 @@ import {
 	CellCreateOutput,
 	CellGetOutput,
 	CellListOutput,
-	CellModerateOutput,
+	CellReviewListOutput,
+	CellReviewOutput,
 	CellUpdateOutput
 } from '../../auth/cell_action_specs.ts';
 import { CellItemInsertOutput, CellItemListOutput } from '../../auth/cell_item_action_specs.ts';
@@ -38,74 +40,51 @@ import {
 } from './test_cell_gated_create_authorize.ts';
 
 /**
- * Cross-backend parity for the **`cell_moderate` verb** (the `pending →
- * approved | rejected` decision and the `approved → rejected` takedown) —
- * root-authority-gated.
+ * Cross-backend parity for the **`cell_review` verb** (a verdict on a pending
+ * contribution, and the `admitted → rejected` takedown) — root-authority-gated
+ * and bound to a revision.
  *
- * Builds a moderated public space (admin) + a `participant`'s `post` (born
- * `pending` + private under the `moderation_required: true` policy), then
- * proves both spines agree:
+ * Builds a reviewed public space (admin) + a `participant`'s `post` (born
+ * `pending` under the `review_required: true` policy, at the visibility its
+ * author asked for), then proves both spines agree:
  *
- * - **a root manager (admin) approves** → `moderation: 'approved'` +
- *   `visibility: 'public'` (the contribution goes live).
- * - **the author cannot self-approve** → `403 cell_moderate_forbidden` (the
- *   author can *view* their own pending cell, so they reach the gate, and are
- *   denied — moderation authority is over the governing root, not the
- *   contribution).
- * - **a non-viewer is 404-masked** → a stranger who can't see the pending
- *   contribution gets `cell_not_found`, never learns it exists.
- * - **reject** → `moderation: 'rejected'`, visibility stays private.
+ * - **a root manager (admin) admits** → `review_state: 'admitted'`, visibility
+ *   untouched; **reject** → `'rejected'`, visibility untouched.
+ * - **the author cannot self-admit** → `403 cell_review_forbidden`; **a
+ *   non-viewer is 404-masked** → `cell_not_found`.
  * - **a cell with no governing root** → `400 cell_not_a_contribution` for any
- *   viewer (owner, admin), the cell left unmoderated; a non-viewer gets the
- *   `cell_not_found` mask first.
- * - **approval needs a pending contribution, rejection a pending or approved
- *   one** → else `400 cell_not_pending`, the cell left as it was: a root owner
- *   a private, born-approved contribution was shared with can't publish it by
- *   "approving" it; an approved post is not approved again but can be taken
- *   down (rejected, visibility untouched); a rejected post is final.
+ *   viewer, after the 404 mask.
+ * - **admit needs a pending contribution, reject a pending or admitted one**
+ *   → else `400 cell_not_pending`, the cell left as it was; rejected is final.
+ * - **a decision binds to a revision** → an author's edit of the pending post
+ *   moves `revision`, and a verdict on the old one is `409 cell_review_stale`.
+ * - **the decision record** → `cell_review_list` gives the reviewer the
+ *   decision with `decided_by`, the author the same with `decided_by: null`,
+ *   the reason trimmed; a non-viewer the 404 mask.
+ * - **the review authority reaches what the reads don't** → a non-admin root
+ *   owner takes down an admitted post its author narrowed to private, though
+ *   `cell_get` keeps the 404 for it.
  *
- * And that moderation gates reads — a cell's effective audience is its
- * visibility or grants **and** its moderation admission (unmoderated or
- * `approved`), so a pending or rejected contribution reaches no one past its
- * author and admins:
+ * And that review gates reads — a cell's effective audience is its
+ * visibility or grants **and** its review admission (unreviewed or
+ * `admitted`): an author's self-flip to public admits nobody while pending;
+ * rejection holds a public post back, and a grant made while admitted stops
+ * admitting; relation reads and fact serving follow (fact serving also gated
+ * on `capabilities.fact_serving`).
  *
- * - **an author's self-flip to public admits nobody** — a pending post its
- *   author makes public stays 404 to anon and a fresh non-admin on `cell_get`,
- *   and out of their `cell_list`; the author and admin still read it.
- * - **rejection holds a public post back** — pending → rejected → public, and
- *   approved → rejected (approval made it public, rejection leaves visibility
- *   alone), both 404 past the author; a grant made while the post was approved
- *   stops admitting once it is rejected, on `cell_get` and `shared_with: 'me'`.
- * - **an approved post is live** — the control.
- * - **relation reads follow** — a pending post in a public collection is
- *   omitted from anon `cell_item_list`, beside a live sibling that isn't; at
- *   the far end of all four relation lists, a pending post is hidden from
- *   anon even flipped public, and a rejected one from its grant holder.
- * - **fact serving follows** — a pending post's fact is 404 to anon, even
- *   with the post flipped public (also gated on `capabilities.fact_serving`).
- *
- * And the steward arm — the owner of a **non-admin** root (a parentless
- * non-`space` kind carrying the same policy, which the test authorizer leaves
- * open) reads the pending posts under it and moderates them:
- *
- * - **the queue** — `cell_list({root_id, moderation: 'pending'})` and
- *   `cell_get` (with `can_edit` / `can_grant` false) → 200; a stranger 404s.
- * - **moderation** — the root owner approves → 200; the author 403, a
- *   stranger 404.
- * - **the arm stops there** — the root owner's `cell_clone` of the pending
- *   post and a contribution under it are both 404.
- * - **fact serving** — the root owner fetches a pending post's fact → 200,
- *   anon 404 (also gated on `capabilities.fact_serving`).
+ * And the steward arm — the owner of a **non-admin** root reads the pending
+ * posts under it (`cell_list({root_id, review_state: 'pending'})`, `cell_get`
+ * with `can_edit` / `can_grant` false) and reviews them; the arm stops at
+ * `cell_clone` and contributions; a stranger 404s.
  *
  * And that `cell_grant_create` refuses a pending contribution — **403**
- * `cell_grant_unapproved` for its author and an admin, actor- and role-shaped,
- * while a non-manager keeps the **404** mask; the same grant lands once the
- * post is approved.
+ * `cell_grant_unadmitted` — while a non-manager keeps the **404** mask; the
+ * same grant lands once the post is admitted.
  *
  * Gated on `capabilities.cell_gated_create` — a `pending` contribution only
  * exists when the directory authorizer is mounted (reference spine binaries).
  */
-export const describe_cell_moderate_cross_tests = (
+export const describe_cell_review_cross_tests = (
 	options: RpcPathCapabilityGatedCrossSuiteOptions
 ): void => {
 	const { setup_test, capabilities } = options;
@@ -129,7 +108,7 @@ export const describe_cell_moderate_cross_tests = (
 		return { post_data: { cover: hash }, hash };
 	};
 
-	// Build an admin-owned public space (moderated `post` policy) + a
+	// Build an admin-owned public space (reviewed `post` policy) + a
 	// participant's pending post under it, optionally carrying a fact the
 	// author put.
 	const setup_pending_post_on = async (fixture: Fixture, post_fact_content?: string) => {
@@ -144,7 +123,7 @@ export const describe_cell_moderate_cross_tests = (
 			CellCreateOutput
 		);
 		const author = await fixture.create_account({
-			username: 'moderate_author',
+			username: 'review_author',
 			roles: [PARTICIPATION_ROLE]
 		});
 		const { post_data, hash } = await author_post_data(fixture, author, post_fact_content);
@@ -193,7 +172,7 @@ export const describe_cell_moderate_cross_tests = (
 			),
 			CellCreateOutput
 		);
-		assert.strictEqual(post.cell.moderation, 'pending', "the root's policy gates the post");
+		assert.strictEqual(post.cell.review_state, 'pending', "the root's policy gates the post");
 		return { fixture, root, root_owner, author, post, hash };
 	};
 	const setup_stewarded_post = async () => setup_stewarded_post_on(await setup_test());
@@ -250,22 +229,48 @@ export const describe_cell_moderate_cross_tests = (
 		return expect_output(r, CellListOutput).cells.map((c) => c.id);
 	};
 
-	const moderate = async (
+	/** A cell's current `revision`, read as the keeper (an admin reads every cell). */
+	const current_revision = async (fixture: Fixture, cell_id: string): Promise<number> =>
+		expect_output(
+			await cross_rpc_call(
+				fixture.transport,
+				rpc_path,
+				'cell_get',
+				{ id: cell_id },
+				fixture.create_session_headers()
+			),
+			CellGetOutput
+		).cell.revision;
+
+	/** Review `cell_id` at its current revision; the output's cell, absent when the caller doesn't read it. */
+	const review_output = async (
 		fixture: Fixture,
 		cell_id: string,
-		moderation: 'approved' | 'rejected',
+		verdict: 'admit' | 'reject',
 		headers: Record<string, string> = fixture.create_session_headers()
 	) =>
 		expect_output(
 			await cross_rpc_call(
 				fixture.transport,
 				rpc_path,
-				'cell_moderate',
-				{ cell_id, moderation },
+				'cell_review',
+				{ cell_id, verdict, expected_revision: await current_revision(fixture, cell_id) },
 				headers
 			),
-			CellModerateOutput
+			CellReviewOutput
 		).cell;
+
+	/** `review_output` for a caller who reads the cell after the verdict. */
+	const review = async (
+		fixture: Fixture,
+		cell_id: string,
+		verdict: 'admit' | 'reject',
+		headers?: Record<string, string>
+	) => {
+		const cell = await review_output(fixture, cell_id, verdict, headers);
+		assert.ok(cell, 'the reviewer reads the cell after its verdict');
+		return cell;
+	};
 
 	const set_visibility = async (
 		fixture: Fixture,
@@ -284,59 +289,64 @@ export const describe_cell_moderate_cross_tests = (
 			CellUpdateOutput
 		).cell;
 
-	describe('cell_moderate verb parity (root-authority-gated)', () => {
+	describe('cell_review verb parity (root-authority-gated)', () => {
 		test_if(
 			capabilities.cell_gated_create,
-			'a root manager (admin) approves a pending post → approved + public',
+			'a root manager (admin) admits a pending post → admitted, visibility kept',
 			async () => {
 				const { fixture, post } = await setup_pending_post();
-				assert.strictEqual(post.cell.moderation, 'pending', 'the post is born pending');
-				const moderated = expect_output(
+				assert.strictEqual(post.cell.review_state, 'pending', 'the post is born pending');
+				const reviewed = expect_output(
 					await cross_rpc_call(
 						fixture.transport,
 						rpc_path,
-						'cell_moderate',
-						{ cell_id: post.cell.id, moderation: 'approved' },
+						'cell_review',
+						{ cell_id: post.cell.id, verdict: 'admit', expected_revision: 0 },
 						fixture.create_session_headers() // keeper = admin = root manager
 					),
-					CellModerateOutput
+					CellReviewOutput
 				);
-				assert.strictEqual(moderated.cell.moderation, 'approved', 'approval sets the marker');
-				assert.strictEqual(moderated.cell.visibility, 'public', 'approval publishes the post');
+				assert.ok(reviewed.cell, 'the reviewer reads the cell');
+				assert.strictEqual(reviewed.cell.review_state, 'admitted', 'admission sets the marker');
+				assert.strictEqual(
+					reviewed.cell.visibility,
+					'private',
+					'admission keeps the visibility its author chose'
+				);
 			}
 		);
 
 		test_if(
 			capabilities.cell_gated_create,
-			'the author (non-manager) cannot moderate their own pending post → 403',
+			'the author (non-manager) cannot review their own pending post → 403',
 			async () => {
 				const { fixture, author, post } = await setup_pending_post();
 				const denied = await cross_rpc_call(
 					fixture.transport,
 					rpc_path,
-					'cell_moderate',
-					{ cell_id: post.cell.id, moderation: 'approved' },
+					'cell_review',
+					{ cell_id: post.cell.id, verdict: 'admit', expected_revision: 0 },
 					author.create_session_headers()
 				);
-				assert.ok(!denied.ok, 'the author must not self-approve');
-				assert.strictEqual(error_reason(denied), 'cell_moderate_forbidden');
+				assert.ok(!denied.ok, 'the author must not self-admit');
+				assert.strictEqual(error_reason(denied), 'cell_review_forbidden');
 			}
 		);
 
 		test_if(
 			capabilities.cell_gated_create,
-			'a non-viewer is 404-masked from moderating a pending post',
+			'a non-viewer is 404-masked from reviewing a pending post',
 			async () => {
 				const { fixture, post } = await setup_pending_post();
-				const stranger = await fixture.create_account({ username: 'moderate_stranger' });
+				const stranger = await fixture.create_account({ username: 'review_stranger' });
 				const masked = await cross_rpc_call(
 					fixture.transport,
 					rpc_path,
-					'cell_moderate',
-					{ cell_id: post.cell.id, moderation: 'approved' },
+					'cell_review',
+					{ cell_id: post.cell.id, verdict: 'admit', expected_revision: 0 },
 					stranger.create_session_headers()
 				);
-				assert.ok(!masked.ok, 'a non-viewer must not moderate');
+				assert.ok(!masked.ok, 'a non-viewer must not review');
 				assert.strictEqual(
 					error_reason(masked),
 					'cell_not_found',
@@ -350,19 +360,20 @@ export const describe_cell_moderate_cross_tests = (
 			'a root manager rejects a pending post → rejected, stays private',
 			async () => {
 				const { fixture, post } = await setup_pending_post();
-				const moderated = expect_output(
+				const reviewed = expect_output(
 					await cross_rpc_call(
 						fixture.transport,
 						rpc_path,
-						'cell_moderate',
-						{ cell_id: post.cell.id, moderation: 'rejected' },
+						'cell_review',
+						{ cell_id: post.cell.id, verdict: 'reject', expected_revision: 0 },
 						fixture.create_session_headers()
 					),
-					CellModerateOutput
+					CellReviewOutput
 				);
-				assert.strictEqual(moderated.cell.moderation, 'rejected', 'rejection sets the marker');
+				assert.ok(reviewed.cell, 'the reviewer reads the cell');
+				assert.strictEqual(reviewed.cell.review_state, 'rejected', 'rejection sets the marker');
 				assert.strictEqual(
-					moderated.cell.visibility,
+					reviewed.cell.visibility,
 					'private',
 					'rejection leaves the post private'
 				);
@@ -371,10 +382,10 @@ export const describe_cell_moderate_cross_tests = (
 
 		test_if(
 			capabilities.cell_gated_create,
-			'moderating a cell with no governing root → 400 cell_not_a_contribution, after the view check',
+			'reviewing a cell with no governing root → 400 cell_not_a_contribution, after the view check',
 			async () => {
 				const fixture = await setup_test();
-				const owner = await fixture.create_account({ username: 'moderate_root_owner' });
+				const owner = await fixture.create_account({ username: 'review_root_owner' });
 				const owner_h = owner.create_session_headers();
 				const create = async (visibility: 'public' | 'private') =>
 					expect_output(
@@ -399,11 +410,11 @@ export const describe_cell_moderate_cross_tests = (
 					const refused = await cross_rpc_call(
 						fixture.transport,
 						rpc_path,
-						'cell_moderate',
-						{ cell_id, moderation: 'approved' },
+						'cell_review',
+						{ cell_id, verdict: 'admit', expected_revision: 0 },
 						headers
 					);
-					assert.ok(!refused.ok, `${label}: moderated a cell with no governing root`);
+					assert.ok(!refused.ok, `${label}: reviewed a cell with no governing root`);
 					assert.strictEqual(
 						refused.error?.code,
 						JSONRPC_ERROR_CODES.invalid_params,
@@ -412,32 +423,32 @@ export const describe_cell_moderate_cross_tests = (
 					assert.strictEqual(error_reason(refused), 'cell_not_a_contribution', `${label}: reason`);
 				}
 				// a non-viewer meets the 404 mask first, never the shape refusal
-				const stranger = await fixture.create_account({ username: 'moderate_root_stranger' });
+				const stranger = await fixture.create_account({ username: 'review_root_stranger' });
 				const masked = await cross_rpc_call(
 					fixture.transport,
 					rpc_path,
-					'cell_moderate',
-					{ cell_id: priv.id, moderation: 'approved' },
+					'cell_review',
+					{ cell_id: priv.id, verdict: 'admit', expected_revision: 0 },
 					stranger.create_session_headers()
 				);
 				assert.strictEqual(error_reason(masked), 'cell_not_found');
-				// the refusals left the cell unmoderated
+				// the refusals left the cell unreviewed
 				const got = expect_output(
 					await cross_rpc_call(fixture.transport, rpc_path, 'cell_get', { id: priv.id }, owner_h),
 					CellGetOutput
 				);
-				assert.strictEqual(got.cell.moderation, null);
+				assert.strictEqual(got.cell.review_state, null);
 				assert.strictEqual(got.cell.visibility, 'private');
 			}
 		);
 
 		test_if(
 			capabilities.cell_gated_create,
-			'a root owner shown a private approved contribution cannot publish it → 400 cell_not_pending',
+			'a root owner shown a private admitted contribution cannot publish it → 400 cell_not_pending',
 			async () => {
-				// the contribution is approved at birth (`comment` is unmoderated
+				// the contribution is admitted at birth (`comment` is unreviewed
 				// under the policy), so it was never pending; its author shares it
-				// with the root owner, who "approves" it
+				// with the root owner, who "admits" it
 				const fixture = await setup_test();
 				const root_owner = await fixture.create_account({ username: 'not_pending_root_owner' });
 				const root = expect_output(
@@ -465,7 +476,7 @@ export const describe_cell_moderate_cross_tests = (
 					),
 					CellCreateOutput
 				);
-				assert.strictEqual(comment.cell.moderation, 'approved', 'born approved');
+				assert.strictEqual(comment.cell.review_state, 'admitted', 'born admitted');
 				expect_output(
 					await cross_rpc_call(
 						fixture.transport,
@@ -483,11 +494,11 @@ export const describe_cell_moderate_cross_tests = (
 				const refused = await cross_rpc_call(
 					fixture.transport,
 					rpc_path,
-					'cell_moderate',
-					{ cell_id: comment.cell.id, moderation: 'approved' },
+					'cell_review',
+					{ cell_id: comment.cell.id, verdict: 'admit', expected_revision: 0 },
 					root_owner.create_session_headers()
 				);
-				assert.ok(!refused.ok, 'an approved contribution is not approved again');
+				assert.ok(!refused.ok, 'an admitted contribution is not admitted again');
 				assert.strictEqual(refused.error?.code, JSONRPC_ERROR_CODES.invalid_params);
 				assert.strictEqual(error_reason(refused), 'cell_not_pending');
 				const after = expect_output(
@@ -501,7 +512,7 @@ export const describe_cell_moderate_cross_tests = (
 					CellGetOutput
 				).cell;
 				assert.strictEqual(after.visibility, 'private', 'the refusal publishes nothing');
-				assert.strictEqual(after.moderation, 'approved');
+				assert.strictEqual(after.review_state, 'admitted');
 				assert.strictEqual(
 					await outcome(fixture, 'cell_get', { id: comment.cell.id }, null),
 					'cell_not_found',
@@ -512,17 +523,13 @@ export const describe_cell_moderate_cross_tests = (
 
 		test_if(
 			capabilities.cell_gated_create,
-			'approval needs a pending post, rejection a pending or approved one → else 400 cell_not_pending',
+			'admission needs a pending post, rejection a pending or admitted one → else 400 cell_not_pending',
 			async () => {
-				const try_moderate = async (
-					fixture: Fixture,
-					cell_id: string,
-					moderation: 'approved' | 'rejected'
-				) =>
+				const try_review = async (fixture: Fixture, cell_id: string, verdict: 'admit' | 'reject') =>
 					outcome(
 						fixture,
-						'cell_moderate',
-						{ cell_id, moderation },
+						'cell_review',
+						{ cell_id, verdict, expected_revision: await current_revision(fixture, cell_id) },
 						fixture.create_session_headers()
 					);
 				const state = async (fixture: Fixture, id: string) => {
@@ -536,42 +543,42 @@ export const describe_cell_moderate_cross_tests = (
 						),
 						CellGetOutput
 					);
-					return [cell.moderation, cell.visibility];
+					return [cell.review_state, cell.visibility];
 				};
 
-				// approved: approving again is refused; the takedown is not
+				// admitted: admitting again is refused; the takedown is not
 				{
 					const { fixture, post } = await setup_pending_post();
-					await moderate(fixture, post.cell.id, 'approved');
+					await review(fixture, post.cell.id, 'admit');
 					assert.strictEqual(
-						await try_moderate(fixture, post.cell.id, 'approved'),
+						await try_review(fixture, post.cell.id, 'admit'),
 						'cell_not_pending',
-						'approved, approve'
+						'admitted, admit'
 					);
-					assert.deepStrictEqual(await state(fixture, post.cell.id), ['approved', 'public']);
+					assert.deepStrictEqual(await state(fixture, post.cell.id), ['admitted', 'private']);
 					assert.strictEqual(
-						await try_moderate(fixture, post.cell.id, 'rejected'),
+						await try_review(fixture, post.cell.id, 'reject'),
 						'ok',
-						'approved, reject'
+						'admitted, reject'
 					);
 					// rejected is terminal
-					for (const again of ['approved', 'rejected'] as const) {
+					for (const again of ['admit', 'reject'] as const) {
 						assert.strictEqual(
-							await try_moderate(fixture, post.cell.id, again),
+							await try_review(fixture, post.cell.id, again),
 							'cell_not_pending',
 							`taken down, ${again}`
 						);
 					}
-					assert.deepStrictEqual(await state(fixture, post.cell.id), ['rejected', 'public']);
+					assert.deepStrictEqual(await state(fixture, post.cell.id), ['rejected', 'private']);
 				}
 
 				// rejected from pending: neither decision moves it
 				{
 					const { fixture, post } = await setup_pending_post();
-					await moderate(fixture, post.cell.id, 'rejected');
-					for (const again of ['approved', 'rejected'] as const) {
+					await review(fixture, post.cell.id, 'reject');
+					for (const again of ['admit', 'reject'] as const) {
 						assert.strictEqual(
-							await try_moderate(fixture, post.cell.id, again),
+							await try_review(fixture, post.cell.id, again),
 							'cell_not_pending',
 							`rejected, ${again}`
 						);
@@ -586,7 +593,7 @@ export const describe_cell_moderate_cross_tests = (
 		);
 	});
 
-	describe('moderation gates reads (parity)', () => {
+	describe('review gates reads (parity)', () => {
 		test_if(
 			capabilities.cell_gated_create,
 			'a pending post its author flips public stays hidden past the author and admins',
@@ -595,7 +602,7 @@ export const describe_cell_moderate_cross_tests = (
 				const author_h = author.create_session_headers();
 				const flipped = await set_visibility(fixture, author_h, post.cell.id, 'public');
 				assert.strictEqual(flipped.visibility, 'public', 'the author manages their own post');
-				assert.strictEqual(flipped.moderation, 'pending', 'a visibility write leaves moderation');
+				assert.strictEqual(flipped.review_state, 'pending', 'a visibility write leaves review');
 
 				const stranger = await fixture.create_account({ username: 'flip_stranger' });
 				const stranger_h = stranger.create_session_headers();
@@ -627,7 +634,7 @@ export const describe_cell_moderate_cross_tests = (
 				const { fixture, author, post } = await setup_pending_post();
 				const author_h = author.create_session_headers();
 				assert.strictEqual(
-					(await moderate(fixture, post.cell.id, 'rejected')).moderation,
+					(await review(fixture, post.cell.id, 'reject')).review_state,
 					'rejected'
 				);
 				await set_visibility(fixture, author_h, post.cell.id, 'public');
@@ -644,28 +651,30 @@ export const describe_cell_moderate_cross_tests = (
 
 		test_if(
 			capabilities.cell_gated_create,
-			'approved → rejected stays hidden, and a grant made while approved stops admitting',
+			'admitted → rejected stays hidden, and a grant made while admitted stops admitting',
 			async () => {
 				const { fixture, author, post } = await setup_pending_post();
 				const author_h = author.create_session_headers();
-				const friend = await fixture.create_account({ username: 'approved_friend' });
+				const friend = await fixture.create_account({ username: 'admitted_friend' });
 				const friend_h = friend.create_session_headers();
-				const stranger = await fixture.create_account({ username: 'approved_stranger' });
+				const stranger = await fixture.create_account({ username: 'admitted_stranger' });
 				const get = { id: post.cell.id };
 				const shared = { shared_with: 'me' };
 
-				// The control: approval publishes the post to everyone.
+				// The control: its author publishes it, and admission makes it live.
+				await set_visibility(fixture, author_h, post.cell.id, 'public');
 				assert.strictEqual(
-					(await moderate(fixture, post.cell.id, 'approved')).visibility,
-					'public'
+					(await review(fixture, post.cell.id, 'admit')).visibility,
+					'public',
+					'admission keeps the visibility'
 				);
-				assert.strictEqual(await outcome(fixture, 'cell_get', get, null), 'ok', 'approved is live');
+				assert.strictEqual(await outcome(fixture, 'cell_get', get, null), 'ok', 'admitted is live');
 				assert.strictEqual(
 					await outcome(fixture, 'cell_get', get, stranger.create_session_headers()),
 					'ok'
 				);
 
-				// A grant made while approved admits on its own once the post is private.
+				// A grant made while admitted admits on its own once the post is private.
 				expect_output(
 					await cross_rpc_call(
 						fixture.transport,
@@ -686,7 +695,7 @@ export const describe_cell_moderate_cross_tests = (
 
 				// Rejection holds it back from the grant holder ...
 				assert.strictEqual(
-					(await moderate(fixture, post.cell.id, 'rejected')).moderation,
+					(await review(fixture, post.cell.id, 'reject')).review_state,
 					'rejected'
 				);
 				assert.strictEqual(await outcome(fixture, 'cell_get', get, friend_h), 'cell_not_found');
@@ -706,11 +715,12 @@ export const describe_cell_moderate_cross_tests = (
 
 		test_if(
 			capabilities.cell_gated_create,
-			'approval leaves visibility to rejection: an approved-then-rejected post is still public, and hidden',
+			'review leaves visibility alone: an admitted-then-rejected public post is still public, and hidden',
 			async () => {
-				const { fixture, post } = await setup_pending_post();
-				await moderate(fixture, post.cell.id, 'approved');
-				const rejected = await moderate(fixture, post.cell.id, 'rejected');
+				const { fixture, author, post } = await setup_pending_post();
+				await set_visibility(fixture, author.create_session_headers(), post.cell.id, 'public');
+				await review(fixture, post.cell.id, 'admit');
+				const rejected = await review(fixture, post.cell.id, 'reject');
 				assert.strictEqual(rejected.visibility, 'public', 'rejection does not reset visibility');
 				assert.strictEqual(
 					await outcome(fixture, 'cell_get', { id: post.cell.id }, null),
@@ -721,7 +731,7 @@ export const describe_cell_moderate_cross_tests = (
 
 		test_if(
 			capabilities.cell_gated_create,
-			'an editor grant made while approved admits no write once rejected; the author keeps the owner arm',
+			'an editor grant made while admitted admits no write once rejected; the author keeps the owner arm',
 			async () => {
 				const { fixture, author, post } = await setup_pending_post();
 				const author_h = author.create_session_headers();
@@ -737,7 +747,7 @@ export const describe_cell_moderate_cross_tests = (
 					),
 					CellCreateOutput
 				);
-				await moderate(fixture, post.cell.id, 'approved');
+				await review(fixture, post.cell.id, 'admit');
 				expect_output(
 					await cross_rpc_call(
 						fixture.transport,
@@ -756,10 +766,10 @@ export const describe_cell_moderate_cross_tests = (
 				assert.strictEqual(
 					await outcome(fixture, 'cell_update', update, editor_h),
 					'ok',
-					'the grant admits a write while approved'
+					'the grant admits a write while admitted'
 				);
 
-				await moderate(fixture, post.cell.id, 'rejected');
+				await review(fixture, post.cell.id, 'reject');
 				const writes: Array<[string, Record<string, unknown>]> = [
 					['cell_get', { id: post.cell.id }],
 					['cell_update', update],
@@ -787,7 +797,7 @@ export const describe_cell_moderate_cross_tests = (
 			async () => {
 				const { fixture, space, author, post } = await setup_pending_post();
 				const author_h = author.create_session_headers();
-				// A live sibling under the same space: a `react` is born approved + public.
+				// A live sibling under the same space: a `react` is born admitted + public.
 				const react = expect_output(
 					await cross_rpc_call(
 						fixture.transport,
@@ -943,8 +953,8 @@ export const describe_cell_moderate_cross_tests = (
 				assert.deepStrictEqual(await reach(null), nowhere, 'anon, pending + public');
 				assert.deepStrictEqual(await reach(author_h), everywhere, 'author, pending + public');
 
-				// approved and granted, then private: the grant admits it
-				await moderate(fixture, post_id, 'approved');
+				// admitted and granted, then private: the grant admits it
+				await review(fixture, post_id, 'admit');
 				expect_output(
 					await cross_rpc_call(
 						fixture.transport,
@@ -960,11 +970,11 @@ export const describe_cell_moderate_cross_tests = (
 					CellGrantCreateOutput
 				);
 				await set_visibility(fixture, author_h, post_id, 'private');
-				assert.deepStrictEqual(await reach(holder_h), everywhere, 'grant holder, approved');
-				assert.deepStrictEqual(await reach(null), nowhere, 'anon, approved + private');
+				assert.deepStrictEqual(await reach(holder_h), everywhere, 'grant holder, admitted');
+				assert.deepStrictEqual(await reach(null), nowhere, 'anon, admitted + private');
 
 				// rejected: the grant admits nothing, public or not
-				await moderate(fixture, post_id, 'rejected');
+				await review(fixture, post_id, 'reject');
 				assert.deepStrictEqual(await reach(holder_h), nowhere, 'grant holder, rejected');
 				await set_visibility(fixture, author_h, post_id, 'public');
 				assert.deepStrictEqual(await reach(holder_h), nowhere, 'grant holder, rejected + public');
@@ -975,7 +985,7 @@ export const describe_cell_moderate_cross_tests = (
 
 		test_if(
 			capabilities.cell_gated_create && capabilities.fact_serving,
-			"a pending post's fact is 404 to anon, even flipped public; live once approved",
+			"a pending post's fact is 404 to anon, even flipped public; live once admitted",
 			async () => {
 				const { fixture, author, post, hash } = await setup_pending_post_on(
 					await setup_test(),
@@ -990,23 +1000,23 @@ export const describe_cell_moderate_cross_tests = (
 					200,
 					'author'
 				);
-				await moderate(fixture, post.cell.id, 'approved');
-				assert.strictEqual(await fact_status(fixture, path, null), 200, 'approved is live');
+				await review(fixture, post.cell.id, 'admit');
+				assert.strictEqual(await fact_status(fixture, path, null), 200, 'admitted is live');
 			}
 		);
 	});
 
-	describe('the steward arm: a root owner moderates (parity)', () => {
+	describe('the steward arm: a root owner reviews (parity)', () => {
 		test_if(
 			capabilities.cell_gated_create,
-			'a non-admin root owner reads the pending queue and the post, and moderates it',
+			'a non-admin root owner reads the pending queue and the post, and reviews it',
 			async () => {
 				const { fixture, root, root_owner, author, post } = await setup_stewarded_post();
 				const steward_h = root_owner.create_session_headers();
 				const stranger = await fixture.create_account({ username: 'steward_stranger' });
 				const stranger_h = stranger.create_session_headers();
 
-				const queue = { root_id: root.cell.id, moderation: 'pending' };
+				const queue = { root_id: root.cell.id, review_state: 'pending' };
 				assert.deepStrictEqual(await listed_ids(fixture, queue, steward_h), [post.cell.id]);
 				assert.deepStrictEqual(await listed_ids(fixture, queue, stranger_h), []);
 
@@ -1042,29 +1052,29 @@ export const describe_cell_moderate_cross_tests = (
 				const by_author = await cross_rpc_call(
 					fixture.transport,
 					rpc_path,
-					'cell_moderate',
-					{ cell_id: post.cell.id, moderation: 'approved' },
+					'cell_review',
+					{ cell_id: post.cell.id, verdict: 'admit', expected_revision: 0 },
 					author.create_session_headers()
 				);
-				assert.strictEqual(error_reason(by_author), 'cell_moderate_forbidden');
+				assert.strictEqual(error_reason(by_author), 'cell_review_forbidden');
 				assert.strictEqual(
 					await outcome(
 						fixture,
-						'cell_moderate',
-						{ cell_id: post.cell.id, moderation: 'approved' },
+						'cell_review',
+						{ cell_id: post.cell.id, verdict: 'admit', expected_revision: 0 },
 						stranger_h
 					),
 					'cell_not_found'
 				);
-				const approved = await moderate(fixture, post.cell.id, 'approved', steward_h);
-				assert.strictEqual(approved.moderation, 'approved', 'the root owner moderates');
-				assert.strictEqual(approved.visibility, 'public');
+				const admitted = await review(fixture, post.cell.id, 'admit', steward_h);
+				assert.strictEqual(admitted.review_state, 'admitted', 'the root owner reviews');
+				assert.strictEqual(admitted.visibility, 'public');
 			}
 		);
 
 		test_if(
 			capabilities.cell_gated_create,
-			'the steward arm stops at the moderator surfaces: clone and create-under are 404',
+			'the steward arm stops at the reviewer surfaces: clone and create-under are 404',
 			async () => {
 				const { fixture, root_owner, post } = await setup_stewarded_post();
 				const steward_h = root_owner.create_session_headers();
@@ -1086,11 +1096,24 @@ export const describe_cell_moderate_cross_tests = (
 
 		test_if(
 			capabilities.cell_gated_create,
-			'the steward arm keys on the governing root, not the parent: a rejected comment under an approved post',
+			'the steward arm keys on the governing root, not the parent: a rejected comment under an admitted post',
 			async () => {
 				const { fixture, root_owner, author, post } = await setup_stewarded_post();
 				const steward_h = root_owner.create_session_headers();
-				await moderate(fixture, post.cell.id, 'approved', steward_h);
+				// an admitted private post is no longer the root owner's to read
+				assert.isUndefined(await review_output(fixture, post.cell.id, 'admit', steward_h));
+				// admission keeps the post private; its author publishes it so a
+				// stranger can comment under it
+				expect_output(
+					await cross_rpc_call(
+						fixture.transport,
+						rpc_path,
+						'cell_update',
+						{ cell_id: post.cell.id, visibility: 'public' },
+						author.create_session_headers()
+					),
+					CellUpdateOutput
+				);
 				const commenter = await fixture.create_account({
 					username: 'steward_commenter',
 					roles: [PARTICIPATION_ROLE]
@@ -1107,8 +1130,8 @@ export const describe_cell_moderate_cross_tests = (
 					CellCreateOutput
 				);
 				assert.strictEqual(comment.cell.root_id, post.cell.root_id, 'governed by the root');
-				const rejected = await moderate(fixture, comment.cell.id, 'rejected', steward_h);
-				assert.strictEqual(rejected.moderation, 'rejected');
+				const rejected = await review(fixture, comment.cell.id, 'reject', steward_h);
+				assert.strictEqual(rejected.review_state, 'rejected');
 
 				const get = { id: comment.cell.id };
 				assert.strictEqual(await outcome(fixture, 'cell_get', get, steward_h), 'ok', 'root owner');
@@ -1142,14 +1165,14 @@ export const describe_cell_moderate_cross_tests = (
 		);
 	});
 
-	describe('cell_grant_create refuses an unapproved contribution (parity)', () => {
+	describe('cell_grant_create refuses an unadmitted contribution (parity)', () => {
 		test_if(
 			capabilities.cell_gated_create,
-			'a grant on a pending post → 403 cell_grant_unapproved; non-manager 404; lands after approval',
+			'a grant on a pending post → 403 cell_grant_unadmitted; non-manager 404; lands after admission',
 			async () => {
 				const { fixture, author, post } = await setup_pending_post();
-				const friend = await fixture.create_account({ username: 'unapproved_friend' });
-				const stranger = await fixture.create_account({ username: 'unapproved_stranger' });
+				const friend = await fixture.create_account({ username: 'unadmitted_friend' });
+				const stranger = await fixture.create_account({ username: 'unadmitted_stranger' });
 				const actor_shaped = {
 					cell_id: post.cell.id,
 					level: 'viewer',
@@ -1171,7 +1194,7 @@ export const describe_cell_moderate_cross_tests = (
 						);
 						assert.ok(!refused.ok, 'a grant on a pending post must be refused');
 						assert.strictEqual(refused.error?.code, JSONRPC_ERROR_CODES.forbidden, 'a 403');
-						assert.strictEqual(error_reason(refused), 'cell_grant_unapproved');
+						assert.strictEqual(error_reason(refused), 'cell_grant_unadmitted');
 					}
 				}
 				assert.strictEqual(
@@ -1185,7 +1208,7 @@ export const describe_cell_moderate_cross_tests = (
 					'a non-manager keeps the 404 mask'
 				);
 
-				await moderate(fixture, post.cell.id, 'approved');
+				await review(fixture, post.cell.id, 'admit');
 				for (const params of [actor_shaped, role_shaped]) {
 					expect_output(
 						await cross_rpc_call(
@@ -1246,7 +1269,175 @@ export const describe_cell_moderate_cross_tests = (
 				);
 				assert.strictEqual(cloned.cell.kind, SPACE_CELL_KIND, 'the admin clones the space');
 				assert.notStrictEqual(cloned.cell.id, space.cell.id);
-				assert.strictEqual(cloned.cell.moderation, null, 'a clone stamps no moderation');
+				assert.strictEqual(cloned.cell.review_state, null, 'a clone stamps no review');
+			}
+		);
+	});
+
+	describe('cell_review binds to a revision, and records its decisions (parity)', () => {
+		test_if(
+			capabilities.cell_gated_create,
+			'a gated create keeps its requested visibility; the pending marker alone hides it',
+			async () => {
+				const fixture = await setup_test();
+				const space = expect_output(
+					await cross_rpc_call(
+						fixture.transport,
+						rpc_path,
+						'cell_create',
+						{ kind: SPACE_CELL_KIND, data: {}, policy: TEST_SPACE_POLICY, visibility: 'public' },
+						fixture.create_session_headers()
+					),
+					CellCreateOutput
+				);
+				const author = await fixture.create_account({
+					username: 'visible_author',
+					roles: [PARTICIPATION_ROLE]
+				});
+				const post = expect_output(
+					await cross_rpc_call(
+						fixture.transport,
+						rpc_path,
+						'cell_create',
+						{ kind: 'post', data: {}, parent_id: space.cell.id, visibility: 'public' },
+						author.create_session_headers()
+					),
+					CellCreateOutput
+				).cell;
+				assert.strictEqual(post.review_state, 'pending');
+				assert.strictEqual(post.visibility, 'public', "the author's visibility holds");
+				assert.strictEqual(post.revision, 0, 'born at revision 0');
+				assert.strictEqual(
+					await outcome(fixture, 'cell_get', { id: post.id }, null),
+					'cell_not_found'
+				);
+				const admitted = await review(fixture, post.id, 'admit');
+				assert.strictEqual(admitted.visibility, 'public');
+				assert.strictEqual(await outcome(fixture, 'cell_get', { id: post.id }, null), 'ok');
+			}
+		);
+
+		test_if(
+			capabilities.cell_gated_create,
+			'an edit landing before the decision → 409 cell_review_stale, for admit and reject',
+			async () => {
+				const { fixture, author, post } = await setup_pending_post();
+				// a pending post's edits are its author's, direct: the revision moves
+				const edited = expect_output(
+					await cross_rpc_call(
+						fixture.transport,
+						rpc_path,
+						'cell_update',
+						{ cell_id: post.cell.id, data: { label: 'edited' } },
+						author.create_session_headers()
+					),
+					CellUpdateOutput
+				);
+				assert.strictEqual(edited.cell.revision, 1, 'a content write moves the revision');
+				assert.strictEqual(edited.proposal, undefined, 'a pending post is edited directly');
+				for (const verdict of ['admit', 'reject'] as const) {
+					const stale = await cross_rpc_call(
+						fixture.transport,
+						rpc_path,
+						'cell_review',
+						{ cell_id: post.cell.id, verdict, expected_revision: 0 },
+						fixture.create_session_headers()
+					);
+					assert.strictEqual(stale.error?.code, JSONRPC_ERROR_CODES.conflict, verdict);
+					assert.strictEqual(error_reason(stale), 'cell_review_stale', verdict);
+				}
+				const admitted = expect_output(
+					await cross_rpc_call(
+						fixture.transport,
+						rpc_path,
+						'cell_review',
+						{ cell_id: post.cell.id, verdict: 'admit', expected_revision: 1, reason: '  ok  ' },
+						fixture.create_session_headers()
+					),
+					CellReviewOutput
+				).cell;
+				assert.ok(admitted, 'the reviewer reads the cell');
+				assert.strictEqual(admitted.review_state, 'admitted');
+				assert.strictEqual(admitted.revision, 1, 'a decision moves no revision');
+			}
+		);
+
+		test_if(
+			capabilities.cell_gated_create,
+			"cell_review_list: the reviewer sees who decided, the author doesn't; reasons trimmed",
+			async () => {
+				const { fixture, root_owner, author, post } = await setup_stewarded_post();
+				const steward_h = root_owner.create_session_headers();
+				expect_output(
+					await cross_rpc_call(
+						fixture.transport,
+						rpc_path,
+						'cell_review',
+						{ cell_id: post.cell.id, verdict: 'admit', expected_revision: 0, reason: '  fine  ' },
+						steward_h
+					),
+					CellReviewOutput
+				);
+				const as_reviewer = expect_output(
+					await cross_rpc_call(
+						fixture.transport,
+						rpc_path,
+						'cell_review_list',
+						{ cell_id: post.cell.id },
+						steward_h
+					),
+					CellReviewListOutput
+				).decisions;
+				assert.strictEqual(as_reviewer.length, 1);
+				assert.strictEqual(as_reviewer[0]!.verdict, 'admit');
+				assert.strictEqual(as_reviewer[0]!.reason, 'fine');
+				assert.strictEqual(as_reviewer[0]!.proposal_id, null);
+				assert.strictEqual(as_reviewer[0]!.decided_revision, 0);
+				assert.strictEqual(as_reviewer[0]!.decided_by, root_owner.actor.id);
+				const as_author = expect_output(
+					await cross_rpc_call(
+						fixture.transport,
+						rpc_path,
+						'cell_review_list',
+						{ cell_id: post.cell.id },
+						author.create_session_headers()
+					),
+					CellReviewListOutput
+				).decisions;
+				assert.strictEqual(as_author.length, 1, 'the owner reads the decisions');
+				assert.strictEqual(as_author[0]!.reason, 'fine');
+				assert.strictEqual(as_author[0]!.decided_by, null, 'the reviewer stays pseudonymous');
+				const stranger = await fixture.create_account({ username: 'review_list_stranger' });
+				await set_visibility(fixture, author.create_session_headers(), post.cell.id, 'private');
+				assert.strictEqual(
+					await outcome(
+						fixture,
+						'cell_review_list',
+						{ cell_id: post.cell.id },
+						stranger.create_session_headers()
+					),
+					'cell_not_found'
+				);
+			}
+		);
+
+		test_if(
+			capabilities.cell_gated_create,
+			'a non-admin root owner takes down an admitted post its author narrowed to private',
+			async () => {
+				const { fixture, root_owner, author, post } = await setup_stewarded_post();
+				const steward_h = root_owner.create_session_headers();
+				await review_output(fixture, post.cell.id, 'admit', steward_h);
+				await set_visibility(fixture, author.create_session_headers(), post.cell.id, 'private');
+				// the reads keep the steward rule: an admitted private post is not the root owner's to read
+				assert.strictEqual(
+					await outcome(fixture, 'cell_get', { id: post.cell.id }, steward_h),
+					'cell_not_found'
+				);
+				// the review authority reaches it
+				const taken_down = await review(fixture, post.cell.id, 'reject', steward_h);
+				assert.strictEqual(taken_down.review_state, 'rejected');
+				assert.strictEqual(taken_down.visibility, 'private');
 			}
 		);
 	});

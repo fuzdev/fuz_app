@@ -3,7 +3,7 @@
  * `cell_create` and on the `cell_list` filter, and the verdicts and issues of
  * the spots with a form of their own: the grant principal's `variant`, the item
  * position's pipe, and `cell_list`'s omitted input; the grant principal's
- * `RoleName` and `cell_list`'s closed moderation filter; and that every cell
+ * `RoleName` and `cell_list`'s closed review-state filter; and that every cell
  * input is strict and `cell_list`'s paging bounds hold.
  *
  * @module
@@ -60,17 +60,17 @@ describe('cell kind length cap', () => {
 	});
 });
 
-describe('CellListInput moderation filter', () => {
-	test('takes a CellModeration marker and refuses any other value', () => {
-		for (const moderation of ['pending', 'approved', 'rejected']) {
-			assert.ok(is(CellListInput, { moderation }), moderation);
+describe('CellListInput review_state filter', () => {
+	test('takes a CellReviewState marker and refuses any other value', () => {
+		for (const review_state of ['pending', 'admitted', 'rejected']) {
+			assert.ok(is(CellListInput, { review_state }), review_state);
 		}
-		for (const moderation of ['', 'bogus', 'Pending', null, 1]) {
-			const result = parse(CellListInput, { moderation });
-			assert.ok(!result.ok, String(moderation));
+		for (const review_state of ['', 'bogus', 'Pending', 'approved', null, 1]) {
+			const result = parse(CellListInput, { review_state });
+			assert.ok(!result.ok, String(review_state));
 			assert.deepStrictEqual(
 				result.issues.map((i) => i.path),
-				[['moderation']]
+				[['review_state']]
 			);
 		}
 	});
@@ -200,7 +200,7 @@ describe('cell inputs', () => {
 		cell_delete: { cell_id: ID },
 		cell_list: { limit: 1, offset: 0 },
 		cell_clone: { source_id: ID },
-		cell_moderate: { cell_id: ID, moderation: 'approved' },
+		cell_review: { cell_id: ID, verdict: 'admit', expected_revision: 0, reason: 'ok' },
 		cell_policy_set: { cell_id: ID, policy: null },
 		cell_grant_create: { cell_id: ID, level: 'viewer', principal: { kind: 'actor', actor_id: ID } },
 		cell_grant_revoke: { grant_id: ID },
@@ -212,7 +212,11 @@ describe('cell inputs', () => {
 		cell_item_move: { parent_id: ID, position: 'a0', new_position: 'a1' },
 		cell_item_delete: { parent_id: ID, position: 'a0' },
 		cell_item_list: { parent_id: ID },
-		cell_audit_list: { cell_id: ID, seq_before: 1, limit: 1 }
+		cell_audit_list: { cell_id: ID, seq_before: 1, limit: 1 },
+		cell_proposal_list: { cell_id: ID, state: 'open', limit: 1, offset: 0 },
+		cell_proposal_withdraw: { proposal_id: ID },
+		cell_proposal_review: { proposal_id: ID, verdict: 'reject', expected_revision: 0 },
+		cell_review_list: { cell_id: ID, limit: 1, offset: 0 }
 	};
 
 	for (const spec of all_cell_action_specs) {

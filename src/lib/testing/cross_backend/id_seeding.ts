@@ -841,6 +841,62 @@ const actor_search_world: IdWorldSeeder = async (fixture, context) => {
 	return { owner, rows: { scope_id, member_actor_id: member.actor.id } };
 };
 
+/**
+ * A fresh root owner and a fresh author: the owner's root (a parentless
+ * non-`space` kind) carries a policy gating the author's contribution kind
+ * on review; the author's contribution is admitted by the owner, then edited
+ * by the author — staged, the edit needing review — so `rows.proposal_id` is
+ * the author's open proposal on it, `rows.cell_id` the contribution and
+ * `rows.root_id` the root. `as_author` makes the author the world's owner
+ * (the caller), for `cell_proposal_withdraw`; else the root owner, the
+ * proposal's reviewer. Needs a backend mounting the test contribution
+ * authorizer (`cell_gated_create`): with none no write is ever staged.
+ */
+const create_proposal_world =
+	(as_author: boolean): IdWorldSeeder =>
+	async (fixture, context) => {
+		const root_owner = await fixture.create_account();
+		const author = await fixture.create_account();
+		const { cell: root } = await seed_call(
+			fixture,
+			context,
+			'cell_create',
+			{
+				kind: 'seeded_root',
+				data: { seeded: 'proposal root' },
+				// public, so the author can contribute under it
+				visibility: 'public',
+				policy: { [SEEDED_CHILD_KIND]: { review_required: true } }
+			},
+			root_owner.create_session_headers()
+		);
+		const { cell } = await seed_call(
+			fixture,
+			context,
+			'cell_create',
+			{ data: { seeded: 'contribution' }, kind: SEEDED_CHILD_KIND, parent_id: root.id },
+			author.create_session_headers()
+		);
+		await seed_call(
+			fixture,
+			context,
+			'cell_review',
+			{ cell_id: cell.id, verdict: 'admit', expected_revision: 0 },
+			root_owner.create_session_headers()
+		);
+		const { proposal } = await seed_call(
+			fixture,
+			context,
+			'cell_update',
+			{ cell_id: cell.id, data: { seeded: 'proposed' } },
+			author.create_session_headers()
+		);
+		return {
+			owner: as_author ? author : root_owner,
+			rows: { proposal_id: proposal.id, cell_id: cell.id, root_id: root.id }
+		};
+	};
+
 const CELL_LIST_REF_UNSEEDED =
 	'a fact ref needs a fact the owner holds, put through _testing_put_fact, so only a backend serving facts (fact_serving) seeds one';
 
@@ -908,7 +964,22 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 		unseeded: { ref: CELL_LIST_REF_UNSEEDED }
 	},
 	cell_clone: cell((r) => ({ source_id: r.root_id })),
-	cell_moderate: cell((r) => ({ cell_id: r.child_id, moderation: 'approved' })),
+	cell_review: cell((r) => ({ cell_id: r.child_id, verdict: 'reject', expected_revision: 0 })),
+	cell_review_list: cell((r) => ({ cell_id: r.child_id })),
+	// one filter per arm, as `cell_list`: a foreign id beside the owner's other
+	// filter would answer empty whatever the mask did
+	cell_proposal_list: {
+		world: create_proposal_world(false),
+		params: (w) => [{ cell_id: w.rows.cell_id }, { root_id: w.rows.root_id }]
+	},
+	cell_proposal_review: {
+		world: create_proposal_world(false),
+		params: (w) => ({ proposal_id: w.rows.proposal_id, verdict: 'reject', expected_revision: 0 })
+	},
+	cell_proposal_withdraw: {
+		world: create_proposal_world(true),
+		params: (w) => ({ proposal_id: w.rows.proposal_id })
+	},
 	cell_policy_set: cell((r) => ({ cell_id: r.root_id, policy: null })),
 	cell_grant_create: cell((r) => ({
 		cell_id: r.root_id,

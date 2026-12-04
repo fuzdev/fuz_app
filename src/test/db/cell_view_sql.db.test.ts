@@ -3,9 +3,10 @@
  *
  * The relation lists and `query_cell_list` filter in SQL, before their limit;
  * the verb gates and the `cell_get` bundle run `can_view_cell` in memory. This
- * seeds a matrix — every moderation marker (unset, approved, pending,
- * rejected, an unknown one) × visibility × grant (none, actor-shaped,
- * role-shaped) × owner (an actor, system) — links each cell into all four
+ * seeds a matrix — every review marker the column admits (unset,
+ * admitted, pending, rejected) × visibility × grant (none, actor-shaped and
+ * role-shaped, each at `viewer` and at `editor`) × owner (an actor, system)
+ * — links each cell into all four
  * relation lists, and checks, for every caller kind, that each list and
  * `query_cell_list` return exactly the cells `can_view_cell` admits over the
  * full row and its grants. A tombstoned cell rides along to pin the liveness
@@ -54,9 +55,15 @@ import { describe_db } from '../cell_db_fixture.ts';
 /** The role a role-shaped grant in the matrix names. */
 const MEMBER_ROLE = 'member';
 
-const MODERATIONS: Array<string | null> = [null, 'approved', 'pending', 'rejected', 'Approved'];
+const REVIEW_STATES: Array<string | null> = [null, 'admitted', 'pending', 'rejected'];
 const VISIBILITIES: Array<CellVisibility> = ['public', 'private'];
-const GRANTS = ['none', 'actor', 'role'] as const;
+const GRANTS = [
+	['none', 'viewer'],
+	['actor', 'viewer'],
+	['role', 'viewer'],
+	['actor', 'editor'],
+	['role', 'editor']
+] as const;
 
 const seed_actor = async (deps: QueryDeps, username: string): Promise<Uuid> =>
 	(await query_create_account_with_actor(deps, { username, password_hash: 'x' })).actor.id;
@@ -86,7 +93,7 @@ describe_db('can_view_cell_sql', (get_db) => {
 		const stranger = await seed_actor(deps, 'view_sql_stranger');
 		const admin = await seed_actor(deps, 'view_sql_admin');
 
-		// The hubs every matrix cell links to and from — public, unmoderated,
+		// The hubs every matrix cell links to and from — public, unreviewed,
 		// ownerless, so each caller passes the gate the verbs put on them.
 		const hub = async () =>
 			(await query_cell_create(deps, { data: {}, visibility: 'public', created_by: null })).id;
@@ -96,14 +103,14 @@ describe_db('can_view_cell_sql', (get_db) => {
 		const child = await hub();
 
 		const matrix: Array<Uuid> = [];
-		for (const moderation of MODERATIONS) {
+		for (const review_state of REVIEW_STATES) {
 			for (const visibility of VISIBILITIES) {
-				for (const grant of GRANTS) {
+				for (const [grant, level] of GRANTS) {
 					for (const created_by of [owner, null]) {
 						const { id } = await query_cell_create(deps, {
 							data: {},
 							visibility,
-							moderation,
+							review_state,
 							created_by
 						});
 						const principal: CellGrantPrincipalQueryInput | null =
@@ -115,7 +122,7 @@ describe_db('can_view_cell_sql', (get_db) => {
 						if (principal) {
 							await query_cell_grant_create(deps, {
 								cell_id: id,
-								level: 'viewer',
+								level,
 								principal,
 								granted_by: owner
 							});
@@ -265,12 +272,12 @@ describe_db('can_view_cell_sql', (get_db) => {
 			);
 			return { ...base, actor: { ...base.actor, id: actor_id } };
 		};
-		const create = async (moderation: string | null) =>
+		const create = async (review_state: string | null) =>
 			(
 				await query_cell_create(deps, {
 					data: {},
 					visibility: 'private',
-					moderation,
+					review_state,
 					created_by: owner
 				})
 			).id;
@@ -288,10 +295,10 @@ describe_db('can_view_cell_sql', (get_db) => {
 			['editor', { kind: 'actor', actor_id: grantee }]
 		];
 		const matrix: Array<Uuid> = [];
-		for (const moderation of [null, 'approved', '']) {
-			matrix.push(await create(moderation));
+		for (const review_state of [null, 'admitted', 'pending']) {
+			matrix.push(await create(review_state));
 			for (const [level, principal] of principals) {
-				const id = await create(moderation);
+				const id = await create(review_state);
 				await query_cell_grant_create(deps, { cell_id: id, level, principal, granted_by: owner });
 				matrix.push(id);
 			}

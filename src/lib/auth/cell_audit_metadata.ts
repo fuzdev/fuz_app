@@ -21,14 +21,24 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { Uuid } from '../primitive_schemas.ts';
-import { CellModerationDecision, CellPolicy } from './cell_action_specs.ts';
+import { CellPolicy, CellReviewState } from './cell_action_specs.ts';
+import { CellProposalState, CellReviewVerdict, CellRevision } from './cell_proposal_schema.ts';
+
+/**
+ * `proposal_id` on a content write's audit row — present only when the
+ * write was staged for review (the proposal it opened or amended), absent
+ * on a write applied directly. Shared by `CellAuditMetadata`
+ * (`cell_update`) and the field and item write envelopes.
+ */
+export const CellStagedProposalId = optional(Uuid);
 
 /**
  * Shared metadata envelope for cell mutations. `kind` and `path` are
  * captured at emit-time so the audit-log viewer can show useful context
  * for soft-deleted rows even after the cell snapshot is gone. Relation
  * membership is tracked independently via the `cell_item_*` /
- * `cell_field_*` per-row audit events.
+ * `cell_field_*` per-row audit events. `proposal_id` marks a `cell_update`
+ * staged for review.
  *
  * Loose object: per-kind handlers may extend the metadata without spec
  * churn.
@@ -36,7 +46,8 @@ import { CellModerationDecision, CellPolicy } from './cell_action_specs.ts';
 export const CellAuditMetadata = loose_object({
 	cell_id: Uuid,
 	kind: optional(string),
-	path: optional(string)
+	path: optional(string),
+	proposal_id: CellStagedProposalId
 });
 export type CellAuditMetadata = Infer<typeof CellAuditMetadata>;
 
@@ -64,17 +75,46 @@ export const CellCloneAuditMetadata = loose_object({
 export type CellCloneAuditMetadata = Infer<typeof CellCloneAuditMetadata>;
 
 /**
- * Metadata envelope for `cell_moderate`. `cell_id` is the moderated
- * contribution; `root_id` is its governing root (the container whose
- * moderation authority gated the call); `moderation` is the terminal decision
- * applied (`'approved'` | `'rejected'`).
+ * Metadata envelope for `cell_review`. `cell_id` is the reviewed
+ * contribution; `root_id` its governing root (whose review authority gated
+ * the call); `verdict` the decision recorded, `decision_id` its
+ * `cell_review_decision` row; `revision` the revision it was decided on;
+ * `review_state` the outcome the cell's decisions add up to after it.
  */
-export const CellModerateAuditMetadata = loose_object({
+export const CellReviewAuditMetadata = loose_object({
 	cell_id: Uuid,
 	root_id: Uuid,
-	moderation: CellModerationDecision
+	verdict: CellReviewVerdict,
+	decision_id: Uuid,
+	revision: CellRevision,
+	review_state: CellReviewState
 });
-export type CellModerateAuditMetadata = Infer<typeof CellModerateAuditMetadata>;
+export type CellReviewAuditMetadata = Infer<typeof CellReviewAuditMetadata>;
+
+/**
+ * Metadata envelope for `cell_proposal_review`. `proposal_id` and `cell_id`
+ * name the proposal and its cell, `root_id` the governing root; `verdict`
+ * the decision recorded, `decision_id` its row; `revision` the proposal
+ * revision decided on; `state` the proposal's state after it (`applied`,
+ * `rejected`, or `open` while the decisions add up to pending).
+ */
+export const CellProposalReviewAuditMetadata = loose_object({
+	proposal_id: Uuid,
+	cell_id: Uuid,
+	root_id: Uuid,
+	verdict: CellReviewVerdict,
+	decision_id: Uuid,
+	revision: CellRevision,
+	state: CellProposalState
+});
+export type CellProposalReviewAuditMetadata = Infer<typeof CellProposalReviewAuditMetadata>;
+
+/** Metadata envelope for `cell_proposal_withdraw`. */
+export const CellProposalWithdrawAuditMetadata = loose_object({
+	proposal_id: Uuid,
+	cell_id: Uuid
+});
+export type CellProposalWithdrawAuditMetadata = Infer<typeof CellProposalWithdrawAuditMetadata>;
 
 /**
  * Metadata envelope for `cell_policy_set`. `cell_id` is the root; `policy` is

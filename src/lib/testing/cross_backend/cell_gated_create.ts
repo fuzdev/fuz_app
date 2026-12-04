@@ -2,12 +2,12 @@ import '../assert_dev_env.ts';
 
 /**
  * Cross-backend parity suite for the **parent-aware cell-creation authorizer**
- * (`CellCreateAuthorize`) — the directory model.
+ * (`CellContributionAuthorize`) — the directory model.
  *
  * The authorizer adds no method, column, or wire shape, so the schema-snapshot
  * and action-manifest parity gates are **blind** to a TS↔Rust authorizer
  * divergence (the authorizer in the wrong phase, a different deny shape, the
- * 404/403 split, the moderation outcome). This behavioral cross case is the
+ * 404/403 split, the review outcome). This behavioral cross case is the
  * only gate that catches one — proven *here in fuz_app*, against both reference
  * spines.
  *
@@ -15,8 +15,8 @@ import '../assert_dev_env.ts';
  * `test_cell_gated_create_authorize`, the Rust `testing_spine_stub` via
  * `TestCellGatedCreateAuthorize`): admin bypasses; a non-admin creating a
  * `kind: 'space'` **root** is denied (admin-only); a **contribution** under a
- * space is gated by the space's `policy[kind] = {min_role, moderation_required}`
- * (the root's manage-tier `policy` column), with the moderation outcome folded
+ * space is gated by the space's `policy[kind] = {min_role, review_required}`
+ * (the root's manage-tier `policy` column), with the review outcome folded
  * into the verdict; plain parentless creates stay open. The suite asserts all
  * spines agree on:
  *
@@ -24,10 +24,10 @@ import '../assert_dev_env.ts';
  *   `cell_create_forbidden`; admin → succeeds.
  * - **contribution gated by the root's policy** — under a public space, an
  *   unauthorized stranger → **403**; a `participant` → succeeds.
- * - **moderation per `moderation_required`** — a `participant`'s `post`
- *   (`moderation_required: true`) is born `moderation: 'pending'` + private; a
- *   `react` (`moderation_required: false`) is born `moderation: 'approved'` at
- *   the author's visibility.
+ * - **review per `review_required`** — a `participant`'s `post`
+ *   (`review_required: true`) is born `review_state: 'pending'`, a `react`
+ *   (`review_required: false`) born `review_state: 'admitted'` — both at the
+ *   author's visibility.
  * - **404 on a hidden parent vs 403 on a visible one** — a contribution under a
  *   **private** space the caller can't view → **404** `cell_not_found` (the
  *   parent is masked); under a **public** space → **403** (you see it, you
@@ -45,7 +45,7 @@ import '../assert_dev_env.ts';
  *   contribution `cell_policy_root_only` (as `cell_create` refuses a policy
  *   beside a `parent_id`), and passes each policy through the authorizer's
  *   validation (`cell_policy_invalid`); an editor rewriting the root's
- *   `data.policy` leaves moderation as the column says. The refusal with no
+ *   `data.policy` leaves review as the column says. The refusal with no
  *   authorizer mounted (`cell_policy_unsupported`) can't run here — both spines
  *   mount one — and is pinned in-process on each.
  *
@@ -114,9 +114,9 @@ export const describe_cell_gated_create_cross_tests = (
 				assert.strictEqual(space.cell.parent_id, null, 'a root is parentless');
 				assert.strictEqual(space.cell.root_id, null, 'a root has no governing root');
 				assert.strictEqual(
-					space.cell.moderation,
+					space.cell.review_state,
 					null,
-					'a root carries no moderation marker even under a mounted authorizer (moderation is a contribution concept)'
+					'a root carries no review marker even under a mounted authorizer (review is a contribution concept)'
 				);
 			}
 		);
@@ -171,7 +171,7 @@ export const describe_cell_gated_create_cross_tests = (
 
 		test_if(
 			capabilities.cell_gated_create,
-			'moderation is set per `moderation_required` (post → pending+private, react → approved)',
+			'the review state is set per `review_required` (post → pending, react → admitted), visibility as asked',
 			async () => {
 				const fixture = await setup_test();
 				const space = expect_output(
@@ -189,7 +189,7 @@ export const describe_cell_gated_create_cross_tests = (
 					roles: [PARTICIPATION_ROLE]
 				});
 
-				// `post` requires moderation → born pending + forced private.
+				// `post` requires review → born pending, at the author's visibility.
 				const post = expect_output(
 					await cross_rpc_call(
 						fixture.transport,
@@ -200,14 +200,14 @@ export const describe_cell_gated_create_cross_tests = (
 					),
 					CellCreateOutput
 				);
-				assert.strictEqual(post.cell.moderation, 'pending', 'gated post is born pending');
+				assert.strictEqual(post.cell.review_state, 'pending', 'gated post is born pending');
 				assert.strictEqual(
 					post.cell.visibility,
-					'private',
-					'a pending contribution is forced private until approved'
+					'public',
+					"a pending contribution keeps its author's visibility; the marker hides it"
 				);
 
-				// `react` does not require moderation → born approved at the author's visibility.
+				// `react` does not require review → born admitted at the author's visibility.
 				const react = expect_output(
 					await cross_rpc_call(
 						fixture.transport,
@@ -218,7 +218,11 @@ export const describe_cell_gated_create_cross_tests = (
 					),
 					CellCreateOutput
 				);
-				assert.strictEqual(react.cell.moderation, 'approved', 'unmoderated kind is born approved');
+				assert.strictEqual(
+					react.cell.review_state,
+					'admitted',
+					'an unreviewed kind is born admitted'
+				);
 				assert.strictEqual(react.cell.visibility, 'public', "the author's visibility is honored");
 			}
 		);
@@ -278,7 +282,7 @@ export const describe_cell_gated_create_cross_tests = (
 
 				// A post lives directly under the space — the shallow case
 				// (`root_id === parent_id`), so the handler reuses the parent row's
-				// `policy`. The post is gated `moderation_required: true`, so it's
+				// `policy`. The post is gated `review_required: true`, so it's
 				// born pending + private; the author can still view their own pending
 				// cell, so it's a valid parent for the comment below.
 				const post = expect_output(
@@ -320,9 +324,9 @@ export const describe_cell_gated_create_cross_tests = (
 					'the governing root resolves to the space (deep read through the post), not the post'
 				);
 				assert.strictEqual(
-					comment.cell.moderation,
-					'approved',
-					'the comment policy (moderation_required: false) resolved from the space, not the post'
+					comment.cell.review_state,
+					'admitted',
+					'the comment policy (review_required: false) resolved from the space, not the post'
 				);
 			}
 		);
@@ -426,7 +430,7 @@ export const describe_cell_gated_create_cross_tests = (
 					);
 					assert.deepStrictEqual(read.cell.policy, TEST_SPACE_POLICY);
 
-					const opened = { post: { min_role: PARTICIPATION_ROLE, moderation_required: false } };
+					const opened = { post: { min_role: PARTICIPATION_ROLE, review_required: false } };
 					const set = expect_output(
 						await cross_rpc_call(
 							fixture.transport,
@@ -452,7 +456,7 @@ export const describe_cell_gated_create_cross_tests = (
 						),
 						CellCreateOutput
 					);
-					assert.strictEqual(post.cell.moderation, 'approved', 'the new policy governs');
+					assert.strictEqual(post.cell.review_state, 'admitted', 'the new policy governs');
 					assert.strictEqual(post.cell.policy, null, 'a contribution carries no policy');
 
 					const cleared = expect_output(
@@ -564,7 +568,7 @@ export const describe_cell_gated_create_cross_tests = (
 				async () => {
 					const fixture = await setup_test();
 					// A non-admin's root (a parentless non-`space` kind is open), its
-					// policy moderating posts.
+					// policy reviewing posts.
 					const owner = await fixture.create_account({ username: 'policy_owner' });
 					const owner_headers = owner.create_session_headers();
 					const root = expect_output(
@@ -593,7 +597,7 @@ export const describe_cell_gated_create_cross_tests = (
 						CellGrantCreateOutput
 					);
 					const editor_headers = editor.create_session_headers();
-					const opened = { post: { min_role: PARTICIPATION_ROLE, moderation_required: false } };
+					const opened = { post: { min_role: PARTICIPATION_ROLE, review_required: false } };
 					const refused = await cross_rpc_call(
 						fixture.transport,
 						rpc_path,
@@ -635,9 +639,9 @@ export const describe_cell_gated_create_cross_tests = (
 						CellCreateOutput
 					);
 					assert.strictEqual(
-						post.cell.moderation,
+						post.cell.review_state,
 						'pending',
-						"moderation follows the root's policy column, not its `data.policy`"
+						"review follows the root's policy column, not its `data.policy`"
 					);
 
 					// Someone who can't view a private root gets the mask.

@@ -30,6 +30,7 @@ import {
 import { ActingActor, bounded_string, Timestamp, Uuid } from '../primitive_schemas.ts';
 import type {} from '../id_access.ts';
 import { CellRelationListLimit } from './cell_relation_list_limit.ts';
+import { CellProposalJson } from './cell_proposal_schema.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 
 // -- Error reasons ----------------------------------------------------------
@@ -102,7 +103,17 @@ export const CellItemInsertInput = object({
 });
 export type CellItemInsertInput = Infer<typeof CellItemInsertInput>;
 
-export const CellItemInsertOutput = object({ item: ItemJson });
+/**
+ * Output for `cell_item_insert` — `item` when the write applied, `proposal`
+ * when it was staged for review instead (the parent is an admitted
+ * contribution the writer may not change unreviewed).
+ */
+export const CellItemInsertOutput = object({
+	item: meta(optional(ItemJson), { description: 'The item as written; absent when staged.' }),
+	proposal: meta(optional(CellProposalJson), {
+		description: 'The open proposal the write was staged in; absent when applied.'
+	})
+});
 export type CellItemInsertOutput = Infer<typeof CellItemInsertOutput>;
 
 // -- cell_item_move ---------------------------------------------------------
@@ -119,7 +130,17 @@ export const CellItemMoveInput = object({
 });
 export type CellItemMoveInput = Infer<typeof CellItemMoveInput>;
 
-export const CellItemMoveOutput = object({ item: ItemJson });
+/**
+ * Output for `cell_item_move` — `item` when the write applied, `proposal`
+ * when it was staged for review instead (the parent is an admitted
+ * contribution the writer may not change unreviewed).
+ */
+export const CellItemMoveOutput = object({
+	item: meta(optional(ItemJson), { description: 'The item as written; absent when staged.' }),
+	proposal: meta(optional(CellProposalJson), {
+		description: 'The open proposal the write was staged in; absent when applied.'
+	})
+});
 export type CellItemMoveOutput = Infer<typeof CellItemMoveOutput>;
 
 // -- cell_item_delete -------------------------------------------------------
@@ -132,9 +153,16 @@ export const CellItemDeleteInput = object({
 });
 export type CellItemDeleteInput = Infer<typeof CellItemDeleteInput>;
 
+/**
+ * Output for `cell_item_delete` — `deleted: false` and `proposal` when the
+ * write was staged for review instead of applied.
+ */
 export const CellItemDeleteOutput = object({
 	ok: literal(true),
-	deleted: boolean
+	deleted: boolean,
+	proposal: meta(optional(CellProposalJson), {
+		description: 'The open proposal the delete was staged in; absent when applied.'
+	})
 });
 export type CellItemDeleteOutput = Infer<typeof CellItemDeleteOutput>;
 

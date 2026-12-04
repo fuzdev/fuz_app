@@ -9,7 +9,7 @@
 import { describe, test, assert } from 'vitest';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
-import type { CellCreateAuthorizeInput } from '#lib/auth/cell_actions.ts';
+import type { CellContributionAuthorizeInput } from '#lib/auth/cell_contribution_authorize.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
 import { test_cell_gated_create_authorize } from '#lib/testing/cross_backend/test_cell_gated_create_authorize.ts';
@@ -22,7 +22,8 @@ const scoped_admin = () =>
 	create_test_context([{ role: ROLE_ADMIN, scope_kind: 'space', scope_id: CELL_ID }]);
 
 describe('test_cell_gated_create_authorize reads the global grant', () => {
-	const space_root: CellCreateAuthorizeInput = {
+	const space_root: CellContributionAuthorizeInput = {
+		op: 'create',
 		kind: 'space',
 		data: {},
 		parent_id: null,
@@ -55,13 +56,14 @@ describe('test_cell_gated_create_authorize reads the global grant', () => {
 			),
 			{
 				allow: true,
-				moderation_required: false
+				review_required: false
 			}
 		);
 	});
 
 	test('a min_role is satisfied only by the global grant', async () => {
-		const contribution: CellCreateAuthorizeInput = {
+		const contribution: CellContributionAuthorizeInput = {
+			op: 'create',
 			kind: 'post',
 			data: {},
 			parent_id: CELL_ID,
@@ -91,7 +93,7 @@ describe('test_cell_gated_create_authorize reads the global grant', () => {
 			),
 			{
 				allow: true,
-				moderation_required: false
+				review_required: false
 			}
 		);
 	});
@@ -100,13 +102,13 @@ describe('test_cell_gated_create_authorize reads the global grant', () => {
 		const { validate_policy } = test_cell_gated_create_authorize;
 		assert.ok(validate_policy);
 		validate_policy({});
-		validate_policy({ post: { min_role: 'participant', moderation_required: true }, react: {} });
+		validate_policy({ post: { min_role: 'participant', review_required: true }, react: {} });
 		for (const bad of [
 			{ post: true },
 			{ post: null },
 			{ post: [] },
 			{ post: { min_role: 1 } },
-			{ post: { moderation_required: 'yes' } },
+			{ post: { review_required: 'yes' } },
 			{ post: { other: true } }
 		]) {
 			assert.throws(() => validate_policy(bad), /invalid space policy/, JSON.stringify(bad));

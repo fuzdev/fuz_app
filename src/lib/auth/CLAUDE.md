@@ -192,7 +192,7 @@ The cell content primitive's wire schemas, RPC handlers, and authz live
 here; the schema and queries live in `db/` (`db/CLAUDE.md` §Cell layer). The
 handler semantics are `auth/cell_actions.ts`'s module TSDoc; the model for
 consumers is ../../../docs/usage.md §Cell data layer, and the security
-properties (moderation gates reads, root policy is manage-tier) are
+properties (review gates reads, root policy is manage-tier) are
 ../../../docs/security.md §Authorization.
 
 Rules a caller would miss:
@@ -202,13 +202,13 @@ Rules a caller would miss:
   throws and never rewrites.
 - **`kind` is not in `data`** — it is the top-level, write-once `cell.kind`
   column; a stray `kind` in `data` is refused (`ERROR_CELL_KIND_IN_DATA`).
-  `parent_id` / `root_id` / `moderation` are likewise top-level and never on
-  the update patch.
-- **Consumer callbacks only read.** `authorize_create`,
+  `parent_id` / `root_id` / `review_state` / `revision` are likewise
+  top-level and never on the update patch.
+- **Consumer callbacks only read.** `authorize_contribution`,
   `authorize_grant_create`, `authorize_grant_revoke` (and the offer
   `authorize`) take the request `ctx` last; `ctx.db` is the request
   transaction.
-- **A clone is no side door**: it runs `authorize_create` for every cell it
+- **A clone is no side door**: it runs `authorize_contribution` for every cell it
   writes as a parentless create.
 - **Every miss and denial on a gated read is a 404**, so a private cell's
   existence doesn't leak.
@@ -219,18 +219,47 @@ Rules a caller would miss:
   Occupancy alone is the editor's to see: `cell_item_delete` /
   `cell_field_delete` answer `deleted: true` on a hidden edge, and a hidden
   occupant still refuses `cell_item_position_taken`.
+- **An admitted contribution's content changes by review.** A content write
+  (`cell_update` with `data`, a field or item write on the cell) by a caller
+  `cell_edit_needs_review` gates — the authorizer's `op: 'edit'` verdict asks
+  for review or refuses, never for a global admin or the root's manager — is
+  staged on the caller's open `cell_proposal`, the content untouched (a
+  `visibility` in the same patch applies); the verb answers `{proposal}`.
+  The edit gate runs again on the locked row. An admit checks the author
+  still edits the cell (409 `cell_proposal_author_forbidden`), then replays
+  the ops as the author in one transaction (one revision bump), each
+  re-validated; a failing op rolls it all back (409
+  `cell_proposal_conflict`, its `op_index`). Every verdict is a
+  `cell_review_decision` row, and the outcome — the authorizer's
+  `review_outcome` or the latest verdict — counts only the decisions at the
+  target's current revision. Lock order: the cell row, then the proposal,
+  then relation rows.
+- **One review authority.** `cell_review`,
+  `cell_proposal_review`, the `decided_by` arm of `cell_review_list` and the
+  reviewer arm of `cell_audit_list` share `cell_review_authority`
+  (`cell_steward.ts`): managing the governing root reaches any contribution
+  under it, whatever its visibility. Reads keep the steward rule, and the
+  review verbs' outputs carry the cell only to a caller who views or
+  stewards it — a takedown leaves the cell rejected, which the steward rule
+  then reads, as any rejected contribution.
+  Reviewers stay pseudonymous: `decided_by` and a review row's `actor_id`
+  are null to anyone else, and a review-state write stamps no `updated_by`.
 
 Modules:
 
 - `auth/cell_data_schema.ts` — `CellData`, the base a per-kind schema spreads.
-- `auth/cell_action_specs.ts` — `CellJson`, `CellPolicy`, the generic verb specs (`cell_create / get / update / delete / list / clone / moderate / policy_set`), and `all_cell_action_specs`, which spreads the grant, field, item and audit registries in so codegen sees one cell namespace.
+- `auth/cell_action_specs.ts` — `CellJson`, `CellPolicy`, the generic verb specs (`cell_create / get / update / delete / list / clone / review / policy_set`), the proposal and review-record specs (`cell_proposal_list / withdraw / review`, `cell_review_list`), and `all_cell_action_specs`, which spreads the grant, field, item and audit registries in so codegen sees one cell namespace.
 - `auth/cell_grant_action_specs.ts` / `cell_field_action_specs.ts` / `cell_item_action_specs.ts` / `cell_audit_action_specs.ts` — the relation, ACL and audit-timeline specs.
-- `auth/cell_authorize.ts` — the pure view / edit / manage predicates. Manage (global admin or the `created_by` actor) is not a grant level and not delegable; "admin" is always the **global** grant. `can_steward_cell` is the separate moderator read.
-- `auth/cell_steward.ts` — `cell_steward_admits`; its module doc names where the steward arm applies and where it must not.
+- `auth/cell_authorize.ts` — the pure view / edit / manage predicates. Manage (global admin or the `created_by` actor) is not a grant level and not delegable; "admin" is always the **global** grant. `can_steward_cell` is the separate reviewer read.
+- `auth/cell_steward.ts` — `cell_steward_admits` (its module doc names where the steward arm applies and where it must not) and `cell_review_authority`, the one root-authority check the review verbs share.
+- `auth/cell_contribution_authorize.ts` — `CellContributionAuthorize` (the `authorize_contribution` seam: `authorize` on create and edit, `validate_policy`, the optional `review_outcome`), `cell_edit_needs_review`, `resolve_cell_review_outcome`.
+- `auth/cell_proposal_schema.ts` — the leaf wire schemas of the review record (`CellRevision`, `CellReviewVerdict`, `CellReviewReason`, `CellProposalJson`, `CellReviewDecisionJson`, `CELL_PROPOSAL_OPS_MAX`).
+- `auth/cell_proposal_staging.ts` — `prepare_cell_content_write` (lock, then stage-or-write), `stage_cell_proposal_op`, `bump_cell_revision`, and `apply_cell_proposal_ops`, the replay.
+- `auth/cell_proposal_actions.ts` — `create_cell_proposal_actions`, the `cell_proposal_list / withdraw / review` and `cell_review_list` handlers.
 - `auth/cell_relation_visibility.ts`, `auth/cell_relation_list_limit.ts` — strict relation-read visibility: every relation read drops edges whose far endpoint the caller can't view.
-- `auth/cell_actions.ts` — `create_cell_actions(deps, {roles})`, the CRUD, clone, moderate and policy handlers; `cell_delete` of a cell-backed scope tears it down.
+- `auth/cell_actions.ts` — `create_cell_actions(deps, {roles})`, the CRUD, clone, review and policy handlers; `cell_delete` of a cell-backed scope tears it down.
 - `auth/cell_action_helpers.ts` — the shared load-and-404-mask gates and `emit_cell_audit`; twins of the Rust `fuz_cell_actions` helpers.
-- `auth/cell_ref_admission.ts` — `require_new_refs_held`: a write by anyone but a global admin introducing a fact ref its actor holds no `fact_holder` row for is 403 `forbidden`, reason `cell_ref_not_held`. Twin of the Rust `cell_ref_admission`.
+- `auth/cell_ref_admission.ts` — `require_new_refs_held` (and `require_new_refs_held_by_actor`, which a proposal's replay runs on its author's holdings): a write by anyone but a global admin introducing a fact ref its actor holds no `fact_holder` row for is 403 `forbidden`, reason `cell_ref_not_held`. Twin of the Rust `cell_ref_admission`.
 - `auth/cell_grant_actions.ts` / `cell_field_actions.ts` / `cell_item_actions.ts` / `cell_audit_actions.ts` — the relation, ACL and audit handlers.
 - `auth/all_cell_actions.ts` — `create_all_cell_actions(deps, {roles})`, the handler twin of `all_cell_action_specs`. Reach for it whenever a backend mounts the full cell layer, so an HTTP-RPC mount and a WS mount can't diverge.
 - `auth/cell_audit_events.ts` (and the `cell_*_audit_metadata.ts` modules) — `cell_audit_events`, the cell event types' metadata map; consumers spread it into `extra_events`. The cell events are consumer-registered extras, not builtins (§Audit event extensibility).

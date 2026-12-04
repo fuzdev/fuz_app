@@ -56,8 +56,12 @@ export const ActionMethod = one_of([
 	'cell_delete',
 	'cell_list',
 	'cell_clone',
-	'cell_moderate',
+	'cell_review',
 	'cell_policy_set',
+	'cell_proposal_list',
+	'cell_proposal_withdraw',
+	'cell_proposal_review',
+	'cell_review_list',
 	'cell_grant_create',
 	'cell_grant_revoke',
 	'cell_grant_list',
@@ -121,8 +125,12 @@ export const RequestResponseActionMethod = one_of([
 	'cell_delete',
 	'cell_list',
 	'cell_clone',
-	'cell_moderate',
+	'cell_review',
 	'cell_policy_set',
+	'cell_proposal_list',
+	'cell_proposal_withdraw',
+	'cell_proposal_review',
+	'cell_review_list',
 	'cell_grant_create',
 	'cell_grant_revoke',
 	'cell_grant_list',
@@ -200,8 +208,12 @@ export const FrontendActionMethod = one_of([
 	'cell_delete',
 	'cell_list',
 	'cell_clone',
-	'cell_moderate',
+	'cell_review',
 	'cell_policy_set',
+	'cell_proposal_list',
+	'cell_proposal_withdraw',
+	'cell_proposal_review',
+	'cell_review_list',
 	'cell_grant_create',
 	'cell_grant_revoke',
 	'cell_grant_list',
@@ -265,8 +277,12 @@ export const BackendActionMethod = one_of([
 	'cell_delete',
 	'cell_list',
 	'cell_clone',
-	'cell_moderate',
+	'cell_review',
 	'cell_policy_set',
+	'cell_proposal_list',
+	'cell_proposal_withdraw',
+	'cell_proposal_review',
+	'cell_review_list',
 	'cell_grant_create',
 	'cell_grant_revoke',
 	'cell_grant_list',
@@ -336,8 +352,12 @@ export const BackendRequestResponseMethod = one_of([
 	'cell_delete',
 	'cell_list',
 	'cell_clone',
-	'cell_moderate',
+	'cell_review',
 	'cell_policy_set',
+	'cell_proposal_list',
+	'cell_proposal_withdraw',
+	'cell_proposal_review',
+	'cell_review_list',
 	'cell_grant_create',
 	'cell_grant_revoke',
 	'cell_grant_list',
@@ -404,8 +424,12 @@ export const ActionMethod = one_of([
 	'cell_delete',
 	'cell_list',
 	'cell_clone',
-	'cell_moderate',
+	'cell_review',
 	'cell_policy_set',
+	'cell_proposal_list',
+	'cell_proposal_withdraw',
+	'cell_proposal_review',
+	'cell_review_list',
 	'cell_grant_create',
 	'cell_grant_revoke',
 	'cell_grant_list',
@@ -472,8 +496,12 @@ export const RequestResponseActionMethod = one_of([
 	'cell_delete',
 	'cell_list',
 	'cell_clone',
-	'cell_moderate',
+	'cell_review',
 	'cell_policy_set',
+	'cell_proposal_list',
+	'cell_proposal_withdraw',
+	'cell_proposal_review',
+	'cell_review_list',
 	'cell_grant_create',
 	'cell_grant_revoke',
 	'cell_grant_list',
@@ -554,8 +582,12 @@ export const FrontendActionMethod = one_of([
 	'cell_delete',
 	'cell_list',
 	'cell_clone',
-	'cell_moderate',
+	'cell_review',
 	'cell_policy_set',
+	'cell_proposal_list',
+	'cell_proposal_withdraw',
+	'cell_proposal_review',
+	'cell_review_list',
 	'cell_grant_create',
 	'cell_grant_revoke',
 	'cell_grant_list',
@@ -622,8 +654,12 @@ export const BackendActionMethod = one_of([
 	'cell_delete',
 	'cell_list',
 	'cell_clone',
-	'cell_moderate',
+	'cell_review',
 	'cell_policy_set',
+	'cell_proposal_list',
+	'cell_proposal_withdraw',
+	'cell_proposal_review',
+	'cell_review_list',
 	'cell_grant_create',
 	'cell_grant_revoke',
 	'cell_grant_list',
@@ -697,8 +733,12 @@ export const BackendRequestResponseMethod = one_of([
 	'cell_delete',
 	'cell_list',
 	'cell_clone',
-	'cell_moderate',
+	'cell_review',
 	'cell_policy_set',
+	'cell_proposal_list',
+	'cell_proposal_withdraw',
+	'cell_proposal_review',
+	'cell_review_list',
 	'cell_grant_create',
 	'cell_grant_revoke',
 	'cell_grant_list',
@@ -768,8 +808,12 @@ export const ActionSpecs: ActionSpecs = {
 	cell_delete: specs.cell_delete_action_spec,
 	cell_list: specs.cell_list_action_spec,
 	cell_clone: specs.cell_clone_action_spec,
-	cell_moderate: specs.cell_moderate_action_spec,
+	cell_review: specs.cell_review_action_spec,
 	cell_policy_set: specs.cell_policy_set_action_spec,
+	cell_proposal_list: specs.cell_proposal_list_action_spec,
+	cell_proposal_withdraw: specs.cell_proposal_withdraw_action_spec,
+	cell_proposal_review: specs.cell_proposal_review_action_spec,
+	cell_review_list: specs.cell_review_list_action_spec,
 	cell_grant_create: specs.cell_grant_create_action_spec,
 	cell_grant_revoke: specs.cell_grant_revoke_action_spec,
 	cell_grant_list: specs.cell_grant_list_action_spec,
@@ -828,8 +872,12 @@ export type ActionSpecs = {
 	readonly cell_delete: typeof specs.cell_delete_action_spec;
 	readonly cell_list: typeof specs.cell_list_action_spec;
 	readonly cell_clone: typeof specs.cell_clone_action_spec;
-	readonly cell_moderate: typeof specs.cell_moderate_action_spec;
+	readonly cell_review: typeof specs.cell_review_action_spec;
 	readonly cell_policy_set: typeof specs.cell_policy_set_action_spec;
+	readonly cell_proposal_list: typeof specs.cell_proposal_list_action_spec;
+	readonly cell_proposal_withdraw: typeof specs.cell_proposal_withdraw_action_spec;
+	readonly cell_proposal_review: typeof specs.cell_proposal_review_action_spec;
+	readonly cell_review_list: typeof specs.cell_review_list_action_spec;
 	readonly cell_grant_create: typeof specs.cell_grant_create_action_spec;
 	readonly cell_grant_revoke: typeof specs.cell_grant_revoke_action_spec;
 	readonly cell_grant_list: typeof specs.cell_grant_list_action_spec;
@@ -895,8 +943,12 @@ export interface ActionInputs {
 	cell_delete: Infer<typeof specs.cell_delete_action_spec.input>;
 	cell_list: Infer<typeof specs.cell_list_action_spec.input>;
 	cell_clone: Infer<typeof specs.cell_clone_action_spec.input>;
-	cell_moderate: Infer<typeof specs.cell_moderate_action_spec.input>;
+	cell_review: Infer<typeof specs.cell_review_action_spec.input>;
 	cell_policy_set: Infer<typeof specs.cell_policy_set_action_spec.input>;
+	cell_proposal_list: Infer<typeof specs.cell_proposal_list_action_spec.input>;
+	cell_proposal_withdraw: Infer<typeof specs.cell_proposal_withdraw_action_spec.input>;
+	cell_proposal_review: Infer<typeof specs.cell_proposal_review_action_spec.input>;
+	cell_review_list: Infer<typeof specs.cell_review_list_action_spec.input>;
 	cell_grant_create: Infer<typeof specs.cell_grant_create_action_spec.input>;
 	cell_grant_revoke: Infer<typeof specs.cell_grant_revoke_action_spec.input>;
 	cell_grant_list: Infer<typeof specs.cell_grant_list_action_spec.input>;
@@ -960,8 +1012,12 @@ export interface ActionCallInputs {
 	cell_delete: InferInput<typeof specs.cell_delete_action_spec.input>;
 	cell_list: InferInput<typeof specs.cell_list_action_spec.input>;
 	cell_clone: InferInput<typeof specs.cell_clone_action_spec.input>;
-	cell_moderate: InferInput<typeof specs.cell_moderate_action_spec.input>;
+	cell_review: InferInput<typeof specs.cell_review_action_spec.input>;
 	cell_policy_set: InferInput<typeof specs.cell_policy_set_action_spec.input>;
+	cell_proposal_list: InferInput<typeof specs.cell_proposal_list_action_spec.input>;
+	cell_proposal_withdraw: InferInput<typeof specs.cell_proposal_withdraw_action_spec.input>;
+	cell_proposal_review: InferInput<typeof specs.cell_proposal_review_action_spec.input>;
+	cell_review_list: InferInput<typeof specs.cell_review_list_action_spec.input>;
 	cell_grant_create: InferInput<typeof specs.cell_grant_create_action_spec.input>;
 	cell_grant_revoke: InferInput<typeof specs.cell_grant_revoke_action_spec.input>;
 	cell_grant_list: InferInput<typeof specs.cell_grant_list_action_spec.input>;
@@ -1025,8 +1081,12 @@ export interface ActionOutputs {
 	cell_delete: Infer<typeof specs.cell_delete_action_spec.output>;
 	cell_list: Infer<typeof specs.cell_list_action_spec.output>;
 	cell_clone: Infer<typeof specs.cell_clone_action_spec.output>;
-	cell_moderate: Infer<typeof specs.cell_moderate_action_spec.output>;
+	cell_review: Infer<typeof specs.cell_review_action_spec.output>;
 	cell_policy_set: Infer<typeof specs.cell_policy_set_action_spec.output>;
+	cell_proposal_list: Infer<typeof specs.cell_proposal_list_action_spec.output>;
+	cell_proposal_withdraw: Infer<typeof specs.cell_proposal_withdraw_action_spec.output>;
+	cell_proposal_review: Infer<typeof specs.cell_proposal_review_action_spec.output>;
+	cell_review_list: Infer<typeof specs.cell_review_list_action_spec.output>;
 	cell_grant_create: Infer<typeof specs.cell_grant_create_action_spec.output>;
 	cell_grant_revoke: Infer<typeof specs.cell_grant_revoke_action_spec.output>;
 	cell_grant_list: Infer<typeof specs.cell_grant_list_action_spec.output>;
@@ -1090,8 +1150,12 @@ export interface ActionInputs {
 	cell_delete: Infer<typeof specs.cell_delete_action_spec.input>;
 	cell_list: Infer<typeof specs.cell_list_action_spec.input>;
 	cell_clone: Infer<typeof specs.cell_clone_action_spec.input>;
-	cell_moderate: Infer<typeof specs.cell_moderate_action_spec.input>;
+	cell_review: Infer<typeof specs.cell_review_action_spec.input>;
 	cell_policy_set: Infer<typeof specs.cell_policy_set_action_spec.input>;
+	cell_proposal_list: Infer<typeof specs.cell_proposal_list_action_spec.input>;
+	cell_proposal_withdraw: Infer<typeof specs.cell_proposal_withdraw_action_spec.input>;
+	cell_proposal_review: Infer<typeof specs.cell_proposal_review_action_spec.input>;
+	cell_review_list: Infer<typeof specs.cell_review_list_action_spec.input>;
 	cell_grant_create: Infer<typeof specs.cell_grant_create_action_spec.input>;
 	cell_grant_revoke: Infer<typeof specs.cell_grant_revoke_action_spec.input>;
 	cell_grant_list: Infer<typeof specs.cell_grant_list_action_spec.input>;
@@ -1158,8 +1222,12 @@ export interface ActionCallInputs {
 	cell_delete: InferInput<typeof specs.cell_delete_action_spec.input>;
 	cell_list: InferInput<typeof specs.cell_list_action_spec.input>;
 	cell_clone: InferInput<typeof specs.cell_clone_action_spec.input>;
-	cell_moderate: InferInput<typeof specs.cell_moderate_action_spec.input>;
+	cell_review: InferInput<typeof specs.cell_review_action_spec.input>;
 	cell_policy_set: InferInput<typeof specs.cell_policy_set_action_spec.input>;
+	cell_proposal_list: InferInput<typeof specs.cell_proposal_list_action_spec.input>;
+	cell_proposal_withdraw: InferInput<typeof specs.cell_proposal_withdraw_action_spec.input>;
+	cell_proposal_review: InferInput<typeof specs.cell_proposal_review_action_spec.input>;
+	cell_review_list: InferInput<typeof specs.cell_review_list_action_spec.input>;
 	cell_grant_create: InferInput<typeof specs.cell_grant_create_action_spec.input>;
 	cell_grant_revoke: InferInput<typeof specs.cell_grant_revoke_action_spec.input>;
 	cell_grant_list: InferInput<typeof specs.cell_grant_list_action_spec.input>;
@@ -1226,8 +1294,12 @@ export interface ActionOutputs {
 	cell_delete: Infer<typeof specs.cell_delete_action_spec.output>;
 	cell_list: Infer<typeof specs.cell_list_action_spec.output>;
 	cell_clone: Infer<typeof specs.cell_clone_action_spec.output>;
-	cell_moderate: Infer<typeof specs.cell_moderate_action_spec.output>;
+	cell_review: Infer<typeof specs.cell_review_action_spec.output>;
 	cell_policy_set: Infer<typeof specs.cell_policy_set_action_spec.output>;
+	cell_proposal_list: Infer<typeof specs.cell_proposal_list_action_spec.output>;
+	cell_proposal_withdraw: Infer<typeof specs.cell_proposal_withdraw_action_spec.output>;
+	cell_proposal_review: Infer<typeof specs.cell_proposal_review_action_spec.output>;
+	cell_review_list: Infer<typeof specs.cell_review_list_action_spec.output>;
 	cell_grant_create: Infer<typeof specs.cell_grant_create_action_spec.output>;
 	cell_grant_revoke: Infer<typeof specs.cell_grant_revoke_action_spec.output>;
 	cell_grant_list: Infer<typeof specs.cell_grant_list_action_spec.output>;
@@ -1295,8 +1367,12 @@ export interface ActionEventDatas {
 	cell_delete: ActionEventRequestResponseData<'cell_delete', ActionInputs['cell_delete'], ActionOutputs['cell_delete']>;
 	cell_list: ActionEventRequestResponseData<'cell_list', ActionInputs['cell_list'], ActionOutputs['cell_list']>;
 	cell_clone: ActionEventRequestResponseData<'cell_clone', ActionInputs['cell_clone'], ActionOutputs['cell_clone']>;
-	cell_moderate: ActionEventRequestResponseData<'cell_moderate', ActionInputs['cell_moderate'], ActionOutputs['cell_moderate']>;
+	cell_review: ActionEventRequestResponseData<'cell_review', ActionInputs['cell_review'], ActionOutputs['cell_review']>;
 	cell_policy_set: ActionEventRequestResponseData<'cell_policy_set', ActionInputs['cell_policy_set'], ActionOutputs['cell_policy_set']>;
+	cell_proposal_list: ActionEventRequestResponseData<'cell_proposal_list', ActionInputs['cell_proposal_list'], ActionOutputs['cell_proposal_list']>;
+	cell_proposal_withdraw: ActionEventRequestResponseData<'cell_proposal_withdraw', ActionInputs['cell_proposal_withdraw'], ActionOutputs['cell_proposal_withdraw']>;
+	cell_proposal_review: ActionEventRequestResponseData<'cell_proposal_review', ActionInputs['cell_proposal_review'], ActionOutputs['cell_proposal_review']>;
+	cell_review_list: ActionEventRequestResponseData<'cell_review_list', ActionInputs['cell_review_list'], ActionOutputs['cell_review_list']>;
 	cell_grant_create: ActionEventRequestResponseData<'cell_grant_create', ActionInputs['cell_grant_create'], ActionOutputs['cell_grant_create']>;
 	cell_grant_revoke: ActionEventRequestResponseData<'cell_grant_revoke', ActionInputs['cell_grant_revoke'], ActionOutputs['cell_grant_revoke']>;
 	cell_grant_list: ActionEventRequestResponseData<'cell_grant_list', ActionInputs['cell_grant_list'], ActionOutputs['cell_grant_list']>;
@@ -1364,8 +1440,12 @@ export interface FrontendActionsApi {
 	cell_delete: (input: ActionCallInputs['cell_delete'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_delete']}, {error: JsonrpcErrorObject}>>;
 	cell_list: (input?: ActionCallInputs['cell_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_list']}, {error: JsonrpcErrorObject}>>;
 	cell_clone: (input: ActionCallInputs['cell_clone'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_clone']}, {error: JsonrpcErrorObject}>>;
-	cell_moderate: (input: ActionCallInputs['cell_moderate'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_moderate']}, {error: JsonrpcErrorObject}>>;
+	cell_review: (input: ActionCallInputs['cell_review'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_review']}, {error: JsonrpcErrorObject}>>;
 	cell_policy_set: (input: ActionCallInputs['cell_policy_set'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_policy_set']}, {error: JsonrpcErrorObject}>>;
+	cell_proposal_list: (input?: ActionCallInputs['cell_proposal_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_proposal_list']}, {error: JsonrpcErrorObject}>>;
+	cell_proposal_withdraw: (input: ActionCallInputs['cell_proposal_withdraw'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_proposal_withdraw']}, {error: JsonrpcErrorObject}>>;
+	cell_proposal_review: (input: ActionCallInputs['cell_proposal_review'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_proposal_review']}, {error: JsonrpcErrorObject}>>;
+	cell_review_list: (input: ActionCallInputs['cell_review_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_review_list']}, {error: JsonrpcErrorObject}>>;
 	cell_grant_create: (input: ActionCallInputs['cell_grant_create'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_create']}, {error: JsonrpcErrorObject}>>;
 	cell_grant_revoke: (input: ActionCallInputs['cell_grant_revoke'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_revoke']}, {error: JsonrpcErrorObject}>>;
 	cell_grant_list: (input: ActionCallInputs['cell_grant_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_list']}, {error: JsonrpcErrorObject}>>;
@@ -1433,8 +1513,12 @@ export interface FrontendActionsApi {
 	cell_delete: (input: ActionCallInputs['cell_delete'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_delete']}, {error: JsonrpcErrorObject}>>;
 	cell_list: (input?: ActionCallInputs['cell_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_list']}, {error: JsonrpcErrorObject}>>;
 	cell_clone: (input: ActionCallInputs['cell_clone'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_clone']}, {error: JsonrpcErrorObject}>>;
-	cell_moderate: (input: ActionCallInputs['cell_moderate'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_moderate']}, {error: JsonrpcErrorObject}>>;
+	cell_review: (input: ActionCallInputs['cell_review'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_review']}, {error: JsonrpcErrorObject}>>;
 	cell_policy_set: (input: ActionCallInputs['cell_policy_set'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_policy_set']}, {error: JsonrpcErrorObject}>>;
+	cell_proposal_list: (input?: ActionCallInputs['cell_proposal_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_proposal_list']}, {error: JsonrpcErrorObject}>>;
+	cell_proposal_withdraw: (input: ActionCallInputs['cell_proposal_withdraw'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_proposal_withdraw']}, {error: JsonrpcErrorObject}>>;
+	cell_proposal_review: (input: ActionCallInputs['cell_proposal_review'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_proposal_review']}, {error: JsonrpcErrorObject}>>;
+	cell_review_list: (input: ActionCallInputs['cell_review_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_review_list']}, {error: JsonrpcErrorObject}>>;
 	cell_grant_create: (input: ActionCallInputs['cell_grant_create'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_create']}, {error: JsonrpcErrorObject}>>;
 	cell_grant_revoke: (input: ActionCallInputs['cell_grant_revoke'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_revoke']}, {error: JsonrpcErrorObject}>>;
 	cell_grant_list: (input: ActionCallInputs['cell_grant_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_list']}, {error: JsonrpcErrorObject}>>;
@@ -2011,18 +2095,18 @@ export interface FrontendActionHandlers {
 			action_event: TypedActionEvent<'cell_clone', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	cell_moderate?: {
+	cell_review?: {
 		send_request?: (
-			action_event: TypedActionEvent<'cell_moderate', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'cell_review', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'cell_moderate', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'cell_review', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'cell_moderate', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'cell_review', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'cell_moderate', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'cell_review', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
 	cell_policy_set?: {
@@ -2037,6 +2121,62 @@ export interface FrontendActionHandlers {
 		) => void | Promise<void>;
 		receive_error?: (
 			action_event: TypedActionEvent<'cell_policy_set', 'receive_error', 'handling'>
+		) => void | Promise<void>;
+	};
+	cell_proposal_list?: {
+		send_request?: (
+			action_event: TypedActionEvent<'cell_proposal_list', 'send_request', 'handling'>
+		) => void | Promise<void>;
+		receive_response?: (
+			action_event: TypedActionEvent<'cell_proposal_list', 'receive_response', 'handling'>
+		) => void | Promise<void>;
+		send_error?: (
+			action_event: TypedActionEvent<'cell_proposal_list', 'send_error', 'handling'>
+		) => void | Promise<void>;
+		receive_error?: (
+			action_event: TypedActionEvent<'cell_proposal_list', 'receive_error', 'handling'>
+		) => void | Promise<void>;
+	};
+	cell_proposal_withdraw?: {
+		send_request?: (
+			action_event: TypedActionEvent<'cell_proposal_withdraw', 'send_request', 'handling'>
+		) => void | Promise<void>;
+		receive_response?: (
+			action_event: TypedActionEvent<'cell_proposal_withdraw', 'receive_response', 'handling'>
+		) => void | Promise<void>;
+		send_error?: (
+			action_event: TypedActionEvent<'cell_proposal_withdraw', 'send_error', 'handling'>
+		) => void | Promise<void>;
+		receive_error?: (
+			action_event: TypedActionEvent<'cell_proposal_withdraw', 'receive_error', 'handling'>
+		) => void | Promise<void>;
+	};
+	cell_proposal_review?: {
+		send_request?: (
+			action_event: TypedActionEvent<'cell_proposal_review', 'send_request', 'handling'>
+		) => void | Promise<void>;
+		receive_response?: (
+			action_event: TypedActionEvent<'cell_proposal_review', 'receive_response', 'handling'>
+		) => void | Promise<void>;
+		send_error?: (
+			action_event: TypedActionEvent<'cell_proposal_review', 'send_error', 'handling'>
+		) => void | Promise<void>;
+		receive_error?: (
+			action_event: TypedActionEvent<'cell_proposal_review', 'receive_error', 'handling'>
+		) => void | Promise<void>;
+	};
+	cell_review_list?: {
+		send_request?: (
+			action_event: TypedActionEvent<'cell_review_list', 'send_request', 'handling'>
+		) => void | Promise<void>;
+		receive_response?: (
+			action_event: TypedActionEvent<'cell_review_list', 'receive_response', 'handling'>
+		) => void | Promise<void>;
+		send_error?: (
+			action_event: TypedActionEvent<'cell_review_list', 'send_error', 'handling'>
+		) => void | Promise<void>;
+		receive_error?: (
+			action_event: TypedActionEvent<'cell_review_list', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
 	cell_grant_create?: {
@@ -2313,8 +2453,12 @@ export const ActionSpecs: ActionSpecs = {
 	cell_delete: fixture_specs.cell_delete_action_spec,
 	cell_list: fixture_specs.cell_list_action_spec,
 	cell_clone: fixture_specs.cell_clone_action_spec,
-	cell_moderate: fixture_specs.cell_moderate_action_spec,
+	cell_review: fixture_specs.cell_review_action_spec,
 	cell_policy_set: fixture_specs.cell_policy_set_action_spec,
+	cell_proposal_list: fixture_specs.cell_proposal_list_action_spec,
+	cell_proposal_withdraw: fixture_specs.cell_proposal_withdraw_action_spec,
+	cell_proposal_review: fixture_specs.cell_proposal_review_action_spec,
+	cell_review_list: fixture_specs.cell_review_list_action_spec,
 	cell_grant_create: fixture_specs.cell_grant_create_action_spec,
 	cell_grant_revoke: fixture_specs.cell_grant_revoke_action_spec,
 	cell_grant_list: fixture_specs.cell_grant_list_action_spec,
@@ -2373,8 +2517,12 @@ export type ActionSpecs = {
 	readonly cell_delete: typeof fixture_specs.cell_delete_action_spec;
 	readonly cell_list: typeof fixture_specs.cell_list_action_spec;
 	readonly cell_clone: typeof fixture_specs.cell_clone_action_spec;
-	readonly cell_moderate: typeof fixture_specs.cell_moderate_action_spec;
+	readonly cell_review: typeof fixture_specs.cell_review_action_spec;
 	readonly cell_policy_set: typeof fixture_specs.cell_policy_set_action_spec;
+	readonly cell_proposal_list: typeof fixture_specs.cell_proposal_list_action_spec;
+	readonly cell_proposal_withdraw: typeof fixture_specs.cell_proposal_withdraw_action_spec;
+	readonly cell_proposal_review: typeof fixture_specs.cell_proposal_review_action_spec;
+	readonly cell_review_list: typeof fixture_specs.cell_review_list_action_spec;
 	readonly cell_grant_create: typeof fixture_specs.cell_grant_create_action_spec;
 	readonly cell_grant_revoke: typeof fixture_specs.cell_grant_revoke_action_spec;
 	readonly cell_grant_list: typeof fixture_specs.cell_grant_list_action_spec;
@@ -2440,8 +2588,12 @@ export interface ActionInputs {
 	cell_delete: Infer<typeof fixture_specs.cell_delete_action_spec.input>;
 	cell_list: Infer<typeof fixture_specs.cell_list_action_spec.input>;
 	cell_clone: Infer<typeof fixture_specs.cell_clone_action_spec.input>;
-	cell_moderate: Infer<typeof fixture_specs.cell_moderate_action_spec.input>;
+	cell_review: Infer<typeof fixture_specs.cell_review_action_spec.input>;
 	cell_policy_set: Infer<typeof fixture_specs.cell_policy_set_action_spec.input>;
+	cell_proposal_list: Infer<typeof fixture_specs.cell_proposal_list_action_spec.input>;
+	cell_proposal_withdraw: Infer<typeof fixture_specs.cell_proposal_withdraw_action_spec.input>;
+	cell_proposal_review: Infer<typeof fixture_specs.cell_proposal_review_action_spec.input>;
+	cell_review_list: Infer<typeof fixture_specs.cell_review_list_action_spec.input>;
 	cell_grant_create: Infer<typeof fixture_specs.cell_grant_create_action_spec.input>;
 	cell_grant_revoke: Infer<typeof fixture_specs.cell_grant_revoke_action_spec.input>;
 	cell_grant_list: Infer<typeof fixture_specs.cell_grant_list_action_spec.input>;
@@ -2505,8 +2657,12 @@ export interface ActionCallInputs {
 	cell_delete: InferInput<typeof fixture_specs.cell_delete_action_spec.input>;
 	cell_list: InferInput<typeof fixture_specs.cell_list_action_spec.input>;
 	cell_clone: InferInput<typeof fixture_specs.cell_clone_action_spec.input>;
-	cell_moderate: InferInput<typeof fixture_specs.cell_moderate_action_spec.input>;
+	cell_review: InferInput<typeof fixture_specs.cell_review_action_spec.input>;
 	cell_policy_set: InferInput<typeof fixture_specs.cell_policy_set_action_spec.input>;
+	cell_proposal_list: InferInput<typeof fixture_specs.cell_proposal_list_action_spec.input>;
+	cell_proposal_withdraw: InferInput<typeof fixture_specs.cell_proposal_withdraw_action_spec.input>;
+	cell_proposal_review: InferInput<typeof fixture_specs.cell_proposal_review_action_spec.input>;
+	cell_review_list: InferInput<typeof fixture_specs.cell_review_list_action_spec.input>;
 	cell_grant_create: InferInput<typeof fixture_specs.cell_grant_create_action_spec.input>;
 	cell_grant_revoke: InferInput<typeof fixture_specs.cell_grant_revoke_action_spec.input>;
 	cell_grant_list: InferInput<typeof fixture_specs.cell_grant_list_action_spec.input>;
@@ -2570,8 +2726,12 @@ export interface ActionOutputs {
 	cell_delete: Infer<typeof fixture_specs.cell_delete_action_spec.output>;
 	cell_list: Infer<typeof fixture_specs.cell_list_action_spec.output>;
 	cell_clone: Infer<typeof fixture_specs.cell_clone_action_spec.output>;
-	cell_moderate: Infer<typeof fixture_specs.cell_moderate_action_spec.output>;
+	cell_review: Infer<typeof fixture_specs.cell_review_action_spec.output>;
 	cell_policy_set: Infer<typeof fixture_specs.cell_policy_set_action_spec.output>;
+	cell_proposal_list: Infer<typeof fixture_specs.cell_proposal_list_action_spec.output>;
+	cell_proposal_withdraw: Infer<typeof fixture_specs.cell_proposal_withdraw_action_spec.output>;
+	cell_proposal_review: Infer<typeof fixture_specs.cell_proposal_review_action_spec.output>;
+	cell_review_list: Infer<typeof fixture_specs.cell_review_list_action_spec.output>;
 	cell_grant_create: Infer<typeof fixture_specs.cell_grant_create_action_spec.output>;
 	cell_grant_revoke: Infer<typeof fixture_specs.cell_grant_revoke_action_spec.output>;
 	cell_grant_list: Infer<typeof fixture_specs.cell_grant_list_action_spec.output>;

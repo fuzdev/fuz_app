@@ -1,15 +1,16 @@
 /**
- * How `cell.moderation` gates the `query_cell_list` read arms — the SQL twin
- * of `can_view_cell`'s moderation rule.
+ * How `cell.review_state` gates the `query_cell_list` read arms — the SQL twin
+ * of `can_view_cell`'s review rule.
  *
  * A cell's effective audience is its visibility or grants **and** its
- * moderation admission (unmoderated or `'approved'`): the public and grant
- * arms of the general predicate and the `shared_with` semi-join require it,
- * the owner and admin arms don't. The general predicate's steward arm (the
+ * review admission (unreviewed or `'admitted'`): the public and viewer
+ * grant arms of the general predicate and the `shared_with` semi-join require
+ * it, an `editor` grant admits a pending contribution too (editor admission),
+ * and the owner and admin arms don't. The general predicate's steward arm (the
  * SQL twin of `can_steward_cell`) admits the owner of a live governing root to
- * the pending and rejected contributions under it — the moderation queue — and
+ * the pending and rejected contributions under it — the review queue — and
  * the `shared_with` semi-join has no steward arm. Twin of the Rust
- * `fuz_cell/tests/cell_moderation_reads.rs`.
+ * `fuz_cell/tests/cell_review_reads.rs`.
  *
  * @module
  */
@@ -25,9 +26,10 @@ import {
 import { query_cell_grant_create } from '#lib/db/cell_grant_queries.ts';
 import { CELL_VIEWER_UNRESTRICTED, type CellViewer } from '#lib/db/cell_view_sql.ts';
 import {
-	cell_moderation_admits_audience,
-	cell_moderation_is_stewardable
-} from '#lib/db/cell_moderation.ts';
+	cell_review_admits_audience,
+	cell_review_admits_editor,
+	cell_review_is_stewardable
+} from '#lib/db/cell_review.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import type { CellVisibility } from '#lib/auth/cell_action_specs.ts';
 import type { QueryDeps } from '#lib/db/query_deps.ts';
@@ -35,8 +37,9 @@ import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { describe_db } from '../cell_db_fixture.ts';
 
-/** Unmoderated, the three literals, and a marker no rule names. */
-const MODERATIONS: Array<string | null> = [null, 'approved', 'pending', 'rejected', 'unknown'];
+/** Unreviewed, the three literals, and a marker no rule names. */
+/** Every marker the column admits (`cell_review_state_known`). */
+const REVIEW_STATES: Array<string | null> = [null, 'admitted', 'pending', 'rejected'];
 
 const ROLE = 'member';
 
@@ -51,26 +54,28 @@ const seed_actor = async (deps: QueryDeps, username: string): Promise<Uuid> =>
 const list_ids = async (deps: QueryDeps, params: CellListParams): Promise<Set<Uuid>> =>
 	new Set((await query_cell_list(deps, { limit: 500, ...params })).map((c) => c.id));
 
-interface ModerationCells {
-	moderation: string | null;
+interface ReviewStateCells {
+	review_state: string | null;
 	public_id: Uuid;
 	actor_granted_id: Uuid;
 	role_granted_id: Uuid;
+	actor_editor_id: Uuid;
+	role_editor_id: Uuid;
 }
 
 const seed_cells = async (
 	deps: QueryDeps,
 	owner: Uuid,
 	holder: Uuid,
-	moderation: string | null
-): Promise<ModerationCells> => {
+	review_state: string | null
+): Promise<ReviewStateCells> => {
 	const create = async (visibility: CellVisibility) =>
 		(
 			await query_cell_create(deps, {
 				data: {},
 				kind: 'post',
 				visibility,
-				moderation,
+				review_state,
 				created_by: owner
 			})
 		).id;
@@ -89,19 +94,40 @@ const seed_cells = async (
 		principal: { kind: 'role', role: ROLE, scope_id: null },
 		granted_by: owner
 	});
-	return { moderation, public_id, actor_granted_id, role_granted_id };
+	const actor_editor_id = await create('private');
+	const role_editor_id = await create('private');
+	await query_cell_grant_create(deps, {
+		cell_id: actor_editor_id,
+		level: 'editor',
+		principal: { kind: 'actor', actor_id: holder },
+		granted_by: owner
+	});
+	await query_cell_grant_create(deps, {
+		cell_id: role_editor_id,
+		level: 'editor',
+		principal: { kind: 'role', role: ROLE, scope_id: null },
+		granted_by: owner
+	});
+	return {
+		review_state,
+		public_id,
+		actor_granted_id,
+		role_granted_id,
+		actor_editor_id,
+		role_editor_id
+	};
 };
 
-describe_db('query_cell_list moderation gating', (get_db) => {
-	test('the public and grant arms require moderation admission; owner and admin do not', async () => {
+describe_db('query_cell_list review_state gating', (get_db) => {
+	test('the public and grant arms require review_state admission; owner and admin do not', async () => {
 		const deps = { db: get_db() };
 		const owner = await seed_actor(deps, 'mod_owner');
 		const stranger = await seed_actor(deps, 'mod_stranger');
 		const holder = await seed_actor(deps, 'mod_holder');
 		const role_holder = await seed_actor(deps, 'mod_role_holder');
-		const all: Array<ModerationCells> = [];
-		for (const moderation of MODERATIONS) {
-			all.push(await seed_cells(deps, owner, holder, moderation));
+		const all: Array<ReviewStateCells> = [];
+		for (const review_state of REVIEW_STATES) {
+			all.push(await seed_cells(deps, owner, holder, review_state));
 		}
 
 		const as_actor = (actor: Uuid | null, roles: Array<string> = []): CellViewer => ({
@@ -128,8 +154,26 @@ describe_db('query_cell_list moderation gating', (get_db) => {
 		});
 
 		for (const cells of all) {
-			const admitted = cell_moderation_admits_audience(cells.moderation);
-			const m = String(cells.moderation);
+			const admitted = cell_review_admits_audience(cells.review_state);
+			const editor_admitted = cell_review_admits_editor(cells.review_state);
+			const m = String(cells.review_state);
+			assert.strictEqual(holders.has(cells.actor_editor_id), editor_admitted, `actor editor ${m}`);
+			assert.strictEqual(
+				role_holders.has(cells.role_editor_id),
+				editor_admitted,
+				`role editor ${m}`
+			);
+			assert.strictEqual(
+				shared_with_holder.has(cells.actor_editor_id),
+				editor_admitted,
+				`shared_with actor editor ${m}`
+			);
+			assert.strictEqual(
+				shared_with_role_holder.has(cells.role_editor_id),
+				editor_admitted,
+				`shared_with role editor ${m}`
+			);
+			assert.isFalse(strangers.has(cells.actor_editor_id), `stranger editor ${m}`);
 			assert.strictEqual(anon.has(cells.public_id), admitted, `anon public ${m}`);
 			assert.strictEqual(strangers.has(cells.public_id), admitted, `stranger public ${m}`);
 			assert.isFalse(strangers.has(cells.actor_granted_id), `stranger granted ${m}`);
@@ -145,7 +189,13 @@ describe_db('query_cell_list moderation gating', (get_db) => {
 				admitted,
 				`shared_with role grant ${m}`
 			);
-			for (const id of [cells.public_id, cells.actor_granted_id, cells.role_granted_id]) {
+			for (const id of [
+				cells.public_id,
+				cells.actor_granted_id,
+				cells.role_granted_id,
+				cells.actor_editor_id,
+				cells.role_editor_id
+			]) {
 				assert.isTrue(owners.has(id), `owner reads own ${m}`);
 				assert.isTrue(admins.has(id), `admin reads ${m}`);
 			}
@@ -163,7 +213,7 @@ describe_db('query_cell_list moderation gating', (get_db) => {
 			owner: Uuid,
 			kind: string,
 			tree: { parent_id: Uuid; root_id: Uuid } | null,
-			moderation: string | null
+			review_state: string | null
 		) =>
 			(
 				await query_cell_create(deps, {
@@ -172,21 +222,21 @@ describe_db('query_cell_list moderation gating', (get_db) => {
 					visibility: 'private',
 					parent_id: tree?.parent_id ?? null,
 					root_id: tree?.root_id ?? null,
-					moderation,
+					review_state,
 					created_by: owner
 				})
 			).id;
 
 		const root = await create(root_owner, 'forum', null, null);
 		await create(other_root_owner, 'forum', null, null);
-		const posts: Array<{ moderation: string | null; id: Uuid }> = [];
-		for (const moderation of MODERATIONS) {
+		const posts: Array<{ review_state: string | null; id: Uuid }> = [];
+		for (const review_state of REVIEW_STATES) {
 			posts.push({
-				moderation,
-				id: await create(author, 'post', { parent_id: root, root_id: root }, moderation)
+				review_state,
+				id: await create(author, 'post', { parent_id: root, root_id: root }, review_state)
 			});
 		}
-		const pending_post = posts.find((p) => p.moderation === 'pending')!.id;
+		const pending_post = posts.find((p) => p.review_state === 'pending')!.id;
 		// nested: another author's pending comment under the pending post — its
 		// governing root is the forum, so the forum's owner stewards it and the
 		// post's author does not
@@ -202,13 +252,13 @@ describe_db('query_cell_list moderation gating', (get_db) => {
 			root_id: root
 		});
 		const root_owners = await list_ids(deps, viewer(root_owner));
-		for (const { moderation, id } of posts) {
-			// an approved or unmoderated contribution narrowed to private is not
+		for (const { review_state, id } of posts) {
+			// an admitted or unreviewed contribution narrowed to private is not
 			// stewarded — it reads like any cell its author narrowed
 			assert.strictEqual(
 				root_owners.has(id),
-				cell_moderation_is_stewardable(moderation),
-				`root owner ${String(moderation)}`
+				cell_review_is_stewardable(review_state),
+				`root owner ${String(review_state)}`
 			);
 		}
 		assert.isTrue(root_owners.has(comment), 'root owner reads a nested pending comment');
@@ -221,8 +271,8 @@ describe_db('query_cell_list moderation gating', (get_db) => {
 		);
 		assert.strictEqual(authors.size, posts.length, 'the author reads their own posts');
 
-		const queue = await list_ids(deps, { ...viewer(root_owner), moderation: 'pending' });
-		assert.deepStrictEqual(queue, new Set([pending_post, comment]), 'the moderation queue');
+		const queue = await list_ids(deps, { ...viewer(root_owner), review_state: 'pending' });
+		assert.deepStrictEqual(queue, new Set([pending_post, comment]), 'the review_state queue');
 		const shared = await list_ids(deps, { ...viewer(root_owner), shared_with_caller_only: true });
 		assert.strictEqual(shared.size, 0, 'shared_with has no steward arm');
 

@@ -15,14 +15,16 @@
  */
 
 import type { ActionActorContext, ActionContext } from '../actions/action_types.ts';
-import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
+import { dev_only, jsonrpc_errors } from '../http/jsonrpc_errors.ts';
+import { is_schema_validation_error, to_wire_issues } from '../schema_issues.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
 import { query_cell_get, type CellRow } from '../db/cell_queries.ts';
 import { query_cell_grant_list_for_cell, type CellGrantRow } from '../db/cell_grant_queries.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 import type { AuditLogInput } from './audit_log_schema.ts';
 import type { AuditEmitter } from './audit_emitter.ts';
-import { ERROR_CELL_NOT_FOUND } from './cell_action_specs.ts';
+import { ERROR_CELL_KIND_IN_DATA, ERROR_CELL_NOT_FOUND } from './cell_action_specs.ts';
+import type { CellData } from './cell_data_schema.ts';
 import { can_edit_cell, can_manage_cell, can_view_cell } from './cell_authorize.ts';
 import type { RequestActorContext, RequestContext } from './request_context.ts';
 
@@ -33,6 +35,62 @@ import type { RequestActorContext, RequestContext } from './request_context.ts';
  */
 export const cell_not_found_error = (): ReturnType<typeof jsonrpc_errors.not_found> =>
 	jsonrpc_errors.not_found('cell', { reason: ERROR_CELL_NOT_FOUND });
+
+/**
+ * The consumer's per-kind `data` validator (`CellActionDeps.validate_data`):
+ * accepts or throws, never rewrites.
+ */
+export type CellDataValidator = (kind: string | null, data: Readonly<CellData>) => void;
+
+/**
+ * Reject a `kind` key supplied inside `data`. `kind` is the top-level
+ * `cell.kind` column (write-once capability axis), so a copy inside the
+ * loose `data` blob would be a second source of truth that silently
+ * diverges on update. Fail-loud `invalid_params` at every wire-`data`
+ * boundary (create / update / clone-patch / a staged update's apply).
+ *
+ * @param data - the wire `data`
+ * @throws the `cell_kind_in_data` `invalid_params` when `data` carries `kind`
+ */
+export const reject_kind_in_data = (data: CellData): void => {
+	if (Object.hasOwn(data, 'kind')) {
+		throw jsonrpc_errors.invalid_params(
+			'cell.data must not contain `kind` (it is a top-level field)',
+			{ reason: ERROR_CELL_KIND_IN_DATA }
+		);
+	}
+};
+
+/**
+ * Run the optional per-kind `validate_data` callback, turning a thrown
+ * `SchemaError` (`is_schema_validation_error`) into the standard
+ * `invalid_params`, so per-kind validation failures reach clients as -32602
+ * (not -32603 / internal). The dispatcher only converts validation failures
+ * of wire-level input schemas; sub-API validation runs inside the handler.
+ *
+ * @param validate_data - the mounted validator, if any
+ * @param kind - the cell's kind
+ * @param data - the `data` to write
+ * @throws `invalid_params` when the validator refuses with a schema error, else what it throws
+ */
+export const validate_cell_data = (
+	validate_data: CellDataValidator | undefined,
+	kind: string | null,
+	data: CellData
+): void => {
+	if (validate_data === undefined) return;
+	try {
+		validate_data(kind, data);
+	} catch (err) {
+		if (is_schema_validation_error(err)) {
+			throw jsonrpc_errors.invalid_params(
+				'cell.data shape validation failed',
+				dev_only(() => ({ issues: to_wire_issues(err.issues) }))
+			);
+		}
+		throw err;
+	}
+};
 
 /**
  * The `load → 404 → grants → predicate → 404` sequence the grant-consulting

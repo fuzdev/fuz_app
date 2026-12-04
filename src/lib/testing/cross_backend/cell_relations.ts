@@ -564,9 +564,9 @@ export const describe_cell_relations_cross_tests = (
 					),
 					CellFieldSetOutput
 				);
-				assert.strictEqual(set.field.name, 'cover');
-				assert.strictEqual(set.field.source_id, source.id);
-				assert.strictEqual(set.field.target_id, target.id);
+				assert.strictEqual(set.field!.name, 'cover');
+				assert.strictEqual(set.field!.source_id, source.id);
+				assert.strictEqual(set.field!.target_id, target.id);
 
 				const forward = expect_output(
 					await cross_rpc_call(t, rpc_path, 'cell_field_list', { source_id: source.id }, h),
@@ -900,7 +900,7 @@ export const describe_cell_relations_cross_tests = (
 					),
 					CellItemInsertOutput
 				);
-				assert.strictEqual(ins_a.item.child_id, child_a);
+				assert.strictEqual(ins_a.item!.child_id, child_a);
 
 				const pos_b = fractional_index_between(pos_a, null, { jitter: false });
 				expect_output(
@@ -945,8 +945,8 @@ export const describe_cell_relations_cross_tests = (
 					),
 					CellItemMoveOutput
 				);
-				assert.strictEqual(moved.item.position, new_pos);
-				assert.strictEqual(moved.item.child_id, child_b);
+				assert.strictEqual(moved.item!.position, new_pos);
+				assert.strictEqual(moved.item!.child_id, child_b);
 
 				// Idempotent delete on the slot key.
 				const del = expect_output(
@@ -1543,7 +1543,7 @@ export const describe_cell_relations_cross_tests = (
 					await move(pos_hidden, pos_free, insider_h),
 					CellItemMoveOutput
 				);
-				assert.strictEqual(moved.item.child_id, hidden);
+				assert.strictEqual(moved.item!.child_id, hidden);
 				expect_output(await move(pos_free, pos_hidden, insider_h), CellItemMoveOutput);
 
 				// accepted: deleting a hidden edge answers deleted: true

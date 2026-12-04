@@ -30,9 +30,9 @@ import { create_describe_db } from '#lib/testing/describe_db.ts';
 
 import { describe_db, pg_factory } from '../cell_db_fixture.ts';
 
-const FIRST: CellPolicy = { post: { moderation_required: true } };
-const SECOND: CellPolicy = { post: { moderation_required: false } };
-const THIRD: CellPolicy = { comment: { moderation_required: true } };
+const FIRST: CellPolicy = { post: { review_required: true } };
+const SECOND: CellPolicy = { post: { review_required: false } };
+const THIRD: CellPolicy = { comment: { review_required: true } };
 
 describe_db('query_cell_set_policy', (get_db) => {
 	test('each set answers the policy the previous one wrote', async () => {

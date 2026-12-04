@@ -21,6 +21,7 @@ import type { Json } from '@fuzdev/fuz_util/json.ts';
 
 import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
+import type { Uuid } from '../primitive_schemas.ts';
 import { derive_cell_refs } from '../db/cell_queries.ts';
 import {
 	query_fact_holder_table_exists,
@@ -51,7 +52,9 @@ export const CELL_REF_NOT_HELD_MESSAGE = 'cell data references a fact the caller
  * checked first, since naming a missing table would abort the transaction.
  *
  * Runs as the last gate before the row is written: after the 404 masks, the
- * per-kind validator, and the create authorizer.
+ * per-kind validator, and the create authorizer. A staged `cell_update` runs
+ * it at staging (as the caller) and again at its apply
+ * (`require_new_refs_held_by_actor`, as the proposal's author).
  *
  * @param deps - query deps on the write's transaction
  * @param auth - the acting caller
@@ -66,13 +69,33 @@ export const require_new_refs_held = async (
 	data: Json
 ): Promise<void> => {
 	if (has_scoped_role(auth, ROLE_ADMIN, null)) return;
+	await require_new_refs_held_by_actor(deps, auth.actor.id, base, data);
+};
+
+/**
+ * `require_new_refs_held` for a named actor, with no admin bypass — what a
+ * proposal's apply runs against the proposal's author, whose holdings the
+ * staged `data` must still be backed by when a reviewer admits it.
+ *
+ * @param deps - query deps on the write's transaction
+ * @param actor_id - the actor whose holdings admit the new refs
+ * @param base - the refs the write already carries, `null` for none
+ * @param data - the `data` the write stores
+ * @throws ThrownJsonrpcError 403 `forbidden` with reason `cell_ref_not_held` when a new ref is unheld
+ */
+export const require_new_refs_held_by_actor = async (
+	deps: QueryDeps,
+	actor_id: Uuid,
+	base: ReadonlyArray<string> | null,
+	data: Json
+): Promise<void> => {
 	const refs = derive_cell_refs(data);
 	if (refs === null) return;
 	const new_refs = base === null ? refs : refs.filter((r) => !base.includes(r));
 	if (new_refs.length === 0) return;
 	const all_held =
 		(await query_fact_holder_table_exists(deps)) &&
-		(await query_fact_holder_unheld(deps, auth.actor.id, new_refs)).length === 0;
+		(await query_fact_holder_unheld(deps, actor_id, new_refs)).length === 0;
 	if (!all_held) {
 		throw jsonrpc_errors.forbidden(CELL_REF_NOT_HELD_MESSAGE, {
 			reason: ERROR_CELL_REF_NOT_HELD

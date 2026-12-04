@@ -174,16 +174,41 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 		capability: 'cell_relations',
 		suite: 'describe_cell_relations_cross_tests'
 	},
-	// The moderation transition (`pending → approved | rejected`). Behavioral
-	// coverage needs a *pending* contribution, which only exists when the
-	// directory authorizer is mounted — so it rides the `cell_gated_create`
-	// capability (the reference-spine-only policy), driven by the moderate cases
-	// in the `cell_gated_create` cross file.
+	// The review verdict (`pending → admitted | rejected`) and its record.
+	// Behavioral coverage needs a *pending* contribution, which only exists
+	// when the directory authorizer is mounted — so it rides the
+	// `cell_gated_create` capability (the reference-spine-only policy).
 	{
-		method: 'cell_moderate',
+		method: 'cell_review',
 		tier: 'off_surface',
 		capability: 'cell_gated_create',
-		suite: 'describe_cell_moderate_cross_tests'
+		suite: 'describe_cell_review_cross_tests'
+	},
+	{
+		method: 'cell_review_list',
+		tier: 'off_surface',
+		capability: 'cell_gated_create',
+		suite: 'describe_cell_review_cross_tests'
+	},
+	// Staged edits of an admitted contribution: a proposal exists only when
+	// the authorizer gates an edit, so these ride `cell_gated_create` too.
+	{
+		method: 'cell_proposal_list',
+		tier: 'off_surface',
+		capability: 'cell_gated_create',
+		suite: 'describe_cell_proposal_cross_tests'
+	},
+	{
+		method: 'cell_proposal_withdraw',
+		tier: 'off_surface',
+		capability: 'cell_gated_create',
+		suite: 'describe_cell_proposal_cross_tests'
+	},
+	{
+		method: 'cell_proposal_review',
+		tier: 'off_surface',
+		capability: 'cell_gated_create',
+		suite: 'describe_cell_proposal_cross_tests'
 	},
 	// A root's contribution policy. Its validation runs through the mounted
 	// create authorizer, so its behavioral coverage rides the same

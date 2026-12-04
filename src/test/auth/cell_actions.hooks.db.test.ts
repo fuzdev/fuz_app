@@ -5,7 +5,7 @@
  * `cell_create`, the existing cell's on a `cell_update` carrying `data` (one
  * carrying none never reaches it), and the source's for every row a
  * `cell_clone` writes, on the merged data. It accepts or throws — the handler
- * stores the caller's `data` as sent, and admits refs on it. `authorize_create`
+ * stores the caller's `data` as sent, and admits refs on it. `authorize_contribution`
  * gets the parent's `kind` as `parent_kind`: `null` for a root, a typeless
  * parent, and every clone row.
  *
@@ -22,7 +22,8 @@ import {
 	ERROR_CELL_REF_NOT_HELD,
 	type CellCreateInput
 } from '#lib/auth/cell_action_specs.ts';
-import type { CellActionDeps, CellCreateAuthorize } from '#lib/auth/cell_actions.ts';
+import type { CellActionDeps } from '#lib/auth/cell_actions.ts';
+import type { CellContributionAuthorize } from '#lib/auth/cell_contribution_authorize.ts';
 import type { CellData } from '#lib/auth/cell_data_schema.ts';
 import { PgFactStore } from '#lib/db/fact_store.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
@@ -40,13 +41,13 @@ describe_db('cell hooks see the kinds', (get_db) => {
 		const validate_data: CellActionDeps['validate_data'] = (kind, data) => {
 			validated.push([kind, structuredClone(data)]);
 		};
-		const authorize_create: CellCreateAuthorize = {
+		const authorize_contribution: CellContributionAuthorize = {
 			authorize: (_auth, input) => {
 				authorized.push([input.kind, input.parent_kind]);
-				return { allow: true, moderation_required: false };
+				return { allow: true, review_required: false };
 			}
 		};
-		const app = await create_cell_test_app(get_db, { validate_data, authorize_create });
+		const app = await create_cell_test_app(get_db, { validate_data, authorize_contribution });
 		const alice = await app.create_account({ username: 'hooks_kind_alice' });
 		const headers = alice.create_session_headers();
 		const create = async (params: CellCreateInput): Promise<Uuid> => {
