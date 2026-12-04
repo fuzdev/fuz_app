@@ -25,7 +25,7 @@ import { SESSION_COOKIE_NAME } from '../../auth/session_cookie.ts';
 import { create_audit_log_route_specs } from '../../auth/audit_log_routes.ts';
 import { create_role_registry, type RoleRegistry } from '../../auth/role_schema.ts';
 import { create_scope_kind_registry } from '../../auth/scope_kind_schema.ts';
-import { create_cell_scope_exists } from '../../auth/grant_scope.ts';
+import { create_cell_scope_kind } from '../../auth/grant_scope.ts';
 import { GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE } from '../../auth/grant_path_schema.ts';
 import { create_signup_route_specs } from '../../auth/signup_routes.ts';
 import { create_standard_rpc_actions } from '../../auth/standard_rpc_actions.ts';
@@ -65,7 +65,7 @@ import {
  * entry also gives the admin suite real app-role grant-path coverage
  * (`admin_account_list.grantable_roles` carries it on both spines). The
  * grantable roles apply at `SPINE_SCOPE_KIND`, whose scopes are live `space`
- * cells.
+ * cells, so a `space` cell's delete tears its scope down.
  */
 export const spine_roles: RoleRegistry = create_role_registry(
 	[
@@ -87,10 +87,9 @@ export const spine_roles: RoleRegistry = create_role_registry(
 	],
 	{
 		scope_kinds: create_scope_kind_registry({
-			[SPINE_SCOPE_KIND]: {
-				description: 'A space cell — the scope the spine suites grant participation at.',
-				exists: create_cell_scope_exists(SPINE_SCOPE_KIND)
-			}
+			[SPINE_SCOPE_KIND]: create_cell_scope_kind(SPINE_SCOPE_KIND, {
+				description: 'A space cell — the scope the spine suites grant participation at.'
+			})
 		})
 	}
 );

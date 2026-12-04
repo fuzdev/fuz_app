@@ -82,9 +82,9 @@ export type ScopeKindName = Infer<typeof ScopeKindName>;
  * is seen and one still to come waits — given a teardown that ends the scope's
  * grants (`query_role_grant_revoke_for_scope`) or takes
  * `query_scope_lock_exclusive` before it removes the scope's row, as
- * `cell_delete` does for a cell-backed kind (`create_cell_scope_exists`). A
- * throw aborts the request: the verb answers a 500, and a revoke whose
- * re-check throws revokes nothing. Twin of the Rust
+ * `cell_delete` does for a cell-backed kind (`create_cell_scope_kind`), whose
+ * delete is that teardown. A throw aborts the request: the verb answers a 500,
+ * and a revoke whose re-check throws revokes nothing. Twin of the Rust
  * `fuz_auth::scope_kind::ScopeExists`.
  */
 export type ScopeExists = (deps: QueryDeps, scope_id: Uuid) => Promise<boolean>;
@@ -98,6 +98,16 @@ export interface ScopeKindMeta {
 	 * check would let a grant land at a scope that was never made.
 	 */
 	exists: ScopeExists;
+	/**
+	 * The `cell.kind` whose cells are this kind's scopes, when its scopes are
+	 * cells (`create_cell_scope_kind`). `cell_delete` reads it
+	 * (`cell_kind_is_scope`): deleting a cell of a kind some registered scope
+	 * kind names tears the scope down in the delete's transaction. A
+	 * hand-written `exists` over cells that leaves it unset gets no teardown —
+	 * its scopes keep their grants after the delete. Twin of the Rust
+	 * `ScopeExists::cell_kind`.
+	 */
+	cell_kind?: string;
 }
 
 /** The result of `create_scope_kind_registry` — the metadata map. */

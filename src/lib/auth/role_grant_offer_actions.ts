@@ -80,6 +80,7 @@ import {
 	list_roles_revoked_with,
 	ROLE_ADMIN,
 	ROLE_GRANT_REVOKED_WITH_REASON,
+	ROLE_GRANT_SCOPE_DESTROYED_REASON,
 	ROLE_KEEPER,
 	role_has_grant_path,
 	type RoleRegistry
@@ -123,7 +124,8 @@ import {
 	query_create_role_grant,
 	query_role_grant_find_active_role_for_actor,
 	query_role_grant_list_unrevoked_for_actor_roles,
-	query_scope_lock_shared
+	query_scope_lock_shared,
+	type RevokeForScopeResult
 } from './role_grant_queries.ts';
 import {
 	query_account_lock_for_revoke,
@@ -198,7 +200,8 @@ import {
  * Emit one `role_grant_offer_supersede` audit row per offer a cascade ended —
  * the revokes (`role_grant_revoke` and the self-service disable, both
  * `'role_grant_revoked'` with the revoked grant as `cause_id`) and account
- * removal (`'account_deleted'`, the removed account). The acting pair is the
+ * removal (`'account_deleted'`, the removed account), and a scope teardown
+ * (`'scope_destroyed'`, the destroyed scope; `emit_scope_teardown_audits`). The acting pair is the
  * caller's; the target pair is the offer's recipient (`to_account_id`, and
  * `to_actor_id` when the offer named an actor). Twin of the Rust
  * `emit_supersede_audits`.
@@ -213,7 +216,7 @@ export const emit_supersede_audits = async (
 	ctx: ActionActorContext,
 	audit: AuditEmitter,
 	superseded: ReadonlyArray<SupersededOffer>,
-	reason: RoleGrantOfferSupersedeParams['reason'],
+	reason: RoleGrantOfferSupersedeParams['reason'] | typeof ROLE_GRANT_SCOPE_DESTROYED_REASON,
 	cause_id: Uuid
 ): Promise<void> => {
 	for (const offer of superseded) {
@@ -230,6 +233,56 @@ export const emit_supersede_audits = async (
 			}
 		});
 	}
+};
+
+/**
+ * Emit the audit rows of a scope teardown: one `role_grant_revoke` row per
+ * grant it revoked, then one `role_grant_offer_supersede` row per offer it
+ * superseded (`emit_supersede_audits`, reason `scope_destroyed`, the
+ * destroyed scope as `cause_id`).
+ *
+ * The teardown is `query_role_grant_revoke_for_scope` over `scope_id`,
+ * `teardown` its result. Each revoke row's target is the revokee (the grant's
+ * account and actor) and its metadata `{role, role_grant_id, scope_id,
+ * reason}` with no `cause_id` — the scope, not a grant, caused it;
+ * `revoke_reason` is the reason the teardown stamped on the grants
+ * (`ROLE_GRANT_SCOPE_DESTROYED_REASON` for `cell_delete`'s). No connection
+ * closes: the revoked grants are scoped, and a connection gate admits on
+ * global grants alone. Twin of the Rust `emit_scope_teardown_audits`.
+ *
+ * @param ctx - the handler context; the rows are the caller's
+ * @param audit - the emitter
+ * @param teardown - what the teardown revoked and superseded
+ * @param scope_id - the destroyed scope
+ * @param revoke_reason - the reason stamped on the revoked grants
+ */
+export const emit_scope_teardown_audits = async (
+	ctx: ActionActorContext,
+	audit: AuditEmitter,
+	teardown: RevokeForScopeResult,
+	scope_id: Uuid,
+	revoke_reason: string
+): Promise<void> => {
+	for (const revoked of teardown.revoked) {
+		await audit.emit_role_grant_target(ctx, ctx.auth, {
+			event_type: 'role_grant_revoke',
+			target_account_id: revoked.account_id,
+			target_actor_id: revoked.actor_id,
+			metadata: {
+				role: revoked.role,
+				role_grant_id: revoked.role_grant_id,
+				scope_id: revoked.scope_id,
+				reason: revoke_reason
+			}
+		});
+	}
+	await emit_supersede_audits(
+		ctx,
+		audit,
+		teardown.superseded_offers,
+		ROLE_GRANT_SCOPE_DESTROYED_REASON,
+		scope_id
+	);
 };
 
 /**

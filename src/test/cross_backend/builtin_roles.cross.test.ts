@@ -90,8 +90,6 @@ describe('builtin roles: socket accounts holding admin', () => {
 check_declared_skips({
 	'builtin roles: participation on admin > role-gated participation conferral (success paths) > admin assigns a scoped admin grant that round-trips scope_kind':
 		'a builtin role is global-only, so the participation suite has no scope kind to assign on admin',
-	'builtin roles: participation on admin > role-gated participation conferral (success paths) > an offer of admin at a scope ended since refuses at accept, and stays pending':
-		'a builtin role is global-only, so the participation suite has no scope to offer admin at',
-	"builtin roles: participation on admin > role-gated participation conferral (success paths) > a revoke supersedes the revokee's outgoing admin offer at a scope ended since":
-		'a builtin role is global-only, so the participation suite has no scope to offer admin at'
+	"builtin roles: participation on admin > role-gated participation conferral (success paths) > a scope's delete revokes its admin grants and supersedes its offers (scope_destroyed)":
+		'a builtin role is global-only, so the participation suite has no scope to grant or offer admin at'
 });

@@ -167,8 +167,8 @@ export const SPINE_SELF_SERVICE_ROLE = 'volunteer';
 /**
  * The scope kind the spine binaries' grantable roles apply at
  * (`applicable_scope_kinds`), and the `cell.kind` of its scopes: a scope of it
- * exists while a live `space` cell has its id (`create_cell_scope_exists`, the
- * Rust `CellScopeExists`). The scoped cross suites make one per test through
+ * exists while a live `space` cell has its id (`create_cell_scope_kind`, the
+ * Rust `CellScopeExists`), and the cell's `cell_delete` tears it down. The scoped cross suites make one per test through
  * `cell_create` (`create_spine_space_scope`). Must match the Rust stub's
  * registry — a cross-language test contract.
  */

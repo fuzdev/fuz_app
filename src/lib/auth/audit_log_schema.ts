@@ -390,7 +390,7 @@ export const audit_metadata_schemas = Object.freeze({
 		}),
 		reason: meta(optional(string), {
 			description:
-				'Optional admin-supplied or self-service reason text; `role_grant_revoked_with` on a grant a `revoked_with` cascade revoked.'
+				'Optional admin-supplied or self-service reason text; `role_grant_revoked_with` on a grant a `revoked_with` cascade revoked; `scope_destroyed` on a grant a scope teardown revoked.'
 		}),
 		self_service: meta(optional(boolean), {
 			description: 'True when the revoke came from the self-service role toggle.'

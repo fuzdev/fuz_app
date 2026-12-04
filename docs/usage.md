@@ -1269,7 +1269,12 @@ distinctly. `RoleGrantOfferHistory` is backed by the
 the state class.
 
 A consumer's scope teardown calls `query_role_grant_revoke_for_scope` before
-it touches its scope row, or takes `query_scope_lock_exclusive` first; a path
+it touches its scope row, or takes `query_scope_lock_exclusive` first, and
+writes the teardown's audit rows with `emit_scope_teardown_audits`. A scope
+kind whose scopes are cells needs none of its own: register it with
+`create_cell_scope_kind(cell_kind)` and the spine's `cell_delete` is its
+teardown; a path of its own that deletes the cell through `query_cell_delete`
+still runs the cascade itself, since that query tears nothing down. A path
 that writes a row its scope delete cascades into, and then reaches a scoped
 grant or offer write, takes `query_scope_lock_shared` before that row
 (./security.md §Row Locks).

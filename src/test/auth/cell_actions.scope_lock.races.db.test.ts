@@ -3,7 +3,7 @@
  * (`FUZ_TEST_POSTGRES_URL`): the in-memory drivers have one connection, so a
  * second transaction would queue behind the held one whatever it locks.
  *
- * A cell may be a scope (`create_cell_scope_exists`), so `cell_delete` takes
+ * A cell may be a scope (`create_cell_scope_kind`), so `cell_delete` takes
  * the cell's scope lock exclusive (`query_scope_lock_exclusive`) before its
  * row, after its edit gate. `role_grant_assign` takes it shared before it
  * reads the scope, so the two are ordered:
@@ -12,8 +12,11 @@
  *   reads the cell gone and answers 404 `role_grant_scope_not_found`, writing
  *   no grant.
  * - **An assign held uncommitted** — the delete waits on it, then deletes the
- *   cell; the grant committed first stays (the delete revokes nothing — a
- *   teardown's job, `query_role_grant_revoke_for_scope`).
+ *   cell and, the cell being a registered cell-backed scope, revokes the grant
+ *   committed first (`query_role_grant_revoke_for_scope`). Where the kind's
+ *   `exists` is hand-written over cells (no `cell_kind`), the delete revokes
+ *   nothing and the grant stays. The teardown's rows and the cells it spares
+ *   are `cell_actions.scope_teardown.db.test.ts`.
  *
  * Twin of the Rust `fuz_cell_actions` `tests/cell_delete_scope_lock.rs`.
  *
@@ -24,7 +27,8 @@ import { assert, test } from 'vitest';
 
 import { create_role_registry } from '#lib/auth/role_schema.ts';
 import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
-import { create_cell_scope_exists } from '#lib/auth/grant_scope.ts';
+import { create_cell_scope_kind } from '#lib/auth/grant_scope.ts';
+import { query_cell_live_of_kind } from '#lib/db/cell_queries.ts';
 import { GRANT_PATH_ADMIN } from '#lib/auth/grant_path_schema.ts';
 import { create_role_grant_offer_actions } from '#lib/auth/role_grant_offer_actions.ts';
 import {
@@ -51,14 +55,23 @@ const SCOPE_KIND = 'space';
 /** Admin-grantable at a `space`. */
 const ROLE = 'member';
 
-const roles = create_role_registry(
-	[{ name: ROLE, grant_paths: [GRANT_PATH_ADMIN], applicable_scope_kinds: [SCOPE_KIND] }],
-	{
-		scope_kinds: create_scope_kind_registry({
-			[SCOPE_KIND]: { exists: create_cell_scope_exists(SCOPE_KIND) }
-		})
-	}
-);
+const role_specs = [
+	{ name: ROLE, grant_paths: [GRANT_PATH_ADMIN], applicable_scope_kinds: [SCOPE_KIND] }
+];
+
+/** `space` a cell-backed scope kind: its cell's delete tears it down. */
+const roles = create_role_registry(role_specs, {
+	scope_kinds: create_scope_kind_registry({ [SCOPE_KIND]: create_cell_scope_kind(SCOPE_KIND) })
+});
+
+/** `space` resolved by a hand-written `exists` over cells: no teardown. */
+const roles_hand_written = create_role_registry(role_specs, {
+	scope_kinds: create_scope_kind_registry({
+		[SCOPE_KIND]: {
+			exists: (deps, scope_id) => query_cell_live_of_kind(deps, scope_id, SCOPE_KIND)
+		}
+	})
+});
 
 const describe_pg = create_describe_db(pg_factory, [
 	...CELL_DROP_TABLES,
@@ -71,10 +84,10 @@ describe_pg('cell_delete takes the cell scope lock', (get_db) => {
 	 * The bootstrapped admin owns a `space` cell and assigns `ROLE` there to
 	 * `recipient`.
 	 */
-	const setup = async (gated: GatedDb) => {
+	const setup = async (gated: GatedDb, registry = roles) => {
 		const app = await create_cell_test_app(() => gated.db, {
-			roles,
-			extra_actions: (ctx) => create_role_grant_offer_actions(ctx.deps, { roles })
+			roles: registry,
+			extra_actions: (ctx) => create_role_grant_offer_actions(ctx.deps, { roles: registry })
 		});
 		const recipient = await app.create_account({ username: 'scope_lock_recipient' });
 		const { id: space } = await create_cell(app, { kind: SCOPE_KIND, data: {} });
@@ -124,9 +137,28 @@ describe_pg('cell_delete takes the cell scope lock', (get_db) => {
 		}
 	});
 
-	test('a delete waits on an uncommitted assign at the cell; the grant stays', async () => {
+	test('a delete waits on an uncommitted assign at the cell, then revokes the grant', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
+		try {
+			const r = await race(gated, gated.db, s.assign, s.del);
+			assert.ok(r.first.ok, JSON.stringify(r.first));
+			assert.ok(r.waited, 'the delete waits on the assign');
+			assert.ok(r.second.ok, JSON.stringify(r.second));
+			assert.ok(await s.deleted(s.space));
+			assert.strictEqual(
+				await s.active_grants(s.space),
+				0,
+				'the teardown revokes the grant committed first'
+			);
+		} finally {
+			await s.app.cleanup();
+		}
+	});
+
+	test('a delete under a hand-written `exists` waits on the assign the same way and revokes nothing', async () => {
+		const gated = create_gated_db(get_db());
+		const s = await setup(gated, roles_hand_written);
 		try {
 			const r = await race(gated, gated.db, s.assign, s.del);
 			assert.ok(r.first.ok, JSON.stringify(r.first));

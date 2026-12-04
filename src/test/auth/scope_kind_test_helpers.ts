@@ -9,7 +9,7 @@ import type { ScopeExists, ScopeKindMeta } from '#lib/auth/scope_kind_schema.ts'
 /**
  * Admits every scope — a resolver for a test that scopes grants at fresh
  * uuids and isn't about whether the scope exists. Production kinds read a
- * real row (`create_cell_scope_exists`, a consumer's own query).
+ * real row (`create_cell_scope_kind`, a consumer's own query).
  */
 export const scope_exists_any: ScopeExists = async () => true;
 

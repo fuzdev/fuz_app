@@ -149,7 +149,10 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   row and rejection a `pending` or `approved` one (the takedown) — the `WHERE`
   carries the from-state. `query_cell_set_policy` is the dedicated
   `cell_policy_set` write (`policy` is absent from `CellUpdatePatch`; its
-  `WHERE` matches roots only). `cell.refs` derived from `data` via the exported
+  `WHERE` matches roots only). `query_cell_delete` is a one-row soft delete
+  that takes no scope lock and tears no scope down — the `cell_delete` action
+  adds both for a cell-backed scope (`create_cell_scope_kind`, `src/lib/auth/CLAUDE.md`).
+  `cell.refs` derived from `data` via the exported
   `derive_cell_refs` on create/update (exact whole-string hashes, sorted —
   byte-identical with the Rust `extract_refs`). `CellRow.grant_count` is a
   derived projection (correlated subquery on `idx_cell_grant_cell`).

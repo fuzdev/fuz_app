@@ -228,7 +228,7 @@ Modules:
 - `auth/cell_authorize.ts` — the pure view / edit / manage predicates. Manage (global admin or the `created_by` actor) is not a grant level and not delegable; "admin" is always the **global** grant. `can_steward_cell` is the separate moderator read.
 - `auth/cell_steward.ts` — `cell_steward_admits`; its module doc names where the steward arm applies and where it must not.
 - `auth/cell_relation_visibility.ts`, `auth/cell_relation_list_limit.ts` — strict relation-read visibility: every relation read drops edges whose far endpoint the caller can't view.
-- `auth/cell_actions.ts` — `create_cell_actions(deps)`, the CRUD, clone, moderate and policy handlers.
+- `auth/cell_actions.ts` — `create_cell_actions(deps, {roles})`, the CRUD, clone, moderate and policy handlers; `cell_delete` of a cell-backed scope tears it down.
 - `auth/cell_action_helpers.ts` — the shared load-and-404-mask gates and `emit_cell_audit`; twins of the Rust `fuz_cell_actions` helpers.
 - `auth/cell_ref_admission.ts` — `require_new_refs_held`: a write by anyone but a global admin introducing a fact ref its actor holds no `fact_holder` row for is 403 `forbidden`, reason `cell_ref_not_held`. Twin of the Rust `cell_ref_admission`.
 - `auth/cell_grant_actions.ts` / `cell_field_actions.ts` / `cell_item_actions.ts` / `cell_audit_actions.ts` — the relation, ACL and audit handlers.
@@ -358,7 +358,8 @@ fields masked.
 `role_grant_offer_supersede` carries `reason` (`sibling_accepted` /
 `role_grant_revoked` / `scope_destroyed` / `account_deleted`) and `cause_id`,
 the row that triggered it. `scope_destroyed` is an audit reason only (a
-consumer's own cascade writes it); the WS notification's set omits it.
+scope teardown writes it — a consumer's cascade, or `cell_delete` of a
+cell-backed scope); the WS notification's set omits it.
 
 ### Keeper auth shape
 
@@ -505,7 +506,10 @@ its module TSDoc, the threat model ../../../docs/security.md §Authorization
   under the scope lock (404 `role_grant_scope_not_found`), so a refused caller
   learns nothing of the scope. `OfferGrantorCheck` re-checks both at accept
   and at the grantor's next revoke; a resolver that throws aborts the revoke.
-  A cell-backed kind uses `create_cell_scope_exists(cell_kind)`.
+  A cell-backed kind registers `create_cell_scope_kind(cell_kind)`, which
+  makes `cell_delete` its teardown (`cell_kind_is_scope`): the grants at the
+  cell revoked and its offers superseded, `scope_destroyed`, with the rows
+  `emit_scope_teardown_audits` writes.
 - **`role_grant_revoke` keys on `actor_id`**, not `account_id`: grants are
   actor-scoped, and deriving the actor collapses under multi-actor accounts.
   A revoke supersedes the revokee's incoming siblings and each offer its

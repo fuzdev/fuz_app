@@ -252,7 +252,7 @@ export const query_cell_get = async (
 
 /**
  * Whether a live (not soft-deleted) cell of `kind` has this id — what a
- * cell-backed scope kind's `exists` reads (`create_cell_scope_exists`). Twin of
+ * cell-backed scope kind's `exists` reads (`create_cell_scope_kind`). Twin of
  * the Rust `fuz_cell::cell_queries::query_cell_live_of_kind`.
  *
  * @param deps - query deps
@@ -393,9 +393,12 @@ export const query_cell_update = async (
  * and `updated_by = options.deleted_by` (or `NULL`). No-op when the row
  * is already deleted.
  *
- * Takes no scope lock. A caller deleting a cell that may be a role-grant
- * scope (`create_cell_scope_exists`) takes `query_scope_lock_exclusive`
- * first, holding no row, as the `cell_delete` action does.
+ * Takes no scope lock and tears no scope down. A caller deleting a cell that
+ * may be a role-grant scope (`create_cell_scope_kind`) takes
+ * `query_scope_lock_exclusive` first, holding no row, and ends the scope's
+ * grants and offers (`query_role_grant_revoke_for_scope`), as the
+ * `cell_delete` action does for a cell of a registered scope kind. Not
+ * recursive: a descendant stays live.
  *
  * @param deps - query deps
  * @param id - cell id

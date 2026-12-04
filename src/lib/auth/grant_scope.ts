@@ -15,8 +15,11 @@
  *   (`OfferGrantorCheck`), so an offer at a scope torn down since refuses
  *   rather than minting a grant there.
  *
+ * A kind whose scopes are cells (`create_cell_scope_kind`) is torn down by
+ * the `cell_delete` of its scope (`cell_kind_is_scope`).
+ *
  * Twin of the Rust `fuz_auth::scope_kind` (`RoleRegistry::scope_kind_applies`,
- * `RoleRegistry::scope_exists`).
+ * `RoleRegistry::scope_exists`, `RoleRegistry::cell_kind_is_scope`).
  *
  * @module
  */
@@ -25,7 +28,7 @@ import type { QueryDeps } from '../db/query_deps.ts';
 import { query_cell_live_of_kind } from '../db/cell_queries.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 import type { RoleRegistry } from './role_schema.ts';
-import type { ScopeExists } from './scope_kind_schema.ts';
+import type { ScopeKindMeta } from './scope_kind_schema.ts';
 
 /**
  * Whether `role` may be granted at `scope_kind`: a global grant (`null`)
@@ -78,16 +81,43 @@ export const grant_scope_exists = async (
  * of that kind (`query_cell_live_of_kind`), so another kind's cell id is no
  * scope of it. Twin of the Rust `fuz_cell::cell_scope::CellScopeExists`.
  *
- * The `cell_delete` action takes the cell's scope lock exclusive before its
- * row (`query_cell_delete` alone takes none), so a grant, an assign or an
- * accept racing it either commits first or reads the cell deleted. The delete
- * revokes nothing: what landed before it stays at the dead scope until a
- * teardown ends it (`query_role_grant_revoke_for_scope`).
+ * Its `cell_kind` makes the `cell_delete` action a scope teardown
+ * (`cell_kind_is_scope`): the delete takes the cell's scope lock exclusive
+ * before its row (`query_cell_delete` alone takes none), so a grant, an assign
+ * or an accept racing it either commits first or reads the cell deleted, then
+ * revokes every active grant at the cell and supersedes every pending offer
+ * there, reason `scope_destroyed` (`query_role_grant_revoke_for_scope`). Only
+ * the deleted cell is torn down: a delete is not recursive, so a scope cell
+ * beneath it stays live with its grants.
  *
  * @param cell_kind - the `cell.kind` every scope of the scope kind has
- * @returns the scope kind's `exists`
+ * @param options - the kind's other metadata (`description`)
+ * @returns the scope kind's metadata
  */
-export const create_cell_scope_exists =
-	(cell_kind: string): ScopeExists =>
-	(deps, scope_id) =>
-		query_cell_live_of_kind(deps, scope_id, cell_kind);
+export const create_cell_scope_kind = (
+	cell_kind: string,
+	options?: Pick<ScopeKindMeta, 'description'>
+): ScopeKindMeta => ({
+	...options,
+	exists: (deps, scope_id) => query_cell_live_of_kind(deps, scope_id, cell_kind),
+	cell_kind
+});
+
+/**
+ * Whether a cell of `cell_kind` is a scope: some registered scope kind's
+ * scopes are cells of it (`ScopeKindMeta.cell_kind`). `cell_delete` tears such
+ * a cell's scope down in its transaction — every active grant at the cell
+ * revoked and every pending offer superseded, reason `scope_destroyed`
+ * (`query_role_grant_revoke_for_scope`). Twin of the Rust
+ * `RoleRegistry::cell_kind_is_scope`.
+ *
+ * @param roles - the mounting's role registry
+ * @param cell_kind - the deleted cell's `kind`
+ * @returns whether the cell is a scope
+ */
+export const cell_kind_is_scope = (roles: RoleRegistry, cell_kind: string): boolean => {
+	for (const meta of roles.scope_kinds.values()) {
+		if (meta.cell_kind === cell_kind) return true;
+	}
+	return false;
+};

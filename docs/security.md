@@ -1592,12 +1592,19 @@ fails during a revoke's re-check of the revokee's outgoing offers aborts the
 revoke (fail closed): while a kind's resolver is broken, revoking a grant of an
 actor with pending scoped offers fails, though `account_delete` still works (it
 supersedes every offer without a re-check). For a cell-backed kind
-(`create_cell_scope_exists`), the `cell_delete` action takes the cell's scope
-lock exclusive before its row (`query_cell_delete` alone takes none), so a
-grant, assign or accept racing the delete either commits first or waits and
-reads the cell gone. The delete revokes nothing: grants and offers at the cell
-from before it stay until a teardown ends them
-(`query_role_grant_revoke_for_scope`).
+(`create_cell_scope_kind`, whose `ScopeKindMeta.cell_kind` names the cell
+kind), the `cell_delete` action is the scope's teardown, for every consumer: it
+takes the cell's scope lock exclusive before its row (`query_cell_delete` alone
+takes none), so a grant, assign or accept racing the delete either commits
+first or waits and reads the cell gone, then revokes every active grant at the
+cell and supersedes every pending offer there, reason `scope_destroyed`
+(`query_role_grant_revoke_for_scope`), writing a `role_grant_revoke` row per
+grant and a `role_grant_offer_supersede` row per offer
+(`emit_scope_teardown_audits`). The revokees are not notified and no
+connection closes (a connection gate admits on global grants alone). Only the
+deleted cell is torn down — a delete is not recursive, so a scope cell beneath
+it keeps its grants — and a kind whose `exists` is hand-written over cells,
+with no `cell_kind`, gets no teardown.
 
 **Admin self-replication**: The admin role is self-replicating — any admin can
 grant admin to another user. The admin-grant-path gate prevents admin from
@@ -1874,8 +1881,9 @@ as `role_grant_offer_supersede` with its `reason` and `cause_id`:
 - deleting or purging an account supersedes every pending offer to or from it
   (`account_deleted`; purge before its cascade, so each leaves a row), and no
   offer can be created to a deleted account or actor;
-- destroying a consumer scope row (`query_role_grant_revoke_for_scope`)
-  supersedes every pending offer at the scope (`scope_destroyed`), and the
+- destroying a scope — a consumer scope row, or a cell-backed scope's cell
+  through `cell_delete` (`query_role_grant_revoke_for_scope`) — supersedes
+  every pending offer at the scope (`scope_destroyed`), and the
   scope lock (§Row Locks) keeps an offer or grant authorized against the
   scope before the teardown from landing after it.
 
@@ -2574,7 +2582,8 @@ guard).
   (`scope_advisory_lock_key`) orders a scope's teardown against the writes
   that bring a grant or an offer into it. `query_role_grant_revoke_for_scope`
   takes it exclusive as its first statement, and `cell_delete` before it
-  soft-deletes a cell (a cell may be a scope). The scoped writes take it
+  soft-deletes a cell (a cell may be a scope) and, for a cell-backed scope,
+  runs that teardown. The scoped writes take it
   shared before any row: `role_grant_offer_create` and `role_grant_assign`
   before the consumer's `authorize` callback reads the scope,
   `query_role_grant_offer_create` and `query_create_role_grant` first thing,
@@ -2642,9 +2651,10 @@ guard).
   the account's — so a purged admin's revoke still sticks.
 - **Multi-row writes lock first, in id order.** Every multi-row delete of
   `auth_session` or `api_token` rows (the revoke-alls, the cap evictions,
-  the expiry sweep) and every transaction writing more than one offer row
+  the expiry sweep), every transaction writing more than one offer row
   (an accept's claim, a delete, a purge, a revoke, a scope teardown, the
-  expiry sweep) locks those rows in one id-ordered statement first and
+  expiry sweep), and a scope teardown's revoke of the grants at its scope
+  locks those rows in one id-ordered statement first and
   writes only rows it holds: a scope teardown supersedes only the offers it
   locked, and a purge revokes the account's credentials before its
   `DELETE`, so the cascade finds none to lock.

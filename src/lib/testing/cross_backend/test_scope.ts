@@ -46,15 +46,18 @@ export const create_spine_space_scope =
 	};
 
 /**
- * Ends a scope `CreateTestScope` made — what a consumer's teardown does — so a
- * suite can show what becomes of a pending offer at it: refused at accept, and
- * superseded by a revoke's re-check of its grantor's offers.
+ * Tears down a scope `CreateTestScope` made — what a consumer's scope delete
+ * does — so a suite can show what the teardown ends: every grant at the scope
+ * revoked and every pending offer there superseded, reason `scope_destroyed`
+ * (`query_role_grant_revoke_for_scope`, with the rows
+ * `emit_scope_teardown_audits` writes).
  */
 export type DeleteTestScope = (fixture: TestFixture, scope_id: Uuid) => Promise<void>;
 
 /**
  * Soft-deletes a `create_spine_space_scope` cell through `cell_delete`, as its
- * keeper.
+ * keeper — a teardown, since `space` is the spine's cell-backed scope kind
+ * (`create_cell_scope_kind`).
  *
  * @param rpc_path - the RPC endpoint `cell_delete` is mounted on
  * @returns the scope ender

@@ -174,6 +174,14 @@ export interface RoleSpec {
 export const ROLE_GRANT_REVOKED_WITH_REASON = 'role_grant_revoked_with';
 
 /**
+ * The `revoked_reason` and audit `reason` of a grant a scope teardown revoked
+ * because its scope was destroyed — `cell_delete` of a cell-backed scope
+ * (`cell_kind_is_scope`). Also the `reason` of the teardown's offer supersede
+ * rows. Twin of the Rust `ROLE_GRANT_SCOPE_DESTROYED_REASON`.
+ */
+export const ROLE_GRANT_SCOPE_DESTROYED_REASON = 'scope_destroyed';
+
+/**
  * Builtin role specs, keyed by role name. Not overridable by consumers
  * — read once at startup by `create_role_registry` and the action
  * factories that fall back to builtins when no consumer `roles` is

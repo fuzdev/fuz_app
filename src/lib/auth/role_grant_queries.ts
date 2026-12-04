@@ -141,7 +141,7 @@ export const query_scope_lock_shared = async (deps: QueryDeps, scope_id: Uuid): 
  *
  * `query_role_grant_revoke_for_scope` takes it as its first statement, and
  * `cell_delete` before it soft-deletes a cell (any cell may be a scope,
- * `create_cell_scope_exists`). A consumer's teardown that must hold the lock
+ * `create_cell_scope_kind`) and tears a cell-backed scope down. A consumer's teardown that must hold the lock
  * before that — to read or lock its own scope row first — takes it here,
  * holding no row, then calls the cascade (which takes it again, free) — never
  * after taking it shared in the same transaction: two shared holders that both
@@ -675,7 +675,7 @@ export const query_role_grant_find_account_id_for_role = async (
 /** Result of `query_role_grant_revoke_for_scope` — every role_grant revoked plus every pending offer superseded by the scope-wide cascade. */
 export interface RevokeForScopeResult {
 	/**
-	 * One entry per role_grant revoked by this call. Carries both the revokee's
+	 * One entry per role_grant revoked by this call, in id order. Carries both the revokee's
 	 * `actor_id` (the role_grant's grantee — drives `target_actor_id` audit
 	 * envelopes) and `account_id` (the actor's account — drives
 	 * `target_account_id` for SSE/WS socket-close fan-out). Empty array
@@ -729,7 +729,8 @@ export interface RevokeForScopeResult {
  * `query_scope_lock_exclusive` first.
  *
  * Then the updates run as separate statements, the scope's pending offers
- * locked in id order first, then the `role_grant` revoke, then the supersede
+ * locked in id order first, then the `role_grant` revoke (its rows locked in
+ * id order, in the statement), then the supersede
  * of the offers that lock returned — offers before grants, as
  * `query_revoke_role_grant` takes them. The supersede writes only the rows it
  * locked; an offer written at the scope after that without the scope lock (a
@@ -768,7 +769,10 @@ export const query_role_grant_revoke_for_scope = async (
 	// Revoke every active role_grant at the scope. CTE returns `actor_id` directly
 	// from the role_grant row (drives `target_actor_id` audit envelopes); a join
 	// against `actor` resolves `account_id` for `target_account_id`
-	// + WS/SSE socket-close fan-out, all in one round-trip.
+	// + WS/SSE socket-close fan-out, all in one round-trip. The grants are
+	// locked in id order (the subselect) whatever plan the UPDATE takes, and
+	// returned in id order, so the teardown's audit rows come in one order on
+	// both twins.
 	const revoked = await deps.db.query<{
 		role_grant_id: Uuid;
 		role: string;
@@ -780,12 +784,17 @@ export const query_role_grant_revoke_for_scope = async (
 		`WITH updated AS (
 			UPDATE role_grant
 			SET revoked_at = NOW(), revoked_by = $2, revoked_reason = $3
-			WHERE scope_id = $1 AND revoked_at IS NULL
+			WHERE id IN (
+				SELECT id FROM role_grant
+				WHERE scope_id = $1 AND revoked_at IS NULL
+				ORDER BY id FOR UPDATE
+			) AND scope_id = $1 AND revoked_at IS NULL
 			RETURNING id, role, scope_kind, scope_id, actor_id
 		)
 		SELECT u.id AS role_grant_id, u.role, u.scope_kind, u.scope_id, u.actor_id, a.account_id
 		FROM updated u
-		JOIN actor a ON a.id = u.actor_id`,
+		JOIN actor a ON a.id = u.actor_id
+		ORDER BY u.id`,
 		[scope_id, revoked_by ?? null, reason ?? null]
 	);
 	// Supersede every pending offer at the scope — tuple-matched or orphan,

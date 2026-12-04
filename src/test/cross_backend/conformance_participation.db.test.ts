@@ -29,6 +29,7 @@ import {
 import { create_testing_drain_effects_action } from '#lib/testing/cross_backend/testing_reset_actions.ts';
 import {
 	create_spine_route_specs,
+	spine_roles,
 	spine_rpc_endpoints
 } from '#lib/testing/cross_backend/default_spine_surface.ts';
 import { SPINE_PARTICIPANT_ROLE } from '#lib/testing/cross_backend/spine_surface_constants.ts';
@@ -75,7 +76,7 @@ const drained_setup_test = default_in_process_setup({
 			// cell CRUD too: the scoped-assign case's scope is a live `space` cell
 			actions: [
 				...endpoint.actions,
-				...create_cell_actions(ctx.deps),
+				...create_cell_actions(ctx.deps, { roles: spine_roles }),
 				create_testing_drain_effects_action(ctx.deps)
 			]
 		})),

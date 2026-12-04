@@ -66,8 +66,14 @@ import {
 	type RequestActorContext,
 	type RequestContext
 } from './request_context.ts';
-import { ROLE_ADMIN } from './role_schema.ts';
-import { query_scope_lock_exclusive } from './role_grant_queries.ts';
+import { ROLE_ADMIN, ROLE_GRANT_SCOPE_DESTROYED_REASON, type RoleRegistry } from './role_schema.ts';
+import {
+	query_role_grant_revoke_for_scope,
+	query_scope_lock_exclusive,
+	type RevokeForScopeResult
+} from './role_grant_queries.ts';
+import { cell_kind_is_scope } from './grant_scope.ts';
+import { emit_scope_teardown_audits } from './role_grant_offer_actions.ts';
 import type { ActionFactoryDeps } from './deps.ts';
 import type { Json } from '@fuzdev/fuz_util/json.ts';
 import type { Uuid } from '../primitive_schemas.ts';
@@ -384,9 +390,32 @@ const require_viewable_or_stewarded_cell = async (
 	return row;
 };
 
-/** Create the generic cell RPC actions. */
-export const create_cell_actions = (deps: CellActionDeps): Array<RpcAction> => {
+/**
+ * Options for `create_cell_actions`.
+ *
+ * `roles` is the mounting's role registry — the one its auth surface is built
+ * over. `cell_delete` reads its scope kinds (`cell_kind_is_scope`): deleting a
+ * cell of a kind a registered scope kind's scopes are
+ * (`create_cell_scope_kind`) tears that scope down. Twin of the Rust
+ * `CellSpecSetOptions.roles`.
+ */
+export interface CellActionsOptions {
+	readonly roles: RoleRegistry;
+}
+
+/**
+ * Create the generic cell RPC actions.
+ *
+ * @param deps - `CellActionDeps`
+ * @param options - the role registry `cell_delete` reads its scope kinds from
+ * @returns the cell CRUD, clone, moderate and policy actions
+ */
+export const create_cell_actions = (
+	deps: CellActionDeps,
+	options: CellActionsOptions
+): Array<RpcAction> => {
 	const { validate_data, authorize_create } = deps;
+	const { roles } = options;
 
 	/**
 	 * Run the optional `validate_data` deps callback and convert any thrown
@@ -713,15 +742,37 @@ export const create_cell_actions = (deps: CellActionDeps): Array<RpcAction> => {
 		// Fetch first so we can audit `kind` + `path` after the soft-delete
 		// flips `deleted_at`.
 		const existing = await require_editable_cell(ctx, auth, input.cell_id);
-		// The cell may be a scope (`create_cell_scope_exists`): take its scope
+		// The cell may be a scope (`create_cell_scope_kind`): take its scope
 		// lock exclusive before the row, so a grant, an assign or an accept at
 		// it either commits first or waits and reads it deleted. After the gate,
 		// so a refused caller holds no lock; the read above locks no row.
 		await query_scope_lock_exclusive(ctx, input.cell_id);
+		// A cell of a registered scope kind's cell kind is a scope: its delete is
+		// the scope's teardown, every active grant at it revoked and every
+		// pending offer superseded, in this transaction (the lock above is
+		// re-entrant). A miss below throws, rolling it back.
+		const teardown: RevokeForScopeResult | null =
+			existing.kind !== null && cell_kind_is_scope(roles, existing.kind)
+				? await query_role_grant_revoke_for_scope(
+						ctx,
+						input.cell_id,
+						auth.actor.id,
+						ROLE_GRANT_SCOPE_DESTROYED_REASON
+					)
+				: null;
 		const deleted = await query_cell_delete(ctx, input.cell_id, { deleted_by: auth.actor.id });
 		if (!deleted) {
 			// Raced with another deleter.
 			throw cell_not_found_error();
+		}
+		if (teardown) {
+			await emit_scope_teardown_audits(
+				ctx,
+				deps.audit,
+				teardown,
+				input.cell_id,
+				ROLE_GRANT_SCOPE_DESTROYED_REASON
+			);
 		}
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_delete', cell_mutation_metadata(existing));
 		return { ok: true, deleted: true };

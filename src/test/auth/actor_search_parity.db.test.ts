@@ -14,6 +14,7 @@ import { default_in_process_setup } from '#lib/testing/cross_backend/in_process_
 import { describe_actor_search_cross_tests } from '#lib/testing/cross_backend/actor_search.ts';
 import {
 	create_spine_route_specs,
+	spine_roles,
 	spine_rpc_endpoints
 } from '#lib/testing/cross_backend/default_spine_surface.ts';
 import { create_actor_search_actions } from '#lib/auth/actor_search_actions.ts';
@@ -35,7 +36,7 @@ const setup_test = default_in_process_setup({
 			actions: [
 				...endpoint.actions,
 				...create_actor_search_actions(ctx.deps),
-				...create_cell_actions(ctx.deps)
+				...create_cell_actions(ctx.deps, { roles: spine_roles })
 			]
 		}))
 });

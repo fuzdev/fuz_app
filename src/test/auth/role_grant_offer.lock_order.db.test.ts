@@ -16,8 +16,9 @@
  *   whose grantor's grant names the recipient's actor (`granted_by`), across a
  *   purge of the recipient, is refused, and the cascade never writes that
  *   grant — the stamp carries no foreign key.
- * - **Multi-row offer writes in id order** — the expiry sweep (no spine serves
- *   it over the wire) against a holder of the lowest of its rows.
+ * - **Multi-row writes in id order** — the offer expiry sweep (no spine serves
+ *   it over the wire) and a scope teardown's grant revoke, each against a
+ *   holder of the lowest of its rows.
  * - **Offers before grants** — `query_revoke_role_grant` (every revoke: the
  *   admin handler's, a self-service disable's, a consumer's direct call) and
  *   `query_role_grant_revoke_for_scope` lock the offers they
@@ -487,6 +488,47 @@ describe_pg(
 				[locked]
 			);
 			assert.deepStrictEqual(await offer_state(db, late), { accepted: false, superseded: false });
+		});
+
+		// The higher grant id goes to the lower actor and sits first in the heap,
+		// so a revoke in plan order — the `role_grant_scope_active` index, keyed
+		// on the actor first, or a heap scan — would take it first. A holder of the lowest grant
+		// stalls the teardown, then takes the higher one and commits: a teardown
+		// that locks its grants in id order holds none of them while it waits,
+		// and one in plan order would hold the higher one, a deadlock.
+		test('a scope teardown locks the grants at its scope in id order', async () => {
+			const db = get_db();
+			const [lower_actor, higher_actor] = [
+				(await account(db, 'lo_sco_grant_a')).actor_id,
+				(await account(db, 'lo_sco_grant_b')).actor_id
+			].sort();
+			const scope_id = crypto.randomUUID() as string as Uuid;
+			const [low, high] = ascending_ids(2) as [Uuid, Uuid];
+			for (const [id, actor] of [
+				[high, lower_actor],
+				[low, higher_actor]
+			] as const) {
+				await db.query(
+					`INSERT INTO role_grant (id, actor_id, role, scope_kind, scope_id)
+					 VALUES ($1, $2, $3, 'lock_scope', $4)`,
+					[id, actor, ROLE, scope_id]
+				);
+			}
+			const result = await against_held(
+				db,
+				async (tx) => {
+					await tx.query(`SELECT id FROM role_grant WHERE id = $1 FOR NO KEY UPDATE`, [low]);
+				},
+				(tx) => query_role_grant_revoke_for_scope({ db: tx }, scope_id, null),
+				async (tx) => {
+					await tx.query(`SELECT id FROM role_grant WHERE id = $1 FOR NO KEY UPDATE`, [high]);
+				}
+			);
+			assert.ok(result.ok, `the teardown: ${String(result.ok || result.error)}`);
+			assert.deepStrictEqual(
+				result.value.revoked.map((r) => r.role_grant_id),
+				[low, high]
+			);
 		});
 	},
 	{
