@@ -48,6 +48,8 @@ import {
 import { create_test_keyring } from './session_test_helpers.ts';
 import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 import { login_account_rate_key, password_change_rate_key } from '#lib/auth/account_rate_keys.ts';
+import { ServiceUnavailableError } from '#lib/http/service_unavailable.ts';
+import { ARGON2_BUSY_MESSAGE } from '#lib/auth/password_argon2.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -924,6 +926,28 @@ describe('password change connection_closer wiring', () => {
 		assert.strictEqual(res.status, 429);
 		assert.strictEqual(calls.length, 0, 'closer must not fire on per-account 429');
 
+		account_limiter.dispose();
+	});
+});
+
+describe('password change refused at password admission', () => {
+	test('answers the flat 503 and charges neither bucket', async () => {
+		const ip_limiter = create_test_limiter();
+		const account_limiter = create_test_limiter();
+		const { app, mock_verify_password } = create_password_change_app(ip_limiter, account_limiter);
+		mock_verify_password.mockRejectedValueOnce(new ServiceUnavailableError(ARGON2_BUSY_MESSAGE));
+
+		const res = await password_change_request(app);
+
+		assert.strictEqual(res.status, 503);
+		assert.deepStrictEqual(await res.json(), { error: 'service_unavailable' });
+		assert.strictEqual(
+			account_limiter.check(password_change_rate_key(fake_account.id)).remaining,
+			TEST_LIMITER_MAX_ATTEMPTS
+		);
+		assert.strictEqual(ip_limiter.check(TEST_CONNECTION_IP).remaining, TEST_LIMITER_MAX_ATTEMPTS);
+
+		ip_limiter.dispose();
 		account_limiter.dispose();
 	});
 });

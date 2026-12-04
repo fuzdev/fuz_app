@@ -144,6 +144,29 @@ enforces `PASSWORD_LENGTH_MIN` to `PASSWORD_LENGTH_MAX` (300) on creation paths
 login and current-password verification for forward-compatibility if length
 requirements change.
 
+**Bounded password work.** Each hash and verify allocates its Argon2 memory
+(~19 MiB) on a worker thread, and a rate limiter counts attempts, not
+concurrent ones, so a burst of logins or signups would otherwise cost a burst
+of memory and an unbounded queue. Every call first takes a permit from one
+process-wide gate, one permit per available core (on the TS spine also
+fewer than libuv's thread pool, `UV_THREADPOOL_SIZE`, so file system and DNS
+work keeps a thread); at most
+`ARGON2_QUEUE_PER_PERMIT` callers per permit wait, each at most
+`ARGON2_WAIT_MAX_MS`. A caller past either is refused with the flat 503
+`{"error": "service_unavailable"}` (no message, as a database that can't serve
+the request answers) and charged to no rate-limit bucket — the request never
+reached the password, and writes no audit row (load, not a fault). The bound is per process: a consumer running several
+processes on one machine multiplies it. Twin of the Rust
+`fuz_auth::password_argon2`, same constants.
+
+**Stored hash parameters.** A verify refuses, as a wrong password, a stored
+hash naming anything but the production parameters (Argon2id, v19, the OWASP
+cost, a 32-byte digest), before any Argon2 work (the Rust spine logs it too): a stored hash is
+trusted only as far as the cost it names, so a weak one would verify cheaply
+and a huge memory cost would allocate whatever it asks. A change of the
+production cost adds the previous set to the check, or every stored hash stops
+verifying.
+
 ### Account Enumeration Prevention
 
 Both login failure paths — account not found and wrong password — return identical

@@ -7,12 +7,22 @@
 import { describe, assert, test } from 'vitest';
 import { is } from '@fuzdev/fuz_schema/schema.ts';
 
+import { hash } from '@node-rs/argon2';
+
 import {
 	DUMMY_HASH,
+	WorkGate,
+	argon2_permit_count,
+	has_production_params,
 	hash_password,
 	verify_password,
 	verify_dummy
 } from '#lib/auth/password_argon2.ts';
+import {
+	ServiceUnavailableError,
+	is_service_unavailable_error
+} from '#lib/http/service_unavailable.ts';
+import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 import {
 	PASSWORD_LENGTH_MIN,
 	PASSWORD_LENGTH_MAX,
@@ -153,5 +163,88 @@ describe('PasswordProvided schema', () => {
 
 	test('rejects password above maximum length', () => {
 		assert.ok(!is(PasswordProvided, 'a'.repeat(PASSWORD_LENGTH_MAX + 1)));
+	});
+});
+
+describe('WorkGate', () => {
+	test('a full queue refuses at once and its work never runs', async () => {
+		const gate = new WorkGate(1, 1, 60_000);
+		let release_held!: () => void;
+		const held = gate.run(() => new Promise<void>((r) => (release_held = r)));
+		const waiter = gate.run(() => Promise.resolve('waited'));
+		assert.strictEqual(gate.waiting, 1);
+		let ran = false;
+		const err = await assert_rejects(() =>
+			gate.run(() => {
+				ran = true;
+				return Promise.resolve();
+			})
+		);
+		assert.ok(err instanceof ServiceUnavailableError);
+		assert.ok(is_service_unavailable_error(err));
+		assert.ok(!ran);
+		release_held();
+		await held;
+		assert.strictEqual(await waiter, 'waited');
+		assert.strictEqual(gate.waiting, 0);
+	});
+
+	test('a wait past its bound is refused and leaves the waiters', async () => {
+		const gate = new WorkGate(1, 4, 20);
+		let release_held!: () => void;
+		const held = gate.run(() => new Promise<void>((r) => (release_held = r)));
+		const err = await assert_rejects(() => gate.run(() => Promise.resolve()));
+		assert.ok(err instanceof ServiceUnavailableError);
+		assert.strictEqual(gate.waiting, 0);
+		release_held();
+		await held;
+		assert.strictEqual(await gate.run(() => Promise.resolve(1)), 1);
+	});
+
+	test('a permit is released when the work throws', async () => {
+		const gate = new WorkGate(1, 0, 60_000);
+		await assert_rejects(() => gate.run(() => Promise.reject(new Error('boom'))));
+		assert.strictEqual(await gate.run(() => Promise.resolve(2)), 2);
+	});
+});
+
+describe('stored hash parameters', () => {
+	test('the dummy hash and a fresh hash name the production parameters', async () => {
+		assert.ok(has_production_params(DUMMY_HASH));
+		assert.ok(has_production_params(await hash_password('production-params-Qm4')));
+		// the parameter order is the encoder's, not part of the rule
+		assert.ok(has_production_params(DUMMY_HASH.replace('m=19456,t=2,p=1', 'p=1,t=2,m=19456')));
+	});
+
+	test('a stored hash off the production parameters is refused', async () => {
+		const password = 'off-parameters-Qm4';
+		// the binding's default algorithm is Argon2id
+		const weak = await hash(password, { memoryCost: 8, timeCost: 1, parallelism: 1 });
+		assert.ok(weak.startsWith('$argon2id$v=19$m=8,t=1,p=1$'), weak);
+		assert.ok(!has_production_params(weak));
+		assert.ok(!(await verify_password(password, weak)), 'the right password on a weak hash');
+		for (const off of [
+			DUMMY_HASH.replace('m=19456', 'm=4194304'),
+			DUMMY_HASH.replace('$argon2id$', '$argon2i$'),
+			DUMMY_HASH.replace('$v=19$', '$v=16$'),
+			DUMMY_HASH.replace('m=19456,t=2,p=1', 'm=19456,t=2,p=1,keyid=AA'),
+			DUMMY_HASH.replace('m=19456,t=2,p=1', 'm=19456,m=19456,p=1'),
+			DUMMY_HASH.slice(0, -1),
+			'x'
+		]) {
+			assert.ok(!has_production_params(off), off);
+		}
+	});
+});
+
+describe('argon2_permit_count', () => {
+	test('one per core, less than the libuv pool, at least one', () => {
+		assert.strictEqual(argon2_permit_count(2), 2);
+		assert.strictEqual(argon2_permit_count(16), 3);
+		assert.strictEqual(argon2_permit_count(16, '9'), 8);
+		assert.strictEqual(argon2_permit_count(4, '9'), 4);
+		assert.strictEqual(argon2_permit_count(16, '1'), 1);
+		assert.strictEqual(argon2_permit_count(16, 'x'), 3);
+		assert.strictEqual(argon2_permit_count(16, '0'), 3);
 	});
 });

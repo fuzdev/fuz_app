@@ -35,6 +35,7 @@ import {
 	REST_SIGNUP_CONFLICT
 } from '../http/error_schemas.ts';
 import { is_pg_unique_violation } from '../db/pg_error.ts';
+import { is_service_unavailable_error } from '../http/service_unavailable.ts';
 import type { AuthSessionRouteOptions } from './account_routes.ts';
 import { start_fail_floor, warn_if_fail_floor_disabled } from './fail_floor.ts';
 
@@ -210,7 +211,9 @@ export const create_signup_route_specs = (
 						// here — bounded as described above.
 						password_hash = await password.hash_password(pw);
 					} catch (e: unknown) {
-						await emit_pre_tx_failure_audit();
+						// a hash refused at admission is load, not a fault: no row, as
+						// login and the password change write none
+						if (!is_service_unavailable_error(e)) await emit_pre_tx_failure_audit();
 						throw e;
 					}
 

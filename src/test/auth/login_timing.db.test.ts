@@ -26,6 +26,8 @@ import { TEST_ORIGIN } from '#lib/testing/test_origin.ts';
 import { create_account_route_specs } from '#lib/auth/account_routes.ts';
 import { prefix_route_specs, type RouteSpec } from '#lib/http/route_spec.ts';
 import type { PasswordHashDeps } from '#lib/auth/password.ts';
+import { ServiceUnavailableError } from '#lib/http/service_unavailable.ts';
+import { ARGON2_BUSY_MESSAGE } from '#lib/auth/password_argon2.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 
 const session_cookie_name = '__Host-test_session';
@@ -222,5 +224,45 @@ describe('login denial timing floor', () => {
 			elapsed >= FLOOR_MS - 10,
 			`expected elapsed (${elapsed.toFixed(1)}ms) >= ${FLOOR_MS - 10}ms (floor=${FLOOR_MS})`
 		);
+	});
+});
+
+describe('login refused at password admission', () => {
+	const busy = (): Promise<never> =>
+		Promise.reject(new ServiceUnavailableError(ARGON2_BUSY_MESSAGE));
+
+	test('answers the flat 503 on the found and the missed account alike, writing no row', async () => {
+		const test_app = await create_test_app({
+			session_cookie_name,
+			password: { ...stub_password_deps, verify_password: busy, verify_dummy: busy },
+			create_route_specs: (ctx) =>
+				prefix_route_specs(
+					'/api/account',
+					create_account_route_specs(ctx.deps, {
+						session_cookie_name,
+						login_ip_rate_limiter: ctx.login_ip_rate_limiter,
+						login_account_rate_limiter: ctx.login_account_rate_limiter,
+						login_success_rate_limiter: ctx.login_success_rate_limiter,
+						login_fail_floor_ms: 0
+					})
+				)
+		});
+		try {
+			for (const username of ['keeper', 'nonexistent']) {
+				const res = await test_app.app.request('/api/account/login', {
+					method: 'POST',
+					headers: login_headers,
+					body: JSON.stringify({ username, password: 'any-password-1234' })
+				});
+				assert.strictEqual(res.status, 503, username);
+				assert.deepStrictEqual(await res.json(), { error: 'service_unavailable' });
+			}
+			const rows = await test_app.backend.deps.db.query<{ count: number }>(
+				"SELECT count(*)::int AS count FROM audit_log WHERE event_type = 'login'"
+			);
+			assert.strictEqual(rows[0]!.count, 0);
+		} finally {
+			await test_app.cleanup();
+		}
 	});
 });

@@ -49,6 +49,7 @@ declarative routes and DEV-only validation is in
 - `http/health_schema.ts` — `HEALTH_PATH` + `HealthResponse`, browser-safe, shared by the health route and `ui/backend_probe.svelte.ts`.
 - `http/common_routes.ts` — health, readiness (`/ready`) and server-status route specs.
 - `http/db_routes.ts` — the keeper-only, allowlisted table browser.
+- `http/service_unavailable.ts` — `ServiceUnavailableError` (what a capability at capacity throws, the Argon2 gate's refusal), `is_service_unavailable_error` (it or the database unavailable — the predicate every 503 site reads), `log_service_unavailable`.
 - `http/pending_effects.ts` — the two effect queues (§Pending Effects): `emit_after_commit`, `emit_revocation_close`, `dispatch_with_post_commit_rollback` (`DispatchWithPostCommitRollbackOptions`), `transaction_with_post_commit_rollback`, `flush_request_effects` over `flush_pending_effects` + `flush_post_commit_effects`, `RequestTracker` / `AcceptedRequest` (`create_request_tracker`, `create_request_tracker_view`), `RequestEffectsContext`, `EmitAfterCommitContext`, `EffectErrorContext`.
 
 ## Route Spec System
@@ -154,7 +155,7 @@ that writes the spec's `response_headers` on the context:
 5. **Post-authorization guards** — `require_role` (403 `insufficient_permissions`), the one gate that reads the context step 4 built; multi-role specs admit any-of.
 6. **Input validation** — `read_json_body` + `spec.input`; 400 `invalid_json_body` or `invalid_request_body` (`issues` as `WireIssue`s, DEV only), or 503 `service_unavailable` when the server's in-flight budget can't hold the body (`http/inbound_budget.ts`; the token cap's refusal comes first). Skipped on a null input.
 7. **Handler** — in a transaction when the spec says so; its result prepared inside it and emitted after the commit.
-8. **Error catch** — a failed pool checkout or a timed-out statement → 503 `service_unavailable` (flat, no message); a thrown `ThrownJsonrpcError` (recognized by `to_thrown_jsonrpc_error`) → its HTTP status and the flat REST body `{error: <reason>, message?, ...data}`, the reason from `err.data.reason` or the code's name; anything else → 500 `internal_error` (message in DEV only). The JSON-RPC dispatcher keeps its own envelope on the RPC mount.
+8. **Error catch** — a failed pool checkout, a timed-out statement, or a `ServiceUnavailableError` (a capability at capacity, `http/service_unavailable.ts`) → 503 `service_unavailable` (flat, no message); a thrown `ThrownJsonrpcError` (recognized by `to_thrown_jsonrpc_error`) → its HTTP status and the flat REST body `{error: <reason>, message?, ...data}`, the reason from `err.data.reason` or the code's name; anything else → 500 `internal_error` (message in DEV only). The JSON-RPC dispatcher keeps its own envelope on the RPC mount.
 9. **DEV-only output validation** — a 2xx JSON body against `spec.output`.
 
 **Ordering: 415 → params/query → 401 → authz → 403 → 400 → handler**; from 401

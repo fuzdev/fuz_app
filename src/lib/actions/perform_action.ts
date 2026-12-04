@@ -78,7 +78,10 @@ import {
 	type ResolvedAuth
 } from '../auth/resolved_auth.ts';
 import type { Db } from '../db/db.ts';
-import { is_db_unavailable_error } from '../db/pg_error.ts';
+import {
+	is_service_unavailable_error,
+	log_service_unavailable
+} from '../http/service_unavailable.ts';
 import { resolve_issues_invalid_reason } from '../schema_meta.ts';
 import { to_wire_issues } from '../schema_issues.ts';
 import { scan_json_value, to_input_params } from '../http/schema_helpers.ts';
@@ -485,7 +488,7 @@ const thrown_error_result = (
 	const thrown = to_thrown_jsonrpc_error(err);
 	if (thrown) {
 		// the server's to see, though the caller gets the 503
-		if (is_db_unavailable_error(err)) log.error(context, err);
+		if (is_service_unavailable_error(err)) log_service_unavailable(log, err, context);
 		return {
 			kind: 'error',
 			status: jsonrpc_error_code_to_http_status(thrown.code),

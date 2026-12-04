@@ -40,6 +40,8 @@ import { prefix_route_specs, type RouteSpec } from '#lib/http/route_spec.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { stub_password_deps } from '#lib/testing/app_server.ts';
+import { ServiceUnavailableError } from '#lib/http/service_unavailable.ts';
+import { ARGON2_BUSY_MESSAGE } from '#lib/auth/password_argon2.ts';
 import type { Db } from '#lib/db/db.ts';
 
 import { describe_db } from '../auth_db_default.ts';
@@ -494,6 +496,35 @@ describe_db('invite + signup integration', (get_db) => {
 				create_test_request_headers()
 			);
 			assert.strictEqual(res.status, 200);
+		});
+
+		test('a hash refused at admission answers the flat 503 and writes no row', async () => {
+			let hash_busy = false;
+			const test_app = await create_test_app({
+				session_cookie_name,
+				create_route_specs,
+				db: get_db(),
+				password: {
+					...stub_password_deps,
+					hash_password: (pw) =>
+						hash_busy
+							? Promise.reject(new ServiceUnavailableError(ARGON2_BUSY_MESSAGE))
+							: stub_password_deps.hash_password(pw)
+				}
+			});
+			hash_busy = true;
+			const res = await json_request(
+				test_app.app,
+				'/api/account/signup',
+				{ username: 'busyuser', password: 'securepassword123' },
+				create_test_request_headers()
+			);
+			assert.strictEqual(res.status, 503);
+			assert.deepStrictEqual(await res.json(), { error: 'service_unavailable' });
+			const rows = await get_db().query<{ count: number }>(
+				"SELECT count(*)::int AS count FROM audit_log WHERE event_type = 'signup'"
+			);
+			assert.strictEqual(rows[0]!.count, 0);
 		});
 
 		test('signup fails with 403 when no invite matches', async () => {

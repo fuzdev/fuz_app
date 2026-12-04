@@ -7,8 +7,8 @@
  * throw from middleware — above all the credential legs, whose failed read
  * ends the request rather than reading as anonymous. Two answers:
  *
- * - a failed pool checkout or a timed-out statement (`is_db_unavailable_error`)
- *   is the database unavailable:
+ * - a failed pool checkout, a timed-out statement, or a capability at capacity
+ *   (`is_service_unavailable_error`) is the server unavailable for now:
  *   503 `{"error": "service_unavailable"}`, the Rust spine's
  *   `fuz_http::db_unavailable_response` (and its `CredentialReadFault` of the
  *   unavailable kind);
@@ -23,7 +23,10 @@
 import type { Context, ErrorHandler } from 'hono';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
-import { is_db_unavailable_error } from '../db/pg_error.ts';
+import {
+	is_service_unavailable_error,
+	log_service_unavailable
+} from '../http/service_unavailable.ts';
 import { ERROR_SERVICE_UNAVAILABLE } from '../http/error_schemas.ts';
 
 /**
@@ -35,8 +38,8 @@ import { ERROR_SERVICE_UNAVAILABLE } from '../http/error_schemas.ts';
 export const create_app_error_handler =
 	(log: Logger): ErrorHandler =>
 	(err: Error, c: Context): Response => {
-		if (is_db_unavailable_error(err)) {
-			log.error('database unavailable:', err);
+		if (is_service_unavailable_error(err)) {
+			log_service_unavailable(log, err);
 			return c.json({ error: ERROR_SERVICE_UNAVAILABLE }, 503);
 		}
 		// Hono's default handler (`hono-base.js` `errorHandler`), byte for byte

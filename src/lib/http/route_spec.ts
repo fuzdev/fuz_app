@@ -31,7 +31,7 @@ import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import type { Db } from '../db/db.ts';
 import { format_route_key } from './surface_query.ts';
-import { is_db_unavailable_error } from '../db/pg_error.ts';
+import { is_service_unavailable_error, log_service_unavailable } from './service_unavailable.ts';
 import {
 	type RestErrorDef,
 	type REST_AUTHENTICATION_REQUIRED,
@@ -1326,8 +1326,8 @@ export const apply_middleware_specs = (app: Hono, specs: Array<MiddlewareSpec>):
  * to a flat REST error body (`{error: <reason>, message?, ...rest_data}`)
  * at the matching HTTP status, with the headers the error derives
  * (`jsonrpc_error_http_headers`: a `rate_limited` answers `Retry-After`).
- * A failed pool checkout or a timed-out statement (`is_db_unavailable_error`)
- * answers the flat 503
+ * A failed pool checkout, a timed-out statement, or a capability at capacity
+ * (`is_service_unavailable_error`) answers the flat 503
  * `{error: 'service_unavailable'}` with no `message`, byte for byte the Rust
  * spine's `db_unavailable_response`.
  * Catches anything else, a foreign error class carrying a JSON-RPC `code`
@@ -1358,10 +1358,10 @@ const wrap_error_catch = (handler: Handler, log: Logger): Handler => {
 		try {
 			return await handler(c, next);
 		} catch (err) {
-			// the database unavailable: the flat 503 the
-			// Rust spine's `db_unavailable_response` answers, no message
-			if (is_db_unavailable_error(err)) {
-				log.error('database unavailable:', err);
+			// the database unavailable, or a capability at capacity: the flat
+			// 503 the Rust spine's `db_unavailable_response` answers, no message
+			if (is_service_unavailable_error(err)) {
+				log_service_unavailable(log, err);
 				return c.json({ error: ERROR_SERVICE_UNAVAILABLE }, 503);
 			}
 			// recognized by brand, so a second fuz_app copy's error maps too
