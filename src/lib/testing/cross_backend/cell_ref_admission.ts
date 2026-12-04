@@ -50,7 +50,7 @@ import {
 import { CellGrantCreateOutput } from '../../auth/cell_grant_action_specs.ts';
 import { create_rpc_post_init } from '../rpc_helpers.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output, type RpcResult } from './cross_rpc.ts';
 import { cross_put_fact } from './fact_serving.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
@@ -91,7 +91,7 @@ export const describe_cell_ref_admission_cross_tests = (
 
 	describe('cell ref admission parity (possession-gated refs)', () => {
 		test_if(
-			capabilities.fact_serving,
+			requires(capabilities, ['fact_serving']),
 			'create admits a new ref only for a holder; refusals are identical for stored and unstored hashes',
 			async () => {
 				const fixture = await setup_test();
@@ -184,7 +184,7 @@ export const describe_cell_ref_admission_cross_tests = (
 		);
 
 		test_if(
-			capabilities.fact_serving && capabilities.cell_relations,
+			requires(capabilities, ['fact_serving', 'cell_relations']),
 			'update keeps existing refs and refuses new unheld ones',
 			async () => {
 				const fixture = await setup_test();
@@ -279,7 +279,7 @@ export const describe_cell_ref_admission_cross_tests = (
 		);
 
 		test_if(
-			capabilities.fact_serving && capabilities.cell_relations,
+			requires(capabilities, ['fact_serving', 'cell_relations']),
 			'clone carries source refs per row without holding them',
 			async () => {
 				const fixture = await setup_test();
@@ -383,28 +383,32 @@ export const describe_cell_ref_admission_cross_tests = (
 			}
 		);
 
-		test_if(capabilities.fact_serving, 'a global admin is not gated on refs', async () => {
-			const fixture = await setup_test();
-			const t = fixture.fresh_transport();
-			const seeded = await cross_put_fact(fixture, rpc_path, { content: 'admin seeded bytes' });
-			// The keeper holds the global admin grant.
-			for (const named of [seeded, UNSTORED_HASH]) {
-				const created = expect_output(
-					await cross_rpc_call(
-						t,
-						rpc_path,
-						'cell_create',
-						{ data: { cover: named } },
-						fixture.create_session_headers()
-					),
-					CellCreateOutput
-				);
-				assert.deepStrictEqual(created.cell.refs, [named]);
+		test_if(
+			requires(capabilities, ['fact_serving']),
+			'a global admin is not gated on refs',
+			async () => {
+				const fixture = await setup_test();
+				const t = fixture.fresh_transport();
+				const seeded = await cross_put_fact(fixture, rpc_path, { content: 'admin seeded bytes' });
+				// The keeper holds the global admin grant.
+				for (const named of [seeded, UNSTORED_HASH]) {
+					const created = expect_output(
+						await cross_rpc_call(
+							t,
+							rpc_path,
+							'cell_create',
+							{ data: { cover: named } },
+							fixture.create_session_headers()
+						),
+						CellCreateOutput
+					);
+					assert.deepStrictEqual(created.cell.refs, [named]);
+				}
 			}
-		});
+		);
 
 		test_if(
-			capabilities.fact_serving && capabilities.cell_relations,
+			requires(capabilities, ['fact_serving', 'cell_relations']),
 			'a revoked grantee cannot re-reference a fact it read',
 			async () => {
 				const fixture = await setup_test();
@@ -475,7 +479,7 @@ export const describe_cell_ref_admission_cross_tests = (
 		);
 
 		test_if(
-			capabilities.fact_serving,
+			requires(capabilities, ['fact_serving']),
 			'a ref is a whole exact hash string — prose, markup, malformed, and uppercase are not refs',
 			async () => {
 				const fixture = await setup_test();
@@ -551,33 +555,37 @@ export const describe_cell_ref_admission_cross_tests = (
 			return { t, bob_headers: bob.create_session_headers(), alices, hidden };
 		};
 
-		test_if(capabilities.fact_serving, 'ref admission answers after the 404 masks', async () => {
-			const { t, bob_headers, alices, hidden } = await setup_hidden_cell('ref_mask');
+		test_if(
+			requires(capabilities, ['fact_serving']),
+			'ref admission answers after the 404 masks',
+			async () => {
+				const { t, bob_headers, alices, hidden } = await setup_hidden_cell('ref_mask');
 
-			// An update of a hidden cell answers its mask whatever `data` names —
-			// an unheld new ref or the hidden cell's own ref alike.
-			for (const named of [UNSTORED_HASH, alices]) {
-				const r = await cross_rpc_call(
+				// An update of a hidden cell answers its mask whatever `data` names —
+				// an unheld new ref or the hidden cell's own ref alike.
+				for (const named of [UNSTORED_HASH, alices]) {
+					const r = await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_update',
+						{ cell_id: hidden, data: { file: named } },
+						bob_headers
+					);
+					assert.strictEqual(error_reason(r), 'cell_not_found', `update naming ${named}`);
+				}
+				const under = await cross_rpc_call(
 					t,
 					rpc_path,
-					'cell_update',
-					{ cell_id: hidden, data: { file: named } },
+					'cell_create',
+					{ data: { file: UNSTORED_HASH }, parent_id: hidden },
 					bob_headers
 				);
-				assert.strictEqual(error_reason(r), 'cell_not_found', `update naming ${named}`);
+				assert.strictEqual(error_reason(under), 'cell_not_found', 'create under a hidden parent');
 			}
-			const under = await cross_rpc_call(
-				t,
-				rpc_path,
-				'cell_create',
-				{ data: { file: UNSTORED_HASH }, parent_id: hidden },
-				bob_headers
-			);
-			assert.strictEqual(error_reason(under), 'cell_not_found', 'create under a hidden parent');
-		});
+		);
 
 		test_if(
-			capabilities.fact_serving && capabilities.cell_relations,
+			requires(capabilities, ['fact_serving', 'cell_relations']),
 			'clone ref admission answers after the 404 mask',
 			async () => {
 				const { t, bob_headers, hidden } = await setup_hidden_cell('ref_clone_mask');

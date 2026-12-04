@@ -73,7 +73,7 @@ import {
 } from '../../http/error_schemas.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
 import { assert_audit_metadata_fields, list_audit_events } from './audit_cross_helpers.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output } from './cross_rpc.ts';
 import { assert_iso8601_seconds } from './wire_shapes.ts';
 import { create_test_request_headers } from '../test_origin.ts';
@@ -241,7 +241,7 @@ export const describe_account_lifecycle_cross_tests = (
 
 	describe('account lifecycle parity', () => {
 		test_if(
-			capabilities.account_lifecycle,
+			requires(capabilities, ['account_lifecycle']),
 			'soft-delete → undelete round-trip (admin)',
 			async () => {
 				const fixture = await setup_test();
@@ -292,38 +292,42 @@ export const describe_account_lifecycle_cross_tests = (
 			}
 		);
 
-		test_if(capabilities.account_lifecycle, 'purge (keeper, confirmed)', async () => {
-			const fixture = await setup_test();
-			const victim = await fixture.create_account({ username: 'lifecycle_purge' });
-			const t = fixture.fresh_transport({ origin: null });
-			// Purge is keeper-gated: daemon-token credential, not a session.
-			const purged = expect_output(
-				await cross_rpc_call(
-					t,
-					rpc_path,
-					'account_purge',
-					{ account_id: victim.account.id, confirm: true },
-					fixture.create_daemon_token_headers()
-				),
-				AccountPurgeOutput
-			);
-			assert.strictEqual(purged.purged, true);
+		test_if(
+			requires(capabilities, ['account_lifecycle']),
+			'purge (keeper, confirmed)',
+			async () => {
+				const fixture = await setup_test();
+				const victim = await fixture.create_account({ username: 'lifecycle_purge' });
+				const t = fixture.fresh_transport({ origin: null });
+				// Purge is keeper-gated: daemon-token credential, not a session.
+				const purged = expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'account_purge',
+						{ account_id: victim.account.id, confirm: true },
+						fixture.create_daemon_token_headers()
+					),
+					AccountPurgeOutput
+				);
+				assert.strictEqual(purged.purged, true);
 
-			// the purge row outlives the account it names, carrying its identity
-			const events = await list_audit_events(fixture, { event_type: 'account_purge' }, rpc_path);
-			const row = events.find(
-				(e) => e.outcome === 'success' && e.target_account_id === victim.account.id
-			);
-			assert.ok(row, 'account_purge writes a success row targeting the victim');
-			assert.strictEqual(
-				(row.metadata as { username?: unknown } | null)?.username,
-				victim.account.username,
-				'account_purge snapshots the username'
-			);
-		});
+				// the purge row outlives the account it names, carrying its identity
+				const events = await list_audit_events(fixture, { event_type: 'account_purge' }, rpc_path);
+				const row = events.find(
+					(e) => e.outcome === 'success' && e.target_account_id === victim.account.id
+				);
+				assert.ok(row, 'account_purge writes a success row targeting the victim');
+				assert.strictEqual(
+					(row.metadata as { username?: unknown } | null)?.username,
+					victim.account.username,
+					'account_purge snapshots the username'
+				);
+			}
+		);
 
 		test_if(
-			capabilities.account_lifecycle,
+			requires(capabilities, ['account_lifecycle']),
 			'a purge supersedes the offers made to the account, audited, before its cascade deletes them',
 			async () => {
 				const fixture = await setup_test();
@@ -394,7 +398,7 @@ export const describe_account_lifecycle_cross_tests = (
 		);
 
 		test_if(
-			capabilities.account_lifecycle,
+			requires(capabilities, ['account_lifecycle']),
 			'keeper guard: delete + purge refuse the keeper account',
 			async () => {
 				const fixture = await setup_test();
@@ -424,7 +428,7 @@ export const describe_account_lifecycle_cross_tests = (
 		);
 
 		test_if(
-			capabilities.account_lifecycle,
+			requires(capabilities, ['account_lifecycle']),
 			'self-delete is session-only; an admin bearer still deletes another account',
 			async () => {
 				const fixture = await setup_test();
@@ -505,7 +509,7 @@ export const describe_account_lifecycle_cross_tests = (
 		);
 
 		test_if(
-			capabilities.account_lifecycle,
+			requires(capabilities, ['account_lifecycle']),
 			'fail-closed: a soft-deleted account’s session + bearer credentials no longer authenticate',
 			async () => {
 				const fixture = await setup_test();
@@ -571,7 +575,7 @@ export const describe_account_lifecycle_cross_tests = (
 		);
 
 		test_if(
-			capabilities.account_lifecycle,
+			requires(capabilities, ['account_lifecycle']),
 			'keeper guard emits a fail-loud failure-audit row (drained, cross-impl)',
 			async () => {
 				const fixture = await setup_test();
@@ -608,7 +612,7 @@ export const describe_account_lifecycle_cross_tests = (
 		);
 
 		test_if(
-			capabilities.account_lifecycle,
+			requires(capabilities, ['account_lifecycle']),
 			'deterministic: double-undelete → second call is not_found',
 			async () => {
 				const fixture = await setup_test();
@@ -677,7 +681,7 @@ export const describe_account_lifecycle_cross_tests = (
 		// `src/test/auth/account_keeper_guard.db.test.ts`.
 
 		test_if(
-			capabilities.account_lifecycle,
+			requires(capabilities, ['account_lifecycle']),
 			'admin_account_list include_deleted surfaces tombstoned rows with deleted_at set',
 			async () => {
 				const fixture = await setup_test();
@@ -731,7 +735,7 @@ export const describe_account_lifecycle_cross_tests = (
 		);
 
 		test_if(
-			capabilities.account_lifecycle,
+			requires(capabilities, ['account_lifecycle']),
 			'credentials minted before a delete stay dead after the undelete; a fresh login authenticates',
 			async () => {
 				const fixture = await setup_test();
@@ -792,7 +796,7 @@ export const describe_account_lifecycle_cross_tests = (
 		);
 
 		test_if(
-			capabilities.account_lifecycle,
+			requires(capabilities, ['account_lifecycle']),
 			"an account's role grants are kept through a delete, inert, and confer again after the undelete",
 			async () => {
 				const fixture = await setup_test();
@@ -849,7 +853,7 @@ export const describe_account_lifecycle_cross_tests = (
 		);
 
 		test_if(
-			capabilities.account_lifecycle,
+			requires(capabilities, ['account_lifecycle']),
 			'offers made to an account before its delete stay superseded after the undelete and grant nothing',
 			async () => {
 				const fixture = await setup_test();
@@ -919,7 +923,7 @@ export const describe_account_lifecycle_cross_tests = (
 		);
 
 		test_if(
-			capabilities.account_lifecycle,
+			requires(capabilities, ['account_lifecycle']),
 			"a deleted account's unclaimed invites are void and stay void after the undelete; a claimed one is untouched",
 			async () => {
 				const fixture = await setup_test();

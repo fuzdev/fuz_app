@@ -10,8 +10,8 @@
  * methods kept off the declared surface — the cell verbs, the actor
  * resolvers and the `_testing_*` backdoors.
  *
- * Each backend declares the cases it skips (`EXPECTED_SKIPS`), so a skip
- * no backend owes fails the run.
+ * Each backend declares what it skips (`DECLARED_SKIPS`), so a skip no
+ * backend owes fails the run.
  *
  * The options beside those are `create_spine_cross_suites_options`, shared
  * with the transcript differential: among them, the audit-reading suites hold
@@ -30,7 +30,10 @@
 import { assert } from 'vitest';
 
 import { inject_backend_handle } from '#lib/testing/cross_backend/provided_context.ts';
-import { describe_spine_cross_suites } from '#lib/testing/cross_backend/spine_suites.ts';
+import {
+	describe_spine_cross_suites,
+	type SpineCrossSuitesOptions
+} from '#lib/testing/cross_backend/spine_suites.ts';
 import { DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES } from '#lib/testing/cross_backend/id_access_census.ts';
 
 import { CROSS_PROJECT_RESOURCES } from './cross_backend_projects.ts';
@@ -43,21 +46,32 @@ const handle = inject_backend_handle();
  * the capabilities, so a capability flipped by mistake fails the run instead
  * of declaring its own skips.
  */
-const EXPECTED_SKIPS: Record<string, Record<string, string>> = {
-	[CROSS_PROJECT_RESOURCES.cross_backend_ts_node.node.name]: {},
-	[CROSS_PROJECT_RESOURCES.cross_backend_ts_bun.bun.name]: {
-		'cross-process websocket > frames sent with the handshake are answered once the connection is admitted':
-			'Bun.serve answers 400 to an upgrade carrying frames in its TCP write when the handler ' +
-			"upgrades after yielding to the event loop, as the spine's does behind its auth reads " +
-			'(ws_handshake_pipelining: false)'
+const DECLARED_SKIPS: Record<
+	string,
+	Pick<SpineCrossSuitesOptions, 'expected_skips' | 'expected_capability_skips'>
+> = {
+	[CROSS_PROJECT_RESOURCES.cross_backend_ts_node.node.name]: {
+		expected_skips: {},
+		expected_capability_skips: {}
 	},
-	[CROSS_PROJECT_RESOURCES.cross_backend_rust_spine_stub.stub.name]: {}
+	[CROSS_PROJECT_RESOURCES.cross_backend_ts_bun.bun.name]: {
+		expected_skips: {},
+		expected_capability_skips: {
+			ws_handshake_pipelining:
+				'Bun.serve answers 400 to an upgrade carrying frames in its TCP write when the handler ' +
+				"upgrades after yielding to the event loop, as the spine's does behind its auth reads"
+		}
+	},
+	[CROSS_PROJECT_RESOURCES.cross_backend_rust_spine_stub.stub.name]: {
+		expected_skips: {},
+		expected_capability_skips: {}
+	}
 };
 
-const expected_skips = EXPECTED_SKIPS[handle.config.name];
-if (expected_skips === undefined) {
+const declared_skips = DECLARED_SKIPS[handle.config.name];
+if (declared_skips === undefined) {
 	throw new Error(
-		`spine_suites.cross.test.ts: no expected skips for backend '${handle.config.name}'`
+		`spine_suites.cross.test.ts: no declared skips for backend '${handle.config.name}'`
 	);
 }
 
@@ -83,7 +97,7 @@ const SPINE_UNCOVERED_ERRORS: Array<string> = [
 
 describe_spine_cross_suites(handle, {
 	...create_spine_cross_suites_options(),
-	expected_skips,
+	...declared_skips,
 	// the spine's own exemptions are inherited (`SPINE_RATE_LIMIT_EXEMPTIONS`)
 	rate_limit_exemptions: {},
 	// the spine's own id-access exemptions are inherited (`SPINE_ID_ACCESS_EXEMPTIONS`)

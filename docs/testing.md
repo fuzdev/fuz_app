@@ -1041,16 +1041,24 @@ upgrade's `Cookie` header.
 ### Capability vocabulary
 
 Suites gate optional behaviors declaratively — no `if (config.name ===
-'rust')` branches. A suite calls `test_if(capabilities.X, name, fn)`
-(`test.skipIf(!cond)`, with the skip tagged as gated); each `BackendConfig`
-declares which capabilities its backend supports, and the runner skips the
-rest. What each flag means is its TSDoc in `testing/cross_backend/capabilities.ts`;
-the flag table (kind, family defaults, in-process value) is in
+'rust')` branches. A suite calls
+`test_if(requires(capabilities, ['X']), name, fn)` (`test.skipIf(!cond)`,
+with the skip tagged as gated, naming the flags the backend lacks); each
+`BackendConfig` declares which capabilities its backend supports, and the
+runner skips the rest. A case with an option-derived part passes it as
+`requires`' residue; a plain boolean is for an option-derived predicate
+alone. What each flag means is its TSDoc in
+`testing/cross_backend/capabilities.ts`; the flag table (kind, family
+defaults, in-process value) is in
 ../src/lib/testing/CLAUDE.md §Fixture protocol + capabilities. To keep a skip
-from passing unnoticed, call `check_declared_skips(expected)`
+from passing unnoticed, call
+`check_declared_skips(expected_skips, {expected_capability_skips, capabilities})`
 (`testing/cross_backend/declared_skips.ts`) in a `describe`: its closing test
-holds every gated skip under it to `expected`, name path → reason, failing on
-an undeclared skip and on an entry whose test runs or that names no test.
+holds every gated skip under it to the declarations — a skip lacking flags to
+`expected_capability_skips`, flag → reason, each missing flag declared; any
+other to `expected_skips`, name path → reason — failing on an undeclared skip,
+on a path whose test runs, that names no test or that names a capability skip,
+and on a declared flag no skip lacks.
 
 A family default (`rust_default_capabilities`, `ts_default_capabilities`)
 carries only what the family guarantees — the declared spine surface's
@@ -1250,7 +1258,11 @@ describe_spine_cross_suites(handle, {
 		actor_lookup: 'no actor_lookup resolver mounted',
 		actor_search: 'no actor_search resolver mounted'
 	},
-	// required: `{}` declares this backend owes no gated skip
+	// required: each capability flag this backend lacks, with its reason
+	expected_capability_skips: {
+		rooms: 'no room verbs mounted'
+	},
+	// required: `{}` declares this backend owes no other gated skip
 	expected_skips: {},
 	// required: your own methods with side effects or callable without an
 	// account that declare no `rate_limit`, each with its reason (the spine's
@@ -1325,24 +1337,33 @@ options, each with its rules in its TSDoc there:
   }
   ```
 
-- `expected_skips` (required) — the gated skips the backend owes, by name
-  path, `{}` for none, held by `check_declared_skips`, so a skip nobody declared (a capability flipped by
-  mistake, a suite gating on a new flag) fails the run, as does an entry
-  whose test now runs. Write the list out per backend — derived from the
-  capabilities, it would declare a mistaken flag's skips for it. A suite
-  skipped for a missing backdoor is keyed by generated text; copy its path
-  from the failure message:
+- `expected_capability_skips` (required) — each capability flag the backend
+  lacks, once, with its reason; `{}` for none. It covers every case gated on
+  the flag, and a case lacking several flags only when each is declared. A
+  declared flag your config holds `true` throws at collection, and one no
+  skip lacks fails as stale. Write it out per backend — derived from the
+  capabilities, it would declare a mistaken flag's skips for it:
 
   ```ts
-  expected_skips: {
-  	'cross-process websocket > frames sent with the handshake are answered once the connection is admitted':
-  		'our runtime refuses frames sent with the upgrade (ws_handshake_pipelining: false)'
+  expected_capability_skips: {
+  	ws_handshake_pipelining: 'our runtime refuses frames sent with the upgrade'
   }
   ```
 
-  Where one gap skips several tests, `declare_skips(reason, paths)`
-  (`testing/cross_backend/declared_skips.ts`) writes the reason once:
-  `...declare_skips('no cell routes (cell_crud: false)', [path_a, path_b])`.
+- `expected_skips` (required) — the other gated skips, by name path, `{}` for
+  none: a case whose option-derived condition fails (a `scope_kind: null`
+  override, say), and a suite skipped for a missing backdoor, keyed by
+  generated text — copy its path from the failure message. Held by
+  `check_declared_skips` with `expected_capability_skips`, so a skip nobody
+  declared (a capability flipped by mistake, a suite gating on a new flag)
+  fails the run, as does an entry whose test now runs, and a path naming a
+  capability skip. Where one cause skips several tests,
+  `declare_skips(reason, paths)` (`testing/cross_backend/declared_skips.ts`)
+  writes the reason once: `...declare_skips('conferral is admin', [path_a, path_b])`.
+
+  To migrate from per-path capability declarations: delete each capability
+  group from `expected_skips` and add one `expected_capability_skips` line per
+  flag your backend lacks; the closing check names any path left behind.
 
 - `overrides` — a shallow merge over a suite's derived options, typed per
   suite (`SuiteOverrides`), or a function of the derived options returning

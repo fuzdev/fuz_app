@@ -78,7 +78,7 @@ import {
 	type JsonrpcNotificationFrame,
 	type WsClient
 } from '../transports/ws_client.ts';
-import { type BackendCapabilities, test_if } from './capabilities.ts';
+import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import { cross_rpc_call } from './cross_rpc.ts';
 import { create_rpc_request_text } from '../rpc_helpers.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
@@ -228,7 +228,7 @@ export const describe_ws_outbound_overflow_cross_tests = (
 
 	describe('websocket outbound overflow parity', () => {
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			'a burst within the budget arrives in order, ahead of its response',
 			async () => {
 				const fixture = await setup_test();
@@ -255,7 +255,7 @@ export const describe_ws_outbound_overflow_cross_tests = (
 		);
 
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			'a multi-megabyte burst within the budget arrives whole and in order, the response last',
 			async () => {
 				const fixture = await setup_test();
@@ -291,7 +291,7 @@ export const describe_ws_outbound_overflow_cross_tests = (
 		);
 
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			'a burst past the budget closes the socket with WS_CLOSE_OUTBOUND_OVERFLOW and no response',
 			async () => {
 				const fixture = await setup_test();
@@ -338,7 +338,7 @@ export const describe_ws_outbound_overflow_cross_tests = (
 		);
 
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			'a burst past the flood action size limit is refused, and the socket stays open',
 			async () => {
 				const fixture = await setup_test();

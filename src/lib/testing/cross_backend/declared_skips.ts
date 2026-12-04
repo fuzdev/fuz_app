@@ -1,39 +1,72 @@
 import '../assert_dev_env.ts';
 
 /**
- * Gated skips, and the check that holds them to a declared list.
+ * Gated skips, and the check that holds them to what the backend declares.
  *
  * A cross suite skips a case when the backend lacks what the case needs —
- * `test_if(capabilities.X, ...)`, or a suite `describe_spine_cross_suites`
+ * `test_if(requires(capabilities, [...flags]), ...)`, a plain `test_if(cond, ...)`
+ * for an option-derived predicate, or a suite `describe_spine_cross_suites`
  * leaves out. Each such skip is registered by `test_skip_gated`, which tags
- * the test it registers (`TaskMeta.fuz_gated_skip`). The tag is set at
- * registration, so a `-t` filter or an `.only`, which skip tests later, never
- * changes which tests carry it.
+ * the test it registers (`TaskMeta.fuz_gated_skip`) with the capability flags
+ * the backend lacks (`GatedSkip.missing`, empty for a skip no capability
+ * explains). The tag is set at registration, so a `-t` filter or an `.only`,
+ * which skip tests later, never changes which tests carry it.
  *
- * `check_declared_skips(expected)` registers a closing test that reads every
- * test under the suite it is called in and holds the tagged ones to
- * `expected`, a test name path (describe titles and test name below that
- * suite, joined with `' > '`) to the reason it skips here: an undeclared
- * skip fails, as does an entry whose test was registered to run (stale) or
- * that names no test at all. A skip the backend didn't mean — a capability
- * flipped by mistake, a suite gating on a new flag — then fails the run
- * rather than passing as one more skipped test.
+ * `check_declared_skips(expected_skips, capability_skips)` registers a closing
+ * test that reads every test under the suite it is called in and holds the
+ * tagged ones to two declarations:
+ *
+ * - a skip tagged with missing flags passes only when every one of them is
+ *   declared in `expected_capability_skips` (flag → reason) — one line per
+ *   capability gap, however many cases it skips;
+ * - a skip with none missing passes only when its test name path (describe
+ *   titles and test name below that suite, joined with `' > '`) is in
+ *   `expected_skips`.
+ *
+ * An undeclared skip fails, as does a declaration covering nothing: a path
+ * whose test was registered to run (stale), names no test, or names a
+ * capability skip (declare its flags instead), and a flag no skip in the run
+ * lacks (stale). A skip the backend didn't mean — a capability flipped by
+ * mistake, a suite gating on a new flag — then fails the run rather than
+ * passing as one more skipped test. The declarations are a backend's own,
+ * kept apart from its capability config: a declared flag the config holds
+ * `true` throws at collection.
  *
  * @module
  */
 
 import { assert, test, type RunnerTask } from 'vitest';
 
+import {
+	ANSWER_CAPABILITIES,
+	type BackendCapabilities,
+	type GatingCapability
+} from './capabilities.ts';
+
+/** What `test_skip_gated` tags a skipped test with. */
+export interface GatedSkip {
+	/**
+	 * The capability flags the backend lacks that skip the test, each declared
+	 * once in `expected_capability_skips`; empty for a skip held to
+	 * `expected_skips` by its path (an option-derived predicate, a capability
+	 * gate whose flags hold but whose residue doesn't, a skipped suite).
+	 */
+	readonly missing: ReadonlyArray<GatingCapability>;
+}
+
 declare module 'vitest' {
 	interface TaskMeta {
 		/**
 		 * Set on a test registered skipped because the backend lacks what it
 		 * gates on (`test_skip_gated`) — the skips `check_declared_skips`
-		 * holds to a declared list.
+		 * holds to the declarations.
 		 */
-		fuz_gated_skip?: true;
+		fuz_gated_skip?: GatedSkip;
 	}
 }
+
+/** A backend's capability skip declarations: flag → the reason the backend lacks it. */
+export type ExpectedCapabilitySkips = Readonly<Partial<Record<GatingCapability, string>>>;
 
 /** The name of the test `check_declared_skips` registers. */
 export const DECLARED_SKIPS_CHECK_NAME = 'every gated skip is declared';
@@ -45,9 +78,29 @@ export const DECLARED_SKIPS_CHECK_NAME = 'every gated skip is declared';
  *
  * @param name - the test name
  * @param fn - the test body, never run
+ * @param missing - the capability flags the backend lacks that skip it, so
+ *   `expected_capability_skips` covers it; empty (the default) holds it to
+ *   `expected_skips` by its path
  */
-export const test_skip_gated = (name: string, fn: () => void | Promise<void>): void => {
-	test.skip(name, { meta: { fuz_gated_skip: true } }, fn);
+export const test_skip_gated = (
+	name: string,
+	fn: () => void | Promise<void>,
+	missing: ReadonlyArray<GatingCapability> = []
+): void => {
+	const tag: GatedSkip = { missing: [...missing] };
+	test.skip(name, { meta: { fuz_gated_skip: tag } }, fn);
+};
+
+/**
+ * The gated-skip tag `test_skip_gated` set on `task`, or `null` for any other test.
+ *
+ * @param task - a collected task
+ */
+export const read_gated_skip = (task: { readonly meta?: object }): GatedSkip | null => {
+	const tag = (task.meta as { fuz_gated_skip?: unknown } | undefined)?.fuz_gated_skip;
+	if (typeof tag !== 'object' || tag === null) return null;
+	const missing = (tag as { missing?: unknown }).missing;
+	return Array.isArray(missing) ? { missing: missing as Array<GatingCapability> } : null;
 };
 
 /**
@@ -56,41 +109,80 @@ export const test_skip_gated = (name: string, fn: () => void | Promise<void>): v
  * @param task - a collected task
  */
 export const is_gated_skip = (task: { readonly meta?: object }): boolean =>
-	(task.meta as { fuz_gated_skip?: unknown } | undefined)?.fuz_gated_skip === true;
+	read_gated_skip(task) !== null;
 
-/** A collected test, by its name path, and whether it is a gated skip. */
+/** A collected test, by its name path, and its gated-skip tag (`null` when it isn't one). */
 export interface CollectedTest {
 	readonly path: string;
-	readonly gated_skip: boolean;
+	readonly gated_skip: GatedSkip | null;
+}
+
+/** The two declarations `find_declared_skip_problems` holds gated skips to. */
+export interface DeclaredSkips {
+	/** Test name path to the reason it skips — the skips with no missing flag. */
+	readonly expected_skips: Readonly<Record<string, string>>;
+	/** Flag to the reason the backend lacks it — the skips with missing flags. */
+	readonly expected_capability_skips: ExpectedCapabilitySkips;
 }
 
 /**
- * Hold the collected tests' gated skips to `expected` — the pure half of
- * `check_declared_skips`.
+ * Hold the collected tests' gated skips to `declared` — the pure half of
+ * `check_declared_skips`. A flag counts as covering the skips that lack it,
+ * so a declaration is judged only against the tests collected: a run over
+ * some suites declares what those suites skip.
  *
- * @param expected - test name path to the reason it skips
+ * @param declared - the backend's path and capability declarations
  * @param tests - every collected test under the checked suite
- * @returns one line per problem: an undeclared skip, a declared skip
- *   registered to run, or a declared path naming no test
+ * @returns one line per problem: an undeclared skip (a path, or a missing
+ *   flag), a path declared for a capability skip, a declared path registered
+ *   to run or naming no test, and a declared flag no skip lacks
  */
 export const find_declared_skip_problems = (
-	expected: Readonly<Record<string, string>>,
+	declared: DeclaredSkips,
 	tests: Iterable<CollectedTest>
 ): Array<string> => {
-	const gated: Set<string> = new Set();
+	const { expected_skips, expected_capability_skips } = declared;
+	const by_path: Set<string> = new Set();
+	const by_capability: Set<string> = new Set();
 	const running: Set<string> = new Set();
-	for (const t of tests) (t.gated_skip ? gated : running).add(t.path);
+	const covered: Set<string> = new Set();
 	const problems: Array<string> = [];
-	for (const path of gated) {
-		if (!(path in expected)) problems.push(`undeclared skip: ${path}`);
+	for (const t of tests) {
+		if (t.gated_skip === null) {
+			running.add(t.path);
+			continue;
+		}
+		const { missing } = t.gated_skip;
+		if (missing.length === 0) {
+			by_path.add(t.path);
+			if (!(t.path in expected_skips)) problems.push(`undeclared skip: ${t.path}`);
+			continue;
+		}
+		by_capability.add(t.path);
+		for (const flag of missing) covered.add(flag);
+		const undeclared = missing.filter((flag) => !(flag in expected_capability_skips));
+		if (undeclared.length > 0) {
+			problems.push(
+				`undeclared capability skip (declare ${undeclared.join(', ')} in expected_capability_skips): ${t.path}`
+			);
+		}
 	}
-	for (const path of Object.keys(expected)) {
-		if (gated.has(path)) continue;
+	for (const path of Object.keys(expected_skips)) {
+		if (by_path.has(path)) continue;
 		problems.push(
-			running.has(path)
-				? `declared skip registered to run (stale — remove its entry): ${path}`
-				: `declared skip names no collected test (a renamed or removed test, a path missing a describe title, or a test a nested check owns): ${path}`
+			by_capability.has(path)
+				? `declared skip is a capability skip (remove its entry; expected_capability_skips covers it): ${path}`
+				: running.has(path)
+					? `declared skip registered to run (stale — remove its entry): ${path}`
+					: `declared skip names no collected test (a renamed or removed test, a path missing a describe title, or a test a nested check owns): ${path}`
 		);
+	}
+	for (const flag of Object.keys(expected_capability_skips)) {
+		if (!covered.has(flag)) {
+			problems.push(
+				`declared capability covers no skipped test (stale — remove its entry): ${flag}`
+			);
+		}
 	}
 	return problems;
 };
@@ -114,6 +206,50 @@ export const assert_declared_skip_reasons = (
 	}
 };
 
+/**
+ * Validate a backend's capability skip declarations against its config, at
+ * collection: a flag the config holds `true` can skip nothing, so declaring
+ * it is a contradiction between the two, not a stale entry.
+ *
+ * @param expected - flag to the reason the backend lacks it
+ * @param capabilities - the backend's declared capabilities
+ * @param label - who passed it, for the error
+ * @throws Error - naming every entry with an empty reason, every key that is
+ *   no boolean capability flag or is an `AnswerCapability`, and every flag
+ *   `capabilities` holds `true`
+ */
+export const assert_declared_capability_skips = (
+	expected: ExpectedCapabilitySkips,
+	capabilities: Pick<BackendCapabilities, GatingCapability>,
+	label: string
+): void => {
+	const problems: Array<string> = [];
+	for (const [flag, reason] of Object.entries(expected)) {
+		const value: unknown = capabilities[flag as GatingCapability];
+		if ((ANSWER_CAPABILITIES as ReadonlyArray<string>).includes(flag)) {
+			problems.push(`'${flag}' is not a gating flag: it picks an answer, and skips nothing`);
+		} else if (typeof value !== 'boolean') {
+			problems.push(`'${flag}' is not a capability flag`);
+		} else if (value) {
+			problems.push(`'${flag}' is true in the backend's capabilities, so it skips nothing`);
+		}
+		if (typeof reason !== 'string' || reason.trim() === '') {
+			problems.push(`'${flag}' needs a reason`);
+		}
+	}
+	if (problems.length > 0) {
+		throw new Error(`${label}: ${problems.join('; ')}`);
+	}
+};
+
+/** `check_declared_skips`' capability half: the declarations and the config they are checked against. */
+export interface CapabilitySkipDeclaration {
+	/** Flag to the reason the backend lacks it; `{}` declares none. */
+	readonly expected_capability_skips: ExpectedCapabilitySkips;
+	/** The backend's declared capabilities — a declared flag held `true` throws. */
+	readonly capabilities: Pick<BackendCapabilities, GatingCapability>;
+}
+
 /** Whether `suite` holds a check of its own — a direct test named `DECLARED_SKIPS_CHECK_NAME`. */
 const has_own_check = (suite: RunnerTask): boolean =>
 	suite.type === 'suite' &&
@@ -136,39 +272,58 @@ const collect_tests = (
 		if (has_own_check(task)) return;
 		for (const child of task.tasks) collect_tests(child, path, self, out);
 	} else {
-		out.push({ path: path.join(' > '), gated_skip: is_gated_skip(task) });
+		out.push({ path: path.join(' > '), gated_skip: read_gated_skip(task) });
 	}
 };
 
 /**
  * Register a closing test that holds every gated skip under the current suite
- * (the enclosing `describe`, or the file) to `expected` — see the module doc.
- * A nested suite with a check of its own owns its subtree: this check
- * neither collects nor needs declared what sits below it.
+ * (the enclosing `describe`, or the file) to the declarations — see the
+ * module doc. A nested suite with a check of its own owns its subtree: this
+ * check neither collects nor needs declared what sits below it.
  * The paths are read from the collected tree when the test runs, so tests
  * registered after the call count, and a filtered run checks the same paths
  * as a whole one.
  *
- * @param expected - test name path below the current suite to the reason it
- *   skips on this backend; `{}` when nothing may skip
- * @throws Error - at collection, on an entry with no reason
+ * @param expected_skips - test name path below the current suite to the
+ *   reason it skips on this backend, for the skips with no missing flag;
+ *   `{}` when none may skip
+ * @param capability_skips - the capability declarations and the config they
+ *   are checked against; omitted, no capability skip is declared
+ * @throws Error - at collection, on an entry with no reason, or a declared
+ *   flag that is no capability flag or that the config holds `true`
  */
-export const check_declared_skips = (expected: Readonly<Record<string, string>>): void => {
-	assert_declared_skip_reasons(expected, 'check_declared_skips');
+export const check_declared_skips = (
+	expected_skips: Readonly<Record<string, string>>,
+	capability_skips?: CapabilitySkipDeclaration
+): void => {
+	assert_declared_skip_reasons(expected_skips, 'check_declared_skips');
+	const expected_capability_skips = capability_skips?.expected_capability_skips ?? {};
+	if (capability_skips !== undefined) {
+		assert_declared_capability_skips(
+			expected_capability_skips,
+			capability_skips.capabilities,
+			'check_declared_skips: expected_capability_skips'
+		);
+	}
 	test(DECLARED_SKIPS_CHECK_NAME, (ctx) => {
 		// a task at a file's top level has no `suite`, only its `file`
 		const root: RunnerTask = ctx.task.suite ?? ctx.task.file;
 		assert.strictEqual(root.type, 'suite', 'check_declared_skips: no enclosing suite');
 		const tests: Array<CollectedTest> = [];
 		for (const child of root.tasks) collect_tests(child, [], ctx.task, tests);
-		assert.deepEqual(find_declared_skip_problems(expected, tests), [], 'gated skips');
+		assert.deepEqual(
+			find_declared_skip_problems({ expected_skips, expected_capability_skips }, tests),
+			[],
+			'gated skips'
+		);
 	});
 };
 
 /**
  * Declare `paths` skipped for one `reason` — the entries a backend's
- * `expected_skips` spreads in per cause, so the reason a capability gap
- * skips several tests for is written once.
+ * `expected_skips` spreads in per cause, so the reason an option-derived
+ * predicate skips several tests for is written once.
  *
  * @param reason - why each test skips on this backend
  * @param paths - test name paths, as `check_declared_skips` keys them

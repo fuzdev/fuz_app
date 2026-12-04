@@ -226,12 +226,12 @@ Every shipped single-backend suite runs from one file,
 (`#lib/testing/cross_backend/spine_suites.ts`) over the spine's surface, every
 audit row held to a closed world (`reject_unknown_audit_metadata_keys`), one
 override (`standard_auth`'s uncovered-error set, the same on every spine),
-nothing excluded, and each backend's gated skips declared in `expected_skips`,
-keyed by backend name (`handle.config.name`) rather than read off the
-capabilities — Bun owes the WebSocket case "frames sent with the handshake are
-answered once the connection is admitted" (`ws_handshake_pipelining: false`),
-and nothing else is skipped. A suite added to `SUITE_NAMES` runs on every
-backend with no file of its own, and none runs twice. Every single-backend
+nothing excluded, and each backend's gated skips declared in
+`expected_capability_skips` and `expected_skips` (`DECLARED_SKIPS`), keyed by
+backend name (`handle.config.name`) rather than read off the capabilities —
+Bun lacks `ws_handshake_pipelining`, and nothing else is skipped. A suite
+added to `SUITE_NAMES` runs on every backend with no file of its own, and
+none runs twice. Every single-backend
 cross file with a gated case ends with `check_declared_skips`
 (`#lib/testing/cross_backend/declared_skips.ts`), declaring the skips that file
 owes; the security and timing projects call it once per backend. Beside it sit the spine-specific extras: the conformance runner over the

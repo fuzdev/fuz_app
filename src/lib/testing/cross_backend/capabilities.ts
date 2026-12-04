@@ -4,9 +4,11 @@ import '../assert_dev_env.ts';
  * Capability vocabulary for cross-backend integration testing.
  *
  * Backends declare which optional behaviors they support; suite bodies
- * call `test_if(capabilities.X, ...)` to skip cases the backend doesn't
- * implement. No `if (config.name === 'rust')` branches anywhere — name-
- * checking is a code smell that says capability vocabulary is missing.
+ * call `test_if(requires(capabilities, ['X']), ...)` to skip cases the
+ * backend doesn't implement, the skip tagged with the flags it lacks so a
+ * backend declares each gap once (`expected_capability_skips`). No
+ * `if (config.name === 'rust')` branches anywhere — name-checking is a code
+ * smell that says capability vocabulary is missing.
  *
  * In-process Hono via `default_in_process_setup` declares every capability
  * its transport can exercise (see `in_process_capabilities` — the
@@ -41,8 +43,8 @@ import '../assert_dev_env.ts';
  * runtime overrides.
  *
  * **Gating flags only.** `BackendCapabilities` holds only flags a suite
- * actually gates on (each has a `test_if(capabilities.X, ...)` reader, or —
- * `ws_refusal_body` — picks how a case reads a refusal), plus the
+ * actually gates on (each a `GatingCapability`, read through `requires`), or
+ * that pick the answer a case expects (each an `AnswerCapability`), plus the
  * `testing_backdoors` list the backdoor suite and `describe_spine_cross_suites`
  * read. A wiring fact no suite reads is not a capability.
  *
@@ -404,6 +406,35 @@ export type MountFlag = keyof Pick<
 export type FamilyDefaultCapabilities = Omit<BackendCapabilities, MountFlag | 'testing_backdoors'>;
 
 /**
+ * The boolean flags that pick the answer a case expects rather than gating
+ * it: both values run the case, so a `false` skips nothing and is never
+ * declared. Every other boolean flag is a `GatingCapability`.
+ */
+export const ANSWER_CAPABILITIES = [
+	'ws_refusal_body',
+	'runtime_resolves_dot_segments'
+] as const satisfies ReadonlyArray<keyof BackendCapabilities>;
+
+/** One of `ANSWER_CAPABILITIES`. */
+export type AnswerCapability = (typeof ANSWER_CAPABILITIES)[number];
+
+/**
+ * The capability flags that gate cases — every boolean `BackendCapabilities`
+ * flag whose `false` means the backend lacks what a case needs, so the case
+ * registers a gated skip (`requires`, `test_if`) and the backend declares the
+ * gap once in `expected_capability_skips`. The criterion is the value type
+ * less `AnswerCapability`: a new boolean flag gates unless it is listed
+ * there; the list-valued declarations (`ws_upgrade_runtime_refusals`,
+ * `testing_backdoors`) are no flag.
+ */
+export type GatingCapability = Exclude<
+	{
+		[K in keyof BackendCapabilities]: BackendCapabilities[K] extends boolean ? K : never;
+	}[keyof BackendCapabilities],
+	AnswerCapability
+>;
+
+/**
  * Capability declarations for the in-process Hono transport. Nearly every
  * flag is `true` because in-process testing exercises the full backend
  * with no missing optional behaviors. The exceptions are the flags whose
@@ -459,19 +490,65 @@ export const in_process_capabilities: BackendCapabilities = Object.freeze({
 });
 
 /**
- * Conditional `test()` wrapper — registers a vitest case only when
- * `cond` is true; otherwise registers it as a gated skip
- * (`test_skip_gated`), so the run still surfaces the gated coverage in the
- * report and `check_declared_skips` can hold the skip to a declaration.
- *
- * `test.skipIf(!cond)` with the argument order flipped to match the more
- * readable `test_if(capabilities.ws, ...)` call pattern, and the skip tagged
- * at registration.
+ * Whether a case's capability flags hold — what `requires` returns and
+ * `test_if` takes.
  */
-export const test_if = (cond: boolean, name: string, fn: () => void | Promise<void>): void => {
-	if (cond) {
+export interface CapabilityGate {
+	/** Whether the case runs: every flag holds, and so does the residue. */
+	readonly ok: boolean;
+	/** The flags the backend lacks, in the order given; empty when every one holds. */
+	readonly missing: ReadonlyArray<GatingCapability>;
+}
+
+/**
+ * Gate a case on capability flags, keeping which ones the backend lacks so
+ * its skip is declared by flag (`expected_capability_skips`), once per gap,
+ * not by test name. `residue` is the case's option-derived part
+ * (`rpc_path !== undefined`): when every flag holds but the residue fails,
+ * the skip carries no missing flag and is declared by its path in
+ * `expected_skips`; when a flag is missing, the flags cover the skip
+ * whatever the residue.
+ *
+ * @param capabilities - the backend's declared capabilities
+ * @param flags - the flags the case needs
+ * @param residue - the case's option-derived condition; default `true`
+ */
+export const requires = <F extends GatingCapability>(
+	capabilities: Pick<BackendCapabilities, F>,
+	flags: ReadonlyArray<F>,
+	residue = true
+): CapabilityGate => {
+	const missing = flags.filter((flag) => !capabilities[flag]);
+	return { ok: missing.length === 0 && residue, missing };
+};
+
+/**
+ * Conditional `test()` wrapper — registers a vitest case only when `cond`
+ * holds; otherwise registers it as a gated skip (`test_skip_gated`), so the
+ * run still surfaces the gated coverage in the report and
+ * `check_declared_skips` can hold the skip to a declaration.
+ *
+ * A case gated on capabilities passes `requires(capabilities, [...flags])`:
+ * its skip is tagged with the flags the backend lacks, covered by
+ * `expected_capability_skips`. A boolean — an option-derived predicate — and
+ * a gate whose flags hold but whose residue fails register a skip with no
+ * missing flag, declared by its path in `expected_skips`.
+ *
+ * @param cond - a `CapabilityGate`, or a boolean for an option-derived predicate
+ * @param name - the test name
+ * @param fn - the test body
+ */
+export const test_if = (
+	cond: boolean | CapabilityGate,
+	name: string,
+	fn: () => void | Promise<void>
+): void => {
+	if (typeof cond === 'boolean') {
+		if (cond) test(name, fn);
+		else test_skip_gated(name, fn);
+	} else if (cond.ok) {
 		test(name, fn);
 	} else {
-		test_skip_gated(name, fn);
+		test_skip_gated(name, fn, cond.missing);
 	}
 };

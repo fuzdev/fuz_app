@@ -110,7 +110,7 @@ export interface BackendConfig {
 	/** Auth bootstrap details — see `BackendBootstrapConfig`. */
 	readonly bootstrap: BackendBootstrapConfig;
 	/**
-	 * Capabilities this backend supports — drives `test_if(capabilities.X, ...)`
+	 * Capabilities this backend supports — drives `test_if(requires(capabilities, [...]), ...)`
 	 * gating in suite bodies. See `testing/cross_backend/capabilities.ts` for the vocabulary and
 	 * existing flags.
 	 */

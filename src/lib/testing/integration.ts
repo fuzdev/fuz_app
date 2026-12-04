@@ -55,7 +55,7 @@ import { invite_create_action_spec } from '../auth/admin_action_specs.ts';
 import { LoginOutput, AccountStatusOutput } from '../auth/account_route_schema.ts';
 import type { AppSurfaceSpec } from '../http/surface.ts';
 import type { RouteSpec } from '../http/route_spec.ts';
-import { test_if, type BackendCapabilities } from './cross_backend/capabilities.ts';
+import { requires, test_if, type BackendCapabilities } from './cross_backend/capabilities.ts';
 import {
 	assert_iso8601_seconds,
 	assert_iso8601_seconds_nullable
@@ -479,7 +479,7 @@ export const describe_standard_integration_tests = (
 			// skip swallowing the coverage); a backend without it skips explicitly.
 			// `find_auth_route` can't be used: `/status` isn't a `RestAuthRouteSuffix`.
 			test_if(
-				options.capabilities.account_status,
+				requires(options.capabilities, ['account_status']),
 				'authenticated status body strict-parses against AccountStatusOutput',
 				async () => {
 					const fixture = await options.setup_test();

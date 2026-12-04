@@ -37,7 +37,7 @@ import {
 	ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE,
 	RoleGrantAssignOutput
 } from '../../auth/role_grant_offer_action_specs.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output } from './cross_rpc.ts';
 import { cross_put_fact } from './fact_serving.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
@@ -284,7 +284,7 @@ export const describe_cell_moderator_cross_tests = (
 
 	describe('cell moderator (parity)', () => {
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a moderator admits one pending post and rejects another',
 			async () => {
 				const { fixture, root, author, moderator } = await setup();
@@ -313,7 +313,7 @@ export const describe_cell_moderator_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a moderator decides a proposal and sees decided_by; the author sees none',
 			async () => {
 				const { fixture, author, moderator, root } = await setup();
@@ -358,7 +358,7 @@ export const describe_cell_moderator_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			"a moderator lists both review queues of its root, and no other space's",
 			async () => {
 				const { fixture, root, other_root, author, moderator, stranger } = await setup();
@@ -377,7 +377,7 @@ export const describe_cell_moderator_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a moderator holds no manage power: policy, grants, visibility, delete, audit',
 			async () => {
 				const { fixture, root, author, moderator, stranger } = await setup();
@@ -442,7 +442,7 @@ export const describe_cell_moderator_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a moderator decides nothing its account authored: 403 cell_review_own_contribution',
 			async () => {
 				const { fixture, root, author, moderator } = await setup();
@@ -510,7 +510,7 @@ export const describe_cell_moderator_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			"another space's moderator gets a stranger's answers",
 			async () => {
 				const { fixture, root, other_root, author, moderator, stranger } = await setup();
@@ -560,7 +560,7 @@ export const describe_cell_moderator_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a revoked grant confers nothing; a global grant or offer of the role is refused',
 			async () => {
 				const { fixture, root, author, moderator, stranger, grant_id } = await setup();
@@ -612,7 +612,7 @@ export const describe_cell_moderator_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			"deleting the space revokes its moderator's grant",
 			async () => {
 				const { fixture, root, other_root, author, moderator, grant_id } = await setup();
@@ -656,7 +656,7 @@ export const describe_cell_moderator_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create && capabilities.fact_serving,
+			requires(capabilities, ['cell_gated_create', 'fact_serving']),
 			"a moderator fetches a pending post's fact; a stranger and another space's moderator 404",
 			async () => {
 				const { fixture, root, other_root, author, moderator, stranger } = await setup();

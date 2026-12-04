@@ -75,7 +75,7 @@ import {
 	ERROR_CREDENTIAL_TYPE_REQUIRED,
 	ERROR_TOKEN_SCOPE_REQUIRED
 } from '../../http/error_schemas.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call } from './cross_rpc.ts';
 import { mint_narrowed_api_token } from './narrowed_api_token.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
@@ -194,7 +194,7 @@ export const describe_token_scope_surface_cross_tests = (
 		});
 
 		test_if(
-			capabilities.sse,
+			requires(capabilities, ['sse']),
 			'the audit stream refuses a bearer at the channel gate (credential_types)',
 			async () => {
 				const fixture = await setup_test();
@@ -209,7 +209,7 @@ export const describe_token_scope_surface_cross_tests = (
 		);
 
 		test_if(
-			capabilities.fact_serving_admin_hash,
+			requires(capabilities, ['fact_serving_admin_hash']),
 			'a narrowed token is refused the bare-hash fact read (surface:fact_bare)',
 			async () => {
 				const fixture = await setup_test();
@@ -237,7 +237,7 @@ export const describe_token_scope_surface_cross_tests = (
 		 * response must *not* be.
 		 */
 		test_if(
-			capabilities.fact_serving_admin_hash,
+			requires(capabilities, ['fact_serving_admin_hash']),
 			'a full token is not refused by the scope gate on the same route',
 			async () => {
 				const fixture = await setup_test();
@@ -261,7 +261,7 @@ export const describe_token_scope_surface_cross_tests = (
 		 * 401 is the scope, not the bearer.
 		 */
 		test_if(
-			capabilities.account_status,
+			requires(capabilities, ['account_status']),
 			'a narrowed token reads the account status as the anonymous caller',
 			async () => {
 				const fixture = await setup_test();
@@ -309,7 +309,7 @@ export const describe_token_scope_surface_cross_tests = (
 		 * exactly why this divergence survived as long as it did.
 		 */
 		test_if(
-			capabilities.fact_serving_admin_hash,
+			requires(capabilities, ['fact_serving_admin_hash']),
 			'scope outranks role — a narrowed token lacking the role hears about its scope',
 			async () => {
 				const fixture = await setup_test();

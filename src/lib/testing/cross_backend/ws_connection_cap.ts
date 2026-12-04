@@ -51,7 +51,7 @@ import {
 } from '../../actions/transports.ts';
 import { DEFAULT_MAX_CONNECTIONS_PER_ACCOUNT } from '../../actions/connection_registry.ts';
 import type { WsClient } from '../transports/ws_client.ts';
-import { type BackendCapabilities, test_if } from './capabilities.ts';
+import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
 import { open_session_ws, type WsEndpointTarget } from './ws_endpoint.ts';
 
@@ -88,7 +88,7 @@ export const describe_ws_connection_cap_cross_tests = (
 		options.max_connections_per_account === undefined
 			? DEFAULT_MAX_CONNECTIONS_PER_ACCOUNT
 			: options.max_connections_per_account;
-	const enabled = capabilities.ws && max !== null;
+	const enabled = requires(capabilities, ['ws'], max !== null);
 
 	/**
 	 * Open a socket the backend has admitted (a `heartbeat` round trip), so

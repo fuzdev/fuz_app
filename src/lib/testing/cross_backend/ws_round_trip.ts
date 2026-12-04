@@ -122,7 +122,7 @@ import {
 import { create_rpc_post_init } from '../rpc_helpers.ts';
 import { DEFAULT_TEST_PASSWORD } from '../test_credentials.ts';
 import { list_audit_events } from './audit_cross_helpers.ts';
-import { type BackendCapabilities, test_if } from './capabilities.ts';
+import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, expect_output } from './cross_rpc.ts';
 import { create_account_revocations } from './revocation_drivers.ts';
 import type { TestAccount } from '../test_app.ts';
@@ -224,22 +224,26 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 	};
 
 	describe('cross-process websocket', () => {
-		test_if(capabilities.ws, 'authenticated upgrade round-trips heartbeat', async () => {
-			const client = await open_authed();
-			try {
-				const result = await client.request(1, heartbeat_action_spec.method, {});
-				assert.deepStrictEqual(result, {}, 'heartbeat returns an empty result over the wire');
-			} finally {
-				await client.close();
+		test_if(
+			requires(capabilities, ['ws']),
+			'authenticated upgrade round-trips heartbeat',
+			async () => {
+				const client = await open_authed();
+				try {
+					const result = await client.request(1, heartbeat_action_spec.method, {});
+					assert.deepStrictEqual(result, {}, 'heartbeat returns an empty result over the wire');
+				} finally {
+					await client.close();
+				}
 			}
-		});
+		);
 
 		// Both spines answer the handshake before the connection is admitted
 		// (the credential is re-read in between) and dispatch nothing until it
 		// is. Requests that reach the backend first must wait for that
 		// admission — not be dropped by it, and not run ahead of it.
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			'requests sent the moment the socket opens are all answered',
 			async () => {
 				const client = await open_authed();
@@ -274,7 +278,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 		// TCP write as the upgrade request are in the backend's hands before it
 		// can have admitted anything.
 		test_if(
-			capabilities.ws && capabilities.ws_handshake_pipelining,
+			requires(capabilities, ['ws', 'ws_handshake_pipelining']),
 			'frames sent with the handshake are answered once the connection is admitted',
 			async () => {
 				const fixture = await setup_test();
@@ -315,43 +319,47 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 		// `heartbeat` is parameterless on both spines (`s.void` /
 		// `require_void_params`): the empty shapes are the no-arg call, and a
 		// declared param is `invalid_params`, not ignored.
-		test_if(capabilities.ws, 'heartbeat admits only the parameterless shapes', async () => {
-			const client = await open_authed();
-			try {
-				const cases: Array<[number, Record<string, unknown>, boolean]> = [
-					[1, {}, true],
-					[2, { params: {} }, true],
-					[3, { params: { stray: 1 } }, false]
-				];
-				for (const [id, params, ok] of cases) {
-					await client.send({
-						jsonrpc: '2.0',
-						id,
-						method: heartbeat_action_spec.method,
-						...params
-					});
-					const frame = await client.wait_for<
-						JsonrpcSuccessResponseFrame | JsonrpcErrorResponseFrame
-					>(is_response_for(id));
-					const label = JSON.stringify(params);
-					if (ok) {
-						assert.ok('result' in frame, `${label}: ${JSON.stringify(frame)}`);
-						assert.deepStrictEqual(frame.result, {}, label);
-					} else {
-						assert.ok('error' in frame, `${label}: ${JSON.stringify(frame)}`);
-						assert.strictEqual(frame.error.code, JSONRPC_ERROR_CODES.invalid_params, label);
+		test_if(
+			requires(capabilities, ['ws']),
+			'heartbeat admits only the parameterless shapes',
+			async () => {
+				const client = await open_authed();
+				try {
+					const cases: Array<[number, Record<string, unknown>, boolean]> = [
+						[1, {}, true],
+						[2, { params: {} }, true],
+						[3, { params: { stray: 1 } }, false]
+					];
+					for (const [id, params, ok] of cases) {
+						await client.send({
+							jsonrpc: '2.0',
+							id,
+							method: heartbeat_action_spec.method,
+							...params
+						});
+						const frame = await client.wait_for<
+							JsonrpcSuccessResponseFrame | JsonrpcErrorResponseFrame
+						>(is_response_for(id));
+						const label = JSON.stringify(params);
+						if (ok) {
+							assert.ok('result' in frame, `${label}: ${JSON.stringify(frame)}`);
+							assert.deepStrictEqual(frame.result, {}, label);
+						} else {
+							assert.ok('error' in frame, `${label}: ${JSON.stringify(frame)}`);
+							assert.strictEqual(frame.error.code, JSONRPC_ERROR_CODES.invalid_params, label);
+						}
 					}
+				} finally {
+					await client.close();
 				}
-			} finally {
-				await client.close();
 			}
-		});
+		);
 
 		// Both spines cap an inbound message (`DEFAULT_WS_MAX_MESSAGE_BYTES` by
 		// default) and close the socket on a larger one rather than replying,
 		// lingering so the close frame and its reason arrive.
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			'an oversized message closes the socket with WS_CLOSE_MESSAGE_TOO_BIG',
 			async () => {
 				const client = await open_authed();
@@ -376,7 +384,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 		// Per-connection auth fires at upgrade time (`require_auth`), so an
 		// anonymous socket never opens — the upgrade is refused outright, as
 		// unauthenticated: any other failure (a crash, a wrong path) is not this.
-		test_if(capabilities.ws, 'anonymous upgrade is refused with 401', async () => {
+		test_if(requires(capabilities, ['ws']), 'anonymous upgrade is refused with 401', async () => {
 			await assert_ws_upgrade_refused(
 				() => create_ws_transport({ base_url, ws_path, cookies: [], origin }),
 				401
@@ -386,25 +394,29 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 		// The upgrade carries the keeper's valid session, so only the origin check
 		// can refuse it: a backend with none would admit the socket, and one
 		// checking origin after auth still answers 403 here, not 401.
-		test_if(capabilities.ws, 'disallowed-origin upgrade is refused with 403', async () => {
-			const fixture = await setup_test();
-			const refusal = await assert_ws_upgrade_refused(
-				() =>
-					create_ws_transport({
-						base_url,
-						ws_path,
-						cookies: fixture.transport.cookies(),
-						origin: DISALLOWED_ORIGIN
-					}),
-				403
-			);
-			// a runtime that drops an upgrade refusal's body (`ws_refusal_body`
-			// false) is held to the status alone; a body that is sent is asserted
-			if (capabilities.ws_refusal_body || refusal.body !== '') {
-				const body: unknown = JSON.parse(refusal.body);
-				assert.strictEqual((body as { error?: unknown }).error, ERROR_FORBIDDEN_ORIGIN);
+		test_if(
+			requires(capabilities, ['ws']),
+			'disallowed-origin upgrade is refused with 403',
+			async () => {
+				const fixture = await setup_test();
+				const refusal = await assert_ws_upgrade_refused(
+					() =>
+						create_ws_transport({
+							base_url,
+							ws_path,
+							cookies: fixture.transport.cookies(),
+							origin: DISALLOWED_ORIGIN
+						}),
+					403
+				);
+				// a runtime that drops an upgrade refusal's body (`ws_refusal_body`
+				// false) is held to the status alone; a body that is sent is asserted
+				if (capabilities.ws_refusal_body || refusal.body !== '') {
+					const body: unknown = JSON.parse(refusal.body);
+					assert.strictEqual((body as { error?: unknown }).error, ERROR_FORBIDDEN_ORIGIN);
+				}
 			}
-		});
+		);
 
 		// Every revocation closes with 4001 "Session revoked" — the code and its
 		// reason, so a dropped connection (1006) or a crash can't pass for one.
@@ -462,7 +474,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 		// close ends the socket. Gated on `rpc_path` (depends on the standard
 		// account actions on the RPC endpoint).
 		test_if(
-			capabilities.ws && rpc_path !== undefined,
+			requires(capabilities, ['ws'], rpc_path !== undefined),
 			'session revocation closes the live socket',
 			async () => {
 				const fixture = await setup_test();
@@ -492,7 +504,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 		// token, and the handler closes the account's connections once that has
 		// committed. The keeper deletes a second account whose socket is open.
 		test_if(
-			capabilities.ws && capabilities.account_lifecycle && rpc_path !== undefined,
+			requires(capabilities, ['ws', 'account_lifecycle'], rpc_path !== undefined),
 			'an account delete closes the live socket of the deleted account',
 			async () => {
 				const fixture = await setup_test();
@@ -543,7 +555,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 		// `account_token_revoke` closes the revoked token's connections and no
 		// others: a socket on the account's other token stays open.
 		test_if(
-			capabilities.ws && rpc_path !== undefined,
+			requires(capabilities, ['ws'], rpc_path !== undefined),
 			"account_token_revoke closes the revoked token's bearer socket only",
 			async () => {
 				const fixture = await setup_test();
@@ -584,15 +596,14 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 		// Without `rpc_path` the rows still register, as skipped cases, and never
 		// run — so the empty path is never sent.
 		const revocations = create_account_revocations({
-			capabilities,
 			rpc_path: rpc_path ?? '',
 			logout_path,
 			password_path
 		});
-		for (const { label, slug, gate, closes, revoke } of revocations) {
+		for (const { label, slug, needs, closes, revoke } of revocations) {
 			if (closes === 'session') {
 				test_if(
-					capabilities.ws && gate && rpc_path !== undefined,
+					requires(capabilities, ['ws', ...needs], rpc_path !== undefined),
 					`${label} closes only its session's socket`,
 					async () => {
 						const fixture = await setup_test();
@@ -642,7 +653,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 				continue;
 			}
 			test_if(
-				capabilities.ws && gate && rpc_path !== undefined,
+				requires(capabilities, ['ws', ...needs], rpc_path !== undefined),
 				`${label} closes the account's bearer and session sockets`,
 				async () => {
 					const fixture = await setup_test();
@@ -667,7 +678,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 		// `max_tokens`, so the cap evicts it whatever tokens the account held
 		// before it, and its socket closes once the evicting mint commits.
 		test_if(
-			capabilities.ws && rpc_path !== undefined && max_tokens !== null,
+			requires(capabilities, ['ws'], rpc_path !== undefined && max_tokens !== null),
 			'a token the cap evicts has its bearer socket closed',
 			async () => {
 				const fixture = await setup_test();
@@ -693,7 +704,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 		// commit. A caller left with only the close cannot tell a completed
 		// revocation from a dropped connection.
 		test_if(
-			capabilities.ws && capabilities.ws_account_actions,
+			requires(capabilities, ['ws', 'ws_account_actions']),
 			'a socket that revokes its own sessions reads the reply, then the revocation close',
 			async () => {
 				const client = await open_authed();
@@ -725,7 +736,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 		// can land after the reply. `_testing_drain_effects` is the barrier: once
 		// it returns, the row is visible on either spine.
 		test_if(
-			capabilities.ws && capabilities.ws_account_actions && rpc_path !== undefined,
+			requires(capabilities, ['ws', 'ws_account_actions'], rpc_path !== undefined),
 			"a WS mutation's audit row is visible after _testing_drain_effects",
 			async () => {
 				const fixture = await setup_test();

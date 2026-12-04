@@ -88,7 +88,7 @@ import { rpc_call } from '../rpc_helpers.ts';
 import { TESTING_METHOD_PREFIX } from '../surface_invariants.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
 import { is_response_for, type JsonrpcErrorResponseFrame } from '../transports/ws_client.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions, TestFixture } from './setup.ts';
 import {
 	SPINE_RPC_PATH,
@@ -208,7 +208,8 @@ export interface TestingBackdoorCrossTestOptions extends RpcPathCapabilityGatedC
 	/**
 	 * Where the backend's WebSocket endpoint is, for the session-socket cases.
 	 * Pass it when the backend serves its `_testing_*` actions on its WS
-	 * endpoint too; omitted, those cases are skipped.
+	 * endpoint too; omitted, those cases skip, declared by path where
+	 * `capabilities.ws` holds.
 	 */
 	readonly ws?: WsEndpointTarget;
 	/**
@@ -363,7 +364,7 @@ export const describe_testing_backdoor_cross_tests = (
 
 		for (const { method, params } of probes) {
 			test_if(
-				ws !== undefined,
+				requires(capabilities, ['ws'], ws !== undefined),
 				`${method} over a session socket → forbidden ${ERROR_CREDENTIAL_TYPE_REQUIRED}`,
 				async () => {
 					const fixture = await setup_test();

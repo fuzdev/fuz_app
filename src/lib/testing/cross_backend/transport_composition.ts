@@ -102,7 +102,7 @@ import {
 	raw_http_parse_response,
 	RAW_HTTP_READ_TIMEOUT_MS
 } from '../transports/raw_http.ts';
-import { test_if, type BackendCapabilities } from './capabilities.ts';
+import { requires, test_if, type CapabilityGate, type GatingCapability } from './capabilities.ts';
 import { mint_narrowed_api_token } from './narrowed_api_token.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions, SetupTest, TestFixture } from './setup.ts';
 import {
@@ -146,7 +146,7 @@ export interface TransportCompositionCase {
 	readonly probe: TransportCompositionProbe;
 	readonly expect: TransportCompositionExpect;
 	/** The capability the surface needs; the case skips on a backend without it. */
-	readonly gate?: keyof BackendCapabilities;
+	readonly gate?: GatingCapability;
 }
 
 /** The RPC method the narrowed token admits. */
@@ -533,10 +533,13 @@ export const describe_transport_composition_cross_tests = (
 		if (c.surface === 'ws_upgrade' && !capabilities.ws_refusal_body && res.text === '') return;
 		assert_refusal_body(c, raw_http_parse_json(res.text), res.text);
 	};
-	const is_runnable = (c: TransportCompositionCase): boolean =>
-		(c.gate === undefined || capabilities[c.gate]) &&
-		// an upgrade needs a socket; in-process there is none
-		(c.surface !== 'ws_upgrade' || base_url !== null);
+	const gate_case = (c: TransportCompositionCase): CapabilityGate =>
+		requires(
+			capabilities,
+			c.gate === undefined ? [] : [c.gate],
+			// an upgrade needs a socket; in-process there is none
+			c.surface !== 'ws_upgrade' || base_url !== null
+		);
 
 	/** A request on the WebSocket path that asks for no upgrade. */
 	const ws_path_probe = (
@@ -552,7 +555,7 @@ export const describe_transport_composition_cross_tests = (
 
 	describe('transport composition (front door)', () => {
 		for (const c of transport_composition_cases) {
-			test_if(is_runnable(c), case_name(c), () => run_case(c, setup_test));
+			test_if(gate_case(c), case_name(c), () => run_case(c, setup_test));
 		}
 		// The WebSocket path serves `GET` alone, and its gates run before the
 		// upgrade is looked at: any other method is the 405 every routed path
@@ -560,7 +563,7 @@ export const describe_transport_composition_cross_tests = (
 		// upgrade is, and one the gates admit is the `route_not_found` 404 —
 		// never an upgrade refusal answered ahead of auth. None of them upgrades,
 		// so they run in-process too.
-		const ws_runnable = capabilities.ws;
+		const ws_runnable = requires(capabilities, ['ws']);
 		test_if(ws_runnable, 'ws path × POST with a session → 405', async () => {
 			const fixture = await setup_test();
 			const res = await send_probe(
@@ -611,8 +614,9 @@ export const describe_transport_composition_cross_tests = (
 				continue;
 			}
 			const body = (): Promise<void> => run_case(c, multi_actor.setup_test);
-			if (!is_runnable(c)) {
-				test_if(false, name, body);
+			const gate = gate_case(c);
+			if (!gate.ok) {
+				test_if(gate, name, body);
 			} else if (multi_actor.xfail) {
 				xfail_until(multi_actor.xfail, name, body);
 			} else {

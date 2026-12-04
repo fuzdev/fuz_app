@@ -68,6 +68,7 @@ describe('a backend declaring only the shared backdoors', () => {
 		),
 		// an override keeping the derived capabilities passes through
 		overrides: { testing_backdoor: { extra_methods: [{ method: '_testing_consumer_seam' }] } },
+		expected_capability_skips: {},
 		expected_skips: Object.fromEntries(
 			SELF_SKIPPING_BACKDOORS.map(([name, backdoor]) => [
 				`${SPINE_SUITES_SKIPPED_TITLE} > ${skip_line(name, backdoor)}`,

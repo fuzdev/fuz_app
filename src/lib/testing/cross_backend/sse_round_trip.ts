@@ -111,7 +111,7 @@ import { create_sse_transport, type SseTransport } from '../transports/sse_trans
 import type { FetchTransport } from '../transports/fetch_transport.ts';
 import { create_rpc_post_init } from '../rpc_helpers.ts';
 import { DEFAULT_TEST_PASSWORD } from '../test_credentials.ts';
-import { type BackendCapabilities, test_if } from './capabilities.ts';
+import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import { create_account_revocations } from './revocation_drivers.ts';
 import { create_active_role_grant } from './role_grant_cross_helpers.ts';
 import { login_fresh_session } from './session_login.ts';
@@ -351,30 +351,34 @@ export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOpt
 		});
 
 	describe('cross-process sse', () => {
-		test_if(capabilities.sse, 'connects and emits the connected comment', async () => {
-			const fixture = await setup_test();
-			const sse = await create_sse_transport({
-				base_url,
-				sse_path,
-				cookies: fixture.transport.cookies(),
-				origin
-			});
-			try {
-				// an nginx in front passes events on unbuffered with no
-				// stream-specific location
-				assert.strictEqual(sse.headers.get('X-Accel-Buffering'), 'no', 'X-Accel-Buffering');
-				await assert_connected_comment(sse, 'stream');
-			} finally {
-				await sse.close();
+		test_if(
+			requires(capabilities, ['sse']),
+			'connects and emits the connected comment',
+			async () => {
+				const fixture = await setup_test();
+				const sse = await create_sse_transport({
+					base_url,
+					sse_path,
+					cookies: fixture.transport.cookies(),
+					origin
+				});
+				try {
+					// an nginx in front passes events on unbuffered with no
+					// stream-specific location
+					assert.strictEqual(sse.headers.get('X-Accel-Buffering'), 'no', 'X-Accel-Buffering');
+					await assert_connected_comment(sse, 'stream');
+				} finally {
+					await sse.close();
+				}
 			}
-		});
+		);
 
 		// Mint the secondary BEFORE opening the stream so `create_account`'s own
 		// audit events stay off it; then revoke the secondary's sessions over the
 		// keeper's admin channel → one `session_revoke_all` data frame reaches the
 		// keeper (target ≠ subscriber, so the stream stays open).
 		test_if(
-			capabilities.sse && rpc_path !== undefined,
+			requires(capabilities, ['sse'], rpc_path !== undefined),
 			'broadcasts an audit event as a data frame',
 			async () => {
 				const fixture = await setup_test();
@@ -418,7 +422,7 @@ export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOpt
 		// streams once the revoke commits (the audit guard repeats the close on
 		// the `session_revoke_all` row).
 		test_if(
-			capabilities.sse && rpc_path !== undefined,
+			requires(capabilities, ['sse'], rpc_path !== undefined),
 			'stream closes when the subscriber sessions are revoked',
 			async () => {
 				const fixture = await setup_test();
@@ -450,7 +454,7 @@ export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOpt
 		// stream must close and the caller's own stay open and receiving, which a
 		// backend closing the whole account, or the caller's streams, fails.
 		test_if(
-			capabilities.sse && rpc_path !== undefined,
+			requires(capabilities, ['sse'], rpc_path !== undefined),
 			'stream closes on a single session_revoke of the subscriber session',
 			async () => {
 				const fixture = await setup_test();
@@ -532,7 +536,7 @@ export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOpt
 		// The keeper's own admin grant can't be revoked, so the subscriber is a
 		// second admin, its grant the one `create_account` gave it.
 		test_if(
-			capabilities.sse && rpc_path !== undefined,
+			requires(capabilities, ['sse'], rpc_path !== undefined),
 			'stream closes when a global grant of its gating role is revoked',
 			async () => {
 				const fixture = await setup_test();
@@ -571,7 +575,7 @@ export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOpt
 		// open and still receives a broadcast. Scope matching can't be held here
 		// (`admin` is global-only); `describe_ws_role_gated_cross_tests` holds it.
 		test_if(
-			capabilities.sse && rpc_path !== undefined && other_role !== ROLE_ADMIN,
+			requires(capabilities, ['sse'], rpc_path !== undefined && other_role !== ROLE_ADMIN),
 			'a revoke of a global grant of another role leaves the stream open',
 			async () => {
 				const fixture = await setup_test();
@@ -623,7 +627,7 @@ export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOpt
 		// deletes a second admin whose stream is open; the keeper's own admin
 		// grant keeps the delete clear of the last-admin guard.
 		test_if(
-			capabilities.sse && capabilities.account_lifecycle && rpc_path !== undefined,
+			requires(capabilities, ['sse', 'account_lifecycle'], rpc_path !== undefined),
 			'stream closes when the subscriber account is deleted',
 			async () => {
 				const fixture = await setup_test();
@@ -658,14 +662,13 @@ export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOpt
 		// `rpc_path` the rows still register, as skipped cases, and never run —
 		// so the empty path is never sent.
 		const revocations = create_account_revocations({
-			capabilities,
 			rpc_path: rpc_path ?? '',
 			logout_path,
 			password_path
 		});
-		for (const { label, slug, gate, closes, revoke } of revocations) {
+		for (const { label, slug, needs, closes, revoke } of revocations) {
 			test_if(
-				capabilities.sse && gate && rpc_path !== undefined,
+				requires(capabilities, ['sse', ...needs], rpc_path !== undefined),
 				closes === 'session'
 					? `stream closes on ${label} of its session, and the account's other session's stays`
 					: `stream closes on ${label} of the subscriber account`,
@@ -729,7 +732,7 @@ export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOpt
 		// frame, so a browser `EventSource` would reconnect — this asserts the
 		// server side only.
 		test_if(
-			capabilities.sse && max_per_scope !== null,
+			requires(capabilities, ['sse'], max_per_scope !== null),
 			'one stream past the per-session cap closes the oldest',
 			async () => {
 				const fixture = await setup_test();

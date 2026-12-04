@@ -64,7 +64,7 @@ import {
 	type RawHttpResponse
 } from '../transports/raw_http.ts';
 import { connect_raw_ws } from '../transports/ws_raw_client.ts';
-import { test_if, type BackendCapabilities } from './capabilities.ts';
+import { requires, test_if, type BackendCapabilities } from './capabilities.ts';
 import {
 	CREDENTIAL_SESSION_ACCOUNT_USERNAME,
 	credential_of_verify_response,
@@ -376,7 +376,7 @@ export const describe_request_header_conformance_wire_cross_tests = (
 				? 'every row the host gate refuses'
 				: 'every row the host gate passes';
 			test_if(
-				!host_gate_rows || capabilities.host_gate,
+				requires(capabilities, host_gate_rows ? ['host_gate'] : []),
 				`${which} answers an RPC POST and a login as the table says`,
 				async () => {
 					const fixture = await setup_test();
@@ -394,7 +394,7 @@ export const describe_request_header_conformance_wire_cross_tests = (
 			);
 
 			test_if(
-				capabilities.ws && (!host_gate_rows || capabilities.host_gate),
+				requires(capabilities, host_gate_rows ? ['ws', 'host_gate'] : ['ws']),
 				`${which} answers a WebSocket upgrade as the table says`,
 				async () => {
 					const fixture = await setup_test();

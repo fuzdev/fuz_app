@@ -52,7 +52,7 @@ import {
 	type WsClient,
 	type WsRequestResponder
 } from '../transports/ws_client.ts';
-import { type BackendCapabilities, test_if } from './capabilities.ts';
+import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
 import type { WsTransportClient } from '../transports/ws_transport.ts';
 import { open_session_ws, type WsEndpointTarget } from './ws_endpoint.ts';
@@ -213,7 +213,7 @@ export const describe_ws_inbound_dispatch_cross_tests = (
 
 	describe('ws inbound dispatch refusals (cross-process)', () => {
 		test_if(
-			capabilities.peer_request,
+			requires(capabilities, ['peer_request']),
 			'a request reusing a live id is refused with that id; the first keeps it, then the id frees',
 			async () => {
 				const fixture = await setup_test();
@@ -253,7 +253,7 @@ export const describe_ws_inbound_dispatch_cross_tests = (
 		);
 
 		test_if(
-			capabilities.peer_request,
+			requires(capabilities, ['peer_request']),
 			'past the in-flight ceiling a request is shed with queue_overflow and the socket keeps serving',
 			async () => {
 				const fixture = await setup_test();
@@ -290,7 +290,7 @@ export const describe_ws_inbound_dispatch_cross_tests = (
 		);
 
 		test_if(
-			capabilities.peer_request,
+			requires(capabilities, ['peer_request']),
 			'past the in-flight byte budget a request is shed with queue_overflow, and its bytes are credited back',
 			async () => {
 				// the socket's budget, derived from the message cap as both spines derive it

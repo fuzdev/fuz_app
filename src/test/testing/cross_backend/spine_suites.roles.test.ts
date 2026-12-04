@@ -80,6 +80,7 @@ const derive = (
 	assert.throws(
 		() =>
 			describe_spine_cross_suites(handle, {
+				expected_capability_skips: {},
 				expected_skips: {},
 				rate_limit_exemptions: {},
 				id_access_exemptions: {},

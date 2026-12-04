@@ -44,7 +44,7 @@ import { describe, assert, test } from 'vitest';
 
 import { ERROR_FORBIDDEN_ORIGIN, ERROR_PAYLOAD_TOO_LARGE } from '../../http/error_schemas.ts';
 import { raw_http_send_head } from '../transports/raw_http.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import type { CapabilityGatedCrossSuiteOptions } from './setup.ts';
 import { SPINE_BODY_LIMIT_DEFAULT_BYTES } from './spine_surface_constants.ts';
 
@@ -81,7 +81,7 @@ export const describe_origin_scope_cross_tests = (options: OriginScopeCrossTestO
 
 	describe('origin check scope parity', () => {
 		test_if(
-			capabilities.ready,
+			requires(capabilities, ['ready']),
 			`a foreign Origin on ${probe_path} → 403 forbidden_origin (the check covers every path)`,
 			async () => {
 				const fixture = await setup_test();
@@ -97,19 +97,27 @@ export const describe_origin_scope_cross_tests = (options: OriginScopeCrossTestO
 			}
 		);
 
-		test_if(capabilities.ready, `an absent Origin on ${probe_path} → passes`, async () => {
-			const fixture = await setup_test();
-			const res = await fixture.fresh_transport({ origin: null })(probe_path, { method: 'GET' });
-			assert.strictEqual(res.status, 200, 'a request with no Origin must pass the check');
-		});
+		test_if(
+			requires(capabilities, ['ready']),
+			`an absent Origin on ${probe_path} → passes`,
+			async () => {
+				const fixture = await setup_test();
+				const res = await fixture.fresh_transport({ origin: null })(probe_path, { method: 'GET' });
+				assert.strictEqual(res.status, 200, 'a request with no Origin must pass the check');
+			}
+		);
 
-		test_if(capabilities.ready, `the allowed Origin on ${probe_path} → passes`, async () => {
-			const fixture = await setup_test();
-			// a cross-process transport sends the backend's own, allowed Origin by
-			// default (an in-process one sends none, which passes too)
-			const res = await fixture.fresh_transport()(probe_path, { method: 'GET' });
-			assert.strictEqual(res.status, 200, 'the allowed Origin must pass the check');
-		});
+		test_if(
+			requires(capabilities, ['ready']),
+			`the allowed Origin on ${probe_path} → passes`,
+			async () => {
+				const fixture = await setup_test();
+				// a cross-process transport sends the backend's own, allowed Origin by
+				// default (an in-process one sends none, which passes too)
+				const res = await fixture.fresh_transport()(probe_path, { method: 'GET' });
+				assert.strictEqual(res.status, 200, 'the allowed Origin must pass the check');
+			}
+		);
 
 		test(`a foreign Origin on an unrouted path → 403 forbidden_origin (the fallback is checked)`, async () => {
 			const fixture = await setup_test();

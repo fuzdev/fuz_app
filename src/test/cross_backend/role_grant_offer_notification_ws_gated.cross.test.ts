@@ -24,6 +24,7 @@ const { capabilities, base_url } = handle.config;
 
 describe_role_grant_offer_notification_ws_tests({
 	setup_test,
+	// a missing `ws_role_gated` tags its skips `ws`; this file declares none, so any skip fails
 	capabilities: { ...capabilities, ws: capabilities.ws && capabilities.ws_role_gated },
 	base_url,
 	ws_path: SPINE_ROLE_GATED_WS_PATH,

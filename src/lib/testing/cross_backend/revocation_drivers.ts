@@ -36,7 +36,7 @@ import {
 	admin_token_revoke_all_action_spec
 } from '../../auth/admin_action_specs.ts';
 import { DEFAULT_TEST_PASSWORD } from '../test_credentials.ts';
-import type { BackendCapabilities } from './capabilities.ts';
+import type { GatingCapability } from './capabilities.ts';
 import { cross_rpc_call, expect_output } from './cross_rpc.ts';
 import type { TestAccount } from '../test_app.ts';
 import type { TestFixture } from './setup.ts';
@@ -171,8 +171,11 @@ export interface AccountRevocation {
 	 * short enough that a suite's prefix keeps the username within `Username`.
 	 */
 	readonly slug: string;
-	/** Whether the backend serves the revocation (beyond `rpc_path`, which every row needs). */
-	readonly gate: boolean;
+	/**
+	 * The capability flags the revocation needs beyond the suite's transport
+	 * (and `rpc_path`, which every row needs) — passed to `requires` with it.
+	 */
+	readonly needs: ReadonlyArray<GatingCapability>;
 	/** Which of the target's connections the revocation closes. */
 	readonly closes: AccountRevocationCloses;
 	/**
@@ -185,8 +188,6 @@ export interface AccountRevocation {
 
 /** Configuration for `create_account_revocations`. */
 export interface AccountRevocationsOptions {
-	/** Backend capability flags; `account_purge` gates on `account_lifecycle`. */
-	readonly capabilities: BackendCapabilities;
 	/** RPC endpoint path the admin and keeper revocations are sent to. */
 	readonly rpc_path: string;
 	/** REST logout route path. */
@@ -198,22 +199,22 @@ export interface AccountRevocationsOptions {
 /**
  * The revocations of a target account's credentials both transport suites
  * drive: `admin_token_revoke_all`, `POST /password`, and `account_purge`
- * (gated on `capabilities.account_lifecycle`) close every connection of the
+ * (needing `account_lifecycle`) close every connection of the
  * account; `POST /logout` and `account_session_revoke` of the caller's own
  * session close only the connections of the session they end.
  *
- * @param options - the backend's capabilities and route paths
+ * @param options - the route paths
  * @returns the revocation rows, in a stable order
  */
 export const create_account_revocations = (
 	options: AccountRevocationsOptions
 ): ReadonlyArray<AccountRevocation> => {
-	const { capabilities, rpc_path, logout_path, password_path } = options;
+	const { rpc_path, logout_path, password_path } = options;
 	return [
 		{
 			label: 'admin_token_revoke_all',
 			slug: 'token_revoke_all',
-			gate: true,
+			needs: [],
 			closes: 'account',
 			revoke: (fixture, target) =>
 				cross_admin_token_revoke_all(fixture, rpc_path, target.account.id)
@@ -221,21 +222,21 @@ export const create_account_revocations = (
 		{
 			label: 'POST /logout',
 			slug: 'logout',
-			gate: true,
+			needs: [],
 			closes: 'session',
 			revoke: (fixture, target) => cross_post_as(fixture, target, logout_path, {})
 		},
 		{
 			label: 'account_session_revoke',
 			slug: 'session_revoke',
-			gate: true,
+			needs: [],
 			closes: 'session',
 			revoke: (fixture, target) => cross_session_revoke_current(fixture, rpc_path, target)
 		},
 		{
 			label: 'POST /password',
 			slug: 'password',
-			gate: true,
+			needs: [],
 			closes: 'account',
 			revoke: (fixture, target) =>
 				cross_post_as(fixture, target, password_path, {
@@ -246,7 +247,7 @@ export const create_account_revocations = (
 		{
 			label: 'account_purge',
 			slug: 'purge',
-			gate: capabilities.account_lifecycle,
+			needs: ['account_lifecycle'],
 			closes: 'account',
 			revoke: (fixture, target) => cross_account_purge(fixture, rpc_path, target.account.id)
 		}

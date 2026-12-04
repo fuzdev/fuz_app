@@ -22,6 +22,7 @@
  */
 
 import { SESSION_COOKIE_NAME } from '#lib/auth/session_cookie.ts';
+import { requires } from '#lib/testing/cross_backend/capabilities.ts';
 import { inject_backend_handle } from '#lib/testing/cross_backend/provided_context.ts';
 import { default_cross_process_setup } from '#lib/testing/cross_backend/setup.ts';
 import { describe_conformance_table_tests } from '#lib/testing/cross_backend/conformance_table.ts';
@@ -87,7 +88,8 @@ const table_options = {
 // keeper methods alike. `ws_account_actions` stands in for "the WS endpoint
 // mounts them" because fuz_app's spines mount their full RPC registry on WS;
 // a consumer gates on what its own WS endpoint mounts.
-const ws = capabilities.ws && capabilities.ws_account_actions ? { base_url, ws_path } : undefined;
+const ws_gate = requires(capabilities, ['ws', 'ws_account_actions']);
+const ws = ws_gate.ok ? { base_url, ws_path } : undefined;
 
 describe_conformance_table_tests({
 	...table_options,
@@ -105,7 +107,11 @@ if (ws) {
 		suite_name: 'conformance table (cross-process, WS)'
 	});
 } else {
-	test_skip_gated('conformance table (cross-process, WS): needs ws + ws_account_actions', () => {});
+	test_skip_gated(
+		'conformance table (cross-process, WS): needs ws + ws_account_actions',
+		() => {},
+		ws_gate.missing
+	);
 }
 
 const multi_actor_setup_test = default_cross_process_setup(handle, {
@@ -131,7 +137,8 @@ if (ws) {
 } else {
 	test_skip_gated(
 		'conformance table (cross-process, WS, multi-actor keeper): needs ws + ws_account_actions',
-		() => {}
+		() => {},
+		ws_gate.missing
 	);
 }
 

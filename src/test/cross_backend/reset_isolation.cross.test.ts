@@ -14,7 +14,7 @@
 import { describe, assert } from 'vitest';
 
 import { CellCreateOutput, CellListOutput } from '#lib/auth/cell_action_specs.ts';
-import { test_if } from '#lib/testing/cross_backend/capabilities.ts';
+import { requires, test_if } from '#lib/testing/cross_backend/capabilities.ts';
 import { cross_rpc_call, expect_output } from '#lib/testing/cross_backend/cross_rpc.ts';
 import { check_declared_skips } from '#lib/testing/cross_backend/declared_skips.ts';
 import { cross_put_fact } from '#lib/testing/cross_backend/fact_serving.ts';
@@ -29,7 +29,7 @@ const { capabilities, rpc_path } = handle.config;
 const FACT_CONTENT = 'reset-isolation-probe';
 
 describe('_testing_reset isolation', () => {
-	const cond = capabilities.cell_crud && capabilities.fact_serving;
+	const cond = requires(capabilities, ['cell_crud', 'fact_serving']);
 	let cell_id: string | null = null;
 	let fact_hash: string | null = null;
 

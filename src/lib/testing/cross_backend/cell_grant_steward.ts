@@ -44,7 +44,7 @@ import {
 	CellGrantRevokeOutput,
 	ERROR_CELL_GRANT_NOT_FOUND
 } from '../../auth/cell_grant_action_specs.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output } from './cross_rpc.ts';
 import { list_audit_events } from './audit_cross_helpers.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
@@ -62,7 +62,7 @@ export const describe_cell_grant_steward_cross_tests = (
 	const rpc_path = options.rpc_path ?? SPINE_RPC_PATH;
 	// the participant grants' scopes: live space cells, as the grant verbs require
 	const create_scope = create_spine_space_scope(rpc_path);
-	const enabled = capabilities.cell_relations && capabilities.cell_gated_create;
+	const enabled = requires(capabilities, ['cell_relations', 'cell_gated_create']);
 
 	type Fixture = Awaited<ReturnType<typeof setup_test>>;
 

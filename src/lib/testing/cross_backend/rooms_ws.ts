@@ -62,7 +62,7 @@ import {
 	type JsonrpcNotificationFrame,
 	type WsClient
 } from '../transports/ws_client.ts';
-import { type BackendCapabilities, test_if } from './capabilities.ts';
+import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 import { open_session_ws, type WsEndpointTarget, type WsSessionAccount } from './ws_endpoint.ts';
@@ -101,7 +101,7 @@ interface WireMember {
  */
 export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions): void => {
 	const { setup_test, capabilities, rpc_path = SPINE_RPC_PATH } = options;
-	const enabled = capabilities.ws && capabilities.rooms;
+	const enabled = requires(capabilities, ['ws', 'rooms']);
 
 	let next_id = 0;
 	let next_room = 0;

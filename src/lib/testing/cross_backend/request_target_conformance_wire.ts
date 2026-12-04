@@ -60,7 +60,7 @@ import {
 	type RawHttpResponse
 } from '../transports/raw_http.ts';
 import { connect_raw_ws } from '../transports/ws_raw_client.ts';
-import { test_if, type BackendCapabilities } from './capabilities.ts';
+import { requires, test_if, type BackendCapabilities } from './capabilities.ts';
 import { send_raw_upgrade } from './credential_wire.ts';
 import {
 	fill_request_target_conformance_placeholders,
@@ -380,8 +380,9 @@ export const describe_request_target_conformance_wire_cross_tests = (
 				if (rows.length === 0) continue;
 				const required = rows[0]!.requires ?? [];
 				test_if(
-					(!upgrade || capabilities.ws) &&
-						required.every((requirement) => capabilities[requirement]),
+					requires(capabilities, [
+						...new Set([...(upgrade ? (['ws'] as const) : []), ...required])
+					]),
 					key === ''
 						? `every ${kind} answers as the table says`
 						: `every ${kind} requiring ${key} answers as the table says`,

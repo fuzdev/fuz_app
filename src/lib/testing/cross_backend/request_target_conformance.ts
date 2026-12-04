@@ -68,6 +68,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { PERCENT_DECODE_ERRORS } from '../../http/request_target.ts';
+import type { GatingCapability } from './capabilities.ts';
 
 /** A refusal in the table: the reader's `PercentDecodeError`. */
 export const RequestTargetConformanceRefused = object({ refused: one_of(PERCENT_DECODE_ERRORS) });
@@ -111,7 +112,7 @@ export const REQUEST_TARGET_CONFORMANCE_REQUIREMENTS = [
 	'fact_serving',
 	'fact_serving_admin_hash',
 	'spine_fallback'
-] as const;
+] as const satisfies ReadonlyArray<GatingCapability>;
 
 /** The media types a wire row may pin on a bodiless answer: JSON, or plain text. */
 export const REQUEST_TARGET_CONFORMANCE_MEDIA = ['json', 'text'] as const;

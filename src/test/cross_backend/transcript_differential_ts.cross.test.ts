@@ -25,5 +25,8 @@ describe_transcript_differential({
 		{ name: 'bun', handle: reconstruct_bootstrapped_handle(inject('ts_differential_handle_b')) }
 	],
 	ledger: [],
+	// fuz_app's spines run every transcript suite
+	expected_skips: {},
+	expected_capability_skips: {},
 	dump_dir: process.env[TRANSCRIPT_DUMP_DIR_ENV]
 });

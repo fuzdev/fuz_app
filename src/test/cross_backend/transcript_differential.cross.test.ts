@@ -26,6 +26,9 @@ describe_transcript_differential({
 		{ name: 'rust', handle: parity.b }
 	],
 	ledger: transcript_known_divergences,
+	// fuz_app's spines run every transcript suite
+	expected_skips: {},
+	expected_capability_skips: {},
 	compare_db_state: true,
 	dump_dir: process.env[TRANSCRIPT_DUMP_DIR_ENV]
 });

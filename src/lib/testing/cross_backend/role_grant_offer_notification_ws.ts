@@ -101,7 +101,7 @@ import {
 	RoleGrantOfferSupersedeParams,
 	RoleGrantRevokedParams
 } from '../../auth/role_grant_offer_notifications.ts';
-import { type BackendCapabilities, test_if } from './capabilities.ts';
+import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import {
 	create_active_role_grant,
 	create_pending_role_grant_offer
@@ -321,7 +321,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 
 	describe('role_grant_offer WS notifications (cross-process)', () => {
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			'an offer create delivers role_grant_offer_received to the recipient WS',
 			async () => {
 				const fixture = await setup_test();
@@ -375,7 +375,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 		);
 
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			'accept delivers role_grant_offer_accepted to the grantor WS',
 			async () => {
 				const fixture = await setup_test();
@@ -419,7 +419,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 		);
 
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			'decline delivers role_grant_offer_declined to the grantor WS',
 			async () => {
 				const fixture = await setup_test();
@@ -463,7 +463,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 		);
 
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			'retract delivers role_grant_offer_retracted to the recipient WS',
 			async () => {
 				const fixture = await setup_test();
@@ -510,7 +510,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 		);
 
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			revoke_closes_the_socket
 				? 'revoke closes the revokee WS gated on the revoked role'
 				: 'revoke delivers a flat role_grant_revoked to the revokee WS',
@@ -584,7 +584,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 		);
 
 		test_if(
-			capabilities.ws && scope_kind !== null,
+			requires(capabilities, ['ws'], scope_kind !== null),
 			'a scoped revoke delivers its scope_kind and scope_id to the revokee WS',
 			async () => {
 				const fixture = await setup_test();
@@ -637,7 +637,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 		);
 
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			'accept of a sibling delivers role_grant_offer_supersede to the other grantor WS',
 			async () => {
 				const fixture = await setup_test();
@@ -696,7 +696,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 		);
 
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			"revoke supersedes the revokee's pending offers both ways and notifies both parties of each",
 			async () => {
 				const fixture = await setup_test();
@@ -843,7 +843,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 		};
 
 		test_if(
-			capabilities.ws && capabilities.account_lifecycle,
+			requires(capabilities, ['ws', 'account_lifecycle']),
 			"delete supersedes the account's pending offers both ways and notifies each other party",
 			() =>
 				removal_case(async (fixture, removed) => {
@@ -858,7 +858,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 		);
 
 		test_if(
-			capabilities.ws && capabilities.account_lifecycle,
+			requires(capabilities, ['ws', 'account_lifecycle']),
 			"purge supersedes the account's pending offers both ways and notifies each other party",
 			() =>
 				removal_case((fixture, removed) =>

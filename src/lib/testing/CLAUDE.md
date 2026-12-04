@@ -1287,7 +1287,7 @@ have files of their own.
   split, seed `extra_accounts: [{username, roles: [ROLE_KEEPER]}]`
   (`ROLE_KEEPER` is bootstrap-only).
 
-- `testing/cross_backend/capabilities.ts` — `BackendCapabilities`, `test_if(cond, name, fn)` (a skipped case registered through `test_skip_gated`, so `check_declared_skips` holds it to a declaration), `in_process_capabilities`. A flag exists only if a suite reads it. `MountFlag`s and `testing_backdoors` have no family default (`FamilyDefaultCapabilities` omits them, and `capabilities` is required on `make_default_{ts,rust}_backend_config`), so a config leaving one out fails typecheck by name, and `capability_mounts` probes each mount a request observes, so a `false` beside a mounted surface fails too. Each field's TSDoc carries its meaning and what it gates; the table is the map.
+- `testing/cross_backend/capabilities.ts` — `BackendCapabilities`, `GatingCapability` (every boolean flag but the answer-picking `AnswerCapability`s), `requires(capabilities, flags, residue?)` → `CapabilityGate`, `test_if(cond, name, fn)` (a skipped case registered through `test_skip_gated`, tagged with the flags a gate lacks, so `check_declared_skips` holds it to a declaration), `in_process_capabilities`. A new gated case passes `requires(capabilities, [...flags])`, an option-derived part as its residue; a plain boolean is for an option-derived predicate alone. A flag exists only if a suite reads it. `MountFlag`s and `testing_backdoors` have no family default (`FamilyDefaultCapabilities` omits them, and `capabilities` is required on `make_default_{ts,rust}_backend_config`), so a config leaving one out fails typecheck by name, and `capability_mounts` probes each mount a request observes, so a `false` beside a mounted surface fails too. Each field's TSDoc carries its meaning and what it gates; the table is the map.
 
   | flags | kind | TS / Rust default | in-process |
   | --- | --- | --- | --- |
@@ -1357,7 +1357,7 @@ suites' shared options minus their in-process-only knobs
 One call that runs every shipped single-backend cross suite against one
 spawned backend: `describe_spine_cross_suites(handle, {surface_source,
 session_cookie_name, rpc_endpoints, live_rpc_endpoints?, roles?, setup?, exclude?,
-exclude_cases?, expected_skips, rate_limit_exemptions, id_access_exemptions, id_access_overrides, id_seeders, id_seeding_skips, overrides?, suite_roles?, ws_required_roles?, rpc_success_fixtures?,
+exclude_cases?, expected_skips, expected_capability_skips, rate_limit_exemptions, id_access_exemptions, id_access_overrides, id_seeders, id_seeding_skips, overrides?, suite_roles?, ws_required_roles?, rpc_success_fixtures?,
 rpc_skip_methods?, rpc_input_overrides?, rpc_max_body_bytes?, ws_max_message_bytes?})`.
 `live_rpc_endpoints` is the backend's whole live mount; given, `rpc_adversarial`
 also walks the methods it keeps off the declared surface. `rpc_input_overrides`
@@ -1420,18 +1420,25 @@ here never reaches it.
   skipping itself for an undeclared backdoor throws before anything registers.
 - **Backdoors.** `capabilities.testing_backdoors` must declare `SPINE_SUITES_REQUIRED_BACKDOORS` (`_testing_reset`, `_testing_drain_effects`), `_testing_db_invariants` unless `setup` turns the invariant check off (`exclude_db_invariants: {all: reason}`), plus `_testing_put_fact` with `fact_serving` and `_testing_room_evict` with `rooms`, or the call throws. A suite whose every case drives another backdoor (`SuiteEntry.backdoors`) skips itself, with the reason, on a backend not declaring it — an exclude, override or `exclude_cases` entry for it throws as dead; `spine_suites.test.ts` holds each entry's `backdoors` to the names its module uses.
 - **`exclude_cases`** — `SuiteCaseExclusions`, `{[suite]: {[name path]: reason}}`: single tests of a running suite by full name path (describe titles and test name joined with `' > '`, below the calling suite), skipped at run time with the reason. An entry for an unknown, excluded, self-skipping or unexcludable suite throws at collection; one naming no collected test fails the closing test (`check_spine_case_exclusions`).
-- **`expected_skips`** — `{[name path]: reason}`: the gated skips the backend
-  owes — the cases a suite skips because the backend lacks what they gate on
-  (`test_if`) and the suites skipped for an undeclared backdoor (their line
-  under `SPINE_SUITES_SKIPPED_TITLE`), each by its name path below the calling
-  suite with a required reason. Required — `{}` declares the backend owes none,
-  and a call without it throws — so the call always ends with
-  `check_declared_skips` over them, an `exclude`d suite's line declared by its
-  `exclude` entry. `register_spine_suites` takes it optional
+- **`expected_capability_skips`** — `{[GatingCapability]: reason}`: each flag
+  the backend lacks, once. It covers every case gated on the flag
+  (`requires`); a case lacking several is covered only when each is
+  declared. A declared flag the backend's capabilities hold `true` throws at
+  collection; one no skip in the run lacks fails as stale.
+- **`expected_skips`** — `{[name path]: reason}`: the gated skips no flag
+  explains — an option-derived predicate (`scope_kind !== null`), a gate whose
+  flags hold but whose residue fails, and the suites skipped for an undeclared
+  backdoor (their line under `SPINE_SUITES_SKIPPED_TITLE`) — each by its name
+  path below the calling suite with a required reason. A path naming a
+  capability skip fails. Both are required — `{}` declares none, and a call
+  without one throws — so the call always ends with `check_declared_skips`
+  over them, an `exclude`d suite's line declared by its `exclude` entry.
+  `register_spine_suites` takes them optional, together
   (`SpineSuiteRegistrationOptions`): the transcript differential runs a subset
-  and holds the skips itself. fuz_app's own call keys the
-  list by backend name, so a capability flipped by mistake fails rather than
-  declaring its own skip.
+  and holds the skips itself, declaring for the suites it registers. fuz_app's
+  own call keys both by backend name, never reads them off the capabilities,
+  so a capability flipped by mistake fails rather than declaring its own
+  skip.
 - **`rate_limit_exemptions`** — `{[method]: reason}`, required (`{}` declares
   none): the backend's own methods that have side effects or are callable
   without an account (`auth.account` `'none'` or `'optional'`) yet declare no
@@ -1611,26 +1618,31 @@ wire-shape check passes green on even when behavior is wrong.
   checks stay hand-written rows. fuz_app spreads it into both conformance
   legs.
 - `declared_skips.ts` — gated skips and the check over them.
-  `test_skip_gated(name, fn)` registers a skipped test tagged
-  `TaskMeta.fuz_gated_skip` (`is_gated_skip` reads it) — what `test_if`,
+  `test_skip_gated(name, fn, missing?)` registers a skipped test tagged
+  `TaskMeta.fuz_gated_skip` (`GatedSkip`, the flags it lacks; `read_gated_skip`
+  and `is_gated_skip` read it) — what `test_if`,
   `describe_spine_cross_suites`' skipped-suite lines and `capability_mounts`'
   rows with no WebSocket endpoint to probe (`gated_skip`) register; every skip a
   backend's declarations cause goes through it, and only the informational
   `UNPROBED_CAPABILITIES` rows stay plain skips. The tag is set at
   registration, so a `-t` filter or `.only` never changes it.
-  `check_declared_skips(expected)` registers a closing test (named
-  `DECLARED_SKIPS_CHECK_NAME`) that reads every test under its suite — the
-  enclosing `describe`, or the file — and holds the tagged ones to
-  `expected`, name path below that suite → required reason
-  (`find_declared_skip_problems`, the pure half): an undeclared skip fails, so
-  does an entry whose test was registered to run (stale) or that names no
-  test. A nested suite with a check of its own owns its subtree: an outer
+  `check_declared_skips(expected_skips, capability_skips?)` registers a
+  closing test (named `DECLARED_SKIPS_CHECK_NAME`) that reads every test under
+  its suite — the enclosing `describe`, or the file — and holds the tagged
+  ones to the declarations (`find_declared_skip_problems`, the pure half): a
+  skip lacking flags passes only when each is declared
+  (`expected_capability_skips`, checked against the config at registration by
+  `assert_declared_capability_skips`), any other by its name path below that
+  suite → required reason. An undeclared skip fails, so does a path whose
+  test was registered to run (stale), that names no test, or that names a
+  capability skip, and a declared flag no skip lacks (stale). A nested suite with a check of its own owns its subtree: an outer
   check neither collects nor needs declared what sits below it. fuz_app calls
   it in every single-backend cross file with a gated case, and per backend in
   the security and timing projects; the transcript differential holds both
-  sides to its `expected_skips` the same way and leaves the declared skips out
-  of its whole-run count. `declare_skips(reason, paths)` maps each path to one
-  reason, the entries a backend's `expected_skips` spreads in per cause.
+  sides to its `expected_skips` and `expected_capability_skips` the same way
+  and leaves the declared skips out of its whole-run count.
+  `declare_skips(reason, paths)` maps each path to one reason, the entries a
+  backend's `expected_skips` spreads in per cause.
 - `xfail.ts` — `xfail_until(marker, name, fn)` for deferred-by-design rows,
   `marker` an `XfailMarker` `{tracking_id, reason, fails_with}`. `fails_with`
   is required — a `RegExp` over the thrown message or a predicate over the
@@ -1707,7 +1719,7 @@ without.
 | `rooms_ws` | the room verbs and their notifications in `seq` order, the refusals' codes and reasons, exclusivity, eviction, disconnect, the per-connection limiter | `ws` + `rooms` |
 | `rpc_adversarial` | malformed envelopes and generated invalid params sent as a principal the method admits: status, code, echoed `id`, `data.reason` | — |
 | `self_service_role` | an admin's revoke sticks: the self-service enable after the keeper's revoke is 403 `role_self_service_revoked` with one `role_grant_create` failure row and no grant, and an admin's `role_grant_assign` or an accepted admin offer clears it; the `revoked_with` cascade — a global `participant` revoke revokes the actor's `participant_lead` grant, audited with `reason` `role_grant_revoked_with` and the anchor as `cause_id` | — |
-| `session_cap` | a login past the per-account session cap evicts the oldest session and only it, closing its socket with the revoked reason while a kept session's socket stays open; the session list marks the caller's own | — (the socket case runs when given a `ws` target) |
+| `session_cap` | a login past the per-account session cap evicts the oldest session and only it, closing its socket with the revoked reason while a kept session's socket stays open; the session list marks the caller's own | `ws` (with a `ws` target); the socket session-list case `ws_account_actions` too |
 | `session_cookie_codec` | exactly one accepted spelling of a signed cookie: non-canonical signature or `expires_at` spellings refused | — |
 | `simple_request` | an untyped, CORS-safelisted, or non-JSON `POST` to a JSON route → 415 `unsupported_content_type` | — |
 | `sse_round_trip` | the audit stream: connect, a data frame, a close on each revocation of a stream proven admitted, a session-scoped revoke leaving a sibling session's stream open, a revoke of the gating role's global grant closing the stream and a global revoke of another role leaving it open (scope matching is `ws_role_gated`'s), the per-session stream cap | `sse` (delete and purge also `account_lifecycle`) |

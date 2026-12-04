@@ -71,7 +71,7 @@ import {
 	FACT_X_CONTENT_TYPE_OPTIONS
 } from '../../server/fact_security_headers.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, expect_output } from './cross_rpc.ts';
 import { mint_narrowed_api_token } from './narrowed_api_token.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
@@ -234,7 +234,7 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 
 	describe('fact serving parity (cell-scoped per-reference reads)', () => {
 		test_if(
-			capabilities.fact_serving,
+			requires(capabilities, ['fact_serving']),
 			'cell-scoped admit: anon reads a fact through a public referencing cell',
 			async () => {
 				const fixture = await setup_test();
@@ -256,7 +256,7 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 		);
 
 		test_if(
-			capabilities.fact_serving,
+			requires(capabilities, ['fact_serving']),
 			'cross-owner dedup does not leak: A’s private reference stays 404 while B publishes the same bytes',
 			async () => {
 				const fixture = await setup_test();
@@ -309,7 +309,7 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 		);
 
 		test_if(
-			capabilities.fact_serving,
+			requires(capabilities, ['fact_serving']),
 			'unviewable private cell: a referenced and an unreferenced hash answer alike',
 			async () => {
 				const fixture = await setup_test();
@@ -351,7 +351,7 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 		);
 
 		test_if(
-			capabilities.fact_serving,
+			requires(capabilities, ['fact_serving']),
 			'404-mask: missing cell, missing edge, and edge-without-bytes all 404 alike',
 			async () => {
 				const fixture = await setup_test();
@@ -404,7 +404,7 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 		};
 
 		test_if(
-			capabilities.fact_serving,
+			requires(capabilities, ['fact_serving']),
 			"an external_url naming another fact's file is a masked 404 on the cell route",
 			async () => {
 				const fixture = await setup_test();
@@ -426,7 +426,7 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 		);
 
 		test_if(
-			capabilities.fact_serving,
+			requires(capabilities, ['fact_serving']),
 			'an external fact whose disk file is missing is a masked 404',
 			async () => {
 				const fixture = await setup_test();
@@ -456,7 +456,7 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 		);
 
 		test_if(
-			capabilities.fact_serving && capabilities.fact_serving_admin_hash,
+			requires(capabilities, ['fact_serving', 'fact_serving_admin_hash']),
 			"an external_url naming another fact's file is a masked 404 on the bare-hash route",
 			async () => {
 				const fixture = await setup_test();
@@ -473,7 +473,7 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 		);
 
 		test_if(
-			capabilities.fact_serving && capabilities.fact_serving_admin_hash,
+			requires(capabilities, ['fact_serving', 'fact_serving_admin_hash']),
 			'bare-hash route is admin-only',
 			async () => {
 				const fixture = await setup_test();
@@ -512,7 +512,7 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 		// 404s, a public cell still serves. The owner's full-scope bearer reading
 		// the private fact pins that the 404 is the scope, not the bearer.
 		test_if(
-			capabilities.fact_serving,
+			requires(capabilities, ['fact_serving']),
 			'narrowed api token is treated as anonymous on the cell-scoped route',
 			async () => {
 				const fixture = await setup_test();
@@ -561,7 +561,7 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 		// single-actor owner in the cross-owner case above, who reads its own
 		// private fact → 200.) Gated on the opt-in multi-actor setup.
 		test_if(
-			capabilities.fact_serving && setup_test_multi_actor !== undefined,
+			requires(capabilities, ['fact_serving'], setup_test_multi_actor !== undefined),
 			'multi-actor caller is treated as anonymous (public-only) on the cell-scoped route',
 			async () => {
 				const fixture = await setup_test_multi_actor!();

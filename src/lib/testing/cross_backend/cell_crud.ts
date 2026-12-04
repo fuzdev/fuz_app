@@ -70,7 +70,7 @@ import {
 	CellListOutput,
 	CellUpdateOutput
 } from '../../auth/cell_action_specs.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output, type RpcResult } from './cross_rpc.ts';
 import { assert_iso8601_seconds, assert_iso8601_seconds_nullable } from './wire_shapes.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
@@ -139,7 +139,7 @@ export const describe_cell_crud_cross_tests = (
 
 	describe('cell CRUD parity', () => {
 		test_if(
-			capabilities.cell_crud,
+			requires(capabilities, ['cell_crud']),
 			'owner lifecycle: create → get → update → delete → list',
 			async () => {
 				const fixture = await setup_test();
@@ -223,7 +223,7 @@ export const describe_cell_crud_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_crud,
+			requires(capabilities, ['cell_crud']),
 			'refs are deduped and lexicographically sorted (deterministic, cross-impl-identical)',
 			async () => {
 				const fixture = await setup_test();
@@ -281,52 +281,59 @@ export const describe_cell_crud_cross_tests = (
 			}
 		);
 
-		test_if(capabilities.cell_crud, 'anon sees public cells only; private is 404', async () => {
-			const fixture = await setup_test();
-			const owner = await fixture.create_account({ username: 'cell_anon_owner' });
-			const owner_headers = owner.create_session_headers();
-			const authed = fixture.fresh_transport();
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'anon sees public cells only; private is 404',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_anon_owner' });
+				const owner_headers = owner.create_session_headers();
+				const authed = fixture.fresh_transport();
 
-			const priv = expect_output(
-				await cross_rpc_call(
-					authed,
-					rpc_path,
-					'cell_create',
-					{ kind: 'note', data: {}, visibility: 'private' },
-					owner_headers
-				),
-				CellCreateOutput
-			).cell;
-			const pub = expect_output(
-				await cross_rpc_call(
-					authed,
-					rpc_path,
-					'cell_create',
-					{ kind: 'note', data: {}, visibility: 'public' },
-					owner_headers
-				),
-				CellCreateOutput
-			).cell;
+				const priv = expect_output(
+					await cross_rpc_call(
+						authed,
+						rpc_path,
+						'cell_create',
+						{ kind: 'note', data: {}, visibility: 'private' },
+						owner_headers
+					),
+					CellCreateOutput
+				).cell;
+				const pub = expect_output(
+					await cross_rpc_call(
+						authed,
+						rpc_path,
+						'cell_create',
+						{ kind: 'note', data: {}, visibility: 'public' },
+						owner_headers
+					),
+					CellCreateOutput
+				).cell;
 
-			const anon = fixture.fresh_transport({ origin: null });
-			const anon_pub = await cross_rpc_call(anon, rpc_path, 'cell_get', { id: pub.id }, {});
-			assert.ok(anon_pub.ok, `anon could not read public cell: ${JSON.stringify(anon_pub.error)}`);
+				const anon = fixture.fresh_transport({ origin: null });
+				const anon_pub = await cross_rpc_call(anon, rpc_path, 'cell_get', { id: pub.id }, {});
+				assert.ok(
+					anon_pub.ok,
+					`anon could not read public cell: ${JSON.stringify(anon_pub.error)}`
+				);
 
-			const anon_priv = await cross_rpc_call(anon, rpc_path, 'cell_get', { id: priv.id }, {});
-			assert.ok(!anon_priv.ok, 'anon read a private cell');
-			assert.strictEqual(error_reason(anon_priv), 'cell_not_found');
+				const anon_priv = await cross_rpc_call(anon, rpc_path, 'cell_get', { id: priv.id }, {});
+				assert.ok(!anon_priv.ok, 'anon read a private cell');
+				assert.strictEqual(error_reason(anon_priv), 'cell_not_found');
 
-			const anon_list = expect_output(
-				await cross_rpc_call(anon, rpc_path, 'cell_list', {}, {}),
-				CellListOutput
-			);
-			const anon_ids = anon_list.cells.map((c) => c.id);
-			assert.ok(anon_ids.includes(pub.id), 'anon list missing public cell');
-			assert.ok(!anon_ids.includes(priv.id), 'anon list leaked private cell');
-		});
+				const anon_list = expect_output(
+					await cross_rpc_call(anon, rpc_path, 'cell_list', {}, {}),
+					CellListOutput
+				);
+				const anon_ids = anon_list.cells.map((c) => c.id);
+				assert.ok(anon_ids.includes(pub.id), 'anon list missing public cell');
+				assert.ok(!anon_ids.includes(priv.id), 'anon list leaked private cell');
+			}
+		);
 
 		test_if(
-			capabilities.cell_crud,
+			requires(capabilities, ['cell_crud']),
 			'cell_list {ids: []} matches no cell, not every visible one',
 			async () => {
 				const fixture = await setup_test();
@@ -358,7 +365,7 @@ export const describe_cell_crud_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_crud,
+			requires(capabilities, ['cell_crud']),
 			'non-owner edit/read/delete of a private cell → 404 (IDOR mask)',
 			async () => {
 				const fixture = await setup_test();
@@ -404,7 +411,7 @@ export const describe_cell_crud_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_crud,
+			requires(capabilities, ['cell_crud']),
 			'admin (keeper) reaches another actor’s private cell',
 			async () => {
 				const fixture = await setup_test();
@@ -435,34 +442,38 @@ export const describe_cell_crud_cross_tests = (
 			}
 		);
 
-		test_if(capabilities.cell_crud, 'duplicate active path → 409 conflict', async () => {
-			const fixture = await setup_test();
-			const t = fixture.fresh_transport();
-			// `path` writes are admin-only; the keeper is admin.
-			const admin_headers = fixture.create_session_headers();
-			expect_output(
-				await cross_rpc_call(
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'duplicate active path → 409 conflict',
+			async () => {
+				const fixture = await setup_test();
+				const t = fixture.fresh_transport();
+				// `path` writes are admin-only; the keeper is admin.
+				const admin_headers = fixture.create_session_headers();
+				expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_create',
+						{ kind: 'note', data: {}, path: 'parity/dup' },
+						admin_headers
+					),
+					CellCreateOutput
+				);
+				const dup = await cross_rpc_call(
 					t,
 					rpc_path,
 					'cell_create',
 					{ kind: 'note', data: {}, path: 'parity/dup' },
 					admin_headers
-				),
-				CellCreateOutput
-			);
-			const dup = await cross_rpc_call(
-				t,
-				rpc_path,
-				'cell_create',
-				{ kind: 'note', data: {}, path: 'parity/dup' },
-				admin_headers
-			);
-			assert.ok(!dup.ok, 'duplicate path was accepted');
-			assert.strictEqual(error_reason(dup), 'cell_path_taken');
-		});
+				);
+				assert.ok(!dup.ok, 'duplicate path was accepted');
+				assert.strictEqual(error_reason(dup), 'cell_path_taken');
+			}
+		);
 
 		test_if(
-			capabilities.cell_crud,
+			requires(capabilities, ['cell_crud']),
 			'path write by non-admin → 403 (create and update)',
 			async () => {
 				const fixture = await setup_test();
@@ -504,7 +515,7 @@ export const describe_cell_crud_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_crud,
+			requires(capabilities, ['cell_crud']),
 			'cell_list pages: limit + offset honored; hidden rows never crowd visible ones out of a page',
 			async () => {
 				const fixture = await setup_test();
@@ -596,22 +607,26 @@ export const describe_cell_crud_cross_tests = (
 			}
 		);
 
-		test_if(capabilities.cell_crud, 'cell_get without id or path → invalid_params', async () => {
-			const fixture = await setup_test();
-			const bad = await cross_rpc_call(
-				fixture.fresh_transport(),
-				rpc_path,
-				'cell_get',
-				{},
-				fixture.create_session_headers()
-			);
-			assert.ok(!bad.ok, 'cell_get with empty params succeeded');
-			// -32602 invalid_params (refine or handler guard).
-			assert.strictEqual(bad.error?.code, -32602);
-		});
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'cell_get without id or path → invalid_params',
+			async () => {
+				const fixture = await setup_test();
+				const bad = await cross_rpc_call(
+					fixture.fresh_transport(),
+					rpc_path,
+					'cell_get',
+					{},
+					fixture.create_session_headers()
+				);
+				assert.ok(!bad.ok, 'cell_get with empty params succeeded');
+				// -32602 invalid_params (refine or handler guard).
+				assert.strictEqual(bad.error?.code, -32602);
+			}
+		);
 
 		test_if(
-			capabilities.cell_crud,
+			requires(capabilities, ['cell_crud']),
 			'null-auth cell_list with created_by → invalid_params',
 			async () => {
 				const fixture = await setup_test();
@@ -629,7 +644,7 @@ export const describe_cell_crud_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_crud,
+			requires(capabilities, ['cell_crud']),
 			'authz before input-shape: a non-editor update with kind-in-data → 404, not the kind error',
 			async () => {
 				const fixture = await setup_test();
@@ -662,7 +677,7 @@ export const describe_cell_crud_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_crud,
+			requires(capabilities, ['cell_crud']),
 			'authz before input-shape: a non-admin create with path + kind-in-data → 403, not the kind error',
 			async () => {
 				const fixture = await setup_test();
@@ -682,7 +697,7 @@ export const describe_cell_crud_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_crud,
+			requires(capabilities, ['cell_crud']),
 			'empty kind: rejected on create (cell_kind_empty); accepted as a filter that matches nothing',
 			async () => {
 				const fixture = await setup_test();
@@ -725,7 +740,7 @@ export const describe_cell_crud_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_crud,
+			requires(capabilities, ['cell_crud']),
 			'kind length cap: stored whole at the cap; one unit past it is invalid_params on create and list',
 			async () => {
 				const fixture = await setup_test();
@@ -794,7 +809,7 @@ export const describe_cell_crud_cross_tests = (
 			};
 
 			test_if(
-				capabilities.cell_crud,
+				requires(capabilities, ['cell_crud']),
 				'cell_create and cell_update refuse it as invalid_params before any cell check',
 				async () => {
 					const fixture = await setup_test();
@@ -855,7 +870,7 @@ export const describe_cell_crud_cross_tests = (
 			);
 
 			test_if(
-				capabilities.cell_crud && capabilities.cell_relations,
+				requires(capabilities, ['cell_crud', 'cell_relations']),
 				'cell_clone refuses it in with_data_patch as invalid_params before any cell check',
 				async () => {
 					const fixture = await setup_test();

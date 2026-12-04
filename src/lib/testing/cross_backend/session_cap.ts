@@ -75,7 +75,7 @@ import { SessionListOutput } from '../../auth/account_action_specs.ts';
 import { DEFAULT_TEST_PASSWORD } from '../test_credentials.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
 import { create_ws_transport } from '../transports/ws_transport.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if, type BackendCapabilities } from './capabilities.ts';
 import { cross_rpc_call, expect_output } from './cross_rpc.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
 import { login_fresh_session } from './session_login.ts';
@@ -91,6 +91,11 @@ export interface SessionCapCrossTestOptions {
 	/** Per-test fixture producer (cross-process only — see the module doc). */
 	readonly setup_test: SetupTest;
 	/**
+	 * The backend's declared capabilities: the socket cases gate on `ws`, the
+	 * session-list-over-a-socket case on `ws_account_actions` too.
+	 */
+	readonly capabilities: Pick<BackendCapabilities, 'ws' | 'ws_account_actions'>;
+	/**
 	 * The cap both spines enforce. Defaults to `DEFAULT_MAX_SESSIONS` — the TS
 	 * route default and the Rust `const`. A consumer that overrides
 	 * `max_sessions` on the TS side passes its value here.
@@ -103,17 +108,11 @@ export interface SessionCapCrossTestOptions {
 	/** JSON-RPC endpoint path, for the session-list case. Default `SPINE_RPC_PATH`. */
 	readonly rpc_path?: string;
 	/**
-	 * Where the backend's WebSocket endpoint is, for the case that an evicted
-	 * session's socket is closed. Pass it when the backend has a WS transport
-	 * (`capabilities.ws`); omitted, that case is skipped.
+	 * Where the backend's WebSocket endpoint is, for the socket cases. Pass it
+	 * when the backend has a WS transport (`capabilities.ws`); omitted, those
+	 * cases skip, declared by path where `capabilities.ws` holds.
 	 */
 	readonly ws?: WsEndpointTarget;
-	/**
-	 * Whether the `ws` endpoint mounts the self-service account actions
-	 * (`capabilities.ws_account_actions`), for the case that lists the
-	 * sessions over a socket; `false` (the default) skips it.
-	 */
-	readonly ws_account_actions?: boolean;
 	/**
 	 * The roles the account whose socket the `ws` case watches is created with, for a
 	 * backend whose WS upgrade requires a role (an admin-gated `/api/ws`
@@ -124,7 +123,7 @@ export interface SessionCapCrossTestOptions {
 }
 
 export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOptions): void => {
-	const { setup_test, ws, ws_account_actions = false, ws_account_roles = [] } = options;
+	const { setup_test, capabilities, ws, ws_account_roles = [] } = options;
 	const max_sessions = options.max_sessions ?? DEFAULT_MAX_SESSIONS;
 	const login_path = options.login_path ?? SPINE_ACCOUNT_LOGIN_PATH;
 	const status_path = options.status_path ?? SPINE_ACCOUNT_STATUS_PATH;
@@ -319,7 +318,7 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 		});
 
 		test_if(
-			ws !== undefined && ws_account_actions,
+			requires(capabilities, ['ws', 'ws_account_actions'], ws !== undefined),
 			"the session list over a socket marks the socket's own session current",
 			async () => {
 				assert.ok(ws !== undefined);
@@ -365,52 +364,56 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 		// the first of those logins — inside the newest `max_sessions` throughout —
 		// must stay open: the eviction closes the evicted session's sockets, not
 		// the account's.
-		test_if(ws !== undefined, 'a session the cap evicts has its open socket closed', async () => {
-			const fixture = await setup_test();
-			await fixture.create_account({
-				username,
-				password_value: DEFAULT_TEST_PASSWORD,
-				roles: [...ws_account_roles]
-			});
-			const open_socket = (transport: FetchTransport) =>
-				create_ws_transport({
-					base_url: ws!.base_url,
-					ws_path: ws!.ws_path,
-					cookies: transport.cookies(),
-					origin: ws!.origin
+		test_if(
+			requires(capabilities, ['ws'], ws !== undefined),
+			'a session the cap evicts has its open socket closed',
+			async () => {
+				const fixture = await setup_test();
+				await fixture.create_account({
+					username,
+					password_value: DEFAULT_TEST_PASSWORD,
+					roles: [...ws_account_roles]
 				});
-			const victim = await login(fixture, 'the login whose socket is watched');
-			const client = await open_socket(victim);
-			let survivor: Awaited<ReturnType<typeof open_socket>> | null = null;
-			try {
-				// admitted and dispatching before the evicting logins
-				await client.request(1, heartbeat_action_spec.method, {});
-				for (let i = 0; i < max_sessions; i++) {
-					const evicting = await login(fixture, `evicting login ${i + 1}/${max_sessions}`);
-					if (i === 0) {
-						survivor = await open_socket(evicting);
-						await survivor.request(1, heartbeat_action_spec.method, {});
+				const open_socket = (transport: FetchTransport) =>
+					create_ws_transport({
+						base_url: ws!.base_url,
+						ws_path: ws!.ws_path,
+						cookies: transport.cookies(),
+						origin: ws!.origin
+					});
+				const victim = await login(fixture, 'the login whose socket is watched');
+				const client = await open_socket(victim);
+				let survivor: Awaited<ReturnType<typeof open_socket>> | null = null;
+				try {
+					// admitted and dispatching before the evicting logins
+					await client.request(1, heartbeat_action_spec.method, {});
+					for (let i = 0; i < max_sessions; i++) {
+						const evicting = await login(fixture, `evicting login ${i + 1}/${max_sessions}`);
+						if (i === 0) {
+							survivor = await open_socket(evicting);
+							await survivor.request(1, heartbeat_action_spec.method, {});
+						}
 					}
+					const closed = await client.wait_for_close(2000);
+					assert.ok(
+						closed,
+						`the socket of a session evicted past ${max_sessions} sessions did not close within 2s`
+					);
+					assert.strictEqual(client.close_code, WS_CLOSE_SESSION_REVOKED);
+					assert.strictEqual(client.close_reason, WS_CLOSE_SESSION_REVOKED_REASON);
+					// the socket on a session the cap kept still dispatches — the reply is
+					// the barrier: a close the eviction sent it lands ahead of it
+					assert.ok(survivor, 'the surviving socket was opened');
+					assert.deepStrictEqual(
+						await survivor.request(2, heartbeat_action_spec.method, {}),
+						{},
+						"a kept session's socket must still dispatch"
+					);
+					assert.strictEqual(survivor.close_code, null, "a kept session's socket must stay open");
+				} finally {
+					await Promise.all([client.close(), survivor?.close()]);
 				}
-				const closed = await client.wait_for_close(2000);
-				assert.ok(
-					closed,
-					`the socket of a session evicted past ${max_sessions} sessions did not close within 2s`
-				);
-				assert.strictEqual(client.close_code, WS_CLOSE_SESSION_REVOKED);
-				assert.strictEqual(client.close_reason, WS_CLOSE_SESSION_REVOKED_REASON);
-				// the socket on a session the cap kept still dispatches — the reply is
-				// the barrier: a close the eviction sent it lands ahead of it
-				assert.ok(survivor, 'the surviving socket was opened');
-				assert.deepStrictEqual(
-					await survivor.request(2, heartbeat_action_spec.method, {}),
-					{},
-					"a kept session's socket must still dispatch"
-				);
-				assert.strictEqual(survivor.close_code, null, "a kept session's socket must stay open");
-			} finally {
-				await Promise.all([client.close(), survivor?.close()]);
 			}
-		});
+		);
 	});
 };

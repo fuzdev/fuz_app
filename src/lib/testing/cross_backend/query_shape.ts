@@ -38,7 +38,7 @@ import { describe, test, assert } from 'vitest';
 
 import { account_verify_action_spec } from '../../auth/account_action_specs.ts';
 import { ERROR_INVALID_QUERY_PARAMS } from '../../http/error_schemas.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
 import { SPINE_ACCOUNT_STATUS_PATH, SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
@@ -66,7 +66,7 @@ export const describe_query_shape_cross_tests = (options: QueryShapeCrossTestOpt
 
 	describe('query-shape parity (duplicate keys, unknown keys, phase order)', () => {
 		test_if(
-			capabilities.account_status,
+			requires(capabilities, ['account_status']),
 			'status: duplicated acting takes the first occurrence (persona resolves)',
 			async () => {
 				const fixture = await setup_test();
@@ -86,7 +86,7 @@ export const describe_query_shape_cross_tests = (options: QueryShapeCrossTestOpt
 		);
 
 		test_if(
-			capabilities.account_status,
+			requires(capabilities, ['account_status']),
 			'status: a malformed acting is a missing persona, not a default-actor resolve',
 			async () => {
 				const fixture = await setup_test();
@@ -115,7 +115,7 @@ export const describe_query_shape_cross_tests = (options: QueryShapeCrossTestOpt
 		);
 
 		test_if(
-			capabilities.account_status,
+			requires(capabilities, ['account_status']),
 			'status: anonymous with duplicated/unknown query keys → 401, never a query 400',
 			async () => {
 				const fixture = await setup_test();
@@ -131,7 +131,7 @@ export const describe_query_shape_cross_tests = (options: QueryShapeCrossTestOpt
 		);
 
 		test_if(
-			capabilities.account_status,
+			requires(capabilities, ['account_status']),
 			'status: unknown query keys are ignored for an authed caller (no strict schema)',
 			async () => {
 				const fixture = await setup_test();
@@ -178,7 +178,7 @@ export const describe_query_shape_cross_tests = (options: QueryShapeCrossTestOpt
 		});
 
 		test_if(
-			capabilities.fact_serving_admin_hash,
+			requires(capabilities, ['fact_serving_admin_hash']),
 			'bare-hash facts: unknown query key → 400 invalid_query_params, even anonymous',
 			async () => {
 				const fixture = await setup_test();
@@ -203,7 +203,7 @@ export const describe_query_shape_cross_tests = (options: QueryShapeCrossTestOpt
 		);
 
 		test_if(
-			capabilities.fact_serving_admin_hash,
+			requires(capabilities, ['fact_serving_admin_hash']),
 			'bare-hash facts: duplicated acting takes the first occurrence; malformed acting → 400',
 			async () => {
 				const fixture = await setup_test();

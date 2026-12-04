@@ -47,7 +47,7 @@ import {
 	type WsRequestResponder
 } from '../transports/ws_client.ts';
 import { create_jsonrpc_request, is_jsonrpc_request } from '../../http/jsonrpc_helpers.ts';
-import { type BackendCapabilities, test_if } from './capabilities.ts';
+import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 import { open_session_ws, type WsEndpointTarget } from './ws_endpoint.ts';
@@ -134,7 +134,7 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 
 	describe('peer/ping server-initiated request (cross-process)', () => {
 		test_if(
-			capabilities.peer_request,
+			requires(capabilities, ['peer_request']),
 			'a client peer/ping round-trips: server pings back, validates the echo, returns it',
 			async () => {
 				const fixture = await setup_test();
@@ -155,7 +155,7 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 		);
 
 		test_if(
-			capabilities.peer_request,
+			requires(capabilities, ['peer_request']),
 			'a never-replying client yields a server-side Timeout (the liveness signal)',
 			async () => {
 				const fixture = await setup_test();
@@ -173,7 +173,7 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 		);
 
 		test_if(
-			capabilities.peer_request,
+			requires(capabilities, ['peer_request']),
 			'a wrong-shape reply is rejected at the validation boundary, never handed to the caller',
 			async () => {
 				const fixture = await setup_test();
@@ -196,7 +196,7 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 		// forward-compatibly (serde's default / `safe_parse_dropping_unknown_keys`)
 		// and return only the declared shape.
 		test_if(
-			capabilities.peer_request,
+			requires(capabilities, ['peer_request']),
 			'a reply with an undeclared key is accepted and the key is dropped',
 			async () => {
 				const fixture = await setup_test();
@@ -215,7 +215,7 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 		);
 
 		test_if(
-			capabilities.peer_request,
+			requires(capabilities, ['peer_request']),
 			'a client JSON-RPC error reply surfaces as the action error (ClientError forwarded)',
 			async () => {
 				const fixture = await setup_test();
@@ -237,7 +237,7 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 		// code (anything else, a consumer's code included, is internal_error) and
 		// a string message (else 'peer error'), keeping a present `data` as sent.
 		test_if(
-			capabilities.peer_request,
+			requires(capabilities, ['peer_request']),
 			'a client error reply off the base set is read to internal_error, never forwarded raw',
 			async () => {
 				const fixture = await setup_test();
@@ -283,7 +283,7 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 		);
 
 		test_if(
-			capabilities.peer_request,
+			requires(capabilities, ['peer_request']),
 			'an unsolicited response is dropped: it resolves nothing and the socket survives',
 			async () => {
 				const fixture = await setup_test();
@@ -307,7 +307,7 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 		);
 
 		test_if(
-			capabilities.peer_request,
+			requires(capabilities, ['peer_request']),
 			'a reply on socket B never resolves a request issued on socket A (per-connection isolation)',
 			async () => {
 				const fixture = await setup_test();
@@ -377,7 +377,7 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 		);
 
 		test_if(
-			capabilities.peer_request,
+			requires(capabilities, ['peer_request']),
 			'peer/ping over HTTP (no return socket) is rejected as no-transport',
 			async () => {
 				const fixture = await setup_test();

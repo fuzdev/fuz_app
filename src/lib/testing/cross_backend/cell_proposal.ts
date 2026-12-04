@@ -34,7 +34,7 @@ import {
 } from '../../auth/cell_grant_action_specs.ts';
 import { CellAuditListOutput } from '../../auth/cell_audit_action_specs.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output } from './cross_rpc.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
@@ -173,7 +173,7 @@ export const describe_cell_proposal_cross_tests = (
 
 	describe('cell proposals (parity)', () => {
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'an edit needing review stages; a second amends; the live cell is untouched',
 			async () => {
 				const { fixture, post, author_h } = await setup_admitted_post();
@@ -200,7 +200,7 @@ export const describe_cell_proposal_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			"the root owner's and an admin's edits are direct and move the revision",
 			async () => {
 				const { fixture, post, owner_h } = await setup_admitted_post();
@@ -224,7 +224,7 @@ export const describe_cell_proposal_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'who sees a proposal: author and root owner list it; strangers are masked; review is the root owner’s',
 			async () => {
 				const { fixture, root, post, author_h, owner_h, stranger_h } = await setup_admitted_post();
@@ -260,7 +260,7 @@ export const describe_cell_proposal_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'admit replays every op and moves the revision once; stale revisions are refused',
 			async () => {
 				const { fixture, post, author_h, owner_h } = await setup_admitted_post();
@@ -327,7 +327,7 @@ export const describe_cell_proposal_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'an admit after the cell moved → 409 cell_proposal_base_stale; a reject still decides',
 			async () => {
 				const { fixture, post, author_h, owner_h } = await setup_admitted_post();
@@ -357,7 +357,7 @@ export const describe_cell_proposal_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'an op failing on replay rolls the review back → 409 cell_proposal_conflict, still open',
 			async () => {
 				const { fixture, post, author_h, owner_h } = await setup_admitted_post();
@@ -399,7 +399,7 @@ export const describe_cell_proposal_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'reject with a reason: the author reads it, not who decided; withdraw ends an open one',
 			async () => {
 				const { fixture, post, author_h, owner_h } = await setup_admitted_post();
@@ -456,7 +456,7 @@ export const describe_cell_proposal_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'an editor who loses its grant: the admit refuses 409 cell_proposal_author_forbidden; a reject still decides',
 			async () => {
 				const { fixture, post, author_h, owner_h } = await setup_admitted_post();
@@ -504,7 +504,7 @@ export const describe_cell_proposal_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a verdict returns no cell its caller cannot read and names no reviewer: a reject on a narrowed post carries no cell; the owner sees no reviewer',
 			async () => {
 				const { fixture, post, root_owner, author, author_h, owner_h } =

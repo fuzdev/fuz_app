@@ -87,7 +87,7 @@ import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
 import { rpc_call } from '../rpc_helpers.ts';
 import { create_ws_transport, WsUpgradeRefusedError } from '../transports/ws_transport.ts';
 import { is_response_for, type JsonrpcErrorResponseFrame } from '../transports/ws_client.ts';
-import type { BackendCapabilities } from './capabilities.ts';
+import type { BackendCapabilities, GatingCapability } from './capabilities.ts';
 import { test_skip_gated } from './declared_skips.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions, SetupTest, TestFixture } from './setup.ts';
 import {
@@ -476,6 +476,8 @@ export interface CapabilityMountRow {
 	 * through `test_skip_gated` so `check_declared_skips` holds it.
 	 */
 	readonly mode: 'run' | 'fail' | 'skip' | 'gated_skip';
+	/** The flags a `gated_skip` row lacks, which tag its skip (`test_skip_gated`). */
+	readonly missing?: ReadonlyArray<GatingCapability>;
 	/** The check a `run` row makes, or the failure a `fail` row reports. */
 	readonly body: (setup_test: SetupTest) => Promise<void>;
 }
@@ -525,6 +527,7 @@ export const plan_capability_mount_rows = (
 							group: 'capability mounts',
 							name: `${flag}: no WebSocket endpoint to probe (capabilities.ws is false)`,
 							mode: 'gated_skip',
+							missing: ['ws'],
 							body: noop
 						}
 			);
@@ -559,6 +562,7 @@ export const plan_capability_mount_rows = (
 				group: 'capability mount controls',
 				name: `${name}: no WebSocket endpoint (capabilities.ws is false)`,
 				mode: 'gated_skip',
+				missing: ['ws'],
 				body: noop
 			});
 			continue;
@@ -617,7 +621,7 @@ export const describe_capability_mounts_cross_tests = (
 				if (row.mode === 'skip') {
 					test.skip(row.name, () => {});
 				} else if (row.mode === 'gated_skip') {
-					test_skip_gated(row.name, () => {});
+					test_skip_gated(row.name, () => {}, row.missing);
 				} else {
 					test(row.name, () => row.body(setup_test));
 				}

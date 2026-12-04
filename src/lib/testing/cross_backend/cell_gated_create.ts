@@ -67,7 +67,7 @@ import {
 } from '../../auth/cell_action_specs.ts';
 import { CellGrantCreateOutput } from '../../auth/cell_grant_action_specs.ts';
 import { list_audit_events } from './audit_cross_helpers.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output } from './cross_rpc.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
@@ -85,7 +85,7 @@ export const describe_cell_gated_create_cross_tests = (
 
 	describe('cell_gated_create authorizer parity (directory model)', () => {
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a non-admin is denied a `space` root (admin-only), admin succeeds',
 			async () => {
 				const fixture = await setup_test();
@@ -122,7 +122,7 @@ export const describe_cell_gated_create_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a contribution under a public space: unauthorized → 403, participant → allowed',
 			async () => {
 				const fixture = await setup_test();
@@ -170,7 +170,7 @@ export const describe_cell_gated_create_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'the review state is set per `review_required` (post → pending, react → admitted), visibility as asked',
 			async () => {
 				const fixture = await setup_test();
@@ -228,7 +228,7 @@ export const describe_cell_gated_create_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a contribution under a hidden (private) space is 404-masked (not 403)',
 			async () => {
 				const fixture = await setup_test();
@@ -261,7 +261,7 @@ export const describe_cell_gated_create_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a deep contribution (comment under a post) resolves policy from the governing root, not the parent',
 			async () => {
 				const fixture = await setup_test();
@@ -332,7 +332,7 @@ export const describe_cell_gated_create_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a contribution under a soft-deleted root is 404 cell_not_found (the missing-parent shape)',
 			async () => {
 				const fixture = await setup_test();
@@ -396,7 +396,7 @@ export const describe_cell_gated_create_cross_tests = (
 
 		describe('cell root policy parity', () => {
 			test_if(
-				capabilities.cell_gated_create,
+				requires(capabilities, ['cell_gated_create']),
 				'a root takes a policy at create and through cell_policy_set, audited old and new',
 				async () => {
 					const fixture = await setup_test();
@@ -488,7 +488,7 @@ export const describe_cell_gated_create_cross_tests = (
 			);
 
 			test_if(
-				capabilities.cell_gated_create,
+				requires(capabilities, ['cell_gated_create']),
 				'a policy is root-only and must pass the authorizer',
 				async () => {
 					const fixture = await setup_test();
@@ -563,7 +563,7 @@ export const describe_cell_gated_create_cross_tests = (
 			);
 
 			test_if(
-				capabilities.cell_gated_create,
+				requires(capabilities, ['cell_gated_create']),
 				"an editor-grant holder can't change a root's policy, through the verb or through data",
 				async () => {
 					const fixture = await setup_test();

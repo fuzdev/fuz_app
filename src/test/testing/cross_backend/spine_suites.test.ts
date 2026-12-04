@@ -349,6 +349,7 @@ describe('describe_spine_cross_suites option validation', () => {
 		config: { capabilities: { testing_backdoors: [] }, env: {} }
 	} as unknown as ReconstructedBootstrappedBackendHandle;
 	const base = {
+		expected_capability_skips: {},
 		expected_skips: {},
 		rate_limit_exemptions: {},
 		id_access_exemptions: {},
@@ -368,6 +369,22 @@ describe('describe_spine_cross_suites option validation', () => {
 		assert.throws(
 			call({ expected_skips: { 'a > b': '' } }),
 			/expected_skips: every declared skip needs a reason — a > b/
+		);
+	});
+
+	test('a declared capability flag needs a reason, and must be false in the config', () => {
+		const with_flags = {
+			config: { capabilities: { testing_backdoors: [], ws: true, rooms: false }, env: {} }
+		} as unknown as ReconstructedBootstrappedBackendHandle;
+		const call_with = (options: Partial<SpineCrossSuitesOptions>) => () =>
+			describe_spine_cross_suites(with_flags, { ...base, ...options });
+		assert.throws(
+			call_with({ expected_capability_skips: { rooms: ' ' } }),
+			/^describe_spine_cross_suites: expected_capability_skips: 'rooms' needs a reason$/
+		);
+		assert.throws(
+			call_with({ expected_capability_skips: { ws: 'no sockets' } }),
+			/^describe_spine_cross_suites: expected_capability_skips: 'ws' is true in the backend's capabilities, so it skips nothing$/
 		);
 	});
 
@@ -464,6 +481,7 @@ const HARNESS_ONLY: ReadonlyArray<TestingBackdoorMethod> = [
 
 describe('describe_spine_cross_suites backdoor declaration', () => {
 	const base = {
+		expected_capability_skips: {},
 		expected_skips: {},
 		rate_limit_exemptions: {},
 		id_access_exemptions: {},
@@ -616,6 +634,7 @@ describe('describe_spine_cross_suites exclude_cases validation', () => {
 	const handle = handle_declaring(HARNESS_ONLY);
 	const call = (options: Partial<SpineCrossSuitesOptions>) => () =>
 		describe_spine_cross_suites(handle, {
+			expected_capability_skips: {},
 			expected_skips: {},
 			rate_limit_exemptions: {},
 			id_access_exemptions: {},
@@ -684,6 +703,7 @@ describe('describe_spine_cross_suites required options', () => {
 				])
 			),
 			overrides,
+			expected_capability_skips: {},
 			expected_skips: {},
 			rate_limit_exemptions: {},
 			id_access_exemptions: {},
@@ -786,6 +806,7 @@ describe('describe_spine_cross_suites unexcludable overrides', () => {
 			describe_spine_cross_suites(h, {
 				exclude: exclude(keep),
 				overrides,
+				expected_capability_skips: {},
 				expected_skips: {},
 				rate_limit_exemptions: {},
 				id_access_exemptions: {},

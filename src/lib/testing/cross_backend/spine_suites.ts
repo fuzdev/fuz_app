@@ -31,14 +31,18 @@ import '../assert_dev_env.ts';
  *   required reason; one `beforeEach` skips them at run time, so each shows as
  *   skipped with its reason, and an entry matching no collected test of its
  *   suite fails the closing check test.
- * - `expected_skips` declares the gated skips the backend owes — the cases a
- *   suite skips because the backend lacks what they gate on (`test_if`), and
- *   the suites skipped for an undeclared backdoor — each by its name path with
- *   a required reason. Required — `{}` declares that the backend owes none — so
- *   a closing test (`check_declared_skips`) always fails on a gated skip it
- *   doesn't list and on an entry whose test runs or that names no test, and a
- *   skip is never only a skipped line in the report. An `exclude` entry
- *   declares its suite's skip itself.
+ * - `expected_capability_skips` declares each capability flag the backend
+ *   lacks, once, with a required reason: it covers every case a suite gates on
+ *   that flag (`test_if(requires(capabilities, [...]), ...)`), a case lacking
+ *   several flags only when each is declared. `expected_skips` declares the
+ *   other gated skips by name path, each with a required reason — a case whose
+ *   flags hold but whose option-derived residue doesn't, an option-derived
+ *   predicate, a suite skipped for an undeclared backdoor. Both required — `{}`
+ *   declares none — so a closing test (`check_declared_skips`) always fails on
+ *   an undeclared gated skip, on a path whose test runs or that names no test,
+ *   and on a flag no skip lacks, and a skip is never only a skipped line in the
+ *   report. A declared flag the backend's capabilities hold `true` throws at
+ *   collection. An `exclude` entry declares its suite's skip itself.
  * - `rate_limit_exemptions` names the backend's own methods that have side
  *   effects or are callable without an account yet carry no rate class, each
  *   with its reason.
@@ -147,9 +151,11 @@ import {
 } from './body_size_smuggling.ts';
 import type { BackendCapabilities } from './capabilities.ts';
 import {
+	assert_declared_capability_skips,
 	assert_declared_skip_reasons,
 	check_declared_skips,
-	test_skip_gated
+	test_skip_gated,
+	type ExpectedCapabilitySkips
 } from './declared_skips.ts';
 import { assert_rate_limit_census, SPINE_RATE_LIMIT_EXEMPTIONS } from './rate_limit_census.ts';
 import { assert_id_access_census, SPINE_ID_ACCESS_EXEMPTIONS } from './id_access_census.ts';
@@ -671,15 +677,26 @@ export interface SpineCrossSuitesOptions {
 	 */
 	readonly exclude_cases?: SuiteCaseExclusions;
 	/**
-	 * The gated skips this backend owes — each test a suite registers skipped
-	 * because the backend lacks what it gates on (`test_if`, a suite skipped
-	 * for an undeclared backdoor), by its name path below the calling suite,
-	 * with a non-empty reason; `{}` when the backend owes none. A closing test
-	 * (`check_declared_skips`) fails on a gated skip not listed here, and on
-	 * an entry whose test runs or that names no test. An `exclude`d suite's
-	 * skip is declared by its `exclude` entry.
+	 * The gated skips this backend owes that no capability flag explains —
+	 * each test a suite registers skipped for an option-derived predicate, a
+	 * capability gate's residue, or an undeclared backdoor, by its name path
+	 * below the calling suite, with a non-empty reason; `{}` when the backend
+	 * owes none. A closing test (`check_declared_skips`) fails on such a skip
+	 * not listed here, and on an entry whose test runs, that names no test, or
+	 * that names a capability skip. An `exclude`d suite's skip is declared by
+	 * its `exclude` entry.
 	 */
 	readonly expected_skips: Readonly<Record<string, string>>;
+	/**
+	 * The capability flags this backend lacks, each with a non-empty reason;
+	 * `{}` when it lacks none. One entry covers every case gated on the flag
+	 * (`requires`), and a case lacking several is covered only when each is
+	 * declared. Keep it beside the backend's other declarations, not derived
+	 * from its capability config: a flag flipped by mistake then fails the run.
+	 * A flag the config holds `true` throws at collection, and one no skip in
+	 * the run lacks fails the closing test as stale.
+	 */
+	readonly expected_capability_skips: ExpectedCapabilitySkips;
 	/**
 	 * The backend's own rate-limit exemptions — method → non-empty reason, for
 	 * each method it mounts that has side effects or is callable without an
@@ -1329,13 +1346,13 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 		derive: (c) => ({
 			setup_test: c.setup(),
 			rpc_path: c.config.rpc_path,
+			capabilities: c.config.capabilities,
 			ws: c.ws,
-			ws_account_actions: c.config.capabilities.ws_account_actions,
 			ws_account_roles: c.options.ws_required_roles
 		}),
 		describe: describe_session_cap_cross_tests,
 		transcript: TRANSCRIPT_WEBSOCKET,
-		required: { setup_test: true }
+		required: { setup_test: true, capabilities: true }
 	},
 	session_cookie_codec: {
 		derive: (c) => ({
@@ -1701,6 +1718,21 @@ const validate_spine_cross_suites_options = (
 		assert_declared_skip_reasons(
 			options.expected_skips,
 			'describe_spine_cross_suites: expected_skips'
+		);
+	}
+	if (options.expected_capability_skips !== undefined) {
+		assert_declared_capability_skips(
+			options.expected_capability_skips,
+			capabilities,
+			'describe_spine_cross_suites: expected_capability_skips'
+		);
+	}
+	if (
+		(options.expected_skips === undefined) !==
+		(options.expected_capability_skips === undefined)
+	) {
+		throw new Error(
+			'register_spine_suites: expected_skips and expected_capability_skips are given together or not at all'
 		);
 	}
 	for (const [name, cases] of Object.entries(options.exclude_cases ?? {})) {
@@ -2101,9 +2133,10 @@ export interface SpineSuiteRegistration {
 
 /**
  * `register_spine_suites`' options: `describe_spine_cross_suites`' with
- * `expected_skips` optional, since a runner over a subset of the suites
- * (fuz_app's transcript differential) holds the gated skips itself. Given,
- * they are checked as the one call checks them. It runs no rate or id-access
+ * `expected_skips` and `expected_capability_skips` optional, together, since
+ * a runner over a subset of the suites (fuz_app's transcript differential)
+ * holds the gated skips itself. Given, they are checked as the one call
+ * checks them, against the suites the registration runs. It runs no rate or id-access
  * census and no id seeding, so takes no `rate_limit_exemptions`,
  * `id_access_exemptions`, `id_access_overrides`, `id_seeders` or
  * `id_seeding_skips`.
@@ -2113,6 +2146,7 @@ export interface SpineSuiteRegistration {
 export type SpineSuiteRegistrationOptions = Omit<
 	SpineCrossSuitesOptions,
 	| 'expected_skips'
+	| 'expected_capability_skips'
 	| 'rate_limit_exemptions'
 	| 'id_access_exemptions'
 	| 'id_access_overrides'
@@ -2120,6 +2154,7 @@ export type SpineSuiteRegistrationOptions = Omit<
 	| 'id_seeding_skips'
 > & {
 	readonly expected_skips?: Readonly<Record<string, string>>;
+	readonly expected_capability_skips?: ExpectedCapabilitySkips;
 };
 
 /**
@@ -2225,7 +2260,13 @@ export const register_spine_suites = (
 				reason
 			])
 		);
-		check_declared_skips({ ...excluded, ...options.expected_skips });
+		check_declared_skips(
+			{ ...excluded, ...options.expected_skips },
+			{
+				expected_capability_skips: options.expected_capability_skips ?? {},
+				capabilities: config.capabilities
+			}
+		);
 	}
 };
 
@@ -2252,7 +2293,9 @@ const to_registered_names = (
  *
  * @param handle - the backend, as `inject_backend_handle()` returns it
  * @param options - the declared surface, plus excludes, case exclusions and overrides
- * @throws Error - on a missing `expected_skips`, an exclude or `expected_skips` entry with no reason, an unknown suite name, a suite
+ * @throws Error - on a missing `expected_skips` or `expected_capability_skips`, an exclude,
+ *   `expected_skips` or `expected_capability_skips` entry with no reason, a declared
+ *   capability flag the backend's capabilities hold `true`, an unknown suite name, a suite
  *   both excluded and overridden, an excluded `UNEXCLUDABLE_SPINE_SUITES` suite
  *   (or one of its cases, or an override changing the declaration it checks), an exclude,
  *   override or `exclude_cases` entry for a suite that skips itself or isn't
@@ -2270,6 +2313,11 @@ export const describe_spine_cross_suites = (
 	if ((options.expected_skips as unknown) === undefined) {
 		throw new Error(
 			'describe_spine_cross_suites: expected_skips is required — `{}` declares no gated skip'
+		);
+	}
+	if ((options.expected_capability_skips as unknown) === undefined) {
+		throw new Error(
+			'describe_spine_cross_suites: expected_capability_skips is required — `{}` declares no capability gap'
 		);
 	}
 	const {

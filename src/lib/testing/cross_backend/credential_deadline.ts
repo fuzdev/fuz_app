@@ -56,7 +56,7 @@ import { rpc_call_non_browser } from '../rpc_helpers.ts';
 import { create_sse_transport } from '../transports/sse_transport.ts';
 import type { WsClient } from '../transports/ws_client.ts';
 import { create_admitted_ws_transport } from '../transports/ws_transport.ts';
-import { type BackendCapabilities, test_if } from './capabilities.ts';
+import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { TestAccount } from '../test_app.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
 import { SPINE_RPC_PATH, SPINE_SSE_PATH } from './spine_surface_constants.ts';
@@ -174,7 +174,7 @@ export const describe_credential_deadline_cross_tests = (
 		};
 
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			'a session socket closes with 4001 "Credential expired" at the deadline',
 			async () => {
 				const fixture = get_fixture();
@@ -192,7 +192,7 @@ export const describe_credential_deadline_cross_tests = (
 		);
 
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			'an API token socket closes with 4001 "Credential expired" at the deadline',
 			async () => {
 				const fixture = get_fixture();
@@ -216,39 +216,43 @@ export const describe_credential_deadline_cross_tests = (
 			}
 		);
 
-		test_if(capabilities.sse, 'a session audit stream ends at the deadline', async () => {
-			const fixture = get_fixture();
-			const account = await fixture.create_account({ roles: [ROLE_ADMIN] });
-			const { called_at } = await shorten(fixture, account, EXPIRY_SECONDS);
+		test_if(
+			requires(capabilities, ['sse']),
+			'a session audit stream ends at the deadline',
+			async () => {
+				const fixture = get_fixture();
+				const account = await fixture.create_account({ roles: [ROLE_ADMIN] });
+				const { called_at } = await shorten(fixture, account, EXPIRY_SECONDS);
 
-			const sse = await create_sse_transport({
-				base_url,
-				sse_path,
-				cookies: [to_session_cookie(account)],
-				origin: base_url
-			});
-			try {
-				assert.strictEqual(
-					(await sse.read_frame()) + '\n\n',
-					SSE_CONNECTED_COMMENT,
-					'the stream opened'
-				);
-				assert.ok(
-					await sse.wait_for_close(EXPIRY_SECONDS * 1000 + CLOSE_GRACE_MS),
-					'the stream did not end at its credential deadline'
-				);
-				const elapsed = performance.now() - called_at;
-				assert.ok(
-					elapsed >= EARLIEST_CLOSE_MS,
-					`ended ${Math.round(elapsed)}ms in, before the deadline`
-				);
-			} finally {
-				await sse.close();
+				const sse = await create_sse_transport({
+					base_url,
+					sse_path,
+					cookies: [to_session_cookie(account)],
+					origin: base_url
+				});
+				try {
+					assert.strictEqual(
+						(await sse.read_frame()) + '\n\n',
+						SSE_CONNECTED_COMMENT,
+						'the stream opened'
+					);
+					assert.ok(
+						await sse.wait_for_close(EXPIRY_SECONDS * 1000 + CLOSE_GRACE_MS),
+						'the stream did not end at its credential deadline'
+					);
+					const elapsed = performance.now() - called_at;
+					assert.ok(
+						elapsed >= EARLIEST_CLOSE_MS,
+						`ended ${Math.round(elapsed)}ms in, before the deadline`
+					);
+				} finally {
+					await sse.close();
+				}
 			}
-		});
+		);
 
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			'the expiry seam only shortens: a later expiry moves nothing',
 			async () => {
 				const fixture = get_fixture();

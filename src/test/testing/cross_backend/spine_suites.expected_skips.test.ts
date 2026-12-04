@@ -14,7 +14,8 @@ import { assert, describe, test, TestRunner, vi } from 'vitest';
 import type { BackendCapabilities } from '#lib/testing/cross_backend/capabilities.ts';
 import {
 	DECLARED_SKIPS_CHECK_NAME,
-	is_gated_skip
+	is_gated_skip,
+	read_gated_skip
 } from '#lib/testing/cross_backend/declared_skips.ts';
 import type { ReconstructedBootstrappedBackendHandle } from '#lib/testing/cross_backend/setup.ts';
 import {
@@ -79,6 +80,7 @@ const all_backdoor_skips = Object.fromEntries(
 describe('every backdoor skip declared, the excludes declaring themselves', () => {
 	describe_spine_cross_suites(handle, {
 		exclude,
+		expected_capability_skips: {},
 		expected_skips: {
 			...all_backdoor_skips,
 			[RATE_LIMIT_CENSUS_TEST_PATH]: 'the backend mounts no action manifest backdoor'
@@ -104,6 +106,7 @@ describe('a backdoor skip left undeclared', () => {
 		all_backdoor_skips;
 	describe_spine_cross_suites(handle, {
 		exclude,
+		expected_capability_skips: {},
 		expected_skips: rest,
 		rate_limit_exemptions: {},
 		id_access_exemptions: {},
@@ -126,12 +129,74 @@ describe('expected_skips is required', () => {
 	});
 });
 
+/** A backend that mounts WebSockets but not the room verbs, so `rooms_ws` skips every case for `rooms`. */
+const rooms_handle = {
+	config: {
+		...handle.config,
+		capabilities: { ...handle.config.capabilities, ws: true, rooms: false },
+		ws_path: '/api/ws'
+	}
+} as unknown as ReconstructedBootstrappedBackendHandle;
+
+/** `exclude` less `rooms_ws`, which runs on `rooms_handle`. */
+const { rooms_ws: _rooms_ws, ...exclude_but_rooms } = exclude;
+
+/** `describe_spine_cross_suites` on `rooms_handle`, declaring `expected_capability_skips`. */
+const describe_rooms_skipped = (expected_capability_skips: Record<string, string>): void => {
+	describe_spine_cross_suites(rooms_handle, {
+		exclude: exclude_but_rooms,
+		expected_capability_skips,
+		expected_skips: {
+			...all_backdoor_skips,
+			[RATE_LIMIT_CENSUS_TEST_PATH]: 'the backend mounts no action manifest backdoor'
+		},
+		rate_limit_exemptions: {},
+		id_access_exemptions: {},
+		id_access_overrides: {},
+		id_seeders: {},
+		id_seeding_skips: {},
+		rpc_endpoints: []
+	} as unknown as SpineCrossSuitesOptions);
+};
+
+describe('a lacking flag declared in expected_capability_skips covers its suite', () => {
+	describe_rooms_skipped({ rooms: 'the backend mounts no room verbs' });
+
+	test('the rooms cases are gated skips lacking rooms', (ctx) => {
+		const rooms_tests = ctx.task
+			.suite!.tasks.flatMap((t) => (t.type === 'suite' ? t.tasks : [t]))
+			.filter((t) => read_gated_skip(t)?.missing.includes('rooms'));
+		assert.ok(rooms_tests.length > 0);
+	});
+});
+
+describe('a lacking flag left out of expected_capability_skips', () => {
+	describe_rooms_skipped({});
+	const check = TestRunner.getCurrentSuite().tasks.at(-1);
+	assert.ok(check?.type === 'test' && check.name === DECLARED_SKIPS_CHECK_NAME);
+	check.fails = true;
+});
+
+describe('expected_capability_skips is required', () => {
+	test('a call without it throws, so no capability skip goes unchecked', () => {
+		assert.throws(
+			() =>
+				describe_spine_cross_suites(handle, {
+					exclude,
+					expected_skips: {}
+				} as unknown as SpineCrossSuitesOptions),
+			/^describe_spine_cross_suites: expected_capability_skips is required — `\{\}` declares no capability gap$/
+		);
+	});
+});
+
 describe('rate_limit_exemptions is required', () => {
 	test('a call without it throws, so the rate census always runs', () => {
 		assert.throws(
 			() =>
 				describe_spine_cross_suites(handle, {
 					exclude,
+					expected_capability_skips: {},
 					expected_skips: {}
 				} as unknown as SpineCrossSuitesOptions),
 			/rate_limit_exemptions is required/
@@ -145,6 +210,7 @@ describe('the id-access tables are required', () => {
 			() =>
 				describe_spine_cross_suites(handle, {
 					exclude,
+					expected_capability_skips: {},
 					expected_skips: {},
 					rate_limit_exemptions: {},
 					id_access_overrides: {},
@@ -160,6 +226,7 @@ describe('the id-access tables are required', () => {
 			() =>
 				describe_spine_cross_suites(handle, {
 					exclude,
+					expected_capability_skips: {},
 					expected_skips: {},
 					rate_limit_exemptions: {},
 					id_access_exemptions: {}
@@ -173,6 +240,7 @@ describe('the id-access tables are required', () => {
 			() =>
 				describe_spine_cross_suites(handle, {
 					exclude,
+					expected_capability_skips: {},
 					expected_skips: {},
 					rate_limit_exemptions: {},
 					id_access_exemptions: {},
@@ -188,6 +256,7 @@ describe('the id-access tables are required', () => {
 			() =>
 				describe_spine_cross_suites(handle, {
 					exclude,
+					expected_capability_skips: {},
 					expected_skips: {},
 					rate_limit_exemptions: {},
 					id_access_exemptions: {},
@@ -202,6 +271,7 @@ describe('the id-access tables are required', () => {
 describe('the id-access census registers over the mounted RPC surface', () => {
 	describe_spine_cross_suites(handle, {
 		exclude,
+		expected_capability_skips: {},
 		expected_skips: {
 			...all_backdoor_skips,
 			[RATE_LIMIT_CENSUS_TEST_PATH]: 'the backend mounts no action manifest backdoor'
@@ -229,6 +299,7 @@ describe('the id-access census registers over the mounted RPC surface', () => {
 describe('the rate census on a backend without the manifest backdoor', () => {
 	describe_spine_cross_suites(handle, {
 		exclude,
+		expected_capability_skips: {},
 		expected_skips: all_backdoor_skips,
 		rate_limit_exemptions: {},
 		id_access_exemptions: {},
@@ -246,6 +317,7 @@ describe('the rate census on a backend without the manifest backdoor', () => {
 describe('an empty expected_skips still checks', () => {
 	describe_spine_cross_suites(handle, {
 		exclude,
+		expected_capability_skips: {},
 		expected_skips: {},
 		rate_limit_exemptions: {},
 		id_access_exemptions: {},

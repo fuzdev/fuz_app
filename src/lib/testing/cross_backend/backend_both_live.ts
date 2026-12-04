@@ -86,7 +86,7 @@ import {
 	type WsTransportClient
 } from '../transports/ws_transport.ts';
 import type { BackendConfig } from './backend_config.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if, type CapabilityGate } from './capabilities.ts';
 import { error_reason } from './cross_rpc.ts';
 import { spawn_backend, type BackendHandle } from './spawn_backend.ts';
 import {
@@ -441,7 +441,13 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 				assert.ok(a && b && state.keeper, 'both backends booted (the boot test passed)');
 				return { a, b, keeper_id: state.keeper.id, keeper_cookies: state.keeper.cookies };
 			};
-			const ws_first = first.capabilities.ws && first.capabilities.ws_account_actions;
+			const ws_first = requires(first.capabilities, ['ws', 'ws_account_actions']);
+			// no closing check reads these tags, so a flag here may be either backend's
+			// a case reaching sockets on both backends lacks whatever either lacks
+			const ws_both: CapabilityGate = ((second_gate) => ({
+				ok: ws_first.ok && second_gate.ok,
+				missing: [...new Set([...ws_first.missing, ...second_gate.missing])]
+			}))(requires(second.capabilities, ['ws', 'ws_account_actions']));
 
 			describe(label, () => {
 				afterAll(async () => {
@@ -916,7 +922,7 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 					);
 
 					test_if(
-						ws_first && first.capabilities.ws_role_gated,
+						requires(first.capabilities, ['ws', 'ws_account_actions', 'ws_role_gated']),
 						`declared limit: a role-gated socket on ${first.name} outlives the role's revoke on ${second.name}`,
 						async () => {
 							const live = get_live();
@@ -987,7 +993,7 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 					);
 
 					test_if(
-						ws_first && second.capabilities.ws && second.capabilities.ws_account_actions,
+						ws_both,
 						`declared limit: an offer made on either of ${first.name} and ${second.name} notifies no socket on the other`,
 						async () => {
 							const live = get_live();

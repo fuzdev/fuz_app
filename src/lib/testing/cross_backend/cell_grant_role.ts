@@ -50,7 +50,7 @@ import {
 	ERROR_CELL_GRANT_UNKNOWN_ROLE
 } from '../../auth/cell_grant_action_specs.ts';
 import { ROLE_ADMIN } from '../../auth/role_schema.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output } from './cross_rpc.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
 import { SPINE_CELL_EDITOR_ROLE, SPINE_RPC_PATH } from './spine_surface_constants.ts';
@@ -92,7 +92,7 @@ export const describe_cell_grant_role_cross_tests = (
 
 	describe('cell_grant role-shaped parity', () => {
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'role grant admits a holder of the role and excludes a non-holder',
 			async () => {
 				const fixture = await setup_test();
@@ -149,7 +149,7 @@ export const describe_cell_grant_role_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			"cell_list shared_with:'me' admits through the role branch of the grant predicate",
 			async () => {
 				// The role-admit arm of the shared-with predicate (the
@@ -244,7 +244,7 @@ export const describe_cell_grant_role_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'role-shaped grant for an unregistered role is rejected at create',
 			async () => {
 				const fixture = await setup_test();
@@ -272,7 +272,7 @@ export const describe_cell_grant_role_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'editor-level role grant admits content edit',
 			async () => {
 				const fixture = await setup_test();

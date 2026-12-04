@@ -45,9 +45,10 @@
  * included: a filter applies to both sides alike), and, on a whole run —
  * every registered test ran on both sides — when a ledger row matched
  * nothing; on a partial run it skips, saying which check it left unjudged.
- * A gated skip (`test_if`) is held to `expected_skips` on both sides and left
- * out of the whole-run count, so a declared skip on both sides leaves the
- * ledger judged; an undeclared one, or a declared one that runs, fails here.
+ * A gated skip (`test_if`) is held to `expected_skips` and
+ * `expected_capability_skips` on both sides and left out of the whole-run
+ * count, so a declared skip on both sides leaves the ledger judged; an
+ * undeclared one, or a declaration covering nothing, fails here.
  * Any other skip makes every run partial, so the ledger then goes unjudged
  * until it is removed: a registered skip (`test.skip`) by the count, a skip at
  * run time (`ctx.skip`) by the closing test's record of it — which also fails
@@ -69,11 +70,14 @@ import { join } from 'node:path';
 import { afterAll, assert, beforeAll, beforeEach, describe, test } from 'vitest';
 
 import {
+	assert_declared_capability_skips,
 	assert_declared_skip_reasons,
 	DECLARED_SKIPS_CHECK_NAME,
 	find_declared_skip_problems,
 	is_gated_skip,
-	type CollectedTest
+	read_gated_skip,
+	type CollectedTest,
+	type ExpectedCapabilitySkips
 } from '#lib/testing/cross_backend/declared_skips.ts';
 import { differential_path_covers } from '#lib/testing/cross_backend/differential_normalize.ts';
 import {
@@ -171,12 +175,19 @@ export interface TranscriptDifferentialOptions {
 	/** Compare the database each test leaves too (module doc). */
 	readonly compare_db_state?: boolean;
 	/**
-	 * The gated skips both sides owe (`test_if` cases skipped for what the
-	 * backends lack), each by its test key with a reason; default none. Held
-	 * on each side by `find_declared_skip_problems`, and left out of the
-	 * whole-run count, so a declared skip doesn't leave the ledger unjudged.
+	 * The gated skips both sides owe that no capability flag explains, each by
+	 * its test key with a reason; `{}` for none. Held on each side by
+	 * `find_declared_skip_problems`, beside `expected_capability_skips`, and
+	 * left out of the whole-run count, so a declared skip doesn't leave the
+	 * ledger unjudged.
 	 */
-	readonly expected_skips?: Readonly<Record<string, string>>;
+	readonly expected_skips: Readonly<Record<string, string>>;
+	/**
+	 * The capability flags both sides lack, each with a reason; `{}` for none.
+	 * Declared for the transcript's own suites, so a flag none of them gates
+	 * on is stale here. A flag either side's capabilities hold `true` throws.
+	 */
+	readonly expected_capability_skips: ExpectedCapabilitySkips;
 }
 
 /** The `index` of a database difference, which belongs to no entry. */
@@ -341,8 +352,15 @@ export const describe_transcript_differential = (options: TranscriptDifferential
 	const running: Record<string, Array<string>> = {};
 	const registered: Record<string, number> = {};
 	const collected: Record<string, Array<CollectedTest>> = {};
-	const expected_skips = options.expected_skips ?? {};
+	const { expected_skips, expected_capability_skips } = options;
 	assert_declared_skip_reasons(expected_skips, 'describe_transcript_differential: expected_skips');
+	for (const side of sides) {
+		assert_declared_capability_skips(
+			expected_capability_skips,
+			side.handle.config.capabilities,
+			`describe_transcript_differential: expected_capability_skips (${side.name})`
+		);
+	}
 	/**
 	 * Per side, the tests skipped at run time (`ctx.skip`). vitest reports such
 	 * a test as skipped and drops what its `onTestFinished` hooks threw, so the
@@ -383,9 +401,9 @@ export const describe_transcript_differential = (options: TranscriptDifferential
 					const tests = collect_tests(root);
 					collected[side.name] = tests.map((t) => ({
 						path: key_below(t, suite),
-						gated_skip: is_gated_skip(t)
+						gated_skip: read_gated_skip(t)
 					}));
-					// a gated skip is held to `expected_skips` below, not counted as
+					// a gated skip is held to the declarations below, not counted as
 					// a test the run left out
 					registered[side.name] = tests.filter((t) => !is_gated_skip(t)).length;
 					running[side.name] = tests.filter(will_run).map((t) => key_below(t, suite));
@@ -568,7 +586,9 @@ export const describe_transcript_differential = (options: TranscriptDifferential
 			const skip_problems = sides.flatMap((s) => {
 				const tests = collected[s.name];
 				return tests
-					? find_declared_skip_problems(expected_skips, tests).map((p) => `${s.name}: ${p}`)
+					? find_declared_skip_problems({ expected_skips, expected_capability_skips }, tests).map(
+							(p) => `${s.name}: ${p}`
+						)
 					: [];
 			});
 			assert.deepEqual(skip_problems, [], 'transcript differential: gated skips');

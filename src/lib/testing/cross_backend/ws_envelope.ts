@@ -44,7 +44,7 @@ import { assert, describe } from 'vitest';
 import { create_jsonrpc_request } from '../../http/jsonrpc_helpers.ts';
 import { is_response_for, type JsonrpcSuccessResponseFrame } from '../transports/ws_client.ts';
 import type { WsTransportClient } from '../transports/ws_transport.ts';
-import { type BackendCapabilities, test_if } from './capabilities.ts';
+import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
 import { open_session_ws, type WsEndpointTarget } from './ws_endpoint.ts';
 import { create_holding_peer_ping_responder } from './ws_inbound_dispatch.ts';
@@ -158,7 +158,7 @@ export const describe_ws_envelope_cross_tests = (options: WsEnvelopeCrossTestOpt
 
 	describe('ws frame envelope (cross-process)', () => {
 		for (const { name, frame, code } of REFUSED_FRAME_CASES) {
-			test_if(capabilities.ws, `${name} answers ${code} with id null`, async () => {
+			test_if(requires(capabilities, ['ws']), `${name} answers ${code} with id null`, async () => {
 				const fixture = await setup_test();
 				const ws = await open_ws(fixture);
 				try {
@@ -182,7 +182,7 @@ export const describe_ws_envelope_cross_tests = (options: WsEnvelopeCrossTestOpt
 		}
 
 		for (const { name, frames: sent } of SILENT_FRAME_CASES) {
-			test_if(capabilities.ws, `${name} answers no frame`, async () => {
+			test_if(requires(capabilities, ['ws']), `${name} answers no frame`, async () => {
 				const fixture = await setup_test();
 				const ws = await open_ws(fixture);
 				try {
@@ -195,7 +195,7 @@ export const describe_ws_envelope_cross_tests = (options: WsEnvelopeCrossTestOpt
 		}
 
 		test_if(
-			capabilities.ws && capabilities.peer_request,
+			requires(capabilities, ['ws', 'peer_request']),
 			'a cancel for a request in flight answers no frame; the request answers under its id',
 			async () => {
 				const fixture = await setup_test();

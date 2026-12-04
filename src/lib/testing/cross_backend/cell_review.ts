@@ -28,7 +28,7 @@ import { CellItemInsertOutput, CellItemListOutput } from '../../auth/cell_item_a
 import { CellGrantCreateOutput } from '../../auth/cell_grant_action_specs.ts';
 import { CellFieldListOutput, CellFieldSetOutput } from '../../auth/cell_field_action_specs.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output } from './cross_rpc.ts';
 import { cross_put_fact } from './fact_serving.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
@@ -291,7 +291,7 @@ export const describe_cell_review_cross_tests = (
 
 	describe('cell_review verb parity (root-authority-gated)', () => {
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a root manager (admin) admits a pending post → admitted, visibility kept',
 			async () => {
 				const { fixture, post } = await setup_pending_post();
@@ -317,7 +317,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'the author (non-manager) cannot review their own pending post → 403',
 			async () => {
 				const { fixture, author, post } = await setup_pending_post();
@@ -334,7 +334,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a non-viewer is 404-masked from reviewing a pending post',
 			async () => {
 				const { fixture, post } = await setup_pending_post();
@@ -356,7 +356,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a root manager rejects a pending post → rejected, stays private',
 			async () => {
 				const { fixture, post } = await setup_pending_post();
@@ -381,7 +381,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'reviewing a cell with no governing root → 400 cell_not_a_contribution, after the view check',
 			async () => {
 				const fixture = await setup_test();
@@ -443,7 +443,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a root owner shown a private admitted contribution cannot publish it → 400 cell_not_pending',
 			async () => {
 				// the contribution is admitted at birth (`comment` is unreviewed
@@ -522,7 +522,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'admission needs a pending post, rejection a pending or admitted one → else 400 cell_not_pending',
 			async () => {
 				const try_review = async (fixture: Fixture, cell_id: string, verdict: 'admit' | 'reject') =>
@@ -595,7 +595,7 @@ export const describe_cell_review_cross_tests = (
 
 	describe('review gates reads (parity)', () => {
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a pending post its author flips public stays hidden past the author and admins',
 			async () => {
 				const { fixture, space, author, post } = await setup_pending_post();
@@ -628,7 +628,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'pending → rejected → public stays hidden past the author',
 			async () => {
 				const { fixture, author, post } = await setup_pending_post();
@@ -650,7 +650,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'admitted → rejected stays hidden, and a grant made while admitted stops admitting',
 			async () => {
 				const { fixture, author, post } = await setup_pending_post();
@@ -714,7 +714,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'review leaves visibility alone: an admitted-then-rejected public post is still public, and hidden',
 			async () => {
 				const { fixture, author, post } = await setup_pending_post();
@@ -730,7 +730,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'an editor grant made while admitted admits no write once rejected; the author keeps the owner arm',
 			async () => {
 				const { fixture, author, post } = await setup_pending_post();
@@ -792,7 +792,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a pending post in a public collection is omitted from anon cell_item_list',
 			async () => {
 				const { fixture, space, author, post } = await setup_pending_post();
@@ -866,7 +866,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'every relation list hides a pending end, and a rejected one from its grant holder',
 			async () => {
 				const { fixture, author, post } = await setup_pending_post();
@@ -984,7 +984,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create && capabilities.fact_serving,
+			requires(capabilities, ['cell_gated_create', 'fact_serving']),
 			"a pending post's fact is 404 to anon, even flipped public; live once admitted",
 			async () => {
 				const { fixture, author, post, hash } = await setup_pending_post_on(
@@ -1008,7 +1008,7 @@ export const describe_cell_review_cross_tests = (
 
 	describe('the steward arm: a root owner reviews (parity)', () => {
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a non-admin root owner reads the pending queue and the post, and reviews it',
 			async () => {
 				const { fixture, root, root_owner, author, post } = await setup_stewarded_post();
@@ -1073,7 +1073,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'the steward arm stops at the reviewer surfaces: clone and create-under are 404',
 			async () => {
 				const { fixture, root_owner, post } = await setup_stewarded_post();
@@ -1095,7 +1095,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'the steward arm keys on the governing root, not the parent: a rejected comment under an admitted post',
 			async () => {
 				const { fixture, root_owner, author, post } = await setup_stewarded_post();
@@ -1146,7 +1146,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create && capabilities.fact_serving,
+			requires(capabilities, ['cell_gated_create', 'fact_serving']),
 			"the root owner fetches a pending post's fact; anon 404",
 			async () => {
 				const { fixture, root_owner, post, hash } = await setup_stewarded_post_on(
@@ -1167,7 +1167,7 @@ export const describe_cell_review_cross_tests = (
 
 	describe('cell_grant_create refuses an unadmitted contribution (parity)', () => {
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a grant on a pending post → 403 cell_grant_unadmitted; non-manager 404; lands after admission',
 			async () => {
 				const { fixture, author, post } = await setup_pending_post();
@@ -1227,7 +1227,7 @@ export const describe_cell_review_cross_tests = (
 
 	describe('cell_clone runs the creation authorizer (parity)', () => {
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a non-admin clone of a viewable `space` root → 403, admin clone succeeds',
 			async () => {
 				const fixture = await setup_test();
@@ -1276,7 +1276,7 @@ export const describe_cell_review_cross_tests = (
 
 	describe('cell_review binds to a revision, and records its decisions (parity)', () => {
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a gated create keeps its requested visibility; the pending marker alone hides it',
 			async () => {
 				const fixture = await setup_test();
@@ -1318,7 +1318,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'an edit landing before the decision → 409 cell_review_stale, for admit and reject',
 			async () => {
 				const { fixture, author, post } = await setup_pending_post();
@@ -1363,7 +1363,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			"cell_review_list: the reviewer sees who decided, the author doesn't; reasons trimmed",
 			async () => {
 				const { fixture, root_owner, author, post } = await setup_stewarded_post();
@@ -1422,7 +1422,7 @@ export const describe_cell_review_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_gated_create,
+			requires(capabilities, ['cell_gated_create']),
 			'a non-admin root owner takes down an admitted post its author narrowed to private',
 			async () => {
 				const { fixture, root_owner, author, post } = await setup_stewarded_post();

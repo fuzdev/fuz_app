@@ -80,7 +80,7 @@ import {
 	type RawHttpResponse
 } from '../transports/raw_http.ts';
 import { connect_raw_ws } from '../transports/ws_raw_client.ts';
-import { test_if, type BackendCapabilities } from './capabilities.ts';
+import { requires, test_if, type BackendCapabilities } from './capabilities.ts';
 import {
 	build_credential_conformance_placeholders,
 	create_credential_conformance_keyring,
@@ -312,7 +312,7 @@ export const describe_credential_conformance_wire_cross_tests = (
 		});
 
 		test_if(
-			capabilities.ws,
+			requires(capabilities, ['ws']),
 			'every row upgrades a WebSocket exactly when a credential authenticates, as that credential, and a refusal clears the cookie',
 			async () => {
 				const fixture = await setup_test();

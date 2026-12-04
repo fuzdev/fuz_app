@@ -36,7 +36,7 @@ import { ROLE_ADMIN } from '../../auth/role_schema.ts';
 import { ROLE_GRANT_OFFER_RECEIVED_NOTIFICATION_METHOD } from '../../auth/role_grant_offer_notifications.ts';
 import { rpc_call } from '../rpc_helpers.ts';
 import { is_notification_with, type WsClient } from '../transports/ws_client.ts';
-import { type BackendCapabilities, test_if } from './capabilities.ts';
+import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import {
 	create_active_role_grant,
 	create_pending_role_grant_offer
@@ -104,8 +104,8 @@ export const describe_ws_role_gated_cross_tests = (options: WsRoleGatedCrossTest
 		rpc_path = SPINE_RPC_PATH
 	} = options;
 	const create_scope = options.create_scope ?? create_spine_space_scope(rpc_path);
-	const enabled = capabilities.ws && capabilities.ws_role_gated;
-	if (enabled && (!gated_roles.includes(ROLE_ADMIN) || !gated_roles.includes(scoped_role))) {
+	const enabled = requires(capabilities, ['ws', 'ws_role_gated']);
+	if (enabled.ok && (!gated_roles.includes(ROLE_ADMIN) || !gated_roles.includes(scoped_role))) {
 		throw new Error(
 			`describe_ws_role_gated_cross_tests: gated_roles must include ${ROLE_ADMIN} and ${scoped_role}`
 		);

@@ -28,7 +28,7 @@ import '../assert_dev_env.ts';
 
 import { describe, assert } from 'vitest';
 
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import type { CapabilityGatedCrossSuiteOptions } from './setup.ts';
 
 /** Options for the readiness-probe parity suite. */
@@ -43,7 +43,7 @@ export const describe_ready_cross_tests = (options: ReadyCrossTestOptions): void
 
 	describe('readiness probe parity', () => {
 		test_if(
-			capabilities.ready,
+			requires(capabilities, ['ready']),
 			'anonymous GET /ready → 200 {ready: true} on a clean spine bootstrap',
 			async () => {
 				const fixture = await setup_test();

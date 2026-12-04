@@ -127,7 +127,7 @@ import {
 	CELL_RELATION_LIST_LIMIT_MAX
 } from '../../auth/cell_relation_list_limit.ts';
 import { list_audit_events } from './audit_cross_helpers.ts';
-import { test_if } from './capabilities.ts';
+import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output } from './cross_rpc.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
@@ -208,7 +208,7 @@ export const describe_cell_relations_cross_tests = (
 
 	describe('cell relations parity', () => {
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'grant lifecycle: editor grant enables edit; grant_list is manage-tier; revoke drops it',
 			async () => {
 				const fixture = await setup_test();
@@ -306,7 +306,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'a grant naming the owner is refused cell_grant_principal_is_owner, whatever the id case',
 			async () => {
 				const fixture = await setup_test();
@@ -334,7 +334,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'a grant to a missing or deleted actor is refused 404 actor not found, after the manage mask',
 			async () => {
 				const fixture = await setup_test();
@@ -398,7 +398,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			"cell_list shared_with: 'me' lists grant-admitted cells, excludes owned, enriches cell_grants",
 			async () => {
 				const fixture = await setup_test();
@@ -452,7 +452,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'null-auth cell_list shared_with → cell_list_shared_with_requires_auth',
 			async () => {
 				const fixture = await setup_test();
@@ -464,7 +464,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			"cell_list shared_with other than 'me' → invalid_params",
 			async () => {
 				const fixture = await setup_test();
@@ -484,7 +484,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'editor-grant holder cannot flip visibility → cell_visibility_manage_only',
 			async () => {
 				const fixture = await setup_test();
@@ -537,7 +537,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'field set → forward + reverse list → idempotent delete',
 			async () => {
 				const fixture = await setup_test();
@@ -612,7 +612,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'relation lists default to a capped page and honor limit, forward and reverse',
 			async () => {
 				const fixture = await setup_test();
@@ -690,7 +690,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'a relation page is visible edges: hidden ends never crowd out a visible one',
 			async () => {
 				const fixture = await setup_test();
@@ -783,7 +783,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'relation-list limit: out-of-range and mistyped values refused alike, forward and reverse',
 			async () => {
 				const fixture = await setup_test();
@@ -817,7 +817,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'reverse relation lists read oldest edge first, so a page of one is the oldest',
 			async () => {
 				const fixture = await setup_test();
@@ -872,7 +872,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'item insert → ordered forward + reverse list → move → idempotent delete',
 			async () => {
 				const fixture = await setup_test();
@@ -975,7 +975,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'a taken item position → invalid_params cell_item_position_taken, on insert and on move',
 			async () => {
 				const fixture = await setup_test();
@@ -1045,7 +1045,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'clone: shallow shares edges; deep clones children',
 			async () => {
 				const fixture = await setup_test();
@@ -1144,7 +1144,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'audit_list is manage-tier: owner reads the timeline; viewer-grant gets 404',
 			async () => {
 				const fixture = await setup_test();
@@ -1213,7 +1213,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'audit_list pages by seq_before; out-of-range paging is invalid_params before the gate',
 			async () => {
 				const fixture = await setup_test();
@@ -1316,7 +1316,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'relation reads filter non-viewable targets (D8): anon sees only public children',
 			async () => {
 				const fixture = await setup_test();
@@ -1380,7 +1380,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'relation reads filter non-viewable targets (D8): viewer-grant sees only independently-viewable children',
 			async () => {
 				const fixture = await setup_test();
@@ -1430,7 +1430,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'item move reaches listed slots only: a hidden-child slot answers as an empty slot',
 			async () => {
 				const fixture = await setup_test();
@@ -1587,7 +1587,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'clone D8: shallow drops edges to non-viewable children (no count leak)',
 			async () => {
 				const fixture = await setup_test();
@@ -1657,7 +1657,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'clone D8: deep silently skips non-viewable children (no count leak)',
 			async () => {
 				const fixture = await setup_test();
@@ -1728,7 +1728,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			capabilities.cell_relations,
+			requires(capabilities, ['cell_relations']),
 			'cell mutation audit metadata omits a null kind and path',
 			async () => {
 				const fixture = await setup_test();
