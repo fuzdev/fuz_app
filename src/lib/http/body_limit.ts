@@ -24,18 +24,20 @@
  *   it answers a length past 128 MiB with its own `413`, and one of 2^63 - 1
  *   or more with its own `400` (observed on Node 24.14.1, Bun 1.4.3).
  * - Both refusals answer on the header alone — without touching
- *   `c.req.raw.body` — and carry `Connection: close`.
+ *   `c.req.raw.body` — and carry `Connection: close`, as every refusal here
+ *   does.
  * - A request with a well-formed `Content-Length` beside `Transfer-Encoding`,
  *   or with no `Content-Length`, falls through to `bodyLimit`, which measures
  *   the bytes that arrive: with `Transfer-Encoding` the declared length does
  *   not frame the body. `bodyLimit` reads the body into memory, up to the
  *   cap, **before** the next middleware runs, so that `413` — sent once more
- *   than the cap has been read, with no `Connection: close` — also comes
- *   ahead of the origin check, auth and the handler. The Rust spine counts
- *   such a body as its handler reads it instead, so there a refusal made on
- *   the headers answers first; which status an over-cap body with no declared
- *   length gets when another refusal also applies is implementation-defined
- *   across the two (`docs/security.md` §"Body Size Limiting").
+ *   than the cap has been read, the rest unread, with `Connection: close` —
+ *   also comes ahead of the origin check, auth and the handler. The Rust
+ *   spine counts such a body as its handler reads it instead, so there a
+ *   refusal made on the headers answers first; which status an over-cap
+ *   body with no declared length gets when another refusal also applies is
+ *   implementation-defined across the two (`docs/security.md` §"Body Size
+ *   Limiting").
  *   The Node and Bun parsers refuse a request carrying both headers
  *   with their own `400`; hyper accepts one, drops its `Content-Length`,
  *   frames the body as chunked, and closes the connection after the response.
@@ -84,7 +86,9 @@ export const create_body_limit_middleware = (max_size: number): MiddlewareHandle
 	}
 	const streaming_limit = bodyLimit({
 		maxSize: max_size,
-		onError: (c) => c.json({ error: ERROR_PAYLOAD_TOO_LARGE }, 413)
+		// the rest of the body is still on the socket: closing keeps a client
+		// still uploading from holding the connection through the runtime's drain
+		onError: (c) => c.json({ error: ERROR_PAYLOAD_TOO_LARGE }, 413, { connection: 'close' })
 	});
 	return async (c, next) => {
 		const content_length = c.req.header('content-length');

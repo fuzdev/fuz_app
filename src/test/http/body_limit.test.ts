@@ -209,14 +209,13 @@ describe('create_body_limit_middleware', () => {
 			assert.deepEqual(await res.json(), { length: MAX_SIZE });
 		});
 
-		test('a body one byte over the cap is refused with 413', async () => {
+		test('a body one byte over the cap is refused with 413 and Connection: close', async () => {
 			const { app, handled } = create_test_app();
 			const res = await post(app, {}, create_body_stream(MAX_SIZE, 1));
 			assert.strictEqual(res.status, 413);
 			assert.deepEqual(await res.json(), { error: ERROR_PAYLOAD_TOO_LARGE });
-			// sent after the count passed the cap, so the body has been read;
-			// only the header refusals ask for the close
-			assert.strictEqual(res.headers.get('connection'), null);
+			// sent once the count passed the cap, the rest of the body unread
+			assert.strictEqual(res.headers.get('connection'), 'close');
 			assert.strictEqual(handled(), 0);
 		});
 	});
@@ -242,6 +241,7 @@ describe('create_body_limit_middleware', () => {
 			);
 			assert.strictEqual(res.status, 413);
 			assert.deepEqual(await res.json(), { error: ERROR_PAYLOAD_TOO_LARGE });
+			assert.strictEqual(res.headers.get('connection'), 'close');
 			assert.strictEqual(handled(), 0);
 		});
 	});

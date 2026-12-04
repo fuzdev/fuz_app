@@ -1419,7 +1419,7 @@ the startup diagnostics). An oversized body answers 413 `payload_too_large`; a
 compare and Hono's `bodyLimit` would pass uncounted — answers 400
 `invalid_content_length`. Every route's error map declares both.
 
-**A refusal closes the connection without reading the body.** A request whose
+**A refusal closes the connection, the rest of the body unread.** A request whose
 declared `Content-Length` is over the cap is refused on the header, before any
 auth, with `Connection: close`: an unread body can't safely share a
 keep-alive connection, since its bytes could parse as the next request
@@ -1428,7 +1428,8 @@ the attacker-declared length off the socket. No backend serves a request
 pipelined behind a refused one (`testing/cross_backend/body_size_smuggling.ts`),
 and the reject never reads the body (`server/create_app_server.db.test.ts`).
 A body with no declared length is measured as it arrives and refused once past
-the cap.
+the cap, also with `Connection: close`: the rest of it is still on the socket,
+and without the close `@hono/node-server` holds the connection to drain it.
 
 **Runtime floors.** The `Connection: close` is what makes the runtime close at
 once. **Bun 1.4.4 is the tested floor** (CI's pin, where the test server's
