@@ -393,6 +393,10 @@ export const query_cell_update = async (
  * and `updated_by = options.deleted_by` (or `NULL`). No-op when the row
  * is already deleted.
  *
+ * Takes no scope lock. A caller deleting a cell that may be a role-grant
+ * scope (`create_cell_scope_exists`) takes `query_scope_lock_exclusive`
+ * first, holding no row, as the `cell_delete` action does.
+ *
  * @param deps - query deps
  * @param id - cell id
  * @param options - `deleted_by` records who triggered the delete

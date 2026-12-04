@@ -11,8 +11,8 @@
  * - **a pending offer is held to both again** — the accept refuses an offer
  *   whose scope is gone (404, audited, left pending) or whose kind the role no
  *   longer lists (403, as a grantor that can't confer it), and a grant revoke
- *   supersedes the revokee's outgoing offers at a dead scope; a resolver that
- *   throws aborts the revoke.
+ *   supersedes the revokee's outgoing offers at a dead scope, the self-service
+ *   disable's revoke included; a resolver that throws aborts the revoke.
  *
  * Twin of the Rust `fuz_auth` scope-rule cases.
  *
@@ -25,9 +25,11 @@ import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
 import { create_role_registry, ROLE_ADMIN, type RoleRegistry } from '#lib/auth/role_schema.ts';
 import { create_scope_kind_registry, type ScopeExists } from '#lib/auth/scope_kind_schema.ts';
-import { GRANT_PATH_ADMIN } from '#lib/auth/grant_path_schema.ts';
+import { GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE } from '#lib/auth/grant_path_schema.ts';
 import { query_role_grant_offer_create } from '#lib/auth/role_grant_offer_queries.ts';
 import type { RoleGrantOfferCreateAuthorize } from '#lib/auth/role_grant_offer_actions.ts';
+import { create_self_service_role_actions } from '#lib/auth/self_service_role_actions.ts';
+import { self_service_role_set_action_spec } from '#lib/auth/self_service_role_action_specs.ts';
 import {
 	ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED,
 	ERROR_ROLE_GRANT_SCOPE_KIND_NOT_APPLICABLE,
@@ -54,7 +56,7 @@ type TestAccount = Awaited<ReturnType<TestApp['create_account']>>;
 
 /** Applies at `space`. */
 const SCOPED_ROLE = 'member';
-/** Global-only: lists no scope kind. */
+/** Global-only: lists no scope kind. Self-service too, for the disable's re-check. */
 const GLOBAL_ROLE = 'helper';
 
 /**
@@ -72,7 +74,7 @@ const create_world = () => {
 	const roles: RoleRegistry = create_role_registry(
 		[
 			{ name: SCOPED_ROLE, grant_paths: [GRANT_PATH_ADMIN], applicable_scope_kinds: ['space'] },
-			{ name: GLOBAL_ROLE, grant_paths: [GRANT_PATH_ADMIN] }
+			{ name: GLOBAL_ROLE, grant_paths: [GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE] }
 		],
 		{
 			scope_kinds: create_scope_kind_registry({
@@ -89,7 +91,16 @@ describe_db('role_grant_offer_actions.scope_rules', (get_db) => {
 		const world = create_world();
 		const test_app = await create_test_app({
 			session_cookie_name,
-			create_route_specs: create_app_role_route_specs({ roles: world.roles, ...options }),
+			create_route_specs: create_app_role_route_specs({
+				roles: world.roles,
+				...options,
+				extra_actions: (ctx) =>
+					create_self_service_role_actions(ctx.deps, {
+						eligible_roles: [GLOBAL_ROLE],
+						roles: world.roles,
+						authorize: options.authorize
+					})
+			}),
 			db: get_db()
 		});
 		const recipient = await test_app.create_account({ username: 'scope_recipient' });
@@ -322,6 +333,47 @@ describe_db('role_grant_offer_actions.scope_rules', (get_db) => {
 			(await offer_state(db, at_alive)).superseded_at,
 			null,
 			'the live scope stays pending'
+		);
+	});
+
+	test("a self-service disable supersedes the caller's outgoing offers at a dead scope", async () => {
+		const { test_app, recipient, live, db } = await setup();
+		const grantor = await test_app.create_account({ username: 'scope_grantor_self' });
+		await create_test_role_grant_direct(db, {
+			actor_id: grantor.actor.id,
+			role: ROLE_ADMIN,
+			granted_by: null
+		});
+		const set = (enabled: boolean) =>
+			rpc_call_for_spec({
+				app: test_app.app,
+				path: RPC_PATH,
+				spec: self_service_role_set_action_spec,
+				params: { role: GLOBAL_ROLE, enabled },
+				headers: grantor.create_session_headers()
+			});
+		const enabled = await set(true);
+		assert.ok(enabled.ok, JSON.stringify(enabled));
+		const dead = create_uuid();
+		const alive = create_uuid();
+		live.add(alive);
+		const at_dead = await write_offer(db, grantor.actor.id, recipient, SCOPED_ROLE, 'space', dead);
+		const at_alive = await write_offer(
+			db,
+			grantor.actor.id,
+			recipient,
+			SCOPED_ROLE,
+			'space',
+			alive
+		);
+		const disabled = await set(false);
+		assert.ok(disabled.ok, JSON.stringify(disabled));
+		assert.strictEqual(disabled.result.changed, true);
+		assert.ok((await offer_state(db, at_dead)).superseded_at, 'the dead scope ends');
+		assert.strictEqual(
+			(await offer_state(db, at_alive)).superseded_at,
+			null,
+			'the live scope stays pending: the grantor keeps its admin authority'
 		);
 	});
 

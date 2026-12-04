@@ -47,7 +47,8 @@ export const create_spine_space_scope =
 
 /**
  * Ends a scope `CreateTestScope` made — what a consumer's teardown does — so a
- * suite can show a pending offer at it refusing at accept.
+ * suite can show what becomes of a pending offer at it: refused at accept, and
+ * superseded by a revoke's re-check of its grantor's offers.
  */
 export type DeleteTestScope = (fixture: TestFixture, scope_id: Uuid) => Promise<void>;
 

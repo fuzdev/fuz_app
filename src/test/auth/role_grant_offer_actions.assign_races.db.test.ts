@@ -37,7 +37,6 @@
  */
 
 import { assert, test } from 'vitest';
-import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import { create_test_app, type TestAccount, type TestApp } from '#lib/testing/test_app.ts';
 import { create_standard_rpc_actions } from '#lib/auth/standard_rpc_actions.ts';
@@ -53,11 +52,11 @@ import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import { create_describe_db } from '#lib/testing/describe_db.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import type { Db } from '#lib/db/db.ts';
 import type { DbInvariantExclusions } from '#lib/testing/db_invariant_queries.ts';
 
 import { describe_db, pg_factory } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
+import { race } from '../lock_race.ts';
 
 const RPC_PATH = '/api/rpc';
 
@@ -69,9 +68,6 @@ const OTHER_ROLES = ['race_other_one', 'race_other_two'] as const;
 
 /** The self-service-eligible role the recipient toggles. */
 const SELF_ROLE = 'race_self_role';
-
-/** How long a lock wait the test arranged may take to show, a bound on a hang only. */
-const LOCK_WAIT_DEADLINE_MS = 20_000;
 
 const roles = create_role_registry([
 	{ name: ROLE, grant_paths: ['admin'] },
@@ -297,61 +293,6 @@ describe_db(
 );
 
 const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
-
-/**
- * Backends waiting on a lock `holder_pid` holds — scoped to the held
- * transaction, so another session's lock wait can't pass for the second's.
- */
-const blocked_by = async (db: Db, holder_pid: number): Promise<number> =>
-	Number(
-		(
-			await db.query<{ n: string }>(
-				`SELECT COUNT(*) AS n FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`,
-				[holder_pid]
-			)
-		)[0]!.n
-	);
-
-/**
- * Hold `first` at its commit, start `second`, and release the commit once
- * `second` waits on a lock the held transaction holds — or, failing the case,
- * once it has answered without waiting. Returns both answers and whether `second` waited.
- */
-const race = async <A, B>(
-	gated: GatedDb,
-	db: Db,
-	first: () => Promise<A>,
-	second: () => Promise<B>
-): Promise<{ first: A; second: B; waited: boolean }> => {
-	const held = gated.hold_commit();
-	const a = first();
-	await held.reached;
-	const [holder] = await (await held.transaction).query<{ pid: number }>(
-		'SELECT pg_backend_pid() AS pid'
-	);
-	const state = { settled: false };
-	const b = second();
-	b.then(
-		() => (state.settled = true),
-		() => (state.settled = true)
-	);
-	let waited = false;
-	try {
-		const deadline = Date.now() + LOCK_WAIT_DEADLINE_MS;
-		while (!state.settled) {
-			if ((await blocked_by(db, holder!.pid)) >= 1) {
-				waited = true;
-				break;
-			}
-			assert.ok(Date.now() < deadline, 'the second neither waited nor answered');
-			await wait(5);
-		}
-	} finally {
-		// released on a failure too, so no later test waits on its row lock
-		held.release();
-	}
-	return { first: await a, second: await b, waited };
-};
 
 describe_pg('role_grant_assign across a removal of its recipient', (get_db) => {
 	install_audit_drift_guard();

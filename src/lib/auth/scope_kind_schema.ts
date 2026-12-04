@@ -81,9 +81,11 @@ export type ScopeKindName = Infer<typeof ScopeKindName>;
  * Under the scope lock (create, assign, accept) a teardown that committed first
  * is seen and one still to come waits — given a teardown that ends the scope's
  * grants (`query_role_grant_revoke_for_scope`) or takes
- * `query_scope_lock_exclusive` before it removes the scope's row. A throw
- * aborts the request: the verb answers a 500, and a revoke whose re-check
- * throws revokes nothing. Twin of the Rust `fuz_auth::scope_kind::ScopeExists`.
+ * `query_scope_lock_exclusive` before it removes the scope's row, as
+ * `cell_delete` does for a cell-backed kind (`create_cell_scope_exists`). A
+ * throw aborts the request: the verb answers a 500, and a revoke whose
+ * re-check throws revokes nothing. Twin of the Rust
+ * `fuz_auth::scope_kind::ScopeExists`.
  */
 export type ScopeExists = (deps: QueryDeps, scope_id: Uuid) => Promise<boolean>;
 

@@ -1580,11 +1580,13 @@ was torn down refuses rather than minting a grant there. A resolver that
 fails during a revoke's re-check of the revokee's outgoing offers aborts the
 revoke (fail closed): while a kind's resolver is broken, revoking a grant of an
 actor with pending scoped offers fails, though `account_delete` still works (it
-supersedes every offer without a re-check). A cell-backed kind
-(`create_cell_scope_exists`) gets the lock guarantee only from a teardown that
-takes `query_scope_lock_exclusive` or runs `query_role_grant_revoke_for_scope`
-before deleting the cell; a bare `cell_delete` takes neither, so a grant racing
-it can land at the cell it deletes.
+supersedes every offer without a re-check). For a cell-backed kind
+(`create_cell_scope_exists`), the `cell_delete` action takes the cell's scope
+lock exclusive before its row (`query_cell_delete` alone takes none), so a
+grant, assign or accept racing the delete either commits first or waits and
+reads the cell gone. The delete revokes nothing: grants and offers at the cell
+from before it stay until a teardown ends them
+(`query_role_grant_revoke_for_scope`).
 
 **Admin self-replication**: The admin role is self-replicating — any admin can
 grant admin to another user. The admin-grant-path gate prevents admin from
@@ -2560,7 +2562,8 @@ guard).
 - **The scope lock first.** A transaction-scoped advisory lock per scope
   (`scope_advisory_lock_key`) orders a scope's teardown against the writes
   that bring a grant or an offer into it. `query_role_grant_revoke_for_scope`
-  takes it exclusive as its first statement. The scoped writes take it
+  takes it exclusive as its first statement, and `cell_delete` before it
+  soft-deletes a cell (a cell may be a scope). The scoped writes take it
   shared before any row: `role_grant_offer_create` and `role_grant_assign`
   before the consumer's `authorize` callback reads the scope,
   `query_role_grant_offer_create` and `query_create_role_grant` first thing,

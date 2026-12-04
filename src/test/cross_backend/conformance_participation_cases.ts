@@ -234,7 +234,11 @@ export const conformance_participation_cases: ReadonlyArray<ConformanceCase> = [
 		request: {
 			method: 'role_grant_assign',
 			as: 'keeper',
-			params: { to_account_id: NIL_UUID, role: SPINE_PARTICIPANT_ROLE, scope_kind: 'space' }
+			params: {
+				to_account_id: NIL_UUID,
+				role: SPINE_PARTICIPANT_ROLE,
+				scope_kind: SPINE_SCOPE_KIND
+			}
 		},
 		expect: { status: 400, error_reason: null },
 		note: 'scope_kind + scope_id are paired on role_grant_assign'
@@ -308,7 +312,7 @@ export const conformance_participation_cases: ReadonlyArray<ConformanceCase> = [
 			params: {
 				to_account_id: NIL_UUID,
 				role: ROLE_ADMIN,
-				scope_kind: 'space',
+				scope_kind: SPINE_SCOPE_KIND,
 				scope_id: SCOPE_UUID
 			}
 		},
@@ -325,7 +329,7 @@ export const conformance_participation_cases: ReadonlyArray<ConformanceCase> = [
 			params: {
 				to_account_id: NIL_UUID,
 				role: ROLE_ADMIN,
-				scope_kind: 'space',
+				scope_kind: SPINE_SCOPE_KIND,
 				scope_id: SCOPE_UUID
 			}
 		},

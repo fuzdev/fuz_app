@@ -275,9 +275,9 @@ cannot disagree.
 
 One class order in every transaction — accounts, then offers, then grants and
 actors — and id order within a class, behind a scope's advisory lock where one
-is taken (`query_scope_lock_exclusive` for a teardown,
-`query_scope_lock_shared` for the scoped writes, before any row, unless the
-transaction created the scope itself). Every writer of an account takes its
+is taken (`query_scope_lock_exclusive` for a teardown and for `cell_delete`,
+since a cell may be a scope; `query_scope_lock_shared` for the scoped writes,
+before any row, unless the transaction created the scope itself). Every writer of an account takes its
 row first (two mints of one account take turns there, so the caps hold) — a
 delete and a purge after their last-admin guard, which an admin target's row
 is locked within, then the guards again; a multi-row write locks its rows in

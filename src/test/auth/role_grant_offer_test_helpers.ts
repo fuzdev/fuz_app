@@ -30,6 +30,7 @@ import { test_scope_kind } from './scope_kind_test_helpers.ts';
 import { GRANT_PATH_ADMIN } from '#lib/auth/grant_path_schema.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { RouteSpec } from '#lib/http/route_spec.ts';
+import type { RpcAction } from '#lib/actions/action_types.ts';
 
 /** Shared cookie name for the role-grant-offer integration suites. */
 export const session_cookie_name = '__Host-test_session';
@@ -100,6 +101,8 @@ export const create_app_role_route_specs =
 			reauthorize?: RoleGrantOfferCreateAuthorize;
 			/** The registry; default `app_roles`. */
 			roles?: RoleRegistry;
+			/** Actions mounted beside the offer surface on the same endpoint (default: none). */
+			extra_actions?: (ctx: AppServerContext) => Array<RpcAction>;
 		} = {}
 	) =>
 	(ctx: AppServerContext): Array<RouteSpec> => [
@@ -114,7 +117,7 @@ export const create_app_role_route_specs =
 				roles: options.roles ?? app_roles,
 				authorize: options.authorize,
 				reauthorize: options.reauthorize
-			}),
+			}).concat(options.extra_actions?.(ctx) ?? []),
 			log: ctx.deps.log
 		})
 	];

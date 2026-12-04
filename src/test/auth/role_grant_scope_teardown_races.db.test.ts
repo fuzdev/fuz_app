@@ -53,7 +53,6 @@
  */
 
 import { assert, test } from 'vitest';
-import { wait } from '@fuzdev/fuz_util/async.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import { create_test_app, type TestAccount, type TestApp } from '#lib/testing/test_app.ts';
@@ -63,6 +62,7 @@ import type { RouteSpec } from '#lib/http/route_spec.ts';
 import { rpc_call } from '#lib/testing/rpc_helpers.ts';
 import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
+import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
 import {
 	ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED,
 	ERROR_ROLE_GRANT_OFFER_TERMINAL
@@ -86,7 +86,9 @@ import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 
 import { pg_factory } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
+import { race, start_second } from '../lock_race.ts';
 import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts';
+import { test_scope_kind } from './scope_kind_test_helpers.ts';
 
 const RPC_PATH = '/api/rpc';
 
@@ -99,16 +101,25 @@ const SCOPE_KIND = 'race_scope';
 /** The consumer's scope table the authorizer reads. */
 const SCOPE_TABLE = 'scope_race_scope';
 
-/** How long a lock wait the test arranged may take to show, a bound on a hang only. */
-const LOCK_WAIT_DEADLINE_MS = 20_000;
-
 /** The anchor role whose admin revoke of a global grant takes `ROLE` grants with it. */
 const ANCHOR = 'scope_race_anchor';
 
-const roles = create_role_registry([
-	{ name: ANCHOR, grant_paths: ['admin'] },
-	{ name: ROLE, grant_paths: ['admin'], revoked_with: ANCHOR }
-]);
+/**
+ * `ROLE` applies at `SCOPE_KIND`, whose resolver admits every scope: the
+ * callback's read of `SCOPE_TABLE` is the existence check these races are about.
+ */
+const roles = create_role_registry(
+	[
+		{ name: ANCHOR, grant_paths: ['admin'] },
+		{
+			name: ROLE,
+			grant_paths: ['admin'],
+			revoked_with: ANCHOR,
+			applicable_scope_kinds: [SCOPE_KIND]
+		}
+	],
+	{ scope_kinds: create_scope_kind_registry({ [SCOPE_KIND]: test_scope_kind }) }
+);
 
 /**
  * A consumer's scope-existence check: a scoped input is admitted only while
@@ -304,72 +315,6 @@ const assert_no_server_error = (answer: Answer, label: string): void => {
 		answer.ok || answer.status < 500,
 		`${label} answers below 500: ${JSON.stringify(answer)}`
 	);
-};
-
-/**
- * Backends waiting on a lock `holder_pid` holds — scoped to the held
- * transaction, so another session's lock wait can't pass for the second's.
- */
-const blocked_by = async (db: Db, holder_pid: number): Promise<number> =>
-	Number(
-		(
-			await db.query<{ n: string }>(
-				`SELECT COUNT(*) AS n FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`,
-				[holder_pid]
-			)
-		)[0]!.n
-	);
-
-/**
- * Run `second` and wait until it waits on a lock `holder_pid` holds, or has
- * settled without waiting. Returns whether it waited, and its promise.
- */
-const start_second = async <B>(
-	db: Db,
-	holder_pid: number,
-	second: () => Promise<B>
-): Promise<{ waited: boolean; result: Promise<B> }> => {
-	const state = { settled: false };
-	const result = second();
-	result.then(
-		() => (state.settled = true),
-		() => (state.settled = true)
-	);
-	const deadline = Date.now() + LOCK_WAIT_DEADLINE_MS;
-	while (!state.settled) {
-		if ((await blocked_by(db, holder_pid)) >= 1) return { waited: true, result };
-		assert.ok(Date.now() < deadline, 'the second neither waited nor answered');
-		await wait(5);
-	}
-	return { waited: false, result };
-};
-
-/**
- * Hold `first` at its commit, start `second`, and release the commit once
- * `second` waits on a lock the held transaction holds — or, failing the case,
- * once it has answered without waiting. Returns both answers and whether
- * `second` waited.
- */
-const race = async <A, B>(
-	gated: GatedDb,
-	db: Db,
-	first: () => Promise<A>,
-	second: () => Promise<B>
-): Promise<{ first: A; second: B; waited: boolean }> => {
-	const held = gated.hold_commit();
-	const a = first();
-	await held.reached;
-	const [holder] = await (await held.transaction).query<{ pid: number }>(
-		'SELECT pg_backend_pid() AS pid'
-	);
-	let started: { waited: boolean; result: Promise<B> };
-	try {
-		started = await start_second(db, holder!.pid, second);
-	} finally {
-		// released on a failure too, so no later test waits on its lock
-		held.release();
-	}
-	return { first: await a, second: await started.result, waited: started.waited };
 };
 
 /**

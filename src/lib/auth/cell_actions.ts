@@ -67,6 +67,7 @@ import {
 	type RequestContext
 } from './request_context.ts';
 import { ROLE_ADMIN } from './role_schema.ts';
+import { query_scope_lock_exclusive } from './role_grant_queries.ts';
 import type { ActionFactoryDeps } from './deps.ts';
 import type { Json } from '@fuzdev/fuz_util/json.ts';
 import type { Uuid } from '../primitive_schemas.ts';
@@ -712,6 +713,11 @@ export const create_cell_actions = (deps: CellActionDeps): Array<RpcAction> => {
 		// Fetch first so we can audit `kind` + `path` after the soft-delete
 		// flips `deleted_at`.
 		const existing = await require_editable_cell(ctx, auth, input.cell_id);
+		// The cell may be a scope (`create_cell_scope_exists`): take its scope
+		// lock exclusive before the row, so a grant, an assign or an accept at
+		// it either commits first or waits and reads it deleted. After the gate,
+		// so a refused caller holds no lock; the read above locks no row.
+		await query_scope_lock_exclusive(ctx, input.cell_id);
 		const deleted = await query_cell_delete(ctx, input.cell_id, { deleted_by: auth.actor.id });
 		if (!deleted) {
 			// Raced with another deleter.

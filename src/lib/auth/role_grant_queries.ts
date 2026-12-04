@@ -139,12 +139,14 @@ export const query_scope_lock_shared = async (deps: QueryDeps, scope_id: Uuid): 
  * scoped write (`query_scope_lock_shared`) waits until then, and this waits for
  * every one in flight.
  *
- * `query_role_grant_revoke_for_scope` takes it as its first statement. A
- * consumer's teardown that must hold the lock before that — to read or lock
- * its own scope row first — takes it here, holding no row, then calls the
- * cascade (which takes it again, free) — never after taking it shared in the
- * same transaction: two shared holders that both upgrade deadlock. Twin of the
- * Rust `fuz_auth::role_grant_offer_queries::query_scope_lock_exclusive`.
+ * `query_role_grant_revoke_for_scope` takes it as its first statement, and
+ * `cell_delete` before it soft-deletes a cell (any cell may be a scope,
+ * `create_cell_scope_exists`). A consumer's teardown that must hold the lock
+ * before that — to read or lock its own scope row first — takes it here,
+ * holding no row, then calls the cascade (which takes it again, free) — never
+ * after taking it shared in the same transaction: two shared holders that both
+ * upgrade deadlock. Twin of the Rust
+ * `fuz_auth::role_grant_offer_queries::query_scope_lock_exclusive`.
  *
  * @param deps - query dependencies (must be the teardown's transaction)
  * @param scope_id - the scope

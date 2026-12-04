@@ -32,7 +32,11 @@ import '../assert_dev_env.ts';
  *   verbs refuse a scope that doesn't exist.
  * - **an offer at a dead scope** — a scoped offer whose scope ended since
  *   (`delete_scope`, a `cell_delete` by default) is refused at accept with 404
- *   `role_grant_scope_not_found` and stays pending.
+ *   `role_grant_scope_not_found` and stays pending; and a revoke of another of
+ *   its grantor's grants re-checks the grantor's outgoing offers, superseding
+ *   it (`role_grant_offer_supersede`, reason `role_grant_revoked`, the revoked
+ *   grant as cause) while one at a live scope stays — under the default
+ *   admin-only offer policy, where the grantor's kept `admin` still admits it.
  *
  * The single-request gate/denial matrix (grantability refusal, admin-only
  * conferral, dispatcher admin gate, auth) lives in the declarative table
@@ -51,7 +55,7 @@ import '../assert_dev_env.ts';
 
 import { describe, test, assert } from 'vitest';
 
-import { is_builtin_role } from '../../auth/role_schema.ts';
+import { is_builtin_role, ROLE_ADMIN } from '../../auth/role_schema.ts';
 
 import { rpc_call, type RpcCallResult } from '../rpc_helpers.ts';
 import {
@@ -59,8 +63,10 @@ import {
 	ERROR_ROLE_GRANT_OFFER_TERMINAL,
 	ERROR_ROLE_GRANT_SCOPE_NOT_FOUND
 } from '../../auth/role_grant_offer_action_specs.ts';
+import type { RoleGrantOfferJson } from '../../auth/role_grant_offer_schema.ts';
 import { JSONRPC_INVALID_PARAMS, JSONRPC_INVALID_REQUEST } from '../../http/jsonrpc.ts';
-import { list_audit_events } from './audit_cross_helpers.ts';
+import { assert_audit_metadata_fields, list_audit_events } from './audit_cross_helpers.ts';
+import { create_active_role_grant } from './role_grant_cross_helpers.ts';
 import { test_if } from './capabilities.ts';
 import {
 	SPINE_PARTICIPANT_ROLE,
@@ -295,7 +301,89 @@ export const describe_role_grant_participation_cross_tests = (
 				assert.strictEqual(accepted.status, 404);
 				assert.deepStrictEqual(accepted.error.data, { reason: ERROR_ROLE_GRANT_SCOPE_NOT_FOUND });
 
-				// still pending: the recipient's incoming list carries it
+				// still pending, unchanged: the recipient's incoming list and the
+				// grantor's history carry it at its scope, with no terminal stamp
+				const read_back = async (method: string, headers: Record<string, string>) => {
+					const res = await rpc(fixture.fresh_transport(), method, {}, headers);
+					assert.ok(res.ok, `${method}: ${JSON.stringify(res)}`);
+					const offer = (res.result as { offers: Array<RoleGrantOfferJson> }).offers.find(
+						(o) => o.id === offer_id
+					);
+					assert.ok(offer, `${method} carries the refused offer`);
+					return offer;
+				};
+				for (const [method, headers] of [
+					['role_grant_offer_list', recipient.create_session_headers()],
+					['role_grant_offer_history', fixture.create_session_headers()]
+				] as const) {
+					const offer = await read_back(method, headers);
+					assert.deepStrictEqual(
+						{
+							role: offer.role,
+							scope_kind: offer.scope_kind,
+							scope_id: offer.scope_id,
+							accepted_at: offer.accepted_at,
+							declined_at: offer.declined_at,
+							retracted_at: offer.retracted_at,
+							superseded_at: offer.superseded_at,
+							resulting_role_grant_id: offer.resulting_role_grant_id
+						},
+						{
+							role,
+							scope_kind,
+							scope_id,
+							accepted_at: null,
+							declined_at: null,
+							retracted_at: null,
+							superseded_at: null,
+							resulting_role_grant_id: null
+						},
+						`${method}: the refused offer reads back pending at its scope`
+					);
+				}
+			}
+		);
+
+		test_if(
+			scope_kind !== null && delete_scope !== null,
+			`a revoke supersedes the revokee's outgoing ${role} offer at a scope ended since`,
+			async () => {
+				const fixture = await setup_test();
+				// The grantor holds `admin` (its offer authority, kept) and a global
+				// `role` grant, the one revoked: what supersedes the dead-scope
+				// offer is the revoke's re-check of the scope, not lost authority.
+				const grantor = await fixture.create_account({ username: 'participation_grantor' });
+				await create_active_role_grant(fixture, grantor, { role: ROLE_ADMIN, rpc_path });
+				const revoked_grant_id = await create_active_role_grant(fixture, grantor, {
+					role,
+					rpc_path
+				});
+				const recipient = await fixture.create_account({ username: 'participation_dead_to' });
+				const offer_at = async (scope_id: string): Promise<string> => {
+					const created = await rpc(
+						fixture.transport,
+						'role_grant_offer_create',
+						{ to_account_id: recipient.account.id, role, scope_kind, scope_id },
+						grantor.create_session_headers()
+					);
+					assert.ok(created.ok, `offer create must succeed: ${JSON.stringify(created)}`);
+					return (created.result as { offer: { id: string } }).offer.id;
+				};
+				const dead_scope_id = await create_scope(fixture);
+				const live_scope_id = await create_scope(fixture);
+				const dead_offer_id = await offer_at(dead_scope_id);
+				const live_offer_id = await offer_at(live_scope_id);
+
+				await delete_scope!(fixture, dead_scope_id);
+
+				const revoked = await rpc(
+					fixture.fresh_transport(),
+					'role_grant_revoke',
+					{ actor_id: grantor.actor.id, role_grant_id: revoked_grant_id },
+					fixture.create_session_headers()
+				);
+				assert.ok(revoked.ok, `revoke must succeed: ${JSON.stringify(revoked)}`);
+
 				const listed = await rpc(
 					fixture.fresh_transport(),
 					'role_grant_offer_list',
@@ -303,11 +391,42 @@ export const describe_role_grant_participation_cross_tests = (
 					recipient.create_session_headers()
 				);
 				assert.ok(listed.ok, JSON.stringify(listed));
-				const offers = (listed.result as { offers: Array<{ id: string }> }).offers;
-				assert.ok(
-					offers.some((o) => o.id === offer_id),
-					'the refused offer stays pending'
+				const pending = (listed.result as { offers: Array<{ id: string }> }).offers.map(
+					(o) => o.id
 				);
+				assert.ok(!pending.includes(dead_offer_id), 'the dead-scope offer is superseded');
+				assert.ok(pending.includes(live_offer_id), 'the live-scope offer stays pending');
+				const history = await rpc(
+					fixture.fresh_transport(),
+					'role_grant_offer_history',
+					{},
+					grantor.create_session_headers()
+				);
+				assert.ok(history.ok, JSON.stringify(history));
+				const by_id: Map<string, RoleGrantOfferJson> = new Map(
+					(history.result as { offers: Array<RoleGrantOfferJson> }).offers.map((o) => [o.id, o])
+				);
+				const dead_row = by_id.get(dead_offer_id);
+				assert.ok(dead_row, "the grantor's history lists the superseded offer");
+				assert.strictEqual(dead_row.scope_id, dead_scope_id);
+				assert.ok(dead_row.superseded_at !== null, 'stamped superseded');
+				assert.strictEqual(dead_row.accepted_at, null);
+				assert.strictEqual(by_id.get(live_offer_id)?.superseded_at, null);
+
+				const rows = (
+					await list_audit_events(fixture, { event_type: 'role_grant_offer_supersede' }, rpc_path)
+				).filter((e) => {
+					const offer_id = (e.metadata as { offer_id?: unknown } | null)?.offer_id;
+					return offer_id === dead_offer_id || offer_id === live_offer_id;
+				});
+				assert.strictEqual(rows.length, 1, 'one role_grant_offer_supersede row, the dead offer');
+				assert_audit_metadata_fields(fixture, rows[0]!.metadata, {
+					offer_id: dead_offer_id,
+					role,
+					scope_id: dead_scope_id,
+					reason: 'role_grant_revoked',
+					cause_id: revoked_grant_id
+				});
 			}
 		);
 

@@ -22,7 +22,7 @@ import {
 	create_serve_cell_fact_route_spec
 } from '#lib/server/serve_fact_route.ts';
 import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
-import { create_role_registry } from '#lib/auth/role_schema.ts';
+import { create_role_registry, type RoleRegistry } from '#lib/auth/role_schema.ts';
 import { create_audit_emitter } from '#lib/auth/audit_emitter.ts';
 import { create_audit_log_config } from '#lib/auth/audit_log_schema.ts';
 import { create_all_cell_actions } from '#lib/auth/all_cell_actions.ts';
@@ -47,6 +47,7 @@ import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
 import type { DbInvariantExclusions } from '#lib/testing/db_invariant_queries.ts';
 import { rpc_call_for_spec, type RpcCallResultForSpec } from '#lib/testing/rpc_helpers.ts';
 import type { RequestResponseActionSpec } from '#lib/actions/action_spec.ts';
+import type { RpcAction } from '#lib/actions/action_types.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { AuditFactory } from '#lib/server/app_backend.ts';
 import type { RouteSpec } from '#lib/http/route_spec.ts';
@@ -93,6 +94,10 @@ export interface CellTestAppOptions {
 	facts_dir?: string;
 	/** The test app's database invariant exclusions (`CreateTestAppOptions.exclude_db_invariants`). */
 	exclude_db_invariants?: DbInvariantExclusions;
+	/** The role registry the cell actions read (default: `cell_test_roles`). */
+	roles?: RoleRegistry;
+	/** Actions mounted beside the cell surface on the same endpoint (default: none). */
+	extra_actions?: (ctx: AppServerContext) => Array<RpcAction>;
 }
 
 /**
@@ -109,7 +114,9 @@ export const create_cell_route_specs =
 			authorize_grant_create,
 			authorize_grant_revoke,
 			validate_data,
-			facts_dir = CELL_TEST_FACTS_DIR_UNUSED
+			facts_dir = CELL_TEST_FACTS_DIR_UNUSED,
+			roles = cell_test_roles,
+			extra_actions
 		} = options;
 		return [
 			...create_rpc_endpoint({
@@ -128,8 +135,9 @@ export const create_cell_route_specs =
 							authorize_grant_revoke,
 							validate_data
 						},
-						{ roles: cell_test_roles }
-					)
+						{ roles }
+					),
+					...(extra_actions?.(ctx) ?? [])
 				],
 				log: ctx.deps.log
 			}),
