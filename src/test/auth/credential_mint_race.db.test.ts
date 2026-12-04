@@ -74,7 +74,7 @@ import { create_rate_limiter, type RateLimiter } from '#lib/rate_limiter.ts';
 
 import { describe_db, pg_factory } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
-import { password_rate_key } from '#lib/auth/account_rate_keys.ts';
+import { password_change_rate_key } from '#lib/auth/account_rate_keys.ts';
 
 const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
@@ -115,7 +115,7 @@ const create_route_specs_with =
 			action_mutation_rate_limiter: null,
 			action_method_rate_limiters: new Map(),
 			path: RPC_PATH,
-			actions: create_standard_rpc_actions(ctx.deps),
+			actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null }),
 			log: ctx.deps.log
 		})
 	];
@@ -452,7 +452,7 @@ describe_db('credential mint race', (get_db) => {
 					'audited as a lost race'
 				);
 				assert.strictEqual(
-					limiters.account!.check(password_rate_key(s.victim_id)).remaining,
+					limiters.account!.check(password_change_rate_key(s.victim_id)).remaining,
 					LIMIT - 1,
 					'charged to the account'
 				);
@@ -524,7 +524,7 @@ describe_db('credential mint race', (get_db) => {
 				'audited as a lost race'
 			);
 			assert.strictEqual(
-				limiters.account!.check(password_rate_key(s.victim_id)).remaining,
+				limiters.account!.check(password_change_rate_key(s.victim_id)).remaining,
 				LIMIT - 1
 			);
 			assert.strictEqual(limiters.ip!.check(TEST_CLIENT_IP).remaining, LIMIT - 1);

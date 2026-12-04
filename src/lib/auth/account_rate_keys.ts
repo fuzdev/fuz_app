@@ -9,7 +9,7 @@
  * - `login_name_rate_key` — a login that resolved to no account, keyed by
  *   the submitted string. Without the prefixes a miss submitting an
  *   account's id as its username would charge that account's bucket.
- * - `password_rate_key` — `POST /password`'s wrong-`current_password`
+ * - `password_change_rate_key` — `POST /password`'s wrong-`current_password`
  *   budget. Apart from login's, so failed logins against a username
  *   (anyone can make them) never block its owner's password change.
  *
@@ -28,4 +28,5 @@ export const login_account_rate_key = (account_id: string): string => `login_acc
 export const login_name_rate_key = (submitted: string): string => `login_name:${submitted}`;
 
 /** The `POST /password` failure key of an account. */
-export const password_rate_key = (account_id: string): string => `password:${account_id}`;
+export const password_change_rate_key = (account_id: string): string =>
+	`password_change:${account_id}`;

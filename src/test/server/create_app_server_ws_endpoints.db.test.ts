@@ -546,7 +546,10 @@ describe('create_app_server.ws_endpoints', () => {
 			upgrade_websocket: stub.upgradeWebSocket,
 			rpc_endpoints: (ctx) => {
 				// `peer_ping_action` rides the RPC list too — served once on WS
-				rpc_actions = [...create_standard_rpc_actions(ctx.deps), peer_ping_action];
+				rpc_actions = [
+					...create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null }),
+					peer_ping_action
+				];
 				return [{ path: '/api/rpc', actions: rpc_actions }];
 			},
 			ws_endpoints: [{ path: '/api/ws' }]
@@ -612,7 +615,9 @@ describe('create_app_server.ws_endpoints', () => {
 			...config,
 			upgrade_websocket: stub.upgradeWebSocket,
 			ws_endpoints: (ctx) => {
-				const standard: ReadonlyArray<Action> = create_standard_rpc_actions(ctx.deps);
+				const standard: ReadonlyArray<Action> = create_standard_rpc_actions(ctx.deps, {
+					login_account_rate_limiter: null
+				});
 				return [
 					{
 						path: '/api/ws',

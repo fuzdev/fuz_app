@@ -197,7 +197,10 @@ const create_harness = async (
 		rpc_endpoints: (ctx) => [
 			{
 				path: RPC_PATH,
-				actions: create_standard_rpc_actions(ctx.deps, { max_tokens: options.max_tokens })
+				actions: create_standard_rpc_actions(ctx.deps, {
+					login_account_rate_limiter: null,
+					max_tokens: options.max_tokens
+				})
 			}
 		]
 	});

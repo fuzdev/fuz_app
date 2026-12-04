@@ -47,7 +47,7 @@ import {
 } from '../rate_limiter_test_helpers.ts';
 import { create_test_keyring } from './session_test_helpers.ts';
 import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
-import { login_account_rate_key, password_rate_key } from '#lib/auth/account_rate_keys.ts';
+import { login_account_rate_key, password_change_rate_key } from '#lib/auth/account_rate_keys.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -683,7 +683,7 @@ describe('password change per-account rate limiting', () => {
 
 		// account ID is the rate limit key — one attempt consumed
 		assert.strictEqual(
-			account_limiter.check(password_rate_key(fake_account.id)).remaining,
+			account_limiter.check(password_change_rate_key(fake_account.id)).remaining,
 			TEST_LIMITER_MAX_ATTEMPTS - 1
 		);
 
@@ -714,7 +714,10 @@ describe('password change per-account rate limiting', () => {
 		// accumulate failures
 		await password_change_request(app);
 		await password_change_request(app);
-		assert.strictEqual(account_limiter.check(password_rate_key(fake_account.id)).remaining, 1);
+		assert.strictEqual(
+			account_limiter.check(password_change_rate_key(fake_account.id)).remaining,
+			1
+		);
 
 		// succeed
 		mock_verify_password.mockResolvedValueOnce(true);
@@ -723,7 +726,7 @@ describe('password change per-account rate limiting', () => {
 
 		// per-account counter fully reset
 		assert.strictEqual(
-			account_limiter.check(password_rate_key(fake_account.id)).remaining,
+			account_limiter.check(password_change_rate_key(fake_account.id)).remaining,
 			TEST_LIMITER_MAX_ATTEMPTS
 		);
 
@@ -749,7 +752,10 @@ describe('password change per-account rate limiting', () => {
 		assert.strictEqual(res.status, 429);
 
 		// account limiter should have recorded the 3 failures (they passed IP check)
-		assert.strictEqual(account_limiter.check(password_rate_key(fake_account.id)).remaining, 2);
+		assert.strictEqual(
+			account_limiter.check(password_change_rate_key(fake_account.id)).remaining,
+			2
+		);
 
 		ip_limiter.dispose();
 		account_limiter.dispose();

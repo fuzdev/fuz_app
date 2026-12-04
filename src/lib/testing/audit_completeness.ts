@@ -54,6 +54,7 @@ import {
 	account_purge_action_spec,
 	account_undelete_action_spec,
 	admin_session_revoke_all_action_spec,
+	account_lockout_clear_action_spec,
 	admin_token_revoke_all_action_spec,
 	app_settings_update_action_spec,
 	audit_log_list_action_spec,
@@ -578,6 +579,29 @@ export const describe_audit_completeness_tests = (options: AuditCompletenessTest
 				const events = await read_audit_log({ request: fixture.transport }, rpc_path, observer);
 				assert_has_event(events, 'token_revoke_all', 'admin_token_revoke_all RPC');
 			});
+
+			test('admin lockout clear produces account_lockout_clear event', async () => {
+				const fixture = await options.setup_test();
+				const observer = await create_admin_observer(fixture);
+				const target = await fixture.create_account({ username: 'audit_lockout_target' });
+
+				const res = await rpc_call_for_spec({
+					app: { request: fixture.transport },
+					path: rpc_path,
+					spec: account_lockout_clear_action_spec,
+					params: { account_id: target.account.id },
+					headers: fixture.create_session_headers()
+				});
+				assert.ok(
+					res.ok,
+					`account_lockout_clear failed: ${res.ok ? '' : JSON.stringify(res.error)}`
+				);
+
+				const events = await read_audit_log({ request: fixture.transport }, rpc_path, observer);
+				const row = events.find((e) => e.event_type === 'account_lockout_clear');
+				assert.ok(row, 'Expected an account_lockout_clear audit event');
+				assert.strictEqual(row.target_account_id, target.account.id);
+			});
 		});
 
 		// --- Invite RPC actions ---
@@ -787,7 +811,8 @@ export const describe_audit_completeness_tests = (options: AuditCompletenessTest
 				'actor_delete',
 				'actor_purge',
 				'actor_undelete',
-				'app_settings_update'
+				'app_settings_update',
+				'account_lockout_clear'
 			]);
 
 			/** Event types excluded with justification. */

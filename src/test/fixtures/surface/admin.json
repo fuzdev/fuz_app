@@ -1379,6 +1379,53 @@
 			"rate_limit_key": "account"
 		},
 		{
+			"name": "account_lockout_clear",
+			"auth": {
+				"account": "required",
+				"actor": "required",
+				"roles": [
+					"admin"
+				]
+			},
+			"input_schema": {
+				"type": "object",
+				"properties": {
+					"account_id": {
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Account whose login and password-change failure buckets to clear."
+					},
+					"acting": {
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
+					}
+				},
+				"required": [
+					"account_id"
+				],
+				"additionalProperties": false
+			},
+			"output_schema": {
+				"type": "object",
+				"properties": {
+					"ok": {
+						"type": "boolean",
+						"const": true
+					}
+				},
+				"required": [
+					"ok"
+				],
+				"additionalProperties": false
+			},
+			"side_effects": true,
+			"description": "Clear an account's login and password-change failure buckets, ending a lockout. Admin-only.",
+			"rate_limit_key": "account"
+		},
+		{
 			"name": "app_settings_get",
 			"auth": {
 				"account": "required",
@@ -2925,6 +2972,54 @@
 				"additionalProperties": false
 			},
 			"description": "Reactivate a soft-deleted account (clears the deleted_at tombstone on the account + its actors). Admin-only. Does not restore revoked sessions/tokens — principals re-auth fresh.",
+			"side_effects": true,
+			"rate_limit_key": "account"
+		},
+		{
+			"name": "account_lockout_clear",
+			"kind": "request_response",
+			"auth": {
+				"account": "required",
+				"actor": "required",
+				"roles": [
+					"admin"
+				]
+			},
+			"input_schema": {
+				"type": "object",
+				"properties": {
+					"account_id": {
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Account whose login and password-change failure buckets to clear."
+					},
+					"acting": {
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
+					}
+				},
+				"required": [
+					"account_id"
+				],
+				"additionalProperties": false
+			},
+			"output_schema": {
+				"type": "object",
+				"properties": {
+					"ok": {
+						"type": "boolean",
+						"const": true
+					}
+				},
+				"required": [
+					"ok"
+				],
+				"additionalProperties": false
+			},
+			"description": "Clear an account's login and password-change failure buckets, ending a lockout. Admin-only.",
 			"side_effects": true,
 			"rate_limit_key": "account"
 		},

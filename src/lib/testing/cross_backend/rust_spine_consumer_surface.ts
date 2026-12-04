@@ -130,7 +130,10 @@ export const create_rust_spine_consumer_rpc_endpoints = (
 		{
 			path: rpc_path,
 			actions: [
-				...create_standard_rpc_actions(ctx.deps, roles ? { roles } : {}),
+				...create_standard_rpc_actions(ctx.deps, {
+					...(roles ? { roles } : {}),
+					login_account_rate_limiter: ctx.login_account_rate_limiter
+				}),
 				...(extra_rpc_actions?.(ctx) ?? []),
 				...domain_actions
 			]

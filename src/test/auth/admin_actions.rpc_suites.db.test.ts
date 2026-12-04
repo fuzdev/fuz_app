@@ -34,11 +34,14 @@ const create_route_specs = (_ctx: AppServerContext): Array<RouteSpec> => [];
 
 const rpc_endpoint_spec = {
 	path: RPC_PATH,
-	actions: create_admin_actions({
-		log,
-		audit: create_test_audit_emitter(),
-		connection_closer: noop_connection_closer
-	})
+	actions: create_admin_actions(
+		{
+			log,
+			audit: create_test_audit_emitter(),
+			connection_closer: noop_connection_closer
+		},
+		{ login_account_rate_limiter: null }
+	)
 };
 
 const build = () =>

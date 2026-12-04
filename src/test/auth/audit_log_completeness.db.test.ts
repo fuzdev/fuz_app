@@ -24,7 +24,7 @@ const RPC_PATH = '/api/rpc';
 const rpc_endpoints = (ctx: AppServerContext): Array<RpcEndpointSpec> => [
 	{
 		path: RPC_PATH,
-		actions: create_standard_rpc_actions(ctx.deps)
+		actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null })
 	}
 ];
 

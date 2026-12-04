@@ -389,7 +389,7 @@ what client codegen imports, without the handlers' query-layer deps) and
 each action's input, output, auth and `error_reasons`; the handler modules'
 TSDoc carries their semantics. This section keeps what spans actions.
 
-- `create_admin_actions` — `all_admin_action_specs` — bundled in `create_standard_rpc_actions`.
+- `create_admin_actions` — `all_admin_action_specs` — bundled in `create_standard_rpc_actions` (which requires its `login_account_rate_limiter`).
 - `create_role_grant_offer_actions` — `all_role_grant_offer_action_specs` — bundled.
 - `create_account_actions` — `all_account_action_specs` — bundled.
 - `create_self_service_role_actions` — `all_self_service_role_action_specs` — not bundled (`eligible_roles` is app-specific).
@@ -432,7 +432,7 @@ a mounting surface; protocol specs excluded.
 
 ### Admin actions
 
-`create_admin_actions(deps, options?)` in `auth/admin_actions.ts`.
+`create_admin_actions(deps, options)` in `auth/admin_actions.ts`.
 
 - **`account_delete` / `account_purge` / `account_undelete` carry `account_*`
   names**, not `admin_`: privilege lives in the auth spec, so soft delete
@@ -452,7 +452,8 @@ a mounting surface; protocol specs excluded.
   never the last active admin) and what an undelete restores are
   ../../../docs/security.md §Authorization.
 - **Failure rows on a miss.** `admin_session_revoke_all`,
-  `admin_token_revoke_all`, account delete / purge and `invite_delete` write
+  `admin_token_revoke_all`, `account_lockout_clear`, account delete / purge and
+  `invite_delete` write
   a failure row on a missing target, the probed id in metadata
   (`attempted_account_id`, `attempted_invite_id`), since a target column
   names only a row acted on.
@@ -460,6 +461,10 @@ a mounting surface; protocol specs excluded.
   `options.roles?.role_specs ?? builtin_role_specs`. App settings are read and
   written in the database; signup reads `open_signup` fresh per request, so
   there is no shared in-memory ref.
+- **`account_lockout_clear`** clears the target's login and password-change
+  failure buckets (`auth/account_rate_keys.ts`) after the commit, through the
+  `login_account_rate_limiter` option the factory requires (the one the account
+  routes charge); a miss writes a failure row, as the revoke-alls do.
 - **Closes.** The revoke-alls and the account removals queue a close of the
   target account's connections (`queue_connection_close`), after the commit
   and independent of the audit row; failure outcomes queue none.
@@ -561,7 +566,8 @@ spreads the admin, role-grant-offer and account factories into one
 `Array<RpcAction>`; the frontend mirror is `all_standard_action_specs`
 (`auth/standard_action_specs.ts`). Option routing: `roles` → admin and
 role-grant-offer; `default_ttl_ms` and `authorize` → role-grant-offer;
-`max_tokens` → account. `deps.connection_closer` reaches all three.
+`login_account_rate_limiter` (required) → admin; `max_tokens` → account.
+`deps.connection_closer` reaches all three.
 
 Mount it through `create_app_server`'s `rpc_endpoints` factory form
 `(ctx) => Array<RpcEndpointSpec>` so the handlers get `ctx.deps`; over

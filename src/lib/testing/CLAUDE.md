@@ -1137,7 +1137,7 @@ the same `RpcEndpointsSuiteOption` union every DB-backed suite accepts
 raw to the top-level `rpc_endpoints` slot on `CreateTestAppOptions` so
 `create_app_server` resolves it per-test with the real ctx — the only way
 action handlers can close over
-`ctx.deps` (e.g. `create_standard_rpc_actions(ctx.deps)`). Factory must return the same endpoint
+`ctx.deps` (e.g. `create_standard_rpc_actions(ctx.deps, …)`). Factory must return the same endpoint
 `path` regardless of ctx — `resolve_rpc_endpoints_for_setup` invokes it once
 with a stub ctx for path lookup and `create_app_server` invokes it again
 per-test for live dispatch.
@@ -1171,7 +1171,8 @@ tests drive role_grant flow, session/token revoke-all, and invite
 create/delete through `role_grant_offer_create_action_spec` /
 `role_grant_offer_accept_action_spec` / `role_grant_revoke_action_spec` /
 `admin_session_revoke_all_action_spec` /
-`admin_token_revoke_all_action_spec` / `app_settings_update_action_spec` /
+`admin_token_revoke_all_action_spec` / `account_lockout_clear_action_spec` /
+`app_settings_update_action_spec` /
 `invite_create_action_spec` / `invite_delete_action_spec`.
 
 **Observer-account pattern.** Each audit-touching test mints a dedicated

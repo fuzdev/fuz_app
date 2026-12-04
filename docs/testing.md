@@ -48,7 +48,7 @@ export const create_my_route_specs = (ctx: AppServerContext): Array<RouteSpec> =
 ];
 ```
 
-The admin surfaces are RPC-only — mount `create_admin_actions(ctx.deps)` (or
+The admin surfaces are RPC-only — mount `create_admin_actions(ctx.deps, {login_account_rate_limiter: ctx.login_account_rate_limiter})` (or
 the `create_standard_rpc_actions` bundle) through `rpc_endpoints`. If the
 route factory needs app-specific deps beyond `AppServerContext`, accept them
 as additional parameters and wrap it in a closure for the standard suites,
@@ -575,7 +575,7 @@ describe_standard_admin_integration_tests({
 `(ctx: AppServerContext) => Array<RpcEndpointSpec>` (factory) — the same
 shape `create_app_server` takes. Prefer the factory form: action handlers
 that close over the per-test `ctx.deps` (e.g.
-`create_standard_rpc_actions(ctx.deps)`) need it. The factory must return the
+`create_standard_rpc_actions(ctx.deps, …)`) need it. The factory must return the
 same endpoint `path` whatever the ctx — it is called once at setup with a stub
 ctx for path lookup, and again per test for live dispatch.
 

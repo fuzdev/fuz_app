@@ -1316,14 +1316,24 @@ a distributed guesser is limited only per address.
 
 What limits the damage:
 
-- **Password change has a bucket of its own** (`password:<id>`, the same
+- **Password change has a bucket of its own** (`password_change:<id>`, the same
   limiter), so failed logins against a username never block a signed-in owner
   from changing the password.
 - **No escalation**: a refused request records nothing, so holding an account
   locked costs one failed request per `window / max_attempts`, and the lock
   never outlasts the window of the failures that set it.
-- **Restart clears it**: the counters are in memory (§Rate Limiter
-  Limitations).
+- **An admin can clear it**: `account_lockout_clear` (admin-only, audited)
+  clears the account's login and password-change buckets once its audit row
+  commits, in the process that answers it — the per-IP buckets, a missed
+  login's identifier buckets and the success budget stay. A restart clears
+  every bucket too: the counters are in memory (§Rate Limiter Limitations).
+
+A clear is also a fresh budget: clearing an account while its attack is still
+running hands the attacker another round, and an admin credential (any
+channel) can clear any account's buckets, its own `password_change:` bucket
+included, as often as its own `rate_limit: 'account'` budget allows — beyond
+that, only the per-IP buckets bound its guessing. An admin credential already
+reaches further than that; the action is not refused for it.
 
 **A login 429 can link an email to a username.** Every identifier that resolves
 to one account shares its bucket, so after spending the bucket through an email,
@@ -2485,8 +2495,8 @@ Instrumented event types:
 `session_revoke_all`, `token_create`, `token_revoke`, `token_revoke_all`,
 `role_grant_create`, `role_grant_revoke`, `account_delete`, `account_purge`,
 `account_undelete`, `actor_delete`, `actor_purge`, `actor_undelete`,
-`invite_create`, `invite_delete`, `app_settings_update`, `db_admin_row_delete`
-(plus the `role_grant_offer_*` consent-flow events)
+`invite_create`, `invite_delete`, `app_settings_update`, `db_admin_row_delete`,
+`account_lockout_clear` (plus the `role_grant_offer_*` consent-flow events)
 
 Admin read surface: `audit_log_list` RPC action (filterable by event type,
 outcome, account, or gap-fill cursor), `audit_log_role_grant_history` RPC

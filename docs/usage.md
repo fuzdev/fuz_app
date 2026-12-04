@@ -264,7 +264,12 @@ const { app, surface_spec, bootstrap_status, close } = await create_app_server({
 	rpc_endpoints: (ctx) => [
 		{
 			path: '/api/rpc',
-			actions: [...my_app_rpc_actions(ctx.deps), ...create_standard_rpc_actions(ctx.deps)]
+			actions: [
+				...my_app_rpc_actions(ctx.deps),
+				...create_standard_rpc_actions(ctx.deps, {
+					login_account_rate_limiter: ctx.login_account_rate_limiter
+				})
+			]
 		}
 	],
 	static_serving: { serve_static, spa_fallback: '/200.html' }
@@ -272,7 +277,9 @@ const { app, surface_spec, bootstrap_status, close } = await create_app_server({
 ```
 
 `create_standard_rpc_actions` is the admin + role-grant-offer + account
-methods (the two app-settings methods always included).
+methods (the two app-settings methods always included). It requires
+`login_account_rate_limiter`, the limiter its `account_lockout_clear`
+clears — the server's own (`ctx.login_account_rate_limiter`).
 
 To serve actions over WebSocket as well — so reactive frontends call
 `account_*` / `admin_*` over the live connection and pick up revocations
@@ -293,7 +300,9 @@ const { app, ws_endpoints } = await create_app_server({
 			registry: connection_registry, // optional — omitted, the endpoint makes its own
 			actions: [
 				...protocol_actions,
-				...create_standard_rpc_actions(ctx.deps),
+				...create_standard_rpc_actions(ctx.deps, {
+					login_account_rate_limiter: ctx.login_account_rate_limiter
+				}),
 				...my_app_ws_actions(ctx.deps)
 			]
 		}

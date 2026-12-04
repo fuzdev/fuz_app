@@ -439,7 +439,8 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 	// mounts it — driving `describe_role_grant_offer_notification_ws_tests`.
 	const full_mount = build_full_spine_mount(app_backend.deps, {
 		daemon_token_state: daemon_token_file.state,
-		room_registry
+		room_registry,
+		login_account_rate_limiter
 	});
 
 	const app_server = await create_app_server({

@@ -41,7 +41,7 @@ const deps = {
 
 describe('create_standard_rpc_actions', () => {
 	test('emits every admin + role-grant-offer + account method without duplicates', () => {
-		const actions = create_standard_rpc_actions(deps);
+		const actions = create_standard_rpc_actions(deps, { login_account_rate_limiter: null });
 		const methods = actions.map((a) => a.spec.method);
 		// every admin method present
 		for (const spec of all_admin_action_specs) {
@@ -66,7 +66,11 @@ describe('create_standard_rpc_actions', () => {
 		// update handler writes it and signup reads the toggle fresh from
 		// the DB. No option gates them — RPC dispatch never returns
 		// method_not_found for these.
-		const methods = new Set(create_standard_rpc_actions(deps).map((a) => a.spec.method));
+		const methods = new Set(
+			create_standard_rpc_actions(deps, { login_account_rate_limiter: null }).map(
+				(a) => a.spec.method
+			)
+		);
 		assert.isTrue(methods.has('app_settings_get'));
 		assert.isTrue(methods.has('app_settings_update'));
 	});
@@ -76,7 +80,7 @@ describe('create_standard_rpc_actions', () => {
 		// in a fixed order. Consumers don't depend on ordering for dispatch,
 		// but surface snapshots and codegen output can drift silently if a
 		// future refactor reorders the spreads.
-		const actions = create_standard_rpc_actions(deps);
+		const actions = create_standard_rpc_actions(deps, { login_account_rate_limiter: null });
 		const methods = actions.map((a) => a.spec.method);
 		const first_admin = methods.indexOf(all_admin_action_specs[0]!.method);
 		const first_offer = methods.indexOf(all_role_grant_offer_action_specs[0]!.method);
@@ -89,13 +93,13 @@ describe('create_standard_rpc_actions', () => {
 	});
 
 	test('admin + role-grant-offer + account action counts add up', () => {
-		// admin factory emits 14 actions (includes account_delete +
-		// account_purge + account_undelete + the two always-on app-settings
-		// methods). role-grant-offer factory emits 8 (six offer-lifecycle +
+		// admin factory emits 15 actions (includes account_delete +
+		// account_purge + account_undelete + account_lockout_clear + the two
+		// always-on app-settings methods). role-grant-offer factory emits 8 (six offer-lifecycle +
 		// role_grant_revoke + role_grant_assign). account factory emits 7.
 		// Combined helper should equal the sum.
-		const actions = create_standard_rpc_actions(deps);
-		assert.strictEqual(actions.length, 14 + 8 + 7);
+		const actions = create_standard_rpc_actions(deps, { login_account_rate_limiter: null });
+		assert.strictEqual(actions.length, 15 + 8 + 7);
 	});
 
 	test('authorize option reaches the role_grant_offer_create handler', async () => {
@@ -105,6 +109,7 @@ describe('create_standard_rpc_actions', () => {
 		// path, so a stub db is sufficient.
 		const calls: Array<{ actor_id: string; role: string; scope_id: string | null }> = [];
 		const actions = create_standard_rpc_actions(deps, {
+			login_account_rate_limiter: null,
 			authorize: async (auth, input) => {
 				calls.push({ actor_id: auth.actor!.id, role: input.role, scope_id: input.scope_id });
 				return false;

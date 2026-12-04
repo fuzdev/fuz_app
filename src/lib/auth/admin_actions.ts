@@ -4,7 +4,8 @@
  * Four action categories:
  *
  * - Account management: `admin_account_list`, `admin_session_list`,
- *   `admin_session_revoke_all`, `admin_token_revoke_all`.
+ *   `admin_session_revoke_all`, `admin_token_revoke_all`, and
+ *   `account_lockout_clear` (the login failure buckets, after the commit).
  * - Audit log reads: `audit_log_list`, `audit_log_role_grant_history`.
  * - Invite CRUD: `invite_create`, `invite_list`, `invite_delete`.
  * - App settings: `app_settings_get`, `app_settings_update`. The update
@@ -31,6 +32,9 @@
 
 import { rpc_action, type ActionActorContext, type RpcAction } from '../actions/action_types.ts';
 import { queue_connection_close } from '../actions/connection_closer.ts';
+import { emit_after_commit } from '../http/pending_effects.ts';
+import type { RateLimiter } from '../rate_limiter.ts';
+import { login_account_rate_key, password_change_rate_key } from './account_rate_keys.ts';
 import { credential_type_required_error } from '../actions/perform_action.ts';
 import { jsonrpc_errors, ThrownJsonrpcError } from '../http/jsonrpc_errors.ts';
 import {
@@ -121,6 +125,7 @@ import {
 	account_delete_action_spec,
 	account_purge_action_spec,
 	account_undelete_action_spec,
+	account_lockout_clear_action_spec,
 	app_settings_get_action_spec,
 	app_settings_update_action_spec,
 	ERROR_PURGE_NOT_CONFIRMED,
@@ -132,6 +137,8 @@ import {
 	type AccountPurgeOutput,
 	type AccountUndeleteInput,
 	type AccountUndeleteOutput,
+	type AccountLockoutClearInput,
+	type AccountLockoutClearOutput,
 	type AdminAccountListInput,
 	type AdminAccountListOutput,
 	type AdminSessionListInput,
@@ -165,6 +172,15 @@ export interface AdminActionOptions {
 	 * `admin_account_list`.
 	 */
 	roles?: RoleRegistry;
+	/**
+	 * The per-account failure limiter `account_lockout_clear` clears — the
+	 * `login_account_rate_limiter` the account routes charge
+	 * (`AppServerContext.login_account_rate_limiter`). Required, so a mount
+	 * can't answer a clear that cleared nothing: `null` only where the
+	 * account routes run with that limiter off too, and the clear is then
+	 * the no-op it reports.
+	 */
+	login_account_rate_limiter: RateLimiter | null;
 }
 
 /**
@@ -177,16 +193,18 @@ export interface AdminActionOptions {
  *   encapsulates listener fan-out and the optional `AuditLogConfig`.
  *   `connection_closer` closes the target account's live connections after a
  *   revoke-all, delete, or purge commits.
- * @param options - role registry for `grantable_roles` derivation
+ * @param options - role registry for `grantable_roles` derivation; the
+ *   login failure limiter `account_lockout_clear` clears
  * @returns the `RpcAction` array to spread into a `create_rpc_endpoint` call
  */
 export const create_admin_actions = (
 	deps: RevokingActionFactoryDeps,
-	options: AdminActionOptions = {}
+	options: AdminActionOptions
 ): Array<RpcAction> => {
 	const role_specs = options.roles?.role_specs ?? builtin_role_specs;
 	const grantable_roles = list_roles_with_grant_path(role_specs, GRANT_PATH_ADMIN);
 	const { connection_closer } = deps;
+	const { login_account_rate_limiter } = options;
 
 	const account_list_handler = async (
 		input: AdminAccountListInput,
@@ -274,6 +292,43 @@ export const create_admin_actions = (
 		ctx: ActionActorContext
 	): Promise<AdminTokenRevokeAllOutput> =>
 		revoke_all_for_account('token_revoke_all', query_revoke_all_api_tokens_for_account, input, ctx);
+
+	// Clears the account's login and password-change failure buckets once the
+	// success row commits, so a rolled-back clear clears nothing. A tombstoned
+	// account is cleared like a live one; it still can't log in. The buckets
+	// are this process's.
+	const lockout_clear_handler = async (
+		input: AccountLockoutClearInput,
+		ctx: ActionActorContext
+	): Promise<AccountLockoutClearOutput> => {
+		const auth = ctx.auth;
+		const account = await query_account_by_id(ctx, input.account_id);
+		if (!account) {
+			await deps.audit.emit(ctx, {
+				event_type: 'account_lockout_clear',
+				outcome: 'failure',
+				account_id: auth.account.id,
+				target_account_id: null,
+				ip: ctx.client_ip,
+				metadata: {
+					reason: ERROR_ACCOUNT_NOT_FOUND,
+					attempted_account_id: input.account_id
+				}
+			});
+			throw jsonrpc_errors.not_found('account', { reason: ERROR_ACCOUNT_NOT_FOUND });
+		}
+		await deps.audit.emit(ctx, {
+			event_type: 'account_lockout_clear',
+			account_id: auth.account.id,
+			target_account_id: input.account_id,
+			ip: ctx.client_ip
+		});
+		emit_after_commit(ctx, () => {
+			login_account_rate_limiter?.reset(login_account_rate_key(input.account_id));
+			login_account_rate_limiter?.reset(password_change_rate_key(input.account_id));
+		});
+		return { ok: true };
+	};
 
 	const audit_log_list_handler = async (
 		input: AuditLogListInput,
@@ -812,6 +867,7 @@ export const create_admin_actions = (
 		rpc_action(account_delete_action_spec, account_delete_handler),
 		rpc_action(account_purge_action_spec, account_purge_handler),
 		rpc_action(account_undelete_action_spec, account_undelete_handler),
+		rpc_action(account_lockout_clear_action_spec, lockout_clear_handler),
 		rpc_action(admin_session_list_action_spec, session_list_handler),
 		rpc_action(admin_session_revoke_all_action_spec, session_revoke_all_handler),
 		rpc_action(admin_token_revoke_all_action_spec, token_revoke_all_handler),

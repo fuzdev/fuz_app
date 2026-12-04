@@ -87,7 +87,8 @@ export const AUDIT_EVENT_TYPES = Object.freeze([
 	'actor_purge',
 	'actor_undelete',
 	'app_settings_update',
-	'db_admin_row_delete'
+	'db_admin_row_delete',
+	'account_lockout_clear'
 ] as const);
 
 /** A builtin audit event type, one of `AUDIT_EVENT_TYPES`. */
@@ -164,7 +165,8 @@ export const audit_event_revocation_scopes: Readonly<Record<AuditEventType, Revo
 		actor_purge: 'none',
 		actor_undelete: 'none',
 		app_settings_update: 'none',
-		db_admin_row_delete: 'none'
+		db_admin_row_delete: 'none',
+		account_lockout_clear: 'none'
 	});
 
 /**
@@ -571,6 +573,19 @@ export const audit_metadata_schemas = Object.freeze({
 		id: meta(string, {
 			description:
 				"Primary-key value of the deleted row, as the row's canonical `::text` rendering."
+		})
+	}),
+	// An admin cleared an account's login and password-change failure buckets
+	// (`account_lockout_clear`). Nothing on a success but the target column;
+	// a miss carries the failure category and the probed id, as the
+	// revoke-alls do.
+	account_lockout_clear: loose_object({
+		reason: meta(optional(string), {
+			description: 'Failure category. Set only on `outcome=failure`.'
+		}),
+		attempted_account_id: meta(optional(Uuid), {
+			description:
+				'Probed account id when the target lookup missed (`target_account_id` is null in that case: it names only an account acted on).'
 		})
 	})
 }) satisfies Record<AuditEventType, AnySchema>;

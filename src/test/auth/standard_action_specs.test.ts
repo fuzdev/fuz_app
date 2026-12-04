@@ -70,7 +70,9 @@ describe('all_standard_action_specs', () => {
 	test('is a superset of create_standard_rpc_actions handler-list methods', () => {
 		// Every method the runtime mounts must have a matching spec in the
 		// registry so the typed Proxy can dispatch every method.
-		const handler_methods = create_standard_rpc_actions(deps).map((a) => a.spec.method);
+		const handler_methods = create_standard_rpc_actions(deps, {
+			login_account_rate_limiter: null
+		}).map((a) => a.spec.method);
 		const spec_methods = new Set(all_standard_action_specs.map((s) => s.method));
 		for (const method of handler_methods) {
 			assert.isTrue(spec_methods.has(method), `runtime mounts ${method} but registry omits it`);

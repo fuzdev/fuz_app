@@ -185,7 +185,7 @@ const make_create_route_specs =
 				path: RPC_PATH,
 				actions: [
 					...create_account_actions(ctx.deps, { max_tokens: options.max_tokens }),
-					...create_admin_actions(ctx.deps),
+					...create_admin_actions(ctx.deps, { login_account_rate_limiter: null }),
 					...create_role_grant_offer_actions(ctx.deps, { roles: test_roles }),
 					...create_self_service_role_actions(ctx.deps, { roles: test_roles })
 				],
@@ -1076,7 +1076,7 @@ describe_db('connection_closer wiring', (get_db) => {
 							action_mutation_rate_limiter: null,
 							action_method_rate_limiters: new Map(),
 							path: RPC_PATH,
-							actions: create_standard_rpc_actions(ctx.deps),
+							actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null }),
 							log: ctx.deps.log
 						})
 					];

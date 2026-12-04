@@ -152,7 +152,12 @@ const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
 		action_mutation_rate_limiter: null,
 		action_method_rate_limiters: new Map(),
 		path: RPC_PATH,
-		actions: create_standard_rpc_actions(ctx.deps, { roles, authorize, reauthorize }),
+		actions: create_standard_rpc_actions(ctx.deps, {
+			login_account_rate_limiter: null,
+			roles,
+			authorize,
+			reauthorize
+		}),
 		log: ctx.deps.log
 	});
 

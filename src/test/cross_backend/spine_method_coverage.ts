@@ -36,6 +36,7 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 	{ method: 'admin_token_revoke_all', tier: 'declared' },
 	{ method: 'account_delete', tier: 'declared' },
 	{ method: 'account_undelete', tier: 'declared' },
+	{ method: 'account_lockout_clear', tier: 'declared' },
 	{ method: 'account_purge', tier: 'declared' },
 	{ method: 'invite_create', tier: 'declared' },
 	{ method: 'invite_delete', tier: 'declared' },

@@ -87,7 +87,10 @@ export const spine_roles: RoleRegistry = create_role_registry([
 export const spine_rpc_endpoints = (ctx: AppServerContext): Array<RpcEndpointSpec> => [
 	{
 		path: SPINE_RPC_PATH,
-		actions: create_standard_rpc_actions(ctx.deps, { roles: spine_roles })
+		actions: create_standard_rpc_actions(ctx.deps, {
+			roles: spine_roles,
+			login_account_rate_limiter: ctx.login_account_rate_limiter
+		})
 	}
 ];
 

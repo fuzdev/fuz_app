@@ -40,6 +40,8 @@ import type {
 	AccountDeleteOutput,
 	AccountUndeleteInput,
 	AccountUndeleteOutput,
+	AccountLockoutClearInput,
+	AccountLockoutClearOutput,
 	AdminSessionListInput,
 	AdminSessionListOutput,
 	AdminSessionRevokeAllInput,
@@ -93,6 +95,7 @@ export interface AdminRpcApi {
 	admin_account_list: (input?: AdminAccountListInput) => Promise<AdminAccountListOutput>;
 	account_delete: (input: AccountDeleteInput) => Promise<AccountDeleteOutput>;
 	account_undelete: (input: AccountUndeleteInput) => Promise<AccountUndeleteOutput>;
+	account_lockout_clear: (input: AccountLockoutClearInput) => Promise<AccountLockoutClearOutput>;
 	admin_session_list: (input?: AdminSessionListInput) => Promise<AdminSessionListOutput>;
 	admin_session_revoke_all: (
 		input: AdminSessionRevokeAllInput
@@ -134,6 +137,7 @@ export interface AdminRpcAdapters {
  * | `admin_accounts.list_accounts`      | `admin_account_list`         |
  * | `admin_accounts.delete_account`     | `account_delete` (soft)      |
  * | `admin_accounts.undelete_account`   | `account_undelete`           |
+ * | `admin_accounts.clear_lockout`      | `account_lockout_clear`      |
  * | `admin_accounts.list_sessions`      | `admin_session_list`         |
  * | `admin_accounts.create_role_grant`       | `role_grant_offer_create`        |
  * | `admin_accounts.revoke_role_grant`      | `role_grant_revoke`              |
@@ -157,6 +161,7 @@ export const create_admin_rpc_adapters = (api: AdminRpcApi): AdminRpcAdapters =>
 		list_accounts: (params) => api.admin_account_list(params),
 		delete_account: (params) => api.account_delete(params),
 		undelete_account: (params) => api.account_undelete(params),
+		clear_lockout: (params) => api.account_lockout_clear(params),
 		list_sessions: (params) => api.admin_session_list(params),
 		create_role_grant: (params) => api.role_grant_offer_create(params),
 		revoke_role_grant: (params) => api.role_grant_revoke(params),

@@ -80,6 +80,7 @@ import { test_cell_gated_create_authorize } from './test_cell_gated_create_autho
 import { test_cell_grant_steward_revoke_authorize } from './test_cell_grant_steward_revoke_authorize.ts';
 import { spine_roles } from './default_spine_surface.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
+import type { RateLimiter } from '../../rate_limiter.ts';
 
 /**
  * The domain tables the spine binary's `_testing_reset` empties beside the
@@ -136,6 +137,11 @@ export interface FullSpineMountOptions {
 	 * ever reaches.
 	 */
 	readonly room_registry?: RoomRegistry;
+	/**
+	 * The login failure limiter `account_lockout_clear` clears — the one the
+	 * binary passes `create_app_server`. `null` for enumeration.
+	 */
+	readonly login_account_rate_limiter: RateLimiter | null;
 }
 
 /** The full mount's action lists, built once. */
@@ -180,7 +186,10 @@ const build_full_spine_actions = (
 		limiter: new RoomRateLimiter(DEFAULT_ROOM_RATE_LIMIT)
 	});
 	const actions: Array<RpcAction> = [
-		...create_standard_rpc_actions(deps, { roles: spine_roles }),
+		...create_standard_rpc_actions(deps, {
+			roles: spine_roles,
+			login_account_rate_limiter: options.login_account_rate_limiter
+		}),
 		...create_testing_actions(deps, {
 			daemon_token_state: options.daemon_token_state,
 			reset_state: create_reset_spine_domain_state(room_registry)
@@ -312,6 +321,7 @@ export const create_spine_live_rpc_endpoints = (): Array<RpcEndpointSpec> => [
 	{
 		path: SPINE_RPC_PATH,
 		actions: build_full_spine_rpc_actions(create_stub_app_deps(), {
+			login_account_rate_limiter: null,
 			daemon_token_state: RESOLUTION_ONLY_DAEMON_TOKEN_STATE
 		})
 	}

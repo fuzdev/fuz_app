@@ -31,7 +31,7 @@ import type { RpcAction } from '../actions/action_types.ts';
 /**
  * Options for `create_standard_rpc_actions`.
  *
- * Composes `AdminActionOptions` (`roles`),
+ * Composes `AdminActionOptions` (`roles`, `login_account_rate_limiter`),
  * `RoleGrantOfferActionOptions` (`roles`, `default_ttl_ms`, `authorize`, `reauthorize`), and
  * `AccountActionOptions` (`max_tokens`). `roles` is shared between admin
  * and role-grant-offer — the caller supplies it once and the helper threads
@@ -54,7 +54,7 @@ export interface StandardRpcActionsOptions
  */
 export const create_standard_rpc_actions = (
 	deps: RevokingActionFactoryDeps,
-	options: StandardRpcActionsOptions = {}
+	options: StandardRpcActionsOptions
 ): Array<RpcAction> => [
 	...create_admin_actions(deps, options),
 	...create_role_grant_offer_actions(deps, options),

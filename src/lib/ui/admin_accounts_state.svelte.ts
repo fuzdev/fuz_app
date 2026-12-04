@@ -28,6 +28,8 @@ import type {
 	AccountDeleteOutput,
 	AccountUndeleteInput,
 	AccountUndeleteOutput,
+	AccountLockoutClearInput,
+	AccountLockoutClearOutput,
 	AdminSessionListInput,
 	AdminSessionListOutput,
 	AdminSessionRevokeAllInput,
@@ -70,6 +72,7 @@ export interface AdminAccountsRpc {
 		params: AccountDeleteInput & { account_id: Uuid }
 	) => Promise<AccountDeleteOutput>;
 	undelete_account: (params: AccountUndeleteInput) => Promise<AccountUndeleteOutput>;
+	clear_lockout: (params: AccountLockoutClearInput) => Promise<AccountLockoutClearOutput>;
 	list_sessions: (params?: AdminSessionListInput) => Promise<AdminSessionListOutput>;
 	create_role_grant: (params: RoleGrantOfferCreateInput) => Promise<RoleGrantOfferCreateOutput>;
 	revoke_role_grant: (params: RoleGrantRevokeInput) => Promise<RoleGrantRevokeOutput>;
@@ -139,6 +142,7 @@ export class AdminAccountsState {
 	// Per-row account lifecycle slots, keyed by `account_id`.
 	readonly soft_delete = new KeyedAsyncSlot<Uuid, void>();
 	readonly undelete = new KeyedAsyncSlot<Uuid, void>();
+	readonly lockout_clear = new KeyedAsyncSlot<Uuid, void>();
 
 	accounts: Array<AdminAccountEntryJson> = $state.raw([]);
 	grantable_roles: Array<RoleName> = $state.raw([]);
@@ -198,6 +202,17 @@ export class AdminAccountsState {
 			await this.#get_rpc().undelete_account({ account_id });
 		});
 		if (this.undelete.succeeded(account_id)) await this.fetch();
+	}
+
+	/**
+	 * Clear an account's lockout — its login and password-change failure
+	 * buckets — via `account_lockout_clear` (admin-only). Keyed by
+	 * `account_id`; nothing in the listing changes, so no refetch.
+	 */
+	async submit_lockout_clear(account_id: Uuid): Promise<void> {
+		await this.lockout_clear.run(account_id, async () => {
+			await this.#get_rpc().clear_lockout({ account_id });
+		});
 	}
 
 	/**

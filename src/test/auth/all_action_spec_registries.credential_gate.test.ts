@@ -106,7 +106,7 @@ const GATED_ACTION_SPECS: Record<string, { credential_types: Array<string>; reas
  * Every mutation an api token may drive — the ungated complement.
  *
  * Two groups, and the distinction is why the list is worth keeping. The
- * `admin_*` / `invite_*` / `app_settings_update` rows exist because admin
+ * `admin_*` / `invite_*` / `app_settings_update` / `account_lockout_clear` rows exist because admin
  * scripting from CLI/bearer is legitimate operator workflow
  * (`docs/security.md` §Credential-channel gating). `role_grant_assign` /
  * `role_grant_revoke` are reviewed and left open: an operator wanting a CLI
@@ -122,6 +122,7 @@ const GATED_ACTION_SPECS: Record<string, { credential_types: Array<string>; reas
  */
 const ANY_CREDENTIAL_MUTATIONS: ReadonlyArray<string> = [
 	'account_delete',
+	'account_lockout_clear',
 	'account_undelete',
 	'admin_session_revoke_all',
 	'admin_token_revoke_all',

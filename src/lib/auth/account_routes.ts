@@ -71,7 +71,7 @@ import { query_first } from '../http/request_target.ts';
 import {
 	login_account_rate_key,
 	login_name_rate_key,
-	password_rate_key
+	password_change_rate_key
 } from './account_rate_keys.ts';
 
 /**
@@ -609,7 +609,7 @@ export const create_account_route_specs = (
 				// username don't block its owner here
 				const account_reserved = await reserve_optional(
 					login_account_rate_limiter,
-					password_rate_key(ctx.account.id),
+					password_change_rate_key(ctx.account.id),
 					{ signal: route.signal }
 				);
 				if (!account_reserved.ok) {
@@ -766,7 +766,7 @@ export const create_account_route_specs = (
 				// record on the race-loser branch below therefore accumulates
 				// rather than netting out, which is the intent.
 				if (login_account_rate_limiter) {
-					login_account_rate_limiter.reset(password_rate_key(ctx.account.id));
+					login_account_rate_limiter.reset(password_change_rate_key(ctx.account.id));
 				}
 
 				// A concurrent password change committed after the hash was read —

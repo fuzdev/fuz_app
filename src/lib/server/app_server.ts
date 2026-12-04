@@ -458,7 +458,7 @@ export interface AppServerOptions {
 	 * Accepts either an array (evaluated eagerly) or a factory
 	 * `(ctx: AppServerContext) => Array<RpcEndpointSpec>` (evaluated after the
 	 * server context is assembled). Use the factory form when action lists
-	 * depend on `ctx.deps` — e.g. `create_standard_rpc_actions(ctx.deps)`.
+	 * depend on `ctx.deps` — e.g. `create_standard_rpc_actions(ctx.deps, …)`.
 	 *
 	 * Each path must sit inside the auth middleware's scope
 	 * (`AUTH_MIDDLEWARE_PATH`, `'/api/*'`) — assembly throws otherwise, since
@@ -505,7 +505,7 @@ export interface AppServerOptions {
 	 * `(ctx: AppServerContext) => ReadonlyArray<WsEndpointSpec>`
 	 * (evaluated after the server context is assembled). Use the factory
 	 * form when action lists depend on `ctx.deps` — e.g. when spreading
-	 * `create_standard_rpc_actions(ctx.deps)` over WS.
+	 * `create_standard_rpc_actions(ctx.deps, …)` over WS.
 	 *
 	 * When non-empty, `upgrade_websocket` must be supplied (throws
 	 * otherwise). A factory returning `[]` does NOT trip the check —

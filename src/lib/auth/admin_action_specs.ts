@@ -428,6 +428,26 @@ export const AccountUndeleteOutput = object({
 });
 export type AccountUndeleteOutput = Infer<typeof AccountUndeleteOutput>;
 
+/**
+ * Input for `account_lockout_clear`, a `@fuzdev/fuz_schema` schema. A tombstoned
+ * account is a target like a live one: its buckets clear, and it still
+ * can't log in.
+ */
+export const AccountLockoutClearInput = object({
+	account_id: meta(Uuid, {
+		id_access: { kind: 'admin', gate: 'role' },
+		description: 'Account whose login and password-change failure buckets to clear.'
+	}),
+	acting: ActingActor
+});
+export type AccountLockoutClearInput = Infer<typeof AccountLockoutClearInput>;
+
+/** Output for `account_lockout_clear`, a `@fuzdev/fuz_schema` schema. */
+export const AccountLockoutClearOutput = object({
+	ok: literal(true)
+});
+export type AccountLockoutClearOutput = Infer<typeof AccountLockoutClearOutput>;
+
 // -- Action specs -----------------------------------------------------------
 
 /**
@@ -651,6 +671,27 @@ export const account_undelete_action_spec = {
 	rate_limit: 'account'
 } satisfies RequestResponseActionSpec;
 
+/**
+ * Clear an account's lockout: its login and password-change failure buckets
+ * (`auth/account_rate_keys.ts`), once the audit row commits. Admin-only —
+ * a locked-out owner has no credential to call it with. The per-IP buckets,
+ * a missed login's identifier buckets and the login success budget stay.
+ * Clears the buckets of this process only.
+ */
+export const account_lockout_clear_action_spec = {
+	method: 'account_lockout_clear',
+	kind: 'request_response',
+	initiator: 'frontend',
+	auth: { account: 'required', actor: 'required', roles: [ROLE_ADMIN] },
+	side_effects: true,
+	input: AccountLockoutClearInput,
+	output: AccountLockoutClearOutput,
+	async: true,
+	description:
+		"Clear an account's login and password-change failure buckets, ending a lockout. Admin-only.",
+	rate_limit: 'account'
+} satisfies RequestResponseActionSpec;
+
 export const app_settings_get_action_spec = {
 	method: 'app_settings_get',
 	kind: 'request_response',
@@ -695,6 +736,7 @@ export const all_admin_action_specs: Array<RequestResponseActionSpec> = [
 	account_delete_action_spec,
 	account_purge_action_spec,
 	account_undelete_action_spec,
+	account_lockout_clear_action_spec,
 	app_settings_get_action_spec,
 	app_settings_update_action_spec
 ];

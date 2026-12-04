@@ -211,6 +211,7 @@
 						{/if}
 					{:else}
 						{@const delete_error = admin_accounts.soft_delete.error(row.account.id)}
+						{@const lockout_clear_error = admin_accounts.lockout_clear.error(row.account.id)}
 						<ConfirmButton
 							onconfirm={() => admin_accounts.submit_delete(row.account.id)}
 							title="soft-delete @{row.account.username}"
@@ -230,6 +231,20 @@
 						</ConfirmButton>
 						{#if delete_error}
 							<span class="color_c_50 font_size_sm">{delete_error}</span>
+						{/if}
+						<button
+							type="button"
+							class="sized_sm"
+							title="clear the failed-login lockout of @{row.account.username}"
+							disabled={admin_accounts.lockout_clear.loading(row.account.id)}
+							onclick={() => admin_accounts.submit_lockout_clear(row.account.id)}
+						>
+							{admin_accounts.lockout_clear.succeeded(row.account.id)
+								? 'lockout cleared'
+								: 'clear lockout'}
+						</button>
+						{#if lockout_clear_error}
+							<span class="color_c_50 font_size_sm">{lockout_clear_error}</span>
 						{/if}
 					{/if}
 				{/if}

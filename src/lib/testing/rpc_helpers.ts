@@ -35,7 +35,7 @@ import { TEST_ORIGIN } from './test_origin.ts';
  * a factory that takes an `AppServerContext` and returns endpoint specs. The
  * factory form is required when action handlers must close over the
  * per-test `ctx.deps` (e.g. the canonical
- * `create_standard_rpc_actions(ctx.deps)` pattern). `create_app_server`
+ * `create_standard_rpc_actions(ctx.deps, …)` pattern). `create_app_server`
  * resolves either shape natively; test helpers
  * forward the raw value to the top-level `rpc_endpoints` slot on
  * `CreateTestAppOptions` for live dispatch.

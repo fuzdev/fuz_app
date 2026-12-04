@@ -35,7 +35,7 @@ const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
 
 // mounted as an RPC endpoint so the schema-level checks read the admin actions
 const rpc_endpoints = (ctx: AppServerContext): Array<RpcEndpointSpec> => [
-	{ path: RPC_PATH, actions: create_admin_actions(ctx.deps) }
+	{ path: RPC_PATH, actions: create_admin_actions(ctx.deps, { login_account_rate_limiter: null }) }
 ];
 
 describe_data_exposure_tests(

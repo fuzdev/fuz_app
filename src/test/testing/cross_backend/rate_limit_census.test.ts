@@ -34,6 +34,7 @@ import { all_room_action_specs } from '#lib/actions/room_action_specs.ts';
 /** The live manifest of the spine's full mount, as `_testing_action_manifest` answers it. */
 const spine_manifest = async (): Promise<ActionManifest> => {
 	const actions = build_full_spine_rpc_actions(create_stub_app_deps(), {
+		login_account_rate_limiter: null,
 		daemon_token_state: {
 			current_token: 'stub',
 			previous_token: null,

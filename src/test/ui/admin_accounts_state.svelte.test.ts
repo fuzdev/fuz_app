@@ -36,6 +36,7 @@ const make_rpc = (overrides: Partial<AdminAccountsRpc> = {}): AdminAccountsRpc =
 	list_accounts: vi.fn().mockResolvedValue(empty_listing),
 	delete_account: vi.fn().mockResolvedValue({ ok: true, deleted: true }),
 	undelete_account: vi.fn().mockResolvedValue({ ok: true, undeleted: true }),
+	clear_lockout: vi.fn().mockResolvedValue({ ok: true }),
 	list_sessions: vi.fn().mockResolvedValue({ sessions: [] }),
 	create_role_grant: vi.fn().mockResolvedValue({ offer: make_offer() }),
 	revoke_role_grant: vi.fn().mockResolvedValue({ ok: true, revoked: true }),
@@ -357,6 +358,19 @@ describe('AdminAccountsState account lifecycle', () => {
 		assert.deepStrictEqual(undelete_account.mock.calls[0], [{ account_id: acct_1 }]);
 		assert.ok(state.undelete.succeeded(acct_1));
 		assert.strictEqual(list.mock.calls.length, 1);
+	});
+
+	test('submit_lockout_clear calls account_lockout_clear without refetching', async () => {
+		const list = vi.fn().mockResolvedValue(empty_listing);
+		const clear_lockout = vi.fn().mockResolvedValue({ ok: true });
+		const rpc = make_rpc({ list_accounts: list, clear_lockout });
+		const state = new AdminAccountsState({ get_rpc: () => rpc });
+
+		await state.submit_lockout_clear(acct_1);
+
+		assert.deepStrictEqual(clear_lockout.mock.calls[0], [{ account_id: acct_1 }]);
+		assert.ok(state.lockout_clear.succeeded(acct_1));
+		assert.strictEqual(list.mock.calls.length, 0);
 	});
 
 	test('set_show_deleted threads include_deleted into the listing and refetches', async () => {

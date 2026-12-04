@@ -76,7 +76,10 @@ const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
 		action_mutation_rate_limiter: null,
 		action_method_rate_limiters: new Map(),
 		path: RPC_PATH,
-		actions: [...create_admin_actions(ctx.deps), ...create_account_actions(ctx.deps)],
+		actions: [
+			...create_admin_actions(ctx.deps, { login_account_rate_limiter: null }),
+			...create_account_actions(ctx.deps)
+		],
 		log: ctx.deps.log
 	})
 ];
@@ -1315,7 +1318,10 @@ describe_db('invite + signup integration', (get_db) => {
 				action_mutation_rate_limiter: null,
 				action_method_rate_limiters: new Map(),
 				path: RPC_PATH,
-				actions: [...create_admin_actions(ctx.deps), ...create_account_actions(ctx.deps)],
+				actions: [
+					...create_admin_actions(ctx.deps, { login_account_rate_limiter: null }),
+					...create_account_actions(ctx.deps)
+				],
 				log: ctx.deps.log
 			})
 		];

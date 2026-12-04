@@ -70,7 +70,10 @@ export const create_notification_app_options = (
 		return [];
 	},
 	rpc_endpoints: (ctx) => [
-		{ path: NOTIFICATION_TEST_RPC_PATH, actions: create_standard_rpc_actions(ctx.deps) }
+		{
+			path: NOTIFICATION_TEST_RPC_PATH,
+			actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null })
+		}
 	]
 });
 

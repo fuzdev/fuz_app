@@ -44,7 +44,10 @@ export const cell_parity_rpc_endpoints = (ctx: AppServerContext): Array<RpcEndpo
 			// `spine_roles` carries the `cell_editor` app role so the
 			// role-shaped-grant parity suite's role-validity gate admits it and
 			// rejects unregistered roles — matching the spine binary + Rust stub.
-			...create_standard_rpc_actions(ctx.deps, { roles: spine_roles }),
+			...create_standard_rpc_actions(ctx.deps, {
+				login_account_rate_limiter: null,
+				roles: spine_roles
+			}),
 			...create_all_cell_actions(ctx.deps, { roles: spine_roles }),
 			// `_testing_drain_effects` so the shared suite can call the audit
 			// barrier in-process too — over the tracked emitter below

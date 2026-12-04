@@ -208,6 +208,7 @@ describe('the transport key', () => {
 
 	test("the spine's full mount lists the room verbs as WebSocket-only, and nothing else", async () => {
 		const actions = build_full_spine_rpc_actions(create_stub_app_deps(), {
+			login_account_rate_limiter: null,
 			daemon_token_state: {
 				current_token: 'stub',
 				previous_token: null,

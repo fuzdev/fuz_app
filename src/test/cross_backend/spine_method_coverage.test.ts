@@ -23,6 +23,7 @@ const stub_daemon_token_state: DaemonTokenState = {
 describe('spine method coverage', () => {
 	test('the live RPC mount reconciles with the coverage manifest', () => {
 		const live_methods = build_full_spine_rpc_actions(create_stub_app_deps(), {
+			login_account_rate_limiter: null,
 			daemon_token_state: stub_daemon_token_state
 		}).map((action) => action.spec.method);
 
