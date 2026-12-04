@@ -70,7 +70,12 @@ describe_db('role_grant_offer_queries.list', (get_db) => {
 			role: 'classroom_student',
 			scope_id: create_uuid()
 		});
-		await query_role_grant_offer_decline(deps, declinable.id, recipient.account_id, null);
+		await query_role_grant_offer_decline(deps, {
+			offer_id: declinable.id,
+			to_account_id: recipient.account_id,
+			actor_id: recipient.actor_id,
+			reason: null
+		});
 
 		// retracted — terminal
 		const retractable = await create_pending_offer(db, grantor, recipient, {

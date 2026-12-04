@@ -307,12 +307,12 @@ describe_db('role_grant_offer_queries.supersede', (get_db) => {
 			scope_id: classroom
 		});
 
-		const declined = await query_role_grant_offer_decline(
-			deps,
-			offer_a.id,
-			recipient.account_id,
-			null
-		);
+		const declined = await query_role_grant_offer_decline(deps, {
+			offer_id: offer_a.id,
+			to_account_id: recipient.account_id,
+			actor_id: recipient.actor_id,
+			reason: null
+		});
 		assert.ok(declined?.declined_at);
 
 		// B is still pending.
@@ -386,7 +386,12 @@ describe_db('role_grant_offer_queries.supersede', (get_db) => {
 		// Decline on B must throw already_terminal — exercises the superseded_at
 		// branch in resolve_terminal_or_missing.
 		const decline_err = await assert_rejects(() =>
-			query_role_grant_offer_decline(deps, offer_b.id, recipient.account_id, null)
+			query_role_grant_offer_decline(deps, {
+				offer_id: offer_b.id,
+				to_account_id: recipient.account_id,
+				actor_id: recipient.actor_id,
+				reason: null
+			})
 		);
 		assert.ok(decline_err instanceof RoleGrantOfferAlreadyTerminalError);
 
@@ -536,7 +541,12 @@ describe_db('role_grant_offer_queries.supersede', (get_db) => {
 			expires_at: future(hour)
 		});
 		const declined = await create_pending_offer(db, grantor_b, recipient, { role: 'student' });
-		await query_role_grant_offer_decline(deps, declined.id, recipient.account_id, null);
+		await query_role_grant_offer_decline(deps, {
+			offer_id: declined.id,
+			to_account_id: recipient.account_id,
+			actor_id: recipient.actor_id,
+			reason: null
+		});
 		const control = await create_pending_offer(db, grantor_a, bystander, { role: 'teacher' });
 
 		const superseded = await query_role_grant_offer_supersede_incoming(deps, recipient.account_id);

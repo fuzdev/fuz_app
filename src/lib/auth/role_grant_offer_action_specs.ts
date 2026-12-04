@@ -73,7 +73,7 @@ export const ERROR_ROLE_GRANT_OFFER_ROLE_NOT_GRANTABLE =
 	'role_grant_offer_role_not_grantable' as const;
 /** Error reason — caller is not authorized to offer this role (default policy: caller lacks the role; consumer `authorize` callback may add further policy). */
 export const ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED = 'role_grant_offer_not_authorized' as const;
-/** Error reason — actor-targeted offer was accepted by an actor other than `to_actor_id`. */
+/** Error reason — actor-targeted offer was accepted or declined by an actor other than `to_actor_id`. */
 export const ERROR_ROLE_GRANT_OFFER_ACTOR_MISMATCH = 'role_grant_offer_actor_mismatch' as const;
 /** Error reason — `role_grant_offer_create` was called with a `to_actor_id` that does not belong to `to_account_id`. */
 export const ERROR_ROLE_GRANT_OFFER_ACTOR_ACCOUNT_MISMATCH =
@@ -464,7 +464,11 @@ export const role_grant_offer_decline_action_spec = {
 	output: RoleGrantOfferDeclineOutput,
 	async: true,
 	description: 'Decline an offer. Recipient-only.',
-	error_reasons: [ERROR_ROLE_GRANT_OFFER_NOT_FOUND, ERROR_ROLE_GRANT_OFFER_TERMINAL],
+	error_reasons: [
+		ERROR_ROLE_GRANT_OFFER_NOT_FOUND,
+		ERROR_ROLE_GRANT_OFFER_TERMINAL,
+		ERROR_ROLE_GRANT_OFFER_ACTOR_MISMATCH
+	],
 	rate_limit: 'account'
 } satisfies RequestResponseActionSpec;
 

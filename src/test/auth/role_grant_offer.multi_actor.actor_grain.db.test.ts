@@ -25,8 +25,10 @@ import {
 import {
 	query_accept_offer,
 	query_role_grant_offer_create,
+	query_role_grant_offer_decline,
 	RoleGrantOfferActorAccountMismatchError,
-	RoleGrantOfferActorMismatchError
+	RoleGrantOfferActorMismatchError,
+	RoleGrantOfferAlreadyTerminalError
 } from '#lib/auth/role_grant_offer_queries.ts';
 import type { AuditLogEvent } from '#lib/auth/audit_log_schema.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
@@ -39,6 +41,7 @@ import {
 } from './role_grant_offer_test_helpers.ts';
 import { create_multi_actor_helpers } from './role_grant_offer.multi_actor.fixtures.ts';
 import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts';
+import { select_role_grant_offer } from './auth_test_queries.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -100,6 +103,67 @@ describe_db('role_grant_offer.multi_actor — actor_grain', (get_db) => {
 				)
 			);
 			assert.strictEqual(accepted.role_grant.actor_id, recipient.actor.id);
+		});
+
+		test('only the named actor may decline; a sibling is refused and the offer stays pending', async () => {
+			const test_app = await create_test_app({
+				session_cookie_name,
+				create_route_specs,
+				db: get_db()
+			});
+			const recipient = await test_app.create_account({ username: 'multi_actor_decline' });
+			const second_actor_id = await add_second_actor(recipient.account.id, 'decline_sibling');
+
+			const create_res = await rpc_call_for_spec({
+				app: test_app.app,
+				path: RPC_PATH,
+				spec: role_grant_offer_create_action_spec,
+				params: {
+					to_account_id: recipient.account.id,
+					to_actor_id: recipient.actor.id,
+					role: ROLE_ADMIN
+				},
+				headers: test_app.create_session_headers()
+			});
+			assert.ok(create_res.ok);
+			const offer_id = create_res.result.offer.id;
+			const deps = { db: get_db() };
+
+			const wrong_err = await assert_rejects(() =>
+				query_role_grant_offer_decline(deps, {
+					offer_id,
+					to_account_id: recipient.account.id,
+					actor_id: second_actor_id,
+					reason: null
+				})
+			);
+			assert.ok(wrong_err instanceof RoleGrantOfferActorMismatchError);
+			const after_refusal = await select_role_grant_offer(deps, offer_id);
+			assert.ok(after_refusal);
+			assert.strictEqual(
+				after_refusal.declined_at,
+				null,
+				'the refused decline left the offer pending'
+			);
+
+			const declined = await query_role_grant_offer_decline(deps, {
+				offer_id,
+				to_account_id: recipient.account.id,
+				actor_id: recipient.actor.id,
+				reason: null
+			});
+			assert.ok(declined?.declined_at);
+
+			// terminal answers before mismatch, as on accept
+			const terminal_err = await assert_rejects(() =>
+				query_role_grant_offer_decline(deps, {
+					offer_id,
+					to_account_id: recipient.account.id,
+					actor_id: second_actor_id,
+					reason: null
+				})
+			);
+			assert.ok(terminal_err instanceof RoleGrantOfferAlreadyTerminalError);
 		});
 
 		test('action-level accept succeeds when the caller passes acting: actor_b', async () => {

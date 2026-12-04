@@ -105,10 +105,10 @@ export class RoleGrantOfferSelfTargetError extends Error {
 }
 
 /**
- * Error thrown when an actor-targeted offer is being accepted by an actor
- * other than `offer.to_actor_id`. Distinct from `RoleGrantOfferNotFoundError`
+ * Error thrown when an actor-targeted offer is being accepted or declined by
+ * an actor other than `offer.to_actor_id`. Distinct from `RoleGrantOfferNotFoundError`
  * (the IDOR mask): once an offer has been resolved to the recipient account,
- * a wrong-actor accept on a same-account actor is a contract violation, not
+ * a wrong-actor accept or decline on a same-account actor is a contract violation, not
  * a privacy boundary — surface a specific error so the client UI can
  * distinguish "this offer isn't for you" from "no such offer".
  */
@@ -409,13 +409,27 @@ export interface DeclinedOffer extends RoleGrantOffer {
 	from_account_id: Uuid;
 }
 
+/** Input to `query_role_grant_offer_decline`. */
+export interface DeclineOfferInput {
+	offer_id: Uuid;
+	/** Account of the declining recipient — the IDOR guard. */
+	to_account_id: Uuid;
+	/**
+	 * The declining actor. An actor-targeted offer (`to_actor_id` set) is
+	 * declined only by that actor, as only that actor may accept it; an
+	 * account-grain offer by any actor on `to_account_id`.
+	 */
+	actor_id: Uuid;
+	reason: string | null;
+}
+
 /**
  * Mark an offer declined.
  *
  * Guarded by `to_account_id` (IDOR). Returns `null` if the offer does not
- * exist or belongs to a different account. Throws
- * `RoleGrantOfferAlreadyTerminalError` if the offer exists for the caller but
- * is already in a terminal state.
+ * exist or belongs to a different account. An actor-targeted offer declined
+ * by another actor on the account is refused as accept refuses it, with the
+ * offer left pending; a terminal one answers terminal before the mismatch.
  *
  * Returns the declined offer with the grantor's `from_account_id` joined
  * in via CTE — the decline audit envelope populates **both**
@@ -425,28 +439,32 @@ export interface DeclinedOffer extends RoleGrantOffer {
  *
  * @mutates `role_grant_offer` row - sets `declined_at` and `decline_reason`
  * @throws RoleGrantOfferAlreadyTerminalError if the offer is already accepted, declined, retracted, or superseded
+ * @throws RoleGrantOfferActorMismatchError if the offer is pending and targeted to a different actor
  */
 export const query_role_grant_offer_decline = async (
 	deps: QueryDeps,
-	offer_id: string,
-	to_account_id: string,
-	reason: string | null
+	input: DeclineOfferInput
 ): Promise<DeclinedOffer | null> => {
+	const { offer_id, to_account_id, actor_id, reason } = input;
 	const updated = await deps.db.query_one<DeclinedOffer>(
 		`WITH updated AS (
 			UPDATE role_grant_offer
 			SET declined_at = NOW(), decline_reason = $3
 			WHERE id = $1
 			  AND to_account_id = $2
+			  AND (to_actor_id IS NULL OR to_actor_id = $4)
 			  AND ${offer_pending_predicate('')}
 			-- raw columns; the outer grantor select formats them
 			RETURNING ${columns_sql(ROLE_GRANT_OFFER_COLUMNS)}
 		)
 		${ROLE_GRANT_OFFER_WITH_GRANTOR_SELECT}`,
-		[offer_id, to_account_id, reason ?? null]
+		[offer_id, to_account_id, reason, actor_id]
 	);
 	if (updated) return updated;
-	return resolve_terminal_or_missing(deps, offer_id, { to_account_id });
+	return resolve_terminal_or_missing(deps, offer_id, {
+		to_account_id,
+		recipient_actor_id: actor_id
+	});
 };
 
 /**
@@ -478,11 +496,15 @@ export const query_role_grant_offer_retract = async (
 	return resolve_terminal_or_missing(deps, offer_id, { from_actor_id });
 };
 
-/** Helper: distinguish "not found / different owner" from "already terminal". */
+/**
+ * Helper: distinguish "not found / different owner" from "already terminal", and,
+ * given `recipient_actor_id`, a pending offer targeted to another actor
+ * (`RoleGrantOfferActorMismatchError`). Twin of the Rust `classify_missed_transition`.
+ */
 const resolve_terminal_or_missing = async (
 	deps: QueryDeps,
 	offer_id: string,
-	scope: { to_account_id?: string; from_actor_id?: string }
+	scope: { to_account_id?: string; from_actor_id?: string; recipient_actor_id?: string }
 ): Promise<null> => {
 	const conditions: Array<string> = ['id = $1'];
 	const params: Array<unknown> = [offer_id];
@@ -502,6 +524,14 @@ const resolve_terminal_or_missing = async (
 	if (!row) return null;
 	if (row.accepted_at || row.declined_at || row.retracted_at || row.superseded_at) {
 		throw new RoleGrantOfferAlreadyTerminalError(offer_id);
+	}
+	// a pending offer the recipient account owns, targeted to another of its actors
+	if (
+		scope.recipient_actor_id &&
+		row.to_actor_id !== null &&
+		row.to_actor_id !== scope.recipient_actor_id
+	) {
+		throw new RoleGrantOfferActorMismatchError(offer_id);
 	}
 	return null;
 };

@@ -1621,8 +1621,9 @@ on the **caller's own account** but is targeted to a _different actor_ (a siblin
 persona) is refused with **403** `role_grant_offer_actor_mismatch`, not masked to
 404 — every actor in that distinction belongs to the one account already
 authenticated, so the 403 leaks nothing across a trust boundary, and masking it
-would only obscure a legitimate "not yours to accept, pick the right persona"
-signal. The cross-account lookup (an offer on another account) stays 404. Both
+would only obscure a legitimate "not yours to decide, pick the right persona"
+signal. Decline answers the same: an actor-targeted offer is its target's to
+decline as to accept. The cross-account lookup (an offer on another account) stays 404. Both
 arms hold identically on the TS and Rust spines
 (`describe_role_grant_offer_enumeration_cross_tests`).
 

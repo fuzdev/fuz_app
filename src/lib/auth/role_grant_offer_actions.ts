@@ -19,7 +19,9 @@
  *   refused with `role_grant_builtin_scoped`) and offered only by a global
  *   admin, both decided before the callback runs.
  * - `role_grant_offer_accept` / `role_grant_offer_decline` — keyed to the caller's
- *   account; `query_*` helpers enforce the IDOR guard. Accept also refuses a
+ *   account; `query_*` helpers enforce the IDOR guard, and an actor-targeted
+ *   offer answers only its target actor (403 `role_grant_offer_actor_mismatch`
+ *   to a sibling actor, the offer left pending). Accept also refuses a
  *   builtin-role offer that must not mint (`keeper`, or scoped) and an offer
  *   whose grantor can no longer confer it — the grantor's current grants
  *   re-checked through `reauthorize` (`create_offer_grantor_check`) —
@@ -748,15 +750,20 @@ export const create_role_grant_offer_actions = (
 		const auth = ctx.auth;
 		let declined;
 		try {
-			declined = await query_role_grant_offer_decline(
-				ctx,
-				input.offer_id,
-				auth.account.id,
-				input.reason ?? null
-			);
+			declined = await query_role_grant_offer_decline(ctx, {
+				offer_id: input.offer_id,
+				to_account_id: auth.account.id,
+				actor_id: auth.actor.id,
+				reason: input.reason ?? null
+			});
 		} catch (err) {
 			if (err instanceof RoleGrantOfferAlreadyTerminalError) {
 				throw jsonrpc_errors.invalid_request({ reason: ERROR_ROLE_GRANT_OFFER_TERMINAL });
+			}
+			if (err instanceof RoleGrantOfferActorMismatchError) {
+				throw jsonrpc_errors.forbidden('offer is targeted to a different actor', {
+					reason: ERROR_ROLE_GRANT_OFFER_ACTOR_MISMATCH
+				});
 			}
 			throw err;
 		}

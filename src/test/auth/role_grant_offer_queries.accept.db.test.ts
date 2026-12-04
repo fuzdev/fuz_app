@@ -159,7 +159,12 @@ describe_db('role_grant_offer_queries.accept', (get_db) => {
 		const recipient = await make_account(db, 'recipient_terminal');
 
 		const declined = await create_pending_offer(db, grantor, recipient);
-		await query_role_grant_offer_decline(deps, declined.id, recipient.account_id, null);
+		await query_role_grant_offer_decline(deps, {
+			offer_id: declined.id,
+			to_account_id: recipient.account_id,
+			actor_id: recipient.actor_id,
+			reason: null
+		});
 
 		const err = await assert_rejects(() =>
 			query_accept_offer(

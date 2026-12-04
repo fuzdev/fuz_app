@@ -2,7 +2,9 @@ import '../assert_dev_env.ts';
 
 /**
  * Cross-backend parity suite for the **role_grant_offer_accept enumeration
- * boundary** — the deliberate 403-vs-404 split on the accept path.
+ * boundary** — the deliberate 403-vs-404 split on the accept path, and the
+ * same 403 on the decline path: an actor-targeted offer is the target actor's
+ * to decline as to accept.
  *
  * `role_grant_offer_accept` distinguishes two denials, and the distinction is a
  * conscious decision (not an accident to mask away):
@@ -23,16 +25,16 @@ import '../assert_dev_env.ts';
  *   case to 404, or under-masked the cross-account case to 403, is the
  *   regression this suite catches).
  *
- * The actor-mismatch arm only fires for an *actor-targeted* offer accepted by a
- * sibling actor, so the suite needs a multi-actor recipient. The keeper is the
+ * The actor-mismatch arm only fires for an *actor-targeted* offer accepted or
+ * declined by a sibling actor, so the suite needs a multi-actor recipient. The keeper is the
  * only fixture account that can be seeded multi-actor (`extra_actors`), and an
  * account can't offer to itself — so the grantor is a separate admin account and
  * the recipient is the keeper (actor A = `fixture.actor` is the offer target;
  * actor B = `fixture.extra_actors[0]` is the rejected sibling).
  *
- * Multi-step (create → accept) and using the `acting` selector, so this is an
- * imperative suite (not a `conformance_table` row). The accept verb is on every
- * spine's standard RPC surface, so the suite is ungated. Cross-process only: the
+ * Multi-step (create → accept or decline) and using the `acting` selector, so
+ * this is an imperative suite (not a `conformance_table` row). Both verbs are on
+ * every spine's standard RPC surface, so the suite is ungated. Cross-process only: the
  * sibling-actor / actor-targeted-offer setup is a wire flow. Cited property:
  * `docs/security.md` §"Authorization" (the 404-over-403 mask is scoped to
  * cross-principal leaks; an intra-account sibling-actor offer stays a 403
@@ -100,7 +102,7 @@ export const describe_role_grant_offer_enumeration_cross_tests = (
 	): Promise<RpcCallResult> =>
 		rpc_call({ app: transport, path: rpc_path, method, params, headers });
 
-	describe('role_grant_offer accept enumeration (403 vs 404)', () => {
+	describe('role_grant_offer accept and decline enumeration (403 vs 404)', () => {
 		test('actor-targeted offer: sibling-actor accept → 403 actor_mismatch; targeted actor accepts the SAME offer → 200', async () => {
 			const fixture = await setup_test();
 			const sibling = fixture.extra_actors[0];
@@ -168,6 +170,57 @@ export const describe_role_grant_offer_enumeration_cross_tests = (
 			assert.ok(
 				target_accept.ok && target_accept.status === 200,
 				`targeted-actor accept of the same offer must succeed: ${JSON.stringify(target_accept)}`
+			);
+		});
+
+		test('actor-targeted offer: sibling-actor decline → 403 actor_mismatch, the offer stays acceptable by its target', async () => {
+			const fixture = await setup_test();
+			const sibling = fixture.extra_actors[0];
+			assert.ok(
+				sibling,
+				'suite requires the keeper seeded with an extra actor — pass extra_actors in the entrypoint'
+			);
+			const target_actor = fixture.actor;
+			const grantor = fixture.extra_accounts[OFFER_GRANTOR_USERNAME];
+			assert.ok(
+				grantor,
+				`suite requires an admin grantor seeded via extra_accounts['${OFFER_GRANTOR_USERNAME}']`
+			);
+
+			const created = await rpc(
+				fixture.fresh_transport(),
+				'role_grant_offer_create',
+				{ to_account_id: fixture.account.id, to_actor_id: target_actor.id, role: ROLE_ADMIN },
+				grantor.create_session_headers()
+			);
+			assert.ok(created.ok, `offer create must succeed: ${JSON.stringify(created)}`);
+			const offer_id = (created.result as { offer: { id: string } }).offer.id;
+
+			// Sibling actor B declines A's offer → 403, as its accept is refused:
+			// a decline is a decision only the target may make.
+			const sibling_decline = await rpc(
+				fixture.transport,
+				'role_grant_offer_decline',
+				{ offer_id, acting: sibling.id },
+				fixture.create_session_headers()
+			);
+			assert.strictEqual(sibling_decline.status, 403, 'sibling-actor decline must be 403');
+			assert.strictEqual(
+				reason_of(sibling_decline),
+				ERROR_ROLE_GRANT_OFFER_ACTOR_MISMATCH,
+				'sibling-actor decline must carry the actor_mismatch reason (not a 404 mask)'
+			);
+
+			// The refusal left the offer pending: its target still accepts it.
+			const target_accept = await rpc(
+				fixture.transport,
+				'role_grant_offer_accept',
+				{ offer_id, acting: target_actor.id },
+				fixture.create_session_headers()
+			);
+			assert.ok(
+				target_accept.ok && target_accept.status === 200,
+				`targeted-actor accept after the refused decline must succeed: ${JSON.stringify(target_accept)}`
 			);
 		});
 

@@ -618,7 +618,8 @@ export const query_cell_list = async (
 		...cell_viewer_params(params.viewer),
 		params.limit ?? null,
 		params.offset ?? 0,
-		params.ids && params.ids.length > 0 ? params.ids : null,
+		// an empty list names no cell (matches nothing), as on the Rust spine
+		params.ids ?? null,
 		params.visibility ?? null,
 		params.root_id ?? null,
 		params.moderation ?? null
@@ -742,7 +743,8 @@ export interface CellListParams {
 	 * passing ids they can't view simply get fewer rows back. Order of
 	 * the returned rows follows `order_by` / `order_direction`, not the
 	 * input list — callers that need positional output (e.g. preserving
-	 * a collection's `items[]` order) should re-index client-side.
+	 * a collection's `items[]` order) should re-index client-side. An
+	 * empty list matches nothing.
 	 */
 	ids?: Array<Uuid>;
 	/**

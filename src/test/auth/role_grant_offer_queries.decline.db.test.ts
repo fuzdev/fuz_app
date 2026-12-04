@@ -25,12 +25,12 @@ describe_db('role_grant_offer_queries.decline', (get_db) => {
 		const grantor = await make_account(db, 'grantor_decline');
 		const recipient = await make_account(db, 'recipient_decline');
 		const offer = await create_pending_offer(db, grantor, recipient);
-		const declined = await query_role_grant_offer_decline(
-			deps,
-			offer.id,
-			recipient.account_id,
-			'no thanks'
-		);
+		const declined = await query_role_grant_offer_decline(deps, {
+			offer_id: offer.id,
+			to_account_id: recipient.account_id,
+			actor_id: recipient.actor_id,
+			reason: 'no thanks'
+		});
 		assert.ok(declined);
 		assert.ok(declined.declined_at);
 		assert.ok(new Date(declined.declined_at).getTime() > 0);
@@ -48,9 +48,19 @@ describe_db('role_grant_offer_queries.decline', (get_db) => {
 		const grantor = await make_account(db, 'grantor_decline_terminal');
 		const recipient = await make_account(db, 'recipient_decline_terminal');
 		const offer = await create_pending_offer(db, grantor, recipient);
-		await query_role_grant_offer_decline(deps, offer.id, recipient.account_id, null);
+		await query_role_grant_offer_decline(deps, {
+			offer_id: offer.id,
+			to_account_id: recipient.account_id,
+			actor_id: recipient.actor_id,
+			reason: null
+		});
 		const err = await assert_rejects(() =>
-			query_role_grant_offer_decline(deps, offer.id, recipient.account_id, null)
+			query_role_grant_offer_decline(deps, {
+				offer_id: offer.id,
+				to_account_id: recipient.account_id,
+				actor_id: recipient.actor_id,
+				reason: null
+			})
 		);
 		assert.ok(err instanceof RoleGrantOfferAlreadyTerminalError);
 	});
@@ -62,7 +72,12 @@ describe_db('role_grant_offer_queries.decline', (get_db) => {
 		const recipient = await make_account(db, 'recipient_idor');
 		const attacker = await make_account(db, 'attacker_idor');
 		const offer = await create_pending_offer(db, grantor, recipient);
-		const result = await query_role_grant_offer_decline(deps, offer.id, attacker.account_id, null);
+		const result = await query_role_grant_offer_decline(deps, {
+			offer_id: offer.id,
+			to_account_id: attacker.account_id,
+			actor_id: attacker.actor_id,
+			reason: null
+		});
 		assert.strictEqual(result, null);
 	});
 });

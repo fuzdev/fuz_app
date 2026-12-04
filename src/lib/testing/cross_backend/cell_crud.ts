@@ -327,6 +327,38 @@ export const describe_cell_crud_cross_tests = (
 
 		test_if(
 			capabilities.cell_crud,
+			'cell_list {ids: []} matches no cell, not every visible one',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_empty_ids_owner' });
+				const headers = owner.create_session_headers();
+				const t = fixture.fresh_transport();
+				const cell = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_create', { kind: 'note', data: {} }, headers),
+					CellCreateOutput
+				).cell;
+
+				// control: the cell is visible to its owner unfiltered
+				const all = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_list', {}, headers),
+					CellListOutput
+				);
+				assert.ok(
+					all.cells.some((c) => c.id === cell.id),
+					'the owner must see the cell unfiltered'
+				);
+
+				// an empty id list names no cell: an empty page, never the unfiltered one
+				const none = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_list', { ids: [] }, headers),
+					CellListOutput
+				);
+				assert.deepStrictEqual(none.cells, [], '`ids: []` must match nothing');
+			}
+		);
+
+		test_if(
+			capabilities.cell_crud,
 			'non-owner edit/read/delete of a private cell → 404 (IDOR mask)',
 			async () => {
 				const fixture = await setup_test();

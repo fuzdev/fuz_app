@@ -507,7 +507,8 @@ export type CellDeleteOutput = Infer<typeof CellDeleteOutput>;
  * `ids` is the batch-read filter — pass a list of cell ids to fetch them
  * in one round-trip (avoids N+1 when rendering a collection's `items[]`).
  * The visibility predicate still runs, so callers passing ids they can't
- * view simply get fewer rows back. Capped at `CELL_LIST_LIMIT_MAX`.
+ * view simply get fewer rows back. Capped at `CELL_LIST_LIMIT_MAX`. An
+ * empty list names no cell, so it matches nothing.
  *
  * `shared_with: 'me'` narrows to cells that admit the caller via a
  * `cell_grant` row (actor-shaped or role-shaped principal) AND that
