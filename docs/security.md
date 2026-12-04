@@ -324,10 +324,11 @@ legitimate operator.
   on `create_app_server`, required — `{every_ms, audit_retention}` in production) deletes
   expired session rows and closes any connection still open on them; see
   [Connection Admission](#connection-admission), "What remains"
-- **Session limits**: Per-account cap (default 5, configurable). Oldest session
-  evicted on login when limit is reached, and the connections it opened are
-  closed once the login commits. Logins of one account take turns on the
-  account row, so concurrent logins never overshoot the cap (§Row Locks)
+- **Session limits**: Per-account cap (default 5, configurable). A login at
+  the cap evicts the oldest other sessions, never the one it mints, and the
+  connections they opened are closed once the login commits. Logins of one
+  account take turns on the account row, so concurrent logins never overshoot
+  the cap (§Row Locks)
 - **Password change**: Revokes all sessions and API tokens — every session
   of the account, not only the one the change was made on — and clears the
   session cookie, so a compromised credential does not persist after
@@ -403,10 +404,10 @@ accepted spelling, on both spines.
   errors without leaking token-specific information (`invalid_token`,
   `account_not_found`). The bearer middleware has no hard-fail at all — it
   never returns a status of its own
-- **Token limits**: Per-account cap (default 10, configurable). Oldest token
-  evicted on creation when limit is reached, and the connections it opened
-  are closed once the creation commits. Token creations take turns with each
-  other and with logins (§Row Locks)
+- **Token limits**: Per-account cap (default 10, configurable). A creation at
+  the cap evicts the oldest other tokens, never the one it mints, and the
+  connections they opened are closed once the creation commits. Token
+  creations take turns with each other and with logins (§Row Locks)
 
 ### Token scoping
 

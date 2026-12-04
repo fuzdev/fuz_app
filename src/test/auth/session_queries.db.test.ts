@@ -347,7 +347,12 @@ describe_db('AuthSessionQueries', (get_db) => {
 		await query_create_session(deps, hash_session_token('s1'), account_id);
 		await query_create_session(deps, hash_session_token('s2'), account_id);
 
-		const evicted = await query_session_enforce_limit(deps, account_id, 5);
+		const evicted = await query_session_enforce_limit(
+			deps,
+			account_id,
+			hash_session_token('s2'),
+			5
+		);
 		assert.strictEqual(evicted.length, 0);
 
 		const list = await query_session_list_for_account(deps, account_id);
@@ -373,7 +378,12 @@ describe_db('AuthSessionQueries', (get_db) => {
 			);
 		}
 
-		const evicted = await query_session_enforce_limit(deps, account_id, 2);
+		const evicted = await query_session_enforce_limit(
+			deps,
+			account_id,
+			hash_session_token('newest'),
+			2
+		);
 		// the evicted sessions' ids — what the caller closes connections by
 		assert.deepStrictEqual(
 			[...evicted].sort(),
@@ -405,12 +415,54 @@ describe_db('AuthSessionQueries', (get_db) => {
 			);
 		}
 
-		const evicted = await query_session_enforce_limit(deps, account_id, 1);
+		const evicted = await query_session_enforce_limit(
+			deps,
+			account_id,
+			hash_session_token('third'),
+			1
+		);
 		assert.strictEqual(evicted.length, 2);
 
 		const list = await query_session_list_for_account(deps, account_id);
 		assert.strictEqual(list.length, 1);
 		assert.strictEqual(list[0]!.id, hash_session_token('third'));
+	});
+
+	test('enforce_session_limit never evicts the minted session, even when it is the oldest', async () => {
+		// `created_at` is the transaction's start, so a login whose transaction
+		// began before another's but took the account lock after it carries
+		// the older timestamp: newest-first ordering alone could evict the
+		// session it answers with
+		const db = get_db();
+		const deps = { db };
+		const { account_id } = await create_test_account(db, 'limit_minted_oldest');
+		const expires = new Date(Date.now() + AUTH_SESSION_LIFETIME_MS).toISOString();
+		const base = Date.now();
+		for (const [label, offset] of [
+			['minted', 0],
+			['older', 1000],
+			['newer', 2000],
+			['newest', 3000]
+		] as const) {
+			await db.query(
+				`INSERT INTO auth_session (id, account_id, expires_at, created_at) VALUES ($1, $2, $3, $4)`,
+				[hash_session_token(label), account_id, expires, new Date(base + offset).toISOString()]
+			);
+		}
+
+		const evicted = await query_session_enforce_limit(
+			deps,
+			account_id,
+			hash_session_token('minted'),
+			3
+		);
+		assert.deepStrictEqual(evicted, [hash_session_token('older')]);
+
+		const list = await query_session_list_for_account(deps, account_id);
+		assert.deepStrictEqual(
+			list.map((row) => row.id),
+			[hash_session_token('newest'), hash_session_token('newer'), hash_session_token('minted')]
+		);
 	});
 
 	test('enforce_session_limit does not affect other accounts', async () => {
@@ -423,7 +475,7 @@ describe_db('AuthSessionQueries', (get_db) => {
 		await query_create_session(deps, hash_session_token('alice_s3'), alice_id);
 		await query_create_session(deps, hash_session_token('bob_s1'), bob_id);
 
-		await query_session_enforce_limit(deps, alice_id, 1);
+		await query_session_enforce_limit(deps, alice_id, hash_session_token('alice_s3'), 1);
 
 		const alice_list = await query_session_list_for_account(deps, alice_id);
 		assert.strictEqual(alice_list.length, 1);
@@ -438,7 +490,12 @@ describe_db('AuthSessionQueries', (get_db) => {
 		{ session_count: 5, limit: 5, expected_evictions: 0, name: 'at exact limit' },
 		{ session_count: 6, limit: 5, expected_evictions: 1, name: 'one over limit' },
 		{ session_count: 10, limit: 3, expected_evictions: 7, name: 'many over limit' },
-		{ session_count: 3, limit: 0, expected_evictions: 3, name: 'limit zero evicts all' },
+		{
+			session_count: 3,
+			limit: 0,
+			expected_evictions: 2,
+			name: 'limit zero keeps the minted session'
+		},
 		{ session_count: 1, limit: 1, expected_evictions: 0, name: 'single session at limit one' }
 	];
 
@@ -448,13 +505,16 @@ describe_db('AuthSessionQueries', (get_db) => {
 			const deps = { db };
 			const { account_id } = await create_test_account(db, `matrix_${name.replaceAll(' ', '_')}`);
 
+			// the last one inserted stands in for the session the mint just made
+			let minted_hash = hash_session_token(generate_session_token());
 			for (let i = 0; i < session_count; i++) {
 				const token = generate_session_token();
 				const token_hash = hash_session_token(token);
+				minted_hash = token_hash;
 				await query_create_session(deps, token_hash, account_id);
 			}
 
-			const evicted = await query_session_enforce_limit(deps, account_id, limit);
+			const evicted = await query_session_enforce_limit(deps, account_id, minted_hash, limit);
 			assert.strictEqual(evicted.length, expected_evictions);
 
 			const remaining = await query_session_list_for_account(deps, account_id);
@@ -507,7 +567,12 @@ describe_db('AuthSessionQueries', (get_db) => {
 		await query_create_session(deps, hash_session_token('active'), account_id);
 
 		// max 3 — no eviction because expired sessions count toward the total
-		const evicted = await query_session_enforce_limit(deps, account_id, 3);
+		const evicted = await query_session_enforce_limit(
+			deps,
+			account_id,
+			hash_session_token('active'),
+			3
+		);
 		assert.strictEqual(evicted.length, 0);
 
 		// all 3 still in the table (expired ones not cleaned up by enforce)

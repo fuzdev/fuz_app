@@ -256,7 +256,12 @@ export interface AccountRouteOptions extends AuthSessionRouteOptions {
 	 * `create_app_server` builds from `default_login_success_rate_limit`.
 	 */
 	login_success_rate_limiter: RateLimiter | null;
-	/** Max active sessions per account. Evicts oldest on login. Default 5, `null` disables. */
+	/**
+	 * Max active sessions per account. A login past it evicts the oldest
+	 * others, never the session it mints. Default `DEFAULT_MAX_SESSIONS`,
+	 * `null` disables; anything but `null` or a positive safe integer throws
+	 * at construction.
+	 */
 	max_sessions?: number | null;
 	/**
 	 * Minimum wall-clock time (ms) for login 401 responses. Set to `0` or a
@@ -309,6 +314,7 @@ export interface AccountRouteOptions extends AuthSessionRouteOptions {
  * @param deps - capabilities (keyring, password, log, audit, connection_closer)
  * @param options - per-factory configuration (session_cookie_name, login_ip_rate_limiter, login_account_rate_limiter, login_success_rate_limiter, bootstrap_status)
  * @returns route specs (not yet applied to Hono)
+ * @throws Error when `max_sessions` is neither `null` nor a positive safe integer
  */
 export const create_account_route_specs = (
 	deps: RouteFactoryDeps,
@@ -325,6 +331,11 @@ export const create_account_route_specs = (
 		login_fail_jitter_ms = DEFAULT_LOGIN_FAIL_JITTER_MS,
 		bootstrap_status
 	} = options;
+	if (max_sessions !== null && (!Number.isSafeInteger(max_sessions) || max_sessions < 1)) {
+		throw new Error(
+			`create_account_route_specs: max_sessions must be null or a positive safe integer, got ${max_sessions}`
+		);
+	}
 	warn_if_fail_floor_disabled('login', login_fail_floor_ms, deps.log);
 
 	const [login_shape, logout_shape, password_shape] = create_account_route_shapes({

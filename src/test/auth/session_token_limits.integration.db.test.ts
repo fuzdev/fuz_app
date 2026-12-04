@@ -25,6 +25,10 @@ import { find_auth_route } from '#lib/testing/integration_helpers.ts';
 import { rpc_call_for_spec, rpc_call_non_browser } from '#lib/testing/rpc_helpers.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import { prefix_route_specs, type RouteSpec } from '#lib/http/route_spec.ts';
+import { DEFAULT_MAX_SESSIONS, DEFAULT_MAX_TOKENS } from '#lib/auth/account_route_schema.ts';
+import { generate_api_token } from '#lib/auth/api_token.ts';
+import { serialize_token_scope, token_scope_full } from '#lib/auth/token_scope.ts';
+import { generate_session_token, hash_session_token } from '#lib/auth/session_queries.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 
@@ -179,59 +183,6 @@ describe_db('session_token_limits', (get_db) => {
 			assert.strictEqual(new_res.status, 200, 'New session should be the sole survivor');
 		});
 
-		test('max_sessions = 0 makes login complete with an immediately-invalid cookie', async () => {
-			// `query_session_enforce_limit` runs `OFFSET 0` after the INSERT, so
-			// the just-created row is also deleted. Login still returns 200 with
-			// a signed cookie, but the cookie's session id is no longer in the
-			// DB — the next request 401s.
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_route_factory({ max_sessions: 0 }),
-				db: get_db()
-			});
-			const login_route = find_auth_route(test_app.route_specs, '/login', 'POST');
-			assert.ok(login_route, 'Expected POST /api/account/login route');
-
-			const res = await test_app.app.request(login_route.path, {
-				method: 'POST',
-				headers: create_test_request_headers({
-					'content-type': 'application/json'
-				}),
-				body: JSON.stringify({
-					username: test_app.backend.account.username,
-					password: DEFAULT_TEST_PASSWORD
-				})
-			});
-			assert.strictEqual(res.status, 200, 'Login still succeeds (insert + enforce are atomic)');
-			const set_cookie = res.headers.get('set-cookie')!;
-			const match = new RegExp(`${cookie_name}=([^;]+)`).exec(set_cookie);
-			assert.ok(match?.[1], 'Expected session cookie in Set-Cookie header');
-
-			// The cookie is signed but the session row is gone — verify rejects it
-			const verify = await rpc_call_for_spec({
-				app: test_app.app,
-				path: RPC_PATH,
-				spec: account_verify_action_spec,
-				params: undefined,
-				headers: { cookie: `${cookie_name}=${match[1]}` }
-			});
-			assert.strictEqual(verify.status, 401, 'New session is also evicted by OFFSET 0');
-
-			// Bootstrap session is gone too — both ends of the OFFSET 0 sweep
-			const bootstrap_verify = await rpc_call_for_spec({
-				app: test_app.app,
-				path: RPC_PATH,
-				spec: account_verify_action_spec,
-				params: undefined,
-				headers: { cookie: `${cookie_name}=${test_app.backend.session_cookie}` }
-			});
-			assert.strictEqual(
-				bootstrap_verify.status,
-				401,
-				'Bootstrap session evicted alongside the new one'
-			);
-		});
-
 		test('max_sessions null disables enforcement', async () => {
 			const test_app = await create_test_app({
 				session_cookie_name,
@@ -369,51 +320,6 @@ describe_db('session_token_limits', (get_db) => {
 			assert.strictEqual(new_res.status, 200, 'New token should be the sole survivor');
 		});
 
-		test('max_tokens = 0 returns a raw token that is immediately invalid', async () => {
-			// Mirrors the `max_sessions = 0` case: enforce_limit's `OFFSET 0`
-			// deletes the just-inserted row alongside the bootstrap row, so
-			// the response carries a token value whose hash is no longer in
-			// the DB. The handler does not surface this — by design, since the
-			// account-grain contract is "limit applies after insert."
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_route_factory({ max_tokens: 0 }),
-				db: get_db()
-			});
-
-			const create_res = await rpc_call_for_spec({
-				app: test_app.app,
-				path: RPC_PATH,
-				spec: account_token_create_action_spec,
-				params: {
-					name: 'doomed',
-					scope: { kind: 'full' as const },
-					lifetime: { kind: 'eternal' as const }
-				},
-				headers: test_app.create_session_headers()
-			});
-			assert.ok(create_res.ok, 'token_create still returns ok=true');
-			const new_token = create_res.result.token;
-
-			// New token is gone — OFFSET 0 swept it
-			const new_res = await rpc_call_non_browser({
-				app: test_app.app,
-				path: RPC_PATH,
-				method: account_verify_action_spec.method,
-				headers: { authorization: `Bearer ${new_token}` }
-			});
-			assert.strictEqual(new_res.status, 401, 'Newly-issued token is also evicted');
-
-			// Bootstrap token gone too
-			const bootstrap_res = await rpc_call_non_browser({
-				app: test_app.app,
-				path: RPC_PATH,
-				method: account_verify_action_spec.method,
-				headers: { authorization: `Bearer ${test_app.backend.api_token}` }
-			});
-			assert.strictEqual(bootstrap_res.status, 401, 'Bootstrap token evicted alongside');
-		});
-
 		test('max_tokens null disables enforcement', async () => {
 			const test_app = await create_test_app({
 				session_cookie_name,
@@ -445,6 +351,122 @@ describe_db('session_token_limits', (get_db) => {
 				headers: { authorization: `Bearer ${test_app.backend.api_token}` }
 			});
 			assert.strictEqual(res.status, 200, 'No tokens should be evicted when limit is null');
+		});
+	});
+
+	describe('the minted credential survives a cap of rows newer than it', () => {
+		// `created_at` is the transaction's start: a mint whose transaction began
+		// before others' but took the account lock after them is the oldest row.
+		// Rows created an hour ahead stand in for those mints.
+
+		test('a token create at the default cap answers a live token', async () => {
+			const db = get_db();
+			const test_app = await create_test_app({
+				session_cookie_name,
+				create_route_specs: create_route_factory({}),
+				db
+			});
+			const seeded: Array<string> = [];
+			for (let i = 0; i < DEFAULT_MAX_TOKENS; i++) {
+				const t = generate_api_token();
+				seeded.push(t.id);
+				await db.query(
+					`INSERT INTO api_token (id, account_id, name, token_hash, created_at, scope)
+					 VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+					[
+						t.id,
+						test_app.backend.account.id,
+						`ahead-${i}`,
+						t.token_hash,
+						new Date(Date.now() + 3_600_000 + i * 1000).toISOString(),
+						serialize_token_scope(token_scope_full())
+					]
+				);
+			}
+
+			const res = await rpc_call_for_spec({
+				app: test_app.app,
+				path: RPC_PATH,
+				spec: account_token_create_action_spec,
+				params: {
+					name: 'minted',
+					scope: { kind: 'full' as const },
+					lifetime: { kind: 'eternal' as const }
+				},
+				headers: test_app.create_session_headers()
+			});
+			assert.ok(res.ok, `token_create failed: ${res.ok ? '' : JSON.stringify(res.error)}`);
+
+			const verify = await rpc_call_non_browser({
+				app: test_app.app,
+				path: RPC_PATH,
+				method: account_verify_action_spec.method,
+				headers: { authorization: `Bearer ${res.result.token}` }
+			});
+			assert.strictEqual(verify.status, 200, 'the minted token authenticates');
+
+			const remaining = await db.query<{ id: string }>(
+				`SELECT id FROM api_token WHERE account_id = $1`,
+				[test_app.backend.account.id]
+			);
+			const ids = new Set(remaining.map((row) => row.id));
+			assert.strictEqual(ids.size, DEFAULT_MAX_TOKENS);
+			assert.ok(ids.has(res.result.id), 'the minted row survives');
+			assert.ok(!ids.has(seeded[0]!), 'the oldest seeded token is evicted');
+		});
+
+		test('a login at the default cap answers a live session', async () => {
+			const db = get_db();
+			const test_app = await create_test_app({
+				session_cookie_name,
+				create_route_specs: create_route_factory({}),
+				db
+			});
+			const seeded: Array<string> = [];
+			for (let i = 0; i < DEFAULT_MAX_SESSIONS; i++) {
+				const id = hash_session_token(generate_session_token());
+				seeded.push(id);
+				await db.query(
+					`INSERT INTO auth_session (id, account_id, created_at, expires_at)
+					 VALUES ($1, $2, $3, NOW() + INTERVAL '1 day')`,
+					[
+						id,
+						test_app.backend.account.id,
+						new Date(Date.now() + 3_600_000 + i * 1000).toISOString()
+					]
+				);
+			}
+			const login_route = find_auth_route(test_app.route_specs, '/login', 'POST');
+			assert.ok(login_route, 'Expected POST /api/account/login route');
+
+			const res = await test_app.app.request(login_route.path, {
+				method: 'POST',
+				headers: create_test_request_headers({ 'content-type': 'application/json' }),
+				body: JSON.stringify({
+					username: test_app.backend.account.username,
+					password: DEFAULT_TEST_PASSWORD
+				})
+			});
+			assert.strictEqual(res.status, 200);
+			const match = new RegExp(`${cookie_name}=([^;]+)`).exec(res.headers.get('set-cookie')!);
+			assert.ok(match?.[1], 'Expected session cookie in Set-Cookie header');
+
+			const verify = await rpc_call_for_spec({
+				app: test_app.app,
+				path: RPC_PATH,
+				spec: account_verify_action_spec,
+				params: undefined,
+				headers: { cookie: `${cookie_name}=${match[1]}` }
+			});
+			assert.strictEqual(verify.status, 200, 'the minted session authenticates');
+
+			const remaining = await db.query<{ id: string }>(
+				`SELECT id FROM auth_session WHERE account_id = $1`,
+				[test_app.backend.account.id]
+			);
+			const ids = new Set(remaining.map((row) => row.id));
+			assert.strictEqual(ids.size, DEFAULT_MAX_SESSIONS);
+			assert.ok(!ids.has(seeded[0]!), 'the oldest seeded session is evicted');
 		});
 	});
 });

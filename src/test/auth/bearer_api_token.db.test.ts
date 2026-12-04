@@ -276,7 +276,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 			token_scope_full()
 		);
 
-		const evicted = await query_api_token_enforce_limit(deps, account_id, 5);
+		const evicted = await query_api_token_enforce_limit(deps, account_id, t2.id, 5);
 		assert.strictEqual(evicted.length, 0);
 
 		const list = await query_api_token_list_for_account(deps, account_id);
@@ -314,7 +314,8 @@ describe_db('ApiTokenQueries', (get_db) => {
 			);
 		}
 
-		const evicted = await query_api_token_enforce_limit(deps, account_id, 2);
+		const newest = tokens.find((t) => t.label === 'newest')!;
+		const evicted = await query_api_token_enforce_limit(deps, account_id, newest.id, 2);
 		// the evicted tokens' ids — what the caller closes connections by
 		assert.deepStrictEqual(
 			[...evicted].sort(),
@@ -362,7 +363,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 			token_scope_full()
 		);
 
-		const evicted = await query_api_token_enforce_limit(deps, account_id, 3);
+		const evicted = await query_api_token_enforce_limit(deps, account_id, t3.id, 3);
 		assert.strictEqual(evicted.length, 0);
 
 		const list = await query_api_token_list_for_account(deps, account_id);
@@ -374,12 +375,14 @@ describe_db('ApiTokenQueries', (get_db) => {
 		const db = get_db();
 		const deps = { db };
 		const base = Date.now();
+		const ids: Record<string, string> = {};
 		for (const [label, offset] of [
 			['first', 0],
 			['second', 1000],
 			['third', 2000]
 		] as const) {
 			const t = generate_api_token();
+			ids[label] = t.id;
 			await db.query(
 				`INSERT INTO api_token (id, account_id, name, token_hash, created_at, scope)
 				 VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
@@ -397,7 +400,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 			);
 		}
 
-		const evicted = await query_api_token_enforce_limit(deps, account_id, 1);
+		const evicted = await query_api_token_enforce_limit(deps, account_id, ids.third!, 1);
 		assert.strictEqual(evicted.length, 2);
 
 		const list = await query_api_token_list_for_account(deps, account_id);
@@ -405,7 +408,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 		assert.strictEqual(list[0]!.name, 'third');
 	});
 
-	test('enforce_token_limit with max 0 evicts all tokens', async () => {
+	test('enforce_token_limit with max 0 keeps only the minted token', async () => {
 		const { account_id } = await create_test_account(get_db(), 'limit_zero');
 		const deps = { db: get_db() };
 		const t1 = generate_api_token();
@@ -427,11 +430,55 @@ describe_db('ApiTokenQueries', (get_db) => {
 			token_scope_full()
 		);
 
-		const evicted = await query_api_token_enforce_limit(deps, account_id, 0);
-		assert.strictEqual(evicted.length, 2);
+		const evicted = await query_api_token_enforce_limit(deps, account_id, t2.id, 0);
+		assert.deepStrictEqual(evicted, [t1.id]);
 
 		const list = await query_api_token_list_for_account(deps, account_id);
-		assert.strictEqual(list.length, 0);
+		assert.deepStrictEqual(
+			list.map((t) => t.id),
+			[t2.id]
+		);
+	});
+
+	test('enforce_token_limit never evicts the minted token, even when it is the oldest', async () => {
+		// `created_at` is the transaction's start, so a mint that waited on the
+		// account lock behind mints that committed carries the oldest timestamp:
+		// newest-first ordering alone would evict the row it answers with
+		const { account_id } = await create_test_account(get_db(), 'limit_minted_oldest');
+		const db = get_db();
+		const deps = { db };
+		const base = Date.now();
+		const ids: Record<string, string> = {};
+		for (const [label, offset] of [
+			['minted', 0],
+			['older', 1000],
+			['newer', 2000],
+			['newest', 3000]
+		] as const) {
+			const t = generate_api_token();
+			ids[label] = t.id;
+			await db.query(
+				`INSERT INTO api_token (id, account_id, name, token_hash, created_at, scope)
+				 VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+				[
+					t.id,
+					account_id,
+					label,
+					t.token_hash,
+					new Date(base + offset).toISOString(),
+					serialize_token_scope(token_scope_full())
+				]
+			);
+		}
+
+		const evicted = await query_api_token_enforce_limit(deps, account_id, ids.minted!, 3);
+		assert.deepStrictEqual(evicted, [ids.older]);
+
+		const list = await query_api_token_list_for_account(deps, account_id);
+		assert.deepStrictEqual(
+			list.map((t) => t.name),
+			['newest', 'newer', 'minted']
+		);
 	});
 
 	test('enforce_token_limit does not affect other accounts', async () => {
@@ -468,7 +515,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 		);
 		await query_create_api_token(deps, b1.id, bob_id, 'Bob 1', b1.token_hash, token_scope_full());
 
-		await query_api_token_enforce_limit(deps, alice_id, 1);
+		await query_api_token_enforce_limit(deps, alice_id, a3.id, 1);
 
 		const alice_list = await query_api_token_list_for_account(deps, alice_id);
 		assert.strictEqual(alice_list.length, 1);

@@ -422,7 +422,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 		{ token_count: 5, limit: 5, expected_evictions: 0, name: 'at exact limit' },
 		{ token_count: 5, limit: 2, expected_evictions: 3, name: 'evicts oldest beyond limit' },
 		{ token_count: 4, limit: 4, expected_evictions: 0, name: 'at exact limit (4)' },
-		{ token_count: 3, limit: 0, expected_evictions: 3, name: 'limit zero evicts all' },
+		{ token_count: 3, limit: 0, expected_evictions: 2, name: 'limit zero keeps the minted token' },
 		{ token_count: 1, limit: 1, expected_evictions: 0, name: 'single token at limit one' }
 	];
 
@@ -432,8 +432,11 @@ describe_db('ApiTokenQueries', (get_db) => {
 			const db = get_db();
 			const deps = { db };
 
+			// the last one inserted stands in for the token the mint just made
+			let minted_id = '';
 			for (let i = 0; i < token_count; i++) {
 				const { id, token_hash } = generate_api_token();
+				minted_id = id;
 				await query_create_api_token(
 					deps,
 					id,
@@ -444,7 +447,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 				);
 			}
 
-			const evicted = await query_api_token_enforce_limit(deps, account_id, limit);
+			const evicted = await query_api_token_enforce_limit(deps, account_id, minted_id, limit);
 			assert.strictEqual(evicted.length, expected_evictions);
 
 			const remaining = await query_api_token_list_for_account(deps, account_id);

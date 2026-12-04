@@ -560,8 +560,9 @@ consumer broadcasting them over SSE of its own.
   answers a narrowed token as anonymous.
 - **`account_token_create` is default-deny at mint**: `scope` and `lifetime`
   are both required. The token cap (`max_tokens`, `DEFAULT_MAX_TOKENS`,
-  `null` disables) evicts the oldest, closing each evicted token's
-  connections.
+  `null` disables) evicts the oldest others, never the token just minted
+  (`query_api_token_enforce_limit`'s `keep_id`), closing each evicted
+  token's connections.
 - **Each revoking handler queues its close** (one session, one token, or the
   account) after the commit. A failure outcome (`revoked: false`) queues
   none, so an attacker-guessable id can't target another user's

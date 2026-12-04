@@ -56,7 +56,7 @@ import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
 import { prefix_route_specs, type RouteSpec } from '#lib/http/route_spec.ts';
 import { query_account_soft_delete } from '#lib/auth/account_queries.ts';
 import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
-import { rpc_call } from '#lib/testing/rpc_helpers.ts';
+import { rpc_call, rpc_call_non_browser } from '#lib/testing/rpc_helpers.ts';
 import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import {
 	ERROR_AUTHENTICATION_REQUIRED,
@@ -986,12 +986,20 @@ describe_pg('credential mint race: the lock serializes', (get_db) => {
 			const raced = token_create(s, cookie);
 			await assert_waits_on_held_commit(gated, held, raced);
 			assert.ok((await first).ok);
-			assert.ok((await raced).ok, 'the token create that waited mints');
+			const raced_result = await raced;
+			assert.ok(raced_result.ok, 'the token create that waited mints');
 			assert.strictEqual(
 				await count_rows(s, 'api_token'),
 				DEFAULT_MAX_TOKENS,
 				"the second mint's eviction counts the first's token"
 			);
+			const verify = await rpc_call_non_browser({
+				app: s.test_app.app,
+				path: RPC_PATH,
+				method: 'account_verify',
+				headers: { authorization: `Bearer ${(raced_result.result as { token: string }).token}` }
+			});
+			assert.strictEqual(verify.status, 200, 'the token the waiting create answered is live');
 		} finally {
 			await s.test_app.cleanup();
 		}

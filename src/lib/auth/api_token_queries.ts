@@ -274,7 +274,17 @@ export const query_api_token_list_for_account = async (
 };
 
 /**
- * Enforce a per-account token limit by evicting the oldest tokens.
+ * Enforce a per-account token limit by evicting the oldest tokens, never the
+ * one just minted.
+ *
+ * `keep_id` is the minted token, excluded from the eviction candidates: the
+ * cap keeps it and the newest `max_tokens - 1` others. Excluding it by id
+ * rather than trusting the order matters because `created_at` defaults to
+ * `NOW()`, the transaction's start: a mint whose transaction began before
+ * another's but took the account lock after it carries the older timestamp,
+ * and newest-first ordering alone could evict the row it is about to answer
+ * with. A `max_tokens` below 1 keeps `keep_id` alone (`create_account_actions`
+ * refuses one at construction).
  *
  * Race safety: this function must run inside a transaction alongside the
  * INSERT that created the new token. The caller (the `account_token_create`
@@ -287,11 +297,11 @@ export const query_api_token_list_for_account = async (
  * `FOR NO KEY UPDATE` (`query_account_lock_live`) — see the matching note on
  * `query_session_enforce_limit`.
  *
- * Ordering carries the same `id DESC` stability tie-breaker, with the same
- * caveat, as `query_session_enforce_limit` — deterministic survivors under a
- * `created_at` tie, not a guarantee that the row just inserted survives. The
- * victims are locked in id order before the delete, as the revoke-all
- * (`query_revoke_all_api_tokens_for_account`) locks its rows.
+ * Among the others, ordering carries the same `id DESC` stability
+ * tie-breaker as `query_session_enforce_limit` — deterministic survivors
+ * under a `created_at` tie. The victims are locked in id order before the
+ * delete, as the revoke-all (`query_revoke_all_api_tokens_for_account`)
+ * locks its rows.
  *
  * Deleting a token row does not end the connections it opened, so the
  * returned ids are what the caller closes once the transaction commits
@@ -300,13 +310,15 @@ export const query_api_token_list_for_account = async (
  *
  * @param deps - query dependencies (must be transaction-scoped)
  * @param account_id - the account to enforce the limit for
- * @param max_tokens - maximum number of tokens to keep
+ * @param keep_id - the public id of the token just minted, never evicted
+ * @param max_tokens - maximum number of tokens to keep, `keep_id` included
  * @returns the evicted tokens' ids, empty when nothing was evicted
- * @mutates `api_token` table - deletes the oldest rows past the cap
+ * @mutates `api_token` table - deletes the oldest rows past the cap, never `keep_id`
  */
 export const query_api_token_enforce_limit = async (
 	deps: QueryDeps,
 	account_id: string,
+	keep_id: string,
 	max_tokens: number
 ): Promise<Array<string>> => {
 	const rows = await deps.db.query<{ id: string }>(
@@ -315,14 +327,15 @@ export const query_api_token_enforce_limit = async (
 		   SELECT id FROM api_token
 		   WHERE id IN (
 		     SELECT id FROM api_token
-		     WHERE account_id = $1
+		     WHERE account_id = $1 AND id <> $2
 		     ORDER BY created_at DESC, id DESC
-		     OFFSET $2
+		     OFFSET $3
 		   )
 		   ORDER BY id
 		   FOR UPDATE
 		 ) RETURNING id`,
-		[account_id, max_tokens]
+		// the others kept beside `keep_id`
+		[account_id, keep_id, Math.max(max_tokens - 1, 0)]
 	);
 	return rows.map((row) => row.id);
 };

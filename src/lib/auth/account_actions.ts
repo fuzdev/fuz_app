@@ -88,8 +88,9 @@ export interface AccountActionOptions {
 	/**
 	 * Max API tokens per account. When set, `account_token_create` enforces the
 	 * cap via `query_api_token_enforce_limit` inside the same transaction —
-	 * oldest tokens are evicted once the cap is exceeded. Default
-	 * `DEFAULT_MAX_TOKENS`; pass `null` to disable the cap.
+	 * the oldest others are evicted once the cap is exceeded, never the token
+	 * just minted. Default `DEFAULT_MAX_TOKENS`; pass `null` to disable the cap.
+	 * Anything but `null` or a positive safe integer throws at construction.
 	 */
 	max_tokens?: number | null;
 }
@@ -104,12 +105,18 @@ export interface AccountActionOptions {
  *   credential's live connections after the revocation commits.
  * @param options - per-factory configuration
  * @returns the `RpcAction` array to spread into a `create_rpc_endpoint` call
+ * @throws Error when `max_tokens` is neither `null` nor a positive safe integer
  */
 export const create_account_actions = (
 	deps: RevokingActionFactoryDeps,
 	options: AccountActionOptions = {}
 ): Array<RpcAction> => {
 	const { max_tokens = DEFAULT_MAX_TOKENS } = options;
+	if (max_tokens !== null && (!Number.isSafeInteger(max_tokens) || max_tokens < 1)) {
+		throw new Error(
+			`create_account_actions: max_tokens must be null or a positive safe integer, got ${max_tokens}`
+		);
+	}
 	const { connection_closer } = deps;
 
 	// The account read again, live: the answer is the account itself, so one
@@ -248,7 +255,7 @@ export const create_account_actions = (
 			expires_at
 		);
 		if (max_tokens != null) {
-			const evicted = await query_api_token_enforce_limit(ctx, ctx.auth.account.id, max_tokens);
+			const evicted = await query_api_token_enforce_limit(ctx, ctx.auth.account.id, id, max_tokens);
 			// The cap deleted the evicted rows; the connections they opened end
 			// only when closed, and only after the commit — the same post-commit
 			// close the revocations use. No audit row: there is no eviction

@@ -290,9 +290,13 @@ export const query_session_list_for_account = async (
 };
 
 /**
- * Enforce a per-account session limit by evicting the oldest sessions.
+ * Enforce a per-account session limit by evicting the oldest sessions, never
+ * the one just minted.
  *
- * Keeps the newest `max_sessions` sessions and deletes the rest.
+ * `keep_id` is the minted session (its token hash), excluded from the
+ * eviction candidates: the cap keeps it and the newest `max_sessions - 1`
+ * others, deleting the rest. A `max_sessions` below 1 keeps `keep_id` alone
+ * (`create_account_route_specs` refuses one at construction).
  *
  * Race safety: this function must run inside a transaction alongside the
  * INSERT that created the new session. Its one caller is
@@ -311,14 +315,16 @@ export const query_session_list_for_account = async (
  * the one before committed. A creator for an account its own transaction just
  * made needs none — no other can reach the account.
  *
- * Ordering is `created_at DESC, id DESC`. The `id` leg is a **stability**
- * tie-breaker, not a recency one: `created_at` defaults to `NOW()`, the
- * *transaction* timestamp, so two sessions born in one transaction — or in two
- * transactions that started in the same microsecond — tie, and an untied
- * `OFFSET` may keep a different set on two evaluations of the same rows. `id` is
- * the blake3 token hash, so the tie-break is arbitrary but deterministic; it
- * makes the survivors reproducible, it does not make the row just inserted a
- * guaranteed survivor. Only the account lock above does that.
+ * Among the others, ordering is `created_at DESC, id DESC`. The `id` leg is a
+ * **stability** tie-breaker, not a recency one: `created_at` defaults to
+ * `NOW()`, the *transaction* timestamp, so two sessions born in one
+ * transaction — or in two transactions that started in the same microsecond —
+ * tie, and an untied `OFFSET` may keep a different set on two evaluations of
+ * the same rows. `id` is the blake3 token hash, so the tie-break is arbitrary
+ * but deterministic. Neither the ordering nor the account lock makes the row
+ * just inserted a survivor: a login whose transaction began before another's
+ * but took the account lock after it carries the older timestamp. The
+ * `keep_id` exclusion does.
  *
  * Expired-but-unreaped rows count toward the cap (the predicate is `account_id`
  * alone). Matches the Rust twin `query_session_enforce_limit`.
@@ -337,13 +343,15 @@ export const query_session_list_for_account = async (
  *
  * @param deps - query dependencies (must be transaction-scoped)
  * @param account_id - the account to enforce the limit for
- * @param max_sessions - maximum number of sessions to keep
+ * @param keep_id - the token hash of the session just minted, never evicted
+ * @param max_sessions - maximum number of sessions to keep, `keep_id` included
  * @returns the evicted sessions' ids (their token hashes), empty when nothing was evicted
- * @mutates `auth_session` table - deletes the oldest rows past the cap
+ * @mutates `auth_session` table - deletes the oldest rows past the cap, never `keep_id`
  */
 export const query_session_enforce_limit = async (
 	deps: QueryDeps,
 	account_id: string,
+	keep_id: string,
 	max_sessions: number
 ): Promise<Array<string>> => {
 	const rows = await deps.db.query<{ id: string }>(
@@ -352,14 +360,15 @@ export const query_session_enforce_limit = async (
 		   SELECT id FROM auth_session
 		   WHERE id IN (
 		     SELECT id FROM auth_session
-		     WHERE account_id = $1
+		     WHERE account_id = $1 AND id <> $2
 		     ORDER BY created_at DESC, id DESC
-		     OFFSET $2
+		     OFFSET $3
 		   )
 		   ORDER BY id
 		   FOR UPDATE
 		 ) RETURNING id`,
-		[account_id, max_sessions]
+		// the others kept beside `keep_id`
+		[account_id, keep_id, Math.max(max_sessions - 1, 0)]
 	);
 	return rows.map((row) => row.id);
 };
@@ -477,7 +486,9 @@ export const create_capped_session = async (
 	await query_create_session(deps, token_hash, account_id);
 
 	const evicted =
-		max_sessions != null ? await query_session_enforce_limit(deps, account_id, max_sessions) : [];
+		max_sessions != null
+			? await query_session_enforce_limit(deps, account_id, token_hash, max_sessions)
+			: [];
 
 	return { token: session_token, evicted };
 };
