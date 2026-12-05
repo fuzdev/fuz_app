@@ -47,8 +47,8 @@ import {
 	query_cell_item_move
 } from '../db/cell_item_queries.ts';
 import { query_cell_grant_list_for_cell } from '../db/cell_grant_queries.ts';
-import { build_request_context, type RequestActorContext } from './request_context.ts';
-import { query_account_by_id, query_actor_by_id } from './account_queries.ts';
+import type { RequestActorContext } from './request_context.ts';
+import { query_actor_authority_context } from './role_grant_offer_queries.ts';
 import { can_edit_cell, cell_viewer_from_auth } from './cell_authorize.ts';
 import {
 	cell_not_found_error,
@@ -254,29 +254,8 @@ const parse_op_input = <T>(
 };
 
 /**
- * A proposal's author as a request context — the live actor, its live
- * account and its active role grants, read now — or `null` when the actor or
- * its account is deleted. What a proposal's admit checks the author's edit
- * authority on and replays its ops as.
- *
- * @param ctx - the request context
- * @param actor_id - the proposal's `created_by`
- * @returns the author's context, or `null` when it no longer acts
- */
-export const load_cell_proposal_author = async (
-	ctx: ActionContext,
-	actor_id: Uuid
-): Promise<RequestActorContext | null> => {
-	const actor = await query_actor_by_id(ctx, actor_id);
-	if (!actor || actor.deleted_at !== null) return null;
-	const account = await query_account_by_id(ctx, actor.account_id);
-	if (!account) return null;
-	return build_request_context(ctx, account, actor);
-};
-
-/**
  * Require that a proposal's author can still write the cell it proposes to:
- * a live author (`load_cell_proposal_author`) whom `can_edit_cell` admits on
+ * a live author (`query_actor_authority_context`) whom `can_edit_cell` admits on
  * the locked row with the cell's current grants. Else 409
  * `cell_proposal_author_forbidden` — the edit authority the author staged
  * under is gone (a revoked editor grant, a deleted account), so its writes
@@ -293,7 +272,7 @@ export const require_cell_proposal_author_edits = async (
 	proposal: CellProposalRow,
 	cell: CellRow
 ): Promise<RequestActorContext> => {
-	const author = await load_cell_proposal_author(ctx, proposal.created_by);
+	const author = await query_actor_authority_context(ctx, proposal.created_by);
 	const grants = author ? await query_cell_grant_list_for_cell(ctx, cell.id) : null;
 	if (!author || !can_edit_cell(author, cell, grants)) {
 		throw jsonrpc_errors.conflict("the proposal's author can no longer edit the cell", {

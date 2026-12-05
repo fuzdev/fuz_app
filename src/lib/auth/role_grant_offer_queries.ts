@@ -249,11 +249,13 @@ export interface OfferGrantorCheck {
  * teardown, which ends the grants at its scope under the scope lock
  * exclusive; an accept of an offer at that scope holds it shared, and the
  * teardown supersedes every offer at its scope. An expiry needs no lock: the
- * active filter reads the clock. Twin of the Rust
+ * active filter reads the clock. A proposal apply reads its author's
+ * authority with them under the cell's row lock alone
+ * (`require_cell_proposal_author_edits`). Twin of the Rust
  * `query_actor_authority_context`.
  *
  * @param deps - query dependencies
- * @param actor_id - the actor: an offer's grantor, or a review verb's caller
+ * @param actor_id - the actor: an offer's grantor, a review verb's caller, or a proposal's author
  * @returns the actor's account, actor and active grants, or `null` when removed
  */
 export const query_actor_authority_context = async (

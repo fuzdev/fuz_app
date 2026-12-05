@@ -76,9 +76,11 @@
  *   (its account row, then the grant): the dispatcher locks the request's role
  *   snapshot `FOR SHARE` last before the commit, waits on the revoke, and
  *   refuses 403 `role_revoked`, leaving nothing written and a failure audit
- *   row. And two admins revoking each other's moderator grants at once, both
- *   writes made before either reconfirm: the reconfirms meet in opposite
- *   orders, Postgres ends one (`40P01`), answered 503, and the other commits.
+ *   row; a refusal of two grants names them in id order on both spines, an
+ *   order the snapshot's load order is not. And two admins revoking each
+ *   other's moderator grants at once, both writes made before either
+ *   reconfirm: the reconfirms meet in opposite orders, Postgres ends one
+ *   (`40P01`), answered 503, and the other commits.
  *
  * - **A review across a change to its reviewer's authority** — a `cell_review`
  *   and a `cell_proposal_review`, by the root's owner and by a moderator,
@@ -1656,6 +1658,46 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 				'the target is not deleted'
 			);
 			await assert_refusal_row(admin.account.id, 'account_delete', [admin_grant]);
+		});
+
+		test('a refusal naming two revoked grants names them in id order, not load order', async () => {
+			const f = await setup_test();
+			const admin = await f.create_account({ username: 'pin_rr_two_grants' });
+			// the admin grant loads first (earlier `created_at`) and sorts last
+			// (its id leads with `f`); the moderator grant the other way round, so
+			// the snapshot's load order and id order disagree
+			const with_lead = (lead: string): string => lead + crypto.randomUUID().slice(1);
+			const admin_grant = with_lead('f');
+			const moderator_grant = with_lead('0');
+			await write(
+				`INSERT INTO role_grant (id, actor_id, role, created_at)
+				 VALUES ($1, $2, $3, NOW() - INTERVAL '1 hour')`,
+				[admin_grant, admin.actor.id, ROLE_ADMIN]
+			);
+			await write(
+				`INSERT INTO role_grant (id, actor_id, role, scope_kind, scope_id)
+				 VALUES ($1, $2, $3, $4, gen_random_uuid())`,
+				[moderator_grant, admin.actor.id, SPINE_MODERATOR_ROLE, SPINE_SCOPE_KIND]
+			);
+			const recipient = await f.create_account({ username: 'pin_rr_two_recipient' });
+			const answer = await against_held(
+				async (tx) => {
+					await revoke_grant(admin.account.id, admin_grant, f.actor.id)(tx);
+					await revoke_grant(admin.account.id, moderator_grant, f.actor.id)(tx);
+				},
+				() =>
+					rpc(
+						f,
+						'role_grant_assign',
+						{ to_account_id: recipient.account.id, role: ROLE_ADMIN },
+						admin.create_session_headers()
+					)
+			);
+			assert_role_revoked(answer, 'the assign');
+			await assert_refusal_row(admin.account.id, 'role_grant_assign', [
+				moderator_grant,
+				admin_grant
+			]);
 		});
 
 		test('two admins revoking each other’s grants at once: one commits, the other 503s, no hang', async () => {
