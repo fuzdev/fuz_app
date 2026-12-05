@@ -179,7 +179,10 @@ it, so the outer routes are `auth: {account: 'none', actor: 'none'}`,
 itself. The two action limiters and `notification_sender` are required with
 no default (`null` limiter is the explicit off switch), the same on
 `register_action_ws`, so a hand mount can't run unthrottled by omission
-(../../../docs/usage.md §Rate limiters).
+(../../../docs/usage.md §Rate limiters). So is `record_role_snapshot_refusal`:
+a hand mount passes `create_role_snapshot_refusal_recorder(audit)`
+(`auth/role_snapshot_refused.ts`), or `null` to record no
+`role_snapshot_refused` row.
 
 The HTTP dispatcher is a thin shim around `perform_action`: it owns the wire
 shape — envelope parsing (`parse_json_text`, so JSON the Rust spine refuses
@@ -252,6 +255,7 @@ is `invalid_params`:
 4. Rate limit (429) — charged ahead of validation, so a throttled caller pays no schema work; the refusal carries `data.retry_after`, and over HTTP also `Retry-After` (`jsonrpc_error_http_headers`)
 5. Validate params (400) — `scan_json_value` (the `__proto__` and NUL refusals), then `to_input_params` (the void-input normalization; both `http/schema_helpers.ts`, `http/CLAUDE.md` §Schema Helpers), then `spec.input`; a refusal is `to_invalid_params_error`, its `data.reason` the field's declared `invalid_reason` (../../../docs/architecture.md §Error Schema System)
 6. Dispatch — `spec.side_effects` picks a transaction or the pool; DEV-only output validation
+7. Role snapshot reconfirm (403 `role_revoked`) — in the transaction, after the handler returns and before the commit, unless the context is a test preset: every grant of the request context locked `FOR SHARE` and still standing (`confirm_role_grants_active`), else the transaction rolls back. That refusal, or the same one a handler's own re-read throws (`role_revoked_refusal`), is recorded once as a `role_snapshot_refused` row on the pool (../../../docs/security.md §Authorization)
 
 Rules a handler author would miss:
 

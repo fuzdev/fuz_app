@@ -69,6 +69,20 @@ const my_route_spec = define_route({
   same on RPC and WebSocket actions.
 - Route specs compose into arrays: `[...account_routes, ...app_routes]`
 
+A mutation that resolves an acting actor is held to the role grants it was
+admitted on: last before its transaction commits, the grants are locked and
+reconfirmed, and one revoked since refuses 403 `role_revoked`, rolling the
+writes back (./security.md §Authorization). Such a route derives the 403, so
+its attack-surface snapshot lists it. A `transaction: false` route that
+writes opens its transaction through
+`transaction_with_post_commit_rollback(route, fn)`, which runs
+`route.before_commit` (the reconfirm) last before that commit; a write on the
+pool outside it is never reconfirmed. A handler that re-reads its own
+authority refuses through `role_revoked_refusal(route.auth, revoked_grant_ids)`
+(`auth/request_context.ts`), recorded like the reconfirm's refusal as one
+`role_snapshot_refused` audit row. A hand-written `AuthGuardResolver` returns
+`before_commit` too (`null` for none).
+
 A shape kept apart from its handler (a hono-free module a cross-process suite
 builds its surface from) is a `define_route_shape(shape)`, and
 `attach_route_handler(shape, handler)` checks the handler as `define_route`
@@ -868,7 +882,9 @@ Key behaviors:
   Surface Tests)
 - A mutation runs in a transaction, a read on the pool. A handler error rolls
   the transaction back, and the effects queued with `emit_after_commit` run
-  only once it commits (`src/lib/http/CLAUDE.md` §Pending Effects)
+  only once it commits (`src/lib/http/CLAUDE.md` §Pending Effects). Last
+  before the commit, the acting actor's role grants are reconfirmed, and one
+  revoked since refuses 403 `role_revoked` (./security.md §Authorization)
 - Errors are JSON-RPC: throw `jsonrpc_errors.not_found('thing')` and the
   dispatcher answers `{jsonrpc, id, error: {code, message, data?}}`
 

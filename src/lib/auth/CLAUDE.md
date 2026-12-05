@@ -69,7 +69,7 @@ read projects through its table's `*_COLUMNS` const (../../../docs/architecture.
 
 - `auth/account_queries.ts` — account CRUD (no read returns the hash but `query_account_with_password_hash`, the login lookup; `query_account_by_id` projects `id, username`, `query_account_summary` the `SessionAccount` that `/status` and `account_verify` answer), actor resolution, password update with a verify-write race guard, the admin listing, and the account-row locks every writer of an account takes first (§Row locks).
 - `auth/actor_lookup_queries.ts` / `auth/actor_search_queries.ts` — batched id → label and prefix search; active actors of active accounts only.
-- `auth/role_grant_queries.ts` — idempotent create, scope-aware lookups, `query_role_grant_revoke_for_scope` (parent-scope cascade).
+- `auth/role_grant_queries.ts` — idempotent create, scope-aware lookups, `query_role_grant_revoke_for_scope` (parent-scope cascade), `query_role_grant_lock_active` (the pre-commit reconfirm's lock: the named grants `FOR SHARE`, those still standing).
 - `auth/role_grant_offer_queries.ts` — the offer lifecycle, atomic `query_accept_offer` with sibling supersede, `query_revoke_role_grant` (every revoke's one supersede rule: the revokee's incoming siblings and each offer its actor made that its remaining grants no longer authorize, re-checked through an `OfferGrantorCheck`), `query_actor_authority_context`, the offer-row lockers, and the `RoleGrantOffer*Error` classes.
 - `auth/session_queries.ts` — server-side sessions (blake3-hashed). `create_capped_session` is the one session minter (row, cap evictions, the raw token the caller signs with `sign_session_cookie`; Hono-free; twin of the Rust one). No touch or renewal: `expires_at` is an absolute cap on the database clock. The cap and the expiry sweep return the ids they remove, so the caller closes their connections after the commit.
 - `auth/api_token_queries.ts` — `query_validate_api_token` (records nothing, refuses an unreadable stored scope) and the separate usage touch the bearer leg runs only once the account is found live; `query_api_token_live_account`, the no-touch re-check sharing the validate query's liveness predicate; the token cap.
@@ -122,7 +122,7 @@ does not compile until it declares its scope. Twin of the Rust
 - `auth/bootstrap_routes.ts` — `POST /bootstrap`, `is_bootstrap_available` (the boot report), the `BootstrapStatus` ref. A success sets the daemon-token keeper (`daemon_token_state`) after its commit. The lock-race loser answers with no audit row.
 - `auth/signup_routes.ts` — `POST /signup`, open or invite-gated; the success row last in its transaction, an unclassified failure a `signup` failure row with reason `internal_error`.
 - `auth/audit_log_routes.ts` — the optional `GET /audit/stream` (SSE); list and history are RPC. Admission is two-phase (register pending, re-read the credential and role grants, admit), so a revocation racing the request opens no stream.
-- `auth/auth_guard_resolver.ts` — `fuz_auth_guard_resolver`, injected into `apply_route_specs` so `http/` stays auth-agnostic; the one site every route spec passes, so it also refuses a malformed `required_scope` and one on an unrestricted route.
+- `auth/auth_guard_resolver.ts` — `fuz_auth_guard_resolver`, injected into `apply_route_specs` so `http/` stays auth-agnostic; the one site every route spec passes, so it also refuses a malformed `required_scope` and one on an unrestricted route. Its `before_commit`, on a route with `auth.actor !== 'none'`, is the role snapshot reconfirm.
 
 **Hono-free route shapes.** Each cookie- or SSE-coupled route module has a
 sibling `*_route_schema.ts` holding its I/O schemas and route _shapes_
@@ -180,7 +180,8 @@ bearer auth) and the `transform_middleware` paragraph. The modules:
 
 - `auth/middleware.ts` — `create_auth_middleware_specs(deps, options)`, the stack `create_app_server` mounts at `AUTH_MIDDLEWARE_PATH` (the origin check at `'*'`), and the assembly asserts above.
 - `auth/session_middleware.ts` — the session leg's cookie read and the clear of a present, invalid cookie. A route sets or clears the cookie only on its success result (`route_ok(value, {set_cookie})` with `sign_session_cookie` / `format_session_clear_cookie`); nothing writes a cookie on the context but the middleware's clear.
-- `auth/request_context.ts` — `RequestContext`, `resolve_acting_actor`, `apply_authorization_phase`, the predicates (`has_scoped_role`, `has_any_scoped_role` — builtin-role checks read the **global** grant, `scope_id` null), the guards (`require_auth`, `require_role`, `require_credential_types`, `require_token_scope`), `get_public_account` (what a `reads_credential` route may read — `null` for a scope-narrowed token), and `RequestContextForAuth`, the narrowing a route's `route.auth` and an action's `ctx.auth` share.
+- `auth/request_context.ts` — `RequestContext`, `resolve_acting_actor`, `apply_authorization_phase`, the predicates (`has_scoped_role`, `has_any_scoped_role` — builtin-role checks read the **global** grant, `scope_id` null), the guards (`require_auth`, `require_role`, `require_credential_types`, `require_token_scope`), `get_public_account` (what a `reads_credential` route may read — `null` for a scope-narrowed token), `RequestContextForAuth`, the narrowing a route's `route.auth` and an action's `ctx.auth` share, and the pre-commit role snapshot reconfirm (`confirm_role_grants_active`) with its refusal, `role_revoked_refusal` (403 `role_revoked`, what a handler's own re-read throws too; ../../../docs/security.md §Authorization).
+- `auth/role_snapshot_refused.ts` — `create_role_snapshot_refusal_recorder`, the `role_snapshot_refused` audit row a role snapshot refusal leaves (one failure row on the pool).
 - `auth/resolved_auth.ts` — `ResolvedAuth`, the resolved credential as one union on `credential_type`, carrying the account row the leg read — `AccountRow`, `{id, username}`, so no handler holds the hash (the authorization phase builds on it rather than reading again). `revalidate_resolved_auth` is the no-touch re-read a long-lived connection (WS, the audit stream) runs between registering pending and admitting.
 - `auth/credential_deadline.ts` — when a resolved credential stops authenticating, which an open WebSocket or audit stream closes at (expiry writes nothing a revocation listener hears). Survives host suspend and `setTimeout`'s ceiling; rules in its TSDoc.
 - `auth/bearer_auth.ts` — the soft-fail bearer leg; a request with any `Origin` or `Referer` line discards the token.
@@ -247,7 +248,12 @@ Rules a caller would miss:
   viewer's grants. Reads keep the steward rule, and the
   review verbs' outputs carry the cell only to a caller who views or
   stewards it — a takedown leaves the cell rejected, which the steward rule
-  then reads, as any rejected contribution.
+  then reads, as any rejected contribution. Before writing, the review
+  verbs judge the authority again under locks (`reconfirm_review_authority`:
+  the root's scope lock shared, the caller's account `FOR SHARE`, then a fresh
+  read), so a teardown of the root or a removal of the caller in flight
+  refuses 403 `role_revoked` — what the pre-commit reconfirm, which holds
+  only grants, misses.
   Reviewers stay pseudonymous: `decided_by` and a review row's `actor_id`
   are null to anyone else, and a review-state write stamps no `updated_by`.
 
@@ -257,7 +263,7 @@ Modules:
 - `auth/cell_action_specs.ts` — `CellJson`, `CellPolicy`, the generic verb specs (`cell_create / get / update / delete / list / clone / review / policy_set`), the proposal and review-record specs (`cell_proposal_list / withdraw / review`, `cell_review_list`), and `all_cell_action_specs`, which spreads the grant, field, item and audit registries in so codegen sees one cell namespace.
 - `auth/cell_grant_action_specs.ts` / `cell_field_action_specs.ts` / `cell_item_action_specs.ts` / `cell_audit_action_specs.ts` — the relation, ACL and audit-timeline specs.
 - `auth/cell_authorize.ts` — the pure view / edit / manage predicates. Manage (global admin or the `created_by` actor) is not a grant level and not delegable; "admin" is always the **global** grant. `root_reviewer` answers `'manager'` or `'moderator'`; `can_steward_cell` is the separate reviewer read.
-- `auth/cell_steward.ts` — `cell_steward_admits` (its module doc names where the steward arm applies and where it must not) and `cell_review_authority`, the one root-authority check the review verbs share.
+- `auth/cell_steward.ts` — `cell_steward_admits` (its module doc names where the steward arm applies and where it must not), `cell_review_authority`, the one root-authority check the review verbs share, and `reconfirm_review_authority`, their re-read of it under locks.
 - `auth/cell_contribution_authorize.ts` — `CellContributionAuthorize` (the `authorize_contribution` seam: `authorize` on create and edit, `validate_policy`, the optional `review_outcome`), `cell_edit_needs_review`, `resolve_cell_review_outcome`.
 - `auth/cell_proposal_schema.ts` — the leaf wire schemas of the review record (`CellRevision`, `CellReviewVerdict`, `CellReviewReason`, `CellProposalJson`, `CellReviewDecisionJson`, `CELL_PROPOSAL_OPS_MAX`).
 - `auth/cell_proposal_staging.ts` — `prepare_cell_content_write` (lock, then stage-or-write), `stage_cell_proposal_op`, `bump_cell_revision`, and `apply_cell_proposal_ops`, the replay.
@@ -316,7 +322,9 @@ before any row, unless the transaction created the scope itself). Every writer o
 row first (two mints of one account take turns there, so the caps hold) — a
 delete and a purge after their last-admin guard, which an admin target's row
 is locked within, then the guards again; a multi-row write locks its rows in
-one id-ordered statement before writing.
+one id-ordered statement before writing; the pre-commit role snapshot
+reconfirm takes the request's grants `FOR SHARE` last, after every lock its
+handler took.
 Each lock's strength and reason is on its query's TSDoc; the rule set:
 ../../../docs/security.md §Row Locks. `lock_pins.cross.test.ts` pins them on
 both spines (../../test/CLAUDE.md).

@@ -1796,7 +1796,119 @@ the method exists and describe how to call it: coarse authority facts before
 fine ones, the argument that also puts the credential gate ahead of the scope
 gate. Both spines implement the same order, pinned in-process and by a
 cross-backend conformance row (module detail: `src/lib/http/CLAUDE.md`
-§Validation pipeline).
+§Validation pipeline). A mutation's handler is followed, inside its
+transaction, by the pre-commit reconfirm below.
+
+**A mutation commits only on the authority it was admitted on.** The
+authorization phase reads the acting actor's role grants — the request's role
+snapshot — before the handler's transaction opens, so a revoke committing
+while the handler runs would otherwise let writes authorized on the revoked
+grant commit after it. After the handler returns a success, last before the
+commit, the spine reconfirms the snapshot (`confirm_role_grants_active`): it
+locks every grant in the snapshot `FOR SHARE`, by id in one id-ordered
+statement (`query_role_grant_lock_active`), and refuses unless each still
+stands. A revoke in flight is waited for and then read; a revoke that starts
+later waits for the request's commit.
+
+- **Every grant of the snapshot, not only the one a check read.** An
+  unrelated revoke of one of the caller's grants in flight refuses too —
+  rare, and it fails closed. An actor holding no grants reads nothing.
+- **`FOR SHARE`, not `FOR KEY SHARE`.** A revoke writes the non-key
+  `revoked_at`, which takes `FOR NO KEY UPDATE`, and only `FOR SHARE`
+  conflicts with that.
+- **Last, after every lock the handler took.** Grants come last in the class
+  order (§Row Locks); taken at the transaction's start, the lock would
+  deadlock the last-admin guard, which locks accounts before grants.
+- **The request's own revoke stands.** A grant whose `revoked_by` is the
+  acting actor and whose `revoked_at` is `NOW()` — the transaction's start,
+  which every revoke writer stamps — was revoked by this request (an admin
+  revoking their own grant, a self-service disable): its act, not a race. A
+  revoke by the same actor in another transaction carries that transaction's
+  start, so it refuses (but for one begun the same microsecond). Expiry is
+  judged at `NOW()` too.
+
+Where it runs: the action dispatcher (`perform_action`) on every
+`side_effects: true` action, over HTTP RPC and per WebSocket message alike;
+the REST route runner (`apply_route_specs`, through `AuthGuards.before_commit`,
+which `fuz_auth_guard_resolver` sets on every route with
+`auth.actor !== 'none'`) on every non-`GET` route in its transaction; and a
+transaction a `transaction: false` mutation opens through
+`transaction_with_post_commit_rollback`, which runs `route.before_commit` last
+before that commit. On the Rust spine, `dispatch_in_tx` runs it between the
+handler's `Ok` and `commit_checked`, `fuz_db_admin`'s delete runs its own over
+the global grants of its gate role that admitted the account, and a consumer's own transactional
+route calls `confirm_actor_role_grants_active` last before its commit. It
+does not run on a read (a `side_effects: false` action, a `GET` route), an
+account-grain context (no actor, no grants), a `route_fail` (which rolls back
+regardless), a test harness's preset context (its grants have no rows), or a
+route writing on the pool outside a transaction.
+
+**The review verbs re-read their caller's authority under locks.** The
+reconfirm holds grants, so it misses what ends authority without revoking
+one: a teardown of a root (`cell_delete`; a root owner's authority is no
+grant) and a delete or purge of the caller's account, which leaves its grants
+as they were. `cell_review` and `cell_proposal_review` judge again before they
+write (`reconfirm_review_authority`): the root's scope lock shared, first and
+holding no row, then the caller's account row `FOR SHARE`, then the caller's
+current authority (`query_actor_authority_context`) and the root read afresh
+and `root_reviewer` judged again. A teardown takes the scope lock exclusive,
+and a delete, a purge or a revoke takes the account row, so one in flight is
+waited for and then read, and one still to come waits for the review to
+commit. Unlike the reconfirm, the re-read reads the database for a preset
+context too.
+
+**The refusal is 403 `role_revoked` and one audit row.** Either check
+refuses 403 `role_revoked` (the JSON-RPC `forbidden` with
+`data.reason: 'role_revoked'`; on REST the flat `{"error": "role_revoked"}`)
+and rolls the transaction back — the handler's writes, its success audit
+rows, and the post-commit effects it queued. One `role_snapshot_refused`
+failure row is written on the pool: the acting actor and its account, the
+client IP, and `{surface, name, revoked_grant_ids}` — `surface` `action` with
+the method, or `route` with `<METHOD> <path pattern>`, and the snapshot's
+grants found no longer standing, in id order (empty when what ended was no
+grant: the caller's account or actor, or the root of an owner's review).
+Every non-`GET` route that resolves an acting actor declares the 403 in its
+derived errors. A handler's own re-read refuses the same way, through
+`role_revoked_refusal` (Rust `fuz_auth::refuse_role_snapshot`). **Twin
+difference:** the TS spine writes the row where a dispatcher — the action
+dispatcher, or the REST runner's outer catch — catches the refusal, so a
+handler that catches one and answers otherwise records none; the Rust
+`refuse_role_snapshot` writes it where the refusal is built.
+
+**What it costs.**
+
+- **Waits.** A mutation by an actor holding grants waits at its commit for a
+  revoke of any of them in flight, and such a revoke waits for the mutation's
+  commit. A review waits behind any writer of its caller's account row (a
+  login, a token mint, a revoke, a removal); a root's teardown waits for the
+  reviews in flight under it, and a reviewer's removal, or a revoke of one of
+  its grants, waits for its reviews in flight. On Postgres a wait past the
+  pool's lock timeout answers 503 (§Database Unavailable).
+- **A deadlock answers 503, with no retry in the server.** A handler that
+  already holds grant rows (a revoke, a scope teardown) can meet another such
+  request at the reconfirm in opposite orders — two requests revoking each
+  other's grants. Postgres ends one (`40P01`), answered 503
+  `service_unavailable` on both spines; a client may retry.
+- **One locking read** per mutation by an actor holding grants.
+
+**What it does not cover.**
+
+- **Reads**, which answer on the snapshot they were admitted on.
+- **A consumer `authorize` callback whose decision rests on the consumer's
+  own state** rather than role grants — a `role_grant_assign` the callback
+  admits on a consumer row, say. The reconfirm holds the snapshot's grants
+  only; that state's writers and the callback order against each other by
+  locks the consumer takes.
+- **Actor-shaped `cell_grant` rows**, which are not role grants and so not in
+  the snapshot: a content write re-checks its edit gate on the locked cell
+  row, but a `cell_grant_revoke` committing after that re-check (the revoke
+  takes no lock the write holds) doesn't refuse the write.
+- **A removal of the caller's account or actor in flight**, which revokes no
+  grant, outside the review verbs — the handler's to meet, as any tombstone
+  landing after the authorization phase is.
+- **A write outside a reconfirmed transaction**: a route, or a
+  `side_effects: false` action, writing on the pool,
+  a Rust consumer route that doesn't call `confirm_actor_role_grants_active`.
 
 **Cell grants can't be minted inert or widened by a hook.** A role-shaped
 `cell_grant` (`{role, scope_id?}`) for an unregistered role is refused
@@ -2715,6 +2827,13 @@ guard).
   already holds the offer rows, and a teardown takes the scope lock before
   them — and converges: a teardown in flight waits on those rows and then
   supersedes what the revoke left pending.
+- **A request's grants are locked last.** The pre-commit role snapshot
+  reconfirm (`query_role_grant_lock_active`) takes the snapshot's grant rows
+  `FOR SHARE`, in one id-ordered statement, after every lock its handler
+  took. The review verbs' re-read takes the root's scope lock shared (first,
+  holding no row), then the caller's account `FOR SHARE`, ahead of the cell,
+  proposal and decision rows the verb takes next and the grants the
+  reconfirm takes last (§Authorization).
 
 ### Last-admin guard
 

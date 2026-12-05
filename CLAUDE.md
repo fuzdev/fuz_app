@@ -162,7 +162,7 @@ Individual factories take narrower deps: `create_account_route_specs(deps: Route
 9. **Session parsing** (`/api/*`) — reads the session cookie from the raw `Cookie` lines (first `name=` pair, verbatim — nothing decoded or unquoted) and verifies it. A present cookie that fails to verify is cleared on every response built through the context (every route result, the 404, a refused upgrade), ahead of any other `Set-Cookie` line. The clear rides the context's prepared headers, so a response built past the context carries none — a consumer middleware or raw Hono route answering its own `Response` or replacing the context's `Set-Cookie`, and an accepted upgrade's placeholder (the Rust spine's layer clears every non-`101`); DEV logs such an answer, upgrades aside (`http/dev_set_cookie_check.ts`). A route handler holds no Hono context, so it can do neither. A cookie that verifies but names no live session is left alone
 10. **Request context** (`/api/*`) — validates the session and sets the `session` `ResolvedAuth`. Account-only — does not load actor or role_grants. A session whose account is tombstoned is no credential (the anonymous answer).
 11. **Bearer auth** (`/api/*`) — CLI clients; same account-only shape. When the request carries any `Origin` or `Referer` line, an empty one included, the token is discarded, not refused — the request continues with no bearer identity (defense in depth; browser code is expected to use cookie auth). A token whose account is tombstoned is no credential, and records no use.
-12. **Routes** — `apply_route_specs` with `fuz_auth_guard_resolver`, per route **415 → params/query → 401 → authz → 403 → 400 → handler**: content type on a `POST` (`http/simple_request.ts`); the gates that read only what the auth middleware set (`require_auth`, `require_credential_types`, `require_token_scope`), so a refused caller costs no DB work and learns no route shape; the authorization phase, resolving the acting actor when `auth.actor !== 'none'` (account-grain routes run with `RequestContext.actor: null`); `require_role`; body validation last. The RPC dispatcher has the same order from 401 on, plus its 429, with its credential-type and token-scope gates after the authorization phase (`src/lib/http/CLAUDE.md` §Validation pipeline)
+12. **Routes** — `apply_route_specs` with `fuz_auth_guard_resolver`, per route **415 → params/query → 401 → authz → 403 → 400 → handler**: content type on a `POST` (`http/simple_request.ts`); the gates that read only what the auth middleware set (`require_auth`, `require_credential_types`, `require_token_scope`), so a refused caller costs no DB work and learns no route shape; the authorization phase, resolving the acting actor when `auth.actor !== 'none'` (account-grain routes run with `RequestContext.actor: null`); `require_role`; body validation last. Then the handler, and on a mutation that resolves an acting actor, last before its transaction commits, the pre-commit role snapshot reconfirm (403 `role_revoked`, ./docs/security.md §Authorization). The RPC dispatcher has the same order from 401 on, plus its 429, with its credential-type and token-scope gates after the authorization phase (`src/lib/http/CLAUDE.md` §Validation pipeline)
 13. **WS endpoints** — each `ws_endpoints` entry's upgrade route (origin, auth, token scope, acting actor, optional role, then the upgrade), registered right after the routes, so it sits ahead of everything below; any other method on an endpoint's path is the 405 of step 16
 14. **Post-route middleware** (optional) — `post_route_middleware`
 15. **Static serving** (optional) — SvelteKit static fallback
@@ -195,7 +195,12 @@ Routes are data (`RouteSpec[]`), made by `define_route` (or
 transaction by default (`transaction?: boolean`, `false` for GET). A handler
 takes the route context alone — never the Hono context — and returns data:
 `route_ok` / `route_fail` / `route_raw` / `route_sse` (`http/route_result.ts`),
-never a `Response`; the spine builds the response after the commit. Audit rows
+never a `Response`; the spine builds the response after the commit, and a
+`route_fail` rolls the route's transaction back. An actor route's mutation
+reconfirms its role snapshot under lock last before the commit — in the
+route's transaction, or one a `transaction: false` handler opens through
+`transaction_with_post_commit_rollback` — and a refusal (403 `role_revoked`)
+is recorded once as a `role_snapshot_refused` row. Audit rows
 go through `await deps.audit.emit(route, input)`: a success row in the
 transaction of its change (`emit` refuses one with none open), a failure row
 on the pool, so it survives a rollback; listeners and a revocation's
@@ -216,8 +221,10 @@ with `rpc_action(spec, handler)` for a narrowed `ctx.auth`. `ActionContext` is
 the one handler context on both. Phase order is **401 → authz → 403 → 429 →
 400 → handler** on every transport — the REST order plus the per-action rate
 limit (`ActionSpec.rate_limit`), ahead of validation so malformed params
-charge the budget too. WS authorizes per message, so a role change is picked
-up on the next one. Detail: `src/lib/actions/CLAUDE.md`.
+charge the budget too — then, for a `side_effects: true` action, the
+pre-commit role snapshot reconfirm after the handler. WS authorizes per
+message, so a role change is picked up on the next one. Detail:
+`src/lib/actions/CLAUDE.md`.
 
 ### Action Registries
 
