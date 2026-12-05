@@ -288,6 +288,15 @@ export interface RouteContext<
 	 */
 	db: Db;
 	/**
+	 * The guards' pre-commit check (`AuthGuards.before_commit` — the role
+	 * snapshot reconfirm) for a transaction the handler opens itself: set on a
+	 * mutation with `transaction: false` whose guards declare one, `null`
+	 * otherwise (the route's own transaction runs it, a `GET` writes nothing,
+	 * a test preset has no rows to reconfirm). `transaction_with_post_commit_rollback`
+	 * runs it last before that transaction's commit.
+	 */
+	before_commit: ((db: Db) => Promise<void>) | null;
+	/**
 	 * Eager fire-and-forget queue — push the in-flight `Promise<void>` for
 	 * pool writes already running (failure audit rows, api-token usage
 	 * tracking). The flush middleware drains via
@@ -1600,6 +1609,10 @@ export const apply_route_specs = (
 				},
 				pending_effects: c.var.pending_effects,
 				post_commit_effects: c.var.post_commit_effects,
+				before_commit:
+					before_commit && !use_transaction && spec.method !== 'GET' && !has_test_context_preset(c)
+						? (tx_db) => reconfirm(tx_db)
+						: null,
 				open_sse: <T>(sse_options?: RouteOpenSseOptions): SseStream<T> => {
 					if (!open_sse) {
 						throw new Error(
@@ -1611,6 +1624,11 @@ export const apply_route_specs = (
 					opened_sse.set(stream, body);
 					return stream;
 				}
+			};
+			// the guards' pre-commit check on a transaction about to commit — the
+			// route's, or one the handler opened
+			const reconfirm = async (tx_db: Db): Promise<void> => {
+				await before_commit?.(tx_db, route_context.auth);
 			};
 			// the handler, then the prepare, on the route's `db` — the transaction's
 			// when it runs in one
@@ -1640,7 +1658,7 @@ export const apply_route_specs = (
 					spec.method !== 'GET' &&
 					!route_context.has_test_context_preset
 				) {
-					await before_commit(route_db, route_context.auth);
+					await reconfirm(route_db);
 				}
 				return prepared;
 			};

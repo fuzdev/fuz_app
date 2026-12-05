@@ -219,6 +219,12 @@ export const dispatch_with_post_commit_rollback = async <T>(
 export interface RequestEffectsContext extends EmitAfterCommitContext {
 	db: Db;
 	pending_effects: Array<Promise<void>>;
+	/**
+	 * Run last before the commit of a transaction the handler opens on `db`
+	 * (`RouteContext.before_commit`: the guards' role snapshot reconfirm); a
+	 * throw rolls it back. Absent or `null` for none.
+	 */
+	before_commit?: ((db: Db) => Promise<void>) | null;
 }
 
 /**
@@ -236,6 +242,14 @@ export interface RequestEffectsContext extends EmitAfterCommitContext {
  * commit step keeps the revocation closes the transaction queued. That arm
  * warns nowhere; a dispatch the error reaches warns.
  *
+ * A route context's `before_commit` (the guards' role snapshot reconfirm, set
+ * on a `transaction: false` mutation) runs on the transaction after `fn`
+ * returns, last before the commit, so a write made here is held to the
+ * authority the route was admitted on as a route transaction's is; its
+ * refusal rolls the transaction back. It runs on whatever `fn` returns; the
+ * helper can't tell a refusal, so a `fn` that answers one by returning it
+ * rather than throwing still runs it, and commits.
+ *
  * @param ctx - the request's `db` and queues; `ctx.db` must not already be a transaction
  * @param fn - the transaction's work, given `ctx` with `db` the transaction
  * @returns what `fn` returns, once the transaction has committed
@@ -246,13 +260,15 @@ export const transaction_with_post_commit_rollback = <T>(
 	fn: (tx_ctx: RequestEffectsContext) => Promise<T>
 ): Promise<Awaited<T>> =>
 	dispatch_with_post_commit_rollback(ctx.post_commit_effects, () =>
-		ctx.db.transaction((tx) =>
-			fn({
+		ctx.db.transaction(async (tx) => {
+			const result = await fn({
 				db: tx,
 				pending_effects: ctx.pending_effects,
 				post_commit_effects: ctx.post_commit_effects
-			})
-		)
+			});
+			if (ctx.before_commit) await ctx.before_commit(tx);
+			return result;
+		})
 	);
 
 /**

@@ -589,8 +589,10 @@ export const REST_TOKEN_SCOPE_REQUIRED = rest_error(403, ERROR_TOKEN_SCOPE_REQUI
  * The pre-commit reconfirm's refusal (`confirm_role_grants_active`): a grant
  * in the request's role snapshot was revoked or expired before its commit,
  * so its writes rolled back. Derived on every mutation (a method other than
- * `GET`) that resolves an acting actor. A route with `transaction: false`
- * declares it and never answers it.
+ * `GET`) that resolves an acting actor — in the route's transaction, or one
+ * it opens through `transaction_with_post_commit_rollback`. A route with
+ * `transaction: false` that opens no transaction declares it and never
+ * answers it.
  */
 export const REST_ROLE_REVOKED = rest_error(403, ERROR_ROLE_REVOKED);
 // 403: the origin check, bootstrap, signup
