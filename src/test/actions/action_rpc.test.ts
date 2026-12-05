@@ -166,6 +166,7 @@ const create_test_app = (
 		});
 	}
 	const route_specs = create_rpc_endpoint({
+		record_role_snapshot_refusal: null,
 		notification_sender: notification_sender ?? noop_notification_sender,
 		path: '/api/rpc',
 		actions,
@@ -176,6 +177,7 @@ const create_test_app = (
 		action_method_rate_limiters: action_method_rate_limiters ?? new Map()
 	});
 	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
+		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget()
 	});
 	return app;
@@ -184,6 +186,7 @@ const create_test_app = (
 describe('create_rpc_endpoint', () => {
 	test('returns two route specs (POST + GET) on same path', () => {
 		const specs = create_rpc_endpoint({
+			record_role_snapshot_refusal: null,
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
@@ -202,6 +205,7 @@ describe('create_rpc_endpoint', () => {
 
 	test('both specs have auth none and transaction false', () => {
 		const specs = create_rpc_endpoint({
+			record_role_snapshot_refusal: null,
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
@@ -221,6 +225,7 @@ describe('create_rpc_endpoint', () => {
 		assert.throws(
 			() =>
 				create_rpc_endpoint({
+					record_role_snapshot_refusal: null,
 					notification_sender: noop_notification_sender,
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
@@ -253,6 +258,7 @@ describe('create_rpc_endpoint', () => {
 			assert.throws(
 				() =>
 					create_rpc_endpoint({
+						record_role_snapshot_refusal: null,
 						notification_sender: noop_notification_sender,
 						action_ip_rate_limiter: null,
 						action_account_rate_limiter: null,
@@ -282,6 +288,7 @@ describe('create_rpc_endpoint', () => {
 		assert.throws(
 			() =>
 				create_rpc_endpoint({
+					record_role_snapshot_refusal: null,
 					notification_sender: noop_notification_sender,
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
@@ -308,6 +315,7 @@ describe('create_rpc_endpoint', () => {
 			description: 'Void-input action'
 		};
 		const specs = create_rpc_endpoint({
+			record_role_snapshot_refusal: null,
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
@@ -322,6 +330,7 @@ describe('create_rpc_endpoint', () => {
 
 	test('description includes method count', () => {
 		const specs = create_rpc_endpoint({
+			record_role_snapshot_refusal: null,
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
@@ -1240,6 +1249,7 @@ describe('GET dispatcher', () => {
 
 	test('the GET route declares no-store as its `response_headers`, the POST route none', () => {
 		const [post_spec, get_spec] = create_rpc_endpoint({
+			record_role_snapshot_refusal: null,
 			notification_sender: noop_notification_sender,
 			path: '/api/rpc',
 			actions: [],
@@ -1507,6 +1517,7 @@ describe('GET dispatcher', () => {
 describe('RPC endpoint in app surface', () => {
 	test('endpoint route specs appear in surface.routes', () => {
 		const route_specs = create_rpc_endpoint({
+			record_role_snapshot_refusal: null,
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
@@ -1536,6 +1547,7 @@ describe('RPC endpoint in app surface', () => {
 			{ spec: create_get_spec(), handler: () => ({}) }
 		];
 		const route_specs = create_rpc_endpoint({
+			record_role_snapshot_refusal: null,
 			notification_sender: noop_notification_sender,
 			path: '/api/rpc',
 			actions,
@@ -1784,6 +1796,7 @@ describe('rate limit', () => {
 		assert.throws(
 			() =>
 				create_rpc_endpoint({
+					record_role_snapshot_refusal: null,
 					notification_sender: noop_notification_sender,
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
@@ -1806,6 +1819,7 @@ describe('rate limit', () => {
 		assert.throws(
 			() =>
 				create_rpc_endpoint({
+					record_role_snapshot_refusal: null,
 					notification_sender: noop_notification_sender,
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
@@ -1834,6 +1848,7 @@ describe('rate limit', () => {
 		assert.throws(
 			() =>
 				create_rpc_endpoint({
+					record_role_snapshot_refusal: null,
 					notification_sender: noop_notification_sender,
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
@@ -1855,6 +1870,7 @@ describe('rate limit', () => {
 		};
 		assert.doesNotThrow(() =>
 			create_rpc_endpoint({
+				record_role_snapshot_refusal: null,
 				notification_sender: noop_notification_sender,
 				action_ip_rate_limiter: null,
 				action_account_rate_limiter: null,
@@ -2161,6 +2177,7 @@ describe('rate limit', () => {
 		assert.throws(
 			() =>
 				create_rpc_endpoint({
+					record_role_snapshot_refusal: null,
 					notification_sender: noop_notification_sender,
 					action_ip_rate_limiter: null,
 					action_account_rate_limiter: null,
@@ -2268,6 +2285,7 @@ describe('rate limit', () => {
 	test('surface exposes rate_limit_key on RPC method', () => {
 		const actions = [{ spec: account_keyed_spec(), handler: () => ({ ok: true as const }) }];
 		const route_specs = create_rpc_endpoint({
+			record_role_snapshot_refusal: null,
 			notification_sender: noop_notification_sender,
 			path: '/api/rpc',
 			actions,

@@ -167,9 +167,20 @@ describe_pg('the role snapshot reconfirm across a real revoke', (get_db) => {
 			[recipient.account.id]
 		);
 		assert.strictEqual(Number(minted?.n), 0, 'nothing minted');
-		const rows = await db.query<{ event_type: string }>(
-			`SELECT event_type FROM audit_log WHERE event_type = 'role_grant_create'`
+		const rows = await db.query<{ event_type: string; account_id: string; metadata: unknown }>(
+			`SELECT event_type, account_id, metadata FROM audit_log
+			 WHERE outcome = 'failure' OR event_type = 'role_grant_create' ORDER BY seq`
 		);
-		assert.deepStrictEqual(rows, [], 'the success row rolled back');
+		assert.deepStrictEqual(
+			rows,
+			[
+				{
+					event_type: 'role_snapshot_refused',
+					account_id: admin.account.id,
+					metadata: { surface: 'action', name: 'role_grant_assign', revoked_grant_ids: [grant] }
+				}
+			],
+			'the success row rolled back; the refusal is recorded once'
+		);
 	});
 });

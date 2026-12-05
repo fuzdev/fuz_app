@@ -835,7 +835,13 @@ export const describe_audit_completeness_tests = (options: AuditCompletenessTest
 				// `db_admin_row_delete` fires from the generic db-admin browser
 				// (`http/db_routes.ts`), which the standard test app doesn't mount —
 				// covered in `db_routes.db.test.ts`.
-				'db_admin_row_delete'
+				'db_admin_row_delete',
+				// `role_snapshot_refused` fires only when a revoke lands between a
+				// request's authorization and its commit — a race this suite's
+				// sequential requests can't stage; covered by the Postgres race
+				// tests (`role_snapshot_reconfirm.db.test.ts`,
+				// `route_spec.role_snapshot.db.test.ts`) and the cross-backend lock pins.
+				'role_snapshot_refused'
 			]);
 
 			test('all audit event types are covered or explicitly excluded', () => {

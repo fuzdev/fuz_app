@@ -49,7 +49,7 @@ const create_app = (db: Db, specs: Array<RouteSpec>, log?: Logger): Hono => {
 		fuz_auth_guard_resolver,
 		log ?? new Logger('test', { level: 'off' }),
 		db,
-		{ inbound_budget: new InboundBytesBudget() }
+		{ record_role_snapshot_refusal: null, inbound_budget: new InboundBytesBudget() }
 	);
 	return app;
 };

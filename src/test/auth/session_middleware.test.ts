@@ -65,7 +65,7 @@ const mount_route = (app: Hono, path: string, handler: RouteHandler): void => {
 		fuz_auth_guard_resolver,
 		new Logger('test', { level: 'off' }),
 		create_stub_db(),
-		{ inbound_budget: new InboundBytesBudget() }
+		{ record_role_snapshot_refusal: null, inbound_budget: new InboundBytesBudget() }
 	);
 };
 

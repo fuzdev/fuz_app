@@ -72,6 +72,7 @@ const create_app = (
 		await next();
 	});
 	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, create_stub_db(), {
+		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget(),
 		open_sse: create_sse_stream
 	});

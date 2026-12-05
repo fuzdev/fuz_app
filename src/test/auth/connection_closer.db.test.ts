@@ -177,6 +177,7 @@ const make_create_route_specs =
 				})
 			),
 			...create_rpc_endpoint({
+				record_role_snapshot_refusal: null,
 				notification_sender: ctx.deps.notification_sender,
 				action_ip_rate_limiter: null,
 				action_account_rate_limiter: null,
@@ -870,6 +871,7 @@ describe_db('connection_closer wiring', (get_db) => {
 							)
 						),
 						...create_rpc_endpoint({
+							record_role_snapshot_refusal: null,
 							notification_sender: ctx.deps.notification_sender,
 							action_ip_rate_limiter: null,
 							action_account_rate_limiter: null,
@@ -1070,6 +1072,7 @@ describe_db('connection_closer wiring', (get_db) => {
 							})
 						),
 						...create_rpc_endpoint({
+							record_role_snapshot_refusal: null,
 							notification_sender: ctx.deps.notification_sender,
 							action_ip_rate_limiter: null,
 							action_account_rate_limiter: null,
@@ -1971,6 +1974,7 @@ describe_db('connection_closer wiring', (get_db) => {
 
 			const stub = create_stub_upgrade();
 			register_action_ws({
+				record_role_snapshot_refusal: null,
 				inbound_budget: new InboundBytesBudget(),
 				notification_sender: noop_notification_sender,
 				action_ip_rate_limiter: null,
@@ -2053,6 +2057,7 @@ describe_db('connection_closer wiring', (get_db) => {
 				create_route_specs: (ctx) => {
 					ctx.deps.connection_closer.add(closer);
 					return create_rpc_endpoint({
+						record_role_snapshot_refusal: null,
 						notification_sender: ctx.deps.notification_sender,
 						action_ip_rate_limiter: null,
 						action_account_rate_limiter: null,

@@ -93,6 +93,10 @@ import { scan_json_value, to_input_params } from '../http/schema_helpers.ts';
 import { rate_limit_ip_key } from '../http/ip_canonical.ts';
 import { dispatch_with_post_commit_rollback } from '../http/pending_effects.ts';
 import {
+	read_role_snapshot_refusal,
+	type RoleSnapshotRefusalRecorder
+} from '../http/role_snapshot_refusal.ts';
+import {
 	type JsonrpcRequestId,
 	type JsonrpcErrorObject,
 	type JsonrpcErrorResponse,
@@ -215,6 +219,13 @@ export interface PerformActionDeps {
 	 * turns every method budget off.
 	 */
 	action_method_rate_limiters: ReadonlyMap<string, RateLimiter>;
+	/**
+	 * Records a refusal of the pre-commit role snapshot reconfirm — the
+	 * `role_snapshot_refused` audit row. `create_app_server` passes the audit
+	 * emitter's (`create_role_snapshot_refusal_recorder`) to every endpoint it
+	 * mounts; `null` records nothing.
+	 */
+	record_role_snapshot_refusal: RoleSnapshotRefusalRecorder | null;
 }
 
 /**
@@ -261,7 +272,8 @@ export const perform_action = async (
 		action_ip_rate_limiter,
 		action_account_rate_limiter,
 		action_mutation_rate_limiter,
-		action_method_rate_limiters
+		action_method_rate_limiters,
+		record_role_snapshot_refusal
 	} = deps;
 	const { spec, handler } = action;
 	const action_auth = spec.auth;
@@ -446,6 +458,16 @@ export const perform_action = async (
 			try {
 				await confirm_role_grants_active({ db: effective_db }, request_context);
 			} catch (err) {
+				const refusal = read_role_snapshot_refusal(err);
+				if (refusal) {
+					// the refusal recorded on the pool, the one row it leaves
+					record_role_snapshot_refusal?.(
+						{ db: effective_db, pending_effects, post_commit_effects },
+						refusal,
+						{ surface: 'action', name: spec.method },
+						client_ip
+					);
+				}
 				// the read's own failure (a deadlock's victim, a lost connection) is
 				// logged under the reconfirm's name, as the Rust spine logs it; a
 				// refusal is a JSON-RPC error, answered and not logged

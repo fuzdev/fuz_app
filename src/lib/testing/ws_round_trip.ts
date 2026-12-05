@@ -451,6 +451,8 @@ export const create_ws_test_harness = (options: CreateWsTestHarnessOptions): WsT
 	const stub_db = create_stub_db();
 
 	register_action_ws({
+		// preset request contexts skip the reconfirm, so nothing to record
+		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget(),
 		path: '/test/ws',
 		app: stub_app,

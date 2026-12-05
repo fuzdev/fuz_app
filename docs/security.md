@@ -2602,7 +2602,7 @@ Instrumented event types:
 `role_grant_create`, `role_grant_revoke`, `account_delete`, `account_purge`,
 `account_undelete`, `actor_delete`, `actor_purge`, `actor_undelete`,
 `invite_create`, `invite_delete`, `app_settings_update`, `db_admin_row_delete`,
-`account_lockout_clear` (plus the `role_grant_offer_*` consent-flow events)
+`account_lockout_clear`, `role_snapshot_refused` (plus the `role_grant_offer_*` consent-flow events)
 
 Admin read surface: `audit_log_list` RPC action (filterable by event type,
 outcome, account, or gap-fill cursor), `audit_log_role_grant_history` RPC

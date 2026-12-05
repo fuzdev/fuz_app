@@ -14,6 +14,7 @@
  * @module
  */
 
+import { create_role_snapshot_refusal_recorder } from '../auth/role_snapshot_refused.ts';
 import type { AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 
 import type { AppServerContext } from './app_server_context.ts';
@@ -147,7 +148,8 @@ export const assemble_app_surface = (options: AssembleAppSurfaceOptions): AppSur
 					action_account_rate_limiter: context.action_account_rate_limiter,
 					action_mutation_rate_limiter: context.action_mutation_rate_limiter,
 					action_method_rate_limiters: context.action_method_rate_limiters,
-					notification_sender: context.deps.notification_sender
+					notification_sender: context.deps.notification_sender,
+					record_role_snapshot_refusal: create_role_snapshot_refusal_recorder(context.deps.audit)
 				})
 			);
 		}

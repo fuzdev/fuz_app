@@ -37,6 +37,7 @@ import {
 import type { RateLimiter } from '../rate_limiter.ts';
 import { perform_action, serialize_action_result } from './perform_action.ts';
 import type { NotificationSender } from './notification_sender.ts';
+import type { RoleSnapshotRefusalRecorder } from '../http/role_snapshot_refusal.ts';
 import { admit_request_json_text, parse_json_text } from '../http/json_text.ts';
 import { query_first } from '../http/request_target.ts';
 
@@ -107,6 +108,12 @@ export interface CreateRpcEndpointOptions {
 	 * `noop_notification_sender`.
 	 */
 	notification_sender: NotificationSender;
+	/**
+	 * Records a refusal of the pre-commit role snapshot reconfirm — the
+	 * `role_snapshot_refused` audit row. `create_app_server` passes the audit
+	 * emitter's (`create_role_snapshot_refusal_recorder`); `null` records nothing.
+	 */
+	record_role_snapshot_refusal: RoleSnapshotRefusalRecorder | null;
 }
 
 /** The `invalid_params` a `GET` `?params=` that isn't JSON text answers, or one past `MAX_JSON_TOKENS`. */
@@ -195,7 +202,8 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 		action_account_rate_limiter,
 		action_mutation_rate_limiter,
 		action_method_rate_limiters,
-		notification_sender
+		notification_sender,
+		record_role_snapshot_refusal
 	} = options;
 
 	const { action_map } = compile_action_registry(actions, 'RPC action');
@@ -279,7 +287,8 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 				action_ip_rate_limiter,
 				action_account_rate_limiter,
 				action_mutation_rate_limiter,
-				action_method_rate_limiters
+				action_method_rate_limiters,
+				record_role_snapshot_refusal
 			}
 		);
 

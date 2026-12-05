@@ -40,6 +40,7 @@ const create_app = (specs: Array<RouteSpec>, with_opener = true): Hono => {
 		new Logger('test', { level: 'off' }),
 		create_stub_db(),
 		{
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			...(with_opener ? { open_sse: create_sse_stream } : {})
 		}

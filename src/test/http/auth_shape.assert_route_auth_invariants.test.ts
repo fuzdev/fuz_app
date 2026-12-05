@@ -257,7 +257,7 @@ describe('apply_route_specs refuses a spec breaking a cross-axis invariant', () 
 					fuz_auth_guard_resolver,
 					log,
 					create_stub_db(),
-					{ inbound_budget: new InboundBytesBudget() }
+					{ record_role_snapshot_refusal: null, inbound_budget: new InboundBytesBudget() }
 				);
 			assert.throws(apply, message);
 			assert.throws(apply, /^Route "POST \/things": /);
@@ -273,7 +273,7 @@ describe('apply_route_specs refuses a spec breaking a cross-axis invariant', () 
 					fuz_auth_guard_resolver,
 					log,
 					create_stub_db(),
-					{ inbound_budget: new InboundBytesBudget() }
+					{ record_role_snapshot_refusal: null, inbound_budget: new InboundBytesBudget() }
 				),
 			INVARIANT_3
 		);

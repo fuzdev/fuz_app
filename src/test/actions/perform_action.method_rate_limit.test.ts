@@ -68,6 +68,7 @@ interface Limiters {
 }
 
 const deps_for = (limiters: Limiters): PerformActionDeps => ({
+	record_role_snapshot_refusal: null,
 	db: create_stub_db(),
 	pending_effects: [],
 	post_commit_effects: [],

@@ -251,6 +251,7 @@ describe('the ported `{acting}` queries', () => {
 		});
 		assert.doesNotThrow(() =>
 			apply_route_specs(new Hono(), specs, fuz_auth_guard_resolver, log, db, {
+				record_role_snapshot_refusal: null,
 				inbound_budget: new InboundBytesBudget()
 			})
 		);
@@ -422,6 +423,7 @@ describe('through the route stack, an invalid query', () => {
 		const db = new Db({ client: { query: refuse }, transaction: refuse });
 		const app = new Hono();
 		apply_route_specs(app, create_acting_query_route_specs(), fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 		return app;

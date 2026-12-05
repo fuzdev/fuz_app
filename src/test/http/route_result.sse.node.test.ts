@@ -139,7 +139,11 @@ describe('an opened SSE stream over a real Node socket', () => {
 			fuz_auth_guard_resolver,
 			new Logger('test', { level: 'off' }),
 			create_stub_db(),
-			{ inbound_budget: new InboundBytesBudget(), open_sse: create_sse_stream }
+			{
+				record_role_snapshot_refusal: null,
+				inbound_budget: new InboundBytesBudget(),
+				open_sse: create_sse_stream
+			}
 		);
 		const { promise, resolve } = Promise.withResolvers<AddressInfo>();
 		server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }, (info) => resolve(info));

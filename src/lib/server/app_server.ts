@@ -8,6 +8,7 @@
  * @module
  */
 
+import { create_role_snapshot_refusal_recorder } from '../auth/role_snapshot_refused.ts';
 import { Hono, type Context } from 'hono';
 import { logger } from 'hono/logger';
 import type { UpgradeWebSocket } from 'hono/ws';
@@ -1514,10 +1515,12 @@ const assemble_app_server = async (
 
 	apply_middleware_specs(app, middleware_specs);
 	const authorize = create_fuz_authorization_handler({ db: deps.db });
+	const record_role_snapshot_refusal = create_role_snapshot_refusal_recorder(deps.audit);
 	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, deps.db, {
 		authorize,
 		open_sse: create_sse_stream,
-		inbound_budget
+		inbound_budget,
+		record_role_snapshot_refusal
 	});
 
 	// WS endpoint auto-mount — must run after `app` exists and
@@ -1554,6 +1557,7 @@ const assemble_app_server = async (
 				action_mutation_rate_limiter,
 				action_method_rate_limiters,
 				notification_sender: deps.notification_sender,
+				record_role_snapshot_refusal,
 				on_effect_error,
 				request_tracker
 			});

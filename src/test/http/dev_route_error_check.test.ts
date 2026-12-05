@@ -123,6 +123,7 @@ const mount = (
 	app.use('*', check);
 	for (const mw of middleware_specs) app.use(mw.path, mw.handler);
 	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget()
 	});
 	return { request: async (path, init) => app.request(path, init), errors };
@@ -388,6 +389,7 @@ describe('the DEV error check never changes the response', () => {
 		assert.ok(check);
 		app.use('*', check);
 		apply_route_specs(app, [spec], fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 		const res = await app.request('/v');

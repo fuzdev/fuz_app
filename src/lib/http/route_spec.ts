@@ -85,6 +85,10 @@ import { assert_validation_schema, to_wire_issues } from '../schema_issues.ts';
 import { bind_inbound_json_budget, read_json_body, type JsonBodyResult } from './json_text.ts';
 import type { InboundBytesBudget } from './inbound_budget.ts';
 import { get_client_ip } from './client_ip.ts';
+import {
+	read_role_snapshot_refusal,
+	type RoleSnapshotRefusalRecorder
+} from './role_snapshot_refusal.ts';
 import { get_header_lines } from './header_lines.ts';
 import {
 	read_request_query_pairs,
@@ -1512,7 +1516,7 @@ export const apply_route_specs = (
 	db: Db,
 	options: ApplyRouteSpecsOptions
 ): void => {
-	const { authorize, open_sse, inbound_budget } = options;
+	const { authorize, open_sse, inbound_budget, record_role_snapshot_refusal } = options;
 	// first on every route: the request's JSON is charged to the server's
 	// in-flight budget from its first read, and credited once the response is
 	// produced, whichever stage answers
@@ -1626,9 +1630,27 @@ export const apply_route_specs = (
 				}
 			};
 			// the guards' pre-commit check on a transaction about to commit — the
-			// route's, or one the handler opened
+			// route's, or one the handler opened; a role snapshot refusal is
+			// recorded on the pool before it rolls the transaction back
 			const reconfirm = async (tx_db: Db): Promise<void> => {
-				await before_commit?.(tx_db, route_context.auth);
+				try {
+					await before_commit?.(tx_db, route_context.auth);
+				} catch (err) {
+					const refusal = read_role_snapshot_refusal(err);
+					if (refusal) {
+						record_role_snapshot_refusal?.(
+							{
+								db: tx_db,
+								pending_effects: route_context.pending_effects,
+								post_commit_effects: route_context.post_commit_effects
+							},
+							refusal,
+							{ surface: 'route', name: `${spec.method} ${spec.path}` },
+							route_context.client_ip
+						);
+					}
+					throw err;
+				}
 			};
 			// the handler, then the prepare, on the route's `db` — the transaction's
 			// when it runs in one
@@ -1756,6 +1778,13 @@ const cancel_unread = (body: ReadableStream): void => {
 
 /** Options for `apply_route_specs`. */
 export interface ApplyRouteSpecsOptions {
+	/**
+	 * Records a refusal of the guards' pre-commit role snapshot reconfirm
+	 * (`AuthGuards.before_commit`) — the `role_snapshot_refused` audit row.
+	 * `create_app_server` passes the audit emitter's
+	 * (`create_role_snapshot_refusal_recorder`); `null` records nothing.
+	 */
+	record_role_snapshot_refusal: RoleSnapshotRefusalRecorder | null;
 	/** The authorization phase; runs after the pre-authorization guards and before the post-authorization guards. */
 	authorize?: AuthorizationHandler;
 	/**

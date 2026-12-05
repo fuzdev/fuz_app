@@ -61,6 +61,7 @@ const dispatch = async (thrown: (reason: unknown) => unknown) => {
 			notify: () => {}
 		},
 		{
+			record_role_snapshot_refusal: null,
 			db: unused_db(),
 			pending_effects: [],
 			post_commit_effects: [],

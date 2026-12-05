@@ -253,6 +253,7 @@ describe('account route audit logging', () => {
 			});
 		}
 		apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 		return app;
@@ -418,6 +419,7 @@ describe('account route audit logging', () => {
 		const app = new Hono();
 		app.use('*', test_proxy_middleware);
 		apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 

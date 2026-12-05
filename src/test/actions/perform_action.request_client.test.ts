@@ -52,6 +52,7 @@ const seen_request_client = async (side_effects: boolean): Promise<RequestClient
 			request_client
 		},
 		{
+			record_role_snapshot_refusal: null,
 			db,
 			pending_effects: [],
 			post_commit_effects: [],

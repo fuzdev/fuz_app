@@ -62,6 +62,7 @@ const request = async (
 		errors: [REST_SLUG_TAKEN]
 	});
 	apply_route_specs(app, [spec], fuz_auth_guard_resolver, log, db, {
+		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget()
 	});
 	const res = await app.request('/v');

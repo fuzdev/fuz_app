@@ -8,7 +8,8 @@
  * runs must not let the write commit. The pre-commit reconfirm
  * (`confirm_role_grants_active`) locks every grant of the snapshot `FOR SHARE`
  * last before the commit, so it waits on the uncommitted revoke, then finds
- * the grant revoked, rolls back, and answers 403 `role_revoked`. Row-lock contention
+ * the grant revoked, rolls back, answers 403 `role_revoked`, and records the
+ * one `role_snapshot_refused` audit row on the pool. Row-lock contention
  * needs concurrent transactions on real `pg` connections (the in-memory
  * drivers run transactions serially), so this runs against `pg_factory` only
  * and skips when `FUZ_TEST_POSTGRES_URL` is unset. The RPC dispatcher's twin
@@ -68,11 +69,22 @@ const audit_rows = async (
 			metadata: unknown;
 		}>(
 			`SELECT event_type, outcome, account_id, metadata FROM audit_log
-			 WHERE event_type = 'db_admin_row_delete' ORDER BY seq`
+			 WHERE event_type IN ('db_admin_row_delete', 'role_snapshot_refused') ORDER BY seq`
 		)
 	).map((row) =>
 		row.event_type === 'db_admin_row_delete' ? { ...row, account_id: null, metadata: null } : row
 	);
+
+const refusal_row = (account_id: string, grant_id: string) => ({
+	event_type: 'role_snapshot_refused',
+	outcome: 'failure',
+	account_id,
+	metadata: {
+		surface: 'route',
+		name: `POST ${PROBE_PATH}`,
+		revoked_grant_ids: [grant_id]
+	}
+});
 
 describe_pg('a REST mutation across a revoke of its role snapshot', (get_db) => {
 	for (const transaction of [true, false]) {
@@ -164,14 +176,18 @@ describe_pg('a REST mutation across a revoke of its role snapshot', (get_db) => 
 					`SELECT count(*) AS n FROM role_snapshot_probe`
 				);
 				assert.strictEqual(Number(probes?.n), 0, 'the write rolled back');
-				assert.deepStrictEqual(await audit_rows(db), [], 'the success row rolled back');
+				assert.deepStrictEqual(
+					await audit_rows(db),
+					[refusal_row(admin.account.id, grant.id)],
+					'the success row rolled back; the refusal is recorded once'
+				);
 			} finally {
 				await db.query(`DROP TABLE IF EXISTS role_snapshot_probe`);
 			}
 		});
 	}
 
-	test('of two transactions a handler opens, a refusal of the second leaves the first', async () => {
+	test('of two transactions a handler opens, a refusal of the second leaves the first and one refusal row', async () => {
 		const db = get_db();
 		await db.query(`CREATE TABLE IF NOT EXISTS role_snapshot_probe (id serial PRIMARY KEY)`);
 		try {
@@ -226,6 +242,11 @@ describe_pg('a REST mutation across a revoke of its role snapshot', (get_db) => 
 				`SELECT count(*) AS n FROM role_snapshot_probe`
 			);
 			assert.strictEqual(Number(probes?.n), 1, 'the first transaction committed');
+			const grant = await db.query_one<{ id: Uuid }>(
+				`SELECT id FROM role_grant WHERE actor_id = $1 AND role = $2`,
+				[admin.actor.id, ROLE_ADMIN]
+			);
+			assert.ok(grant);
 			assert.deepStrictEqual(
 				await audit_rows(db),
 				[
@@ -234,9 +255,10 @@ describe_pg('a REST mutation across a revoke of its role snapshot', (get_db) => 
 						outcome: 'success',
 						account_id: null,
 						metadata: null
-					}
+					},
+					refusal_row(admin.account.id, grant.id)
 				],
-				"the first transaction's row stands"
+				"the first transaction's row stands, and the refusal is recorded once"
 			);
 		} finally {
 			await db.query(`DROP TABLE IF EXISTS role_snapshot_probe`);

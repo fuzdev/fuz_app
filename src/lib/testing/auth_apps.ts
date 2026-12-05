@@ -84,6 +84,8 @@ export const create_test_app_from_specs = (
 		}
 	});
 	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
+		// preset request contexts skip the reconfirm, so nothing to record
+		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget(),
 		authorize: create_fuz_authorization_handler({ db }),
 		open_sse: create_sse_stream

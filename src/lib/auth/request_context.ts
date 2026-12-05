@@ -81,6 +81,7 @@ import {
 	ERROR_SERVICE_UNAVAILABLE
 } from '../http/error_schemas.ts';
 import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
+import { mark_role_snapshot_refusal } from '../http/role_snapshot_refusal.ts';
 import { read_json_body } from '../http/json_text.ts';
 
 /**
@@ -669,7 +670,7 @@ export const refresh_role_grants = async (
  *
  * @param deps - query dependencies; the request's transaction
  * @param ctx - the request context the request was authorized on
- * @throws ThrownJsonrpcError `forbidden` with `message` and `data.reason` both `role_revoked` when a grant no longer stands — the caller's transaction rolls back. The message is the reason so the REST body the error flattens to is `{error: 'role_revoked'}` with no `message`, the Rust spine's body byte for byte
+ * @throws ThrownJsonrpcError `forbidden` with `message` and `data.reason` both `role_revoked` when a grant no longer stands, branded with the grants found inactive (`mark_role_snapshot_refusal`, which a dispatcher records as the `role_snapshot_refused` audit row) — the caller's transaction rolls back. The message is the reason so the REST body the error flattens to is `{error: 'role_revoked'}` with no `message`, the Rust spine's body byte for byte
  */
 export const confirm_role_grants_active = async (
 	deps: QueryDeps,
@@ -677,9 +678,13 @@ export const confirm_role_grants_active = async (
 ): Promise<void> => {
 	if (!ctx?.actor || ctx.role_grants.length === 0) return;
 	const ids = ctx.role_grants.map((g) => g.id);
-	const active = await query_role_grant_lock_active(deps, ids, ctx.actor.id);
-	if (active.length !== new Set(ids).size) {
-		throw jsonrpc_errors.forbidden(ERROR_ROLE_REVOKED, { reason: ERROR_ROLE_REVOKED });
+	const active = new Set(await query_role_grant_lock_active(deps, ids, ctx.actor.id));
+	const revoked_grant_ids = [...new Set(ids)].filter((id) => !active.has(id)).sort();
+	if (revoked_grant_ids.length > 0) {
+		throw mark_role_snapshot_refusal(
+			jsonrpc_errors.forbidden(ERROR_ROLE_REVOKED, { reason: ERROR_ROLE_REVOKED }),
+			{ actor_id: ctx.actor.id, account_id: ctx.account.id, revoked_grant_ids }
+		);
 	}
 };
 

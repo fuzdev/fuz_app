@@ -64,7 +64,8 @@ const BASES: Record<AuditEventType, unknown> = {
 	actor_undelete: {},
 	app_settings_update: { setting: 'open_signup', old_value: false, new_value: true },
 	db_admin_row_delete: { table: 't', pk_column: 'id', id: '1' },
-	account_lockout_clear: {}
+	account_lockout_clear: {},
+	role_snapshot_refused: { surface: 'action', name: 'role_grant_assign', revoked_grant_ids: [ID] }
 };
 
 const issues_of = (event_type: AuditEventType, input: unknown): Array<WireIssue> | null => {

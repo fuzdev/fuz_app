@@ -113,6 +113,7 @@ const create_test_app = (
 		});
 	}
 	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, stub_db, {
+		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget()
 	});
 	return app;

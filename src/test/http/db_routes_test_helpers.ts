@@ -57,6 +57,7 @@ export const create_db_routes_test_app = (specs: Array<RouteSpec>, db: Db, log: 
 		await flush_post_commit_effects(c.var.post_commit_effects, log);
 	});
 	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget()
 	});
 	return app;

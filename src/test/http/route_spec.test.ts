@@ -86,6 +86,7 @@ describe('apply_route_specs', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -109,6 +110,7 @@ describe('apply_route_specs', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -133,6 +135,7 @@ describe('apply_route_specs', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -154,6 +157,7 @@ describe('apply_route_specs', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -186,6 +190,7 @@ describe('apply_route_specs', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -208,6 +213,7 @@ describe('apply_route_specs', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -243,6 +249,7 @@ describe('apply_route_specs', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -278,6 +285,7 @@ describe('apply_route_specs', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -332,6 +340,7 @@ describe('auth.required_scope', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 		return app;
@@ -382,6 +391,7 @@ describe('auth.required_scope', () => {
 				})
 			];
 			apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+				record_role_snapshot_refusal: null,
 				inbound_budget: new InboundBytesBudget()
 			});
 			return app;
@@ -503,6 +513,7 @@ describe('query validation', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -527,6 +538,7 @@ describe('query validation', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -562,6 +574,7 @@ describe('query validation', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -596,6 +609,7 @@ describe('query validation', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -620,6 +634,7 @@ describe('route params validation', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -774,6 +789,7 @@ describe('prefix_route_specs', () => {
 		assert.throws(
 			() =>
 				apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+					record_role_snapshot_refusal: null,
 					inbound_budget: new InboundBytesBudget()
 				}),
 			/Duplicate route: GET \/items/
@@ -819,7 +835,7 @@ describe('prefix_route_specs', () => {
 					fuz_auth_guard_resolver,
 					log,
 					db,
-					{ inbound_budget: new InboundBytesBudget() }
+					{ record_role_snapshot_refusal: null, inbound_budget: new InboundBytesBudget() }
 				),
 			/Duplicate route: GET \/items/
 		);
@@ -849,6 +865,7 @@ describe('prefix_route_specs', () => {
 		];
 		// should not throw
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 	});
@@ -1291,6 +1308,7 @@ describe('input validation', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 		return app;
@@ -1377,6 +1395,7 @@ describe('GET body validation guard', () => {
 		assert.throws(
 			() =>
 				apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+					record_role_snapshot_refusal: null,
 					inbound_budget: new InboundBytesBudget()
 				}),
 			/^Route "GET \/items": input is not `literal\(null\)` — a GET carries no body; declare its fields on `query`$/
@@ -1397,6 +1416,7 @@ describe('GET body validation guard', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -1418,6 +1438,7 @@ describe('GET body validation guard', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -1518,6 +1539,7 @@ describe('error catch layer', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -1546,6 +1568,7 @@ describe('error catch layer', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -1571,6 +1594,7 @@ describe('error catch layer', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -1601,6 +1625,7 @@ describe('error catch layer', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -1632,6 +1657,7 @@ describe('error catch layer', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -1668,6 +1694,7 @@ describe('error catch layer', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -1705,6 +1732,7 @@ describe('error catch layer', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -1737,6 +1765,7 @@ describe('error catch layer', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -1763,6 +1792,7 @@ describe('error catch layer', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -1788,6 +1818,7 @@ describe('error catch layer', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -1813,6 +1844,7 @@ describe('error catch layer', () => {
 			})
 		];
 		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 
@@ -1860,6 +1892,7 @@ describe('error catch layer', () => {
 				})
 			];
 			apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+				record_role_snapshot_refusal: null,
 				inbound_budget: new InboundBytesBudget()
 			});
 
@@ -1904,6 +1937,7 @@ describe('error catch layer', () => {
 				})
 			];
 			apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+				record_role_snapshot_refusal: null,
 				inbound_budget: new InboundBytesBudget()
 			});
 
@@ -1930,6 +1964,7 @@ describe('apply_route_specs content type', () => {
 	test('a POST requires application/json, bodyless or not', async () => {
 		const app = new Hono();
 		apply_route_specs(app, [post_route()], fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 		const typed_or_not: Array<Record<string, string>> = [
@@ -1956,7 +1991,7 @@ describe('apply_route_specs content type', () => {
 			fuz_auth_guard_resolver,
 			log,
 			db,
-			{ inbound_budget: new InboundBytesBudget() }
+			{ record_role_snapshot_refusal: null, inbound_budget: new InboundBytesBudget() }
 		);
 		const res = await app.request('/test', { method: 'POST' });
 		assert.strictEqual(res.status, 415);
@@ -1965,6 +2000,7 @@ describe('apply_route_specs content type', () => {
 	test('a raw_body POST takes any type', async () => {
 		const app = new Hono();
 		apply_route_specs(app, [post_route({ raw_body: true })], fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 		const res = await app.request('/test', {
@@ -1978,6 +2014,7 @@ describe('apply_route_specs content type', () => {
 	test('a raw_body POST refuses what a browser sends without a preflight', async () => {
 		const app = new Hono();
 		apply_route_specs(app, [post_route({ raw_body: true })], fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget()
 		});
 		for (const content_type of [undefined, 'text/plain', 'multipart/form-data; boundary=x']) {
@@ -1998,7 +2035,7 @@ describe('apply_route_specs content type', () => {
 			fuz_auth_guard_resolver,
 			log,
 			db,
-			{ inbound_budget: new InboundBytesBudget() }
+			{ record_role_snapshot_refusal: null, inbound_budget: new InboundBytesBudget() }
 		);
 		for (const method of ['PUT', 'DELETE']) {
 			const res = await app.request('/test', { method });

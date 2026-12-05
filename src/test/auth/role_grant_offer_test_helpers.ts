@@ -19,6 +19,7 @@
  * @module
  */
 
+import { create_role_snapshot_refusal_recorder } from '#lib/auth/role_snapshot_refused.ts';
 import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
 import {
 	create_role_grant_offer_actions,
@@ -52,7 +53,8 @@ export const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
 		action_method_rate_limiters: new Map(),
 		path: RPC_PATH,
 		actions: create_role_grant_offer_actions(ctx.deps),
-		log: ctx.deps.log
+		log: ctx.deps.log,
+		record_role_snapshot_refusal: create_role_snapshot_refusal_recorder(ctx.deps.audit)
 	})
 ];
 
@@ -107,6 +109,7 @@ export const create_app_role_route_specs =
 	) =>
 	(ctx: AppServerContext): Array<RouteSpec> => [
 		...create_rpc_endpoint({
+			record_role_snapshot_refusal: null,
 			notification_sender: ctx.deps.notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,

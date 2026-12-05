@@ -72,6 +72,7 @@ const create_app = (db: Db): Hono => {
 		await next();
 	});
 	const route_specs = create_rpc_endpoint({
+		record_role_snapshot_refusal: null,
 		notification_sender: noop_notification_sender,
 		path: '/api/rpc',
 		actions: [
@@ -91,6 +92,7 @@ const create_app = (db: Db): Hono => {
 		action_method_rate_limiters: new Map()
 	});
 	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
+		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget()
 	});
 	return app;

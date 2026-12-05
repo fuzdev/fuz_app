@@ -226,6 +226,7 @@ const create_password_change_app = (
 	});
 
 	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
+		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget()
 	});
 

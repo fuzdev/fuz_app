@@ -151,6 +151,8 @@ const stub_rpc_endpoint_handlers = (
 	const rebuilt_by_key: Map<string, Array<RouteSpec>> = new Map();
 	for (const endpoint of rpc_endpoint_specs) {
 		const rebuilt = create_rpc_endpoint({
+			// no revoke is staged against these sequential requests, so no refusal to record
+			record_role_snapshot_refusal: null,
 			path: endpoint.path,
 			actions: endpoint.actions.map((action): RpcAction => {
 				const answer = create_stub_output(action);

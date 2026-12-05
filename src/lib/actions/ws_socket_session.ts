@@ -144,6 +144,7 @@ import {
 } from '../http/pending_effects.ts';
 import type { RateLimiter } from '../rate_limiter.ts';
 import type { NotificationSender } from './notification_sender.ts';
+import type { RoleSnapshotRefusalRecorder } from '../http/role_snapshot_refusal.ts';
 import type { JsonrpcErrorResponse, JsonrpcRequestId } from '../http/jsonrpc.ts';
 import { jsonrpc_error_messages } from '../http/jsonrpc_errors.ts';
 import {
@@ -401,6 +402,12 @@ export interface WsSocketEndpoint {
 	action_method_rate_limiters: ReadonlyMap<string, RateLimiter>;
 	/** What every handler's `ctx.notification_sender` sends through. */
 	notification_sender: NotificationSender;
+	/**
+	 * Records a refusal of the pre-commit role snapshot reconfirm — the
+	 * `role_snapshot_refused` audit row. `create_app_server` passes the audit
+	 * emitter's (`create_role_snapshot_refusal_recorder`); `null` records nothing.
+	 */
+	record_role_snapshot_refusal: RoleSnapshotRefusalRecorder | null;
 	/** Called when an eager pending effect of a frame's action rejects; `undefined` for none. */
 	on_effect_error: ((error: unknown, context: EffectErrorContext) => void) | undefined;
 	/** Where each socket's open (admission, `on_socket_open`) and each message accepted for dispatch are held, a message until its flush settles; `null` for nowhere. */
@@ -464,6 +471,7 @@ export const create_ws_socket_events = (
 		action_mutation_rate_limiter,
 		action_method_rate_limiters,
 		notification_sender,
+		record_role_snapshot_refusal,
 		on_effect_error,
 		request_tracker,
 		required_roles
@@ -1064,7 +1072,8 @@ export const create_ws_socket_events = (
 					action_ip_rate_limiter,
 					action_account_rate_limiter,
 					action_mutation_rate_limiter,
-					action_method_rate_limiters
+					action_method_rate_limiters,
+					record_role_snapshot_refusal
 				}
 			);
 			const { body: frame } = serialize_action_result(id, result, method, log);

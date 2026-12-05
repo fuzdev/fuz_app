@@ -140,6 +140,7 @@ const start_server = async (
 	});
 	const recorded: Array<string> = [];
 	const { registry } = register_action_ws({
+		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget(),
 		notification_sender: noop_notification_sender,
 		action_ip_rate_limiter: null,

@@ -46,6 +46,7 @@ const create_app = (
 ): Hono => {
 	const app = new Hono();
 	const rpc = create_rpc_endpoint({
+		record_role_snapshot_refusal: null,
 		notification_sender: noop_notification_sender,
 		path: '/api/rpc',
 		actions: [
@@ -83,6 +84,7 @@ const create_app = (
 		description: 'Reports what the budget holds while it runs'
 	});
 	apply_route_specs(app, [...rpc, rest], fuz_auth_guard_resolver, log, db, {
+		record_role_snapshot_refusal: null,
 		inbound_budget: budget
 	});
 	return app;
@@ -269,6 +271,7 @@ describe('the acting read', () => {
 			description: 'An actor-grain mutation'
 		});
 		apply_route_specs(app, [spec], fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
 			inbound_budget: budget,
 			// the busy read answers before the phase reaches the database
 			authorize: create_fuz_authorization_handler({ db })

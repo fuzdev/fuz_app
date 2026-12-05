@@ -85,6 +85,7 @@ const build_app = (opts: BuildOptions = {}) => {
 
 	const stub_db = create_stub_db();
 	register_action_ws({
+		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget(),
 		notification_sender: noop_notification_sender,
 		action_ip_rate_limiter: null,
@@ -216,6 +217,7 @@ describe('composition', () => {
 
 		const stub_db = create_stub_db();
 		const result = register_action_ws({
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,

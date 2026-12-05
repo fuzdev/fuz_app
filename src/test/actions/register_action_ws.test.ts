@@ -213,6 +213,7 @@ const build_harness = async (opts: {
 		opts.actions ?? specs.map((spec) => ({ spec, handler: opts.handlers[spec.method] }));
 	const stub_db = create_stub_db();
 	const { registry } = register_action_ws({
+		record_role_snapshot_refusal: null,
 		notification_sender: opts.notification_sender ?? noop_notification_sender,
 		path: '/ws',
 		connection_closer: null,
@@ -414,6 +415,7 @@ describe('register_action_ws', () => {
 		const stub = create_stub_upgrade();
 		const stub_db = create_stub_db();
 		register_action_ws({
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
@@ -985,6 +987,7 @@ describe('register_action_ws', () => {
 		// not the one `onOpen` registered
 		const stub = create_stub_upgrade();
 		const { registry } = register_action_ws({
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
@@ -1017,6 +1020,7 @@ describe('register_action_ws', () => {
 		const stub = create_stub_upgrade();
 		const stub_db = create_stub_db();
 		const result = register_action_ws({
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
@@ -1146,6 +1150,7 @@ describe('register_action_ws max_connections_per_account', () => {
 		const closed: Array<SocketCloseContext> = [];
 		const opened: Array<SocketOpenContext> = [];
 		const { registry } = register_action_ws({
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
@@ -1207,6 +1212,7 @@ describe('register_action_ws max_connections_per_account', () => {
 		};
 		const stub = create_stub_upgrade();
 		register_action_ws({
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
@@ -1263,6 +1269,7 @@ describe('register_action_ws max_connections_per_account', () => {
 	test('null disables the cap on the created registry', async () => {
 		const stub = create_stub_upgrade();
 		const { registry } = register_action_ws({
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
@@ -1293,6 +1300,7 @@ describe('register_action_ws max_connections_per_account', () => {
 	test('defaults to DEFAULT_MAX_CONNECTIONS_PER_ACCOUNT', async () => {
 		const stub = create_stub_upgrade();
 		const { registry } = register_action_ws({
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
@@ -1328,6 +1336,7 @@ describe('register_action_ws max_connections_per_account', () => {
 			assert.throws(
 				() =>
 					register_action_ws({
+						record_role_snapshot_refusal: null,
 						inbound_budget: new InboundBytesBudget(),
 						notification_sender: noop_notification_sender,
 						action_ip_rate_limiter: null,
@@ -1359,6 +1368,7 @@ describe('register_action_ws connection_closer', () => {
 		connection_closer: ReturnType<typeof create_realtime_closer>
 	) =>
 		register_action_ws({
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
@@ -1668,6 +1678,7 @@ describe('register_action_ws self-revocation', () => {
 	): Promise<{ timeline: Array<string>; request: () => Promise<void> }> => {
 		const stub = create_stub_upgrade();
 		const { registry } = register_action_ws({
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
@@ -1847,6 +1858,7 @@ describe('register_action_ws a server-closed socket dispatches nothing', () => {
 		const stub = create_stub_upgrade();
 		const runs: Array<string> = [];
 		register_action_ws({
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
@@ -2429,6 +2441,7 @@ describe('register_action_ws rate limit', () => {
 		assert.throws(
 			() =>
 				register_action_ws({
+					record_role_snapshot_refusal: null,
 					inbound_budget: new InboundBytesBudget(),
 					notification_sender: noop_notification_sender,
 					action_ip_rate_limiter: null,

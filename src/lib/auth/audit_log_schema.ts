@@ -13,6 +13,7 @@
 
 import { meta } from '@fuzdev/fuz_schema/meta.ts';
 import {
+	array,
 	boolean,
 	format_issue,
 	literal,
@@ -88,7 +89,8 @@ export const AUDIT_EVENT_TYPES = Object.freeze([
 	'actor_undelete',
 	'app_settings_update',
 	'db_admin_row_delete',
-	'account_lockout_clear'
+	'account_lockout_clear',
+	'role_snapshot_refused'
 ] as const);
 
 /** A builtin audit event type, one of `AUDIT_EVENT_TYPES`. */
@@ -166,7 +168,8 @@ export const audit_event_revocation_scopes: Readonly<Record<AuditEventType, Revo
 		actor_undelete: 'none',
 		app_settings_update: 'none',
 		db_admin_row_delete: 'none',
-		account_lockout_clear: 'none'
+		account_lockout_clear: 'none',
+		role_snapshot_refused: 'none'
 	});
 
 /**
@@ -586,6 +589,22 @@ export const audit_metadata_schemas = Object.freeze({
 		attempted_account_id: meta(optional(Uuid), {
 			description:
 				'Probed account id when the target lookup missed (`target_account_id` is null in that case: it names only an account acted on).'
+		})
+	}),
+	// A mutation refused at its pre-commit role snapshot reconfirm (403
+	// `role_revoked`): a grant it was authorized on was revoked or expired
+	// before its commit, so its writes — and the success rows written with
+	// them — rolled back. Always `outcome=failure`, on the pool; the acting
+	// actor and its account in the columns.
+	role_snapshot_refused: loose_object({
+		surface: meta(one_of(['action', 'route']), {
+			description: 'What was dispatched: an RPC/WebSocket action, or a REST route.'
+		}),
+		name: meta(string, {
+			description: 'The action method, or the route as `<METHOD> <path pattern>`.'
+		}),
+		revoked_grant_ids: meta(array(Uuid), {
+			description: 'The snapshot grants found revoked or expired, in id order.'
 		})
 	})
 }) satisfies Record<AuditEventType, AnySchema>;

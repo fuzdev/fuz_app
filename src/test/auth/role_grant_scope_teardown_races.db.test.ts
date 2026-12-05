@@ -157,6 +157,7 @@ const reauthorize: RoleGrantOfferCreateAuthorize = async (auth, input, deps, ctx
 
 const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
 	create_rpc_endpoint({
+		record_role_snapshot_refusal: null,
 		notification_sender: ctx.deps.notification_sender,
 		action_ip_rate_limiter: null,
 		action_account_rate_limiter: null,

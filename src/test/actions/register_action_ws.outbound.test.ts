@@ -151,6 +151,7 @@ describe('register_action_ws outbound overflow', () => {
 		const stub = create_stub_upgrade();
 		const size = 1000;
 		register_action_ws({
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
@@ -263,6 +264,7 @@ describe('register_action_ws closes', () => {
 		const revoke_spec = { ...echo_spec, method: 'revoke_self' } satisfies RequestResponseActionSpec;
 		const stub = create_stub_upgrade();
 		register_action_ws({
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
@@ -337,6 +339,7 @@ describe('register_action_ws closes', () => {
 		});
 		const stub = create_stub_upgrade();
 		register_action_ws({
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,
@@ -390,6 +393,7 @@ describe('register_action_ws outbound_queue_bytes', () => {
 	): ReturnType<typeof register_action_ws> & { stub: ReturnType<typeof create_stub_upgrade> } => {
 		const stub = create_stub_upgrade();
 		const result = register_action_ws({
+			record_role_snapshot_refusal: null,
 			inbound_budget: new InboundBytesBudget(),
 			notification_sender: noop_notification_sender,
 			action_ip_rate_limiter: null,

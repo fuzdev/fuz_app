@@ -103,6 +103,7 @@ const send = async (url: string, body: string, specs = [thing_route]): Promise<A
 	});
 	if (dev_check) app.use('*', dev_check);
 	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, create_stub_db(), {
+		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget()
 	});
 	const res = await app.request(url, {
@@ -307,7 +308,7 @@ describe('apply_route_specs on a fuz_schema params or query', () => {
 			fuz_auth_guard_resolver,
 			new Logger('test', { level: 'off' }),
 			create_stub_db(),
-			{ inbound_budget: new InboundBytesBudget() }
+			{ record_role_snapshot_refusal: null, inbound_budget: new InboundBytesBudget() }
 		);
 	};
 

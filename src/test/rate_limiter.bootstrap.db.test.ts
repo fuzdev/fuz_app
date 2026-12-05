@@ -167,6 +167,7 @@ const create_bootstrap_app = async (
 		transaction: (fn) => base_db.transaction(fn)
 	});
 	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, route_db, {
+		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget()
 	});
 

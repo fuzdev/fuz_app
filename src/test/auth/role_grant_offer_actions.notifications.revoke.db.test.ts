@@ -163,6 +163,7 @@ describe_db('role_grant_revoke notifications', (get_db) => {
 		// that wraps the sender for the DEV check, whatever factory sends
 		const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
 			create_rpc_endpoint({
+				record_role_snapshot_refusal: null,
 				action_ip_rate_limiter: null,
 				action_account_rate_limiter: null,
 				action_mutation_rate_limiter: null,

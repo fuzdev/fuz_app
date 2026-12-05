@@ -43,7 +43,11 @@ const create_app = (specs: Array<RouteSpec>): Hono => {
 		fuz_auth_guard_resolver,
 		new Logger('test', { level: 'off' }),
 		create_stub_db(),
-		{ inbound_budget: new InboundBytesBudget(), open_sse: create_sse_stream }
+		{
+			record_role_snapshot_refusal: null,
+			inbound_budget: new InboundBytesBudget(),
+			open_sse: create_sse_stream
+		}
 	);
 	return app;
 };

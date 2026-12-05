@@ -344,6 +344,7 @@ describe('assert_credential_routes_in_auth_scope', () => {
 	test('the JSON-RPC endpoint pair is marked as reading, and refused off /api', () => {
 		const log = new Logger('test', { level: 'off' });
 		const in_scope = create_rpc_endpoint({
+			record_role_snapshot_refusal: null,
 			notification_sender: noop_notification_sender,
 			path: '/api/rpc',
 			actions: [],
@@ -361,6 +362,7 @@ describe('assert_credential_routes_in_auth_scope', () => {
 		assert_credential_routes_in_auth_scope(in_scope);
 		// a consumer mounting the pair through `create_route_specs` at a bare path
 		const off_api = create_rpc_endpoint({
+			record_role_snapshot_refusal: null,
 			notification_sender: noop_notification_sender,
 			path: '/rpc',
 			actions: [],

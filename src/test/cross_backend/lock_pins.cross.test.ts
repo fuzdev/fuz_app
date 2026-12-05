@@ -1539,6 +1539,49 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 		 * after the answer on the Rust spine, where the success row it replaces
 		 * rolled back with its change.
 		 */
+		// the one failure row a `role_revoked` refusal leaves: its
+		// `role_snapshot_refused` row, the refused actor's, naming the action and
+		// the grants found inactive — the same on both spines
+		const assert_refusal_row = async (
+			account_id: string,
+			name: string,
+			revoked_grant_ids: Array<string>
+		): Promise<void> => {
+			const bound = Date.now() + SETTLE_BOUND_MS;
+			for (;;) {
+				const client = await connect();
+				let rows: Array<{
+					event_type: string;
+					account_id: string | null;
+					metadata: Record<string, unknown> | null;
+				}>;
+				try {
+					rows = (
+						await client.query(
+							`SELECT event_type, account_id, metadata FROM audit_log
+							 WHERE outcome = 'failure' ORDER BY seq`
+						)
+					).rows;
+				} finally {
+					await client.end();
+				}
+				if (rows.length > 0 || Date.now() > bound) {
+					assert.deepStrictEqual(
+						rows,
+						[
+							{
+								event_type: 'role_snapshot_refused',
+								account_id,
+								metadata: { surface: 'action', name, revoked_grant_ids }
+							}
+						],
+						`${side}: the one failure row`
+					);
+					return;
+				}
+				await wait(10);
+			}
+		};
 		const assert_role_revoked = (answer: RpcResult, what: string): void => {
 			assert.ok(!answer.ok, `${what}: refused, not committed: ${JSON.stringify(answer)}`);
 			assert.strictEqual(answer.status, 403, `${what}: ${JSON.stringify(answer)}`);
@@ -1570,6 +1613,7 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 				0,
 				'no grant minted to the recipient'
 			);
+			await assert_refusal_row(admin.account.id, 'role_grant_assign', [admin_grant]);
 		});
 
 		test('an account delete by an admin whose admin grant is revoked in flight is refused, nothing deleted', async () => {
@@ -1595,6 +1639,7 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 				1,
 				'the target is not deleted'
 			);
+			await assert_refusal_row(admin.account.id, 'account_delete', [admin_grant]);
 		});
 
 		test('two admins revoking each other’s grants at once: one commits, the other 503s, no hang', async () => {
@@ -1739,6 +1784,7 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 					'pending',
 					'the post is still pending'
 				);
+				await assert_refusal_row(moderator.account.id, 'cell_review', [moderator_grant]);
 			}
 		);
 	});

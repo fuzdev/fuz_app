@@ -86,6 +86,7 @@ import { query_first, read_request_query_pairs } from '../http/request_target.ts
 import type { EffectErrorContext, RequestTracker } from '../http/pending_effects.ts';
 import type { RateLimiter } from '../rate_limiter.ts';
 import type { NotificationSender } from './notification_sender.ts';
+import type { RoleSnapshotRefusalRecorder } from '../http/role_snapshot_refusal.ts';
 import { has_test_context_preset } from '../hono_context.ts';
 import type { Db } from '../db/db.ts';
 import { type Action } from './action_types.ts';
@@ -324,6 +325,12 @@ export interface RegisterActionWsOptions {
 	 */
 	notification_sender: NotificationSender;
 	/**
+	 * Records a refusal of the pre-commit role snapshot reconfirm — the
+	 * `role_snapshot_refused` audit row. `create_app_server` passes the audit
+	 * emitter's (`create_role_snapshot_refusal_recorder`); `null` records nothing.
+	 */
+	record_role_snapshot_refusal: RoleSnapshotRefusalRecorder | null;
+	/**
 	 * Called when an eager pending effect of a frame's action rejects, after
 	 * the rejection is logged — the WS half of `create_app_server`'s
 	 * `on_effect_error`, which threads it here for the endpoints it mounts.
@@ -446,6 +453,7 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 		action_mutation_rate_limiter,
 		action_method_rate_limiters,
 		notification_sender,
+		record_role_snapshot_refusal,
 		on_effect_error,
 		request_tracker,
 		required_roles = []
@@ -522,6 +530,7 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 		action_mutation_rate_limiter,
 		action_method_rate_limiters,
 		notification_sender,
+		record_role_snapshot_refusal,
 		on_effect_error,
 		request_tracker,
 		required_roles

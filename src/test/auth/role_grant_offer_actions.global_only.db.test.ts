@@ -59,6 +59,7 @@ const create_standard_route_specs =
 	(authorize?: RoleGrantOfferCreateAuthorize) =>
 	(ctx: AppServerContext): Array<RouteSpec> => [
 		...create_rpc_endpoint({
+			record_role_snapshot_refusal: null,
 			notification_sender: ctx.deps.notification_sender,
 			action_ip_rate_limiter: null,
 			action_account_rate_limiter: null,
