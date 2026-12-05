@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/DGWDGHf_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Ps7GoRyz.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.CyWSMyXP.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.DMJWqq02.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.e8hDKcqt.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.BaY6-riZ.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/pg0D3VT_.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BYMpAOEn.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CdZ8kYh_.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/DOFcG24r.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.D0r9twKq.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/wfXQ6Js5.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.CTLv0VTQ.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BKFGZtr7.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BkOGAUkd.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -449,7 +449,13 @@ for buggy clients.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--
 pool. Handler throws roll back the transaction; the catch sits
 outside the transaction boundary. Handler outputs are validated
 against <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->spec.output<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> under DEV (logs an error on mismatch, never
-throws, never mutates the result).<!--]--><!--]--><!----></li><!--]--><!--]--><!----></ol><!--]--><!--]--><!--[8--><p><!--[--><!--[2-->The function is pure data — it never touches a Hono context, so HTTP
+throws, never mutates the result).<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[4--><strong><!--[--><!--[2-->Role snapshot reconfirm<!--]--><!--]--><!----></strong><!--]--><!--[2--> — in a transaction, after a handler
+returns and before the commit, every grant of the request context is
+locked <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->FOR SHARE<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> and must still be active, else 403 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->role_revoked<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
+and the transaction rolls back (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/request_context.ts#confirm_role_grants_active"><!--[0--><!--[-1-->confirm_role_grants_active<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->). That
+refusal, or the same one thrown by a handler's own re-read of its
+authority (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/request_context.ts#role_revoked_refusal"><!--[0--><!--[-1-->role_revoked_refusal<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->), is recorded as the one
+<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->role_snapshot_refused<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> audit row (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->record_role_snapshot_refusal<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->).<!--]--><!--]--><!----></li><!--]--><!--]--><!----></ol><!--]--><!--]--><!--[8--><p><!--[--><!--[2-->The function is pure data — it never touches a Hono context, so HTTP
 RPC and WS dispatch call into it the same way and bind the discriminated
 <!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/actions/perform_action.ts#PerformActionResult"><!--[0--><!--[-1-->PerformActionResult<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> to their wire shape.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--></li><li><h3><!--[0--><a class="module-link chip " href="/docs/api/actions/protocol.ts"><!--[-1-->actions/protocol.ts<!--]--></a><!--]--><!----></h3> <!--[-1--><!--]--><!----> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Canonical bundles of fuz_app's protocol actions — <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->heartbeat<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cancel<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->,
 and <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->peer/ping<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->. Spread these into consumer registrations on both sides of
@@ -843,16 +849,16 @@ everything and answers nothing.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]-
 			
 			<script>
 				{
-					__sveltekit_1wzn945 = {
+					__sveltekit_10zosv2 = {
 						base: "",
-						version: "c8aaca249cbbe5233602c2466f5c4f74173c06fa"
+						version: "4bd1e11bafeba14e426d862a92a44c43f1219f7e"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.Don10HnE.js").then(async (kit) => {
-						kit.init(__sveltekit_1wzn945);
-						const app = await import("/_app/immutable/entry/app.CyWSMyXP.js");
+						kit.init(__sveltekit_10zosv2);
+						const app = await import("/_app/immutable/entry/app.e8hDKcqt.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],
