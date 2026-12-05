@@ -1835,9 +1835,9 @@ which `fuz_auth_guard_resolver` sets on every route with
 transaction a `transaction: false` mutation opens through
 `transaction_with_post_commit_rollback`, which runs `route.before_commit` last
 before that commit. On the Rust spine, `dispatch_in_tx` runs it between the
-handler's `Ok` and `commit_checked`, `fuz_db_admin`'s delete runs its own over
-the global grants of its gate role that admitted the account, and a consumer's own transactional
-route calls `confirm_actor_role_grants_active` last before its commit. It
+handler's `Ok` and `commit_checked`, and a REST route — `fuz_db_admin`'s
+delete, a consumer's own transactional route — calls
+`route_helpers::reconfirm_route_role_snapshot` last before its commit. It
 does not run on a read (a `side_effects: false` action, a `GET` route), an
 account-grain context (no actor, no grants), a `route_fail` (which rolls back
 regardless), a test harness's preset context (its grants have no rows), or a
@@ -1918,7 +1918,7 @@ handler that catches one and answers otherwise records none; the Rust
   landing after the authorization phase is.
 - **A write outside a reconfirmed transaction**: a route, or a
   `side_effects: false` action, writing on the pool,
-  a Rust consumer route that doesn't call `confirm_actor_role_grants_active`.
+  a Rust consumer route that doesn't call `reconfirm_route_role_snapshot`.
 
 **Cell grants can't be minted inert or widened by a hook.** A role-shaped
 `cell_grant` (`{role, scope_id?}`) for an unregistered role is refused
