@@ -637,11 +637,11 @@ export const create_db_route_specs = (
 					// transaction, so the row commits with the delete or neither does.
 					// Outside the savepoint's `try`, so a refused audit write fails the
 					// request (and rolls the delete back) rather than reading as a row
-					// refusal. Account-grain attribution — the browser is a raw storage
-					// surface, so no actor is claimed.
+					// refusal. Attributed to the acting actor the role gate admitted.
 					await deps.audit.emit(tx_ctx, {
 						event_type: 'db_admin_row_delete',
 						account_id: route.auth.account.id,
+						actor_id: route.auth.actor.id,
 						ip: route.client_ip,
 						metadata: { table: name, pk_column, id: deleted_id }
 					});

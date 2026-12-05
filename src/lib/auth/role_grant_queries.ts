@@ -349,14 +349,14 @@ export const query_role_grant_find_active_for_actor = async (
  *
  * @param deps - query dependencies (the transaction whose commit the grants must outlive)
  * @param ids - the grant ids to lock
- * @param self_actor_id - the acting actor, whose revoke in this transaction leaves a grant standing; `null` for none
+ * @param self_actor_id - the acting actor, whose revoke in this transaction leaves a grant standing
  * @returns the ids among `ids` still standing, in id order
  * @mutates `role_grant` rows - share-locks the named rows for the transaction
  */
 export const query_role_grant_lock_active = async (
 	deps: QueryDeps,
 	ids: ReadonlyArray<Uuid>,
-	self_actor_id: Uuid | null
+	self_actor_id: Uuid
 ): Promise<Array<Uuid>> => {
 	const rows = await deps.db.query<{ id: Uuid }>(
 		`SELECT id FROM role_grant

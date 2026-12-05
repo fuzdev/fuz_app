@@ -564,10 +564,10 @@ export const audit_metadata_schemas = Object.freeze({
 		new_value: meta(unknown, { description: 'Setting value after the update.' })
 	}),
 	// Row deleted through the generic db-admin table browser
-	// (`http/db_routes.ts` / the Rust spine's `fuz_db_admin`). Account-grain
-	// attribution (`account_id`, no `actor_id`) — the browser is a raw storage
-	// surface, so no actor is claimed. Emitted only on a successful delete;
-	// post-composite-refusal the delete is provably single-row, so no count.
+	// (`http/db_routes.ts` / the Rust spine's `fuz_db_admin`), attributed to
+	// the acting actor the role gate admitted and its account. Emitted only on
+	// a successful delete; post-composite-refusal the delete is provably
+	// single-row, so no count.
 	db_admin_row_delete: loose_object({
 		table: meta(string, { description: 'Table the row was deleted from.' }),
 		pk_column: meta(string, {

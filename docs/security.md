@@ -1030,9 +1030,9 @@ revocation the re-read sees.
   `queue_connection_close`. The expired-session sweep closes for the sessions
   its delete returned whatever became of its commit.
 - A role that ends any other way closes nothing: a grant reaching its
-  `expires_at`, or a `role_grant` or `actor` row deleted through the db-admin
-  browser, whose `db_admin_row_delete` event declares no revocation scope. The
-  stream stays open until it reconnects; the role gate refuses it then.
+  `expires_at`. The stream stays open until it reconnects; the role gate
+  refuses it then. (The db-admin browser refuses deleting a `role_grant` or
+  `actor` row, `NON_DELETABLE_TABLES`, so a raw delete can't end one.)
 - Expiry is not an event, so no revocation listener hears it. Instead each
   connection carries its credential's **deadline**
   (`ResolvedAuth.credential_deadline`) and closes there itself: a WebSocket

@@ -910,10 +910,9 @@ describe('DELETE audit emission', () => {
 		assert.strictEqual(audit.calls.length, 1, 'exactly one audit emission');
 		const call = audit.calls[0]!;
 		assert.strictEqual(call.event_type, 'db_admin_row_delete');
-		// Account-grain attribution — the browser's gate is account-grain, so
-		// the emission claims no actor.
+		// attributed to the acting actor the role gate admitted
 		assert.strictEqual(call.account_id, db_routes_keeper_ctx.account.id);
-		assert.isUndefined(call.actor_id);
+		assert.strictEqual(call.actor_id, db_routes_keeper_ctx.actor!.id);
 		assert.deepStrictEqual(call.metadata, { table: 'browse_test', pk_column: 'id', id });
 		// The recording emitter bypasses `query_audit_log`'s fail-open metadata
 		// validation, so bind the emitted shape to the builtin schema here — a
