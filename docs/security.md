@@ -1843,6 +1843,16 @@ account-grain context (no actor, no grants), a `route_fail` (which rolls back
 regardless), a test harness's preset context (its grants have no rows), or a
 route writing on the pool outside a transaction.
 
+**Grant expiry is judged on the database's clock alone.** The snapshot's load
+keeps only grants with `expires_at > NOW()` (`role_grant_active_sql`), and
+the in-memory checks over it (`has_scoped_role`, `has_any_scoped_role`, the
+cell grant-admit and viewer) match the snapshot without judging a stamp, on
+both spines. A grant that expires between the load and a check still admits
+for the rest of that request; a mutation's reconfirm refuses one that expired
+before its transaction began (its `NOW()`). The client's `is_role_grant_active`
+and `has_global_role` judge a stamp against the browser's clock, for the UI
+only.
+
 **The review verbs re-read their caller's authority under locks.** The
 reconfirm holds grants, so it misses what ends authority without revoking
 one: a teardown of a root (`cell_delete`; a root owner's authority is no

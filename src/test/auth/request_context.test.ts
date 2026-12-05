@@ -86,15 +86,31 @@ describe('has_scoped_role — global grants', () => {
 		assert.strictEqual(has_scoped_role(ctx, 'keeper', null), false);
 	});
 
-	test('returns false for revoked role_grant', () => {
-		const ctx = create_test_context([{ role: 'admin', revoked_at: '2024-01-02T00:00:00Z' }]);
-		assert.strictEqual(has_scoped_role(ctx, 'admin', null), false);
-	});
-
-	test('returns false for expired role_grant', () => {
+	// the context's grants were active-filtered at load, on the database's
+	// clock; the predicate matches the snapshot and judges no stamp, as the
+	// Rust twin's `RoleGrantRow` carries none
+	test('admits a grant whose expires_at has passed in memory: the load is the gate', () => {
 		const past = to_iso8601_seconds(new Date(Date.now() - 60000));
 		const ctx = create_test_context([{ role: 'admin', expires_at: past }]);
-		assert.strictEqual(has_scoped_role(ctx, 'admin', null), false);
+		assert.strictEqual(has_scoped_role(ctx, 'admin', null), true);
+	});
+
+	test('admits a grant carrying revoked_at in memory: the load is the gate', () => {
+		const ctx = create_test_context([{ role: 'admin', revoked_at: '2024-01-02T00:00:00Z' }]);
+		assert.strictEqual(has_scoped_role(ctx, 'admin', null), true);
+	});
+
+	test('a grant that expires after the load still admits', () => {
+		vi.useFakeTimers();
+		try {
+			const soon = to_iso8601_seconds(new Date(Date.now() + 5000));
+			const ctx = create_test_context([{ role: 'admin', expires_at: soon }]);
+			assert.strictEqual(has_scoped_role(ctx, 'admin', null), true);
+			vi.advanceTimersByTime(7000);
+			assert.strictEqual(has_scoped_role(ctx, 'admin', null), true);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	test('returns true for non-expired role_grant', () => {
@@ -130,44 +146,6 @@ describe('has_scoped_role — global grants', () => {
 	test('returns true for role_grant with null expires_at (no expiry)', () => {
 		const ctx = create_test_context([{ role: 'keeper', expires_at: null }]);
 		assert.strictEqual(has_scoped_role(ctx, 'keeper', null), true);
-	});
-
-	test('rejects role_grant that expires between context load and role check', () => {
-		vi.useFakeTimers();
-		try {
-			const now = Date.now();
-			const soon = to_iso8601_seconds(new Date(now + 5000));
-			const ctx = create_test_context([{ role: 'admin', expires_at: soon }]);
-			assert.strictEqual(has_scoped_role(ctx, 'admin', null), true);
-			// `is_role_grant_active` admits through the end of the second the
-			// (truncated) stamp names, so clear the window by more than that 1 s
-			// slack — advancing to exactly `expires_at` would still read active
-			vi.advanceTimersByTime(7000);
-			assert.strictEqual(has_scoped_role(ctx, 'admin', null), false);
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	test('rejects revoked role_grant even with future expires_at', () => {
-		const future = to_iso8601_seconds(new Date(Date.now() + 365 * 24 * 60 * 60 * 1000));
-		const ctx = create_test_context([
-			{ role: 'admin', revoked_at: '2024-06-01T00:00:00Z', expires_at: future }
-		]);
-		assert.strictEqual(has_scoped_role(ctx, 'admin', null), false);
-	});
-
-	test('returns false when role matches but all role_grants for that role are revoked', () => {
-		const ctx = create_test_context([
-			{ role: 'admin', revoked_at: '2024-06-01T00:00:00Z' },
-			{ role: 'admin', revoked_at: '2024-07-01T00:00:00Z' }
-		]);
-		assert.strictEqual(has_scoped_role(ctx, 'admin', null), false);
-	});
-
-	test('handles role_grant with expires_at at Unix epoch boundary', () => {
-		const ctx = create_test_context([{ role: 'admin', expires_at: '1970-01-01T00:00:00Z' }]);
-		assert.strictEqual(has_scoped_role(ctx, 'admin', null), false);
 	});
 
 	test('returns true when same role has one revoked and one active role_grant', () => {
@@ -210,21 +188,6 @@ describe('has_scoped_role', () => {
 	test('null scope_id matches a NULL-scope role_grant', () => {
 		const ctx = create_test_context([{ role: 'admin', scope_id: null }]);
 		assert.strictEqual(has_scoped_role(ctx, 'admin', null), true);
-	});
-
-	test('revoked role_grant excluded', () => {
-		const ctx = create_test_context([
-			{ role: 'classroom_teacher', scope_id: 'scope-X', revoked_at: '2024-01-02T00:00:00Z' }
-		]);
-		assert.strictEqual(has_scoped_role(ctx, 'classroom_teacher', 'scope-X'), false);
-	});
-
-	test('expired role_grant excluded', () => {
-		const past = to_iso8601_seconds(new Date(Date.now() - 1000));
-		const ctx = create_test_context([
-			{ role: 'classroom_teacher', scope_id: 'scope-X', expires_at: past }
-		]);
-		assert.strictEqual(has_scoped_role(ctx, 'classroom_teacher', 'scope-X'), false);
 	});
 
 	test('role mismatch on matching scope does not admit', () => {
@@ -277,21 +240,6 @@ describe('has_any_scoped_role', () => {
 			{ role: 'classroom_teacher', scope_id: 'scope-X' }
 		]);
 		assert.strictEqual(has_any_scoped_role(ctx, ROLE_PAIR, null), true);
-	});
-
-	test('revoked role_grant excluded', () => {
-		const ctx = create_test_context([
-			{ role: 'classroom_teacher', scope_id: 'scope-X', revoked_at: '2024-01-02T00:00:00Z' }
-		]);
-		assert.strictEqual(has_any_scoped_role(ctx, ROLE_PAIR, 'scope-X'), false);
-	});
-
-	test('expired role_grant excluded', () => {
-		const past = to_iso8601_seconds(new Date(Date.now() - 1000));
-		const ctx = create_test_context([
-			{ role: 'classroom_student', scope_id: 'scope-X', expires_at: past }
-		]);
-		assert.strictEqual(has_any_scoped_role(ctx, ROLE_PAIR, 'scope-X'), false);
 	});
 });
 
@@ -407,7 +355,7 @@ describe('require_role', () => {
 		assert.strictEqual(body.required_roles?.[0], 'keeper');
 	});
 
-	test('expired role_grant causes 403 even if role matches', async () => {
+	test('a context grant past its expires_at passes: the load filtered it, the guard reads the snapshot', async () => {
 		const past = to_iso8601_seconds(new Date(Date.now() - 60000));
 		const ctx = create_test_context([{ role: 'admin', expires_at: past }]);
 		const app = new Hono();
@@ -424,31 +372,7 @@ describe('require_role', () => {
 		app.get('/test', (c) => c.json({ ok: true }));
 
 		const res = await app.request('/test');
-		assert.strictEqual(res.status, 403);
-		const body = await res.json();
-		assert.strictEqual(body.error, ERROR_INSUFFICIENT_PERMISSIONS);
-		assert.strictEqual(body.required_roles?.[0], 'admin');
-	});
-
-	test('revoked role_grant causes 403 even if role matches', async () => {
-		const ctx = create_test_context([{ role: 'admin', revoked_at: '2024-01-01T00:00:00Z' }]);
-		const app = new Hono();
-		app.use('/*', async (c, next) => {
-			c.set(
-				RESOLVED_AUTH_KEY,
-				create_test_resolved_auth({ credential_type: 'session', account: ctx.account })
-			);
-			c.set(REQUEST_CONTEXT_KEY, ctx);
-			c.set(TEST_CONTEXT_PRESET_KEY, TEST_CONTEXT_PRESET);
-			await next();
-		});
-		app.use('/*', require_role(['admin']));
-		app.get('/test', (c) => c.json({ ok: true }));
-
-		const res = await app.request('/test');
-		assert.strictEqual(res.status, 403);
-		const body = await res.json();
-		assert.strictEqual(body.error, ERROR_INSUFFICIENT_PERMISSIONS);
+		assert.strictEqual(res.status, 200);
 	});
 });
 
@@ -468,25 +392,6 @@ describe('has_scoped_role — TOCTOU snapshot behavior', () => {
 		// restore to demonstrate the snapshot was independent
 		ctx.role_grants = snapshot_role_grants;
 		assert.strictEqual(has_scoped_role(ctx, 'admin', null), true);
-	});
-
-	test('expiry-based TOCTOU: role_grant expires between middleware and handler', () => {
-		vi.useFakeTimers();
-		try {
-			const now = Date.now();
-			// role_grant expires in 2 seconds
-			const soon = to_iso8601_seconds(new Date(now + 2000));
-			const ctx = create_test_context([{ role: 'admin', expires_at: soon }]);
-
-			// middleware time: role_grant is active
-			assert.strictEqual(has_scoped_role(ctx, 'admin', null), true);
-
-			// handler time: 3 seconds later, role_grant has expired
-			vi.advanceTimersByTime(3000);
-			assert.strictEqual(has_scoped_role(ctx, 'admin', null), false);
-		} finally {
-			vi.useRealTimers();
-		}
 	});
 });
 

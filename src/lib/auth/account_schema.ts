@@ -164,11 +164,13 @@ export interface RoleGrant {
  * Whether a role grant is live, from its wire fields — not revoked, and not
  * past `expires_at`.
  *
- * Server-side this is belt-and-suspenders: every `role_grant` a request
+ * The client's predicate, over the grants a client holds (`AuthState`, an
+ * admin listing row). The server never asks it: every `role_grant` a request
  * context holds came through `query_role_grant_find_active_for_actor`, whose
- * `role_grant_active_sql` predicate (`auth/role_grant_sql.ts`) is the
- * authoritative gate on both spines (the Rust twin's in-memory
- * `RoleGrantRow` carries no timestamps at all and re-checks nothing).
+ * `role_grant_active_sql` predicate (`auth/role_grant_sql.ts`) decides
+ * expiry on the database's clock on both spines, and a mutation's pre-commit
+ * reconfirm (`confirm_role_grants_active`) refuses a grant revoked before
+ * its commit or expired before its transaction began. The Rust twin's in-memory `RoleGrantRow` carries no timestamps.
  *
  * `expires_at` arrives second-truncated, so the expiry check is
  * `is_iso8601_seconds_live` (`timestamp.ts`): it admits through the end of

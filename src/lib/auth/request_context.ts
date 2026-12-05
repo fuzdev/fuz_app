@@ -40,12 +40,7 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
-import {
-	type AccountRow,
-	type Actor,
-	is_role_grant_active,
-	type RoleGrant
-} from './account_schema.ts';
+import type { AccountRow, Actor, RoleGrant } from './account_schema.ts';
 import { hash_session_token, query_session_get_valid } from './session_queries.ts';
 import { query_account_by_id, query_active_actors_by_account } from './account_queries.ts';
 import {
@@ -191,9 +186,15 @@ export type RequestContextForAuth<TAuth extends Pick<RouteAuth, 'account' | 'act
  * declares `acting?: ActingActor` or has role_grant-requiring auth); zero DB
  * roundtrip per check. The "freshness" framing of a SQL re-query is
  * illusory because the race window is between predicate and the actual
- * mutation, not predicate and authorization load. Closing that race needs
- * a transactional re-check inside the UPDATE/INSERT, which neither style
- * provides.
+ * mutation, not predicate and authorization load. A mutation closes that
+ * window with its pre-commit reconfirm (`confirm_role_grants_active`),
+ * which locks the snapshot's grants `FOR SHARE` and refuses one revoked
+ * before its commit or expired before its transaction began.
+ *
+ * The snapshot is active-filtered at load (`role_grant_active_sql`, on the
+ * database's clock), and neither expiry nor revocation is judged again
+ * here: a grant that expires mid-request still admits, as on the Rust twin
+ * (`RequestActorContext::has_scoped_role`).
  *
  * Null-tolerant — `null` ctx (unauthenticated) and account-grain
  * contexts (`actor: null`, empty `role_grants`) both return `false`, which
@@ -214,19 +215,15 @@ export type RequestContextForAuth<TAuth extends Pick<RouteAuth, 'account' | 'act
  * @param ctx - the request context, or `null` for unauthenticated callers
  * @param role - the role to check
  * @param scope_id - the scope to check (`null` for global)
- * @param now - current time (defaults to `new Date()`, pass for testability and hot-path efficiency)
  * @returns `true` iff the actor holds an active role_grant for the role at the requested scope
  */
 export const has_scoped_role = (
 	ctx: RequestContext | null,
 	role: string,
-	scope_id: string | null,
-	now: Date = new Date()
+	scope_id: string | null
 ): boolean => {
 	if (!ctx) return false;
-	return ctx.role_grants.some(
-		(p) => p.role === role && p.scope_id === scope_id && is_role_grant_active(p, now)
-	);
+	return ctx.role_grants.some((p) => p.role === role && p.scope_id === scope_id);
 };
 
 /**
@@ -238,20 +235,16 @@ export const has_scoped_role = (
  * @param ctx - the request context, or `null` for unauthenticated callers
  * @param roles - the roles that would admit the caller (any-of)
  * @param scope_id - the scope to check (`null` for global)
- * @param now - current time (defaults to `new Date()`, pass for testability)
  * @returns `true` iff the actor holds an active role_grant for any role in `roles` at the requested scope
  */
 export const has_any_scoped_role = (
 	ctx: RequestContext | null,
 	roles: ReadonlyArray<string>,
-	scope_id: string | null,
-	now: Date = new Date()
+	scope_id: string | null
 ): boolean => {
 	if (!ctx) return false;
 	if (roles.length === 0) return false;
-	return ctx.role_grants.some(
-		(p) => roles.includes(p.role) && p.scope_id === scope_id && is_role_grant_active(p, now)
-	);
+	return ctx.role_grants.some((p) => roles.includes(p.role) && p.scope_id === scope_id);
 };
 
 /**

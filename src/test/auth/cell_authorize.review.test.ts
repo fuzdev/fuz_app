@@ -301,12 +301,10 @@ describe('root_reviewer', () => {
 		assert.isNull(root_reviewer(ctx(STRANGER), system_root, moderated_roles));
 	});
 
-	test('another root, a global grant, an expired or revoked grant, or another role confer nothing', () => {
+	test('another root, a global grant, or another role confer nothing', () => {
 		const refused: Array<[string, TestRoleGrantOverrides]> = [
 			['another root', scoped({ scope_id: OTHER_ROOT_ID })],
 			['a global grant row', scoped({ scope_kind: null, scope_id: null })],
-			['an expired grant', scoped({ expires_at: '2020-01-01T00:00:00Z' })],
-			['a revoked grant', scoped({ revoked_at: '2020-01-01T00:00:00Z' })],
 			['a role with no scope authority', scoped({ role: 'member' })]
 		];
 		for (const [label, grant] of refused) {

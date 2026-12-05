@@ -72,7 +72,6 @@ import {
 	emit_supersede_audits,
 	type RoleGrantOfferCreateAuthorize
 } from './role_grant_offer_actions.ts';
-import { is_role_grant_active } from './account_schema.ts';
 import { has_scoped_role } from './request_context.ts';
 import {
 	queue_supersede_notifications,
@@ -302,11 +301,9 @@ export const create_self_service_role_actions = (
 		// `auth.role_grants` snapshot. No DB roundtrip — same correctness-equivalent
 		// pattern as `has_scoped_role` above (race window is between predicate
 		// and `query_revoke_role_grant`'s actual UPDATE, not between predicate and
-		// middleware load).
-		const now = new Date();
-		const target = auth.role_grants.find(
-			(p) => p.role === input.role && p.scope_id === null && is_role_grant_active(p, now)
-		);
+		// middleware load). The snapshot is active-only at load, as on the Rust
+		// twin, so presence here means "held at the load".
+		const target = auth.role_grants.find((p) => p.role === input.role && p.scope_id === null);
 		if (!target) {
 			return { ok: true, enabled: false, changed: false };
 		}

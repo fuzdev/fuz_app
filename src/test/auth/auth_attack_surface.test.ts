@@ -350,52 +350,6 @@ describe('auth matrix — credential × route', () => {
 });
 
 describe('targeted adversarial tests', () => {
-	test('expired role_grant does not grant access', async () => {
-		const ctx = create_test_ctx();
-		ctx.role_grants = [
-			{
-				id: 'perm_expired' as Uuid,
-				actor_id: 'act_1' as Uuid,
-				role: 'admin',
-				scope_kind: null,
-				scope_id: null,
-				created_at: to_iso8601_seconds(new Date()),
-				expires_at: to_iso8601_seconds(new Date(Date.now() - 86400_000)), // expired yesterday
-				revoked_at: null,
-				revoked_by: null,
-				revoked_reason: null,
-				granted_by: null,
-				source_offer_id: null
-			}
-		];
-		const app = create_test_app(test_route_specs, ctx);
-		const res = await app.request('/admin', { method: 'POST', headers: JSON_HEADERS });
-		assert.strictEqual(res.status, 403);
-	});
-
-	test('revoked role_grant does not grant access', async () => {
-		const ctx = create_test_ctx();
-		ctx.role_grants = [
-			{
-				id: 'perm_revoked' as Uuid,
-				actor_id: 'act_1' as Uuid,
-				role: 'admin',
-				scope_kind: null,
-				scope_id: null,
-				created_at: to_iso8601_seconds(new Date()),
-				expires_at: null,
-				revoked_at: to_iso8601_seconds(new Date()),
-				revoked_by: 'someone' as Uuid,
-				revoked_reason: null,
-				granted_by: null,
-				source_offer_id: null
-			}
-		];
-		const app = create_test_app(test_route_specs, ctx);
-		const res = await app.request('/admin', { method: 'POST', headers: JSON_HEADERS });
-		assert.strictEqual(res.status, 403);
-	});
-
 	test('admin cannot access keeper routes', async () => {
 		const app = create_test_app(test_route_specs, create_test_ctx('admin'));
 		const res = await app.request('/keeper', { method: 'POST', headers: JSON_HEADERS });

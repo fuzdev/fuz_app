@@ -54,7 +54,6 @@
  */
 
 import { has_any_scoped_role, has_scoped_role, type RequestContext } from './request_context.ts';
-import { is_role_grant_active } from './account_schema.ts';
 import { ROLE_ADMIN, type RoleRegistry } from './role_schema.ts';
 
 import type { CellRow, CellViewRow } from '../db/cell_queries.ts';
@@ -78,10 +77,13 @@ import {
  *
  * Actor-shaped grants match `auth.actor.id`. Role-shaped grants walk
  * `auth.role_grants` for an active role_grant with matching role and either a
- * matching `scope_id` or `g.scope_id IS NULL` (any scope). The active-
- * role_grant recheck via `is_role_grant_active` is belt-and-suspenders for
- * long-lived requests crossing an expiration boundary; middleware
- * already filtered to active role_grants at request entry.
+ * matching `scope_id` or `g.scope_id IS NULL` (any scope). The request
+ * context's grants were active-filtered at load
+ * (`query_role_grant_find_active_for_actor`), so expiry is not judged again
+ * here; a mutation's pre-commit reconfirm (`confirm_role_grants_active`)
+ * refuses one whose grant was revoked before its commit or expired before its
+ * transaction began. Twin of the Rust
+ * `grant_admits`.
  */
 const grant_admits = (
 	auth: RequestContext,
@@ -89,7 +91,6 @@ const grant_admits = (
 	required_level: 'viewer' | 'editor'
 ): boolean => {
 	if (grants === null) return false;
-	const now = new Date();
 	for (const g of grants) {
 		// Editor-required filters out viewer-level grants up front.
 		if (required_level === 'editor' && g.level !== 'editor') continue;
@@ -103,10 +104,7 @@ const grant_admits = (
 		// Role-shaped principal. The CHECK constraint on cell_grant
 		// guarantees `role IS NOT NULL` here (actor_id xor role).
 		const matched = auth.role_grants.some(
-			(p) =>
-				p.role === g.role &&
-				(g.scope_id === null || p.scope_id === g.scope_id) &&
-				is_role_grant_active(p, now)
+			(p) => p.role === g.role && (g.scope_id === null || p.scope_id === g.scope_id)
 		);
 		if (matched) return true;
 	}
@@ -174,24 +172,19 @@ export const can_view_cell = (
 /**
  * The `CellViewer` a SQL view filter (`db/cell_view_sql.ts`) binds for
  * `auth` — the facts `can_view_cell` reads, so the two admit the same cells:
- * the acting actor, the global `admin` grant, and the active role grants
- * `grant_admits` matches against.
+ * the acting actor, the global `admin` grant, and the role grants
+ * `grant_admits` matches against — the context's, active-filtered at load.
  *
  * @param auth - request context, or `null` for unauthenticated callers
- * @param now - the instant role-grant expiry is judged at
  * @returns the viewer
  */
-export const cell_viewer_from_auth = (
-	auth: RequestContext | null,
-	now: Date = new Date()
-): CellViewer => {
+export const cell_viewer_from_auth = (auth: RequestContext | null): CellViewer => {
 	if (!auth) return CELL_VIEWER_ANONYMOUS;
-	const active = auth.role_grants.filter((p) => is_role_grant_active(p, now));
 	return {
 		actor_id: auth.actor?.id ?? null,
-		is_admin: has_scoped_role(auth, ROLE_ADMIN, null, now),
-		role_grant_roles: active.map((p) => p.role),
-		role_grant_scope_ids: active.map((p) => p.scope_id)
+		is_admin: has_scoped_role(auth, ROLE_ADMIN, null),
+		role_grant_roles: auth.role_grants.map((p) => p.role),
+		role_grant_scope_ids: auth.role_grants.map((p) => p.scope_id)
 	};
 };
 

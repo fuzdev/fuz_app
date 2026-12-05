@@ -378,9 +378,10 @@ describe_db('query_cell_list review_state gating', (get_db) => {
 			['moderator of A', as_moderator([scoped(root_a)]), 2],
 			['moderator of the ownerless root', as_moderator([scoped(root_system)]), 2],
 			['moderator of B', as_moderator([scoped(root_b)]), 2],
-			// both filters drop these before the SQL arm sees them
-			['a revoked grant, filtered out', as_moderator([scoped(root_a, { revoked_at: PAST })]), 0],
-			['an expired grant, filtered out', as_moderator([scoped(root_a, { expires_at: PAST })]), 0],
+			// the snapshot's load is the gate: a context grant carrying an ended
+			// stamp is matched as held, by the SQL arm and the predicate alike
+			['a revoked stamp in memory', as_moderator([scoped(root_a, { revoked_at: PAST })]), 2],
+			['an expired stamp in memory', as_moderator([scoped(root_a, { expires_at: PAST })]), 2],
 			['a global grant row', as_moderator([{ role: MODERATOR_ROLE }]), 0],
 			['a role with no scope authority', as_moderator([scoped(root_a, { role: 'member' })]), 0],
 			['no grant', as_moderator([]), 0]
