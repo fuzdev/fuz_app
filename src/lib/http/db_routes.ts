@@ -620,7 +620,9 @@ export const create_db_route_specs = (
 						// anything else fails the request, and the route's transaction
 						// rolls back whole
 						if (!uncoercible && !referenced) throw err;
-						// the refusal answers normally, so the transaction must commit
+						// the refusal answers normally; in the remount (`transaction: false`)
+						// the transaction opened here commits it, so the failed DELETE must
+						// not abort it
 						await tx_ctx.db.query('ROLLBACK TO SAVEPOINT db_admin_row_delete');
 						if (uncoercible) {
 							return route_fail(REST_ROW_NOT_FOUND);

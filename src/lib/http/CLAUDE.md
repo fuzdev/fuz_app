@@ -82,10 +82,11 @@ result throws, rolls back, and discards the post-commit effects;
 `emit_route_response` runs after the commit, through the context, so its
 prepared headers — the clearing `Set-Cookie` for an invalid session cookie —
 are on every response. Nothing a handler returned reaches the wire for work
-that didn't commit: a login whose commit fails answers its 500 with no cookie.
+that didn't commit, but a `route_fail`, which rolls back by design: a login
+whose commit fails answers its 500 with no cookie.
 
 - `route_ok(value, {set_cookie?})` — JSON at 200; `set_cookie` lines follow the context's.
-- `route_fail(def, fields?)` — `{error: def.code, ...fields}` at `def.status`, with the headers `def` derives (`Retry-After`). A failure is plain data, so domain code fails without the context and a handler forwards one (`if (!result.ok) return result`).
+- `route_fail(def, fields?)` — `{error: def.code, ...fields}` at `def.status`, with the headers `def` derives (`Retry-After`). A failure is plain data, so domain code fails without the context and a handler forwards one (`if (!result.ok) return result`). In a route transaction it rolls the transaction back (the handler's writes and queued post-commit effects); failure audit rows, written on the pool, stay.
 - `route_raw({status, headers?, body?})` — an answer the route spells itself (empty, text, bytes, a stream, a JSON-RPC envelope). The prepare refuses what wouldn't send as written; the rules are `route_raw`'s TSDoc. The one a caller must honor: a stream body's `cancel` releases its source, since the spine cancels a stream it doesn't send (refused, rolled back, or a `HEAD`).
 - `route_sse(stream)` — a stream opened with `route.open_sse(options)`, so it exists before the handler admits it to a registry; one the route opened and didn't answer with is closed.
 

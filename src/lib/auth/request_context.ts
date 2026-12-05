@@ -664,8 +664,8 @@ export const refresh_role_grants = async (
  *
  * A context with no grants (`null`, account-grain, or an actor holding none)
  * reads nothing. Called by the action dispatcher (`perform_action`) and the
- * route runner (`apply_route_specs`) last before a commit, a committing
- * `route_fail`'s included.
+ * route runner (`apply_route_specs`) on a success; a `route_fail` rolls back
+ * without it.
  *
  * @param deps - query dependencies; the request's transaction
  * @param ctx - the request context the request was authorized on

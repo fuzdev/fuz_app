@@ -25,7 +25,7 @@ the definition's body at its status with its headers (`Retry-After`),
 `route_raw({status, headers?, body?})` an answer the route spells itself (an
 empty body, text, bytes, a stream), and `route_sse(stream)` an event stream
 opened with `route.open_sse`. Each is data: the framework builds the response
-after the route's transaction commits, so a handler never returns a
+after the route's transaction commits (`route_ok`, `route_raw`, `route_sse`) or rolls back (`route_fail`), so a handler never returns a
 `Response`. `define_route` checks them against the route: the value
 against `output`, each failure against `errors` and the codes `auth` and
 `rate_limit` derive (the 401, the auth 403s, the 429). A session cookie rides the

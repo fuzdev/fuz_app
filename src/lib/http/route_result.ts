@@ -200,6 +200,10 @@ export const route_ok = <
  * (`ALWAYS_ACCEPTED_ERRORS`) — or any definition whose body one of those
  * accepts at the same status and code.
  *
+ * In a route's transaction the failure rolls it back, the handler's writes
+ * and queued post-commit effects with it; a failure audit row, written on the
+ * pool, stays. A write the refusal must keep goes on the pool too.
+ *
  * @param def - the definition, a `rest_error`
  * @param fields - the body's fields beside `error`: absent for a bare code, optional when every field is
  */

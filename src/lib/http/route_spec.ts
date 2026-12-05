@@ -116,13 +116,13 @@ export interface AuthGuards {
 	pre_authorization: Array<MiddlewareHandler>;
 	post_authorization: Array<MiddlewareHandler>;
 	/**
-	 * Runs in a transactional mutation's transaction after its handler returns,
-	 * last before the commit, over the request context the route was
-	 * authorized on; a throw rolls the route back and answers as any handler
-	 * throw does. Where the authority a request was admitted on is
+	 * Runs in a transactional mutation's transaction after its handler returns
+	 * a success, last before the commit, over the request context the route
+	 * was authorized on; a throw rolls the route back and answers as any
+	 * handler throw does. Where the authority a request was admitted on is
 	 * reconfirmed under lock (`confirm_role_grants_active`). Never run on a
-	 * `GET`, a test harness's preset context, or outside a transaction.
-	 * `null` for none.
+	 * `GET`, a `route_fail` (which rolls the transaction back), a test
+	 * harness's preset context, or outside a transaction. `null` for none.
 	 */
 	before_commit: ((db: Db, auth: RequestContext | null) => Promise<void>) | null;
 }
@@ -477,6 +477,9 @@ export interface RouteSpec {
 	 *
 	 * Set explicitly to override the default (e.g., `false` for a POST
 	 * that manages its own transaction like signup).
+	 *
+	 * The transaction commits on a `route_ok`, `route_raw` or `route_sse`, and
+	 * rolls back on a `route_fail` or a throw.
 	 */
 	transaction?: boolean;
 	/**
@@ -1619,6 +1622,13 @@ export const apply_route_specs = (
 					response_header_names,
 					close_requested
 				});
+				// a refusal in a transaction rolls it back, answering as it is: the
+				// throw carries the prepared failure out past the rollback (and the
+				// discard of the post-commit effects), as a handler's `Err` rolls
+				// back the Rust dispatcher's transaction
+				if (use_transaction && returned?.ok === false) {
+					throw new RouteFailRollback(prepared);
+				}
 				// the guards' pre-commit check, last before a mutation's commit (the
 				// role snapshot reconfirmed) — a throw rolls the handler's writes
 				// back; a `GET` writes nothing (its transaction bounds its reads),
@@ -1635,11 +1645,17 @@ export const apply_route_specs = (
 				return prepared;
 			};
 			try {
-				const prepared = await dispatch_with_post_commit_rollback(
-					c.var.post_commit_effects,
-					async () => (use_transaction ? db.transaction(run) : run(db)),
-					{ log, label }
-				);
+				let prepared: PreparedRouteResponse;
+				try {
+					prepared = await dispatch_with_post_commit_rollback(
+						c.var.post_commit_effects,
+						async () => (use_transaction ? db.transaction(run) : run(db)),
+						{ log, label }
+					);
+				} catch (error) {
+					if (!(error instanceof RouteFailRollback)) throw error;
+					prepared = error.prepared;
+				}
 				if (close_requested) c.header('Connection', 'close');
 				// after the commit: a failure here answers the error catch's 500 for
 				// work that committed, so the error names that
@@ -1695,6 +1711,17 @@ export const apply_route_specs = (
 		);
 	}
 };
+
+/**
+ * Thrown out of a transactional route's transaction to roll it back on a
+ * `route_fail`, carrying the failure's prepared response to answer with.
+ */
+class RouteFailRollback {
+	readonly prepared: PreparedRouteResponse;
+	constructor(prepared: PreparedRouteResponse) {
+		this.prepared = prepared;
+	}
+}
 
 // a handler result's raw stream body, if it is one
 const raw_stream_body = (result: unknown): ReadableStream | null => {
