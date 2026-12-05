@@ -322,6 +322,51 @@ export const query_role_grant_find_active_for_actor = async (
 };
 
 /**
+ * Lock the role grants named by `ids` and return those still standing — the
+ * pre-commit reconfirm of a request's role snapshot
+ * (`confirm_role_grants_active`). A grant stands while it is active, or once
+ * revoked in this transaction by `self_actor_id` — `revoked_by` the acting
+ * actor and `revoked_at = NOW()`, the transaction's start, which every revoke
+ * writer stamps: the request's own revoke of a grant it was authorized on (an
+ * admin revoking their own grant, a self-service disable) is its act, not a
+ * revoke it raced. A revoke by the same actor in another transaction carries
+ * that transaction's start, so it refuses (but for one begun the same
+ * microsecond).
+ *
+ * `FOR SHARE`, not `FOR KEY SHARE`: a revoke writes the non-key `revoked_at`,
+ * which takes `FOR NO KEY UPDATE`, and only `FOR SHARE` conflicts with that.
+ * So a revoke in flight makes this wait for its commit, and a revoked row then
+ * drops out of the predicate; once taken, the lock keeps a revoke out until
+ * the caller's transaction ends. One statement in id order. A handler that
+ * already holds grant rows (a revoke, a scope teardown) can still meet another
+ * such request here in opposite orders; Postgres ends one (`40P01`), answered
+ * 503. Run it last in a transaction, after every account and offer lock —
+ * grants come last in the class order. Expiry is judged at `NOW()`, the transaction's start. Twin of
+ * the Rust `fuz_auth::actor_queries::query_role_grant_lock_active`.
+ *
+ * @param deps - query dependencies (the transaction whose commit the grants must outlive)
+ * @param ids - the grant ids to lock
+ * @param self_actor_id - the acting actor, whose revoke in this transaction leaves a grant standing; `null` for none
+ * @returns the ids among `ids` still standing, in id order
+ * @mutates `role_grant` rows - share-locks the named rows for the transaction
+ */
+export const query_role_grant_lock_active = async (
+	deps: QueryDeps,
+	ids: ReadonlyArray<Uuid>,
+	self_actor_id: Uuid | null
+): Promise<Array<Uuid>> => {
+	const rows = await deps.db.query<{ id: Uuid }>(
+		`SELECT id FROM role_grant
+		 WHERE id = ANY($1::uuid[])
+		   AND ((${role_grant_active_sql('')}) OR (revoked_by = $2::uuid AND revoked_at = NOW()))
+		 ORDER BY id
+		 FOR SHARE`,
+		[ids, self_actor_id]
+	);
+	return rows.map((row) => row.id);
+};
+
+/**
  * Account-grain check: does any actor on `account_id` hold an active
  * global role_grant for `role`?
  *

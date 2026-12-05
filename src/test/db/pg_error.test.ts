@@ -1,6 +1,12 @@
 import { describe, assert, test } from 'vitest';
 
-import { pg_error_code, is_pg_timeout, is_pg_unique_violation } from '#lib/db/pg_error.ts';
+import {
+	pg_error_code,
+	is_db_unavailable_error,
+	is_pg_deadlock,
+	is_pg_timeout,
+	is_pg_unique_violation
+} from '#lib/db/pg_error.ts';
 import { DbCheckoutError } from '#lib/db/db_checkout_error.ts';
 import { to_transaction_callback_error, TransactionCommitError } from '#lib/db/db.ts';
 
@@ -53,5 +59,21 @@ describe('is_pg_unique_violation', () => {
 		assert.isFalse(is_pg_unique_violation(error_with_code('23503')));
 		assert.isFalse(is_pg_unique_violation(new Error('plain')));
 		assert.isFalse(is_pg_unique_violation(null));
+	});
+});
+
+describe('is_pg_deadlock', () => {
+	test('matches only SQLSTATE 40P01, and reads as the database unavailable', () => {
+		assert.isTrue(is_pg_deadlock(error_with_code('40P01')));
+		assert.isTrue(is_db_unavailable_error(error_with_code('40P01')));
+		assert.isFalse(is_pg_timeout(error_with_code('40P01')), 'not a timeout');
+		assert.isFalse(is_pg_deadlock(error_with_code('40001')));
+		assert.isFalse(is_db_unavailable_error(error_with_code('40001')));
+		assert.isFalse(is_pg_deadlock(new Error('plain')));
+	});
+
+	test('reads a failed commit through to the deadlock', () => {
+		const commit_error = new TransactionCommitError({ cause: error_with_code('40P01') });
+		assert.isTrue(is_db_unavailable_error(to_transaction_callback_error(commit_error)));
 	});
 });

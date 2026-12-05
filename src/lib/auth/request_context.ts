@@ -48,7 +48,10 @@ import {
 } from './account_schema.ts';
 import { hash_session_token, query_session_get_valid } from './session_queries.ts';
 import { query_account_by_id, query_active_actors_by_account } from './account_queries.ts';
-import { query_role_grant_find_active_for_actor } from './role_grant_queries.ts';
+import {
+	query_role_grant_find_active_for_actor,
+	query_role_grant_lock_active
+} from './role_grant_queries.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
 import {
 	has_test_context_preset,
@@ -74,8 +77,10 @@ import {
 	ERROR_ACTOR_REQUIRED,
 	ERROR_ACTOR_NOT_ON_ACCOUNT,
 	ERROR_NO_ACTORS_ON_ACCOUNT,
+	ERROR_ROLE_REVOKED,
 	ERROR_SERVICE_UNAVAILABLE
 } from '../http/error_schemas.ts';
+import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import { read_json_body } from '../http/json_text.ts';
 
 /**
@@ -635,6 +640,47 @@ export const refresh_role_grants = async (
 	}
 	const role_grants = await query_role_grant_find_active_for_actor(deps, ctx.actor.id);
 	return { ...ctx, role_grants };
+};
+
+/**
+ * Reconfirm a request's role snapshot just before its transaction commits:
+ * lock every grant in `ctx.role_grants` `FOR SHARE`
+ * (`query_role_grant_lock_active`) and refuse unless all are still active.
+ *
+ * The snapshot is read on the pool before the transaction opens, so a revoke
+ * that commits while the handler runs would otherwise let writes authorized
+ * on the revoked grant commit after it. Locked here, a revoke in flight is
+ * waited out and then seen; a revoke that starts later waits for this commit.
+ * Every grant of the snapshot is locked, not only the one a check read, so an
+ * unrelated revoke in flight refuses too — rare, and it fails closed. A grant
+ * the acting actor revoked in this transaction stands (`revoked_by` it,
+ * `revoked_at = NOW()`) — the request's own revoke (an admin revoking their own
+ * grant, a self-service disable) is its act, not a race. Two such requests
+ * revoking each other's grants can meet here in opposite orders; Postgres ends
+ * one (`40P01`), answered 503.
+ * Taken last, after every lock the handler took, as grants are last in the
+ * lock class order: taken at the transaction's start it would deadlock the
+ * last-admin guard, which locks accounts before grants.
+ *
+ * A context with no grants (`null`, account-grain, or an actor holding none)
+ * reads nothing. Called by the action dispatcher (`perform_action`) and the
+ * route runner (`apply_route_specs`) last before a commit, a committing
+ * `route_fail`'s included.
+ *
+ * @param deps - query dependencies; the request's transaction
+ * @param ctx - the request context the request was authorized on
+ * @throws ThrownJsonrpcError `forbidden` with `message` and `data.reason` both `role_revoked` when a grant no longer stands — the caller's transaction rolls back. The message is the reason so the REST body the error flattens to is `{error: 'role_revoked'}` with no `message`, the Rust spine's body byte for byte
+ */
+export const confirm_role_grants_active = async (
+	deps: QueryDeps,
+	ctx: RequestContext | null
+): Promise<void> => {
+	if (!ctx?.actor || ctx.role_grants.length === 0) return;
+	const ids = ctx.role_grants.map((g) => g.id);
+	const active = await query_role_grant_lock_active(deps, ids, ctx.actor.id);
+	if (active.length !== new Set(ids).size) {
+		throw jsonrpc_errors.forbidden(ERROR_ROLE_REVOKED, { reason: ERROR_ROLE_REVOKED });
+	}
 };
 
 /**

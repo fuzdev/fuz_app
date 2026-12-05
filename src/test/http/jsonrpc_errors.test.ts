@@ -519,16 +519,16 @@ describe('to_thrown_jsonrpc_error', () => {
 		assert.strictEqual(to_thrown_jsonrpc_error(cause), null);
 	});
 
-	test('a timed-out statement is service_unavailable, any other driver error none', () => {
+	test('a timed-out statement or a deadlock is service_unavailable, any other driver error none', () => {
 		const pg_error = (code: string): Error => Object.assign(new Error('pg'), { code });
-		for (const code of ['57014', '55P03']) {
+		for (const code of ['57014', '55P03', '40P01']) {
 			assert.deepStrictEqual(to_thrown_jsonrpc_error(pg_error(code)), {
 				code: JSONRPC_ERROR_CODES.service_unavailable,
 				message: 'database unavailable'
 			});
 		}
 		// 57P01 (terminated) and 25P03 (an idle transaction's end) stay 500s
-		for (const code of ['23505', '57P01', '25P03', '40P01']) {
+		for (const code of ['23505', '57P01', '25P03', '40001']) {
 			assert.strictEqual(to_thrown_jsonrpc_error(pg_error(code)), null, code);
 		}
 	});

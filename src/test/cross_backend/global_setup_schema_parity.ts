@@ -43,6 +43,7 @@ import {
 	type DbStateMark
 } from '#lib/testing/cross_backend/db_state_diff.ts';
 import { ts_spine_node_backend_config } from '#lib/testing/cross_backend/ts_spine_backend_config.ts';
+import { with_backend_log_allowances } from '#lib/testing/cross_backend/backend_log.ts';
 import { rust_spine_stub_backend_config } from '#lib/testing/cross_backend/rust_spine_stub_backend_config.ts';
 import type { TestProject } from 'vitest/node';
 
@@ -64,23 +65,47 @@ const { ts: PARITY_TS, stub: PARITY_STUB } = CROSS_PROJECT_RESOURCES.cross_backe
  */
 const FRESH_DATABASE_MARK: DbStateMark = { audit_seq: 0 };
 
+/**
+ * Why each spine may log a deadlock: `lock_pins`' mutual-revoke pin makes two
+ * revokes' role snapshot reconfirms meet in opposite orders on purpose, and
+ * the victim's 503 is logged as the database unavailable.
+ */
+const MUTUAL_REVOKE_DEADLOCK_REASON =
+	'`lock_pins`: two admins revoking each other’s grants at once — Postgres ends one reconfirm (`40P01`), answered 503';
+
 const setup = async (project: TestProject): Promise<() => Promise<void>> => {
 	rebuild_rust_spine_stub({ crate: RUST_SPINE_STUB_CRATE });
 	const bootstrap_db_state: Partial<Record<'a' | 'b', DbState>> = {};
 	const dual_spawn = create_dual_spawn_global_setup({
 		configs: {
 			a: (database_url) =>
-				ts_spine_node_backend_config({
-					name: PARITY_TS.name,
-					port: PARITY_TS.port,
-					database_url
-				}),
+				with_backend_log_allowances(
+					ts_spine_node_backend_config({
+						name: PARITY_TS.name,
+						port: PARITY_TS.port,
+						database_url
+					}),
+					[
+						{
+							pattern: 'role snapshot reconfirm: role_grant_revoke',
+							reason: MUTUAL_REVOKE_DEADLOCK_REASON
+						}
+					]
+				),
 			b: (database_url) =>
-				rust_spine_stub_backend_config({
-					name: PARITY_STUB.name,
-					port: PARITY_STUB.port,
-					database_url
-				})
+				with_backend_log_allowances(
+					rust_spine_stub_backend_config({
+						name: PARITY_STUB.name,
+						port: PARITY_STUB.port,
+						database_url
+					}),
+					[
+						{
+							pattern: 'role snapshot reconfirm error=db error: ERROR: deadlock detected',
+							reason: MUTUAL_REVOKE_DEADLOCK_REASON
+						}
+					]
+				)
 		},
 		// PostgreSQL-only: no pglet server to fall back to
 		databases: {

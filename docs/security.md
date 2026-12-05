@@ -1500,7 +1500,7 @@ on REST routes, the SSE open, fact serving, and the credential walk — which
 still stops at the faulted leg rather than trying the next credential. So
 does a statement Postgres ends for taking too long (`57014`, `55P03`: the pool's
 session timeouts, 30 s a statement and 10 s a lock wait, the db-admin browser's
-own 5 s, or a cancel). Any other failed **query** on a connection already
+own 5 s, or a cancel) or to break a deadlock (`40P01`; no retry in the server). Any other failed **query** on a connection already
 checked out keeps its 500 (the flat `internal_error`, or `text/plain`
 `Internal Server Error` from a credential leg), a transaction the server ended
 for idling past 30 s included: its caller sees a closed connection. A WebSocket whose post-upgrade
@@ -1891,7 +1891,7 @@ Admin surface hardening on the offer flow:
   and the account's own disable never stick; an admin's `role_grant_assign`
   or an accepted admin offer clears it. This makes the provenance stamps
   `role_grant.revoked_by` and `granted_by` an input to an authorization
-  decision — the one: a stamp whose actor is gone (purged) counts as not the
+  decision: a stamp whose actor is gone (purged) counts as not the
   account's, so the revoke still sticks. Each refusal writes a
   `role_grant_create` failure row.
 - **A role can be revoked with another** (`RoleSpec.revoked_with`): an admin's
@@ -2690,10 +2690,12 @@ guard).
   failed. The references that carry meaning keep theirs: every `actor_id`
   and `account_id`, an offer's parties, an invite's issuer, a cell's
   `created_by`.
-  One authorization reads two of them: the self-service toggle's
-  admin-revoke check (`query_account_global_role_revoke_stands`) reads
-  `revoked_by` and `granted_by`, and treats a stamp whose actor is gone as not
-  the account's — so a purged admin's revoke still sticks.
+  Two authorizations read them: the self-service toggle's admin-revoke check
+  (`query_account_global_role_revoke_stands`) reads `revoked_by` and
+  `granted_by`, and treats a stamp whose actor is gone as not the account's, so
+  a purged admin's revoke still sticks; and the pre-commit role snapshot
+  reconfirm (`query_role_grant_lock_active`) counts a grant the acting actor
+  revoked in its own transaction as standing.
 - **Multi-row writes lock first, in id order.** Every multi-row delete of
   `auth_session` or `api_token` rows (the revoke-alls, the cap evictions,
   the expiry sweep), every transaction writing more than one offer row

@@ -27,8 +27,13 @@
  * coarser fact ("this channel may never call me") rather than the finer one
  * ("your token is scoped"), on both dispatch surfaces alike.
  *
+ * - `before_commit`, on a route that resolves an acting actor
+ *   (`auth.actor !== 'none'`): `confirm_role_grants_active`, which locks the
+ *   request's role snapshot `FOR SHARE` last before a transactional route's
+ *   commit and refuses 403 `role_revoked` when a grant was revoked since.
+ *
  * Public routes (`auth.account === 'none' && auth.actor === 'none'`)
- * yield empty guard arrays. `'optional'` axes contribute no
+ * yield empty guard arrays and no `before_commit`. `'optional'` axes contribute no
  * pre-authorization 401; the authorization phase sets `RequestContext`
  * to whatever the credential supports and the post-authorization
  * gates decide whether the actor's role_grants / credential type match.
@@ -37,12 +42,15 @@
  */
 
 import {
+	confirm_role_grants_active,
 	require_auth,
 	require_credential_types,
 	require_role,
-	require_token_scope
+	require_token_scope,
+	type RequestContext
 } from './request_context.ts';
-import { is_public_auth } from '../http/auth_shape.ts';
+import { is_public_auth, needs_actor } from '../http/auth_shape.ts';
+import type { Db } from '../db/db.ts';
 import type { AuthGuardResolver } from '../http/route_spec.ts';
 
 /**
@@ -98,5 +106,12 @@ export const fuz_auth_guard_resolver: AuthGuardResolver = (auth) => {
 		post_authorization.push(require_role(auth.roles));
 	}
 
-	return { pre_authorization, post_authorization };
+	// a route that resolves an acting actor carries a role snapshot, reconfirmed
+	// before its commit; an account-grain or public route has none
+	const before_commit = needs_actor(auth) ? confirm_role_snapshot : null;
+
+	return { pre_authorization, post_authorization, before_commit };
 };
+
+const confirm_role_snapshot = (db: Db, ctx: RequestContext | null): Promise<void> =>
+	confirm_role_grants_active({ db }, ctx);

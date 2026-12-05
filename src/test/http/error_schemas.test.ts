@@ -297,6 +297,21 @@ describe('derive_route_errors', () => {
 		);
 	});
 
+	test('a mutation with an actor axis derives role_revoked, last of the 403s', () => {
+		const actor = { account: 'required', actor: 'required', roles: ['admin'] } as const;
+		assert.deepStrictEqual(
+			derived({ method: 'DELETE', auth: actor }).filter((code) => code.startsWith('403')),
+			['403 insufficient_permissions', '403 role_revoked']
+		);
+		// a GET writes nothing, so it reconfirms nothing
+		assert.notInclude(derived({ method: 'GET', auth: actor }), '403 role_revoked');
+		// a route with no acting actor has no snapshot to reconfirm
+		assert.notInclude(
+			derived({ method: 'POST', auth: { account: 'required', actor: 'none', roles: ['admin'] } }),
+			'403 role_revoked'
+		);
+	});
+
 	test('an actor axis derives the authorization phase codes, with no input slot', () => {
 		assert.deepStrictEqual(
 			derived({ method: 'GET', auth: { account: 'required', actor: 'optional' } }),

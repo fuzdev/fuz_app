@@ -180,6 +180,7 @@ const DEFINITIONS: Record<
 			'required_roles'
 		])
 	},
+	REST_ROLE_REVOKED: { status: 403, code: 'role_revoked', sample: { error: 'role_revoked' } },
 	REST_CREDENTIAL_TYPE_REQUIRED: {
 		status: 403,
 		code: 'credential_type_required',

@@ -17,7 +17,8 @@
  * The error schemas are the capture's, the routes' error rules the ones it
  * was captured under, but for `GET /health`'s 503, which declares the fields
  * its body carries beside the code, `connected: false` and `type`, where the
- * capture declared the code alone.
+ * capture declared the code alone, and the row delete's 403, which gains
+ * `role_revoked` — the reconfirm of its role snapshot before its commit.
  *
  * @module
  */
@@ -31,7 +32,12 @@ import {
 	type DbRouteDeps
 } from '#lib/http/db_routes.ts';
 import { generate_app_surface, type AppSurfaceDiagnostic } from '#lib/http/surface.ts';
-import { REST_DATABASE_CONNECTION_FAILED } from '#lib/http/error_schemas.ts';
+import {
+	REST_CREDENTIAL_TYPE_REQUIRED,
+	REST_DATABASE_CONNECTION_FAILED,
+	REST_INSUFFICIENT_PERMISSIONS,
+	REST_ROLE_REVOKED
+} from '#lib/http/error_schemas.ts';
 
 import { with_error_moves } from '../surface_test_helpers.ts';
 
@@ -100,6 +106,13 @@ const MOVES: Record<string, (route: Record<string, any>) => Record<string, any>>
 			}
 		};
 	},
+	'DELETE /tables/:name/rows/:id': (route) =>
+		with_error_moves(route, {
+			403: {
+				from: ['credential_type_required', 'insufficient_permissions'],
+				to: [REST_CREDENTIAL_TYPE_REQUIRED, REST_INSUFFICIENT_PERMISSIONS, REST_ROLE_REVOKED]
+			}
+		}),
 	'GET /tables/:name': (route) => {
 		const { properties } = route.query_schema;
 		assert.deepStrictEqual(properties.offset, {

@@ -304,7 +304,7 @@ Object.defineProperty(ThrownJsonrpcError.prototype, THROWN_JSONRPC_ERROR_BRAND, 
  * (another library's RPC error), or a `ThrownJsonrpcError` whose `code` was
  * cast outside the JSON-RPC set — so each caller masks it.
  *
- * A failed pool checkout, a timed-out statement, or a capability at capacity
+ * A failed pool checkout, a timed-out statement, a deadlock, or a capability at capacity
  * (`is_service_unavailable_error`, `http/service_unavailable.ts`) is the server
  * unavailable for now: `service_unavailable` with
  * `DB_UNAVAILABLE_MESSAGE` and no `data` (HTTP 503), the Rust spine's

@@ -65,15 +65,27 @@ export const is_pg_timeout = (error: unknown): boolean => {
 };
 
 /**
+ * Whether a caught error is a transaction Postgres ended to break a deadlock
+ * (`40P01`). A request surface answers it as the database unavailable —
+ * retryable, and no fault of the request — with no retry in the server. Twin
+ * of the Rust `fuz_db::is_db_deadlock_in_chain`.
+ *
+ * @param error - the caught error
+ * @returns `true` for a deadlock's victim
+ */
+export const is_pg_deadlock = (error: unknown): boolean => pg_error_code(error) === '40P01';
+
+/**
  * Whether a caught error is the database being unavailable to a request, which
- * every surface answers with a 503: a failed checkout (`DbCheckoutError`) or a
- * timed-out statement (`is_pg_timeout`).
+ * every surface answers with a 503: a failed checkout (`DbCheckoutError`), a
+ * timed-out statement (`is_pg_timeout`), or a deadlock's victim
+ * (`is_pg_deadlock`). Twin of the Rust `fuz_db::is_db_unavailable_in_chain`.
  *
  * @param error - the caught error
  * @returns `true` when the request should answer 503
  */
 export const is_db_unavailable_error = (error: unknown): boolean =>
-	is_db_checkout_error(error) || is_pg_timeout(error);
+	is_db_checkout_error(error) || is_pg_timeout(error) || is_pg_deadlock(error);
 
 /**
  * Check if an error is a PostgreSQL unique constraint violation (error code 23505).

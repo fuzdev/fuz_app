@@ -80,6 +80,16 @@ export const ERROR_AUTHENTICATION_REQUIRED = 'authentication_required' as const;
 export const ERROR_INSUFFICIENT_PERMISSIONS = 'insufficient_permissions' as const;
 
 /**
+ * A role grant the request was authorized on was revoked or expired before
+ * its transaction committed — the pre-commit reconfirm
+ * (`confirm_role_grants_active`) found it no longer active, and the
+ * request's writes rolled back. Also what a long-lived connection's admission
+ * re-read names a role it no longer holds (`recheck_admission`). The Rust
+ * spine's `fuz_http::ROLE_REVOKED_REASON`.
+ */
+export const ERROR_ROLE_REVOKED = 'role_revoked' as const;
+
+/**
  * Route requires a credential type the request didn't arrive on.
  * Symmetric with `ERROR_INSUFFICIENT_PERMISSIONS` + `required_roles`:
  * the body carries `required_credential_types: Array<string>`
@@ -113,7 +123,8 @@ export const ERROR_INVALID_CREDENTIALS = 'invalid_credentials' as const;
 export const ERROR_PAYLOAD_TOO_LARGE = 'payload_too_large' as const;
 
 /**
- * A pool checkout failed or a statement timed out — the database is unavailable
+ * A pool checkout failed, a statement timed out, or a deadlock ended the
+ * transaction — the database is unavailable
  * (503). The flat REST reason of the JSON-RPC `service_unavailable` an
  * `is_db_unavailable_error` maps to;
  * the Rust spine's `fuz_http::SERVICE_UNAVAILABLE_REASON`.
@@ -574,6 +585,14 @@ export const REST_CREDENTIAL_TYPE_REQUIRED = rest_error(403, ERROR_CREDENTIAL_TY
 export const REST_TOKEN_SCOPE_REQUIRED = rest_error(403, ERROR_TOKEN_SCOPE_REQUIRED, {
 	required_scope: string
 });
+/**
+ * The pre-commit reconfirm's refusal (`confirm_role_grants_active`): a grant
+ * in the request's role snapshot was revoked or expired before its commit,
+ * so its writes rolled back. Derived on every mutation (a method other than
+ * `GET`) that resolves an acting actor. A route with `transaction: false`
+ * declares it and never answers it.
+ */
+export const REST_ROLE_REVOKED = rest_error(403, ERROR_ROLE_REVOKED);
 // 403: the origin check, bootstrap, signup
 export const REST_FORBIDDEN_ORIGIN = rest_error(403, ERROR_FORBIDDEN_ORIGIN);
 // 403: the host gate
@@ -669,7 +688,9 @@ export interface DeriveRouteErrorsOptions {
  *   `credential_type_required` (carrying `required_credential_types`).
  *   **`auth.roles?.length`**: 403 `insufficient_permissions` (carrying
  *   `required_roles`). In the order the gates fire; a route with more than
- *   one has each.
+ *   one has each. **`auth.actor !== 'none'` on a mutation** (a method other
+ *   than `GET`): 403 `role_revoked`, the pre-commit reconfirm of its role
+ *   snapshot.
  * - **`auth.actor !== 'none'`**: 400 `actor_required` and
  *   `actor_not_on_account`, and 500 `no_actors_on_account` — what the
  *   dispatcher's authorization phase emits when it resolves an actor (its 401
@@ -719,6 +740,8 @@ export const derive_route_errors = ({
 	if (auth.required_scope !== undefined) defs.push(REST_TOKEN_SCOPE_REQUIRED);
 	if (auth.credential_types?.length) defs.push(REST_CREDENTIAL_TYPE_REQUIRED);
 	if (auth.roles?.length) defs.push(REST_INSUFFICIENT_PERMISSIONS);
+	// the pre-commit reconfirm of the role snapshot an acting actor carries
+	if (method !== 'GET' && needs_actor(auth)) defs.push(REST_ROLE_REVOKED);
 
 	if (rate_limit) defs.push(REST_RATE_LIMIT_EXCEEDED);
 

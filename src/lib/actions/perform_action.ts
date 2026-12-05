@@ -54,6 +54,10 @@
  *    outside the transaction boundary. Handler outputs are validated
  *    against `spec.output` under DEV (logs an error on mismatch, never
  *    throws, never mutates the result).
+ * 7. **Role snapshot reconfirm** — in a transaction, after a handler
+ *    returns and before the commit, every grant of the request context is
+ *    locked `FOR SHARE` and must still be active, else 403 `role_revoked`
+ *    and the transaction rolls back (`confirm_role_grants_active`).
  *
  * The function is pure data — it never touches a Hono context, so HTTP
  * RPC and WS dispatch call into it the same way and bind the discriminated
@@ -69,6 +73,7 @@ import type { Uuid } from '../primitive_schemas.ts';
 
 import {
 	apply_authorization_phase,
+	confirm_role_grants_active,
 	has_any_scoped_role,
 	type RequestContext
 } from '../auth/request_context.ts';
@@ -408,6 +413,8 @@ export const perform_action = async (
 	// step 6: dispatch — transaction for mutations, pool for reads.
 	const use_transaction = spec.side_effects;
 
+	// the reconfirm's own failure, when it is what the dispatch threw
+	let reconfirm_failure: object | null = null;
 	const execute = async (effective_db: Db): Promise<PerformActionResult> => {
 		const action_context: ActionContext = {
 			auth: request_context,
@@ -429,6 +436,23 @@ export const perform_action = async (
 		};
 
 		const output = await (handler as ActionHandler)(validated_input, action_context);
+
+		// the role snapshot reconfirmed, last before the commit — a grant
+		// the request was authorized on and revoked since refuses, and the throw
+		// rolls the handler's writes back (`confirm_role_grants_active`); a test
+		// harness's preset context (`preset`) names grants no row backs, so it
+		// is not reconfirmed
+		if (use_transaction && preset === undefined) {
+			try {
+				await confirm_role_grants_active({ db: effective_db }, request_context);
+			} catch (err) {
+				// the read's own failure (a deadlock's victim, a lost connection) is
+				// logged under the reconfirm's name, as the Rust spine logs it; a
+				// refusal is a JSON-RPC error, answered and not logged
+				if (typeof err === 'object' && err !== null) reconfirm_failure = err;
+				throw err;
+			}
+		}
 
 		// DEV-only output validation — logs on mismatch, never throws.
 		if (DEV) {
@@ -455,7 +479,11 @@ export const perform_action = async (
 			{ log, label: spec.method }
 		);
 	} catch (err) {
-		return thrown_error_result(err, `unhandled action handler error: ${spec.method}`, log, signal);
+		const context =
+			err === reconfirm_failure
+				? `role snapshot reconfirm: ${spec.method}`
+				: `unhandled action handler error: ${spec.method}`;
+		return thrown_error_result(err, context, log, signal);
 	}
 };
 

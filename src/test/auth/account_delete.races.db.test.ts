@@ -150,13 +150,15 @@ const setup = async (gated: GatedDb) => {
 				(invite) => ({ ok: true as const, value: invite }),
 				(error: unknown) => ({ ok: false as const, error })
 			);
-	// Once the issuer's request is authorized, its `admin` grant can go: the
-	// delete then runs no last-admin guard, so the issuer's own account lock is
-	// the one ordering the invite against the delete.
+	// Once a held query-level invite is in flight, the issuer's `admin` grant
+	// can go (stamped by the keeper, as a revoke writes it): the delete then
+	// runs no last-admin guard, so the issuer's own account lock is the one
+	// ordering the invite against the delete.
 	const revoke_issuer_admin = () =>
 		test_app.backend.deps.db.query(
-			`UPDATE role_grant SET revoked_at = NOW() WHERE actor_id = $1 AND revoked_at IS NULL`,
-			[issuer.actor.id]
+			`UPDATE role_grant SET revoked_at = NOW(), revoked_by = $2
+			 WHERE actor_id = $1 AND revoked_at IS NULL`,
+			[issuer.actor.id, test_app.backend.actor.id]
 		);
 	return {
 		test_app,
@@ -389,16 +391,36 @@ describe_pg('a create in flight across a delete: the locks serialize', (get_db) 
 		}
 	});
 
-	test('a delete waits on an uncommitted invite from the account, then deletes it', async () => {
+	test('a delete waits on an uncommitted query_create_invite from the account, then deletes it', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
 		try {
+			// the query called directly holds no role snapshot, so the issuer's
+			// admin grant can go while it is held: the delete then runs no
+			// last-admin guard, and the issuer's account lock alone orders the two
 			const [created, deleted] = await race(
 				gated,
-				s.invite,
+				s.invite_direct,
 				() => s.del(s.issuer.account.id),
 				s.revoke_issuer_admin
 			);
+			assert.ok(created.ok, `the invite committed first: ${JSON.stringify(created)}`);
+			assert_ok(deleted, 'the delete');
+			assert.strictEqual(await s.invites(), 0, 'the delete deleted the invite');
+		} finally {
+			await s.test_app.cleanup();
+		}
+	});
+
+	test('a guarded delete waits on an uncommitted invite_create from the account, then deletes it', async () => {
+		const gated = create_gated_db(get_db());
+		const s = await setup(gated);
+		try {
+			// through the dispatcher the issuer stays an admin: the held invite
+			// holds its grant `FOR SHARE` from the pre-commit reconfirm, so no
+			// revoke can land under it, and the delete's last-admin guard waits on
+			// the invite as its account lock does
+			const [created, deleted] = await race(gated, s.invite, () => s.del(s.issuer.account.id));
 			assert_ok(created, 'the invite committed first');
 			assert_ok(deleted, 'the delete');
 			assert.strictEqual(await s.invites(), 0, 'the delete deleted the invite');

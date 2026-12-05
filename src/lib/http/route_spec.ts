@@ -115,6 +115,16 @@ import type { ResolvedAuth } from '../auth/resolved_auth.ts';
 export interface AuthGuards {
 	pre_authorization: Array<MiddlewareHandler>;
 	post_authorization: Array<MiddlewareHandler>;
+	/**
+	 * Runs in a transactional mutation's transaction after its handler returns,
+	 * last before the commit, over the request context the route was
+	 * authorized on; a throw rolls the route back and answers as any handler
+	 * throw does. Where the authority a request was admitted on is
+	 * reconfirmed under lock (`confirm_role_grants_active`). Never run on a
+	 * `GET`, a test harness's preset context, or outside a transaction.
+	 * `null` for none.
+	 */
+	before_commit: ((db: Db, auth: RequestContext | null) => Promise<void>) | null;
 }
 
 /**
@@ -1326,7 +1336,7 @@ export const apply_middleware_specs = (app: Hono, specs: Array<MiddlewareSpec>):
  * to a flat REST error body (`{error: <reason>, message?, ...rest_data}`)
  * at the matching HTTP status, with the headers the error derives
  * (`jsonrpc_error_http_headers`: a `rate_limited` answers `Retry-After`).
- * A failed pool checkout, a timed-out statement, or a capability at capacity
+ * A failed pool checkout, a timed-out statement, a deadlock, or a capability at capacity
  * (`is_service_unavailable_error`) answers the flat 503
  * `{error: 'service_unavailable'}` with no `message`, byte for byte the Rust
  * spine's `db_unavailable_response`.
@@ -1524,7 +1534,8 @@ export const apply_route_specs = (
 		);
 		const {
 			pre_authorization: pre_authorization_guards,
-			post_authorization: post_authorization_guards
+			post_authorization: post_authorization_guards,
+			before_commit
 		} = resolve_auth_guards(spec.auth);
 		const response_headers_entry = create_response_headers_entry(spec.response_headers);
 		const content_type_check = create_content_type_check(spec);
@@ -1602,12 +1613,26 @@ export const apply_route_specs = (
 			// when it runs in one
 			const run = async (route_db: Db): Promise<PreparedRouteResponse> => {
 				returned = await inner({ ...route_context, db: route_db });
-				return prepare_route_response(returned, {
+				const prepared = prepare_route_response(returned, {
 					label,
 					opened_sse,
 					response_header_names,
 					close_requested
 				});
+				// the guards' pre-commit check, last before a mutation's commit (the
+				// role snapshot reconfirmed) — a throw rolls the handler's writes
+				// back; a `GET` writes nothing (its transaction bounds its reads),
+				// and a test harness's preset context (`TEST_CONTEXT_PRESET_KEY`)
+				// names grants no row backs, so neither is reconfirmed
+				if (
+					before_commit &&
+					use_transaction &&
+					spec.method !== 'GET' &&
+					!route_context.has_test_context_preset
+				) {
+					await before_commit(route_db, route_context.auth);
+				}
+				return prepared;
 			};
 			try {
 				const prepared = await dispatch_with_post_commit_rollback(

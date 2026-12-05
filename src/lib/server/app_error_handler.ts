@@ -7,7 +7,7 @@
  * throw from middleware — above all the credential legs, whose failed read
  * ends the request rather than reading as anonymous. Two answers:
  *
- * - a failed pool checkout, a timed-out statement, or a capability at capacity
+ * - a failed pool checkout, a timed-out statement, a deadlock, or a capability at capacity
  *   (`is_service_unavailable_error`) is the server unavailable for now:
  *   503 `{"error": "service_unavailable"}`, the Rust spine's
  *   `fuz_http::db_unavailable_response` (and its `CredentialReadFault` of the

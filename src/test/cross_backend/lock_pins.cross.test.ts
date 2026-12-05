@@ -70,6 +70,15 @@
  *   the rest: none deadlocks. The expiry sweep and a scope teardown take
  *   their rows the same way; no spine serves them over the wire, so their pins
  *   are in-process (`auth/role_grant_offer.lock_order.db.test.ts`).
+ * - **A mutation across a revoke of the grant that authorized it** — an
+ *   admin's `role_grant_assign` and `account_delete`, and a scoped moderator's
+ *   `cell_review`, each across an uncommitted revoke of the caller's grant
+ *   (its account row, then the grant): the dispatcher locks the request's role
+ *   snapshot `FOR SHARE` last before the commit, waits on the revoke, and
+ *   refuses 403 `role_revoked`, leaving nothing written and a failure audit
+ *   row. And two admins revoking each other's moderator grants at once, both
+ *   writes made before either reconfirm: the reconfirms meet in opposite
+ *   orders, Postgres ends one (`40P01`), answered 503, and the other commits.
  *
  * Runs in `cross_backend_parity` alone, where both spines are on PostgreSQL
  * (`cross_backend_projects.ts` lists it there, which keeps it out of every
@@ -90,8 +99,22 @@ import {
 	type ReconstructedBootstrappedBackendHandle,
 	type TestFixture
 } from '#lib/testing/cross_backend/setup.ts';
-import { cross_rpc_call, type RpcResult } from '#lib/testing/cross_backend/cross_rpc.ts';
-import { SPINE_ACCOUNT_LOGIN_PATH } from '#lib/testing/cross_backend/spine_surface_constants.ts';
+import {
+	cross_rpc_call,
+	error_reason,
+	type RpcResult
+} from '#lib/testing/cross_backend/cross_rpc.ts';
+import { test_if } from '#lib/testing/cross_backend/capabilities.ts';
+import {
+	SPINE_ACCOUNT_LOGIN_PATH,
+	SPINE_MODERATOR_ROLE,
+	SPINE_SCOPE_KIND
+} from '#lib/testing/cross_backend/spine_surface_constants.ts';
+import {
+	PARTICIPATION_ROLE,
+	SPACE_CELL_KIND,
+	TEST_SPACE_POLICY
+} from '#lib/testing/cross_backend/test_cell_gated_create_authorize.ts';
 import { DEFAULT_MAX_SESSIONS, DEFAULT_MAX_TOKENS } from '#lib/auth/account_route_schema.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { ACCOUNT_PURGE_ADVISORY_LOCK_KEY } from '#lib/auth/account_queries.ts';
@@ -100,7 +123,7 @@ import {
 	ERROR_CANNOT_REVOKE_LAST_ADMIN,
 	ERROR_ROLE_GRANT_OFFER_TERMINAL
 } from '#lib/auth/role_grant_offer_action_specs.ts';
-import { ERROR_AUTHENTICATION_REQUIRED } from '#lib/http/error_schemas.ts';
+import { ERROR_AUTHENTICATION_REQUIRED, ERROR_ROLE_REVOKED } from '#lib/http/error_schemas.ts';
 
 const PASSWORD = 'lock-pin-password-1';
 
@@ -1483,6 +1506,241 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 				);
 			});
 		}
+
+		// -- a mutation across a revoke of the grant that authorized it ---------
+
+		/** The active grant of `role` held by `account_id`'s actor, at `scope_id` (`null` global). */
+		const grant_of = async (
+			account_id: string,
+			role: string,
+			scope_id: string | null = null
+		): Promise<string> =>
+			(
+				await read<{ id: string }>(
+					`SELECT rg.id FROM role_grant rg JOIN actor act ON act.id = rg.actor_id
+					 WHERE act.account_id = $1 AND rg.role = $2
+					   AND rg.scope_id IS NOT DISTINCT FROM $3::uuid AND rg.revoked_at IS NULL`,
+					[account_id, role, scope_id]
+				)
+			).id;
+		// a revoke as both spines write one: the revokee's account row, then the
+		// grant, stamped with its revoker
+		const revoke_grant =
+			(account_id: string, role_grant_id: string, revoked_by: string) => async (tx: pg.Client) => {
+				await tx.query(`SELECT id FROM account WHERE id = $1 FOR NO KEY UPDATE`, [account_id]);
+				await tx.query(`UPDATE role_grant SET revoked_at = NOW(), revoked_by = $2 WHERE id = $1`, [
+					role_grant_id,
+					revoked_by
+				]);
+			};
+		/**
+		 * Wait for `event_type`'s rows naming `account_id` (as the target or the
+		 * caller) to be exactly one failure row: the refusal's, written on the pool
+		 * after the answer on the Rust spine, where the success row it replaces
+		 * rolled back with its change.
+		 */
+		const assert_role_revoked = (answer: RpcResult, what: string): void => {
+			assert.ok(!answer.ok, `${what}: refused, not committed: ${JSON.stringify(answer)}`);
+			assert.strictEqual(answer.status, 403, `${what}: ${JSON.stringify(answer)}`);
+			assert.strictEqual(error_reason(answer), ERROR_ROLE_REVOKED, what);
+		};
+
+		test('an assign by an admin whose admin grant is revoked in flight is refused, nothing minted', async () => {
+			const f = await setup_test();
+			const admin = await f.create_account({ username: 'pin_rr_admin', roles: [ROLE_ADMIN] });
+			const recipient = await f.create_account({ username: 'pin_rr_recipient' });
+			const admin_grant = await grant_of(admin.account.id, ROLE_ADMIN);
+			const answer = await against_held(
+				revoke_grant(admin.account.id, admin_grant, f.actor.id),
+				() =>
+					rpc(
+						f,
+						'role_grant_assign',
+						{ to_account_id: recipient.account.id, role: ROLE_ADMIN },
+						admin.create_session_headers()
+					)
+			);
+			assert_role_revoked(answer, 'the assign');
+			assert.strictEqual(
+				await count(
+					`SELECT COUNT(*) AS n FROM role_grant rg JOIN actor act ON act.id = rg.actor_id
+					 WHERE act.account_id = $1`,
+					[recipient.account.id]
+				),
+				0,
+				'no grant minted to the recipient'
+			);
+		});
+
+		test('an account delete by an admin whose admin grant is revoked in flight is refused, nothing deleted', async () => {
+			const f = await setup_test();
+			const admin = await f.create_account({ username: 'pin_rr_deleter', roles: [ROLE_ADMIN] });
+			const target = await f.create_account({ username: 'pin_rr_target' });
+			const admin_grant = await grant_of(admin.account.id, ROLE_ADMIN);
+			const answer = await against_held(
+				revoke_grant(admin.account.id, admin_grant, f.actor.id),
+				() =>
+					rpc(
+						f,
+						'account_delete',
+						{ account_id: target.account.id },
+						admin.create_session_headers()
+					)
+			);
+			assert_role_revoked(answer, 'the delete');
+			assert.strictEqual(
+				await count(`SELECT COUNT(*) AS n FROM account WHERE id = $1 AND deleted_at IS NULL`, [
+					target.account.id
+				]),
+				1,
+				'the target is not deleted'
+			);
+		});
+
+		test('two admins revoking each other’s grants at once: one commits, the other 503s, no hang', async () => {
+			const f = await setup_test();
+			const a = await f.create_account({ username: 'pin_mutual_a', roles: [ROLE_ADMIN] });
+			const b = await f.create_account({ username: 'pin_mutual_b', roles: [ROLE_ADMIN] });
+			// a moderator grant each — no last-admin guard orders their revokes
+			const moderate = async (actor_id: string): Promise<string> =>
+				(
+					await read<{ id: string }>(
+						`INSERT INTO role_grant (actor_id, role, scope_kind, scope_id)
+						 VALUES ($1, $2, $3, gen_random_uuid()) RETURNING id`,
+						[actor_id, SPINE_MODERATOR_ROLE, SPINE_SCOPE_KIND]
+					)
+				).id;
+			const grant_a = await moderate(a.actor.id);
+			const grant_b = await moderate(b.actor.id);
+			// both revokes park at their grant's update behind a share lock, then
+			// write at once: each holds the grant the other's reconfirm takes
+			const tx = await connect();
+			const probe = await connect();
+			let answers: Array<RpcResult>;
+			try {
+				await tx.query('BEGIN');
+				await tx.query(`SELECT id FROM role_grant WHERE id = ANY($1::uuid[]) FOR SHARE`, [
+					[grant_a, grant_b]
+				]);
+				const both = Promise.all([
+					rpc(
+						f,
+						'role_grant_revoke',
+						{ actor_id: b.actor.id, role_grant_id: grant_b },
+						a.create_session_headers()
+					),
+					rpc(
+						f,
+						'role_grant_revoke',
+						{ actor_id: a.actor.id, role_grant_id: grant_a },
+						b.create_session_headers()
+					)
+				]);
+				const bound = Date.now() + SETTLE_BOUND_MS;
+				for (;;) {
+					const waiters = await probe.query<{ n: number }>(
+						`SELECT COUNT(*)::int AS n FROM pg_stat_activity
+						 WHERE wait_event_type = 'Lock' AND datname = current_database()`
+					);
+					if (waiters.rows[0]!.n >= 2) break;
+					assert.ok(Date.now() < bound, `${side}: both revokes reach the held grants`);
+					await wait(10);
+				}
+				await tx.query('COMMIT');
+				answers = await both;
+			} finally {
+				await tx.query('ROLLBACK').catch(() => {});
+				await tx.end();
+				await probe.end();
+			}
+			const landed = answers.filter((r) => r.ok);
+			const refused = answers.filter((r) => !r.ok);
+			assert.strictEqual(landed.length, 1, `${side}: ${JSON.stringify(answers)}`);
+			assert.strictEqual(refused[0]?.status, 503, `${side}: ${JSON.stringify(answers)}`);
+			assert.strictEqual(
+				await count(
+					`SELECT COUNT(*) AS n FROM role_grant WHERE id = ANY($1::uuid[]) AND revoked_at IS NULL`,
+					[[grant_a, grant_b]]
+				),
+				1,
+				'one revoke landed'
+			);
+		});
+
+		test_if(
+			handle.config.capabilities.cell_gated_create,
+			'a review by a moderator whose moderator grant is revoked in flight is refused, the post stays pending',
+			async () => {
+				const f = await setup_test();
+				const root = (
+					(
+						await rpc(
+							f,
+							'cell_create',
+							{
+								kind: SPACE_CELL_KIND,
+								data: {},
+								policy: TEST_SPACE_POLICY,
+								visibility: 'public'
+							},
+							f.create_session_headers()
+						)
+					).result as { cell: { id: string } }
+				).cell;
+				const author = await f.create_account({
+					username: 'pin_rr_author',
+					roles: [PARTICIPATION_ROLE]
+				});
+				const moderator = await f.create_account({
+					username: 'pin_rr_moderator',
+					roles: [PARTICIPATION_ROLE]
+				});
+				const assigned = await rpc(
+					f,
+					'role_grant_assign',
+					{
+						to_account_id: moderator.account.id,
+						role: SPINE_MODERATOR_ROLE,
+						scope_kind: SPINE_SCOPE_KIND,
+						scope_id: root.id
+					},
+					f.create_session_headers()
+				);
+				assert.ok(assigned.ok, JSON.stringify(assigned));
+				const post = (
+					(
+						await rpc(
+							f,
+							'cell_create',
+							{ kind: 'post', data: {}, parent_id: root.id, visibility: 'private' },
+							author.create_session_headers()
+						)
+					).result as { cell: { id: string; review_state: string } }
+				).cell;
+				assert.strictEqual(post.review_state, 'pending');
+				const moderator_grant = await grant_of(moderator.account.id, SPINE_MODERATOR_ROLE, root.id);
+				const answer = await against_held(
+					revoke_grant(moderator.account.id, moderator_grant, f.actor.id),
+					() =>
+						rpc(
+							f,
+							'cell_review',
+							{ cell_id: post.id, verdict: 'admit', expected_revision: 0 },
+							moderator.create_session_headers()
+						)
+				);
+				assert_role_revoked(answer, 'the review');
+				assert.strictEqual(
+					(
+						await read<{ review_state: string }>(`SELECT review_state FROM cell WHERE id = $1`, [
+							post.id
+						])
+					).review_state,
+					'pending',
+					'the post is still pending'
+				);
+			}
+		);
 	});
 };
 

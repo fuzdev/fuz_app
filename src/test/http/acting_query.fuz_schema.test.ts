@@ -19,7 +19,8 @@
  * derived one); the bare-hash fact route's 400 is its params' code with the
  * query and actor codes (its own params literal replaced them); each derived
  * 401 is `authentication_required` exactly (it was any string); and the
- * `DELETE`'s 404 is its two definitions (it was one enum); and `GET /health`'s
+ * `DELETE`'s 404 is its two definitions (it was one enum), and its 403 gains
+ * `role_revoked` (the reconfirm of its role snapshot before its commit); and `GET /health`'s
  * 503 declares the fields its body carries beside the code, `connected` and
  * `type` (it declared the code alone). Through the route
  * stack an invalid query is answered with fuz_schema's issue messages under
@@ -59,9 +60,12 @@ import {
 	REST_ACTOR_NOT_ON_ACCOUNT,
 	REST_ACTOR_REQUIRED,
 	REST_AUTHENTICATION_REQUIRED,
+	REST_CREDENTIAL_TYPE_REQUIRED,
 	REST_DATABASE_CONNECTION_FAILED,
+	REST_INSUFFICIENT_PERMISSIONS,
 	REST_INVALID_QUERY_PARAMS,
 	REST_INVALID_ROUTE_PARAMS,
+	REST_ROLE_REVOKED,
 	REST_ROW_NOT_FOUND,
 	REST_TABLE_NO_PRIMARY_KEY,
 	REST_TABLE_NOT_DELETABLE,
@@ -317,6 +321,12 @@ const ACTING_QUERY_400: ErrorMove = {
 	to: [REST_INVALID_QUERY_PARAMS, ...ACTOR_400]
 };
 
+/** Declared: a mutation resolving an acting actor gains the role snapshot's reconfirm. */
+const ROLE_REVOKED_403: ErrorMove = {
+	from: ['credential_type_required', 'insufficient_permissions'],
+	to: [REST_CREDENTIAL_TYPE_REQUIRED, REST_INSUFFICIENT_PERMISSIONS, REST_ROLE_REVOKED]
+};
+
 // the declared moves of the error rules, by `METHOD path` and status
 const ERROR_MOVES: Record<string, Record<number, ErrorMove>> = {
 	'GET /health': {
@@ -337,6 +347,7 @@ const ERROR_MOVES: Record<string, Record<number, ErrorMove>> = {
 			]
 		},
 		401: AUTH_401,
+		403: ROLE_REVOKED_403,
 		404: {
 			from: ['table_not_found', 'row_not_found'],
 			to: [REST_TABLE_NOT_FOUND, REST_ROW_NOT_FOUND]
