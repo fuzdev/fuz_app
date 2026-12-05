@@ -210,7 +210,7 @@ export interface OfferGrantorCheck {
 	admits: (offer: RoleGrantOffer) => Promise<boolean>;
 	/**
 	 * `admits` against a grantor context the caller read
-	 * (`query_offer_grantor_context` of `offer.from_actor_id`; `null` for a
+	 * (`query_actor_authority_context` of `offer.from_actor_id`; `null` for a
 	 * removed grantor) — for a caller judging several of one grantor's offers
 	 * on one read, as a revoke does.
 	 *
@@ -227,12 +227,18 @@ export interface OfferGrantorCheck {
 }
 
 /**
- * The grantor's current authority, built from the database: its actor and
+ * An actor's current authority, built from the database: its actor and
  * account, both live, and the actor's active grants — the request context an
- * `OfferGrantorCheck` judges a pending offer against. `null` when the actor
- * or its account is gone or tombstoned (a removed grantor confers nothing).
+ * `OfferGrantorCheck` judges a pending offer's grantor against, and the one
+ * the review verbs judge their own caller by again
+ * (`reconfirm_review_authority`). `null` when the actor or its account is gone
+ * or tombstoned (a removed actor confers nothing).
  *
- * Unlocked reads. The accept runs them after
+ * Unlocked reads. A caller that needs them to hold until its commit runs them
+ * under a lock on the actor's account row. The review
+ * verbs run them after `query_account_lock_live_parties` has taken the
+ * caller's row `FOR SHARE`, under their root's scope lock shared. The accept
+ * runs them after
  * `query_account_lock_for_offer_accept` has taken the grantor's account row
  * `FOR SHARE`, and a revoke after its `query_account_lock_for_revoke` of the
  * same row: every write that ends a grantor's grant or removes the grantor
@@ -244,17 +250,17 @@ export interface OfferGrantorCheck {
  * exclusive; an accept of an offer at that scope holds it shared, and the
  * teardown supersedes every offer at its scope. An expiry needs no lock: the
  * active filter reads the clock. Twin of the Rust
- * `query_offer_grantor_context`.
+ * `query_actor_authority_context`.
  *
  * @param deps - query dependencies
- * @param grantor_actor_id - the offer's grantor
- * @returns the grantor's account, actor and active grants, or `null` when removed
+ * @param actor_id - the actor: an offer's grantor, or a review verb's caller
+ * @returns the actor's account, actor and active grants, or `null` when removed
  */
-export const query_offer_grantor_context = async (
+export const query_actor_authority_context = async (
 	deps: QueryDeps,
-	grantor_actor_id: Uuid
+	actor_id: Uuid
 ): Promise<RequestActorContext | null> => {
-	const actor = await query_actor_by_id(deps, grantor_actor_id);
+	const actor = await query_actor_by_id(deps, actor_id);
 	if (!actor || actor.deleted_at !== null) return null;
 	const account = await query_account_by_id(deps, actor.account_id);
 	if (!account) return null;
@@ -1388,7 +1394,7 @@ export const query_revoke_role_grant = async (
 	const unauthorized: Array<Uuid> = [];
 	if (pending_outgoing.length > 0) {
 		// the revokee's authority as it stands now, read once for its offers
-		const grantor = await query_offer_grantor_context(deps, actor_id);
+		const grantor = await query_actor_authority_context(deps, actor_id);
 		for (const offer of pending_outgoing) {
 			if (!(await check.admits_with(grantor, offer)) || !(await check.scope_exists(offer))) {
 				unauthorized.push(offer.id);

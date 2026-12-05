@@ -33,8 +33,11 @@
  *   decisions add up to. Its authority is `cell_review_authority`: a reviewer
  *   of the governing root (its manager, or a moderator of it) reaches any
  *   contribution under it, and a moderator is refused one their own account
- *   authored (403 `cell_review_own_contribution`). It never touches
- *   `visibility`.
+ *   authored (403 `cell_review_own_contribution`). That authority is judged
+ *   again under the root's scope lock and the caller's account row before
+ *   the review takes any row (`reconfirm_review_authority`): a teardown of
+ *   the root or a removal of the caller in flight refuses it 403
+ *   `role_revoked`. It never touches `visibility`.
  *
  * - **Content writes and review.** `cell_update` carrying `data` or `path`
  *   moves the cell's `revision`, as the field and item verbs do for the cell
@@ -189,7 +192,11 @@ import {
 } from './cell_authorize.ts';
 import { filter_visible_target_ids } from './cell_relation_visibility.ts';
 import { CELL_VIEWER_UNRESTRICTED } from '../db/cell_view_sql.ts';
-import { cell_review_authority, cell_steward_admits } from './cell_steward.ts';
+import {
+	cell_review_authority,
+	cell_steward_admits,
+	reconfirm_review_authority
+} from './cell_steward.ts';
 import { query_actor_on_account } from './account_queries.ts';
 import {
 	cell_not_found_error,
@@ -773,8 +780,8 @@ export const create_cell_actions = (
 		// post narrowed to private). Anyone else is masked unless they can read
 		// the cell (view, or the steward arm), so a pending contribution doesn't
 		// leak existence.
-		const { root, reviewer } = await cell_review_authority(ctx, auth, existing, roles);
-		if (reviewer === null) {
+		const admitted = await cell_review_authority(ctx, auth, existing, roles);
+		if (admitted.reviewer === null) {
 			const grants = await query_cell_grant_list_for_cell(ctx, existing.id);
 			await admit_viewable_or_stewarded_cell(ctx, auth, existing, grants, roles);
 		}
@@ -785,19 +792,23 @@ export const create_cell_actions = (
 				{ reason: ERROR_CELL_NOT_A_CONTRIBUTION }
 			);
 		}
-		if (!root) throw cell_not_found_error();
+		if (!admitted.root) throw cell_not_found_error();
 		// Authority is over the governing ROOT (admin / root owner / moderator),
 		// not the contribution — the author manages the contribution and could
 		// otherwise self-admit. A viewable-but-unauthorized caller (incl. the
 		// author) → 403.
-		if (reviewer === null) {
+		if (admitted.reviewer === null) {
 			throw jsonrpc_errors.forbidden(
 				'cell_review requires review authority over the governing root',
 				{ reason: ERROR_CELL_REVIEW_FORBIDDEN }
 			);
 		}
+		// Judged again under the root's scope lock and the caller's account row,
+		// before any row of the review: a teardown of the root or a removal of
+		// the caller in flight is waited for and read (`reconfirm_review_authority`)
+		const { root, reviewer } = await reconfirm_review_authority(ctx, auth, existing.root_id, roles);
 		// a moderator decides no contribution their own account authored; before
-		// the lock, so the lock order and the revision binding are untouched
+		// the row lock, so the lock order and the revision binding are untouched
 		if (
 			reviewer === 'moderator' &&
 			existing.created_by !== null &&

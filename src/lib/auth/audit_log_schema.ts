@@ -594,8 +594,11 @@ export const audit_metadata_schemas = Object.freeze({
 	// A mutation refused at its pre-commit role snapshot reconfirm (403
 	// `role_revoked`): a grant it was authorized on was revoked or expired
 	// before its commit, so its writes — and the success rows written with
-	// them — rolled back. Always `outcome=failure`, on the pool; the acting
-	// actor and its account in the columns.
+	// them — rolled back. Also a review verb whose re-read of its authority
+	// found it gone (`reconfirm_review_authority`), with no grant named when
+	// the caller's account went or the authority was no grant (a root
+	// owner's). Always `outcome=failure`, on the pool; the
+	// acting actor and its account in the columns.
 	role_snapshot_refused: loose_object({
 		surface: meta(one_of(['action', 'route']), {
 			description: 'What was dispatched: an RPC/WebSocket action, or a REST route.'

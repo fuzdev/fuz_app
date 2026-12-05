@@ -111,7 +111,7 @@ import {
 	RoleGrantOfferNotFoundError,
 	RoleGrantOfferScopeNotFoundError,
 	RoleGrantOfferSelfTargetError,
-	query_offer_grantor_context,
+	query_actor_authority_context,
 	query_revoke_role_grant,
 	query_role_grant_offer_lock_for_revoke_cascade,
 	type OfferGrantorCheck,
@@ -309,7 +309,7 @@ export const emit_scope_teardown_audits = async (
  * grantor's authority, so the accept re-checks it before it mints, and every
  * grant revoke re-checks the revokee's outgoing offers and supersedes the ones
  * that fail (`create_offer_grantor_check`). There `auth` is the grantor's
- * current state built from the database (`query_offer_grantor_context`),
+ * current state built from the database (`query_actor_authority_context`),
  * `input` the offer's, and `ctx` the accept's or the revoke's request. The
  * revoke-time call runs **without** the scope lock: the revoke holds the offer
  * rows by then, and taking a scope lock after them would deadlock with a
@@ -490,7 +490,7 @@ export const create_offer_grantor_check = (
 	return {
 		admits: async (offer) => {
 			if (!admits_shape(offer)) return false;
-			return admits_with(await query_offer_grantor_context(ctx, offer.from_actor_id), offer);
+			return admits_with(await query_actor_authority_context(ctx, offer.from_actor_id), offer);
 		},
 		admits_with,
 		scope_exists: (offer) =>

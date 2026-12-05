@@ -104,8 +104,11 @@ export const scope_advisory_lock_key = (scope_id: Uuid): [number, number] => {
  * `query_create_role_grant` and `query_role_grant_offer_create` first thing,
  * `query_accept_offer` after its unlocked head read, before any row, and the
  * `role_grant_offer_create` and `role_grant_assign` handlers before the
- * consumer's authorizer runs. A write that reads its scope after the lock
- * sees a teardown that committed first, and one holding the lock makes a
+ * consumer's authorizer runs. The review verbs (`cell_review`,
+ * `cell_proposal_review`) take their governing root's lock shared before they
+ * re-read their authority (`reconfirm_review_authority`), so a teardown of
+ * the root and a review take turns. A write that reads its scope after the
+ * lock sees a teardown that committed first, and one holding the lock makes a
  * teardown wait and then end what it wrote. Writers take turns with a
  * teardown only, not with each other. Re-entrant: a second take in one
  * transaction is free.

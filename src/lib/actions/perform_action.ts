@@ -57,7 +57,10 @@
  * 7. **Role snapshot reconfirm** — in a transaction, after a handler
  *    returns and before the commit, every grant of the request context is
  *    locked `FOR SHARE` and must still be active, else 403 `role_revoked`
- *    and the transaction rolls back (`confirm_role_grants_active`).
+ *    and the transaction rolls back (`confirm_role_grants_active`). That
+ *    refusal, or the same one thrown by a handler's own re-read of its
+ *    authority (`role_revoked_refusal`), is recorded as the one
+ *    `role_snapshot_refused` audit row (`record_role_snapshot_refusal`).
  *
  * The function is pure data — it never touches a Hono context, so HTTP
  * RPC and WS dispatch call into it the same way and bind the discriminated
@@ -220,8 +223,9 @@ export interface PerformActionDeps {
 	 */
 	action_method_rate_limiters: ReadonlyMap<string, RateLimiter>;
 	/**
-	 * Records a refusal of the pre-commit role snapshot reconfirm — the
-	 * `role_snapshot_refused` audit row. `create_app_server` passes the audit
+	 * Records a role snapshot refusal — the pre-commit reconfirm's, or a
+	 * handler's own (`role_revoked_refusal`) — as the `role_snapshot_refused`
+	 * audit row. `create_app_server` passes the audit
 	 * emitter's (`create_role_snapshot_refusal_recorder`) to every endpoint it
 	 * mounts; `null` records nothing.
 	 */
@@ -458,16 +462,6 @@ export const perform_action = async (
 			try {
 				await confirm_role_grants_active({ db: effective_db }, request_context);
 			} catch (err) {
-				const refusal = read_role_snapshot_refusal(err);
-				if (refusal) {
-					// the refusal recorded on the pool, the one row it leaves
-					record_role_snapshot_refusal?.(
-						{ db: effective_db, pending_effects, post_commit_effects },
-						refusal,
-						{ surface: 'action', name: spec.method },
-						client_ip
-					);
-				}
 				// the read's own failure (a deadlock's victim, a lost connection) is
 				// logged under the reconfirm's name, as the Rust spine logs it; a
 				// refusal is a JSON-RPC error, answered and not logged
@@ -501,6 +495,18 @@ export const perform_action = async (
 			{ log, label: spec.method }
 		);
 	} catch (err) {
+		// a role snapshot refusal — the reconfirm's above, or a handler's per-site
+		// re-read (`role_revoked_refusal`) — recorded on the pool, the one row it
+		// leaves: its success rows rolled back with its writes
+		const refusal = read_role_snapshot_refusal(err);
+		if (refusal) {
+			record_role_snapshot_refusal?.(
+				{ db, pending_effects, post_commit_effects },
+				refusal,
+				{ surface: 'action', name: spec.method },
+				client_ip
+			);
+		}
 		const context =
 			err === reconfirm_failure
 				? `role snapshot reconfirm: ${spec.method}`

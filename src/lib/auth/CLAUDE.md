@@ -70,7 +70,7 @@ read projects through its table's `*_COLUMNS` const (../../../docs/architecture.
 - `auth/account_queries.ts` — account CRUD (no read returns the hash but `query_account_with_password_hash`, the login lookup; `query_account_by_id` projects `id, username`, `query_account_summary` the `SessionAccount` that `/status` and `account_verify` answer), actor resolution, password update with a verify-write race guard, the admin listing, and the account-row locks every writer of an account takes first (§Row locks).
 - `auth/actor_lookup_queries.ts` / `auth/actor_search_queries.ts` — batched id → label and prefix search; active actors of active accounts only.
 - `auth/role_grant_queries.ts` — idempotent create, scope-aware lookups, `query_role_grant_revoke_for_scope` (parent-scope cascade).
-- `auth/role_grant_offer_queries.ts` — the offer lifecycle, atomic `query_accept_offer` with sibling supersede, `query_revoke_role_grant` (every revoke's one supersede rule: the revokee's incoming siblings and each offer its actor made that its remaining grants no longer authorize, re-checked through an `OfferGrantorCheck`), `query_offer_grantor_context`, the offer-row lockers, and the `RoleGrantOffer*Error` classes.
+- `auth/role_grant_offer_queries.ts` — the offer lifecycle, atomic `query_accept_offer` with sibling supersede, `query_revoke_role_grant` (every revoke's one supersede rule: the revokee's incoming siblings and each offer its actor made that its remaining grants no longer authorize, re-checked through an `OfferGrantorCheck`), `query_actor_authority_context`, the offer-row lockers, and the `RoleGrantOffer*Error` classes.
 - `auth/session_queries.ts` — server-side sessions (blake3-hashed). `create_capped_session` is the one session minter (row, cap evictions, the raw token the caller signs with `sign_session_cookie`; Hono-free; twin of the Rust one). No touch or renewal: `expires_at` is an absolute cap on the database clock. The cap and the expiry sweep return the ids they remove, so the caller closes their connections after the commit.
 - `auth/api_token_queries.ts` — `query_validate_api_token` (records nothing, refuses an unreadable stored scope) and the separate usage touch the bearer leg runs only once the account is found live; `query_api_token_live_account`, the no-touch re-check sharing the validate query's liveness predicate; the token cap.
 - `auth/invite_queries.ts`, `auth/app_settings_queries.ts`.
@@ -527,7 +527,7 @@ its module TSDoc, the threat model ../../../docs/security.md §Authorization
   global admin's unscoped builtin offer — the builtin rules are decided first.
 - **An offer carries its grantor's authority.** `create_offer_grantor_check`
   re-runs the offer rules against the grantor's current grants
-  (`query_offer_grantor_context`), with `reauthorize` (default `authorize`)
+  (`query_actor_authority_context`), with `reauthorize` (default `authorize`)
   deciding app roles: the accept refuses an offer that fails it
   (`role_grant_offer_not_authorized`, audited, left pending), and every grant
   revoke supersedes the revokee's outgoing offers that fail it. A mounting

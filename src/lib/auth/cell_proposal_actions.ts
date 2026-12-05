@@ -13,7 +13,10 @@
  * `cell_review_forbidden` to an author who can see it), and a moderator
  * decides no proposal its account authored nor one on a contribution its
  * account authored (403 `cell_review_own_contribution`); withdrawing is the
- * author's alone (the 404 mask to anyone else).
+ * author's alone (the 404 mask to anyone else). A review's authority is judged
+ * again under the root's scope lock and the caller's account row before it
+ * takes any row (`reconfirm_review_authority`): a teardown of the root or a
+ * removal of the caller in flight refuses it 403 `role_revoked`.
  *
  * A review records a `cell_review_decision` row and computes the proposal's
  * outcome from its decisions at its current revision
@@ -59,7 +62,11 @@ import {
 	cell_viewer_from_auth,
 	type RootReviewer
 } from './cell_authorize.ts';
-import { cell_review_authority, cell_steward_admits } from './cell_steward.ts';
+import {
+	cell_review_authority,
+	cell_steward_admits,
+	reconfirm_review_authority
+} from './cell_steward.ts';
 import { query_actor_on_account } from './account_queries.ts';
 import {
 	cell_not_found_error,
@@ -248,11 +255,20 @@ export const create_cell_proposal_actions = (
 				{ reason: ERROR_CELL_REVIEW_FORBIDDEN }
 			);
 		}
+		// Judged again under the root's scope lock and the caller's account row,
+		// before any row of the review: a teardown of the root or a removal of
+		// the caller in flight is waited for and read (`reconfirm_review_authority`)
+		const { root, reviewer } = await reconfirm_review_authority(
+			ctx,
+			auth,
+			seen.proposal.root_id,
+			roles
+		);
 		// a moderator decides nothing changing their own post: neither a proposal
 		// their account authored nor one on a contribution it authored. Before
-		// the locks, so the lock order and the revision binding are untouched
+		// the row locks, so the lock order and the revision binding are untouched
 		if (
-			seen.reviewer === 'moderator' &&
+			reviewer === 'moderator' &&
 			((await authored_by_caller(ctx, auth, seen.proposal.created_by)) ||
 				(await authored_by_caller(ctx, auth, seen.cell.created_by)))
 		) {
@@ -293,7 +309,7 @@ export const create_cell_proposal_actions = (
 		});
 		const outcome = await resolve_cell_review_outcome(ctx, authorize_contribution, {
 			target: 'proposal',
-			root_policy: seen.root?.policy ?? null,
+			root_policy: root.policy,
 			decisions: await query_cell_review_decisions_ending_with(ctx, decision)
 		});
 		let after_cell = cell;

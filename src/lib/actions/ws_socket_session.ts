@@ -403,8 +403,9 @@ export interface WsSocketEndpoint {
 	/** What every handler's `ctx.notification_sender` sends through. */
 	notification_sender: NotificationSender;
 	/**
-	 * Records a refusal of the pre-commit role snapshot reconfirm — the
-	 * `role_snapshot_refused` audit row. `create_app_server` passes the audit
+	 * Records a role snapshot refusal — the pre-commit reconfirm's, or a
+	 * handler's own (`role_revoked_refusal`) — as the `role_snapshot_refused`
+	 * audit row. `create_app_server` passes the audit
 	 * emitter's (`create_role_snapshot_refusal_recorder`); `null` records nothing.
 	 */
 	record_role_snapshot_refusal: RoleSnapshotRefusalRecorder | null;

@@ -1630,27 +1630,10 @@ export const apply_route_specs = (
 				}
 			};
 			// the guards' pre-commit check on a transaction about to commit — the
-			// route's, or one the handler opened; a role snapshot refusal is
-			// recorded on the pool before it rolls the transaction back
+			// route's, or one the handler opened; its refusal is recorded where the
+			// dispatch's throw is caught, below
 			const reconfirm = async (tx_db: Db): Promise<void> => {
-				try {
-					await before_commit?.(tx_db, route_context.auth);
-				} catch (err) {
-					const refusal = read_role_snapshot_refusal(err);
-					if (refusal) {
-						record_role_snapshot_refusal?.(
-							{
-								db: tx_db,
-								pending_effects: route_context.pending_effects,
-								post_commit_effects: route_context.post_commit_effects
-							},
-							refusal,
-							{ surface: 'route', name: `${spec.method} ${spec.path}` },
-							route_context.client_ip
-						);
-					}
-					throw err;
-				}
+				await before_commit?.(tx_db, route_context.auth);
 			};
 			// the handler, then the prepare, on the route's `db` — the transaction's
 			// when it runs in one
@@ -1693,7 +1676,25 @@ export const apply_route_specs = (
 						{ log, label }
 					);
 				} catch (error) {
-					if (!(error instanceof RouteFailRollback)) throw error;
+					if (!(error instanceof RouteFailRollback)) {
+						// a role snapshot refusal — the reconfirm's, or a handler's per-site
+						// re-read (`role_revoked_refusal`) — recorded on the pool, the one
+						// row it leaves: its success rows rolled back with its writes
+						const refusal = read_role_snapshot_refusal(error);
+						if (refusal) {
+							record_role_snapshot_refusal?.(
+								{
+									db,
+									pending_effects: route_context.pending_effects,
+									post_commit_effects: route_context.post_commit_effects
+								},
+								refusal,
+								{ surface: 'route', name: `${spec.method} ${spec.path}` },
+								route_context.client_ip
+							);
+						}
+						throw error;
+					}
 					prepared = error.prepared;
 				}
 				if (close_requested) c.header('Connection', 'close');
@@ -1779,8 +1780,9 @@ const cancel_unread = (body: ReadableStream): void => {
 /** Options for `apply_route_specs`. */
 export interface ApplyRouteSpecsOptions {
 	/**
-	 * Records a refusal of the guards' pre-commit role snapshot reconfirm
-	 * (`AuthGuards.before_commit`) — the `role_snapshot_refused` audit row.
+	 * Records a role snapshot refusal a route's dispatch throws — the guards'
+	 * pre-commit reconfirm's (`AuthGuards.before_commit`), or a handler's own
+	 * (`role_revoked_refusal`) — as the `role_snapshot_refused` audit row.
 	 * `create_app_server` passes the audit emitter's
 	 * (`create_role_snapshot_refusal_recorder`); `null` records nothing.
 	 */

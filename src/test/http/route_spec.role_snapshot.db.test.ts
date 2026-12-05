@@ -9,9 +9,10 @@
  * (`confirm_role_grants_active`) locks every grant of the snapshot `FOR SHARE`
  * last before the commit, so it waits on the uncommitted revoke, then finds
  * the grant revoked, rolls back, answers 403 `role_revoked`, and records the
- * one `role_snapshot_refused` audit row on the pool. Row-lock contention
- * needs concurrent transactions on real `pg` connections (the in-memory
- * drivers run transactions serially), so this runs against `pg_factory` only
+ * one `role_snapshot_refused` audit row on the pool — as it records the same
+ * refusal thrown by a handler's own re-read (`role_revoked_refusal`), once.
+ * Row-lock contention needs concurrent transactions on real `pg` connections
+ * (the in-memory drivers run transactions serially), so this runs against `pg_factory` only
  * and skips when `FUZ_TEST_POSTGRES_URL` is unset. The RPC dispatcher's twin
  * pins are in `src/test/cross_backend/lock_pins.cross.test.ts`.
  *
@@ -31,6 +32,7 @@ import { route_ok } from '#lib/http/route_result.ts';
 import { transaction_with_post_commit_rollback } from '#lib/http/pending_effects.ts';
 import { ActingActor, type Uuid } from '#lib/primitive_schemas.ts';
 import { ERROR_ROLE_REVOKED } from '#lib/http/error_schemas.ts';
+import { role_revoked_refusal } from '#lib/auth/request_context.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { RequestEffectsContext } from '#lib/http/pending_effects.ts';
 import type { Db } from '#lib/db/db.ts';
@@ -172,6 +174,72 @@ describe_pg('a REST mutation across a revoke of its role snapshot', (get_db) => 
 				const body = await res.json();
 				assert.strictEqual(res.status, 403, JSON.stringify(body));
 				assert.deepStrictEqual(body, { error: ERROR_ROLE_REVOKED });
+				const probes = await db.query_one<{ n: string }>(
+					`SELECT count(*) AS n FROM role_snapshot_probe`
+				);
+				assert.strictEqual(Number(probes?.n), 0, 'the write rolled back');
+				assert.deepStrictEqual(
+					await audit_rows(db),
+					[refusal_row(admin.account.id, grant.id)],
+					'the success row rolled back; the refusal is recorded once'
+				);
+			} finally {
+				await db.query(`DROP TABLE IF EXISTS role_snapshot_probe`);
+			}
+		});
+	}
+
+	for (const transaction of [true, false]) {
+		const where = transaction ? 'the route transaction' : 'a transaction the handler opens';
+		test(`a handler's own role_revoked_refusal in ${where} rolls back and is recorded once`, async () => {
+			const db = get_db();
+			await db.query(`CREATE TABLE IF NOT EXISTS role_snapshot_probe (id serial PRIMARY KEY)`);
+			try {
+				const test_app = await create_test_app({
+					session_cookie_name,
+					create_route_specs: (ctx) => [
+						define_route({
+							method: 'POST',
+							path: PROBE_PATH,
+							auth: { account: 'required', actor: 'required', roles: [ROLE_ADMIN] },
+							description: 'Write a probe row, then refuse as a per-site re-read does',
+							input: object({ acting: ActingActor }),
+							output: object({ ok: boolean }),
+							transaction,
+							handler: async (route) => {
+								const refuse = (): never => {
+									throw role_revoked_refusal(route.auth, [route.auth.role_grants[0]!.id]);
+								};
+								if (transaction) {
+									await write_probe(ctx, route);
+									refuse();
+								}
+								await transaction_with_post_commit_rollback(route, async (tx) => {
+									await write_probe(ctx, tx);
+									refuse();
+								});
+								return route_ok({ ok: true });
+							}
+						})
+					],
+					db
+				});
+				const admin = await test_app.create_account({
+					username: 'snapshot_admin',
+					roles: [ROLE_ADMIN]
+				});
+				const grant = await db.query_one<{ id: Uuid }>(
+					`SELECT id FROM role_grant WHERE actor_id = $1 AND role = $2 AND revoked_at IS NULL`,
+					[admin.actor.id, ROLE_ADMIN]
+				);
+				assert.ok(grant);
+				const res = await test_app.app.request(PROBE_PATH, {
+					method: 'POST',
+					headers: { ...admin.create_session_headers(), 'content-type': 'application/json' },
+					body: '{}'
+				});
+				assert.strictEqual(res.status, 403);
+				assert.deepStrictEqual(await res.json(), { error: ERROR_ROLE_REVOKED });
 				const probes = await db.query_one<{ n: string }>(
 					`SELECT count(*) AS n FROM role_snapshot_probe`
 				);

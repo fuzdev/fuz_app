@@ -43,11 +43,19 @@
  */
 
 import type { QueryDeps } from '../db/query_deps.ts';
+import type { Uuid } from '../primitive_schemas.ts';
 import { query_cell_get, type CellRow } from '../db/cell_queries.ts';
 import { cell_review_is_stewardable } from '../db/cell_review.ts';
-import type { RequestContext } from './request_context.ts';
+import {
+	role_revoked_refusal,
+	type RequestActorContext,
+	type RequestContext
+} from './request_context.ts';
 import type { RoleRegistry } from './role_schema.ts';
 import { can_steward_cell, root_reviewer, type RootReviewer } from './cell_authorize.ts';
+import { query_account_lock_live_parties } from './account_queries.ts';
+import { query_scope_lock_shared } from './role_grant_queries.ts';
+import { query_actor_authority_context } from './role_grant_offer_queries.ts';
 
 /**
  * Whether `auth` stewards `cell` — loads the governing root and applies
@@ -111,4 +119,69 @@ export const cell_review_authority = async (
 	if (cell.root_id === null) return { root: null, reviewer: null };
 	const root = await query_cell_get(deps, cell.root_id);
 	return { root, reviewer: root === null ? null : root_reviewer(auth, root, roles) };
+};
+
+/**
+ * Re-judge the review authority `cell_review_authority` admitted, under the
+ * locks that order it against what can end it, before a review verb writes
+ * anything: the governing root's scope lock shared (`query_scope_lock_shared`),
+ * then the caller's account row `FOR SHARE` (`query_account_lock_live_parties`),
+ * then the root and the caller's authority read afresh
+ * (`query_actor_authority_context`) and `root_reviewer` judged again.
+ *
+ * The admission read the request's role snapshot and the root before any
+ * lock, so a removal committing while the verb runs would otherwise let its
+ * decision commit after it. Whatever ended the authority — a revoke, a
+ * teardown, the caller's removal — the verb is refused as the pre-commit
+ * reconfirm refuses, 403 `role_revoked` with its `role_snapshot_refused` row.
+ * The pre-commit reconfirm (`confirm_role_grants_active`) holds the snapshot's grants, which covers a
+ * revoke, but not what removes authority without revoking a grant: a teardown
+ * of the root (`cell_delete` takes the scope lock exclusive before it
+ * tombstones the root, and a root owner's authority is no grant) and a delete
+ * of the caller's account (the tombstone, its grants left as they were). Each
+ * of those takes a lock taken here first — the teardown the scope lock, a
+ * delete or a purge or a revoke the account row — so one in flight is waited
+ * for and then read, and one still to come waits for the verb to commit.
+ *
+ * Lock order: the scope lock first, holding no row (its rule,
+ * `query_scope_lock_shared`); then the account, ahead of the cell, proposal and
+ * decision rows the verb takes next and the grants the reconfirm takes last —
+ * the class order, so neither a teardown, which takes no account row, nor a
+ * removal, which takes the account first, waits on the verb holding something
+ * it then needs. The root id comes from an unlocked read of `root_id`, which a
+ * contribution keeps from its creation.
+ *
+ * Unlike the reconfirm, which skips a test harness's preset context, this reads
+ * the database for any context: a preset naming grants no row backs (or an
+ * account or actor with no row) is refused here.
+ *
+ * @param deps - query dependencies (the verb's transaction)
+ * @param auth - the request context the verb was admitted on
+ * @param root_id - the contribution's governing root
+ * @param roles - the role registry, for its `moderator_roles`
+ * @returns the live root and how the caller reviews under it now
+ * @throws ThrownJsonrpcError `role_revoked_refusal` when the caller's account or actor is gone (no grant named), the root is gone, or the caller's current grants no longer make it a reviewer of the root — naming the snapshot's grants missing from its current ones, in id order
+ */
+export const reconfirm_review_authority = async (
+	deps: QueryDeps,
+	auth: RequestActorContext,
+	root_id: Uuid,
+	roles: RoleRegistry
+): Promise<{ root: CellRow; reviewer: RootReviewer }> => {
+	await query_scope_lock_shared(deps, root_id);
+	const parties = await query_account_lock_live_parties(deps, { account_ids: [auth.account.id] });
+	const current = parties.actor_is_live(auth.actor.id)
+		? await query_actor_authority_context(deps, auth.actor.id)
+		: null;
+	if (!current) throw role_revoked_refusal(auth, []);
+	const root = await query_cell_get(deps, root_id);
+	const reviewer = root && root_reviewer(current, root, roles);
+	if (!root || !reviewer) {
+		const standing = new Set(current.role_grants.map((g) => g.id));
+		const ended = [...new Set(auth.role_grants.map((g) => g.id))]
+			.filter((id) => !standing.has(id))
+			.sort();
+		throw role_revoked_refusal(auth, ended);
+	}
+	return { root, reviewer };
 };

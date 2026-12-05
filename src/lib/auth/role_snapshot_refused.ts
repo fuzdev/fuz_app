@@ -1,8 +1,9 @@
 /**
  * The `role_snapshot_refused` audit row: what a refusal of the pre-commit
- * role snapshot reconfirm (`confirm_role_grants_active`, 403 `role_revoked`)
- * leaves behind. The refused request's writes roll back with its success
- * rows; this one failure row, written on the pool, records the attempt —
+ * role snapshot reconfirm (`confirm_role_grants_active`, 403 `role_revoked`),
+ * or of a per-site re-read (`role_revoked_refusal`), leaves behind. The
+ * refused request's writes roll back with its success rows; this one failure
+ * row, written on the pool, records the attempt —
  * where it was dispatched and which of its grants were found inactive. Twin
  * of the Rust spine's `role_snapshot_refused_input`.
  *

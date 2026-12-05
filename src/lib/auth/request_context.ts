@@ -53,6 +53,7 @@ import {
 	query_role_grant_lock_active
 } from './role_grant_queries.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
+import type { Uuid } from '../primitive_schemas.ts';
 import {
 	has_test_context_preset,
 	RESOLVED_AUTH_KEY,
@@ -80,7 +81,7 @@ import {
 	ERROR_ROLE_REVOKED,
 	ERROR_SERVICE_UNAVAILABLE
 } from '../http/error_schemas.ts';
-import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
+import { jsonrpc_errors, type ThrownJsonrpcError } from '../http/jsonrpc_errors.ts';
 import { mark_role_snapshot_refusal } from '../http/role_snapshot_refusal.ts';
 import { read_json_body } from '../http/json_text.ts';
 
@@ -670,7 +671,7 @@ export const refresh_role_grants = async (
  *
  * @param deps - query dependencies; the request's transaction
  * @param ctx - the request context the request was authorized on
- * @throws ThrownJsonrpcError `forbidden` with `message` and `data.reason` both `role_revoked` when a grant no longer stands, branded with the grants found inactive (`mark_role_snapshot_refusal`, which a dispatcher records as the `role_snapshot_refused` audit row) — the caller's transaction rolls back. The message is the reason so the REST body the error flattens to is `{error: 'role_revoked'}` with no `message`, the Rust spine's body byte for byte
+ * @throws ThrownJsonrpcError `role_revoked_refusal` when a grant no longer stands, naming the grants found inactive — the caller's transaction rolls back
  */
 export const confirm_role_grants_active = async (
 	deps: QueryDeps,
@@ -681,12 +682,35 @@ export const confirm_role_grants_active = async (
 	const active = new Set(await query_role_grant_lock_active(deps, ids, ctx.actor.id));
 	const revoked_grant_ids = [...new Set(ids)].filter((id) => !active.has(id)).sort();
 	if (revoked_grant_ids.length > 0) {
-		throw mark_role_snapshot_refusal(
-			jsonrpc_errors.forbidden(ERROR_ROLE_REVOKED, { reason: ERROR_ROLE_REVOKED }),
-			{ actor_id: ctx.actor.id, account_id: ctx.account.id, revoked_grant_ids }
-		);
+		throw role_revoked_refusal({ actor: ctx.actor, account: ctx.account }, revoked_grant_ids);
 	}
 };
+
+/**
+ * The refusal of a request whose authority went away before its commit — the
+ * pre-commit reconfirm's (`confirm_role_grants_active`) and a per-site
+ * re-read's (the review verbs' `reconfirm_review_authority`): 403
+ * `role_revoked`, branded so the dispatcher that catches it writes the one
+ * `role_snapshot_refused` audit row (`mark_role_snapshot_refusal`). The one
+ * place the refusal's shape is decided. Twin of the Rust
+ * `fuz_auth::refuse_role_snapshot`.
+ *
+ * Twin difference: the row is written where the dispatcher catches the
+ * refusal, so a handler that catches one and answers otherwise records none;
+ * the Rust `refuse_role_snapshot` writes it where the refusal is built.
+ *
+ * @param ctx - the request context the request was authorized on
+ * @param revoked_grant_ids - the grants of `ctx` found no longer standing, in id order; empty when the authority held no grant that ended — it went with the caller's account or actor, or with the root of an owner's review
+ * @returns the `forbidden` error to throw, `message` and `data.reason` both `role_revoked` — the message is the reason so the REST body the error flattens to is `{error: 'role_revoked'}` with no `message`, the Rust spine's body byte for byte
+ */
+export const role_revoked_refusal = (
+	ctx: Pick<RequestActorContext, 'actor' | 'account'>,
+	revoked_grant_ids: ReadonlyArray<Uuid>
+): ThrownJsonrpcError =>
+	mark_role_snapshot_refusal(
+		jsonrpc_errors.forbidden(ERROR_ROLE_REVOKED, { reason: ERROR_ROLE_REVOKED }),
+		{ actor_id: ctx.actor.id, account_id: ctx.account.id, revoked_grant_ids }
+	);
 
 /**
  * Build an actor-bound `RequestContext` from the account the credential
