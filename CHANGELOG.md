@@ -1,5 +1,48 @@
 # @fuzdev/fuz_app
 
+## 0.196.0
+
+### Minor Changes
+
+- fix: a mutation authorized on a role grant revoked before its commit is refused and rolls back ([cf53652](https://github.com/fuzdev/fuz_app/commit/cf53652))
+  
+  - the action dispatcher (`perform_action` — HTTP RPC, and the WS transport too, per message) and the REST route runner reconfirm the request's role snapshot last before a mutation's transaction commits: every grant in `RequestContext.role_grants` is locked `FOR SHARE` and must still be active — or revoked in this same transaction by the acting actor itself (`revoked_by` the acting actor and `revoked_at = NOW()`, the request's own revoke) — else the transaction rolls back and the request answers 403 `role_revoked`; account-grain and grantless contexts, `GET` routes and test preset contexts read nothing
+  - a concurrent revoke of a grant in the snapshot can end one request with a 503 `service_unavailable` (a Postgres deadlock) instead of a 403
+  - new 403 reason `role_revoked` (`ERROR_ROLE_REVOKED`, `REST_ROLE_REVOKED`), derived on every non-`GET` route with an acting actor (`auth.actor !== 'none'`)
+  - new `query_role_grant_lock_active(deps, ids, self_actor_id)` and `confirm_role_grants_active(deps, ctx)`
+  - fix: a Postgres deadlock (`40P01`) now answers 503 `service_unavailable` like a failed checkout or a timed-out statement (`is_pg_deadlock`, folded into `is_db_unavailable_error`); it was a 500
+  - breaking: `AuthGuards` gains a required `before_commit` (`fuz_auth_guard_resolver` supplies it); a hand-written `AuthGuardResolver` returns `before_commit: null` for none
+  - breaking: surfaces of actor-axis mutation routes gain `403 role_revoked`, so a consumer's surface snapshot moves on its next gate run
+- fix: a `route_fail` from a transactional REST route rolls its transaction back ([b77a288](https://github.com/fuzdev/fuz_app/commit/b77a288))
+  
+  - breaking: a `route_fail` in a route transaction now rolls it back (it committed): the handler's writes and queued post-commit effects are discarded, failure audit rows (written on the pool) stay — the twin of the Rust dispatcher rolling back on a handler's `Err`. A consumer route that writes before refusing and needs the write kept moves it to the pool
+- feat: a transaction a `transaction: false` route opens reconfirms its role snapshot ([62ab55e](https://github.com/fuzdev/fuz_app/commit/62ab55e))
+  
+  - `transaction_with_post_commit_rollback(route, fn)` runs `RouteContext.before_commit` — the guards' role snapshot reconfirm, set on a `transaction: false` mutation route — after `fn`, last before that transaction's commit, so its writes are held to the authority the route was admitted on; a refusal rolls it back and answers 403 `role_revoked`. A route writing on the pool with no transaction gets none
+  - breaking: `RouteContext` gains a required `before_commit` (a hand-built route context in a test adds `before_commit: null`); `RequestEffectsContext` gains an optional one
+- feat: a role snapshot refusal is audited as `role_snapshot_refused` ([30a5cbc](https://github.com/fuzdev/fuz_app/commit/30a5cbc))
+  
+  - a refusal of the pre-commit role snapshot reconfirm (403 `role_revoked`) writes one `role_snapshot_refused` audit row on the pool — `outcome: failure`, the acting actor and its account, the client IP, and metadata `{surface: 'action' | 'route', name, revoked_grant_ids}` (the action method, or the route as `<METHOD> <path pattern>`); the refused request's own success rows roll back with its writes
+  - new builtin audit event type `role_snapshot_refused` (`AUDIT_EVENT_TYPES`, its metadata schema, revocation scope `none`)
+  - new `http/role_snapshot_refusal.ts` (`mark_role_snapshot_refusal`, `read_role_snapshot_refusal`, `RoleSnapshotRefusal`, `RoleSnapshotRefusalRecorder`) and `auth/role_snapshot_refused.ts` (`create_role_snapshot_refusal_recorder`); `create_app_server` hands the recorder to every dispatcher it mounts, and a hand mount passes `record_role_snapshot_refusal` (`create_role_snapshot_refusal_recorder(audit)`, or `null` for none)
+  - breaking: `record_role_snapshot_refusal` is required on `PerformActionDeps`, `CreateRpcEndpointOptions`, `RegisterActionWsOptions` and `ApplyRouteSpecsOptions`
+- fix: the review verbs re-read their caller's authority under the root's scope lock and the caller's account row ([3f455ca](https://github.com/fuzdev/fuz_app/commit/3f455ca))
+  
+  - `cell_review` and `cell_proposal_review` take the governing root's scope lock shared, then the caller's account row `FOR SHARE`, and judge the caller's review authority again from the database before they take any row (`reconfirm_review_authority` in `auth/cell_steward.ts`). A teardown of the root, a delete or purge of the caller's account, or a revoke of the grant it reviewed by, in flight, is waited for and then refused as the pre-commit reconfirm refuses: 403 `role_revoked` and the `role_snapshot_refused` row, naming the request's grants missing from the caller's current ones (none for a root owner, whose authority is no grant, nor for a removed account, whose grants a delete leaves as they were). The pre-commit reconfirm misses a teardown under a root owner's review and an account delete
+  - a review waits behind a writer of its caller's account row (a login, a token mint, a revoke, a removal); a teardown of the root waits for the reviews in flight under it, and an admin's removal, or a revoke of an admin's grant, waits for that admin's reviews in flight
+  - the re-read reads the database for any request context, a test harness's preset included (the pre-commit reconfirm skips those): a preset naming grants, an account or an actor no row backs is refused
+  - new `role_revoked_refusal(ctx, revoked_grant_ids)` (`auth/request_context.ts`): the 403 `role_revoked` the reconfirm throws, for a handler's own re-read of its authority. The action dispatcher and the REST route runner record any such refusal a dispatch throws as the one `role_snapshot_refused` row, as they record the reconfirm's; a `transaction: false` route that catches the refusal of a transaction it opened, and answers otherwise, now records none
+  - breaking: `query_offer_grantor_context` is renamed `query_actor_authority_context` (its parameter `actor_id`): it reads any actor's current authority, the review verbs' caller's as well as an offer's grantor's
+- refactor: a proposal apply reads its author's authority through `query_actor_authority_context` ([de7a1d9](https://github.com/fuzdev/fuz_app/commit/de7a1d9))
+  
+  - breaking: `load_cell_proposal_author` (`auth/cell_proposal_staging.ts`) is removed; `require_cell_proposal_author_edits` reads the author with `query_actor_authority_context` (`auth/role_grant_offer_queries.ts`), which read the same rows, as the Rust twin does
+- fix: the server judges role-grant expiry on the database's clock alone, as the Rust spine does ([3b05a90](https://github.com/fuzdev/fuz_app/commit/3b05a90))
+  
+  - breaking: `has_scoped_role` and `has_any_scoped_role` (`auth/request_context.ts`) lose their `now` parameter, and `cell_viewer_from_auth` (`auth/cell_authorize.ts`) its `now`. They match the request context's grants without judging `expires_at` or `revoked_at` against the app's clock: the snapshot's load (`role_grant_active_sql`, `expires_at > NOW()`) and a mutation's pre-commit reconfirm decide. The cell grant-admit and the self-service disable read the snapshot the same way
+  - a read no longer denies a grant that expires between the snapshot's load and its check, and an app clock running ahead of the database's no longer denies a live grant; both spines now answer alike
+  - a hand-built request context (a test preset) holding an expired or revoked grant now passes the checks: build the context from the grants the load returns
+  - `is_role_grant_active` and `has_global_role` (`auth/account_schema.ts`) are unchanged, for the client's grants (`AuthState`, admin listings)
+
 ## 0.195.0
 
 ### Minor Changes
