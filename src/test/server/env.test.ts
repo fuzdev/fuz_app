@@ -16,7 +16,7 @@ import {
 	type SchemaResult
 } from '@fuzdev/fuz_schema/schema.ts';
 
-import { BaseServerEnv, validate_server_env } from '#lib/server/env.ts';
+import { BaseServerEnv, expand_tilde, validate_server_env } from '#lib/server/env.ts';
 import { env_schema_to_surface } from '#lib/http/surface.ts';
 import { find_schema_sensitivity } from '#lib/sensitivity.ts';
 import { parse_allowed_origins } from '#lib/http/origin.ts';
@@ -337,7 +337,7 @@ describe('validate_server_env', () => {
 			...VALID_ENV,
 			FUZ_BOOTSTRAP_TOKEN_PATH: '/tmp/token'
 		});
-		const result = validate_server_env(env);
+		const result = validate_server_env(env, undefined);
 		assert.isTrue(result.ok);
 		assert.isObject(result.keyring);
 		assert.isFunction(result.keyring.sign);
@@ -358,7 +358,7 @@ describe('validate_server_env', () => {
 				...VALID_ENV,
 				...(value === undefined ? {} : { FUZ_ALLOW_ORIGIN_WILDCARDS: value })
 			});
-			const result = validate_server_env(env);
+			const result = validate_server_env(env, undefined);
 			assert.ok(result.ok);
 			assert.strictEqual(result.allow_origin_wildcards, expected, String(value));
 		}
@@ -371,7 +371,7 @@ describe('validate_server_env', () => {
 				FUZ_ALLOWED_ORIGINS: 'http://localhost:5173, http://localhost:*',
 				...(value === undefined ? {} : { FUZ_ALLOW_ORIGIN_WILDCARDS: value })
 			});
-			const result = validate_server_env(env);
+			const result = validate_server_env(env, undefined);
 			assert.ok(!result.ok);
 			assert.strictEqual(result.field, 'FUZ_ALLOWED_ORIGINS');
 			const refusal = admit_origin_wildcards(
@@ -394,7 +394,7 @@ describe('validate_server_env', () => {
 		});
 		// force an env with short keys past the schema (simulate runtime scenario)
 		const bad_env = { ...env, SECRET_FUZ_COOKIE_KEYS: 'short' };
-		const result = validate_server_env(bad_env);
+		const result = validate_server_env(bad_env, undefined);
 		assert.isFalse(result.ok);
 		assert.strictEqual(result.field, 'SECRET_FUZ_COOKIE_KEYS');
 		assert.isArray(result.errors);
@@ -403,15 +403,26 @@ describe('validate_server_env', () => {
 
 	test('missing FUZ_BOOTSTRAP_TOKEN_PATH returns null', () => {
 		const env = parse_env(VALID_ENV);
-		const result = validate_server_env(env);
+		const result = validate_server_env(env, undefined);
 		assert.isTrue(result.ok);
 		assert.isNull(result.bootstrap_token_path);
+	});
+
+	test('FUZ_BOOTSTRAP_TOKEN_PATH expands a leading ~ against home, as the Rust spine does', () => {
+		const env = parse_env({ ...VALID_ENV, FUZ_BOOTSTRAP_TOKEN_PATH: '~/.app/token' });
+		const result = validate_server_env(env, '/home/u');
+		assert.isTrue(result.ok);
+		assert.strictEqual(result.bootstrap_token_path, '/home/u/.app/token');
+		// an unusable home leaves it literal, as `fuz_sys::expand_tilde` does
+		const unexpanded = validate_server_env(env, undefined);
+		assert.isTrue(unexpanded.ok);
+		assert.strictEqual(unexpanded.bootstrap_token_path, '~/.app/token');
 	});
 
 	test('comma-only FUZ_ALLOWED_ORIGINS returns error', () => {
 		const env = parse_env(VALID_ENV);
 		const bad_env = { ...env, FUZ_ALLOWED_ORIGINS: ',,,' };
-		const result = validate_server_env(bad_env);
+		const result = validate_server_env(bad_env, undefined);
 		assert.isFalse(result.ok);
 		assert.strictEqual(result.field, 'FUZ_ALLOWED_ORIGINS');
 		assert.isAbove(result.errors.length, 0);
@@ -420,7 +431,7 @@ describe('validate_server_env', () => {
 	test('invalid origin pattern returns error', () => {
 		const env = parse_env(VALID_ENV);
 		const bad_env = { ...env, FUZ_ALLOWED_ORIGINS: 'not-a-valid-origin' };
-		const result = validate_server_env(bad_env);
+		const result = validate_server_env(bad_env, undefined);
 		assert.isFalse(result.ok);
 		assert.strictEqual(result.field, 'FUZ_ALLOWED_ORIGINS');
 		assert.isAbove(result.errors.length, 0);
@@ -432,7 +443,7 @@ describe('validate_server_env', () => {
 			FUZ_ALLOWED_ORIGINS: 'http://localhost:*,https://example.com,https://*.fuz.dev',
 			FUZ_ALLOW_ORIGIN_WILDCARDS: 'true'
 		});
-		const result = validate_server_env(env);
+		const result = validate_server_env(env, undefined);
 		assert.isTrue(result.ok);
 		assert.strictEqual(result.allowed_origins.length, 3);
 	});
@@ -444,3 +455,31 @@ const parse_origins = (raw: string): Array<RegExp> => {
 	if (!result.ok) throw new Error(raw);
 	return result.origins;
 };
+
+// The rows of the Rust `fuz_sys::path` tests, the twin of `expand_tilde`.
+describe('expand_tilde', () => {
+	test('expands only a leading `~` component', () => {
+		for (const [path, expected] of [
+			['~/foo/bar', '/home/u/foo/bar'],
+			['~', '/home/u'],
+			['~other/facts', '~other/facts'],
+			['/etc/config', '/etc/config'],
+			['relative/repos', 'relative/repos'],
+			['foo/~/bar', 'foo/~/bar']
+		] as const) {
+			assert.strictEqual(expand_tilde(path, '/home/u'), expected, path);
+		}
+	});
+
+	test('a home with a trailing slash yields no doubled separator', () => {
+		assert.strictEqual(expand_tilde('~/foo/bar', '/home/u/'), '/home/u/foo/bar');
+	});
+
+	test('an unset, empty, or relative home leaves the path literal', () => {
+		for (const home of [undefined, '', 'h']) {
+			for (const path of ['~/foo/bar', '~']) {
+				assert.strictEqual(expand_tilde(path, home), path, `${path} with ${home}`);
+			}
+		}
+	});
+});

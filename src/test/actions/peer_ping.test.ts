@@ -126,7 +126,7 @@ describe('peer_ping_responder', () => {
 		});
 	});
 
-	test('answers nonce 0 to a malformed request, which the server reads as a mismatch', () => {
+	test('answers nonce 0 to a malformed request, a mismatch unless 0 was issued', () => {
 		for (const params of [undefined, null, {}, { nonce: 'x' }]) {
 			assert.deepStrictEqual(peer_ping_responder(params), {
 				nonce: 0,

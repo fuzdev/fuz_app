@@ -374,6 +374,12 @@ export const query_session_enforce_limit = async (
 };
 
 /**
+ * The most sessions `admin_session_list` returns, newest first. Twin of the
+ * Rust `ADMIN_SESSION_LIST_LIMIT`.
+ */
+export const ADMIN_SESSION_LIST_LIMIT = 200;
+
+/**
  * List all active sessions across all accounts with usernames.
  *
  * Ordered by `created_at DESC` (newest session first), matching the
@@ -385,7 +391,7 @@ export const query_session_enforce_limit = async (
  */
 export const query_session_list_all_active = async (
 	deps: QueryDeps,
-	limit = 200
+	limit = ADMIN_SESSION_LIST_LIMIT
 ): Promise<Array<AuthSession & { username: string }>> => {
 	return deps.db.query<AuthSession & { username: string }>(
 		`SELECT ${qualify_columns(AUTH_SESSION_COLUMNS, 's', auth_session_expr('s'))}, a.username

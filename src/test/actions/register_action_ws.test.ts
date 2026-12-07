@@ -251,7 +251,7 @@ const build_harness = async (opts: {
 		},
 		on_message: async (data: unknown) => {
 			const event = new MessageEvent('message', {
-				data: typeof data === 'string' ? data : JSON.stringify(data)
+				data: typeof data === 'string' || data instanceof ArrayBuffer ? data : JSON.stringify(data)
 			});
 			if (events.onMessage) await dispatch_ws_message(events.onMessage, event, fake.ws);
 		},
@@ -458,6 +458,23 @@ describe('register_action_ws', () => {
 		const res = parse_json(h.fake.sends[0]!);
 		assert.strictEqual(res.id, 7);
 		assert.strictEqual(res.error.code, JSONRPC_ERROR_CODES.internal_error);
+	});
+
+	// The protocol is text frames: a binary one is ignored, unanswered and the
+	// socket left open, as on the Rust spine — even one whose bytes are a valid
+	// request, which a runtime that stringifies binary data would dispatch.
+	test('a binary frame is ignored, even one holding a valid request', async () => {
+		const h = await build_harness({ handlers: { echo: () => ({ value: 'x' }) } });
+		await h.on_open();
+		const bytes = new TextEncoder().encode(
+			JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'echo', params: { value: 'x' } })
+		);
+		await h.on_message(bytes.buffer);
+		assert.strictEqual(h.fake.sends.length, 0);
+		assert.strictEqual(h.fake.closes.length, 0);
+		// still serving text frames
+		await h.on_message({ jsonrpc: '2.0', id: 2, method: 'echo', params: { value: 'x' } });
+		assert.strictEqual(h.fake.sends.length, 1);
 	});
 
 	test('silently drops JSON-RPC notifications (method + no id)', async () => {

@@ -265,22 +265,23 @@ export const query_account_with_password_hash = async (
  * @returns `true` if the row was updated, `false` if `expected_hash` no
  *   longer matched (concurrent change won — caller should treat as a
  *   stale-credential failure) or the account is deleted.
- * @mutates `account` row - updates `password_hash`, `updated_at`, and
- *   `updated_by` only when the account is live and its stored hash equals
- *   `expected_hash`
+ * `updated_by` is left as it was: a password change is account-grain, done by
+ * the account rather than an actor, so it names no editor.
+ *
+ * @mutates `account` row - updates `password_hash` and `updated_at` only when
+ *   the account is live and its stored hash equals `expected_hash`
  */
 export const query_update_account_password = async (
 	deps: QueryDeps,
 	id: string,
 	password_hash: string,
-	updated_by: string | null,
 	expected_hash: string
 ): Promise<boolean> => {
 	const rows = await deps.db.query<{ id: string }>(
-		`UPDATE account SET password_hash = $1, updated_at = NOW(), updated_by = $2
-		 WHERE id = $3 AND password_hash = $4 AND deleted_at IS NULL
+		`UPDATE account SET password_hash = $1, updated_at = NOW()
+		 WHERE id = $2 AND password_hash = $3 AND deleted_at IS NULL
 		 RETURNING id`,
-		[password_hash, updated_by ?? null, id, expected_hash]
+		[password_hash, id, expected_hash]
 	);
 	return rows.length > 0;
 };

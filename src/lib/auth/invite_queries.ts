@@ -205,7 +205,16 @@ export const query_invite_claim_unscoped = async (
 };
 
 /**
- * List all invites with resolved creator/claimer usernames, newest first.
+ * The most invites `invite_list` returns, newest first. Claimed invites
+ * are kept as the record of who signed up through which, so the table only
+ * grows; past the cap the oldest drop off the list. Twin of the Rust
+ * `ADMIN_INVITE_LIST_LIMIT`.
+ */
+export const ADMIN_INVITE_LIST_LIMIT = 200;
+
+/**
+ * List the newest invites with resolved creator/claimer usernames, capped at
+ * `ADMIN_INVITE_LIST_LIMIT`.
  *
  * @param deps - query dependencies
  * @returns invites with `created_by_username` and `claimed_by_username`
@@ -220,7 +229,9 @@ export const query_invite_list_all_with_usernames = async (
 		 FROM invite i
 		 LEFT JOIN actor act ON act.id = i.created_by
 		 LEFT JOIN account a ON a.id = i.claimed_by
-		 ORDER BY i.created_at DESC, i.id DESC`
+		 ORDER BY i.created_at DESC, i.id DESC
+		 LIMIT $1`,
+		[ADMIN_INVITE_LIST_LIMIT]
 	);
 };
 

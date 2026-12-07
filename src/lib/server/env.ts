@@ -121,6 +121,7 @@ export interface ValidatedServerEnv {
 	 * `allow_origin_wildcards`, which refuses a wildcard entry without it.
 	 */
 	allow_origin_wildcards: boolean;
+	/** `FUZ_BOOTSTRAP_TOKEN_PATH`, `~` expanded (`expand_tilde`). */
 	bootstrap_token_path: string | null;
 }
 
@@ -138,16 +139,20 @@ export interface ServerEnvValidationError {
  * Handles keyring validation, origin parsing (every refused allowlist entry is
  * reported, each on its own line), the wildcard opt-in (a wildcard entry
  * without `FUZ_ALLOW_ORIGIN_WILDCARDS=true` is refused with
- * `admit_origin_wildcards`' text, as `create_app_server` would), and
- * bootstrap token path extraction.
+ * `admit_origin_wildcards`' text, as `create_app_server` would), and the
+ * bootstrap token path, `~` expanded against `home` as the Rust spine's
+ * `BaseServerEnv` expands it.
  * Returns a Result so callers handle errors their own way (exit, logging, etc).
  *
  * @param env - a loaded and validated `BaseServerEnv`
+ * @param home - the process's `HOME` (`runtime.env_get('HOME')`), for `~` in
+ *   `FUZ_BOOTSTRAP_TOKEN_PATH`
  * @returns `{ok: true, keyring, allowed_origins, allow_origin_wildcards, bootstrap_token_path}`
  *   or `{ok: false, field, errors}`
  */
 export const validate_server_env = (
-	env: BaseServerEnv
+	env: BaseServerEnv,
+	home: string | undefined
 ): Result<ValidatedServerEnv, ServerEnvValidationError> => {
 	const keyring_result = create_keyring(env.SECRET_FUZ_COOKIE_KEYS);
 	if (!keyring_result.ok) {
@@ -173,6 +178,32 @@ export const validate_server_env = (
 		keyring: keyring_result.keyring,
 		allowed_origins: origins_result.origins,
 		allow_origin_wildcards,
-		bootstrap_token_path: env.FUZ_BOOTSTRAP_TOKEN_PATH ?? null
+		bootstrap_token_path:
+			env.FUZ_BOOTSTRAP_TOKEN_PATH === undefined
+				? null
+				: expand_tilde(env.FUZ_BOOTSTRAP_TOKEN_PATH, home)
 	};
+};
+
+/**
+ * Expand a leading `~` against `home`: `~/rest` → `<home>/rest`, bare `~` →
+ * `home`. Twin of the Rust `fuz_sys::expand_tilde`.
+ *
+ * Only a leading `~` component expands: `~user/x`, an embedded `foo/~/bar`,
+ * and every other path are returned unchanged. A `home` that is unset, empty,
+ * or relative is unusable, as `fuz_sys::home_dir` refuses it, and leaves the
+ * path literal — the Rust form's rule, so the twins agree on every input.
+ *
+ * @param path - the path to expand
+ * @param home - the home directory, typically `runtime.env_get('HOME')`
+ * @returns the expanded path, or `path` unchanged
+ */
+export const expand_tilde = (path: string, home: string | undefined): string => {
+	let rest: string;
+	if (path === '~') rest = '';
+	else if (path.startsWith('~/')) rest = path.slice(2);
+	else return path;
+	if (!home?.startsWith('/')) return path;
+	if (rest === '') return home;
+	return `${home.replace(/\/+$/, '')}/${rest}`;
 };

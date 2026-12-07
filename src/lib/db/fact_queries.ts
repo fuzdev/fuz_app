@@ -240,8 +240,8 @@ export interface OrphanFactsListResult {
  * The `older_than` filter is the grace cutoff: a fact passes it when both
  * its `created_at` and every `fact_holder` row's are older (a re-put
  * refreshes the holder row). Pass `null` to skip the filter (the
- * list-summary preview); a delete passes a cutoff, where now means "any
- * orphan".
+ * list-summary preview); a delete always passes a cutoff, the current time
+ * for "any orphan".
  *
  * @param deps - query deps
  * @param older_than - filter to facts created, and last put by any holder,
@@ -283,7 +283,7 @@ export const query_orphan_facts_list = async (
 		 )
 		 AND ($1::timestamptz IS NULL
 		      OR (f.created_at < $1::timestamptz AND ${ORPHAN_FACT_NOT_RECENTLY_HELD}))
-		 ORDER BY f.created_at ASC
+		 ORDER BY f.created_at ASC, f.hash ASC
 		 LIMIT $2`,
 		[older_than, sample_limit]
 	);

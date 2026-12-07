@@ -706,7 +706,6 @@ export const create_account_route_specs = (
 						tx_ctx,
 						ctx.account.id,
 						new_hash,
-						null,
 						verified_hash
 					);
 					if (!updated) return null;

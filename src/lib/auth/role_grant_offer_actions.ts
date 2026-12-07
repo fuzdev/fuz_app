@@ -1096,8 +1096,7 @@ export const create_role_grant_offer_actions = (
 		// SSE/WS socket-close fan-out target. `role_grant_revoke` is the
 		// canonical actor-bound-subject event: `target_actor_id` is the
 		// role_grant's grantee (actor_id); `target_account_id` is the
-		// account hosting that actor (sessions remain account-grain
-		// after multi-actor lands).
+		// account hosting that actor (sessions are account-grain).
 		const role_grant_row = await query_role_grant_find_active_role_for_actor(
 			ctx,
 			role_grant_id,

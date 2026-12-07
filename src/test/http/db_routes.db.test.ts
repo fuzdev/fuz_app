@@ -305,6 +305,24 @@ describe('GET /tables/:name handler', () => {
 		assert.strictEqual(b.note, 'y');
 	});
 
+	test('a bytea primary key pages by its bytes, not its placeholder', async () => {
+		// `\x0102 < \x02 < \x03` by bytes; by placeholder, the two one-byte keys
+		// tie on `<1 bytes>` and `\x0102` (`<2 bytes>`) sorts last
+		await db.query(`CREATE TABLE bytea_test (id BYTEA PRIMARY KEY, note TEXT NOT NULL)`);
+		await db.query(
+			`INSERT INTO bytea_test (id, note)
+			 VALUES ('\\x03'::bytea, 'third'), ('\\x0102'::bytea, 'first'), ('\\x02'::bytea, 'second')`
+		);
+		const app = create_test_app(create_specs());
+		const res = await app.request('/tables/bytea_test');
+		assert.strictEqual(res.status, 200);
+		const body = await res.json();
+		assert.deepEqual(
+			body.rows.map((r: Record<string, unknown>) => r.note),
+			['first', 'second', 'third']
+		);
+	});
+
 	test('a DOMAIN over bytea is placeholdered like bytea (PGlite)', async () => {
 		// a DOMAIN over bytea resolves to `udt_name: 'bytea'` in
 		// information_schema, so the placeholder holds — pinned so a

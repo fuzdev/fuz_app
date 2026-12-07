@@ -177,8 +177,9 @@ export const WS_CLOSE_SOCKET_OPEN_FAILED_REASON = 'socket bootstrap failed';
 /**
  * The close reason sent with `WS_CLOSE_INTERNAL_ERROR` when a frame arrives
  * on a socket whose connection was removed from the registry without a
- * close (a bare `remove_connection`). TS-only: the Rust spine sends no such
- * close.
+ * close (a bare `remove_connection`). The Rust spine sends the same close
+ * (its `WS_CLOSE_CONNECTION_UNREGISTERED_REASON`), at the removal rather than
+ * on the next frame.
  */
 export const WS_CLOSE_CONNECTION_UNREGISTERED_REASON = 'connection unregistered';
 

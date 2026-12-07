@@ -508,13 +508,17 @@ export const create_db_route_specs = (
 				// paged by the primary key, so an offset walks a stable order
 				// (without one Postgres promises none, and a page could repeat or
 				// skip rows); a table with no key keeps the unordered read, as the
-				// Rust twin does
+				// Rust twin does. Each key column is qualified with the table: a bare
+				// name in `ORDER BY` resolves to an output column first, and a bytea
+				// key's output is its `<N bytes>` placeholder, which would order
+				// nearly every row as a tie.
+				const table = assert_valid_sql_identifier(name);
 				const order_by =
 					pk_columns.length === 0
 						? ''
-						: ` ORDER BY ${pk_columns.map((c) => `"${assert_valid_sql_identifier(c)}"`).join(', ')}`;
+						: ` ORDER BY ${pk_columns.map((c) => `"${table}"."${assert_valid_sql_identifier(c)}"`).join(', ')}`;
 				const rows = await route.db.query<Record<string, unknown>>(
-					`SELECT ${select_list} FROM "${assert_valid_sql_identifier(name)}"${order_by} LIMIT $1 OFFSET $2`,
+					`SELECT ${select_list} FROM "${table}"${order_by} LIMIT $1 OFFSET $2`,
 					[limit, offset]
 				);
 

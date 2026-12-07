@@ -131,7 +131,6 @@ describe_db(
 					deps,
 					account.id,
 					'new_hash',
-					null,
 					'old_hash'
 				);
 				assert.strictEqual(updated, true);
@@ -150,7 +149,6 @@ describe_db(
 					deps,
 					account.id,
 					'attacker_hash',
-					null,
 					'wrong_hash'
 				);
 				assert.strictEqual(updated, false, 'mismatched expected_hash must not update');
@@ -174,7 +172,6 @@ describe_db(
 					deps,
 					account.id,
 					'new_hash',
-					null,
 					'current_hash'
 				);
 				assert.strictEqual(updated, false, 'a deleted account must not update');
@@ -461,30 +458,6 @@ describe_db(
 					assert.strictEqual(pg_error_code(err), '23514', username);
 					assert.include(err.message, 'account_username_lowercase', username);
 				}
-			});
-
-			test('update_password with non-null updated_by sets the column', async () => {
-				const db = get_db();
-				const deps = { db };
-				const account = await query_create_account(deps, {
-					username: 'pw_actor',
-					password_hash: 'old_hash'
-				});
-				const actor_account = await query_create_account(deps, {
-					username: 'the_actor',
-					password_hash: 'actor_hash'
-				});
-				await query_update_account_password(
-					deps,
-					account.id,
-					'new_hash',
-					actor_account.id,
-					'old_hash'
-				);
-				assert.strictEqual(await read_password_hash(db, account.id), 'new_hash');
-				const updated = await query_account_by_username(deps, 'pw_actor');
-				assert.ok(updated);
-				assert.strictEqual(updated.updated_by, actor_account.id);
 			});
 		});
 

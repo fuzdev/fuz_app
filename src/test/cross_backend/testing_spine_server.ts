@@ -287,7 +287,7 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 
 	const env = load_env(BaseServerEnv, runtime.env_get);
 
-	const env_config = validate_server_env(env);
+	const env_config = validate_server_env(env, runtime.env_get('HOME'));
 	if (!env_config.ok) {
 		throw new Error(
 			`testing_spine_server: invalid ${env_config.field}: ${env_config.errors.join('; ')}`

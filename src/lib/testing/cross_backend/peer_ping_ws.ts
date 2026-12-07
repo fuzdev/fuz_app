@@ -89,7 +89,8 @@ export interface PeerPingWsTestOptions extends WsEndpointTarget {
  * Register the server-initiated `peer/ping` suite — a positive round-trip
  * plus the security negatives
  * (unsolicited-response rejection, per-connection id isolation, never-reply
- * `Timeout`, wrong-shape reply rejection, plus client-error forwarding, the
+ * `Timeout`, wrong-shape reply rejection, a reply echoing another nonce
+ * refused as a mismatch, plus client-error forwarding, the
  * reading of a malformed client error, and the HTTP no-transport path).
  * Gated on `capabilities.peer_request`.
  */
@@ -200,10 +201,7 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 				const fixture = await setup_test();
 				// a well-shaped reply whose nonce isn't the one issued
 				const ws = await open_ws(fixture, (request) => ({
-					result: {
-						nonce: ((request.params as { nonce?: number } | undefined)?.nonce ?? 0) + 1,
-						protocol_version: 1
-					}
+					result: valid_reply(((request.params as { nonce?: number } | undefined)?.nonce ?? 0) + 1)
 				}));
 				try {
 					const frame = await ping_raw(ws, 4, { nonce: 1, timeout_ms: 2000 });

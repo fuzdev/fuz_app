@@ -340,7 +340,10 @@ export const query_audit_log_list_role_grant_history = async (
  * agrees on it. The `id IN (... ORDER BY created_at LIMIT $3)` subquery
  * bounds the batch, since Postgres has no `DELETE ... LIMIT`: each batch
  * deletes the oldest expired rows first, a range scan of the
- * `(outcome, created_at)` index that stops at the limit. Twin of the Rust
+ * `(outcome, created_at)` index that stops at the limit. The batch locks its
+ * rows `FOR UPDATE` in that order before deleting them, so two sweepers on one
+ * database (two instances, a rolling deploy) meet in one order and the second
+ * waits rather than deadlocks. Twin of the Rust
  * `query_audit_log_delete_expired`, which runs the same statement; this one
  * adds `RETURNING id` to count, since `Db.query` reports rows, not an
  * affected-row count.
@@ -359,7 +362,7 @@ export const query_audit_log_delete_expired = async (
 	limit: number
 ): Promise<number> => {
 	const rows = await deps.db.query<{ id: string }>(
-		`DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE outcome = $1 AND created_at < NOW() - $2::int * INTERVAL '1 day' ORDER BY created_at LIMIT $3) RETURNING id`,
+		`DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE outcome = $1 AND created_at < NOW() - $2::int * INTERVAL '1 day' ORDER BY created_at LIMIT $3 FOR UPDATE) RETURNING id`,
 		[outcome, max_age_days, limit]
 	);
 	return rows.length;

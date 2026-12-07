@@ -855,10 +855,6 @@ export const create_ws_socket_events = (
 			id: JsonrpcErrorResponse['id'],
 			error: JsonrpcErrorResponse['error']
 		): void => send_error_response(registry, connection_id, id, error);
-		// Count the tokens, then parse: past the token cap the frame is answered
-		// `parse_error` unparsed. Parsed before it is charged, as on the Rust
-		// spine: an overflow is answered on the request's id, which only
-		// classification reads; the tree built here is bounded by the token cap.
 		// A binary frame is heard (it reset the silence timer) and ignored,
 		// unanswered, as on the Rust spine: the protocol is text frames, and
 		// `String` of an `ArrayBuffer` would answer `parse_error` on one runtime
@@ -867,8 +863,11 @@ export const create_ws_socket_events = (
 			log.debug('ignored binary frame (expected text)');
 			return;
 		}
-		const text = data;
-		const charge = json_text_charge(text);
+		// Count the tokens, then parse: past the token cap the frame is answered
+		// `parse_error` unparsed. Parsed before it is charged, as on the Rust
+		// spine: an overflow is answered on the request's id, which only
+		// classification reads; the tree built here is bounded by the token cap.
+		const charge = json_text_charge(data);
 		if (charge === null) {
 			log.debug('JSON past the token cap');
 			send_error(null, jsonrpc_error_messages.parse_error());
@@ -876,7 +875,7 @@ export const create_ws_socket_events = (
 		}
 		let json;
 		try {
-			json = parse_json_text(text);
+			json = parse_json_text(data);
 		} catch (error) {
 			// a client's malformed frame is its own fault, answered `parse_error`: debug, as the
 			// HTTP RPC endpoint and the Rust spine log nothing for it
