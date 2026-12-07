@@ -2,7 +2,7 @@
  * Orphan-fact query tests — the `older_than` cutoff is a grace window over a
  * fact's own `created_at` and every `fact_holder` row's, so a deduplicated
  * re-put (no new `fact` row) keeps an old orphan alive, and a repeat put by
- * the same holder refreshes its row. Twin of the Rust `fuz_fact` `fact_store`
+ * the same holder refreshes its row; the sweep deletes in hash order. Twin of the Rust `fuz_fact` `fact_store`
  * `orphan_cutoff_keeps_a_fact_put_within_the_window` case. Rides the
  * full-spine fixture because the orphan predicate reads `cell.refs`.
  *
@@ -12,10 +12,7 @@
 import { test, assert } from 'vitest';
 
 import { PgFactStore } from '#lib/db/fact_store.ts';
-import {
-	query_orphan_facts_list,
-	query_orphan_facts_select_for_delete
-} from '#lib/db/fact_queries.ts';
+import { query_orphan_facts_delete, query_orphan_facts_list } from '#lib/db/fact_queries.ts';
 import type { Db } from '#lib/db/db.ts';
 import { create_test_account_with_actor } from '#lib/testing/db_entities.ts';
 import { describe_db } from '../cell_db_fixture.ts';
@@ -31,17 +28,28 @@ const age_fact_rows = async (db: Db): Promise<void> => {
 	await db.query('UPDATE fact_holder SET created_at = $1', [aged]);
 };
 
+/** Thrown to roll a transaction back once it has answered. */
+class Rollback extends Error {}
+
 /**
  * The orphan hashes past a one-hour cutoff, through both the preview and the
- * select-for-delete query (asserted to agree), sorted.
+ * sweep (asserted to agree), sorted. The sweep runs in a transaction it rolls
+ * back, so the rows stay for the next look.
  */
 const orphans_past_an_hour = async (db: Db): Promise<Array<string>> => {
 	const cutoff = new Date(Date.now() - HOUR_MS);
 	const preview = await query_orphan_facts_list({ db }, cutoff, 20);
 	const listed = preview.sample.map((s) => s.hash).sort();
-	const selected = (await query_orphan_facts_select_for_delete({ db }, cutoff))
-		.map((o) => o.hash)
-		.sort();
+	let selected: Array<string> = [];
+	try {
+		await db.transaction(async (tx) => {
+			selected = (await query_orphan_facts_delete({ db: tx }, cutoff)).map((o) => o.hash);
+			throw new Rollback();
+		});
+	} catch (error) {
+		if (!(error instanceof Rollback)) throw error;
+	}
+	assert.deepEqual(selected, selected.toSorted(), 'the sweep returns its rows in hash order');
 	assert.deepEqual(listed, selected, 'the preview and the sweep disagree');
 	assert.strictEqual(preview.count, selected.length, 'the preview count and the sweep disagree');
 	return selected;

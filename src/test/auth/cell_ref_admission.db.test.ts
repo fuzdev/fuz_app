@@ -28,7 +28,7 @@ import {
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { PgFactStore } from '#lib/db/fact_store.ts';
 import { query_cell_create } from '#lib/db/cell_queries.ts';
-import { query_delete_fact, query_orphan_facts_select_for_delete } from '#lib/db/fact_queries.ts';
+import { query_orphan_facts_delete } from '#lib/db/fact_queries.ts';
 import type { Db } from '#lib/db/db.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import {
@@ -50,18 +50,11 @@ const count_cells = async (db: Db): Promise<number> =>
 	(await db.query<{ n: number }>('SELECT count(*)::int AS n FROM cell'))[0]!.n;
 
 /**
- * Run the orphan sweep the way an admin delete does — select past a one-hour
- * cutoff, then drop each row (cascading its holders) — returning the swept
- * hashes, sorted.
+ * Run the orphan sweep the way an admin delete does, past a one-hour cutoff,
+ * returning the swept hashes (the query's hash order).
  */
-const sweep_orphans_past_an_hour = async (db: Db): Promise<Array<string>> => {
-	const candidates = await query_orphan_facts_select_for_delete(
-		{ db },
-		new Date(Date.now() - 3_600_000)
-	);
-	for (const { hash } of candidates) await query_delete_fact({ db }, hash);
-	return candidates.map((c) => c.hash).sort();
-};
+const sweep_orphans_past_an_hour = async (db: Db): Promise<Array<string>> =>
+	(await query_orphan_facts_delete({ db }, new Date(Date.now() - 3_600_000))).map((c) => c.hash);
 
 const by_json = (x: Array<string>, y: Array<string>): number =>
 	JSON.stringify(x).localeCompare(JSON.stringify(y));
