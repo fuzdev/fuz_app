@@ -646,7 +646,7 @@ export const create_admin_actions = (
 		// Keeper + last-admin guards (fail-loud, before the tombstone).
 		await assert_account_removable(ctx, target_account_id, 'account_delete');
 		// The target's row, then the guards again under it — as a purge does
-		// (`account_purge_handler` has why): the guard's read of whether the
+		// (`account_purge_lock` has why): the guard's read of whether the
 		// target is an admin took no lock, and an accept making it one can commit
 		// before the tombstone takes the row. A row already gone or tombstoned
 		// skips the second pass; the tombstone then finds nothing.
@@ -708,45 +708,42 @@ export const create_admin_actions = (
 		return { ok: true, deleted: true };
 	};
 
-	// Hard-purge an account (keeper-only, irreversible). Fail-loud:
-	// requires `confirm: true` + emits a WARN. Supersedes the account's pending
-	// offers, both ways, as a delete does, before its cascade deletes the rows —
-	// the audit rows and the notifications are what remain of them. Snapshots identity into
-	// `account_purge` + per-actor `actor_purge` before the cascading delete
-	// removes the rows — the `audit_log` id columns carry no FK, so the
-	// purged ids survive on historical rows and the snapshots name them.
-	const account_purge_handler = async (
-		input: AccountPurgeInput,
-		ctx: ActionActorContext
-	): Promise<AccountPurgeOutput> => {
-		const auth = ctx.auth;
-		// Fail-loud: refuse the irreversible purge without explicit confirm.
-		if (input.confirm !== true) {
-			throw jsonrpc_errors.invalid_params('purge requires confirm: true', {
-				reason: ERROR_PURGE_NOT_CONFIRMED
-			});
-		}
+	// An `account_purge` refusal of an account the purge doesn't find, audited
+	// as the handler's own.
+	const refuse_purge_not_found = async (
+		ctx: ActionActorContext,
+		target_account_id: Uuid
+	): Promise<never> => {
+		await deps.audit.emit(ctx, {
+			event_type: 'account_purge',
+			outcome: 'failure',
+			actor_id: ctx.auth.actor.id,
+			account_id: ctx.auth.account.id,
+			ip: ctx.client_ip,
+			metadata: { reason: ERROR_ACCOUNT_NOT_FOUND, attempted_account_id: target_account_id }
+		});
+		throw jsonrpc_errors.not_found('account', { reason: ERROR_ACCOUNT_NOT_FOUND });
+	};
+
+	// The first phase of a purge: everything it locks before it writes. Twin of
+	// the Rust spine's `account_purge_lock`, which consumers' race tests run
+	// with `account_purge_cascade`, holding between the two.
+	const account_purge_lock = async (
+		ctx: ActionActorContext,
+		target_account_id: Uuid
+	): Promise<void> => {
 		// The purge lock first, holding nothing: two purges' cascades cross at
 		// rows no row lock ahead of them covers, so purges take turns
 		// (`query_account_purge_advisory_lock` has why). The last-admin guard then
 		// runs only for an admin target, in `assert_account_removable`.
 		await query_account_purge_advisory_lock(ctx);
 		// Keeper + last-admin guards (fail-loud, before the cascade).
-		await assert_account_removable(ctx, input.account_id, 'account_purge');
-		const refuse_not_found = async (): Promise<never> => {
-			await deps.audit.emit(ctx, {
-				event_type: 'account_purge',
-				outcome: 'failure',
-				actor_id: auth.actor.id,
-				account_id: auth.account.id,
-				ip: ctx.client_ip,
-				metadata: { reason: ERROR_ACCOUNT_NOT_FOUND, attempted_account_id: input.account_id }
-			});
-			throw jsonrpc_errors.not_found('account', { reason: ERROR_ACCOUNT_NOT_FOUND });
-		};
+		await assert_account_removable(ctx, target_account_id, 'account_purge');
 		// The account row before any write, as every writer of the account takes
 		// it — `query_account_lock_for_purge` has why.
-		if (!(await query_account_lock_for_purge(ctx, input.account_id))) await refuse_not_found();
+		if (!(await query_account_lock_for_purge(ctx, target_account_id))) {
+			await refuse_purge_not_found(ctx, target_account_id);
+		}
 		// The guards again, under the row lock. The first read of whether the
 		// target is an admin took no lock, and a purge holds no row of a
 		// non-admin target before its own: an accept making it an admin, in
@@ -758,34 +755,45 @@ export const create_admin_actions = (
 		// deadlock error then rolls one of the two transactions back whole,
 		// removing nothing: this purge, or the other, which may be a removal
 		// that would have committed (it answers 500).
-		await assert_account_removable(ctx, input.account_id, 'account_purge');
+		await assert_account_removable(ctx, target_account_id, 'account_purge');
+	};
+
+	// The second phase of a purge, after `account_purge_lock` in the same
+	// transaction: the cascade and its record. Twin of the Rust spine's
+	// `account_purge_cascade`.
+	const account_purge_cascade = async (
+		ctx: ActionActorContext,
+		target_account_id: Uuid
+	): Promise<void> => {
+		const auth = ctx.auth;
 		// Snapshot actors before the cascade removes them.
-		const actors = await query_actors_by_account(ctx, input.account_id);
+		const actors = await query_actors_by_account(ctx, target_account_id);
 		// Before the cascade, whose `ON DELETE CASCADE` would take the offers
 		// with no audit row and no notification, the ones the account made and
 		// the ones made to it. After the account row: an offer create from or to
 		// the account takes that row first, so it has committed or waits.
-		await lock_removed_account_offers(ctx, input.account_id, actors);
-		await cancel_outgoing_offers(ctx, input.account_id, actors);
-		await cancel_incoming_offers(ctx, input.account_id);
+		await lock_removed_account_offers(ctx, target_account_id, actors);
+		await cancel_outgoing_offers(ctx, target_account_id, actors);
+		await cancel_incoming_offers(ctx, target_account_id);
 		// Before the cascade too: `invite.created_by` is `ON DELETE SET NULL`, so
 		// the cascade would leave the account's unclaimed invites usable.
 		await void_unclaimed_invites(ctx, actors);
 		// Before the cascade as well: it would delete the account's sessions and
 		// tokens in its own plan's order, against a revoke or a sweep of the
 		// same rows taking them in id order — the order these take them in.
-		await query_session_revoke_all_for_account(ctx, input.account_id);
-		await query_revoke_all_api_tokens_for_account(ctx, input.account_id);
+		await query_session_revoke_all_for_account(ctx, target_account_id);
+		await query_revoke_all_api_tokens_for_account(ctx, target_account_id);
 		const snapshot =
-			(await query_purge_account(ctx, input.account_id)) ?? (await refuse_not_found());
+			(await query_purge_account(ctx, target_account_id)) ??
+			(await refuse_purge_not_found(ctx, target_account_id));
 		// The cascade removed every credential of the account; its connections
 		// close once that has committed.
 		queue_connection_close(ctx, connection_closer, {
 			kind: 'account',
-			account_id: input.account_id
+			account_id: target_account_id
 		});
 		deps.log.warn(
-			`account hard-purged (irreversible cascading delete): ${input.account_id} by actor ${
+			`account hard-purged (irreversible cascading delete): ${target_account_id} by actor ${
 				auth.actor.id
 			}`
 		);
@@ -793,7 +801,7 @@ export const create_admin_actions = (
 			event_type: 'account_purge',
 			actor_id: auth.actor.id,
 			account_id: auth.account.id,
-			target_account_id: input.account_id,
+			target_account_id,
 			ip: ctx.client_ip,
 			metadata: { username: snapshot.username, email: snapshot.email }
 		});
@@ -802,12 +810,33 @@ export const create_admin_actions = (
 				event_type: 'actor_purge',
 				actor_id: auth.actor.id,
 				account_id: auth.account.id,
-				target_account_id: input.account_id,
+				target_account_id,
 				target_actor_id: actor.id,
 				ip: ctx.client_ip,
 				metadata: { name: actor.name }
 			});
 		}
+	};
+
+	// Hard-purge an account (keeper-only, irreversible). Fail-loud:
+	// requires `confirm: true` + emits a WARN. Supersedes the account's pending
+	// offers, both ways, as a delete does, before its cascade deletes the rows —
+	// the audit rows and the notifications are what remain of them. Snapshots identity into
+	// `account_purge` + per-actor `actor_purge` before the cascading delete
+	// removes the rows — the `audit_log` id columns carry no FK, so the
+	// purged ids survive on historical rows and the snapshots name them.
+	const account_purge_handler = async (
+		input: AccountPurgeInput,
+		ctx: ActionActorContext
+	): Promise<AccountPurgeOutput> => {
+		// Fail-loud: refuse the irreversible purge without explicit confirm.
+		if (input.confirm !== true) {
+			throw jsonrpc_errors.invalid_params('purge requires confirm: true', {
+				reason: ERROR_PURGE_NOT_CONFIRMED
+			});
+		}
+		await account_purge_lock(ctx, input.account_id);
+		await account_purge_cascade(ctx, input.account_id);
 		return { ok: true, purged: true };
 	};
 
