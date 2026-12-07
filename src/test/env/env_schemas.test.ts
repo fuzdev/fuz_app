@@ -1,6 +1,7 @@
 /**
- * Tests for env/env_schemas.ts — `env_integer` and `EnvStringbool`, the
- * twins of the Rust spine's env readers.
+ * Tests for env/env_schemas.ts — `env_integer`, `EnvStringbool`, and the
+ * blank rule (`env_value_is_blank`, `EnvNonBlankString`), the twins of the
+ * Rust spine's env readers.
  *
  * @module
  */
@@ -8,7 +9,12 @@
 import { describe, test, assert } from 'vitest';
 import { parse } from '@fuzdev/fuz_schema/schema.ts';
 
-import { env_integer, EnvStringbool } from '#lib/env/env_schemas.ts';
+import {
+	env_integer,
+	env_value_is_blank,
+	EnvNonBlankString,
+	EnvStringbool
+} from '#lib/env/env_schemas.ts';
 
 describe('env_integer', () => {
 	const Any = env_integer();
@@ -146,5 +152,24 @@ describe('EnvStringbool', () => {
 		for (const value of [true, false, 1, 0, undefined, null]) {
 			assert.isFalse(parse(EnvStringbool, value).ok, String(value));
 		}
+	});
+});
+
+describe('the blank rule', () => {
+	test('blank is empty or only Unicode White_Space, as Rust `str::trim` strips', () => {
+		for (const value of ['', ' ', '\t\n', '\u0085', '\u00A0', '\u3000 ']) {
+			assert.isTrue(env_value_is_blank(value), JSON.stringify(value));
+		}
+		// U+FEFF is not White_Space (JS `trim` strips it, Rust's doesn't)
+		for (const value of ['x', ' x ', '\uFEFF', '0']) {
+			assert.isFalse(env_value_is_blank(value), JSON.stringify(value));
+		}
+	});
+
+	test('EnvNonBlankString refuses a blank value and keeps any other as read', () => {
+		assert.isFalse(parse(EnvNonBlankString, '  ').ok);
+		const result = parse(EnvNonBlankString, ' /run/x ');
+		assert.ok(result.ok);
+		assert.strictEqual(result.value, ' /run/x ');
 	});
 });

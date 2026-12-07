@@ -23,6 +23,25 @@ import {
 // declares `sensitivity` on fuz_schema's `SchemaMeta`, for consumers marking env fields
 import '../sensitivity.ts';
 
+/**
+ * Whether `value` is blank: empty, or only Unicode `White_Space` (the set the
+ * Rust spine's `str::trim` strips), so a blank var reads alike on both twins.
+ *
+ * @param value - the var's value as read
+ */
+export const env_value_is_blank = (value: string): boolean =>
+	value.replace(WHITE_SPACE_EDGES, '') === '';
+
+/**
+ * A string env value that isn't blank (`env_value_is_blank`): a set-but-blank
+ * var is refused, not read as unset, as the Rust spine's `BaseServerEnv`
+ * refuses one.
+ */
+export const EnvNonBlankString = pipe(
+	string,
+	check((v: string) => !env_value_is_blank(v), 'a non-blank value')
+);
+
 /** Options of `env_integer`. */
 export interface EnvIntegerOptions {
 	/** The least value accepted, default `0`. */

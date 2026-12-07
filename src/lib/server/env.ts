@@ -19,8 +19,8 @@ import {
 	one_of,
 	optional,
 	pipe,
-	regex,
 	string,
+	transform,
 	with_default,
 	type Infer
 } from '@fuzdev/fuz_schema/schema.ts';
@@ -30,16 +30,12 @@ import { create_keyring, type Keyring } from '../auth/keyring.ts';
 import { format_allowed_origins_error, parse_allowed_origins } from '../http/origin.ts';
 import { admit_origin_wildcards } from '../http/origin_wildcard.ts';
 import { DB_CHECKOUT_TIMEOUT_MAX_MS } from '../db/db_pg.ts';
-import { env_integer } from '../env/env_schemas.ts';
+import { env_integer, env_value_is_blank, EnvNonBlankString } from '../env/env_schemas.ts';
 // declares `sensitivity` on fuz_schema's `SchemaMeta`, for the fields here and consumers'
 import '../sensitivity.ts';
 
-/**
- * A value with something other than whitespace: a blank `DATABASE_URL` or
- * `FUZ_BOOTSTRAP_TOKEN_PATH` is refused, not read as unset, as the Rust twin
- * refuses one.
- */
-const NON_BLANK = /\S/;
+/** The bind address when `HOST` is unset or blank. */
+const DEFAULT_HOST = 'localhost';
 
 /**
  * Base schema for server environment variables, a strict `object`.
@@ -63,8 +59,19 @@ export const BaseServerEnv = object({
 	PORT: meta(with_default(env_integer({ min: 1, max: 65535 }), 4040), {
 		description: 'HTTP server port'
 	}),
-	HOST: meta(with_default(string, 'localhost'), { description: 'HTTP server bind address' }),
-	DATABASE_URL: meta(pipe(string, regex(NON_BLANK, 'a non-blank value')), {
+	// a blank `HOST` is unset, as the Rust twin reads it: `''` would reach
+	// `listen` as every interface
+	HOST: meta(
+		with_default(
+			pipe(
+				string,
+				transform((v: string) => (env_value_is_blank(v) ? DEFAULT_HOST : v))
+			),
+			DEFAULT_HOST
+		),
+		{ description: 'HTTP server bind address (blank reads as unset)' }
+	),
+	DATABASE_URL: meta(EnvNonBlankString, {
 		description: 'Database URL (postgres://, file://, or memory://)',
 		sensitivity: 'secret'
 	}),
@@ -82,7 +89,7 @@ export const BaseServerEnv = object({
 		description:
 			'Exactly `true` lets a wildcard FUZ_ALLOWED_ORIGINS entry (`:*`, a `*` label) boot, warned of on every boot; unset or `false` refuses one'
 	}),
-	FUZ_BOOTSTRAP_TOKEN_PATH: meta(optional(pipe(string, regex(NON_BLANK, 'a non-blank value'))), {
+	FUZ_BOOTSTRAP_TOKEN_PATH: meta(optional(EnvNonBlankString), {
 		description: 'Path to one-shot admin bootstrap token',
 		sensitivity: 'secret'
 	}),

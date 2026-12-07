@@ -90,6 +90,18 @@ describe('BaseServerEnv', () => {
 		assert.strictEqual(result.FUZ_BOOTSTRAP_TOKEN_PATH, '/tmp/token');
 	});
 
+	test('reads a blank HOST as unset, never as every interface', () => {
+		for (const HOST of ['', '  ', '\u3000']) {
+			assert.strictEqual(parse_env({ ...VALID_ENV, HOST }).HOST, 'localhost', JSON.stringify(HOST));
+		}
+	});
+
+	test('reads blank by Unicode White_Space, as the Rust twin trims', () => {
+		// U+0085 is White_Space (Rust trims it), U+FEFF is not (JS `trim` strips it)
+		assert.isFalse(safe_parse_env({ ...VALID_ENV, DATABASE_URL: '\u0085' }).ok);
+		assert.isTrue(safe_parse_env({ ...VALID_ENV, DATABASE_URL: '\uFEFF' }).ok);
+	});
+
 	test('reads PORT from a string to a number', () => {
 		const result = parse_env({ ...VALID_ENV, PORT: '3000' });
 		assert.strictEqual(result.PORT, 3000);
