@@ -643,6 +643,18 @@ export const create_admin_actions = (
 				reason: ERROR_INSUFFICIENT_PERMISSIONS
 			});
 		}
+		await account_delete_lock(ctx, target_account_id);
+		await account_delete_apply(ctx, target_account_id);
+		return { ok: true, deleted: true };
+	};
+
+	// The first phase of a soft delete: everything it locks before it writes.
+	// Twin of the Rust spine's `account_delete_lock`, which consumers' race
+	// tests run with `account_delete_apply`.
+	const account_delete_lock = async (
+		ctx: ActionActorContext,
+		target_account_id: Uuid
+	): Promise<void> => {
 		// Keeper + last-admin guards (fail-loud, before the tombstone).
 		await assert_account_removable(ctx, target_account_id, 'account_delete');
 		// The target's row, then the guards again under it — as a purge does
@@ -653,6 +665,16 @@ export const create_admin_actions = (
 		if (await query_account_lock_live(ctx, target_account_id)) {
 			await assert_account_removable(ctx, target_account_id, 'account_delete');
 		}
+	};
+
+	// The second phase of a soft delete, after `account_delete_lock` in the
+	// same transaction: the tombstone and its record. Twin of the Rust
+	// spine's `account_delete_apply`.
+	const account_delete_apply = async (
+		ctx: ActionActorContext,
+		target_account_id: Uuid
+	): Promise<void> => {
+		const auth = ctx.auth;
 		// Snapshot actor names before the tombstone.
 		const actors = await query_actors_by_account(ctx, target_account_id);
 		const snapshot = await query_account_soft_delete(ctx, target_account_id, auth.actor.id);
@@ -705,7 +727,6 @@ export const create_admin_actions = (
 				metadata: { name: actor.name }
 			});
 		}
-		return { ok: true, deleted: true };
 	};
 
 	// An `account_purge` refusal of an account the purge doesn't find, audited

@@ -123,6 +123,7 @@ import {
 	query_count_active_accounts_with_global_role_locked,
 	query_create_role_grant,
 	query_role_grant_find_active_role_for_actor,
+	type ActiveRoleGrantForActor,
 	query_role_grant_list_unrevoked_for_actor_roles,
 	query_scope_lock_shared,
 	type RevokeForScopeResult
@@ -399,6 +400,14 @@ const fan_out_audit_events = (events: Array<AuditLogEvent>, audit: AuditEmitter)
 		audit.notify(event);
 	}
 };
+
+/** What a revoke's first phase found and locked, for its second. */
+interface RoleGrantRevokeLocked {
+	role_grant_id: Uuid;
+	actor_id: Uuid;
+	role_grant_row: ActiveRoleGrantForActor;
+	dependent_roles: Array<string>;
+}
 
 /**
  * Whether a grant input binds a builtin role to a scope — refused on every
@@ -1065,6 +1074,19 @@ export const create_role_grant_offer_actions = (
 		input: RoleGrantRevokeInput,
 		ctx: ActionActorContext
 	): Promise<RoleGrantRevokeOutput> => {
+		const locked = await role_grant_revoke_lock(ctx, input.role_grant_id, input.actor_id);
+		await role_grant_revoke_apply(ctx, locked, input.reason ?? null);
+		return { ok: true, revoked: true };
+	};
+
+	// The first phase of a revoke: its checks and everything it locks before
+	// it writes. Twin of the Rust spine's `role_grant_revoke_lock`, which
+	// consumers' race tests run with `role_grant_revoke_apply`.
+	const role_grant_revoke_lock = async (
+		ctx: ActionActorContext,
+		role_grant_id: Uuid,
+		actor_id: Uuid
+	): Promise<RoleGrantRevokeLocked> => {
 		const auth = ctx.auth;
 
 		// IDOR guard + role lookup + actor → account JOIN. One SELECT —
@@ -1073,19 +1095,19 @@ export const create_role_grant_offer_actions = (
 		// audit envelope's `target_account_id` and the post-commit
 		// SSE/WS socket-close fan-out target. `role_grant_revoke` is the
 		// canonical actor-bound-subject event: `target_actor_id` is the
-		// role_grant's grantee (input.actor_id); `target_account_id` is the
+		// role_grant's grantee (actor_id); `target_account_id` is the
 		// account hosting that actor (sessions remain account-grain
 		// after multi-actor lands).
 		const role_grant_row = await query_role_grant_find_active_role_for_actor(
 			ctx,
-			input.role_grant_id,
-			input.actor_id
+			role_grant_id,
+			actor_id
 		);
 		if (!role_grant_row) {
 			throw jsonrpc_errors.not_found('role_grant', { reason: ERROR_ROLE_GRANT_NOT_FOUND });
 		}
 		const target_account_id = role_grant_row.account_id;
-		const target_actor_id = input.actor_id;
+		const target_actor_id = actor_id;
 
 		// Admin-grant-path gate — keeper / daemon-scoped roles stay CLI-only
 		// (their `grant_paths` does not include `'admin'`).
@@ -1097,7 +1119,7 @@ export const create_role_grant_offer_actions = (
 				target_actor_id,
 				metadata: role_grant_audit_metadata({
 					role: role_grant_row.role,
-					role_grant_id: input.role_grant_id,
+					role_grant_id,
 					scope_kind: role_grant_row.scope_kind,
 					scope_id: role_grant_row.scope_id
 				})
@@ -1129,7 +1151,7 @@ export const create_role_grant_offer_actions = (
 				(await query_count_active_accounts_with_global_role_locked(
 					ctx,
 					ROLE_ADMIN,
-					input.role_grant_id
+					role_grant_id
 				)) === 0
 			) {
 				await emit_revoke_failure();
@@ -1154,23 +1176,37 @@ export const create_role_grant_offer_actions = (
 				? list_roles_revoked_with(role_specs, role_grant_row.role)
 				: [];
 		if (dependent_roles.length > 0) {
-			await query_account_lock_for_revoke(ctx, input.actor_id);
+			await query_account_lock_for_revoke(ctx, actor_id);
 			await query_role_grant_offer_lock_for_revoke_cascade(
 				ctx,
-				input.actor_id,
+				actor_id,
 				role_grant_row.role,
 				dependent_roles
 			);
 		}
 
+		return { role_grant_id, actor_id, role_grant_row, dependent_roles };
+	};
+
+	// The second phase of a revoke, after `role_grant_revoke_lock` in the same
+	// transaction: the revoke and its record. Twin of the Rust spine's
+	// `role_grant_revoke_apply`.
+	const role_grant_revoke_apply = async (
+		ctx: ActionActorContext,
+		{ role_grant_id, actor_id, role_grant_row, dependent_roles }: RoleGrantRevokeLocked,
+		reason: string | null
+	): Promise<void> => {
+		const auth = ctx.auth;
+		const target_account_id = role_grant_row.account_id;
+		const target_actor_id = actor_id;
 		const check = grantor_check(ctx);
 		const result = await query_revoke_role_grant(
 			ctx,
 			check,
-			input.role_grant_id,
-			input.actor_id,
+			role_grant_id,
+			actor_id,
 			auth.actor.id,
-			input.reason ?? null
+			reason
 		);
 		if (!result) {
 			// Raced with another revoker or the role_grant was revoked between
@@ -1178,7 +1214,7 @@ export const create_role_grant_offer_actions = (
 			throw jsonrpc_errors.not_found('role_grant', { reason: ERROR_ROLE_GRANT_NOT_FOUND });
 		}
 		await report_revoke(ctx, auth, target_account_id, target_actor_id, result, {
-			reason: input.reason ?? null,
+			reason,
 			cause_id: null
 		});
 
@@ -1210,8 +1246,6 @@ export const create_role_grant_offer_actions = (
 				});
 			}
 		}
-
-		return { ok: true, revoked: true };
 	};
 
 	// The immediate admin-only conferral path — the consent-free sibling of
