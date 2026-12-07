@@ -3,7 +3,7 @@
  * spelling each, so a new terminal state or liveness condition lands in one
  * place instead of at every query that filters on it.
  *
- * Twins of the Rust spine's `role_grant_active_sql` and
+ * Twins of the Rust spine's `role_grant_active_sql`, `role_grant_live_sql`, and
  * `offer_pending_predicate` (with its `OFFER_TERMINAL_COLUMNS`). The frozen
  * partial-index DDL (`auth/role_grant_offer_ddl.ts`, `auth/migrations.ts`)
  * keeps its literal predicate text, since a migration body never changes.
@@ -22,8 +22,9 @@ const qualify = (alias: string, column: string): string =>
  * expired.
  *
  * The grant row's own liveness only. Whether its holder is live — the actor
- * and its account not soft-deleted, which doesn't revoke grants — is a join
- * the caller adds where the read needs it.
+ * and its account not soft-deleted, which doesn't revoke grants — is
+ * `role_grant_live_sql`, for the reads that need it (a member list, an
+ * admission gate); a read off an already-resolved actor doesn't.
  *
  * @param alias - the table alias qualifying the columns, or `''` for unqualified columns
  * @returns the predicate, with no surrounding parentheses (it is a top-level `AND` chain)
@@ -33,6 +34,25 @@ export const role_grant_active_sql = (alias: string): string => {
 	const expires_at = qualify(alias, 'expires_at');
 	return `${revoked_at} IS NULL AND (${expires_at} IS NULL OR ${expires_at} > NOW())`;
 };
+
+/**
+ * The SQL predicate for a **live** role grant: active (`role_grant_active_sql`)
+ * and held by a live actor of a live account, neither soft-deleted.
+ *
+ * A soft delete keeps the grants of the actor or account it tombstones (an
+ * undelete restores them), so a grant counts toward a role only through this
+ * predicate: a member, an owner, a keeper, or an admin is a live grant. The
+ * caller joins `grant`'s actor as `actor` and that actor's account as
+ * `account`, in whichever direction its read runs, and adds this to the
+ * `WHERE`.
+ *
+ * @param grant - the alias of the `role_grant` row
+ * @param actor - the alias of the grant's `actor` row
+ * @param account - the alias of that actor's `account` row
+ * @returns the predicate, with no surrounding parentheses (it is a top-level `AND` chain)
+ */
+export const role_grant_live_sql = (grant: string, actor: string, account: string): string =>
+	`${role_grant_active_sql(grant)} AND ${actor}.deleted_at IS NULL AND ${account}.deleted_at IS NULL`;
 
 /**
  * The `role_grant_offer` timestamp columns that each end an offer. An offer is

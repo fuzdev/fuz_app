@@ -60,7 +60,7 @@ import type { Uuid } from '../primitive_schemas.ts';
 
 import type { QueryDeps } from '../db/query_deps.ts';
 import type { ActorLookupRow } from './actor_lookup_queries.ts';
-import { role_grant_active_sql } from './role_grant_sql.ts';
+import { role_grant_live_sql } from './role_grant_sql.ts';
 
 /** Whose actors a search may return (module doc, "Reach"). */
 export type ActorSearchReach =
@@ -125,10 +125,8 @@ export const query_actor_search = async (
 		     JOIN actor own_act ON own_act.id = own_rg.actor_id
 		     JOIN account own_a ON own_a.id = own_act.account_id
 		     WHERE own_a.id = $${params.length}
-		       AND own_a.deleted_at IS NULL
-		       AND own_act.deleted_at IS NULL
 		       AND own_rg.scope_id IS NOT NULL
-		       AND ${role_grant_active_sql('own_rg')}
+		       AND ${role_grant_live_sql('own_rg', 'own_act', 'own_a')}
 		   )`);
 	}
 	if (reach.scope_ids !== undefined) {
@@ -145,9 +143,7 @@ export const query_actor_search = async (
 		 FROM actor act
 		 JOIN account a ON a.id = act.account_id
 		 JOIN role_grant rg ON rg.actor_id = act.id
-		   AND ${role_grant_active_sql('rg')}
-		 WHERE act.deleted_at IS NULL
-		   AND a.deleted_at IS NULL
+		 WHERE ${role_grant_live_sql('rg', 'act', 'a')}
 		   AND LOWER(act.name) LIKE $1 || '%' ESCAPE '\\'
 		   AND ${in_reach.join(' AND ')}
 		 ORDER BY display_name, id

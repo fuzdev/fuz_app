@@ -125,6 +125,7 @@ export const describe_self_service_role_cross_tests = (
 			assert.strictEqual(row.target_actor_id, account.actor.id);
 			assert_audit_metadata_fields(fixture, row.metadata, {
 				role: SPINE_SELF_SERVICE_ROLE,
+				scope_kind: null,
 				scope_id: null,
 				self_service: true,
 				reason: ERROR_ROLE_SELF_SERVICE_REVOKED
@@ -205,12 +206,18 @@ export const describe_self_service_role_cross_tests = (
 			assert_audit_metadata_fields(
 				fixture,
 				anchor_row.metadata,
-				{ role: SPINE_PARTICIPANT_ROLE, role_grant_id: anchor_id, scope_id: null },
+				{
+					role: SPINE_PARTICIPANT_ROLE,
+					role_grant_id: anchor_id,
+					scope_kind: null,
+					scope_id: null
+				},
 				['reason', 'cause_id']
 			);
 			assert_audit_metadata_fields(fixture, dependent_row.metadata, {
 				role: SPINE_PARTICIPANT_LEAD_ROLE,
 				role_grant_id: dependent_id,
+				scope_kind: null,
 				scope_id: null,
 				reason: ROLE_GRANT_REVOKED_WITH_REASON,
 				cause_id: anchor_id

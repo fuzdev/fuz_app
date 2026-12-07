@@ -160,6 +160,7 @@ describe_db('role_grant_offer_actions.revoked_with', (get_db) => {
 		assert.deepEqual(rows[0]!.metadata, {
 			role: ANCHOR,
 			role_grant_id: anchor.id,
+			scope_kind: null,
 			scope_id: null
 		});
 		assert.deepEqual(
@@ -167,6 +168,7 @@ describe_db('role_grant_offer_actions.revoked_with', (get_db) => {
 			ordered.map((d) => ({
 				role: DEPENDENT,
 				role_grant_id: d.id,
+				scope_kind: d.scope_id ? 'space' : null,
 				scope_id: d.scope_id,
 				reason: ROLE_GRANT_REVOKED_WITH_REASON,
 				cause_id: anchor.id

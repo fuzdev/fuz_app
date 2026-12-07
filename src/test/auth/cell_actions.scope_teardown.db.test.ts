@@ -233,7 +233,13 @@ describe_db('cell_delete tears down a cell-backed scope', (get_db) => {
 					...acting,
 					target_account_id: r.account,
 					target_actor_id: r.actor,
-					metadata: { role: ROLE, role_grant_id: r.id, scope_id: space, reason: 'scope_destroyed' }
+					metadata: {
+						role: ROLE,
+						role_grant_id: r.id,
+						scope_kind: SCOPE_KIND,
+						scope_id: space,
+						reason: 'scope_destroyed'
+					}
 				})),
 				{
 					event_type: 'role_grant_offer_supersede',

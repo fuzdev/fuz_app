@@ -134,6 +134,7 @@ describe_db('self_service_role_set — admin revoke sticks', (get_db) => {
 		assert.strictEqual(failures.length, 1);
 		assert.deepEqual(failures[0]!.metadata, {
 			role: ROLE,
+			scope_kind: null,
 			scope_id: null,
 			self_service: true,
 			reason: ERROR_ROLE_SELF_SERVICE_REVOKED

@@ -1,7 +1,7 @@
 /**
  * Pins the text of the role-grant liveness predicates in `auth/role_grant_sql.ts`
- * — the same strings the Rust spine's `role_grant_active_sql` and
- * `offer_pending_predicate` build. Behavior is covered by the query suites.
+ * — the same strings the Rust spine's `role_grant_active_sql`,
+ * `role_grant_live_sql`, and `offer_pending_predicate` build. Behavior is covered by the query suites.
  *
  * @module
  */
@@ -11,7 +11,8 @@ import { describe, assert, test } from 'vitest';
 import {
 	OFFER_TERMINAL_COLUMNS,
 	offer_pending_predicate,
-	role_grant_active_sql
+	role_grant_active_sql,
+	role_grant_live_sql
 } from '#lib/auth/role_grant_sql.ts';
 
 describe('role_grant_active_sql', () => {
@@ -26,6 +27,15 @@ describe('role_grant_active_sql', () => {
 		assert.strictEqual(
 			role_grant_active_sql(''),
 			'revoked_at IS NULL AND (expires_at IS NULL OR expires_at > NOW())'
+		);
+	});
+});
+
+describe('role_grant_live_sql', () => {
+	test('adds the live actor and account to the active predicate', () => {
+		assert.strictEqual(
+			role_grant_live_sql('rg', 'act', 'a'),
+			'rg.revoked_at IS NULL AND (rg.expires_at IS NULL OR rg.expires_at > NOW()) AND act.deleted_at IS NULL AND a.deleted_at IS NULL'
 		);
 	});
 });

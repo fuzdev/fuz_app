@@ -381,7 +381,7 @@ export const describe_role_grant_participation_cross_tests = (
 				assert_audit_metadata_fields(
 					fixture,
 					revokes[0]!.metadata,
-					{ role, role_grant_id: grant_id, scope_id, reason: 'scope_destroyed' },
+					{ role, role_grant_id: grant_id, scope_kind, scope_id, reason: 'scope_destroyed' },
 					['cause_id']
 				);
 				const supersedes = (

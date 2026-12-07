@@ -131,7 +131,7 @@ import {
 	query_account_lock_for_revoke,
 	query_account_lock_live_parties
 } from './account_queries.ts';
-import type { AuditLogEvent } from './audit_log_schema.ts';
+import { role_grant_audit_metadata, type AuditLogEvent } from './audit_log_schema.ts';
 import {
 	has_scoped_role,
 	type RequestActorContext,
@@ -268,12 +268,15 @@ export const emit_scope_teardown_audits = async (
 			event_type: 'role_grant_revoke',
 			target_account_id: revoked.account_id,
 			target_actor_id: revoked.actor_id,
-			metadata: {
-				role: revoked.role,
-				role_grant_id: revoked.role_grant_id,
-				scope_id: revoked.scope_id,
-				reason: revoke_reason
-			}
+			metadata: role_grant_audit_metadata(
+				{
+					role: revoked.role,
+					role_grant_id: revoked.role_grant_id,
+					scope_kind: revoked.scope_kind,
+					scope_id: revoked.scope_id
+				},
+				{ reason: revoke_reason }
+			)
 		});
 	}
 	await emit_supersede_audits(
@@ -1018,13 +1021,15 @@ export const create_role_grant_offer_actions = (
 			event_type: 'role_grant_revoke',
 			target_account_id,
 			target_actor_id,
-			metadata: {
-				role: result.role,
-				role_grant_id: result.id,
-				scope_id: result.scope_id,
-				reason: cause.reason ?? undefined,
-				cause_id: cause.cause_id ?? undefined
-			}
+			metadata: role_grant_audit_metadata(
+				{
+					role: result.role,
+					role_grant_id: result.id,
+					scope_kind: result.scope_kind,
+					scope_id: result.scope_id
+				},
+				{ reason: cause.reason ?? undefined, cause_id: cause.cause_id ?? undefined }
+			)
 		});
 		// Supersede cascade — one row per offer the revoke ended.
 		await emit_supersede_audits(
@@ -1090,7 +1095,12 @@ export const create_role_grant_offer_actions = (
 				outcome: 'failure',
 				target_account_id,
 				target_actor_id,
-				metadata: { role: role_grant_row.role, role_grant_id: input.role_grant_id }
+				metadata: role_grant_audit_metadata({
+					role: role_grant_row.role,
+					role_grant_id: input.role_grant_id,
+					scope_kind: role_grant_row.scope_kind,
+					scope_id: role_grant_row.scope_id
+				})
 			});
 		};
 		if (!role_has_grant_path(role_specs, role_grant_row.role, GRANT_PATH_ADMIN)) {
@@ -1241,11 +1251,11 @@ export const create_role_grant_offer_actions = (
 				outcome: 'failure',
 				target_account_id: input.to_account_id,
 				target_actor_id: input.to_actor_id ?? null,
-				metadata: {
+				metadata: role_grant_audit_metadata({
 					role: input.role,
 					scope_kind: input.scope_kind ?? null,
 					scope_id: input.scope_id ?? null
-				}
+				})
 			});
 		};
 		if (builtin_scoped || !admin_grantable) {
@@ -1352,12 +1362,12 @@ export const create_role_grant_offer_actions = (
 			event_type: 'role_grant_create',
 			target_account_id: input.to_account_id,
 			target_actor_id,
-			metadata: {
+			metadata: role_grant_audit_metadata({
 				role: grant.role,
 				role_grant_id: grant.id,
 				scope_kind: input.scope_kind ?? null,
 				scope_id: grant.scope_id
-			}
+			})
 		});
 
 		return { ok: true, role_grant_id: grant.id };

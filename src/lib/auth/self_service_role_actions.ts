@@ -66,6 +66,7 @@ import {
 import { query_account_lock_live } from './account_queries.ts';
 import { ERROR_AUTHENTICATION_REQUIRED } from '../http/error_schemas.ts';
 import { query_revoke_role_grant } from './role_grant_offer_queries.ts';
+import { role_grant_audit_metadata } from './audit_log_schema.ts';
 import {
 	admin_offer_authorize,
 	create_offer_grantor_check,
@@ -252,12 +253,10 @@ export const create_self_service_role_actions = (
 					target_account_id: auth.account.id,
 					target_actor_id: auth.actor.id,
 					ip: ctx.client_ip,
-					metadata: {
-						role: input.role,
-						scope_id: null,
-						self_service: true,
-						reason: ERROR_ROLE_SELF_SERVICE_REVOKED
-					}
+					metadata: role_grant_audit_metadata(
+						{ role: input.role, scope_kind: null, scope_id: null },
+						{ self_service: true, reason: ERROR_ROLE_SELF_SERVICE_REVOKED }
+					)
 				});
 				throw jsonrpc_errors.forbidden('role was revoked by an admin', {
 					reason: ERROR_ROLE_SELF_SERVICE_REVOKED
@@ -286,12 +285,11 @@ export const create_self_service_role_actions = (
 				target_account_id: auth.account.id,
 				target_actor_id: auth.actor.id,
 				ip: ctx.client_ip,
-				metadata: {
-					role: role_grant.role,
-					role_grant_id: role_grant.id,
-					scope_id: role_grant.scope_id,
-					self_service: true
-				}
+				metadata: role_grant_audit_metadata(
+					// self-service grants are global
+					{ role: role_grant.role, role_grant_id: role_grant.id, scope_kind: null, scope_id: null },
+					{ self_service: true }
+				)
 			});
 
 			return { ok: true, enabled: true, changed: true };
@@ -340,12 +338,15 @@ export const create_self_service_role_actions = (
 			target_account_id: auth.account.id,
 			target_actor_id: auth.actor.id,
 			ip: ctx.client_ip,
-			metadata: {
-				role: result.role,
-				role_grant_id: result.id,
-				scope_id: result.scope_id,
-				self_service: true
-			}
+			metadata: role_grant_audit_metadata(
+				{
+					role: result.role,
+					role_grant_id: result.id,
+					scope_kind: result.scope_kind,
+					scope_id: result.scope_id
+				},
+				{ self_service: true }
+			)
 		});
 		// Supersede cascade — the revoke ended the caller's pending offers of the
 		// role (only a role both offerable and self-service-eligible has any) and

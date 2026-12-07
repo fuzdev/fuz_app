@@ -368,8 +368,7 @@ export const audit_metadata_schemas = Object.freeze({
 				'Id of the resulting role_grant row. Omitted when the grant failed (e.g. admin-grant-path denial).'
 		}),
 		scope_kind: meta(optional(nullable(string)), {
-			description:
-				'Kind tag paired with `scope_id` on a `role_grant_assign` row; null for a global grant.'
+			description: 'Kind tag paired with `scope_id`; null for a global grant. Absent on older rows.'
 		}),
 		scope_id: meta(optional(nullable(Uuid)), {
 			description: 'Scope of the granted role_grant; null for global role_grants.'
@@ -388,6 +387,9 @@ export const audit_metadata_schemas = Object.freeze({
 	role_grant_revoke: loose_object({
 		role: meta(string, { description: 'Role being revoked.' }),
 		role_grant_id: meta(Uuid, { description: 'Id of the revoked role_grant row.' }),
+		scope_kind: meta(optional(nullable(string)), {
+			description: 'Kind tag paired with `scope_id`; null for a global grant. Absent on older rows.'
+		}),
 		scope_id: meta(optional(nullable(Uuid)), {
 			description: 'Scope of the revoked role_grant; null for global role_grants.'
 		}),
@@ -705,6 +707,63 @@ export interface AuditLogInput<T extends string = AuditEventType> {
 		? (AuditMetadataMap[T] & Record<string, unknown>) | null
 		: Record<string, unknown> | null;
 }
+
+/**
+ * The grant a `role_grant_create` or `role_grant_revoke` row names, for
+ * `role_grant_audit_metadata`.
+ */
+export interface RoleGrantAuditGrant {
+	role: string;
+	/** Absent only on a `role_grant_create` failure, which made no row. */
+	role_grant_id?: Uuid;
+	/** Paired with `scope_id`: both `null` for a global grant. */
+	scope_kind: string | null;
+	scope_id: Uuid | null;
+}
+
+/**
+ * The metadata of a `role_grant_create` or `role_grant_revoke` row.
+ *
+ * Every such row carries the grant's `role`, its `role_grant_id` when it has
+ * one, and its scope as `scope_kind` and `scope_id` (both `null` for a global
+ * grant), so a reader of either event finds a scoped grant's kind beside its
+ * id; then the site's own fields from `extra` (`reason`, `cause_id`,
+ * `source_offer_id`, `self_service`), leaving out a `null` or `undefined`
+ * one, as the Rust twin leaves out a `null`. Twin of the Rust spine's
+ * `role_grant_audit_metadata`.
+ *
+ * @param grant - the grant the row names
+ * @param extra - the site's own fields
+ * @returns the row's metadata
+ */
+export const role_grant_audit_metadata = <
+	G extends RoleGrantAuditGrant,
+	E extends Record<string, unknown> = Record<never, never>
+>(
+	grant: G,
+	extra?: E
+): RoleGrantAuditMetadata<G> & E => {
+	const metadata: Record<string, unknown> = { role: grant.role };
+	if (grant.role_grant_id !== undefined) metadata.role_grant_id = grant.role_grant_id;
+	metadata.scope_kind = grant.scope_kind;
+	metadata.scope_id = grant.scope_id;
+	if (extra) {
+		for (const [key, value] of Object.entries(extra)) {
+			if (value !== null && value !== undefined) metadata[key] = value;
+		}
+	}
+	return metadata as RoleGrantAuditMetadata<G> & E;
+};
+
+/**
+ * What `role_grant_audit_metadata` returns for `G`: `role_grant_id` is
+ * required when `G` names one, so a `role_grant_revoke` row type-checks.
+ */
+export type RoleGrantAuditMetadata<G extends RoleGrantAuditGrant> = {
+	role: string;
+	scope_kind: string | null;
+	scope_id: Uuid | null;
+} & (G extends { role_grant_id: Uuid } ? { role_grant_id: Uuid } : { role_grant_id?: Uuid });
 
 /**
  * Configuration bundle for audit-log event types and metadata schemas.

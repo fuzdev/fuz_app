@@ -20,7 +20,11 @@ import {
 	ROLE_GRANT_OFFER_WITH_GRANTOR_SELECT
 } from './role_grant_offer_ddl.ts';
 import type { SupersededOffer } from './role_grant_offer_schema.ts';
-import { offer_pending_predicate, role_grant_active_sql } from './role_grant_sql.ts';
+import {
+	offer_pending_predicate,
+	role_grant_active_sql,
+	role_grant_live_sql
+} from './role_grant_sql.ts';
 
 /**
  * The full `role_grant` column set, named explicitly so a row read fails loud
@@ -266,6 +270,14 @@ export const query_role_grant_by_id = async (
 		[id]
 	);
 
+/** What `query_role_grant_find_active_role_for_actor` finds. */
+export interface ActiveRoleGrantForActor {
+	role: string;
+	scope_kind: string | null;
+	scope_id: Uuid | null;
+	account_id: Uuid;
+}
+
 /**
  * Look up the role and scope of an active role_grant (constrained to a
  * specific actor) plus the actor's `account_id`.
@@ -289,15 +301,15 @@ export const query_role_grant_by_id = async (
  * @param deps - query dependencies
  * @param role_grant_id - the role_grant id to look up
  * @param actor_id - the actor that must own the role_grant
- * @returns `{role, scope_id, account_id}` on a match, or `null`
+ * @returns `{role, scope_kind, scope_id, account_id}` on a match, or `null`
  */
 export const query_role_grant_find_active_role_for_actor = async (
 	deps: QueryDeps,
 	role_grant_id: string,
 	actor_id: string
-): Promise<{ role: string; scope_id: Uuid | null; account_id: Uuid } | null> => {
-	const row = await deps.db.query_one<{ role: string; scope_id: Uuid | null; account_id: Uuid }>(
-		`SELECT role_grant.role, role_grant.scope_id, actor.account_id
+): Promise<ActiveRoleGrantForActor | null> => {
+	const row = await deps.db.query_one<ActiveRoleGrantForActor>(
+		`SELECT role_grant.role, role_grant.scope_kind, role_grant.scope_id, actor.account_id
 		   FROM role_grant
 		   JOIN actor ON actor.id = role_grant.actor_id
 		  WHERE role_grant.id = $1 AND role_grant.actor_id = $2 AND role_grant.revoked_at IS NULL`,
@@ -444,11 +456,9 @@ export const query_account_has_active_global_role = async (
 			JOIN actor act ON act.id = rg.actor_id
 			JOIN account a ON a.id = act.account_id
 			WHERE a.id = $1
-			  AND a.deleted_at IS NULL
-			  AND act.deleted_at IS NULL
 			  AND rg.role = $2
 			  AND rg.scope_id IS NULL
-			  AND ${role_grant_active_sql('rg')}
+			  AND ${role_grant_live_sql('rg', 'act', 'a')}
 		 ) AS exists`,
 		[account_id, role]
 	);
@@ -574,11 +584,9 @@ export const query_actor_has_active_global_role = async (
 			JOIN actor act ON act.id = rg.actor_id
 			JOIN account a ON a.id = act.account_id
 			WHERE act.id = $1
-			  AND act.deleted_at IS NULL
-			  AND a.deleted_at IS NULL
 			  AND rg.role = $2
 			  AND rg.scope_id IS NULL
-			  AND ${role_grant_active_sql('rg')}
+			  AND ${role_grant_live_sql('rg', 'act', 'a')}
 		 ) AS exists`,
 		[actor_id, role]
 	);
@@ -664,11 +672,9 @@ export const query_count_active_accounts_with_global_role_locked = async (
 		 FROM account a
 		 JOIN actor act ON act.account_id = a.id
 		 JOIN role_grant rg ON rg.actor_id = act.id
-		 WHERE a.deleted_at IS NULL
-		   AND act.deleted_at IS NULL
-		   AND rg.role = $1
+		 WHERE rg.role = $1
 		   AND rg.scope_id IS NULL
-		   AND ${role_grant_active_sql('rg')}
+		   AND ${role_grant_live_sql('rg', 'act', 'a')}
 		 ORDER BY a.id, act.id, rg.id
 		 FOR NO KEY UPDATE`,
 		[role]
@@ -710,9 +716,7 @@ export const query_role_grant_find_account_id_for_role = async (
 		 JOIN account a ON a.id = act.account_id
 		 WHERE p.role = $1
 		   AND p.scope_id IS NULL
-		   AND a.deleted_at IS NULL
-		   AND act.deleted_at IS NULL
-		   AND ${role_grant_active_sql('p')}
+		   AND ${role_grant_live_sql('p', 'act', 'a')}
 		 ORDER BY a.id ASC
 		 LIMIT 1`,
 		[role]

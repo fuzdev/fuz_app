@@ -46,7 +46,7 @@ import {
 	query_account_lock_live_parties,
 	query_actor_by_id
 } from './account_queries.ts';
-import type { AuditLogEvent } from './audit_log_schema.ts';
+import { role_grant_audit_metadata, type AuditLogEvent } from './audit_log_schema.ts';
 import type { RequestActorContext } from './request_context.ts';
 import { is_builtin_role, ROLE_KEEPER } from './role_schema.ts';
 
@@ -1029,12 +1029,15 @@ export const query_accept_offer = async (
 		target_account_id: to_account_id,
 		target_actor_id: actor_id,
 		ip: ip ?? null,
-		metadata: {
-			role: offer.role,
-			role_grant_id: role_grant.id,
-			scope_id: offer.scope_id,
-			source_offer_id: offer.id
-		}
+		metadata: role_grant_audit_metadata(
+			{
+				role: offer.role,
+				role_grant_id: role_grant.id,
+				scope_kind: offer.scope_kind,
+				scope_id: offer.scope_id
+			},
+			{ source_offer_id: offer.id }
+		)
 	});
 	const supersede_events: Array<AuditLogEvent> = [];
 	for (const sibling of superseded) {
