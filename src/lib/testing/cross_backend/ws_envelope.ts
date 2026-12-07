@@ -15,6 +15,8 @@ import '../assert_dev_env.ts';
  * - **a batch array** — answers one `invalid_request` with `id: null`; batches
  *   are not supported on either transport
  * - **a notification** — a string method with no id answers no frame
+ * - **a binary frame** — answers no frame, even holding a valid request's
+ *   bytes: the protocol is text frames, and a binary one is heard and ignored
  * - **a stray response** — a `{id, result}` frame matching no server-initiated
  *   request answers no frame (it demuxes as a peer response and is dropped)
  * - **`cancel`** — the notification answers no frame: for an unknown id, for
@@ -69,8 +71,9 @@ export interface WsEnvelopeCrossTestOptions extends WsEndpointTarget {
 	readonly capabilities: BackendCapabilities;
 }
 
-/** One frame sent as-is: an object serialized by the client, or raw text. */
-type OutboundFrame = { readonly json: unknown } | { readonly text: string };
+/** One frame sent as-is: an object serialized by the client, raw text, or bytes. */
+type OutboundFrame =
+	{ readonly json: unknown } | { readonly text: string } | { readonly binary: Uint8Array };
 
 const frame_id = (frame: unknown): unknown =>
 	typeof frame === 'object' && frame !== null ? (frame as { id?: unknown }).id : undefined;
@@ -86,7 +89,11 @@ const frames_after = async (
 	const mark = ws.messages.length;
 	const probe_id = `probe-${mark}`;
 	for (const frame of frames) {
-		await ('text' in frame ? ws.send_text(frame.text) : ws.send(frame.json));
+		await ('text' in frame
+			? ws.send_text(frame.text)
+			: 'binary' in frame
+				? ws.send_binary(frame.binary)
+				: ws.send(frame.json));
 	}
 	await ws.send(create_jsonrpc_request(HEARTBEAT_METHOD, undefined, probe_id));
 	await ws.wait_for(is_response_for(probe_id), FRAME_TIMEOUT_MS);
@@ -126,6 +133,17 @@ const SILENT_FRAME_CASES: ReadonlyArray<{ name: string; frames: ReadonlyArray<Ou
 	{
 		name: 'a notification',
 		frames: [{ json: { jsonrpc: JSONRPC_VERSION, method: HEARTBEAT_METHOD } }]
+	},
+	{
+		// the bytes of a valid request: a binary frame is ignored, never parsed
+		name: 'a binary frame',
+		frames: [
+			{
+				binary: new TextEncoder().encode(
+					JSON.stringify(create_jsonrpc_request(HEARTBEAT_METHOD, undefined, 'binary'))
+				)
+			}
+		]
 	},
 	{
 		name: 'a stray response matching no server request',

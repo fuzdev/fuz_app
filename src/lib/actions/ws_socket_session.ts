@@ -859,7 +859,15 @@ export const create_ws_socket_events = (
 		// `parse_error` unparsed. Parsed before it is charged, as on the Rust
 		// spine: an overflow is answered on the request's id, which only
 		// classification reads; the tree built here is bounded by the token cap.
-		const text = String(data);
+		// A binary frame is heard (it reset the silence timer) and ignored,
+		// unanswered, as on the Rust spine: the protocol is text frames, and
+		// `String` of an `ArrayBuffer` would answer `parse_error` on one runtime
+		// and parse its bytes on another.
+		if (typeof data !== 'string') {
+			log.debug('ignored binary frame (expected text)');
+			return;
+		}
+		const text = data;
 		const charge = json_text_charge(text);
 		if (charge === null) {
 			log.debug('JSON past the token cap');

@@ -35,9 +35,9 @@ import { create_jsonrpc_request } from '../../http/jsonrpc_helpers.ts';
 import { heartbeat_action_spec } from '../../actions/heartbeat.ts';
 
 /**
- * A cross-process `WsClient` with one addition: `send_text` writes a frame
- * verbatim, for the cases a JSON-serializing `send` cannot express (a frame
- * that is not JSON at all).
+ * A cross-process `WsClient` with two additions for the cases a
+ * JSON-serializing `send` cannot express: `send_text` writes a text frame
+ * verbatim (a frame that is not JSON at all), and `send_binary` a binary one.
  */
 export interface WsTransportClient extends WsClient {
 	/**
@@ -46,6 +46,12 @@ export interface WsTransportClient extends WsClient {
 	 * @throws Error if called after the socket closed
 	 */
 	send_text: (text: string) => Promise<void>;
+	/**
+	 * Send `bytes` as one binary frame.
+	 *
+	 * @throws Error if called after the socket closed
+	 */
+	send_binary: (bytes: Uint8Array) => Promise<void>;
 }
 
 /**
@@ -242,6 +248,10 @@ export const create_ws_transport = async (
 		if (is_closed() || socket.readyState !== WebSocket.OPEN) throw new Error('send after close');
 		socket.send(text);
 	};
+	const send_binary_impl = async (bytes: Uint8Array): Promise<void> => {
+		if (is_closed() || socket.readyState !== WebSocket.OPEN) throw new Error('send after close');
+		socket.send(bytes);
+	};
 	const send_impl = (message: unknown): Promise<void> => send_text_impl(JSON.stringify(message));
 
 	return {
@@ -256,6 +266,7 @@ export const create_ws_transport = async (
 		},
 		send: send_impl,
 		send_text: send_text_impl,
+		send_binary: send_binary_impl,
 		async request<R = unknown>(
 			id: number | string,
 			method: string,
