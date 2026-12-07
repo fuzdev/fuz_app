@@ -28,10 +28,10 @@ import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import { create_describe_db } from '#lib/testing/describe_db.ts';
 import { define_route } from '#lib/http/route_spec.ts';
-import { route_ok } from '#lib/http/route_result.ts';
+import { route_fail, route_ok } from '#lib/http/route_result.ts';
 import { transaction_with_post_commit_rollback } from '#lib/http/pending_effects.ts';
 import { ActingActor, type Uuid } from '#lib/primitive_schemas.ts';
-import { ERROR_ROLE_REVOKED } from '#lib/http/error_schemas.ts';
+import { ERROR_ROLE_REVOKED, REST_ROLE_REVOKED } from '#lib/http/error_schemas.ts';
 import { role_revoked_refusal } from '#lib/auth/request_context.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { RequestEffectsContext } from '#lib/http/pending_effects.ts';
@@ -254,6 +254,48 @@ describe_pg('a REST mutation across a revoke of its role snapshot', (get_db) => 
 			}
 		});
 	}
+
+	test('an unbranded 403 role_revoked rolls back and records no refusal', async () => {
+		const db = get_db();
+		await db.query(`CREATE TABLE IF NOT EXISTS role_snapshot_probe (id serial PRIMARY KEY)`);
+		try {
+			const test_app = await create_test_app({
+				session_cookie_name,
+				create_route_specs: (ctx) => [
+					define_route({
+						method: 'POST',
+						path: PROBE_PATH,
+						auth: { account: 'required', actor: 'required', roles: [ROLE_ADMIN] },
+						description: "Write a probe row, then answer role_revoked without the refusal's brand",
+						input: object({ acting: ActingActor }),
+						output: object({ ok: boolean }),
+						errors: [REST_ROLE_REVOKED],
+						transaction: true,
+						handler: async (route) => {
+							await write_probe(ctx, route);
+							return route_fail(REST_ROLE_REVOKED);
+						}
+					})
+				],
+				db
+			});
+			const admin = await test_app.create_account({
+				username: 'snapshot_unbranded',
+				roles: [ROLE_ADMIN]
+			});
+			const res = await test_app.app.request(PROBE_PATH, {
+				method: 'POST',
+				headers: { ...admin.create_session_headers(), 'content-type': 'application/json' },
+				body: '{}'
+			});
+			assert.strictEqual(res.status, 403);
+			assert.deepStrictEqual(await res.json(), { error: ERROR_ROLE_REVOKED });
+			// read by brand, never by the reason: no `role_snapshot_refused` row
+			assert.deepStrictEqual(await audit_rows(db), [], 'the write rolled back, nothing recorded');
+		} finally {
+			await db.query(`DROP TABLE IF EXISTS role_snapshot_probe`);
+		}
+	});
 
 	test('of two transactions a handler opens, a refusal of the second leaves the first and one refusal row', async () => {
 		const db = get_db();

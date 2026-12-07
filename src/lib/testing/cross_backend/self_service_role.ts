@@ -9,6 +9,9 @@ import '../assert_dev_env.ts';
  * surface (`create_spine_surface_spec`), as it does `actor_lookup`. The suite
  * holds the twins to one answer, one audit row and one rule:
  *
+ * - **eligibility** — a registered role outside the eligible list
+ *   (`SPINE_PARTICIPANT_ROLE`) is 403 `role_not_self_service_eligible`, `role
+ *   not eligible for self-service`, and grants nothing;
  * - **an admin's revoke sticks** — after the keeper's `role_grant_revoke` of
  *   the account's self-enabled `SPINE_SELF_SERVICE_ROLE`, the enable is 403
  *   `role_self_service_revoked`, `role was revoked by an admin`, with a
@@ -34,7 +37,10 @@ import '../assert_dev_env.ts';
 import { describe, test, assert } from 'vitest';
 
 import { ROLE_GRANT_REVOKED_WITH_REASON } from '../../auth/role_schema.ts';
-import { ERROR_ROLE_SELF_SERVICE_REVOKED } from '../../auth/self_service_role_action_specs.ts';
+import {
+	ERROR_ROLE_NOT_SELF_SERVICE_ELIGIBLE,
+	ERROR_ROLE_SELF_SERVICE_REVOKED
+} from '../../auth/self_service_role_action_specs.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
 import type { TestAccount } from '../test_app.ts';
 import { assert_audit_metadata_fields, list_audit_events } from './audit_cross_helpers.ts';
@@ -101,6 +107,27 @@ export const describe_self_service_role_cross_tests = (
 	};
 
 	describe('self_service_role_set parity', () => {
+		test('a registered role outside the eligible list is refused, and nothing is granted', async () => {
+			const fixture = await setup_test();
+			const account = await fixture.create_account({ username: 'ss_ineligible' });
+
+			const res = await call(fixture, account.create_session_headers(), 'self_service_role_set', {
+				role: SPINE_PARTICIPANT_ROLE,
+				enabled: true
+			});
+			assert.strictEqual(res.status, 403);
+			assert.strictEqual(res.error?.code, JSONRPC_ERROR_CODES.forbidden);
+			assert.strictEqual(res.error?.message, 'role not eligible for self-service');
+			assert.strictEqual(error_reason(res), ERROR_ROLE_NOT_SELF_SERVICE_ELIGIBLE);
+
+			const created = await list_audit_events(
+				fixture,
+				{ event_type: 'role_grant_create', outcome: 'success', account_id: account.account.id },
+				rpc_path
+			);
+			assert.strictEqual(created.length, 0, 'no grant written');
+		});
+
 		test("an admin's revoke sticks: the enable is refused and audited", async () => {
 			const fixture = await setup_test();
 			const account = await fixture.create_account({ username: 'ss_sticks_refused' });

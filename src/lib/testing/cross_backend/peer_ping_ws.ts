@@ -65,6 +65,7 @@ const PEER_PING_METHOD = 'peer/ping';
 /** Stable `data.reason` discriminators — the cross-impl wire contract. */
 const REASON_PEER_TIMEOUT = 'peer_timeout';
 const REASON_PEER_PING_INVALID_REPLY = 'peer_ping_invalid_reply';
+const REASON_PEER_PING_NONCE_MISMATCH = 'peer_ping_nonce_mismatch';
 const REASON_PEER_NO_TRANSPORT = 'peer_no_transport';
 
 /**
@@ -186,6 +187,28 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 					const frame = await ping_raw(ws, 3, { nonce: 1, timeout_ms: 2000 });
 					assert.ok('error' in frame, 'a malformed reply must error, not return garbage');
 					assert.strictEqual(error_reason(frame), REASON_PEER_PING_INVALID_REPLY);
+				} finally {
+					await ws.close();
+				}
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['peer_request']),
+			'a reply echoing another nonce is refused as a mismatch',
+			async () => {
+				const fixture = await setup_test();
+				// a well-shaped reply whose nonce isn't the one issued
+				const ws = await open_ws(fixture, (request) => ({
+					result: {
+						nonce: ((request.params as { nonce?: number } | undefined)?.nonce ?? 0) + 1,
+						protocol_version: 1
+					}
+				}));
+				try {
+					const frame = await ping_raw(ws, 4, { nonce: 1, timeout_ms: 2000 });
+					assert.ok('error' in frame, 'a mismatched echo must error, not succeed');
+					assert.strictEqual(error_reason(frame), REASON_PEER_PING_NONCE_MISMATCH);
 				} finally {
 					await ws.close();
 				}
