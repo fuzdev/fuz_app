@@ -62,6 +62,15 @@ the code.
 - `assert_row.ts` — `assert_row(row, context)` for INSERT … RETURNING.
 - `pg_error.ts` — `pg_error_code` (SQLSTATE extractor for `pg`/PGlite/pglet errors), `is_pg_unique_violation` (Postgres `23505`).
 - `sql_identifier.ts` — `assert_valid_sql_identifier`.
+- `list_page.ts` — the keyset page shape every growing list converts to:
+  `{limit?, cursor?}` → `{items, next_cursor}` (`list_page_output`,
+  `ListPageCursor`), newest first with the id breaking ties, the
+  server-minted `v1.<micros>.<id>` cursor, and the SQL pieces
+  (`list_page_micros_sql`, `list_page_order_sql`, `list_page_after_sql` —
+  the row-value comparison spelled out, which pglet lacks — and
+  `to_list_page`). Twin of `fuz_db::list_page`. The list-paging census
+  (`testing/cross_backend/list_paging_census.ts`) records which lists page
+  how.
 - `sql_columns.ts` — `columns_sql` / `qualify_columns` / `omit_columns`,
   the derivation helpers every `*_COLUMNS` projection const's variants
   (alias-qualified JOIN reads, the client-safe `minus token_hash` listing)
@@ -242,12 +251,16 @@ records who holds them. Optional — minimal consumers never migrate it.
 - **`fact_queries.ts`** — mechanical `query_put_fact` (idempotent `ON CONFLICT
 DO NOTHING`), `_put_fact_refs`, `_get_fact` / `_get_fact_meta` / `_has_fact`
   / `_get_fact_refs`, `_delete_fact` (returns `{size, external_url}` for
-  external unlink), and the cell-coupled orphan queries `query_orphan_facts_list`
-  / `_select_for_delete` (a fact is orphan when no active `cell.refs` names it;
-  the `older_than` cutoff keeps a fact whose `created_at` or any
-  `fact_holder.created_at` is within the window, so a deduplicated re-upload
-  survives any sweep whose window covers it). No action or sweep runs them
-  yet.
+  external unlink; it locks and checks nothing), `query_fact_lock_key_share`
+  (cell ref admission's lock), and the cell-coupled orphan queries
+  `query_orphan_facts_list` / `query_orphan_facts_delete` (a fact is orphan
+  when no active `cell.refs` names it; the `older_than` cutoff keeps a fact
+  whose `created_at` or any `fact_holder.created_at` is within the window, so
+  a deduplicated re-upload survives any sweep whose window covers it). The
+  sweep locks its candidates `FOR UPDATE SKIP LOCKED`, then the holders'
+  accounts `FOR KEY SHARE`, then rechecks and deletes, so it meets a cell
+  write's admission lock on the fact row (the function's TSDoc). No action
+  runs it yet; visiones' Rust admin verb runs the twin.
 - **`fact_holder_queries.ts`** — `FACT_HOLDER_COLUMNS`, `query_put_fact_holder`
   (idempotent upsert — a repeat put refreshes the row's `created_at` to the
   most recent put), and the admission reads `query_fact_holder_table_exists` /

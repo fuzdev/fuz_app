@@ -1,0 +1,180 @@
+import '../assert_dev_env.ts';
+
+/**
+ * The list-paging census — every list method a backend mounts declares how it
+ * pages, so an unbounded list can't land silently.
+ *
+ * A list method is one whose name ends in `_list` (`LIST_PAGING_CENSUS_SUFFIX`).
+ * Each is named in a paging table with its shape (`ListPagingShape`):
+ *
+ * - `cursor` — the keyset page shape (`db/list_page.ts`): `{limit?, cursor?}`
+ *   to `{items, next_cursor}`, newest first. The one shape a growing list
+ *   converts to.
+ * - `offset` — `limit` / `offset`, to convert: a row inserted or deleted
+ *   between fetches shifts the next page, and an offset costs its depth.
+ * - `natural_key` — a keyset on the list's own monotonic key (an audit `seq`,
+ *   an item `position`).
+ * - `capped` — the newest N rows, the older ones unreachable; to convert.
+ * - `unbounded` — every row at once, uncapped; to convert.
+ * - `bounded` — bounded by construction (a per-account cap enforced at every
+ *   write), so it needs no page.
+ *
+ * Every shape but `cursor` says why in its reason. A consumer passes only its
+ * own table; the spine's (`SPINE_LIST_PAGING`) is inherited. As in the rate
+ * census, an inherited entry naming a method the consumer doesn't mount is not
+ * stale, and a consumer entry repeating one is refused, so each entry has one
+ * owner. A `_testing_*` method is out of scope.
+ *
+ * Runs over method names, so a manifest, a spec list, or a registry serves.
+ * The Rust spine (`fuz_testing::list_paging_census`) runs the same rule with
+ * an identical spine table; the lines are byte-identical, in the same order.
+ *
+ * @module
+ */
+
+import { has_reason } from './rate_limit_census.ts';
+
+/** How a list method pages — see the module doc. */
+export type ListPagingShape =
+	'cursor' | 'offset' | 'natural_key' | 'capped' | 'unbounded' | 'bounded';
+
+/** A list method's paging entry: its shape, and why, for every shape but `cursor`. */
+export interface ListPagingEntry {
+	readonly shape: ListPagingShape;
+	readonly reason?: string;
+}
+
+/** The name suffix that makes a method a list method. */
+export const LIST_PAGING_CENSUS_SUFFIX = '_list';
+
+/** The method-name prefix of the testing backdoors, which the census skips. */
+export const LIST_PAGING_CENSUS_SKIPPED_PREFIX = '_testing_';
+
+/**
+ * The spine's own list methods and how each pages. The Rust spine keeps an
+ * identical table.
+ */
+export const SPINE_LIST_PAGING: Readonly<Record<string, ListPagingEntry>> = {
+	account_session_list: {
+		shape: 'bounded',
+		reason: "an account's live sessions, capped at DEFAULT_MAX_SESSIONS at every session creation"
+	},
+	account_token_list: {
+		shape: 'bounded',
+		reason: "an account's API tokens, capped at DEFAULT_MAX_TOKENS at every mint"
+	},
+	admin_account_list: { shape: 'offset', reason: 'limit and offset over every account' },
+	admin_session_list: {
+		shape: 'capped',
+		reason: 'the newest ADMIN_SESSION_LIST_LIMIT live sessions'
+	},
+	audit_log_list: {
+		shape: 'offset',
+		reason: 'limit and offset, with since_seq gap-fill for the audit stream'
+	},
+	cell_audit_list: { shape: 'natural_key', reason: 'a keyset on the event seq (seq_before)' },
+	cell_field_list: { shape: 'natural_key', reason: 'a keyset on the field name (name_after)' },
+	cell_grant_list: { shape: 'unbounded', reason: 'every grant on one cell' },
+	cell_item_list: {
+		shape: 'natural_key',
+		reason: 'a keyset on the item position (position_after)'
+	},
+	cell_list: { shape: 'offset', reason: 'limit and offset in a caller-chosen order' },
+	cell_proposal_list: { shape: 'offset', reason: 'limit and offset over a cell or root' },
+	cell_review_list: { shape: 'offset', reason: "limit and offset over a cell's decisions" },
+	invite_list: { shape: 'capped', reason: 'the newest ADMIN_INVITE_LIST_LIMIT invites' },
+	role_grant_offer_list: {
+		shape: 'unbounded',
+		reason: "an account's pending offers, each expiring, none capped"
+	}
+};
+
+/** Options for `check_list_paging_census`. */
+export interface ListPagingCensusOptions {
+	/** The backend's own entries; `{}` declares none. */
+	readonly table: Readonly<Record<string, ListPagingEntry>>;
+	/**
+	 * Entries the backend inherits, held loosely: an entry whose method isn't
+	 * mounted is not stale. Default `SPINE_LIST_PAGING`.
+	 */
+	readonly inherited?: Readonly<Record<string, ListPagingEntry>>;
+}
+
+/**
+ * Whether a method is a list method the census covers.
+ *
+ * @param method - a mounted method's name
+ */
+export const list_paging_census_covers = (method: string): boolean =>
+	method.endsWith(LIST_PAGING_CENSUS_SUFFIX) &&
+	!method.startsWith(LIST_PAGING_CENSUS_SKIPPED_PREFIX);
+
+/**
+ * The census's pure half — one line per problem, every problem listed: the
+ * table's own (a shape other than `cursor` without a reason, an own entry
+ * repeating an inherited one), then each mounted list method with no entry,
+ * then each stale own entry (no such method mounted, or not a list method).
+ * Lines within each group are in method order.
+ *
+ * @param methods - the backend's mounted method names
+ * @param options - its paging table
+ * @returns one line per problem, `[]` when the census passes
+ */
+export const check_list_paging_census = (
+	methods: ReadonlyArray<string>,
+	options: ListPagingCensusOptions
+): Array<string> => {
+	const { table, inherited = SPINE_LIST_PAGING } = options;
+	const mounted = new Set(methods);
+	const problems: Array<string> = [];
+	const sorted = (record: Readonly<Record<string, ListPagingEntry>>): Array<string> =>
+		Object.keys(record).sort();
+	for (const method of sorted(inherited)) {
+		const entry = inherited[method]!;
+		if (entry.shape !== 'cursor' && !has_reason(entry.reason)) {
+			problems.push(`inherited paging entry without a reason: ${method} (${entry.shape})`);
+		}
+	}
+	for (const method of sorted(table)) {
+		const entry = table[method]!;
+		if (entry.shape !== 'cursor' && !has_reason(entry.reason)) {
+			problems.push(`paging entry without a reason: ${method} (${entry.shape})`);
+		}
+		if (Object.hasOwn(inherited, method)) {
+			problems.push(
+				`paging entry already inherited: ${method} — the spine's table declares it, pass only your own`
+			);
+		}
+	}
+	for (const method of [...mounted].filter(list_paging_census_covers).sort()) {
+		if (Object.hasOwn(table, method) || Object.hasOwn(inherited, method)) continue;
+		problems.push(
+			`list without a paging entry: ${method} — page it with the cursor shape, or name its shape and reason`
+		);
+	}
+	for (const method of sorted(table)) {
+		if (!mounted.has(method)) {
+			problems.push(`stale paging entry: ${method} — no such method is mounted`);
+		} else if (!list_paging_census_covers(method)) {
+			problems.push(`stale paging entry: ${method} — not a list method`);
+		}
+	}
+	return problems;
+};
+
+/**
+ * Throw listing every problem of the list-paging census — see the module doc.
+ *
+ * @param methods - the backend's mounted method names
+ * @param options - its paging table
+ * @throws Error - naming every undeclared list and every stale or reasonless entry
+ */
+export const assert_list_paging_census = (
+	methods: ReadonlyArray<string>,
+	options: ListPagingCensusOptions
+): void => {
+	const problems = check_list_paging_census(methods, options);
+	if (problems.length > 0) {
+		throw new Error(`list paging census failed:\n  ${problems.join('\n  ')}`);
+	}
+};

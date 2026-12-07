@@ -1,0 +1,8 @@
+---
+'@fuzdev/fuz_app': minor
+---
+
+feat: the keyset list-page shape and the list-paging census
+
+- `db/list_page.ts`: the `{limit?, cursor?}` → `{items, next_cursor}` page shape (`list_page_output`, `ListPageCursor`), the server-minted `v1.<micros>.<id>` cursor (`encode_list_page_cursor`, `parse_list_page_cursor`), and the SQL a paged query builds from (`list_page_micros_sql`, `list_page_order_sql`, `list_page_after_sql`, `to_list_page`), newest first with the id breaking ties. Twin of the Rust `fuz_db::list_page`
+- `testing/cross_backend/list_paging_census.ts`: every `*_list` method a backend mounts is named in a paging table with its shape (`cursor`, `offset`, `natural_key`, `capped`, `unbounded`, `bounded`) and, but for `cursor`, a reason; `SPINE_LIST_PAGING` is the spine's, inherited by consumers. Twin of `fuz_testing::list_paging_census`
