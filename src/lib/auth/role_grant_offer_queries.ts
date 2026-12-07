@@ -594,7 +594,7 @@ export const query_role_grant_offer_list = async (
 		 WHERE to_account_id = $1
 		   AND ${offer_pending_predicate('')}
 		   AND expires_at > NOW()
-		 ORDER BY role_grant_offer.expires_at ASC`,
+		 ORDER BY role_grant_offer.expires_at ASC, role_grant_offer.id ASC`,
 		[to_account_id]
 	);
 };
@@ -614,7 +614,7 @@ export const query_role_grant_offer_history_for_account = async (
 		`SELECT ${qualify_columns(ROLE_GRANT_OFFER_COLUMNS, 'o', role_grant_offer_expr('o'))} FROM role_grant_offer o
 		 LEFT JOIN actor a ON a.id = o.from_actor_id
 		 WHERE o.to_account_id = $1 OR a.account_id = $1
-		 ORDER BY o.created_at DESC
+		 ORDER BY o.created_at DESC, o.id DESC
 		 LIMIT $2 OFFSET $3`,
 		[account_id, limit, offset]
 	);

@@ -616,7 +616,7 @@ export const query_cell_set_policy = async (
 };
 
 /**
- * List active cells with the given `kind`, newest first. Uses the
+ * List active cells with the given `kind`, newest first (ties by `id`). Uses the
  * `idx_cell_kind` index (`cell.kind = ?`).
  *
  * @param deps - query deps
@@ -634,7 +634,7 @@ export const query_cell_list_by_kind = async (
 		 FROM cell
 		 WHERE kind = $1
 		   AND deleted_at IS NULL
-		 ORDER BY cell.created_at DESC
+		 ORDER BY cell.created_at DESC, cell.id DESC
 		 LIMIT $2 OFFSET $3`,
 		[kind, options?.limit ?? null, options?.offset ?? 0]
 	);
@@ -700,7 +700,7 @@ export const query_cell_list_by_kind = async (
  *
  * @param deps - query deps
  * @param params - filter + visibility + ordering + pagination
- * @returns matching rows, ordered per `order_by` / `order_direction`
+ * @returns matching rows, ordered per `order_by` / `order_direction`, then by `id` the same way, so a page boundary between equal timestamps is stable
  */
 export const query_cell_list = async (
 	deps: QueryDeps,
@@ -789,7 +789,7 @@ const build_general_sql = (order_column: string, order_direction: string): strin
 	           ))
 	       ))
 	   )
-	 ORDER BY c.${order_column} ${order_direction} NULLS LAST
+	 ORDER BY c.${order_column} ${order_direction} NULLS LAST, c.id ${order_direction}
 	 LIMIT $10 OFFSET $11`;
 
 /**
@@ -840,7 +840,7 @@ const build_shared_with_sql = (order_column: string, order_direction: string): s
 	   -- grant footprint.
 	   AND $6::bool IS NOT NULL
 	   AND $16::text[] IS NOT NULL
-	 ORDER BY c.${order_column} ${order_direction} NULLS LAST
+	 ORDER BY c.${order_column} ${order_direction} NULLS LAST, c.id ${order_direction}
 	 LIMIT $10 OFFSET $11`;
 
 /** Parameters for `query_cell_list`. All filter dimensions are optional. */
