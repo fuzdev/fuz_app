@@ -30,7 +30,7 @@ const make_rpc = (overrides: Partial<AdminAccountsRpc> = {}): AdminAccountsRpc =
 	delete_account: vi.fn().mockResolvedValue({ ok: true, deleted: true }),
 	undelete_account: vi.fn().mockResolvedValue({ ok: true, undeleted: true }),
 	clear_lockout: vi.fn().mockResolvedValue({ ok: true }),
-	list_sessions: vi.fn().mockResolvedValue({ sessions: [] }),
+	list_sessions: vi.fn().mockResolvedValue({ items: [], next_cursor: null }),
 	create_role_grant: vi.fn().mockResolvedValue({ offer: make_offer() }),
 	revoke_role_grant: vi.fn().mockResolvedValue({ ok: true, revoked: true }),
 	retract_offer: vi.fn().mockResolvedValue({ offer: make_offer() }),
@@ -39,10 +39,36 @@ const make_rpc = (overrides: Partial<AdminAccountsRpc> = {}): AdminAccountsRpc =
 	...overrides
 });
 
+const CURSOR_A = `v1.2.${'a'.repeat(64)}`;
+
+describe('AdminSessionsState.fetch_more', () => {
+	test('appends the next page and follows its cursor to the last', async () => {
+		const list_sessions = vi
+			.fn()
+			.mockResolvedValueOnce({ items: [make_session({ id: 'sess-a' })], next_cursor: CURSOR_A })
+			.mockResolvedValueOnce({ items: [make_session({ id: 'sess-b' })], next_cursor: null });
+		const rpc = make_rpc({ list_sessions });
+		const state = new AdminSessionsState({ get_rpc: () => rpc });
+
+		await state.fetch();
+		assert.isTrue(state.has_more);
+		await state.fetch_more();
+
+		assert.deepStrictEqual(list_sessions.mock.calls, [[], [{ cursor: CURSOR_A }]]);
+		assert.deepStrictEqual(
+			state.sessions.map((s) => s.id),
+			['sess-a', 'sess-b']
+		);
+		assert.isFalse(state.has_more);
+	});
+});
+
 describe('AdminSessionsState.fetch', () => {
 	test('populates sessions on success', async () => {
 		const sessions = [make_session({ id: 'sess-a' })];
-		const rpc = make_rpc({ list_sessions: vi.fn().mockResolvedValueOnce({ sessions }) });
+		const rpc = make_rpc({
+			list_sessions: vi.fn().mockResolvedValueOnce({ items: sessions, next_cursor: null })
+		});
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
 
 		await state.fetch();
@@ -67,7 +93,9 @@ describe('AdminSessionsState.fetch', () => {
 			make_session({ id: 'b' }),
 			make_session({ id: 'c' })
 		];
-		const rpc = make_rpc({ list_sessions: vi.fn().mockResolvedValueOnce({ sessions }) });
+		const rpc = make_rpc({
+			list_sessions: vi.fn().mockResolvedValueOnce({ items: sessions, next_cursor: null })
+		});
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
 
 		await state.fetch();
@@ -90,15 +118,28 @@ describe('AdminSessionsState.fetch', () => {
 });
 
 describe('AdminSessionsState.submit_revoke_sessions', () => {
-	test('calls rpc.session_revoke_all with {account_id} and refetches', async () => {
-		const rpc = make_rpc();
+	test("calls rpc.session_revoke_all with {account_id} and drops the account's rows", async () => {
+		const other = 'acct-2' as Uuid;
+		const sessions = [
+			make_session({ id: 'a', account_id: acct_1 }),
+			make_session({ id: 'b', account_id: other })
+		];
+		const rpc = make_rpc({
+			list_sessions: vi.fn().mockResolvedValueOnce({ items: sessions, next_cursor: CURSOR_A })
+		});
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
+		await state.fetch();
 
 		await state.submit_revoke_sessions(acct_1);
 
 		assert.deepStrictEqual((rpc.session_revoke_all as ReturnType<typeof vi.fn>).mock.calls[0]![0], {
 			account_id: acct_1
 		});
+		assert.deepStrictEqual(
+			state.sessions.map((s) => s.id),
+			['b']
+		);
+		assert.strictEqual(state.next_cursor, CURSOR_A, 'the loaded pages stay');
 		assert.strictEqual((rpc.list_sessions as ReturnType<typeof vi.fn>).mock.calls.length, 1);
 		assert.strictEqual(state.revoke_sessions.error(acct_1), null);
 	});

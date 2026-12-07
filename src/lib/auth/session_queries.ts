@@ -12,6 +12,15 @@ import { hash_blake3 } from '@fuzdev/fuz_util/hash_blake3.ts';
 import { generate_random_base64url } from '../crypto.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
 import { columns_sql, iso8601_timestamp_expr, qualify_columns } from '../db/sql_columns.ts';
+import {
+	list_page_after_sql,
+	list_page_micros_sql,
+	list_page_order_sql,
+	to_list_page,
+	type ListPage,
+	type ListPagePosition,
+	type ListPageRow
+} from '../db/list_page.ts';
 import type { AuthSession, SessionId } from './account_schema.ts';
 import { EXPIRES_IN_MS_SQL } from './credential_deadline.ts';
 
@@ -374,33 +383,34 @@ export const query_session_enforce_limit = async (
 };
 
 /**
- * The most sessions `admin_session_list` returns, newest first. Twin of the
- * Rust `ADMIN_SESSION_LIST_LIMIT`.
- */
-export const ADMIN_SESSION_LIST_LIMIT = 200;
-
-/**
- * List all active sessions across all accounts with usernames.
+ * A page of the active sessions across all accounts, usernames joined in,
+ * newest first (`db/list_page.ts`, the id a session's token digest).
  *
- * Ordered by `created_at DESC` (newest session first), matching the
- * per-account listing.
+ * Only live sessions are listed: the `expires_at` filter stays in the
+ * `WHERE` beside the page predicate, so a cursor names a position only.
+ * Twin of the Rust `query_session_list_all_active`.
  *
  * @param deps - query dependencies
- * @param limit - maximum entries to return
- * @returns active sessions joined with account usernames, newest first
+ * @param limit - the most sessions the page holds
+ * @param after - the position to read after, `null` for the first page
+ * @returns a page of active sessions joined with account usernames
  */
 export const query_session_list_all_active = async (
 	deps: QueryDeps,
-	limit = ADMIN_SESSION_LIST_LIMIT
-): Promise<Array<AuthSession & { username: string }>> => {
-	return deps.db.query<AuthSession & { username: string }>(
-		`SELECT ${qualify_columns(AUTH_SESSION_COLUMNS, 's', auth_session_expr('s'))}, a.username
+	limit: number,
+	after: ListPagePosition | null
+): Promise<ListPage<AuthSession & { username: string }>> => {
+	const rows = await deps.db.query<AuthSession & { username: string } & ListPageRow>(
+		`SELECT ${qualify_columns(AUTH_SESSION_COLUMNS, 's', auth_session_expr('s'))}, a.username,
+			${list_page_micros_sql('s')} AS page_micros
 		 FROM auth_session s
 		 JOIN account a ON a.id = s.account_id
-		 WHERE s.expires_at > NOW()
-		 ORDER BY s.created_at DESC, s.id DESC LIMIT $1`,
-		[limit]
+		 WHERE s.expires_at > NOW()${after ? ` AND ${list_page_after_sql('s', 2, 3, 'hash')}` : ''}
+		 ORDER BY ${list_page_order_sql('s')}
+		 LIMIT $1`,
+		after ? [limit + 1, after.micros, after.id] : [limit + 1]
 	);
+	return to_list_page(rows, limit, ({ page_micros: _, ...session }) => session);
 };
 
 /**

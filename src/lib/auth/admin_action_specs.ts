@@ -50,8 +50,10 @@ import {
 	RoleGrantHistoryEventJson
 } from './audit_log_schema.ts';
 import { InviteJson, InviteWithUsernamesJson } from './invite_schema.ts';
+import { list_page_output, ListPageCursor, ListPageHashCursor } from '../db/list_page.ts';
 import { AppSettingsWithUsernameJson } from './app_settings_schema.ts';
 import {
+	ERROR_CURSOR_INVALID,
 	ERROR_LIMIT_INVALID,
 	ERROR_OFFSET_INVALID,
 	ERROR_OUTCOME_INVALID,
@@ -65,6 +67,16 @@ export const AUDIT_LOG_LIST_LIMIT_MAX = 200;
 export const ADMIN_ACCOUNT_LIST_DEFAULT_LIMIT = 50;
 /** Max `admin_account_list` page size. */
 export const ADMIN_ACCOUNT_LIST_LIMIT_MAX = 200;
+
+/** Default `invite_list` page size. */
+export const INVITE_LIST_LIMIT_DEFAULT = 50;
+/** Max `invite_list` page size. */
+export const INVITE_LIST_LIMIT_MAX = 200;
+
+/** Default `admin_session_list` page size. */
+export const ADMIN_SESSION_LIST_LIMIT_DEFAULT = 50;
+/** Max `admin_session_list` page size. */
+export const ADMIN_SESSION_LIST_LIMIT_MAX = 200;
 
 /** The message `invite_create` fails with when it is given neither `email` nor `username`. */
 export const INVITE_TARGET_REQUIRED_MESSAGE = 'at least one of email or username is required';
@@ -89,6 +101,28 @@ const page_limit = (max: number, description: string) =>
 const SafeCount = optional(
 	nullable(pipe(number, integer, min_value(0), max_value(Number.MAX_SAFE_INTEGER)))
 );
+
+/**
+ * `invite_list`'s keyset `cursor` (`db/list_page.ts`), absent or `null` for
+ * the first page, with the reason every refusal of it carries.
+ */
+const InviteListCursor = meta(optional(nullable(ListPageCursor)), {
+	description: "The previous page's `next_cursor`; absent or null for the first page.",
+	invalid_reason: ERROR_CURSOR_INVALID
+});
+
+/**
+ * `admin_session_list`'s keyset `cursor`, as `InviteListCursor` over a
+ * session's digest id, which the id-access census reads as a hash id field:
+ * it names any session, since only an admin reaches the list (`admin`, gated
+ * by the method's role). A UUID cursor is no id field to the census (a
+ * `regex`, not a `uuid`), so the invite list's declares nothing.
+ */
+const AdminSessionListCursor = meta(optional(nullable(ListPageHashCursor)), {
+	description: "The previous page's `next_cursor`; absent or null for the first page.",
+	invalid_reason: ERROR_CURSOR_INVALID,
+	id_access: { kind: 'admin', gate: 'role' }
+});
 
 /** A page's `offset`, with the reason every refusal of it carries. */
 const PageOffset = meta(SafeCount, {
@@ -130,16 +164,27 @@ export type AdminAccountListOutput = Infer<typeof AdminAccountListOutput>;
  * Input for `admin_session_list`, a `@fuzdev/fuz_schema` schema. An omitted
  * input reads as a fresh `{}`.
  */
-export const AdminSessionListInput = with_default_fn(object({ acting: ActingActor }), () => ({}));
+export const AdminSessionListInput = with_default_fn(
+	object({
+		acting: ActingActor,
+		limit: page_limit(
+			ADMIN_SESSION_LIST_LIMIT_MAX,
+			`Max sessions to return (default ${ADMIN_SESSION_LIST_LIMIT_DEFAULT}, max ${
+				ADMIN_SESSION_LIST_LIMIT_MAX
+			}).`
+		),
+		cursor: AdminSessionListCursor
+	}),
+	() => ({})
+);
 export type AdminSessionListInput = Infer<typeof AdminSessionListInput>;
 
 /**
- * Output for `admin_session_list`, a `@fuzdev/fuz_schema` schema.
- * Cross-account listing; fan-out already scoped by role auth.
+ * Output for `admin_session_list`, a `@fuzdev/fuz_schema` schema: a keyset
+ * page of the live sessions, newest first. Cross-account listing; fan-out
+ * already scoped by role auth.
  */
-export const AdminSessionListOutput = object({
-	sessions: array(AdminSessionJson)
-});
+export const AdminSessionListOutput = list_page_output(AdminSessionJson, ListPageHashCursor);
 export type AdminSessionListOutput = Infer<typeof AdminSessionListOutput>;
 
 /** Input for `admin_session_revoke_all`, a `@fuzdev/fuz_schema` schema. */
@@ -270,16 +315,24 @@ export type InviteCreateOutput = Infer<typeof InviteCreateOutput>;
  * Input for `invite_list`, a `@fuzdev/fuz_schema` schema. An omitted input
  * reads as a fresh `{}`.
  */
-export const InviteListInput = with_default_fn(object({ acting: ActingActor }), () => ({}));
+export const InviteListInput = with_default_fn(
+	object({
+		acting: ActingActor,
+		limit: page_limit(
+			INVITE_LIST_LIMIT_MAX,
+			`Max invites to return (default ${INVITE_LIST_LIMIT_DEFAULT}, max ${INVITE_LIST_LIMIT_MAX}).`
+		),
+		cursor: InviteListCursor
+	}),
+	() => ({})
+);
 export type InviteListInput = Infer<typeof InviteListInput>;
 
 /**
- * Output for `invite_list`, a `@fuzdev/fuz_schema` schema. Uses the enriched
- * row including creator/claimer usernames.
+ * Output for `invite_list`, a `@fuzdev/fuz_schema` schema: a keyset page of
+ * the enriched rows, creator/claimer usernames included, newest first.
  */
-export const InviteListOutput = object({
-	invites: array(InviteWithUsernamesJson)
-});
+export const InviteListOutput = list_page_output(InviteWithUsernamesJson, ListPageCursor);
 export type InviteListOutput = Infer<typeof InviteListOutput>;
 
 /** Input for `invite_delete`, a `@fuzdev/fuz_schema` schema. */
@@ -471,8 +524,8 @@ export const admin_account_list_action_spec = {
 
 /**
  * `rate_limit: 'account'` bounds cross-account scraping of every active
- * `auth_session` row — no pagination, but the read is unbounded across
- * accounts and reveals one row per live cookie globally.
+ * `auth_session` row — paged, but a walk reaches every account and reveals
+ * one row per live cookie globally.
  */
 export const admin_session_list_action_spec = {
 	method: 'admin_session_list',

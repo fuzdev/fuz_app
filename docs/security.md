@@ -2729,7 +2729,7 @@ Instrumented event types:
 Admin read surface: `audit_log_list` RPC action (filterable by event type,
 outcome, account, or gap-fill cursor), `audit_log_role_grant_history` RPC
 action, `admin_session_list` RPC action (all active sessions with
-usernames), and the optional `GET /audit/stream` SSE endpoint for
+usernames, paged by keyset cursor), and the optional `GET /audit/stream` SSE endpoint for
 realtime feeds.
 
 ## Row Locks

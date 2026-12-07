@@ -195,7 +195,14 @@ const samples: ReadonlyArray<[string, AnySchema, ReadonlyArray<unknown>]> = [
 			{ accounts: [], grantable_roles: [] }
 		]
 	],
-	['AdminSessionListOutput', AdminSessionListOutput, [{ sessions: [ADMIN_SESSION] }]],
+	[
+		'AdminSessionListOutput',
+		AdminSessionListOutput,
+		[
+			{ items: [ADMIN_SESSION], next_cursor: null },
+			{ items: [ADMIN_SESSION], next_cursor: `v1.1767225600000001.${'0'.repeat(64)}` }
+		]
+	],
 	[
 		'AuditLogEventJson',
 		AuditLogEventJson,
@@ -212,7 +219,17 @@ const samples: ReadonlyArray<[string, AnySchema, ReadonlyArray<unknown>]> = [
 	['InviteJson', InviteJson, [INVITE, { ...INVITE, email: null, username: null }]],
 	['InviteWithUsernamesJson', InviteWithUsernamesJson, [INVITE_WITH_USERNAMES]],
 	['InviteCreateOutput', InviteCreateOutput, [{ ok: true, invite: INVITE }]],
-	['InviteListOutput', InviteListOutput, [{ invites: [] }, { invites: [INVITE_WITH_USERNAMES] }]]
+	[
+		'InviteListOutput',
+		InviteListOutput,
+		[
+			{ items: [], next_cursor: null },
+			{
+				items: [INVITE_WITH_USERNAMES],
+				next_cursor: 'v1.1767225600000001.0b1e9c3a-5d7f-4e21-9a6b-3c8d2f4e5a10'
+			}
+		]
+	]
 ];
 
 describe('the row schemas', () => {

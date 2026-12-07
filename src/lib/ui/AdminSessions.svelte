@@ -12,6 +12,8 @@
 	import { AdminSessionsState } from './admin_sessions_state.svelte.ts';
 	import { admin_accounts_rpc_context } from './admin_accounts_state.svelte.ts';
 	import { format_relative_time, format_datetime_local, truncate_uuid } from './ui_format.ts';
+	import PendingButton from '@fuzdev/fuz_ui/PendingButton.svelte';
+
 	import ConfirmButton from './ConfirmButton.svelte';
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
@@ -35,7 +37,9 @@
 	<h1>Active Sessions</h1>
 	{#if admin_sessions.active_count > 0}
 		<p>
-			<span class="chip palette_a">{admin_sessions.active_count} active</span>
+			<span class="chip palette_a">
+				{admin_sessions.active_count}{admin_sessions.has_more ? '+' : ''} active
+			</span>
 		</p>
 	{/if}
 
@@ -86,5 +90,16 @@
 				{/if}
 			{/snippet}
 		</Datatable>
+		{#if admin_sessions.has_more}
+			<PendingButton
+				pending={admin_sessions.more.loading}
+				onclick={() => admin_sessions.fetch_more()}
+			>
+				load more
+			</PendingButton>
+		{/if}
+		{#if admin_sessions.more.error}
+			<p class="color_c_50">{admin_sessions.more.error}</p>
+		{/if}
 	{/if}
 </section>

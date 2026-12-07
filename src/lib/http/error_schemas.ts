@@ -279,6 +279,12 @@ export const ERROR_OFFSET_INVALID = 'offset_invalid' as const;
 /** `audit_log_list`'s `since_seq` cursor refused — negative, or not a safe integer. */
 export const ERROR_SINCE_SEQ_INVALID = 'since_seq_invalid' as const;
 
+/**
+ * `cursor` on a keyset-paged read refused — not a `v1` cursor over the list's
+ * id kind (`db/list_page.ts`), or not a string.
+ */
+export const ERROR_CURSOR_INVALID = 'cursor_invalid' as const;
+
 /** `audit_log_list`'s `outcome` filter refused — not `'success'` or `'failure'`. */
 export const ERROR_OUTCOME_INVALID = 'outcome_invalid' as const;
 

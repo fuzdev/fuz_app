@@ -22,6 +22,7 @@ import {
 	AUTH_SESSION_LIFETIME_MS
 } from '#lib/auth/session_queries.ts';
 import type { Db } from '#lib/db/db.ts';
+import { parse_list_page_cursor } from '#lib/db/list_page.ts';
 import {
 	create_test_account_with_actor,
 	create_test_session_row
@@ -594,7 +595,7 @@ describe_db('AuthSessionQueries', (get_db) => {
 		// Bob gets an expired session
 		await create_test_session_row(db, hash_session_token('bob_expired'), bob_id, -1);
 
-		const active_sessions = await query_session_list_all_active(deps);
+		const active_sessions = (await query_session_list_all_active(deps, 200, null)).items;
 
 		// Only Alice's active session should appear
 		const alice_sessions = active_sessions.filter((s) => s.account_id === alice_id);
@@ -604,5 +605,36 @@ describe_db('AuthSessionQueries', (get_db) => {
 		// Bob's expired session should not appear
 		const bob_sessions = active_sessions.filter((s) => s.account_id === bob_id);
 		assert.strictEqual(bob_sessions.length, 0);
+	});
+
+	test('list_all_active pages: a walk over sessions that share a created_at visits each live one once, by id', async () => {
+		const db = get_db();
+		const deps = { db };
+		const { account_id } = await create_test_account(db, 'walk_alice');
+		const ids: Array<string> = [];
+		for (let i = 0; i < 8; i++) {
+			const id = hash_session_token(`walk_${i}`);
+			// one expired among them, which no page lists
+			await create_test_session_row(db, id, account_id, i === 3 ? -1 : 3600);
+			if (i !== 3) ids.push(id);
+		}
+		await db.query(`UPDATE auth_session SET created_at = '2026-01-01T00:00:00Z'`);
+		const expected = ids.toSorted().reverse();
+
+		for (const limit of [1, 2, 3, 7, 8]) {
+			const seen: Array<string> = [];
+			let cursor: string | null = null;
+			for (let pages = 0; pages < 10; pages++) {
+				const after = cursor === null ? null : parse_list_page_cursor(cursor, 'hash');
+				assert.ok(cursor === null || after, 'a minted cursor parses');
+				const page = await query_session_list_all_active(deps, limit, after);
+				assert.ok(page.items.length <= limit);
+				seen.push(...page.items.map((s) => s.id));
+				cursor = page.next_cursor;
+				if (cursor === null) break;
+			}
+			assert.strictEqual(cursor, null, `limit ${limit}: the walk ends`);
+			assert.deepEqual(seen, expected, `limit ${limit}`);
+		}
 	});
 });

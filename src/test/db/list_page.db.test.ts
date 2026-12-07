@@ -26,12 +26,12 @@ const account_page = async (
 	limit: number,
 	cursor: string | null
 ): Promise<{ items: Array<string>; next_cursor: string | null }> => {
-	const after = cursor === null ? null : parse_list_page_cursor(cursor);
+	const after = cursor === null ? null : parse_list_page_cursor(cursor, 'uuid');
 	assert.ok(cursor === null || after, 'a minted cursor parses');
 	const rows = await db.query<ListPageRow>(
 		`SELECT a.id, ${list_page_micros_sql('a')} AS page_micros
 		 FROM account a
-		 ${after ? `WHERE ${list_page_after_sql('a', 2, 3)}` : ''}
+		 ${after ? `WHERE ${list_page_after_sql('a', 2, 3, 'uuid')}` : ''}
 		 ORDER BY ${list_page_order_sql('a')}
 		 LIMIT $1`,
 		after ? [limit + 1, after.micros, after.id] : [limit + 1]

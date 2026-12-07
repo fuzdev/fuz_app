@@ -126,11 +126,9 @@ const with_integer_count = (entry: Record<string, unknown>): Record<string, unkn
 /** The methods whose output moved since the capture with a row in it. */
 const MOVED_OUTPUT_METHODS: ReadonlyArray<unknown> = [
 	'admin_account_list',
-	'admin_session_list',
 	'audit_log_list',
 	'audit_log_role_grant_history',
-	'invite_create',
-	'invite_list'
+	'invite_create'
 ];
 
 const USERNAME_NODE = {
@@ -191,8 +189,7 @@ const check_diagnostic = (
 /** Where a moved output's `Email` check sits, by method. */
 const OUTPUT_EMAIL_POINTERS: Record<string, string> = {
 	admin_account_list: '#/properties/accounts/items/properties/account/properties/email/anyOf/0',
-	invite_create: '#/properties/invite/properties/email/anyOf/0',
-	invite_list: '#/properties/invites/items/properties/email/anyOf/0'
+	invite_create: '#/properties/invite/properties/email/anyOf/0'
 };
 
 // declared: a moved output's transform diagnostic is its `Email` check's, or none

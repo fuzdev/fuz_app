@@ -12,6 +12,15 @@ import type { QueryDeps } from '../db/query_deps.ts';
 import { assert_row } from '../db/assert_row.ts';
 import { is_pg_unique_violation } from '../db/pg_error.ts';
 import { columns_sql, iso8601_timestamp_expr, qualify_columns } from '../db/sql_columns.ts';
+import {
+	list_page_after_sql,
+	list_page_micros_sql,
+	list_page_order_sql,
+	to_list_page,
+	type ListPage,
+	type ListPagePosition,
+	type ListPageRow
+} from '../db/list_page.ts';
 import type { Invite, CreateInviteInput, InviteWithUsernamesJson } from './invite_schema.ts';
 import { query_account_lock_live_parties } from './account_queries.ts';
 
@@ -205,34 +214,35 @@ export const query_invite_claim_unscoped = async (
 };
 
 /**
- * The most invites `invite_list` returns, newest first. Claimed invites
- * are kept as the record of who signed up through which, so the table only
- * grows; past the cap the oldest drop off the list. Twin of the Rust
- * `ADMIN_INVITE_LIST_LIMIT`.
- */
-export const ADMIN_INVITE_LIST_LIMIT = 200;
-
-/**
- * List the newest invites with resolved creator/claimer usernames, capped at
- * `ADMIN_INVITE_LIST_LIMIT`.
+ * A page of invites with resolved creator/claimer usernames, newest first
+ * (`db/list_page.ts`). Claimed invites are kept as the record of who signed
+ * up through which, so the table only grows; a keyset page doesn't skip or
+ * repeat a row when invites are added between fetches. Twin of the Rust `query_invite_list_all_with_usernames`.
  *
  * @param deps - query dependencies
- * @returns invites with `created_by_username` and `claimed_by_username`
+ * @param limit - the most invites the page holds
+ * @param after - the position to read after, `null` for the first page
+ * @returns a page of invites with `created_by_username` and `claimed_by_username`
  */
 export const query_invite_list_all_with_usernames = async (
-	deps: QueryDeps
-): Promise<Array<InviteWithUsernamesJson>> => {
-	return deps.db.query<InviteWithUsernamesJson>(
+	deps: QueryDeps,
+	limit: number,
+	after: ListPagePosition | null
+): Promise<ListPage<InviteWithUsernamesJson>> => {
+	const rows = await deps.db.query<InviteWithUsernamesJson & ListPageRow>(
 		`SELECT ${qualify_columns(INVITE_COLUMNS, 'i', invite_expr('i'))},
 			act.name AS created_by_username,
-			a.username AS claimed_by_username
+			a.username AS claimed_by_username,
+			${list_page_micros_sql('i')} AS page_micros
 		 FROM invite i
 		 LEFT JOIN actor act ON act.id = i.created_by
 		 LEFT JOIN account a ON a.id = i.claimed_by
-		 ORDER BY i.created_at DESC, i.id DESC
+		 ${after ? `WHERE ${list_page_after_sql('i', 2, 3, 'uuid')}` : ''}
+		 ORDER BY ${list_page_order_sql('i')}
 		 LIMIT $1`,
-		[ADMIN_INVITE_LIST_LIMIT]
+		after ? [limit + 1, after.micros, after.id] : [limit + 1]
 	);
+	return to_list_page(rows, limit, ({ page_micros: _, ...invite }) => invite);
 };
 
 /**

@@ -98,6 +98,7 @@ import {
 	query_invite_delete_unclaimed_by_creators,
 	query_invite_list_all_with_usernames
 } from './invite_queries.ts';
+import { parse_list_page_cursor } from '../db/list_page.ts';
 import {
 	query_app_settings_load,
 	query_app_settings_load_with_username,
@@ -123,6 +124,8 @@ import {
 	invite_create_action_spec,
 	invite_list_action_spec,
 	invite_delete_action_spec,
+	INVITE_LIST_LIMIT_DEFAULT,
+	ADMIN_SESSION_LIST_LIMIT_DEFAULT,
 	account_delete_action_spec,
 	account_purge_action_spec,
 	account_undelete_action_spec,
@@ -225,12 +228,14 @@ export const create_admin_actions = (
 	};
 
 	const session_list_handler = async (
-		_input: AdminSessionListInput,
+		input: AdminSessionListInput,
 		ctx: ActionActorContext
-	): Promise<AdminSessionListOutput> => {
-		const sessions = await query_session_list_all_active(ctx);
-		return { sessions };
-	};
+	): Promise<AdminSessionListOutput> =>
+		query_session_list_all_active(
+			ctx,
+			input.limit ?? ADMIN_SESSION_LIST_LIMIT_DEFAULT,
+			input.cursor ? parse_list_page_cursor(input.cursor, 'hash') : null
+		);
 
 	/**
 	 * Revoke every credential of one kind on an account — the body
@@ -425,12 +430,14 @@ export const create_admin_actions = (
 	};
 
 	const invite_list_handler = async (
-		_input: InviteListInput,
+		input: InviteListInput,
 		ctx: ActionActorContext
-	): Promise<InviteListOutput> => {
-		const invites = await query_invite_list_all_with_usernames(ctx);
-		return { invites };
-	};
+	): Promise<InviteListOutput> =>
+		query_invite_list_all_with_usernames(
+			ctx,
+			input.limit ?? INVITE_LIST_LIMIT_DEFAULT,
+			input.cursor ? parse_list_page_cursor(input.cursor, 'uuid') : null
+		);
 
 	const invite_delete_handler = async (
 		input: InviteDeleteInput,

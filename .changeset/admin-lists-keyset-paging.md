@@ -1,0 +1,14 @@
+---
+'@fuzdev/fuz_app': minor
+---
+
+feat: page the admin invite and session lists by keyset cursor
+
+- breaking: `invite_list` takes `{acting?, limit?, cursor?}` and answers `{items, next_cursor}`, newest first with the id breaking ties, in place of `{invites}`. `limit` defaults to `INVITE_LIST_LIMIT_DEFAULT` (50), at most `INVITE_LIST_LIMIT_MAX` (200); `cursor` is the previous page's `next_cursor`, absent or `null` for the first page
+- breaking: `admin_session_list` takes `{acting?, limit?, cursor?}` and answers `{items, next_cursor}` over the live sessions, in place of `{sessions}`, with `ADMIN_SESSION_LIST_LIMIT_DEFAULT` (50) and `ADMIN_SESSION_LIST_LIMIT_MAX` (200)
+- breaking: `query_invite_list_all_with_usernames(deps, limit, after)` and `query_session_list_all_active(deps, limit, after)` take the page size and the position to read after (`ListPagePosition | null`) and return a `ListPage`; the session query's `limit` default is gone
+- a malformed `cursor`, or one over the other list's id kind, is refused with `invalid_params` and the new declared reason `ERROR_CURSOR_INVALID` (`cursor_invalid`); an out-of-range `limit` carries `limit_invalid`, as on the other paged reads
+- a session's id is its token's 64-hex digest, so its cursor is a `ListPageHashCursor` (`db/list_page.ts`)
+- `AdminInvitesState` and `AdminSessionsState` hold `next_cursor`, `has_more`, and a `more` slot, and `fetch_more()` appends the next page, which `AdminInvites` and `AdminSessions` offer as "load more"; `fetch()` reloads the first page and drops a page in flight; deleting an invite or revoking an account's sessions drops their rows and keeps the loaded pages
+- `SPINE_LIST_PAGING` lists both as `cursor`; `admin_session_list`'s `cursor` declares `id_access: {kind: 'admin', gate: 'role'}` (its id is a session digest, which the id-access census reads as an id field), and the Rust spine declares the same
+- `generate_valid_value` (`testing/schema_generators.ts`) generates a well-formed list cursor for a cursor field

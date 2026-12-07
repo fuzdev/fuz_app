@@ -34,7 +34,7 @@ const make_invite = (
 });
 
 const make_rpc = (overrides: Partial<AdminInvitesRpc> = {}): AdminInvitesRpc => ({
-	list: vi.fn().mockResolvedValue({ invites: [] }),
+	list: vi.fn().mockResolvedValue({ items: [], next_cursor: null }),
 	create: vi.fn().mockResolvedValue({ ok: true, invite: make_invite(invite_a) }),
 	delete: vi.fn().mockResolvedValue({ ok: true }),
 	...overrides
@@ -44,10 +44,11 @@ describe('AdminInvitesState.fetch', () => {
 	test('populates invites and the derived counts', async () => {
 		const rpc = make_rpc({
 			list: vi.fn().mockResolvedValue({
-				invites: [
+				items: [
 					make_invite(invite_a),
 					make_invite(invite_b, { claimed_at: '2026-01-02T00:00:00.000Z' })
-				]
+				],
+				next_cursor: null
 			})
 		});
 		const state = new AdminInvitesState({ get_rpc: () => rpc });
@@ -65,6 +66,71 @@ describe('AdminInvitesState.fetch', () => {
 
 		assert.strictEqual(state.list.error, 'forbidden');
 		assert.deepStrictEqual(state.invites, []);
+	});
+});
+
+const CURSOR_A = 'v1.2.0b1e9c3a-5d7f-4e21-9a6b-3c8d2f4e5a10';
+
+describe('AdminInvitesState.fetch_more', () => {
+	test('appends the next page and follows its cursor to the last', async () => {
+		const list = vi
+			.fn()
+			.mockResolvedValueOnce({ items: [make_invite(invite_a)], next_cursor: CURSOR_A })
+			.mockResolvedValueOnce({ items: [make_invite(invite_b)], next_cursor: null });
+		const rpc = make_rpc({ list });
+		const state = new AdminInvitesState({ get_rpc: () => rpc });
+
+		await state.fetch();
+		assert.isTrue(state.has_more);
+		await state.fetch_more();
+
+		assert.deepStrictEqual(list.mock.calls, [[], [{ cursor: CURSOR_A }]]);
+		assert.deepStrictEqual(
+			state.invites.map((i) => i.id),
+			[invite_a, invite_b]
+		);
+		assert.isFalse(state.has_more);
+		await state.fetch_more();
+		assert.strictEqual(list.mock.calls.length, 2, 'no page past the last');
+	});
+
+	test('a refetch drops a page in flight, so it never appends to the new first page', async () => {
+		const more = make_deferred<{ items: Array<InviteWithUsernamesJson>; next_cursor: null }>();
+		const list = vi
+			.fn()
+			.mockResolvedValueOnce({ items: [make_invite(invite_a)], next_cursor: CURSOR_A })
+			.mockReturnValueOnce(more.promise)
+			.mockResolvedValueOnce({ items: [make_invite(invite_a)], next_cursor: CURSOR_A });
+		const rpc = make_rpc({ list });
+		const state = new AdminInvitesState({ get_rpc: () => rpc });
+
+		await state.fetch();
+		const pending = state.fetch_more();
+		await state.fetch();
+		more.resolve({ items: [make_invite(invite_b)], next_cursor: null });
+		await pending;
+
+		assert.deepStrictEqual(
+			state.invites.map((i) => i.id),
+			[invite_a]
+		);
+		assert.strictEqual(state.next_cursor, CURSOR_A);
+	});
+
+	test('surfaces a failure on the more slot, keeping the loaded pages', async () => {
+		const list = vi
+			.fn()
+			.mockResolvedValueOnce({ items: [make_invite(invite_a)], next_cursor: CURSOR_A })
+			.mockRejectedValueOnce(new Error('rate limited'));
+		const rpc = make_rpc({ list });
+		const state = new AdminInvitesState({ get_rpc: () => rpc });
+
+		await state.fetch();
+		await state.fetch_more();
+
+		assert.strictEqual(state.more.error, 'rate limited');
+		assert.strictEqual(state.invite_count, 1);
+		assert.strictEqual(state.next_cursor, CURSOR_A, 'a retry asks for the same page');
 	});
 });
 
@@ -96,15 +162,41 @@ describe('AdminInvitesState.submit_create', () => {
 });
 
 describe('AdminInvitesState.submit_delete', () => {
-	test('deletes by invite_id and refetches', async () => {
-		const rpc = make_rpc();
+	test('deletes by invite_id and drops the row, keeping the loaded pages', async () => {
+		const list = vi
+			.fn()
+			.mockResolvedValueOnce({ items: [make_invite(invite_a)], next_cursor: CURSOR_A })
+			.mockResolvedValueOnce({ items: [make_invite(invite_b)], next_cursor: null });
+		const rpc = make_rpc({ list });
 		const state = new AdminInvitesState({ get_rpc: () => rpc });
+		await state.fetch();
+		await state.fetch_more();
 
 		await state.submit_delete(invite_a);
 
 		assert.deepStrictEqual(vi.mocked(rpc.delete).mock.calls[0]?.[0], { invite_id: invite_a });
 		assert.isTrue(state.remove.succeeded(invite_a));
-		assert.strictEqual(vi.mocked(rpc.list).mock.calls.length, 1);
+		assert.deepStrictEqual(
+			state.invites.map((i) => i.id),
+			[invite_b]
+		);
+		assert.strictEqual(list.mock.calls.length, 2, 'no reload');
+	});
+
+	test('a reload clears a failed load-more', async () => {
+		const list = vi
+			.fn()
+			.mockResolvedValueOnce({ items: [make_invite(invite_a)], next_cursor: CURSOR_A })
+			.mockRejectedValueOnce(new Error('rate limited'))
+			.mockResolvedValueOnce({ items: [make_invite(invite_a)], next_cursor: CURSOR_A });
+		const state = new AdminInvitesState({ get_rpc: () => make_rpc({ list }) });
+		await state.fetch();
+		await state.fetch_more();
+		assert.strictEqual(state.more.error, 'rate limited');
+
+		await state.fetch();
+
+		assert.isNull(state.more.error);
 	});
 
 	test('a failure stays on its own row and skips the refetch', async () => {

@@ -22,6 +22,11 @@
  *   cursor past it on `audit_log_list`. Neither spine clamps an out-of-range page. Each
  *   refusal carries the reason its field declares (`limit_invalid`,
  *   `offset_invalid`, `since_seq_invalid`), whatever the fault.
+ * - **keyset pages** — `invite_list` and `admin_session_list` (`db/list_page.ts`)
+ *   bound `limit` the same way, and refuse a `cursor` that isn't a `v1`
+ *   cursor over the list's own id kind (a UUID for invites, a session's
+ *   64-hex digest), or isn't a string, with `cursor_invalid`; a well-formed
+ *   cursor past every row is an empty last page.
  * - **audit event-type filter** — `audit_log_list`'s `event_type` at the
  *   shared name length cap is admitted, and one past it refused (400).
  *
@@ -35,11 +40,14 @@
 
 import {
 	ADMIN_ACCOUNT_LIST_LIMIT_MAX,
-	AUDIT_LOG_LIST_LIMIT_MAX
+	ADMIN_SESSION_LIST_LIMIT_MAX,
+	AUDIT_LOG_LIST_LIMIT_MAX,
+	INVITE_LIST_LIMIT_MAX
 } from '#lib/auth/admin_action_specs.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
 import { ROLE_GRANT_OFFER_HISTORY_LIMIT_MAX } from '#lib/auth/role_grant_offer_action_specs.ts';
 import {
+	ERROR_CURSOR_INVALID,
 	ERROR_INVITE_ACCOUNT_EXISTS_USERNAME,
 	ERROR_INVITE_NOT_FOUND,
 	ERROR_LIMIT_INVALID,
@@ -138,6 +146,72 @@ const pagination_cases: Array<ConformanceCase> = PAGED_LISTS.flatMap(
 	}
 );
 
+/** A UUID-shaped and a digest-shaped id, each the other kind's list's. */
+const CURSOR_UUID = '0b1e9c3a-5d7f-4e21-9a6b-3c8d2f4e5a10';
+const CURSOR_HASH = '0'.repeat(64);
+
+/** The keyset-paged admin lists, each one's max page and its id kind's well-formed and foreign ids. */
+const KEYSET_LISTS: ReadonlyArray<{
+	readonly method: string;
+	readonly max: number;
+	readonly own_id: string;
+	readonly foreign_id: string;
+}> = [
+	{
+		method: 'invite_list',
+		max: INVITE_LIST_LIMIT_MAX,
+		own_id: CURSOR_UUID,
+		foreign_id: CURSOR_HASH
+	},
+	{
+		method: 'admin_session_list',
+		max: ADMIN_SESSION_LIST_LIMIT_MAX,
+		own_id: CURSOR_HASH,
+		foreign_id: CURSOR_UUID
+	}
+];
+
+const keyset_page_cases: Array<ConformanceCase> = KEYSET_LISTS.flatMap(
+	({ method, max, own_id, foreign_id }): Array<ConformanceCase> => {
+		const note =
+			"db/list_page.ts + auth/admin_action_specs.ts — `limit` is bounded to [1, max] and `cursor` is a `v1` cursor over the list's own id kind, each refusal with the reason its field declares";
+		const refused = (
+			label: string,
+			params: Record<string, unknown>,
+			error_reason: string
+		): ConformanceCase => ({
+			name: `admin → ${method} ${label} → 400`,
+			request: { method, as: 'keeper', params },
+			expect: { status: 400, error_reason },
+			note
+		});
+		return [
+			refused('{limit: 0}', { limit: 0 }, ERROR_LIMIT_INVALID),
+			refused('{limit: max + 1}', { limit: max + 1 }, ERROR_LIMIT_INVALID),
+			refused(
+				"{cursor: <the other kind's>}",
+				{ cursor: `v1.1.${foreign_id}` },
+				ERROR_CURSOR_INVALID
+			),
+			refused('{cursor: <v2>}', { cursor: `v2.1.${own_id}` }, ERROR_CURSOR_INVALID),
+			refused('{cursor: <leading zero>}', { cursor: `v1.01.${own_id}` }, ERROR_CURSOR_INVALID),
+			refused('{cursor: 1}', { cursor: 1 }, ERROR_CURSOR_INVALID),
+			{
+				name: `admin → ${method} {limit: max, cursor: null} → 200`,
+				request: { method, as: 'keeper', params: { limit: max, cursor: null } },
+				expect: { status: 200 },
+				note: `${note}; the max itself is a valid page, and a null cursor the first`
+			},
+			{
+				name: `admin → ${method} {cursor: <past every row>} → 200`,
+				request: { method, as: 'keeper', params: { cursor: `v1.0.${own_id}` } },
+				expect: { status: 200, fields: { items: [], next_cursor: null } },
+				note: `${note}; a well-formed cursor is a position only, and none comes before the epoch`
+			}
+		];
+	}
+);
+
 /**
  * An offset past `Number.MAX_SAFE_INTEGER` — its bound refuses it, with the
  * reason `offset` declares for every refusal; one list stands for the shared
@@ -195,6 +269,7 @@ export const conformance_admin_cases: ReadonlyArray<ConformanceCase> = [
 	...offer_cross_account_cases,
 	...invite_cases,
 	...pagination_cases,
+	...keyset_page_cases,
 	unsafe_offset_case,
 	unsafe_since_seq_case,
 	...event_type_filter_cases

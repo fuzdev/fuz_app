@@ -65,7 +65,9 @@ the code.
 - `list_page.ts` — the keyset page shape every growing list converts to:
   `{limit?, cursor?}` → `{items, next_cursor}` (`list_page_output`,
   `ListPageCursor`), newest first with the id breaking ties, the
-  server-minted `v1.<micros>.<id>` cursor, and the SQL pieces
+  server-minted `v1.<micros>.<id>` cursor over the table's id kind
+  (`ListPageIdKind`: a UUID, or a session's 64-hex digest,
+  `ListPageHashCursor`), and the SQL pieces
   (`list_page_micros_sql`, `list_page_order_sql`, `list_page_after_sql` —
   the row-value comparison spelled out, which pglet lacks — and
   `to_list_page`). Twin of `fuz_db::list_page`. The list-paging census

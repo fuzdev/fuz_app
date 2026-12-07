@@ -61,7 +61,11 @@
 	{#if admin_invites.invite_count > 0}
 		<p>
 			<span class="chip palette_a">
-				{admin_invites.unclaimed_count} unclaimed / {admin_invites.invite_count} total
+				{#if admin_invites.has_more}
+					{admin_invites.unclaimed_count} unclaimed / {admin_invites.invite_count} loaded
+				{:else}
+					{admin_invites.unclaimed_count} unclaimed / {admin_invites.invite_count} total
+				{/if}
 			</span>
 		</p>
 	{/if}
@@ -155,5 +159,16 @@
 				{/if}
 			{/snippet}
 		</Datatable>
+		{#if admin_invites.has_more}
+			<PendingButton
+				pending={admin_invites.more.loading}
+				onclick={() => admin_invites.fetch_more()}
+			>
+				load more
+			</PendingButton>
+		{/if}
+		{#if admin_invites.more.error}
+			<p class="color_c_50">{admin_invites.more.error}</p>
+		{/if}
 	{/if}
 </section>

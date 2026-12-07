@@ -2,9 +2,8 @@
 '@fuzdev/fuz_app': minor
 ---
 
-feat: cap the admin invite list, and align a few spine edges with the Rust twin
+feat: align a few spine edges with the Rust twin
 
-- `invite_list` returns at most `ADMIN_INVITE_LIST_LIMIT` (200) invites, newest first; claimed invites are kept forever, so the oldest drop off the list past the cap. The admin session list's cap is now the exported `ADMIN_SESSION_LIST_LIMIT`
 - breaking: `query_update_account_password(deps, id, password_hash, expected_hash)` drops its `updated_by` argument and leaves `account.updated_by` alone, as the Rust spine does — a password change is account-grain and names no editor
 - the audit retention delete locks each batch `FOR UPDATE` in `created_at` order before deleting it, so two sweepers on one database wait on each other rather than deadlock
 - the orphan-fact sample breaks `created_at` ties on `hash`

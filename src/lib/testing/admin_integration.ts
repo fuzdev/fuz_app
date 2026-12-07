@@ -378,8 +378,8 @@ export const describe_standard_admin_integration_tests = (
 				});
 
 				assert.ok(res.ok, `admin_session_list failed: ${res.ok ? '' : JSON.stringify(res.error)}`);
-				assert.ok(Array.isArray(res.result.sessions), 'Expected sessions array');
-				assert.ok(res.result.sessions.length >= 2, 'Expected sessions from multiple accounts');
+				assert.ok(Array.isArray(res.result.items), 'Expected an items array');
+				assert.ok(res.result.items.length >= 2, 'Expected sessions from multiple accounts');
 			});
 
 			test('admin can revoke all sessions for another account', async () => {

@@ -64,10 +64,7 @@ export const SPINE_LIST_PAGING: Readonly<Record<string, ListPagingEntry>> = {
 		reason: "an account's API tokens, capped at DEFAULT_MAX_TOKENS at every mint"
 	},
 	admin_account_list: { shape: 'offset', reason: 'limit and offset over every account' },
-	admin_session_list: {
-		shape: 'capped',
-		reason: 'the newest ADMIN_SESSION_LIST_LIMIT live sessions'
-	},
+	admin_session_list: { shape: 'cursor' },
 	audit_log_list: {
 		shape: 'offset',
 		reason: 'limit and offset, with since_seq gap-fill for the audit stream'
@@ -82,7 +79,7 @@ export const SPINE_LIST_PAGING: Readonly<Record<string, ListPagingEntry>> = {
 	cell_list: { shape: 'offset', reason: 'limit and offset in a caller-chosen order' },
 	cell_proposal_list: { shape: 'offset', reason: 'limit and offset over a cell or root' },
 	cell_review_list: { shape: 'offset', reason: "limit and offset over a cell's decisions" },
-	invite_list: { shape: 'capped', reason: 'the newest ADMIN_INVITE_LIST_LIMIT invites' },
+	invite_list: { shape: 'cursor' },
 	role_grant_offer_list: {
 		shape: 'unbounded',
 		reason: "an account's pending offers, each expiring, none capped"

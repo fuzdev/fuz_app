@@ -19,11 +19,16 @@ import {
 } from '#lib/auth/invite_queries.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import type { QueryDeps } from '#lib/db/query_deps.ts';
+import { parse_list_page_cursor } from '#lib/db/list_page.ts';
 import type { Invite } from '#lib/auth/invite_schema.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 import { soft_delete_test_actor } from '#lib/testing/db_entities.ts';
 
 import { describe_db } from '../db_fixture.ts';
+
+/** Every invite, on one page as large as a page goes. */
+const list_invites = async (deps: QueryDeps) =>
+	(await query_invite_list_all_with_usernames(deps, 200, null)).items;
 
 /**
  * Wraps `query_invite_find_unclaimed_match_for_update` in a transaction
@@ -121,7 +126,7 @@ describe_db(
 					query_create_invite(deps, { username: 'refused_invitee', created_by })
 				);
 				assert.instanceOf(err, InviteIssuerNotActiveError);
-				assert.strictEqual((await query_invite_list_all_with_usernames(deps)).length, 0);
+				assert.strictEqual((await list_invites(deps)).length, 0);
 			};
 
 			test('refuses an actor that does not exist', async () => {
@@ -320,7 +325,7 @@ describe_db(
 				const result = await query_invite_claim_unscoped(deps, invite.id, account.id);
 				assert.strictEqual(result, true);
 
-				const all = await query_invite_list_all_with_usernames(deps);
+				const all = await list_invites(deps);
 				const claimed = all.find((i) => i.id === invite.id);
 				assert.ok(claimed);
 				assert.strictEqual(claimed.claimed_by, account.id);
@@ -346,7 +351,7 @@ describe_db(
 				assert.strictEqual(await query_invite_claim_unscoped(deps, invite.id, first.id), true);
 				assert.strictEqual(await query_invite_claim_unscoped(deps, invite.id, second.id), false);
 				// verify original claimer is preserved
-				const all = await query_invite_list_all_with_usernames(deps);
+				const all = await list_invites(deps);
 				const claimed = all.find((i) => i.id === invite.id);
 				assert.ok(claimed);
 				assert.strictEqual(claimed.claimed_by, first.id, 'original claimer should be preserved');
@@ -400,7 +405,7 @@ describe_db(
 					'query layer claims unconditionally — scope is the caller’s responsibility'
 				);
 
-				const all = await query_invite_list_all_with_usernames(deps);
+				const all = await list_invites(deps);
 				const row = all.find((i) => i.id === invite.id);
 				assert.ok(row);
 				assert.strictEqual(
@@ -430,7 +435,7 @@ describe_db(
 		describe('list_all_with_usernames', () => {
 			test('returns empty array when no invites', async () => {
 				const deps = { db: get_db() };
-				const all = await query_invite_list_all_with_usernames(deps);
+				const all = await list_invites(deps);
 				assert.strictEqual(all.length, 0);
 			});
 
@@ -439,7 +444,7 @@ describe_db(
 				const created_by = await create_issuer(deps);
 				await query_create_invite(deps, { email: 'first@example.com', created_by });
 				await query_create_invite(deps, { email: 'second@example.com', created_by });
-				const all = await query_invite_list_all_with_usernames(deps);
+				const all = await list_invites(deps);
 				assert.strictEqual(all.length, 2);
 				const emails = new Set(all.map((i) => i.email));
 				assert.ok(emails.has('first@example.com'));
@@ -457,7 +462,7 @@ describe_db(
 				});
 				const deleted = await query_invite_delete_unclaimed(deps, invite.id);
 				assert.strictEqual(deleted, true);
-				const all = await query_invite_list_all_with_usernames(deps);
+				const all = await list_invites(deps);
 				assert.strictEqual(all.length, 0);
 			});
 
@@ -486,7 +491,7 @@ describe_db(
 				const deleted = await query_invite_delete_unclaimed(deps, invite.id);
 				assert.strictEqual(deleted, false);
 				// invite still exists
-				const all = await query_invite_list_all_with_usernames(deps);
+				const all = await list_invites(deps);
 				assert.strictEqual(all.length, 1);
 			});
 		});
@@ -523,9 +528,7 @@ describe_db(
 
 				const deleted = await query_invite_delete_unclaimed_by_creators(deps, [issuer.actor.id]);
 				assert.deepStrictEqual(deleted, [open.id]);
-				const remaining = (await query_invite_list_all_with_usernames(deps))
-					.map((i) => i.id)
-					.sort();
+				const remaining = (await list_invites(deps)).map((i) => i.id).sort();
 				assert.deepStrictEqual(remaining, [claimed.id, others.id].sort());
 			});
 
@@ -534,7 +537,7 @@ describe_db(
 				const created_by = await create_issuer(deps);
 				await query_create_invite(deps, { username: 'invitee_kept', created_by });
 				assert.deepStrictEqual(await query_invite_delete_unclaimed_by_creators(deps, []), []);
-				assert.strictEqual((await query_invite_list_all_with_usernames(deps)).length, 1);
+				assert.strictEqual((await list_invites(deps)).length, 1);
 			});
 		});
 
@@ -593,6 +596,38 @@ describe_db(
 				const second = await query_create_invite(deps, { username: 'reuseuser', created_by });
 				assert.ok(second.id);
 				assert.notStrictEqual(second.id, first.id);
+			});
+		});
+
+		describe('list paging', () => {
+			test('a walk over invites that share a created_at visits each once, by id', async () => {
+				const db = get_db();
+				const deps = { db };
+				const created_by = await create_issuer(deps);
+				for (let i = 0; i < 7; i++) {
+					await query_create_invite(deps, { username: `walk_user_${i}`, created_by });
+				}
+				await db.query(`UPDATE invite SET created_at = '2026-01-01T00:00:00Z'`);
+				const expected = (
+					await db.query<{ id: string }>(`SELECT id FROM invite ORDER BY id DESC`)
+				).map((r) => r.id);
+				assert.strictEqual(expected.length, 7);
+
+				for (const limit of [1, 2, 3, 7, 8]) {
+					const seen: Array<string> = [];
+					let cursor: string | null = null;
+					for (let pages = 0; pages < 10; pages++) {
+						const after = cursor === null ? null : parse_list_page_cursor(cursor, 'uuid');
+						assert.ok(cursor === null || after, 'a minted cursor parses');
+						const page = await query_invite_list_all_with_usernames(deps, limit, after);
+						assert.ok(page.items.length <= limit);
+						seen.push(...page.items.map((i) => i.id));
+						cursor = page.next_cursor;
+						if (cursor === null) break;
+					}
+					assert.strictEqual(cursor, null, `limit ${limit}: the walk ends`);
+					assert.deepEqual(seen, expected, `limit ${limit}`);
+				}
 			});
 		});
 	},

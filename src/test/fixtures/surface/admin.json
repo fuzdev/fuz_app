@@ -315,10 +315,38 @@
 				"type": "object",
 				"properties": {
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
+					},
+					"limit": {
+						"anyOf": [
+							{
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 200
+							},
+							{
+								"type": "null"
+							}
+						],
+						"description": "Max sessions to return (default 50, max 200).",
+						"invalid_reason": "limit_invalid"
+					},
+					"cursor": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 86,
+								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{64})$"
+							},
+							{
+								"type": "null"
+							}
+						],
+						"description": "The previous page's `next_cursor`; absent or null for the first page.",
+						"invalid_reason": "cursor_invalid"
 					}
 				},
 				"additionalProperties": false
@@ -326,7 +354,7 @@
 			"output_schema": {
 				"type": "object",
 				"properties": {
-					"sessions": {
+					"items": {
 						"type": "array",
 						"items": {
 							"type": "object",
@@ -341,10 +369,14 @@
 									"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
 								},
 								"created_at": {
-									"type": "string"
+									"type": "string",
+									"format": "date-time",
+									"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
 								},
 								"expires_at": {
-									"type": "string"
+									"type": "string",
+									"format": "date-time",
+									"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
 								},
 								"username": {
 									"type": "string"
@@ -359,10 +391,23 @@
 							],
 							"additionalProperties": false
 						}
+					},
+					"next_cursor": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 86,
+								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{64})$"
+							},
+							{
+								"type": "null"
+							}
+						]
 					}
 				},
 				"required": [
-					"sessions"
+					"items",
+					"next_cursor"
 				],
 				"additionalProperties": false
 			},
@@ -1060,10 +1105,38 @@
 				"type": "object",
 				"properties": {
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
+					},
+					"limit": {
+						"anyOf": [
+							{
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 200
+							},
+							{
+								"type": "null"
+							}
+						],
+						"description": "Max invites to return (default 50, max 200).",
+						"invalid_reason": "limit_invalid"
+					},
+					"cursor": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 58,
+								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+							},
+							{
+								"type": "null"
+							}
+						],
+						"description": "The previous page's `next_cursor`; absent or null for the first page.",
+						"invalid_reason": "cursor_invalid"
 					}
 				},
 				"additionalProperties": false
@@ -1071,7 +1144,7 @@
 			"output_schema": {
 				"type": "object",
 				"properties": {
-					"invites": {
+					"items": {
 						"type": "array",
 						"items": {
 							"type": "object",
@@ -1085,7 +1158,8 @@
 									"anyOf": [
 										{
 											"type": "string",
-											"pattern": "^[^\\s\\u0085@]+@[^\\s\\u0085@]+\\.[^\\s\\u0085@]+$"
+											"maxLength": 254,
+											"pattern": "^[^\\s\\u0085@]+@[^\\s\\u0085@.]+\\.[^\\s\\u0085@]*[^\\s\\u0085@.]$"
 										},
 										{
 											"type": "null"
@@ -1094,7 +1168,12 @@
 								},
 								"username": {
 									"anyOf": [
-										{},
+										{
+											"type": "string",
+											"minLength": 3,
+											"maxLength": 39,
+											"pattern": "^[a-z][0-9a-z_-]*[0-9a-z]$"
+										},
 										{
 											"type": "null"
 										}
@@ -1113,13 +1192,21 @@
 									]
 								},
 								"claimed_at": {
-									"type": [
-										"string",
-										"null"
+									"anyOf": [
+										{
+											"type": "string",
+											"format": "date-time",
+											"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
+										},
+										{
+											"type": "null"
+										}
 									]
 								},
 								"created_at": {
-									"type": "string"
+									"type": "string",
+									"format": "date-time",
+									"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
 								},
 								"created_by": {
 									"anyOf": [
@@ -1159,10 +1246,23 @@
 							],
 							"additionalProperties": false
 						}
+					},
+					"next_cursor": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 58,
+								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+							},
+							{
+								"type": "null"
+							}
+						]
 					}
 				},
 				"required": [
-					"invites"
+					"items",
+					"next_cursor"
 				],
 				"additionalProperties": false
 			},
@@ -1902,10 +2002,38 @@
 				"type": "object",
 				"properties": {
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
+					},
+					"limit": {
+						"anyOf": [
+							{
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 200
+							},
+							{
+								"type": "null"
+							}
+						],
+						"description": "Max sessions to return (default 50, max 200).",
+						"invalid_reason": "limit_invalid"
+					},
+					"cursor": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 86,
+								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{64})$"
+							},
+							{
+								"type": "null"
+							}
+						],
+						"description": "The previous page's `next_cursor`; absent or null for the first page.",
+						"invalid_reason": "cursor_invalid"
 					}
 				},
 				"additionalProperties": false
@@ -1913,7 +2041,7 @@
 			"output_schema": {
 				"type": "object",
 				"properties": {
-					"sessions": {
+					"items": {
 						"type": "array",
 						"items": {
 							"type": "object",
@@ -1928,10 +2056,14 @@
 									"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
 								},
 								"created_at": {
-									"type": "string"
+									"type": "string",
+									"format": "date-time",
+									"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
 								},
 								"expires_at": {
-									"type": "string"
+									"type": "string",
+									"format": "date-time",
+									"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
 								},
 								"username": {
 									"type": "string"
@@ -1946,10 +2078,23 @@
 							],
 							"additionalProperties": false
 						}
+					},
+					"next_cursor": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 86,
+								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{64})$"
+							},
+							{
+								"type": "null"
+							}
+						]
 					}
 				},
 				"required": [
-					"sessions"
+					"items",
+					"next_cursor"
 				],
 				"additionalProperties": false
 			},
@@ -2653,10 +2798,38 @@
 				"type": "object",
 				"properties": {
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
+					},
+					"limit": {
+						"anyOf": [
+							{
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 200
+							},
+							{
+								"type": "null"
+							}
+						],
+						"description": "Max invites to return (default 50, max 200).",
+						"invalid_reason": "limit_invalid"
+					},
+					"cursor": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 58,
+								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+							},
+							{
+								"type": "null"
+							}
+						],
+						"description": "The previous page's `next_cursor`; absent or null for the first page.",
+						"invalid_reason": "cursor_invalid"
 					}
 				},
 				"additionalProperties": false
@@ -2664,7 +2837,7 @@
 			"output_schema": {
 				"type": "object",
 				"properties": {
-					"invites": {
+					"items": {
 						"type": "array",
 						"items": {
 							"type": "object",
@@ -2678,7 +2851,8 @@
 									"anyOf": [
 										{
 											"type": "string",
-											"pattern": "^[^\\s\\u0085@]+@[^\\s\\u0085@]+\\.[^\\s\\u0085@]+$"
+											"maxLength": 254,
+											"pattern": "^[^\\s\\u0085@]+@[^\\s\\u0085@.]+\\.[^\\s\\u0085@]*[^\\s\\u0085@.]$"
 										},
 										{
 											"type": "null"
@@ -2687,7 +2861,12 @@
 								},
 								"username": {
 									"anyOf": [
-										{},
+										{
+											"type": "string",
+											"minLength": 3,
+											"maxLength": 39,
+											"pattern": "^[a-z][0-9a-z_-]*[0-9a-z]$"
+										},
 										{
 											"type": "null"
 										}
@@ -2706,13 +2885,21 @@
 									]
 								},
 								"claimed_at": {
-									"type": [
-										"string",
-										"null"
+									"anyOf": [
+										{
+											"type": "string",
+											"format": "date-time",
+											"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
+										},
+										{
+											"type": "null"
+										}
 									]
 								},
 								"created_at": {
-									"type": "string"
+									"type": "string",
+									"format": "date-time",
+									"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
 								},
 								"created_by": {
 									"anyOf": [
@@ -2752,10 +2939,23 @@
 							],
 							"additionalProperties": false
 						}
+					},
+					"next_cursor": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 58,
+								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+							},
+							{
+								"type": "null"
+							}
+						]
 					}
 				},
 				"required": [
-					"invites"
+					"items",
+					"next_cursor"
 				],
 				"additionalProperties": false
 			},
@@ -3200,7 +3400,7 @@
 		{
 			"level": "info",
 			"category": "schema",
-			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: Transforms cannot be represented in JSON Schema",
+			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: cannot express `check` at #/properties/items/items/properties/email/anyOf/0: it holds a function",
 			"source": "/api/rpc invite_list output"
 		},
 		{
@@ -3218,7 +3418,7 @@
 		{
 			"level": "info",
 			"category": "schema",
-			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: Transforms cannot be represented in JSON Schema",
+			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: cannot express `check` at #/properties/items/items/properties/email/anyOf/0: it holds a function",
 			"source": "/ws invite_list output"
 		}
 	]

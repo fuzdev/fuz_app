@@ -245,7 +245,7 @@ describe_db('invite + signup integration', (get_db) => {
 				headers: test_app.create_session_headers()
 			});
 			assert.ok(r.ok);
-			assert.strictEqual(r.result.invites.length, 2);
+			assert.strictEqual(r.result.items.length, 2);
 		});
 
 		test('admin can delete an unclaimed invite', async () => {
@@ -281,7 +281,7 @@ describe_db('invite + signup integration', (get_db) => {
 				headers: test_app.create_session_headers()
 			});
 			assert.ok(list_r.ok);
-			assert.strictEqual(list_r.result.invites.length, 0);
+			assert.strictEqual(list_r.result.items.length, 0);
 		});
 
 		test('creating invite for existing username returns conflict', async () => {
@@ -681,9 +681,9 @@ describe_db('invite + signup integration', (get_db) => {
 				headers: test_app.create_session_headers()
 			});
 			assert.ok(list_r.ok);
-			assert.strictEqual(list_r.result.invites.length, 1);
-			assert.ok(list_r.result.invites[0]!.claimed_at);
-			assert.ok(list_r.result.invites[0]!.claimed_by);
+			assert.strictEqual(list_r.result.items.length, 1);
+			assert.ok(list_r.result.items[0]!.claimed_at);
+			assert.ok(list_r.result.items[0]!.claimed_by);
 		});
 
 		test('after signup the new account can verify its session', async () => {

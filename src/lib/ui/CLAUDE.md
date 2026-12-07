@@ -145,8 +145,9 @@ destructive actions.
   Consumes `audit_log_rpc_context`, calls
   `audit_log.fetch_role_grant_history()` once on mount.
 - `AdminSessions.svelte` — cross-account active sessions.
-  Both listing (`admin_session_list` RPC) and the two revoke-all
-  mutations go through `admin_accounts_rpc_context` (reused).
+  Both listing (`admin_session_list` RPC, a keyset page with "load more")
+  and the two revoke-all mutations go through `admin_accounts_rpc_context`
+  (reused).
   Per-row: revoke sessions, revoke tokens — both `ConfirmButton`.
 - `AdminSettings.svelte` — shell for `OpenSignupToggle` + the logged-in
   account line + logout `ConfirmButton`. No direct RPC calls.
@@ -369,17 +370,21 @@ requires `account_id` as a `Uuid` (`{}` and a `null` id don't typecheck).
   offer of the role.
 - `admin_invites_state.svelte.ts` — `AdminInvitesState` +
   `admin_invites_rpc_context` + narrow `AdminInvitesRpc` (`list`,
-  `create`, `delete`). Slots: `list`, `create` (both AsyncSlot),
-  `remove` (`KeyedAsyncSlot<Uuid, void>` keyed by `invite_id`).
-  Field: `invites`; derived `invite_count`, `unclaimed_count`.
-  Methods: `fetch`, `submit_create`, `submit_delete`. (Slot `remove`
+  `create`, `delete`). Slots: `list` (the first page), `more` (each
+  page after it), `create` (all AsyncSlot), `remove`
+  (`KeyedAsyncSlot<Uuid, void>` keyed by `invite_id`). Fields: `invites`,
+  `next_cursor`; derived `invite_count`, `unclaimed_count`, `has_more`.
+  Methods: `fetch`, `fetch_more`, `submit_create`, `submit_delete`. (Slot `remove`
   instead of `delete` to avoid keyword shadowing.)
 - `admin_sessions_state.svelte.ts` — `AdminSessionsState`. **Reuses**
   `admin_accounts_rpc_context` / `AdminAccountsRpc` for the listing
   (`list_sessions` wraps `admin_session_list`) and the two revoke-all
-  mutations. Slots: `list` (AsyncSlot), `revoke_sessions` /
-  `revoke_tokens` (`KeyedAsyncSlot<Uuid, void>` keyed by
-  `account_id`). Methods: `fetch`, `submit_revoke_sessions`, `submit_revoke_tokens`.
+  mutations. Slots: `list` (AsyncSlot, the first page), `more` (each page
+  after it), `revoke_sessions` / `revoke_tokens`
+  (`KeyedAsyncSlot<Uuid, void>` keyed by `account_id`). Methods: `fetch`
+  (reloads the first page, dropping a page in flight), `fetch_more`
+  (appends the page `next_cursor` names), `submit_revoke_sessions`,
+  `submit_revoke_tokens`.
 - `app_settings_state.svelte.ts` — `AppSettingsState` +
   `app_settings_rpc_context` + narrow `AppSettingsRpc` (`get`,
   `update`). Slots: `list`, `update`. Field: `settings`. Single

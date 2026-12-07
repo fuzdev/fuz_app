@@ -8,12 +8,15 @@
  * the same at any depth.
  *
  * The cursor is server-minted and opaque by contract: `v1.<micros>.<id>`, the
- * last row's `created_at` in microseconds since the epoch and its id. Wire
+ * last row's `created_at` in microseconds since the epoch and its id, in the
+ * canonical form of the table's id kind (`ListPageIdKind`): a UUID for most
+ * tables, a 64-hex digest for `auth_session`. A verb parses only its own
+ * kind, so another table's cursor is malformed there. Wire
  * timestamps are second precision and ids are random, so a client can't build
  * a position from what it sees. A cursor is a position only: authorization
  * stays in each query's `WHERE`, so a forged one reads nothing the caller
  * couldn't page to. A malformed cursor is refused at params validation
- * (`ListPageCursor`).
+ * (`ListPageCursor`, `ListPageHashCursor`).
  *
  * The SQL spells the row-value comparison `(created_at, id) < ($1, $2)` out
  * as `created_at < $1 OR (created_at = $1 AND id < $2)`, which pglet runs (it
@@ -46,22 +49,52 @@ import { bounded_string } from '../primitive_schemas.ts';
 export const LIST_PAGE_CURSOR_VERSION = 'v1';
 
 /**
- * A `v1` cursor: the version, the microseconds (a non-negative decimal
- * integer of at most 18 digits, no leading zero, so it fits a signed 64-bit
- * integer), and the id in its canonical lowercase hyphenated form.
+ * The kind of id a paged table keys its rows by, which fixes the cursor's id
+ * grammar and the SQL type the id binds as: `'uuid'` (canonical lowercase
+ * hyphenated, bound as `uuid`) or `'hash'` (64 lowercase hex digits, a
+ * session's token digest, bound as `text`). Twin of the Rust
+ * `ListPageIdKind`.
+ */
+export type ListPageIdKind = 'uuid' | 'hash';
+
+/**
+ * A `v1` cursor over a UUID id: the version, the microseconds (a
+ * non-negative decimal integer of at most 18 digits, no leading zero, so it
+ * fits a signed 64-bit integer), and the id in its canonical lowercase
+ * hyphenated form.
  */
 export const LIST_PAGE_CURSOR_REGEX =
 	/^v1\.(0|[1-9][0-9]{0,17})\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
-/** The longest `v1` cursor: `v1.`, 18 digits, `.`, and a 36-character id. */
+/** A `v1` cursor over a digest id: as `LIST_PAGE_CURSOR_REGEX`, the id 64 lowercase hex digits. */
+export const LIST_PAGE_HASH_CURSOR_REGEX = /^v1\.(0|[1-9][0-9]{0,17})\.([0-9a-f]{64})$/;
+
+/** The longest `v1` cursor over a UUID id: `v1.`, 18 digits, `.`, and a 36-character id. */
 export const LIST_PAGE_CURSOR_LENGTH_MAX = 58;
 
-/** A list page's cursor on the wire, refused at params validation when malformed. */
+/** The longest `v1` cursor over a digest id: `v1.`, 18 digits, `.`, and a 64-character id. */
+export const LIST_PAGE_HASH_CURSOR_LENGTH_MAX = 86;
+
+/** A cursor over a UUID-keyed list on the wire, refused at params validation when malformed. */
 export const ListPageCursor = pipe(
 	bounded_string({ max: LIST_PAGE_CURSOR_LENGTH_MAX }),
 	regex(LIST_PAGE_CURSOR_REGEX)
 );
 export type ListPageCursor = Infer<typeof ListPageCursor>;
+
+/** A cursor over a digest-keyed list on the wire, refused at params validation when malformed. */
+export const ListPageHashCursor = pipe(
+	bounded_string({ max: LIST_PAGE_HASH_CURSOR_LENGTH_MAX }),
+	regex(LIST_PAGE_HASH_CURSOR_REGEX)
+);
+export type ListPageHashCursor = Infer<typeof ListPageHashCursor>;
+
+const CURSOR_GRAMMAR: Record<ListPageIdKind, { regex: RegExp; length_max: number }> = {
+	uuid: { regex: LIST_PAGE_CURSOR_REGEX, length_max: LIST_PAGE_CURSOR_LENGTH_MAX },
+	hash: { regex: LIST_PAGE_HASH_CURSOR_REGEX, length_max: LIST_PAGE_HASH_CURSOR_LENGTH_MAX }
+};
+
+const ID_SQL_TYPE: Record<ListPageIdKind, string> = { uuid: 'uuid', hash: 'text' };
 
 /** A position in a list: a row's `created_at` in microseconds since the epoch, and its id. */
 export interface ListPagePosition {
@@ -79,13 +112,19 @@ export const encode_list_page_cursor = (position: ListPagePosition): string =>
 	`${LIST_PAGE_CURSOR_VERSION}.${position.micros}.${position.id}`;
 
 /**
- * Read a cursor's position, or `null` when it isn't a `v1` cursor.
+ * Read a cursor's position, or `null` when it isn't a `v1` cursor over
+ * `id_kind`.
  *
  * @param cursor - a cursor from the wire
+ * @param id_kind - the paged table's id kind
  */
-export const parse_list_page_cursor = (cursor: string): ListPagePosition | null => {
-	if (cursor.length > LIST_PAGE_CURSOR_LENGTH_MAX) return null;
-	const match = LIST_PAGE_CURSOR_REGEX.exec(cursor);
+export const parse_list_page_cursor = (
+	cursor: string,
+	id_kind: ListPageIdKind
+): ListPagePosition | null => {
+	const grammar = CURSOR_GRAMMAR[id_kind];
+	if (cursor.length > grammar.length_max) return null;
+	const match = grammar.regex.exec(cursor);
 	if (!match) return null;
 	return { micros: match[1]!, id: match[2]! };
 };
@@ -95,13 +134,18 @@ export const parse_list_page_cursor = (cursor: string): ListPagePosition | null 
  * `null` on the last.
  *
  * @param item - the item schema
+ * @param cursor - the cursor schema of the list's id kind: `ListPageCursor` or `ListPageHashCursor`
  */
-export const list_page_output = <T extends AnySchema>(
-	item: T
+export const list_page_output = <
+	T extends AnySchema,
+	C extends typeof ListPageCursor | typeof ListPageHashCursor
+>(
+	item: T,
+	cursor: C
 ): ObjectSchema<{
 	items: ArraySchema<T>;
-	next_cursor: NullableSchema<typeof ListPageCursor>;
-}> => object({ items: array(item), next_cursor: nullable(ListPageCursor) });
+	next_cursor: NullableSchema<C>;
+}> => object({ items: array(item), next_cursor: nullable(cursor) });
 
 /** A page of `T`, `list_page_output`'s shape. */
 export interface ListPage<T> {
@@ -133,14 +177,16 @@ export const list_page_order_sql = (alias: string): string =>
  * @param alias - the paged table's alias
  * @param micros_param - the 1-based placeholder bound to the position's `micros`
  * @param id_param - the 1-based placeholder bound to the position's `id`
+ * @param id_kind - the paged table's id kind, which fixes the id's cast
  */
 export const list_page_after_sql = (
 	alias: string,
 	micros_param: number,
-	id_param: number
+	id_param: number,
+	id_kind: ListPageIdKind
 ): string => {
 	const at = `('1970-01-01T00:00:00Z'::timestamptz + $${micros_param}::bigint * interval '1 microsecond')`;
-	return `(${alias}.created_at < ${at} OR (${alias}.created_at = ${at} AND ${alias}.id < $${id_param}::uuid))`;
+	return `(${alias}.created_at < ${at} OR (${alias}.created_at = ${at} AND ${alias}.id < $${id_param}::${ID_SQL_TYPE[id_kind]}))`;
 };
 
 /** A row a paged query read: its `page_micros` column and its id, beside the rest. */

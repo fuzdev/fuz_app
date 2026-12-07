@@ -33,11 +33,13 @@ const ts_dev_issues = (method: ReadonlyArray<string>): KnownDivergence => ({
 	what_differs: [{ path: 'body.error.data.issues', b: undefined }]
 });
 
-/** The admin lists with `limit` / `offset` paging. */
+/** The admin lists with `limit` / `offset` or keyset (`limit` / `cursor`) paging. */
 const PAGED_LIST_METHODS = [
 	'admin_account_list',
+	'admin_session_list',
 	'audit_log_list',
 	'audit_log_role_grant_history',
+	'invite_list',
 	'role_grant_offer_history'
 ];
 

@@ -955,7 +955,7 @@ export const describe_account_lifecycle_cross_tests = (
 					expect_output(
 						await rpc(fixture, 'invite_list', {}, fixture.create_session_headers()),
 						InviteListOutput
-					).invites;
+					).items;
 
 				await delete_account(fixture, inviter.account.id);
 				assert.deepStrictEqual(
