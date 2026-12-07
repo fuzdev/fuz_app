@@ -742,8 +742,8 @@ export const build_request_context = async (
  *
  * The auth phase deliberately stops short of constructing a `Response` so
  * the same failure flows through every transport without the auth-domain
- * code knowing about JSON-RPC. See `../../../CLAUDE.md` §Cleanest
- * architecture takes priority for the rationale.
+ * code knowing about JSON-RPC: one transport-free failure shape beats a
+ * response built per transport.
  */
 export type AuthorizationFailureBody =
 	| { error: typeof ERROR_ACTOR_REQUIRED; available: Array<{ id: string; name: string }> }

@@ -751,9 +751,9 @@ export const create_role_grant_offer_actions = (
 		}
 
 		// `target_actor_id` is populated when the offer is actor-targeted
-		// (per the offer's `to_actor_id`), null for account-grain offers
-		// — closes the audit hole where offer-shape events used to leave
-		// actor-grain forensics blank even when the binding was known.
+		// (per the offer's `to_actor_id`), null for account-grain offers,
+		// so an offer's audit row names its actor whenever the binding is
+		// known.
 		await audit.emit_role_grant_target(ctx, auth, {
 			event_type: 'role_grant_offer_create',
 			target_account_id: input.to_account_id,

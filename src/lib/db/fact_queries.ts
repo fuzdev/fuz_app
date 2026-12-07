@@ -210,10 +210,10 @@ const ORPHAN_FACT_NOT_RECENTLY_HELD = `NOT EXISTS (
 
 /**
  * Summary + sample shape returned by `query_orphan_facts_list`. The sample
- * is a small page (default 20 rows) shown in the admin panel so the
+ * is a small page (`sample_limit` rows) shown in the admin panel so the
  * operator has *some* visibility into what they're about to delete.
  * Total `count` and `total_size_bytes` are over the full orphan set
- * (matching the same predicate the delete handler will run).
+ * (the predicate a delete selects by).
  */
 export interface OrphanFactsListResult {
 	count: number;
@@ -239,9 +239,9 @@ export interface OrphanFactsListResult {
  *
  * The `older_than` filter is the grace cutoff: a fact passes it when both
  * its `created_at` and every `fact_holder` row's are older (a re-put
- * refreshes the holder row). Pass `null` to skip the filter (used by the
- * list-summary preview); the delete handler always passes a non-null
- * cutoff (default 0, meaning "any orphan").
+ * refreshes the holder row). Pass `null` to skip the filter (the
+ * list-summary preview); a delete passes a cutoff, where now means "any
+ * orphan".
  *
  * @param deps - query deps
  * @param older_than - filter to facts created, and last put by any holder,

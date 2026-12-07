@@ -50,6 +50,7 @@ import {
 	type IdAccessField,
 	type IdAccessOverride
 } from '../../id_access.ts';
+import { has_reason } from './rate_limit_census.ts';
 
 /**
  * The spine's own id-access exemptions: `method.field` → why it declares no
@@ -93,8 +94,6 @@ export interface IdAccessCensusOptions {
 	 */
 	readonly inherited_exemptions?: Readonly<Record<string, string>>;
 }
-
-const has_reason = (reason: unknown): boolean => typeof reason === 'string' && reason.trim() !== '';
 
 const compare_strings = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 

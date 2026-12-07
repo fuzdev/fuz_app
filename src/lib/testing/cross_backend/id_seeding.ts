@@ -66,6 +66,7 @@ import type { SetupTest, TestFixture } from './setup.ts';
 import { cross_put_fact } from './fact_serving.ts';
 import { SPINE_PARTICIPANT_ROLE, SPINE_SCOPE_KIND } from './spine_surface_constants.ts';
 import { create_spine_space_scope } from './test_scope.ts';
+import { has_reason, RATE_LIMIT_CENSUS_SKIPPED_PREFIX } from './rate_limit_census.ts';
 
 /** A world an `IdWorldSeeder` built: who owns it, and the handles its params read. */
 export interface IdSeededWorld {
@@ -205,13 +206,8 @@ export interface IdSeedingPlanEntry {
 	readonly masked: ReadonlyArray<IdMaskedField>;
 }
 
-const has_reason = (reason: unknown): boolean => typeof reason === 'string' && reason.trim() !== '';
-
-/** The method-name prefix of the testing backdoors, which the runner skips. */
-const SKIPPED_PREFIX = '_testing_';
-
 const is_in_scope = (method: string): boolean =>
-	!method.startsWith(SKIPPED_PREFIX) && !is_protocol_action_method(method);
+	!method.startsWith(RATE_LIMIT_CENSUS_SKIPPED_PREFIX) && !is_protocol_action_method(method);
 
 /** The in-scope specs, each method once (the first wins). */
 const to_mounted = (specs: ReadonlyArray<IdSeedingSpec>): Map<string, IdSeedingSpec> => {

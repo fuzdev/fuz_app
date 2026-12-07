@@ -220,7 +220,7 @@ export const query_invite_list_all_with_usernames = async (
 		 FROM invite i
 		 LEFT JOIN actor act ON act.id = i.created_by
 		 LEFT JOIN account a ON a.id = i.claimed_by
-		 ORDER BY i.created_at DESC`
+		 ORDER BY i.created_at DESC, i.id DESC`
 	);
 };
 

@@ -6,7 +6,7 @@
  * actor id, so resolving "who is this actor?" lands the human label in
  * one round trip.
  *
- * Accounts may host multiple actors (multi-actor shipped in v0.55.0).
+ * Accounts may host multiple actors.
  * The inner join still resolves one row per actor — `actor.account_id`
  * is `NOT NULL` so every actor has exactly one account.
  *

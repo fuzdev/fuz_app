@@ -288,10 +288,9 @@ export interface ActiveRoleGrantForActor {
  * mirrors `query_revoke_role_grant` so IDOR protection is consistent:
  * a caller can only see role_grants belonging to the target actor.
  *
- * The JOIN to `actor` collapses what used to be a second
- * `query_actor_by_id` round-trip in the revoke handler into one read,
- * which closes the small TOCTOU window where the actor row could be
- * deleted between the IDOR check and the actor lookup. The `account_id`
+ * The JOIN to `actor` reads the grant and its actor's account in one
+ * statement, so no window opens between the IDOR check and the actor
+ * lookup in which the actor row could be deleted. The `account_id`
  * is needed by the audit envelope's `target_account_id` field and the
  * SSE/WS socket-close fan-out targeting.
  *

@@ -183,7 +183,7 @@ export const query_cell_grant_list_for_cell = async (
 	deps.db.query<CellGrantRow>(
 		`SELECT ${columns_sql(CELL_GRANT_COLUMNS, cell_grant_expr(''))} FROM cell_grant
 		 WHERE cell_id = $1
-		 ORDER BY cell_grant.created_at ASC`,
+		 ORDER BY cell_grant.created_at ASC, cell_grant.id ASC`,
 		[cell_id]
 	);
 
@@ -206,7 +206,7 @@ export const query_cell_grant_list_for_cells = async (
 	return deps.db.query<CellGrantRow>(
 		`SELECT ${columns_sql(CELL_GRANT_COLUMNS, cell_grant_expr(''))} FROM cell_grant
 		 WHERE cell_id = ANY($1::uuid[])
-		 ORDER BY cell_grant.cell_id, cell_grant.created_at ASC`,
+		 ORDER BY cell_grant.cell_id, cell_grant.created_at ASC, cell_grant.id ASC`,
 		[cell_ids]
 	);
 };
@@ -245,7 +245,7 @@ export const query_cell_grants_for_caller_in_cells = async (
 		         AND (g.scope_id IS NULL OR g.scope_id IS NOT DISTINCT FROM p.scope_id)
 		     )
 		   )
-		 ORDER BY g.cell_id, g.created_at ASC`,
+		 ORDER BY g.cell_id, g.created_at ASC, g.id ASC`,
 		[cell_ids, actor_id, role_grant_roles, role_grant_scope_ids]
 	);
 };

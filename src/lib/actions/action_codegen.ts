@@ -443,8 +443,7 @@ const assert_spec_schema = (spec: ActionSpecUnion, which: 'input' | 'output'): v
  * (any return shape that wraps the value in `Result<{value}, {error}>` —
  * every async method, plus sync `local_call` when `sync_returns_value:
  * false`). Mirrors the leaf-level pattern `get_handler_return_type` already
- * follows so wrappers no longer pre-register imports a per-spec emit might
- * not actually use.
+ * follows, so a wrapper registers only the imports its specs' emits use.
  *
  * **Optional-input detection.** The emitted parameter is `input?:` (caller
  * may omit the argument) when either (a) the schema accepts `undefined` —

@@ -284,7 +284,7 @@ export const query_session_list_for_account = async (
 	limit = 50
 ): Promise<Array<AuthSession>> => {
 	return deps.db.query<AuthSession>(
-		`SELECT ${columns_sql(AUTH_SESSION_COLUMNS, auth_session_expr(''))} FROM auth_session WHERE account_id = $1 ORDER BY auth_session.created_at DESC LIMIT $2`,
+		`SELECT ${columns_sql(AUTH_SESSION_COLUMNS, auth_session_expr(''))} FROM auth_session WHERE account_id = $1 ORDER BY auth_session.created_at DESC, auth_session.id DESC LIMIT $2`,
 		[account_id, limit]
 	);
 };

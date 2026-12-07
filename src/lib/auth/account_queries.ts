@@ -2,7 +2,6 @@
  * Account and actor database queries.
  *
  * Provides CRUD operations for the account and actor tables.
- * For v1, every account has exactly one actor (1:1).
  *
  * @module
  */
@@ -948,7 +947,8 @@ export const query_actor_on_account = async (
 /**
  * Create an account and its actor in a single operation.
  *
- * For v1, every account gets exactly one actor with the same name as the username.
+ * The account gets one actor, named for the username; an account may host
+ * more actors, added later.
  *
  * @param deps - query dependencies
  * @param input - the account fields

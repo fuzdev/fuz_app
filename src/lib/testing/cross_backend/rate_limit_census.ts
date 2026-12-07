@@ -30,6 +30,7 @@ import '../assert_dev_env.ts';
  * @module
  */
 
+import { env_value_is_blank } from '../../env/env_schemas.ts';
 import type { ActionManifest, ActionManifestEntry } from './action_manifest.ts';
 
 /**
@@ -63,7 +64,15 @@ export const rate_limit_census_requires_class = (entry: ActionManifestEntry): bo
 	!entry.method.startsWith(RATE_LIMIT_CENSUS_SKIPPED_PREFIX) &&
 	(entry.side_effects || entry.account !== 'required');
 
-const has_reason = (reason: unknown): boolean => typeof reason === 'string' && reason.trim() !== '';
+/**
+ * Whether an exemption or skip gives a reason: a string that isn't blank by
+ * the Rust twin's rule (`env_value_is_blank`), the rule every census here
+ * holds its tables to, as `fuz_testing::rate_limit_census::has_reason` does.
+ *
+ * @param reason - the table entry's reason
+ */
+export const has_reason = (reason: unknown): boolean =>
+	typeof reason === 'string' && !env_value_is_blank(reason);
 
 /**
  * The census's pure half — one line per offender, every offender listed.

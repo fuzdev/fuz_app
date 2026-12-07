@@ -15,7 +15,7 @@
  *
  * A framework-level ceiling (`max_token_ttl_days`) is deferred until `fuzf`
  * has an expiry story (an expiry-aware read + a 401 hint); see
- * `docs/security.md` §API tokens.
+ * `docs/security.md` §API Token Security.
  *
  * @module
  */

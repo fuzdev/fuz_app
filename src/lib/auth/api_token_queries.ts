@@ -268,7 +268,7 @@ export const query_api_token_list_for_account = async (
 ): Promise<Array<Omit<ApiToken, 'token_hash'>>> => {
 	return deps.db.query<Omit<ApiToken, 'token_hash'>>(
 		`SELECT ${columns_sql(API_TOKEN_CLIENT_COLUMNS, api_token_expr)}
-		 FROM api_token WHERE account_id = $1 ORDER BY api_token.created_at DESC`,
+		 FROM api_token WHERE account_id = $1 ORDER BY api_token.created_at DESC, api_token.id DESC`,
 		[account_id]
 	);
 };
