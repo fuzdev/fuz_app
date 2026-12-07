@@ -19,6 +19,7 @@ import {
 	one_of,
 	optional,
 	pipe,
+	regex,
 	string,
 	with_default,
 	type Infer
@@ -32,6 +33,13 @@ import { DB_CHECKOUT_TIMEOUT_MAX_MS } from '../db/db_pg.ts';
 import { env_integer } from '../env/env_schemas.ts';
 // declares `sensitivity` on fuz_schema's `SchemaMeta`, for the fields here and consumers'
 import '../sensitivity.ts';
+
+/**
+ * A value with something other than whitespace: a blank `DATABASE_URL` or
+ * `FUZ_BOOTSTRAP_TOKEN_PATH` is refused, not read as unset, as the Rust twin
+ * refuses one.
+ */
+const NON_BLANK = /\S/;
 
 /**
  * Base schema for server environment variables, a strict `object`.
@@ -56,7 +64,7 @@ export const BaseServerEnv = object({
 		description: 'HTTP server port'
 	}),
 	HOST: meta(with_default(string, 'localhost'), { description: 'HTTP server bind address' }),
-	DATABASE_URL: meta(pipe(string, min_length(1)), {
+	DATABASE_URL: meta(pipe(string, regex(NON_BLANK, 'a non-blank value')), {
 		description: 'Database URL (postgres://, file://, or memory://)',
 		sensitivity: 'secret'
 	}),
@@ -74,7 +82,7 @@ export const BaseServerEnv = object({
 		description:
 			'Exactly `true` lets a wildcard FUZ_ALLOWED_ORIGINS entry (`:*`, a `*` label) boot, warned of on every boot; unset or `false` refuses one'
 	}),
-	FUZ_BOOTSTRAP_TOKEN_PATH: meta(optional(string), {
+	FUZ_BOOTSTRAP_TOKEN_PATH: meta(optional(pipe(string, regex(NON_BLANK, 'a non-blank value'))), {
 		description: 'Path to one-shot admin bootstrap token',
 		sensitivity: 'secret'
 	}),

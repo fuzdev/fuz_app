@@ -196,6 +196,22 @@ describe('BaseServerEnv', () => {
 		assert.isFalse(result.ok);
 	});
 
+	test('rejects a whitespace-only DATABASE_URL', () => {
+		const result = safe_parse_env({ ...VALID_ENV, DATABASE_URL: '  ' });
+		assert.isFalse(result.ok);
+	});
+
+	test('rejects a blank FUZ_BOOTSTRAP_TOKEN_PATH, and reads an unset one as unset', () => {
+		for (const value of ['', '  ']) {
+			const result = safe_parse_env({ ...VALID_ENV, FUZ_BOOTSTRAP_TOKEN_PATH: value });
+			assert.isFalse(result.ok, JSON.stringify(value));
+		}
+		const set = safe_parse_env({ ...VALID_ENV, FUZ_BOOTSTRAP_TOKEN_PATH: '/run/bt' });
+		assert.isTrue(set.ok);
+		const unset = safe_parse_env(VALID_ENV);
+		assert.isTrue(unset.ok);
+	});
+
 	test('rejects missing DATABASE_URL', () => {
 		const { DATABASE_URL: _, ...without } = VALID_ENV;
 		const result = safe_parse_env(without);
