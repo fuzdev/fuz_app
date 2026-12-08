@@ -27,6 +27,7 @@
 		type DatatableColumn
 	} from './datatable.ts';
 	import { format_value } from './ui_format.ts';
+	import { fuz_app_labels_context } from './fuz_app_labels.ts';
 
 	const {
 		columns,
@@ -48,9 +49,12 @@
 		header?: Snippet<[column: DatatableColumn<T>]>;
 		/** Override default cell rendering. Receives column, row, and the cell value. */
 		cell?: Snippet<[column: DatatableColumn<T>, row: T, value: T[keyof T]]>;
-		/** Rendered when `rows` is empty. Defaults to a `no data` text. */
+		/** Rendered when `rows` is empty. Defaults to the labels' `no_data`. */
 		empty?: Snippet;
 	} = $props();
+
+	const get_labels = fuz_app_labels_context.get();
+	const labels = $derived(get_labels());
 
 	const key_of = (row: T): PropertyKey => {
 		const key = row_key(row);
@@ -134,7 +138,7 @@
 				{#if empty}
 					{@render empty()}
 				{:else}
-					<span class="text_50">no data</span>
+					<span class="text_50">{labels.no_data()}</span>
 				{/if}
 			</div>
 		</div>

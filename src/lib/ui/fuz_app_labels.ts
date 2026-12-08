@@ -1,8 +1,10 @@
 /**
- * The text some of fuz_app's UI components show on their own — the auth forms'
- * fields and buttons, `LogoutButton`, the role-grant inbox, `ConfirmButton`'s
- * defaults — and the wording of an `AuthError`. The admin components and the
- * role-grant offer form and history still show English. Content a caller
+ * The text fuz_app's account-facing UI components show on their own — the auth
+ * forms, `LogoutButton`, `AccountSessions`, the role-grant offer inbox, form,
+ * and history, `ConfirmButton`'s defaults, `Datatable`'s empty state — and the
+ * wording of an `AuthError`. The admin components otherwise still show
+ * English, as does an RPC failure's own message (`list.error` and the like),
+ * which is server prose or the client's English fallback. Content a caller
  * passes in (a button's `label`, a formatted role) isn't here.
  *
  * An app in another language sets `fuz_app_labels_context` once, at its root.
@@ -14,6 +16,13 @@
  * (`username_rule({min, max})`, `count` where a plural turns on it), so an
  * app's compiled messages satisfy the type as they are. The one formatter,
  * `relative_time`, is the app's to supply beside them.
+ *
+ * Naming: a field's title is its bare key and a differing placeholder takes
+ * `_placeholder`; where a label has a bare form and a variant carrying more,
+ * the variant is the bare key suffixed by what it adds (`response_error`,
+ * `response_error_code`); a server refusal's label is its error code
+ * (`role_grant_offer_self_target`). The keys are disjoint from
+ * `FuzUiLabels`', so one flat set of messages can serve both.
  *
  * @module
  */
@@ -29,8 +38,9 @@ export interface FuzAppLabels {
 	username: () => string;
 	/** The username rule, under the field while the value breaks it. */
 	username_rule: (params: { min: number; max: number }) => string;
+	/** `SignupForm`'s email field, which is optional. */
 	email: () => string;
-	email_optional: () => string;
+	email_placeholder: () => string;
 	password: () => string;
 	/** A new password's field title, naming its minimum length. */
 	new_password: (params: { min: number }) => string;
@@ -52,6 +62,10 @@ export interface FuzAppLabels {
 	confirm_action: (params: { title: string }) => string;
 	cancel: () => string;
 
+	// `Datatable`
+	/** `Datatable`'s empty state, unless the caller passes an `empty` snippet. */
+	no_data: () => string;
+
 	// `RoleGrantOfferInbox`
 	pending_offers: () => string;
 	no_pending_offers: () => string;
@@ -68,6 +82,53 @@ export interface FuzAppLabels {
 	confirm_decline: () => string;
 	/** The scope a global offer shows. */
 	global_scope: () => string;
+
+	// `RoleGrantOfferForm`
+	role: () => string;
+	offer_message: () => string;
+	offer_message_placeholder: () => string;
+	send_offer: () => string;
+	role_grant_offer_self_target: () => string;
+	role_grant_offer_role_not_grantable: () => string;
+	role_grant_offer_not_authorized: () => string;
+	role_grant_builtin_scoped: () => string;
+	role_grant_offer_actor_account_mismatch: () => string;
+	role_grant_offer_actor_mismatch: () => string;
+
+	// `RoleGrantOfferHistory`
+	offer_history: () => string;
+	loading_offer_history: () => string;
+	offer_direction: () => string;
+	offer_scope: () => string;
+	offer_status: () => string;
+	offer_time: () => string;
+	offer_sent: () => string;
+	offer_received: () => string;
+	/** A sent offer's recipient, given its formatted account. */
+	offer_to: (params: { account: string }) => string;
+	offer_status_pending: () => string;
+	offer_status_accepted: () => string;
+	offer_status_declined: () => string;
+	offer_status_retracted: () => string;
+	offer_status_superseded: () => string;
+	offer_status_expired: () => string;
+
+	// `AccountSessions`
+	sessions: () => string;
+	/** The count of active sessions beside the heading. */
+	active_session_count: (params: { count: number }) => string;
+	loading_sessions: () => string;
+	session: () => string;
+	session_created: () => string;
+	session_expires: () => string;
+	session_current: () => string;
+	session_active: () => string;
+	revoke: () => string;
+	revoking: () => string;
+	revoke_all: () => string;
+	/** The revoke-all confirm's title. */
+	revoke_all_sessions: () => string;
+	logging_out: () => string;
 
 	// formatting
 	/** A time relative to now, given its ISO 8601 `timestamp` ("in 3d", "2h ago"). */
@@ -88,7 +149,7 @@ export interface FuzAppLabels {
 	response_error: (params: { status: number }) => string;
 	/** Any other failed response, given its status and its body's `error` code. */
 	response_error_code: (params: { status: number; code: string }) => string;
-	connection_failed: () => string;
+	connection_error: () => string;
 }
 
 const plural = (count: number, one: string, other: string): string => (count === 1 ? one : other);
@@ -99,8 +160,8 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 	username: () => 'username',
 	username_rule: ({ min, max }) =>
 		`${min}-${max} chars, starts with a letter, ends with letter/number, middle allows dash/underscore`,
-	email: () => 'email',
-	email_optional: () => 'email (optional)',
+	email: () => 'email (optional)',
+	email_placeholder: () => 'email',
 	password: () => 'password',
 	new_password: ({ min }) => `password (min ${min} characters)`,
 	password_too_short: ({ min }) => `password must be at least ${min} characters`,
@@ -117,6 +178,9 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 	confirm_action: ({ title }) => `confirm ${title}`,
 	cancel: () => 'cancel',
 
+	// `Datatable`
+	no_data: () => 'no data',
+
 	pending_offers: () => 'Pending Offers',
 	no_pending_offers: () => 'No pending offers.',
 	offer_from: ({ actor }) => `from ${actor}`,
@@ -129,6 +193,48 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 	decline_reason_placeholder: () => 'optional reason',
 	confirm_decline: () => 'confirm decline',
 	global_scope: () => 'global',
+
+	role: () => 'role',
+	offer_message: () => 'message (optional)',
+	offer_message_placeholder: () => 'optional note for the recipient',
+	send_offer: () => 'send offer',
+	role_grant_offer_self_target: () => 'You cannot offer a role_grant to yourself.',
+	role_grant_offer_role_not_grantable: () => 'That role cannot be offered through this form.',
+	role_grant_offer_not_authorized: () => 'You are not authorized to offer that role.',
+	role_grant_builtin_scoped: () => 'That role can only be offered globally, not within a scope.',
+	role_grant_offer_actor_account_mismatch: () => 'That actor is not on the recipient account.',
+	role_grant_offer_actor_mismatch: () =>
+		'This offer is for a different actor on the recipient account.',
+
+	offer_history: () => 'Offer History',
+	loading_offer_history: () => 'loading history...',
+	offer_direction: () => 'direction',
+	offer_scope: () => 'scope',
+	offer_status: () => 'status',
+	offer_time: () => 'time',
+	offer_sent: () => 'sent',
+	offer_received: () => 'received',
+	offer_to: ({ account }) => `to ${account}`,
+	offer_status_pending: () => 'pending',
+	offer_status_accepted: () => 'accepted',
+	offer_status_declined: () => 'declined',
+	offer_status_retracted: () => 'retracted',
+	offer_status_superseded: () => 'superseded',
+	offer_status_expired: () => 'expired',
+
+	sessions: () => 'Sessions',
+	active_session_count: ({ count }) => `${count} active`,
+	loading_sessions: () => 'loading sessions...',
+	session: () => 'session',
+	session_created: () => 'created',
+	session_expires: () => 'expires',
+	session_current: () => 'current',
+	session_active: () => 'active',
+	revoke: () => 'revoke',
+	revoking: () => 'revoking…',
+	revoke_all: () => 'revoke all',
+	revoke_all_sessions: () => 'revoke all sessions',
+	logging_out: () => 'logging out…',
 
 	relative_time: ({ timestamp }) => format_relative_time(timestamp),
 
@@ -143,7 +249,7 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 	username_or_email_taken: () => 'Username or email is already in use.',
 	response_error: ({ status }) => `Error: ${status}`,
 	response_error_code: ({ status, code }) => `Error ${status}: ${code}`,
-	connection_failed: () => 'Connection failed'
+	connection_error: () => 'Connection failed'
 };
 
 const get_labels_en = (): FuzAppLabels => FUZ_APP_LABELS_EN;
@@ -184,6 +290,6 @@ export const format_auth_error = (error: AuthError, labels: FuzAppLabels): strin
 				? labels.response_error({ status: error.status })
 				: labels.response_error_code({ status: error.status, code: error.code });
 		case 'connection':
-			return labels.connection_failed();
+			return labels.connection_error();
 	}
 };

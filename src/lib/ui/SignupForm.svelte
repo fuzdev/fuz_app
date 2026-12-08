@@ -97,12 +97,12 @@
 		</p>
 	{/if}
 	<label>
-		<div class="title">{labels.email_optional()}</div>
+		<div class="title">{labels.email()}</div>
 		<input
 			name="email"
 			type="email"
 			bind:value={email}
-			placeholder={labels.email()}
+			placeholder={labels.email_placeholder()}
 			autocomplete="email"
 			readonly={auth_state.verifying}
 		/>

@@ -460,13 +460,19 @@ app in another language sets the context once at its root, with a getter
 reading its locale, beside fuz_ui's `fuz_ui_labels_context`. Every key is
 required, so a new label is a type error in each translating app. Every
 label is a function, of nothing or of one object of named values (`count`
-for a plural), so compiled messages satisfy the type as they are; `relative_time` is the one
-formatter, which `RoleGrantOfferInbox` feeds to `offer_expires({time})`.
-Covered:
-the auth forms, `LogoutButton`, `ConfirmButton`'s defaults,
-`RoleGrantOfferInbox`. Not yet: the admin components,
-`RoleGrantOfferForm`, `RoleGrantOfferHistory`, `AccountSessions`, and
-`RoleGrantOffersState`'s error strings.
+for a plural), so compiled messages satisfy the type as they are;
+`relative_time` is the one formatter, which `RoleGrantOfferInbox` feeds to
+`offer_expires({time})`. Naming rules (a field's title bare, `_placeholder`
+for its placeholder; a variant suffixed by what it adds where a bare form
+exists; a server refusal's label is its error code; keys disjoint from
+fuz_ui's) are in the module TSDoc.
+
+Covered: the auth forms, `LogoutButton`, `ConfirmButton`'s defaults,
+`AccountSessions`, the role-grant offer inbox, form, and history, and
+`Datatable`'s empty state. Not yet: the rest of the admin components, and an
+RPC slot's `error` string (the failure's own message: server prose, or the
+client's English fallback from `default_map_error`; shown raw by every
+component that surfaces one).
 
 ## Popovers
 
