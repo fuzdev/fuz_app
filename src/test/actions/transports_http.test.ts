@@ -116,6 +116,61 @@ describe('FrontendHttpTransport thrown errors', () => {
 	});
 });
 
+describe('FrontendHttpTransport aborted requests', () => {
+	/** Stub `fetch` to reject as a browser's does once its signal aborts. */
+	const stub_abortable_fetch = (): void => {
+		vi.spyOn(globalThis, 'fetch').mockImplementation(
+			(_input, init) =>
+				new Promise((_resolve, reject) => {
+					const signal = init?.signal;
+					const fail = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
+					if (signal?.aborted) fail();
+					signal?.addEventListener('abort', fail, { once: true });
+				})
+		);
+	};
+
+	test("the caller's abort answers request_cancelled", async () => {
+		stub_abortable_fetch();
+		const controller = new AbortController();
+		const sent = create_transport().send(request, { signal: controller.signal });
+		controller.abort();
+		const response = await sent;
+		assert.ok(is_jsonrpc_error_response(response));
+		assert.strictEqual(response.id, 'req-1');
+		assert.strictEqual(response.error.code, JSONRPC_ERROR_CODES.request_cancelled);
+	});
+
+	test('a signal aborted before the send answers request_cancelled', async () => {
+		stub_abortable_fetch();
+		const response = await create_transport().send(request, { signal: AbortSignal.abort() });
+		assert.ok(is_jsonrpc_error_response(response));
+		assert.strictEqual(response.error.code, JSONRPC_ERROR_CODES.request_cancelled);
+	});
+
+	test('an abort while the body is read answers request_cancelled', async () => {
+		const controller = new AbortController();
+		const response = new Response(JSON.stringify({ jsonrpc: '2.0', id: 'req-1', result: null }));
+		vi.spyOn(response, 'text').mockImplementation(() => {
+			controller.abort();
+			return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'));
+		});
+		vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
+		const answered = await create_transport().send(request, { signal: controller.signal });
+		assert.ok(is_jsonrpc_error_response(answered));
+		assert.strictEqual(answered.error.code, JSONRPC_ERROR_CODES.request_cancelled);
+	});
+
+	test('a network failure without an abort stays an internal_error', async () => {
+		vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
+		const response = await create_transport().send(request, {
+			signal: new AbortController().signal
+		});
+		assert.ok(is_jsonrpc_error_response(response));
+		assert.strictEqual(response.error.code, JSONRPC_ERROR_CODES.internal_error);
+	});
+});
+
 describe('FrontendHttpTransport non-2xx responses', () => {
 	test('returns the server error body as-is, keeping code, message, and data', async () => {
 		stub_fetch(

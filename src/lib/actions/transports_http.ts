@@ -183,7 +183,7 @@ export class FrontendHttpTransport implements Transport {
 
 			if (!response.ok) {
 				const id = to_jsonrpc_message_id(message);
-				const body = to_error_response_for(await read_json_body(response), id);
+				const body = to_error_response_for(await read_json_body(response, signal), id);
 				if (body) {
 					// The code → status map is a function (the status → code direction is
 					// lossy), so drift is checked in that direction.
@@ -209,7 +209,7 @@ export class FrontendHttpTransport implements Transport {
 				});
 			}
 
-			const body = await read_json_body(response);
+			const body = await read_json_body(response, signal);
 			if (is_jsonrpc_error_response(body)) {
 				// JSON-RPC errors should carry a non-2xx status (see `jsonrpc_error_code_to_http_status`).
 				if (DEV) {
@@ -232,6 +232,14 @@ export class FrontendHttpTransport implements Transport {
 				)
 			);
 		} catch (error) {
+			// the caller's own abort: nobody waits for an answer, and it's no
+			// failure of the server's (the socket transport answers the same)
+			if (signal?.aborted) {
+				return create_jsonrpc_error_response(
+					to_jsonrpc_message_id(message),
+					jsonrpc_error_messages.request_cancelled()
+				);
+			}
 			const thrown = to_thrown_jsonrpc_error(error);
 			if (thrown) return create_jsonrpc_error_response(to_jsonrpc_message_id(message), thrown);
 			return create_jsonrpc_error_response(
@@ -249,11 +257,17 @@ export class FrontendHttpTransport implements Transport {
 	}
 }
 
-/** Read a response body as JSON, or `undefined` when it's empty or not JSON. */
-const read_json_body = async (response: Response): Promise<unknown> => {
+/**
+ * Read a response body as JSON, or `undefined` when it's empty or not JSON.
+ *
+ * @throws the read's own error when `signal` aborted it, so the send answers
+ *   `request_cancelled` rather than a body it never read
+ */
+const read_json_body = async (response: Response, signal?: AbortSignal): Promise<unknown> => {
 	try {
 		return JSON.parse(await response.text());
-	} catch {
+	} catch (error) {
+		if (signal?.aborted) throw error;
 		return undefined;
 	}
 };
