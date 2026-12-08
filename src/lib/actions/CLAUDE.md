@@ -633,6 +633,10 @@ module doc holds the detail; the shape:
 - **The verbs** — `create_room_actions` returns the `room_*` actions,
   **WS-only**: mount them on a `ws_endpoints` entry (with
   `room_notification_actions` for the surface), never an RPC endpoint.
+  `admit_credential_types` narrows the two that admit, `room_join` and
+  `room_watch` (`['session']` for rooms a leaked API token must not reach);
+  `to_room_action_specs` is the same specs for a consumer's declared
+  surface.
   `RoomAuthorize.authorize` gets the caller's ids and the pool `db`, never the
   request's role grants (possibly older than an eviction); a refusal answers
   `room_not_found`, the IDOR mask. `RoomRateLimiter` charges per connection.

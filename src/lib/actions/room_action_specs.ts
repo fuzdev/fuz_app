@@ -11,7 +11,9 @@
  * over it. Every verb is WebSocket-only — a room belongs to a socket — so a
  * consumer mounts them on a WS endpoint and never on an RPC one, actor-required
  * (`acting` selects the actor on a multi-actor account), and without side
- * effects (the registry is memory, so no transaction opens).
+ * effects (the registry is memory, so no transaction opens). Every verb takes
+ * any credential, unless the consumer narrows the two that admit, join and
+ * watch (`to_room_action_specs`, `RoomActionSpecsOptions`).
  *
  * `payload` and `state` are strings the client encodes, so both twins measure
  * their bounds alike, in UTF-8 bytes, and charge the per-connection limiter
@@ -462,6 +464,58 @@ export const all_room_action_specs = [
 	room_watch_action_spec,
 	room_unwatch_action_spec
 ] as const;
+
+/** Options for `to_room_action_specs` and `create_room_actions`. */
+export interface RoomActionSpecsOptions {
+	/**
+	 * The credential types `room_join` and `room_watch` take — the verbs that
+	 * admit: a seat hears the room live and a watch sees who is in it. Omitted
+	 * or empty, any credential, as the specs declare. `['session']` for rooms a
+	 * leaked API token must not reach (a token can still open the socket): the
+	 * dispatcher then answers a token's join or watch
+	 * `credential_type_required`, before any reserve. Leave, send, state set,
+	 * and unwatch act only on what the connection's own join or watch granted,
+	 * so they take any credential either way. Twin of the Rust
+	 * `build_room_spec_set_admitting`'s `CredentialGate`.
+	 */
+	readonly admit_credential_types?: ReadonlyArray<string>;
+}
+
+/**
+ * `spec` taking only `options.admit_credential_types`, when it names any —
+ * for `room_join` and `room_watch` (`RoomActionSpecsOptions`).
+ *
+ * @param spec - the spec to gate
+ * @param options - the credential types
+ * @returns `spec` itself when no type is named, else a copy with its
+ *   `auth.credential_types` set
+ */
+export const to_room_admit_action_spec = <T extends RequestResponseActionSpec>(
+	spec: T,
+	options: RoomActionSpecsOptions = {}
+): T => {
+	const credential_types = options.admit_credential_types;
+	if (!credential_types?.length) return spec;
+	return { ...spec, auth: { ...spec.auth, credential_types } };
+};
+
+/**
+ * The room verbs as a consumer mounts them: `all_room_action_specs`, with
+ * `room_join` and `room_watch` taking only `options.admit_credential_types`
+ * when it names any — the specs `create_room_actions` builds its handlers
+ * over, for a consumer's declared surface.
+ *
+ * @param options - the credential types join and watch take
+ * @returns the specs, in `all_room_action_specs` order
+ */
+export const to_room_action_specs = (
+	options: RoomActionSpecsOptions = {}
+): Array<RequestResponseActionSpec> =>
+	all_room_action_specs.map((spec): RequestResponseActionSpec =>
+		spec.method === room_join_action_spec.method || spec.method === room_watch_action_spec.method
+			? to_room_admit_action_spec(spec, options)
+			: spec
+	);
 
 // -- Notifications ----------------------------------------------------------------
 

@@ -30,7 +30,9 @@ import {
 } from '#lib/actions/room_actions.ts';
 import {
 	DEFAULT_ROOM_MAX_PAYLOAD_BYTES,
-	JSON_ESCAPE_MAX_EXPANSION
+	JSON_ESCAPE_MAX_EXPANSION,
+	all_room_action_specs,
+	to_room_action_specs
 } from '#lib/actions/room_action_specs.ts';
 import {
 	RoomRegistry,
@@ -611,5 +613,49 @@ describe('watch_rooms', () => {
 			assert.instanceOf(error, ThrownJsonrpcError);
 			assert.strictEqual(error.code, JSONRPC_ERROR_CODES.method_not_found);
 		}
+	});
+});
+
+describe('admit_credential_types', () => {
+	const build = (options: RoomActionsOptions = {}) =>
+		create_room_actions(
+			{
+				registry: new RoomRegistry(new ConnectionRegistry({ log: null })),
+				authorize: { authorize: () => ({ allow: true }) },
+				limiter: null
+			},
+			options
+		);
+
+	test('narrows join and watch alone, and the specs match the actions', () => {
+		const options = { admit_credential_types: ['session'] };
+		const actions = build(options);
+		const specs = to_room_action_specs(options);
+		assert.deepStrictEqual(
+			actions.map((a) => a.spec),
+			specs
+		);
+		for (const spec of specs) {
+			const admits = spec.method === 'room_join' || spec.method === 'room_watch';
+			assert.deepStrictEqual(
+				spec.auth?.credential_types,
+				admits ? ['session'] : undefined,
+				spec.method
+			);
+		}
+	});
+
+	test('omitted or empty, every verb is the declared spec', () => {
+		for (const options of [{}, { admit_credential_types: [] }]) {
+			assert.deepStrictEqual(
+				build(options).map((a) => a.spec),
+				[...all_room_action_specs]
+			);
+			assert.deepStrictEqual(to_room_action_specs(options), [...all_room_action_specs]);
+		}
+		// the declared specs stay untouched
+		assert.isUndefined(
+			(all_room_action_specs[0].auth as { credential_types?: unknown }).credential_types
+		);
 	});
 });

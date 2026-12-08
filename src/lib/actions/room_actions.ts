@@ -39,6 +39,12 @@
  *   room sends is closed for the overflow. A join stays on it too, since its
  *   state and the seats it moves fan out to every member; a watch fans out
  *   nothing, so it costs only its account charge.
+ * - **Credentials.** Every verb takes any credential unless
+ *   `admit_credential_types` narrows the two that admit, `room_join` and
+ *   `room_watch` (`['session']` for rooms a leaked API token must not hear or
+ *   see into); the rest act only on what the connection's own join or watch
+ *   granted. The specs a consumer declares for its surface are
+ *   `to_room_action_specs` with the same options.
  * - **`join_extra`**, a hook whose value the join answers as `extra` (`null`
  *   without one) — for what a consumer mints per seat. `create_ice_join_extra`
  *   (`actions/room_ice.ts`) is the spine's: the ICE servers a mesh's peers
@@ -93,7 +99,9 @@ import {
 	room_state_set_action_spec,
 	room_unwatch_action_spec,
 	room_watch_action_spec,
+	to_room_admit_action_spec,
 	type MemberId,
+	type RoomActionSpecsOptions,
 	type RoomId,
 	type RoomOccupancy
 } from './room_action_specs.ts';
@@ -556,8 +564,11 @@ export interface RoomActionsDeps {
 	readonly limiter: RoomRateLimiter | null;
 }
 
-/** Options for `create_room_actions`. */
-export interface RoomActionsOptions {
+/**
+ * Options for `create_room_actions`: the join's `extra`, and the credential
+ * types join and watch take (`RoomActionSpecsOptions`).
+ */
+export interface RoomActionsOptions extends RoomActionSpecsOptions {
 	/** The join's `extra`; omitted answers `extra: null`. */
 	readonly join_extra?: RoomJoinExtra;
 }
@@ -614,8 +625,9 @@ export const to_room_jsonrpc_error = (error: RoomError): ThrownJsonrpcError => {
  * for the surface to list what the registry pushes.
  *
  * @param deps - the registry, the authorizer, and the limiter
- * @param options - the join's `extra`
- * @returns the actions, in `all_room_action_specs` order
+ * @param options - the join's `extra`, and the credential types join and watch
+ *   take
+ * @returns the actions, over `to_room_action_specs(options)`, in its order
  * @throws Error when the limiter can never cover a request the registry's
  *   bounds admit (`check_room_limits`): no request budget, or a byte budget
  *   below a max-size payload's or state's worst-case escaped charge
@@ -648,7 +660,7 @@ export const create_room_actions = (
 	};
 
 	return [
-		rpc_action(room_join_action_spec, async (input, ctx) => {
+		rpc_action(to_room_admit_action_spec(room_join_action_spec, options), async (input, ctx) => {
 			const connection_id = require_connection(ctx.connection_id, room_join_action_spec.method);
 			const { room_id } = input;
 			const state = input.state ?? null;
@@ -727,7 +739,7 @@ export const create_room_actions = (
 			if (!set.ok) throw to_room_jsonrpc_error(set.error);
 			return { seq: set.value };
 		}),
-		rpc_action(room_watch_action_spec, async (input, ctx) => {
+		rpc_action(to_room_admit_action_spec(room_watch_action_spec, options), async (input, ctx) => {
 			const [watched] = await watch_rooms(ctx, room_watch_action_spec.method, watch_deps, [
 				input.room_id
 			]);
