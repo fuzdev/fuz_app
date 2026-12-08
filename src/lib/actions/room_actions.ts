@@ -43,11 +43,11 @@
  *   room sends is closed for the overflow. A join stays on it too, since its
  *   state and the seats it moves fan out to every member; a watch fans out
  *   nothing, so it costs only its account charge.
- * - **Credentials.** Every verb takes any credential unless
- *   `admit_credential_types` narrows the two that admit, `room_join` and
- *   `room_watch` (`['session']` for rooms a leaked API token must not hear or
- *   see into); the rest act only on what the connection's own join or watch
- *   granted. The specs a consumer declares for its surface are
+ * - **Credentials.** `admit_credential_types` (required) names the
+ *   credential types of the two that admit, `room_join` and `room_watch`:
+ *   `['session']` for rooms a leaked API token must not hear or see into,
+ *   `null` for any credential. The rest take any credential: they act only on
+ *   what the connection's own join or watch granted. The specs a consumer declares for its surface are
  *   `to_room_action_specs` with the same options.
  * - **`join_extra`**, a hook whose value the join answers as `extra` (`null`
  *   without one) — for what a consumer mints per seat. `create_ice_join_extra`
@@ -666,7 +666,7 @@ export const to_room_jsonrpc_error = (error: RoomError): ThrownJsonrpcError => {
  */
 export const create_room_actions = (
 	deps: RoomActionsDeps,
-	options: RoomActionsOptions = {}
+	options: RoomActionsOptions
 ): Array<RpcAction> => {
 	const { registry, authorize, limiter } = deps;
 	const { join_extra } = options;

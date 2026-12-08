@@ -125,11 +125,14 @@ describe('check_room_limits', () => {
 	test('create_room_actions runs the check', () => {
 		assert.throws(
 			() =>
-				create_room_actions({
-					registry: new RoomRegistry(new ConnectionRegistry({ log: null })),
-					authorize: { authorize: () => ({ allow: false }) },
-					limiter: new RoomRateLimiter({ ...DEFAULT_ROOM_RATE_LIMIT, max_bytes: 1024 })
-				}),
+				create_room_actions(
+					{
+						registry: new RoomRegistry(new ConnectionRegistry({ log: null })),
+						authorize: { authorize: () => ({ allow: false }) },
+						limiter: new RoomRateLimiter({ ...DEFAULT_ROOM_RATE_LIMIT, max_bytes: 1024 })
+					},
+					{ admit_credential_types: null }
+				),
 			/max_bytes \(1024\)/
 		);
 	});
@@ -171,7 +174,10 @@ describe('the room verbs around the authorizer', () => {
 	const setup = (
 		authorize: RoomAuthorize,
 		registry_options: RoomRegistryOptions = {},
-		options: RoomActionsOptions = { join_extra: ({ member_id }) => ({ member: member_id }) }
+		options: RoomActionsOptions = {
+			join_extra: ({ member_id }) => ({ member: member_id }),
+			admit_credential_types: null
+		}
 	) => {
 		const connections = new ConnectionRegistry({ log: null });
 		const registry = new RoomRegistry(connections, registry_options);
@@ -279,7 +285,8 @@ describe('the room verbs around the authorizer', () => {
 			{ authorize: () => ({ allow: true }) },
 			{},
 			{
-				join_extra: () => undefined
+				join_extra: () => undefined,
+				admit_credential_types: null
 			}
 		);
 		const a = connect();
@@ -291,7 +298,11 @@ describe('the room verbs around the authorizer', () => {
 		assert.ok('extra' in output);
 		assert.isNull(output.extra);
 		// and without a hook
-		const bare = setup({ authorize: () => ({ allow: true }) }, {}, {});
+		const bare = setup(
+			{ authorize: () => ({ allow: true }) },
+			{},
+			{ admit_credential_types: null }
+		);
 		const b = bare.connect();
 		const bare_output = (await bare.run(
 			'room_join',
@@ -432,11 +443,14 @@ describe('the room verbs around the authorizer', () => {
 			{ max_requests: 2, max_bytes: DEFAULT_ROOM_RATE_LIMIT.max_bytes, window_ms: 60_000 },
 			() => 0
 		);
-		const actions = create_room_actions({
-			registry,
-			authorize: { authorize: () => ({ allow: true }) },
-			limiter
-		});
+		const actions = create_room_actions(
+			{
+				registry,
+				authorize: { authorize: () => ({ allow: true }) },
+				limiter
+			},
+			{ admit_credential_types: null }
+		);
 		const handler = (method: string) => actions.find((a) => a.spec.method === method)!.handler;
 		const controller = new AbortController();
 		const id = connections.add_connection(
@@ -620,7 +634,7 @@ describe('watch_rooms', () => {
 });
 
 describe('admit_credential_types', () => {
-	const build = (options: RoomActionsOptions = {}) =>
+	const build = (options: RoomActionsOptions) =>
 		create_room_actions(
 			{
 				registry: new RoomRegistry(new ConnectionRegistry({ log: null })),
@@ -631,7 +645,7 @@ describe('admit_credential_types', () => {
 		);
 
 	test('narrows join and watch alone, and the specs match the actions', () => {
-		const options = { admit_credential_types: ['session'] };
+		const options: RoomActionsOptions = { admit_credential_types: ['session'] };
 		const actions = build(options);
 		const specs = to_room_action_specs(options);
 		assert.deepStrictEqual(
@@ -648,8 +662,12 @@ describe('admit_credential_types', () => {
 		}
 	});
 
-	test('omitted or empty, every verb is the declared spec', () => {
-		for (const options of [{}, { admit_credential_types: [] }]) {
+	test('null or empty, every verb is the declared spec', () => {
+		const each: Array<RoomActionsOptions> = [
+			{ admit_credential_types: null },
+			{ admit_credential_types: [] }
+		];
+		for (const options of each) {
 			assert.deepStrictEqual(
 				build(options).map((a) => a.spec),
 				[...all_room_action_specs]

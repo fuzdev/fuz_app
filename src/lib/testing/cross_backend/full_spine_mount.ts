@@ -191,7 +191,12 @@ const build_full_spine_actions = (
 			authorize: test_room_authorize,
 			limiter: new RoomRateLimiter(DEFAULT_ROOM_RATE_LIMIT)
 		},
-		{ join_extra: create_ice_join_extra(create_test_room_ice_env()) }
+		{
+			join_extra: create_ice_join_extra(create_test_room_ice_env()),
+			// the rooms suite drives join and watch over a token too, as the
+			// Rust stub's gate does
+			admit_credential_types: null
+		}
 	);
 	const actions: Array<RpcAction> = [
 		...create_standard_rpc_actions(deps, {
