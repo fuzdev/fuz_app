@@ -1309,7 +1309,8 @@ have files of their own.
   | `testing_backdoors` | list (§Testing-backdoor declaration) | none | `[]` |
 
   `cell_gated_create` and `rooms` are `true` only on a backend mounting the test
-  policies (`test_cell_gated_create_authorize`, `test_room_authorize`) — the
+  policies (`test_cell_gated_create_authorize`, `test_room_authorize` with the
+  test ICE env `test_room_ice`) — the
   parity gates are blind to an authorizer's behavior. A backend serving its own
   static or SPA fallback states `spine_fallback: false`; one running with the
   host gate off, `host_gate: false`.
@@ -1724,7 +1725,7 @@ without.
 | `role_grant_offer_notification_ws` | each offer and role-grant notification strict-parsed against its params schema — a revoke's supersedes reaching every party's socket, and (with `account_lifecycle`) a delete's and a purge's reaching the live parties while the removed account's socket closes having heard nothing — the target socket hearing exactly the expected notifications once each, in order, and a bystander socket that must receive nothing, both behind a `heartbeat` barrier | `ws` |
 | `role_grant_participation` | the success paths of app-role conferral: assign + idempotency, a scoped assign, offer → accept, offer replay; a scope's teardown (`delete_scope`): its grants revoked and its offers superseded, `scope_destroyed`, with their audit rows, and the superseded offer's accept refused terminal | — |
 | `role_grant_role_grammar` | an off-grammar `role` or scope kind on the grant verbs → `invalid_params` with no reason and no audit row | — |
-| `rooms_ws` | the room verbs and their notifications in `seq` order, the refusals' codes and reasons, exclusivity, eviction, disconnect, the per-connection limiter | `ws` + `rooms` |
+| `rooms_ws` | the room verbs and their notifications in `seq` order, the join's ICE servers and per-seat TURN credential, the refusals' codes and reasons, exclusivity, eviction, disconnect, the per-connection limiter | `ws` + `rooms` |
 | `rpc_adversarial` | malformed envelopes and generated invalid params sent as a principal the method admits: status, code, echoed `id`, `data.reason` | — |
 | `self_service_role` | a registered role outside the eligible list is 403 `role_not_self_service_eligible` and grants nothing; an admin's revoke sticks: the self-service enable after the keeper's revoke is 403 `role_self_service_revoked` with one `role_grant_create` failure row and no grant, and an admin's `role_grant_assign` or an accepted admin offer clears it; the `revoked_with` cascade — a global `participant` revoke revokes the actor's `participant_lead` grant, audited with `reason` `role_grant_revoked_with` and the anchor as `cause_id` | — |
 | `session_cap` | a login past the per-account session cap evicts the oldest session and only it, closing its socket with the revoked reason while a kept session's socket stays open; the session list marks the caller's own | `ws` (with a `ws` target); the socket session-list case `ws_account_actions` too |
@@ -1799,7 +1800,9 @@ What the suites share:
 - **Test policies** — `cross_backend/test_cell_gated_create_authorize.ts` (with
   `TEST_SPACE_POLICY`), `cross_backend/test_cell_grant_steward_revoke_authorize.ts`
   and `cross_backend/test_room_authorize.ts` are the policies the reference
-  spine binaries mount, each the twin of the Rust stub's. A suite gated on
+  spine binaries mount, each the twin of the Rust stub's, and
+  `cross_backend/test_room_ice.ts` the ICE env their room joins answer (the
+  stub's `TEST_ROOM_ICE_*`). A suite gated on
   `cell_gated_create` or `rooms` assumes them, which is why those flags are
   cross-only; `cell_moderator` also assumes the spine's `SPINE_MODERATOR_ROLE`
   at `SPINE_SCOPE_KIND`.

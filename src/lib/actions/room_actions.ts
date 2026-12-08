@@ -40,7 +40,9 @@
  *   state and the seats it moves fan out to every member; a watch fans out
  *   nothing, so it costs only its account charge.
  * - **`join_extra`**, a hook whose value the join answers as `extra` (`null`
- *   without one) — for what a consumer mints per seat.
+ *   without one) — for what a consumer mints per seat. `create_ice_join_extra`
+ *   (`actions/room_ice.ts`) is the spine's: the ICE servers a mesh's peers
+ *   connect through, read from the env, with a TURN credential per seat.
  *
  * ## A join, step by step
  *
@@ -60,7 +62,6 @@
 import type { Result } from '@fuzdev/fuz_util/result.ts';
 
 import type { Uuid } from '../primitive_schemas.ts';
-import type { RequestActorContext } from '../auth/request_context.ts';
 import type { Db } from '../db/db.ts';
 import { jsonrpc_errors, type ThrownJsonrpcError } from '../http/jsonrpc_errors.ts';
 import { rpc_action, type RpcAction } from './action_types.ts';
@@ -157,15 +158,11 @@ export interface RoomAuthorize {
 	readonly authorize: (input: RoomAuthorizeInput, db: Db) => RoomVerdict | Promise<RoomVerdict>;
 }
 
-/** What `RoomJoinExtra` gets for an admitted seat. */
+/**
+ * What `RoomJoinExtra` gets for an admitted seat: the seat, never the caller's
+ * authority (the seat was admitted on the authorizer's live read).
+ */
 export interface RoomJoinExtraInput {
-	/**
-	 * The request's context as the dispatcher resolved it, before the reserve:
-	 * its `role_grants` may predate an eviction, so derive nothing from them
-	 * that needs current authority (the seat itself was admitted on the
-	 * authorizer's live read).
-	 */
-	readonly auth: RequestActorContext;
 	readonly room_id: RoomId;
 	readonly member_id: MemberId;
 }
@@ -544,7 +541,7 @@ export const create_room_actions = (
 				if (!joined.ok) throw to_room_jsonrpc_error(joined.error);
 				// `extra` is always on the wire, `null` for a hook answering nothing, as in Rust
 				const extra = join_extra
-					? (join_extra({ auth: ctx.auth, room_id, member_id: joined.value.member_id }) ?? null)
+					? (join_extra({ room_id, member_id: joined.value.member_id }) ?? null)
 					: null;
 				return { ...joined.value, extra };
 			} finally {

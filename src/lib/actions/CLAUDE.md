@@ -34,7 +34,7 @@ same-named `Infer` type export. New schemas keep the pair invariant.
 - `register_action_ws.ts` — the WS upgrade route; `ws_socket_session.ts` — one upgraded socket's events
 - `connection_registry.ts` — `ConnectionRegistry`; `ws_outbound_writer.ts` — one connection's outbound queue; `peer_request.ts` — server→client request correlation
 - `connection_closer.ts` — `ConnectionCloser`, `RealtimeCloser`, the revocation guard; `notification_sender.ts` — `NotificationSender`
-- `room_registry.ts`, `room_action_specs.ts`, `room_actions.ts`, `room_client.svelte.ts` — rooms
+- `room_registry.ts`, `room_action_specs.ts`, `room_actions.ts`, `room_ice.ts`, `room_client.svelte.ts` — rooms
 - `protocol.ts`, `heartbeat.ts`, `cancel.ts`, `peer_ping.ts` — the protocol actions
 - `action_event_types.ts`, `action_event_data.ts`, `action_event_helpers.ts`, `action_event.ts`, `action_dispatcher.ts` — the event state machine
 - `transports.ts`, `transports_http.ts`, `transports_ws.ts` — `Transport`, the frontend transports, the WS close codes
@@ -594,7 +594,7 @@ The rules a caller would miss:
   (`WS_CLOSE_CREDENTIAL_EXPIRED_REASON`) — expiry writes nothing a revocation
   listener hears, so the socket watches its own.
 
-## Rooms (`actions/room_registry.ts`, `actions/room_action_specs.ts`, `actions/room_actions.ts`)
+## Rooms (`actions/room_registry.ts`, `actions/room_action_specs.ts`, `actions/room_actions.ts`, `actions/room_ice.ts`)
 
 A generic live-room primitive over one WS endpoint's `ConnectionRegistry` —
 the TS twin of the Rust spine's `fuz_realtime::RoomRegistry` and
@@ -621,6 +621,14 @@ module doc holds the detail; the shape:
   `RoomAuthorize.authorize` gets the caller's ids and the pool `db`, never the
   request's role grants (possibly older than an eviction); a refusal answers
   `room_not_found`, the IDOR mask. `RoomRateLimiter` charges per connection.
+- **ICE servers** (`actions/room_ice.ts`) — `create_ice_join_extra` is a
+  `join_extra` answering `{ice_servers}` for `RtcMesh`'s peers: the STUN URLs
+  in one entry, the TURN URLs in one with a TURN REST credential minted per
+  seat (coturn's `use-auth-secret`; the member id is the relay's user, so its
+  logs name no account). Read from `FUZ_ICE_URLS`, `SECRET_FUZ_TURN_SECRET`,
+  and `FUZ_TURN_TTL_SECONDS` (`IceEnvVars`, validated by `parse_ice_env`, the
+  twin of the Rust `IceEnv::from_vars`); the secret rides a `TurnSecret`,
+  which logs and serializes redacted.
 - **`RoomClient`** (`actions/room_client.svelte.ts`) — the frontend side, one
   per socket and actor, with a reactive `RoomState` per room. Verbs record a
   want, and one runner per room sends the requests that close the gap, one at

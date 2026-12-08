@@ -8,12 +8,15 @@ import '../assert_dev_env.ts';
  * Runs against a backend mounting the room verbs on `ws_path` over an
  * exclusive registry with the test room authorizer (`test_room_authorize`, the
  * twin of the Rust stub's `TestRoomAuthorize`: the room id's prefix picks the
- * rule) and the room limiter at its defaults — what `capabilities.rooms`
- * declares. Each case names fresh rooms, so no case reads another's; the
+ * rule), the room limiter at its defaults, and joins answering the test ICE
+ * env (`test_room_ice.ts`, the twin of the stub's `TEST_ROOM_ICE_*`) — what
+ * `capabilities.rooms` declares. Each case names fresh rooms, so no case reads another's; the
  * per-test `_testing_reset` drops every room besides.
  *
  * Pinned: join, leave, send, state, and watch round trips, with each event's
- * shape and its room's `seq` in order; an event never reaches the seat that
+ * shape and its room's `seq` in order; the join's `extra`, the ICE servers
+ * with a TURN credential per seat, checked against this side's
+ * `turn_credential`; an event never reaches the seat that
  * caused it; the refusals' codes and reasons (`room_not_found` for a denial
  * and a missing room alike, the invalid room id as the input schema's
  * reasonless refusal, `room_not_joined`, `room_member_not_found`, the payload
@@ -52,6 +55,7 @@ import {
 	type RoomJoinOutput,
 	type RoomOccupancy
 } from '../../actions/room_action_specs.ts';
+import { TurnSecret, turn_credential } from '../../actions/room_ice.ts';
 import { ROLE_ADMIN } from '../../auth/role_schema.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
 import { rpc_call, rpc_call_non_browser } from '../rpc_helpers.ts';
@@ -65,6 +69,12 @@ import {
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
+import {
+	TEST_ROOM_ICE_SECRET,
+	TEST_ROOM_ICE_STUN_URL,
+	TEST_ROOM_ICE_TTL_SECONDS,
+	TEST_ROOM_ICE_TURN_URLS
+} from './test_room_ice.ts';
 import { open_session_ws, type WsEndpointTarget, type WsSessionAccount } from './ws_endpoint.ts';
 
 /** Bound on every wait a broken case could otherwise turn into a hang. */
@@ -183,6 +193,46 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 	};
 
 	describe('rooms over the socket (cross-process)', () => {
+		test_if(enabled, 'a join answers the ICE servers, a TURN credential per seat', async () => {
+			const fixture = await setup_test();
+			const alice = await fixture.create_account();
+			const bob = await fixture.create_account();
+			const a = await open(alice);
+			const b = await open(bob);
+			try {
+				const room_id = room('open:');
+				const before = Math.floor(Date.now() / 1000);
+				const seats = [await join(a, { room_id }), await join(b, { room_id })];
+				const after = Math.floor(Date.now() / 1000);
+				for (const { member_id, extra } of seats) {
+					const { ice_servers } = extra as { ice_servers: Array<Record<string, unknown>> };
+					assert.strictEqual(ice_servers.length, 2, JSON.stringify(extra));
+					assert.deepStrictEqual(ice_servers[0], { urls: [TEST_ROOM_ICE_STUN_URL] });
+					const turn = ice_servers[1] as { urls: unknown; username: string; credential: string };
+					assert.deepStrictEqual(Object.keys(turn).sort(), ['credential', 'urls', 'username']);
+					assert.deepStrictEqual(turn.urls, TEST_ROOM_ICE_TURN_URLS);
+					const [expiry, user, ...rest] = turn.username.split(':');
+					assert.strictEqual(user, member_id, 'the TURN user is the seat');
+					assert.deepStrictEqual(rest, []);
+					assert.match(expiry!, /^\d+$/);
+					const expires_at = Number(expiry);
+					// one second of slack each way for the server's clock read
+					assert.ok(
+						expires_at >= before + TEST_ROOM_ICE_TTL_SECONDS - 1 &&
+							expires_at <= after + TEST_ROOM_ICE_TTL_SECONDS + 1,
+						`expiry ${expires_at} outside ${before}..${after} + the TTL`
+					);
+					assert.deepStrictEqual(
+						turn_credential(new TurnSecret(TEST_ROOM_ICE_SECRET), expires_at, member_id),
+						{ username: turn.username, credential: turn.credential },
+						"the credential is the TS twin's"
+					);
+				}
+			} finally {
+				await close_all([a, b]);
+			}
+		});
+
 		test_if(enabled, 'members join, relay, set state, and leave, in seq order', async () => {
 			const fixture = await setup_test();
 			const alice = await fixture.create_account();
@@ -199,7 +249,8 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 					seq: 1,
 					members: [{ member_id: member_a, actor_id: alice.actor.id, state: 'muted' }],
 					topology: 'mesh',
-					extra: null
+					// the ICE case pins it
+					extra: joined_a.extra
 				});
 				// the room's events reach the joiner ahead of its answer, so none
 				// waits unseen: its own join was never sent to it

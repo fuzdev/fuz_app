@@ -55,6 +55,7 @@ import {
 	RoomRateLimiter
 } from '../../actions/room_actions.ts';
 import { RoomRegistry } from '../../actions/room_registry.ts';
+import { create_ice_join_extra } from '../../actions/room_ice.ts';
 import type { AppDeps } from '../../auth/deps.ts';
 import type { DaemonTokenState } from '../../auth/daemon_token.ts';
 import { create_standard_rpc_actions } from '../../auth/standard_rpc_actions.ts';
@@ -74,6 +75,7 @@ import {
 	create_testing_shorten_credential_expiry_action
 } from './testing_reset_actions.ts';
 import { test_room_authorize } from './test_room_authorize.ts';
+import { create_test_room_ice_env } from './test_room_ice.ts';
 import { create_testing_credential_read_action } from './testing_credential_read.ts';
 import { create_testing_origin_check_action } from './testing_origin_check.ts';
 import { test_cell_gated_create_authorize } from './test_cell_gated_create_authorize.ts';
@@ -179,12 +181,16 @@ const build_full_spine_actions = (
 	// The room verbs, WS-only, over the test authorizer (twin of the Rust stub's
 	// `TestRoomAuthorize`) — the limiter on at the defaults, which no cross case
 	// nears unless it means to (it is per connection, so a fresh socket starts
-	// with a full budget), as on the stub.
-	const room_actions = create_room_actions({
-		registry: room_registry,
-		authorize: test_room_authorize,
-		limiter: new RoomRateLimiter(DEFAULT_ROOM_RATE_LIMIT)
-	});
+	// with a full budget), as on the stub. Joins answer the test ICE env
+	// (`test_room_ice.ts`, twin of the stub's `TEST_ROOM_ICE_*`).
+	const room_actions = create_room_actions(
+		{
+			registry: room_registry,
+			authorize: test_room_authorize,
+			limiter: new RoomRateLimiter(DEFAULT_ROOM_RATE_LIMIT)
+		},
+		{ join_extra: create_ice_join_extra(create_test_room_ice_env()) }
+	);
 	const actions: Array<RpcAction> = [
 		...create_standard_rpc_actions(deps, {
 			roles: spine_roles,

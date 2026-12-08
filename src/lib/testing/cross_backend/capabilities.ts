@@ -260,7 +260,9 @@ export interface BackendCapabilities {
 	 * that endpoint's connection registry, with the test room authorizer
 	 * (`test_room_authorize`, the twin of the Rust stub's `TestRoomAuthorize`:
 	 * the room id's prefix picks the rule), the per-connection room limiter at
-	 * `DEFAULT_ROOM_RATE_LIMIT`, and the default registry bounds. Gates
+	 * `DEFAULT_ROOM_RATE_LIMIT`, the default registry bounds, and joins
+	 * answering the test ICE env (`test_room_ice.ts`, the twin of the stub's
+	 * `TEST_ROOM_ICE_*`) through `create_ice_join_extra`. Gates
 	 * `describe_rooms_ws_cross_tests`. A backend declaring it also mounts
 	 * `_testing_room_evict`, which the eviction case drives, and declares it in
 	 * `testing_backdoors`, as `describe_spine_cross_suites` requires. Like `cell_gated_create`,

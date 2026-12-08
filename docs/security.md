@@ -391,6 +391,21 @@ accepted spelling, on both spines.
 4. **Emergency rotation** — replace all keys at once. All active sessions are
    immediately invalidated; users must log in again
 
+### TURN Relay Secret
+
+`SECRET_FUZ_TURN_SECRET` is the shared secret of a TURN relay a server's room
+joins list (`actions/room_ice.ts`; the Rust spine's `fuz_actions::room`): with
+it, anyone mints relay credentials. It must be at least
+`TURN_SECRET_MIN_BYTES` (32) UTF-8 bytes with no whitespace at either end,
+is required when `FUZ_ICE_URLS` lists a `turn:` or `turns:` URL and refused
+when none does, and never appears in a refusal, a log, or serialized state
+(`TurnSecret`; a redacting `Debug` on the Rust spine). Each join mints a
+credential for its seat, `base64(HMAC-SHA1(secret, "<expiry>:<member_id>"))`,
+expiring after `FUZ_TURN_TTL_SECONDS` (default 12 hours, at most 7 days), so a
+leaked credential relays only until then and names no account. Rotating the
+secret means changing it on the relay and the server together; credentials
+minted under the old one stop working at the relay once it drops the old secret.
+
 ## API Token Security
 
 - **Secret scanning prefix**: `secret_fuz_token_` triggers automatic secret
