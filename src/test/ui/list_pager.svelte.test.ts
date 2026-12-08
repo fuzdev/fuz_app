@@ -11,7 +11,9 @@ import { describe, test, assert, vi } from 'vitest';
 
 import { ListPager } from '#lib/ui/list_pager.svelte.ts';
 import type { ListPage } from '#lib/db/list_page.ts';
-import { make_deferred } from './async_test_helpers.ts';
+import { make_deferred, request_error_code } from './async_test_helpers.ts';
+import { rpc_error } from '#lib/testing/stub_api.ts';
+import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 
 const CURSOR = 'v1.2.0b1e9c3a-5d7f-4e21-9a6b-3c8d2f4e5a10';
 
@@ -48,14 +50,14 @@ describe('ListPager', () => {
 		const fetch_page = vi
 			.fn()
 			.mockResolvedValueOnce(page([3], CURSOR))
-			.mockRejectedValueOnce(new Error('rate limited'))
+			.mockRejectedValueOnce(rpc_error('rate_limited', JSONRPC_ERROR_CODES.rate_limited))
 			.mockReturnValueOnce(more.promise)
 			.mockResolvedValueOnce(page([3], CURSOR));
 		const pager = new ListPager<number>({ fetch_page });
 
 		await pager.fetch();
 		await pager.fetch_more();
-		assert.strictEqual(pager.more.error, 'rate limited');
+		assert.strictEqual(request_error_code(pager.more.error), 'rate_limited');
 		assert.strictEqual(pager.next_cursor, CURSOR, 'a retry asks for the same page');
 
 		const pending = pager.fetch_more();

@@ -23,7 +23,8 @@
 import { describe, test, assert } from 'vitest';
 
 import { KeyedAsyncSlot } from '#lib/ui/keyed_async_slot.svelte.ts';
-import { make_deferred, signal_rejection } from './async_test_helpers.ts';
+import { make_deferred, signal_rejection, request_error_code } from './async_test_helpers.ts';
+import { rpc_error } from '#lib/testing/stub_api.ts';
 
 describe('KeyedAsyncSlot — empty state', () => {
 	test('size is 0; absent keys return safe defaults', () => {
@@ -64,10 +65,10 @@ describe('KeyedAsyncSlot — run() basic path', () => {
 	test('per-key error surfaces only for the failing key', async () => {
 		const keyed = new KeyedAsyncSlot<string, number>();
 		await keyed.run('a', async () => {
-			throw new Error('a-boom');
+			throw rpc_error('a_boom');
 		});
 		await keyed.run('b', async () => 2);
-		assert.strictEqual(keyed.error('a'), 'a-boom');
+		assert.strictEqual(request_error_code(keyed.error('a')), 'a_boom');
 		assert.strictEqual(keyed.failed('a'), true);
 		assert.strictEqual(keyed.error('b'), null);
 		assert.strictEqual(keyed.succeeded('b'), true);
@@ -125,13 +126,13 @@ describe('KeyedAsyncSlot — cross-key independence', () => {
 		await Promise.all([
 			keyed.run('a', async () => 1),
 			keyed.run('b', async () => {
-				throw new Error('b-failed');
+				throw rpc_error('b_failed');
 			})
 		]);
 		assert.strictEqual(keyed.succeeded('a'), true);
 		assert.strictEqual(keyed.failed('b'), true);
 		assert.strictEqual(keyed.error('a'), null);
-		assert.strictEqual(keyed.error('b'), 'b-failed');
+		assert.strictEqual(request_error_code(keyed.error('b')), 'b_failed');
 	});
 });
 
@@ -301,12 +302,16 @@ describe('KeyedAsyncSlot — options propagation', () => {
 	test('preserve_error_on_retry applies to every child slot', async () => {
 		const keyed = new KeyedAsyncSlot<string, number>({ preserve_error_on_retry: true });
 		await keyed.run('a', async () => {
-			throw new Error('first');
+			throw rpc_error('first');
 		});
-		assert.strictEqual(keyed.error('a'), 'first');
+		assert.strictEqual(request_error_code(keyed.error('a')), 'first');
 		const deferred = make_deferred<number>();
 		const retry = keyed.run('a', () => deferred.promise);
-		assert.strictEqual(keyed.error('a'), 'first', 'preserved across the start of retry');
+		assert.strictEqual(
+			request_error_code(keyed.error('a')),
+			'first',
+			'preserved across the start of retry'
+		);
 		assert.strictEqual(keyed.loading('a'), true);
 		deferred.resolve(2);
 		await retry;

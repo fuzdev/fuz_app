@@ -402,8 +402,10 @@ constants carry no status, since they double as JSON-RPC `data.reason`s.
 `RouteSpec.errors` and `MiddlewareSpec.errors` are lists of definitions, so
 every declared error names its code, and a code is a code:
 `rest_error` refuses one off `^[a-z][a-z0-9_]*$` (`REST_ERROR_CODE_PATTERN`),
-so prose goes in `message`, which the UI shows in preference to the code
-(`format_error_body`, `ui/ui_fetch.ts`). Every body is a loose object, read
+so prose goes in `message`, which the UI keeps for a log and never shows: a
+failure reaches a component as a `RequestError` with its status and code
+(`to_request_error_from_response`, `ui/request_error.ts`), worded in the
+reader's language. Every body is a loose object, read
 through its definition (`REST_RATE_LIMIT_EXCEEDED.schema`); there are no
 standalone shape schemas. `to_error_schemas(defs)` groups definitions into a
 status map.

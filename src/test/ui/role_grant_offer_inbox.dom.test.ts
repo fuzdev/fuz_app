@@ -14,9 +14,15 @@ import {
 	RoleGrantOffersState,
 	type RoleGrantOffersRpc
 } from '#lib/ui/role_grant_offers_state.svelte.ts';
-import type { RoleGrantOfferAcceptOutput } from '#lib/auth/role_grant_offer_action_specs.ts';
+import {
+	ERROR_ROLE_GRANT_OFFER_EXPIRED,
+	ERROR_ROLE_GRANT_OFFER_NOT_FOUND,
+	ERROR_ROLE_GRANT_OFFER_TERMINAL,
+	type RoleGrantOfferAcceptOutput
+} from '#lib/auth/role_grant_offer_action_specs.ts';
+import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
-import { create_stub_api } from '#lib/testing/stub_api.ts';
+import { create_stub_api, rpc_error } from '#lib/testing/stub_api.ts';
 import RoleGrantOfferInboxHarness from './RoleGrantOfferInboxHarness.svelte';
 import { make_offer } from './role_grant_offer_fixtures.ts';
 import { make_deferred } from './async_test_helpers.ts';
@@ -92,7 +98,11 @@ describe('RoleGrantOfferInbox', () => {
 		const target = await mount_inbox({
 			list: async () => ({ offers: [first, second] }),
 			accept: ({ offer_id }) =>
-				offer_id === first.id ? Promise.reject(new Error('first failed')) : pending.promise
+				offer_id === first.id
+					? Promise.reject(
+							rpc_error(ERROR_ROLE_GRANT_OFFER_EXPIRED, JSONRPC_ERROR_CODES.invalid_request)
+						)
+					: pending.promise
 		});
 		const rows = Array.from(target.querySelectorAll<HTMLElement>('li'));
 		assert.strictEqual(rows.length, 2);
@@ -106,10 +116,30 @@ describe('RoleGrantOfferInbox', () => {
 		accept_first!.click();
 		await settle();
 		const [row_first, row_second] = Array.from(target.querySelectorAll<HTMLElement>('li'));
-		assert.include(row_first!.textContent, 'first failed');
-		assert.notInclude(row_second!.textContent, 'first failed');
+		const worded = 'This offer has expired.';
+		assert.include(row_first!.textContent, worded);
+		assert.notInclude(row_second!.textContent, worded);
 		pending.reject(new Error('cleanup'));
 		await settle();
+	});
+
+	test('a refusal the inbox names reads as its label, any other as its category and code', async () => {
+		const answered = incoming_offer('00000000-0000-4000-8000-000000000001');
+		const gone = incoming_offer('00000000-0000-4000-8000-000000000002');
+		const target = await mount_inbox({
+			list: async () => ({ offers: [answered, gone] }),
+			accept: ({ offer_id }) =>
+				Promise.reject(
+					offer_id === answered.id
+						? rpc_error(ERROR_ROLE_GRANT_OFFER_TERMINAL, JSONRPC_ERROR_CODES.invalid_request)
+						: rpc_error(ERROR_ROLE_GRANT_OFFER_NOT_FOUND, JSONRPC_ERROR_CODES.not_found)
+				)
+		});
+		for (const button of accept_buttons(target)) button.click();
+		await settle();
+		const [row_answered, row_gone] = Array.from(target.querySelectorAll<HTMLElement>('li'));
+		assert.include(row_answered!.textContent, 'This offer was already answered or withdrawn.');
+		assert.include(row_gone!.textContent, `Not found. (${ERROR_ROLE_GRANT_OFFER_NOT_FOUND})`);
 	});
 
 	test("a row targeted to another of the account's actors disables both decisions", async () => {

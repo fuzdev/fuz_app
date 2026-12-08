@@ -16,6 +16,7 @@
 	import type { DatatableColumn } from './datatable.ts';
 	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
 	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { format_request_error } from './request_error.ts';
 	import { is_iso8601_seconds_live } from '../timestamp.ts';
 	import type { RoleGrantOfferJson } from '../auth/role_grant_offer_schema.ts';
 	import { format_scope_context, resolve_scope_label, type FormatScope } from './format_scope.ts';
@@ -96,7 +97,9 @@
 	{#if role_grant_offers.list_history.loading}
 		<p class="text_50">{labels.loading_offer_history()}</p>
 	{:else if role_grant_offers.list_history.error}
-		<p class="color_c_50">{role_grant_offers.list_history.error}</p>
+		<p class="color_c_50">
+			{format_request_error(role_grant_offers.list_history.error, labels)}
+		</p>
 	{:else}
 		<Datatable {columns} rows={role_grant_offers.history} row_key={(row) => row.id} height="400px">
 			{#snippet cell(column, row)}

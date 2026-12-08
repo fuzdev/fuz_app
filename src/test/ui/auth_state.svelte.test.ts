@@ -92,19 +92,36 @@ describe('format_auth_error', () => {
 		[
 			'a response with a code',
 			{ kind: 'response', status: 401, code: 'invalid_token', message: null },
-			'Error 401: invalid_token'
+			'You need to log in. (invalid_token)'
 		],
 		[
 			'a response with prose, shown only as its code',
 			{ kind: 'response', status: 401, code: 'invalid_token', message: 'Wrong token.' },
-			'Error 401: invalid_token'
+			'You need to log in. (invalid_token)'
 		],
 		[
 			'a response without',
 			{ kind: 'response', status: 503, code: null, message: null },
-			'Error: 503'
+			'The service is unavailable. Try again later.'
 		],
-		['no answer', { kind: 'connection', message: 'Offline' }, 'Connection failed']
+		['no answer', { kind: 'connection', message: 'Offline' }, 'Connection failed'],
+		['a login refusal', { kind: 'invalid_credentials' }, 'Invalid credentials'],
+		[
+			'a wrong bootstrap token',
+			{ kind: 'invalid_bootstrap_token' },
+			'That bootstrap token is not valid.'
+		],
+		['a client-side failure', { kind: 'unexpected', message: 'a bug' }, 'Something went wrong.'],
+		[
+			'a signup with no invite',
+			{ kind: 'no_matching_invite' },
+			'No matching invite found for these credentials.'
+		],
+		[
+			'a signup conflict',
+			{ kind: 'username_or_email_taken' },
+			'Username or email is already in use.'
+		]
 	];
 	test.each(cases)('%s', (_label, error, expected) => {
 		assert.strictEqual(format_auth_error(error, FUZ_APP_LABELS_EN), expected);
@@ -159,7 +176,7 @@ describe('check_session', () => {
 	});
 
 	test('network error sets verified to false', async () => {
-		fetch_mock.mockRejectedValueOnce(new Error('Network error'));
+		fetch_mock.mockRejectedValueOnce(new TypeError('Network error'));
 
 		const state = new AuthState();
 		await state.check_session();
@@ -257,11 +274,11 @@ describe('login', () => {
 		const result = await state.login('alice', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(shown(state), 'Error: 503');
+		assert.strictEqual(shown(state), 'The service is unavailable. Try again later.');
 	});
 
 	test('network error keeps the cause for a log', async () => {
-		fetch_mock.mockRejectedValueOnce(new Error('Connection refused'));
+		fetch_mock.mockRejectedValueOnce(new TypeError('Connection refused'));
 
 		const state = new AuthState();
 		const result = await state.login('alice', 'password');
@@ -270,14 +287,15 @@ describe('login', () => {
 		assert.deepEqual(state.verify_error, { kind: 'connection', message: 'Connection refused' });
 	});
 
-	test('non-Error throw is a connection error', async () => {
+	test('a throw fetch never makes is unexpected', async () => {
 		fetch_mock.mockRejectedValueOnce('something weird');
 
 		const state = new AuthState();
 		const result = await state.login('alice', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(shown(state), 'Connection failed');
+		assert.deepEqual(state.verify_error, { kind: 'unexpected', message: null });
+		assert.strictEqual(shown(state), 'Something went wrong.');
 	});
 
 	test('sends correct request', async () => {
@@ -325,17 +343,7 @@ describe('bootstrap', () => {
 		assert.strictEqual(state.verifying, false);
 	});
 
-	test('failure returns false with error from response', async () => {
-		fetch_mock.mockResolvedValueOnce(json_response({ error: 'invalid_token' }, 401));
-
-		const state = new AuthState();
-		const result = await state.bootstrap('bad-token', 'admin', 'password');
-
-		assert.strictEqual(result, false);
-		assert.strictEqual(shown(state), 'Error 401: invalid_token');
-	});
-
-	test('failure keeps the server prose for a log, shows the code', async () => {
+	test('a wrong token is invalid_bootstrap_token, not a login prompt', async () => {
 		fetch_mock.mockResolvedValueOnce(
 			json_response({ error: 'invalid_token', message: 'That token is not the one on disk.' }, 401)
 		);
@@ -344,13 +352,26 @@ describe('bootstrap', () => {
 		const result = await state.bootstrap('bad-token', 'admin', 'password');
 
 		assert.strictEqual(result, false);
+		assert.deepEqual(state.verify_error, { kind: 'invalid_bootstrap_token' });
+		assert.strictEqual(shown(state), 'That bootstrap token is not valid.');
+	});
+
+	test('another failure keeps the server prose for a log, shows the code', async () => {
+		fetch_mock.mockResolvedValueOnce(
+			json_response({ error: 'token_file_missing', message: 'No token file on disk.' }, 404)
+		);
+
+		const state = new AuthState();
+		const result = await state.bootstrap('token', 'admin', 'password');
+
+		assert.strictEqual(result, false);
 		assert.deepEqual(state.verify_error, {
 			kind: 'response',
-			status: 401,
-			code: 'invalid_token',
-			message: 'That token is not the one on disk.'
+			status: 404,
+			code: 'token_file_missing',
+			message: 'No token file on disk.'
 		});
-		assert.strictEqual(shown(state), 'Error 401: invalid_token');
+		assert.strictEqual(shown(state), 'Not found. (token_file_missing)');
 	});
 
 	test('failure without error field uses status', async () => {
@@ -360,11 +381,11 @@ describe('bootstrap', () => {
 		const result = await state.bootstrap('token', 'admin', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(shown(state), 'Error: 403');
+		assert.strictEqual(shown(state), 'You are not allowed to do that.');
 	});
 
 	test('network error keeps the cause for a log', async () => {
-		fetch_mock.mockRejectedValueOnce(new Error('Offline'));
+		fetch_mock.mockRejectedValueOnce(new TypeError('Offline'));
 
 		const state = new AuthState();
 		const result = await state.bootstrap('token', 'admin', 'password');
@@ -405,7 +426,7 @@ describe('logout', () => {
 	});
 
 	test('clears state even if fetch fails', async () => {
-		fetch_mock.mockRejectedValueOnce(new Error('Network error'));
+		fetch_mock.mockRejectedValueOnce(new TypeError('Network error'));
 
 		const state = new AuthState();
 		state.verified = true;
@@ -510,11 +531,11 @@ describe('signup', () => {
 		const result = await state.signup('bob', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(shown(state), 'Error: 500');
+		assert.strictEqual(shown(state), 'Something went wrong.');
 	});
 
 	test('network error keeps the cause for a log', async () => {
-		fetch_mock.mockRejectedValueOnce(new Error('Offline'));
+		fetch_mock.mockRejectedValueOnce(new TypeError('Offline'));
 
 		const state = new AuthState();
 		const result = await state.signup('bob', 'password');

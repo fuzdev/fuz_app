@@ -18,7 +18,9 @@
 import { describe, test, assert } from 'vitest';
 
 import { AsyncSlot } from '#lib/ui/async_slot.svelte.ts';
-import { make_deferred, signal_rejection } from './async_test_helpers.ts';
+import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
+import { rpc_error } from '#lib/testing/stub_api.ts';
+import { make_deferred, request_error_code, signal_rejection } from './async_test_helpers.ts';
 
 /** Resolves to a value after the next microtask; lets tests await between actions. */
 const tick = async <T>(value: T): Promise<T> => value;
@@ -73,9 +75,9 @@ describe('AsyncSlot — run() success path', () => {
 	test('clears prior error on successful run', async () => {
 		const slot = new AsyncSlot<number>();
 		await slot.run(async () => {
-			throw new Error('first');
+			throw rpc_error('first');
 		});
-		assert.strictEqual(slot.error, 'first');
+		assert.strictEqual(request_error_code(slot.error), 'first');
 		await slot.run(async () => 99);
 		assert.strictEqual(slot.error, null);
 		assert.strictEqual(slot.error_data, null);
@@ -84,24 +86,33 @@ describe('AsyncSlot — run() success path', () => {
 });
 
 describe('AsyncSlot — run() failure path', () => {
-	test('sets status failure and error message from default map_error', async () => {
+	test('sets status failure and a RequestError from the default map_error', async () => {
 		const slot = new AsyncSlot<number>();
 		await slot.run(async () => {
-			throw new Error('boom');
+			throw rpc_error('boom', JSONRPC_ERROR_CODES.not_found);
 		});
 		assert.strictEqual(slot.status, 'failure');
-		assert.strictEqual(slot.error, 'boom');
+		assert.deepStrictEqual(slot.error, {
+			kind: 'response',
+			status: 404,
+			code: 'boom',
+			message: 'boom'
+		});
 		assert.strictEqual(slot.failed, true);
 		assert.strictEqual(slot.loading, false);
 	});
 
-	test('default map_error falls back to "Request failed" for non-Error throws', async () => {
+	test('the default map_error reads a fetch rejection as a connection failure, any other throw as unexpected', async () => {
 		const slot = new AsyncSlot<number>();
+		await slot.run(async () => {
+			throw new TypeError('Failed to fetch');
+		});
+		assert.deepStrictEqual(slot.error, { kind: 'connection', message: 'Failed to fetch' });
 		await slot.run(async () => {
 			// eslint-disable-next-line @typescript-eslint/only-throw-error -- testing non-Error throw
 			throw { reason: 'oops' };
 		});
-		assert.strictEqual(slot.error, 'Request failed');
+		assert.deepStrictEqual(slot.error, { kind: 'unexpected', message: null });
 	});
 
 	test('error_data captures the raw throw', async () => {
@@ -118,7 +129,7 @@ describe('AsyncSlot — run() failure path', () => {
 		await slot.run(async () => 100);
 		assert.strictEqual(slot.data, 100);
 		await slot.run(async () => {
-			throw new Error('refresh failed');
+			throw rpc_error('refresh_failed');
 		});
 		assert.strictEqual(slot.status, 'failure');
 		assert.strictEqual(slot.data, 100);
@@ -127,7 +138,7 @@ describe('AsyncSlot — run() failure path', () => {
 	test('returns undefined on failure', async () => {
 		const slot = new AsyncSlot<number>();
 		const result = await slot.run(async () => {
-			throw new Error('nope');
+			throw rpc_error('nope');
 		});
 		assert.strictEqual(result, undefined);
 	});
@@ -157,7 +168,7 @@ describe('AsyncSlot — preserve_error_on_retry', () => {
 	test('default clears error at start of next run', async () => {
 		const slot = new AsyncSlot<number>();
 		await slot.run(async () => {
-			throw new Error('first');
+			throw rpc_error('first');
 		});
 		const deferred = make_deferred<number>();
 		const run_promise = slot.run(() => deferred.promise);
@@ -170,12 +181,12 @@ describe('AsyncSlot — preserve_error_on_retry', () => {
 	test('preserve_error_on_retry keeps prior error during pending state', async () => {
 		const slot = new AsyncSlot<number>({ preserve_error_on_retry: true });
 		await slot.run(async () => {
-			throw new Error('first');
+			throw rpc_error('first');
 		});
-		assert.strictEqual(slot.error, 'first');
+		assert.strictEqual(request_error_code(slot.error), 'first');
 		const deferred = make_deferred<number>();
 		const run_promise = slot.run(() => deferred.promise);
-		assert.strictEqual(slot.error, 'first');
+		assert.strictEqual(request_error_code(slot.error), 'first');
 		assert.strictEqual(slot.status, 'pending');
 		deferred.resolve(2);
 		await run_promise;
@@ -186,15 +197,23 @@ describe('AsyncSlot — preserve_error_on_retry', () => {
 	test('preserve_error_on_retry + manual abort keeps the prior error visible', async () => {
 		const slot = new AsyncSlot<number>({ preserve_error_on_retry: true });
 		await slot.run(async () => {
-			throw new Error('first');
+			throw rpc_error('first');
 		});
-		assert.strictEqual(slot.error, 'first');
+		assert.strictEqual(request_error_code(slot.error), 'first');
 		const run_promise = slot.run(signal_rejection<number>);
-		assert.strictEqual(slot.error, 'first', 'preserved across the start of the retry');
+		assert.strictEqual(
+			request_error_code(slot.error),
+			'first',
+			'preserved across the start of the retry'
+		);
 		slot.abort();
 		await run_promise;
 		assert.strictEqual(slot.status, 'initial');
-		assert.strictEqual(slot.error, 'first', 'abort does not clear the preserved error');
+		assert.strictEqual(
+			request_error_code(slot.error),
+			'first',
+			'abort does not clear the preserved error'
+		);
 		assert.instanceOf(slot.error_data, Error);
 	});
 });
@@ -223,7 +242,7 @@ describe('AsyncSlot — supersession', () => {
 		const first_run = slot.run(() => first.promise);
 		const second_run = slot.run(() => second.promise);
 		// Reject first AFTER second has overtaken — error must not land.
-		first.reject(new Error('first failed'));
+		first.reject(rpc_error('first_failed'));
 		assert.strictEqual(slot.status, 'pending', 'second run keeps pending status');
 		assert.strictEqual(slot.error, null);
 		second.resolve(9);
@@ -369,7 +388,7 @@ describe('AsyncSlot — external signal', () => {
 		}) as typeof ac.signal.removeEventListener;
 		await slot.run(
 			async () => {
-				throw new Error('nope');
+				throw rpc_error('nope');
 			},
 			{ signal: ac.signal }
 		);
@@ -423,9 +442,9 @@ describe('AsyncSlot — set() and reset()', () => {
 	test('set() clears a prior error', async () => {
 		const slot = new AsyncSlot<number>();
 		await slot.run(async () => {
-			throw new Error('nope');
+			throw rpc_error('nope');
 		});
-		assert.strictEqual(slot.error, 'nope');
+		assert.strictEqual(request_error_code(slot.error), 'nope');
 		slot.set(1);
 		assert.strictEqual(slot.error, null);
 		assert.strictEqual(slot.error_data, null);

@@ -11,6 +11,8 @@ import { describe, test, assert, vi } from 'vitest';
 
 import { AppSettingsState, type AppSettingsRpc } from '#lib/ui/app_settings_state.svelte.ts';
 import type { AppSettingsWithUsernameJson } from '#lib/auth/app_settings_schema.ts';
+import { rpc_error } from '#lib/testing/stub_api.ts';
+import { request_error_code } from './async_test_helpers.ts';
 
 const settings = (open_signup: boolean): AppSettingsWithUsernameJson => ({
 	open_signup,
@@ -39,12 +41,12 @@ describe('AppSettingsState.fetch', () => {
 	});
 
 	test('a failed fetch leaves settings null and surfaces the error', async () => {
-		const rpc = make_rpc({ get: vi.fn().mockRejectedValue(new Error('forbidden')) });
+		const rpc = make_rpc({ get: vi.fn().mockRejectedValue(rpc_error('forbidden')) });
 		const state = new AppSettingsState({ get_rpc: () => rpc });
 		await state.fetch();
 
 		assert.isNull(state.settings);
-		assert.strictEqual(state.list.error, 'forbidden');
+		assert.strictEqual(request_error_code(state.list.error), 'forbidden');
 	});
 });
 
@@ -73,13 +75,13 @@ describe('AppSettingsState.update_open_signup', () => {
 	});
 
 	test('a refused write keeps the last known settings and surfaces the error', async () => {
-		const rpc = make_rpc({ update: vi.fn().mockRejectedValue(new Error('refused')) });
+		const rpc = make_rpc({ update: vi.fn().mockRejectedValue(rpc_error('refused')) });
 		const state = new AppSettingsState({ get_rpc: () => rpc });
 		await state.fetch();
 
 		await state.update_open_signup(true);
 
 		assert.isFalse(state.settings?.open_signup, 'still the fetched value');
-		assert.strictEqual(state.update.error, 'refused');
+		assert.strictEqual(request_error_code(state.update.error), 'refused');
 	});
 });

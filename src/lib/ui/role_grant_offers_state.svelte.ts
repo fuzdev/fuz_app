@@ -34,6 +34,7 @@ import { create_context } from '@fuzdev/fuz_ui/context_helpers.ts';
 import { AsyncSlot } from './async_slot.svelte.ts';
 import { KeyedAsyncSlot } from './keyed_async_slot.svelte.ts';
 import { is_iso8601_seconds_live } from '../timestamp.ts';
+import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 import type { RoleGrantOfferJson } from '../auth/role_grant_offer_schema.ts';
 import {
@@ -234,12 +235,14 @@ export class RoleGrantOffersState {
 	 * `to_account_id`; omit / null for the account-grain default (any actor
 	 * on the recipient account may accept). A scoped offer passes `scope_kind`
 	 * and `scope_id` together; an unpaired scope (reachable from untyped
-	 * callers) fails with `GRANT_SCOPE_PAIRED_MESSAGE` without an RPC.
+	 * callers) fails as the server would refuse it, an `invalid_params` with
+	 * `GRANT_SCOPE_PAIRED_MESSAGE`, without an RPC.
 	 */
 	async submit_create(params: RoleGrantOfferCreateParams): Promise<RoleGrantOfferJson | undefined> {
 		return this.create.run(async () => {
 			if (!is_grant_scope_paired(params)) {
-				throw new Error(GRANT_SCOPE_PAIRED_MESSAGE);
+				// the refusal the server would send, so the slot's error reads the same
+				throw jsonrpc_errors.invalid_params(GRANT_SCOPE_PAIRED_MESSAGE);
 			}
 			const { offer } = await this.#rpc.create(params);
 			this.#merge_offers([offer]);

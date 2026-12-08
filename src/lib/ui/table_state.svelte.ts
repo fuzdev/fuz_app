@@ -4,7 +4,9 @@
  * Holds one `AsyncSlot` — `list` (the paginated row fetch). Per-row delete
  * uses plain try/catch + scalar `deleting` / `delete_error` fields (no slot
  * — `delete_error` must persist past `list.run()` retries so the failure
- * message stays visible while the user refetches).
+ * stays visible while the user refetches). Both failures are `RequestError`s,
+ * with the status and the body's `error` code, worded by
+ * `format_request_error`.
  *
  * @example
  * ```ts
@@ -31,7 +33,7 @@
  * {#if table.list.loading}
  * 	<p>loading…</p>
  * {:else if table.list.error}
- * 	<p>{table.list.error}</p>
+ * 	<p>{format_request_error(table.list.error, labels)}</p>
  * {:else}
  * 	<p>showing {table.showing_start}–{table.showing_end} of {table.total}</p>
  * {/if}
@@ -40,10 +42,14 @@
  * @module
  */
 
-import { to_error_message } from '@fuzdev/fuz_util/error.ts';
-
 import { AsyncSlot } from './async_slot.svelte.ts';
-import { parse_response_error, ui_fetch } from './ui_fetch.ts';
+import { ui_fetch } from './ui_fetch.ts';
+import {
+	ThrownRequestError,
+	to_request_error,
+	to_request_error_from_response,
+	type RequestError
+} from './request_error.ts';
 import { format_value } from './ui_format.ts';
 import {
 	DB_TABLE_ROWS_DEFAULT_LIMIT,
@@ -69,7 +75,7 @@ export class TableState {
 	 */
 	deletable = $state.raw(false);
 	deleting: string | null = $state.raw(null);
-	delete_error: string | null = $state.raw(null);
+	delete_error: RequestError | null = $state.raw(null);
 
 	/**
 	 * Whether to offer a delete affordance at all. Gate rendering on this rather
@@ -101,7 +107,7 @@ export class TableState {
 				`/api/db/tables/${table_name}?offset=${this.offset}&limit=${this.limit}`
 			);
 			if (!response.ok) {
-				throw new Error(await parse_response_error(response, 'Failed to fetch table'));
+				throw new ThrownRequestError(await to_request_error_from_response(response));
 			}
 			const data = await response.json();
 			this.columns = data.columns ?? [];
@@ -144,7 +150,7 @@ export class TableState {
 				{ method: 'DELETE' }
 			);
 			if (!response.ok) {
-				this.delete_error = await parse_response_error(response);
+				this.delete_error = await to_request_error_from_response(response);
 				return false;
 			}
 			// Remove from UI
@@ -152,7 +158,7 @@ export class TableState {
 			this.total -= 1;
 			return true;
 		} catch (e) {
-			this.delete_error = to_error_message(e, 'Delete failed');
+			this.delete_error = to_request_error(e);
 			return false;
 		} finally {
 			this.deleting = null;

@@ -26,7 +26,11 @@
 	import { AUDIT_LOG_LIST_LIMIT_MAX } from '../auth/admin_action_specs.ts';
 	import { format_relative_time, format_datetime_local, count_in_window } from './ui_format.ts';
 	import ConfirmButton from './ConfirmButton.svelte';
+	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { format_request_error } from './request_error.ts';
 
+	const get_labels = fuz_app_labels_context.get();
+	const labels = $derived(get_labels());
 	const auth_state = auth_state_context.get();
 
 	const get_accounts_rpc = admin_accounts_rpc_context.get();
@@ -123,7 +127,7 @@
 		{#if accounts.list.loading}
 			<p class="text_50">loading...</p>
 		{:else if accounts.list.error}
-			<p class="color_c_50">{accounts.list.error}</p>
+			<p class="color_c_50">{format_request_error(accounts.list.error, labels)}</p>
 		{:else}
 			<div class="baseline-row gap_xs">
 				<strong class="font_size_lg">{accounts.account_count}</strong>
@@ -165,7 +169,7 @@
 		{#if sessions.pages.list.loading}
 			<p class="text_50">loading...</p>
 		{:else if sessions.pages.list.error}
-			<p class="color_c_50">{sessions.pages.list.error}</p>
+			<p class="color_c_50">{format_request_error(sessions.pages.list.error, labels)}</p>
 		{:else}
 			<div class="baseline-row gap_xs">
 				<strong class="font_size_lg">
@@ -197,7 +201,7 @@
 		{#if invites.pages.list.loading}
 			<p class="text_50">loading...</p>
 		{:else if invites.pages.list.error}
-			<p class="color_c_50">{invites.pages.list.error}</p>
+			<p class="color_c_50">{format_request_error(invites.pages.list.error, labels)}</p>
 		{:else}
 			{#if app_settings.settings}
 				<div class="baseline-row gap_sm">
@@ -248,7 +252,7 @@
 		{#if audit_log.list.loading}
 			<p class="text_50">loading...</p>
 		{:else if audit_log.list.error}
-			<p class="color_c_50">{audit_log.list.error}</p>
+			<p class="color_c_50">{format_request_error(audit_log.list.error, labels)}</p>
 		{:else if recent_events.length === 0}
 			<p class="text_50">no events</p>
 		{:else}
@@ -276,7 +280,7 @@
 		{#if security_list_pending}
 			<p class="text_50">loading...</p>
 		{:else if security_log.list.error}
-			<p class="color_c_50">{security_log.list.error}</p>
+			<p class="color_c_50">{format_request_error(security_log.list.error, labels)}</p>
 		{:else}
 			<div class="baseline-row gap_xs">
 				<strong class="font_size_lg" class:color_c_50={failed_logins_in_window.count > 0}>
@@ -296,7 +300,9 @@
 		{#if role_grant_history_pending}
 			<p class="text_50">loading...</p>
 		{:else if security_log.role_grant_history.error}
-			<p class="color_c_50">{security_log.role_grant_history.error}</p>
+			<p class="color_c_50">
+				{format_request_error(security_log.role_grant_history.error, labels)}
+			</p>
 		{:else}
 			<div class="baseline-row gap_xs">
 				<strong class="font_size_lg">{role_grant_changes_in_window.label}</strong>
@@ -327,7 +333,7 @@
 		{#if app_settings.list.loading}
 			<p class="text_50">loading...</p>
 		{:else if app_settings.list.error}
-			<p class="color_c_50">{app_settings.list.error}</p>
+			<p class="color_c_50">{format_request_error(app_settings.list.error, labels)}</p>
 		{:else}
 			{#if app_settings.settings}
 				<div class="baseline-row gap_sm">

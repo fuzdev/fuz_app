@@ -25,6 +25,8 @@ import {
 	ROLE_GRANT_OFFER_SUPERSEDE_NOTIFICATION_METHOD,
 	ROLE_GRANT_REVOKED_NOTIFICATION_METHOD
 } from '#lib/auth/role_grant_offer_notifications.ts';
+import { rpc_error } from '#lib/testing/stub_api.ts';
+import { request_error_code } from './async_test_helpers.ts';
 
 const RECIPIENT_ID = '11111111-1111-1111-1111-111111111111' as Uuid;
 const OTHER_RECIPIENT_ID = '22222222-2222-2222-2222-222222222222' as Uuid;
@@ -152,13 +154,13 @@ describe('RoleGrantOffersState — seed', () => {
 	test('fetch records RPC failure in error', async () => {
 		const state = create_state({
 			list: async () => {
-				throw new Error('boom');
+				throw rpc_error('boom');
 			}
 		});
 
 		await state.fetch();
 
-		assert.strictEqual(state.list.error, 'boom');
+		assert.strictEqual(request_error_code(state.list.error), 'boom');
 	});
 });
 
@@ -356,7 +358,7 @@ describe('RoleGrantOffersState — mutations', () => {
 
 		const failing_state = create_state({
 			create: async () => {
-				throw new Error('role_not_web_grantable');
+				throw rpc_error('role_not_web_grantable');
 			}
 		});
 		const fail_result = await failing_state.submit_create({
@@ -364,7 +366,7 @@ describe('RoleGrantOffersState — mutations', () => {
 			role: 'keeper'
 		});
 		assert.strictEqual(fail_result, undefined);
-		assert.strictEqual(failing_state.create.error, 'role_not_web_grantable');
+		assert.strictEqual(request_error_code(failing_state.create.error), 'role_not_web_grantable');
 	});
 
 	test('create forwards to_actor_id to the rpc and stamps the returned actor-grain offer', async () => {
@@ -441,7 +443,12 @@ describe('RoleGrantOffersState — mutations', () => {
 		const result = await state.submit_create(unpaired as unknown as RoleGrantOfferCreateParams);
 		assert.strictEqual(result, undefined);
 		assert.isFalse(called, 'no rpc for an unpaired scope');
-		assert.strictEqual(state.create.error, GRANT_SCOPE_PAIRED_MESSAGE);
+		assert.deepStrictEqual(state.create.error, {
+			kind: 'response',
+			status: 400,
+			code: 'invalid_params',
+			message: GRANT_SCOPE_PAIRED_MESSAGE
+		});
 	});
 
 	test('accept eagerly drops superseded siblings', async () => {
@@ -597,7 +604,7 @@ describe('RoleGrantOffersState — per-row verbs', () => {
 		const state = create_state({
 			list: async () => ({ offers: [first, second] }),
 			decline: async ({ offer_id }) => {
-				if (offer_id === first.id) throw new Error('first failed');
+				if (offer_id === first.id) throw rpc_error('first_failed');
 				return { offer: { ...second, declined_at: new Date().toISOString() } };
 			}
 		});
@@ -605,7 +612,7 @@ describe('RoleGrantOffersState — per-row verbs', () => {
 
 		await Promise.all([state.submit_decline(first.id), state.submit_decline(second.id)]);
 
-		assert.strictEqual(state.decline.error(first.id), 'first failed');
+		assert.strictEqual(request_error_code(state.decline.error(first.id)), 'first_failed');
 		assert.isTrue(state.decline.succeeded(second.id));
 		assert.deepStrictEqual(
 			state.incoming.map((o) => o.id),
@@ -644,12 +651,12 @@ describe('RoleGrantOffersState — per-row verbs', () => {
 		const state = create_state({
 			list: async () => ({ offers: [offer] }),
 			retract: async () => {
-				throw new Error('nope');
+				throw rpc_error('nope');
 			}
 		});
 		await state.fetch();
 		await state.submit_retract(offer.id);
-		assert.strictEqual(state.retract.error(offer.id), 'nope');
+		assert.strictEqual(request_error_code(state.retract.error(offer.id)), 'nope');
 
 		state.reset();
 

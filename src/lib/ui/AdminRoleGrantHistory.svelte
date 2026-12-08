@@ -14,7 +14,11 @@
 	import type { DatatableColumn } from './datatable.ts';
 	import type { RoleGrantHistoryEventJson } from '../auth/audit_log_schema.ts';
 	import { format_scope_context, resolve_scope_label } from './format_scope.ts';
+	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { format_request_error } from './request_error.ts';
 
+	const get_labels = fuz_app_labels_context.get();
+	const labels = $derived(get_labels());
 	const get_rpc = audit_log_rpc_context.get();
 	const audit_log = new AuditLogState({ get_rpc });
 	const get_format_scope = format_scope_context.get();
@@ -43,7 +47,7 @@
 	{#if audit_log.role_grant_history.loading}
 		<p class="text_50">loading role-grant history...</p>
 	{:else if audit_log.role_grant_history.error}
-		<p class="color_c_50">{audit_log.role_grant_history.error}</p>
+		<p class="color_c_50">{format_request_error(audit_log.role_grant_history.error, labels)}</p>
 	{:else}
 		<Datatable
 			{columns}

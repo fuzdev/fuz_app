@@ -41,7 +41,9 @@
  * //   <button disabled={state.remove.loading(row.id)}>
  * //     {state.remove.loading(row.id) ? 'deleting…' : 'delete'}
  * //   </button>
- * //   {#if state.remove.error(row.id)}<p>{state.remove.error(row.id)}</p>{/if}
+ * //   {#if state.remove.error(row.id)}
+ * //     <p>{format_request_error(state.remove.error(row.id), labels)}</p>
+ * //   {/if}
  * ```
  *
  * @module
@@ -51,6 +53,7 @@ import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 
 import { AsyncSlot, type AsyncSlotOptions, type RunOptions } from './async_slot.svelte.ts';
+import type { RequestError } from './request_error.ts';
 
 /**
  * Constructor options for `KeyedAsyncSlot`. Propagated to every child
@@ -60,7 +63,7 @@ import { AsyncSlot, type AsyncSlotOptions, type RunOptions } from './async_slot.
  * keyed slots have no per-key seed concept (the entries don't exist
  * until `run()` creates them).
  */
-export type KeyedAsyncSlotOptions<T, E = string> = Omit<AsyncSlotOptions<T, E>, 'initial'>;
+export type KeyedAsyncSlotOptions<T, E = RequestError> = Omit<AsyncSlotOptions<T, E>, 'initial'>;
 
 /**
  * Reactive container for many concurrent async operations keyed by `K`.
@@ -71,9 +74,9 @@ export type KeyedAsyncSlotOptions<T, E = string> = Omit<AsyncSlotOptions<T, E>, 
  * @typeParam T - The success payload type. Use `void` for write-only
  *   actions whose response isn't worth retaining.
  * @typeParam E - The shape of per-key `error(key)`. Defaults to
- *   `string` (set by the default `map_error`).
+ *   `RequestError` (set by the default `map_error`, `to_request_error`).
  */
-export class KeyedAsyncSlot<K, T = void, E = string> {
+export class KeyedAsyncSlot<K, T = void, E = RequestError> {
 	readonly #slots: SvelteMap<K, AsyncSlot<T, E>> = new SvelteMap();
 	readonly #options: KeyedAsyncSlotOptions<T, E>;
 

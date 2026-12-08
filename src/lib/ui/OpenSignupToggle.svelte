@@ -12,7 +12,11 @@
 	 */
 
 	import { AppSettingsState, app_settings_rpc_context } from './app_settings_state.svelte.ts';
+	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { format_request_error } from './request_error.ts';
 
+	const get_labels = fuz_app_labels_context.get();
+	const labels = $derived(get_labels());
 	const get_rpc = app_settings_rpc_context.get();
 	const app_settings = new AppSettingsState({ get_rpc });
 
@@ -49,8 +53,8 @@
 		</label>
 	{/if}
 	{#if app_settings.list.error}
-		<p class="color_c_50">{app_settings.list.error}</p>
+		<p class="color_c_50">{format_request_error(app_settings.list.error, labels)}</p>
 	{:else if app_settings.update.error}
-		<p class="color_c_50">{app_settings.update.error}</p>
+		<p class="color_c_50">{format_request_error(app_settings.update.error, labels)}</p>
 	{/if}
 </div>

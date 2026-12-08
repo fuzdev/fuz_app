@@ -27,7 +27,8 @@ import {
 	type AuditLogListInput,
 	type AuditLogRoleGrantHistoryInput
 } from '#lib/auth/admin_action_specs.ts';
-import { make_deferred } from './async_test_helpers.ts';
+import { make_deferred, request_error_code } from './async_test_helpers.ts';
+import { rpc_error } from '#lib/testing/stub_api.ts';
 
 const acct_1 = 'acct-1' as Uuid;
 
@@ -136,7 +137,7 @@ describe('AuditLogState.fetch', () => {
 		const state = new AuditLogState({ get_rpc: () => rpc });
 		await state.fetch();
 
-		assert.strictEqual(state.list.error, 'Network error');
+		assert.strictEqual(request_error_code(state.list.error), 'unexpected');
 		assert.strictEqual(state.list.loading, false);
 	});
 });
@@ -165,14 +166,14 @@ describe('AuditLogState.fetch_role_grant_history', () => {
 		const rpc: AuditLogRpc = {
 			list: vi.fn(),
 			role_grant_history: vi.fn(async () => {
-				throw new Error('forbidden');
+				throw rpc_error('forbidden');
 			})
 		};
 
 		const state = new AuditLogState({ get_rpc: () => rpc });
 		await state.fetch_role_grant_history();
 
-		assert.strictEqual(state.role_grant_history.error, 'forbidden');
+		assert.strictEqual(request_error_code(state.role_grant_history.error), 'forbidden');
 	});
 });
 
@@ -702,7 +703,7 @@ describe('AuditLogState.subscribe', () => {
 			latest_source().open();
 
 			await state.fetch();
-			gap.reject(new Error('gap failed'));
+			gap.reject(rpc_error('gap_failed'));
 			await settle();
 
 			assert.strictEqual(state.gap_fill.error, null);
@@ -810,14 +811,14 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('a failed fill surfaces on gap_fill; a fetch clears it', async () => {
-			const { rpc } = make_list_rpc([make_event(1)], new Error('gap failed'), []);
+			const { rpc } = make_list_rpc([make_event(1)], rpc_error('gap_failed'), []);
 			const state = new AuditLogState({ get_rpc: () => rpc });
 			await state.fetch();
 			state.subscribe();
 			latest_source().open();
 			await settle();
 
-			assert.strictEqual(state.gap_fill.error, 'gap failed');
+			assert.strictEqual(request_error_code(state.gap_fill.error), 'gap_failed');
 			assert.deepStrictEqual(seqs(state), [1]);
 
 			await state.fetch();
@@ -917,14 +918,14 @@ describe('AuditLogState.subscribe', () => {
 			});
 
 			test('a failed fill is retried from its start on the next open', async () => {
-				const { rpc, calls } = make_list_rpc([make_event(1)], new Error('gap failed'), []);
+				const { rpc, calls } = make_list_rpc([make_event(1)], rpc_error('gap_failed'), []);
 				const state = new AuditLogState({ get_rpc: () => rpc });
 				await state.fetch();
 				state.subscribe();
 				const source = latest_source();
 				source.open();
 				await settle();
-				assert.strictEqual(state.gap_fill.error, 'gap failed');
+				assert.strictEqual(request_error_code(state.gap_fill.error), 'gap_failed');
 				source.emit(make_event(5));
 
 				source.fail(false);
@@ -942,7 +943,7 @@ describe('AuditLogState.subscribe', () => {
 						.fn()
 						.mockResolvedValueOnce({ events: [make_event(1)] })
 						.mockReturnValueOnce(gap.promise)
-						.mockRejectedValueOnce(new Error('refresh failed'))
+						.mockRejectedValueOnce(rpc_error('refresh_failed'))
 						.mockResolvedValue({ events: [] }),
 					role_grant_history: vi.fn()
 				};
@@ -953,7 +954,7 @@ describe('AuditLogState.subscribe', () => {
 				source.open();
 				source.emit(make_event(5));
 				await state.fetch();
-				assert.strictEqual(state.list.error, 'refresh failed');
+				assert.strictEqual(request_error_code(state.list.error), 'refresh_failed');
 				gap.resolve({ events: [make_event(2)] });
 				await settle();
 
@@ -982,7 +983,7 @@ describe('AuditLogState.subscribe', () => {
 			});
 
 			test('a fetch clears what a failed fill owed', async () => {
-				const { rpc, calls } = make_list_rpc([make_event(1)], new Error('gap failed'), [
+				const { rpc, calls } = make_list_rpc([make_event(1)], rpc_error('gap_failed'), [
 					make_event(4)
 				]);
 				const state = new AuditLogState({ get_rpc: () => rpc });
@@ -1051,7 +1052,7 @@ describe('AuditLogState.subscribe', () => {
 			state.subscribe();
 			const source = latest_source();
 			source.open();
-			list.reject(new Error('refresh failed'));
+			list.reject(rpc_error('refresh_failed'));
 			await fetching;
 			assert.ok(state.list.error);
 			source.emit(make_event(5));
@@ -1090,7 +1091,7 @@ describe('AuditLogState.subscribe', () => {
 			const fetching = state.fetch();
 			source.fail(false);
 			source.open();
-			list.reject(new Error('refresh failed'));
+			list.reject(rpc_error('refresh_failed'));
 			await fetching;
 			source.fail(false);
 			source.open();

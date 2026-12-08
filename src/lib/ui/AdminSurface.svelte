@@ -18,20 +18,20 @@
 
 	let surface: AppSurface | null = $state.raw(null);
 	let loading = $state.raw(true);
-	let error: string | null = $state.raw(null);
+	let load_error_message: string | null = $state.raw(null);
 
 	const load = async (): Promise<void> => {
 		loading = true;
-		error = null;
+		load_error_message = null;
 		try {
 			const res = await ui_fetch('/api/surface');
 			if (!res.ok) {
-				error = `Failed to load surface: ${res.status}`;
+				load_error_message = `Failed to load surface: ${res.status}`;
 				return;
 			}
 			surface = await res.json();
 		} catch (e) {
-			error = to_error_message(e, 'Unknown error');
+			load_error_message = to_error_message(e, 'Unknown error');
 		} finally {
 			loading = false;
 		}
@@ -46,8 +46,8 @@
 
 	{#if loading}
 		<p class="text_50">loading surface...</p>
-	{:else if error}
-		<p class="color_c_50">{error}</p>
+	{:else if load_error_message}
+		<p class="color_c_50">{load_error_message}</p>
 		<button type="button" onclick={() => void load()}>retry</button>
 	{:else if surface}
 		<SurfaceExplorer {surface} />

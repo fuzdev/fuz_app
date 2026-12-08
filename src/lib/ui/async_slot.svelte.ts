@@ -33,9 +33,12 @@
  * - **`preserve_error_on_retry`** — opt-in to keeping the previous error
  *   visible while a retry is pending (default clears at the start of
  *   each `run()`).
- * - **Per-slot `map_error`** — set once in the constructor
- *   (`{map_error: to_rpc_error_message}`); every `run()` gets the right
- *   normalization without re-passing per call.
+ * - **Failures as data** — `error` is a `RequestError` by default
+ *   (`to_request_error`): the JSON-RPC code, `data.reason`, status, and a
+ *   rate limit's wait survive, and a component words it in the reader's
+ *   language with `format_request_error`, never showing the server's prose.
+ *   A slot that wants another shape sets `map_error` once in the
+ *   constructor, and every `run()` uses it.
  * - **Public `run()`** — slots are composed, not subclassed, so call
  *   sites can invoke `state.list.run(...)` directly.
  *
@@ -43,7 +46,7 @@
  * ```ts
  * class CellsState {
  *   readonly list = new AsyncSlot<{cells: ReadonlyArray<CellJson>}>();
- *   readonly create = new AsyncSlot<{cell: CellJson}>({map_error: to_rpc_error_message});
+ *   readonly create = new AsyncSlot<{cell: CellJson}>();
  *
  *   async fetch() {
  *     await this.list.run((signal) => this.#api.cell_list({}, {signal}));
@@ -54,15 +57,19 @@
  *     if (result) await this.fetch();
  *   }
  * }
+ *
+ * // In a template:
+ * //   {#if cells.create.error}<p>{format_request_error(cells.create.error, labels)}</p>{/if}
  * ```
  *
  * @module
  */
 
 import type { AsyncStatus } from '@fuzdev/fuz_util/async.ts';
-import { to_error_message } from '@fuzdev/fuz_util/error.ts';
 
-export interface AsyncSlotOptions<T, E = string> {
+import { to_request_error, type RequestError } from './request_error.ts';
+
+export interface AsyncSlotOptions<T, E = RequestError> {
 	/**
 	 * Seed `data` and put the slot in `'success'` before any `run()`. Useful
 	 * when the page already has the resource in hand (SSR hydration, a
@@ -71,9 +78,8 @@ export interface AsyncSlotOptions<T, E = string> {
 	initial?: T;
 	/**
 	 * Convert a caught throw into the error value stored in
-	 * `AsyncSlot.error`. Default extracts `Error.message` (falling
-	 * back to `'Request failed'` for non-Error throws). Pass
-	 * `to_rpc_error_message` to unwrap JSON-RPC `data.reason` codes.
+	 * `AsyncSlot.error`. Default `to_request_error`, which keeps a JSON-RPC
+	 * failure's code, `data.reason`, and status as a `RequestError`.
 	 */
 	map_error?: (e: unknown) => E;
 	/**
@@ -102,10 +108,10 @@ export interface RunOptions {
  * @typeParam T - The success payload type. Use `void` for write-only
  *   actions whose response isn't worth retaining.
  * @typeParam E - The shape of `AsyncSlot.error`. Defaults to
- *   `string` (set by the default `map_error`). Narrow to a structured
- *   type by providing a `map_error` that returns it.
+ *   `RequestError` (set by the default `map_error`, `to_request_error`).
+ *   Provide a `map_error` that returns another type to change it.
  */
-export class AsyncSlot<T = void, E = string> {
+export class AsyncSlot<T = void, E = RequestError> {
 	status: AsyncStatus = $state.raw('initial');
 	data: T | undefined = $state.raw<T | undefined>(undefined);
 	error: E | null = $state.raw(null);
@@ -139,7 +145,7 @@ export class AsyncSlot<T = void, E = string> {
 			this.status = 'success';
 			this.#has_succeeded = true;
 		}
-		this.#map_error = options.map_error ?? (default_map_error as (e: unknown) => E);
+		this.#map_error = options.map_error ?? (to_request_error as (e: unknown) => E);
 		this.#preserve_error = options.preserve_error_on_retry ?? false;
 	}
 
@@ -281,5 +287,3 @@ export class AsyncSlot<T = void, E = string> {
 		this.#has_succeeded = false;
 	}
 }
-
-const default_map_error = (e: unknown): string => to_error_message(e, 'Request failed');

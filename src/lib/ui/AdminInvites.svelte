@@ -19,12 +19,19 @@
 	import type { InviteWithUsernamesJson } from '../auth/invite_schema.ts';
 	import { format_relative_time, format_datetime_local, truncate_uuid } from './ui_format.ts';
 	import OpenSignupToggle from './OpenSignupToggle.svelte';
+	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { format_request_error } from './request_error.ts';
 
+	const get_labels = fuz_app_labels_context.get();
+	const labels = $derived(get_labels());
 	const get_rpc = admin_invites_rpc_context.get();
 	const admin_invites = new AdminInvitesState({ get_rpc });
 
 	let invite_email = $state.raw('');
 	let invite_username = $state.raw('');
+
+	// a list failure, else a create's: one line above the table
+	const invites_error = $derived(admin_invites.pages.list.error ?? admin_invites.create.error);
 
 	const can_create = $derived(
 		(invite_email.trim() || invite_username.trim()) && !admin_invites.create.loading
@@ -106,8 +113,8 @@
 		</PendingButton>
 	</form>
 
-	{#if admin_invites.pages.list.error || admin_invites.create.error}
-		<p class="color_c_50">{admin_invites.pages.list.error ?? admin_invites.create.error}</p>
+	{#if invites_error}
+		<p class="color_c_50">{format_request_error(invites_error, labels)}</p>
 	{/if}
 
 	{#if admin_invites.pages.list.loading}
@@ -146,7 +153,9 @@
 							pending={admin_invites.remove.loading(row.id)}
 						/>
 						{#if remove_error}
-							<span class="color_c_50 font_size_sm">{remove_error}</span>
+							<span class="color_c_50 font_size_sm">
+								{format_request_error(remove_error, labels)}
+							</span>
 						{/if}
 					{:else}
 						<span class="text_50">-</span>
@@ -167,7 +176,7 @@
 			</PendingButton>
 		{/if}
 		{#if admin_invites.pages.more.error}
-			<p class="color_c_50">{admin_invites.pages.more.error}</p>
+			<p class="color_c_50">{format_request_error(admin_invites.pages.more.error, labels)}</p>
 		{/if}
 	{/if}
 </section>

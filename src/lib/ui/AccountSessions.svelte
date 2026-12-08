@@ -18,6 +18,7 @@
 	} from './account_sessions_state.svelte.ts';
 	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
 	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { format_request_error } from './request_error.ts';
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
 	import type { AuthSessionJson } from '../auth/account_schema.ts';
@@ -69,11 +70,11 @@
 	{#if account_sessions.list.loading}
 		<p class="text_50">{labels.loading_sessions()}</p>
 	{:else if account_sessions.list.error}
-		<p class="color_c_50">{account_sessions.list.error}</p>
+		<p class="color_c_50">{format_request_error(account_sessions.list.error, labels)}</p>
 	{:else}
 		{@const revoke_all_error = account_sessions.revoke_all.error}
 		{#if revoke_all_error}
-			<p class="color_c_50">{revoke_all_error}</p>
+			<p class="color_c_50">{format_request_error(revoke_all_error, labels)}</p>
 		{/if}
 		{#if account_sessions.active_count > 1}
 			<div class="mb_md">
@@ -118,7 +119,9 @@
 							{revoking ? labels.revoking() : labels.revoke()}
 						</button>
 						{#if revoke_error}
-							<span class="color_c_50 font_size_sm">{revoke_error}</span>
+							<span class="color_c_50 font_size_sm">
+								{format_request_error(revoke_error, labels)}
+							</span>
 						{/if}
 					{/if}
 				{:else if column.format}

@@ -19,7 +19,11 @@
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
 	import type { AdminSessionJson } from '../auth/audit_log_schema.ts';
+	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { format_request_error } from './request_error.ts';
 
+	const get_labels = fuz_app_labels_context.get();
+	const labels = $derived(get_labels());
 	const get_rpc = admin_accounts_rpc_context.get();
 	const admin_sessions = new AdminSessionsState({ get_rpc });
 
@@ -47,7 +51,7 @@
 	{#if admin_sessions.pages.list.loading}
 		<p class="text_50">loading sessions...</p>
 	{:else if admin_sessions.pages.list.error}
-		<p class="color_c_50">{admin_sessions.pages.list.error}</p>
+		<p class="color_c_50">{format_request_error(admin_sessions.pages.list.error, labels)}</p>
 	{:else}
 		<Datatable {columns} rows={admin_sessions.pages.items} row_key={(row) => row.id} height="400px">
 			{#snippet cell(column, row)}
@@ -72,7 +76,9 @@
 						pending={admin_sessions.revoke_sessions.loading(row.account_id)}
 					/>
 					{#if revoke_sessions_error}
-						<span class="color_c_50 font_size_sm">{revoke_sessions_error}</span>
+						<span class="color_c_50 font_size_sm">
+							{format_request_error(revoke_sessions_error, labels)}
+						</span>
 					{/if}
 					<ConfirmButton
 						onconfirm={() => admin_sessions.submit_revoke_tokens(row.account_id)}
@@ -82,7 +88,9 @@
 						pending={admin_sessions.revoke_tokens.loading(row.account_id)}
 					/>
 					{#if revoke_tokens_error}
-						<span class="color_c_50 font_size_sm">{revoke_tokens_error}</span>
+						<span class="color_c_50 font_size_sm">
+							{format_request_error(revoke_tokens_error, labels)}
+						</span>
 					{/if}
 				{:else if column.format}
 					{column.format(row[column.key], row)}
@@ -100,7 +108,7 @@
 			</PendingButton>
 		{/if}
 		{#if admin_sessions.pages.more.error}
-			<p class="color_c_50">{admin_sessions.pages.more.error}</p>
+			<p class="color_c_50">{format_request_error(admin_sessions.pages.more.error, labels)}</p>
 		{/if}
 	{/if}
 </section>

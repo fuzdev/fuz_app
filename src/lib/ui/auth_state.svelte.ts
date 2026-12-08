@@ -36,6 +36,11 @@ import { create_context } from '@fuzdev/fuz_ui/context_helpers.ts';
 
 import { ui_fetch } from './ui_fetch.ts';
 import {
+	to_request_error,
+	to_request_error_from_response,
+	type RequestError
+} from './request_error.ts';
+import {
 	type ActorSummaryJson,
 	is_role_grant_active,
 	type RoleGrantSummaryJson,
@@ -45,64 +50,19 @@ import { ROLE_ADMIN } from '../auth/role_schema.ts';
 
 /**
  * Why a login, signup, or bootstrap failed, as data: the form words it in the
- * reader's language through `format_auth_error`.
+ * reader's language through `format_auth_error`. A `RequestError`, or one of
+ * the auth refusals that read as their own words.
  */
 export type AuthError =
-	/** A `429`, with its `retry_after` in seconds when it carried one. */
-	| { kind: 'rate_limited'; retry_after: number | null }
+	| RequestError
 	/** A login's `401`. */
 	| { kind: 'invalid_credentials' }
+	/** A bootstrap's `401`: the token isn't the one on disk. */
+	| { kind: 'invalid_bootstrap_token' }
 	/** A signup's `403`: no invite matches. */
 	| { kind: 'no_matching_invite' }
 	/** A signup's `409`. */
-	| { kind: 'username_or_email_taken' }
-	/**
-	 * Any other failed response: its body's `error` code, which the wording may
-	 * show, and its `message`, server prose in the server's language, kept on
-	 * the error for the app to log rather than shown.
-	 */
-	| { kind: 'response'; status: number; code: string | null; message: string | null }
-	/** The request never got an answer; `message` is the cause's, kept for the app to log. */
-	| { kind: 'connection'; message: string | null };
-
-/**
- * A `429`'s error from its body.
- *
- * @param response - the `429`
- */
-const to_rate_limited_error = async (response: Response): Promise<AuthError> => {
-	let retry_after: number | null = null;
-	try {
-		const data: unknown = await response.json();
-		const value = (data as { retry_after?: unknown } | null)?.retry_after;
-		if (typeof value === 'number' && value > 0) retry_after = value;
-	} catch {
-		// no readable body: the wait is unknown
-	}
-	return { kind: 'rate_limited', retry_after };
-};
-
-/** A failed response's error, with its body's `error` code and `message` when it has them. */
-const to_response_error = async (response: Response): Promise<AuthError> => {
-	let code: string | null = null;
-	let message: string | null = null;
-	try {
-		const data: unknown = await response.json();
-		if (data !== null && typeof data === 'object') {
-			const body = data as { error?: unknown; message?: unknown };
-			if (typeof body.error === 'string' && body.error) code = body.error;
-			if (typeof body.message === 'string' && body.message) message = body.message;
-		}
-	} catch {
-		// no readable body: the status is all there is
-	}
-	return { kind: 'response', status: response.status, code, message };
-};
-
-const to_connection_error = (e: unknown): AuthError => ({
-	kind: 'connection',
-	message: e instanceof Error ? e.message : null
-});
+	| { kind: 'username_or_email_taken' };
 
 /**
  * Svelte context for `AuthState`.
@@ -218,16 +178,13 @@ export class AuthState {
 				return true;
 			}
 
-			if (response.status === 429) {
-				this.verify_error = await to_rate_limited_error(response);
-			} else if (response.status === 401) {
-				this.verify_error = { kind: 'invalid_credentials' };
-			} else {
-				this.verify_error = await to_response_error(response);
-			}
+			this.verify_error =
+				response.status === 401
+					? { kind: 'invalid_credentials' }
+					: await to_request_error_from_response(response);
 			return false;
 		} catch (e) {
-			this.verify_error = to_connection_error(e);
+			this.verify_error = to_request_error(e);
 			return false;
 		} finally {
 			this.verifying = false;
@@ -235,7 +192,9 @@ export class AuthState {
 	}
 
 	/**
-	 * Bootstrap the first keeper account using a single-use token.
+	 * Bootstrap the first keeper account using a single-use token. Sets
+	 * `verify_error` to `invalid_bootstrap_token` on a 401, else a
+	 * `RequestError`.
 	 *
 	 * @returns `true` if bootstrap succeeded, `false` otherwise
 	 * @mutates `this`
@@ -258,10 +217,13 @@ export class AuthState {
 				return true;
 			}
 
-			this.verify_error = await to_response_error(response);
+			this.verify_error =
+				response.status === 401
+					? { kind: 'invalid_bootstrap_token' }
+					: await to_request_error_from_response(response);
 			return false;
 		} catch (e) {
-			this.verify_error = to_connection_error(e);
+			this.verify_error = to_request_error(e);
 			return false;
 		} finally {
 			this.verifying = false;
@@ -296,18 +258,16 @@ export class AuthState {
 				return true;
 			}
 
-			if (response.status === 429) {
-				this.verify_error = await to_rate_limited_error(response);
-			} else if (response.status === 403) {
+			if (response.status === 403) {
 				this.verify_error = { kind: 'no_matching_invite' };
 			} else if (response.status === 409) {
 				this.verify_error = { kind: 'username_or_email_taken' };
 			} else {
-				this.verify_error = await to_response_error(response);
+				this.verify_error = await to_request_error_from_response(response);
 			}
 			return false;
 		} catch (e) {
-			this.verify_error = to_connection_error(e);
+			this.verify_error = to_request_error(e);
 			return false;
 		} finally {
 			this.verifying = false;

@@ -2,10 +2,11 @@
  * The text fuz_app's account-facing UI components show on their own — the auth
  * forms, `LogoutButton`, `AccountSessions`, the role-grant offer inbox, form,
  * and history, `ConfirmButton`'s defaults, `Datatable`'s empty state — and the
- * wording of an `AuthError`. The admin components otherwise still show
- * English, as does an RPC failure's own message (`list.error` and the like),
- * which is server prose or the client's English fallback. Content a caller
- * passes in (a button's `label`, a formatted role) isn't here.
+ * wording of a failed request (`RequestError`, `AuthError`), which every
+ * component showing one renders through `format_request_error`, the admin
+ * components included. The admin components' other text is still English.
+ * Content a caller passes in (a button's `label`, a formatted role) isn't
+ * here.
  *
  * An app in another language sets `fuz_app_labels_context` once, at its root.
  * Every key is required, so a label fuz_app adds is a type error where an app
@@ -21,7 +22,8 @@
  * `_placeholder`; where a label has a bare form and a variant carrying more,
  * the variant is the bare key suffixed by what it adds (`response_error`,
  * `response_error_code`); a server refusal's label is its error code
- * (`role_grant_offer_self_target`). The keys are disjoint from
+ * (`role_grant_offer_self_target`), and a failure category's is its JSON-RPC
+ * error code name prefixed `request_` (`request_forbidden`). The keys are disjoint from
  * `FuzUiLabels`', so one flat set of messages can serve both.
  *
  * @module
@@ -30,6 +32,7 @@
 import { create_context } from '@fuzdev/fuz_ui/context_helpers.ts';
 import { format_relative_time } from './ui_format.ts';
 import type { AuthError } from './auth_state.svelte.ts';
+import { format_request_error } from './request_error.ts';
 
 export interface FuzAppLabels {
 	// fields, shared by the auth forms
@@ -82,6 +85,10 @@ export interface FuzAppLabels {
 	confirm_decline: () => string;
 	/** The scope a global offer shows. */
 	global_scope: () => string;
+	/** An accept or decline refused because the offer's time ran out. */
+	role_grant_offer_expired: () => string;
+	/** An accept or decline refused because the offer was declined, retracted, or superseded. */
+	role_grant_offer_terminal: () => string;
 
 	// `RoleGrantOfferForm`
 	role: () => string;
@@ -134,7 +141,7 @@ export interface FuzAppLabels {
 	/** A time relative to now, given its ISO 8601 `timestamp` ("in 3d", "2h ago"). */
 	relative_time: (params: { timestamp: string }) => string;
 
-	// `AuthError`, as `format_auth_error` words it
+	// `RequestError`, as `format_request_error` words it
 	rate_limited_moment: () => string;
 	/** A `429`'s wait under a minute, in whole seconds. */
 	rate_limited_seconds: (params: { count: number }) => string;
@@ -142,14 +149,40 @@ export interface FuzAppLabels {
 	rate_limited_minutes: (params: { count: number }) => string;
 	/** A `429` that didn't say how long. */
 	rate_limited: () => string;
-	invalid_credentials: () => string;
-	no_matching_invite: () => string;
-	username_or_email_taken: () => string;
-	/** Any other failed response with no `error` code, given its status. */
+	/**
+	 * A failed response's category message followed by its code, when the code
+	 * is more specific than the category ("Not found. (role_grant_not_found)").
+	 */
+	error_with_code: (params: { message: string; code: string }) => string;
+	/** A server-side failure (`internal_error`). */
+	request_internal_error: () => string;
+	/**
+	 * A request the server refused as it stands: `invalid_request`, and the
+	 * codes sharing its `400` (`parse_error`, `invalid_params`), and
+	 * `validation_error`.
+	 */
+	request_invalid_request: () => string;
+	request_unauthenticated: () => string;
+	request_forbidden: () => string;
+	/** `not_found`, and `method_not_found`, which shares its `404`. */
+	request_not_found: () => string;
+	request_conflict: () => string;
+	request_service_unavailable: () => string;
+	request_timeout: () => string;
+	/** `request_cancelled`, which the prefix would double. */
+	request_cancelled: () => string;
+	/** A failed response with no code whose status no category answers (a proxy's `502`). */
 	response_error: (params: { status: number }) => string;
-	/** Any other failed response, given its status and its body's `error` code. */
+	/** A failed response whose status no category answers, given its status and code. */
 	response_error_code: (params: { status: number; code: string }) => string;
 	connection_error: () => string;
+
+	// `AuthError`, as `format_auth_error` words its own kinds
+	invalid_credentials: () => string;
+	/** `BootstrapForm`'s `401`: the token isn't the one on disk. */
+	invalid_bootstrap_token: () => string;
+	no_matching_invite: () => string;
+	username_or_email_taken: () => string;
 }
 
 const plural = (count: number, one: string, other: string): string => (count === 1 ? one : other);
@@ -193,6 +226,8 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 	decline_reason_placeholder: () => 'optional reason',
 	confirm_decline: () => 'confirm decline',
 	global_scope: () => 'global',
+	role_grant_offer_expired: () => 'This offer has expired.',
+	role_grant_offer_terminal: () => 'This offer was already answered or withdrawn.',
 
 	role: () => 'role',
 	offer_message: () => 'message (optional)',
@@ -244,12 +279,24 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 	rate_limited_minutes: ({ count }) =>
 		`Too many attempts. Try again in ${count} ${plural(count, 'minute', 'minutes')}.`,
 	rate_limited: () => 'Too many attempts. Try again later.',
-	invalid_credentials: () => 'Invalid credentials',
-	no_matching_invite: () => 'No matching invite found for these credentials.',
-	username_or_email_taken: () => 'Username or email is already in use.',
+	error_with_code: ({ message, code }) => `${message} (${code})`,
+	request_internal_error: () => 'Something went wrong.',
+	request_invalid_request: () => 'The request was not accepted.',
+	request_unauthenticated: () => 'You need to log in.',
+	request_forbidden: () => 'You are not allowed to do that.',
+	request_not_found: () => 'Not found.',
+	request_conflict: () => 'That conflicts with what already exists.',
+	request_service_unavailable: () => 'The service is unavailable. Try again later.',
+	request_timeout: () => 'The request took too long. Try again.',
+	request_cancelled: () => 'The request was cancelled.',
 	response_error: ({ status }) => `Error: ${status}`,
 	response_error_code: ({ status, code }) => `Error ${status}: ${code}`,
-	connection_error: () => 'Connection failed'
+	connection_error: () => 'Connection failed',
+
+	invalid_credentials: () => 'Invalid credentials',
+	invalid_bootstrap_token: () => 'That bootstrap token is not valid.',
+	no_matching_invite: () => 'No matching invite found for these credentials.',
+	username_or_email_taken: () => 'Username or email is already in use.'
 };
 
 const get_labels_en = (): FuzAppLabels => FUZ_APP_LABELS_EN;
@@ -263,33 +310,23 @@ const get_labels_en = (): FuzAppLabels => FUZ_APP_LABELS_EN;
 export const fuz_app_labels_context = create_context<() => FuzAppLabels>(() => get_labels_en);
 
 /**
- * An `AuthError` in the labels' language. A short wait reads as one — the
- * spines answer `retry_after: 1` when the cap is held only by attempts still
- * in flight — rather than rounding up to a minute.
+ * An `AuthError` in the labels' language: its auth-only kinds here, the rest
+ * as `format_request_error` words them.
  *
  * @param error - what failed
  * @param labels - the wording, usually `fuz_app_labels_context`'s
  */
 export const format_auth_error = (error: AuthError, labels: FuzAppLabels): string => {
 	switch (error.kind) {
-		case 'rate_limited': {
-			const seconds = error.retry_after;
-			if (seconds === null) return labels.rate_limited();
-			if (seconds <= 5) return labels.rate_limited_moment();
-			if (seconds < 60) return labels.rate_limited_seconds({ count: Math.ceil(seconds) });
-			return labels.rate_limited_minutes({ count: Math.ceil(seconds / 60) });
-		}
 		case 'invalid_credentials':
 			return labels.invalid_credentials();
+		case 'invalid_bootstrap_token':
+			return labels.invalid_bootstrap_token();
 		case 'no_matching_invite':
 			return labels.no_matching_invite();
 		case 'username_or_email_taken':
 			return labels.username_or_email_taken();
-		case 'response':
-			return error.code === null
-				? labels.response_error({ status: error.status })
-				: labels.response_error_code({ status: error.status, code: error.code });
-		case 'connection':
-			return labels.connection_error();
+		default:
+			return format_request_error(error, labels);
 	}
 };

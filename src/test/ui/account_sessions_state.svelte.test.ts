@@ -18,6 +18,8 @@ import {
 import type { SessionId } from '#lib/auth/account_schema.ts';
 
 import { make_auth_session as make_session } from './session_fixtures.ts';
+import { rpc_error } from '#lib/testing/stub_api.ts';
+import { request_error_code } from './async_test_helpers.ts';
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -62,12 +64,12 @@ describe('AccountSessionsState.fetch', () => {
 	});
 
 	test('sets error on rpc rejection', async () => {
-		const rpc = make_rpc({ list: vi.fn().mockRejectedValueOnce(new Error('unauthorized')) });
+		const rpc = make_rpc({ list: vi.fn().mockRejectedValueOnce(rpc_error('unauthorized')) });
 		const state = new AccountSessionsState({ get_rpc: () => rpc });
 
 		await state.fetch();
 
-		assert.strictEqual(state.list.error, 'unauthorized');
+		assert.strictEqual(request_error_code(state.list.error), 'unauthorized');
 		assert.strictEqual(state.sessions.length, 0);
 	});
 
@@ -97,13 +99,13 @@ describe('AccountSessionsState.submit_revoke', () => {
 	});
 
 	test('does not refetch on revoke failure', async () => {
-		const rpc = make_rpc({ revoke: vi.fn().mockRejectedValueOnce(new Error('not_found')) });
+		const rpc = make_rpc({ revoke: vi.fn().mockRejectedValueOnce(rpc_error('not_found')) });
 		const state = new AccountSessionsState({ get_rpc: () => rpc });
 		state.sessions = [make_session({ id: 'sess-1' })];
 
 		await state.submit_revoke(session_id('sess-1'));
 
-		assert.strictEqual(state.revoke.error('sess-1'), 'not_found');
+		assert.strictEqual(request_error_code(state.revoke.error('sess-1')), 'not_found');
 		assert.strictEqual((rpc.list as ReturnType<typeof vi.fn>).mock.calls.length, 0);
 	});
 });
@@ -121,13 +123,13 @@ describe('AccountSessionsState.submit_revoke_all', () => {
 	});
 
 	test('sets error on failure and does not clear sessions', async () => {
-		const rpc = make_rpc({ revoke_all: vi.fn().mockRejectedValueOnce(new Error('server_error')) });
+		const rpc = make_rpc({ revoke_all: vi.fn().mockRejectedValueOnce(rpc_error('server_error')) });
 		const state = new AccountSessionsState({ get_rpc: () => rpc });
 		state.sessions = [make_session({ id: 'sess-1' })];
 
 		await state.submit_revoke_all();
 
-		assert.strictEqual(state.revoke_all.error, 'server_error');
+		assert.strictEqual(request_error_code(state.revoke_all.error), 'server_error');
 		assert.strictEqual(state.sessions.length, 1);
 	});
 

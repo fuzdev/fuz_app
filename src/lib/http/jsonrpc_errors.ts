@@ -39,6 +39,15 @@ import {
 /** Default message for unknown errors. */
 export const UNKNOWN_ERROR_MESSAGE = 'unknown error';
 
+/**
+ * `error.data.reason` on the `internal_error` a client's transport reports when its
+ * request never got an answer (`fetch` rejected: the network, DNS, a refused
+ * connection) — the client's own marker, never on the wire, so a reader can
+ * tell an unreachable server from a server's `500`. The cause's message is
+ * `data.error`.
+ */
+export const ERROR_CONNECTION_FAILED = 'connection_failed' as const;
+
 /** Names of standard and general application JSON-RPC error codes. */
 export type JsonrpcErrorName =
 	| 'parse_error'

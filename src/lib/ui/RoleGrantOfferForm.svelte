@@ -6,10 +6,10 @@
 	 * offer (typically filtered by admin-grant-path — `RoleSpec.grant_paths`
 	 * includes `'admin'`), an optional scope — `scope_kind` and `scope_id`
 	 * together, or neither for a global offer — and an optional `on_created`
-	 * callback for post-submit UX. Errors from the RPC surface their distinct
-	 * reason codes (self-target, role-not-grantable, not-authorized, a scoped
-	 * builtin role, actor mismatches) so consumers can render them
-	 * appropriately.
+	 * callback for post-submit UX. A refusal reads in the labels' language:
+	 * the reasons a grantor can act on (self-target, role-not-grantable,
+	 * not-authorized, a scoped builtin role, actor mismatches) as their own
+	 * labels, any other failure as `format_request_error` words it.
 	 *
 	 * @module
 	 */
@@ -23,6 +23,11 @@
 	} from './role_grant_offers_state.svelte.ts';
 	import { FormState } from './form_state.svelte.ts';
 	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import {
+		format_request_error,
+		type RequestError,
+		type RequestErrorReasons
+	} from './request_error.ts';
 	import {
 		ROLE_GRANT_OFFER_MESSAGE_LENGTH_MAX,
 		type RoleGrantOfferJson
@@ -67,41 +72,29 @@
 	let role: string | undefined = $state.raw();
 	const selected_role = $derived(role ?? roles[0] ?? '');
 	let message = $state.raw('');
-	// the refusal's code, worded at render so a language switch reaches it
-	let local_reason: string | null = $state.raw(null);
-	let local_error: string | null = $state.raw(null);
+	// the failure as data, worded at render so a language switch reaches it
+	let local_error: RequestError | null = $state.raw(null);
 
 	const submitting = $derived(role_grant_offers.create.loading);
 
-	const surface_error = (reason: string | null): string | null => {
-		switch (reason) {
-			case ERROR_ROLE_GRANT_OFFER_SELF_TARGET:
-				return labels.role_grant_offer_self_target();
-			case ERROR_ROLE_GRANT_OFFER_ROLE_NOT_GRANTABLE:
-				return labels.role_grant_offer_role_not_grantable();
-			case ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED:
-				return labels.role_grant_offer_not_authorized();
-			case ERROR_ROLE_GRANT_BUILTIN_SCOPED:
-				return labels.role_grant_builtin_scoped();
-			case ERROR_ROLE_GRANT_OFFER_ACTOR_ACCOUNT_MISMATCH:
-				return labels.role_grant_offer_actor_account_mismatch();
-			case ERROR_ROLE_GRANT_OFFER_ACTOR_MISMATCH:
-				return labels.role_grant_offer_actor_mismatch();
-			default:
-				return null;
-		}
+	// the refusals a grantor can act on, in their own words
+	const reasons: RequestErrorReasons = {
+		[ERROR_ROLE_GRANT_OFFER_SELF_TARGET]: () => labels.role_grant_offer_self_target(),
+		[ERROR_ROLE_GRANT_OFFER_ROLE_NOT_GRANTABLE]: () => labels.role_grant_offer_role_not_grantable(),
+		[ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED]: () => labels.role_grant_offer_not_authorized(),
+		[ERROR_ROLE_GRANT_BUILTIN_SCOPED]: () => labels.role_grant_builtin_scoped(),
+		[ERROR_ROLE_GRANT_OFFER_ACTOR_ACCOUNT_MISMATCH]: () =>
+			labels.role_grant_offer_actor_account_mismatch(),
+		[ERROR_ROLE_GRANT_OFFER_ACTOR_MISMATCH]: () => labels.role_grant_offer_actor_mismatch()
 	};
 
-	const shown_error = $derived(
-		local_reason === null ? local_error : (surface_error(local_reason) ?? local_error)
-	);
+	const error_message = $derived(local_error && format_request_error(local_error, labels, reasons));
 
 	const handle_submit = async (): Promise<void> => {
 		// while submitting the textarea is `readonly` and the button `aria-disabled` —
 		// `disabled` would drop focus to `<body>` — so clicks still land here
 		if (submitting) return;
 		form_state.attempt();
-		local_reason = null;
 		local_error = null;
 		if (!selected_role) {
 			form_state.focus('role');
@@ -120,11 +113,6 @@
 			on_created?.(offer);
 			return;
 		}
-		// Structured error data carries the reason; fall back to raw error string.
-		const data = role_grant_offers.create.error_data as
-			{ data?: { reason?: string }; reason?: string } | null | undefined;
-		const reason = data?.data?.reason ?? data?.reason ?? null;
-		local_reason = reason;
 		local_error = role_grant_offers.create.error;
 	};
 </script>
@@ -174,7 +162,7 @@
 		</PendingButton>
 	</div>
 
-	{#if shown_error}
-		<p class="color_c_50 font_size_sm mt_xs mb_0">{shown_error}</p>
+	{#if error_message}
+		<p class="color_c_50 font_size_sm mt_xs mb_0">{error_message}</p>
 	{/if}
 </form>

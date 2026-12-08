@@ -21,10 +21,10 @@
  * ```
  *
  * The throwing Proxy spreads the JSON-RPC `{code, message, data?}` onto
- * the thrown `Error` so form components (e.g. `ui/RoleGrantOfferForm.svelte`)
- * can match on `error.data?.reason` via `ERROR_ROLE_GRANT_OFFER_*` constants —
- * optional chaining is required because JSON-RPC `data` is spec-level
- * optional. Consumers that need a custom unwrap strategy can construct
+ * the thrown `Error`, which the state classes' slots map to a `RequestError`
+ * (`to_request_error`) keeping its `data.reason` as the `code` a form names
+ * in its `reasons` (`ui/RoleGrantOfferForm.svelte`, by the
+ * `ERROR_ROLE_GRANT_OFFER_*` constants). Consumers that need a custom unwrap strategy can construct
  * their own object satisfying `AdminRpcApi` and pass it directly.
  *
  * No `.svelte.ts` suffix — this module holds no reactive state, only

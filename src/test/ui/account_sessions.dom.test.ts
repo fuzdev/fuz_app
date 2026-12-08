@@ -15,6 +15,8 @@ import type { AccountSessionsRpc } from '#lib/ui/account_sessions_state.svelte.t
 import type { AuthState } from '#lib/ui/auth_state.svelte.ts';
 import AccountSessionsHarness from './AccountSessionsHarness.svelte';
 import { make_auth_session } from './session_fixtures.ts';
+import { rpc_error } from '#lib/testing/stub_api.ts';
+import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 
 // vitest resolves the server builds, which can't mount — load the client builds
 vi.mock('svelte', async () =>
@@ -142,13 +144,13 @@ describe('AccountSessions', () => {
 	test('a failed revoke all stays logged in and shows the error', async () => {
 		const rpc = make_rpc({
 			revoke_all: vi.fn(async () => {
-				throw new Error('revoke all failed');
+				throw rpc_error('revoke_all_failed', JSONRPC_ERROR_CODES.internal_error);
 			})
 		});
 		const { target, logout } = await mount_sessions(rpc);
 
 		await confirm_revoke_all(target);
 		assert.strictEqual(logout.mock.calls.length, 0);
-		assert.include(target.textContent, 'revoke all failed');
+		assert.include(target.textContent, 'Something went wrong. (revoke_all_failed)');
 	});
 });

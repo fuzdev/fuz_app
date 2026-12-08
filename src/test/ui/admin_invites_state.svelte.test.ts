@@ -12,7 +12,9 @@ import { describe, test, assert, vi } from 'vitest';
 import { AdminInvitesState, type AdminInvitesRpc } from '#lib/ui/admin_invites_state.svelte.ts';
 import type { InviteWithUsernamesJson } from '#lib/auth/invite_schema.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
-import { make_deferred } from './async_test_helpers.ts';
+import { make_deferred, request_error_code } from './async_test_helpers.ts';
+import { rpc_error } from '#lib/testing/stub_api.ts';
+import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 
 const invite_a = 'invite-a' as Uuid;
 const invite_b = 'invite-b' as Uuid;
@@ -60,11 +62,11 @@ describe('AdminInvitesState.fetch', () => {
 	});
 
 	test('surfaces a failure on list', async () => {
-		const rpc = make_rpc({ list: vi.fn().mockRejectedValue(new Error('forbidden')) });
+		const rpc = make_rpc({ list: vi.fn().mockRejectedValue(rpc_error('forbidden')) });
 		const state = new AdminInvitesState({ get_rpc: () => rpc });
 		await state.pages.fetch();
 
-		assert.strictEqual(state.pages.list.error, 'forbidden');
+		assert.strictEqual(request_error_code(state.pages.list.error), 'forbidden');
 		assert.deepStrictEqual(state.pages.items, []);
 	});
 });
@@ -121,14 +123,14 @@ describe('AdminInvitesState.fetch_more', () => {
 		const list = vi
 			.fn()
 			.mockResolvedValueOnce({ items: [make_invite(invite_a)], next_cursor: CURSOR_A })
-			.mockRejectedValueOnce(new Error('rate limited'));
+			.mockRejectedValueOnce(rpc_error('rate_limited', JSONRPC_ERROR_CODES.rate_limited));
 		const rpc = make_rpc({ list });
 		const state = new AdminInvitesState({ get_rpc: () => rpc });
 
 		await state.pages.fetch();
 		await state.pages.fetch_more();
 
-		assert.strictEqual(state.pages.more.error, 'rate limited');
+		assert.strictEqual(request_error_code(state.pages.more.error), 'rate_limited');
 		assert.strictEqual(state.invite_count, 1);
 		assert.strictEqual(state.pages.next_cursor, CURSOR_A, 'a retry asks for the same page');
 	});
@@ -150,13 +152,13 @@ describe('AdminInvitesState.submit_create', () => {
 	});
 
 	test('a refused create returns false, keeps the error, and skips the refetch', async () => {
-		const rpc = make_rpc({ create: vi.fn().mockRejectedValue(new Error('duplicate invite')) });
+		const rpc = make_rpc({ create: vi.fn().mockRejectedValue(rpc_error('invite_duplicate')) });
 		const state = new AdminInvitesState({ get_rpc: () => rpc });
 
 		const created = await state.submit_create(undefined, 'alice');
 
 		assert.isFalse(created);
-		assert.strictEqual(state.create.error, 'duplicate invite');
+		assert.strictEqual(request_error_code(state.create.error), 'invite_duplicate');
 		assert.strictEqual(vi.mocked(rpc.list).mock.calls.length, 0);
 	});
 });
@@ -187,12 +189,12 @@ describe('AdminInvitesState.submit_delete', () => {
 		const list = vi
 			.fn()
 			.mockResolvedValueOnce({ items: [make_invite(invite_a)], next_cursor: CURSOR_A })
-			.mockRejectedValueOnce(new Error('rate limited'))
+			.mockRejectedValueOnce(rpc_error('rate_limited', JSONRPC_ERROR_CODES.rate_limited))
 			.mockResolvedValueOnce({ items: [make_invite(invite_a)], next_cursor: CURSOR_A });
 		const state = new AdminInvitesState({ get_rpc: () => make_rpc({ list }) });
 		await state.pages.fetch();
 		await state.pages.fetch_more();
-		assert.strictEqual(state.pages.more.error, 'rate limited');
+		assert.strictEqual(request_error_code(state.pages.more.error), 'rate_limited');
 
 		await state.pages.fetch();
 
@@ -202,18 +204,22 @@ describe('AdminInvitesState.submit_delete', () => {
 	test('a failure stays on its own row and skips the refetch', async () => {
 		const rpc = make_rpc({
 			delete: vi.fn(async ({ invite_id }: { invite_id: Uuid }) => {
-				if (invite_id === invite_a) throw new Error('already claimed');
+				if (invite_id === invite_a) throw rpc_error('invite_not_found');
 				return { ok: true as const };
 			})
 		});
 		const state = new AdminInvitesState({ get_rpc: () => rpc });
 
 		await state.submit_delete(invite_a);
-		assert.strictEqual(state.remove.error(invite_a), 'already claimed');
+		assert.strictEqual(request_error_code(state.remove.error(invite_a)), 'invite_not_found');
 		assert.strictEqual(vi.mocked(rpc.list).mock.calls.length, 0);
 
 		await state.submit_delete(invite_b);
-		assert.strictEqual(state.remove.error(invite_a), 'already claimed', 'row a keeps its error');
+		assert.strictEqual(
+			request_error_code(state.remove.error(invite_a)),
+			'invite_not_found',
+			'row a keeps its error'
+		);
 		assert.isNull(state.remove.error(invite_b));
 	});
 

@@ -49,13 +49,38 @@ describe('TableState.fetch', () => {
 		assert.strictEqual(state.list.error, null);
 	});
 
-	test('sets error on non-ok response', async () => {
-		fetch_mock.mockResolvedValueOnce(json_response({ error: 'table_not_found' }, 404));
+	test('a non-ok response is a RequestError with its status and code', async () => {
+		fetch_mock.mockResolvedValueOnce(
+			json_response({ error: 'table_not_found', message: 'No such table.' }, 404)
+		);
 
 		const state = new TableState();
 		await state.fetch('nonexistent');
 
-		assert.strictEqual(state.list.error, 'table_not_found');
+		assert.deepStrictEqual(state.list.error, {
+			kind: 'response',
+			status: 404,
+			code: 'table_not_found',
+			message: 'No such table.'
+		});
+	});
+
+	test('a 2xx body that is not JSON is unexpected, not a failed request', async () => {
+		fetch_mock.mockResolvedValueOnce(new Response('<!doctype html>', { status: 200 }));
+
+		const state = new TableState();
+		await state.fetch('accounts');
+
+		assert.strictEqual(state.list.error?.kind, 'unexpected');
+	});
+
+	test('a fetch that rejects is a connection failure', async () => {
+		fetch_mock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+		const state = new TableState();
+		await state.fetch('accounts');
+
+		assert.deepStrictEqual(state.list.error, { kind: 'connection', message: 'Failed to fetch' });
 	});
 
 	test('fetches from correct endpoint with query params', async () => {
@@ -259,7 +284,7 @@ describe('TableState.delete_row', () => {
 		assert.strictEqual(state.total, 1);
 	});
 
-	test('sets delete_error to the message on failure, preferred to the code', async () => {
+	test('sets delete_error with the code, keeping the message for a log', async () => {
 		fetch_mock.mockResolvedValueOnce(
 			json_response({ error: 'foreign_key_violation', message: 'referenced by sessions' }, 409)
 		);
@@ -273,10 +298,15 @@ describe('TableState.delete_row', () => {
 		const result = await state.delete_row({ id: '1' });
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.delete_error, 'referenced by sessions');
+		assert.deepStrictEqual(state.delete_error, {
+			kind: 'response',
+			status: 409,
+			code: 'foreign_key_violation',
+			message: 'referenced by sessions'
+		});
 	});
 
-	test('sets delete_error with fallback when the body has neither message nor error', async () => {
+	test('sets delete_error to the status when the body has neither message nor error', async () => {
 		fetch_mock.mockResolvedValueOnce(json_response({ detail: 'something went wrong' }, 500));
 
 		const state = new TableState();
@@ -288,10 +318,15 @@ describe('TableState.delete_row', () => {
 		const result = await state.delete_row({ id: '1' });
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.delete_error, 'Error: 500');
+		assert.deepStrictEqual(state.delete_error, {
+			kind: 'response',
+			status: 500,
+			code: null,
+			message: null
+		});
 	});
 
-	test('sets delete_error to the error code when no message', async () => {
+	test('sets delete_error with the error code when no message', async () => {
 		fetch_mock.mockResolvedValueOnce(json_response({ error: 'row_not_found' }, 404));
 
 		const state = new TableState();
@@ -303,7 +338,12 @@ describe('TableState.delete_row', () => {
 		const result = await state.delete_row({ id: '1' });
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.delete_error, 'row_not_found');
+		assert.deepStrictEqual(state.delete_error, {
+			kind: 'response',
+			status: 404,
+			code: 'row_not_found',
+			message: null
+		});
 	});
 
 	test('sends DELETE to correct endpoint', async () => {
@@ -352,7 +392,7 @@ describe('TableState.delete_row', () => {
 	});
 
 	test('sets delete_error on network failure', async () => {
-		fetch_mock.mockRejectedValueOnce(new Error('Network error'));
+		fetch_mock.mockRejectedValueOnce(new TypeError('Network error'));
 
 		const state = new TableState();
 		state.table_name = 'accounts';
@@ -363,6 +403,6 @@ describe('TableState.delete_row', () => {
 		const result = await state.delete_row({ id: '1' });
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.delete_error, 'Network error');
+		assert.deepStrictEqual(state.delete_error, { kind: 'connection', message: 'Network error' });
 	});
 });

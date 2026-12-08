@@ -18,7 +18,12 @@
 	import ConfirmButton from './ConfirmButton.svelte';
 	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
 	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { format_request_error, type RequestErrorReasons } from './request_error.ts';
 	import { ROLE_GRANT_OFFER_MESSAGE_LENGTH_MAX } from '../auth/role_grant_offer_schema.ts';
+	import {
+		ERROR_ROLE_GRANT_OFFER_EXPIRED,
+		ERROR_ROLE_GRANT_OFFER_TERMINAL
+	} from '../auth/role_grant_offer_action_specs.ts';
 	import { format_scope_context, resolve_scope_label, type FormatScope } from './format_scope.ts';
 
 	const {
@@ -54,13 +59,19 @@
 		);
 
 	const decline_reasons: SvelteMap<string, string> = new SvelteMap();
+
+	// the refusals an accept or decline answers that a recipient can act on
+	const row_error_reasons: RequestErrorReasons = {
+		[ERROR_ROLE_GRANT_OFFER_EXPIRED]: () => labels.role_grant_offer_expired(),
+		[ERROR_ROLE_GRANT_OFFER_TERMINAL]: () => labels.role_grant_offer_terminal()
+	};
 </script>
 
 <section class="role-grant-offer-inbox">
 	<h2>{labels.pending_offers()}</h2>
 
 	{#if role_grant_offers.list.error}
-		<p class="color_c_50">{role_grant_offers.list.error}</p>
+		<p class="color_c_50">{format_request_error(role_grant_offers.list.error, labels)}</p>
 	{/if}
 
 	{#if role_grant_offers.incoming.length === 0}
@@ -153,7 +164,7 @@
 					</div>
 
 					{#if row_error}
-						<p class="color_c_50">{row_error}</p>
+						<p class="color_c_50">{format_request_error(row_error, labels, row_error_reasons)}</p>
 					{/if}
 				</li>
 			{/each}

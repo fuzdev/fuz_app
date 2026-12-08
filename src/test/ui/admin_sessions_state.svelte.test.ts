@@ -18,6 +18,8 @@ import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { make_offer } from './role_grant_offer_fixtures.ts';
 import { make_admin_session as make_session } from './session_fixtures.ts';
+import { rpc_error } from '#lib/testing/stub_api.ts';
+import { request_error_code } from './async_test_helpers.ts';
 
 const acct_1 = 'acct-1' as Uuid;
 
@@ -80,11 +82,11 @@ describe('AdminSessionsState.fetch', () => {
 
 	test('sets error on list slot when rpc rejects', async () => {
 		const rpc = make_rpc({
-			list_sessions: vi.fn().mockRejectedValueOnce(new Error('forbidden'))
+			list_sessions: vi.fn().mockRejectedValueOnce(rpc_error('forbidden'))
 		});
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
 		await state.pages.fetch();
-		assert.strictEqual(state.pages.list.error, 'forbidden');
+		assert.strictEqual(request_error_code(state.pages.list.error), 'forbidden');
 	});
 
 	test('active_count reflects sessions length', async () => {
@@ -147,13 +149,13 @@ describe('AdminSessionsState.submit_revoke_sessions', () => {
 	test('sets error on revoke_sessions slot when rpc rejects, does not refetch', async () => {
 		const rpc = make_rpc();
 		(rpc.session_revoke_all as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-			new Error('server_error')
+			rpc_error('server_error')
 		);
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
 
 		await state.submit_revoke_sessions(acct_1);
 
-		assert.strictEqual(state.revoke_sessions.error(acct_1), 'server_error');
+		assert.strictEqual(request_error_code(state.revoke_sessions.error(acct_1)), 'server_error');
 		assert.ok(!state.revoke_sessions.loading(acct_1));
 		assert.strictEqual((rpc.list_sessions as ReturnType<typeof vi.fn>).mock.calls.length, 0);
 	});
@@ -197,13 +199,13 @@ describe('AdminSessionsState.submit_revoke_tokens', () => {
 	test('sets error on revoke_tokens slot when rpc rejects', async () => {
 		const rpc = make_rpc();
 		(rpc.token_revoke_all as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-			new Error('server_error')
+			rpc_error('server_error')
 		);
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
 
 		await state.submit_revoke_tokens(acct_1);
 
-		assert.strictEqual(state.revoke_tokens.error(acct_1), 'server_error');
+		assert.strictEqual(request_error_code(state.revoke_tokens.error(acct_1)), 'server_error');
 		assert.ok(!state.revoke_tokens.loading(acct_1));
 	});
 

@@ -21,6 +21,8 @@ import type { RoleGrantOfferJson } from '#lib/auth/role_grant_offer_schema.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { make_offer } from './role_grant_offer_fixtures.ts';
+import { rpc_error } from '#lib/testing/stub_api.ts';
+import { request_error_code } from './async_test_helpers.ts';
 
 // Test fixtures — narrow `AdminAccountsRpc` requires `Uuid`-branded ids.
 const acct_1 = 'acct-1' as Uuid;
@@ -120,11 +122,11 @@ describe('AdminAccountsState.fetch', () => {
 
 	test('sets error on list slot when rpc rejects', async () => {
 		const rpc = make_rpc({
-			list_accounts: vi.fn().mockRejectedValueOnce(new Error('forbidden'))
+			list_accounts: vi.fn().mockRejectedValueOnce(rpc_error('forbidden'))
 		});
 		const state = new AdminAccountsState({ get_rpc: () => rpc });
 		await state.fetch();
-		assert.strictEqual(state.list.error, 'forbidden');
+		assert.strictEqual(request_error_code(state.list.error), 'forbidden');
 	});
 
 	test('calls rpc.list_accounts', async () => {
@@ -154,13 +156,16 @@ describe('AdminAccountsState.submit_grant', () => {
 	test('sets error on grant slot when rpc rejects, does not refetch', async () => {
 		const rpc = make_rpc();
 		(rpc.create_role_grant as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-			new Error('role_not_web_grantable')
+			rpc_error('role_not_web_grantable')
 		);
 		const state = new AdminAccountsState({ get_rpc: () => rpc });
 
 		const offer = await state.submit_grant(acct_1, 'keeper');
 		assert.strictEqual(offer, undefined);
-		assert.strictEqual(state.grant.error('acct-1:keeper'), 'role_not_web_grantable');
+		assert.strictEqual(
+			request_error_code(state.grant.error('acct-1:keeper')),
+			'role_not_web_grantable'
+		);
 		assert.strictEqual((rpc.list_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 0);
 	});
 
@@ -247,12 +252,15 @@ describe('AdminAccountsState.submit_revoke', () => {
 	test('sets error on revoke slot when rpc rejects', async () => {
 		const rpc = make_rpc();
 		(rpc.revoke_role_grant as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-			new Error('role_grant_not_found')
+			rpc_error('role_grant_not_found')
 		);
 		const state = new AdminAccountsState({ get_rpc: () => rpc });
 
 		await state.submit_revoke(actor_42, role_grant_xyz);
-		assert.strictEqual(state.revoke.error(role_grant_xyz), 'role_grant_not_found');
+		assert.strictEqual(
+			request_error_code(state.revoke.error(role_grant_xyz)),
+			'role_grant_not_found'
+		);
 		assert.strictEqual((rpc.list_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 0);
 	});
 
@@ -291,11 +299,14 @@ describe('AdminAccountsState.submit_retract', () => {
 	test('sets error on retract slot when rpc rejects, does not refetch', async () => {
 		const rpc = make_rpc();
 		(rpc.retract_offer as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-			new Error('role_grant_offer_not_found')
+			rpc_error('role_grant_offer_not_found')
 		);
 		const state = new AdminAccountsState({ get_rpc: () => rpc });
 		await state.submit_retract(offer_1);
-		assert.strictEqual(state.retract.error(offer_1), 'role_grant_offer_not_found');
+		assert.strictEqual(
+			request_error_code(state.retract.error(offer_1)),
+			'role_grant_offer_not_found'
+		);
 		assert.strictEqual((rpc.list_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 0);
 	});
 

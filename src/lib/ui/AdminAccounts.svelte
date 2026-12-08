@@ -25,7 +25,11 @@
 	import type { AdminAccountEntryJson } from '../auth/account_schema.ts';
 	import { format_relative_time, format_datetime_local } from './ui_format.ts';
 	import { format_scope_context, resolve_scope_label } from './format_scope.ts';
+	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { format_request_error } from './request_error.ts';
 
+	const get_labels = fuz_app_labels_context.get();
+	const labels = $derived(get_labels());
 	const get_rpc = admin_accounts_rpc_context.get();
 	const admin_accounts = new AdminAccountsState({ get_rpc });
 	const get_format_scope = format_scope_context.get();
@@ -71,7 +75,7 @@
 	{#if admin_accounts.list.loading}
 		<p class="text_50">loading accounts...</p>
 	{:else if admin_accounts.list.error}
-		<p class="color_c_50">{admin_accounts.list.error}</p>
+		<p class="color_c_50">{format_request_error(admin_accounts.list.error, labels)}</p>
 	{:else}
 		<Datatable
 			{columns}
@@ -129,7 +133,9 @@
 									pending={admin_accounts.revoke.loading(role_grant.id)}
 								/>
 								{#if revoke_error}
-									<span class="color_c_50 font_size_sm">{revoke_error}</span>
+									<span class="color_c_50 font_size_sm">
+										{format_request_error(revoke_error, labels)}
+									</span>
 								{/if}
 							{/if}
 						</div>
@@ -157,7 +163,9 @@
 								pending={admin_accounts.retract.loading(offer.id)}
 							/>
 							{#if retract_error}
-								<span class="color_c_50 font_size_sm">{retract_error}</span>
+								<span class="color_c_50 font_size_sm">
+									{format_request_error(retract_error, labels)}
+								</span>
 							{/if}
 						</div>
 					{/each}
@@ -187,7 +195,9 @@
 								{/snippet}
 							</ConfirmButton>
 							{#if grant_error}
-								<span class="color_c_50 font_size_sm">{grant_error}</span>
+								<span class="color_c_50 font_size_sm">
+									{format_request_error(grant_error, labels)}
+								</span>
 							{/if}
 						{/if}
 					{/each}
@@ -209,7 +219,9 @@
 							reactivate
 						</button>
 						{#if undelete_error}
-							<span class="color_c_50 font_size_sm">{undelete_error}</span>
+							<span class="color_c_50 font_size_sm">
+								{format_request_error(undelete_error, labels)}
+							</span>
 						{/if}
 					{:else}
 						{@const delete_error = admin_accounts.soft_delete.error(row.account.id)}
@@ -232,7 +244,9 @@
 							{/snippet}
 						</ConfirmButton>
 						{#if delete_error}
-							<span class="color_c_50 font_size_sm">{delete_error}</span>
+							<span class="color_c_50 font_size_sm">
+								{format_request_error(delete_error, labels)}
+							</span>
 						{/if}
 						<button
 							type="button"
@@ -246,7 +260,9 @@
 								: 'clear lockout'}
 						</button>
 						{#if lockout_clear_error}
-							<span class="color_c_50 font_size_sm">{lockout_clear_error}</span>
+							<span class="color_c_50 font_size_sm">
+								{format_request_error(lockout_clear_error, labels)}
+							</span>
 						{/if}
 					{/if}
 				{/if}

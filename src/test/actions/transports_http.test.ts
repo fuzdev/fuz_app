@@ -19,7 +19,7 @@ import { meta } from '@fuzdev/fuz_schema/meta.ts';
 
 import { DEFAULT_MAX_GET_URL_LENGTH, FrontendHttpTransport } from '#lib/actions/transports_http.ts';
 import type { ActionSpecUnion } from '#lib/actions/action_spec.ts';
-import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
+import { ERROR_CONNECTION_FAILED, JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { is_jsonrpc_error_response } from '#lib/http/jsonrpc_helpers.ts';
 import type { JsonrpcRequest } from '#lib/http/jsonrpc.ts';
 
@@ -98,7 +98,21 @@ describe('FrontendHttpTransport thrown errors', () => {
 		const response = await create_transport().send(request);
 		assert.ok(is_jsonrpc_error_response(response));
 		assert.strictEqual(response.error.code, JSONRPC_ERROR_CODES.internal_error);
-		assert.deepStrictEqual(response.error.data, { error: 'nope' });
+		assert.deepStrictEqual(response.error.data, {
+			reason: ERROR_CONNECTION_FAILED,
+			error: 'nope'
+		});
+	});
+
+	test('a fetch that rejects is an internal_error marked as a connection failure', async () => {
+		vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
+		const response = await create_transport().send(request);
+		assert.ok(is_jsonrpc_error_response(response));
+		assert.deepStrictEqual(response.error, {
+			code: JSONRPC_ERROR_CODES.internal_error,
+			message: 'error sending request',
+			data: { reason: ERROR_CONNECTION_FAILED, error: 'Failed to fetch' }
+		});
 	});
 });
 
@@ -166,6 +180,15 @@ describe('FrontendHttpTransport non-2xx responses', () => {
 		assert.strictEqual(response.id, 'req-1');
 		assert.strictEqual(response.error.code, JSONRPC_ERROR_CODES.service_unavailable);
 		assert.strictEqual(response.error.message, 'HTTP error: 503 Service Unavailable');
+		assert.deepStrictEqual(response.error.data, { http_status: 503 });
+	});
+
+	test('keeps a status outside the code mapping on the synthesized error', async () => {
+		stub_fetch('<html>bad gateway</html>', 502, 'Bad Gateway');
+		const response = await create_transport().send(request);
+		assert.ok(is_jsonrpc_error_response(response));
+		assert.strictEqual(response.error.code, JSONRPC_ERROR_CODES.internal_error);
+		assert.deepStrictEqual(response.error.data, { http_status: 502 });
 	});
 
 	test('synthesizes from the status for an empty body', async () => {

@@ -9,6 +9,7 @@ import { DEV } from 'esm-env';
 import { parse } from '@fuzdev/fuz_schema/schema.ts';
 
 import {
+	ERROR_CONNECTION_FAILED,
 	to_thrown_jsonrpc_error,
 	jsonrpc_error_messages,
 	http_status_to_jsonrpc_error_code,
@@ -199,9 +200,12 @@ export class FrontendHttpTransport implements Transport {
 					}
 					return body;
 				}
+				// no JSON-RPC body: the code is the status's, which a status outside
+				// the mapping (a proxy's 502) can't round-trip, so the status rides along
 				return create_jsonrpc_error_response(id, {
 					code: http_status_to_jsonrpc_error_code(response.status),
-					message: `HTTP error: ${response.status} ${response.statusText}`.trimEnd()
+					message: `HTTP error: ${response.status} ${response.statusText}`.trimEnd(),
+					data: { http_status: response.status }
 				});
 			}
 
@@ -233,6 +237,7 @@ export class FrontendHttpTransport implements Transport {
 			return create_jsonrpc_error_response(
 				to_jsonrpc_message_id(message),
 				jsonrpc_error_messages.internal_error('error sending request', {
+					reason: ERROR_CONNECTION_FAILED,
 					error: (error as Error).message || UNKNOWN_ERROR_MESSAGE
 				})
 			);

@@ -32,7 +32,11 @@
 	} from './ui_format.ts';
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
+	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { format_request_error } from './request_error.ts';
 
+	const get_labels = fuz_app_labels_context.get();
+	const labels = $derived(get_labels());
 	const get_rpc = audit_log_rpc_context.get();
 	const audit_log = new AuditLogState({ get_rpc });
 
@@ -127,7 +131,7 @@
 		{#if audit_log.gap_fill.error}
 			<p class="color_c_50">
 				couldn't load the events since the list loaded or while the stream was disconnected:
-				{audit_log.gap_fill.error} — refresh to reload the list
+				{format_request_error(audit_log.gap_fill.error, labels)} — refresh to reload the list
 			</p>
 		{:else if audit_log.gap_truncated}
 			<p class="color_c_50">
@@ -140,7 +144,7 @@
 	{#if audit_log.list.loading}
 		<p class="text_50">loading audit log...</p>
 	{:else if audit_log.list.error}
-		<p class="color_c_50">{audit_log.list.error}</p>
+		<p class="color_c_50">{format_request_error(audit_log.list.error, labels)}</p>
 	{:else}
 		<Datatable {columns} rows={audit_log.events} row_key={(row) => row.id} height="500px">
 			{#snippet cell(column, row)}

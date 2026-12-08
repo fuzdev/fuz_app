@@ -4,9 +4,13 @@ Frontend subsystem — Svelte 5 components, reactive state classes, and DOM
 utilities. Cookie-based SPA auth; prerendered static HTML served by Hono
 (no SvelteKit SSR for sessions). State classes hold one or more `AsyncSlot`s
 via composition (one per distinct async operation — e.g. `list` + `create` +
-`revoke`); per-row write ops use `KeyedAsyncSlot<K, T = void, E = string>`
+`revoke`); per-row write ops use `KeyedAsyncSlot<K, T = void, E = RequestError>`
 so concurrent rows don't abort each other and failures surface per-row via
-`slot.error(key)`. Payload lives as `$state.raw` fields on the class.
+`slot.error(key)`. A slot's `error` is data (`RequestError`), worded at render
+by `format_request_error` — never `{slot.error}` itself, which renders
+`[object Object]`. `src/test/ui/request_error.render_guard.test.ts` fails on a
+template that renders a bare `*error` reference; a string that is a
+component's own prose escapes by being named `*_message`. Payload lives as `$state.raw` fields on the class.
 Shared dependencies flow through Svelte context, never through props —
 RPC adapters are provisioned once at the admin shell and read by every
 `Admin*.svelte`.
@@ -180,7 +184,8 @@ destructive actions.
   Accept is a `PendingButton`; decline is a `ConfirmButton` whose
   popover contains a textarea (max `ROLE_GRANT_OFFER_MESSAGE_LENGTH_MAX`).
   Each row reads its own pending state and error from the keyed `accept` /
-  `decline` slots, so one row's failure never shows on another.
+  `decline` slots, so one row's failure never shows on another; an expired
+  or already-answered offer reads as its own label (`reasons`).
   A row targeted to another of the account's actors
   (`RoleGrantOffersState.is_for_another_actor`) keeps both disabled, since
   the server refuses anyone but its target.
@@ -191,7 +196,8 @@ destructive actions.
   `RoleSpec.grant_paths` includes `'admin'`),
   `scope_kind` + `scope_id` (`RoleGrantOfferScope` — together, or neither
   for a global offer; the prop types refuse one alone), `on_created?`,
-  `format_role?`. Surfaces the RPC error reasons with friendly copy:
+  `format_role?`. Words a refusal through `format_request_error` with a
+  `reasons` map giving these their own labels:
   `ERROR_ROLE_GRANT_OFFER_SELF_TARGET`,
   `ERROR_ROLE_GRANT_OFFER_ROLE_NOT_GRANTABLE`, `ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED`,
   `ERROR_ROLE_GRANT_BUILTIN_SCOPED`,
@@ -234,20 +240,40 @@ destructive actions.
 
 ## State primitives
 
-- `async_slot.svelte.ts` — `AsyncSlot<T = void, E = string>`. Composable
+- `request_error.ts` — `RequestError`, why a request failed as data:
+  `response` (`status`; `code`, a JSON-RPC `data.reason` or REST body
+  `error`, else the JSON-RPC code's name; `message`, prose kept for a log,
+  never shown), `rate_limited` (`retry_after`), `connection` (no answer),
+  `unexpected` (a client-side failure, worded as `request_internal_error`).
+  `to_request_error(e)` maps a throw — the slots' default `map_error`: a
+  JSON-RPC error (a code in -32768..-32000) by code and `data`, the HTTP
+  transport's `internal_error` with `ERROR_CONNECTION_FAILED` as
+  `connection`, a `ThrownRequestError` (by brand, from any fuz_app copy) as
+  its own, a `TypeError` / `AbortError` / `TimeoutError` as `connection`,
+  anything else as `unexpected`;
+  `to_request_error_from_response(response)` maps a failed REST response
+  (throw it in a slot as a `ThrownRequestError`).
+  `format_request_error(error, labels, reasons?)` words it: a code in the
+  call site's `reasons` as its label, else the category's message (by
+  JSON-RPC code name, or the one the status answers; names sharing a status
+  share a wording, but for the client-made `queue_overflow`), then the code
+  when it is more specific
+  (`error_with_code`); a status no category answers reads as
+  `response_error` / `response_error_code`.
+- `async_slot.svelte.ts` — `AsyncSlot<T = void, E = RequestError>`. Composable
   reactive container for one async operation. Surface: explicit
   four-value `status` (`'initial' | 'pending' | 'success' | 'failure'`),
   derived `initial` / `loading` / `succeeded` / `failed`, supersession
   via internal `AbortController` (a second `run()` aborts the first
   and silently drops its commit), `AbortSignal` threaded to the
   callback + external-signal hookup via `RunOptions`, per-slot
-  `map_error` set once in the constructor, opt-in
+  `map_error` set once in the constructor (default `to_request_error`), opt-in
   `preserve_error_on_retry`, public `run()` / `abort()` / `set()` /
   `reset()`. Slots are HELD by state classes via composition (one per
   distinct async op), not subclassed. Payload typically lives on the
   state class as `$state.raw` fields; `slot.data` is reserved for
   cases where the slot owns the result.
-- `keyed_async_slot.svelte.ts` — `KeyedAsyncSlot<K, T = void, E = string>`.
+- `keyed_async_slot.svelte.ts` — `KeyedAsyncSlot<K, T = void, E = RequestError>`.
   Keyed sibling of `AsyncSlot` — lazily creates a child slot per key
   in a `SvelteMap`, propagating `map_error` / `preserve_error_on_retry`
   to each child. Replaces the `AsyncSlot` + `SvelteSet<id>` pair: each
@@ -280,9 +306,10 @@ destructive actions.
   `needs_bootstrap`. Methods: `check_session()`
   (GET `/api/account/status`), `login`, `bootstrap`, `signup`,
   `logout`, `has_global_role(role)`. `verify_error` is an `AuthError`
-  (data, never prose): 401/403/409/429 map to their own kinds, any other
-  failure to `response` (status, the body's `error` code, its `message`
-  kept for a log, never shown) or `connection`.
+  (data, never prose): a `RequestError` (a 429 as `rate_limited`, any other
+  failure as `response`, `connection`, or `unexpected`), or one of the auth
+  refusals with words of their own (a login's 401, a bootstrap's 401, a
+  signup's 403 and 409).
   **Role gates in the UI read the global view** — `is_admin` /
   `has_global_role(role)`, the client form of the server's
   `has_scoped_role(ctx, role, null)`. There is no scope-blind list of role
@@ -302,7 +329,8 @@ destructive actions.
   policy-excluded table shows a button that only ever refuses.
   Methods: `fetch`, `go_prev`/`go_next`, `delete_row`. `delete_row` uses
   plain try/catch + scalar `deleting` / `delete_error` fields (no
-  slot — error must survive past `list.run()` retries).
+  slot — error must survive past `list.run()` retries). Both failures are
+  `RequestError`s with the status and the body's `error` code.
 - `form_state.svelte.ts` — `FormState`. Enter-advance between
   focusable elements via `keydown`; per-field `touched` set via
   delegated `focusout`; form-level `attempted` set on submit attempt.
@@ -457,7 +485,8 @@ format_scope, global_label)` helper — `global_label = null` renders no
 
 `fuz_app_labels.ts` — `FuzAppLabels`, `FUZ_APP_LABELS_EN`,
 `fuz_app_labels_context` (`() => FuzAppLabels`, English when unset, so not
-required like the RPC contexts), and `format_auth_error(error, labels)`. An
+required like the RPC contexts), and `format_auth_error(error, labels)`
+(the auth kinds, then `format_request_error`). An
 app in another language sets the context once at its root, with a getter
 reading its locale, beside fuz_ui's `fuz_ui_labels_context`. Every key is
 required, so a new label is a type error in each translating app. Every
@@ -466,15 +495,15 @@ for a plural), so compiled messages satisfy the type as they are;
 `relative_time` is the one formatter, which `RoleGrantOfferInbox` feeds to
 `offer_expires({time})`. Naming rules (a field's title bare, `_placeholder`
 for its placeholder; a variant suffixed by what it adds where a bare form
-exists; a server refusal's label is its error code; keys disjoint from
-fuz_ui's) are in the module TSDoc.
+exists; a server refusal's label is its error code; a failure category's is
+its JSON-RPC code name prefixed `request_`; keys disjoint from fuz_ui's) are
+in the module TSDoc.
 
 Covered: the auth forms, `LogoutButton`, `ConfirmButton`'s defaults,
-`AccountSessions`, the role-grant offer inbox, form, and history, and
-`Datatable`'s empty state. Not yet: the rest of the admin components, and an
-RPC slot's `error` string (the failure's own message: server prose, or the
-client's English fallback from `default_map_error`; shown raw by every
-component that surfaces one).
+`AccountSessions`, the role-grant offer inbox, form, and history,
+`Datatable`'s empty state, and every failed request any component shows,
+the admin components' included (`format_request_error`). Not yet: the admin
+components' other text.
 
 ## Popovers
 
@@ -549,11 +578,8 @@ component that surfaces one).
   `signal?`); `BackendProbe` takes all but `signal`, since a reusable state's
   one signal, once aborted, would fail every later probe.
 - `ui_fetch.ts` — `ui_fetch(input, init?)` wraps `fetch` with
-  `credentials: 'include'` for cookie-based session auth;
-  `parse_response_error(response, fallback?)` safely extracts the text to
-  show even from non-JSON responses (HTML 404 pages, etc.) through
-  `format_error_body(body, fallback)`: the body's `message`, else its
-  `error` code. `table_state` and `auth_state` show refusals through it.
+  `credentials: 'include'` for cookie-based session auth. A failed response
+  becomes data through `to_request_error_from_response` (`request_error.ts`).
 - `ui_format.ts` — display helpers:
   - `format_relative_time(timestamp, now?)` — "2m ago", "3h ago",
     "5d ago", "2mo ago", "1y ago"; "just now" when under a minute;
