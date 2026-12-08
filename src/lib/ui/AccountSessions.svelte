@@ -17,15 +17,15 @@
 		account_sessions_rpc_context
 	} from './account_sessions_state.svelte.ts';
 	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
-	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 	import { format_request_error } from './request_error.ts';
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
 	import type { AuthSessionJson } from '../auth/account_schema.ts';
 
 	const auth_state = auth_state_context.get();
-	const get_labels = fuz_app_labels_context.get();
-	const labels = $derived(get_labels());
+	const get_texts = fuz_app_texts_context.get();
+	const texts = $derived(get_texts());
 	const get_rpc = account_sessions_rpc_context.get();
 	const account_sessions = new AccountSessionsState({ get_rpc });
 
@@ -50,38 +50,38 @@
 	};
 
 	const columns: Array<DatatableColumn<AuthSessionJson>> = $derived([
-		{ key: 'id', label: labels.session(), width: 140 },
-		{ key: 'created_at', label: labels.session_created(), width: 120 },
-		{ key: 'expires_at', label: labels.session_expires(), width: 120 },
+		{ key: 'id', label: texts.session(), width: 140 },
+		{ key: 'created_at', label: texts.session_created(), width: 120 },
+		{ key: 'expires_at', label: texts.session_expires(), width: 120 },
 		{ key: 'account_id', label: '', width: 100 }
 	]);
 </script>
 
 <section>
 	<h2>
-		{labels.sessions()}
+		{texts.sessions()}
 		{#if account_sessions.active_count > 0}
 			<span class="chip palette_a">
-				{labels.active_session_count({ count: account_sessions.active_count })}
+				{texts.active_session_count({ count: account_sessions.active_count })}
 			</span>
 		{/if}
 	</h2>
 
 	{#if account_sessions.list.loading}
-		<p class="text_50">{labels.loading_sessions()}</p>
+		<p class="text_50">{texts.loading_sessions()}</p>
 	{:else if account_sessions.list.error}
-		<p class="color_c_50">{format_request_error(account_sessions.list.error, labels)}</p>
+		<p class="color_c_50">{format_request_error(account_sessions.list.error, texts)}</p>
 	{:else}
 		{@const revoke_all_error = account_sessions.revoke_all.error}
 		{#if revoke_all_error}
-			<p class="color_c_50">{format_request_error(revoke_all_error, labels)}</p>
+			<p class="color_c_50">{format_request_error(revoke_all_error, texts)}</p>
 		{/if}
 		{#if account_sessions.active_count > 1}
 			<div class="mb_md">
 				<ConfirmButton
 					onconfirm={() => handle_revoke_all()}
-					title={labels.revoke_all_sessions()}
-					label={labels.revoke_all()}
+					title={texts.revoke_all_sessions()}
+					label={texts.revoke_all()}
 					pending={account_sessions.revoke_all.loading}
 				/>
 			</div>
@@ -90,23 +90,23 @@
 			{#snippet cell(column, row)}
 				{#if column.key === 'id'}
 					{#if row.is_current}
-						<span class="chip palette_a">{labels.session_current()}</span>
+						<span class="chip palette_a">{texts.session_current()}</span>
 					{:else}
-						<span class="chip palette_b">{labels.session_active()}</span>
+						<span class="chip palette_b">{texts.session_active()}</span>
 					{/if}
 					<code class="text_50">{truncate_uuid(row.id)}</code>
 				{:else if column.key === 'created_at'}
 					<span title={format_datetime_local(row.created_at)}>
-						{labels.relative_time({ timestamp: row.created_at })}
+						{texts.relative_time({ timestamp: row.created_at })}
 					</span>
 				{:else if column.key === 'expires_at'}
 					<span title={format_datetime_local(row.expires_at)}>
-						{labels.relative_time({ timestamp: row.expires_at })}
+						{texts.relative_time({ timestamp: row.expires_at })}
 					</span>
 				{:else if column.key === 'account_id'}
 					{#if row.is_current}
 						<button type="button" disabled={logging_out} onclick={() => handle_logout()}>
-							{logging_out ? labels.logging_out() : labels.log_out()}
+							{logging_out ? texts.logging_out() : texts.log_out()}
 						</button>
 					{:else}
 						{@const revoking = account_sessions.revoke.loading(row.id)}
@@ -116,11 +116,11 @@
 							disabled={revoking}
 							onclick={() => account_sessions.submit_revoke(row.id)}
 						>
-							{revoking ? labels.revoking() : labels.revoke()}
+							{revoking ? texts.revoking() : texts.revoke()}
 						</button>
 						{#if revoke_error}
 							<span class="color_c_50 font_size_sm">
-								{format_request_error(revoke_error, labels)}
+								{format_request_error(revoke_error, texts)}
 							</span>
 						{/if}
 					{/if}

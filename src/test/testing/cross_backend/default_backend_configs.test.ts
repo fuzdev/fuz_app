@@ -105,25 +105,24 @@ describe('TS backend log level', () => {
 			...(extra_env === undefined ? {} : { extra_env })
 		});
 
-	/** The default level of a `Logger` built in a child spawned as `spawn_backend` spawns it. */
+	/**
+	 * The default level of a `Logger` built in a child spawned as `spawn_backend`
+	 * spawns it, whose root configures fuz_util's logging from its env as the
+	 * spine test binaries' roots do.
+	 */
 	const child_logger_level = (env: Record<string, string>): string => {
 		const result = spawnSync(
 			process.execPath,
 			[
 				'--input-type=module',
 				'-e',
-				"import {Logger} from '@fuzdev/fuz_util/log.js'; process.stdout.write(new Logger('x').level);"
+				"import {Logger, configure_log_from_env} from '@fuzdev/fuz_util/log.js'; configure_log_from_env(process.env, {}); process.stdout.write(new Logger('x').level);"
 			],
-			{ env: { ...process.env, VITEST: 'true', ...env }, encoding: 'utf-8' }
+			{ env: { ...process.env, ...env }, encoding: 'utf-8' }
 		);
 		assert.strictEqual(result.status, 0, result.stderr);
 		return result.stdout;
 	};
-
-	test('a child inheriting `VITEST` logs nothing without it', () => {
-		const { PUBLIC_LOG_LEVEL: _, ...env } = make_ts().env;
-		assert.strictEqual(child_logger_level({ ...env, PUBLIC_LOG_LEVEL: '' }), 'off');
-	});
 
 	test('the env sets every `Logger` in the spawned binary to the level', () => {
 		const { env } = make_ts();

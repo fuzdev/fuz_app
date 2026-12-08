@@ -13,7 +13,7 @@
 	import type { AppSurface } from '../http/surface.ts';
 	import SurfaceExplorer from './SurfaceExplorer.svelte';
 	import { ui_fetch } from './ui_fetch.ts';
-	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 	import { AsyncSlot } from './async_slot.svelte.ts';
 	import {
 		format_request_error,
@@ -21,8 +21,8 @@
 		to_request_error_from_response
 	} from './request_error.ts';
 
-	const get_labels = fuz_app_labels_context.get();
-	const labels = $derived(get_labels());
+	const get_texts = fuz_app_texts_context.get();
+	const texts = $derived(get_texts());
 
 	const surface = new AsyncSlot<AppSurface>();
 
@@ -37,15 +37,15 @@
 </script>
 
 <section>
-	<h1>{labels.admin_surface()}</h1>
-	<p class="text_50">{labels.admin_surface_intro()}</p>
+	<h1>{texts.admin_surface()}</h1>
+	<p class="text_50">{texts.admin_surface_intro()}</p>
 
 	{#if surface.error}
-		<p class="color_c_50">{format_request_error(surface.error, labels)}</p>
-		<button type="button" onclick={() => void load()}>{labels.admin_retry()}</button>
+		<p class="color_c_50">{format_request_error(surface.error, texts)}</p>
+		<button type="button" onclick={() => void load()}>{texts.admin_retry()}</button>
 	{:else if surface.data}
 		<SurfaceExplorer surface={surface.data} />
 	{:else}
-		<p class="text_50">{labels.admin_loading_surface()}</p>
+		<p class="text_50">{texts.admin_loading_surface()}</p>
 	{/if}
 </section>

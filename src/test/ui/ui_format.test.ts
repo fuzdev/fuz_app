@@ -16,7 +16,7 @@ import {
 	truncate_middle,
 	truncate_uuid
 } from '#lib/ui/ui_format.ts';
-import { FUZ_APP_LABELS_EN, type FuzAppLabels } from '#lib/ui/fuz_app_labels.ts';
+import { FUZ_APP_TEXTS_EN, type FuzAppTexts } from '#lib/ui/fuz_app_texts.ts';
 
 const t = (iso: string): number => new Date(iso).getTime();
 
@@ -295,7 +295,7 @@ describe('format_audit_metadata', () => {
 	const format_audit_metadata_en = (
 		event_type: string,
 		metadata: Record<string, unknown> | null
-	): string => format_audit_metadata(event_type, metadata, FUZ_APP_LABELS_EN);
+	): string => format_audit_metadata(event_type, metadata, FUZ_APP_TEXTS_EN);
 
 	test('returns empty string for null metadata', () => {
 		assert.strictEqual(format_audit_metadata_en('login', null), '');
@@ -466,19 +466,19 @@ describe('format_audit_metadata', () => {
 		assert.strictEqual(format_audit_metadata_en('token_revoke_all', { count: 1 }), '1 token');
 	});
 
-	test('words every summary through the labels, leaving data as it is', () => {
-		const labels = Object.fromEntries(
-			Object.keys(FUZ_APP_LABELS_EN).map((key) => [
+	test('words every summary through the texts, leaving data as it is', () => {
+		const texts = Object.fromEntries(
+			Object.keys(FUZ_APP_TEXTS_EN).map((key) => [
 				key,
 				(params?: Record<string, unknown>) =>
 					params ? `xx:${key}:${Object.values(params).join(',')}` : `xx:${key}`
 			])
-		) as unknown as FuzAppLabels;
+		) as unknown as FuzAppTexts;
 		assert.strictEqual(
 			format_audit_metadata(
 				'signup',
 				{ username: 'bob', invite_id: 'inv_1', open_signup: true },
-				labels
+				texts
 			),
 			'xx:admin_audit_user:bob, xx:admin_audit_via_invite, xx:admin_audit_open_signup'
 		);
@@ -486,19 +486,19 @@ describe('format_audit_metadata', () => {
 			format_audit_metadata(
 				'session_revoke',
 				{ session_id: 'abcdef1234567890abcdef1234567890' },
-				labels
+				texts
 			),
 			'xx:admin_audit_session:abcdef…67890'
 		);
 		assert.strictEqual(
-			format_audit_metadata('token_revoke_all', { count: 2 }, labels),
+			format_audit_metadata('token_revoke_all', { count: 2 }, texts),
 			'xx:admin_audit_token_count:2'
 		);
 		assert.strictEqual(
 			format_audit_metadata(
 				'app_settings_update',
 				{ setting: 'open_signup', old_value: false, new_value: true },
-				labels
+				texts
 			),
 			'open_signup: false → true'
 		);

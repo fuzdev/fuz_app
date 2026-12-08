@@ -14,6 +14,7 @@
 
 import process from 'node:process';
 import { join } from 'node:path';
+import { configure_log_from_env } from '@fuzdev/fuz_util/log.ts';
 
 import { start_testing_server } from '#lib/testing/cross_backend/testing_server_core.ts';
 import { TS_SPINE_DIR_ENV } from '#lib/testing/cross_backend/spine_surface_constants.ts';
@@ -23,6 +24,15 @@ import { build_spine_app, resolve_spine_server_config } from './testing_spine_se
 const DAEMON_NAME = 'fuz_app_ts_spine_node';
 
 const start = async (): Promise<void> => {
+	// the harness's `PUBLIC_LOG_LEVEL` (`TS_BACKEND_LOG_LEVEL`) sets every `Logger` the binary builds
+	configure_log_from_env(process.env, {
+		get stdout() {
+			return process.stdout.isTTY;
+		},
+		get stderr() {
+			return process.stderr.isTTY;
+		}
+	});
 	const adapter = create_node_testing_adapter();
 	const { host, port } = resolve_spine_server_config(adapter.runtime);
 	const dir = adapter.runtime.env_get(TS_SPINE_DIR_ENV);

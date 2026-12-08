@@ -59,7 +59,7 @@
  * }
  *
  * // In a template:
- * //   {#if cells.create.error}<p>{format_request_error(cells.create.error, labels)}</p>{/if}
+ * //   {#if cells.create.error}<p>{format_request_error(cells.create.error, texts)}</p>{/if}
  * ```
  *
  * @module

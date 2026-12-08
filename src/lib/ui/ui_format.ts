@@ -7,7 +7,7 @@
  * @module
  */
 
-import type { FuzAppLabels } from './fuz_app_labels.ts';
+import type { FuzAppTexts } from './fuz_app_texts.ts';
 
 /**
  * Format a timestamp as a relative time string.
@@ -143,72 +143,72 @@ export const count_in_window = (
 
 /**
  * Format audit event metadata for display based on event type, worded
- * through the labels' `admin_audit_*` entries. Values that are data (a
+ * through the texts' `admin_audit_*` entries. Values that are data (a
  * setting's old and new values, a deleted row's table and key, an unknown
  * event's JSON) read as they are, and the separators (`, ` between a
  * summary's pieces, `: `, `→`) are fixed.
  *
  * @param event_type - builtin or consumer-registered audit event type
- * @param labels - the labels to word the summary with, `FUZ_APP_LABELS_EN` in English
+ * @param texts - the texts to word the summary with, `FUZ_APP_TEXTS_EN` in English
  * @returns the summary, or `''` when the metadata holds nothing to show
  */
 export const format_audit_metadata = (
 	event_type: string,
 	metadata: Record<string, unknown> | null,
-	labels: FuzAppLabels
+	texts: FuzAppTexts
 ): string => {
 	if (!metadata) return '';
 	switch (event_type) {
 		case 'login':
 			return metadata.username
-				? labels.admin_audit_user({ username: metadata.username as string })
+				? texts.admin_audit_user({ username: metadata.username as string })
 				: '';
 		case 'bootstrap':
-			return metadata.error ? labels.admin_audit_error({ error: metadata.error as string }) : '';
+			return metadata.error ? texts.admin_audit_error({ error: metadata.error as string }) : '';
 		case 'signup':
 			return [
-				metadata.username ? labels.admin_audit_user({ username: metadata.username as string }) : '',
-				metadata.invite_id ? labels.admin_audit_via_invite() : '',
-				metadata.open_signup ? labels.admin_audit_open_signup() : ''
+				metadata.username ? texts.admin_audit_user({ username: metadata.username as string }) : '',
+				metadata.invite_id ? texts.admin_audit_via_invite() : '',
+				metadata.open_signup ? texts.admin_audit_open_signup() : ''
 			]
 				.filter(Boolean)
 				.join(', ');
 		case 'password_change':
 			return metadata.sessions_revoked != null
-				? labels.admin_audit_sessions_revoked({ count: metadata.sessions_revoked as number })
+				? texts.admin_audit_sessions_revoked({ count: metadata.sessions_revoked as number })
 				: '';
 		case 'logout':
 		case 'session_revoke':
 			return metadata.session_id
-				? labels.admin_audit_session({ id: truncate_middle(metadata.session_id as string, 12) })
+				? texts.admin_audit_session({ id: truncate_middle(metadata.session_id as string, 12) })
 				: '';
 		case 'session_revoke_all':
 			return metadata.count != null
-				? labels.admin_audit_session_count({ count: metadata.count as number })
+				? texts.admin_audit_session_count({ count: metadata.count as number })
 				: '';
 		case 'token_create':
-			return metadata.name ? labels.admin_audit_token_name({ name: metadata.name as string }) : '';
+			return metadata.name ? texts.admin_audit_token_name({ name: metadata.name as string }) : '';
 		case 'token_revoke':
 			return metadata.token_id
-				? labels.admin_audit_token({ id: truncate_middle(metadata.token_id as string, 12) })
+				? texts.admin_audit_token({ id: truncate_middle(metadata.token_id as string, 12) })
 				: '';
 		case 'token_revoke_all':
 			return metadata.count != null
-				? labels.admin_audit_token_count({ count: metadata.count as number })
+				? texts.admin_audit_token_count({ count: metadata.count as number })
 				: '';
 		case 'role_grant_create':
 		case 'role_grant_revoke':
-			return metadata.role ? labels.admin_audit_role({ role: metadata.role as string }) : '';
+			return metadata.role ? texts.admin_audit_role({ role: metadata.role as string }) : '';
 		case 'invite_create':
 			return [
-				metadata.email ? labels.admin_audit_email({ email: metadata.email as string }) : '',
-				metadata.username ? labels.admin_audit_user({ username: metadata.username as string }) : ''
+				metadata.email ? texts.admin_audit_email({ email: metadata.email as string }) : '',
+				metadata.username ? texts.admin_audit_user({ username: metadata.username as string }) : ''
 			]
 				.filter(Boolean)
 				.join(', ');
 		case 'invite_delete':
 			return metadata.invite_id
-				? labels.admin_audit_invite({ id: truncate_middle(metadata.invite_id as string, 12) })
+				? texts.admin_audit_invite({ id: truncate_middle(metadata.invite_id as string, 12) })
 				: '';
 		case 'app_settings_update':
 			return metadata.setting

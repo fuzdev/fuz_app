@@ -3,7 +3,7 @@
 /**
  * Every fuz_app component that shows a failed request words it through
  * `format_request_error` — a category message and the refusal's code, in the
- * labels' language — and never shows the server's prose or an object's
+ * texts' language — and never shows the server's prose or an object's
  * `[object Object]`.
  *
  * @module
@@ -34,7 +34,7 @@ import {
 	role_grant_offers_state_context,
 	type RoleGrantOffersRpc
 } from '#lib/ui/role_grant_offers_state.svelte.ts';
-import { FUZ_APP_LABELS_EN } from '#lib/ui/fuz_app_labels.ts';
+import { FUZ_APP_TEXTS_EN } from '#lib/ui/fuz_app_texts.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import type { JsonrpcErrorCode } from '#lib/http/jsonrpc.ts';
 import { rpc_error } from '#lib/testing/stub_api.ts';
@@ -207,11 +207,11 @@ describe('RoleGrantOfferForm', () => {
 		return target;
 	};
 
-	test('a reason the form names reads as its own label', async () => {
+	test('a reason the form names reads as its own text', async () => {
 		const target = await submit(
 			refusal(ERROR_ROLE_GRANT_OFFER_SELF_TARGET, JSONRPC_ERROR_CODES.forbidden)
 		);
-		assert_worded(target, FUZ_APP_LABELS_EN.role_grant_offer_self_target());
+		assert_worded(target, FUZ_APP_TEXTS_EN.role_grant_offer_self_target());
 		assert.notInclude(target.textContent, `(${ERROR_ROLE_GRANT_OFFER_SELF_TARGET})`);
 	});
 

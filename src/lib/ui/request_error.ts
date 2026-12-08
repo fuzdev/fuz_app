@@ -9,7 +9,7 @@
  * in another language never shows English from the server or the client.
  *
  * The wording: a failure whose code the call site names in its `reasons`
- * reads as that label; any other reads as the plain message of its category
+ * reads as that text; any other reads as the plain message of its category
  * (the JSON-RPC error code name, or the one its status answers), followed by
  * its code when the code is more specific than the category
  * (`error_with_code`, "Not found. (role_grant_not_found)"). A status no
@@ -29,7 +29,7 @@ import {
 	type JsonrpcErrorName
 } from '../http/jsonrpc_errors.ts';
 import type { JsonrpcErrorCode } from '../http/jsonrpc.ts';
-import type { FuzAppLabels } from './fuz_app_labels.ts';
+import type { FuzAppTexts } from './fuz_app_texts.ts';
 
 /**
  * Why a request failed, as data: `format_request_error` words it in the
@@ -221,7 +221,7 @@ export const to_request_error_from_response = async (response: Response): Promis
 };
 
 /**
- * Labels for the codes a call site words itself — a refusal's `data.reason`
+ * Texts for the codes a call site words itself — a refusal's `data.reason`
  * (or a REST body's `error`), or a category's name — keyed by code. A code
  * not in here reads as its category.
  */
@@ -237,28 +237,28 @@ export type RequestErrorReasons = Readonly<Partial<Record<string, () => string>>
  * never with a reason, so it always reads as itself — a service too busy to
  * take the request — not as the rate limit its `429` answers.
  */
-const REQUEST_ERROR_CATEGORY_LABELS: Readonly<
-	Record<JsonrpcErrorName, (labels: FuzAppLabels) => string>
+const REQUEST_ERROR_CATEGORY_TEXTS: Readonly<
+	Record<JsonrpcErrorName, (texts: FuzAppTexts) => string>
 > = {
-	parse_error: (labels) => labels.request_invalid_request(),
-	invalid_request: (labels) => labels.request_invalid_request(),
-	method_not_found: (labels) => labels.request_not_found(),
-	invalid_params: (labels) => labels.request_invalid_request(),
-	internal_error: (labels) => labels.request_internal_error(),
-	unauthenticated: (labels) => labels.request_unauthenticated(),
-	forbidden: (labels) => labels.request_forbidden(),
-	not_found: (labels) => labels.request_not_found(),
-	conflict: (labels) => labels.request_conflict(),
-	validation_error: (labels) => labels.request_invalid_request(),
-	rate_limited: (labels) => labels.rate_limited(),
-	service_unavailable: (labels) => labels.request_service_unavailable(),
-	timeout: (labels) => labels.request_timeout(),
-	queue_overflow: (labels) => labels.request_service_unavailable(),
-	request_cancelled: (labels) => labels.request_cancelled()
+	parse_error: (texts) => texts.request_invalid_request(),
+	invalid_request: (texts) => texts.request_invalid_request(),
+	method_not_found: (texts) => texts.request_not_found(),
+	invalid_params: (texts) => texts.request_invalid_request(),
+	internal_error: (texts) => texts.request_internal_error(),
+	unauthenticated: (texts) => texts.request_unauthenticated(),
+	forbidden: (texts) => texts.request_forbidden(),
+	not_found: (texts) => texts.request_not_found(),
+	conflict: (texts) => texts.request_conflict(),
+	validation_error: (texts) => texts.request_invalid_request(),
+	rate_limited: (texts) => texts.rate_limited(),
+	service_unavailable: (texts) => texts.request_service_unavailable(),
+	timeout: (texts) => texts.request_timeout(),
+	queue_overflow: (texts) => texts.request_service_unavailable(),
+	request_cancelled: (texts) => texts.request_cancelled()
 };
 
 const is_category = (code: string): code is JsonrpcErrorName =>
-	Object.hasOwn(REQUEST_ERROR_CATEGORY_LABELS, code);
+	Object.hasOwn(REQUEST_ERROR_CATEGORY_TEXTS, code);
 
 /**
  * The category a failed response reads as: its code when that is itself a
@@ -276,49 +276,49 @@ const to_category = (status: number, code: string | null): JsonrpcErrorName | nu
  * `retry_after: 1` when the cap is held only by attempts still in flight —
  * rather than rounding up to a minute.
  */
-const format_rate_limited = (retry_after: number | null, labels: FuzAppLabels): string => {
-	if (retry_after === null) return labels.rate_limited();
-	if (retry_after <= 5) return labels.rate_limited_moment();
-	if (retry_after < 60) return labels.rate_limited_seconds({ count: Math.ceil(retry_after) });
-	return labels.rate_limited_minutes({ count: Math.ceil(retry_after / 60) });
+const format_rate_limited = (retry_after: number | null, texts: FuzAppTexts): string => {
+	if (retry_after === null) return texts.rate_limited();
+	if (retry_after <= 5) return texts.rate_limited_moment();
+	if (retry_after < 60) return texts.rate_limited_seconds({ count: Math.ceil(retry_after) });
+	return texts.rate_limited_minutes({ count: Math.ceil(retry_after / 60) });
 };
 
 /**
- * A `RequestError` in the labels' language — see the module doc for the
+ * A `RequestError` in the texts' language — see the module doc for the
  * rules. Never the error's `message`.
  *
  * @param error - what failed
- * @param labels - the wording, usually `fuz_app_labels_context`'s
- * @param reasons - labels for the codes this call site words itself, by code
+ * @param texts - the wording, usually `fuz_app_texts_context`'s
+ * @param reasons - texts for the codes this call site words itself, by code
  */
 export const format_request_error = (
 	error: RequestError,
-	labels: FuzAppLabels,
+	texts: FuzAppTexts,
 	reasons?: RequestErrorReasons
 ): string => {
 	switch (error.kind) {
 		case 'rate_limited':
-			return format_rate_limited(error.retry_after, labels);
+			return format_rate_limited(error.retry_after, texts);
 		case 'connection':
-			return labels.connection_error();
+			return texts.connection_error();
 		case 'unexpected':
-			return labels.request_internal_error();
+			return texts.request_internal_error();
 		case 'response': {
 			const { status, code } = error;
 			if (code !== null && reasons && Object.hasOwn(reasons, code)) {
-				const reason_label = reasons[code];
-				if (reason_label) return reason_label();
+				const reason_text = reasons[code];
+				if (reason_text) return reason_text();
 			}
 			const category = to_category(status, code);
 			if (category === null) {
 				return code === null
-					? labels.response_error({ status })
-					: labels.response_error_code({ status, code });
+					? texts.response_error({ status })
+					: texts.response_error_code({ status, code });
 			}
-			const message = REQUEST_ERROR_CATEGORY_LABELS[category](labels);
+			const message = REQUEST_ERROR_CATEGORY_TEXTS[category](texts);
 			return code === null || code === category
 				? message
-				: labels.error_with_code({ message, code });
+				: texts.error_with_code({ message, code });
 		}
 	}
 };

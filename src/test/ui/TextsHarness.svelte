@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
-	 * Test harness: sets `fuz_app_labels_context` from a switchable locale and
+	 * Test harness: sets `fuz_app_texts_context` from a switchable locale and
 	 * renders a `Datatable` with no rows and an `OpenSignupToggle` whose RPC
-	 * client the test supplies, for `fuz_app_labels` tests.
+	 * client the test supplies, for `fuz_app_texts` tests.
 	 *
 	 * @module
 	 */
@@ -13,19 +13,19 @@
 		app_settings_rpc_context,
 		type AppSettingsRpc
 	} from '#lib/ui/app_settings_state.svelte.ts';
-	import { fuz_app_labels_context, type FuzAppLabels } from '#lib/ui/fuz_app_labels.ts';
+	import { fuz_app_texts_context, type FuzAppTexts } from '#lib/ui/fuz_app_texts.ts';
 
 	const {
-		labels_by_locale,
+		texts_by_locale,
 		app_settings_rpc
 	}: {
-		labels_by_locale: Record<'en' | 'xx', FuzAppLabels>;
+		texts_by_locale: Record<'en' | 'xx', FuzAppTexts>;
 		app_settings_rpc: AppSettingsRpc;
 	} = $props();
 
 	// the app's locale state, switched by the button below
 	let locale: 'en' | 'xx' = $state.raw('en');
-	fuz_app_labels_context.set(() => labels_by_locale[locale]);
+	fuz_app_texts_context.set(() => texts_by_locale[locale]);
 	// the harness mounts once with one client
 	// svelte-ignore state_referenced_locally
 	app_settings_rpc_context.set(() => app_settings_rpc);

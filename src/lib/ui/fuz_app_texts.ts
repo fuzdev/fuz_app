@@ -11,33 +11,33 @@
  * names, usernames, ids, audit event types, a surface's auth kinds (the
  * filter's options but `all`, and the route chips, `other` included) and
  * schemas. The audit log's metadata column words its summaries through the
- * `admin_audit_*` labels (`format_audit_metadata`), keeping the values in it
+ * `admin_audit_*` texts (`format_audit_metadata`), keeping the values in it
  * as data.
  *
- * An app in another language sets `fuz_app_labels_context` once, at its root.
- * Every key is required, so a label fuz_app adds is a type error where an app
+ * An app in another language sets `fuz_app_texts_context` once, at its root.
+ * Every key is required, so a text fuz_app adds is a type error where an app
  * translates, rather than English left silently on its pages.
  *
- * The shape is fuz_ui's (`FuzUiLabels`): every label is a function, of
+ * The shape is fuz_ui's (`FuzUiTexts`): every text is a function, of
  * nothing (`log_in()`) or of one object of named values
  * (`username_rule({min, max})`, `count` where a plural turns on it), so an
  * app's compiled messages satisfy the type as they are. The one formatter,
  * `relative_time`, is the app's to supply beside them.
  *
  * Naming: a field's title is its bare key and a differing placeholder takes
- * `_placeholder`; where a label has a bare form and a variant carrying more,
+ * `_placeholder`; where a text has a bare form and a variant carrying more,
  * the variant is the bare key suffixed by what it adds (`response_error`,
- * `response_error_code`); a server refusal's label is its error code
+ * `response_error_code`); a server refusal's text is its error code
  * (`role_grant_offer_self_target`), and a failure category's is its JSON-RPC
  * error code name prefixed `request_` (`request_forbidden`); a count shown
  * while more pages exist is suffixed `_at_least` (`admin_more_at_least`),
  * except a bare number standing alone (`AdminOverview`'s figures), whose `+`
- * isn't a label; a
- * sentence with a value rendered as markup is one label, split around it with
- * `split_label` (`admin_last_changed_by`); a label only the
+ * isn't a text; a
+ * sentence with a value rendered as markup is one text, split around it with
+ * fuz_ui's `split_text` (`admin_last_changed_by`); a text only the
  * admin components show is prefixed `admin_` (`SurfaceExplorer`'s
  * `admin_surface_`). The keys are disjoint from
- * `FuzUiLabels`', so one flat set of messages can serve both.
+ * `FuzUiTexts`', so one flat set of messages can serve both.
  *
  * @module
  */
@@ -45,7 +45,7 @@
 import { create_context } from '@fuzdev/fuz_ui/context_helpers.ts';
 import { format_relative_time } from './ui_format.ts';
 
-export interface FuzAppLabels {
+export interface FuzAppTexts {
 	// fields, shared by the auth forms
 	/** `LoginForm`'s login field, unless the caller passes `username_label`. */
 	username_or_email: () => string;
@@ -193,7 +193,7 @@ export interface FuzAppLabels {
 	/**
 	 * The newest session, given its account's username and when it was
 	 * created, as `relative_time` words it: each stands where its markup
-	 * renders (see `split_label`).
+	 * renders (see fuz_ui's `split_text`).
 	 */
 	admin_newest_session: (params: { username: string; time: string }) => string;
 	admin_public_signup: () => string;
@@ -214,7 +214,7 @@ export interface FuzAppLabels {
 	admin_role_grant_changes_in_window: (params: { count: number; hours: number }) => string;
 	/**
 	 * When the settings last changed, as `relative_time` words it: `time`
-	 * stands where its markup renders (see `split_label`).
+	 * stands where its markup renders (see fuz_ui's `split_text`).
 	 */
 	admin_last_changed: (params: { time: string }) => string;
 	/** `admin_last_changed`, given who changed them too. */
@@ -225,7 +225,7 @@ export interface FuzAppLabels {
 	admin_authentication: () => string;
 	/**
 	 * The logged-in account (`AdminSettings`, `AdminOverview`), given its
-	 * `username`: it stands where the bold name renders (see `split_label`).
+	 * `username`: it stands where the bold name renders (see fuz_ui's `split_text`).
 	 */
 	admin_logged_in_as_account: (params: { username: string }) => string;
 	admin_logged_in_via_cookie: () => string;
@@ -498,8 +498,8 @@ export interface FuzAppLabels {
 
 const plural = (count: number, one: string, other: string): string => (count === 1 ? one : other);
 
-/** fuz_app's labels in English, what every component reads when no app sets its own. */
-export const FUZ_APP_LABELS_EN: FuzAppLabels = {
+/** fuz_app's texts in English, what every component reads when no app sets its own. */
+export const FUZ_APP_TEXTS_EN: FuzAppTexts = {
 	username_or_email: () => 'username or email',
 	username: () => 'username',
 	username_rule: ({ min, max }) =>
@@ -825,58 +825,20 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 	username_or_email_taken: () => 'Username or email is already in use.'
 };
 
-const get_labels_en = (): FuzAppLabels => FUZ_APP_LABELS_EN;
+const get_texts_en = (): FuzAppTexts => FUZ_APP_TEXTS_EN;
 
 /**
- * The labels fuz_app's components read, as a getter: a component calls it
+ * The texts fuz_app's components read, as a getter: a component calls it
  * while rendering, so a getter that reads reactive state (the app's locale)
- * swaps every label in place when that state changes. Unset, it returns
- * `FUZ_APP_LABELS_EN`. fuz_ui's own components read `fuz_ui_labels_context`.
+ * swaps every text in place when that state changes. Unset, it returns
+ * `FUZ_APP_TEXTS_EN`. fuz_ui's own components read `fuz_ui_texts_context`.
  *
  * @example
  * ```ts
- * // the app's root layout: one labels object per locale, swapped whole
- * fuz_app_labels_context.set(() => fuz_app_labels_by_locale[locale_state.locale]);
+ * // the app's root layout: one texts object per locale, swapped whole
+ * fuz_app_texts_context.set(() => fuz_app_texts_by_locale[locale_state.locale]);
  * // or one object of functions that read the locale, such as compiled messages
- * fuz_app_labels_context.set(() => fuz_app_label_messages);
+ * fuz_app_texts_context.set(() => fuz_app_text_messages);
  * ```
  */
-export const fuz_app_labels_context = create_context<() => FuzAppLabels>(() => get_labels_en);
-
-/** A piece of a split label: its text, or the name of a slot a component fills with markup. */
-export type LabelPiece<T extends string = string> =
-	{ text: string; slot?: undefined } | { text?: undefined; slot: T };
-
-const LABEL_SLOT_MARK = '\u0000';
-
-// TODO @many use fuz_ui's `split_label` and `SplitLabel` once fuz_app's fuz_ui has them, and delete these
-/**
- * Splits a label around values a component renders as markup of its own (a
- * name in bold, a time with its tooltip): calls `label` with a marker in
- * each slot's place, so the pieces come back in the order the label's
- * language puts them. A slot the label's text leaves out, or whose marker it
- * alters, is missing from the pieces; a slot it repeats comes back each time.
- *
- * @param label - a label whose values are the slots, such as `admin_last_changed_by`
- * @param slots - the slot names, the label's value names
- * @returns the text between the slots, and each slot by name, in order
- */
-export const split_label = <T extends string>(
-	label: (params: Record<T, string>) => string,
-	slots: ReadonlyArray<T>
-): Array<LabelPiece<T>> => {
-	const params = {} as Record<T, string>;
-	for (const slot of slots) params[slot] = LABEL_SLOT_MARK + slot + LABEL_SLOT_MARK;
-	const parts = label(params).split(LABEL_SLOT_MARK);
-	const pieces: Array<LabelPiece<T>> = [];
-	for (let i = 0; i < parts.length; i++) {
-		const part = parts[i]!;
-		// the marks pair up, so the odd parts are the slot names between them
-		if (i % 2 === 1) {
-			if ((slots as ReadonlyArray<string>).includes(part)) pieces.push({ slot: part as T });
-		} else if (part) {
-			pieces.push({ text: part });
-		}
-	}
-	return pieces;
-};
+export const fuz_app_texts_context = create_context<() => FuzAppTexts>(() => get_texts_en);

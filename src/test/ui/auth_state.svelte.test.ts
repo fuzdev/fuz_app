@@ -12,7 +12,7 @@
 import { describe, test, assert, vi, beforeEach, afterEach } from 'vitest';
 
 import { AuthState, format_auth_error, type AuthError } from '#lib/ui/auth_state.svelte.ts';
-import { FUZ_APP_LABELS_EN } from '#lib/ui/fuz_app_labels.ts';
+import { FUZ_APP_TEXTS_EN } from '#lib/ui/fuz_app_texts.ts';
 import type { RoleGrantSummaryJson } from '#lib/auth/account_schema.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
@@ -55,7 +55,7 @@ afterEach(() => {
 
 /** What the forms show for the state's error, in English. */
 const shown = (state: AuthState): string | null =>
-	state.verify_error && format_auth_error(state.verify_error, FUZ_APP_LABELS_EN);
+	state.verify_error && format_auth_error(state.verify_error, FUZ_APP_TEXTS_EN);
 
 describe('format_auth_error', () => {
 	// the shared kinds are `format_request_error`'s, tested beside it; one case
@@ -75,17 +75,13 @@ describe('format_auth_error', () => {
 		[
 			'a closed bootstrap window',
 			{ kind: 'already_bootstrapped' },
-			FUZ_APP_LABELS_EN.already_bootstrapped()
+			FUZ_APP_TEXTS_EN.already_bootstrapped()
 		],
-		[
-			'a missing token file',
-			{ kind: 'token_file_missing' },
-			FUZ_APP_LABELS_EN.token_file_missing()
-		],
+		['a missing token file', { kind: 'token_file_missing' }, FUZ_APP_TEXTS_EN.token_file_missing()],
 		[
 			'an undeletable token file',
 			{ kind: 'token_file_undeletable' },
-			FUZ_APP_LABELS_EN.token_file_undeletable()
+			FUZ_APP_TEXTS_EN.token_file_undeletable()
 		],
 		[
 			'a signup with no invite',
@@ -99,7 +95,7 @@ describe('format_auth_error', () => {
 		]
 	];
 	test.each(cases)('%s', (_label, error, expected) => {
-		assert.strictEqual(format_auth_error(error, FUZ_APP_LABELS_EN), expected);
+		assert.strictEqual(format_auth_error(error, FUZ_APP_TEXTS_EN), expected);
 	});
 });
 

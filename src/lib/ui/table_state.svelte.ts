@@ -33,7 +33,7 @@
  * {#if table.list.loading}
  * 	<p>loading…</p>
  * {:else if table.list.error}
- * 	<p>{format_request_error(table.list.error, labels)}</p>
+ * 	<p>{format_request_error(table.list.error, texts)}</p>
  * {:else}
  * 	<p>showing {table.showing_start}–{table.showing_end} of {table.total}</p>
  * {/if}

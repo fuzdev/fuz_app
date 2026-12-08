@@ -19,11 +19,11 @@
 	import type { InviteWithUsernamesJson } from '../auth/invite_schema.ts';
 	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
 	import OpenSignupToggle from './OpenSignupToggle.svelte';
-	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 	import { format_request_error } from './request_error.ts';
 
-	const get_labels = fuz_app_labels_context.get();
-	const labels = $derived(get_labels());
+	const get_texts = fuz_app_texts_context.get();
+	const texts = $derived(get_texts());
 	const get_rpc = admin_invites_rpc_context.get();
 	const admin_invites = new AdminInvitesState({ get_rpc });
 
@@ -52,19 +52,19 @@
 	void admin_invites.pages.fetch();
 
 	const columns: Array<DatatableColumn<InviteWithUsernamesJson>> = $derived([
-		{ key: 'email', label: labels.admin_invite_email(), width: 180, format: (v) => v ?? '-' },
-		{ key: 'username', label: labels.username(), width: 140, format: (v) => v ?? '-' },
-		{ key: 'claimed_at', label: labels.admin_invite_status(), width: 160 },
-		{ key: 'created_at', label: labels.admin_created(), width: 100 },
-		{ key: 'created_by', label: labels.admin_created_by(), width: 120 },
-		{ key: 'id', label: labels.admin_actions(), width: 100 }
+		{ key: 'email', label: texts.admin_invite_email(), width: 180, format: (v) => v ?? '-' },
+		{ key: 'username', label: texts.username(), width: 140, format: (v) => v ?? '-' },
+		{ key: 'claimed_at', label: texts.admin_invite_status(), width: 160 },
+		{ key: 'created_at', label: texts.admin_created(), width: 100 },
+		{ key: 'created_by', label: texts.admin_created_by(), width: 120 },
+		{ key: 'id', label: texts.admin_actions(), width: 100 }
 	]);
 </script>
 
 <section>
-	<h1>{labels.admin_invites()}</h1>
+	<h1>{texts.admin_invites()}</h1>
 	<fieldset>
-		<legend>{labels.admin_signup()}</legend>
+		<legend>{texts.admin_signup()}</legend>
 		<OpenSignupToggle />
 	</fieldset>
 	{#if admin_invites.invite_count > 0}
@@ -75,8 +75,8 @@
 		<p>
 			<span class="chip palette_a">
 				{admin_invites.pages.has_more
-					? labels.admin_invite_counts_at_least(counts)
-					: labels.admin_invite_counts(counts)}
+					? texts.admin_invite_counts_at_least(counts)
+					: texts.admin_invite_counts(counts)}
 			</span>
 		</p>
 	{/if}
@@ -89,22 +89,22 @@
 		}}
 	>
 		<fieldset class="row gap_sm">
-			<legend>{labels.admin_invite_target()}</legend>
+			<legend>{texts.admin_invite_target()}</legend>
 			<label class="flex-grow:1">
-				<div class="title">{labels.admin_invite_email()}</div>
+				<div class="title">{texts.admin_invite_email()}</div>
 				<input
 					type="email"
 					bind:value={invite_email}
-					placeholder={labels.admin_invite_email_placeholder()}
+					placeholder={texts.admin_invite_email_placeholder()}
 					disabled={admin_invites.create.loading}
 				/>
 			</label>
 			<label class="flex-grow:1">
-				<div class="title">{labels.username()}</div>
+				<div class="title">{texts.username()}</div>
 				<input
 					type="text"
 					bind:value={invite_username}
-					placeholder={labels.admin_invite_username_placeholder()}
+					placeholder={texts.admin_invite_username_placeholder()}
 					disabled={admin_invites.create.loading}
 				/>
 			</label>
@@ -114,34 +114,34 @@
 			disabled={!can_create}
 			onclick={handle_create}
 		>
-			{labels.admin_create_invite()}
+			{texts.admin_create_invite()}
 		</PendingButton>
 	</form>
 
 	{#if invites_error}
-		<p class="color_c_50">{format_request_error(invites_error, labels)}</p>
+		<p class="color_c_50">{format_request_error(invites_error, texts)}</p>
 	{/if}
 
 	{#if admin_invites.pages.list.loading}
-		<p class="text_50">{labels.admin_loading_invites()}</p>
+		<p class="text_50">{texts.admin_loading_invites()}</p>
 	{:else}
 		<Datatable {columns} rows={admin_invites.pages.items} row_key={(row) => row.id} height="400px">
 			{#snippet cell(column, row)}
 				{#if column.key === 'claimed_at'}
 					{#if row.claimed_at}
-						<span class="chip palette_b">{labels.admin_invite_claimed()}</span>
+						<span class="chip palette_b">{texts.admin_invite_claimed()}</span>
 						<span class="text_50 font_size_sm" title={format_datetime_local(row.claimed_at)}>
 							{#if row.claimed_by_username}
-								{labels.admin_claimed_by({ username: row.claimed_by_username })}
+								{texts.admin_claimed_by({ username: row.claimed_by_username })}
 							{/if}
-							{labels.relative_time({ timestamp: row.claimed_at })}
+							{texts.relative_time({ timestamp: row.claimed_at })}
 						</span>
 					{:else}
-						<span class="chip">{labels.admin_invite_unclaimed()}</span>
+						<span class="chip">{texts.admin_invite_unclaimed()}</span>
 					{/if}
 				{:else if column.key === 'created_at'}
 					<span title={format_datetime_local(row.created_at)}>
-						{labels.relative_time({ timestamp: row.created_at })}
+						{texts.relative_time({ timestamp: row.created_at })}
 					</span>
 				{:else if column.key === 'created_by'}
 					<span class="text_50">
@@ -152,14 +152,14 @@
 						{@const remove_error = admin_invites.remove.error(row.id)}
 						<ConfirmButton
 							onconfirm={() => admin_invites.submit_delete(row.id)}
-							title={labels.admin_delete_invite()}
+							title={texts.admin_delete_invite()}
 							class="sized_sm"
-							label={labels.admin_delete()}
+							label={texts.admin_delete()}
 							pending={admin_invites.remove.loading(row.id)}
 						/>
 						{#if remove_error}
 							<span class="color_c_50 font_size_sm">
-								{format_request_error(remove_error, labels)}
+								{format_request_error(remove_error, texts)}
 							</span>
 						{/if}
 					{:else}
@@ -177,11 +177,11 @@
 				pending={admin_invites.pages.more.loading}
 				onclick={() => admin_invites.pages.fetch_more()}
 			>
-				{labels.admin_load_more()}
+				{texts.admin_load_more()}
 			</PendingButton>
 		{/if}
 		{#if admin_invites.pages.more.error}
-			<p class="color_c_50">{format_request_error(admin_invites.pages.more.error, labels)}</p>
+			<p class="color_c_50">{format_request_error(admin_invites.pages.more.error, texts)}</p>
 		{/if}
 	{/if}
 </section>

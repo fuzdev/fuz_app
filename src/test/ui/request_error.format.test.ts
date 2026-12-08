@@ -8,14 +8,14 @@
 import { describe, assert, test } from 'vitest';
 
 import { format_request_error, type RequestError } from '#lib/ui/request_error.ts';
-import { FUZ_APP_LABELS_EN, type FuzAppLabels } from '#lib/ui/fuz_app_labels.ts';
+import { FUZ_APP_TEXTS_EN, type FuzAppTexts } from '#lib/ui/fuz_app_texts.ts';
 import type { JsonrpcErrorName } from '#lib/http/jsonrpc_errors.ts';
 import {
 	JSONRPC_ERROR_CODES,
 	jsonrpc_error_code_to_http_status
 } from '#lib/http/jsonrpc_errors.ts';
 
-const en = FUZ_APP_LABELS_EN;
+const en = FUZ_APP_TEXTS_EN;
 
 const response = (
 	status: number,
@@ -28,14 +28,14 @@ const response = (
 	message
 });
 
-/** Labels that name their key and values, so a test sees which label rendered. */
-const LABELS_XX = Object.fromEntries(
-	Object.keys(FUZ_APP_LABELS_EN).map((key) => [
+/** Texts that name their key and values, so a test sees which text rendered. */
+const TEXTS_XX = Object.fromEntries(
+	Object.keys(FUZ_APP_TEXTS_EN).map((key) => [
 		key,
 		(params?: Record<string, unknown>) =>
 			params ? `xx:${key}:${Object.values(params).join(',')}` : `xx:${key}`
 	])
-) as unknown as FuzAppLabels;
+) as unknown as FuzAppTexts;
 
 describe('format_request_error kinds', () => {
 	const cases: Array<[label: string, error: RequestError, expected: string]> = [
@@ -172,11 +172,11 @@ describe('format_request_error categories', () => {
 
 	test('the composition goes through error_with_code', () => {
 		assert.strictEqual(
-			format_request_error(response(404, 'role_grant_not_found'), LABELS_XX),
+			format_request_error(response(404, 'role_grant_not_found'), TEXTS_XX),
 			'xx:error_with_code:xx:request_not_found,role_grant_not_found'
 		);
 		assert.strictEqual(
-			format_request_error(response(404, 'not_found'), LABELS_XX),
+			format_request_error(response(404, 'not_found'), TEXTS_XX),
 			'xx:request_not_found'
 		);
 	});
@@ -188,7 +188,7 @@ describe('format_request_error reasons', () => {
 		not_found: () => 'That offer is gone.'
 	};
 
-	test('a reason the call site names reads as its label', () => {
+	test('a reason the call site names reads as its text', () => {
 		assert.strictEqual(
 			format_request_error(response(403, 'role_grant_offer_self_target'), en, reasons),
 			'You cannot offer a role to yourself.'

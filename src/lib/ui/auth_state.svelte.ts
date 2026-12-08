@@ -41,7 +41,7 @@ import {
 	to_request_error_from_response,
 	type RequestError
 } from './request_error.ts';
-import type { FuzAppLabels } from './fuz_app_labels.ts';
+import type { FuzAppTexts } from './fuz_app_texts.ts';
 import {
 	type ActorSummaryJson,
 	is_role_grant_active,
@@ -100,30 +100,30 @@ export type AuthError =
 	| { kind: 'username_or_email_taken' };
 
 /**
- * An `AuthError` in the labels' language: its auth-only kinds here, the rest
+ * An `AuthError` in the texts' language: its auth-only kinds here, the rest
  * as `format_request_error` words them.
  *
  * @param error - what failed
- * @param labels - the wording, usually `fuz_app_labels_context`'s
+ * @param texts - the wording, usually `fuz_app_texts_context`'s
  */
-export const format_auth_error = (error: AuthError, labels: FuzAppLabels): string => {
+export const format_auth_error = (error: AuthError, texts: FuzAppTexts): string => {
 	switch (error.kind) {
 		case 'invalid_credentials':
-			return labels.invalid_credentials();
+			return texts.invalid_credentials();
 		case 'invalid_bootstrap_token':
-			return labels.invalid_bootstrap_token();
+			return texts.invalid_bootstrap_token();
 		case 'already_bootstrapped':
-			return labels.already_bootstrapped();
+			return texts.already_bootstrapped();
 		case 'token_file_missing':
-			return labels.token_file_missing();
+			return texts.token_file_missing();
 		case 'token_file_undeletable':
-			return labels.token_file_undeletable();
+			return texts.token_file_undeletable();
 		case 'no_matching_invite':
-			return labels.no_matching_invite();
+			return texts.no_matching_invite();
 		case 'username_or_email_taken':
-			return labels.username_or_email_taken();
+			return texts.username_or_email_taken();
 		default:
-			return format_request_error(error, labels);
+			return format_request_error(error, texts);
 	}
 };
 

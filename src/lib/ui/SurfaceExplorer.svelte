@@ -22,12 +22,12 @@
 		is_role_auth,
 		type RouteAuth
 	} from '../http/auth_shape.ts';
-	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 
 	const { surface }: { surface: AppSurface } = $props();
 
-	const get_labels = fuz_app_labels_context.get();
-	const labels = $derived(get_labels());
+	const get_texts = fuz_app_texts_context.get();
+	const texts = $derived(get_texts());
 
 	const auth_types = ['all', 'none', 'authenticated', 'role', 'credential', 'keeper'] as const;
 
@@ -129,44 +129,44 @@
 
 <section>
 	<div class="row" style:gap="var(--space_md)" style:flex-wrap="wrap" style:align-items="center">
-		<span class="chip">{labels.admin_surface_route_count({ count: surface.routes.length })}</span>
+		<span class="chip">{texts.admin_surface_route_count({ count: surface.routes.length })}</span>
 		{#if summary.none > 0}
 			<span class="chip palette_b">
-				{labels.admin_surface_public_count({ count: summary.none })}
+				{texts.admin_surface_public_count({ count: summary.none })}
 			</span>
 		{/if}
 		{#if summary.authenticated > 0}
 			<span class="chip palette_a">
-				{labels.admin_surface_authenticated_count({ count: summary.authenticated })}
+				{texts.admin_surface_authenticated_count({ count: summary.authenticated })}
 			</span>
 		{/if}
 		{#if role_count > 0}
-			<span class="chip palette_d">{labels.admin_surface_role_count({ count: role_count })}</span>
+			<span class="chip palette_d">{texts.admin_surface_role_count({ count: role_count })}</span>
 		{/if}
 		{#if credential_count > 0}
 			<span class="chip palette_e">
-				{labels.admin_surface_credential_count({ count: credential_count })}
+				{texts.admin_surface_credential_count({ count: credential_count })}
 			</span>
 		{/if}
 		{#if summary.keeper > 0}
 			<span class="chip palette_c">
-				{labels.admin_surface_keeper_count({ count: summary.keeper })}
+				{texts.admin_surface_keeper_count({ count: summary.keeper })}
 			</span>
 		{/if}
 		<span class="chip">
-			{labels.admin_surface_middleware_count({ count: surface.middleware.length })}
+			{texts.admin_surface_middleware_count({ count: surface.middleware.length })}
 		</span>
 		{#if rpc_method_count > 0}
-			<span class="chip">{labels.admin_surface_rpc_method_count({ count: rpc_method_count })}</span>
+			<span class="chip">{texts.admin_surface_rpc_method_count({ count: rpc_method_count })}</span>
 		{/if}
 		{#if ws_method_count > 0}
-			<span class="chip">{labels.admin_surface_ws_method_count({ count: ws_method_count })}</span>
+			<span class="chip">{texts.admin_surface_ws_method_count({ count: ws_method_count })}</span>
 		{/if}
 		{#if surface.env.length}
-			<span class="chip">{labels.admin_surface_env_count({ count: surface.env.length })}</span>
+			<span class="chip">{texts.admin_surface_env_count({ count: surface.env.length })}</span>
 		{/if}
 		{#if surface.events.length}
-			<span class="chip">{labels.admin_surface_event_count({ count: surface.events.length })}</span>
+			<span class="chip">{texts.admin_surface_event_count({ count: surface.events.length })}</span>
 		{/if}
 		{#if surface.diagnostics.length}
 			{@const warnings = surface.diagnostics.filter(
@@ -174,35 +174,35 @@
 			)}
 			{#if warnings.length}
 				<span class="chip palette_e">
-					{labels.admin_surface_warning_count({ count: warnings.length })}
+					{texts.admin_surface_warning_count({ count: warnings.length })}
 				</span>
 			{/if}
 		{/if}
 	</div>
 
-	<h3>{labels.admin_surface_routes()}</h3>
+	<h3>{texts.admin_surface_routes()}</h3>
 	<div class="mb_sm">
 		<label>
-			<div class="title">{labels.admin_surface_auth_filter()}</div>
+			<div class="title">{texts.admin_surface_auth_filter()}</div>
 			<select bind:value={auth_filter}>
 				{#each auth_types as t (t)}
-					<option value={t}>{t === 'all' ? labels.admin_surface_auth_all() : t}</option>
+					<option value={t}>{t === 'all' ? texts.admin_surface_auth_all() : t}</option>
 				{/each}
 			</select>
 		</label>
 	</div>
 	{#if filtered_routes.length === 0}
-		<p class="text_50">{labels.admin_surface_no_routes_match()}</p>
+		<p class="text_50">{texts.admin_surface_no_routes_match()}</p>
 	{:else}
 		<div style:overflow-x="auto">
 			<table>
 				<thead>
 					<tr>
-						<th>{labels.admin_surface_method()}</th>
-						<th>{labels.admin_surface_path()}</th>
-						<th>{labels.admin_surface_auth()}</th>
-						<th>{labels.admin_surface_middleware_column()}</th>
-						<th>{labels.admin_surface_description()}</th>
+						<th>{texts.admin_surface_method()}</th>
+						<th>{texts.admin_surface_path()}</th>
+						<th>{texts.admin_surface_auth()}</th>
+						<th>{texts.admin_surface_middleware_column()}</th>
+						<th>{texts.admin_surface_description()}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -212,7 +212,7 @@
 							<td>
 								{@render expander(
 									expanded_route === key,
-									labels.admin_surface_route_details({ route: key }),
+									texts.admin_surface_route_details({ route: key }),
 									() => toggle_route(key)
 								)}
 								<code>{route.method}</code>
@@ -228,7 +228,7 @@
 									<div class="column" style:gap="var(--space_sm)">
 										{#if route.applicable_middleware.length > 0}
 											<div>
-												<strong>{labels.admin_surface_route_middleware()}</strong>
+												<strong>{texts.admin_surface_route_middleware()}</strong>
 												{#each route.applicable_middleware as mw (mw)}
 													<code class="ml_xs">{mw}</code>
 												{/each}
@@ -236,29 +236,29 @@
 										{/if}
 										{#if route.params_schema}
 											<div>
-												<strong>{labels.admin_surface_params()}</strong>
+												<strong>{texts.admin_surface_params()}</strong>
 												<pre>{JSON.stringify(route.params_schema, null, 2)}</pre>
 											</div>
 										{/if}
 										{#if route.query_schema}
 											<div>
-												<strong>{labels.admin_surface_query()}</strong>
+												<strong>{texts.admin_surface_query()}</strong>
 												<pre>{JSON.stringify(route.query_schema, null, 2)}</pre>
 											</div>
 										{/if}
 										{#if route.input_schema}
 											<div>
-												<strong>{labels.admin_surface_input()}</strong>
+												<strong>{texts.admin_surface_input()}</strong>
 												<pre>{JSON.stringify(route.input_schema, null, 2)}</pre>
 											</div>
 										{/if}
 										<div>
-											<strong>{labels.admin_surface_output()}</strong>
+											<strong>{texts.admin_surface_output()}</strong>
 											<pre>{JSON.stringify(route.output_schema, null, 2)}</pre>
 										</div>
 										{#if route.error_schemas}
 											<div>
-												<strong>{labels.admin_surface_errors()}</strong>
+												<strong>{texts.admin_surface_errors()}</strong>
 												<pre>{JSON.stringify(route.error_schemas, null, 2)}</pre>
 											</div>
 										{/if}
@@ -272,17 +272,17 @@
 		</div>
 	{/if}
 
-	<h3>{labels.admin_surface_middleware()}</h3>
+	<h3>{texts.admin_surface_middleware()}</h3>
 	{#if surface.middleware.length === 0}
-		<p class="text_50">{labels.admin_surface_no_middleware()}</p>
+		<p class="text_50">{texts.admin_surface_no_middleware()}</p>
 	{:else}
 		<div style:overflow-x="auto">
 			<table>
 				<thead>
 					<tr>
-						<th>{labels.admin_surface_name()}</th>
-						<th>{labels.admin_surface_path()}</th>
-						<th>{labels.admin_surface_errors()}</th>
+						<th>{texts.admin_surface_name()}</th>
+						<th>{texts.admin_surface_path()}</th>
+						<th>{texts.admin_surface_errors()}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -301,16 +301,16 @@
 	{/if}
 
 	{#if surface.env.length}
-		<h3>{labels.admin_surface_environment()}</h3>
+		<h3>{texts.admin_surface_environment()}</h3>
 		<div style:overflow-x="auto">
 			<table>
 				<thead>
 					<tr>
-						<th>{labels.admin_surface_name()}</th>
-						<th>{labels.admin_surface_description()}</th>
-						<th>{labels.admin_surface_sensitivity()}</th>
-						<th>{labels.admin_surface_optional()}</th>
-						<th>{labels.admin_surface_has_default()}</th>
+						<th>{texts.admin_surface_name()}</th>
+						<th>{texts.admin_surface_description()}</th>
+						<th>{texts.admin_surface_sensitivity()}</th>
+						<th>{texts.admin_surface_optional()}</th>
+						<th>{texts.admin_surface_has_default()}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -318,10 +318,10 @@
 						<tr>
 							<td><code>{env_var.name}</code></td>
 							<td class="text_50">{env_var.description}</td>
-							<td>{env_var.sensitivity ?? labels.admin_surface_none()}</td>
-							<td>{env_var.optional ? labels.admin_surface_yes() : labels.admin_surface_no()}</td>
+							<td>{env_var.sensitivity ?? texts.admin_surface_none()}</td>
+							<td>{env_var.optional ? texts.admin_surface_yes() : texts.admin_surface_no()}</td>
 							<td>
-								{env_var.has_default ? labels.admin_surface_yes() : labels.admin_surface_no()}
+								{env_var.has_default ? texts.admin_surface_yes() : texts.admin_surface_no()}
 							</td>
 						</tr>
 					{/each}
@@ -331,15 +331,15 @@
 	{/if}
 
 	{#if surface.events.length}
-		<h3>{labels.admin_surface_events()}</h3>
+		<h3>{texts.admin_surface_events()}</h3>
 		<div style:overflow-x="auto">
 			<table>
 				<thead>
 					<tr>
-						<th>{labels.admin_surface_method()}</th>
-						<th>{labels.admin_surface_description()}</th>
-						<th>{labels.admin_surface_channel()}</th>
-						<th>{labels.admin_surface_params()}</th>
+						<th>{texts.admin_surface_method()}</th>
+						<th>{texts.admin_surface_description()}</th>
+						<th>{texts.admin_surface_channel()}</th>
+						<th>{texts.admin_surface_params()}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -348,7 +348,7 @@
 							<td>
 								{@render expander(
 									expanded_event === event.method,
-									labels.admin_surface_event_params({ method: event.method }),
+									texts.admin_surface_event_params({ method: event.method }),
 									() => toggle_event(event.method)
 								)}
 								<code>{event.method}</code>
@@ -364,7 +364,7 @@
 										).join(', ')}
 									</code>
 								{:else}
-									<span class="text_50">{labels.admin_surface_none()}</span>
+									<span class="text_50">{texts.admin_surface_none()}</span>
 								{/if}
 							</td>
 						</tr>
@@ -382,26 +382,26 @@
 	{/if}
 
 	{#if surface.rpc_endpoints.length}
-		<h3>{labels.admin_surface_rpc_endpoints()}</h3>
+		<h3>{texts.admin_surface_rpc_endpoints()}</h3>
 		{#each surface.rpc_endpoints as endpoint (endpoint.path)}
 			<div class="row" style:gap="var(--space_sm)" style:align-items="center">
 				<code>{endpoint.path}</code>
 				<span class="chip">
-					{labels.admin_surface_method_count({ count: endpoint.methods.length })}
+					{texts.admin_surface_method_count({ count: endpoint.methods.length })}
 				</span>
 			</div>
 			{#if endpoint.methods.length === 0}
-				<p class="text_50">{labels.admin_surface_no_methods()}</p>
+				<p class="text_50">{texts.admin_surface_no_methods()}</p>
 			{:else}
 				<div style:overflow-x="auto">
 					<table>
 						<thead>
 							<tr>
-								<th>{labels.admin_surface_method()}</th>
-								<th>{labels.admin_surface_auth()}</th>
-								<th>{labels.admin_surface_side_effects()}</th>
-								<th>{labels.admin_surface_rate_limit()}</th>
-								<th>{labels.admin_surface_description()}</th>
+								<th>{texts.admin_surface_method()}</th>
+								<th>{texts.admin_surface_auth()}</th>
+								<th>{texts.admin_surface_side_effects()}</th>
+								<th>{texts.admin_surface_rate_limit()}</th>
+								<th>{texts.admin_surface_description()}</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -411,7 +411,7 @@
 									<td>
 										{@render expander(
 											expanded_rpc_method === key,
-											labels.admin_surface_method_schemas({ method: method.name }),
+											texts.admin_surface_method_schemas({ method: method.name }),
 											() => toggle_rpc_method(key)
 										)}
 										<code>{method.name}</code>
@@ -420,7 +420,7 @@
 										{@render auth_chip(method.auth)}
 									</td>
 									<td>
-										{method.side_effects ? labels.admin_surface_yes() : labels.admin_surface_no()}
+										{method.side_effects ? texts.admin_surface_yes() : texts.admin_surface_no()}
 									</td>
 									<td class="text_50">{method.rate_limit_key ?? '-'}</td>
 									<td class="text_50">{method.description}</td>
@@ -430,15 +430,15 @@
 										<td colspan="5">
 											<div class="column" style:gap="var(--space_sm)">
 												<div>
-													<strong>{labels.admin_surface_input()}</strong>
+													<strong>{texts.admin_surface_input()}</strong>
 													{#if method.input_schema}
 														<pre>{JSON.stringify(method.input_schema, null, 2)}</pre>
 													{:else}
-														<span class="text_50">{labels.admin_surface_none_void()}</span>
+														<span class="text_50">{texts.admin_surface_none_void()}</span>
 													{/if}
 												</div>
 												<div>
-													<strong>{labels.admin_surface_output()}</strong>
+													<strong>{texts.admin_surface_output()}</strong>
 													<pre>{JSON.stringify(method.output_schema, null, 2)}</pre>
 												</div>
 											</div>
@@ -454,7 +454,7 @@
 	{/if}
 
 	{#if surface.ws_endpoints.length}
-		<h3>{labels.admin_surface_ws_endpoints()}</h3>
+		<h3>{texts.admin_surface_ws_endpoints()}</h3>
 		{#each surface.ws_endpoints as endpoint (endpoint.path)}
 			<div
 				class="row"
@@ -464,7 +464,7 @@
 			>
 				<code>{endpoint.path}</code>
 				<span class="chip">
-					{labels.admin_surface_method_count({ count: endpoint.methods.length })}
+					{texts.admin_surface_method_count({ count: endpoint.methods.length })}
 				</span>
 				{#each endpoint.required_roles as role (role)}
 					<span class="chip palette_d">role:{role}</span>
@@ -474,18 +474,18 @@
 				{/each}
 			</div>
 			{#if endpoint.methods.length === 0}
-				<p class="text_50">{labels.admin_surface_no_methods()}</p>
+				<p class="text_50">{texts.admin_surface_no_methods()}</p>
 			{:else}
 				<div style:overflow-x="auto">
 					<table>
 						<thead>
 							<tr>
-								<th>{labels.admin_surface_method()}</th>
-								<th>{labels.admin_surface_kind()}</th>
-								<th>{labels.admin_surface_auth()}</th>
-								<th>{labels.admin_surface_side_effects()}</th>
-								<th>{labels.admin_surface_rate_limit()}</th>
-								<th>{labels.admin_surface_description()}</th>
+								<th>{texts.admin_surface_method()}</th>
+								<th>{texts.admin_surface_kind()}</th>
+								<th>{texts.admin_surface_auth()}</th>
+								<th>{texts.admin_surface_side_effects()}</th>
+								<th>{texts.admin_surface_rate_limit()}</th>
+								<th>{texts.admin_surface_description()}</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -495,7 +495,7 @@
 									<td>
 										{@render expander(
 											expanded_ws_method === key,
-											labels.admin_surface_method_schemas({ method: method.name }),
+											texts.admin_surface_method_schemas({ method: method.name }),
 											() => toggle_ws_method(key)
 										)}
 										<code>{method.name}</code>
@@ -509,7 +509,7 @@
 										{/if}
 									</td>
 									<td>
-										{method.side_effects ? labels.admin_surface_yes() : labels.admin_surface_no()}
+										{method.side_effects ? texts.admin_surface_yes() : texts.admin_surface_no()}
 									</td>
 									<td class="text_50">{method.rate_limit_key ?? '-'}</td>
 									<td class="text_50">{method.description}</td>
@@ -519,15 +519,15 @@
 										<td colspan="6">
 											<div class="column" style:gap="var(--space_sm)">
 												<div>
-													<strong>{labels.admin_surface_input()}</strong>
+													<strong>{texts.admin_surface_input()}</strong>
 													{#if method.input_schema}
 														<pre>{JSON.stringify(method.input_schema, null, 2)}</pre>
 													{:else}
-														<span class="text_50">{labels.admin_surface_none_void()}</span>
+														<span class="text_50">{texts.admin_surface_none_void()}</span>
 													{/if}
 												</div>
 												<div>
-													<strong>{labels.admin_surface_output()}</strong>
+													<strong>{texts.admin_surface_output()}</strong>
 													<pre>{JSON.stringify(method.output_schema, null, 2)}</pre>
 												</div>
 											</div>
@@ -543,15 +543,15 @@
 	{/if}
 
 	{#if surface.diagnostics.length}
-		<h3>{labels.admin_surface_diagnostics()}</h3>
+		<h3>{texts.admin_surface_diagnostics()}</h3>
 		<div style:overflow-x="auto">
 			<table>
 				<thead>
 					<tr>
-						<th>{labels.admin_surface_level()}</th>
-						<th>{labels.admin_surface_category()}</th>
-						<th>{labels.admin_surface_message()}</th>
-						<th>{labels.admin_surface_source()}</th>
+						<th>{texts.admin_surface_level()}</th>
+						<th>{texts.admin_surface_category()}</th>
+						<th>{texts.admin_surface_message()}</th>
+						<th>{texts.admin_surface_source()}</th>
 					</tr>
 				</thead>
 				<tbody>

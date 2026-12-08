@@ -14,7 +14,7 @@
 	import { autofocus } from '@fuzdev/fuz_ui/autofocus.svelte.ts';
 
 	import { auth_state_context, format_auth_error } from './auth_state.svelte.ts';
-	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 	import { FormState } from './form_state.svelte.ts';
 
 	const {
@@ -24,7 +24,7 @@
 		/**
 		 * Label and placeholder for the username field — set when the surface
 		 * accepts only one of username/email so the UX matches.
-		 * @default the labels' `username_or_email` (`fuz_app_labels_context`)
+		 * @default the texts' `username_or_email` (`fuz_app_texts_context`)
 		 */
 		username_label?: string;
 		/**
@@ -35,9 +35,9 @@
 	} = $props();
 
 	const auth_state = auth_state_context.get();
-	const get_labels = fuz_app_labels_context.get();
-	const labels = $derived(get_labels());
-	const username_label = $derived(username_label_prop ?? labels.username_or_email());
+	const get_texts = fuz_app_texts_context.get();
+	const texts = $derived(get_texts());
+	const username_label = $derived(username_label_prop ?? texts.username_or_email());
 	const form_state = new FormState<'username' | 'password'>();
 
 	let username = $state.raw('');
@@ -91,12 +91,12 @@
 		/>
 	</label>
 	<label>
-		<div class="title">{labels.password()}</div>
+		<div class="title">{texts.password()}</div>
 		<input
 			name="password"
 			type="password"
 			bind:value={password}
-			placeholder={labels.password()}
+			placeholder={texts.password()}
 			autocomplete="current-password"
 			readonly={auth_state.verifying}
 		/>
@@ -109,12 +109,12 @@
 			onclick={handle_login}
 			class={auth_state.verify_error ? 'palette_c' : ''}
 		>
-			{labels.log_in()}
+			{texts.log_in()}
 		</PendingButton>
 	</div>
 	{#if auth_state.verify_error}
 		<p class="color_c_50 font_size_sm mt_xs mb_0">
-			{format_auth_error(auth_state.verify_error, labels)}
+			{format_auth_error(auth_state.verify_error, texts)}
 		</p>
 	{/if}
 </form>

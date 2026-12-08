@@ -42,7 +42,7 @@
  * //     {state.remove.loading(row.id) ? 'deleting…' : 'delete'}
  * //   </button>
  * //   {#if state.remove.error(row.id)}
- * //     <p>{format_request_error(state.remove.error(row.id), labels)}</p>
+ * //     <p>{format_request_error(state.remove.error(row.id), texts)}</p>
  * //   {/if}
  * ```
  *

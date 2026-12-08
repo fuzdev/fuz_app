@@ -81,7 +81,7 @@ describe('renders_raw_error', () => {
 
 	test('passes worded errors, conditions, and the escape', () => {
 		for (const expression of [
-			'format_request_error(slot.error, labels)',
+			'format_request_error(slot.error, texts)',
 			'#if slot.error',
 			':else if slot.error',
 			'@const row_error = slot.error(id)',

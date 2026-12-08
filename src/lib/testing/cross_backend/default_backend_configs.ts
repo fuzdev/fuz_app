@@ -17,8 +17,9 @@ import '../assert_dev_env.ts';
  * (`DefaultBackendLogOptions`, `backend_log.ts`).
  *
  * - **TS** — `'memory://'` (in-memory pglet), 30s startup window, and
- *   `PUBLIC_LOG_LEVEL` set to `TS_BACKEND_LOG_LEVEL` (the spawned binary
- *   inherits `VITEST`, which would turn every `Logger` off).
+ *   `PUBLIC_LOG_LEVEL` set to `TS_BACKEND_LOG_LEVEL`, which the binary's root
+ *   applies with fuz_util's `configure_log_from_env` (fuz_util 0.85 and later;
+ *   earlier, the `Logger` reads it itself).
  * - **Rust** — a caller-supplied `postgres://` URL, the database the harness
  *   provisioned for it (`open_test_database`: a `pglet_server` of its own, or a
  *   PostgreSQL database under `FUZ_TEST_POSTGRES_URL`) — the binary connects
@@ -332,9 +333,12 @@ export interface MakeDefaultTsBackendConfigOptions extends DefaultBackendLogOpti
 /**
  * The `PUBLIC_LOG_LEVEL` a TS-family backend gets — `'warn'`, so its errors
  * and warnings reach its output without a line per request. Set through the
- * env, not a `Logger` level in `start_testing_server`, because fuz_util reads
- * it as the default level of every `Logger` the binary builds, the app's own
- * included. Override it with `extra_env`.
+ * env, not a `Logger` level in `start_testing_server`, because the binary's
+ * root passes its env to fuz_util's `configure_log_from_env` (fuz_util 0.85
+ * and later; earlier, the `Logger` reads it itself), which makes it the
+ * default level of every `Logger` the binary builds, the app's own included.
+ * A root that doesn't call it logs at fuz_util's unconfigured default.
+ * Override it with `extra_env`.
  */
 export const TS_BACKEND_LOG_LEVEL = 'warn';
 
@@ -382,9 +386,7 @@ export const make_default_ts_backend_config = (
 			// which boots only with the opt-in
 			FUZ_ALLOW_ORIGIN_WILDCARDS: 'true',
 			FUZ_BOOTSTRAP_TOKEN_PATH: paths.bootstrap_token_path,
-			// the spawned binary inherits `VITEST`, under which fuz_util's default
-			// log level is `'off'` — every `Logger` the binary builds would stay
-			// silent, and a backend's error logs would never reach its log file
+			// the binary's root reads it with `configure_log_from_env`
 			PUBLIC_LOG_LEVEL: TS_BACKEND_LOG_LEVEL,
 			...daemon_token_dir_entry(daemon_token_dir_env, bootstrap),
 			...extra_env

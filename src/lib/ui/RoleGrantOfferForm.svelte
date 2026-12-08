@@ -6,10 +6,10 @@
 	 * offer (typically filtered by admin-grant-path — `RoleSpec.grant_paths`
 	 * includes `'admin'`), an optional scope — `scope_kind` and `scope_id`
 	 * together, or neither for a global offer — and an optional `on_created`
-	 * callback for post-submit UX. A refusal reads in the labels' language:
+	 * callback for post-submit UX. A refusal reads in the texts' language:
 	 * the reasons a grantor can act on (self-target, role-not-grantable,
 	 * not-authorized, a scoped builtin role, actor mismatches) as their own
-	 * labels, any other failure as `format_request_error` words it.
+	 * texts, any other failure as `format_request_error` words it.
 	 *
 	 * @module
 	 */
@@ -22,7 +22,7 @@
 		type RoleGrantOfferScope
 	} from './role_grant_offers_state.svelte.ts';
 	import { FormState } from './form_state.svelte.ts';
-	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 	import {
 		format_request_error,
 		type RequestError,
@@ -65,8 +65,8 @@
 	} & RoleGrantOfferScope = $props();
 
 	const role_grant_offers = role_grant_offers_state_context.get();
-	const get_labels = fuz_app_labels_context.get();
-	const labels = $derived(get_labels());
+	const get_texts = fuz_app_texts_context.get();
+	const texts = $derived(get_texts());
 	const form_state = new FormState<'role' | 'message'>();
 
 	let role: string | undefined = $state.raw();
@@ -79,16 +79,16 @@
 
 	// the refusals a grantor can act on, in their own words
 	const reasons: RequestErrorReasons = {
-		[ERROR_ROLE_GRANT_OFFER_SELF_TARGET]: () => labels.role_grant_offer_self_target(),
-		[ERROR_ROLE_GRANT_OFFER_ROLE_NOT_GRANTABLE]: () => labels.role_grant_offer_role_not_grantable(),
-		[ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED]: () => labels.role_grant_offer_not_authorized(),
-		[ERROR_ROLE_GRANT_BUILTIN_SCOPED]: () => labels.role_grant_builtin_scoped(),
+		[ERROR_ROLE_GRANT_OFFER_SELF_TARGET]: () => texts.role_grant_offer_self_target(),
+		[ERROR_ROLE_GRANT_OFFER_ROLE_NOT_GRANTABLE]: () => texts.role_grant_offer_role_not_grantable(),
+		[ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED]: () => texts.role_grant_offer_not_authorized(),
+		[ERROR_ROLE_GRANT_BUILTIN_SCOPED]: () => texts.role_grant_builtin_scoped(),
 		[ERROR_ROLE_GRANT_OFFER_ACTOR_ACCOUNT_MISMATCH]: () =>
-			labels.role_grant_offer_actor_account_mismatch(),
-		[ERROR_ROLE_GRANT_OFFER_ACTOR_MISMATCH]: () => labels.role_grant_offer_actor_mismatch()
+			texts.role_grant_offer_actor_account_mismatch(),
+		[ERROR_ROLE_GRANT_OFFER_ACTOR_MISMATCH]: () => texts.role_grant_offer_actor_mismatch()
 	};
 
-	const error_message = $derived(local_error && format_request_error(local_error, labels, reasons));
+	const error_message = $derived(local_error && format_request_error(local_error, texts, reasons));
 
 	const handle_submit = async (): Promise<void> => {
 		// while submitting the textarea is `readonly` and the button `aria-disabled` —
@@ -126,7 +126,7 @@
 	{@attach form_state.form()}
 >
 	<label>
-		<div class="title">{labels.role()}</div>
+		<div class="title">{texts.role()}</div>
 		<!-- a select has no `readonly`, but disabling it can't drop focus: the only
 			submit is the button, which has focus when the select disables -->
 		<select
@@ -142,12 +142,12 @@
 	</label>
 
 	<label>
-		<div class="title">{labels.offer_message()}</div>
+		<div class="title">{texts.offer_message()}</div>
 		<textarea
 			name="message"
 			bind:value={message}
 			maxlength={ROLE_GRANT_OFFER_MESSAGE_LENGTH_MAX}
-			placeholder={labels.offer_message_placeholder()}
+			placeholder={texts.offer_message_placeholder()}
 			readonly={submitting}></textarea>
 	</label>
 
@@ -158,7 +158,7 @@
 			aria-disabled={submitting}
 			onclick={handle_submit}
 		>
-			{labels.send_offer()}
+			{texts.send_offer()}
 		</PendingButton>
 	</div>
 

@@ -429,7 +429,10 @@ install_logged_error_gate();
 
 It counts every `Logger.prototype.error` call, whatever the logger's level —
 the silent loggers `create_test_app` and the stubs use included — and every
-`console.error`. A test that provokes an error declares it:
+`console.error`. Under fuz_util 0.85 no `Logger` quiets itself in a test run, so a consumer
+adds its own setup entry calling `configure_log_level('off')`, as fuz_app's
+`src/test/log_off.ts` does; the gate still counts what a silenced logger
+logs. A test that provokes an error declares it:
 
 ```ts
 test('a refused audit write fails the delete', async () => {
@@ -1171,8 +1174,8 @@ The backend configs come from `make_default_rust_backend_config` /
 which own the env baseline: a loopback IPv4 `HOST`
 (`DEFAULT_TEST_BACKEND_HOST` — `localhost` can resolve to `::1`), the port,
 the cookie keys, the allowed origins, the bootstrap token path, a TS
-backend's `PUBLIC_LOG_LEVEL` (`'warn'`: it inherits `VITEST`, under which
-every fuz_util `Logger` is off), and — given
+backend's `PUBLIC_LOG_LEVEL` (`'warn'`, which your binary's root applies
+with fuz_util's `configure_log_from_env`), and — given
 `daemon_token_dir_env`, the env var your binary reads its daemon-token
 directory from — the directory `spawn_backend` reads the token from.
 
@@ -1459,7 +1462,10 @@ and on Bun (`create_bun_testing_adapter`,
 isolating the runtime axis. Each adapter pairs with the runtime-neutral
 `start_testing_server` (`testing/cross_backend/testing_server_core.ts`),
 which owns serve, daemon info and graceful shutdown, so the consumer's spawn
-entry per runtime only wires its app build. WebSocket endpoints mount through
+entry per runtime only wires its app build. The entry is a root, so it first
+calls fuz_util's `configure_log_from_env(process.env, terminals)`, which
+applies the harness's `PUBLIC_LOG_LEVEL` to every `Logger` the binary builds.
+WebSocket endpoints mount through
 `create_app_server`'s `ws_endpoints` on every runtime: `build_app` receives
 `{prepare_websocket}` and passes its result as `upgrade_websocket`:
 

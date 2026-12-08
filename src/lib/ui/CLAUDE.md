@@ -86,10 +86,10 @@ submit is in flight their fields are `readonly` and the `PendingButton` is
 default), never `disabled` — disabling the focused element drops focus to
 `<body>`. So the handler guards re-entry itself (`if (auth_state.verifying)
 return;`), since Enter and clicks still reach it. Their text comes from
-`fuz_app_labels_context` (see Labels below), and they word
+`fuz_app_texts_context` (see Texts below), and they word
 `auth_state.verify_error` through `format_auth_error`.
 
-- `LoginForm.svelte` — props `username_label` (default the labels'
+- `LoginForm.svelte` — props `username_label` (default the texts'
   `username_or_email`),
   `redirect_on_login`. Clears `auth_state.verify_error` on input.
 - `BootstrapForm.svelte` — token + username + password + confirm;
@@ -185,7 +185,7 @@ destructive actions.
   popover contains a textarea (max `ROLE_GRANT_OFFER_MESSAGE_LENGTH_MAX`).
   Each row reads its own pending state and error from the keyed `accept` /
   `decline` slots, so one row's failure never shows on another; an expired
-  or already-answered offer reads as its own label (`reasons`).
+  or already-answered offer reads as its own text (`reasons`).
   A row targeted to another of the account's actors
   (`RoleGrantOffersState.is_for_another_actor`) keeps both disabled, since
   the server refuses anyone but its target.
@@ -197,7 +197,7 @@ destructive actions.
   `scope_kind` + `scope_id` (`RoleGrantOfferScope` — together, or neither
   for a global offer; the prop types refuse one alone), `on_created?`,
   `format_role?`. Words a refusal through `format_request_error` with a
-  `reasons` map giving these their own labels:
+  `reasons` map giving these their own texts:
   `ERROR_ROLE_GRANT_OFFER_SELF_TARGET`,
   `ERROR_ROLE_GRANT_OFFER_ROLE_NOT_GRANTABLE`, `ERROR_ROLE_GRANT_OFFER_NOT_AUTHORIZED`,
   `ERROR_ROLE_GRANT_BUILTIN_SCOPED`,
@@ -253,8 +253,8 @@ destructive actions.
   anything else as `unexpected`;
   `to_request_error_from_response(response)` maps a failed REST response
   (throw it in a slot as a `ThrownRequestError`).
-  `format_request_error(error, labels, reasons?)` words it: a code in the
-  call site's `reasons` as its label, else the category's message (by
+  `format_request_error(error, texts, reasons?)` words it: a code in the
+  call site's `reasons` as its text, else the category's message (by
   JSON-RPC code name, or the one the status answers; names sharing a status
   share a wording, but for the client-made `queue_overflow`), then the code
   when it is more specific
@@ -485,23 +485,23 @@ format_scope, global_label)` helper — `global_label = null` renders no
   `format_scope?: FormatScope` prop — same shape as the context, prop
   wins when supplied.
 
-## Labels
+## Texts
 
-`fuz_app_labels.ts` — `FuzAppLabels`, `FUZ_APP_LABELS_EN`,
-`fuz_app_labels_context` (`() => FuzAppLabels`, English when unset, so not
-required like the RPC contexts), and `split_label`, a copy of fuz_ui's
-until fuz_app's fuz_ui pin has it, for a label whose values render as
-markup. `format_auth_error(error, labels)` (the auth kinds, then
+`fuz_app_texts.ts` — `FuzAppTexts`, `FUZ_APP_TEXTS_EN`,
+`fuz_app_texts_context` (`() => FuzAppTexts`, English when unset, so not
+required like the RPC contexts). A text whose values render as markup is
+split with fuz_ui's `split_text`, or rendered with its `SplitText`.
+`format_auth_error(error, texts)` (the auth kinds, then
 `format_request_error`) sits beside `AuthError` in `auth_state.svelte.ts`. An
 app in another language sets the context once at its root, with a getter
-reading its locale, beside fuz_ui's `fuz_ui_labels_context`. Every key is
-required, so a new label is a type error in each translating app. Every
-label is a function, of nothing or of one object of named values (`count`
+reading its locale, beside fuz_ui's `fuz_ui_texts_context`. Every key is
+required, so a new text is a type error in each translating app. Every
+text is a function, of nothing or of one object of named values (`count`
 for a plural), so compiled messages satisfy the type as they are;
 `relative_time` is the one formatter, which `RoleGrantOfferInbox` feeds to
 `offer_expires({time})`. Naming rules (a field's title bare, `_placeholder`
 for its placeholder; a variant suffixed by what it adds where a bare form
-exists; a server refusal's label is its error code; a failure category's is
+exists; a server refusal's text is its error code; a failure category's is
 its JSON-RPC code name prefixed `request_`; a count shown while more pages
 exist suffixed `_at_least`; keys disjoint from fuz_ui's) are in the module
 TSDoc.
@@ -516,9 +516,9 @@ through `relative_time`), and every failed request any component shows
 (`format_request_error`). Data stays as it is (role names, usernames, ids,
 audit event types, a surface's auth kinds, `other` included, and schemas);
 the audit log's metadata column words its summaries through the
-`admin_audit_*` labels (`format_audit_metadata`), keeping a setting's old
+`admin_audit_*` texts (`format_audit_metadata`), keeping a setting's old
 and new values, a deleted row's table and key, and an unknown event's JSON
-as data. A label
+as data. A text
 whose value renders as markup (`admin_logged_in_as_account`'s bold
 username) is called with a marker in the value's place and split around it.
 
@@ -611,7 +611,7 @@ username) is called with a marker in the value's place and split around it.
     list's oldest row is still inside the window.
   - `format_value(value)` — table-cell stringifier (NULL / undefined /
     JSON / primitive).
-  - `format_audit_metadata(event_type, metadata, labels)` — event-type-
-    specific metadata summary, worded through the `admin_audit_*` labels
+  - `format_audit_metadata(event_type, metadata, texts)` — event-type-
+    specific metadata summary, worded through the `admin_audit_*` texts
     (bespoke cases for the common event types, JSON-stringified fallback
     for the rest).

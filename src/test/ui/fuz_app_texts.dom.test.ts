@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * The labels context reaches the components that read it — their own text
+ * The texts context reaches the components that read it — their own text
  * and the failures they word — and a switch of the locale its getter reads
- * swaps their labels in place.
+ * swaps their texts in place.
  *
  * @module
  */
@@ -12,10 +12,10 @@ import { describe, test, assert, vi } from 'vitest';
 import { flushSync, type Component } from 'svelte';
 
 import {
-	FUZ_APP_LABELS_EN,
-	fuz_app_labels_context,
-	type FuzAppLabels
-} from '#lib/ui/fuz_app_labels.ts';
+	FUZ_APP_TEXTS_EN,
+	fuz_app_texts_context,
+	type FuzAppTexts
+} from '#lib/ui/fuz_app_texts.ts';
 import {
 	app_settings_rpc_context,
 	type AppSettingsRpc
@@ -38,7 +38,7 @@ import {
 } from '#lib/ui/admin_invites_state.svelte.ts';
 import { audit_log_rpc_context, type AuditLogRpc } from '#lib/ui/audit_log_state.svelte.ts';
 import AdminSurface from '#lib/ui/AdminSurface.svelte';
-import LabelsHarness from './LabelsHarness.svelte';
+import TextsHarness from './TextsHarness.svelte';
 import ContextHarness from './ContextHarness.svelte';
 import { settle, use_dom_mounts } from './dom_test_helpers.ts';
 
@@ -47,14 +47,14 @@ vi.mock('svelte', async () =>
 	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('.')
 );
 
-/** Labels that name their key and values, so a test sees which label rendered. */
-const LABELS_XX = Object.fromEntries(
-	Object.keys(FUZ_APP_LABELS_EN).map((key) => [
+/** Texts that name their key and values, so a test sees which text rendered. */
+const TEXTS_XX = Object.fromEntries(
+	Object.keys(FUZ_APP_TEXTS_EN).map((key) => [
 		key,
 		(params?: Record<string, unknown>) =>
 			params ? `xx:${key}:${Object.values(params).join(',')}` : `xx:${key}`
 	])
-) as unknown as FuzAppLabels;
+) as unknown as FuzAppTexts;
 
 const { mount_settled, on_cleanup } = use_dom_mounts();
 
@@ -69,8 +69,8 @@ const failing_app_settings_rpc: AppSettingsRpc = {
 
 const mount_harness = async (): Promise<HTMLElement> => {
 	const app_settings_rpc = failing_app_settings_rpc;
-	return mount_settled(LabelsHarness, {
-		labels_by_locale: { en: FUZ_APP_LABELS_EN, xx: LABELS_XX },
+	return mount_settled(TextsHarness, {
+		texts_by_locale: { en: FUZ_APP_TEXTS_EN, xx: TEXTS_XX },
 		app_settings_rpc
 	});
 };
@@ -82,7 +82,7 @@ const switch_locale = (target: HTMLElement): void => {
 	flushSync();
 };
 
-describe('fuz_app_labels_context', () => {
+describe('fuz_app_texts_context', () => {
 	test("Datatable's empty state and a worded failure read the context, and swap in place", async () => {
 		const target = await mount_harness();
 		const empty = target.querySelector('.datatable-empty');
@@ -100,15 +100,15 @@ describe('fuz_app_labels_context', () => {
 	});
 });
 
-/** Mount `component` under `labels`, with whatever else `setup` sets. */
-const mount_with_labels = async (
+/** Mount `component` under `texts`, with whatever else `setup` sets. */
+const mount_with_texts = async (
 	component: Component<any>,
-	labels: FuzAppLabels,
+	texts: FuzAppTexts,
 	setup: () => void = () => {}
 ): Promise<HTMLElement> => {
 	return mount_settled(ContextHarness, {
 		setup: () => {
-			fuz_app_labels_context.set(() => labels);
+			fuz_app_texts_context.set(() => texts);
 			setup();
 		},
 		component
@@ -124,19 +124,15 @@ const set_admin_settings_contexts = (): void => {
 };
 
 describe('admin components', () => {
-	test("AdminSettings' headings and account line read the labels, the username kept bold", async () => {
-		const en = await mount_with_labels(
-			AdminSettings,
-			FUZ_APP_LABELS_EN,
-			set_admin_settings_contexts
-		);
+	test("AdminSettings' headings and account line read the texts, the username kept bold", async () => {
+		const en = await mount_with_texts(AdminSettings, FUZ_APP_TEXTS_EN, set_admin_settings_contexts);
 		assert.strictEqual(en.querySelector('h1')?.textContent, 'Settings');
 		const en_line = en.querySelector('section > p');
 		assert.ok(en_line);
 		assert.strictEqual(en_line.textContent.trim(), 'Logged in as ada.');
 		assert.strictEqual(en_line.querySelector('strong')?.textContent, 'ada');
 
-		const xx = await mount_with_labels(AdminSettings, LABELS_XX, set_admin_settings_contexts);
+		const xx = await mount_with_texts(AdminSettings, TEXTS_XX, set_admin_settings_contexts);
 		assert.strictEqual(xx.querySelector('h1')?.textContent, 'xx:admin_settings');
 		assert.deepEqual(
 			Array.from(xx.querySelectorAll('h2')).map((h) => h.textContent),
@@ -148,7 +144,7 @@ describe('admin components', () => {
 		assert.strictEqual(xx_line.querySelector('strong')?.textContent, 'ada');
 	});
 
-	test("AdminSurface words its load failure, and SurfaceExplorer's chrome reads the labels", async () => {
+	test("AdminSurface words its load failure, and SurfaceExplorer's chrome reads the texts", async () => {
 		const surface: AppSurface = {
 			middleware: [],
 			routes: [
@@ -187,7 +183,7 @@ describe('admin components', () => {
 		);
 		on_cleanup(() => vi.unstubAllGlobals());
 
-		const target = await mount_with_labels(AdminSurface, LABELS_XX);
+		const target = await mount_with_texts(AdminSurface, TEXTS_XX);
 		assert.strictEqual(target.querySelector('h1')?.textContent, 'xx:admin_surface');
 		assert.include(target.textContent, 'xx:error_with_code:xx:request_forbidden,admin_required');
 		assert.notInclude(target.textContent, 'server prose');
@@ -292,13 +288,13 @@ const to_chips = (target: HTMLElement): Array<string> =>
 	Array.from(target.querySelectorAll('.chip')).map((c) => c.textContent.trim());
 
 describe('admin components with data', () => {
-	test("AdminSessions' heading, count, column headers, and times read the labels", async () => {
-		const en = await mount_with_labels(AdminSessions, FUZ_APP_LABELS_EN, set_admin_rpcs);
+	test("AdminSessions' heading, count, column headers, and times read the texts", async () => {
+		const en = await mount_with_texts(AdminSessions, FUZ_APP_TEXTS_EN, set_admin_rpcs);
 		assert.strictEqual(en.querySelector('h1')?.textContent, 'Active Sessions');
 		assert.include(to_chips(en), '1 active');
 		assert.deepEqual(to_headers(en), ['user', 'session', 'created', 'expires', '']);
 
-		const xx = await mount_with_labels(AdminSessions, LABELS_XX, set_admin_rpcs);
+		const xx = await mount_with_texts(AdminSessions, TEXTS_XX, set_admin_rpcs);
 		assert.strictEqual(xx.querySelector('h1')?.textContent, 'xx:admin_active_sessions');
 		assert.include(to_chips(xx), 'xx:active_session_count:1');
 		assert.deepEqual(to_headers(xx), [
@@ -312,8 +308,8 @@ describe('admin components with data', () => {
 		assert.include(xx.textContent, 'xx:admin_revoke_sessions');
 	});
 
-	test("AdminOverview's panel headings and count words read the labels", async () => {
-		const en = await mount_with_labels(AdminOverview, FUZ_APP_LABELS_EN, set_admin_rpcs);
+	test("AdminOverview's panel headings and count words read the texts", async () => {
+		const en = await mount_with_texts(AdminOverview, FUZ_APP_TEXTS_EN, set_admin_rpcs);
 		const en_headings = Array.from(en.querySelectorAll('h3')).map((h) => h.textContent);
 		assert.deepEqual(en_headings, [
 			'Accounts',
@@ -331,7 +327,7 @@ describe('admin components with data', () => {
 			'account'
 		);
 
-		const xx = await mount_with_labels(AdminOverview, LABELS_XX, set_admin_rpcs);
+		const xx = await mount_with_texts(AdminOverview, TEXTS_XX, set_admin_rpcs);
 		const xx_headings = Array.from(xx.querySelectorAll('h3')).map((h) => h.textContent);
 		assert.deepEqual(xx_headings, [
 			'xx:admin_accounts',
@@ -353,9 +349,9 @@ describe('admin components with data', () => {
 		assert.include(xx.textContent, 'xx:admin_newest_session:');
 	});
 
-	test("AdminOverview's sentence labels read whole, their spacing kept and the names bold", async () => {
+	test("AdminOverview's sentences read whole, their spacing kept and the names bold", async () => {
 		const UPDATED_AT = CREATED_AT;
-		const en = await mount_with_labels(AdminOverview, FUZ_APP_LABELS_EN, () => {
+		const en = await mount_with_texts(AdminOverview, FUZ_APP_TEXTS_EN, () => {
 			set_admin_rpcs();
 			auth_state_context.set({
 				account: { username: 'ada' },
@@ -379,7 +375,7 @@ describe('admin components with data', () => {
 			text: p.textContent.replace(/\s+/g, ' ').trim(),
 			bold: p.querySelector('strong')?.textContent ?? null
 		}));
-		const time = (timestamp: string): string => FUZ_APP_LABELS_EN.relative_time({ timestamp });
+		const time = (timestamp: string): string => FUZ_APP_TEXTS_EN.relative_time({ timestamp });
 		assert.deepInclude(sentences, {
 			text: `newest session: ada ${time(CREATED_AT)}`,
 			bold: 'ada'
@@ -406,21 +402,21 @@ describe('admin components with data', () => {
 				list: async () => ({ ...(await admin_invites_rpc.list({} as any)), next_cursor: 'more' })
 			}));
 		};
-		const sessions = await mount_with_labels(AdminSessions, FUZ_APP_LABELS_EN, set_paged_rpcs);
+		const sessions = await mount_with_texts(AdminSessions, FUZ_APP_TEXTS_EN, set_paged_rpcs);
 		assert.include(to_chips(sessions), '1+ active');
-		const invites = await mount_with_labels(AdminInvites, FUZ_APP_LABELS_EN, set_paged_rpcs);
+		const invites = await mount_with_texts(AdminInvites, FUZ_APP_TEXTS_EN, set_paged_rpcs);
 		assert.include(to_chips(invites), '1+ unclaimed / 1+ total');
 	});
 
-	test("AdminInvites' counts, fields, columns, and chips read the labels", async () => {
-		const en = await mount_with_labels(AdminInvites, FUZ_APP_LABELS_EN, set_admin_rpcs);
+	test("AdminInvites' counts, fields, columns, and chips read the texts", async () => {
+		const en = await mount_with_texts(AdminInvites, FUZ_APP_TEXTS_EN, set_admin_rpcs);
 		assert.include(to_chips(en), '1 unclaimed / 1 total');
 		assert.strictEqual(
 			en.querySelector('input[type="email"]')?.getAttribute('placeholder'),
 			'email (optional)'
 		);
 
-		const xx = await mount_with_labels(AdminInvites, LABELS_XX, set_admin_rpcs);
+		const xx = await mount_with_texts(AdminInvites, TEXTS_XX, set_admin_rpcs);
 		assert.strictEqual(xx.querySelector('h1')?.textContent, 'xx:admin_invites');
 		assert.include(to_chips(xx), 'xx:admin_invite_counts:1,1');
 		assert.include(to_chips(xx), 'xx:admin_invite_unclaimed');

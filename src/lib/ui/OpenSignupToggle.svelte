@@ -12,11 +12,11 @@
 	 */
 
 	import { AppSettingsState, app_settings_rpc_context } from './app_settings_state.svelte.ts';
-	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 	import { format_request_error } from './request_error.ts';
 
-	const get_labels = fuz_app_labels_context.get();
-	const labels = $derived(get_labels());
+	const get_texts = fuz_app_texts_context.get();
+	const texts = $derived(get_texts());
 	const get_rpc = app_settings_rpc_context.get();
 	const app_settings = new AppSettingsState({ get_rpc });
 
@@ -30,7 +30,7 @@
 
 <div class="open-signup-toggle">
 	{#if app_settings.list.loading}
-		<p class="text_50">{labels.admin_loading_settings()}</p>
+		<p class="text_50">{texts.admin_loading_settings()}</p>
 	{:else if app_settings.settings}
 		<label class="row">
 			<input
@@ -41,20 +41,20 @@
 				onchange={(e) => toggle(e.currentTarget)}
 			/>
 			<div>
-				<div>{labels.admin_open_signup()}</div>
+				<div>{texts.admin_open_signup()}</div>
 				<div class="text_60 font_size_sm">
 					{#if app_settings.settings.open_signup}
-						{labels.admin_open_signup_on()}
+						{texts.admin_open_signup_on()}
 					{:else}
-						{labels.admin_open_signup_off()}
+						{texts.admin_open_signup_off()}
 					{/if}
 				</div>
 			</div>
 		</label>
 	{/if}
 	{#if app_settings.list.error}
-		<p class="color_c_50">{format_request_error(app_settings.list.error, labels)}</p>
+		<p class="color_c_50">{format_request_error(app_settings.list.error, texts)}</p>
 	{:else if app_settings.update.error}
-		<p class="color_c_50">{format_request_error(app_settings.update.error, labels)}</p>
+		<p class="color_c_50">{format_request_error(app_settings.update.error, texts)}</p>
 	{/if}
 </div>

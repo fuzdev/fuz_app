@@ -8,39 +8,42 @@
 	 * @module
 	 */
 
+	import SplitText from '@fuzdev/fuz_ui/SplitText.svelte';
+
 	import { auth_state_context } from './auth_state.svelte.ts';
 	import ConfirmButton from './ConfirmButton.svelte';
 	import OpenSignupToggle from './OpenSignupToggle.svelte';
-	import { fuz_app_labels_context, split_label } from './fuz_app_labels.ts';
+	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 
-	const get_labels = fuz_app_labels_context.get();
-	const labels = $derived(get_labels());
+	const get_texts = fuz_app_texts_context.get();
+	const texts = $derived(get_texts());
 	const auth_state = auth_state_context.get();
 </script>
 
 <section>
-	<h1>{labels.admin_settings()}</h1>
-	<h2>{labels.admin_signup()}</h2>
+	<h1>{texts.admin_settings()}</h1>
+	<h2>{texts.admin_signup()}</h2>
 	<OpenSignupToggle />
-	<h2>{labels.admin_authentication()}</h2>
+	<h2>{texts.admin_authentication()}</h2>
 	{#if auth_state.account}
+		{@const { username } = auth_state.account}
 		<p>
-			{#each split_label(labels.admin_logged_in_as_account, ['username']) as piece, i (i)}
-				{#if piece.slot}<strong>{auth_state.account.username}</strong>{:else}{piece.text}{/if}
-			{/each}
+			<SplitText text={texts.admin_logged_in_as_account} slots={['username']}>
+				{#snippet children()}<strong>{username}</strong>{/snippet}
+			</SplitText>
 		</p>
 	{:else}
-		<p>{labels.admin_logged_in_via_cookie()}</p>
+		<p>{texts.admin_logged_in_via_cookie()}</p>
 	{/if}
 	<ConfirmButton
 		onconfirm={async () => {
 			await auth_state.logout();
 		}}
-		title={labels.log_out()}
-		label={labels.log_out()}
+		title={texts.log_out()}
+		label={texts.log_out()}
 	>
 		{#snippet popover_button_content()}
-			<span class="p_md">{labels.log_out()}</span>
+			<span class="p_md">{texts.log_out()}</span>
 		{/snippet}
 	</ConfirmButton>
 </section>

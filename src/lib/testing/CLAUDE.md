@@ -1886,8 +1886,8 @@ Conventions that hold across them:
   family builders a consumer config composes: the env baseline (`HOST` bound
   to `DEFAULT_TEST_BACKEND_HOST`, `127.0.0.1`; the port under
   `port_env_var`; cookie keys; allowed origins; the bootstrap token path; the
-  TS family's `PUBLIC_LOG_LEVEL`, `TS_BACKEND_LOG_LEVEL` — the spawned binary
-  inherits `VITEST`, which turns every fuz_util `Logger` off; the Rust
+  TS family's `PUBLIC_LOG_LEVEL`, `TS_BACKEND_LOG_LEVEL` — the binary's root
+  applies it with fuz_util's `configure_log_from_env`; the Rust
   family's required `database_url`, the database the harness provisioned), the
   default paths, the
   `log` (`backend.log` under the temp root,
