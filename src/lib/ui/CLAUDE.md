@@ -254,6 +254,14 @@ destructive actions.
   `delete(key)` to dismiss an entry or `reset()` to wipe everything.
   `abort(key)` / `abort_all()` cancel without removing entries.
   `entries()` / `keys()` / `values()` iterate for cross-key views.
+- `list_pager.svelte.ts` — `ListPager<T>`, the client of a keyset-paged
+  list (`db/list_page.ts`), over one `fetch_page(cursor, signal)`. Slots:
+  `list` (the first page), `more` (each page after it). Fields: `items`,
+  `next_cursor`; derived `has_more`. Methods: `fetch` (reloads the first
+  page, dropping a page in flight and clearing its error), `fetch_more`
+  (appends the page `next_cursor` names; a no-op mid-reload), `remove`
+  (drops rows a write removed, keeping the loaded pages). A state class
+  holds one per paged list as `pages`.
 - `auth_state.svelte.ts` — `AuthState`, `auth_state_context`.
   Fields: `verifying`, `verified`, `verify_error`, `account`, `actor`
   (the caller's own `ActorSummaryJson` — surfaced directly so consumers
@@ -370,21 +378,20 @@ requires `account_id` as a `Uuid` (`{}` and a `null` id don't typecheck).
   offer of the role.
 - `admin_invites_state.svelte.ts` — `AdminInvitesState` +
   `admin_invites_rpc_context` + narrow `AdminInvitesRpc` (`list`,
-  `create`, `delete`). Slots: `list` (the first page), `more` (each
-  page after it), `create` (all AsyncSlot), `remove`
-  (`KeyedAsyncSlot<Uuid, void>` keyed by `invite_id`). Fields: `invites`,
-  `next_cursor`; derived `invite_count`, `unclaimed_count`, `has_more`.
-  Methods: `fetch`, `fetch_more`, `submit_create`, `submit_delete`. (Slot `remove`
+  `create`, `delete`). `pages` (a `ListPager` over `invite_list`),
+  `create` (AsyncSlot), `remove` (`KeyedAsyncSlot<Uuid, void>` keyed by
+  `invite_id`); derived `invite_count`, `unclaimed_count` (over the loaded
+  pages). Methods: `submit_create` (reloads the first page),
+  `submit_delete` (drops the row in place). (Slot `remove`
   instead of `delete` to avoid keyword shadowing.)
 - `admin_sessions_state.svelte.ts` — `AdminSessionsState`. **Reuses**
   `admin_accounts_rpc_context` / `AdminAccountsRpc` for the listing
   (`list_sessions` wraps `admin_session_list`) and the two revoke-all
-  mutations. Slots: `list` (AsyncSlot, the first page), `more` (each page
-  after it), `revoke_sessions` / `revoke_tokens`
-  (`KeyedAsyncSlot<Uuid, void>` keyed by `account_id`). Methods: `fetch`
-  (reloads the first page, dropping a page in flight), `fetch_more`
-  (appends the page `next_cursor` names), `submit_revoke_sessions`,
-  `submit_revoke_tokens`.
+  mutations. `pages` (a `ListPager` over `admin_session_list`),
+  `revoke_sessions` / `revoke_tokens` (`KeyedAsyncSlot<Uuid, void>` keyed
+  by `account_id`); derived `active_count` (over the loaded pages).
+  Methods: `submit_revoke_sessions` (drops the account's rows in place),
+  `submit_revoke_tokens` (no session row changes).
 - `app_settings_state.svelte.ts` — `AppSettingsState` +
   `app_settings_rpc_context` + narrow `AppSettingsRpc` (`get`,
   `update`). Slots: `list`, `update`. Field: `settings`. Single

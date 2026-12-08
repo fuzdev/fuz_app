@@ -59,12 +59,12 @@
 	);
 
 	// sessions
-	const unique_users = $derived(new Set(sessions.sessions.map((s) => s.username)).size);
+	const unique_users = $derived(new Set(sessions.pages.items.map((s) => s.username)).size);
 	// newest session by mint time — the listing is server-ordered
 	// `created_at DESC` on both spines (a documented query contract, no
 	// client re-sort), and sessions carry no activity signal (the lifetime is
 	// a hard cap set at mint; see `docs/security.md` §Session Security)
-	const most_recent = $derived(sessions.sessions[0] ?? null);
+	const most_recent = $derived(sessions.pages.items[0] ?? null);
 
 	// audit log
 	const recent_events = $derived(audit_log.events.slice(0, 8));
@@ -89,8 +89,8 @@
 	onMount(() => {
 		void Promise.all([
 			accounts.fetch(),
-			sessions.fetch(),
-			invites.fetch(),
+			sessions.pages.fetch(),
+			invites.pages.fetch(),
 			audit_log.fetch({ limit: 8 }),
 			security_log.fetch({
 				event_type: 'login',
@@ -160,17 +160,19 @@
 			<h3>Sessions</h3>
 			<a href={resolve('/admin/sessions' as any)} class="text_50 font_size_sm">view all &rarr;</a>
 		</div>
-		{#if sessions.list.loading}
+		{#if sessions.pages.list.loading}
 			<p class="text_50">loading...</p>
-		{:else if sessions.list.error}
-			<p class="color_c_50">{sessions.list.error}</p>
+		{:else if sessions.pages.list.error}
+			<p class="color_c_50">{sessions.pages.list.error}</p>
 		{:else}
 			<div class="baseline-row gap_xs">
-				<strong class="font_size_lg">{sessions.active_count}</strong>
+				<strong class="font_size_lg">
+					{sessions.active_count}{sessions.pages.has_more ? '+' : ''}
+				</strong>
 				<span class="text_50">active</span>
 			</div>
 			<div class="baseline-row gap_xs">
-				<strong class="font_size_lg">{unique_users}</strong>
+				<strong class="font_size_lg">{unique_users}{sessions.pages.has_more ? '+' : ''}</strong>
 				<span class="text_50">unique users</span>
 			</div>
 			{#if most_recent}
@@ -190,10 +192,10 @@
 			<h3>Invites</h3>
 			<a href={resolve('/admin/invites' as any)} class="text_50 font_size_sm">view all &rarr;</a>
 		</div>
-		{#if invites.list.loading}
+		{#if invites.pages.list.loading}
 			<p class="text_50">loading...</p>
-		{:else if invites.list.error}
-			<p class="color_c_50">{invites.list.error}</p>
+		{:else if invites.pages.list.error}
+			<p class="color_c_50">{invites.pages.list.error}</p>
 		{:else}
 			{#if app_settings.settings}
 				<div class="baseline-row gap_sm">
@@ -202,15 +204,17 @@
 				</div>
 			{/if}
 			<div class="baseline-row gap_xs">
-				<strong class="font_size_lg">{invites.unclaimed_count}</strong>
+				<strong class="font_size_lg">
+					{invites.unclaimed_count}{invites.pages.has_more ? '+' : ''}
+				</strong>
 				<span class="text_50">unclaimed</span>
 				<span class="text_50">/</span>
-				<span>{invites.invite_count}</span>
+				<span>{invites.invite_count}{invites.pages.has_more ? '+' : ''}</span>
 				<span class="text_50">total</span>
 			</div>
-			{#if invites.invites.length > 0}
+			{#if invites.pages.items.length > 0}
 				<ul class="compact-list">
-					{#each invites.invites.slice(0, 4) as invite (invite.id)}
+					{#each invites.pages.items.slice(0, 4) as invite (invite.id)}
 						<li>
 							<span>{invite.email || invite.username || '—'}</span>
 							{#if invite.claimed_at}
@@ -220,8 +224,10 @@
 							{/if}
 						</li>
 					{/each}
-					{#if invites.invites.length > 4}
-						<li class="text_50 font_size_sm">+{invites.invites.length - 4} more</li>
+					{#if invites.pages.items.length > 4}
+						<li class="text_50 font_size_sm">
+							+{invites.pages.items.length - 4}{invites.pages.has_more ? '+' : ''} more
+						</li>
 					{/if}
 				</ul>
 			{/if}

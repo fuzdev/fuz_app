@@ -40,7 +40,7 @@
 		}
 	};
 
-	void admin_invites.fetch();
+	void admin_invites.pages.fetch();
 
 	const columns: Array<DatatableColumn<InviteWithUsernamesJson>> = [
 		{ key: 'email', label: 'email', width: 180, format: (v) => v ?? '-' },
@@ -61,7 +61,7 @@
 	{#if admin_invites.invite_count > 0}
 		<p>
 			<span class="chip palette_a">
-				{#if admin_invites.has_more}
+				{#if admin_invites.pages.has_more}
 					{admin_invites.unclaimed_count} unclaimed / {admin_invites.invite_count} loaded
 				{:else}
 					{admin_invites.unclaimed_count} unclaimed / {admin_invites.invite_count} total
@@ -107,14 +107,14 @@
 		</PendingButton>
 	</form>
 
-	{#if admin_invites.list.error || admin_invites.create.error}
-		<p class="color_c_50">{admin_invites.list.error ?? admin_invites.create.error}</p>
+	{#if admin_invites.pages.list.error || admin_invites.create.error}
+		<p class="color_c_50">{admin_invites.pages.list.error ?? admin_invites.create.error}</p>
 	{/if}
 
-	{#if admin_invites.list.loading}
+	{#if admin_invites.pages.list.loading}
 		<p class="text_50">loading invites...</p>
 	{:else}
-		<Datatable {columns} rows={admin_invites.invites} row_key={(row) => row.id} height="400px">
+		<Datatable {columns} rows={admin_invites.pages.items} row_key={(row) => row.id} height="400px">
 			{#snippet cell(column, row)}
 				{#if column.key === 'claimed_at'}
 					{#if row.claimed_at}
@@ -159,16 +159,16 @@
 				{/if}
 			{/snippet}
 		</Datatable>
-		{#if admin_invites.has_more}
+		{#if admin_invites.pages.has_more}
 			<PendingButton
-				pending={admin_invites.more.loading}
-				onclick={() => admin_invites.fetch_more()}
+				pending={admin_invites.pages.more.loading}
+				onclick={() => admin_invites.pages.fetch_more()}
 			>
 				load more
 			</PendingButton>
 		{/if}
-		{#if admin_invites.more.error}
-			<p class="color_c_50">{admin_invites.more.error}</p>
+		{#if admin_invites.pages.more.error}
+			<p class="color_c_50">{admin_invites.pages.more.error}</p>
 		{/if}
 	{/if}
 </section>

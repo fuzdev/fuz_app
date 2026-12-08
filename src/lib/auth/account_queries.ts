@@ -26,7 +26,7 @@ import {
 	type CreateAccountInput,
 	type AdminAccountEntryJson
 } from './account_schema.ts';
-import { ADMIN_ACCOUNT_LIST_DEFAULT_LIMIT } from './admin_action_specs.ts';
+import { ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT } from './admin_action_specs.ts';
 import { ROLE_GRANT_COLUMNS } from './role_grant_queries.ts';
 import { offer_pending_predicate, role_grant_active_sql } from './role_grant_sql.ts';
 
@@ -1014,7 +1014,7 @@ interface PendingOfferRow {
 /** Options for `query_admin_account_list`. */
 export interface AdminAccountListOptions {
 	/**
-	 * Max accounts to return. Defaults to `ADMIN_ACCOUNT_LIST_DEFAULT_LIMIT`
+	 * Max accounts to return. Defaults to `ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT`
 	 * when omitted; pass `null` explicitly to disable the limit (unbounded
 	 * fetch — for trusted internal callers / scripts; the RPC schema bounds
 	 * wire callers to `[1, ADMIN_ACCOUNT_LIST_LIMIT_MAX]`).
@@ -1056,7 +1056,7 @@ export interface AdminAccountListOptions {
  *
  * @param deps - query dependencies
  * @param options - optional `{limit, offset}`. Default limit is
- *   `ADMIN_ACCOUNT_LIST_DEFAULT_LIMIT`; pass `limit: null` to disable.
+ *   `ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT`; pass `limit: null` to disable.
  * @returns admin account entries sorted by creation date (oldest first)
  */
 export const query_admin_account_list = async (
@@ -1064,7 +1064,7 @@ export const query_admin_account_list = async (
 	options?: AdminAccountListOptions
 ): Promise<Array<AdminAccountEntryJson>> => {
 	const limit =
-		options?.limit === null ? null : (options?.limit ?? ADMIN_ACCOUNT_LIST_DEFAULT_LIMIT);
+		options?.limit === null ? null : (options?.limit ?? ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT);
 	const offset = options?.offset ?? 0;
 	// Active-only by default; the admin UI's "show deleted" view passes
 	// `include_deleted` to surface tombstoned rows for reactivation.

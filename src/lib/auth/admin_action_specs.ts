@@ -43,7 +43,7 @@ import { NAME_LENGTH_MAX } from './name_schema.ts';
 import { AdminAccountEntryJson } from './account_schema.ts';
 import {
 	AdminSessionJson,
-	AUDIT_LOG_DEFAULT_LIMIT,
+	AUDIT_LOG_LIST_LIMIT_DEFAULT,
 	AuditEventTypeName,
 	AuditLogEventWithUsernamesJson,
 	AuditOutcome,
@@ -64,7 +64,7 @@ import {
 export const AUDIT_LOG_LIST_LIMIT_MAX = 200;
 
 /** Default `admin_account_list` page size. */
-export const ADMIN_ACCOUNT_LIST_DEFAULT_LIMIT = 50;
+export const ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT = 50;
 /** Max `admin_account_list` page size. */
 export const ADMIN_ACCOUNT_LIST_LIMIT_MAX = 200;
 
@@ -139,7 +139,7 @@ export const AdminAccountListInput = with_default_fn(
 		acting: ActingActor,
 		limit: page_limit(
 			ADMIN_ACCOUNT_LIST_LIMIT_MAX,
-			`Max accounts to return (default ${ADMIN_ACCOUNT_LIST_DEFAULT_LIMIT}, max ${
+			`Max accounts to return (default ${ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT}, max ${
 				ADMIN_ACCOUNT_LIST_LIMIT_MAX
 			}).`
 		),
@@ -243,7 +243,7 @@ export const AuditLogListInput = with_default_fn(
 		}),
 		limit: page_limit(
 			AUDIT_LOG_LIST_LIMIT_MAX,
-			`Max rows to return (default ${AUDIT_LOG_DEFAULT_LIMIT}, max ${AUDIT_LOG_LIST_LIMIT_MAX}).`
+			`Max rows to return (default ${AUDIT_LOG_LIST_LIMIT_DEFAULT}, max ${AUDIT_LOG_LIST_LIMIT_MAX}).`
 		),
 		offset: PageOffset,
 		since_seq: meta(SafeCount, {
@@ -270,7 +270,7 @@ export const AuditLogRoleGrantHistoryInput = with_default_fn(
 	object({
 		limit: page_limit(
 			AUDIT_LOG_LIST_LIMIT_MAX,
-			`Max rows to return (default ${AUDIT_LOG_DEFAULT_LIMIT}, max ${AUDIT_LOG_LIST_LIMIT_MAX}).`
+			`Max rows to return (default ${AUDIT_LOG_LIST_LIMIT_DEFAULT}, max ${AUDIT_LOG_LIST_LIMIT_MAX}).`
 		),
 		offset: PageOffset,
 		acting: ActingActor

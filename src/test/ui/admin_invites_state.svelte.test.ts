@@ -52,20 +52,20 @@ describe('AdminInvitesState.fetch', () => {
 			})
 		});
 		const state = new AdminInvitesState({ get_rpc: () => rpc });
-		await state.fetch();
+		await state.pages.fetch();
 
 		assert.strictEqual(state.invite_count, 2);
 		assert.strictEqual(state.unclaimed_count, 1);
-		assert.isTrue(state.list.succeeded);
+		assert.isTrue(state.pages.list.succeeded);
 	});
 
 	test('surfaces a failure on list', async () => {
 		const rpc = make_rpc({ list: vi.fn().mockRejectedValue(new Error('forbidden')) });
 		const state = new AdminInvitesState({ get_rpc: () => rpc });
-		await state.fetch();
+		await state.pages.fetch();
 
-		assert.strictEqual(state.list.error, 'forbidden');
-		assert.deepStrictEqual(state.invites, []);
+		assert.strictEqual(state.pages.list.error, 'forbidden');
+		assert.deepStrictEqual(state.pages.items, []);
 	});
 });
 
@@ -80,17 +80,17 @@ describe('AdminInvitesState.fetch_more', () => {
 		const rpc = make_rpc({ list });
 		const state = new AdminInvitesState({ get_rpc: () => rpc });
 
-		await state.fetch();
-		assert.isTrue(state.has_more);
-		await state.fetch_more();
+		await state.pages.fetch();
+		assert.isTrue(state.pages.has_more);
+		await state.pages.fetch_more();
 
 		assert.deepStrictEqual(list.mock.calls, [[], [{ cursor: CURSOR_A }]]);
 		assert.deepStrictEqual(
-			state.invites.map((i) => i.id),
+			state.pages.items.map((i) => i.id),
 			[invite_a, invite_b]
 		);
-		assert.isFalse(state.has_more);
-		await state.fetch_more();
+		assert.isFalse(state.pages.has_more);
+		await state.pages.fetch_more();
 		assert.strictEqual(list.mock.calls.length, 2, 'no page past the last');
 	});
 
@@ -104,17 +104,17 @@ describe('AdminInvitesState.fetch_more', () => {
 		const rpc = make_rpc({ list });
 		const state = new AdminInvitesState({ get_rpc: () => rpc });
 
-		await state.fetch();
-		const pending = state.fetch_more();
-		await state.fetch();
+		await state.pages.fetch();
+		const pending = state.pages.fetch_more();
+		await state.pages.fetch();
 		more.resolve({ items: [make_invite(invite_b)], next_cursor: null });
 		await pending;
 
 		assert.deepStrictEqual(
-			state.invites.map((i) => i.id),
+			state.pages.items.map((i) => i.id),
 			[invite_a]
 		);
-		assert.strictEqual(state.next_cursor, CURSOR_A);
+		assert.strictEqual(state.pages.next_cursor, CURSOR_A);
 	});
 
 	test('surfaces a failure on the more slot, keeping the loaded pages', async () => {
@@ -125,12 +125,12 @@ describe('AdminInvitesState.fetch_more', () => {
 		const rpc = make_rpc({ list });
 		const state = new AdminInvitesState({ get_rpc: () => rpc });
 
-		await state.fetch();
-		await state.fetch_more();
+		await state.pages.fetch();
+		await state.pages.fetch_more();
 
-		assert.strictEqual(state.more.error, 'rate limited');
+		assert.strictEqual(state.pages.more.error, 'rate limited');
 		assert.strictEqual(state.invite_count, 1);
-		assert.strictEqual(state.next_cursor, CURSOR_A, 'a retry asks for the same page');
+		assert.strictEqual(state.pages.next_cursor, CURSOR_A, 'a retry asks for the same page');
 	});
 });
 
@@ -169,15 +169,15 @@ describe('AdminInvitesState.submit_delete', () => {
 			.mockResolvedValueOnce({ items: [make_invite(invite_b)], next_cursor: null });
 		const rpc = make_rpc({ list });
 		const state = new AdminInvitesState({ get_rpc: () => rpc });
-		await state.fetch();
-		await state.fetch_more();
+		await state.pages.fetch();
+		await state.pages.fetch_more();
 
 		await state.submit_delete(invite_a);
 
 		assert.deepStrictEqual(vi.mocked(rpc.delete).mock.calls[0]?.[0], { invite_id: invite_a });
 		assert.isTrue(state.remove.succeeded(invite_a));
 		assert.deepStrictEqual(
-			state.invites.map((i) => i.id),
+			state.pages.items.map((i) => i.id),
 			[invite_b]
 		);
 		assert.strictEqual(list.mock.calls.length, 2, 'no reload');
@@ -190,13 +190,13 @@ describe('AdminInvitesState.submit_delete', () => {
 			.mockRejectedValueOnce(new Error('rate limited'))
 			.mockResolvedValueOnce({ items: [make_invite(invite_a)], next_cursor: CURSOR_A });
 		const state = new AdminInvitesState({ get_rpc: () => make_rpc({ list }) });
-		await state.fetch();
-		await state.fetch_more();
-		assert.strictEqual(state.more.error, 'rate limited');
+		await state.pages.fetch();
+		await state.pages.fetch_more();
+		assert.strictEqual(state.pages.more.error, 'rate limited');
 
-		await state.fetch();
+		await state.pages.fetch();
 
-		assert.isNull(state.more.error);
+		assert.isNull(state.pages.more.error);
 	});
 
 	test('a failure stays on its own row and skips the refetch', async () => {

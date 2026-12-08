@@ -19,7 +19,7 @@ import type { QueryDeps } from '../db/query_deps.ts';
 import { assert_row } from '../db/assert_row.ts';
 import { columns_sql, iso8601_timestamp_expr, qualify_columns } from '../db/sql_columns.ts';
 import {
-	AUDIT_LOG_DEFAULT_LIMIT,
+	AUDIT_LOG_LIST_LIMIT_DEFAULT,
 	builtin_audit_log_config,
 	type AuditLogConfig,
 	type AuditLogEvent,
@@ -214,7 +214,7 @@ export const query_audit_log_list = async (
 	}
 
 	const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-	const limit = options?.limit ?? AUDIT_LOG_DEFAULT_LIMIT;
+	const limit = options?.limit ?? AUDIT_LOG_LIST_LIMIT_DEFAULT;
 	const offset = options?.offset ?? 0;
 
 	return deps.db.query<AuditLogEvent>(
@@ -272,7 +272,7 @@ export const query_audit_log_list_with_usernames = async (
 	}
 
 	const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-	const limit = options?.limit ?? AUDIT_LOG_DEFAULT_LIMIT;
+	const limit = options?.limit ?? AUDIT_LOG_LIST_LIMIT_DEFAULT;
 	const offset = options?.offset ?? 0;
 
 	// Chain through `actor` when `actor_id` / `target_actor_id` is set (audit
@@ -307,7 +307,7 @@ export const query_audit_log_list_with_usernames = async (
  */
 export const query_audit_log_list_role_grant_history = async (
 	deps: QueryDeps,
-	limit = AUDIT_LOG_DEFAULT_LIMIT,
+	limit = AUDIT_LOG_LIST_LIMIT_DEFAULT,
 	offset = 0
 ): Promise<Array<RoleGrantHistoryEventJson>> => {
 	// Same actor-chained JOIN as `query_audit_log_list_with_usernames` —

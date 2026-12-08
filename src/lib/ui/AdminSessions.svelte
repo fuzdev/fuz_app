@@ -22,7 +22,7 @@
 	const get_rpc = admin_accounts_rpc_context.get();
 	const admin_sessions = new AdminSessionsState({ get_rpc });
 
-	void admin_sessions.fetch();
+	void admin_sessions.pages.fetch();
 
 	const columns: Array<DatatableColumn<AdminSessionJson>> = [
 		{ key: 'username', label: 'user', width: 120 },
@@ -38,17 +38,17 @@
 	{#if admin_sessions.active_count > 0}
 		<p>
 			<span class="chip palette_a">
-				{admin_sessions.active_count}{admin_sessions.has_more ? '+' : ''} active
+				{admin_sessions.active_count}{admin_sessions.pages.has_more ? '+' : ''} active
 			</span>
 		</p>
 	{/if}
 
-	{#if admin_sessions.list.loading}
+	{#if admin_sessions.pages.list.loading}
 		<p class="text_50">loading sessions...</p>
-	{:else if admin_sessions.list.error}
-		<p class="color_c_50">{admin_sessions.list.error}</p>
+	{:else if admin_sessions.pages.list.error}
+		<p class="color_c_50">{admin_sessions.pages.list.error}</p>
 	{:else}
-		<Datatable {columns} rows={admin_sessions.sessions} row_key={(row) => row.id} height="400px">
+		<Datatable {columns} rows={admin_sessions.pages.items} row_key={(row) => row.id} height="400px">
 			{#snippet cell(column, row)}
 				{#if column.key === 'id'}
 					<code class="font_size_sm text_50">{truncate_uuid(row.id)}</code>
@@ -90,16 +90,16 @@
 				{/if}
 			{/snippet}
 		</Datatable>
-		{#if admin_sessions.has_more}
+		{#if admin_sessions.pages.has_more}
 			<PendingButton
-				pending={admin_sessions.more.loading}
-				onclick={() => admin_sessions.fetch_more()}
+				pending={admin_sessions.pages.more.loading}
+				onclick={() => admin_sessions.pages.fetch_more()}
 			>
 				load more
 			</PendingButton>
 		{/if}
-		{#if admin_sessions.more.error}
-			<p class="color_c_50">{admin_sessions.more.error}</p>
+		{#if admin_sessions.pages.more.error}
+			<p class="color_c_50">{admin_sessions.pages.more.error}</p>
 		{/if}
 	{/if}
 </section>

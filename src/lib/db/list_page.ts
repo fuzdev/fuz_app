@@ -50,9 +50,9 @@ export const LIST_PAGE_CURSOR_VERSION = 'v1';
 
 /**
  * The kind of id a paged table keys its rows by, which fixes the cursor's id
- * grammar and the SQL type the id binds as: `'uuid'` (canonical lowercase
- * hyphenated, bound as `uuid`) or `'hash'` (64 lowercase hex digits, a
- * session's token digest, bound as `text`). Twin of the Rust
+ * grammar and the SQL type the id is cast to: `'uuid'` (canonical lowercase
+ * hyphenated, cast to `uuid`) or `'hash'` (64 lowercase hex digits, a
+ * session's token digest, compared as `text`). Twin of the Rust
  * `ListPageIdKind`.
  */
 export type ListPageIdKind = 'uuid' | 'hash';
@@ -94,7 +94,8 @@ const CURSOR_GRAMMAR: Record<ListPageIdKind, { regex: RegExp; length_max: number
 	hash: { regex: LIST_PAGE_HASH_CURSOR_REGEX, length_max: LIST_PAGE_HASH_CURSOR_LENGTH_MAX }
 };
 
-const ID_SQL_TYPE: Record<ListPageIdKind, string> = { uuid: 'uuid', hash: 'text' };
+// the cast a cursor's id, bound as text, takes in the after-predicate
+const ID_SQL_CAST: Record<ListPageIdKind, string> = { uuid: '::text::uuid', hash: '::text' };
 
 /** A position in a list: a row's `created_at` in microseconds since the epoch, and its id. */
 export interface ListPagePosition {
@@ -186,7 +187,7 @@ export const list_page_after_sql = (
 	id_kind: ListPageIdKind
 ): string => {
 	const at = `('1970-01-01T00:00:00Z'::timestamptz + $${micros_param}::bigint * interval '1 microsecond')`;
-	return `(${alias}.created_at < ${at} OR (${alias}.created_at = ${at} AND ${alias}.id < $${id_param}::${ID_SQL_TYPE[id_kind]}))`;
+	return `(${alias}.created_at < ${at} OR (${alias}.created_at = ${at} AND ${alias}.id < $${id_param}${ID_SQL_CAST[id_kind]}))`;
 };
 
 /** A row a paged query read: its `page_micros` column and its id, beside the rest. */

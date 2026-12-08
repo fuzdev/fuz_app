@@ -89,7 +89,7 @@ import {
 	query_audit_log_list_role_grant_history,
 	query_audit_log_list_with_usernames
 } from './audit_log_queries.ts';
-import { AUDIT_LOG_DEFAULT_LIMIT } from './audit_log_schema.ts';
+import { AUDIT_LOG_LIST_LIMIT_DEFAULT } from './audit_log_schema.ts';
 import {
 	InviteDuplicateError,
 	InviteIssuerNotActiveError,
@@ -349,7 +349,7 @@ export const create_admin_actions = (
 			event_type: input.event_type ?? undefined,
 			outcome: input.outcome ?? undefined,
 			account_id: input.account_id ?? undefined,
-			limit: input.limit ?? AUDIT_LOG_DEFAULT_LIMIT,
+			limit: input.limit ?? AUDIT_LOG_LIST_LIMIT_DEFAULT,
 			offset: input.offset ?? 0,
 			since_seq: input.since_seq ?? undefined
 		});
@@ -362,7 +362,7 @@ export const create_admin_actions = (
 	): Promise<AuditLogRoleGrantHistoryOutput> => {
 		const events = await query_audit_log_list_role_grant_history(
 			ctx,
-			input.limit ?? AUDIT_LOG_DEFAULT_LIMIT,
+			input.limit ?? AUDIT_LOG_LIST_LIMIT_DEFAULT,
 			input.offset ?? 0
 		);
 		return { events };
