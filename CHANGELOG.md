@@ -1,5 +1,63 @@
 # @fuzdev/fuz_app
 
+## 0.197.0
+
+### Minor Changes
+
+- feat: page the admin invite and session lists by keyset cursor ([96516ca](https://github.com/fuzdev/fuz_app/commit/96516ca))
+  
+  - breaking: `invite_list` takes `{acting?, limit?, cursor?}` and answers `{items, next_cursor}`, newest first with the id breaking ties, in place of `{invites}`. `limit` defaults to `INVITE_LIST_LIMIT_DEFAULT` (50), at most `INVITE_LIST_LIMIT_MAX` (200); `cursor` is the previous page's `next_cursor`, absent or `null` for the first page. It returned every invite: a caller that wants them all walks `next_cursor` until it's `null`
+  - breaking: `admin_session_list` takes `{acting?, limit?, cursor?}` and answers `{items, next_cursor}` over the live sessions, in place of `{sessions}`, with `ADMIN_SESSION_LIST_LIMIT_DEFAULT` (50) and `ADMIN_SESSION_LIST_LIMIT_MAX` (200). It returned the newest 200: a caller that wants them all walks `next_cursor`
+  - breaking: `query_invite_list_all_with_usernames(deps, limit, after)` and `query_session_list_all_active(deps, limit, after)` take the page size and the position to read after (`ListPagePosition | null`) and return a `ListPage`; the session query's `limit` default is gone
+  - a malformed `cursor`, or one over the other list's id kind, is refused with `invalid_params` and the new declared reason `ERROR_CURSOR_INVALID` (`cursor_invalid`); an out-of-range `limit` carries `limit_invalid`, as on the other paged reads
+  - `ListPager<T>` (`ui/list_pager.svelte.ts`) is the client of a keyset-paged list: `items`, `next_cursor`, `has_more`, the `list` and `more` slots, `fetch()` (the first page, dropping a page in flight), `fetch_more()`, and `remove()` for rows a write removed
+  - breaking: `AdminInvitesState` and `AdminSessionsState` hold their list as `pages`, a `ListPager`: `state.fetch()`, `state.list`, and `state.invites` / `state.sessions` become `state.pages.fetch()`, `state.pages.list`, and `state.pages.items`. `AdminInvites` and `AdminSessions` offer "load more"; deleting an invite or revoking an account's sessions drops their rows and keeps the loaded pages, and a token revoke no longer reloads the sessions. `AdminOverview`'s session and invite counts read the first page, `N+` while more pages exist, and `AdminInvites` says `N+ total` there
+  - breaking: `ADMIN_ACCOUNT_LIST_DEFAULT_LIMIT` is renamed `ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT`, and `AUDIT_LOG_DEFAULT_LIMIT` `AUDIT_LOG_LIST_LIMIT_DEFAULT`, beside the `*_LIMIT_MAX` consts
+  - `SPINE_LIST_PAGING` declares both `cursor`; `admin_session_list`'s `cursor` declares `id_access: {kind: 'admin', gate: 'role'}` (its id is a session digest, which the id-access census reads as an id field), and the Rust spine declares the same
+  - `generate_valid_value` (`testing/schema_generators.ts`) generates a well-formed list cursor for a cursor field
+- feat: `BaseServerEnv` refuses a blank `DATABASE_URL` or `FUZ_BOOTSTRAP_TOKEN_PATH` ([0b0a0f7](https://github.com/fuzdev/fuz_app/commit/0b0a0f7))
+  
+  - a whitespace-only `DATABASE_URL` is refused, as an empty one was
+  - breaking: a blank (empty or whitespace) `FUZ_BOOTSTRAP_TOKEN_PATH` is refused rather than read as the path `''`; a deploy with `FUZ_BOOTSTRAP_TOKEN_PATH=` deletes the line for no bootstrap. The Rust spine's `BaseServerEnv` refuses both the same way
+  - breaking: a blank `HOST` reads as unset (`localhost`), as on the Rust spine; it reached `listen` as `''`, every interface. A deploy relying on `HOST=` to bind every interface sets `HOST=0.0.0.0`
+  - blank means empty or only Unicode `White_Space`, the set the Rust spine's `trim` strips (`env_value_is_blank`, `EnvNonBlankString` in `env/env_schemas.ts`)
+- feat: the keyset list-page shape and the list-paging census ([3cf9b0c](https://github.com/fuzdev/fuz_app/commit/3cf9b0c))
+  
+  - `db/list_page.ts`: the `{limit?, cursor?}` → `{items, next_cursor}` page shape (`list_page_output`), the server-minted `v1.<micros>.<id>` cursor (`encode_list_page_cursor`, `parse_list_page_cursor`), and the SQL a paged query builds from (`list_page_micros_sql`, `list_page_order_sql`, `list_page_after_sql`, `to_list_page`), newest first with the id breaking ties. The cursor's id is the table's id kind (`ListPageIdKind`): a UUID (`ListPageCursor`) or a 64-hex digest (`ListPageHashCursor`), each refusing the other's. Twin of the Rust `fuz_db::list_page`
+  - `testing/cross_backend/list_paging_census.ts`: every `*_list` method a backend mounts is named in a paging table with its shape (`cursor`, `offset`, `natural_key`, `capped`, `unbounded`, `bounded`) and, but for `cursor`, a reason; `SPINE_LIST_PAGING` is the spine's, inherited by consumers. A backend runs it with `assert_list_paging_census(methods, {table})` (or the pure `check_list_paging_census`) over its mounted method names; `describe_spine_cross_suites` doesn't run it. Twin of `fuz_testing::list_paging_census`
+- fix: order the orphan-fact sweep against a cell write naming a candidate ([e81c0b9](https://github.com/fuzdev/fuz_app/commit/e81c0b9))
+  
+  - breaking: `query_orphan_facts_select_for_delete` is replaced by `query_orphan_facts_delete(deps, older_than)`, which locks, rechecks, and deletes in the caller's transaction and returns the deleted rows in hash order. A select followed by per-row `query_delete_fact` let a cell write admit a ref to a fact the sweep then deleted (or one it was deleting), leaving a live ref to a missing fact. The sweep takes its candidates `FOR UPDATE SKIP LOCKED` (a fact being admitted is skipped), then its holders' accounts `FOR KEY SHARE` (so it waits out a purge rather than meeting its cascade), then rechecks in a fresh statement
+  - cell ref admission (`require_new_refs_held`, `require_new_refs_held_by_actor`) locks each new ref's `fact` row `FOR KEY SHARE` before it reads possession, so a write racing a sweep either keeps the fact or is refused `cell_ref_not_held`; a global admin takes the lock too, still unchecked for possession. `query_fact_lock_key_share` is the lock
+  - breaking: the `@fuzdev/pglet-wasm` peer range is `>=0.3.0`, the first that runs `SKIP LOCKED`
+- feat: `role_grant_live_sql` and `role_grant_audit_metadata`, and every role-grant audit row names its scope's kind ([d9d63f1](https://github.com/fuzdev/fuz_app/commit/d9d63f1))
+  
+  - `role_grant_live_sql(grant, actor, account)` (`auth/role_grant_sql.ts`): an active grant held by a live actor of a live account; the spine's live-holder queries use it, as on the Rust spine
+  - `role_grant_audit_metadata(grant, extra)` (`auth/audit_log_schema.ts`) builds a `role_grant_create` or `role_grant_revoke` row's metadata; every spine site emits through it, as on the Rust spine
+  - breaking: `role_grant_create` and `role_grant_revoke` rows always carry `scope_kind` and `scope_id` (both `null` for a global grant); `role_grant_revoke`'s metadata schema declares `scope_kind`. A consumer asserting a row's exact metadata adds the field
+  - `query_role_grant_find_active_role_for_actor` also returns `scope_kind`, as the Rust twin does, typed `ActiveRoleGrantForActor`
+- fix: the role snapshot reconfirm always names its actor, and a db-admin row delete is attributed to it ([78e57ef](https://github.com/fuzdev/fuz_app/commit/78e57ef))
+  
+  - breaking: `query_role_grant_lock_active(deps, ids, self_actor_id)` (`auth/role_grant_queries.ts`) takes `self_actor_id: Uuid`, no longer `Uuid | null`: every reconfirm runs for an acting actor, as on the Rust spine
+  - the `db_admin_row_delete` audit row now carries the acting actor (`actor_id`) the route's role gate admitted, beside its account, as on the Rust spine; it claimed none
+- feat: align a few spine edges with the Rust twin ([87f1f12](https://github.com/fuzdev/fuz_app/commit/87f1f12))
+  
+  - breaking: `query_update_account_password(deps, id, password_hash, expected_hash)` drops its `updated_by` argument and leaves `account.updated_by` alone, as the Rust spine does — a password change is account-grain and names no editor
+  - the audit retention delete locks each batch `FOR UPDATE` in `created_at` order before deleting it, so two sweepers on one database wait on each other rather than deadlock
+  - the orphan-fact sample breaks `created_at` ties on `hash`
+  - `WS_CLOSE_CONNECTION_UNREGISTERED_REASON` is shared with the Rust spine, which now closes a live connection removed without a close with the same 1011
+  - breaking: `validate_server_env(env, home)` takes the process's `HOME` and expands a leading `~` in `FUZ_BOOTSTRAP_TOKEN_PATH`, as the Rust spine does (`~/.app/token` was read literally, a path under the working directory); `expand_tilde(path, home)` is exported from `server/env.ts`, the twin of `fuz_sys::expand_tilde`
+
+### Patch Changes
+
+- test: the spine cross suites gain two cases a backend must answer: a `peer/ping` reply echoing another nonce is refused `peer_ping_nonce_mismatch`, and `self_service_role_set` on a registered role outside the eligible list is 403 `role_not_self_service_eligible` ([932c9fc](https://github.com/fuzdev/fuz_app/commit/932c9fc))
+- fix: stable list orders, and the census tables' one reason rule ([77e528a](https://github.com/fuzdev/fuz_app/commit/77e528a))
+  
+  - `query_cell_list`, `query_cell_list_by_kind`, `query_role_grant_offer_list`, `query_role_grant_offer_history_for_account`, the cell grant lists, `query_session_list_for_account`, and the account's token list order on `id` after their timestamp, so a page boundary between equal timestamps never repeats or skips a row (the Rust spine matches)
+  - the db browser's table rows page by the primary key, qualified with the table so a bytea key orders by its bytes rather than its `<N bytes>` placeholder, and an offset never repeats or skips a row
+  - `has_reason` is exported from `testing/cross_backend/rate_limit_census.ts`, the one rule the rate, id-access, and id-seeding censuses hold their reasons to, blank by Unicode `White_Space` as on the Rust spine
+- fix: a binary WebSocket frame is heard and ignored, unanswered, as on the Rust spine (it was stringified, answering `parse_error` on Node); the cross envelope suite pins it, and `WsTransportClient` gains `send_binary` ([72768da](https://github.com/fuzdev/fuz_app/commit/72768da))
+
 ## 0.196.0
 
 ### Minor Changes
@@ -33,7 +91,7 @@
   - the re-read reads the database for any request context, a test harness's preset included (the pre-commit reconfirm skips those): a preset naming grants, an account or an actor no row backs is refused
   - new `role_revoked_refusal(ctx, revoked_grant_ids)` (`auth/request_context.ts`): the 403 `role_revoked` the reconfirm throws, for a handler's own re-read of its authority. The action dispatcher and the REST route runner record any such refusal a dispatch throws as the one `role_snapshot_refused` row, as they record the reconfirm's; a `transaction: false` route that catches the refusal of a transaction it opened, and answers otherwise, now records none
   - breaking: `query_offer_grantor_context` is renamed `query_actor_authority_context` (its parameter `actor_id`): it reads any actor's current authority, the review verbs' caller's as well as an offer's grantor's
-- refactor: a proposal apply reads its author's authority through `query_actor_authority_context` ([de7a1d9](https://github.com/fuzdev/fuz_app/commit/de7a1d9))
+- a proposal apply reads its author's authority through `query_actor_authority_context` ([de7a1d9](https://github.com/fuzdev/fuz_app/commit/de7a1d9)) ([refactor](https://github.com/fuzdev/fuz_app/commit/refactor))
   
   - breaking: `load_cell_proposal_author` (`auth/cell_proposal_staging.ts`) is removed; `require_cell_proposal_author_edits` reads the author with `query_actor_authority_context` (`auth/role_grant_offer_queries.ts`), which read the same rows, as the Rust twin does
 - fix: the server judges role-grant expiry on the database's clock alone, as the Rust spine does ([3b05a90](https://github.com/fuzdev/fuz_app/commit/3b05a90))
