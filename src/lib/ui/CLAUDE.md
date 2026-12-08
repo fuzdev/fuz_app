@@ -489,8 +489,10 @@ format_scope, global_label)` helper — `global_label = null` renders no
 
 `fuz_app_labels.ts` — `FuzAppLabels`, `FUZ_APP_LABELS_EN`,
 `fuz_app_labels_context` (`() => FuzAppLabels`, English when unset, so not
-required like the RPC contexts), and `format_auth_error(error, labels)`
-(the auth kinds, then `format_request_error`). An
+required like the RPC contexts), and `split_label`, a copy of fuz_ui's
+until fuz_app's fuz_ui pin has it, for a label whose values render as
+markup. `format_auth_error(error, labels)` (the auth kinds, then
+`format_request_error`) sits beside `AuthError` in `auth_state.svelte.ts`. An
 app in another language sets the context once at its root, with a getter
 reading its locale, beside fuz_ui's `fuz_ui_labels_context`. Every key is
 required, so a new label is a type error in each translating app. Every
@@ -500,8 +502,9 @@ for a plural), so compiled messages satisfy the type as they are;
 `offer_expires({time})`. Naming rules (a field's title bare, `_placeholder`
 for its placeholder; a variant suffixed by what it adds where a bare form
 exists; a server refusal's label is its error code; a failure category's is
-its JSON-RPC code name prefixed `request_`; keys disjoint from fuz_ui's) are
-in the module TSDoc.
+its JSON-RPC code name prefixed `request_`; a count shown while more pages
+exist suffixed `_at_least`; keys disjoint from fuz_ui's) are in the module
+TSDoc.
 
 Covered: the auth forms, `LogoutButton`, `ConfirmButton`'s defaults,
 `AccountSessions`, the role-grant offer inbox, form, and history,

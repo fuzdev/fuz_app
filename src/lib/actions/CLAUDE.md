@@ -623,17 +623,11 @@ module doc holds the detail; the shape:
   commit may have landed; evicting for one that didn't only sends the members
   back to rejoin.
 - **Publish** — `publish(room_id, method, params)` sends the server's own
-  notification to every connection in the room, each seat's and each
-  watcher's once (watchers included, unlike `room_send`), with no `seq`;
-  joins and watches in flight get nothing. In one step with `evict`, so a
-  publish made after the evict call never reaches the evicted; a write
-  committed after the evicting one can still reach them if it publishes
-  before that request's evict runs, and a connection may hear a publish
-  before its own join's or watch's answer. Answers how many
-  connections took the frame (`0` for a missing room); throws on a method
-  under `ROOM_RESERVED_METHOD_PREFIX` (`room_`, the spine's own
-  notifications) or params `JSON.stringify` refuses — the Rust twin returns
-  them as `RoomPublishError`.
+  notification to every connection in the room, seats' and watchers' once,
+  with no `seq`, in one step with `evict`; answers how many connections took
+  it, and throws on a `room_`-prefixed method or unserializable params (the
+  Rust twin returns `RoomPublishError`). The module doc holds the ordering
+  window against an eviction.
 - **The verbs** — `create_room_actions` returns the `room_*` actions,
   **WS-only**: mount them on a `ws_endpoints` entry (with
   `room_notification_actions` for the surface), never an RPC endpoint.
@@ -715,9 +709,8 @@ coordinator over `Transports`. `default_send_options` can fix
 excludes `signal`, which would abort every later call. Diagnostics go to
 `environment.log`, `console_action_log` when unset, nothing with
 `log: null`; a failed send logs at `debug` when the error is a refusal
-(a code answering 4xx, the caller's to handle) and at `error` when it's
-a protocol fault (`parse_error`, `invalid_request`, `method_not_found`,
-`invalid_params`) or a server or connection failure (5xx).
+the caller handles, else at `error` (`is_refusal_code` in
+`action_dispatcher.ts` holds the rule).
 `FrontendWebsocketTransport` takes the same `log`
 (`create_frontend_rpc_client` passes its own): a connection `error`
 event, one per failed reconnect, at `debug`, an inbound frame it can't

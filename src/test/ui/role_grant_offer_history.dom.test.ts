@@ -7,18 +7,20 @@
  * @module
  */
 
-import { describe, test, assert, vi, afterEach } from 'vitest';
-import { flushSync, mount, unmount } from 'svelte';
+import { describe, test, assert, vi } from 'vitest';
 
 import {
 	RoleGrantOffersState,
+	role_grant_offers_state_context,
 	type RoleGrantOffersRpc
 } from '#lib/ui/role_grant_offers_state.svelte.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { create_stub_api } from '#lib/testing/stub_api.ts';
-import RoleGrantOfferHistoryHarness from './RoleGrantOfferHistoryHarness.svelte';
+import RoleGrantOfferHistory from '#lib/ui/RoleGrantOfferHistory.svelte';
+import ContextHarness from './ContextHarness.svelte';
 import { make_offer } from './role_grant_offer_fixtures.ts';
 import { truncate_uuid } from '#lib/ui/ui_format.ts';
+import { use_dom_mounts } from './dom_test_helpers.ts';
 
 // vitest resolves the server builds, which can't mount — load the client builds
 vi.mock('svelte', async () =>
@@ -29,18 +31,7 @@ vi.mock('svelte/reactivity', async () =>
 	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('./reactivity')
 );
 
-/** Resolve pending microtasks and macrotasks, then flush Svelte's effects. */
-const settle = async (): Promise<void> => {
-	await new Promise((resolve) => setTimeout(resolve, 0));
-	flushSync();
-};
-
-let cleanups: Array<() => void> = [];
-
-afterEach(() => {
-	for (const cleanup of cleanups.reverse()) cleanup();
-	cleanups = [];
-});
+const { mount_settled } = use_dom_mounts();
 
 const VIEWER_ID = '22222222-2222-2222-2222-222222222222' as Uuid;
 const OTHER_ID = '33333333-3333-3333-3333-333333333333' as Uuid;
@@ -61,15 +52,11 @@ const read_directions = async (current_actor_id: string | null): Promise<Array<s
 		actor_id: () => null
 	});
 	await state.fetch_history();
-	const target = document.createElement('div');
-	document.body.append(target);
-	cleanups.push(() => target.remove());
-	const component = mount(RoleGrantOfferHistoryHarness, {
-		target,
-		props: { state, current_actor_id }
+	const target = await mount_settled(ContextHarness, {
+		setup: () => role_grant_offers_state_context.set(state),
+		component: RoleGrantOfferHistory,
+		props: { current_actor_id }
 	});
-	cleanups.push(() => void unmount(component));
-	await settle();
 	const rows = Array.from(target.querySelectorAll('.datatable-row'));
 	assert.strictEqual(rows.length, OFFERS.length);
 	return rows.map((row) =>

@@ -8,12 +8,12 @@
  * @module
  */
 
-import { describe, test, assert, vi, afterEach } from 'vitest';
-import { flushSync, mount, unmount } from 'svelte';
+import { describe, test, assert, vi } from 'vitest';
 
 import type { AppSettingsRpc } from '#lib/ui/app_settings_state.svelte.ts';
 import type { AppSettingsWithUsernameJson } from '#lib/auth/app_settings_schema.ts';
 import OpenSignupToggleHarness from './OpenSignupToggleHarness.svelte';
+import { settle, use_dom_mounts } from './dom_test_helpers.ts';
 
 // vitest resolves the server builds, which can't mount — load the client builds
 vi.mock('svelte', async () =>
@@ -27,28 +27,10 @@ const settings = (open_signup: boolean): AppSettingsWithUsernameJson => ({
 	updated_by_username: null
 });
 
-/** Resolve pending microtasks and macrotasks, then flush Svelte's effects. */
-const settle = async (): Promise<void> => {
-	await new Promise((resolve) => setTimeout(resolve, 0));
-	flushSync();
-};
-
-let cleanups: Array<() => void> = [];
-
-afterEach(() => {
-	for (const cleanup of cleanups) cleanup();
-	cleanups = [];
-});
+const { mount_settled } = use_dom_mounts();
 
 const mount_toggle = async (rpc: AppSettingsRpc): Promise<HTMLInputElement> => {
-	const target = document.createElement('div');
-	document.body.append(target);
-	const component = mount(OpenSignupToggleHarness, { target, props: { rpc } });
-	cleanups.push(() => {
-		void unmount(component);
-		target.remove();
-	});
-	await settle();
+	const target = await mount_settled(OpenSignupToggleHarness, { rpc });
 	const input = target.querySelector<HTMLInputElement>('input[type="checkbox"]');
 	assert.ok(input, 'the checkbox renders once settings load');
 	return input;

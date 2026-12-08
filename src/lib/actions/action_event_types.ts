@@ -90,10 +90,11 @@ export const console_action_log: ActionLog = {
 };
 
 /**
- * Resolve the log an environment's dispatch diagnostics go to.
+ * Resolve the log diagnostics go to, from an environment or a transport's options.
  *
- * @returns the environment's `log`, `console_action_log` when it's unset, or
+ * @returns the owner's `log`, `console_action_log` when it's unset, or
  *   `null` when it's explicitly `null`
  */
-export const resolve_action_log = (environment: ActionEventEnvironment): ActionLog | null =>
-	environment.log === undefined ? console_action_log : environment.log;
+export const resolve_action_log = (
+	owner: ActionEventEnvironment | { readonly log?: ActionLog | null } | undefined
+): ActionLog | null => (owner?.log === undefined ? console_action_log : owner.log);

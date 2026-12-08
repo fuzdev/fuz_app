@@ -596,7 +596,7 @@ holding `role_grant_offer_create`, and an inbound frame for one is
 admin action's `role_grant_revoke`, and its payload omits who revoked.
 Each spec is `<method>_action_spec`, like every spec, and
 `role_grant_offer_notification_action_specs` lists them for a frontend
-registry or a codegen source row; `role_grant_offer_notification_specs` holds
+registry or a codegen source row; `role_grant_offer_notification_event_specs` holds
 them as `EventSpec`s for a consumer broadcasting them over SSE of its own.
 
 ### Account actions — self-service

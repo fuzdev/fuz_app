@@ -19,7 +19,7 @@ import type {
 	RemoteNotificationActionSpec,
 	RequestResponseActionSpec
 } from './action_spec.ts';
-import { resolve_action_log, type ActionEventEnvironment } from './action_event_types.ts';
+import type { ActionEventEnvironment } from './action_event_types.ts';
 import { create_action_event, type ActionEvent } from './action_event.ts';
 import {
 	is_send_request,
@@ -282,9 +282,8 @@ const create_remote_notification_method = (
 				signal: options?.signal,
 				queue: options?.queue
 			});
-			// Check if notification failed to send
+			// a failed send, already logged by the dispatcher at its level
 			if (send_result !== null) {
-				resolve_action_log(environment)?.error('notification send failed:', send_result.error);
 				return { ok: false, error: send_result.error };
 			}
 			return { ok: true, value: undefined };

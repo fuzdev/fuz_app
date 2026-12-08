@@ -26,7 +26,7 @@
 	import { AUDIT_LOG_LIST_LIMIT_MAX } from '../auth/admin_action_specs.ts';
 	import { format_datetime_local, count_in_window } from './ui_format.ts';
 	import ConfirmButton from './ConfirmButton.svelte';
-	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { fuz_app_labels_context, split_label } from './fuz_app_labels.ts';
 	import { format_request_error } from './request_error.ts';
 
 	const get_labels = fuz_app_labels_context.get();
@@ -194,13 +194,20 @@
 				</span>
 			</div>
 			{#if most_recent}
-				<div class="baseline-row gap_xs font_size_sm mt_sm">
-					<span class="text_50">{labels.admin_newest_session()}</span>
-					<strong>{most_recent.username}</strong>
-					<span class="text_50" title={format_datetime_local(most_recent.created_at)}>
-						{labels.relative_time({ timestamp: most_recent.created_at })}
-					</span>
-				</div>
+				<!-- a sentence label, inline so its own spacing holds -->
+				<p class="font_size_sm mt_sm mb_0">
+					{#each split_label(labels.admin_newest_session, ['username', 'time']) as piece, i (i)}
+						{#if piece.slot === 'username'}
+							<strong>{most_recent.username}</strong>
+						{:else if piece.slot === 'time'}
+							<span class="text_50" title={format_datetime_local(most_recent.created_at)}>
+								{labels.relative_time({ timestamp: most_recent.created_at })}
+							</span>
+						{:else}
+							<span class="text_50">{piece.text}</span>
+						{/if}
+					{/each}
+				</p>
 			{/if}
 		{/if}
 	</section>
@@ -380,23 +387,34 @@
 				</div>
 			{/if}
 			{#if app_settings.settings?.updated_at}
-				<div class="baseline-row gap_xs font_size_sm mt_xs">
-					<span class="text_50">{labels.admin_last_changed()}</span>
-					<span title={format_datetime_local(app_settings.settings.updated_at)}>
-						{labels.relative_time({ timestamp: app_settings.settings.updated_at })}
-					</span>
-					{#if app_settings.settings.updated_by_username}
-						<span class="text_50">{labels.admin_by()}</span>
-						<strong>{app_settings.settings.updated_by_username}</strong>
-					{/if}
-				</div>
+				<p class="font_size_sm mt_xs mb_0">
+					{#each app_settings.settings.updated_by_username
+						? split_label(labels.admin_last_changed_by, ['time', 'username'])
+						: split_label(labels.admin_last_changed, ['time'])
+					as piece, i (i)}
+						{#if piece.slot === 'time'}
+							<span title={format_datetime_local(app_settings.settings.updated_at)}>
+								{labels.relative_time({ timestamp: app_settings.settings.updated_at })}
+							</span>
+						{:else if piece.slot === 'username'}
+							<strong>{app_settings.settings.updated_by_username}</strong>
+						{:else}
+							<span class="text_50">{piece.text}</span>
+						{/if}
+					{/each}
+				</p>
 			{/if}
 		{/if}
 		{#if auth_state.account}
-			<div class="baseline-row gap_sm">
-				<span class="text_50">{labels.admin_logged_in_as()}</span>
-				<strong>{auth_state.account.username}</strong>
-			</div>
+			<p class="mb_0">
+				{#each split_label(labels.admin_logged_in_as_account, ['username']) as piece, i (i)}
+					{#if piece.slot}
+						<strong>{auth_state.account.username}</strong>
+					{:else}
+						<span class="text_50">{piece.text}</span>
+					{/if}
+				{/each}
+			</p>
 			<div class="mt_md">
 				<ConfirmButton
 					onconfirm={async () => {

@@ -36,10 +36,12 @@ import { create_context } from '@fuzdev/fuz_ui/context_helpers.ts';
 
 import { ui_fetch } from './ui_fetch.ts';
 import {
+	format_request_error,
 	to_request_error,
 	to_request_error_from_response,
 	type RequestError
 } from './request_error.ts';
+import type { FuzAppLabels } from './fuz_app_labels.ts';
 import {
 	type ActorSummaryJson,
 	is_role_grant_active,
@@ -63,7 +65,11 @@ import type {
 /**
  * Why a login, signup, or bootstrap failed, as data: the form words it in the
  * reader's language through `format_auth_error`. A `RequestError`, or one of
- * the auth refusals that read as their own words.
+ * the auth refusals that read as their own words. Unlike a call site's
+ * `RequestErrorReasons`, matched on the code alone, each refusal is matched
+ * on its status and code together, since the same code answers differently
+ * by route (a bootstrap's `401 invalid_token` is a wrong token, not a lapsed
+ * session), and is a kind of its own, so a consumer can branch on it.
  */
 export type AuthError =
 	| RequestError
@@ -92,6 +98,34 @@ export type AuthError =
 	| { kind: 'no_matching_invite' }
 	/** A signup's `409 signup_conflict`. */
 	| { kind: 'username_or_email_taken' };
+
+/**
+ * An `AuthError` in the labels' language: its auth-only kinds here, the rest
+ * as `format_request_error` words them.
+ *
+ * @param error - what failed
+ * @param labels - the wording, usually `fuz_app_labels_context`'s
+ */
+export const format_auth_error = (error: AuthError, labels: FuzAppLabels): string => {
+	switch (error.kind) {
+		case 'invalid_credentials':
+			return labels.invalid_credentials();
+		case 'invalid_bootstrap_token':
+			return labels.invalid_bootstrap_token();
+		case 'already_bootstrapped':
+			return labels.already_bootstrapped();
+		case 'token_file_missing':
+			return labels.token_file_missing();
+		case 'token_file_undeletable':
+			return labels.token_file_undeletable();
+		case 'no_matching_invite':
+			return labels.no_matching_invite();
+		case 'username_or_email_taken':
+			return labels.username_or_email_taken();
+		default:
+			return format_request_error(error, labels);
+	}
+};
 
 /** An auth refusal worded as its own `AuthError` kind, given its status and code. */
 interface AuthRefusal {

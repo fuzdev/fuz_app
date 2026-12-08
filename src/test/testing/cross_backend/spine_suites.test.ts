@@ -500,11 +500,11 @@ describe('describe_spine_cross_suites backdoor declaration', () => {
 	test('a backend missing a shared backdoor throws, naming it', () => {
 		assert.throws(
 			call(handle_declaring(['_testing_reset']), {}),
-			/must declare _testing_drain_effects/
+			/every suite needs _testing_drain_effects in/
 		);
 		assert.throws(
 			call(handle_declaring([]), {}),
-			/must declare _testing_reset, _testing_drain_effects/
+			/every suite needs _testing_reset, _testing_drain_effects in/
 		);
 	});
 
@@ -512,7 +512,7 @@ describe('describe_spine_cross_suites backdoor declaration', () => {
 		const harness = HARNESS_ONLY.filter((m) => m !== '_testing_db_invariants');
 		assert.throws(
 			call(handle_declaring(harness), {}),
-			/must declare _testing_db_invariants.*setup: \{exclude_db_invariants: \{all: '<reason>'\}\}/
+			/every suite needs _testing_db_invariants in.*setup: \{exclude_db_invariants: \{all: '<reason>'\}\}/
 		);
 		let refusal = '';
 		try {

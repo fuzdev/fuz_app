@@ -4,13 +4,7 @@ import '../assert_dev_env.ts';
  * Cross-backend suite for the `_testing_*` backdoor actions: the backend's
  * declaration of which it mounts, and the credential gate on each.
  *
- * `TESTING_BACKDOOR_METHODS` (`_testing_reset`, `_testing_drain_effects`,
- * `_testing_mint_session`, `_testing_put_fact`, `_testing_flood_notifications`,
- * `_testing_schema_snapshot`, `_testing_migration_tracker`,
- * `_testing_db_invariants`, `_testing_action_manifest`,
- * `_testing_origin_check`, `_testing_credential_read`,
- * `_testing_shorten_credential_expiry`, `_testing_room_evict`,
- * `_testing_room_publish`) are privileged test-binary actions the production
+ * `TESTING_BACKDOOR_METHODS` are privileged test-binary actions the production
  * wire never exposes — direct DB writes (full auth wipe, forged session row,
  * raw fact insert), the audit barrier, a flood of the caller's own connection,
  * introspection reads (the live schema, the `schema_version` migration tracker,

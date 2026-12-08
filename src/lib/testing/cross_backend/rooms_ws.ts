@@ -160,14 +160,14 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 	): Promise<unknown> =>
 		(await ws.wait_for(is_notification_with<P>(method, match), WAIT_MS)).params;
 
-	/** Every `method` notification received so far for `room_id`. */
-	const received = (ws: WsClient, method: string, room_id: string): Array<unknown> =>
+	/** The params of every `method` notification received so far, for `room_id` when given. */
+	const received = (ws: WsClient, method: string, room_id?: string): Array<unknown> =>
 		ws.messages
 			.filter(
 				(m): m is JsonrpcNotificationFrame<{ room_id?: string }> =>
 					(m as { method?: unknown }).method === method
 			)
-			.filter((m) => m.params.room_id === room_id)
+			.filter((m) => room_id === undefined || m.params.room_id === room_id)
 			.map((m) => m.params);
 
 	const join = (ws: WsClient, params: Record<string, unknown>): Promise<RoomJoinOutput> =>
@@ -790,12 +790,7 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 				const clients = [seated, watcher, outside, seated_elsewhere];
 				/** The published params each client has received so far. */
 				const published = (ws: WsClient): Array<unknown> =>
-					ws.messages
-						.filter(
-							(m): m is JsonrpcNotificationFrame =>
-								(m as { method?: unknown }).method === TESTING_ROOM_PUBLISHED_METHOD
-						)
-						.map((m) => m.params);
+					received(ws, TESTING_ROOM_PUBLISHED_METHOD);
 				/**
 				 * A round trip on each client: the publish queued its frames before the
 				 * backdoor answered, and a connection's frames go out in order, so once

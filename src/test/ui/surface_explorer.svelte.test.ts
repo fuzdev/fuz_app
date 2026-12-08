@@ -158,7 +158,7 @@ test('renders summary chips', () => {
 	assert.ok(body.includes('2 rpc methods'), 'should show rpc method count');
 	assert.ok(body.includes('2 ws methods'), 'should show ws method count');
 	assert.ok(body.includes('2 env'), 'should show env count');
-	assert.ok(body.includes('1 events'), 'should show event count');
+	assert.match(body, /\b1 event\b/, 'should show event count, singular');
 });
 
 test('renders auth distribution chips', () => {

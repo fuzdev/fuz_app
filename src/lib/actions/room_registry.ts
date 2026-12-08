@@ -566,6 +566,9 @@ const member_connections = (room: Room, except: MemberId | null): Set<Uuid> => {
 	return ids;
 };
 
+const to_notification_frame = (method: string, params: unknown): string =>
+	JSON.stringify({ jsonrpc: '2.0', method, params });
+
 /** The connections a member event goes to: every member's but the seat `except`'s, and every watcher's. */
 const recipients_of = (room: Room, except: MemberId | null): Set<Uuid> => {
 	const ids = member_connections(room, except);
@@ -923,14 +926,10 @@ export class RoomRegistry {
 				`room publish: the method ${JSON.stringify(method)} takes the room notifications' reserved prefix`
 			);
 		}
-		const frame = JSON.stringify({ jsonrpc: '2.0', method, params });
+		// serialized before the room lookup, so bad params throw even for a missing room
+		const frame = to_notification_frame(method, params);
 		const room = this.#rooms.get(room_id);
-		if (!room) return 0;
-		let sent = 0;
-		for (const id of recipients_of(room, null)) {
-			if (this.#connections.send_to(id, frame)) sent++;
-		}
-		return sent;
+		return room ? this.#send_frame(recipients_of(room, null), frame) : 0;
 	}
 
 	/**
@@ -1304,8 +1303,20 @@ export class RoomRegistry {
 	/** Queue one notification for each connection, never waiting. */
 	#send(ids: ReadonlySet<Uuid>, method: string, params: unknown): void {
 		if (ids.size === 0) return;
-		const frame = JSON.stringify({ jsonrpc: '2.0', method, params });
-		for (const id of ids) this.#connections.send_to(id, frame);
+		this.#send_frame(ids, to_notification_frame(method, params));
+	}
+
+	/**
+	 * Queue a serialized frame for each connection, never waiting.
+	 *
+	 * @returns how many connections took it
+	 */
+	#send_frame(ids: Iterable<Uuid>, frame: string): number {
+		let sent = 0;
+		for (const id of ids) {
+			if (this.#connections.send_to(id, frame)) sent++;
+		}
+		return sent;
 	}
 
 	/**

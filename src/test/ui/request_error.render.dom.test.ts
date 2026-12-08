@@ -9,8 +9,8 @@
  * @module
  */
 
-import { describe, test, assert, vi, afterEach } from 'vitest';
-import { flushSync, mount, unmount, type Component } from 'svelte';
+import { describe, test, assert, vi } from 'vitest';
+import type { Component } from 'svelte';
 
 import AccountSessions from '#lib/ui/AccountSessions.svelte';
 import AdminAccounts from '#lib/ui/AdminAccounts.svelte';
@@ -44,6 +44,7 @@ import {
 } from '#lib/auth/role_grant_offer_action_specs.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import ContextHarness from './ContextHarness.svelte';
+import { settle, use_dom_mounts } from './dom_test_helpers.ts';
 
 // vitest resolves the server builds, which can't mount — load the client builds
 vi.mock('svelte', async () =>
@@ -53,18 +54,7 @@ vi.mock('svelte/reactivity', async () =>
 	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('./reactivity')
 );
 
-/** Resolve pending microtasks and macrotasks, then flush Svelte's effects. */
-const settle = async (): Promise<void> => {
-	await new Promise((resolve) => setTimeout(resolve, 0));
-	flushSync();
-};
-
-let cleanups: Array<() => void> = [];
-
-afterEach(() => {
-	for (const cleanup of cleanups.reverse()) cleanup();
-	cleanups = [];
-});
+const { mount_settled } = use_dom_mounts();
 
 /** Prose the server sent, which no component may show. */
 const SERVER_PROSE = 'server prose in the server language';
@@ -93,13 +83,7 @@ const mount_with = async (
 	setup: () => void,
 	props: Record<string, unknown> = {}
 ): Promise<HTMLElement> => {
-	const target = document.createElement('div');
-	document.body.append(target);
-	cleanups.push(() => target.remove());
-	const instance = mount(ContextHarness, { target, props: { setup, component, props } });
-	cleanups.push(() => void unmount(instance));
-	await settle();
-	return target;
+	return mount_settled(ContextHarness, { setup, component, props });
 };
 
 /** Assert `target` shows `expected` and nothing it must never show. */

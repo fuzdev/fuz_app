@@ -11,8 +11,8 @@
 
 import { describe, test, assert, vi, beforeEach, afterEach } from 'vitest';
 
-import { AuthState, type AuthError } from '#lib/ui/auth_state.svelte.ts';
-import { FUZ_APP_LABELS_EN, format_auth_error } from '#lib/ui/fuz_app_labels.ts';
+import { AuthState, format_auth_error, type AuthError } from '#lib/ui/auth_state.svelte.ts';
+import { FUZ_APP_LABELS_EN } from '#lib/ui/fuz_app_labels.ts';
 import type { RoleGrantSummaryJson } from '#lib/auth/account_schema.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
@@ -58,60 +58,35 @@ const shown = (state: AuthState): string | null =>
 	state.verify_error && format_auth_error(state.verify_error, FUZ_APP_LABELS_EN);
 
 describe('format_auth_error', () => {
+	// the shared kinds are `format_request_error`'s, tested beside it; one case
+	// holds the pass-through
 	const cases: Array<[label: string, error: AuthError, expected: string]> = [
 		[
-			'an in-flight wait',
-			{ kind: 'rate_limited', retry_after: 1 },
-			'Too many attempts. Try again in a moment.'
-		],
-		[
-			'five seconds',
-			{ kind: 'rate_limited', retry_after: 5 },
-			'Too many attempts. Try again in a moment.'
-		],
-		[
-			'under a minute',
-			{ kind: 'rate_limited', retry_after: 42 },
-			'Too many attempts. Try again in 42 seconds.'
-		],
-		[
-			'a minute',
-			{ kind: 'rate_limited', retry_after: 60 },
-			'Too many attempts. Try again in 1 minute.'
-		],
-		[
-			'minutes, rounded up',
-			{ kind: 'rate_limited', retry_after: 121 },
-			'Too many attempts. Try again in 3 minutes.'
-		],
-		[
-			'an unknown wait',
-			{ kind: 'rate_limited', retry_after: null },
-			'Too many attempts. Try again later.'
-		],
-		[
-			'a response with a code',
-			{ kind: 'response', status: 401, code: 'invalid_token', message: null },
-			'You need to log in. (invalid_token)'
-		],
-		[
-			'a response with prose, shown only as its code',
+			'a shared kind, through format_request_error',
 			{ kind: 'response', status: 401, code: 'invalid_token', message: 'Wrong token.' },
 			'You need to log in. (invalid_token)'
 		],
-		[
-			'a response without',
-			{ kind: 'response', status: 503, code: null, message: null },
-			'The service is unavailable. Try again later.'
-		],
-		['no answer', { kind: 'connection', message: 'Offline' }, 'Connection failed'],
 		['a login refusal', { kind: 'invalid_credentials' }, 'Invalid credentials'],
 		[
 			'a wrong bootstrap token',
 			{ kind: 'invalid_bootstrap_token' },
 			'That bootstrap token is not valid.'
 		],
-		['a client-side failure', { kind: 'unexpected', message: 'a bug' }, 'Something went wrong.'],
+		[
+			'a closed bootstrap window',
+			{ kind: 'already_bootstrapped' },
+			FUZ_APP_LABELS_EN.already_bootstrapped()
+		],
+		[
+			'a missing token file',
+			{ kind: 'token_file_missing' },
+			FUZ_APP_LABELS_EN.token_file_missing()
+		],
+		[
+			'an undeletable token file',
+			{ kind: 'token_file_undeletable' },
+			FUZ_APP_LABELS_EN.token_file_undeletable()
+		],
 		[
 			'a signup with no invite',
 			{ kind: 'no_matching_invite' },

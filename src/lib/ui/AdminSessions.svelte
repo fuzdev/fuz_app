@@ -44,7 +44,7 @@
 		<p>
 			<span class="chip palette_a">
 				{admin_sessions.pages.has_more
-					? labels.admin_active_session_count_more({ count: admin_sessions.active_count })
+					? labels.admin_active_session_count_at_least({ count: admin_sessions.active_count })
 					: labels.active_session_count({ count: admin_sessions.active_count })}
 			</span>
 		</p>

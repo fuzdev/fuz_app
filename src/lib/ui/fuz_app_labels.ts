@@ -29,7 +29,12 @@
  * the variant is the bare key suffixed by what it adds (`response_error`,
  * `response_error_code`); a server refusal's label is its error code
  * (`role_grant_offer_self_target`), and a failure category's is its JSON-RPC
- * error code name prefixed `request_` (`request_forbidden`); a label only the
+ * error code name prefixed `request_` (`request_forbidden`); a count shown
+ * while more pages exist is suffixed `_at_least` (`admin_more_at_least`),
+ * except a bare number standing alone (`AdminOverview`'s figures), whose `+`
+ * isn't a label; a
+ * sentence with a value rendered as markup is one label, split around it with
+ * `split_label` (`admin_last_changed_by`); a label only the
  * admin components show is prefixed `admin_` (`SurfaceExplorer`'s
  * `admin_surface_`). The keys are disjoint from
  * `FuzUiLabels`', so one flat set of messages can serve both.
@@ -39,8 +44,6 @@
 
 import { create_context } from '@fuzdev/fuz_ui/context_helpers.ts';
 import { format_relative_time } from './ui_format.ts';
-import type { AuthError } from './auth_state.svelte.ts';
-import { format_request_error } from './request_error.ts';
 
 export interface FuzAppLabels {
 	// fields, shared by the auth forms
@@ -60,6 +63,8 @@ export interface FuzAppLabels {
 	passwords_do_not_match: () => string;
 	bootstrap_token: () => string;
 	bootstrap_token_placeholder: () => string;
+	/** `BootstrapForm`'s username placeholder, an example name for the first keeper. */
+	bootstrap_username_placeholder: () => string;
 
 	// buttons
 	log_in: () => string;
@@ -149,6 +154,7 @@ export interface FuzAppLabels {
 	admin_loading: () => string;
 	admin_retry: () => string;
 	admin_load_more: () => string;
+	/** `AdminRoleGrantHistory`'s column of who acted. */
 	admin_by: () => string;
 	admin_target: () => string;
 	admin_time: () => string;
@@ -184,7 +190,12 @@ export interface FuzAppLabels {
 	admin_overview_active: (params: { count: number }) => string;
 	/** Beside the count of users with a session, shown on its own. */
 	admin_overview_unique_users: (params: { count: number }) => string;
-	admin_newest_session: () => string;
+	/**
+	 * The newest session, given its account's username and when it was
+	 * created, as `relative_time` words it: each stands where its markup
+	 * renders (see `split_label`).
+	 */
+	admin_newest_session: (params: { username: string; time: string }) => string;
 	admin_public_signup: () => string;
 	admin_signup_open: () => string;
 	admin_signup_invite_only: () => string;
@@ -201,15 +212,20 @@ export interface FuzAppLabels {
 	admin_latest: (params: { time: string }) => string;
 	/** Beside the count of role grant changes, shown on its own, given the window's `hours`. */
 	admin_role_grant_changes_in_window: (params: { count: number; hours: number }) => string;
-	admin_last_changed: () => string;
-	admin_logged_in_as: () => string;
+	/**
+	 * When the settings last changed, as `relative_time` words it: `time`
+	 * stands where its markup renders (see `split_label`).
+	 */
+	admin_last_changed: (params: { time: string }) => string;
+	/** `admin_last_changed`, given who changed them too. */
+	admin_last_changed_by: (params: { time: string; username: string }) => string;
 
 	// `AdminSettings`
 	admin_settings: () => string;
 	admin_authentication: () => string;
 	/**
-	 * The logged-in account, given its `username`, which renders bold: the
-	 * component calls this with a marker in its place and splits around it.
+	 * The logged-in account (`AdminSettings`, `AdminOverview`), given its
+	 * `username`: it stands where the bold name renders (see `split_label`).
 	 */
 	admin_logged_in_as_account: (params: { username: string }) => string;
 	admin_logged_in_via_cookie: () => string;
@@ -270,7 +286,7 @@ export interface FuzAppLabels {
 	// `AdminSessions`
 	admin_active_sessions: () => string;
 	/** The count of active sessions while more pages exist, given how many are loaded. */
-	admin_active_session_count_more: (params: { count: number }) => string;
+	admin_active_session_count_at_least: (params: { count: number }) => string;
 	admin_user: () => string;
 	admin_revoke_sessions: () => string;
 	/** The revoke-sessions confirm's title, given the username. */
@@ -280,11 +296,10 @@ export interface FuzAppLabels {
 	admin_revoke_tokens_username: (params: { username: string }) => string;
 
 	// `AdminInvites`
-	/**
-	 * The unclaimed and total invite counts, each formatted, `N+` while more
-	 * pages exist.
-	 */
-	admin_invite_counts: (params: { unclaimed: string; total: string }) => string;
+	/** The unclaimed and total invite counts. */
+	admin_invite_counts: (params: { unclaimed: number; total: number }) => string;
+	/** The unclaimed and total invite counts while more pages exist, given how many are loaded. */
+	admin_invite_counts_at_least: (params: { unclaimed: number; total: number }) => string;
 	admin_invite_target: () => string;
 	admin_invite_email: () => string;
 	admin_invite_email_placeholder: () => string;
@@ -498,6 +513,7 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 	passwords_do_not_match: () => 'passwords do not match',
 	bootstrap_token: () => 'bootstrap token',
 	bootstrap_token_placeholder: () => 'paste token',
+	bootstrap_username_placeholder: () => 'admin',
 
 	log_in: () => 'log in',
 	log_out: () => 'log out',
@@ -588,14 +604,14 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 	admin_recent_activity: () => 'Recent Activity',
 	admin_security: () => 'Security',
 	admin_system: () => 'System',
-	admin_overview_accounts: () => 'accounts',
+	admin_overview_accounts: ({ count }) => plural(count, 'account', 'accounts'),
 	admin_overview_unroled: ({ count }) => `${count} unroled`,
 	admin_no_roles: () => 'no roles',
 	admin_more: ({ count }) => `+${count} more`,
 	admin_more_at_least: ({ count }) => `${count}+ more`,
 	admin_overview_active: () => 'active',
-	admin_overview_unique_users: () => 'unique users',
-	admin_newest_session: () => 'newest session:',
+	admin_overview_unique_users: ({ count }) => plural(count, 'unique user', 'unique users'),
+	admin_newest_session: ({ username, time }) => `newest session: ${username} ${time}`,
 	admin_public_signup: () => 'public signup',
 	admin_signup_open: () => 'open',
 	admin_signup_invite_only: () => 'invite-only',
@@ -603,11 +619,13 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 	admin_overview_total: () => 'total',
 	admin_no_events: () => 'no events',
 	admin_event_failed: () => 'fail',
-	admin_failed_logins_in_window: ({ hours }) => `failed logins in the last ${hours}h`,
+	admin_failed_logins_in_window: ({ count, hours }) =>
+		`${plural(count, 'failed login', 'failed logins')} in the last ${hours}h`,
 	admin_latest: ({ time }) => `latest ${time}`,
-	admin_role_grant_changes_in_window: ({ hours }) => `role_grant changes in the last ${hours}h`,
-	admin_last_changed: () => 'last changed:',
-	admin_logged_in_as: () => 'logged in as',
+	admin_role_grant_changes_in_window: ({ count, hours }) =>
+		`${plural(count, 'role_grant change', 'role_grant changes')} in the last ${hours}h`,
+	admin_last_changed: ({ time }) => `last changed: ${time}`,
+	admin_last_changed_by: ({ time, username }) => `last changed: ${time} by ${username}`,
 
 	admin_settings: () => 'Settings',
 	admin_authentication: () => 'Authentication',
@@ -639,7 +657,7 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 	admin_retract_offer: () => 'retract offer',
 	admin_none: () => 'none',
 	admin_offer_role: ({ role }) => `offer ${role}`,
-	admin_offer_role_to: ({ role, username }) => `offer '${role}' to @${username}`,
+	admin_offer_role_to: ({ role, username }) => `offer ${role} to @${username}`,
 	admin_deleted: ({ time }) => `deleted ${time}`,
 	admin_reactivate: () => 'reactivate',
 	admin_soft_delete: ({ username }) => `soft-delete @${username}`,
@@ -649,14 +667,16 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 	admin_lockout_cleared: () => 'lockout cleared',
 
 	admin_active_sessions: () => 'Active Sessions',
-	admin_active_session_count_more: ({ count }) => `${count}+ active`,
+	admin_active_session_count_at_least: ({ count }) => `${count}+ active`,
 	admin_user: () => 'user',
 	admin_revoke_sessions: () => 'revoke sessions',
-	admin_revoke_sessions_username: ({ username }) => `revoke all sessions for ${username}`,
+	admin_revoke_sessions_username: ({ username }) => `revoke all sessions for @${username}`,
 	admin_revoke_tokens: () => 'revoke tokens',
-	admin_revoke_tokens_username: ({ username }) => `revoke all tokens for ${username}`,
+	admin_revoke_tokens_username: ({ username }) => `revoke all tokens for @${username}`,
 
 	admin_invite_counts: ({ unclaimed, total }) => `${unclaimed} unclaimed / ${total} total`,
+	admin_invite_counts_at_least: ({ unclaimed, total }) =>
+		`${unclaimed}+ unclaimed / ${total}+ total`,
 	admin_invite_target: () => 'Invite Target',
 	admin_invite_email: () => 'email',
 	admin_invite_email_placeholder: () => 'email (optional)',
@@ -713,19 +733,21 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 	admin_surface_intro: () => 'API routes, middleware, schemas, environment, and events.',
 	admin_loading_surface: () => 'loading surface...',
 
-	admin_surface_route_count: ({ count }) => `${count} routes`,
+	admin_surface_route_count: ({ count }) => `${count} ${plural(count, 'route', 'routes')}`,
 	admin_surface_public_count: ({ count }) => `${count} public`,
 	admin_surface_authenticated_count: ({ count }) => `${count} authenticated`,
 	admin_surface_role_count: ({ count }) => `${count} role`,
 	admin_surface_credential_count: ({ count }) => `${count} credential-gated`,
 	admin_surface_keeper_count: ({ count }) => `${count} keeper`,
 	admin_surface_middleware_count: ({ count }) => `${count} middleware`,
-	admin_surface_rpc_method_count: ({ count }) => `${count} rpc methods`,
-	admin_surface_ws_method_count: ({ count }) => `${count} ws methods`,
+	admin_surface_rpc_method_count: ({ count }) =>
+		`${count} ${plural(count, 'rpc method', 'rpc methods')}`,
+	admin_surface_ws_method_count: ({ count }) =>
+		`${count} ${plural(count, 'ws method', 'ws methods')}`,
 	admin_surface_env_count: ({ count }) => `${count} env`,
-	admin_surface_event_count: ({ count }) => `${count} events`,
+	admin_surface_event_count: ({ count }) => `${count} ${plural(count, 'event', 'events')}`,
 	admin_surface_warning_count: ({ count }) => `${count} ${plural(count, 'warning', 'warnings')}`,
-	admin_surface_method_count: ({ count }) => `${count} methods`,
+	admin_surface_method_count: ({ count }) => `${count} ${plural(count, 'method', 'methods')}`,
 	admin_surface_routes: () => 'Routes',
 	admin_surface_auth_filter: () => 'auth filter',
 	admin_surface_auth_all: () => 'all',
@@ -810,33 +832,51 @@ const get_labels_en = (): FuzAppLabels => FUZ_APP_LABELS_EN;
  * while rendering, so a getter that reads reactive state (the app's locale)
  * swaps every label in place when that state changes. Unset, it returns
  * `FUZ_APP_LABELS_EN`. fuz_ui's own components read `fuz_ui_labels_context`.
+ *
+ * @example
+ * ```ts
+ * // the app's root layout: one labels object per locale, swapped whole
+ * fuz_app_labels_context.set(() => fuz_app_labels_by_locale[locale_state.locale]);
+ * // or one object of functions that read the locale, such as compiled messages
+ * fuz_app_labels_context.set(() => fuz_app_label_messages);
+ * ```
  */
 export const fuz_app_labels_context = create_context<() => FuzAppLabels>(() => get_labels_en);
 
+/** A piece of a split label: its text, or the name of a slot a component fills with markup. */
+export type LabelPiece<T extends string = string> =
+	{ text: string; slot?: undefined } | { text?: undefined; slot: T };
+
+const LABEL_SLOT_MARK = '\u0000';
+
+// TODO @many use fuz_ui's `split_label` and `SplitLabel` once fuz_app's fuz_ui has them, and delete these
 /**
- * An `AuthError` in the labels' language: its auth-only kinds here, the rest
- * as `format_request_error` words them.
+ * Splits a label around values a component renders as markup of its own (a
+ * name in bold, a time with its tooltip): calls `label` with a marker in
+ * each slot's place, so the pieces come back in the order the label's
+ * language puts them. A slot the label's text leaves out, or whose marker it
+ * alters, is missing from the pieces; a slot it repeats comes back each time.
  *
- * @param error - what failed
- * @param labels - the wording, usually `fuz_app_labels_context`'s
+ * @param label - a label whose values are the slots, such as `admin_last_changed_by`
+ * @param slots - the slot names, the label's value names
+ * @returns the text between the slots, and each slot by name, in order
  */
-export const format_auth_error = (error: AuthError, labels: FuzAppLabels): string => {
-	switch (error.kind) {
-		case 'invalid_credentials':
-			return labels.invalid_credentials();
-		case 'invalid_bootstrap_token':
-			return labels.invalid_bootstrap_token();
-		case 'already_bootstrapped':
-			return labels.already_bootstrapped();
-		case 'token_file_missing':
-			return labels.token_file_missing();
-		case 'token_file_undeletable':
-			return labels.token_file_undeletable();
-		case 'no_matching_invite':
-			return labels.no_matching_invite();
-		case 'username_or_email_taken':
-			return labels.username_or_email_taken();
-		default:
-			return format_request_error(error, labels);
+export const split_label = <T extends string>(
+	label: (params: Record<T, string>) => string,
+	slots: ReadonlyArray<T>
+): Array<LabelPiece<T>> => {
+	const params = {} as Record<T, string>;
+	for (const slot of slots) params[slot] = LABEL_SLOT_MARK + slot + LABEL_SLOT_MARK;
+	const parts = label(params).split(LABEL_SLOT_MARK);
+	const pieces: Array<LabelPiece<T>> = [];
+	for (let i = 0; i < parts.length; i++) {
+		const part = parts[i]!;
+		// the marks pair up, so the odd parts are the slot names between them
+		if (i % 2 === 1) {
+			if ((slots as ReadonlyArray<string>).includes(part)) pieces.push({ slot: part as T });
+		} else if (part) {
+			pieces.push({ text: part });
+		}
 	}
+	return pieces;
 };

@@ -20,8 +20,8 @@
 
 	import { USERNAME_LENGTH_MAX, USERNAME_LENGTH_MIN, Username } from '../primitive_schemas.ts';
 	import { PASSWORD_LENGTH_MIN } from '../auth/password.ts';
-	import { auth_state_context } from './auth_state.svelte.ts';
-	import { format_auth_error, fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { auth_state_context, format_auth_error } from './auth_state.svelte.ts';
+	import { fuz_app_labels_context } from './fuz_app_labels.ts';
 	import { FormState } from './form_state.svelte.ts';
 
 	const {
@@ -102,7 +102,7 @@
 			name="username"
 			type="text"
 			bind:value={username}
-			placeholder="admin"
+			placeholder={labels.bootstrap_username_placeholder()}
 			autocomplete="username"
 			readonly={auth_state.verifying}
 		/>

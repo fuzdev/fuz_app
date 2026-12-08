@@ -1771,39 +1771,57 @@ const validate_spine_cross_suites_options = (
 			}
 		}
 	}
-	const missing = SPINE_SUITES_REQUIRED_BACKDOORS.filter((m) => !declared.includes(m));
-	if (missing.length > 0) {
-		throw new Error(
-			`describe_spine_cross_suites: capabilities.testing_backdoors must declare ${missing.join(', ')} ` +
-				'— every suite resets through _testing_reset and reads audit rows behind _testing_drain_effects'
-		);
-	}
+	require_declared(
+		declared,
+		SPINE_SUITES_REQUIRED_BACKDOORS,
+		'every suite',
+		'it resets through _testing_reset and reads audit rows behind _testing_drain_effects'
+	);
 	if (
 		!declared.includes('_testing_db_invariants') &&
 		options.setup?.exclude_db_invariants?.[DB_INVARIANTS_EXCLUDE_ALL] === undefined
 	) {
 		throw new Error(
-			'describe_spine_cross_suites: capabilities.testing_backdoors must declare ' +
-				'_testing_db_invariants — every setup checks the database invariants through it after ' +
+			'describe_spine_cross_suites: every suite needs _testing_db_invariants in ' +
+				'capabilities.testing_backdoors — every setup checks the database invariants through it after ' +
 				`each test — or turn the check off with setup: {exclude_db_invariants: {${DB_INVARIANTS_EXCLUDE_ALL}: '<reason>'}}`
 		);
 	}
-	if (capabilities.fact_serving && !declared.includes('_testing_put_fact')) {
-		throw new Error(
-			'describe_spine_cross_suites: capabilities.fact_serving needs _testing_put_fact in ' +
-				'capabilities.testing_backdoors — the fact suites seed through it'
+	if (capabilities.fact_serving) {
+		require_declared(
+			declared,
+			['_testing_put_fact'],
+			'capabilities.fact_serving',
+			'the fact suites seed through it'
 		);
 	}
 	if (capabilities.rooms) {
-		const missing_room = ROOM_TESTING_BACKDOOR_METHODS.filter((m) => !declared.includes(m));
-		if (missing_room.length > 0) {
-			throw new Error(
-				`describe_spine_cross_suites: capabilities.rooms needs ${missing_room.join(', ')} in ` +
-					'capabilities.testing_backdoors (ROOM_TESTING_BACKDOOR_METHODS) — the rooms suite ' +
-					'evicts and publishes through them'
-			);
-		}
+		require_declared(
+			declared,
+			ROOM_TESTING_BACKDOOR_METHODS,
+			'capabilities.rooms',
+			'the rooms suite evicts and publishes through ROOM_TESTING_BACKDOOR_METHODS'
+		);
 	}
+};
+
+/**
+ * Throws naming each of `methods` that `declared` lacks.
+ *
+ * @throws Error when a method is missing, saying who needs it and why
+ */
+const require_declared = (
+	declared: ReadonlyArray<string>,
+	methods: ReadonlyArray<TestingBackdoorMethod>,
+	needed_by: string,
+	why: string
+): void => {
+	const missing = methods.filter((m) => !declared.includes(m));
+	if (missing.length === 0) return;
+	throw new Error(
+		`describe_spine_cross_suites: ${needed_by} needs ${missing.join(', ')} in ` +
+			`capabilities.testing_backdoors — ${why}`
+	);
 };
 
 /**

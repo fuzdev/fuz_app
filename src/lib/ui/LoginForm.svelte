@@ -13,8 +13,8 @@
 	import PendingButton from '@fuzdev/fuz_ui/PendingButton.svelte';
 	import { autofocus } from '@fuzdev/fuz_ui/autofocus.svelte.ts';
 
-	import { auth_state_context } from './auth_state.svelte.ts';
-	import { format_auth_error, fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { auth_state_context, format_auth_error } from './auth_state.svelte.ts';
+	import { fuz_app_labels_context } from './fuz_app_labels.ts';
 	import { FormState } from './form_state.svelte.ts';
 
 	const {

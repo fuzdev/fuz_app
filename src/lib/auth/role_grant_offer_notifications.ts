@@ -251,7 +251,7 @@ export const role_grant_offer_notification_actions: ReadonlyArray<Action> =
  * that wants them as event specs, as to broadcast them on an SSE channel of
  * its own.
  */
-export const role_grant_offer_notification_specs: Array<EventSpec> =
+export const role_grant_offer_notification_event_specs: Array<EventSpec> =
 	role_grant_offer_notification_action_specs.map((spec) => create_action_event_spec(spec));
 
 const notification_spec_by_method: ReadonlyMap<string, RemoteNotificationActionSpec> = new Map(

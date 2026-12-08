@@ -3,7 +3,7 @@
  *
  * Verifies method names round-trip through the spec, that each builder
  * produces a well-formed JSON-RPC notification envelope, that
- * `role_grant_offer_notification_specs` and
+ * `role_grant_offer_notification_event_specs` and
  * `role_grant_offer_notification_actions` contain one entry per builder, and
  * that `create_validated_notification_sender` checks what it sends under DEV
  * alone.
@@ -21,7 +21,7 @@ import {
 	ROLE_GRANT_OFFER_DECLINED_NOTIFICATION_METHOD,
 	ROLE_GRANT_OFFER_SUPERSEDE_NOTIFICATION_METHOD,
 	ROLE_GRANT_REVOKED_NOTIFICATION_METHOD,
-	role_grant_offer_notification_specs,
+	role_grant_offer_notification_event_specs,
 	role_grant_offer_notification_actions,
 	create_validated_notification_sender,
 	build_role_grant_offer_received_notification,
@@ -176,8 +176,8 @@ describe('notification spec surface', () => {
 		}
 	});
 
-	test('role_grant_offer_notification_specs mirrors every builder', () => {
-		const methods = role_grant_offer_notification_specs.map((s) => s.method);
+	test('role_grant_offer_notification_event_specs mirrors every builder', () => {
+		const methods = role_grant_offer_notification_event_specs.map((s) => s.method);
 		assert.deepStrictEqual(methods, [
 			ROLE_GRANT_OFFER_RECEIVED_NOTIFICATION_METHOD,
 			ROLE_GRANT_OFFER_RETRACTED_NOTIFICATION_METHOD,
@@ -193,7 +193,7 @@ describe('role_grant_offer_notification_actions', () => {
 	test('holds every spec, handler-less, in the order of the event specs', () => {
 		assert.deepStrictEqual(
 			role_grant_offer_notification_actions.map((a) => a.spec.method),
-			role_grant_offer_notification_specs.map((s) => s.method)
+			role_grant_offer_notification_event_specs.map((s) => s.method)
 		);
 		for (const action of role_grant_offer_notification_actions) {
 			assert.strictEqual(action.handler, undefined, action.spec.method);

@@ -41,6 +41,10 @@ export const TESTING_ACTION_AUTH = {
 	credential_types: ['daemon_token']
 } as const satisfies RouteAuth;
 
+// the room backdoors, the source of `ROOM_TESTING_BACKDOOR_METHODS` and
+// spread into `TESTING_BACKDOOR_METHODS`, so the two lists can't drift
+const room_testing_backdoor_methods = ['_testing_room_evict', '_testing_room_publish'] as const;
+
 /**
  * Every `_testing_*` backdoor the shipped cross suites know: the daemon-token
  * actions a test binary may mount for the harness to drive. The one list a
@@ -66,8 +70,7 @@ export const TESTING_BACKDOOR_METHODS = [
 	'_testing_origin_check',
 	'_testing_credential_read',
 	'_testing_shorten_credential_expiry',
-	'_testing_room_evict',
-	'_testing_room_publish'
+	...room_testing_backdoor_methods
 ] as const;
 
 /**
@@ -86,10 +89,9 @@ export type TestingBackdoorMethod = (typeof TESTING_BACKDOOR_METHODS)[number];
  * one declaring `rooms`, and what a backend without rooms filters out of the
  * full list as a group.
  */
-export const ROOM_TESTING_BACKDOOR_METHODS: ReadonlyArray<TestingBackdoorMethod> = Object.freeze([
-	'_testing_room_evict',
-	'_testing_room_publish'
-]);
+export const ROOM_TESTING_BACKDOOR_METHODS: ReadonlyArray<TestingBackdoorMethod> = Object.freeze(
+	room_testing_backdoor_methods
+);
 
 /** RPC endpoint mount path — matches the binary's `/api/rpc`. */
 export const SPINE_RPC_PATH = '/api/rpc';

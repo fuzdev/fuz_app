@@ -49,7 +49,7 @@ import {
 	type TransportSendOptions
 } from './transports.ts';
 import { PEER_PING_METHOD, peer_ping_responder } from './peer_ping.ts';
-import { console_action_log, type ActionLog } from './action_event_types.ts';
+import { resolve_action_log, type ActionLog } from './action_event_types.ts';
 
 /**
  * The WebSocket URL of `path` on the page's own origin — `ws:` for an `http:`
@@ -189,7 +189,7 @@ export class FrontendWebsocketTransport implements Transport {
 		const max_message_bytes = options?.max_message_bytes;
 		this.#max_message_bytes =
 			max_message_bytes === undefined ? DEFAULT_WS_MAX_MESSAGE_BYTES : max_message_bytes;
-		this.#log = options?.log === undefined ? console_action_log : options.log;
+		this.#log = resolve_action_log(options);
 
 		// Inbound dispatch — only server-pushed requests/notifications need
 		// routing here. Responses to requests we sent are correlated by the

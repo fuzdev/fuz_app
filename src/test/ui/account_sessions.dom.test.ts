@@ -8,8 +8,7 @@
  * @module
  */
 
-import { describe, test, assert, vi, afterEach, beforeAll, afterAll } from 'vitest';
-import { flushSync, mount, unmount } from 'svelte';
+import { describe, test, assert, vi, beforeAll, afterAll } from 'vitest';
 
 import type { AccountSessionsRpc } from '#lib/ui/account_sessions_state.svelte.ts';
 import type { AuthState } from '#lib/ui/auth_state.svelte.ts';
@@ -17,17 +16,12 @@ import AccountSessionsHarness from './AccountSessionsHarness.svelte';
 import { make_auth_session } from './session_fixtures.ts';
 import { rpc_error } from '#lib/testing/stub_api.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
+import { settle, use_dom_mounts } from './dom_test_helpers.ts';
 
 // vitest resolves the server builds, which can't mount — load the client builds
 vi.mock('svelte', async () =>
 	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('.')
 );
-
-/** Resolve pending microtasks and macrotasks, then flush Svelte's effects. */
-const settle = async (): Promise<void> => {
-	await new Promise((resolve) => setTimeout(resolve, 0));
-	flushSync();
-};
 
 // jsdom has no Web Animations, and the popover's transition calls `animate`:
 // a stub that finishes at once
@@ -49,12 +43,7 @@ afterAll(() => {
 	else delete (Element.prototype as { animate?: unknown }).animate;
 });
 
-let cleanups: Array<() => void> = [];
-
-afterEach(() => {
-	for (const cleanup of cleanups.reverse()) cleanup();
-	cleanups = [];
-});
+const { mount_settled } = use_dom_mounts();
 
 const sessions = [
 	make_auth_session({ id: 'sess-current', is_current: true }),
@@ -73,12 +62,7 @@ const mount_sessions = async (
 ): Promise<{ target: HTMLElement; logout: ReturnType<typeof vi.fn> }> => {
 	const logout = vi.fn(async () => {});
 	const auth_state = { logout } as unknown as AuthState;
-	const target = document.createElement('div');
-	document.body.append(target);
-	cleanups.push(() => target.remove());
-	const component = mount(AccountSessionsHarness, { target, props: { rpc, auth_state } });
-	cleanups.push(() => void unmount(component));
-	await settle();
+	const target = await mount_settled(AccountSessionsHarness, { rpc, auth_state });
 	return { target, logout };
 };
 

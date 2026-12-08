@@ -84,8 +84,9 @@ const PROTOCOL_FAULT_CODES: ReadonlySet<number> = new Set([
  * result: a code answering 4xx (`unauthenticated`, `forbidden`, `not_found`,
  * `conflict`, `validation_error`, `rate_limited`, `queue_overflow`,
  * `request_cancelled`, a consumer code registered with a 4xx status) other
- * than a protocol fault. A consumer code can't reuse a base code, and an
- * unregistered one answers 500, so it's never a refusal.
+ * than a protocol fault (`PROTOCOL_FAULT_CODES`). Anything else, a protocol
+ * fault or a server or connection failure (5xx), is a fault. A consumer code can't reuse a base code, and an unregistered
+ * one answers 500, so it's never a refusal.
  */
 const is_refusal_code = (code: JsonrpcErrorCode): boolean =>
 	!PROTOCOL_FAULT_CODES.has(code) && jsonrpc_error_code_to_http_status(code) < 500;
@@ -126,13 +127,10 @@ export class ActionDispatcher {
 	 * request goes to a ready transport (HTTP) instead. A notification never
 	 * queues.
 	 *
-	 * A failed send is logged at `debug` when the error is a refusal
-	 * (`is_refusal_code`: the caller's to handle from the result), at
-	 * `error` when it's a protocol fault (`parse_error`, `invalid_request`,
-	 * `method_not_found`, `invalid_params`: twin drift, version skew) or a
-	 * server or connection failure (5xx). A proxy's envelope-less 404 reads
-	 * as `not_found` and logs at `debug`; a 2xx page that isn't JSON-RPC
-	 * logs at `error`.
+	 * A failed send is logged at `debug` when the error is a refusal the
+	 * caller handles from the result (`is_refusal_code`), else at `error`. A
+	 * proxy's envelope-less 404 reads as `not_found` and logs at `debug`; a
+	 * 2xx page that isn't JSON-RPC logs at `error`.
 	 *
 	 * @returns the response envelope for requests, or `null` for successful
 	 *   notifications (`JsonrpcErrorResponse` if the notification's transport
@@ -181,16 +179,13 @@ export class ActionDispatcher {
 			const result = await transport.send(message, { signal: options?.signal, queue });
 
 			if (result && 'error' in result) {
-				// A refusal is an answer the caller handles from the result, not a
-				// fault; a protocol fault or a server or connection failure is
-				// logged as one (`is_refusal_code`).
-				const log = this.#log;
-				const label = `[peer] send ${message_type} failed:`;
-				if (is_refusal_code(result.error.code)) {
-					log?.debug(label, message.method, result.error.message);
-				} else {
-					log?.error(label, message.method, result.error.message);
-				}
+				// a refusal is an answer the caller handles from the result, not a fault
+				const level = is_refusal_code(result.error.code) ? 'debug' : 'error';
+				this.#log?.[level](
+					`[peer] send ${message_type} failed:`,
+					message.method,
+					result.error.message
+				);
 			}
 
 			return result;

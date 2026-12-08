@@ -8,8 +8,8 @@
  * @module
  */
 
-import { describe, test, assert, vi, afterEach } from 'vitest';
-import { flushSync, mount, unmount, type Component } from 'svelte';
+import { describe, test, assert, vi } from 'vitest';
+import { flushSync, type Component } from 'svelte';
 
 import {
 	FUZ_APP_LABELS_EN,
@@ -40,6 +40,7 @@ import { audit_log_rpc_context, type AuditLogRpc } from '#lib/ui/audit_log_state
 import AdminSurface from '#lib/ui/AdminSurface.svelte';
 import LabelsHarness from './LabelsHarness.svelte';
 import ContextHarness from './ContextHarness.svelte';
+import { settle, use_dom_mounts } from './dom_test_helpers.ts';
 
 // vitest resolves the server builds, which can't mount — load the client builds
 vi.mock('svelte', async () =>
@@ -55,18 +56,7 @@ const LABELS_XX = Object.fromEntries(
 	])
 ) as unknown as FuzAppLabels;
 
-/** Resolve pending microtasks and macrotasks, then flush Svelte's effects. */
-const settle = async (): Promise<void> => {
-	await new Promise((resolve) => setTimeout(resolve, 0));
-	flushSync();
-};
-
-let cleanups: Array<() => void> = [];
-
-afterEach(() => {
-	for (const cleanup of cleanups.reverse()) cleanup();
-	cleanups = [];
-});
+const { mount_settled, on_cleanup } = use_dom_mounts();
 
 const failing_app_settings_rpc: AppSettingsRpc = {
 	get: async () => {
@@ -79,16 +69,10 @@ const failing_app_settings_rpc: AppSettingsRpc = {
 
 const mount_harness = async (): Promise<HTMLElement> => {
 	const app_settings_rpc = failing_app_settings_rpc;
-	const target = document.createElement('div');
-	document.body.append(target);
-	cleanups.push(() => target.remove());
-	const component = mount(LabelsHarness, {
-		target,
-		props: { labels_by_locale: { en: FUZ_APP_LABELS_EN, xx: LABELS_XX }, app_settings_rpc }
+	return mount_settled(LabelsHarness, {
+		labels_by_locale: { en: FUZ_APP_LABELS_EN, xx: LABELS_XX },
+		app_settings_rpc
 	});
-	cleanups.push(() => void unmount(component));
-	await settle();
-	return target;
 };
 
 const switch_locale = (target: HTMLElement): void => {
@@ -122,22 +106,13 @@ const mount_with_labels = async (
 	labels: FuzAppLabels,
 	setup: () => void = () => {}
 ): Promise<HTMLElement> => {
-	const target = document.createElement('div');
-	document.body.append(target);
-	cleanups.push(() => target.remove());
-	const instance = mount(ContextHarness, {
-		target,
-		props: {
-			setup: () => {
-				fuz_app_labels_context.set(() => labels);
-				setup();
-			},
-			component
-		}
+	return mount_settled(ContextHarness, {
+		setup: () => {
+			fuz_app_labels_context.set(() => labels);
+			setup();
+		},
+		component
 	});
-	cleanups.push(() => void unmount(instance));
-	await settle();
-	return target;
 };
 
 const set_admin_settings_contexts = (): void => {
@@ -210,7 +185,7 @@ describe('admin components', () => {
 			'fetch',
 			vi.fn(async () => responses.shift())
 		);
-		cleanups.push(() => vi.unstubAllGlobals());
+		on_cleanup(() => vi.unstubAllGlobals());
 
 		const target = await mount_with_labels(AdminSurface, LABELS_XX);
 		assert.strictEqual(target.querySelector('h1')?.textContent, 'xx:admin_surface');
@@ -350,6 +325,11 @@ describe('admin components with data', () => {
 		]);
 		assert.include(en.textContent, '1 unroled');
 		assert.include(en.textContent, 'no events');
+		// a count of one reads singular beside its number
+		assert.include(
+			Array.from(en.querySelectorAll('.baseline-row span')).map((el) => el.textContent.trim()),
+			'account'
+		);
 
 		const xx = await mount_with_labels(AdminOverview, LABELS_XX, set_admin_rpcs);
 		const xx_headings = Array.from(xx.querySelectorAll('h3')).map((h) => h.textContent);
@@ -370,6 +350,66 @@ describe('admin components with data', () => {
 		assert.include(words, 'xx:admin_overview_unclaimed:1');
 		assert.include(xx.textContent, 'xx:admin_no_events');
 		assert.include(xx.textContent, 'xx:admin_failed_logins_in_window:0,24');
+		assert.include(xx.textContent, 'xx:admin_newest_session:');
+	});
+
+	test("AdminOverview's sentence labels read whole, their spacing kept and the names bold", async () => {
+		const UPDATED_AT = CREATED_AT;
+		const en = await mount_with_labels(AdminOverview, FUZ_APP_LABELS_EN, () => {
+			set_admin_rpcs();
+			auth_state_context.set({
+				account: { username: 'ada' },
+				logout: async () => {}
+			} as unknown as AuthState);
+			app_settings_rpc_context.set(() => ({
+				get: async () => ({
+					settings: {
+						open_signup: false,
+						updated_at: UPDATED_AT,
+						updated_by: null,
+						updated_by_username: 'bob'
+					}
+				}),
+				update: async () => {
+					throw new Error('unused');
+				}
+			}));
+		});
+		const sentences = Array.from(en.querySelectorAll('section p')).map((p) => ({
+			text: p.textContent.replace(/\s+/g, ' ').trim(),
+			bold: p.querySelector('strong')?.textContent ?? null
+		}));
+		const time = (timestamp: string): string => FUZ_APP_LABELS_EN.relative_time({ timestamp });
+		assert.deepInclude(sentences, {
+			text: `newest session: ada ${time(CREATED_AT)}`,
+			bold: 'ada'
+		});
+		assert.deepInclude(sentences, {
+			text: `last changed: ${time(UPDATED_AT)} by bob`,
+			bold: 'bob'
+		});
+		assert.deepInclude(sentences, { text: 'Logged in as ada.', bold: 'ada' });
+	});
+
+	test('a count while more pages exist reads as at least the loaded', async () => {
+		const set_paged_rpcs = (): void => {
+			set_admin_rpcs();
+			admin_accounts_rpc_context.set(() => ({
+				...admin_accounts_rpc,
+				list_sessions: async () => ({
+					...(await admin_accounts_rpc.list_sessions({} as any)),
+					next_cursor: 'more'
+				})
+			}));
+			admin_invites_rpc_context.set(() => ({
+				...admin_invites_rpc,
+				list: async () => ({ ...(await admin_invites_rpc.list({} as any)), next_cursor: 'more' })
+			}));
+		};
+		const sessions = await mount_with_labels(AdminSessions, FUZ_APP_LABELS_EN, set_paged_rpcs);
+		assert.include(to_chips(sessions), '1+ active');
+		const invites = await mount_with_labels(AdminInvites, FUZ_APP_LABELS_EN, set_paged_rpcs);
+		assert.include(to_chips(invites), '1+ unclaimed / 1+ total');
 	});
 
 	test("AdminInvites' counts, fields, columns, and chips read the labels", async () => {

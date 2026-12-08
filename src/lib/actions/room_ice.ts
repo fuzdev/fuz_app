@@ -222,6 +222,13 @@ const quote_entry = (entry: string): string => {
 	return quoted + '"';
 };
 
+// each URL scheme `FUZ_ICE_URLS` takes, and the kind of server it names
+const ICE_URL_SCHEMES: ReadonlyArray<readonly [prefix: string, kind: 'stun' | 'turn']> = [
+	['stun:', 'stun'],
+	['turn:', 'turn'],
+	['turns:', 'turn']
+];
+
 /** One trimmed `FUZ_ICE_URLS` entry, or why it's refused. */
 const parse_ice_url = (
 	entry: string
@@ -233,20 +240,12 @@ const parse_ice_url = (
 	if (WHITE_SPACE_OR_CONTROL.test(entry)) {
 		return { ok: false, reason: `${quoted}: has whitespace or a control character` };
 	}
-	let kind: 'stun' | 'turn';
-	let rest: string;
-	if (entry.startsWith('stun:')) {
-		kind = 'stun';
-		rest = entry.slice('stun:'.length);
-	} else if (entry.startsWith('turn:')) {
-		kind = 'turn';
-		rest = entry.slice('turn:'.length);
-	} else if (entry.startsWith('turns:')) {
-		kind = 'turn';
-		rest = entry.slice('turns:'.length);
-	} else {
+	const scheme = ICE_URL_SCHEMES.find(([prefix]) => entry.startsWith(prefix));
+	if (!scheme) {
 		return { ok: false, reason: `${quoted}: must start with stun:, turn:, or turns:` };
 	}
+	const [prefix, kind] = scheme;
+	const rest = entry.slice(prefix.length);
 	// the shape `RTCPeerConnection` validates, refused here so a URL every
 	// browser would throw on fails the boot instead of every call
 	if (/[/@#]/.test(rest)) return { ok: false, reason: `${quoted}: has a '/', '@', or '#'` };
@@ -350,10 +349,9 @@ export const parse_ice_env = (vars: IceEnvVars): Result<{ value: IceEnv }, { mes
  * @param user - the name the relay sees (a seat's member id)
  * @param now - the time, in whole Unix seconds
  * @returns the `RTCIceServer` list
- * @throws Error when `now` isn't a whole number of seconds from `0` to
- *   `10 ** 11` (about the year 5138) — a fraction (`Date.now() / 1000` unfloored) or a
- *   millisecond reading (`Date.now()`), which would mint credentials living
- *   for millennia
+ * @throws Error when `now` isn't whole Unix seconds — a fraction
+ *   (`Date.now() / 1000` unfloored) or a millisecond reading (`Date.now()`),
+ *   which would mint credentials living for millennia
  */
 export const ice_servers = (env: IceEnv, user: string, now: number): Array<IceServerJson> => {
 	if (!Number.isSafeInteger(now) || now < 0 || now > UNIX_SECONDS_MAX) {

@@ -11,18 +11,11 @@
 	import { auth_state_context } from './auth_state.svelte.ts';
 	import ConfirmButton from './ConfirmButton.svelte';
 	import OpenSignupToggle from './OpenSignupToggle.svelte';
-	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { fuz_app_labels_context, split_label } from './fuz_app_labels.ts';
 
 	const get_labels = fuz_app_labels_context.get();
 	const labels = $derived(get_labels());
 	const auth_state = auth_state_context.get();
-
-	// the username renders bold, so the sentence splits around a marker in its place
-	// TODO use fuz_ui's `split_label` once fuz_app's fuz_ui has it
-	const USERNAME_SLOT = '\u0000';
-	const logged_in_as = $derived(
-		labels.admin_logged_in_as_account({ username: USERNAME_SLOT }).split(USERNAME_SLOT)
-	);
 </script>
 
 <section>
@@ -32,7 +25,9 @@
 	<h2>{labels.admin_authentication()}</h2>
 	{#if auth_state.account}
 		<p>
-			{logged_in_as[0]}<strong>{auth_state.account.username}</strong>{logged_in_as[1]}
+			{#each split_label(labels.admin_logged_in_as_account, ['username']) as piece, i (i)}
+				{#if piece.slot}<strong>{auth_state.account.username}</strong>{:else}{piece.text}{/if}
+			{/each}
 		</p>
 	{:else}
 		<p>{labels.admin_logged_in_via_cookie()}</p>

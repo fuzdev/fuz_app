@@ -63,6 +63,7 @@ describe('TableState.fetch', () => {
 			code: 'table_not_found',
 			message: 'No such table.'
 		});
+		assert.ok(state.list.error_data);
 	});
 
 	test('a 2xx body that is not JSON is unexpected, not a failed request', async () => {
@@ -129,16 +130,6 @@ describe('TableState.fetch', () => {
 		await state.fetch('accounts');
 
 		assert.strictEqual(state.list.loading, false);
-	});
-
-	test('sets error_data on non-ok response', async () => {
-		fetch_mock.mockResolvedValueOnce(json_response({ error: 'table_not_found' }, 404));
-
-		const state = new TableState();
-		await state.fetch('nonexistent');
-
-		assert.ok(state.list.error);
-		assert.ok(state.list.error_data);
 	});
 
 	test('handles missing fields gracefully', async () => {
@@ -303,46 +294,6 @@ describe('TableState.delete_row', () => {
 			status: 409,
 			code: 'foreign_key_violation',
 			message: 'referenced by sessions'
-		});
-	});
-
-	test('sets delete_error to the status when the body has neither message nor error', async () => {
-		fetch_mock.mockResolvedValueOnce(json_response({ detail: 'something went wrong' }, 500));
-
-		const state = new TableState();
-		state.table_name = 'accounts';
-		state.primary_key = 'id';
-		state.deletable = true;
-		state.rows = [{ id: '1' }];
-
-		const result = await state.delete_row({ id: '1' });
-
-		assert.strictEqual(result, false);
-		assert.deepStrictEqual(state.delete_error, {
-			kind: 'response',
-			status: 500,
-			code: null,
-			message: null
-		});
-	});
-
-	test('sets delete_error with the error code when no message', async () => {
-		fetch_mock.mockResolvedValueOnce(json_response({ error: 'row_not_found' }, 404));
-
-		const state = new TableState();
-		state.table_name = 'accounts';
-		state.primary_key = 'id';
-		state.deletable = true;
-		state.rows = [{ id: '1' }];
-
-		const result = await state.delete_row({ id: '1' });
-
-		assert.strictEqual(result, false);
-		assert.deepStrictEqual(state.delete_error, {
-			kind: 'response',
-			status: 404,
-			code: 'row_not_found',
-			message: null
 		});
 	});
 

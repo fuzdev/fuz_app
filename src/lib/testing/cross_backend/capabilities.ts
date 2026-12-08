@@ -354,8 +354,8 @@ export interface BackendCapabilities {
 	 * (`_testing_shorten_credential_expiry`), `origin_conformance`
 	 * (`_testing_origin_check`), `ws_outbound_overflow`
 	 * (`_testing_flood_notifications`) — and requires `_testing_put_fact` of a
-	 * backend declaring `fact_serving` and `_testing_room_evict` and
-	 * `_testing_room_publish` of one declaring `rooms`. `default_cross_process_setup` requires
+	 * backend declaring `fact_serving` and `ROOM_TESTING_BACKDOOR_METHODS` of one
+	 * declaring `rooms`. `default_cross_process_setup` requires
 	 * `_testing_db_invariants`, its per-test invariant check, unless the setup
 	 * turns the check off (`exclude_db_invariants: {all: reason}`).
 	 *

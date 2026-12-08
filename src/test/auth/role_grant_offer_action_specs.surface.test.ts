@@ -36,7 +36,7 @@ import { readFileSync } from 'node:fs';
 import { all_role_grant_offer_action_specs } from '#lib/auth/role_grant_offer_action_specs.ts';
 import {
 	role_grant_offer_notification_actions,
-	role_grant_offer_notification_specs,
+	role_grant_offer_notification_event_specs,
 	role_grant_offer_supersede_action_spec,
 	ROLE_GRANT_OFFER_SUPERSEDE_NOTIFICATION_METHOD,
 	ROLE_GRANT_REVOKED_NOTIFICATION_METHOD
@@ -77,7 +77,7 @@ const capture_surface = () => {
 		middleware_specs: [],
 		rpc_endpoints: [{ path: '/api/rpc', actions }],
 		ws_endpoints: [ws_endpoint],
-		event_specs: role_grant_offer_notification_specs
+		event_specs: role_grant_offer_notification_event_specs
 	});
 	return surface;
 };
@@ -227,7 +227,7 @@ describe('role_grant_offer surface', () => {
 					? ROLE_GRANT_REVOKED_NOTIFICATION_METHOD
 					: e.method
 			),
-			role_grant_offer_notification_specs.map((e) => e.method)
+			role_grant_offer_notification_event_specs.map((e) => e.method)
 		);
 		assert.deepStrictEqual(head.diagnostics, []);
 	});

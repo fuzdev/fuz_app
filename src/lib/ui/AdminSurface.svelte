@@ -14,36 +14,24 @@
 	import SurfaceExplorer from './SurfaceExplorer.svelte';
 	import { ui_fetch } from './ui_fetch.ts';
 	import { fuz_app_labels_context } from './fuz_app_labels.ts';
+	import { AsyncSlot } from './async_slot.svelte.ts';
 	import {
 		format_request_error,
-		to_request_error,
-		to_request_error_from_response,
-		type RequestError
+		ThrownRequestError,
+		to_request_error_from_response
 	} from './request_error.ts';
 
 	const get_labels = fuz_app_labels_context.get();
 	const labels = $derived(get_labels());
 
-	let surface: AppSurface | null = $state.raw(null);
-	let loading = $state.raw(true);
-	let load_error: RequestError | null = $state.raw(null);
+	const surface = new AsyncSlot<AppSurface>();
 
-	const load = async (): Promise<void> => {
-		loading = true;
-		load_error = null;
-		try {
-			const res = await ui_fetch('/api/surface');
-			if (!res.ok) {
-				load_error = await to_request_error_from_response(res);
-				return;
-			}
-			surface = await res.json();
-		} catch (e) {
-			load_error = to_request_error(e);
-		} finally {
-			loading = false;
-		}
-	};
+	const load = () =>
+		surface.run(async (signal) => {
+			const res = await ui_fetch('/api/surface', { signal });
+			if (!res.ok) throw new ThrownRequestError(await to_request_error_from_response(res));
+			return res.json();
+		});
 
 	void load();
 </script>
@@ -52,12 +40,12 @@
 	<h1>{labels.admin_surface()}</h1>
 	<p class="text_50">{labels.admin_surface_intro()}</p>
 
-	{#if loading}
-		<p class="text_50">{labels.admin_loading_surface()}</p>
-	{:else if load_error}
-		<p class="color_c_50">{format_request_error(load_error, labels)}</p>
+	{#if surface.error}
+		<p class="color_c_50">{format_request_error(surface.error, labels)}</p>
 		<button type="button" onclick={() => void load()}>{labels.admin_retry()}</button>
-	{:else if surface}
-		<SurfaceExplorer {surface} />
+	{:else if surface.data}
+		<SurfaceExplorer surface={surface.data} />
+	{:else}
+		<p class="text_50">{labels.admin_loading_surface()}</p>
 	{/if}
 </section>

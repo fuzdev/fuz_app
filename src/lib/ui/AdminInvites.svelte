@@ -68,13 +68,15 @@
 		<OpenSignupToggle />
 	</fieldset>
 	{#if admin_invites.invite_count > 0}
-		{@const more = admin_invites.pages.has_more ? '+' : ''}
+		{@const counts = {
+			unclaimed: admin_invites.unclaimed_count,
+			total: admin_invites.invite_count
+		}}
 		<p>
 			<span class="chip palette_a">
-				{labels.admin_invite_counts({
-					unclaimed: `${admin_invites.unclaimed_count}${more}`,
-					total: `${admin_invites.invite_count}${more}`
-				})}
+				{admin_invites.pages.has_more
+					? labels.admin_invite_counts_at_least(counts)
+					: labels.admin_invite_counts(counts)}
 			</span>
 		</p>
 	{/if}

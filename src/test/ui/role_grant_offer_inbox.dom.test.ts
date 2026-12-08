@@ -7,8 +7,7 @@
  * @module
  */
 
-import { describe, test, assert, vi, afterEach } from 'vitest';
-import { flushSync, mount, unmount } from 'svelte';
+import { describe, test, assert, vi } from 'vitest';
 
 import {
 	RoleGrantOffersState,
@@ -26,6 +25,7 @@ import { create_stub_api, rpc_error } from '#lib/testing/stub_api.ts';
 import RoleGrantOfferInboxHarness from './RoleGrantOfferInboxHarness.svelte';
 import { make_offer } from './role_grant_offer_fixtures.ts';
 import { make_deferred } from './async_test_helpers.ts';
+import { settle, use_dom_mounts } from './dom_test_helpers.ts';
 
 // vitest resolves the server builds, which can't mount — load the client builds
 vi.mock('svelte', async () =>
@@ -36,18 +36,7 @@ vi.mock('svelte/reactivity', async () =>
 	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('./reactivity')
 );
 
-/** Resolve pending microtasks and macrotasks, then flush Svelte's effects. */
-const settle = async (): Promise<void> => {
-	await new Promise((resolve) => setTimeout(resolve, 0));
-	flushSync();
-};
-
-let cleanups: Array<() => void> = [];
-
-afterEach(() => {
-	for (const cleanup of cleanups.reverse()) cleanup();
-	cleanups = [];
-});
+const { mount_settled } = use_dom_mounts();
 
 const RECIPIENT_ID = '11111111-1111-1111-1111-111111111111' as Uuid;
 
@@ -73,13 +62,7 @@ const mount_inbox = async (
 		actor_id: () => actor_id
 	});
 	await state.fetch();
-	const target = document.createElement('div');
-	document.body.append(target);
-	cleanups.push(() => target.remove());
-	const component = mount(RoleGrantOfferInboxHarness, { target, props: { state } });
-	cleanups.push(() => void unmount(component));
-	await settle();
-	return target;
+	return mount_settled(RoleGrantOfferInboxHarness, { state });
 };
 
 const accept_buttons = (target: HTMLElement): Array<HTMLButtonElement> =>
