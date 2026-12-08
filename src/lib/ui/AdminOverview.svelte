@@ -24,7 +24,7 @@
 	import { AuditLogState, audit_log_rpc_context } from './audit_log_state.svelte.ts';
 	import { AppSettingsState, app_settings_rpc_context } from './app_settings_state.svelte.ts';
 	import { AUDIT_LOG_LIST_LIMIT_MAX } from '../auth/admin_action_specs.ts';
-	import { format_relative_time, format_datetime_local, count_in_window } from './ui_format.ts';
+	import { format_datetime_local, count_in_window } from './ui_format.ts';
 	import ConfirmButton from './ConfirmButton.svelte';
 	import { fuz_app_labels_context } from './fuz_app_labels.ts';
 	import { format_request_error } from './request_error.ts';
@@ -111,9 +111,9 @@
 
 {#snippet open_signup_chip(open_signup: boolean)}
 	{#if open_signup}
-		<span class="chip palette_b">open</span>
+		<span class="chip palette_b">{labels.admin_signup_open()}</span>
 	{:else}
-		<span class="chip">invite-only</span>
+		<span class="chip">{labels.admin_signup_invite_only()}</span>
 	{/if}
 {/snippet}
 
@@ -121,24 +121,28 @@
 <div class="overview">
 	<section>
 		<div class="panel-header">
-			<h3>Accounts</h3>
-			<a href={resolve('/admin/accounts' as any)} class="text_50 font_size_sm">view all &rarr;</a>
+			<h3>{labels.admin_accounts()}</h3>
+			<a href={resolve('/admin/accounts' as any)} class="text_50 font_size_sm">
+				{labels.admin_view_all()} &rarr;
+			</a>
 		</div>
 		{#if accounts.list.loading}
-			<p class="text_50">loading...</p>
+			<p class="text_50">{labels.admin_loading()}</p>
 		{:else if accounts.list.error}
 			<p class="color_c_50">{format_request_error(accounts.list.error, labels)}</p>
 		{:else}
 			<div class="baseline-row gap_xs">
 				<strong class="font_size_lg">{accounts.account_count}</strong>
-				<span class="text_50">accounts</span>
+				<span class="text_50">
+					{labels.admin_overview_accounts({ count: accounts.account_count })}
+				</span>
 			</div>
 			<div class="baseline-row gap_xs flex-wrap:wrap font_size_sm mt_xs">
 				{#each role_counts as [role, count] (role)}
 					<span>{count} {role}</span>
 					<span class="text_50">&middot;</span>
 				{/each}
-				<span>{unroled_count} unroled</span>
+				<span>{labels.admin_overview_unroled({ count: unroled_count })}</span>
 			</div>
 			{#if accounts.accounts.length > 0}
 				<ul class="compact-list">
@@ -149,12 +153,14 @@
 								<span class="chip font_size_sm">{role_grant.role}</span>
 							{/each}
 							{#if entry.role_grants.length === 0}
-								<span class="text_50 font_size_sm">no roles</span>
+								<span class="text_50 font_size_sm">{labels.admin_no_roles()}</span>
 							{/if}
 						</li>
 					{/each}
 					{#if accounts.accounts.length > 6}
-						<li class="text_50 font_size_sm">+{accounts.accounts.length - 6} more</li>
+						<li class="text_50 font_size_sm">
+							{labels.admin_more({ count: accounts.accounts.length - 6 })}
+						</li>
 					{/if}
 				</ul>
 			{/if}
@@ -163,11 +169,13 @@
 
 	<section>
 		<div class="panel-header">
-			<h3>Sessions</h3>
-			<a href={resolve('/admin/sessions' as any)} class="text_50 font_size_sm">view all &rarr;</a>
+			<h3>{labels.sessions()}</h3>
+			<a href={resolve('/admin/sessions' as any)} class="text_50 font_size_sm">
+				{labels.admin_view_all()} &rarr;
+			</a>
 		</div>
 		{#if sessions.pages.list.loading}
-			<p class="text_50">loading...</p>
+			<p class="text_50">{labels.admin_loading()}</p>
 		{:else if sessions.pages.list.error}
 			<p class="color_c_50">{format_request_error(sessions.pages.list.error, labels)}</p>
 		{:else}
@@ -175,18 +183,22 @@
 				<strong class="font_size_lg">
 					{sessions.active_count}{sessions.pages.has_more ? '+' : ''}
 				</strong>
-				<span class="text_50">active</span>
+				<span class="text_50">
+					{labels.admin_overview_active({ count: sessions.active_count })}
+				</span>
 			</div>
 			<div class="baseline-row gap_xs">
 				<strong class="font_size_lg">{unique_users}{sessions.pages.has_more ? '+' : ''}</strong>
-				<span class="text_50">unique users</span>
+				<span class="text_50">
+					{labels.admin_overview_unique_users({ count: unique_users })}
+				</span>
 			</div>
 			{#if most_recent}
 				<div class="baseline-row gap_xs font_size_sm mt_sm">
-					<span class="text_50">newest session:</span>
+					<span class="text_50">{labels.admin_newest_session()}</span>
 					<strong>{most_recent.username}</strong>
 					<span class="text_50" title={format_datetime_local(most_recent.created_at)}>
-						{format_relative_time(most_recent.created_at)}
+						{labels.relative_time({ timestamp: most_recent.created_at })}
 					</span>
 				</div>
 			{/if}
@@ -195,17 +207,19 @@
 
 	<section>
 		<div class="panel-header">
-			<h3>Invites</h3>
-			<a href={resolve('/admin/invites' as any)} class="text_50 font_size_sm">view all &rarr;</a>
+			<h3>{labels.admin_invites()}</h3>
+			<a href={resolve('/admin/invites' as any)} class="text_50 font_size_sm">
+				{labels.admin_view_all()} &rarr;
+			</a>
 		</div>
 		{#if invites.pages.list.loading}
-			<p class="text_50">loading...</p>
+			<p class="text_50">{labels.admin_loading()}</p>
 		{:else if invites.pages.list.error}
 			<p class="color_c_50">{format_request_error(invites.pages.list.error, labels)}</p>
 		{:else}
 			{#if app_settings.settings}
 				<div class="baseline-row gap_sm">
-					<span class="text_50">public signup</span>
+					<span class="text_50">{labels.admin_public_signup()}</span>
 					{@render open_signup_chip(app_settings.settings.open_signup)}
 				</div>
 			{/if}
@@ -213,10 +227,14 @@
 				<strong class="font_size_lg">
 					{invites.unclaimed_count}{invites.pages.has_more ? '+' : ''}
 				</strong>
-				<span class="text_50">unclaimed</span>
+				<span class="text_50">
+					{labels.admin_overview_unclaimed({ count: invites.unclaimed_count })}
+				</span>
 				<span class="text_50">/</span>
 				<span>{invites.invite_count}{invites.pages.has_more ? '+' : ''}</span>
-				<span class="text_50">total</span>
+				<span class="text_50">
+					{labels.admin_overview_total({ count: invites.invite_count })}
+				</span>
 			</div>
 			{#if invites.pages.items.length > 0}
 				<ul class="compact-list">
@@ -224,18 +242,18 @@
 						<li>
 							<span>{invite.email || invite.username || '—'}</span>
 							{#if invite.claimed_at}
-								<span class="chip font_size_sm palette_b">claimed</span>
+								<span class="chip font_size_sm palette_b">{labels.admin_invite_claimed()}</span>
 							{:else}
-								<span class="chip font_size_sm">unclaimed</span>
+								<span class="chip font_size_sm">{labels.admin_invite_unclaimed()}</span>
 							{/if}
 						</li>
 					{/each}
 					{#if invites.pages.items.length > 4}
 						<li class="text_50 font_size_sm">
 							{#if invites.pages.has_more}
-								{invites.pages.items.length - 4}+ more
+								{labels.admin_more_at_least({ count: invites.pages.items.length - 4 })}
 							{:else}
-								+{invites.pages.items.length - 4} more
+								{labels.admin_more({ count: invites.pages.items.length - 4 })}
 							{/if}
 						</li>
 					{/if}
@@ -246,25 +264,27 @@
 
 	<section>
 		<div class="panel-header">
-			<h3>Recent Activity</h3>
-			<a href={resolve('/admin/audit-log' as any)} class="text_50 font_size_sm">view all &rarr;</a>
+			<h3>{labels.admin_recent_activity()}</h3>
+			<a href={resolve('/admin/audit-log' as any)} class="text_50 font_size_sm">
+				{labels.admin_view_all()} &rarr;
+			</a>
 		</div>
 		{#if audit_log.list.loading}
-			<p class="text_50">loading...</p>
+			<p class="text_50">{labels.admin_loading()}</p>
 		{:else if audit_log.list.error}
 			<p class="color_c_50">{format_request_error(audit_log.list.error, labels)}</p>
 		{:else if recent_events.length === 0}
-			<p class="text_50">no events</p>
+			<p class="text_50">{labels.admin_no_events()}</p>
 		{:else}
 			<ul class="compact-list">
 				{#each recent_events as event (event.id)}
 					<li>
 						<span class="text_50 font_size_sm" title={format_datetime_local(event.created_at)}>
-							{format_relative_time(event.created_at)}
+							{labels.relative_time({ timestamp: event.created_at })}
 						</span>
 						<code class="font_size_sm">{event.event_type}</code>
 						{#if event.outcome === 'failure'}
-							<span class="chip font_size_sm palette_c">fail</span>
+							<span class="chip font_size_sm palette_c">{labels.admin_event_failed()}</span>
 						{/if}
 					</li>
 				{/each}
@@ -274,11 +294,13 @@
 
 	<section>
 		<div class="panel-header">
-			<h3>Security</h3>
-			<a href={resolve('/admin/audit-log' as any)} class="text_50 font_size_sm">audit log &rarr;</a>
+			<h3>{labels.admin_security()}</h3>
+			<a href={resolve('/admin/audit-log' as any)} class="text_50 font_size_sm">
+				{labels.admin_view_audit_log()} &rarr;
+			</a>
 		</div>
 		{#if security_list_pending}
-			<p class="text_50">loading...</p>
+			<p class="text_50">{labels.admin_loading()}</p>
 		{:else if security_log.list.error}
 			<p class="color_c_50">{format_request_error(security_log.list.error, labels)}</p>
 		{:else}
@@ -286,19 +308,26 @@
 				<strong class="font_size_lg" class:color_c_50={failed_logins_in_window.count > 0}>
 					{failed_logins_in_window.label}
 				</strong>
-				<span class="text_50">failed logins in the last {SECURITY_WINDOW_HOURS}h</span>
+				<span class="text_50">
+					{labels.admin_failed_logins_in_window({
+						count: failed_logins_in_window.count,
+						hours: SECURITY_WINDOW_HOURS
+					})}
+				</span>
 				{#if failed_logins[0]}
 					<span
 						class="text_50 font_size_sm"
 						title={format_datetime_local(failed_logins[0].created_at)}
 					>
-						latest {format_relative_time(failed_logins[0].created_at)}
+						{labels.admin_latest({
+							time: labels.relative_time({ timestamp: failed_logins[0].created_at })
+						})}
 					</span>
 				{/if}
 			</div>
 		{/if}
 		{#if role_grant_history_pending}
-			<p class="text_50">loading...</p>
+			<p class="text_50">{labels.admin_loading()}</p>
 		{:else if security_log.role_grant_history.error}
 			<p class="color_c_50">
 				{format_request_error(security_log.role_grant_history.error, labels)}
@@ -306,16 +335,25 @@
 		{:else}
 			<div class="baseline-row gap_xs">
 				<strong class="font_size_lg">{role_grant_changes_in_window.label}</strong>
-				<span class="text_50">role_grant changes in the last {SECURITY_WINDOW_HOURS}h</span>
+				<span class="text_50">
+					{labels.admin_role_grant_changes_in_window({
+						count: role_grant_changes_in_window.count,
+						hours: SECURITY_WINDOW_HOURS
+					})}
+				</span>
 			</div>
 			{#if role_grant_changes.length > 0}
 				<ul class="compact-list">
 					{#each role_grant_changes.slice(0, 4) as event (event.id)}
 						<li class="font_size_sm">
 							<span class="text_50" title={format_datetime_local(event.created_at)}>
-								{format_relative_time(event.created_at)}
+								{labels.relative_time({ timestamp: event.created_at })}
 							</span>
-							<code>{event.event_type === 'role_grant_create' ? 'grant' : 'revoke'}</code>
+							<code>
+								{event.event_type === 'role_grant_create'
+									? labels.admin_role_grant_create()
+									: labels.admin_role_grant_revoke()}
+							</code>
 							{#if event.metadata?.role}
 								<span class="chip font_size_sm">{event.metadata.role}</span>
 							{/if}
@@ -328,27 +366,27 @@
 
 	<section>
 		<div class="panel-header">
-			<h3>System</h3>
+			<h3>{labels.admin_system()}</h3>
 		</div>
 		{#if app_settings.list.loading}
-			<p class="text_50">loading...</p>
+			<p class="text_50">{labels.admin_loading()}</p>
 		{:else if app_settings.list.error}
 			<p class="color_c_50">{format_request_error(app_settings.list.error, labels)}</p>
 		{:else}
 			{#if app_settings.settings}
 				<div class="baseline-row gap_sm">
-					<span class="text_50">public signup</span>
+					<span class="text_50">{labels.admin_public_signup()}</span>
 					{@render open_signup_chip(app_settings.settings.open_signup)}
 				</div>
 			{/if}
 			{#if app_settings.settings?.updated_at}
 				<div class="baseline-row gap_xs font_size_sm mt_xs">
-					<span class="text_50">last changed:</span>
+					<span class="text_50">{labels.admin_last_changed()}</span>
 					<span title={format_datetime_local(app_settings.settings.updated_at)}>
-						{format_relative_time(app_settings.settings.updated_at)}
+						{labels.relative_time({ timestamp: app_settings.settings.updated_at })}
 					</span>
 					{#if app_settings.settings.updated_by_username}
-						<span class="text_50">by</span>
+						<span class="text_50">{labels.admin_by()}</span>
 						<strong>{app_settings.settings.updated_by_username}</strong>
 					{/if}
 				</div>
@@ -356,7 +394,7 @@
 		{/if}
 		{#if auth_state.account}
 			<div class="baseline-row gap_sm">
-				<span class="text_50">logged in as</span>
+				<span class="text_50">{labels.admin_logged_in_as()}</span>
 				<strong>{auth_state.account.username}</strong>
 			</div>
 			<div class="mt_md">
@@ -364,11 +402,11 @@
 					onconfirm={async () => {
 						await auth_state.logout();
 					}}
-					title="log out"
-					label="log out"
+					title={labels.log_out()}
+					label={labels.log_out()}
 				>
 					{#snippet popover_button_content()}
-						<span class="p_md">log out</span>
+						<span class="p_md">{labels.log_out()}</span>
 					{/snippet}
 				</ConfirmButton>
 			</div>

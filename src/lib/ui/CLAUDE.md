@@ -501,9 +501,17 @@ in the module TSDoc.
 
 Covered: the auth forms, `LogoutButton`, `ConfirmButton`'s defaults,
 `AccountSessions`, the role-grant offer inbox, form, and history,
-`Datatable`'s empty state, and every failed request any component shows,
-the admin components' included (`format_request_error`). Not yet: the admin
-components' other text.
+`Datatable`'s empty state, the admin components (`AdminOverview`,
+`AdminAccounts`, `AdminSessions`, `AdminInvites`, `AdminAuditLog`,
+`AdminRoleGrantHistory`, `AdminSettings`, `OpenSignupToggle`,
+`AdminSurface`, `SurfaceExplorer`; keys prefixed `admin_`, their times
+through `relative_time`), and every failed request any component shows
+(`format_request_error`). Data stays as it is (role names, usernames, ids,
+audit event types, a surface's auth kinds, `other` included, and schemas);
+the one English left is the audit log's metadata column
+(`format_audit_metadata`). A label
+whose value renders as markup (`admin_logged_in_as_account`'s bold
+username) is called with a marker in the value's place and split around it.
 
 ## Popovers
 

@@ -30,7 +30,7 @@
 
 <div class="open-signup-toggle">
 	{#if app_settings.list.loading}
-		<p class="text_50">loading settings...</p>
+		<p class="text_50">{labels.admin_loading_settings()}</p>
 	{:else if app_settings.settings}
 		<label class="row">
 			<input
@@ -41,12 +41,12 @@
 				onchange={(e) => toggle(e.currentTarget)}
 			/>
 			<div>
-				<div>open signup</div>
+				<div>{labels.admin_open_signup()}</div>
 				<div class="text_60 font_size_sm">
 					{#if app_settings.settings.open_signup}
-						anyone can create an account without an invite
+						{labels.admin_open_signup_on()}
 					{:else}
-						account creation requires an invite
+						{labels.admin_open_signup_off()}
 					{/if}
 				</div>
 			</div>

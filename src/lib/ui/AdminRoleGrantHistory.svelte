@@ -9,7 +9,7 @@
 	 */
 
 	import { AuditLogState, audit_log_rpc_context } from './audit_log_state.svelte.ts';
-	import { format_relative_time, format_datetime_local, truncate_uuid } from './ui_format.ts';
+	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
 	import type { RoleGrantHistoryEventJson } from '../auth/audit_log_schema.ts';
@@ -26,13 +26,13 @@
 
 	void audit_log.fetch_role_grant_history();
 
-	const columns: Array<DatatableColumn<RoleGrantHistoryEventJson>> = [
-		{ key: 'event_type', label: 'action', width: 100 },
-		{ key: 'metadata', label: 'role', width: 160 },
-		{ key: 'username', label: 'by', width: 140 },
-		{ key: 'target_username', label: 'target', width: 140 },
-		{ key: 'created_at', label: 'time', width: 100 }
-	];
+	const columns: Array<DatatableColumn<RoleGrantHistoryEventJson>> = $derived([
+		{ key: 'event_type', label: labels.admin_action(), width: 100 },
+		{ key: 'metadata', label: labels.role(), width: 160 },
+		{ key: 'username', label: labels.admin_by(), width: 140 },
+		{ key: 'target_username', label: labels.admin_target(), width: 140 },
+		{ key: 'created_at', label: labels.admin_time(), width: 100 }
+	]);
 
 	// Metadata is `Record<string, unknown>`; narrow before reusing `resolve_scope_label`.
 	const scope_label_from_metadata = (scope_id: unknown, role: string): string | null => {
@@ -42,10 +42,10 @@
 </script>
 
 <section>
-	<h1>Role-Grant History</h1>
+	<h1>{labels.admin_role_grant_history()}</h1>
 
 	{#if audit_log.role_grant_history.loading}
-		<p class="text_50">loading role-grant history...</p>
+		<p class="text_50">{labels.admin_loading_role_grant_history()}</p>
 	{:else if audit_log.role_grant_history.error}
 		<p class="color_c_50">{format_request_error(audit_log.role_grant_history.error, labels)}</p>
 	{:else}
@@ -62,7 +62,9 @@
 						class:palette_b={row.event_type === 'role_grant_create'}
 						class:palette_c={row.event_type === 'role_grant_revoke'}
 					>
-						{row.event_type === 'role_grant_create' ? 'grant' : 'revoke'}
+						{row.event_type === 'role_grant_create'
+							? labels.admin_role_grant_create()
+							: labels.admin_role_grant_revoke()}
 					</span>
 				{:else if column.key === 'metadata'}
 					{#if row.metadata}
@@ -93,7 +95,7 @@
 					</span>
 				{:else if column.key === 'created_at'}
 					<span title={format_datetime_local(row.created_at)}>
-						{format_relative_time(row.created_at)}
+						{labels.relative_time({ timestamp: row.created_at })}
 					</span>
 				{:else if column.format}
 					{column.format(row[column.key], row)}

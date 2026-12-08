@@ -1,12 +1,17 @@
 /**
- * The text fuz_app's account-facing UI components show on their own — the auth
- * forms, `LogoutButton`, `AccountSessions`, the role-grant offer inbox, form,
- * and history, `ConfirmButton`'s defaults, `Datatable`'s empty state — and the
- * wording of a failed request (`RequestError`, `AuthError`), which every
- * component showing one renders through `format_request_error`, the admin
- * components included. The admin components' other text is still English.
- * Content a caller passes in (a button's `label`, a formatted role) isn't
- * here.
+ * The text fuz_app's UI components show on their own — the auth forms,
+ * `LogoutButton`, `AccountSessions`, the role-grant offer inbox, form, and
+ * history, `ConfirmButton`'s defaults, `Datatable`'s empty state, the admin
+ * components (`AdminOverview`, `AdminAccounts`, `AdminSessions`,
+ * `AdminInvites`, `AdminAuditLog`, `AdminRoleGrantHistory`, `AdminSettings`,
+ * `OpenSignupToggle`, `AdminSurface`, `SurfaceExplorer`) — and the wording of
+ * a failed request (`RequestError`, `AuthError`), which every component
+ * showing one renders through `format_request_error`. Content a caller passes
+ * in (a button's `label`, a formatted role) isn't here, nor is data: role
+ * names, usernames, ids, audit event types, a surface's auth kinds (the
+ * filter's options but `all`, and the route chips, `other` included) and
+ * schemas. One exception: the audit log's metadata column, which
+ * `format_audit_metadata` summarizes in English.
  *
  * An app in another language sets `fuz_app_labels_context` once, at its root.
  * Every key is required, so a label fuz_app adds is a type error where an app
@@ -23,7 +28,9 @@
  * the variant is the bare key suffixed by what it adds (`response_error`,
  * `response_error_code`); a server refusal's label is its error code
  * (`role_grant_offer_self_target`), and a failure category's is its JSON-RPC
- * error code name prefixed `request_` (`request_forbidden`). The keys are disjoint from
+ * error code name prefixed `request_` (`request_forbidden`); a label only the
+ * admin components show is prefixed `admin_` (`SurfaceExplorer`'s
+ * `admin_surface_`). The keys are disjoint from
  * `FuzUiLabels`', so one flat set of messages can serve both.
  *
  * @module
@@ -136,6 +143,258 @@ export interface FuzAppLabels {
 	/** The revoke-all confirm's title. */
 	revoke_all_sessions: () => string;
 	logging_out: () => string;
+
+	// admin, shared by the admin components
+	admin_loading: () => string;
+	admin_retry: () => string;
+	admin_load_more: () => string;
+	admin_by: () => string;
+	admin_target: () => string;
+	admin_time: () => string;
+	admin_created: () => string;
+	admin_delete: () => string;
+	admin_signup: () => string;
+	admin_accounts: () => string;
+	admin_invites: () => string;
+	admin_invite_claimed: () => string;
+	admin_invite_unclaimed: () => string;
+	/** A role grant's creation, as an event. */
+	admin_role_grant_create: () => string;
+	/** A role grant's revocation, as an event. */
+	admin_role_grant_revoke: () => string;
+
+	// `AdminOverview`
+	admin_view_all: () => string;
+	/** The security panel's link to the audit log. */
+	admin_view_audit_log: () => string;
+	admin_recent_activity: () => string;
+	admin_security: () => string;
+	admin_system: () => string;
+	/** Beside the account count, shown on its own. */
+	admin_overview_accounts: (params: { count: number }) => string;
+	/** The accounts holding no role. */
+	admin_overview_unroled: (params: { count: number }) => string;
+	admin_no_roles: () => string;
+	/** The rows a list leaves out, given how many. */
+	admin_more: (params: { count: number }) => string;
+	/** The rows a list leaves out while more pages exist, given how many are loaded. */
+	admin_more_at_least: (params: { count: number }) => string;
+	/** Beside the active session count, shown on its own. */
+	admin_overview_active: (params: { count: number }) => string;
+	/** Beside the count of users with a session, shown on its own. */
+	admin_overview_unique_users: (params: { count: number }) => string;
+	admin_newest_session: () => string;
+	admin_public_signup: () => string;
+	admin_signup_open: () => string;
+	admin_signup_invite_only: () => string;
+	/** Beside the unclaimed invite count, shown on its own. */
+	admin_overview_unclaimed: (params: { count: number }) => string;
+	/** Beside the invite count, shown on its own. */
+	admin_overview_total: (params: { count: number }) => string;
+	admin_no_events: () => string;
+	/** A failed event's chip. */
+	admin_event_failed: () => string;
+	/** Beside the count of failed logins, shown on its own, given the window's `hours`. */
+	admin_failed_logins_in_window: (params: { count: number; hours: number }) => string;
+	/** The newest failed login, given when as `relative_time` words it. */
+	admin_latest: (params: { time: string }) => string;
+	/** Beside the count of role grant changes, shown on its own, given the window's `hours`. */
+	admin_role_grant_changes_in_window: (params: { count: number; hours: number }) => string;
+	admin_last_changed: () => string;
+	admin_logged_in_as: () => string;
+
+	// `AdminSettings`
+	admin_settings: () => string;
+	admin_authentication: () => string;
+	/**
+	 * The logged-in account, given its `username`, which renders bold: the
+	 * component calls this with a marker in its place and splits around it.
+	 */
+	admin_logged_in_as_account: (params: { username: string }) => string;
+	admin_logged_in_via_cookie: () => string;
+
+	// `OpenSignupToggle`
+	admin_loading_settings: () => string;
+	admin_open_signup: () => string;
+	/** What open signup means while it's on. */
+	admin_open_signup_on: () => string;
+	/** What open signup means while it's off. */
+	admin_open_signup_off: () => string;
+
+	// `AdminAccounts`
+	/** The count of accounts. */
+	admin_account_count: (params: { count: number }) => string;
+	admin_show_deleted: () => string;
+	/** What delete does, under the show-deleted toggle. */
+	admin_soft_delete_note: () => string;
+	admin_loading_accounts: () => string;
+	admin_role_grants: () => string;
+	/** The column offering roles. */
+	admin_grant: () => string;
+	admin_manage: () => string;
+	admin_email_verified: () => string;
+	admin_email_unverified: () => string;
+	/** When an account was created, given the time as `relative_time` words it. */
+	admin_joined: (params: { time: string }) => string;
+	/** When an account last changed, given the time as `relative_time` words it. */
+	admin_updated: (params: { time: string }) => string;
+	/** When a role grant lapses, given the time as `relative_time` words it. */
+	admin_expires: (params: { time: string }) => string;
+	/** The revoke confirm's title, given the role. */
+	admin_revoke_role: (params: { role: string }) => string;
+	/** A pending offer's title, given when it lapses as `relative_time` words it. */
+	admin_offer_awaiting: (params: { time: string }) => string;
+	/** A pending offer, given its role and its sender's username. */
+	admin_offer_pending: (params: { role: string; username: string }) => string;
+	admin_retract: () => string;
+	admin_retract_offer: () => string;
+	/** An account with no role grants or offers. */
+	admin_none: () => string;
+	/** The grant confirm's title, given the role. */
+	admin_offer_role: (params: { role: string }) => string;
+	/** The grant confirm's button, given the role and the recipient's username. */
+	admin_offer_role_to: (params: { role: string; username: string }) => string;
+	/** When an account was soft-deleted, given the time as `relative_time` words it. */
+	admin_deleted: (params: { time: string }) => string;
+	admin_reactivate: () => string;
+	/** The delete confirm's title, given the username. */
+	admin_soft_delete: (params: { username: string }) => string;
+	/** The delete confirm's button, given the username. */
+	admin_soft_delete_reversible: (params: { username: string }) => string;
+	admin_clear_lockout: () => string;
+	/** The clear-lockout button's title, given the username. */
+	admin_clear_lockout_username: (params: { username: string }) => string;
+	admin_lockout_cleared: () => string;
+
+	// `AdminSessions`
+	admin_active_sessions: () => string;
+	/** The count of active sessions while more pages exist, given how many are loaded. */
+	admin_active_session_count_more: (params: { count: number }) => string;
+	admin_user: () => string;
+	admin_revoke_sessions: () => string;
+	/** The revoke-sessions confirm's title, given the username. */
+	admin_revoke_sessions_username: (params: { username: string }) => string;
+	admin_revoke_tokens: () => string;
+	/** The revoke-tokens confirm's title, given the username. */
+	admin_revoke_tokens_username: (params: { username: string }) => string;
+
+	// `AdminInvites`
+	/**
+	 * The unclaimed and total invite counts, each formatted, `N+` while more
+	 * pages exist.
+	 */
+	admin_invite_counts: (params: { unclaimed: string; total: string }) => string;
+	admin_invite_target: () => string;
+	admin_invite_email: () => string;
+	admin_invite_email_placeholder: () => string;
+	admin_invite_username_placeholder: () => string;
+	admin_create_invite: () => string;
+	admin_loading_invites: () => string;
+	admin_invite_status: () => string;
+	admin_created_by: () => string;
+	admin_actions: () => string;
+	/** Who claimed an invite, given their username. */
+	admin_claimed_by: (params: { username: string }) => string;
+	admin_delete_invite: () => string;
+
+	// `AdminAuditLog`
+	admin_audit_log: () => string;
+	admin_filter: () => string;
+	admin_all_events: () => string;
+	admin_refresh: () => string;
+	admin_stream: () => string;
+	admin_stream_stop: () => string;
+	admin_stream_closed: () => string;
+	admin_stream_connected: () => string;
+	admin_stream_connecting: () => string;
+	/** A failed gap fill, given the failure as `format_request_error` words it. */
+	admin_gap_fill_error: (params: { error: string }) => string;
+	admin_gap_truncated: () => string;
+	admin_loading_audit_log: () => string;
+	admin_event: () => string;
+	admin_outcome: () => string;
+	admin_outcome_success: () => string;
+	admin_outcome_failure: () => string;
+	admin_actor: () => string;
+	admin_ip: () => string;
+	admin_metadata: () => string;
+
+	// `AdminRoleGrantHistory`
+	admin_role_grant_history: () => string;
+	admin_loading_role_grant_history: () => string;
+	admin_action: () => string;
+
+	// `AdminSurface`
+	admin_surface: () => string;
+	admin_surface_intro: () => string;
+	admin_loading_surface: () => string;
+
+	// `SurfaceExplorer`
+	admin_surface_route_count: (params: { count: number }) => string;
+	admin_surface_public_count: (params: { count: number }) => string;
+	admin_surface_authenticated_count: (params: { count: number }) => string;
+	admin_surface_role_count: (params: { count: number }) => string;
+	admin_surface_credential_count: (params: { count: number }) => string;
+	admin_surface_keeper_count: (params: { count: number }) => string;
+	admin_surface_middleware_count: (params: { count: number }) => string;
+	admin_surface_rpc_method_count: (params: { count: number }) => string;
+	admin_surface_ws_method_count: (params: { count: number }) => string;
+	admin_surface_env_count: (params: { count: number }) => string;
+	admin_surface_event_count: (params: { count: number }) => string;
+	admin_surface_warning_count: (params: { count: number }) => string;
+	/** An endpoint's method count. */
+	admin_surface_method_count: (params: { count: number }) => string;
+	admin_surface_routes: () => string;
+	admin_surface_auth_filter: () => string;
+	/** The auth filter's option for every route; the other options are auth kinds, shown as they are. */
+	admin_surface_auth_all: () => string;
+	admin_surface_no_routes_match: () => string;
+	admin_surface_method: () => string;
+	admin_surface_path: () => string;
+	admin_surface_auth: () => string;
+	/** The middleware heading. */
+	admin_surface_middleware: () => string;
+	/** A route's middleware count, its column. */
+	admin_surface_middleware_column: () => string;
+	admin_surface_description: () => string;
+	/** A route's expander, its accessible name, given the route's key. */
+	admin_surface_route_details: (params: { route: string }) => string;
+	/** A route's middleware, heading its expanded list. */
+	admin_surface_route_middleware: () => string;
+	admin_surface_params: () => string;
+	admin_surface_query: () => string;
+	admin_surface_input: () => string;
+	admin_surface_output: () => string;
+	admin_surface_errors: () => string;
+	admin_surface_no_middleware: () => string;
+	admin_surface_name: () => string;
+	admin_surface_environment: () => string;
+	admin_surface_sensitivity: () => string;
+	admin_surface_optional: () => string;
+	admin_surface_has_default: () => string;
+	admin_surface_yes: () => string;
+	admin_surface_no: () => string;
+	/** A missing value: no sensitivity, no event params. */
+	admin_surface_none: () => string;
+	/** A method that takes no input. */
+	admin_surface_none_void: () => string;
+	admin_surface_events: () => string;
+	admin_surface_channel: () => string;
+	/** An event's expander, its accessible name, given the event's method. */
+	admin_surface_event_params: (params: { method: string }) => string;
+	admin_surface_rpc_endpoints: () => string;
+	admin_surface_ws_endpoints: () => string;
+	admin_surface_no_methods: () => string;
+	admin_surface_side_effects: () => string;
+	admin_surface_rate_limit: () => string;
+	admin_surface_kind: () => string;
+	/** A method's expander, its accessible name, given the method's name. */
+	admin_surface_method_schemas: (params: { method: string }) => string;
+	admin_surface_diagnostics: () => string;
+	admin_surface_level: () => string;
+	admin_surface_category: () => string;
+	admin_surface_message: () => string;
+	admin_surface_source: () => string;
 
 	// formatting
 	/** A time relative to now, given its ISO 8601 `timestamp` ("in 3d", "2h ago"). */
@@ -270,6 +529,194 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 	revoke_all: () => 'revoke all',
 	revoke_all_sessions: () => 'revoke all sessions',
 	logging_out: () => 'logging out…',
+
+	admin_loading: () => 'loading...',
+	admin_retry: () => 'retry',
+	admin_load_more: () => 'load more',
+	admin_by: () => 'by',
+	admin_target: () => 'target',
+	admin_time: () => 'time',
+	admin_created: () => 'created',
+	admin_delete: () => 'delete',
+	admin_signup: () => 'Signup',
+	admin_accounts: () => 'Accounts',
+	admin_invites: () => 'Invites',
+	admin_invite_claimed: () => 'claimed',
+	admin_invite_unclaimed: () => 'unclaimed',
+	admin_role_grant_create: () => 'grant',
+	admin_role_grant_revoke: () => 'revoke',
+
+	admin_view_all: () => 'view all',
+	admin_view_audit_log: () => 'audit log',
+	admin_recent_activity: () => 'Recent Activity',
+	admin_security: () => 'Security',
+	admin_system: () => 'System',
+	admin_overview_accounts: () => 'accounts',
+	admin_overview_unroled: ({ count }) => `${count} unroled`,
+	admin_no_roles: () => 'no roles',
+	admin_more: ({ count }) => `+${count} more`,
+	admin_more_at_least: ({ count }) => `${count}+ more`,
+	admin_overview_active: () => 'active',
+	admin_overview_unique_users: () => 'unique users',
+	admin_newest_session: () => 'newest session:',
+	admin_public_signup: () => 'public signup',
+	admin_signup_open: () => 'open',
+	admin_signup_invite_only: () => 'invite-only',
+	admin_overview_unclaimed: () => 'unclaimed',
+	admin_overview_total: () => 'total',
+	admin_no_events: () => 'no events',
+	admin_event_failed: () => 'fail',
+	admin_failed_logins_in_window: ({ hours }) => `failed logins in the last ${hours}h`,
+	admin_latest: ({ time }) => `latest ${time}`,
+	admin_role_grant_changes_in_window: ({ hours }) => `role_grant changes in the last ${hours}h`,
+	admin_last_changed: () => 'last changed:',
+	admin_logged_in_as: () => 'logged in as',
+
+	admin_settings: () => 'Settings',
+	admin_authentication: () => 'Authentication',
+	admin_logged_in_as_account: ({ username }) => `Logged in as ${username}.`,
+	admin_logged_in_via_cookie: () => 'Logged in via session cookie.',
+
+	admin_loading_settings: () => 'loading settings...',
+	admin_open_signup: () => 'open signup',
+	admin_open_signup_on: () => 'anyone can create an account without an invite',
+	admin_open_signup_off: () => 'account creation requires an invite',
+
+	admin_account_count: ({ count }) => `${count} ${plural(count, 'account', 'accounts')}`,
+	admin_show_deleted: () => 'show deleted',
+	admin_soft_delete_note: () =>
+		'“delete” is a reversible soft-delete (tombstone) — enable “show deleted” to reactivate an account. Permanent hard-delete (purge) is keeper/CLI-only and intentionally not available here.',
+	admin_loading_accounts: () => 'loading accounts...',
+	admin_role_grants: () => 'role_grants',
+	admin_grant: () => 'grant',
+	admin_manage: () => 'manage',
+	admin_email_verified: () => 'verified',
+	admin_email_unverified: () => 'unverified',
+	admin_joined: ({ time }) => `joined ${time}`,
+	admin_updated: ({ time }) => `updated ${time}`,
+	admin_expires: ({ time }) => `expires ${time}`,
+	admin_revoke_role: ({ role }) => `revoke ${role}`,
+	admin_offer_awaiting: ({ time }) => `awaiting acceptance — expires ${time}`,
+	admin_offer_pending: ({ role, username }) => `${role} (pending from @${username})`,
+	admin_retract: () => 'retract',
+	admin_retract_offer: () => 'retract offer',
+	admin_none: () => 'none',
+	admin_offer_role: ({ role }) => `offer ${role}`,
+	admin_offer_role_to: ({ role, username }) => `offer '${role}' to @${username}`,
+	admin_deleted: ({ time }) => `deleted ${time}`,
+	admin_reactivate: () => 'reactivate',
+	admin_soft_delete: ({ username }) => `soft-delete @${username}`,
+	admin_soft_delete_reversible: ({ username }) => `soft-delete @${username} (reversible)`,
+	admin_clear_lockout: () => 'clear lockout',
+	admin_clear_lockout_username: ({ username }) => `clear the failed-login lockout of @${username}`,
+	admin_lockout_cleared: () => 'lockout cleared',
+
+	admin_active_sessions: () => 'Active Sessions',
+	admin_active_session_count_more: ({ count }) => `${count}+ active`,
+	admin_user: () => 'user',
+	admin_revoke_sessions: () => 'revoke sessions',
+	admin_revoke_sessions_username: ({ username }) => `revoke all sessions for ${username}`,
+	admin_revoke_tokens: () => 'revoke tokens',
+	admin_revoke_tokens_username: ({ username }) => `revoke all tokens for ${username}`,
+
+	admin_invite_counts: ({ unclaimed, total }) => `${unclaimed} unclaimed / ${total} total`,
+	admin_invite_target: () => 'Invite Target',
+	admin_invite_email: () => 'email',
+	admin_invite_email_placeholder: () => 'email (optional)',
+	admin_invite_username_placeholder: () => 'username (optional)',
+	admin_create_invite: () => 'create invite',
+	admin_loading_invites: () => 'loading invites...',
+	admin_invite_status: () => 'status',
+	admin_created_by: () => 'created by',
+	admin_actions: () => 'actions',
+	admin_claimed_by: ({ username }) => `by ${username}`,
+	admin_delete_invite: () => 'delete invite',
+
+	admin_audit_log: () => 'Audit Log',
+	admin_filter: () => 'filter',
+	admin_all_events: () => 'all events',
+	admin_refresh: () => 'refresh',
+	admin_stream: () => 'stream',
+	admin_stream_stop: () => 'stop',
+	admin_stream_closed: () => 'stream closed',
+	admin_stream_connected: () => 'connected',
+	admin_stream_connecting: () => 'connecting...',
+	admin_gap_fill_error: ({ error }) =>
+		`couldn't load the events since the list loaded or while the stream was disconnected: ${error} — refresh to reload the list`,
+	admin_gap_truncated: () =>
+		'more events arrived since the list loaded or while the stream was disconnected than could be loaded, so some may be missing — refresh to reload the list',
+	admin_loading_audit_log: () => 'loading audit log...',
+	admin_event: () => 'event',
+	admin_outcome: () => 'outcome',
+	admin_outcome_success: () => 'success',
+	admin_outcome_failure: () => 'failure',
+	admin_actor: () => 'actor',
+	admin_ip: () => 'ip',
+	admin_metadata: () => 'metadata',
+
+	admin_role_grant_history: () => 'Role-Grant History',
+	admin_loading_role_grant_history: () => 'loading role-grant history...',
+	admin_action: () => 'action',
+
+	admin_surface: () => 'Surface',
+	admin_surface_intro: () => 'API routes, middleware, schemas, environment, and events.',
+	admin_loading_surface: () => 'loading surface...',
+
+	admin_surface_route_count: ({ count }) => `${count} routes`,
+	admin_surface_public_count: ({ count }) => `${count} public`,
+	admin_surface_authenticated_count: ({ count }) => `${count} authenticated`,
+	admin_surface_role_count: ({ count }) => `${count} role`,
+	admin_surface_credential_count: ({ count }) => `${count} credential-gated`,
+	admin_surface_keeper_count: ({ count }) => `${count} keeper`,
+	admin_surface_middleware_count: ({ count }) => `${count} middleware`,
+	admin_surface_rpc_method_count: ({ count }) => `${count} rpc methods`,
+	admin_surface_ws_method_count: ({ count }) => `${count} ws methods`,
+	admin_surface_env_count: ({ count }) => `${count} env`,
+	admin_surface_event_count: ({ count }) => `${count} events`,
+	admin_surface_warning_count: ({ count }) => `${count} ${plural(count, 'warning', 'warnings')}`,
+	admin_surface_method_count: ({ count }) => `${count} methods`,
+	admin_surface_routes: () => 'Routes',
+	admin_surface_auth_filter: () => 'auth filter',
+	admin_surface_auth_all: () => 'all',
+	admin_surface_no_routes_match: () => 'no routes match filter',
+	admin_surface_method: () => 'method',
+	admin_surface_path: () => 'path',
+	admin_surface_auth: () => 'auth',
+	admin_surface_middleware: () => 'Middleware',
+	admin_surface_middleware_column: () => 'middleware',
+	admin_surface_description: () => 'description',
+	admin_surface_route_details: ({ route }) => `${route} details`,
+	admin_surface_route_middleware: () => 'middleware:',
+	admin_surface_params: () => 'params',
+	admin_surface_query: () => 'query',
+	admin_surface_input: () => 'input',
+	admin_surface_output: () => 'output',
+	admin_surface_errors: () => 'errors',
+	admin_surface_no_middleware: () => 'no middleware',
+	admin_surface_name: () => 'name',
+	admin_surface_environment: () => 'Environment',
+	admin_surface_sensitivity: () => 'sensitivity',
+	admin_surface_optional: () => 'optional',
+	admin_surface_has_default: () => 'has default',
+	admin_surface_yes: () => 'yes',
+	admin_surface_no: () => 'no',
+	admin_surface_none: () => 'none',
+	admin_surface_none_void: () => 'none (void)',
+	admin_surface_events: () => 'Events',
+	admin_surface_channel: () => 'channel',
+	admin_surface_event_params: ({ method }) => `${method} params`,
+	admin_surface_rpc_endpoints: () => 'RPC Endpoints',
+	admin_surface_ws_endpoints: () => 'WebSocket Endpoints',
+	admin_surface_no_methods: () => 'no methods',
+	admin_surface_side_effects: () => 'side effects',
+	admin_surface_rate_limit: () => 'rate limit',
+	admin_surface_kind: () => 'kind',
+	admin_surface_method_schemas: ({ method }) => `${method} schemas`,
+	admin_surface_diagnostics: () => 'Diagnostics',
+	admin_surface_level: () => 'level',
+	admin_surface_category: () => 'category',
+	admin_surface_message: () => 'message',
+	admin_surface_source: () => 'source',
 
 	relative_time: ({ timestamp }) => format_relative_time(timestamp),
 

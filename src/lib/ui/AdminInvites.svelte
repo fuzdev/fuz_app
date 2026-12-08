@@ -17,7 +17,7 @@
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
 	import type { InviteWithUsernamesJson } from '../auth/invite_schema.ts';
-	import { format_relative_time, format_datetime_local, truncate_uuid } from './ui_format.ts';
+	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
 	import OpenSignupToggle from './OpenSignupToggle.svelte';
 	import { fuz_app_labels_context } from './fuz_app_labels.ts';
 	import { format_request_error } from './request_error.ts';
@@ -51,27 +51,30 @@
 
 	void admin_invites.pages.fetch();
 
-	const columns: Array<DatatableColumn<InviteWithUsernamesJson>> = [
-		{ key: 'email', label: 'email', width: 180, format: (v) => v ?? '-' },
-		{ key: 'username', label: 'username', width: 140, format: (v) => v ?? '-' },
-		{ key: 'claimed_at', label: 'status', width: 160 },
-		{ key: 'created_at', label: 'created', width: 100 },
-		{ key: 'created_by', label: 'created by', width: 120 },
-		{ key: 'id', label: 'actions', width: 100 }
-	];
+	const columns: Array<DatatableColumn<InviteWithUsernamesJson>> = $derived([
+		{ key: 'email', label: labels.admin_invite_email(), width: 180, format: (v) => v ?? '-' },
+		{ key: 'username', label: labels.username(), width: 140, format: (v) => v ?? '-' },
+		{ key: 'claimed_at', label: labels.admin_invite_status(), width: 160 },
+		{ key: 'created_at', label: labels.admin_created(), width: 100 },
+		{ key: 'created_by', label: labels.admin_created_by(), width: 120 },
+		{ key: 'id', label: labels.admin_actions(), width: 100 }
+	]);
 </script>
 
 <section>
-	<h1>Invites</h1>
+	<h1>{labels.admin_invites()}</h1>
 	<fieldset>
-		<legend>Signup</legend>
+		<legend>{labels.admin_signup()}</legend>
 		<OpenSignupToggle />
 	</fieldset>
 	{#if admin_invites.invite_count > 0}
 		{@const more = admin_invites.pages.has_more ? '+' : ''}
 		<p>
 			<span class="chip palette_a">
-				{admin_invites.unclaimed_count}{more} unclaimed / {admin_invites.invite_count}{more} total
+				{labels.admin_invite_counts({
+					unclaimed: `${admin_invites.unclaimed_count}${more}`,
+					total: `${admin_invites.invite_count}${more}`
+				})}
 			</span>
 		</p>
 	{/if}
@@ -84,22 +87,22 @@
 		}}
 	>
 		<fieldset class="row gap_sm">
-			<legend>Invite Target</legend>
+			<legend>{labels.admin_invite_target()}</legend>
 			<label class="flex-grow:1">
-				<div class="title">email</div>
+				<div class="title">{labels.admin_invite_email()}</div>
 				<input
 					type="email"
 					bind:value={invite_email}
-					placeholder="email (optional)"
+					placeholder={labels.admin_invite_email_placeholder()}
 					disabled={admin_invites.create.loading}
 				/>
 			</label>
 			<label class="flex-grow:1">
-				<div class="title">username</div>
+				<div class="title">{labels.username()}</div>
 				<input
 					type="text"
 					bind:value={invite_username}
-					placeholder="username (optional)"
+					placeholder={labels.admin_invite_username_placeholder()}
 					disabled={admin_invites.create.loading}
 				/>
 			</label>
@@ -109,7 +112,7 @@
 			disabled={!can_create}
 			onclick={handle_create}
 		>
-			create invite
+			{labels.admin_create_invite()}
 		</PendingButton>
 	</form>
 
@@ -118,25 +121,25 @@
 	{/if}
 
 	{#if admin_invites.pages.list.loading}
-		<p class="text_50">loading invites...</p>
+		<p class="text_50">{labels.admin_loading_invites()}</p>
 	{:else}
 		<Datatable {columns} rows={admin_invites.pages.items} row_key={(row) => row.id} height="400px">
 			{#snippet cell(column, row)}
 				{#if column.key === 'claimed_at'}
 					{#if row.claimed_at}
-						<span class="chip palette_b">claimed</span>
+						<span class="chip palette_b">{labels.admin_invite_claimed()}</span>
 						<span class="text_50 font_size_sm" title={format_datetime_local(row.claimed_at)}>
 							{#if row.claimed_by_username}
-								by {row.claimed_by_username}
+								{labels.admin_claimed_by({ username: row.claimed_by_username })}
 							{/if}
-							{format_relative_time(row.claimed_at)}
+							{labels.relative_time({ timestamp: row.claimed_at })}
 						</span>
 					{:else}
-						<span class="chip">unclaimed</span>
+						<span class="chip">{labels.admin_invite_unclaimed()}</span>
 					{/if}
 				{:else if column.key === 'created_at'}
 					<span title={format_datetime_local(row.created_at)}>
-						{format_relative_time(row.created_at)}
+						{labels.relative_time({ timestamp: row.created_at })}
 					</span>
 				{:else if column.key === 'created_by'}
 					<span class="text_50">
@@ -147,9 +150,9 @@
 						{@const remove_error = admin_invites.remove.error(row.id)}
 						<ConfirmButton
 							onconfirm={() => admin_invites.submit_delete(row.id)}
-							title="delete invite"
+							title={labels.admin_delete_invite()}
 							class="sized_sm"
-							label="delete"
+							label={labels.admin_delete()}
 							pending={admin_invites.remove.loading(row.id)}
 						/>
 						{#if remove_error}
@@ -172,7 +175,7 @@
 				pending={admin_invites.pages.more.loading}
 				onclick={() => admin_invites.pages.fetch_more()}
 			>
-				load more
+				{labels.admin_load_more()}
 			</PendingButton>
 		{/if}
 		{#if admin_invites.pages.more.error}
