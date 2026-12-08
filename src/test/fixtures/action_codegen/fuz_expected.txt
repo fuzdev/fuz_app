@@ -1457,12 +1457,10 @@ export interface FrontendActionsApi {
 	cell_item_delete: (input: ActionCallInputs['cell_item_delete'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_delete']}, {error: JsonrpcErrorObject}>>;
 	cell_item_list: (input: ActionCallInputs['cell_item_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_list']}, {error: JsonrpcErrorObject}>>;
 	cell_audit_list: (input: ActionCallInputs['cell_audit_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_audit_list']}, {error: JsonrpcErrorObject}>>;
-	fixture_changed: (input: ActionCallInputs['fixture_changed'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture_changed']}, {error: JsonrpcErrorObject}>>;
 	fixture_ping: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture_ping']}, {error: JsonrpcErrorObject}>>;
 	fixture_toggle: (input?: void) => ActionOutputs['fixture_toggle'];
 	fixture_load: (input?: ActionCallInputs['fixture_load'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture_load']}, {error: JsonrpcErrorObject}>>;
 	'fixture/list': (input?: ActionCallInputs['fixture/list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture/list']}, {error: JsonrpcErrorObject}>>;
-	fixture_ask: (input: ActionCallInputs['fixture_ask'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture_ask']}, {error: JsonrpcErrorObject}>>;
 }
 
 /**
@@ -1533,12 +1531,10 @@ export interface FrontendActionsApi {
 	heartbeat: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['heartbeat']}, {error: JsonrpcErrorObject}>>;
 	cancel: (input: ActionCallInputs['cancel'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cancel']}, {error: JsonrpcErrorObject}>>;
 	'peer/ping': (input?: ActionCallInputs['peer/ping'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['peer/ping']}, {error: JsonrpcErrorObject}>>;
-	fixture_changed: (input: ActionCallInputs['fixture_changed'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture_changed']}, {error: JsonrpcErrorObject}>>;
 	fixture_ping: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture_ping']}, {error: JsonrpcErrorObject}>>;
 	fixture_toggle: (input?: void) => Result<{value: ActionOutputs['fixture_toggle']}, {error: JsonrpcErrorObject}>;
 	fixture_load: (input?: ActionCallInputs['fixture_load'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture_load']}, {error: JsonrpcErrorObject}>>;
 	'fixture/list': (input?: ActionCallInputs['fixture/list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture/list']}, {error: JsonrpcErrorObject}>>;
-	fixture_ask: (input: ActionCallInputs['fixture_ask'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture_ask']}, {error: JsonrpcErrorObject}>>;
 }
 
 /**

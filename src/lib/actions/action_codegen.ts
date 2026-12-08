@@ -1004,10 +1004,12 @@ ${lines.join('\n')}
 };
 
 /**
- * Emit the `FrontendActionsApi` interface — one method signature per spec.
- * Optionally filter the spec set
- * (e.g. omit additional methods alongside the default protocol-action
- * filter) via `method_filter`.
+ * Emit the `FrontendActionsApi` interface — one method signature per spec the
+ * frontend may call: a spec whose `initiator` is `'backend'` (a pushed
+ * `remote_notification`, a server→client `request_response`) is left out, as
+ * it's the frontend's to receive through `FrontendActionHandlers`. Optionally
+ * filter the spec set further (e.g. omit additional methods alongside the
+ * default protocol-action filter) via `method_filter`.
  *
  * Imports are registered per emitted line — only what the spec set actually references shows up on
  * `imports`. A spec set with no async methods skips `RpcClientCallOptions`;
@@ -1030,9 +1032,13 @@ export const generate_frontend_actions_api = (
 		include_protocol_actions?: boolean;
 	}
 ): string => {
-	const protocol_filtered = filter_protocol_actions(specs, options?.include_protocol_actions);
+	// a spec only the backend initiates (a pushed notification, a server→client
+	// request) is the frontend's to receive, never to call
+	const callable = filter_protocol_actions(specs, options?.include_protocol_actions).filter(
+		(s) => s.initiator !== 'backend'
+	);
 	const filter = options?.method_filter;
-	const filtered = filter ? protocol_filtered.filter((s) => filter(s)) : protocol_filtered;
+	const filtered = filter ? callable.filter((s) => filter(s)) : callable;
 
 	const interface_doc = `/**
  * Typed dispatch surface for the frontend's RPC client. Symmetric counterpart

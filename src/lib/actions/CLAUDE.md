@@ -123,7 +123,8 @@ registry-only.
 
 This is the home of the codegen docs; signatures and options are on each
 function's TSDoc. The typed surfaces come in pairs: `FrontendActionsApi`
-(what the frontend can call, the typed Proxy from `create_rpc_client`) and
+(what the frontend can call, the typed Proxy from `create_rpc_client`; a spec
+only the backend initiates is left out, the frontend's to receive) and
 `BackendActionsApi` (what the backend can call, from `create_broadcast_api`).
 
 `ActionRegistry` is a query/filter wrapper over `ActionSpecUnion[]`. The

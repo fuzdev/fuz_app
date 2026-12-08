@@ -243,6 +243,20 @@ const api_signature = (
 };
 
 describe('FrontendActionsApi method signature', () => {
+	test('a spec only the backend initiates is left out', () => {
+		const block = generate_frontend_actions_api(
+			[create_rn('backend'), { ...create_rr('backend'), method: 'thing_refresh' }],
+			new ImportBuilder()
+		);
+		assert.ok(block.includes('export interface FrontendActionsApi {}'), block);
+		const kept = generate_frontend_actions_api(
+			[create_rn('both'), create_rr('frontend')],
+			new ImportBuilder()
+		);
+		assert.ok(kept.includes('\tthing_created: ('), kept);
+		assert.ok(kept.includes('\tthing_create: ('), kept);
+	});
+
 	test('request_response — Promise<Result<...>> with options arg', () => {
 		const imports = new ImportBuilder();
 		const sig = api_signature(create_rr('frontend'), imports);
@@ -291,7 +305,7 @@ describe('FrontendActionsApi method signature', () => {
 		// generic constraint at every consumer call site. Notifications
 		// must emit the same Promise<Result<...>> shape as request_response.
 		const imports = new ImportBuilder();
-		const sig = api_signature(create_rn('backend'), imports);
+		const sig = api_signature(create_rn('frontend'), imports);
 		assert.ok(sig.startsWith('thing_created: ('));
 		assert.ok(sig.includes("input: ActionCallInputs['thing_created']"));
 		assert.ok(sig.includes('options?: RpcClientCallOptions'));
