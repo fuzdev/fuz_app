@@ -2,21 +2,22 @@
  * Spec-level gate check for the `_testing_*` backdoor actions.
  *
  * The test-binary actions (`_testing_reset`, `_testing_mint_session`,
- * `_testing_put_fact`, `_testing_drain_effects`, `_testing_flood_notifications`,
- * `_testing_schema_snapshot`, `_testing_migration_tracker`,
- * `_testing_action_manifest`, `_testing_origin_check`, `_testing_credential_read`,
- * `_testing_shorten_credential_expiry`, `_testing_room_evict`, `_testing_room_publish`) are privileged:
- * they run direct DB writes, dump internal state, drive a connection past its
- * limits, evict from or publish to the room registry, or answer probes of the server's own configuration — nothing the
- * production wire exposes. Their only structural
- * fence is the daemon-token credential gate
- * on every spec's `auth` axis. This test pins that wiring directly — the
- * dispatcher's *enforcement* of the gate is covered behaviorally
- * (cross-process via `describe_testing_backdoor_cross_tests`, and indirectly
- * via the `account_purge` credential-ceiling conformance rows), but nothing
- * else asserts that each `_testing_*` spec actually *declares* the gate. A
- * future edit that loosened one spec's `credential_types` would slip past
- * the behavioral suites for any method they don't exhaustively enumerate;
+ * `_testing_put_fact`, `_testing_drain_effects`,
+ * `_testing_flood_notifications`, `_testing_schema_snapshot`,
+ * `_testing_migration_tracker`, `_testing_action_manifest`,
+ * `_testing_origin_check`, `_testing_credential_read`,
+ * `_testing_shorten_credential_expiry`, `_testing_room_evict`,
+ * `_testing_room_publish`) are privileged: they run direct DB writes, dump
+ * internal state, drive a connection past its limits, evict from or publish to
+ * the room registry, or answer probes of the server's own configuration —
+ * nothing the production wire exposes. Their only structural fence is the
+ * daemon-token credential gate on every spec's `auth` axis. This test pins that
+ * wiring directly — the dispatcher's *enforcement* of the gate is covered
+ * behaviorally (cross-process via `describe_testing_backdoor_cross_tests`, and
+ * indirectly via the `account_purge` credential-ceiling conformance rows), but
+ * nothing else asserts that each `_testing_*` spec actually *declares* the
+ * gate. A future edit that loosened one spec's `credential_types` would slip
+ * past the behavioral suites for any method they don't exhaustively enumerate;
  * this characterization test fails loud instead.
  *
  * @module

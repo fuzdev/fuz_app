@@ -91,17 +91,16 @@ import '../assert_dev_env.ts';
  * it, the call throws naming the suite — provide it or exclude the suite.
  *
  * **Backdoors.** The backend's `capabilities.testing_backdoors` must declare
- * `SPINE_SUITES_REQUIRED_BACKDOORS` (the per-test reset and the audit
- * barrier), `_testing_db_invariants` (the per-test invariant check) unless
+ * `SPINE_SUITES_REQUIRED_BACKDOORS` (the per-test reset and the audit barrier),
+ * `_testing_db_invariants` (the per-test invariant check) unless
  * `setup.exclude_db_invariants` turns the check off with `all`,
  * `_testing_put_fact` when it declares `fact_serving`, and
  * `_testing_room_evict` and `_testing_room_publish` when it declares `rooms`;
- * the call throws otherwise. A
- * suite every case of which drives another backdoor (`credential_conformance`,
- * `credential_deadline`, `origin_conformance`, `ws_outbound_overflow`) skips
- * itself on a backend not declaring it, shown like an exclude with a reason
- * naming the backdoor — so an exclude, override or `exclude_cases` entry for
- * it is refused as dead.
+ * the call throws otherwise. A suite every case of which drives another
+ * backdoor (`credential_conformance`, `credential_deadline`,
+ * `origin_conformance`, `ws_outbound_overflow`) skips itself on a backend not
+ * declaring it, shown like an exclude with a reason naming the backdoor — so an
+ * exclude, override or `exclude_cases` entry for it is refused as dead.
  *
  * **Not in the one call**: the suites `STANDALONE_CROSS_SUITES` names, each
  * with its reason. Each keeps its own entry point.
