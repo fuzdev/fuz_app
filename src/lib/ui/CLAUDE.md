@@ -259,7 +259,9 @@ destructive actions.
   render per-row error indicators after the run completes; call
   `delete(key)` to dismiss an entry or `reset()` to wipe everything.
   `abort(key)` / `abort_all()` cancel without removing entries.
-  `entries()` / `keys()` / `values()` iterate for cross-key views.
+  `entries()` / `keys()` / `values()` iterate for cross-key views. The
+  writes (`run`, `abort`, `abort_all`, `delete`, `reset`) read the map
+  untracked, so an `$effect` may call them without depending on it.
 - `list_pager.svelte.ts` — `ListPager<T>`, the client of a keyset-paged
   list (`db/list_page.ts`), over one `fetch_page(cursor, signal)`. Slots:
   `list` (the first page), `more` (each page after it). Fields: `items`,

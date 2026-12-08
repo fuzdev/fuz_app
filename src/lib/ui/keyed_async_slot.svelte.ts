@@ -21,6 +21,11 @@
  * failure indicator. Call `delete(key)` to dismiss an entry, or
  * `reset()` to clear everything (e.g. on page leave).
  *
+ * The writes (`run`, `abort`, `abort_all`, `delete`, `reset`) read the map
+ * untracked, so one called from an `$effect` doesn't make the effect depend
+ * on the map it changes; the getters are the reactive reads, and whatever
+ * `fn` reads before its first await.
+ *
  * @example
  * ```ts
  * class AdminInvitesState {
@@ -42,6 +47,7 @@
  * @module
  */
 
+import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 
 import { AsyncSlot, type AsyncSlotOptions, type RunOptions } from './async_slot.svelte.ts';
@@ -150,11 +156,14 @@ export class KeyedAsyncSlot<K, T = void, E = string> {
 		fn: (signal: AbortSignal) => Promise<T>,
 		options?: RunOptions
 	): Promise<T | undefined> {
-		let slot = this.#slots.get(key);
-		if (!slot) {
-			slot = new AsyncSlot<T, E>(this.#options);
-			this.#slots.set(key, slot);
-		}
+		const slot = untrack(() => {
+			let found = this.#slots.get(key);
+			if (!found) {
+				found = new AsyncSlot<T, E>(this.#options);
+				this.#slots.set(key, found);
+			}
+			return found;
+		});
 		return slot.run(fn, options);
 	}
 
@@ -164,7 +173,7 @@ export class KeyedAsyncSlot<K, T = void, E = string> {
 	 * call `delete` to remove the entry entirely.
 	 */
 	abort(key: K, reason?: unknown): void {
-		this.#slots.get(key)?.abort(reason);
+		untrack(() => this.#slots.get(key)?.abort(reason));
 	}
 
 	/**
@@ -172,9 +181,11 @@ export class KeyedAsyncSlot<K, T = void, E = string> {
 	 * call `reset` to clear them too.
 	 */
 	abort_all(reason?: unknown): void {
-		for (const slot of this.#slots.values()) {
-			slot.abort(reason);
-		}
+		untrack(() => {
+			for (const slot of this.#slots.values()) {
+				slot.abort(reason);
+			}
+		});
 	}
 
 	/**
@@ -188,10 +199,12 @@ export class KeyedAsyncSlot<K, T = void, E = string> {
 	 * @mutates `this`
 	 */
 	delete(key: K): boolean {
-		const slot = this.#slots.get(key);
-		if (!slot) return false;
-		slot.abort();
-		return this.#slots.delete(key);
+		return untrack(() => {
+			const slot = this.#slots.get(key);
+			if (!slot) return false;
+			slot.abort();
+			return this.#slots.delete(key);
+		});
 	}
 
 	/**
@@ -201,9 +214,11 @@ export class KeyedAsyncSlot<K, T = void, E = string> {
 	 * @mutates `this`
 	 */
 	reset(): void {
-		for (const slot of this.#slots.values()) {
-			slot.abort();
-		}
-		this.#slots.clear();
+		untrack(() => {
+			for (const slot of this.#slots.values()) {
+				slot.abort();
+			}
+			this.#slots.clear();
+		});
 	}
 }
