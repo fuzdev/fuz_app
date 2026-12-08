@@ -636,6 +636,11 @@ module doc holds the detail; the shape:
   `RoomAuthorize.authorize` gets the caller's ids and the pool `db`, never the
   request's role grants (possibly older than an eviction); a refusal answers
   `room_not_found`, the IDOR mask. `RoomRateLimiter` charges per connection.
+  `watch_rooms(ctx, method, deps, room_ids)` is the watch flow for a
+  consumer's own verb that watches many rooms in one request: one reserve,
+  one `RoomWatchAuthorize.authorize_watches` read for the batch, one
+  all-or-none admit, answering each room's occupancy or `null`; `room_watch`
+  runs on it over one room.
 - **ICE servers** (`actions/room_ice.ts`) — `create_ice_join_extra` is a
   `join_extra` answering `{ice_servers}` for `RtcMesh`'s peers: the STUN URLs
   in one entry, the TURN URLs in one with a TURN REST credential minted per

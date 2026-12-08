@@ -56,6 +56,16 @@
  * `request_cancelled`), so it seats nothing either way. A watch runs the same
  * steps through the watch halves, without the connection's limiter.
  *
+ * ## A consumer's batch of watches
+ *
+ * `watch_rooms` is the watch flow as a helper, for a consumer verb that
+ * watches many rooms in one request: the batch reserved together, one
+ * `RoomWatchAuthorize` read for all of it, the signal, then one all-or-none
+ * admit (`actions/room_registry.ts`, "Batch watches"). It answers each room's
+ * occupancy, `null` for a room denied or evicted in flight. `room_watch` is
+ * the same helper over one room, its `RoomAuthorize` asked once, an absent
+ * room answered `room_not_found`.
+ *
  * @module
  */
 
@@ -64,7 +74,7 @@ import type { Result } from '@fuzdev/fuz_util/result.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 import type { Db } from '../db/db.ts';
 import { jsonrpc_errors, type ThrownJsonrpcError } from '../http/jsonrpc_errors.ts';
-import { rpc_action, type RpcAction } from './action_types.ts';
+import { rpc_action, type ActionActorContext, type RpcAction } from './action_types.ts';
 import {
 	ERROR_ROOM_FULL,
 	ERROR_ROOM_JOIN_SUPERSEDED,
@@ -84,9 +94,16 @@ import {
 	room_unwatch_action_spec,
 	room_watch_action_spec,
 	type MemberId,
-	type RoomId
+	type RoomId,
+	type RoomOccupancy
 } from './room_action_specs.ts';
-import type { RoomError, RoomRegistry, RoomRegistryLimits, RoomScope } from './room_registry.ts';
+import type {
+	RoomError,
+	RoomRegistry,
+	RoomRegistryLimits,
+	RoomScope,
+	RoomWatchAdmit
+} from './room_registry.ts';
 import { utf8_length } from './transports.ts';
 
 // -- The authorizer ---------------------------------------------------------------
@@ -157,6 +174,133 @@ export type RoomVerdict =
 export interface RoomAuthorize {
 	readonly authorize: (input: RoomAuthorizeInput, db: Db) => RoomVerdict | Promise<RoomVerdict>;
 }
+
+/**
+ * What `RoomWatchAuthorize` decides on: `RoomAuthorizeInput` for a batch of
+ * watches — the caller's identity, never its authority, and the rooms, in the
+ * batch's order.
+ */
+export interface RoomWatchAuthorizeInput {
+	readonly actor_id: Uuid;
+	readonly account_id: Uuid;
+	readonly room_ids: ReadonlyArray<RoomId>;
+}
+
+/**
+ * A consumer's decision on a batch of watches (`watch_rooms`), made with one
+ * read for the whole batch where `RoomAuthorize` decides one room.
+ *
+ * The same contract as `RoomAuthorize`: it runs between the registry's
+ * reserve and admit, reads authority through `db` inside that window and
+ * never from the request, must only read, and denies a room it doesn't know.
+ * It answers one verdict per room, in `input.room_ids`' order; a list of
+ * another length is a bug, answered `internal_error`. A watch ignores a
+ * verdict's `max_members`. A throw is a hard failure, answered as it is.
+ */
+export interface RoomWatchAuthorize {
+	readonly authorize_watches: (
+		input: RoomWatchAuthorizeInput,
+		db: Db
+	) => Array<RoomVerdict> | Promise<Array<RoomVerdict>>;
+}
+
+/** A `RoomAuthorize` deciding a batch of watches one room at a time: how `room_watch` runs on `watch_rooms`. */
+const watch_each_room = (authorize: RoomAuthorize): RoomWatchAuthorize => ({
+	authorize_watches: async ({ actor_id, account_id, room_ids }, db) => {
+		const verdicts: Array<RoomVerdict> = [];
+		for (const room_id of room_ids) {
+			verdicts.push(
+				await authorize.authorize({ actor_id, account_id, room_id, access: 'watch' }, db)
+			);
+		}
+		return verdicts;
+	}
+});
+
+/** What `watch_rooms` runs on. */
+export interface WatchRoomsDeps {
+	/** The registry, over the connection registry of the WebSocket endpoint the verb is mounted on. */
+	readonly registry: RoomRegistry;
+	readonly authorize: RoomWatchAuthorize;
+}
+
+/**
+ * Watch `room_ids` on the caller's socket, all or none: the spine's watch flow
+ * for a consumer verb that watches many rooms in one request (a tab following
+ * every group it belongs to), as `room_watch` does one. Twin of the Rust
+ * `fuz_actions::room::watch_rooms`.
+ *
+ * Reserves every watch (`RoomRegistry.reserve_watches`, so an eviction
+ * committing from here on reaches them), asks `deps.authorize` once for the
+ * batch, throws `request_cancelled` if the request was cancelled or its socket
+ * closed meanwhile, then admits the allowed watches under their verdicts'
+ * scopes (`RoomRegistry.admit_watches`). A repeated room is watched once and
+ * answered at each place it appears; dedupe first to answer it once. An empty
+ * batch reads nothing.
+ *
+ * The consumer's verb is actor-required and mounted on a WebSocket endpoint
+ * only, as the room verbs are; `method` is its name, answered
+ * `method_not_found` off a socket. It charges its own rate-limit class: the
+ * spine's verbs charge `'account'` for the authorizer's read.
+ *
+ * @param ctx - the verb's context
+ * @param method - the verb's method name
+ * @param deps - the registry and the batch authorizer
+ * @param room_ids - the rooms to watch
+ * @returns each room's occupancy in `room_ids`' order, `null` for one denied
+ *   or reached by an eviction in flight — a room the caller may not watch is
+ *   simply absent (the IDOR mask)
+ * @throws ThrownJsonrpcError the authorizer's own failure; `room_watch_limit`
+ *   when the batch would pass the registry's per-connection bound, admitting
+ *   none; `request_cancelled` when the request was cancelled or its socket
+ *   closed; `internal_error` when the authorizer answered a verdict count
+ *   other than the batch's
+ */
+export const watch_rooms = async (
+	ctx: ActionActorContext,
+	method: string,
+	deps: WatchRoomsDeps,
+	room_ids: ReadonlyArray<RoomId>
+): Promise<Array<RoomOccupancy | null>> => {
+	const { registry, authorize } = deps;
+	if (ctx.connection_id === undefined) throw jsonrpc_errors.method_not_found(method);
+	if (room_ids.length === 0) return [];
+	const reserved = registry.reserve_watches(ctx.connection_id, ctx.auth.actor.id, room_ids);
+	if (!reserved.ok) throw to_room_jsonrpc_error(reserved.error);
+	const pending = reserved.value;
+	try {
+		const verdicts = await authorize.authorize_watches(
+			{ actor_id: ctx.auth.actor.id, account_id: ctx.auth.account.id, room_ids },
+			ctx.db
+		);
+		if (verdicts.length !== room_ids.length) {
+			ctx.log.error(
+				`[${method}] a room watch authorizer answered a verdict count other than the batch's`,
+				{ rooms: room_ids.length, verdicts: verdicts.length }
+			);
+			throw jsonrpc_errors.internal_error('room watch authorization failed');
+		}
+		// a client `cancel`, or its socket closing, while the authorizer read
+		if (ctx.signal.aborted) throw request_cancelled();
+		// the allowed watches, each with its place in the batch
+		const places: Array<number> = [];
+		const allowed: Array<RoomWatchAdmit> = [];
+		for (const [place, watch] of pending.entries()) {
+			const verdict = verdicts[place];
+			if (!verdict?.allow) continue;
+			places.push(place);
+			allowed.push({ pending: watch, scope: verdict.scope ?? null });
+		}
+		const admitted = registry.admit_watches(allowed);
+		if (!admitted.ok) throw to_room_jsonrpc_error(admitted.error);
+		const watched: Array<RoomOccupancy | null> = room_ids.map(() => null);
+		for (const [i, place] of places.entries()) watched[place] = admitted.value[i] ?? null;
+		return watched;
+	} finally {
+		// a no-op once admitted; otherwise the watch leaves nothing in flight
+		for (const p of pending) p.withdraw();
+	}
+};
 
 /**
  * What `RoomJoinExtra` gets for an admitted seat: the seat, never the caller's
@@ -482,6 +626,7 @@ export const create_room_actions = (
 ): Array<RpcAction> => {
 	const { registry, authorize, limiter } = deps;
 	const { join_extra } = options;
+	const watch_deps: WatchRoomsDeps = { registry, authorize: watch_each_room(authorize) };
 	if (limiter) {
 		const error = check_room_limits(registry.options, limiter.options);
 		if (error) throw new Error(`create_room_actions: ${format_room_limits_error(error)}`);
@@ -583,29 +728,11 @@ export const create_room_actions = (
 			return { seq: set.value };
 		}),
 		rpc_action(room_watch_action_spec, async (input, ctx) => {
-			const connection_id = require_connection(ctx.connection_id, room_watch_action_spec.method);
-			const { room_id } = input;
-			const reserved = registry.reserve_watch(connection_id, ctx.auth.actor.id, room_id);
-			if (!reserved.ok) throw to_room_jsonrpc_error(reserved.error);
-			const pending = reserved.value;
-			try {
-				const verdict = await authorize.authorize(
-					{
-						actor_id: ctx.auth.actor.id,
-						account_id: ctx.auth.account.id,
-						room_id,
-						access: 'watch'
-					},
-					ctx.db
-				);
-				if (!verdict.allow) throw room_not_found();
-				if (ctx.signal.aborted) throw request_cancelled();
-				const watched = registry.admit_watch(pending, verdict.scope ?? null);
-				if (!watched.ok) throw to_room_jsonrpc_error(watched.error);
-				return watched.value;
-			} finally {
-				pending.withdraw();
-			}
+			const [watched] = await watch_rooms(ctx, room_watch_action_spec.method, watch_deps, [
+				input.room_id
+			]);
+			if (!watched) throw room_not_found();
+			return watched;
 		}),
 		rpc_action(room_unwatch_action_spec, (input, ctx) => {
 			const connection_id = require_connection(ctx.connection_id, room_unwatch_action_spec.method);

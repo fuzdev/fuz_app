@@ -23,7 +23,10 @@ import {
 	to_room_jsonrpc_error,
 	type RoomActionsOptions,
 	type RoomAuthorize,
-	type RoomVerdict
+	type RoomVerdict,
+	type RoomWatchAuthorize,
+	type RoomWatchAuthorizeInput,
+	watch_rooms
 } from '#lib/actions/room_actions.ts';
 import {
 	DEFAULT_ROOM_MAX_PAYLOAD_BYTES,
@@ -34,7 +37,7 @@ import {
 	type RoomError,
 	type RoomRegistryOptions
 } from '#lib/actions/room_registry.ts';
-import type { ActionContext } from '#lib/actions/action_types.ts';
+import type { ActionActorContext, ActionContext } from '#lib/actions/action_types.ts';
 import { JSONRPC_ERROR_CODES, ThrownJsonrpcError } from '#lib/http/jsonrpc_errors.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 import { create_fake_ws } from '#lib/testing/ws_round_trip.ts';
@@ -451,5 +454,162 @@ describe('the room verbs around the authorizer', () => {
 			Promise.resolve().then(() => handler('room_state_set')({ room_id: 'line', state: 's' }, ctx)),
 			JSONRPC_ERROR_CODES.rate_limited
 		);
+	});
+});
+
+describe('watch_rooms', () => {
+	/** A batch authorizer the case holds open, deciding by each room id's prefix: `ok:<scope>:…` allowed under `<scope>`, anything else denied. */
+	const create_batch_authorize = () => {
+		const reads: Array<RoomWatchAuthorizeInput> = [];
+		let release: (() => void) | null = null;
+		let hold = false;
+		const authorize: RoomWatchAuthorize = {
+			authorize_watches: async (input) => {
+				reads.push(input);
+				if (hold) await new Promise<void>((resolve) => (release = resolve));
+				return input.room_ids.map((room_id): RoomVerdict => {
+					const scope = /^ok:([^:]*)/.exec(room_id)?.[1];
+					return scope === undefined ? { allow: false } : { allow: true, scope };
+				});
+			}
+		};
+		return {
+			authorize,
+			reads,
+			hold: () => {
+				hold = true;
+			},
+			release: () => release?.()
+		};
+	};
+
+	const setup = (registry_options: RoomRegistryOptions = {}) => {
+		const connections = new ConnectionRegistry({ log: null });
+		const registry = new RoomRegistry(connections, registry_options);
+		const batch = create_batch_authorize();
+		const controller = new AbortController();
+		const request = new AbortController();
+		const id = connections.add_connection(
+			create_fake_ws().ws,
+			create_test_identity({ account_id: create_uuid() }),
+			controller
+		);
+		const ctx = {
+			auth: { account: { id: create_uuid() }, actor: { id: create_uuid() }, role_grants: [] },
+			connection_id: id,
+			db: {},
+			signal: AbortSignal.any([controller.signal, request.signal])
+		} as unknown as ActionActorContext;
+		const watch = (room_ids: Array<string>) =>
+			watch_rooms(ctx, 'test_watch_rooms', { registry, authorize: batch.authorize }, room_ids);
+		return { registry, batch, ctx, request, watch };
+	};
+
+	const rooms_of = (watched: Array<{ room_id: string } | null>) =>
+		watched.map((o) => o?.room_id ?? null);
+
+	test('the allowed rooms are watched, in order, with one read', async () => {
+		const { registry, batch, watch } = setup();
+		const watched = await watch(['ok:g1:a', 'closed:b', 'ok:g2:c', 'ok:g1:a']);
+		assert.deepStrictEqual(rooms_of(watched), ['ok:g1:a', null, 'ok:g2:c', 'ok:g1:a']);
+		assert.strictEqual(batch.reads.length, 1);
+		assert.isNull(registry.occupancy('closed:b'));
+		assert.isNotNull(registry.occupancy('ok:g2:c'));
+		assert.deepStrictEqual(await watch([]), []);
+		assert.strictEqual(batch.reads.length, 1, 'an empty batch reads nothing');
+	});
+
+	test('a batch past the watch bound watches none, before the read', async () => {
+		const { registry, batch, watch } = setup({ max_watches_per_connection: 2 });
+		try {
+			await watch(['ok:g1:x', 'ok:g1:y', 'ok:g1:z']);
+			assert.fail('expected a refusal');
+		} catch (error) {
+			assert.instanceOf(error, ThrownJsonrpcError);
+			assert.strictEqual((error.data as { reason?: string }).reason, 'room_watch_limit');
+		}
+		assert.strictEqual(batch.reads.length, 0);
+		assert.isNull(registry.occupancy('ok:g1:x'));
+	});
+
+	test('an eviction landing mid-read leaves its room out', async () => {
+		const { registry, batch, watch } = setup();
+		batch.hold();
+		const watching = watch(['ok:g1:x', 'ok:g2:y']);
+		await settle();
+		assert.strictEqual(registry.evict({ kind: 'scope', scope: 'g1' }, 'evicted').pending, 2);
+		batch.release();
+		assert.deepStrictEqual(rooms_of(await watching), [null, 'ok:g2:y']);
+		assert.isNull(registry.occupancy('ok:g1:x'));
+	});
+
+	test('a cancelled batch watches none and leaves nothing in flight', async () => {
+		const { registry, batch, request, watch } = setup();
+		batch.hold();
+		const watching = watch(['ok:g1:x', 'ok:g2:y']);
+		await settle();
+		request.abort();
+		batch.release();
+		try {
+			await watching;
+			assert.fail('expected a refusal');
+		} catch (error) {
+			assert.instanceOf(error, ThrownJsonrpcError);
+			assert.strictEqual(error.code, JSONRPC_ERROR_CODES.request_cancelled);
+		}
+		assert.isNull(registry.occupancy('ok:g2:y'));
+		assert.strictEqual(registry.evict({ kind: 'scope', scope: 'g2' }, 'evicted').pending, 0);
+	});
+
+	test('a verdict count other than the batch is an internal error', async () => {
+		const connections = new ConnectionRegistry({ log: null });
+		const registry = new RoomRegistry(connections);
+		const controller = new AbortController();
+		const id = connections.add_connection(
+			create_fake_ws().ws,
+			create_test_identity({ account_id: create_uuid() }),
+			controller
+		);
+		const logged: Array<Array<unknown>> = [];
+		const ctx = {
+			auth: { account: { id: create_uuid() }, actor: { id: create_uuid() }, role_grants: [] },
+			connection_id: id,
+			db: {},
+			signal: controller.signal,
+			log: { error: (...args: Array<unknown>) => logged.push(args) }
+		} as unknown as ActionActorContext;
+		try {
+			await watch_rooms(
+				ctx,
+				'test_watch_rooms',
+				{ registry, authorize: { authorize_watches: () => [{ allow: true }] } },
+				['a', 'b']
+			);
+			assert.fail('expected a refusal');
+		} catch (error) {
+			assert.instanceOf(error, ThrownJsonrpcError);
+			assert.strictEqual(error.code, JSONRPC_ERROR_CODES.internal_error);
+			assert.strictEqual(error.message, 'room watch authorization failed');
+		}
+		assert.strictEqual(logged.length, 1);
+		assert.include(String(logged[0]![0]), '[test_watch_rooms]');
+		assert.deepStrictEqual(logged[0]![1], { rooms: 2, verdicts: 1 });
+		assert.strictEqual(registry.evict({ kind: 'room', room_id: 'a' }, 'evicted').pending, 0);
+	});
+
+	test('off a socket it answers method_not_found', async () => {
+		const { ctx, registry, batch } = setup();
+		try {
+			await watch_rooms(
+				{ ...ctx, connection_id: undefined },
+				'test_watch_rooms',
+				{ registry, authorize: batch.authorize },
+				['ok:g1:a']
+			);
+			assert.fail('expected a refusal');
+		} catch (error) {
+			assert.instanceOf(error, ThrownJsonrpcError);
+			assert.strictEqual(error.code, JSONRPC_ERROR_CODES.method_not_found);
+		}
 	});
 });
