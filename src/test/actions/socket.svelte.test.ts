@@ -1529,6 +1529,37 @@ describe('request()', () => {
 		await assert_rejects(() => promise, /socket torn down/);
 	});
 
+	test('rejects pending when a disconnect drops a socket already closing', async () => {
+		const client = new FrontendWebsocketClient(TEST_URL, { reconnect: false });
+		client.connect();
+		last_ws().fire_open();
+
+		const promise = client.request('echo', {});
+		// closing on its own (the heartbeat timeout's close, say), its close
+		// event not yet delivered
+		last_ws().close(WS_CLOSE_CLIENT_HEARTBEAT_TIMEOUT);
+		assert.strictEqual(last_ws().readyState, MockWebSocket.CLOSING);
+		client.disconnect();
+
+		await assert_rejects(() => promise, /socket torn down/);
+		// this teardown sent no close, so it records none
+		assert.isNull(client.last_close_code);
+	});
+
+	test('rejects pending when a reconnect drops a socket already closing', async () => {
+		const client = new FrontendWebsocketClient(TEST_URL);
+		client.connect();
+		last_ws().fire_open();
+		const first = last_ws();
+
+		const promise = client.request('echo', {});
+		first.close(WS_CLOSE_CLIENT_HEARTBEAT_TIMEOUT);
+		client.connect();
+
+		await assert_rejects(() => promise, /socket torn down/);
+		assert.notStrictEqual(last_ws(), first);
+	});
+
 	test('resolves concurrent requests correctly when responses arrive out of order', async () => {
 		const client = new FrontendWebsocketClient(TEST_URL);
 		client.connect();

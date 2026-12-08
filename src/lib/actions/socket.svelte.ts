@@ -869,6 +869,9 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		}
 	}
 
+	// TODO tearing down a CLOSING socket drops the close code that ended it, so a
+	// server's 4001 (revoked) or connection-limit close caught in that window
+	// never sets `#revoked` / `#superseded`, and `connect()` reopens
 	#teardown(close_code: number): void {
 		if (!this.ws) return;
 		this.ws.removeEventListener('open', this.#handle_open);
@@ -885,14 +888,18 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 				this.#log?.error('[socket] close failed:', error);
 			}
 			// Listeners are gone, so `#handle_close` won't fire for this close —
-			// record it here so the client-initiated close is still observable,
-			// and reject any pending requests that can never resolve now.
+			// record it here so the client-initiated close is still observable.
+			// A socket already closing (the heartbeat timeout's close, or the
+			// server's) was closed with a code this teardown didn't send, so
+			// nothing is recorded for it.
 			this.#record_close(close_code, '');
-			this.#reject_pending_only(
-				`socket torn down (code ${close_code})`,
-				jsonrpc_errors.service_unavailable
-			);
 		}
+		// Whatever its state, the dropped socket's close event will never reach
+		// `#handle_close`, so its in-flight requests can never resolve now.
+		this.#reject_pending_only(
+			`socket torn down (code ${close_code})`,
+			jsonrpc_errors.service_unavailable
+		);
 		this.ws = null;
 	}
 
