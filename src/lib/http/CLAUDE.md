@@ -51,7 +51,7 @@ declarative routes and DEV-only validation is in
 - `http/db_routes.ts` — the keeper-only, allowlisted table browser.
 - `http/service_unavailable.ts` — `ServiceUnavailableError` (what a capability at capacity throws, the Argon2 gate's refusal), `is_service_unavailable_error` (it or the database unavailable — the predicate every 503 site reads), `log_service_unavailable`.
 - `http/role_snapshot_refusal.ts` — a role snapshot refusal as dispatchers read it (the pre-commit reconfirm's, or a handler's per-site re-read's, both built by `role_revoked_refusal`): the realm-global brand (`mark_role_snapshot_refusal` / `read_role_snapshot_refusal`, carrying the grant ids found no longer standing) and `RoleSnapshotRefusalRecorder`, which `create_app_server` hands every dispatcher to write the `role_snapshot_refused` audit row (`auth/role_snapshot_refused.ts`).
-- `http/pending_effects.ts` — the two effect queues (§Pending Effects): `emit_after_commit`, `emit_revocation_close`, `dispatch_with_post_commit_rollback` (`DispatchWithPostCommitRollbackOptions`), `transaction_with_post_commit_rollback`, `flush_request_effects` over `flush_pending_effects` + `flush_post_commit_effects`, `RequestTracker` / `AcceptedRequest` (`create_request_tracker`, `create_request_tracker_view`), `RequestEffectsContext`, `EmitAfterCommitContext`, `EffectErrorContext`.
+- `http/pending_effects.ts` — the two effect queues (§Pending Effects): `emit_after_commit`, `emit_revocation`, `dispatch_with_post_commit_rollback` (`DispatchWithPostCommitRollbackOptions`), `transaction_with_post_commit_rollback`, `flush_request_effects` over `flush_pending_effects` + `flush_post_commit_effects`, `RequestTracker` / `AcceptedRequest` (`create_request_tracker`, `create_request_tracker_view`), `RequestEffectsContext`, `EmitAfterCommitContext`, `EffectErrorContext`.
 
 ## Route Spec System
 
@@ -377,7 +377,7 @@ them, which is why the module lives in `http/`. The full contract and the
 Rust-twin note are `http/pending_effects.ts`'s TSDoc.
 
 - **`pending_effects: Array<Promise<void>>`** — eager. Pool writes already in flight, outside the request's transaction, so they **survive** its rollback: failure audit rows (`AppDeps.audit`) and the bearer middleware's api-token usage touch. A success audit row is not one — it is written and awaited in the transaction (`auth/CLAUDE.md` §Audit emitter).
-- **`post_commit_effects: Array<() => void | Promise<void>>`** — deferred thunks that run **iff the transaction commits**: WS notifications (`auth/CLAUDE.md` §WS notifications), a revocation's connection closes (`queue_connection_close`, `actions/CLAUDE.md` §Connection closer), and a success audit row's listener fan-out. Push only through `emit_after_commit(ctx, fn)` — or, for a revocation's close, `queue_connection_close`, whose thunk (tagged by `emit_revocation_close`) also runs when the commit step itself fails.
+- **`post_commit_effects: Array<() => void | Promise<void>>`** — deferred thunks that run **iff the transaction commits**: WS notifications (`auth/CLAUDE.md` §WS notifications), a revocation's connection closes (`queue_connection_close`, `actions/CLAUDE.md` §Connection closer), and a success audit row's listener fan-out. Push only through `emit_after_commit(ctx, fn)` — or, for a revocation, `queue_connection_close` (a close) or `queue_room_evict` (a room eviction, `actions/CLAUDE.md` §Rooms), whose thunks (tagged by `emit_revocation`) also run when the commit step itself fails.
 
 The rules a caller would miss:
 

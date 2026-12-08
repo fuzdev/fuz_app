@@ -35,7 +35,7 @@ import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
 import {
 	emit_after_commit,
-	emit_revocation_close,
+	emit_revocation,
 	dispatch_with_post_commit_rollback,
 	flush_pending_effects,
 	flush_post_commit_effects,
@@ -224,10 +224,11 @@ describe('dispatch_with_post_commit_rollback', () => {
 		);
 	});
 
-	test('a failed commit step keeps the revocation closes it queued, and only those, and warns', async () => {
+	test('a failed commit step keeps the revocations it queued, and only those, and warns', async () => {
 		const pre_seeded = (): void => {};
 		const post_commit_effects: Array<() => void | Promise<void>> = [pre_seeded];
 		const close = (): void => {};
+		const evict = (): void => {};
 		const broadcast = (): void => {};
 		const warnings: Array<Array<unknown>> = [];
 		const log = new Logger('pending_effects_test', {
@@ -246,8 +247,9 @@ describe('dispatch_with_post_commit_rollback', () => {
 			dispatch_with_post_commit_rollback(
 				post_commit_effects,
 				() => {
+					emit_revocation({ post_commit_effects }, close);
 					emit_after_commit({ post_commit_effects }, broadcast);
-					emit_revocation_close({ post_commit_effects }, close);
+					emit_revocation({ post_commit_effects }, evict);
 					throw commit_error;
 				},
 				{ log, label: 'account_session_revoke' }
@@ -257,22 +259,22 @@ describe('dispatch_with_post_commit_rollback', () => {
 		assert.strictEqual(err, commit_error, 're-throws the original error unchanged');
 		assert.deepStrictEqual(
 			post_commit_effects,
-			[pre_seeded, close],
-			'the close stays queued for the flush; the broadcast is discarded'
+			[pre_seeded, close, evict],
+			'the close and the eviction stay queued for the flush, in order; the broadcast is discarded'
 		);
 		assert.strictEqual(warnings.length, 1);
 		assert.include(
 			String(warnings[0]!.at(-1)),
-			"commit failed: closing the revocation's connections anyway: account_session_revoke"
+			'commit failed: running the revocations anyway: account_session_revoke'
 		);
 	});
 
-	test('a handler throw discards the revocation closes too', async () => {
+	test('a handler throw discards the revocations too', async () => {
 		const post_commit_effects: Array<() => void | Promise<void>> = [];
 		await assert_rejects(
 			() =>
 				dispatch_with_post_commit_rollback(post_commit_effects, () => {
-					emit_revocation_close({ post_commit_effects }, () => {});
+					emit_revocation({ post_commit_effects }, () => {});
 					throw new Error('handler boom');
 				}),
 			/handler boom/

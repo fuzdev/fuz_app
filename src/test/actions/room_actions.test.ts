@@ -26,6 +26,7 @@ import {
 	type RoomVerdict,
 	type RoomWatchAuthorize,
 	type RoomWatchAuthorizeInput,
+	queue_room_evict,
 	watch_rooms
 } from '#lib/actions/room_actions.ts';
 import {
@@ -41,6 +42,8 @@ import {
 } from '#lib/actions/room_registry.ts';
 import type { ActionActorContext, ActionContext } from '#lib/actions/action_types.ts';
 import { JSONRPC_ERROR_CODES, ThrownJsonrpcError } from '#lib/http/jsonrpc_errors.ts';
+import { dispatch_with_post_commit_rollback } from '#lib/http/pending_effects.ts';
+import { TransactionCommitError } from '#lib/db/db.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 import { create_fake_ws } from '#lib/testing/ws_round_trip.ts';
 import { create_test_identity } from './connection_identity_helpers.ts';
@@ -657,5 +660,66 @@ describe('admit_credential_types', () => {
 		assert.isUndefined(
 			(all_room_action_specs[0].auth as { credential_types?: unknown }).credential_types
 		);
+	});
+});
+
+describe('queue_room_evict', () => {
+	/** A registry with one member seated in `line`, and a check that it still is. */
+	const seated_registry = () => {
+		const connections = new ConnectionRegistry({ log: null });
+		const registry = new RoomRegistry(connections);
+		const id = connections.add_connection(
+			create_fake_ws().ws,
+			create_test_identity({ account_id: create_uuid() }),
+			new AbortController()
+		);
+		const seat = () => {
+			const pending = registry.reserve_seat({
+				connection_id: id,
+				actor_id: create_uuid(),
+				room_id: 'line'
+			});
+			assert.ok(pending.ok);
+			assert.ok(registry.admit_seat(pending.value).ok);
+		};
+		seat();
+		const seated = () => (registry.occupancy('line')?.members.length ?? 0) > 0;
+		return { registry, seat, seated };
+	};
+
+	/** Dispatch a handler that queues the eviction then ends as `outcome`, and flush what stays queued. */
+	const dispatch = async (
+		registry: RoomRegistry,
+		outcome: 'commit' | 'commit_failed' | 'throw'
+	): Promise<void> => {
+		const post_commit_effects: Array<() => void | Promise<void>> = [];
+		try {
+			await dispatch_with_post_commit_rollback(post_commit_effects, () => {
+				queue_room_evict(
+					{ post_commit_effects },
+					registry,
+					{ kind: 'room', room_id: 'line' },
+					'room_closed'
+				);
+				if (outcome === 'commit_failed') {
+					throw new TransactionCommitError({ cause: new Error('connection lost') });
+				}
+				if (outcome === 'throw') throw new Error('handler boom');
+			});
+		} catch {
+			// the dispatcher answers the error; the flush still runs
+		}
+		for (const fn of post_commit_effects) void fn();
+	};
+
+	test('a commit and a failed commit step evict; a handler throw does not', async () => {
+		const { registry, seat, seated } = seated_registry();
+		await dispatch(registry, 'throw');
+		assert.isTrue(seated(), 'a rollback evicts no one');
+		await dispatch(registry, 'commit_failed');
+		assert.isFalse(seated(), 'a failed commit step evicts');
+		seat();
+		await dispatch(registry, 'commit');
+		assert.isFalse(seated(), 'a commit evicts');
 	});
 });

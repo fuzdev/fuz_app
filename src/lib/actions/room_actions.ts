@@ -26,8 +26,12 @@
  *   caller's ids and the database, not the request's role grants: authority is
  *   read through the database inside the reserve window (`RoomAuthorize`'s doc).
  * - **Eviction** is the consumer calling `RoomRegistry.evict` after its own
- *   authority change commits — from the handler's `emit_after_commit` — never
- *   before.
+ *   authority change commits — never before — queued with `queue_room_evict`,
+ *   a revocation (`emit_revocation`): it runs on a commit, and also when the
+ *   commit step fails, since that commit may have landed the change, and a
+ *   seat or watch it should have ended would hear the room until its socket
+ *   closed. Evicting for a change that didn't land only sends its members back
+ *   to rejoin, and the authorizer reads afresh.
  * - **Rate limits.** `room_join` and `room_watch` carry the per-account class
  *   (`rate_limit: 'account'`, charged by the dispatcher): each runs the
  *   consumer's database authorizer, and one account may hold many sockets.
@@ -80,6 +84,7 @@ import type { Result } from '@fuzdev/fuz_util/result.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 import type { Db } from '../db/db.ts';
 import { jsonrpc_errors, type ThrownJsonrpcError } from '../http/jsonrpc_errors.ts';
+import { emit_revocation, type EmitAfterCommitContext } from '../http/pending_effects.ts';
 import { rpc_action, type ActionActorContext, type RpcAction } from './action_types.ts';
 import {
 	ERROR_ROOM_FULL,
@@ -102,11 +107,13 @@ import {
 	to_room_admit_action_spec,
 	type MemberId,
 	type RoomActionSpecsOptions,
+	type RoomEvictReason,
 	type RoomId,
 	type RoomOccupancy
 } from './room_action_specs.ts';
 import type {
 	RoomError,
+	RoomEvictTarget,
 	RoomRegistry,
 	RoomRegistryLimits,
 	RoomScope,
@@ -563,6 +570,31 @@ export interface RoomActionsDeps {
 	 */
 	readonly limiter: RoomRateLimiter | null;
 }
+
+/**
+ * Queue an eviction of `target` from `registry` with `reason` on `ctx`'s
+ * post-commit queue: it runs once the request's transaction commits, and also
+ * when its commit step fails (module doc, "Eviction"); a handler throw drops
+ * it. How a consumer's action that takes authority away — a member removed, a
+ * room deleted — ends the seats and watches admitted on it. Twin of the Rust
+ * `fuz_actions::room::queue_room_evict`.
+ *
+ * @param ctx - the request's context, carrying its `post_commit_effects`
+ * @param registry - the registry to evict from
+ * @param target - what to evict
+ * @param reason - what the evicted hear
+ * @mutates `ctx.post_commit_effects` - appends the eviction
+ */
+export const queue_room_evict = (
+	ctx: EmitAfterCommitContext,
+	registry: RoomRegistry,
+	target: RoomEvictTarget,
+	reason: RoomEvictReason
+): void => {
+	emit_revocation(ctx, () => {
+		registry.evict(target, reason);
+	});
+};
 
 /**
  * Options for `create_room_actions`: the join's `extra`, and the credential

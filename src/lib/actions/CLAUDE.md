@@ -265,8 +265,9 @@ Rules a handler author would miss:
   open, and the dispatcher opens one only for a `side_effects: true` action
   (`auth/CLAUDE.md` §Audit emitter).
 - **Post-commit work goes on `ctx.post_commit_effects`** (`emit_after_commit`,
-  `queue_connection_close`); the queue is discarded when the action rolls back,
-  but for the revocation closes when the commit step itself fails. The eager and
+  `queue_connection_close`, `queue_room_evict`); the queue is discarded when
+  the action rolls back, but for the revocations (closes and room evictions,
+  `emit_revocation`) when the commit step itself fails. The eager and
   deferred queues have one home: `http/CLAUDE.md` §Pending Effects.
 - **Authorization refusals fold to JSON-RPC.** The auth domain's
   `{status, body}` becomes an error whose code is
@@ -616,8 +617,11 @@ module doc holds the detail; the shape:
   `admit_watches`) is all or none against the per-connection watch bound, a
   watch evicted in flight left out and answered `null`.
 - **Eviction** — `evict(target, reason)` by actor, actor in scope, room or
-  scope, called after the consumer's authority change commits
-  (`emit_after_commit`).
+  scope, called after the consumer's authority change commits, queued with
+  `queue_room_evict` (`actions/room_actions.ts`), a revocation
+  (`emit_revocation`) that also runs when the commit step fails, since that
+  commit may have landed; evicting for one that didn't only sends the members
+  back to rejoin.
 - **Publish** — `publish(room_id, method, params)` sends the server's own
   notification to every connection in the room, each seat's and each
   watcher's once (watchers included, unlike `room_send`), with no `seq`;

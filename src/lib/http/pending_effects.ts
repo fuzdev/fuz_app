@@ -23,9 +23,10 @@
  * state that never committed. Both dispatch sites enforce this by wrapping
  * their handler in `dispatch_with_post_commit_rollback` (see its TSDoc below
  * for the full two-sided contract and the Rust-twin parity note). Effects run
- * iff the transaction committed; a revocation's connection closes
- * (`queue_connection_close`) also run when the commit step itself fails
- * (`TransactionCommitError`), since that commit may have landed. The eager
+ * iff the transaction committed; revocations — a revocation's connection
+ * closes (`queue_connection_close`), a room eviction (`queue_room_evict`) —
+ * also run when the commit step itself fails (`TransactionCommitError`),
+ * since that commit may have landed. The eager
  * `pending_effects` queue is the deliberate opposite: its pool writes run
  * outside the transaction and intentionally **survive** rollback (attempt
  * audits).
@@ -109,35 +110,40 @@ export const emit_after_commit = (
 };
 
 /**
- * The thunks queued by `emit_revocation_close` — the ones a
- * failed commit step keeps.
+ * The thunks queued by `emit_revocation` — the ones a failed commit step
+ * keeps.
  */
-const revocation_closes: WeakSet<() => void | Promise<void>> = new WeakSet();
+const revocations: WeakSet<() => void | Promise<void>> = new WeakSet();
 
 /**
- * Defer a revocation's connection close until after the handler's transaction
- * commits — `emit_after_commit` for the one effect that also runs when the
- * commit step itself fails (`TransactionCommitError`): a commit whose outcome
- * is unknown may have landed the revocation, and a close that over-fires only
- * drops connections that reconnect on a credential that still works.
+ * Defer a revocation until after the handler's transaction commits —
+ * `emit_after_commit` for the effects that also run when the commit step
+ * itself fails (`TransactionCommitError`). A commit whose outcome is unknown
+ * may have landed the revocation, and whatever holds the revoked authority in
+ * memory never rechecks it — a connection open on a revoked credential, a
+ * room seat or watch admitted under a removed membership — while one that
+ * over-fires only drops what reconnects or rejoins on authority still good,
+ * read afresh.
  *
- * Queue closes through `queue_connection_close`, its one caller; a close
- * queued as a plain `emit_after_commit` thunk is discarded with the rest
- * when the commit fails. Never queue anything but a close here: a broadcast
- * must not announce rows that may not exist.
+ * Its callers are `queue_connection_close` (a close) and `queue_room_evict`
+ * (a room eviction); a revocation queued as a plain `emit_after_commit` thunk
+ * is discarded with the rest when the commit fails. Never queue an
+ * announcement here: a broadcast must not tell of rows that may not exist.
+ * `fn` is sync, so the flush runs it to the end. Twin of the Rust
+ * `PostCommitEffects::push_revocation`.
  *
  * @param ctx - context carrying the `post_commit_effects` queue
- * @param fn - the close
+ * @param fn - the revocation
  * @mutates `ctx.post_commit_effects` - appends `fn` verbatim
  */
-export const emit_revocation_close = (ctx: EmitAfterCommitContext, fn: () => void): void => {
-	revocation_closes.add(fn);
+export const emit_revocation = (ctx: EmitAfterCommitContext, fn: () => void): void => {
+	revocations.add(fn);
 	ctx.post_commit_effects.push(fn);
 };
 
 /** Options for `dispatch_with_post_commit_rollback`. */
 export interface DispatchWithPostCommitRollbackOptions {
-	/** Warned when a failed commit step keeps the revocation closes. */
+	/** Warned when a failed commit step keeps the revocations. */
 	log: Logger;
 	/** The method or route the dispatch runs, named in the warning. */
 	label: string;
@@ -151,16 +157,16 @@ export interface DispatchWithPostCommitRollbackOptions {
  * truncated back to its pre-dispatch depth — **not** cleared, so entries a
  * surrounding scope pre-seeded survive — and the error re-thrown unchanged.
  *
- * **Revocation closes survive a failed commit step.** When the throw is a
+ * **Revocations survive a failed commit step.** When the throw is a
  * `TransactionCommitError` — the callback returned and the commit itself
- * failed, refused or unanswered — the revocation closes the dispatch queued
- * (`emit_revocation_close`, through `queue_connection_close`)
+ * failed, refused or unanswered — the revocations the dispatch queued
+ * (`emit_revocation`, through `queue_connection_close` or `queue_room_evict`)
  * stay queued for the flush, and only they: every other effect is still
  * discarded. A handler throw, a refused statement, and a refused audit row
- * close nothing. So effects run iff committed, and revocation closes also run
- * when the commit step fails. A close made through a raw `emit_after_commit`
- * thunk is not covered; use the close helpers. Twin of the Rust spine's
- * commit-failed settle arm.
+ * revoke nothing. So effects run iff committed, and revocations also run when
+ * the commit step fails. A close or eviction made through a raw
+ * `emit_after_commit` thunk is not covered; use the helpers. Twin of the Rust
+ * spine's commit-failed settle arm.
  *
  * The eager `pending_effects` queue is deliberately never touched here: its
  * pool writes run outside the transaction and intentionally survive rollback
@@ -182,7 +188,7 @@ export interface DispatchWithPostCommitRollbackOptions {
  * @param dispatch - invokes the handler (and any wrapping transaction)
  * @param options - where a failed commit that keeps closes is warned
  * @mutates `post_commit_effects` - truncated to its pre-dispatch depth on
- *   throw, keeping only revocation closes when the commit step failed
+ *   throw, keeping only the revocations when the commit step failed
  */
 export const dispatch_with_post_commit_rollback = async <T>(
 	post_commit_effects: Array<() => void | Promise<void>> | undefined,
@@ -195,14 +201,12 @@ export const dispatch_with_post_commit_rollback = async <T>(
 	} catch (err) {
 		if (post_commit_effects) {
 			const kept = is_transaction_commit_error(err)
-				? post_commit_effects.slice(depth).filter((fn) => revocation_closes.has(fn))
+				? post_commit_effects.slice(depth).filter((fn) => revocations.has(fn))
 				: [];
 			post_commit_effects.length = depth;
 			if (kept.length > 0) {
 				post_commit_effects.push(...kept);
-				options?.log.warn(
-					`commit failed: closing the revocation's connections anyway: ${options.label}`
-				);
+				options?.log.warn(`commit failed: running the revocations anyway: ${options.label}`);
 			}
 		}
 		throw err;

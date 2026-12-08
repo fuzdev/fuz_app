@@ -66,7 +66,7 @@ import type { Uuid } from '../primitive_schemas.ts';
 import { UnreachableError } from '@fuzdev/fuz_util/error.ts';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
-import { emit_revocation_close, type EmitAfterCommitContext } from '../http/pending_effects.ts';
+import { emit_revocation, type EmitAfterCommitContext } from '../http/pending_effects.ts';
 import {
 	to_global_role_revocation,
 	to_revocation_scope,
@@ -248,8 +248,8 @@ export const close_connections_after_commit = (
  * the request's transaction commits and never when the handler throws.
  *
  * It also runs when the commit step itself fails (`TransactionCommitError`):
- * that commit may have landed the revocation, and the close is the one effect
- * the dispatcher keeps (`emit_revocation_close`). A close queued
+ * that commit may have landed the revocation, and the close is a revocation
+ * the dispatcher keeps (`emit_revocation`). A close queued
  * through a raw `emit_after_commit` thunk is discarded with the rest, so a
  * revocation closes through this.
  *
@@ -271,7 +271,7 @@ export const queue_connection_close = (
 	closer: ConnectionCloser,
 	target: ConnectionCloseTarget
 ): void => {
-	emit_revocation_close(ctx, () => {
+	emit_revocation(ctx, () => {
 		closer.close_connections(target);
 	});
 };
