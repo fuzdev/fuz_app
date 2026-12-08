@@ -47,6 +47,18 @@ import {
 	type SessionAccount
 } from '../auth/account_schema.ts';
 import { ROLE_ADMIN } from '../auth/role_schema.ts';
+// type-only: `error_schemas.ts` builds its REST schemas eagerly, which the
+// browser needn't load for a few codes, so the literals below are checked
+// against its constants by type
+import type {
+	ERROR_ALREADY_BOOTSTRAPPED,
+	ERROR_INVALID_CREDENTIALS,
+	ERROR_INVALID_TOKEN,
+	ERROR_NO_MATCHING_INVITE,
+	ERROR_SIGNUP_CONFLICT,
+	ERROR_TOKEN_FILE_MISSING,
+	ERROR_TOKEN_FILE_UNDELETABLE
+} from '../http/error_schemas.ts';
 
 /**
  * Why a login, signup, or bootstrap failed, as data: the form words it in the
@@ -55,14 +67,98 @@ import { ROLE_ADMIN } from '../auth/role_schema.ts';
  */
 export type AuthError =
 	| RequestError
-	/** A login's `401`. */
+	/** A login's `401 invalid_credentials`. */
 	| { kind: 'invalid_credentials' }
-	/** A bootstrap's `401`: the token isn't the one on disk. */
+	/** A bootstrap's `401 invalid_token`: the token isn't the one on disk. */
 	| { kind: 'invalid_bootstrap_token' }
-	/** A signup's `403`: no invite matches. */
+	/**
+	 * A bootstrap's `403 already_bootstrapped`: the bootstrap window is closed,
+	 * because the server has its keeper or because it started (or since went)
+	 * without a readable token file; only a restart reopens it.
+	 */
+	| { kind: 'already_bootstrapped' }
+	/**
+	 * A bootstrap's `404 token_file_missing`: the server has no token file to
+	 * check against, and the window closes until a restart.
+	 */
+	| { kind: 'token_file_missing' }
+	/**
+	 * A bootstrap's `500` when the token matched but its file couldn't be
+	 * deleted, so nothing was created; the operator fixes the directory's
+	 * permissions and retries the same token.
+	 */
+	| { kind: 'token_file_undeletable' }
+	/** A signup's `403 no_matching_invite`: no invite matches, or signup is closed. */
 	| { kind: 'no_matching_invite' }
-	/** A signup's `409`. */
+	/** A signup's `409 signup_conflict`. */
 	| { kind: 'username_or_email_taken' };
+
+/** An auth refusal worded as its own `AuthError` kind, given its status and code. */
+interface AuthRefusal {
+	status: number;
+	code: string;
+	error: AuthError;
+}
+
+const LOGIN_REFUSALS: ReadonlyArray<AuthRefusal> = [
+	{
+		status: 401,
+		code: 'invalid_credentials' satisfies typeof ERROR_INVALID_CREDENTIALS,
+		error: { kind: 'invalid_credentials' }
+	}
+];
+
+const BOOTSTRAP_REFUSALS: ReadonlyArray<AuthRefusal> = [
+	{
+		status: 401,
+		code: 'invalid_token' satisfies typeof ERROR_INVALID_TOKEN,
+		error: { kind: 'invalid_bootstrap_token' }
+	},
+	{
+		status: 403,
+		code: 'already_bootstrapped' satisfies typeof ERROR_ALREADY_BOOTSTRAPPED,
+		error: { kind: 'already_bootstrapped' }
+	},
+	{
+		status: 404,
+		code: 'token_file_missing' satisfies typeof ERROR_TOKEN_FILE_MISSING,
+		error: { kind: 'token_file_missing' }
+	},
+	{
+		status: 500,
+		code: 'token_file_undeletable' satisfies typeof ERROR_TOKEN_FILE_UNDELETABLE,
+		error: { kind: 'token_file_undeletable' }
+	}
+];
+
+const SIGNUP_REFUSALS: ReadonlyArray<AuthRefusal> = [
+	{
+		status: 403,
+		code: 'no_matching_invite' satisfies typeof ERROR_NO_MATCHING_INVITE,
+		error: { kind: 'no_matching_invite' }
+	},
+	{
+		status: 409,
+		code: 'signup_conflict' satisfies typeof ERROR_SIGNUP_CONFLICT,
+		error: { kind: 'username_or_email_taken' }
+	}
+];
+
+/**
+ * A failed auth response as its refusal's own kind, matched on status and
+ * code together, so another refusal under the same status (a proxy's `403`,
+ * the origin check's `forbidden_origin`) stays a `RequestError` rather than
+ * reading as wrong credentials or a missing invite.
+ */
+const to_auth_error = async (
+	response: Response,
+	refusals: ReadonlyArray<AuthRefusal>
+): Promise<AuthError> => {
+	const error = await to_request_error_from_response(response);
+	if (error.kind !== 'response') return error;
+	const refusal = refusals.find((r) => r.status === error.status && r.code === error.code);
+	return refusal ? { ...refusal.error } : error;
+};
 
 /**
  * Svelte context for `AuthState`.
@@ -178,10 +274,7 @@ export class AuthState {
 				return true;
 			}
 
-			this.verify_error =
-				response.status === 401
-					? { kind: 'invalid_credentials' }
-					: await to_request_error_from_response(response);
+			this.verify_error = await to_auth_error(response, LOGIN_REFUSALS);
 			return false;
 		} catch (e) {
 			this.verify_error = to_request_error(e);
@@ -193,8 +286,9 @@ export class AuthState {
 
 	/**
 	 * Bootstrap the first keeper account using a single-use token. Sets
-	 * `verify_error` to `invalid_bootstrap_token` on a 401, else a
-	 * `RequestError`.
+	 * `verify_error` to the route's refusal as its own kind
+	 * (`invalid_bootstrap_token`, `already_bootstrapped`, `token_file_missing`,
+	 * `token_file_undeletable`), else a `RequestError`.
 	 *
 	 * @returns `true` if bootstrap succeeded, `false` otherwise
 	 * @mutates `this`
@@ -217,10 +311,7 @@ export class AuthState {
 				return true;
 			}
 
-			this.verify_error =
-				response.status === 401
-					? { kind: 'invalid_bootstrap_token' }
-					: await to_request_error_from_response(response);
+			this.verify_error = await to_auth_error(response, BOOTSTRAP_REFUSALS);
 			return false;
 		} catch (e) {
 			this.verify_error = to_request_error(e);
@@ -258,13 +349,7 @@ export class AuthState {
 				return true;
 			}
 
-			if (response.status === 403) {
-				this.verify_error = { kind: 'no_matching_invite' };
-			} else if (response.status === 409) {
-				this.verify_error = { kind: 'username_or_email_taken' };
-			} else {
-				this.verify_error = await to_request_error_from_response(response);
-			}
+			this.verify_error = await to_auth_error(response, SIGNUP_REFUSALS);
 			return false;
 		} catch (e) {
 			this.verify_error = to_request_error(e);

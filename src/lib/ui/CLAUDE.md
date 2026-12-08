@@ -308,8 +308,12 @@ destructive actions.
   `logout`, `has_global_role(role)`. `verify_error` is an `AuthError`
   (data, never prose): a `RequestError` (a 429 as `rate_limited`, any other
   failure as `response`, `connection`, or `unexpected`), or one of the auth
-  refusals with words of their own (a login's 401, a bootstrap's 401, a
-  signup's 403 and 409).
+  refusals with words of their own, each matched on its status and code
+  together (a login's `401 invalid_credentials`; a bootstrap's
+  `401 invalid_token`, `403 already_bootstrapped`, `404 token_file_missing`,
+  and `500 token_file_undeletable`; a signup's `403 no_matching_invite` and
+  `409 signup_conflict`), so another refusal under the same status stays a
+  `RequestError`.
   **Role gates in the UI read the global view** — `is_admin` /
   `has_global_role(role)`, the client form of the server's
   `has_scoped_role(ctx, role, null)`. There is no scope-blind list of role

@@ -468,6 +468,15 @@ export interface FuzAppLabels {
 	invalid_credentials: () => string;
 	/** `BootstrapForm`'s `401`: the token isn't the one on disk. */
 	invalid_bootstrap_token: () => string;
+	/**
+	 * `BootstrapForm`'s `403`: the window is closed, because the server is set
+	 * up or because it has had no readable token file since it started.
+	 */
+	already_bootstrapped: () => string;
+	/** `BootstrapForm`'s `404`: the server has no token file, and needs a restart once it does. */
+	token_file_missing: () => string;
+	/** `BootstrapForm`'s `500` when the token matched but its file couldn't be deleted. */
+	token_file_undeletable: () => string;
 	no_matching_invite: () => string;
 	username_or_email_taken: () => string;
 }
@@ -784,6 +793,12 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 
 	invalid_credentials: () => 'Invalid credentials',
 	invalid_bootstrap_token: () => 'That bootstrap token is not valid.',
+	already_bootstrapped: () =>
+		"Setup isn't open on this server: it's already set up, or it started without a bootstrap token file.",
+	token_file_missing: () =>
+		'The server has no bootstrap token file. Add the file, then restart the server.',
+	token_file_undeletable: () =>
+		"The token is right, but the server couldn't delete its token file, so nothing was created. Give the server write access to the token's directory, then try the same token again.",
 	no_matching_invite: () => 'No matching invite found for these credentials.',
 	username_or_email_taken: () => 'Username or email is already in use.'
 };
@@ -811,6 +826,12 @@ export const format_auth_error = (error: AuthError, labels: FuzAppLabels): strin
 			return labels.invalid_credentials();
 		case 'invalid_bootstrap_token':
 			return labels.invalid_bootstrap_token();
+		case 'already_bootstrapped':
+			return labels.already_bootstrapped();
+		case 'token_file_missing':
+			return labels.token_file_missing();
+		case 'token_file_undeletable':
+			return labels.token_file_undeletable();
 		case 'no_matching_invite':
 			return labels.no_matching_invite();
 		case 'username_or_email_taken':

@@ -228,8 +228,8 @@ describe('login', () => {
 		assert.strictEqual(state.verifying, false);
 	});
 
-	test('401 returns false with Invalid credentials', async () => {
-		fetch_mock.mockResolvedValueOnce(new Response(null, { status: 401 }));
+	test('401 invalid_credentials returns false with Invalid credentials', async () => {
+		fetch_mock.mockResolvedValueOnce(json_response({ error: 'invalid_credentials' }, 401));
 
 		const state = new AuthState();
 		const result = await state.login('alice', 'wrong');
@@ -237,6 +237,21 @@ describe('login', () => {
 		assert.strictEqual(result, false);
 		assert.strictEqual(shown(state), 'Invalid credentials');
 		assert.strictEqual(state.verifying, false);
+	});
+
+	test('a 401 without the code stays a response, not wrong credentials', async () => {
+		fetch_mock.mockResolvedValueOnce(new Response(null, { status: 401 }));
+
+		const state = new AuthState();
+		const result = await state.login('alice', 'wrong');
+
+		assert.strictEqual(result, false);
+		assert.deepEqual(state.verify_error, {
+			kind: 'response',
+			status: 401,
+			code: null,
+			message: null
+		});
 	});
 
 	test('429 returns false with retry message', async () => {
@@ -356,9 +371,47 @@ describe('bootstrap', () => {
 		assert.strictEqual(shown(state), 'That bootstrap token is not valid.');
 	});
 
+	test.each([
+		[403, 'already_bootstrapped', "Setup isn't open on this server"],
+		[404, 'token_file_missing', 'The server has no bootstrap token file.'],
+		[
+			500,
+			'token_file_undeletable',
+			"The token is right, but the server couldn't delete its token file"
+		]
+	] as const)('the route refusal %s %s is its own kind', async (status, code, words) => {
+		fetch_mock.mockResolvedValueOnce(
+			json_response({ error: code, message: 'server prose' }, status)
+		);
+
+		const state = new AuthState();
+		const result = await state.bootstrap('token', 'admin', 'password');
+
+		assert.strictEqual(result, false);
+		assert.deepEqual(state.verify_error, { kind: code });
+		assert.include(shown(state), words);
+	});
+
+	test('a bootstrap code under another status stays a response', async () => {
+		fetch_mock.mockResolvedValueOnce(
+			json_response({ error: 'token_file_missing', message: 'No token file on disk.' }, 400)
+		);
+
+		const state = new AuthState();
+		const result = await state.bootstrap('token', 'admin', 'password');
+
+		assert.strictEqual(result, false);
+		assert.deepEqual(state.verify_error, {
+			kind: 'response',
+			status: 400,
+			code: 'token_file_missing',
+			message: 'No token file on disk.'
+		});
+	});
+
 	test('another failure keeps the server prose for a log, shows the code', async () => {
 		fetch_mock.mockResolvedValueOnce(
-			json_response({ error: 'token_file_missing', message: 'No token file on disk.' }, 404)
+			json_response({ error: 'table_not_found', message: 'No table.' }, 404)
 		);
 
 		const state = new AuthState();
@@ -368,10 +421,10 @@ describe('bootstrap', () => {
 		assert.deepEqual(state.verify_error, {
 			kind: 'response',
 			status: 404,
-			code: 'token_file_missing',
-			message: 'No token file on disk.'
+			code: 'table_not_found',
+			message: 'No table.'
 		});
-		assert.strictEqual(shown(state), 'Not found. (token_file_missing)');
+		assert.strictEqual(shown(state), 'Not found. (table_not_found)');
 	});
 
 	test('failure without error field uses status', async () => {
@@ -494,14 +547,29 @@ describe('signup', () => {
 		assert.ok(!('email' in body));
 	});
 
-	test('403 returns false with no invite message', async () => {
-		fetch_mock.mockResolvedValueOnce(new Response(null, { status: 403 }));
+	test('403 no_matching_invite returns false with no invite message', async () => {
+		fetch_mock.mockResolvedValueOnce(json_response({ error: 'no_matching_invite' }, 403));
 
 		const state = new AuthState();
 		const result = await state.signup('bob', 'password');
 
 		assert.strictEqual(result, false);
 		assert.strictEqual(shown(state), 'No matching invite found for these credentials.');
+	});
+
+	test('another 403 stays a response, not a missing invite', async () => {
+		fetch_mock.mockResolvedValueOnce(json_response({ error: 'forbidden_origin' }, 403));
+
+		const state = new AuthState();
+		const result = await state.signup('bob', 'password');
+
+		assert.strictEqual(result, false);
+		assert.deepEqual(state.verify_error, {
+			kind: 'response',
+			status: 403,
+			code: 'forbidden_origin',
+			message: null
+		});
 	});
 
 	test('409 signup_conflict returns false with unified conflict error', async () => {
