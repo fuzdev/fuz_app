@@ -194,6 +194,19 @@ interface QueuedRequest extends PendingRequest {
 	frame: { jsonrpc: string; id: JsonrpcRequestId; method: string; params?: unknown };
 }
 
+/** Internal — a dropped socket's late-close listener (`#handle_late_close`). */
+interface LateWatch {
+	readonly listener: (event: CloseEvent) => void;
+	/** Whether a supersede on the socket is still heeded. */
+	supersede: boolean;
+}
+
+/** Internal — how `#teardown` drops the current socket. */
+interface TeardownOptions {
+	readonly watch_late?: boolean;
+	readonly reject_pending?: boolean;
+}
+
 /**
  * Reactive WebSocket client implementing `WebsocketConnection`.
  *
@@ -284,6 +297,17 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	#reconnect_scheduled_at: number | null = null;
 	#revoked: boolean = $state.raw(false);
 	#superseded: boolean = $state.raw(false);
+	/**
+	 * The sockets `connect()` tore down whose close event hasn't arrived, each
+	 * with its late-close listener (`#handle_late_close`) and whether a
+	 * supersede there is still heeded; `disconnect()` drops them all.
+	 */
+	readonly #late_watched: Map<WebSocket, LateWatch> = new Map();
+	/**
+	 * The sockets this client closed on its own (the heartbeat timeout): a
+	 * supersede on one is no verdict sent before the client's close.
+	 */
+	readonly #self_closed: WeakSet<WebSocket> = new WeakSet();
 
 	#message_handlers: Set<SocketMessageHandler> = new Set();
 	#error_handlers: Set<SocketErrorHandler> = new Set();
@@ -499,9 +523,14 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		if (!BROWSER) return;
 		if (this.#revoked) return;
 
+		if (this.#superseded) {
+			// the reconnect asked for after a supersede: a supersede still on its
+			// way to a socket dropped before it is stale, though a revocation is not
+			for (const watch of this.#late_watched.values()) watch.supersede = false;
+		}
 		this.#superseded = false;
 		this.#cancel_reconnect();
-		this.#teardown(DEFAULT_CLOSE_CODE);
+		this.#teardown(DEFAULT_CLOSE_CODE, { watch_late: true });
 
 		try {
 			this.status = 'connecting';
@@ -544,6 +573,10 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		this.#cancel_reconnect();
 		this.#cancel_heartbeat();
 		this.#teardown(code);
+		// a close that reaches a socket `connect()` dropped earlier is ignored
+		// now too
+		for (const [ws, watch] of this.#late_watched) ws.removeEventListener('close', watch.listener);
+		this.#late_watched.clear();
 		this.status = 'closed';
 		this.#reset_reconnect_counters();
 		this.#reject_all('client disconnected', jsonrpc_errors.service_unavailable);
@@ -828,7 +861,9 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	}
 
 	#heartbeat_tick(): void {
-		if (!this.connected || !this.ws) return;
+		// a socket already closing (the server's close frame in, its close
+		// event not yet) is neither the client's to close nor to ping
+		if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
 		const now = Date.now();
 		const last_receive = this.#heartbeat_receive_mark ?? now;
 		if (now - last_receive >= this.#heartbeat_receive_timeout) {
@@ -838,6 +873,7 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 				}`
 			);
 			try {
+				this.#self_closed.add(this.ws);
 				this.ws.close(WS_CLOSE_CLIENT_HEARTBEAT_TIMEOUT, WS_CLOSE_CLIENT_HEARTBEAT_TIMEOUT_REASON);
 			} catch (error) {
 				this.#log?.error('[socket] heartbeat timeout close failed:', error);
@@ -869,21 +905,37 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		}
 	}
 
-	// TODO tearing down a CLOSING socket drops the close code that ended it, so a
-	// server's 4001 (revoked) or connection-limit close caught in that window
-	// never sets `#revoked` / `#superseded`, and `connect()` reopens
-	#teardown(close_code: number): void {
+	/**
+	 * Drop the current socket, closing it with `close_code` if it's still open
+	 * or connecting.
+	 *
+	 * @param close_code - the code sent to the server
+	 * @param options - `watch_late` keeps a listener for the dropped socket's
+	 *   own close (`#handle_late_close`): only `connect()`'s teardown, which
+	 *   opens another socket the server's verdict must still reach; a
+	 *   `disconnect()` ignores whatever closes after it. `reject_pending`
+	 *   (default `true`) rejects the requests in flight on the dropped socket;
+	 *   the late handler passes `false`, as `#handle_close` rejects them next
+	 *   with the verdict's own error.
+	 */
+	#teardown(close_code: number, options: TeardownOptions = {}): void {
+		const { watch_late = false, reject_pending = true } = options;
 		if (!this.ws) return;
-		this.ws.removeEventListener('open', this.#handle_open);
-		this.ws.removeEventListener('close', this.#handle_close);
-		this.ws.removeEventListener('error', this.#handle_error);
-		this.ws.removeEventListener('message', this.#handle_message);
+		const ws = this.ws;
+		// closing before this teardown sent anything, and not by this client's
+		// own close (the heartbeat timeout's): the code it will close with is
+		// the server's alone
+		const was_closing = ws.readyState === WebSocket.CLOSING && !this.#self_closed.has(ws);
+		ws.removeEventListener('open', this.#handle_open);
+		ws.removeEventListener('close', this.#handle_close);
+		ws.removeEventListener('error', this.#handle_error);
+		ws.removeEventListener('message', this.#handle_message);
 
 		this.#cancel_heartbeat();
 
-		if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) {
+		if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
 			try {
-				this.ws.close(close_code);
+				ws.close(close_code);
 			} catch (error) {
 				this.#log?.error('[socket] close failed:', error);
 			}
@@ -894,12 +946,31 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 			// nothing is recorded for it.
 			this.#record_close(close_code, '');
 		}
-		// Whatever its state, the dropped socket's close event will never reach
-		// `#handle_close`, so its in-flight requests can never resolve now.
-		this.#reject_pending_only(
-			`socket torn down (code ${close_code})`,
-			jsonrpc_errors.service_unavailable
-		);
+		// The dropped socket's close event still carries the code that ended it,
+		// which may be the server's revocation or supersede, sent before this
+		// teardown (a socket already closing) or crossing its close: one
+		// listener stays for it (`#handle_late_close`), when a socket is being
+		// opened in its place.
+		if (watch_late && ws.readyState !== WebSocket.CLOSED) {
+			const watch: LateWatch = {
+				listener: (event) => {
+					this.#late_watched.delete(ws);
+					this.#handle_late_close(event, watch.supersede);
+				},
+				supersede: was_closing
+			};
+			this.#late_watched.set(ws, watch);
+			ws.addEventListener('close', watch.listener, { once: true });
+		}
+		// The dropped socket's requests in flight can never resolve now: its
+		// close reaches `#handle_close` only through `#handle_late_close`, as a
+		// verdict for the socket opened since, never as its own.
+		if (reject_pending) {
+			this.#reject_pending_only(
+				`socket torn down (code ${close_code})`,
+				jsonrpc_errors.service_unavailable
+			);
+		}
 		this.ws = null;
 	}
 
@@ -964,6 +1035,8 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		// Session revocation is terminal — reconnecting would 401 in a loop.
 		if (event.code === WS_CLOSE_SESSION_REVOKED) {
 			this.#revoked = true;
+			// terminal, so not also superseded: a supersede that came first is moot
+			this.#superseded = false;
 			this.status = 'closed';
 			this.#cancel_reconnect();
 			this.#reset_reconnect_counters();
@@ -1014,6 +1087,48 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 			);
 		}
 	};
+
+	/**
+	 * The close event of a socket `connect()` tore down before it closed:
+	 * when it carries the server's verdict — a revocation
+	 * (`WS_CLOSE_SESSION_REVOKED`), or a supersede (`WS_CLOSE_CONNECTION_LIMIT`)
+	 * on a socket that was already closing at the teardown — the client takes
+	 * it as if the socket it has now had heard it: that socket is torn down,
+	 * and the client stays closed, revoked or superseded, instead of
+	 * reconnecting into a 401 or a connection-limit loop. Every other code is
+	 * the dropped socket's own business.
+	 *
+	 * A supersede crossing the teardown's own close is ignored: at the
+	 * connection cap the server may register the socket `connect()` opened
+	 * before it reads the old one's close, and evict the old one for it — the
+	 * client's own reconnect, no verdict. A revocation is heeded either way. A
+	 * supersede the server sent before the teardown can still land after the
+	 * socket opened since was admitted, which may already have displaced the
+	 * connection that won (the server admits the newest); both then sit closed
+	 * until a `connect()`, which is no loop.
+	 *
+	 * A heartbeat-timeout close is the client's own, so a supersede on that
+	 * socket is treated as crossing it; and once a `connect()` clears a
+	 * supersede, a supersede still on its way to a socket dropped before is
+	 * stale, so only a revocation there is heeded.
+	 *
+	 * Its teardown of the socket opened since leaves that socket's requests in
+	 * flight to `#handle_close`, which rejects them with the verdict's error.
+	 *
+	 * @param event - the dropped socket's close
+	 * @param supersede - whether a supersede on it is heeded: it was closing
+	 *   (not by this client) before the teardown, and no `connect()` has
+	 *   cleared a supersede since
+	 */
+	#handle_late_close(event: CloseEvent, supersede: boolean): void {
+		const revoked = event.code === WS_CLOSE_SESSION_REVOKED;
+		const superseded = supersede && event.code === WS_CLOSE_CONNECTION_LIMIT;
+		if (!revoked && !superseded) return;
+		if (this.#revoked || (superseded && this.#superseded)) return;
+		// both verdicts' branches of `#handle_close` cancel any reconnect
+		this.#teardown(DEFAULT_CLOSE_CODE, { reject_pending: false });
+		this.#handle_close(event);
+	}
 
 	#handle_error = (event: Event): void => {
 		this.#log?.error('[socket] websocket error:', event);

@@ -742,6 +742,8 @@ Every close reconnects with exponential backoff except three:
 - `WS_CLOSE_PERMISSION_REVOKED` — `closed` until `connect()` (a reconnect would meet the role gate); pending and queued requests reject `forbidden`.
 - `WS_CLOSE_CONNECTION_LIMIT` — sets `superseded`, `closed` until `connect()`: reconnecting would evict the newer socket, so clients past the cap would close each other in a loop. Pending and queued requests reject `service_unavailable`; UI reads `superseded` to explain the close and offer the reconnect.
 
+A socket `connect()` tears down before its close event arrived (while it was closing, or crossing the server's close) keeps one listener for that event: a revocation in it, or a supersede on a socket the server was already closing, closes the socket opened since and leaves the client revoked or superseded, as if that socket had heard it, its requests in flight rejecting with that verdict's error. A supersede crossing the client's own close (the teardown's, or the heartbeat timeout's) is ignored, since at the cap it can be the reconnect evicting its own old socket, and so is one still on its way once a `connect()` has cleared a supersede; a revocation is heeded either way. A `disconnect()` drops every such listener: whatever closes after it is ignored. One race remains: a supersede the server sent before the teardown can land after the socket opened since was admitted, which may already have displaced the connection that won, and both then sit closed until a `connect()`, which is no loop.
+
 `socket_status_to_async_status(status, revoked)` collapses `SocketStatus` to
 fuz_util's `AsyncStatus` (`closed` reads `failure` only when revoked).
 

@@ -962,6 +962,255 @@ describe('connection limit', () => {
 	});
 });
 
+describe('a close that lands after its socket was torn down', () => {
+	/** A connected client whose socket the server is closing, its close event not yet delivered. */
+	const closing_client = () => {
+		vi.useFakeTimers();
+		const client = new FrontendWebsocketClient(TEST_URL);
+		client.connect();
+		const old = last_ws();
+		old.fire_open();
+		old.readyState = MockWebSocket.CLOSING;
+		return { client, old };
+	};
+
+	test("a server's revocation stops the socket opened since and every reconnect", async () => {
+		const { client, old } = closing_client();
+		client.connect();
+		const reopened = last_ws();
+		assert.notStrictEqual(reopened, old);
+		const queued = client.request('echo', {});
+
+		old.fire_close(WS_CLOSE_SESSION_REVOKED, 'revoked');
+		assert.strictEqual(client.revoked, true);
+		assert.strictEqual(client.status, 'closed');
+		assert.strictEqual(client.ws, null);
+		assert.strictEqual(client.last_close_code, WS_CLOSE_SESSION_REVOKED);
+		assert.strictEqual(reopened.close_code, DEFAULT_CLOSE_CODE, 'the reopened socket is closed');
+		await assert_rejects(() => queued, /session revoked/);
+
+		vi.advanceTimersByTime(DEFAULT_RECONNECT_DELAY_MAX * 2);
+		assert.strictEqual(sockets.instances.length, 2, 'nothing reconnects');
+		client.connect();
+		assert.strictEqual(sockets.instances.length, 2, 'a revoked client never reopens');
+	});
+
+	test("a server's supersede stops the socket opened since, and connect() reopens", () => {
+		const { client, old } = closing_client();
+		client.connect();
+		const reopened = last_ws();
+
+		old.fire_close(WS_CLOSE_CONNECTION_LIMIT, WS_CLOSE_CONNECTION_LIMIT_REASON);
+		assert.strictEqual(client.superseded, true);
+		assert.strictEqual(client.revoked, false);
+		assert.strictEqual(client.status, 'closed');
+		assert.strictEqual(reopened.close_code, DEFAULT_CLOSE_CODE);
+		vi.advanceTimersByTime(DEFAULT_RECONNECT_DELAY_MAX * 2);
+		assert.strictEqual(sockets.instances.length, 2, 'nothing reconnects');
+
+		client.connect();
+		assert.strictEqual(sockets.instances.length, 3);
+		assert.strictEqual(client.superseded, false);
+	});
+
+	test('a revocation crossing the close a connect() sent is heard too', () => {
+		vi.useFakeTimers();
+		const client = new FrontendWebsocketClient(TEST_URL);
+		client.connect();
+		const old = last_ws();
+		old.fire_open();
+		client.connect();
+		assert.strictEqual(old.close_code, DEFAULT_CLOSE_CODE);
+		old.fire_close(WS_CLOSE_SESSION_REVOKED);
+		assert.strictEqual(client.revoked, true);
+		assert.strictEqual(client.status, 'closed');
+	});
+
+	test('any other late code leaves the socket opened since alone', () => {
+		const { client, old } = closing_client();
+		client.connect();
+		const reopened = last_ws();
+		for (const code of [1006, WS_CLOSE_PERMISSION_REVOKED, WS_CLOSE_GOING_AWAY]) {
+			old.dispatch('close', { code, reason: '', wasClean: false });
+		}
+		reopened.fire_open();
+		assert.strictEqual(client.status, 'connected');
+		assert.strictEqual(client.ws, reopened as unknown as WebSocket);
+		assert.isNull(reopened.close_code);
+		assert.strictEqual(client.revoked, false);
+		assert.strictEqual(client.superseded, false);
+	});
+
+	test('a revocation crossing disconnect() is ignored, and connect() opens', () => {
+		vi.useFakeTimers();
+		const client = new FrontendWebsocketClient(TEST_URL);
+		client.connect();
+		const old = last_ws();
+		old.fire_open();
+		client.disconnect();
+		assert.strictEqual(old.close_code, DEFAULT_CLOSE_CODE);
+		old.fire_close(WS_CLOSE_SESSION_REVOKED);
+		assert.strictEqual(client.revoked, false);
+		assert.strictEqual(client.status, 'closed');
+		client.connect();
+		assert.strictEqual(sockets.instances.length, 2);
+		last_ws().fire_open();
+		assert.strictEqual(client.status, 'connected');
+	});
+
+	test('a supersede crossing the close a connect() sent is the reconnect itself, ignored', () => {
+		vi.useFakeTimers();
+		const client = new FrontendWebsocketClient(TEST_URL);
+		client.connect();
+		const old = last_ws();
+		old.fire_open();
+		client.connect();
+		const reopened = last_ws();
+		old.fire_close(WS_CLOSE_CONNECTION_LIMIT, WS_CLOSE_CONNECTION_LIMIT_REASON);
+		assert.strictEqual(client.superseded, false);
+		assert.isNull(reopened.close_code);
+		reopened.fire_open();
+		assert.strictEqual(client.status, 'connected');
+	});
+
+	test("a disconnect() after a connect() drops the earlier socket's late listener too", () => {
+		vi.useFakeTimers();
+		const client = new FrontendWebsocketClient(TEST_URL);
+		client.connect();
+		const first = last_ws();
+		first.fire_open();
+		client.connect();
+		client.disconnect();
+		first.fire_close(WS_CLOSE_SESSION_REVOKED);
+		assert.strictEqual(client.revoked, false);
+		assert.strictEqual(client.status, 'closed');
+		client.connect();
+		assert.strictEqual(sockets.instances.length, 3);
+		last_ws().fire_open();
+		assert.strictEqual(client.status, 'connected');
+	});
+
+	test('a late revocation rejects the requests in flight on the socket opened since as revoked', async () => {
+		const { client, old } = closing_client();
+		client.connect();
+		last_ws().fire_open();
+		const in_flight = client.request('echo', {});
+		old.fire_close(WS_CLOSE_SESSION_REVOKED);
+		const error = await assert_rejects(() => in_flight, /session revoked/);
+		assert.instanceOf(error, ThrownJsonrpcError);
+		assert.strictEqual(error.code, JSONRPC_ERROR_CODES.unauthenticated);
+	});
+
+	test("a supersede on a socket the heartbeat closed is the client's own close crossing, ignored", () => {
+		vi.useFakeTimers();
+		const client = new FrontendWebsocketClient(TEST_URL, {
+			heartbeat: { interval: 100, receive_timeout: 1_000 }
+		});
+		client.connect();
+		const old = last_ws();
+		old.fire_open();
+		vi.advanceTimersByTime(1_200);
+		assert.strictEqual(old.close_code, WS_CLOSE_CLIENT_HEARTBEAT_TIMEOUT);
+		assert.strictEqual(old.readyState, MockWebSocket.CLOSING);
+		client.connect();
+		const reopened = last_ws();
+		// the server evicted it for the reconnect before it read the heartbeat's close
+		old.fire_close(WS_CLOSE_CONNECTION_LIMIT);
+		assert.strictEqual(client.superseded, false);
+		assert.isNull(reopened.close_code);
+	});
+
+	test('a stale supersede does not end the reconnect asked for after a supersede', () => {
+		vi.useFakeTimers();
+		const client = new FrontendWebsocketClient(TEST_URL);
+		client.connect();
+		const a = last_ws();
+		a.fire_open();
+		a.readyState = MockWebSocket.CLOSING;
+		client.connect();
+		const b = last_ws();
+		b.fire_open();
+		b.readyState = MockWebSocket.CLOSING;
+		client.connect();
+		a.fire_close(WS_CLOSE_CONNECTION_LIMIT);
+		assert.strictEqual(client.superseded, true);
+		// the user reconnects; B's supersede, sent before, arrives only now
+		client.connect();
+		const d = last_ws();
+		d.fire_open();
+		b.fire_close(WS_CLOSE_CONNECTION_LIMIT);
+		assert.strictEqual(client.superseded, false);
+		assert.isNull(d.close_code);
+		assert.strictEqual(client.status, 'connected');
+	});
+
+	test('a stale revocation still ends the reconnect asked for after a supersede', () => {
+		vi.useFakeTimers();
+		const client = new FrontendWebsocketClient(TEST_URL);
+		client.connect();
+		const a = last_ws();
+		a.fire_open();
+		a.readyState = MockWebSocket.CLOSING;
+		client.connect();
+		const b = last_ws();
+		b.fire_open();
+		b.readyState = MockWebSocket.CLOSING;
+		client.connect();
+		a.fire_close(WS_CLOSE_CONNECTION_LIMIT);
+		client.connect();
+		last_ws().fire_open();
+		b.fire_close(WS_CLOSE_SESSION_REVOKED);
+		assert.strictEqual(client.revoked, true);
+		assert.strictEqual(client.status, 'closed');
+	});
+
+	/** A client with two old sockets closing, and a third opened since. */
+	const two_closing = () => {
+		vi.useFakeTimers();
+		const client = new FrontendWebsocketClient(TEST_URL);
+		client.connect();
+		const a = last_ws();
+		a.fire_open();
+		a.readyState = MockWebSocket.CLOSING;
+		client.connect();
+		const b = last_ws();
+		b.fire_open();
+		b.readyState = MockWebSocket.CLOSING;
+		client.connect();
+		return { client, a, b };
+	};
+
+	test('a supersede then a revocation leaves the client revoked, not superseded', async () => {
+		const { client, a, b } = two_closing();
+		a.fire_close(WS_CLOSE_CONNECTION_LIMIT);
+		assert.strictEqual(client.superseded, true);
+		const queued = client.request('echo', {});
+		b.fire_close(WS_CLOSE_SESSION_REVOKED);
+		assert.strictEqual(client.revoked, true);
+		assert.strictEqual(client.superseded, false);
+		assert.strictEqual(client.last_close_code, WS_CLOSE_SESSION_REVOKED);
+		await assert_rejects(() => queued, /session revoked/);
+	});
+
+	test('a revocation then a supersede leaves the client revoked, not superseded', () => {
+		const { client, a, b } = two_closing();
+		a.fire_close(WS_CLOSE_SESSION_REVOKED);
+		b.fire_close(WS_CLOSE_CONNECTION_LIMIT);
+		assert.strictEqual(client.revoked, true);
+		assert.strictEqual(client.superseded, false);
+		assert.strictEqual(client.last_close_code, WS_CLOSE_SESSION_REVOKED);
+	});
+
+	test('a close after disconnect() of a socket already closing is ignored too', () => {
+		const { client, old } = closing_client();
+		client.disconnect();
+		old.fire_close(WS_CLOSE_CONNECTION_LIMIT);
+		assert.strictEqual(client.superseded, false);
+		client.connect();
+		assert.strictEqual(sockets.instances.length, 2);
+	});
+});
+
 describe('manual connect while reconnect is pending', () => {
 	test('cancels the pending timer and opens immediately', () => {
 		vi.useFakeTimers();
