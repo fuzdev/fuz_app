@@ -93,6 +93,7 @@
 		} = $props();
 
 	const get_labels = fuz_app_labels_context.get();
+	const labels = $derived(get_labels());
 
 	// TODO @many type union instead of this pattern?
 	if (DEV) {
@@ -136,7 +137,7 @@
 				class="palette_c background-color:var(--paper_100)"
 				class:icon_button={!popover_button_content}
 				onclick={() => confirm(popover)}
-				title={rest.title ? get_labels().confirm_action(rest.title) : get_labels().confirm}
+				title={rest.title ? labels.confirm_action({ title: rest.title }) : labels.confirm()}
 				{...popover_button_attrs}
 			>
 				{#if popover_button_content}

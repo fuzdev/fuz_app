@@ -86,18 +86,18 @@
 	{@attach form_state.form()}
 >
 	<label>
-		<div class="title">{labels.bootstrap_token}</div>
+		<div class="title">{labels.bootstrap_token()}</div>
 		<input
 			name="token"
 			type="password"
 			bind:value={token}
-			placeholder={labels.bootstrap_token_placeholder}
+			placeholder={labels.bootstrap_token_placeholder()}
 			readonly={auth_state.verifying}
 			{@attach autofocus()}
 		/>
 	</label>
 	<label>
-		<div class="title">{labels.username}</div>
+		<div class="title">{labels.username()}</div>
 		<input
 			name="username"
 			type="text"
@@ -109,39 +109,39 @@
 	</label>
 	{#if form_state.show('username') && username && !username_valid}
 		<p class="color_c_50 font_size_sm mt_0 mb_xs">
-			{labels.username_rule(USERNAME_LENGTH_MIN, USERNAME_LENGTH_MAX)}
+			{labels.username_rule({ min: USERNAME_LENGTH_MIN, max: USERNAME_LENGTH_MAX })}
 		</p>
 	{/if}
 	<fieldset>
 		<label>
-			<div class="title">{labels.new_password(PASSWORD_LENGTH_MIN)}</div>
+			<div class="title">{labels.new_password({ min: PASSWORD_LENGTH_MIN })}</div>
 			<input
 				name="password"
 				type="password"
 				bind:value={password}
-				placeholder={labels.password}
+				placeholder={labels.password()}
 				autocomplete="new-password"
 				readonly={auth_state.verifying}
 			/>
 		</label>
 		{#if form_state.show('password') && password && password.length < PASSWORD_LENGTH_MIN}
 			<p class="color_c_50 font_size_sm mt_0 mb_xs">
-				{labels.password_too_short(PASSWORD_LENGTH_MIN)}
+				{labels.password_too_short({ min: PASSWORD_LENGTH_MIN })}
 			</p>
 		{/if}
 		<label>
-			<div class="title">{labels.confirm_password}</div>
+			<div class="title">{labels.confirm_password()}</div>
 			<input
 				name="password_confirm"
 				type="password"
 				bind:value={password_confirm}
-				placeholder={labels.confirm_password}
+				placeholder={labels.confirm_password()}
 				autocomplete="new-password"
 				readonly={auth_state.verifying}
 			/>
 		</label>
 		{#if form_state.show('password_confirm') && password && password_confirm && !passwords_match}
-			<p class="color_c_50 font_size_sm mt_0 mb_xs">{labels.passwords_do_not_match}</p>
+			<p class="color_c_50 font_size_sm mt_0 mb_xs">{labels.passwords_do_not_match()}</p>
 		{/if}
 	</fieldset>
 	<div class="row gap_sm">
@@ -152,7 +152,7 @@
 			onclick={handle_bootstrap}
 			class={auth_state.verify_error ? 'palette_c' : ''}
 		>
-			{labels.create_account}
+			{labels.create_account()}
 		</PendingButton>
 	</div>
 	{#if auth_state.verify_error}

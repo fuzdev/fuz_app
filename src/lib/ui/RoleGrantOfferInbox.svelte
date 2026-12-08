@@ -50,21 +50,21 @@
 			scope_id,
 			role,
 			format_scope ?? format_scope_from_context,
-			labels.global_scope
+			labels.global_scope()
 		);
 
 	const decline_reasons: SvelteMap<string, string> = new SvelteMap();
 </script>
 
 <section class="role-grant-offer-inbox">
-	<h2>{labels.pending_offers}</h2>
+	<h2>{labels.pending_offers()}</h2>
 
 	{#if role_grant_offers.list.error}
 		<p class="color_c_50">{role_grant_offers.list.error}</p>
 	{/if}
 
 	{#if role_grant_offers.incoming.length === 0}
-		<p class="text_50">{labels.no_pending_offers}</p>
+		<p class="text_50">{labels.no_pending_offers()}</p>
 	{:else}
 		<ul class="unstyled column gap_md">
 			{#each role_grant_offers.incoming as offer (offer.id)}
@@ -78,13 +78,15 @@
 						<span class="chip palette_a">{format_role(offer.role)}</span>
 						<span class="text_50 font_size_sm">{scope_label(offer.scope_id, offer.role)}</span>
 						<span class="text_50 font_size_sm">
-							{labels.offer_from(format_actor(offer.from_actor_id))}
+							{labels.offer_from({ actor: format_actor(offer.from_actor_id) })}
 						</span>
 						<span
 							class="text_50 font_size_sm ml_auto"
 							title={format_datetime_local(offer.expires_at)}
 						>
-							{labels.offer_expires(offer.expires_at)}
+							{labels.offer_expires({
+								time: labels.relative_time({ timestamp: offer.expires_at })
+							})}
 						</span>
 					</div>
 
@@ -94,7 +96,7 @@
 
 					{#if for_another_actor}
 						<p class="text_50 font_size_sm">
-							{labels.offer_for_another_actor}
+							{labels.offer_for_another_actor()}
 						</p>
 					{/if}
 
@@ -105,11 +107,11 @@
 							onclick={() => role_grant_offers.submit_accept(offer.id)}
 							class="palette_b"
 						>
-							{labels.accept}
+							{labels.accept()}
 						</PendingButton>
 
 						<ConfirmButton
-							title={labels.decline_offer}
+							title={labels.decline_offer()}
 							position="bottom"
 							pending={declining}
 							disabled={accepting || declining || for_another_actor}
@@ -120,16 +122,16 @@
 							}}
 						>
 							{#snippet children(_popover, _confirm)}
-								{labels.decline}
+								{labels.decline()}
 							{/snippet}
 							{#snippet popover_content(popover, confirm)}
 								<div class="p_sm">
 									<label>
-										<div class="title">{labels.decline_reason}</div>
+										<div class="title">{labels.decline_reason()}</div>
 										<textarea
 											name="decline-reason"
 											maxlength={ROLE_GRANT_OFFER_MESSAGE_LENGTH_MAX}
-											placeholder={labels.decline_reason_placeholder}
+											placeholder={labels.decline_reason_placeholder()}
 											value={decline_reasons.get(offer.id) ?? ''}
 											oninput={(e) =>
 												decline_reasons.set(offer.id, (e.target as HTMLTextAreaElement).value)}
@@ -141,9 +143,9 @@
 											class="palette_c background-color:var(--paper_100)"
 											onclick={confirm}
 										>
-											{labels.confirm_decline}
+											{labels.confirm_decline()}
 										</button>
-										<button type="button" onclick={() => popover.hide()}>{labels.cancel}</button>
+										<button type="button" onclick={() => popover.hide()}>{labels.cancel()}</button>
 									</div>
 								</div>
 							{/snippet}

@@ -81,9 +81,12 @@ submit is in flight their fields are `readonly` and the `PendingButton` is
 `aria-disabled` (with `disabled={false}` overriding its disable-while-pending
 default), never `disabled` — disabling the focused element drops focus to
 `<body>`. So the handler guards re-entry itself (`if (auth_state.verifying)
-return;`), since Enter and clicks still reach it.
+return;`), since Enter and clicks still reach it. Their text comes from
+`fuz_app_labels_context` (see Labels below), and they word
+`auth_state.verify_error` through `format_auth_error`.
 
-- `LoginForm.svelte` — props `username_label = 'username or email'`,
+- `LoginForm.svelte` — props `username_label` (default the labels'
+  `username_or_email`),
   `redirect_on_login`. Clears `auth_state.verify_error` on input.
 - `BootstrapForm.svelte` — token + username + password + confirm;
   validates `Username` schema and `PASSWORD_LENGTH_MIN`; focuses the
@@ -274,8 +277,10 @@ destructive actions.
   `scope_id === null`), `is_admin` (derived — a global `admin` grant),
   `needs_bootstrap`. Methods: `check_session()`
   (GET `/api/account/status`), `login`, `bootstrap`, `signup`,
-  `logout`, `has_global_role(role)`. Handles 401/403/409/429 translations
-  inline.
+  `logout`, `has_global_role(role)`. `verify_error` is an `AuthError`
+  (data, never prose): 401/403/409/429 map to their own kinds, any other
+  failure to `response` (status, the body's `error` code, its `message`
+  kept for a log, never shown) or `connection`.
   **Role gates in the UI read the global view** — `is_admin` /
   `has_global_role(role)`, the client form of the server's
   `has_scoped_role(ctx, role, null)`. There is no scope-blind list of role
@@ -445,6 +450,23 @@ format_scope, global_label)` helper — `global_label = null` renders no
   surfaces). `RoleGrantOfferInbox` / `RoleGrantOfferHistory` accept a
   `format_scope?: FormatScope` prop — same shape as the context, prop
   wins when supplied.
+
+## Labels
+
+`fuz_app_labels.ts` — `FuzAppLabels`, `FUZ_APP_LABELS_EN`,
+`fuz_app_labels_context` (`() => FuzAppLabels`, English when unset, so not
+required like the RPC contexts), and `format_auth_error(error, labels)`. An
+app in another language sets the context once at its root, with a getter
+reading its locale, beside fuz_ui's `fuz_ui_labels_context`. Every key is
+required, so a new label is a type error in each translating app. Every
+label is a function, of nothing or of one object of named values (`count`
+for a plural), so compiled messages satisfy the type as they are; `relative_time` is the one
+formatter, which `RoleGrantOfferInbox` feeds to `offer_expires({time})`.
+Covered:
+the auth forms, `LogoutButton`, `ConfirmButton`'s defaults,
+`RoleGrantOfferInbox`. Not yet: the admin components,
+`RoleGrantOfferForm`, `RoleGrantOfferHistory`, `AccountSessions`, and
+`RoleGrantOffersState`'s error strings.
 
 ## Popovers
 

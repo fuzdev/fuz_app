@@ -34,7 +34,7 @@
 
 import { create_context } from '@fuzdev/fuz_ui/context_helpers.ts';
 
-import { parse_response_error, ui_fetch } from './ui_fetch.ts';
+import { ui_fetch } from './ui_fetch.ts';
 import {
 	type ActorSummaryJson,
 	is_role_grant_active,
@@ -56,9 +56,13 @@ export type AuthError =
 	| { kind: 'no_matching_invite' }
 	/** A signup's `409`. */
 	| { kind: 'username_or_email_taken' }
-	/** Any other failed response, with its body's text (`format_error_body`) when it had one. */
-	| { kind: 'response'; status: number; message: string | null }
-	/** The request never got an answer; `message` is the cause's, for a log. */
+	/**
+	 * Any other failed response: its body's `error` code, which the wording may
+	 * show, and its `message`, server prose in the server's language, kept on
+	 * the error for the app to log rather than shown.
+	 */
+	| { kind: 'response'; status: number; code: string | null; message: string | null }
+	/** The request never got an answer; `message` is the cause's, kept for the app to log. */
 	| { kind: 'connection'; message: string | null };
 
 /**
@@ -78,10 +82,21 @@ const to_rate_limited_error = async (response: Response): Promise<AuthError> => 
 	return { kind: 'rate_limited', retry_after };
 };
 
-/** A failed response's error, with its body's text when it has one. */
+/** A failed response's error, with its body's `error` code and `message` when it has them. */
 const to_response_error = async (response: Response): Promise<AuthError> => {
-	const message = await parse_response_error(response, '');
-	return { kind: 'response', status: response.status, message: message || null };
+	let code: string | null = null;
+	let message: string | null = null;
+	try {
+		const data: unknown = await response.json();
+		if (data !== null && typeof data === 'object') {
+			const body = data as { error?: unknown; message?: unknown };
+			if (typeof body.error === 'string' && body.error) code = body.error;
+			if (typeof body.message === 'string' && body.message) message = body.message;
+		}
+	} catch {
+		// no readable body: the status is all there is
+	}
+	return { kind: 'response', status: response.status, code, message };
 };
 
 const to_connection_error = (e: unknown): AuthError => ({

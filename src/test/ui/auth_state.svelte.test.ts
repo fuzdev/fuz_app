@@ -90,11 +90,20 @@ describe('format_auth_error', () => {
 			'Too many attempts. Try again later.'
 		],
 		[
-			'a response with text',
-			{ kind: 'response', status: 403, message: 'invalid_token' },
-			'invalid_token'
+			'a response with a code',
+			{ kind: 'response', status: 401, code: 'invalid_token', message: null },
+			'Error 401: invalid_token'
 		],
-		['a response without', { kind: 'response', status: 503, message: null }, 'Error: 503'],
+		[
+			'a response with prose, shown only as its code',
+			{ kind: 'response', status: 401, code: 'invalid_token', message: 'Wrong token.' },
+			'Error 401: invalid_token'
+		],
+		[
+			'a response without',
+			{ kind: 'response', status: 503, code: null, message: null },
+			'Error: 503'
+		],
 		['no answer', { kind: 'connection', message: 'Offline' }, 'Connection failed']
 	];
 	test.each(cases)('%s', (_label, error, expected) => {
@@ -323,10 +332,10 @@ describe('bootstrap', () => {
 		const result = await state.bootstrap('bad-token', 'admin', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(shown(state), 'invalid_token');
+		assert.strictEqual(shown(state), 'Error 401: invalid_token');
 	});
 
-	test('failure prefers the message to the code', async () => {
+	test('failure keeps the server prose for a log, shows the code', async () => {
 		fetch_mock.mockResolvedValueOnce(
 			json_response({ error: 'invalid_token', message: 'That token is not the one on disk.' }, 401)
 		);
@@ -335,7 +344,13 @@ describe('bootstrap', () => {
 		const result = await state.bootstrap('bad-token', 'admin', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(shown(state), 'That token is not the one on disk.');
+		assert.deepEqual(state.verify_error, {
+			kind: 'response',
+			status: 401,
+			code: 'invalid_token',
+			message: 'That token is not the one on disk.'
+		});
+		assert.strictEqual(shown(state), 'Error 401: invalid_token');
 	});
 
 	test('failure without error field uses status', async () => {

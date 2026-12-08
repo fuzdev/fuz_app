@@ -25,6 +25,7 @@
 
 	const auth_state = auth_state_context.get();
 	const get_labels = fuz_app_labels_context.get();
+	const labels = $derived(get_labels());
 
 	let pending = $state.raw(false);
 </script>
@@ -43,5 +44,5 @@
 		}
 	}}
 >
-	{#if children}{@render children()}{:else}{get_labels().log_out}{/if}
+	{#if children}{@render children()}{:else}{labels.log_out()}{/if}
 </PendingButton>

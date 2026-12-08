@@ -37,7 +37,7 @@
 	const auth_state = auth_state_context.get();
 	const get_labels = fuz_app_labels_context.get();
 	const labels = $derived(get_labels());
-	const username_label = $derived(username_label_prop ?? labels.username_or_email);
+	const username_label = $derived(username_label_prop ?? labels.username_or_email());
 	const form_state = new FormState<'username' | 'password'>();
 
 	let username = $state.raw('');
@@ -91,12 +91,12 @@
 		/>
 	</label>
 	<label>
-		<div class="title">{labels.password}</div>
+		<div class="title">{labels.password()}</div>
 		<input
 			name="password"
 			type="password"
 			bind:value={password}
-			placeholder={labels.password}
+			placeholder={labels.password()}
 			autocomplete="current-password"
 			readonly={auth_state.verifying}
 		/>
@@ -109,7 +109,7 @@
 			onclick={handle_login}
 			class={auth_state.verify_error ? 'palette_c' : ''}
 		>
-			{labels.log_in}
+			{labels.log_in()}
 		</PendingButton>
 	</div>
 	{#if auth_state.verify_error}
