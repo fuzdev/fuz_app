@@ -76,6 +76,24 @@
  * The admit seats the member unless it was refused meanwhile, its socket
  * closed, or the room is full. A refused join displaces nothing.
  *
+ * ## Batch watches
+ *
+ * A consumer that watches many rooms in one request — a tab following every
+ * group it belongs to — reserves them together (`reserve_watches`),
+ * authorizes them with one read, and admits them together (`admit_watches`).
+ * The bound on a connection's watches holds for the batch as a whole: the
+ * connection's watches plus the rooms the batch adds, each counted once and a
+ * room it already watches not at all, so a batch that would pass the bound
+ * refuses whole (`watch_limit`) and leaves nothing admitted, where
+ * one-by-one admits would stop partway; a batch holding more entries than the
+ * bound, repeats included, refuses at its reserve, so a repeat can't swell the
+ * watches in flight. A watch an eviction reached in flight
+ * (refused, or marked with the scope its verdict names) is left out and
+ * answered absent, as a denied room is, and the rest are admitted: the
+ * eviction is about that room's authority, not the batch's. A closed socket
+ * refuses the batch. The single-watch halves are the batch halves over one
+ * room.
+ *
  * ## Exclusivity and the rejoin guard
  *
  * With `exclusive` an actor holds one seat across the registry: the newest
@@ -306,6 +324,13 @@ export interface RoomSeatRequest {
 	 * (module doc); ignored otherwise.
 	 */
 	readonly rejoin_of?: MemberId | null;
+}
+
+/** A watch in flight to admit, with its verdict's scope — one entry of `RoomRegistry.admit_watches`. */
+export interface RoomWatchAdmit {
+	readonly pending: PendingWatch;
+	/** The authority the watch is admitted under, for eviction. */
+	readonly scope?: RoomScope | null;
 }
 
 /** What the authorizer's verdict and the request add at admission. */
@@ -909,7 +934,8 @@ export class RoomRegistry {
 	}
 
 	/**
-	 * Phase one of a watch, as `reserve_seat` is of a join.
+	 * Phase one of a watch, as `reserve_seat` is of a join: `reserve_watches`
+	 * for one room.
 	 *
 	 * @returns the watch in flight, or `connection_closed`, or `watch_limit`
 	 *   when the connection watches its maximum of other rooms
@@ -917,54 +943,120 @@ export class RoomRegistry {
 	 *   first reserve adds its one disconnect listener
 	 */
 	reserve_watch(connection_id: Uuid, actor_id: Uuid, room_id: RoomId): RoomResult<PendingWatch> {
+		const reserved = this.reserve_watches(connection_id, actor_id, [room_id]);
+		if (!reserved.ok) return reserved;
+		const [pending] = reserved.value;
+		return pending ? ok(pending) : refuse('evicted');
+	}
+
+	/**
+	 * Phase one of a batch of watches on one connection, all or none (module
+	 * doc, "Batch watches"): each of `room_ids` in flight, in order.
+	 *
+	 * @returns the watches in flight, in `room_ids`' order; or
+	 *   `connection_closed`; or `watch_limit` when `room_ids` holds more
+	 *   entries than the bound, repeats included, or the connection's watches
+	 *   and the rooms the batch adds (each counted once, a room already watched
+	 *   not at all) would pass the bound — nothing is reserved then
+	 * @mutates this - records the watches in flight, and on the connection's
+	 *   first reserve adds its one disconnect listener
+	 */
+	reserve_watches(
+		connection_id: Uuid,
+		actor_id: Uuid,
+		room_ids: ReadonlyArray<RoomId>
+	): RoomResult<Array<PendingWatch>> {
 		const conn = this.#connection_entry(connection_id);
 		if (!conn) return refuse('connection_closed');
-		if (
-			!conn.watches.has(room_id) &&
-			conn.watches.size >= this.options.max_watches_per_connection
-		) {
+		const max = this.options.max_watches_per_connection;
+		const added: Set<RoomId> = new Set();
+		for (const room_id of room_ids) {
+			if (!conn.watches.has(room_id)) added.add(room_id);
+		}
+		if (room_ids.length > max || conn.watches.size + added.size > max) {
 			return refuse('watch_limit');
 		}
 		return ok(
-			this.#reserve(conn, { type: 'watch' }, connection_id, actor_id, new PendingWatch(room_id))
+			room_ids.map((room_id) =>
+				this.#reserve(conn, { type: 'watch' }, connection_id, actor_id, new PendingWatch(room_id))
+			)
 		);
 	}
 
 	/**
 	 * Phase two of a watch: from now on the connection hears the room's member
 	 * events. Watching a room already watched answers its occupancy again and
-	 * takes the new scope and actor. Consumes `pending`, whatever it answers.
+	 * takes the new scope and actor. Consumes `pending`, whatever it answers:
+	 * `admit_watches` for one watch, its absence answered `evicted`.
 	 *
 	 * @returns the room's occupancy, or `evicted` or `connection_closed` when
 	 *   the watch was refused in flight or its socket closed, or `watch_limit`
 	 * @mutates this - records the watch
 	 */
 	admit_watch(pending: PendingWatch, scope: RoomScope | null = null): RoomResult<RoomOccupancy> {
-		const ticket = this.#disarm(pending);
-		if (ticket === null) return refuse('evicted');
-		const entry = this.#take_pending(ticket);
-		if (!entry || entry.kind.type !== 'watch') return refuse('evicted');
-		if (entry.refused !== null) return refuse(entry.refused);
-		if (scope !== null && entry.poisoned.includes(scope)) return refuse('evicted');
-		const { connection_id, room_id } = entry;
-		const conn = this.#by_connection.get(connection_id);
-		if (!conn || conn.signal.aborted) return refuse('connection_closed');
-		if (
-			!conn.watches.has(room_id) &&
-			conn.watches.size >= this.options.max_watches_per_connection
-		) {
-			return refuse('watch_limit');
+		const admitted = this.admit_watches([{ pending, scope }]);
+		if (!admitted.ok) return admitted;
+		const [occupancy] = admitted.value;
+		return occupancy ? ok(occupancy) : refuse('evicted');
+	}
+
+	/**
+	 * Phase two of a batch of watches, each with its verdict's scope: all
+	 * admitted or none (module doc, "Batch watches"). Consumes every watch,
+	 * whatever it answers.
+	 *
+	 * @returns each watch's occupancy in the order given, `null` for one an
+	 *   eviction refused or marked with its scope while it was in flight (or
+	 *   another registry's), which leaves the rest admitted; or
+	 *   `connection_closed` when a watch's socket closed; or `watch_limit` when
+	 *   a connection's watches and the rooms the batch's admitted watches add
+	 *   to it (each counted once, a room already watched not at all) would pass
+	 *   the bound — nothing is admitted then
+	 * @mutates this - records the watches
+	 */
+	admit_watches(watches: ReadonlyArray<RoomWatchAdmit>): RoomResult<Array<RoomOccupancy | null>> {
+		// every watch leaves flight whatever the answer
+		const entries = watches.map(({ pending, scope }) => {
+			const ticket = this.#disarm(pending);
+			const entry = ticket === null ? null : this.#take_pending(ticket);
+			return entry ? { entry, scope: scope ?? null } : null;
+		});
+
+		// the watches still admissible, and each connection's added rooms
+		const admitted: Array<{ entry: Pending; scope: RoomScope | null } | null> = [];
+		const added: Map<Uuid, Set<RoomId>> = new Map();
+		for (const item of entries) {
+			if (!item || item.entry.kind.type !== 'watch') {
+				admitted.push(null);
+				continue;
+			}
+			const { entry, scope } = item;
+			if (entry.refused === 'evicted') {
+				admitted.push(null);
+				continue;
+			}
+			if (entry.refused !== null) return refuse(entry.refused);
+			if (scope !== null && entry.poisoned.includes(scope)) {
+				admitted.push(null);
+				continue;
+			}
+			const conn = this.#by_connection.get(entry.connection_id);
+			if (!conn || conn.signal.aborted) return refuse('connection_closed');
+			if (!conn.watches.has(entry.room_id)) {
+				let rooms = added.get(entry.connection_id);
+				if (!rooms) added.set(entry.connection_id, (rooms = new Set()));
+				rooms.add(entry.room_id);
+			}
+			admitted.push(item);
 		}
-		conn.watches.add(room_id);
-		const room = this.#room_entry(room_id);
-		const watcher = room.watchers.find((w) => w.connection_id === connection_id);
-		if (watcher) {
-			watcher.actor_id = entry.actor_id;
-			watcher.scope = scope;
-		} else {
-			room.watchers.push({ connection_id, actor_id: entry.actor_id, scope });
+		for (const [connection_id, rooms] of added) {
+			const watching = this.#by_connection.get(connection_id)?.watches.size ?? 0;
+			if (watching + rooms.size > this.options.max_watches_per_connection) {
+				return refuse('watch_limit');
+			}
 		}
-		return ok({ room_id, seq: room.seq, members: members_of(room) });
+
+		return ok(admitted.map((item) => (item ? this.#watch(item.entry, item.scope) : null)));
 	}
 
 	/**
@@ -1131,6 +1223,24 @@ export class RoomRegistry {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Record the watch `entry` asked for under `scope`, on a live connection
+	 * the caller checked, and answer the room's occupancy.
+	 */
+	#watch(entry: Pending, scope: RoomScope | null): RoomOccupancy {
+		const { connection_id, actor_id, room_id } = entry;
+		this.#by_connection.get(connection_id)?.watches.add(room_id);
+		const room = this.#room_entry(room_id);
+		const watcher = room.watchers.find((w) => w.connection_id === connection_id);
+		if (watcher) {
+			watcher.actor_id = actor_id;
+			watcher.scope = scope;
+		} else {
+			room.watchers.push({ connection_id, actor_id, scope });
+		}
+		return { room_id, seq: room.seq, members: members_of(room) };
 	}
 
 	/** Put a join or watch in flight on `conn`, and hand `pending` its ticket. */

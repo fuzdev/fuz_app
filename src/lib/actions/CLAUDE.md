@@ -612,7 +612,9 @@ module doc holds the detail; the shape:
   reads, `admit_*` after, so an eviction committing mid-authorizer still
   reaches the request; a caller that never admits calls `withdraw` in a
   `finally`. A disconnect (the connection's `socket_signal`) releases every
-  seat, watch and join in flight.
+  seat, watch and join in flight. A batch of watches (`reserve_watches`,
+  `admit_watches`) is all or none against the per-connection watch bound, a
+  watch evicted in flight left out and answered `null`.
 - **Eviction** — `evict(target, reason)` by actor, actor in scope, room or
   scope, called after the consumer's authority change commits
   (`emit_after_commit`).
