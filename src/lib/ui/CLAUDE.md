@@ -508,8 +508,10 @@ Covered: the auth forms, `LogoutButton`, `ConfirmButton`'s defaults,
 through `relative_time`), and every failed request any component shows
 (`format_request_error`). Data stays as it is (role names, usernames, ids,
 audit event types, a surface's auth kinds, `other` included, and schemas);
-the one English left is the audit log's metadata column
-(`format_audit_metadata`). A label
+the audit log's metadata column words its summaries through the
+`admin_audit_*` labels (`format_audit_metadata`), keeping a setting's old
+and new values, a deleted row's table and key, and an unknown event's JSON
+as data. A label
 whose value renders as markup (`admin_logged_in_as_account`'s bold
 username) is called with a marker in the value's place and split around it.
 
@@ -602,6 +604,7 @@ username) is called with a marker in the value's place and split around it.
     list's oldest row is still inside the window.
   - `format_value(value)` — table-cell stringifier (NULL / undefined /
     JSON / primitive).
-  - `format_audit_metadata(event_type, metadata)` — event-type-
-    specific metadata summary (bespoke cases for the common event types,
-    JSON-stringified fallback for the rest).
+  - `format_audit_metadata(event_type, metadata, labels)` — event-type-
+    specific metadata summary, worded through the `admin_audit_*` labels
+    (bespoke cases for the common event types, JSON-stringified fallback
+    for the rest).

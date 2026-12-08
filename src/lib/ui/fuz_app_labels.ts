@@ -10,8 +10,9 @@
  * in (a button's `label`, a formatted role) isn't here, nor is data: role
  * names, usernames, ids, audit event types, a surface's auth kinds (the
  * filter's options but `all`, and the route chips, `other` included) and
- * schemas. One exception: the audit log's metadata column, which
- * `format_audit_metadata` summarizes in English.
+ * schemas. The audit log's metadata column words its summaries through the
+ * `admin_audit_*` labels (`format_audit_metadata`), keeping the values in it
+ * as data.
  *
  * An app in another language sets `fuz_app_labels_context` once, at its root.
  * Every key is required, so a label fuz_app adds is a type error where an app
@@ -318,6 +319,33 @@ export interface FuzAppLabels {
 	admin_actor: () => string;
 	admin_ip: () => string;
 	admin_metadata: () => string;
+	// the metadata column's summaries, by `format_audit_metadata`
+	/** An account's username, in a login, signup, or invite summary. */
+	admin_audit_user: (params: { username: string }) => string;
+	/** A failed bootstrap's error, as the server recorded it. */
+	admin_audit_error: (params: { error: string }) => string;
+	/** A signup that claimed an invite. */
+	admin_audit_via_invite: () => string;
+	/** A signup through open signup. */
+	admin_audit_open_signup: () => string;
+	/** The sessions a password change revoked. */
+	admin_audit_sessions_revoked: (params: { count: number }) => string;
+	/** A logged-out or revoked session, given its truncated id. */
+	admin_audit_session: (params: { id: string }) => string;
+	/** The sessions a revoke-all ended. */
+	admin_audit_session_count: (params: { count: number }) => string;
+	/** A created token, given its name. */
+	admin_audit_token_name: (params: { name: string }) => string;
+	/** A revoked token, given its truncated id. */
+	admin_audit_token: (params: { id: string }) => string;
+	/** The tokens a revoke-all ended. */
+	admin_audit_token_count: (params: { count: number }) => string;
+	/** A granted or revoked role, given its name. */
+	admin_audit_role: (params: { role: string }) => string;
+	/** An invite's email. */
+	admin_audit_email: (params: { email: string }) => string;
+	/** A deleted invite, given its truncated id. */
+	admin_audit_invite: (params: { id: string }) => string;
 
 	// `AdminRoleGrantHistory`
 	admin_role_grant_history: () => string;
@@ -653,6 +681,20 @@ export const FUZ_APP_LABELS_EN: FuzAppLabels = {
 	admin_actor: () => 'actor',
 	admin_ip: () => 'ip',
 	admin_metadata: () => 'metadata',
+	admin_audit_user: ({ username }) => `user: ${username}`,
+	admin_audit_error: ({ error }) => `error: ${error}`,
+	admin_audit_via_invite: () => 'via invite',
+	admin_audit_open_signup: () => 'open signup',
+	admin_audit_sessions_revoked: ({ count }) =>
+		`${count} ${plural(count, 'session', 'sessions')} revoked`,
+	admin_audit_session: ({ id }) => `session: ${id}`,
+	admin_audit_session_count: ({ count }) => `${count} ${plural(count, 'session', 'sessions')}`,
+	admin_audit_token_name: ({ name }) => `"${name}"`,
+	admin_audit_token: ({ id }) => `token: ${id}`,
+	admin_audit_token_count: ({ count }) => `${count} ${plural(count, 'token', 'tokens')}`,
+	admin_audit_role: ({ role }) => `role: ${role}`,
+	admin_audit_email: ({ email }) => `email: ${email}`,
+	admin_audit_invite: ({ id }) => `invite: ${id}`,
 
 	admin_role_grant_history: () => 'Role-Grant History',
 	admin_loading_role_grant_history: () => 'loading role-grant history...',

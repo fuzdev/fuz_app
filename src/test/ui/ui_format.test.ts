@@ -16,6 +16,7 @@ import {
 	truncate_middle,
 	truncate_uuid
 } from '#lib/ui/ui_format.ts';
+import { FUZ_APP_LABELS_EN, type FuzAppLabels } from '#lib/ui/fuz_app_labels.ts';
 
 const t = (iso: string): number => new Date(iso).getTime();
 
@@ -291,120 +292,132 @@ describe('format_datetime_local', () => {
 });
 
 describe('format_audit_metadata', () => {
+	const format_audit_metadata_en = (
+		event_type: string,
+		metadata: Record<string, unknown> | null
+	): string => format_audit_metadata(event_type, metadata, FUZ_APP_LABELS_EN);
+
 	test('returns empty string for null metadata', () => {
-		assert.strictEqual(format_audit_metadata('login', null), '');
+		assert.strictEqual(format_audit_metadata_en('login', null), '');
 	});
 
 	test('login shows username', () => {
-		assert.strictEqual(format_audit_metadata('login', { username: 'alice' }), 'user: alice');
+		assert.strictEqual(format_audit_metadata_en('login', { username: 'alice' }), 'user: alice');
 	});
 
 	test('login returns empty for missing username', () => {
-		assert.strictEqual(format_audit_metadata('login', {}), '');
+		assert.strictEqual(format_audit_metadata_en('login', {}), '');
 	});
 
 	test('logout truncates session_id, as session_revoke does', () => {
 		const metadata = { session_id: 'abcdef1234567890abcdef1234567890' };
-		assert.strictEqual(format_audit_metadata('logout', metadata), 'session: abcdef…67890');
+		assert.strictEqual(format_audit_metadata_en('logout', metadata), 'session: abcdef…67890');
 		assert.strictEqual(
-			format_audit_metadata('logout', metadata),
-			format_audit_metadata('session_revoke', metadata)
+			format_audit_metadata_en('logout', metadata),
+			format_audit_metadata_en('session_revoke', metadata)
 		);
 	});
 
 	test('logout returns empty without session_id', () => {
-		assert.strictEqual(format_audit_metadata('logout', {}), '');
+		assert.strictEqual(format_audit_metadata_en('logout', {}), '');
 	});
 
 	test('bootstrap shows error', () => {
 		assert.strictEqual(
-			format_audit_metadata('bootstrap', { error: 'db failed' }),
+			format_audit_metadata_en('bootstrap', { error: 'db failed' }),
 			'error: db failed'
 		);
 	});
 
 	test('bootstrap returns empty without error', () => {
-		assert.strictEqual(format_audit_metadata('bootstrap', {}), '');
+		assert.strictEqual(format_audit_metadata_en('bootstrap', {}), '');
 	});
 
 	test('signup combines fields', () => {
 		assert.strictEqual(
-			format_audit_metadata('signup', { username: 'bob', invite_id: 'inv_1', open_signup: false }),
+			format_audit_metadata_en('signup', {
+				username: 'bob',
+				invite_id: 'inv_1',
+				open_signup: false
+			}),
 			'user: bob, via invite'
 		);
 	});
 
 	test('signup with open signup', () => {
 		assert.strictEqual(
-			format_audit_metadata('signup', { username: 'bob', open_signup: true }),
+			format_audit_metadata_en('signup', { username: 'bob', open_signup: true }),
 			'user: bob, open signup'
 		);
 	});
 
 	test('password_change shows sessions revoked', () => {
 		assert.strictEqual(
-			format_audit_metadata('password_change', { sessions_revoked: 3 }),
+			format_audit_metadata_en('password_change', { sessions_revoked: 3 }),
 			'3 sessions revoked'
 		);
 	});
 
 	test('session_revoke truncates session_id', () => {
-		const result = format_audit_metadata('session_revoke', {
+		const result = format_audit_metadata_en('session_revoke', {
 			session_id: 'abcdef1234567890abcdef1234567890'
 		});
 		assert.strictEqual(result, 'session: abcdef…67890');
 	});
 
 	test('session_revoke_all shows count', () => {
-		assert.strictEqual(format_audit_metadata('session_revoke_all', { count: 5 }), '5 sessions');
+		assert.strictEqual(format_audit_metadata_en('session_revoke_all', { count: 5 }), '5 sessions');
 	});
 
 	test('token_create shows name', () => {
-		assert.strictEqual(format_audit_metadata('token_create', { name: 'My Token' }), '"My Token"');
+		assert.strictEqual(
+			format_audit_metadata_en('token_create', { name: 'My Token' }),
+			'"My Token"'
+		);
 	});
 
 	test('token_revoke truncates token_id', () => {
-		const result = format_audit_metadata('token_revoke', {
+		const result = format_audit_metadata_en('token_revoke', {
 			token_id: 'tok_abcdef1234567890'
 		});
 		assert.ok(result.startsWith('token: '));
 	});
 
 	test('token_revoke_all shows count', () => {
-		assert.strictEqual(format_audit_metadata('token_revoke_all', { count: 2 }), '2 tokens');
+		assert.strictEqual(format_audit_metadata_en('token_revoke_all', { count: 2 }), '2 tokens');
 	});
 
 	test('role_grant_create shows role', () => {
 		assert.strictEqual(
-			format_audit_metadata('role_grant_create', { role: 'admin' }),
+			format_audit_metadata_en('role_grant_create', { role: 'admin' }),
 			'role: admin'
 		);
 	});
 
 	test('role_grant_revoke shows role', () => {
 		assert.strictEqual(
-			format_audit_metadata('role_grant_revoke', { role: 'viewer' }),
+			format_audit_metadata_en('role_grant_revoke', { role: 'viewer' }),
 			'role: viewer'
 		);
 	});
 
 	test('invite_create combines email and username', () => {
 		assert.strictEqual(
-			format_audit_metadata('invite_create', { email: 'a@b.com', username: 'alice' }),
+			format_audit_metadata_en('invite_create', { email: 'a@b.com', username: 'alice' }),
 			'email: a@b.com, user: alice'
 		);
 	});
 
 	test('invite_create with only email', () => {
 		assert.strictEqual(
-			format_audit_metadata('invite_create', { email: 'a@b.com' }),
+			format_audit_metadata_en('invite_create', { email: 'a@b.com' }),
 			'email: a@b.com'
 		);
 	});
 
 	test('invite_delete truncates invite_id', () => {
 		assert.strictEqual(
-			format_audit_metadata('invite_delete', {
+			format_audit_metadata_en('invite_delete', {
 				invite_id: 'abcdef1234567890abcdef1234567890'
 			}),
 			'invite: abcdef…67890'
@@ -413,14 +426,14 @@ describe('format_audit_metadata', () => {
 
 	test('unknown event_type returns JSON stringified metadata', () => {
 		assert.strictEqual(
-			format_audit_metadata('custom_event' as any, { key: 'value' }),
+			format_audit_metadata_en('custom_event' as any, { key: 'value' }),
 			'{"key":"value"}'
 		);
 	});
 
 	test('app_settings_update shows setting change', () => {
 		assert.strictEqual(
-			format_audit_metadata('app_settings_update', {
+			format_audit_metadata_en('app_settings_update', {
 				setting: 'open_signup',
 				old_value: false,
 				new_value: true
@@ -431,7 +444,7 @@ describe('format_audit_metadata', () => {
 
 	test('db_admin_row_delete shows table.pk_column and truncated id', () => {
 		assert.strictEqual(
-			format_audit_metadata('db_admin_row_delete', {
+			format_audit_metadata_en('db_admin_row_delete', {
 				table: 'account',
 				pk_column: 'id',
 				id: 'abcdef1234567890abcdef1234567890'
@@ -441,7 +454,54 @@ describe('format_audit_metadata', () => {
 	});
 
 	test('db_admin_row_delete returns empty for missing table', () => {
-		assert.strictEqual(format_audit_metadata('db_admin_row_delete', {}), '');
+		assert.strictEqual(format_audit_metadata_en('db_admin_row_delete', {}), '');
+	});
+
+	test('a single session or token reads singular', () => {
+		assert.strictEqual(
+			format_audit_metadata_en('password_change', { sessions_revoked: 1 }),
+			'1 session revoked'
+		);
+		assert.strictEqual(format_audit_metadata_en('session_revoke_all', { count: 1 }), '1 session');
+		assert.strictEqual(format_audit_metadata_en('token_revoke_all', { count: 1 }), '1 token');
+	});
+
+	test('words every summary through the labels, leaving data as it is', () => {
+		const labels = Object.fromEntries(
+			Object.keys(FUZ_APP_LABELS_EN).map((key) => [
+				key,
+				(params?: Record<string, unknown>) =>
+					params ? `xx:${key}:${Object.values(params).join(',')}` : `xx:${key}`
+			])
+		) as unknown as FuzAppLabels;
+		assert.strictEqual(
+			format_audit_metadata(
+				'signup',
+				{ username: 'bob', invite_id: 'inv_1', open_signup: true },
+				labels
+			),
+			'xx:admin_audit_user:bob, xx:admin_audit_via_invite, xx:admin_audit_open_signup'
+		);
+		assert.strictEqual(
+			format_audit_metadata(
+				'session_revoke',
+				{ session_id: 'abcdef1234567890abcdef1234567890' },
+				labels
+			),
+			'xx:admin_audit_session:abcdef…67890'
+		);
+		assert.strictEqual(
+			format_audit_metadata('token_revoke_all', { count: 2 }, labels),
+			'xx:admin_audit_token_count:2'
+		);
+		assert.strictEqual(
+			format_audit_metadata(
+				'app_settings_update',
+				{ setting: 'open_signup', old_value: false, new_value: true },
+				labels
+			),
+			'open_signup: false → true'
+		);
 	});
 });
 

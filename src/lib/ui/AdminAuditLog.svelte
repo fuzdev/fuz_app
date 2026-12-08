@@ -190,7 +190,7 @@
 				{:else if column.key === 'metadata'}
 					<span class="text_50">
 						{#if row.metadata}
-							{format_audit_metadata(row.event_type, row.metadata) || '-'}
+							{format_audit_metadata(row.event_type, row.metadata, labels) || '-'}
 						{:else}
 							-
 						{/if}

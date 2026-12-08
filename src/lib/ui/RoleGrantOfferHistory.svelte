@@ -27,7 +27,10 @@
 		format_scope,
 		format_role = (role: string) => role
 	}: {
-		/** Used to label a row as sent vs received. When `null`, direction shows as `-`. */
+		/**
+		 * Used to label a row as sent vs received. When `null`, with no viewer to
+		 * compare against, the direction shows as `-` beside the sender.
+		 */
 		current_actor_id: string | null;
 		format_actor?: (from_actor_id: string) => string;
 		/**
@@ -104,7 +107,12 @@
 		<Datatable {columns} rows={role_grant_offers.history} row_key={(row) => row.id} height="400px">
 			{#snippet cell(column, row)}
 				{#if column.key === 'from_actor_id'}
-					{#if current_actor_id && row.from_actor_id === current_actor_id}
+					{#if current_actor_id === null}
+						-
+						<span class="text_50 font_size_sm">
+							{labels.offer_from({ actor: format_actor(row.from_actor_id) })}
+						</span>
+					{:else if row.from_actor_id === current_actor_id}
 						<span class="chip">{labels.offer_sent()}</span>
 						<span class="text_50 font_size_sm">
 							{labels.offer_to({ account: truncate_uuid(row.to_account_id) })}
