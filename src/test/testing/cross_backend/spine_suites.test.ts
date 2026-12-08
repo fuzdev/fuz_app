@@ -23,6 +23,7 @@ import type {
 	SetupTest
 } from '#lib/testing/cross_backend/setup.ts';
 import {
+	ROOM_TESTING_BACKDOOR_METHODS,
 	TESTING_BACKDOOR_METHODS,
 	type TestingBackdoorMethod
 } from '#lib/testing/cross_backend/spine_surface_constants.ts';
@@ -321,10 +322,9 @@ describe('the spine suite backdoor declarations', () => {
 			// declaring `fact_serving` requires `_testing_put_fact`, so a suite
 			// reading that flag may seed through it
 			if (source.includes('capabilities.fact_serving')) allowed.add('_testing_put_fact');
-			// and declaring `rooms` requires `_testing_room_evict` and `_testing_room_publish`
+			// and declaring `rooms` requires `ROOM_TESTING_BACKDOOR_METHODS`
 			if (source.includes('capabilities.rooms')) {
-				allowed.add('_testing_room_evict');
-				allowed.add('_testing_room_publish');
+				for (const m of ROOM_TESTING_BACKDOOR_METHODS) allowed.add(m);
 			}
 			const named: ReadonlySet<string> = new Set([
 				...[...source.matchAll(/['"`](_testing_\w+)['"`]/g)].map(([, m]) => m!),

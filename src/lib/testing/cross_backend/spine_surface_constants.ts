@@ -80,6 +80,17 @@ export const TESTING_ROOM_PUBLISHED_METHOD = '_testing_room_published';
 /** A `_testing_*` backdoor the shipped cross suites know — see `TESTING_BACKDOOR_METHODS`. */
 export type TestingBackdoorMethod = (typeof TESTING_BACKDOOR_METHODS)[number];
 
+/**
+ * The room registry's backdoors, `TESTING_BACKDOOR_METHODS`' entries that only
+ * a backend mounting rooms has: what `describe_spine_cross_suites` requires of
+ * one declaring `rooms`, and what a backend without rooms filters out of the
+ * full list as a group.
+ */
+export const ROOM_TESTING_BACKDOOR_METHODS: ReadonlyArray<TestingBackdoorMethod> = Object.freeze([
+	'_testing_room_evict',
+	'_testing_room_publish'
+]);
+
 /** RPC endpoint mount path — matches the binary's `/api/rpc`. */
 export const SPINE_RPC_PATH = '/api/rpc';
 
