@@ -143,7 +143,7 @@ export type RoleGrantRevokedParams = Infer<typeof RoleGrantRevokedParams>;
 
 // -- Action specs -----------------------------------------------------------
 
-export const role_grant_offer_received_notification_spec = {
+export const role_grant_offer_received_action_spec = {
 	method: ROLE_GRANT_OFFER_RECEIVED_NOTIFICATION_METHOD,
 	kind: 'remote_notification',
 	initiator: 'backend',
@@ -155,7 +155,7 @@ export const role_grant_offer_received_notification_spec = {
 	description: 'A new role_grant offer arrived in the recipient’s inbox.'
 } satisfies RemoteNotificationActionSpec;
 
-export const role_grant_offer_retracted_notification_spec = {
+export const role_grant_offer_retracted_action_spec = {
 	method: ROLE_GRANT_OFFER_RETRACTED_NOTIFICATION_METHOD,
 	kind: 'remote_notification',
 	initiator: 'backend',
@@ -167,7 +167,7 @@ export const role_grant_offer_retracted_notification_spec = {
 	description: 'A pending role_grant offer was retracted by its grantor.'
 } satisfies RemoteNotificationActionSpec;
 
-export const role_grant_offer_accepted_notification_spec = {
+export const role_grant_offer_accepted_action_spec = {
 	method: ROLE_GRANT_OFFER_ACCEPTED_NOTIFICATION_METHOD,
 	kind: 'remote_notification',
 	initiator: 'backend',
@@ -179,7 +179,7 @@ export const role_grant_offer_accepted_notification_spec = {
 	description: 'A pending role_grant offer was accepted by its recipient.'
 } satisfies RemoteNotificationActionSpec;
 
-export const role_grant_offer_declined_notification_spec = {
+export const role_grant_offer_declined_action_spec = {
 	method: ROLE_GRANT_OFFER_DECLINED_NOTIFICATION_METHOD,
 	kind: 'remote_notification',
 	initiator: 'backend',
@@ -191,7 +191,7 @@ export const role_grant_offer_declined_notification_spec = {
 	description: 'A pending role_grant offer was declined by its recipient.'
 } satisfies RemoteNotificationActionSpec;
 
-export const role_grant_offer_supersede_notification_spec = {
+export const role_grant_offer_supersede_action_spec = {
 	method: ROLE_GRANT_OFFER_SUPERSEDE_NOTIFICATION_METHOD,
 	kind: 'remote_notification',
 	initiator: 'backend',
@@ -204,7 +204,7 @@ export const role_grant_offer_supersede_notification_spec = {
 		'A pending role_grant offer this account was a party to, as its grantor or its recipient, was ended by a sibling accept, a role_grant revoke, or the removal of the other party’s account.'
 } satisfies RemoteNotificationActionSpec;
 
-export const role_grant_revoked_notification_spec = {
+export const role_grant_revoked_action_spec = {
 	method: ROLE_GRANT_REVOKED_NOTIFICATION_METHOD,
 	kind: 'remote_notification',
 	initiator: 'backend',
@@ -218,15 +218,20 @@ export const role_grant_revoked_notification_spec = {
 
 // -- Registries ------------------------------------------------------------
 
-/** The role_grant_offer notification specs, in the order of their builders. */
-const role_grant_offer_notification_action_specs: ReadonlyArray<RemoteNotificationActionSpec> = [
-	role_grant_offer_received_notification_spec,
-	role_grant_offer_retracted_notification_spec,
-	role_grant_offer_accepted_notification_spec,
-	role_grant_offer_declined_notification_spec,
-	role_grant_offer_supersede_notification_spec,
-	role_grant_revoked_notification_spec
-];
+/**
+ * The role_grant_offer notification specs, in the order of their builders —
+ * for a frontend `ActionRegistry` that receives them, and a codegen source
+ * row (`create_namespace_qualifier` names each `<method>_action_spec`).
+ */
+export const role_grant_offer_notification_action_specs: ReadonlyArray<RemoteNotificationActionSpec> =
+	[
+		role_grant_offer_received_action_spec,
+		role_grant_offer_retracted_action_spec,
+		role_grant_offer_accepted_action_spec,
+		role_grant_offer_declined_action_spec,
+		role_grant_offer_supersede_action_spec,
+		role_grant_revoked_action_spec
+	];
 
 /**
  * The role_grant_offer notifications as handler-less actions, for a WS action

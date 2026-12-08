@@ -158,12 +158,12 @@ import {
 	DEFAULT_ROOM_MAX_PAYLOAD_BYTES,
 	DEFAULT_ROOM_MAX_STATE_BYTES,
 	DEFAULT_ROOM_MAX_WATCHES_PER_CONNECTION,
-	room_member_joined_notification_spec,
-	room_member_left_notification_spec,
-	room_member_state_notification_spec,
-	room_message_notification_spec,
-	room_seat_lost_notification_spec,
-	room_watch_ended_notification_spec,
+	room_member_joined_action_spec,
+	room_member_left_action_spec,
+	room_member_state_action_spec,
+	room_message_action_spec,
+	room_seat_lost_action_spec,
+	room_watch_ended_action_spec,
 	type MemberId,
 	type RoomEvictReason,
 	type RoomId,
@@ -757,7 +757,7 @@ export class RoomRegistry {
 		const room = this.#room_entry(room_id);
 		room.seats.push({ member_id, connection_id, actor_id, scope, state: member_state });
 		const seq = ++room.seq;
-		this.#send(recipients_of(room, member_id), room_member_joined_notification_spec.method, {
+		this.#send(recipients_of(room, member_id), room_member_joined_action_spec.method, {
 			room_id,
 			seq,
 			member: { member_id, actor_id, state: member_state }
@@ -837,7 +837,7 @@ export class RoomRegistry {
 			recipients = new Set([addressee.connection_id]);
 		}
 		const seq = ++room.seq;
-		this.#send(recipients, room_message_notification_spec.method, {
+		this.#send(recipients, room_message_action_spec.method, {
 			room_id,
 			seq,
 			from,
@@ -869,7 +869,7 @@ export class RoomRegistry {
 		if (!seat) return refuse('not_joined');
 		seat.state = member_state;
 		const seq = ++room.seq;
-		this.#send(recipients_of(room, member_id), room_member_state_notification_spec.method, {
+		this.#send(recipients_of(room, member_id), room_member_state_action_spec.method, {
 			room_id,
 			seq,
 			member_id,
@@ -1229,14 +1229,14 @@ export class RoomRegistry {
 		const recipients = recipients_of(room, null);
 		for (const seat of removed_seats) {
 			const seq = ++room.seq;
-			this.#send(recipients, room_member_left_notification_spec.method, {
+			this.#send(recipients, room_member_left_action_spec.method, {
 				room_id,
 				seq,
 				member_id: seat.member_id,
 				reason: left
 			} satisfies RoomMemberLeftParams);
 			if (seat_lost) {
-				this.#send(new Set([seat.connection_id]), room_seat_lost_notification_spec.method, {
+				this.#send(new Set([seat.connection_id]), room_seat_lost_action_spec.method, {
 					room_id,
 					member_id: seat.member_id,
 					reason: seat_lost.reason,
@@ -1246,7 +1246,7 @@ export class RoomRegistry {
 		}
 		if (watch_ended !== null) {
 			for (const watcher of removed_watchers) {
-				this.#send(new Set([watcher.connection_id]), room_watch_ended_notification_spec.method, {
+				this.#send(new Set([watcher.connection_id]), room_watch_ended_action_spec.method, {
 					room_id,
 					reason: watch_ended
 				} satisfies RoomWatchEndedParams);

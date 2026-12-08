@@ -518,7 +518,7 @@ export const RoomWatchEndedParams = object({
 export type RoomWatchEndedParams = Infer<typeof RoomWatchEndedParams>;
 
 /** A member was seated — to the room's other members and its watchers. */
-export const room_member_joined_notification_spec = {
+export const room_member_joined_action_spec = {
 	method: 'room_member_joined',
 	kind: 'remote_notification',
 	initiator: 'backend',
@@ -531,7 +531,7 @@ export const room_member_joined_notification_spec = {
 } satisfies RemoteNotificationActionSpec;
 
 /** A member's seat ended — to the room's remaining members and its watchers. */
-export const room_member_left_notification_spec = {
+export const room_member_left_action_spec = {
 	method: 'room_member_left',
 	kind: 'remote_notification',
 	initiator: 'backend',
@@ -544,7 +544,7 @@ export const room_member_left_notification_spec = {
 } satisfies RemoteNotificationActionSpec;
 
 /** A member set its state — to the room's other members and its watchers. */
-export const room_member_state_notification_spec = {
+export const room_member_state_action_spec = {
 	method: 'room_member_state',
 	kind: 'remote_notification',
 	initiator: 'backend',
@@ -557,7 +557,7 @@ export const room_member_state_notification_spec = {
 } satisfies RemoteNotificationActionSpec;
 
 /** A member's payload — to its addressee, or to the room minus its sender. */
-export const room_message_notification_spec = {
+export const room_message_action_spec = {
 	method: 'room_message',
 	kind: 'remote_notification',
 	initiator: 'backend',
@@ -570,7 +570,7 @@ export const room_message_notification_spec = {
 } satisfies RemoteNotificationActionSpec;
 
 /** The server ended a seat — to the seat's own connection. */
-export const room_seat_lost_notification_spec = {
+export const room_seat_lost_action_spec = {
 	method: 'room_seat_lost',
 	kind: 'remote_notification',
 	initiator: 'backend',
@@ -583,7 +583,7 @@ export const room_seat_lost_notification_spec = {
 } satisfies RemoteNotificationActionSpec;
 
 /** The server ended a watch — to the watcher. */
-export const room_watch_ended_notification_spec = {
+export const room_watch_ended_action_spec = {
 	method: 'room_watch_ended',
 	kind: 'remote_notification',
 	initiator: 'backend',
@@ -597,12 +597,12 @@ export const room_watch_ended_notification_spec = {
 
 /** The room notifications. */
 export const room_notification_action_specs: ReadonlyArray<RemoteNotificationActionSpec> = [
-	room_member_joined_notification_spec,
-	room_member_left_notification_spec,
-	room_member_state_notification_spec,
-	room_message_notification_spec,
-	room_seat_lost_notification_spec,
-	room_watch_ended_notification_spec
+	room_member_joined_action_spec,
+	room_member_left_action_spec,
+	room_member_state_action_spec,
+	room_message_action_spec,
+	room_seat_lost_action_spec,
+	room_watch_ended_action_spec
 ];
 
 /**

@@ -30,12 +30,12 @@ import {
 	build_role_grant_offer_declined_notification,
 	build_role_grant_offer_supersede_notification,
 	build_role_grant_revoked_notification,
-	role_grant_offer_received_notification_spec,
-	role_grant_offer_retracted_notification_spec,
-	role_grant_offer_accepted_notification_spec,
-	role_grant_offer_declined_notification_spec,
-	role_grant_offer_supersede_notification_spec,
-	role_grant_revoked_notification_spec
+	role_grant_offer_received_action_spec,
+	role_grant_offer_retracted_action_spec,
+	role_grant_offer_accepted_action_spec,
+	role_grant_offer_declined_action_spec,
+	role_grant_offer_supersede_action_spec,
+	role_grant_revoked_action_spec
 } from '#lib/auth/role_grant_offer_notifications.ts';
 import type { NotificationSender } from '#lib/actions/notification_sender.ts';
 import { JSONRPC_VERSION } from '#lib/http/jsonrpc.ts';
@@ -133,27 +133,27 @@ describe('notification spec surface', () => {
 		const pairs: Array<{ method: string; spec_method: string }> = [
 			{
 				method: ROLE_GRANT_OFFER_RECEIVED_NOTIFICATION_METHOD,
-				spec_method: role_grant_offer_received_notification_spec.method
+				spec_method: role_grant_offer_received_action_spec.method
 			},
 			{
 				method: ROLE_GRANT_OFFER_RETRACTED_NOTIFICATION_METHOD,
-				spec_method: role_grant_offer_retracted_notification_spec.method
+				spec_method: role_grant_offer_retracted_action_spec.method
 			},
 			{
 				method: ROLE_GRANT_OFFER_ACCEPTED_NOTIFICATION_METHOD,
-				spec_method: role_grant_offer_accepted_notification_spec.method
+				spec_method: role_grant_offer_accepted_action_spec.method
 			},
 			{
 				method: ROLE_GRANT_OFFER_DECLINED_NOTIFICATION_METHOD,
-				spec_method: role_grant_offer_declined_notification_spec.method
+				spec_method: role_grant_offer_declined_action_spec.method
 			},
 			{
 				method: ROLE_GRANT_OFFER_SUPERSEDE_NOTIFICATION_METHOD,
-				spec_method: role_grant_offer_supersede_notification_spec.method
+				spec_method: role_grant_offer_supersede_action_spec.method
 			},
 			{
 				method: ROLE_GRANT_REVOKED_NOTIFICATION_METHOD,
-				spec_method: role_grant_revoked_notification_spec.method
+				spec_method: role_grant_revoked_action_spec.method
 			}
 		];
 		for (const pair of pairs) {
@@ -163,12 +163,12 @@ describe('notification spec surface', () => {
 
 	test('every spec is remote_notification with auth=null and side_effects=true', () => {
 		for (const spec of [
-			role_grant_offer_received_notification_spec,
-			role_grant_offer_retracted_notification_spec,
-			role_grant_offer_accepted_notification_spec,
-			role_grant_offer_declined_notification_spec,
-			role_grant_offer_supersede_notification_spec,
-			role_grant_revoked_notification_spec
+			role_grant_offer_received_action_spec,
+			role_grant_offer_retracted_action_spec,
+			role_grant_offer_accepted_action_spec,
+			role_grant_offer_declined_action_spec,
+			role_grant_offer_supersede_action_spec,
+			role_grant_revoked_action_spec
 		]) {
 			assert.strictEqual(spec.kind, 'remote_notification');
 			assert.strictEqual(spec.auth, null);

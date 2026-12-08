@@ -42,6 +42,8 @@ import { cell_field_list_action_spec } from '#lib/auth/cell_field_action_specs.t
 import { cell_item_list_action_spec } from '#lib/auth/cell_item_action_specs.ts';
 import type { ActionSpecUnion } from '#lib/actions/action_spec.ts';
 import { protocol_action_specs } from '#lib/actions/protocol.ts';
+import * as room_specs_module from '#lib/actions/room_action_specs.ts';
+import * as role_grant_notifications_module from '#lib/auth/role_grant_offer_notifications.ts';
 
 // --- helpers ---
 
@@ -1725,6 +1727,33 @@ describe('create_namespace_qualifier', () => {
 		);
 		const stranger = { ...create_rr('frontend'), method: 'unregistered' };
 		assert.throws(() => qualify_spec(stranger), /unknown action method passed to qualify_spec/);
+	});
+
+	test("fuz_app's notification specs resolve under the names it emits", () => {
+		const modules: Record<string, Record<string, unknown>> = {
+			room_specs: room_specs_module,
+			role_grant_notifications: role_grant_notifications_module
+		};
+		const { qualify_spec, all_specs } = create_namespace_qualifier(
+			[
+				{
+					ns: 'room_specs',
+					module: '@fuzdev/fuz_app/actions/room_action_specs.ts',
+					specs: room_specs_module.all_room_specs
+				},
+				{
+					ns: 'role_grant_notifications',
+					module: '@fuzdev/fuz_app/auth/role_grant_offer_notifications.ts',
+					specs: role_grant_notifications_module.role_grant_offer_notification_action_specs
+				}
+			],
+			new ImportBuilder()
+		);
+		assert.ok(all_specs.some((spec) => spec.kind === 'remote_notification'));
+		for (const spec of all_specs) {
+			const [ns, name] = qualify_spec(spec).split('.') as [string, string];
+			assert.strictEqual(modules[ns]![name], spec, qualify_spec(spec));
+		}
 	});
 });
 

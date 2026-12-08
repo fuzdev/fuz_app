@@ -12,7 +12,7 @@ import { describe, test, assert } from 'vitest';
 import { protocol_action_specs } from '#lib/actions/protocol.ts';
 import { actor_lookup_action_spec } from '#lib/auth/actor_lookup_action_specs.ts';
 import { create_actor_search_actions } from '#lib/auth/actor_search_actions.ts';
-import { role_grant_offer_received_notification_spec } from '#lib/auth/role_grant_offer_notifications.ts';
+import { role_grant_offer_received_action_spec } from '#lib/auth/role_grant_offer_notifications.ts';
 import { create_role_registry } from '#lib/auth/role_schema.ts';
 import { SESSION_COOKIE_NAME } from '#lib/auth/session_cookie.ts';
 import type { ActionSpecUnion } from '#lib/actions/action_spec.ts';
@@ -29,7 +29,7 @@ import { REST_FORBIDDEN_HOST } from '#lib/http/error_schemas.ts';
 const domain_action_specs: Array<ActionSpecUnion> = [
 	...protocol_action_specs,
 	actor_lookup_action_spec,
-	role_grant_offer_received_notification_spec
+	role_grant_offer_received_action_spec
 ];
 
 const route_keys = (spec: ReturnType<typeof create_rust_spine_consumer_surface_spec>) =>
@@ -123,7 +123,7 @@ describe('create_rust_spine_consumer_surface_spec', () => {
 		assert.include(methods, 'account_token_create');
 		assert.include(methods, 'admin_account_list');
 		for (const protocol of protocol_action_specs) assert.notInclude(methods, protocol.method);
-		assert.notInclude(methods, role_grant_offer_received_notification_spec.method);
+		assert.notInclude(methods, role_grant_offer_received_action_spec.method);
 	});
 
 	test('exclude_methods leaves a domain method off, and extras join the endpoint', () => {

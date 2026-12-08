@@ -37,7 +37,7 @@ import { all_role_grant_offer_action_specs } from '#lib/auth/role_grant_offer_ac
 import {
 	role_grant_offer_notification_actions,
 	role_grant_offer_notification_specs,
-	role_grant_offer_supersede_notification_spec,
+	role_grant_offer_supersede_action_spec,
 	ROLE_GRANT_OFFER_SUPERSEDE_NOTIFICATION_METHOD,
 	ROLE_GRANT_REVOKED_NOTIFICATION_METHOD
 } from '#lib/auth/role_grant_offer_notifications.ts';
@@ -186,7 +186,7 @@ const with_supersede_reasons = (event: SurfaceCapture['events'][number]): unknow
 	const params_schema = event.params_schema as any;
 	return {
 		...event,
-		description: role_grant_offer_supersede_notification_spec.description,
+		description: role_grant_offer_supersede_action_spec.description,
 		params_schema: {
 			...params_schema,
 			properties: {

@@ -1201,8 +1201,10 @@ export const broadcast_action_specs: ReadonlyArray<ActionSpecUnion> = [${array_b
 /**
  * One source in a multi-source consumer's namespace map. `ns` is the local
  * alias used inside the generated file; `module` is the import path; `specs`
- * is the runtime spec array. `create_namespace_qualifier` consumes a list of
- * these.
+ * is the runtime spec array, each spec exported from `module` as
+ * `<method>_action_spec` (characters outside an identifier as `_`), the name
+ * the qualifier emits — fuz_app's own specs, notifications included, follow
+ * it. `create_namespace_qualifier` consumes a list of these.
  */
 export interface SpecSource {
 	ns: string;

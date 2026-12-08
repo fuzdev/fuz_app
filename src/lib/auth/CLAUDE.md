@@ -594,8 +594,10 @@ id). The specs are `auth/role_grant_offer_notifications.ts`'s handler-less
 holding `role_grant_offer_create`, and an inbound frame for one is
 `method_not_found`. The revokee's method is `role_grant_revoked`, never the
 admin action's `role_grant_revoke`, and its payload omits who revoked.
-`role_grant_offer_notification_specs` holds them as `EventSpec`s for a
-consumer broadcasting them over SSE of its own.
+Each spec is `<method>_action_spec`, like every spec, and
+`role_grant_offer_notification_action_specs` lists them for a frontend
+registry or a codegen source row; `role_grant_offer_notification_specs` holds
+them as `EventSpec`s for a consumer broadcasting them over SSE of its own.
 
 ### Account actions — self-service
 
