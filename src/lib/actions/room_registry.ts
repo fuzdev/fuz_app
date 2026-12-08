@@ -116,6 +116,30 @@
  * room while another actor of the same account is seated there or holds the
  * watch, on that actor's own authority.
  *
+ * ## Publish
+ *
+ * `publish` is the consumer's own notification to a room — server-originated,
+ * its method and params the consumer's — sent to every connection in it: each
+ * seat's and each watcher's, once per connection. That is wider than a
+ * member's `room_send`, which watchers never get, so a consumer can hold a
+ * connection in a room as a watch alone and still hear what it publishes
+ * there. It carries no `seq` and bumps none: the room's `seq` orders the
+ * registry's own events, and a published notification orders by its own params
+ * if it needs to. Joins and watches still in flight get nothing until
+ * admitted.
+ *
+ * It runs in one step like `evict`, so a publish made after the evict call
+ * never reaches the evicted connection; one made before it may. The step
+ * orders the calls, not the commits behind them: a write that commits after
+ * the evicting one but publishes before that request's evict runs still
+ * reaches the evicted, a window bounded by the evicting request's effect
+ * drain. A connection may also hear a publish before its own join's or
+ * watch's answer arrives; a published notification that needs ordering
+ * carries its own. A consumer's method must not start
+ * with `ROOM_RESERVED_METHOD_PREFIX`, the spine's own notifications'
+ * (`room_member_joined` and the rest), which the publish refuses, so a client
+ * never reads a published frame as a room event.
+ *
  * ## Bounds
  *
  * Seats are bounded by the rooms' cap (and by one per actor when exclusive),
@@ -156,6 +180,13 @@ import {
 	type RoomWatchEndedParams
 } from './room_action_specs.ts';
 import { utf8_length } from './transports.ts';
+
+/**
+ * The prefix of the spine's own room notifications, which `publish` refuses in
+ * a consumer's method, so a published notification is never read as one of the
+ * registry's events. Twin of the Rust `ROOM_RESERVED_METHOD_PREFIX`.
+ */
+export const ROOM_RESERVED_METHOD_PREFIX = 'room_';
 
 /**
  * How long an exclusive registry remembers a seat that ended without a leave,
@@ -845,6 +876,36 @@ export class RoomRegistry {
 			state: member_state
 		} satisfies RoomMemberStateParams);
 		return ok(seq);
+	}
+
+	/**
+	 * Send the server's own notification, `method` with `params` as given, to
+	 * every connection in the room: each seat's and each watcher's, once per
+	 * connection (module doc, "Publish"). A refusal is the caller's bug, so it
+	 * throws rather than answering a `RoomResult` (the Rust twin returns a
+	 * `RoomPublishError`); either way nothing is sent.
+	 *
+	 * @param room_id - the room to publish to
+	 * @param method - the notification's method, outside `ROOM_RESERVED_METHOD_PREFIX`
+	 * @param params - the notification's params, serialized as given
+	 * @returns how many connections took the frame; `0` for a missing room
+	 * @throws Error when `method` starts with `ROOM_RESERVED_METHOD_PREFIX`, or
+	 *   when `params` fail to serialize (`JSON.stringify`'s own error)
+	 */
+	publish(room_id: RoomId, method: string, params: Record<string, unknown>): number {
+		if (method.startsWith(ROOM_RESERVED_METHOD_PREFIX)) {
+			throw new Error(
+				`room publish: the method ${JSON.stringify(method)} takes the room notifications' reserved prefix`
+			);
+		}
+		const frame = JSON.stringify({ jsonrpc: '2.0', method, params });
+		const room = this.#rooms.get(room_id);
+		if (!room) return 0;
+		let sent = 0;
+		for (const id of recipients_of(room, null)) {
+			if (this.#connections.send_to(id, frame)) sent++;
+		}
+		return sent;
 	}
 
 	/**

@@ -66,8 +66,16 @@ export const TESTING_BACKDOOR_METHODS = [
 	'_testing_origin_check',
 	'_testing_credential_read',
 	'_testing_shorten_credential_expiry',
-	'_testing_room_evict'
+	'_testing_room_evict',
+	'_testing_room_publish'
 ] as const;
+
+/**
+ * The notification method every `_testing_room_publish` sends, so the rooms
+ * suite tells a published frame from the registry's own events. Twin of the
+ * Rust `fuz_testing::TESTING_ROOM_PUBLISHED_METHOD`.
+ */
+export const TESTING_ROOM_PUBLISHED_METHOD = '_testing_room_published';
 
 /** A `_testing_*` backdoor the shipped cross suites know — see `TESTING_BACKDOOR_METHODS`. */
 export type TestingBackdoorMethod = (typeof TESTING_BACKDOOR_METHODS)[number];

@@ -94,8 +94,10 @@ import {
 	object,
 	optional,
 	pipe,
+	record,
 	safe_integer,
 	string,
+	unknown,
 	variant,
 	void as fuz_void,
 	type Infer
@@ -133,7 +135,7 @@ import {
 } from '../app_server.ts';
 import { DEFAULT_TEST_PASSWORD } from '../test_credentials.ts';
 import { reset_auth_state } from '../db.ts';
-import { TESTING_ACTION_AUTH } from './spine_surface_constants.ts';
+import { TESTING_ACTION_AUTH, TESTING_ROOM_PUBLISHED_METHOD } from './spine_surface_constants.ts';
 
 /** Output shape for an individual seeded account (keeper or extra). */
 const SeededAccountShape = object({
@@ -554,6 +556,45 @@ export const create_testing_room_evict_action = (registry: RoomRegistry): RpcAct
 	rpc_action(testing_room_evict_action_spec, ({ target, reason }) =>
 		registry.evict(target, reason)
 	);
+
+/**
+ * `_testing_room_publish` — call the backend's room registry's `publish` with
+ * `TESTING_ROOM_PUBLISHED_METHOD` and `params` as given, as a consumer does
+ * after its own write commits, so the cross suites pin who a publish reaches
+ * (every seat and watch, once per connection, and no one evicted before it) on
+ * both spines without a consumer's domain to drive it. The answer is `sent`,
+ * how many connections took the frame (`0` for a room with no one in it).
+ *
+ * Without side effects, like the room verbs: the registry is memory, so no
+ * transaction opens. `auth` gates on the daemon-token credential, matching
+ * `_testing_reset`. The Rust mirror is
+ * `fuz_testing::create_testing_room_publish_action_spec`.
+ */
+export const testing_room_publish_action_spec = {
+	method: '_testing_room_publish',
+	kind: 'request_response',
+	initiator: 'frontend',
+	auth: TESTING_ACTION_AUTH,
+	side_effects: false,
+	input: object({ room_id: RoomId, params: record(unknown) }),
+	output: object({ sent: pipe(number, safe_integer, min_value(0)) }),
+	async: true,
+	description:
+		"Test-binary only — publish a server notification to a room of the backend's room " +
+		'registry, as a consumer does after a write commits.'
+} as const satisfies RequestResponseActionSpec;
+
+/**
+ * Build the `_testing_room_publish` action over the registry the backend's
+ * room verbs run on (see the spec doc). Not bundled by
+ * `create_testing_actions`, for `_testing_room_evict`'s reason.
+ *
+ * @param registry - the backend's room registry
+ */
+export const create_testing_room_publish_action = (registry: RoomRegistry): RpcAction =>
+	rpc_action(testing_room_publish_action_spec, ({ room_id, params }) => ({
+		sent: registry.publish(room_id, TESTING_ROOM_PUBLISHED_METHOD, params)
+	}));
 
 /**
  * `_testing_schema_snapshot` — introspect the live database into a normalized

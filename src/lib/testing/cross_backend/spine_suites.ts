@@ -95,7 +95,8 @@ import '../assert_dev_env.ts';
  * barrier), `_testing_db_invariants` (the per-test invariant check) unless
  * `setup.exclude_db_invariants` turns the check off with `all`,
  * `_testing_put_fact` when it declares `fact_serving`, and
- * `_testing_room_evict` when it declares `rooms`; the call throws otherwise. A
+ * `_testing_room_evict` and `_testing_room_publish` when it declares `rooms`;
+ * the call throws otherwise. A
  * suite every case of which drives another backdoor (`credential_conformance`,
  * `credential_deadline`, `origin_conformance`, `ws_outbound_overflow`) skips
  * itself on a backend not declaring it, shown like an exclude with a reason
@@ -1798,6 +1799,12 @@ const validate_spine_cross_suites_options = (
 				'capabilities.testing_backdoors — the rooms suite evicts through it'
 		);
 	}
+	if (capabilities.rooms && !declared.includes('_testing_room_publish')) {
+		throw new Error(
+			'describe_spine_cross_suites: capabilities.rooms needs _testing_room_publish in ' +
+				'capabilities.testing_backdoors — the rooms suite publishes through it'
+		);
+	}
 };
 
 /**
@@ -2301,8 +2308,8 @@ const to_registered_names = (
  *   override or `exclude_cases` entry for a suite that skips itself or isn't
  *   run, a backend not declaring `SPINE_SUITES_REQUIRED_BACKDOORS` (or
  *   `_testing_db_invariants` without `setup.exclude_db_invariants.all`, or
- *   `_testing_put_fact` with `fact_serving`, or `_testing_room_evict` with
- *   `rooms`), or a suite missing an input the
+ *   `_testing_put_fact` with `fact_serving`, or `_testing_room_evict` and
+ *   `_testing_room_publish` with `rooms`), or a suite missing an input the
  *   handle doesn't carry
  */
 export const describe_spine_cross_suites = (

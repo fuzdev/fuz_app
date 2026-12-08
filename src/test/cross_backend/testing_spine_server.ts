@@ -339,7 +339,8 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 
 	// The room registry over that same connection registry, so the room verbs
 	// (WS-only, on both endpoints) seat connections the endpoints admitted, and
-	// `_testing_room_evict` and `_testing_reset` reach those seats. Exclusive,
+	// `_testing_room_evict`, `_testing_room_publish`, and `_testing_reset`
+	// reach those seats. Exclusive,
 	// as the Rust stub's (`create_spine_room_registry`).
 	const room_registry = create_spine_room_registry(connection_registry);
 

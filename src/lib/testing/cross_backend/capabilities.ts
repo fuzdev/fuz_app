@@ -264,8 +264,9 @@ export interface BackendCapabilities {
 	 * answering the test ICE env (`test_room_ice.ts`, the twin of the stub's
 	 * `TEST_ROOM_ICE_*`) through `create_ice_join_extra`. Gates
 	 * `describe_rooms_ws_cross_tests`. A backend declaring it also mounts
-	 * `_testing_room_evict`, which the eviction case drives, and declares it in
-	 * `testing_backdoors`, as `describe_spine_cross_suites` requires. Like `cell_gated_create`,
+	 * `_testing_room_evict` and `_testing_room_publish`, which the eviction and
+	 * publish cases drive, and declares them in `testing_backdoors`, as
+	 * `describe_spine_cross_suites` requires. Like `cell_gated_create`,
 	 * the authorizer is a test policy, so `true` only on the reference spine
 	 * binaries (the TS spine binary + the Rust `testing_spine_stub`) and on a
 	 * consumer's test binary that mounts the same; a consumer mounting rooms
@@ -353,8 +354,8 @@ export interface BackendCapabilities {
 	 * (`_testing_shorten_credential_expiry`), `origin_conformance`
 	 * (`_testing_origin_check`), `ws_outbound_overflow`
 	 * (`_testing_flood_notifications`) — and requires `_testing_put_fact` of a
-	 * backend declaring `fact_serving` and `_testing_room_evict` of one
-	 * declaring `rooms`. `default_cross_process_setup` requires
+	 * backend declaring `fact_serving` and `_testing_room_evict` and
+	 * `_testing_room_publish` of one declaring `rooms`. `default_cross_process_setup` requires
 	 * `_testing_db_invariants`, its per-test invariant check, unless the setup
 	 * turns the check off (`exclude_db_invariants: {all: reason}`).
 	 *

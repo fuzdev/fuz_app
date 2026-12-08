@@ -24,15 +24,18 @@ import '../assert_dev_env.ts';
  * over HTTP); exclusivity (one seat per actor, the newest admitted winning,
  * the displaced seat told `room_seat_lost` with `moved_to`) and the rejoin
  * tombstone (`room_seat_moved`); eviction through `_testing_room_evict`, which
- * ends seats and watches alike; a closed socket's seat leaving as
+ * ends seats and watches alike; a server publish through
+ * `_testing_room_publish`, reaching each seat and watch once and no one
+ * outside the room or evicted before it; a closed socket's seat leaving as
  * `disconnected`; the per-connection limiter's `rate_limited`, charged by
  * escaped bytes, with a watch and a leave still answered past the byte budget. Error messages
  * are not compared — codes and `data.reason` are the contract. The room verbs'
  * action-manifest entries (`transport: 'ws'`) are the manifest parity gate's.
  *
  * Gated on `capabilities.ws` and `capabilities.rooms`. A backend declaring
- * `rooms` declares `_testing_room_evict` too, which the eviction case drives
- * and `describe_spine_cross_suites` requires. Cross-process only.
+ * `rooms` declares `_testing_room_evict` and `_testing_room_publish` too,
+ * which the eviction and publish cases drive and `describe_spine_cross_suites`
+ * requires. Cross-process only.
  *
  * @module
  */
@@ -68,7 +71,7 @@ import {
 } from '../transports/ws_client.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
-import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
+import { SPINE_RPC_PATH, TESTING_ROOM_PUBLISHED_METHOD } from './spine_surface_constants.ts';
 import {
 	TEST_ROOM_ICE_SECRET,
 	TEST_ROOM_ICE_STUN_URL,
@@ -771,6 +774,85 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 				await close_all([evictee, stayer, watcher]);
 			}
 		});
+
+		test_if(
+			enabled,
+			'a publish reaches each seat and watcher once, and no one evicted',
+			async () => {
+				const fixture = await setup_test();
+				const seated_account = await fixture.create_account();
+				const watcher_account = await fixture.create_account();
+				const seated = await open(seated_account);
+				const watcher = await open(watcher_account);
+				const outside = await open(await fixture.create_account());
+				// the seated account's other socket, which never enters the room
+				const seated_elsewhere = await open(seated_account);
+				const clients = [seated, watcher, outside, seated_elsewhere];
+				/** The published params each client has received so far. */
+				const published = (ws: WsClient): Array<unknown> =>
+					ws.messages
+						.filter(
+							(m): m is JsonrpcNotificationFrame =>
+								(m as { method?: unknown }).method === TESTING_ROOM_PUBLISHED_METHOD
+						)
+						.map((m) => m.params);
+				/**
+				 * A round trip on each client: the publish queued its frames before the
+				 * backdoor answered, and a connection's frames go out in order, so once
+				 * this answers, every frame the publish sent a client has arrived.
+				 */
+				const flush = async (): Promise<void> => {
+					for (const ws of clients) {
+						await call(ws, 'room_unwatch', { room_id: room('open:') });
+					}
+				};
+				try {
+					const room_id = room('open:');
+					await join(seated, { room_id });
+					await call(watcher, 'room_watch', { room_id });
+					await join(outside, { room_id: room('open:') });
+
+					assert.deepStrictEqual(
+						await backdoor(fixture, '_testing_room_publish', { room_id, params: { n: 1 } }),
+						{ sent: 2 }
+					);
+					await flush();
+					assert.deepStrictEqual(published(seated), [{ n: 1 }]);
+					assert.deepStrictEqual(published(watcher), [{ n: 1 }]);
+					assert.deepStrictEqual(published(outside), []);
+					assert.deepStrictEqual(published(seated_elsewhere), []);
+
+					// after the watcher's eviction, a publish reaches only the seat
+					assert.deepStrictEqual(
+						await backdoor(fixture, '_testing_room_evict', {
+							target: { kind: 'actor', actor_id: watcher_account.actor.id },
+							reason: 'evicted'
+						}),
+						{ seats: 0, watches: 1, pending: 0 }
+					);
+					assert.deepStrictEqual(
+						await backdoor(fixture, '_testing_room_publish', { room_id, params: { n: 2 } }),
+						{ sent: 1 }
+					);
+					await flush();
+					assert.deepStrictEqual(published(seated), [{ n: 1 }, { n: 2 }]);
+					assert.deepStrictEqual(published(watcher), [{ n: 1 }]);
+					assert.deepStrictEqual(published(outside), []);
+					assert.deepStrictEqual(published(seated_elsewhere), []);
+
+					// a room no one is in sends nothing
+					assert.deepStrictEqual(
+						await backdoor(fixture, '_testing_room_publish', {
+							room_id: room('open:'),
+							params: {}
+						}),
+						{ sent: 0 }
+					);
+				} finally {
+					await close_all(clients);
+				}
+			}
+		);
 
 		test_if(
 			enabled,
