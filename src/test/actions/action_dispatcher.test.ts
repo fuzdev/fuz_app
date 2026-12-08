@@ -23,6 +23,8 @@ import {
 } from '#lib/actions/action_event_types.ts';
 import type { ActionSpecUnion } from '#lib/actions/action_spec.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { JSONRPC_ERROR_CODES, register_jsonrpc_error_code } from '#lib/http/jsonrpc_errors.ts';
+import type { JsonrpcErrorCode } from '#lib/http/jsonrpc.ts';
 
 const ping_spec = {
 	method: 'ping',
@@ -415,6 +417,62 @@ describe('ActionDispatcher diagnostics log', () => {
 		const peer = new ActionDispatcher({ environment: new TestEnvironment() });
 		await peer.receive({ jsonrpc: '2.0', method: 'nope', params: {} });
 		assert.strictEqual(warn.mock.calls.length, 1);
+	});
+
+	test('a refused request logs at debug, a failed one at error', async () => {
+		const log = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+		const env = Object.assign(new TestEnvironment([ping_spec]), { log });
+		const transports = new Transports();
+		let code: number = JSONRPC_ERROR_CODES.not_found;
+		transports.register_transport({
+			transport_name: 'mock',
+			send: (async (message: any) => ({
+				jsonrpc: '2.0',
+				id: message.id,
+				error: { code, message: 'no' }
+			})) as Transport['send'],
+			is_ready: () => true
+		});
+		const peer = new ActionDispatcher({ environment: env, transports });
+
+		// a consumer code registered with a 4xx status is a refusal too
+		const consumer_refusal = -32061 as JsonrpcErrorCode;
+		register_jsonrpc_error_code(consumer_refusal, 422);
+		// a refusal the server answered is the caller's to handle
+		for (const refusal of [
+			consumer_refusal,
+			JSONRPC_ERROR_CODES.not_found,
+			JSONRPC_ERROR_CODES.forbidden,
+			JSONRPC_ERROR_CODES.unauthenticated,
+			JSONRPC_ERROR_CODES.rate_limited
+		]) {
+			code = refusal;
+			const result = await peer.send({ jsonrpc: '2.0', method: 'ping', id: 1 });
+			assert.ok('error' in result);
+		}
+		assert.strictEqual(log.error.mock.calls.length, 0);
+		const failed = log.debug.mock.calls.filter(
+			([label]) => label === '[peer] send request failed:'
+		);
+		assert.strictEqual(failed.length, 5);
+		assert.deepStrictEqual(failed[0], ['[peer] send request failed:', 'ping', 'no']);
+
+		// a server or connection failure is a fault, and so is a protocol one
+		// answering 4xx (twin drift, version skew)
+		for (const failure of [
+			JSONRPC_ERROR_CODES.internal_error,
+			JSONRPC_ERROR_CODES.service_unavailable,
+			JSONRPC_ERROR_CODES.timeout,
+			JSONRPC_ERROR_CODES.method_not_found,
+			JSONRPC_ERROR_CODES.invalid_params,
+			JSONRPC_ERROR_CODES.parse_error,
+			JSONRPC_ERROR_CODES.invalid_request
+		]) {
+			code = failure;
+			await peer.send({ jsonrpc: '2.0', method: 'ping', id: 1 });
+		}
+		assert.strictEqual(log.error.mock.calls.length, 7);
+		assert.deepStrictEqual(log.error.mock.calls[0], ['[peer] send request failed:', 'ping', 'no']);
 	});
 
 	test('log: null silences the diagnostics', async () => {

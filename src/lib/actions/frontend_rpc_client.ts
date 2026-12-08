@@ -160,8 +160,8 @@ export interface CreateFrontendRpcClientOptions<TApi extends object = object> {
 	 */
 	lookup_action_handler?: ActionEventEnvironment['lookup_action_handler'];
 	/**
-	 * Where dispatch diagnostics go — pure pass-through to
-	 * `environment.log`. Unset falls back to `console_action_log`; `null`
+	 * Where dispatch diagnostics go — `environment.log`, and the WebSocket
+	 * transport's `log`. Unset falls back to `console_action_log`; `null`
 	 * silences them (see `resolve_action_log`).
 	 */
 	log?: ActionEventEnvironment['log'];
@@ -250,7 +250,8 @@ export const create_frontend_rpc_client = <TApi extends object>(
 		);
 		if (ws) {
 			ws_transport = new FrontendWebsocketTransport(ws.client, (data) => peer.receive(data), {
-				max_message_bytes: ws.max_message_bytes
+				max_message_bytes: ws.max_message_bytes,
+				log: options.log
 			});
 			transports.register_transport(ws_transport);
 		}

@@ -8,7 +8,7 @@
  * @module
  */
 
-import { describe, test, assert } from 'vitest';
+import { describe, test, assert, vi } from 'vitest';
 import { array, literal, number, string, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 
 import {
@@ -49,6 +49,7 @@ const create_fake_connection = (
 	const request_calls: Array<RequestCall> = [];
 	const sent_messages: Array<object> = [];
 	let message_handler: ((event: MessageEvent) => void) | null = null;
+	let error_handler: ((event: Event) => void) | null = null;
 
 	const connection: WebsocketRpcConnection = {
 		send: (data: object) => {
@@ -65,7 +66,12 @@ const create_fake_connection = (
 				if (message_handler === handler) message_handler = null;
 			};
 		},
-		add_error_handler: () => () => {},
+		add_error_handler: (handler) => {
+			error_handler = handler;
+			return () => {
+				if (error_handler === handler) error_handler = null;
+			};
+		},
 		request: async (method, params, request_options) => {
 			const call: RequestCall = { method, params, options: request_options };
 			request_calls.push(call);
@@ -80,6 +86,12 @@ const create_fake_connection = (
 		sent_messages,
 		fire_message: (data: unknown) => {
 			message_handler?.({ data: JSON.stringify(data) } as MessageEvent);
+		},
+		fire_raw: (data: string) => {
+			message_handler?.({ data } as MessageEvent);
+		},
+		fire_error: () => {
+			error_handler?.(new Event('error'));
 		}
 	};
 };
@@ -639,5 +651,53 @@ describe('FrontendWebsocketTransport non-object results', () => {
 			assert.ok(result.ok, `${method}: ${JSON.stringify(result)}`);
 			assert.deepStrictEqual(result.value, expected, method);
 		}
+	});
+});
+
+describe('FrontendWebsocketTransport log', () => {
+	test('a connection error goes to debug and an unreadable frame to error', () => {
+		const log = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+		const fake = create_fake_connection();
+		const transport = new FrontendWebsocketTransport(fake.connection, async () => null, { log });
+
+		// one fires on every failed reconnect
+		fake.fire_error();
+		fake.fire_error();
+		assert.strictEqual(log.debug.mock.calls.length, 2);
+		assert.strictEqual(log.error.mock.calls.length, 0);
+
+		fake.fire_raw('{not json');
+		assert.strictEqual(log.error.mock.calls.length, 1);
+		assert.include(String(log.error.mock.calls[0]![0]), 'error parsing WebSocket message');
+		transport.dispose();
+	});
+
+	test('unset, a connection error stays off the console; null silences everything', () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			const fake = create_fake_connection();
+			const transport = new FrontendWebsocketTransport(fake.connection, async () => null);
+			fake.fire_error();
+			assert.strictEqual(error.mock.calls.length, 0);
+			transport.dispose();
+
+			const silent = create_fake_connection();
+			const silent_transport = new FrontendWebsocketTransport(silent.connection, async () => null, {
+				log: null
+			});
+			silent.fire_raw('{not json');
+			assert.strictEqual(error.mock.calls.length, 0);
+			silent_transport.dispose();
+		} finally {
+			error.mockRestore();
+		}
+	});
+
+	test('create_frontend_rpc_client hands the transport its log', () => {
+		const log = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+		const fake = create_fake_connection();
+		create_frontend_rpc_client({ specs: [], ws: { client: fake.connection }, log });
+		fake.fire_raw('{not json');
+		assert.strictEqual(log.error.mock.calls.length, 1);
 	});
 });

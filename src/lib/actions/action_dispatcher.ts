@@ -13,7 +13,8 @@ import {
 	JsonrpcNotification,
 	JsonrpcRequest,
 	JsonrpcResponseOrError,
-	JsonrpcErrorResponse
+	JsonrpcErrorResponse,
+	type JsonrpcErrorCode
 } from '../http/jsonrpc.ts';
 import {
 	create_jsonrpc_error_response,
@@ -22,7 +23,11 @@ import {
 	is_jsonrpc_request,
 	is_jsonrpc_notification
 } from '../http/jsonrpc_helpers.ts';
-import { jsonrpc_error_messages } from '../http/jsonrpc_errors.ts';
+import {
+	JSONRPC_ERROR_CODES,
+	jsonrpc_error_code_to_http_status,
+	jsonrpc_error_messages
+} from '../http/jsonrpc_errors.ts';
 import { to_input_params } from '../http/schema_helpers.ts';
 import { create_action_event } from './action_event.ts';
 import { Transports, type TransportName, type TransportSendOptions } from './transports.ts';
@@ -61,6 +66,30 @@ export interface ActionDispatcherOptions {
 	default_send_options?: Omit<ActionDispatcherSendOptions, 'signal'>;
 }
 
+/**
+ * The protocol faults among the codes answering 4xx: a malformed message, an
+ * unknown method, or params the remote refuses mean the two sides disagree
+ * (twin drift, version skew), not a refusal
+ * the caller expects.
+ */
+const PROTOCOL_FAULT_CODES: ReadonlySet<number> = new Set([
+	JSONRPC_ERROR_CODES.parse_error,
+	JSONRPC_ERROR_CODES.invalid_request,
+	JSONRPC_ERROR_CODES.method_not_found,
+	JSONRPC_ERROR_CODES.invalid_params
+]);
+
+/**
+ * Whether an error a send answered is a refusal the caller handles from the
+ * result: a code answering 4xx (`unauthenticated`, `forbidden`, `not_found`,
+ * `conflict`, `validation_error`, `rate_limited`, `queue_overflow`,
+ * `request_cancelled`, a consumer code registered with a 4xx status) other
+ * than a protocol fault. A consumer code can't reuse a base code, and an
+ * unregistered one answers 500, so it's never a refusal.
+ */
+const is_refusal_code = (code: JsonrpcErrorCode): boolean =>
+	!PROTOCOL_FAULT_CODES.has(code) && jsonrpc_error_code_to_http_status(code) < 500;
+
 export class ActionDispatcher {
 	readonly environment: ActionEventEnvironment;
 	readonly transports: Transports;
@@ -96,6 +125,14 @@ export class ActionDispatcher {
 	 * (`will_reconnect`); after a close that schedules no reconnect, the
 	 * request goes to a ready transport (HTTP) instead. A notification never
 	 * queues.
+	 *
+	 * A failed send is logged at `debug` when the error is a refusal
+	 * (`is_refusal_code`: the caller's to handle from the result), at
+	 * `error` when it's a protocol fault (`parse_error`, `invalid_request`,
+	 * `method_not_found`, `invalid_params`: twin drift, version skew) or a
+	 * server or connection failure (5xx). A proxy's envelope-less 404 reads
+	 * as `not_found` and logs at `debug`; a 2xx page that isn't JSON-RPC
+	 * logs at `error`.
 	 *
 	 * @returns the response envelope for requests, or `null` for successful
 	 *   notifications (`JsonrpcErrorResponse` if the notification's transport
@@ -144,11 +181,16 @@ export class ActionDispatcher {
 			const result = await transport.send(message, { signal: options?.signal, queue });
 
 			if (result && 'error' in result) {
-				this.#log?.error(
-					`[peer] send ${message_type} failed:`,
-					message.method,
-					result.error.message
-				);
+				// A refusal is an answer the caller handles from the result, not a
+				// fault; a protocol fault or a server or connection failure is
+				// logged as one (`is_refusal_code`).
+				const log = this.#log;
+				const label = `[peer] send ${message_type} failed:`;
+				if (is_refusal_code(result.error.code)) {
+					log?.debug(label, message.method, result.error.message);
+				} else {
+					log?.error(label, message.method, result.error.message);
+				}
 			}
 
 			return result;

@@ -694,12 +694,20 @@ TSDoc. The rules a reader would miss:
   server adding a field to a pushed notification doesn't break an older tab;
   a missing or mistyped key still fails it. Every other input stays strict.
 
-`ActionDispatcher` is the frontend's symmetric send + receive coordinator over
-`Transports`. `default_send_options` can fix `transport_name` and `queue`
-once (client-authoritative mode) but excludes `signal`, which would abort
-every later call. Diagnostics go to `environment.log`, `console_action_log`
-when unset, nothing with `log: null`. Inbound params go through the server
-core's normalizer (`to_input_params`). The server→client half of ActionPeer is
+`ActionDispatcher` is the frontend's symmetric send + receive
+coordinator over `Transports`. `default_send_options` can fix
+`transport_name` and `queue` once (client-authoritative mode) but
+excludes `signal`, which would abort every later call. Diagnostics go to
+`environment.log`, `console_action_log` when unset, nothing with
+`log: null`; a failed send logs at `debug` when the error is a refusal
+(a code answering 4xx, the caller's to handle) and at `error` when it's
+a protocol fault (`parse_error`, `invalid_request`, `method_not_found`,
+`invalid_params`) or a server or connection failure (5xx).
+`FrontendWebsocketTransport` takes the same `log`
+(`create_frontend_rpc_client` passes its own): a connection `error`
+event, one per failed reconnect, at `debug`, an inbound frame it can't
+handle at `error`. Inbound params go through the server core's
+normalizer (`to_input_params`). The server→client half of ActionPeer is
 `ConnectionRegistry.request_connection`, not this class.
 
 ## Reactive frontend client

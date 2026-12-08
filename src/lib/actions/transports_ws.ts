@@ -49,8 +49,7 @@ import {
 	type TransportSendOptions
 } from './transports.ts';
 import { PEER_PING_METHOD, peer_ping_responder } from './peer_ping.ts';
-
-// TODO logging - maybe add a getter to Cell that falls back to the app logger?
+import { console_action_log, type ActionLog } from './action_event_types.ts';
 
 /**
  * The WebSocket URL of `path` on the page's own origin — `ws:` for an `http:`
@@ -122,6 +121,15 @@ export interface FrontendWebsocketTransportOptions {
 	 * @default DEFAULT_WS_MAX_MESSAGE_BYTES
 	 */
 	max_message_bytes?: number | null;
+	/**
+	 * Where the transport's diagnostics go: an inbound frame it fails to
+	 * handle at `error`, the connection's `error` events at `debug` (one fires
+	 * on every failed reconnect, and the close that follows is what the
+	 * connection acts on). Unset falls back to `console_action_log`, whose
+	 * `debug` is silent; `null` silences them. `create_frontend_rpc_client`
+	 * passes its own `log`.
+	 */
+	log?: ActionLog | null;
 }
 
 /**
@@ -169,6 +177,7 @@ export class FrontendWebsocketTransport implements Transport {
 	#remove_message_handler: (() => void) | null;
 	#remove_error_handler: (() => void) | null;
 	#max_message_bytes: number | null;
+	#log: ActionLog | null;
 
 	constructor(
 		connection: WebsocketRpcConnection,
@@ -180,6 +189,7 @@ export class FrontendWebsocketTransport implements Transport {
 		const max_message_bytes = options?.max_message_bytes;
 		this.#max_message_bytes =
 			max_message_bytes === undefined ? DEFAULT_WS_MAX_MESSAGE_BYTES : max_message_bytes;
+		this.#log = options?.log === undefined ? console_action_log : options.log;
 
 		// Inbound dispatch — only server-pushed requests/notifications need
 		// routing here. Responses to requests we sent are correlated by the
@@ -218,12 +228,12 @@ export class FrontendWebsocketTransport implements Transport {
 				}
 				// Responses are owned by `connection.request()` — ignore here.
 			} catch (error) {
-				console.error('[ws_transport] error parsing WebSocket message:', error);
+				this.#log?.error('[ws_transport] error parsing WebSocket message:', error);
 			}
 		});
 
 		this.#remove_error_handler = connection.add_error_handler((event) => {
-			console.error('[ws_transport] WebSocket error:', event);
+			this.#log?.debug('[ws_transport] WebSocket error:', event);
 		});
 	}
 
