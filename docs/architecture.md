@@ -584,7 +584,9 @@ parsed value (brands, defaults, and transforms applied); on any other
 mismatch the event moves to `receive_error` with an `internal_error`
 naming the method, with `data.reason` `ERROR_RESPONSE_OUTPUT_INVALID` and
 the issues — distinct from the codes bad caller input gets — the same path
-an error response takes.
+an error response takes. A pushed `remote_notification`'s params are the
+server's data the same way: undeclared keys are dropped before its `receive`
+handler runs, and any other mismatch fails the notification.
 
 ## Pending and Post-Commit Effects
 

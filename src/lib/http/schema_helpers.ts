@@ -210,8 +210,9 @@ export const scan_json_value = (value: unknown): JsonValueScan => {
  * stripped and the parse fails; a `variant` reports its matched option's
  * issues, so those are.
  *
- * Used for a response's `result` (`ActionEvent`) and for a peer's reply to a
- * server-initiated request (`peer/ping`).
+ * Used for a response's `result` and a received `remote_notification`'s
+ * params (`ActionEvent`), and for a peer's reply to a server-initiated
+ * request (`peer/ping`).
  *
  * @param schema - the declared shape
  * @param value - the remote-authored payload

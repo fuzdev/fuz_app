@@ -160,6 +160,10 @@ export class ActionEvent<
 	 * (the remote broke its contract — not the caller's input), the same path
 	 * an error response takes.
 	 *
+	 * A received `remote_notification`'s params drop undeclared keys the same
+	 * way; a missing or mistyped key still fails the event (`failed`, with
+	 * `invalid_params`). Every other input is parsed strictly.
+	 *
 	 * @returns `this` for chaining with `handle_async` / `handle_sync`
 	 * @mutates this - transitions step from `initial` to `parsed` (or to
 	 *   `failed` / `receive_error` on validation or response error)
@@ -213,7 +217,13 @@ export class ActionEvent<
 			}
 		}
 
-		const parsed = parse(this.spec.input, this.#data.input);
+		// A pushed notification is the remote's data like a response's result:
+		// keys a newer remote added are dropped, so it doesn't break an older
+		// tab. Every other input (a call's own, a received request's) is strict.
+		const parsed =
+			this.#data.kind === 'remote_notification' && this.#data.phase === 'receive'
+				? safe_parse_dropping_unknown_keys(this.spec.input, this.#data.input)
+				: parse(this.spec.input, this.#data.input);
 		if (parsed.ok) {
 			this.#transition_step('parsed', { input: parsed.value });
 		} else {

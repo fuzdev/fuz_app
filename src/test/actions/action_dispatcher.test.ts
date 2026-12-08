@@ -196,6 +196,59 @@ describe('ActionDispatcher', () => {
 		assert.ok(received);
 	});
 
+	test('receive drops keys a notification carries beyond its spec', async () => {
+		const env = new TestEnvironment([notify_spec]);
+		const inputs: Array<unknown> = [];
+		env.add_handler('thing_changed', 'receive', (event) => {
+			inputs.push(event.data.input);
+		});
+		const peer = new ActionDispatcher({ environment: env });
+
+		const result = await peer.receive({
+			jsonrpc: '2.0',
+			method: 'thing_changed',
+			params: { id: 'abc', added_by_a_newer_server: 1 }
+		});
+
+		assert.isNull(result);
+		assert.deepStrictEqual(inputs, [{ id: 'abc' }]);
+	});
+
+	test('receive refuses a notification missing a required key', async () => {
+		expect_logged_error('[peer] receive notification failed:');
+		const env = new TestEnvironment([notify_spec]);
+		let received = false;
+		env.add_handler('thing_changed', 'receive', () => {
+			received = true;
+		});
+		const peer = new ActionDispatcher({ environment: env });
+
+		await peer.receive({ jsonrpc: '2.0', method: 'thing_changed', params: { extra: true } });
+
+		assert.ok(!received);
+	});
+
+	test('receive still refuses unknown keys on a request', async () => {
+		expect_logged_error('[peer] receive request failed: things_list');
+		const env = new TestEnvironment([optional_input_spec]);
+		let handled = false;
+		env.add_handler('things_list', 'receive_request', () => {
+			handled = true;
+			return { ok: true };
+		});
+		const peer = new ActionDispatcher({ environment: env });
+
+		const result = await peer.receive({
+			jsonrpc: '2.0',
+			method: 'things_list',
+			id: 1,
+			params: { limit: 1, extra: true }
+		});
+
+		assert.ok(result && 'error' in result);
+		assert.ok(!handled);
+	});
+
 	test('receive reads absent, null, and {} params of a void request as the no-arg call', async () => {
 		const env = new TestEnvironment([void_request_spec]);
 		const inputs: Array<unknown> = [];

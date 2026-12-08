@@ -689,6 +689,9 @@ TSDoc. The rules a reader would miss:
   DEV-only), undeclared keys dropped; a mismatch moves the event to
   `receive_error` with `internal_error` and `ERROR_RESPONSE_OUTPUT_INVALID` —
   a remote contract break, distinct from bad caller input.
+- **A received `remote_notification`'s params drop undeclared keys too**, so a
+  server adding a field to a pushed notification doesn't break an older tab;
+  a missing or mistyped key still fails it. Every other input stays strict.
 
 `ActionDispatcher` is the frontend's symmetric send + receive coordinator over
 `Transports`. `default_send_options` can fix `transport_name` and `queue`
