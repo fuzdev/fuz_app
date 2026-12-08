@@ -1,7 +1,9 @@
 <script lang="ts">
 	/**
-	 * Admin invites manager — list, create (`invite_create`), and delete
-	 * (`invite_delete`) RPC actions through `admin_invites_rpc_context`.
+	 * Admin invites manager — list (`invite_list`, a keyset page at a time
+	 * through `ListPager`, with "load more"), create (`invite_create`), and
+	 * delete (`invite_delete`) RPC actions through `admin_invites_rpc_context`.
+	 * Its counts are of the loaded invites, `N+` while more pages exist.
 	 * Embeds `OpenSignupToggle` so the same surface controls both the
 	 * invite-only and open-signup flows.
 	 *
@@ -59,13 +61,10 @@
 		<OpenSignupToggle />
 	</fieldset>
 	{#if admin_invites.invite_count > 0}
+		{@const more = admin_invites.pages.has_more ? '+' : ''}
 		<p>
 			<span class="chip palette_a">
-				{#if admin_invites.pages.has_more}
-					{admin_invites.unclaimed_count} unclaimed / {admin_invites.invite_count} loaded
-				{:else}
-					{admin_invites.unclaimed_count} unclaimed / {admin_invites.invite_count} total
-				{/if}
+				{admin_invites.unclaimed_count}{more} unclaimed / {admin_invites.invite_count}{more} total
 			</span>
 		</p>
 	{/if}

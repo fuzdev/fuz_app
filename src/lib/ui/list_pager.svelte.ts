@@ -25,6 +25,7 @@ export interface ListPagerOptions<T> {
 	fetch_page: (cursor: string | null, signal: AbortSignal) => Promise<ListPage<T>>;
 }
 
+/** The client of one keyset-paged list — see the module doc. */
 export class ListPager<T> {
 	readonly #fetch_page: ListPagerOptions<T>['fetch_page'];
 

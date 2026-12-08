@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
-	 * Cross-account active session list with per-account revoke-all controls
-	 * for sessions and tokens. Listing (`admin_session_list`) and both
+	 * Cross-account active session list, a keyset page at a time through
+	 * `ListPager` with "load more", with per-account revoke-all controls for
+	 * sessions and tokens. Listing (`admin_session_list`) and both
 	 * revoke-all mutations (`admin_session_revoke_all`,
 	 * `admin_token_revoke_all`) reuse `admin_accounts_rpc_context` — a single
 	 * adapter backs both `AdminSessionsState` and `AdminAccountsState`.
@@ -9,11 +10,11 @@
 	 * @module
 	 */
 
+	import PendingButton from '@fuzdev/fuz_ui/PendingButton.svelte';
+
 	import { AdminSessionsState } from './admin_sessions_state.svelte.ts';
 	import { admin_accounts_rpc_context } from './admin_accounts_state.svelte.ts';
 	import { format_relative_time, format_datetime_local, truncate_uuid } from './ui_format.ts';
-	import PendingButton from '@fuzdev/fuz_ui/PendingButton.svelte';
-
 	import ConfirmButton from './ConfirmButton.svelte';
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';

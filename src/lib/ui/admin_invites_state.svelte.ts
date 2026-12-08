@@ -68,8 +68,9 @@ export class AdminInvitesState {
 	readonly create = new AsyncSlot<void>();
 	readonly remove = new KeyedAsyncSlot<Uuid, void>();
 
-	/** The loaded invites, all of them once `pages.has_more` is false. */
+	/** How many invites are loaded: every one once `pages.has_more` is false. */
 	readonly invite_count: number = $derived(this.pages.items.length);
+	/** How many loaded invites are unclaimed. */
 	readonly unclaimed_count: number = $derived(this.pages.items.filter((i) => !i.claimed_at).length);
 
 	constructor(options: AdminInvitesStateOptions) {

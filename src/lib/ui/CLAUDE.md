@@ -126,7 +126,8 @@ destructive actions.
   change leaves it closed), and a
   failed or truncated gap fill says events may be missing.
 - `AdminInvites.svelte` — invite CRUD + embeds `OpenSignupToggle`.
-  Consumes `admin_invites_rpc_context`. Per-row delete reads
+  Consumes `admin_invites_rpc_context`. Lists `invite_list` a keyset page
+  at a time with "load more", its counts `N+` while more pages exist. Per-row delete reads
   `state.remove.loading(invite_id)` / `state.remove.error(invite_id)`
   with inline per-row error display.
 - `AdminOverview.svelte` — dashboard panels (accounts / sessions /
@@ -137,6 +138,8 @@ destructive actions.
   `login` + `failure`, role grant changes from `audit_log_role_grant_history`
   — each fetched up to `AUDIT_LOG_LIST_LIMIT_MAX` rows and counted over the
   last 24 hours (`count_in_window`), `N+` when the cap may cut the window off.
+  The session and invite panels count the first page of their keyset lists,
+  `N+` while more pages exist.
   The public-signup chip renders only once settings load, labeled
   `open` / `invite-only` in both the Invites and System panels.
   `role_counts` is display-only and scope-blind — an account counts under

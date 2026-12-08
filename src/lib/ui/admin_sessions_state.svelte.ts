@@ -51,7 +51,7 @@ export class AdminSessionsState {
 	readonly revoke_sessions = new KeyedAsyncSlot<Uuid, void>();
 	readonly revoke_tokens = new KeyedAsyncSlot<Uuid, void>();
 
-	/** The loaded sessions, all of them once `pages.has_more` is false. */
+	/** How many sessions are loaded: every one once `pages.has_more` is false. */
 	readonly active_count: number = $derived(this.pages.items.length);
 
 	constructor(options: AdminSessionsStateOptions) {

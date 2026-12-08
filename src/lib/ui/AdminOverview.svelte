@@ -1,13 +1,15 @@
 <script lang="ts">
 	/**
 	 * Admin dashboard — summary panels (accounts, sessions, invites, recent
-	 * activity, security, system) fed by parallel `fetch()` calls on mount.
+	 * activity, security, system) fed by parallel fetches on mount.
 	 * Consumes the admin RPC contexts plus `auth_state_context`. Recent
 	 * activity is the newest slice of the audit log; the security counts come
 	 * from their own queries (failed logins filtered server-side, role grant
 	 * changes from the role-grant history), each fetched up to
 	 * `AUDIT_LOG_LIST_LIMIT_MAX` rows and counted over the last 24 hours
 	 * (`SECURITY_WINDOW_HOURS`) — `N+` when the cap may cut the window off.
+	 * The session and invite panels count the first page of their keyset
+	 * lists, `N+` while more pages exist.
 	 *
 	 * @module
 	 */
@@ -226,7 +228,11 @@
 					{/each}
 					{#if invites.pages.items.length > 4}
 						<li class="text_50 font_size_sm">
-							+{invites.pages.items.length - 4}{invites.pages.has_more ? '+' : ''} more
+							{#if invites.pages.has_more}
+								{invites.pages.items.length - 4}+ more
+							{:else}
+								+{invites.pages.items.length - 4} more
+							{/if}
 						</li>
 					{/if}
 				</ul>

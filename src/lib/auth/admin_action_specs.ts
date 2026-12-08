@@ -620,7 +620,7 @@ export const invite_create_action_spec = {
 
 /**
  * `rate_limit: 'account'` bounds admin-side scraping of the invite table —
- * bounded by table size, but every row carries email + username +
+ * paged, but a walk reaches every row, and every row carries email + username +
  * creator/claimer identifiers worth defense-in-depth against an admin
  * mutation oracle running scripted reads alongside `invite_create`.
  */

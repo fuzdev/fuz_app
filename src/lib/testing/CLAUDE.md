@@ -515,6 +515,14 @@ field a loose output schema passes on one spine, shows up as a difference.
 
 - `cross_backend/differential_normalize.ts` — `normalize_differential_response` → `DifferentialResponse` `{status, body, header_names, session_cookie}`: volatile values in their canonical spelling (`VOLATILE_VALUE_PATTERNS`) become positional placeholders, so identity relations inside one response survive; header values are never compared, and the cookie compares as its `SessionCookieEffect`. `diff_differential_responses` → one `DifferentialDiff` per leaf path. The rules are the module's TSDoc.
 - `cross_backend/differential.ts` — `describe_differential_conformance_tests({cases, backends: [a, b], …})`: per case, each backend's own fixture, the request sent through `send_conformance_case`, both answers normalized and diffed (each case's `expect` is its conformance leg's, not asserted here). `ws` on both re-runs the WS-eligible cases over sockets; `db_state` on both also compares the database each case leaves (either on one backend alone throws at registration). The `KnownDivergence` ledger is the only ignore path and turns red like `xfail_until` when an entry stops matching (`check_known_divergence_ledger` is the static half); a pin compares against the normalized value, so it never matches a raw one.
+- `cross_backend/list_paging_census.ts` — the list-paging census:
+  `check_list_paging_census(methods, {table})`, the throwing
+  `assert_list_paging_census`, and the inherited `SPINE_LIST_PAGING`. Every
+  mounted `*_list` method names its paging shape (`ListPagingShape`), with a
+  reason for any shape but `cursor`; the rules are the module's TSDoc.
+  `describe_spine_cross_suites` doesn't run it: a backend calls it over its
+  mounted method names. The Rust spine keeps an identical table
+  (`fuz_testing::list_paging_census`).
 - `cross_backend/db_state_diff.ts` — `create_db_state_probe(handle)` reads every `public` table but `schema_version` from the backend's own database (its `DATABASE_URL`) after draining its audit writes; `normalize_db_state` makes ids, tokens and timestamps comparable; `diff_db_states` names differences `db.<table>[i].<column>`. The normalization rules are the module's TSDoc.
 
 fuz_app's wiring (TS vs Rust under `cross_backend_parity`, Node vs Bun under
