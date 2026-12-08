@@ -55,6 +55,7 @@
 	import Svg from '@fuzdev/fuz_ui/Svg.svelte';
 
 	import PopoverButton from './PopoverButton.svelte';
+	import { fuz_app_labels_context } from './fuz_app_labels.ts';
 	import type { Popover } from './popover.svelte.ts';
 
 	const {
@@ -90,6 +91,8 @@
 			 */
 			pending?: boolean | undefined;
 		} = $props();
+
+	const get_labels = fuz_app_labels_context.get();
 
 	// TODO @many type union instead of this pattern?
 	if (DEV) {
@@ -133,7 +136,7 @@
 				class="palette_c background-color:var(--paper_100)"
 				class:icon_button={!popover_button_content}
 				onclick={() => confirm(popover)}
-				title={rest.title ? `confirm ${rest.title}` : 'confirm'}
+				title={rest.title ? get_labels().confirm_action(rest.title) : get_labels().confirm}
 				{...popover_button_attrs}
 			>
 				{#if popover_button_content}

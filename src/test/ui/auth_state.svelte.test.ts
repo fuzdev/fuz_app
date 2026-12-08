@@ -11,7 +11,8 @@
 
 import { describe, test, assert, vi, beforeEach, afterEach } from 'vitest';
 
-import { AuthState, format_rate_limit_message } from '#lib/ui/auth_state.svelte.ts';
+import { AuthState, type AuthError } from '#lib/ui/auth_state.svelte.ts';
+import { FUZ_APP_LABELS_EN, format_auth_error } from '#lib/ui/fuz_app_labels.ts';
 import type { RoleGrantSummaryJson } from '#lib/auth/account_schema.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
@@ -52,18 +53,52 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-describe('format_rate_limit_message', () => {
-	const cases: Array<[label: string, retry_after: unknown, expected: string]> = [
-		['an in-flight wait', 1, 'Too many attempts. Try again in a moment.'],
-		['five seconds', 5, 'Too many attempts. Try again in a moment.'],
-		['under a minute', 42, 'Too many attempts. Try again in 42 seconds.'],
-		['a minute', 60, 'Too many attempts. Try again in 1 minute.'],
-		['minutes, rounded up', 121, 'Too many attempts. Try again in 3 minutes.'],
-		['missing', undefined, 'Too many attempts. Try again in 1 minute.'],
-		['not a number', '5', 'Too many attempts. Try again in 1 minute.']
+/** What the forms show for the state's error, in English. */
+const shown = (state: AuthState): string | null =>
+	state.verify_error && format_auth_error(state.verify_error, FUZ_APP_LABELS_EN);
+
+describe('format_auth_error', () => {
+	const cases: Array<[label: string, error: AuthError, expected: string]> = [
+		[
+			'an in-flight wait',
+			{ kind: 'rate_limited', retry_after: 1 },
+			'Too many attempts. Try again in a moment.'
+		],
+		[
+			'five seconds',
+			{ kind: 'rate_limited', retry_after: 5 },
+			'Too many attempts. Try again in a moment.'
+		],
+		[
+			'under a minute',
+			{ kind: 'rate_limited', retry_after: 42 },
+			'Too many attempts. Try again in 42 seconds.'
+		],
+		[
+			'a minute',
+			{ kind: 'rate_limited', retry_after: 60 },
+			'Too many attempts. Try again in 1 minute.'
+		],
+		[
+			'minutes, rounded up',
+			{ kind: 'rate_limited', retry_after: 121 },
+			'Too many attempts. Try again in 3 minutes.'
+		],
+		[
+			'an unknown wait',
+			{ kind: 'rate_limited', retry_after: null },
+			'Too many attempts. Try again later.'
+		],
+		[
+			'a response with text',
+			{ kind: 'response', status: 403, message: 'invalid_token' },
+			'invalid_token'
+		],
+		['a response without', { kind: 'response', status: 503, message: null }, 'Error: 503'],
+		['no answer', { kind: 'connection', message: 'Offline' }, 'Connection failed']
 	];
-	test.each(cases)('%s', (_label, retry_after, expected) => {
-		assert.strictEqual(format_rate_limit_message(retry_after), expected);
+	test.each(cases)('%s', (_label, error, expected) => {
+		assert.strictEqual(format_auth_error(error, FUZ_APP_LABELS_EN), expected);
 	});
 });
 
@@ -174,7 +209,7 @@ describe('login', () => {
 		const result = await state.login('alice', 'wrong');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.verify_error, 'Invalid credentials');
+		assert.strictEqual(shown(state), 'Invalid credentials');
 		assert.strictEqual(state.verifying, false);
 	});
 
@@ -185,8 +220,7 @@ describe('login', () => {
 		const result = await state.login('alice', 'password');
 
 		assert.strictEqual(result, false);
-		assert.ok(state.verify_error);
-		assert.ok(state.verify_error.includes('2 minutes'));
+		assert.ok(shown(state)?.includes('2 minutes'));
 	});
 
 	test('429 with a short retry_after reads as a moment, not a minute', async () => {
@@ -195,16 +229,16 @@ describe('login', () => {
 		const state = new AuthState();
 		await state.login('alice', 'password');
 
-		assert.strictEqual(state.verify_error, 'Too many attempts. Try again in a moment.');
+		assert.strictEqual(shown(state), 'Too many attempts. Try again in a moment.');
 	});
 
-	test('429 with default retry_after uses 1 minute', async () => {
+	test('429 without a retry_after reads as later', async () => {
 		fetch_mock.mockResolvedValueOnce(json_response({}, 429));
 
 		const state = new AuthState();
 		await state.login('alice', 'password');
 
-		assert.strictEqual(state.verify_error, 'Too many attempts. Try again in 1 minute.');
+		assert.deepEqual(state.verify_error, { kind: 'rate_limited', retry_after: null });
 	});
 
 	test('other error status sets generic error', async () => {
@@ -214,27 +248,27 @@ describe('login', () => {
 		const result = await state.login('alice', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.verify_error, 'Error: 503');
+		assert.strictEqual(shown(state), 'Error: 503');
 	});
 
-	test('network error sets error from exception', async () => {
+	test('network error keeps the cause for a log', async () => {
 		fetch_mock.mockRejectedValueOnce(new Error('Connection refused'));
 
 		const state = new AuthState();
 		const result = await state.login('alice', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.verify_error, 'Connection refused');
+		assert.deepEqual(state.verify_error, { kind: 'connection', message: 'Connection refused' });
 	});
 
-	test('non-Error throw sets Connection failed', async () => {
+	test('non-Error throw is a connection error', async () => {
 		fetch_mock.mockRejectedValueOnce('something weird');
 
 		const state = new AuthState();
 		const result = await state.login('alice', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.verify_error, 'Connection failed');
+		assert.strictEqual(shown(state), 'Connection failed');
 	});
 
 	test('sends correct request', async () => {
@@ -289,7 +323,7 @@ describe('bootstrap', () => {
 		const result = await state.bootstrap('bad-token', 'admin', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.verify_error, 'invalid_token');
+		assert.strictEqual(shown(state), 'invalid_token');
 	});
 
 	test('failure prefers the message to the code', async () => {
@@ -301,7 +335,7 @@ describe('bootstrap', () => {
 		const result = await state.bootstrap('bad-token', 'admin', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.verify_error, 'That token is not the one on disk.');
+		assert.strictEqual(shown(state), 'That token is not the one on disk.');
 	});
 
 	test('failure without error field uses status', async () => {
@@ -311,17 +345,17 @@ describe('bootstrap', () => {
 		const result = await state.bootstrap('token', 'admin', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.verify_error, 'Error: 403');
+		assert.strictEqual(shown(state), 'Error: 403');
 	});
 
-	test('network error sets error from exception', async () => {
+	test('network error keeps the cause for a log', async () => {
 		fetch_mock.mockRejectedValueOnce(new Error('Offline'));
 
 		const state = new AuthState();
 		const result = await state.bootstrap('token', 'admin', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.verify_error, 'Offline');
+		assert.deepEqual(state.verify_error, { kind: 'connection', message: 'Offline' });
 	});
 
 	test('sends correct request', async () => {
@@ -431,7 +465,7 @@ describe('signup', () => {
 		const result = await state.signup('bob', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.verify_error, 'No matching invite found for these credentials.');
+		assert.strictEqual(shown(state), 'No matching invite found for these credentials.');
 	});
 
 	test('409 signup_conflict returns false with unified conflict error', async () => {
@@ -441,7 +475,7 @@ describe('signup', () => {
 		const result = await state.signup('bob', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.verify_error, 'Username or email is already in use.');
+		assert.strictEqual(shown(state), 'Username or email is already in use.');
 	});
 
 	test('429 returns false with retry message', async () => {
@@ -451,7 +485,7 @@ describe('signup', () => {
 		const result = await state.signup('bob', 'password');
 
 		assert.strictEqual(result, false);
-		assert.ok(state.verify_error!.includes('3 minutes'));
+		assert.ok(shown(state)?.includes('3 minutes'));
 	});
 
 	test('other error status sets generic error', async () => {
@@ -461,17 +495,17 @@ describe('signup', () => {
 		const result = await state.signup('bob', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.verify_error, 'Error: 500');
+		assert.strictEqual(shown(state), 'Error: 500');
 	});
 
-	test('network error sets error from exception', async () => {
+	test('network error keeps the cause for a log', async () => {
 		fetch_mock.mockRejectedValueOnce(new Error('Offline'));
 
 		const state = new AuthState();
 		const result = await state.signup('bob', 'password');
 
 		assert.strictEqual(result, false);
-		assert.strictEqual(state.verify_error, 'Offline');
+		assert.deepEqual(state.verify_error, { kind: 'connection', message: 'Offline' });
 	});
 });
 

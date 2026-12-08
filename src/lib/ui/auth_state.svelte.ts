@@ -32,7 +32,6 @@
  * @module
  */
 
-import { to_error_message } from '@fuzdev/fuz_util/error.ts';
 import { create_context } from '@fuzdev/fuz_ui/context_helpers.ts';
 
 import { parse_response_error, ui_fetch } from './ui_fetch.ts';
@@ -45,24 +44,50 @@ import {
 import { ROLE_ADMIN } from '../auth/role_schema.ts';
 
 /**
- * The message a `429` shows, from its `retry_after` (seconds).
- *
- * A short wait reads as one — the spines answer `retry_after: 1` when the cap
- * is held only by attempts still in flight — rather than rounding up to a
- * minute; a missing value reads as a minute.
- *
- * @param retry_after - the response's `retry_after`, when it carried one
+ * Why a login, signup, or bootstrap failed, as data: the form words it in the
+ * reader's language through `format_auth_error`.
  */
-export const format_rate_limit_message = (retry_after: unknown): string => {
-	const seconds = typeof retry_after === 'number' && retry_after > 0 ? retry_after : 60;
-	if (seconds <= 5) return 'Too many attempts. Try again in a moment.';
-	if (seconds < 60) {
-		const whole = Math.ceil(seconds);
-		return `Too many attempts. Try again in ${whole} second${whole === 1 ? '' : 's'}.`;
+export type AuthError =
+	/** A `429`, with its `retry_after` in seconds when it carried one. */
+	| { kind: 'rate_limited'; retry_after: number | null }
+	/** A login's `401`. */
+	| { kind: 'invalid_credentials' }
+	/** A signup's `403`: no invite matches. */
+	| { kind: 'no_matching_invite' }
+	/** A signup's `409`. */
+	| { kind: 'username_or_email_taken' }
+	/** Any other failed response, with its body's text (`format_error_body`) when it had one. */
+	| { kind: 'response'; status: number; message: string | null }
+	/** The request never got an answer; `message` is the cause's, for a log. */
+	| { kind: 'connection'; message: string | null };
+
+/**
+ * A `429`'s error from its body.
+ *
+ * @param response - the `429`
+ */
+const to_rate_limited_error = async (response: Response): Promise<AuthError> => {
+	let retry_after: number | null = null;
+	try {
+		const data: unknown = await response.json();
+		const value = (data as { retry_after?: unknown } | null)?.retry_after;
+		if (typeof value === 'number' && value > 0) retry_after = value;
+	} catch {
+		// no readable body: the wait is unknown
 	}
-	const minutes = Math.ceil(seconds / 60);
-	return `Too many attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`;
+	return { kind: 'rate_limited', retry_after };
 };
+
+/** A failed response's error, with its body's text when it has one. */
+const to_response_error = async (response: Response): Promise<AuthError> => {
+	const message = await parse_response_error(response, '');
+	return { kind: 'response', status: response.status, message: message || null };
+};
+
+const to_connection_error = (e: unknown): AuthError => ({
+	kind: 'connection',
+	message: e instanceof Error ? e.message : null
+});
 
 /**
  * Svelte context for `AuthState`.
@@ -73,7 +98,7 @@ export const auth_state_context = create_context<AuthState>();
 export class AuthState {
 	verifying = $state.raw(false);
 	verified = $state.raw(false);
-	verify_error: string | null = $state.raw(null);
+	verify_error: AuthError | null = $state.raw(null);
 	account: SessionAccount | null = $state.raw(null);
 	actor: ActorSummaryJson | null = $state.raw(null);
 	role_grants: Array<RoleGrantSummaryJson> = $state.raw([]);
@@ -153,8 +178,8 @@ export class AuthState {
 	}
 
 	/**
-	 * Log in with username and password. Translates 401 / 429 to friendly
-	 * messages on `verify_error`; refreshes the session via `check_session`
+	 * Log in with username and password. Sets `verify_error` to an `AuthError`
+	 * on a 401, 429, or other failure; refreshes the session via `check_session`
 	 * on success.
 	 *
 	 * @returns `true` if login succeeded, `false` otherwise
@@ -179,20 +204,15 @@ export class AuthState {
 			}
 
 			if (response.status === 429) {
-				try {
-					const data = await response.json();
-					this.verify_error = format_rate_limit_message(data.retry_after);
-				} catch {
-					this.verify_error = 'Too many attempts. Try again later.';
-				}
+				this.verify_error = await to_rate_limited_error(response);
 			} else if (response.status === 401) {
-				this.verify_error = 'Invalid credentials';
+				this.verify_error = { kind: 'invalid_credentials' };
 			} else {
-				this.verify_error = `Error: ${response.status}`;
+				this.verify_error = await to_response_error(response);
 			}
 			return false;
 		} catch (e) {
-			this.verify_error = to_error_message(e, 'Connection failed');
+			this.verify_error = to_connection_error(e);
 			return false;
 		} finally {
 			this.verifying = false;
@@ -223,10 +243,10 @@ export class AuthState {
 				return true;
 			}
 
-			this.verify_error = await parse_response_error(response);
+			this.verify_error = await to_response_error(response);
 			return false;
 		} catch (e) {
-			this.verify_error = to_error_message(e, 'Connection failed');
+			this.verify_error = to_connection_error(e);
 			return false;
 		} finally {
 			this.verifying = false;
@@ -235,8 +255,8 @@ export class AuthState {
 
 	/**
 	 * Sign up via invite (or open signup, when `app_settings.open_signup`
-	 * is true server-side). Translates 403 / 409 / 429 to friendly messages
-	 * on `verify_error`.
+	 * is true server-side). Sets `verify_error` to an `AuthError` on a 403, 409,
+	 * 429, or other failure.
 	 *
 	 * @returns `true` if signup succeeded, `false` otherwise
 	 * @mutates `this`
@@ -262,22 +282,17 @@ export class AuthState {
 			}
 
 			if (response.status === 429) {
-				try {
-					const data = await response.json();
-					this.verify_error = format_rate_limit_message(data.retry_after);
-				} catch {
-					this.verify_error = 'Too many attempts. Try again later.';
-				}
+				this.verify_error = await to_rate_limited_error(response);
 			} else if (response.status === 403) {
-				this.verify_error = 'No matching invite found for these credentials.';
+				this.verify_error = { kind: 'no_matching_invite' };
 			} else if (response.status === 409) {
-				this.verify_error = 'Username or email is already in use.';
+				this.verify_error = { kind: 'username_or_email_taken' };
 			} else {
-				this.verify_error = `Error: ${response.status}`;
+				this.verify_error = await to_response_error(response);
 			}
 			return false;
 		} catch (e) {
-			this.verify_error = to_error_message(e, 'Connection failed');
+			this.verify_error = to_connection_error(e);
 			return false;
 		} finally {
 			this.verifying = false;

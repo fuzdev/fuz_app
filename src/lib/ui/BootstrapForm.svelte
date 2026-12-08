@@ -21,6 +21,7 @@
 	import { USERNAME_LENGTH_MAX, USERNAME_LENGTH_MIN, Username } from '../primitive_schemas.ts';
 	import { PASSWORD_LENGTH_MIN } from '../auth/password.ts';
 	import { auth_state_context } from './auth_state.svelte.ts';
+	import { format_auth_error, fuz_app_labels_context } from './fuz_app_labels.ts';
 	import { FormState } from './form_state.svelte.ts';
 
 	const {
@@ -34,6 +35,8 @@
 	} = $props();
 
 	const auth_state = auth_state_context.get();
+	const get_labels = fuz_app_labels_context.get();
+	const labels = $derived(get_labels());
 	const form_state = new FormState<'token' | 'username' | 'password' | 'password_confirm'>();
 
 	let token = $state.raw('');
@@ -83,18 +86,18 @@
 	{@attach form_state.form()}
 >
 	<label>
-		<div class="title">bootstrap token</div>
+		<div class="title">{labels.bootstrap_token}</div>
 		<input
 			name="token"
 			type="password"
 			bind:value={token}
-			placeholder="paste token"
+			placeholder={labels.bootstrap_token_placeholder}
 			readonly={auth_state.verifying}
 			{@attach autofocus()}
 		/>
 	</label>
 	<label>
-		<div class="title">username</div>
+		<div class="title">{labels.username}</div>
 		<input
 			name="username"
 			type="text"
@@ -106,40 +109,39 @@
 	</label>
 	{#if form_state.show('username') && username && !username_valid}
 		<p class="color_c_50 font_size_sm mt_0 mb_xs">
-			{USERNAME_LENGTH_MIN}-{USERNAME_LENGTH_MAX} chars, starts with a letter, ends with
-			letter/number, middle allows dash/underscore
+			{labels.username_rule(USERNAME_LENGTH_MIN, USERNAME_LENGTH_MAX)}
 		</p>
 	{/if}
 	<fieldset>
 		<label>
-			<div class="title">password (min {PASSWORD_LENGTH_MIN} characters)</div>
+			<div class="title">{labels.new_password(PASSWORD_LENGTH_MIN)}</div>
 			<input
 				name="password"
 				type="password"
 				bind:value={password}
-				placeholder="password"
+				placeholder={labels.password}
 				autocomplete="new-password"
 				readonly={auth_state.verifying}
 			/>
 		</label>
 		{#if form_state.show('password') && password && password.length < PASSWORD_LENGTH_MIN}
 			<p class="color_c_50 font_size_sm mt_0 mb_xs">
-				password must be at least {PASSWORD_LENGTH_MIN} characters
+				{labels.password_too_short(PASSWORD_LENGTH_MIN)}
 			</p>
 		{/if}
 		<label>
-			<div class="title">confirm password</div>
+			<div class="title">{labels.confirm_password}</div>
 			<input
 				name="password_confirm"
 				type="password"
 				bind:value={password_confirm}
-				placeholder="confirm password"
+				placeholder={labels.confirm_password}
 				autocomplete="new-password"
 				readonly={auth_state.verifying}
 			/>
 		</label>
 		{#if form_state.show('password_confirm') && password && password_confirm && !passwords_match}
-			<p class="color_c_50 font_size_sm mt_0 mb_xs">passwords do not match</p>
+			<p class="color_c_50 font_size_sm mt_0 mb_xs">{labels.passwords_do_not_match}</p>
 		{/if}
 	</fieldset>
 	<div class="row gap_sm">
@@ -150,10 +152,12 @@
 			onclick={handle_bootstrap}
 			class={auth_state.verify_error ? 'palette_c' : ''}
 		>
-			create account
+			{labels.create_account}
 		</PendingButton>
 	</div>
 	{#if auth_state.verify_error}
-		<p class="color_c_50 font_size_sm mt_xs mb_0">{auth_state.verify_error}</p>
+		<p class="color_c_50 font_size_sm mt_xs mb_0">
+			{format_auth_error(auth_state.verify_error, labels)}
+		</p>
 	{/if}
 </form>

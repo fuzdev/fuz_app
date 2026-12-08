@@ -12,6 +12,7 @@
 	import PendingButton from '@fuzdev/fuz_ui/PendingButton.svelte';
 
 	import { auth_state_context } from './auth_state.svelte.ts';
+	import { fuz_app_labels_context } from './fuz_app_labels.ts';
 
 	const {
 		onclick,
@@ -23,6 +24,7 @@
 	} = $props();
 
 	const auth_state = auth_state_context.get();
+	const get_labels = fuz_app_labels_context.get();
 
 	let pending = $state.raw(false);
 </script>
@@ -41,5 +43,5 @@
 		}
 	}}
 >
-	{#if children}{@render children()}{:else}log out{/if}
+	{#if children}{@render children()}{:else}{get_labels().log_out}{/if}
 </PendingButton>
