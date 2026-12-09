@@ -487,17 +487,21 @@ format_scope, global_label)` helper — `global_label = null` renders no
 
 ## Texts
 
-`fuz_app_texts.ts` — `FuzAppTexts`, `FUZ_APP_TEXTS_EN`,
-`fuz_app_texts_context` (`() => FuzAppTexts`, English when unset, so not
-required like the RPC contexts). A text whose values render as markup is
-split with fuz_ui's `split_text`, or rendered with its `SplitText`.
+`fuz_app_texts.ts` — `FUZ_APP_TEXT_SET` (the English, a fuz_util text
+set), `FuzAppTexts`, `FUZ_APP_TEXTS_EN`, `fuz_app_texts_context`
+(`() => FuzAppTexts`, English when unset, so not required like the RPC
+contexts). A text whose values render as markup is split with fuz_util's
+`split_text`, or rendered with fuz_ui's `SplitText`.
 `format_auth_error(error, texts)` (the auth kinds, then
 `format_request_error`) sits beside `AuthError` in `auth_state.svelte.ts`. An
-app in another language sets the context once at its root, with a getter
-reading its locale, beside fuz_ui's `fuz_ui_texts_context`. Every key is
-required, so a new text is a type error in each translating app. Every
+app in another language adds its languages with
+`extend_texts(FUZ_APP_TEXT_SET, translations)` (from fuz_util's
+`create_text_definers`) (every key, `null` for none
+yet, so a new text is a type error in each translating app), reads them
+with `create_texts` in its locale, and sets the context once at its root,
+beside fuz_ui's `fuz_ui_texts_context`. Every
 text is a function, of nothing or of one object of named values (`count`
-for a plural), so compiled messages satisfy the type as they are;
+for a plural), read in the locale at each call;
 `relative_time` is the one formatter, which `RoleGrantOfferInbox` feeds to
 `offer_expires({time})`. Naming rules (a field's title bare, `_placeholder`
 for its placeholder; a variant suffixed by what it adds where a bare form

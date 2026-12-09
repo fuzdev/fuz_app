@@ -16,7 +16,7 @@
 
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { split_text } from '@fuzdev/fuz_ui/fuz_ui_texts.ts';
+	import { split_text } from '@fuzdev/fuz_util/texts.ts';
 
 	import { auth_state_context } from './auth_state.svelte.ts';
 	import { AdminAccountsState, admin_accounts_rpc_context } from './admin_accounts_state.svelte.ts';
