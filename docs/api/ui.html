@@ -23,28 +23,28 @@
 		<link href="/_app/immutable/chunks/qzjbwbTS.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/6sp0h1_q.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.D8KEXOu6.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.CHhaFclw.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.D5vtHxHX.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.BQowbuaA.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/C2e8YK1Q.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BO6mWsIp.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Dqp5ReCa.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/BmyTisDU.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.CT_9LbxH.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/B6f7ElWh.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.Bdwry1oX.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CxuY1yZB.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/D7P638yv.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/ARwkPvjg.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/Bj7pDHpT.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/ijLtRvK6.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/B3F6cLoA.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BcvbbFzF.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/8Ezm2U4e.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/DwRwploo.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/2xCpqtjt.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/qRpU9-uL.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/ChGXj1yw.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/CJstvAVk.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/7.B3JiQq3S.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/BKezKgzu.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/DNsKk2ZP.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/CnJ8xiwU.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/Dn_RuF2J.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/7.BDRI2vy4.js" rel="modulepreload">
 		<!--12qhfyh--><!----><!--4fa0a9--><!--[-1--><!--]--><!----><!--1p7q6x9--><!--[0--><style media="(max-width: 800px)">
 			@layer fuz_ui.app_shell_base, fuz_ui.app_shell_narrow;
 			@layer fuz_ui.app_shell_narrow {
@@ -291,11 +291,14 @@ schemas. The audit log's metadata column words its summaries through the
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->admin_audit_*<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> texts (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/ui/ui_format.ts#format_audit_metadata"><!--[0--><!--[-1-->format_audit_metadata<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->), keeping the values in it
 as data.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->An app in another language sets <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/ui/fuz_app_texts.ts#fuz_app_texts_context"><!--[0--><!--[-1-->fuz_app_texts_context<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> once, at its root.
 Every key is required, so a text fuz_app adds is a type error where an app
-translates, rather than English left silently on its pages.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->The shape is fuz_ui's (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->FuzUiTexts<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->): every text is a function, of
-nothing (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->log_in()<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->) or of one object of named values
-(<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->username_rule({min, max})<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->count<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> where a plural turns on it), so an
-app's compiled messages satisfy the type as they are. The one formatter,
-<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->relative_time<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, is the app's to supply beside them.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Naming: a field's title is its bare key and a differing placeholder takes
+translates, rather than English left silently on its pages.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->The English is data, <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/ui/fuz_app_texts.ts#FUZ_APP_TEXT_SET"><!--[0--><!--[-1-->FUZ_APP_TEXT_SET<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->, a fuz_util text set, as fuz_ui's
+is (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->FUZ_UI_TEXT_SET<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->): every text is a function, of nothing (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->log_in()<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->)
+or of one object of named values (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->username_rule({min, max})<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->count<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
+where a plural turns on it). An app adds its languages with
+<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->extend_texts(FUZ_APP_TEXT_SET, translations)<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, from fuz_util's
+<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->create_text_definers<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> over its languages, which requires every key
+(<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->null<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> for a text not yet translated). The one formatter, <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->relative_time<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->,
+is the app's to supply beside the texts.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Naming: a field's title is its bare key and a differing placeholder takes
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->_placeholder<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->; where a text has a bare form and a variant carrying more,
 the variant is the bare key suffixed by what it adds (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->response_error<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->,
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->response_error_code<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->); a server refusal's text is its error code
@@ -305,10 +308,9 @@ while more pages exist is suffixed <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><
 except a bare number standing alone (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/ui/AdminOverview.svelte#AdminOverview"><!--[0--><!--[-1-->AdminOverview<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->'s figures), whose <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->+<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
 isn't a text; a
 sentence with a value rendered as markup is one text, split around it with
-fuz_ui's <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->split_text<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->admin_last_changed_by<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->); a text only the
+fuz_util's <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->split_text<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->admin_last_changed_by<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->); a text only the
 admin components show is prefixed <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->admin_<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/ui/SurfaceExplorer.svelte#SurfaceExplorer"><!--[0--><!--[-1-->SurfaceExplorer<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->'s
-<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->admin_surface_<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->). The keys are disjoint from
-<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->FuzUiTexts<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->', so one flat set of messages can serve both.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--></li><li><h3><!--[0--><a class="module-link chip " href="/docs/api/ui/keyed_async_slot.svelte.ts"><!--[-1-->ui/keyed_async_slot.svelte.ts<!--]--></a><!--]--><!----></h3> <!--[-1--><!--]--><!----> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Keyed sibling of <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/ui/async_slot.svelte.ts#AsyncSlot"><!--[0--><!--[-1-->AsyncSlot<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> — fans the per-instance supersession
+<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->admin_surface_<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->). The keys are disjoint from <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->FuzUiTexts<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->'.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--></li><li><h3><!--[0--><a class="module-link chip " href="/docs/api/ui/keyed_async_slot.svelte.ts"><!--[-1-->ui/keyed_async_slot.svelte.ts<!--]--></a><!--]--><!----></h3> <!--[-1--><!--]--><!----> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Keyed sibling of <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/ui/async_slot.svelte.ts#AsyncSlot"><!--[0--><!--[-1-->AsyncSlot<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> — fans the per-instance supersession
 machinery out across an open set of keys.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Each key gets its own lazily-created <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/ui/async_slot.svelte.ts#AsyncSlot"><!--[0--><!--[-1-->AsyncSlot<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->, so concurrent
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->run(key_a, ...)<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> and <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->run(key_b, ...)<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> calls are independent: a
 second <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->run()<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> on <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->key_a<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> aborts only <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->key_a<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->'s in-flight call,
@@ -419,16 +421,16 @@ absolute timestamp formatting, and audit metadata formatting.<!--]--><!--]--><!-
 			
 			<script>
 				{
-					__sveltekit_l6pela = {
+					__sveltekit_1uuwlsc = {
 						base: "",
-						version: "16bd601a0bfa4126ce2be5159bfaa41bb219806f"
+						version: "128084fd140669dac637d1bc0b48a32b0a71e78a"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.qFpG7AgQ.js").then(async (kit) => {
-						kit.init(__sveltekit_l6pela);
-						const app = await import("/_app/immutable/entry/app.D8KEXOu6.js");
+						kit.init(__sveltekit_1uuwlsc);
+						const app = await import("/_app/immutable/entry/app.D5vtHxHX.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],
