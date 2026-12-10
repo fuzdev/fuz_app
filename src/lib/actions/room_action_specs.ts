@@ -208,25 +208,36 @@ export type RoomTopology = Infer<typeof RoomTopology>;
  * Why a member left, as `room_member_left` says: `left` (it left),
  * `disconnected` (its socket closed), `moved` (its actor was seated elsewhere
  * on an exclusive registry, or its connection rejoined the room), `evicted`
- * (the consumer evicted it), `room_closed` (the consumer closed the room).
+ * (the consumer removed its actor from the group the room belongs to),
+ * `access_ended` (its actor keeps its place in the group but lost access to
+ * this one room), `room_closed` (the consumer closed the room).
  */
-export const RoomLeftReason = one_of(['left', 'disconnected', 'moved', 'evicted', 'room_closed']);
+export const RoomLeftReason = one_of([
+	'left',
+	'disconnected',
+	'moved',
+	'evicted',
+	'access_ended',
+	'room_closed'
+]);
 export type RoomLeftReason = Infer<typeof RoomLeftReason>;
 
 /**
  * Why the server ended a seat, as `room_seat_lost` tells the seat's own
- * connection: `moved` (a newer seat took over; `moved_to` names its room),
- * `evicted`, `room_closed`.
+ * connection: `moved` (a newer seat took over; `moved_to` names its room), or
+ * one of `RoomEvictReason`'s.
  */
-export const RoomSeatLostReason = one_of(['moved', 'evicted', 'room_closed']);
+export const RoomSeatLostReason = one_of(['moved', 'evicted', 'access_ended', 'room_closed']);
 export type RoomSeatLostReason = Infer<typeof RoomSeatLostReason>;
 
 /**
  * Why the consumer evicts — what members, seats, and watches are told:
- * `evicted` (the actor lost its access), `room_closed` (the room itself is
- * gone).
+ * `evicted` (the actor was removed from the group the room belongs to, and
+ * with it from every room of the group), `access_ended` (the actor keeps its
+ * place in the group but lost access to this one room), `room_closed` (the
+ * room itself is gone).
  */
-export const RoomEvictReason = one_of(['evicted', 'room_closed']);
+export const RoomEvictReason = one_of(['evicted', 'access_ended', 'room_closed']);
 export type RoomEvictReason = Infer<typeof RoomEvictReason>;
 
 /** One seated member, as members and watchers see it. */

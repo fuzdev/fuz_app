@@ -2140,7 +2140,7 @@ Conventions that hold across them:
   | `_testing_origin_check`, `_testing_credential_read` | no | the origin matcher and the credential header readers, pure |
   | `_testing_shorten_credential_expiry` | no | pulls an account's session and token expiries in (shorten-only) |
   | `_testing_room_evict` | no | the room registry's `evict` |
-  | `_testing_room_publish` | no | the room registry's `publish`, as `_testing_room_published` with the given params |
+  | `_testing_room_publish` | no | the room registry's `publish`, or `publish_to_actors` given `actor_ids`, as `_testing_room_published` with the given params |
   | `_testing_action_manifest` | no | the live registry as an `ActionManifest` |
 
   No free-form grant backdoor exists (the module doc says why). The keeper's

@@ -616,8 +616,10 @@ module doc holds the detail; the shape:
   seat, watch and join in flight. A batch of watches (`reserve_watches`,
   `admit_watches`) is all or none against the per-connection watch bound, a
   watch evicted in flight left out and answered `null`.
-- **Eviction** — `evict(target, reason)` by actor, actor in scope, room or
-  scope, called after the consumer's authority change commits, queued with
+- **Eviction** — `evict(target, reason)` by actor, actor in scope, actor in
+  room, room or scope, with a reason (`evicted`: removed from the group the
+  room belongs to; `access_ended`: still in the group, out of this one room;
+  `room_closed`), called after the consumer's authority change commits, queued with
   `queue_room_evict` (`actions/room_actions.ts`), a revocation
   (`emit_revocation`) that also runs when the commit step fails, since that
   commit may have landed; evicting for one that didn't only sends the members
@@ -626,7 +628,9 @@ module doc holds the detail; the shape:
   notification to every connection in the room, seats' and watchers' once,
   with no `seq`, in one step with `evict`; answers how many connections took
   it, and throws on a `room_`-prefixed method or unserializable params (the
-  Rust twin returns `RoomPublishError`). The module doc holds the ordering
+  Rust twin returns `RoomPublishError`). `publish_to_actors(room_id,
+  actor_ids, method, params)` narrows it to the seats and watches admitted as
+  one of `actor_ids`, once per connection. The module doc holds the ordering
   window against an eviction.
 - **The verbs** — `create_room_actions` returns the `room_*` actions,
   **WS-only**: mount them on a `ws_endpoints` entry (with

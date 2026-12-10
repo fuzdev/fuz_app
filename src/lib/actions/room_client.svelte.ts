@@ -41,8 +41,8 @@
  * ## Seats lost, and reconnects
  *
  * `room_seat_lost` ends a seat the server took: `moved` (a newer join of the
- * same actor took over, `moved_to` naming its room), `evicted`, or
- * `room_closed`. None is rejoined. A socket that closes loses every seat and
+ * same actor took over, `moved_to` naming its room), `evicted`,
+ * `access_ended`, or `room_closed`. None is rejoined. A socket that closes loses every seat and
  * watch with it, and the client tells them apart: a seat lost to the
  * disconnect is rejoined on the next connection, naming the seat it held
  * (`rejoin_of`), and a refusal as `room_seat_moved` — the actor took a seat

@@ -128,8 +128,8 @@
  * ## Eviction
  *
  * `evict` is the consumer's call when its own authority changes, made after
- * the change commits: by actor, by actor within a scope, by room, or by scope
- * (`RoomEvictTarget`), covering seats, watches, and joins in flight alike, so
+ * the change commits: by actor, by actor within a scope, by actor within a
+ * room, by room, or by scope (`RoomEvictTarget`), covering seats, watches, and joins in flight alike, so
  * an evicted actor keeps neither a seat nor a watch. Its socket still hears the
  * room while another actor of the same account is seated there or holds the
  * watch, on that actor's own authority.
@@ -153,7 +153,18 @@
  * reaches the evicted, a window bounded by the evicting request's effect
  * drain. A connection may also hear a publish before its own join's or
  * watch's answer arrives; a published notification that needs ordering
- * carries its own. A consumer's method must not start
+ * carries its own.
+ *
+ * `publish_to_actors` is the same publish narrowed to the seats and watches
+ * whose admitted actor the consumer names — for a room whose audience is
+ * wider than who may read a given notification (one push room per group, some
+ * of whose notifications only part of the group may see). It reaches a
+ * connection once if any seat or watch on it is a named actor's, so a
+ * connection also holding another actor's seat or watch hears it too: the
+ * filter is by actor, and a connection is one account's. It runs in the same
+ * one step and keeps every guarantee above.
+ *
+ * A consumer's method must not start
  * with `ROOM_RESERVED_METHOD_PREFIX`, the spine's own notifications'
  * (`room_member_joined` and the rest), which the publish refuses, so a client
  * never reads a published frame as a room event.
@@ -366,6 +377,8 @@ export type RoomEvictTarget =
 	| { readonly kind: 'actor'; readonly actor_id: Uuid }
 	/** An actor's seats and watches admitted under one scope. */
 	| { readonly kind: 'actor_in_scope'; readonly actor_id: Uuid; readonly scope: RoomScope }
+	/** An actor's seats and watches in one room, whatever their scope. */
+	| { readonly kind: 'actor_in_room'; readonly actor_id: Uuid; readonly room_id: RoomId }
 	/** Every seat and watch of a room. */
 	| { readonly kind: 'room'; readonly room_id: RoomId }
 	/** Every seat and watch admitted under a scope. */
@@ -378,9 +391,10 @@ export interface RoomEvicted {
 	/** Watches removed. */
 	watches: number;
 	/**
-	 * Joins and watches in flight it reached: refused outright by an actor or
-	 * room target, marked by a scope target (refused at admission only if
-	 * their verdict names the scope).
+	 * Joins and watches in flight it reached: refused outright by an actor,
+	 * actor-in-room, or room target (a join or watch in flight already names
+	 * its actor and room), marked by a scope or actor-in-scope target (refused
+	 * at admission only if their verdict names the scope).
 	 */
 	pending: number;
 }
@@ -576,6 +590,18 @@ const recipients_of = (room: Room, except: MemberId | null): Set<Uuid> => {
 	return ids;
 };
 
+/** The connections a filtered publish goes to: each seat's and each watcher's whose actor is one of `actor_ids`. */
+const actor_recipients_of = (room: Room, actor_ids: ReadonlySet<Uuid>): Set<Uuid> => {
+	const ids: Set<Uuid> = new Set();
+	for (const seat of room.seats) {
+		if (actor_ids.has(seat.actor_id)) ids.add(seat.connection_id);
+	}
+	for (const watcher of room.watchers) {
+		if (actor_ids.has(watcher.actor_id)) ids.add(watcher.connection_id);
+	}
+	return ids;
+};
+
 /** Whether an eviction `target` names a seat or watch of `actor_id`, admitted under `scope`, in `room_id`. */
 const target_matches = (
 	target: RoomEvictTarget,
@@ -588,6 +614,8 @@ const target_matches = (
 			return actor_id === target.actor_id;
 		case 'actor_in_scope':
 			return actor_id === target.actor_id && scope === target.scope;
+		case 'actor_in_room':
+			return actor_id === target.actor_id && room_id === target.room_id;
 		case 'room':
 			return room_id === target.room_id;
 		case 'scope':
@@ -933,6 +961,36 @@ export class RoomRegistry {
 	}
 
 	/**
+	 * `publish` to the room's connections holding a seat or watch admitted as
+	 * one of `actor_ids`, once per connection (module doc, "Publish").
+	 *
+	 * @param room_id - the room to publish to
+	 * @param actor_ids - the actors whose seats and watches it reaches
+	 * @param method - the notification's method, outside `ROOM_RESERVED_METHOD_PREFIX`
+	 * @param params - the notification's params, serialized as given
+	 * @returns how many connections took the frame; `0` for a missing room or
+	 *   an empty `actor_ids`
+	 * @throws Error as `publish` does, checked before the set is read, so an
+	 *   empty set still refuses a reserved method
+	 */
+	publish_to_actors(
+		room_id: RoomId,
+		actor_ids: ReadonlySet<Uuid>,
+		method: string,
+		params: Record<string, unknown>
+	): number {
+		if (method.startsWith(ROOM_RESERVED_METHOD_PREFIX)) {
+			throw new Error(
+				`room publish: the method ${JSON.stringify(method)} takes the room notifications' reserved prefix`
+			);
+		}
+		const frame = to_notification_frame(method, params);
+		if (actor_ids.size === 0) return 0;
+		const room = this.#rooms.get(room_id);
+		return room ? this.#send_frame(actor_recipients_of(room, actor_ids), frame) : 0;
+	}
+
+	/**
 	 * Phase one of a watch, as `reserve_seat` is of a join: `reserve_watches`
 	 * for one room.
 	 *
@@ -1094,6 +1152,10 @@ export class RoomRegistry {
 					if (pending.actor_id !== target.actor_id) continue;
 					pending.refused = 'evicted';
 					break;
+				case 'actor_in_room':
+					if (pending.actor_id !== target.actor_id || pending.room_id !== target.room_id) continue;
+					pending.refused = 'evicted';
+					break;
 				case 'room':
 					if (pending.room_id !== target.room_id) continue;
 					pending.refused = 'evicted';
@@ -1110,7 +1172,9 @@ export class RoomRegistry {
 		}
 
 		const room_ids: Array<RoomId> =
-			target.kind === 'room' ? [target.room_id] : [...this.#rooms.keys()];
+			target.kind === 'room' || target.kind === 'actor_in_room'
+				? [target.room_id]
+				: [...this.#rooms.keys()];
 		for (const room_id of room_ids) {
 			const room = this.#rooms.get(room_id);
 			if (!room) continue;

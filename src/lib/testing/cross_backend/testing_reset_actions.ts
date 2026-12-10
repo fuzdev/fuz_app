@@ -509,6 +509,7 @@ export const create_testing_flood_notifications_action = (): RpcAction =>
 export const TestingRoomEvictTarget = variant('kind', [
 	object({ kind: literal('actor'), actor_id: Uuid }),
 	object({ kind: literal('actor_in_scope'), actor_id: Uuid, scope: string }),
+	object({ kind: literal('actor_in_room'), actor_id: Uuid, room_id: RoomId }),
 	object({ kind: literal('room'), room_id: RoomId }),
 	object({ kind: literal('scope'), scope: string })
 ]);
@@ -559,11 +560,13 @@ export const create_testing_room_evict_action = (registry: RoomRegistry): RpcAct
 
 /**
  * `_testing_room_publish` — call the backend's room registry's `publish` with
- * `TESTING_ROOM_PUBLISHED_METHOD` and `params` as given, as a consumer does
+ * `TESTING_ROOM_PUBLISHED_METHOD` and `params` as given, or its
+ * `publish_to_actors` when the call names `actor_ids`, as a consumer does
  * after its own write commits, so the cross suites pin who a publish reaches
- * (every seat and watch, once per connection, and no one evicted before it) on
- * both spines without a consumer's domain to drive it. The answer is `sent`,
- * how many connections took the frame (`0` for a room with no one in it).
+ * (every seat and watch, or the named actors' alone, once per connection, and
+ * no one evicted before it) on both spines without a consumer's domain to
+ * drive it. The answer is `sent`, how many connections took the frame (`0`
+ * for a room with no one in it, or an empty `actor_ids`).
  *
  * Without side effects, like the room verbs: the registry is memory, so no
  * transaction opens. `auth` gates on the daemon-token credential, matching
@@ -576,7 +579,7 @@ export const testing_room_publish_action_spec = {
 	initiator: 'frontend',
 	auth: TESTING_ACTION_AUTH,
 	side_effects: false,
-	input: object({ room_id: RoomId, params: record(unknown) }),
+	input: object({ room_id: RoomId, params: record(unknown), actor_ids: optional(array(Uuid)) }),
 	output: object({ sent: pipe(number, safe_integer, min_value(0)) }),
 	async: true,
 	description:
@@ -592,8 +595,16 @@ export const testing_room_publish_action_spec = {
  * @param registry - the backend's room registry
  */
 export const create_testing_room_publish_action = (registry: RoomRegistry): RpcAction =>
-	rpc_action(testing_room_publish_action_spec, ({ room_id, params }) => ({
-		sent: registry.publish(room_id, TESTING_ROOM_PUBLISHED_METHOD, params)
+	rpc_action(testing_room_publish_action_spec, ({ room_id, params, actor_ids }) => ({
+		sent:
+			actor_ids === undefined
+				? registry.publish(room_id, TESTING_ROOM_PUBLISHED_METHOD, params)
+				: registry.publish_to_actors(
+						room_id,
+						new Set(actor_ids),
+						TESTING_ROOM_PUBLISHED_METHOD,
+						params
+					)
 	}));
 
 /**
