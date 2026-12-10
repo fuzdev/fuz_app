@@ -11,7 +11,7 @@
 	 */
 
 	import { auth_state_context } from './auth_state.svelte.ts';
-	import ConfirmButton from './ConfirmButton.svelte';
+	import ConfirmButton from '@fuzdev/fuz_ui/ConfirmButton.svelte';
 	import {
 		AccountSessionsState,
 		account_sessions_rpc_context

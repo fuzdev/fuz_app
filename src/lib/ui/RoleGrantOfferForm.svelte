@@ -91,8 +91,8 @@
 	const error_message = $derived(local_error && format_request_error(local_error, texts, reasons));
 
 	const handle_submit = async (): Promise<void> => {
-		// while submitting the textarea is `readonly` and the button `aria-disabled` —
-		// `disabled` would drop focus to `<body>` — so clicks still land here
+		// while submitting the textarea is `readonly` and the `PendingButton`
+		// swallows clicks, but the form's own submit still lands here
 		if (submitting) return;
 		form_state.attempt();
 		local_error = null;
@@ -152,12 +152,7 @@
 	</label>
 
 	<div class="row gap_sm">
-		<PendingButton
-			pending={submitting}
-			disabled={!selected_role}
-			aria-disabled={submitting}
-			onclick={handle_submit}
-		>
+		<PendingButton pending={submitting} disabled={!selected_role} onclick={handle_submit}>
 			{texts.send_offer()}
 		</PendingButton>
 	</div>

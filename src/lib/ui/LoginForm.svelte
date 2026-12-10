@@ -44,8 +44,8 @@
 	let password = $state.raw('');
 
 	const handle_login = async (): Promise<void> => {
-		// while verifying the fields are `readonly` and the button `aria-disabled` —
-		// `disabled` would drop focus to `<body>` — so Enter and clicks still land here
+		// while verifying the fields are `readonly` and the `PendingButton` swallows
+		// clicks, but Enter still submits the form and lands here
 		if (auth_state.verifying) return;
 		const u = username.trim();
 		const p = password;
@@ -104,8 +104,6 @@
 	<div class="row gap_sm">
 		<PendingButton
 			pending={auth_state.verifying}
-			disabled={false}
-			aria-disabled={auth_state.verifying}
 			onclick={handle_login}
 			class={auth_state.verify_error ? 'palette_c' : ''}
 		>

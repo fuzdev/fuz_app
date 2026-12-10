@@ -15,7 +15,7 @@
 	import { SvelteMap } from 'svelte/reactivity';
 
 	import { role_grant_offers_state_context } from './role_grant_offers_state.svelte.ts';
-	import ConfirmButton from './ConfirmButton.svelte';
+	import ConfirmButton from '@fuzdev/fuz_ui/ConfirmButton.svelte';
 	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
 	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 	import { format_request_error, type RequestErrorReasons } from './request_error.ts';
@@ -114,7 +114,7 @@
 					<div class="row gap_sm">
 						<PendingButton
 							pending={accepting}
-							disabled={accepting || declining || for_another_actor}
+							disabled={declining || for_another_actor}
 							onclick={() => role_grant_offers.submit_accept(offer.id)}
 							class="palette_b"
 						>
@@ -125,7 +125,7 @@
 							title={texts.decline_offer()}
 							position="bottom"
 							pending={declining}
-							disabled={accepting || declining || for_another_actor}
+							disabled={accepting || for_another_actor}
 							onconfirm={() => {
 								const reason = decline_reasons.get(offer.id) ?? '';
 								void role_grant_offers.submit_decline(offer.id, reason || null);

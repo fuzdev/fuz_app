@@ -13,7 +13,7 @@
 	import PendingButton from '@fuzdev/fuz_ui/PendingButton.svelte';
 
 	import { AdminInvitesState, admin_invites_rpc_context } from './admin_invites_state.svelte.ts';
-	import ConfirmButton from './ConfirmButton.svelte';
+	import ConfirmButton from '@fuzdev/fuz_ui/ConfirmButton.svelte';
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
 	import type { InviteWithUsernamesJson } from '../auth/invite_schema.ts';
@@ -33,9 +33,10 @@
 	// a list failure, else a create's: one line above the table
 	const invites_error = $derived(admin_invites.pages.list.error ?? admin_invites.create.error);
 
-	const can_create = $derived(
-		(invite_email.trim() || invite_username.trim()) && !admin_invites.create.loading
-	);
+	const has_input = $derived(!!(invite_email.trim() || invite_username.trim()));
+	// the button stays focusable while creating (`PendingButton` swallows the
+	// clicks); this also guards the form's own submit
+	const can_create = $derived(has_input && !admin_invites.create.loading);
 
 	const handle_create = async (): Promise<void> => {
 		if (!can_create) return;
@@ -111,7 +112,7 @@
 		</fieldset>
 		<PendingButton
 			pending={admin_invites.create.loading}
-			disabled={!can_create}
+			disabled={!has_input}
 			onclick={handle_create}
 		>
 			{texts.admin_create_invite()}

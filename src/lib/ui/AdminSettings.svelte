@@ -11,7 +11,7 @@
 	import SplitText from '@fuzdev/fuz_ui/SplitText.svelte';
 
 	import { auth_state_context } from './auth_state.svelte.ts';
-	import ConfirmButton from './ConfirmButton.svelte';
+	import ConfirmButton from '@fuzdev/fuz_ui/ConfirmButton.svelte';
 	import OpenSignupToggle from './OpenSignupToggle.svelte';
 	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 

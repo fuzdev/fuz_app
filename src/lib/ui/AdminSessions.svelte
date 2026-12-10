@@ -15,7 +15,7 @@
 	import { AdminSessionsState } from './admin_sessions_state.svelte.ts';
 	import { admin_accounts_rpc_context } from './admin_accounts_state.svelte.ts';
 	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
-	import ConfirmButton from './ConfirmButton.svelte';
+	import ConfirmButton from '@fuzdev/fuz_ui/ConfirmButton.svelte';
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
 	import type { AdminSessionJson } from '../auth/audit_log_schema.ts';

@@ -510,8 +510,8 @@ its JSON-RPC code name prefixed `request_`; a count shown while more pages
 exist suffixed `_at_least`; keys disjoint from fuz_ui's) are in the module
 TSDoc.
 
-Covered: the auth forms, `LogoutButton`, `ConfirmButton`'s defaults,
-`AccountSessions`, the role-grant offer inbox, form, and history,
+Covered: the auth forms, `LogoutButton`, `AccountSessions`, the role-grant
+offer inbox, form, and history,
 `Datatable`'s empty state, the admin components (`AdminOverview`,
 `AdminAccounts`, `AdminSessions`, `AdminInvites`, `AdminAuditLog`,
 `AdminRoleGrantHistory`, `AdminSettings`, `OpenSignupToggle`,
@@ -525,40 +525,6 @@ and new values, a deleted row's table and key, and an unknown event's JSON
 as data. A text
 whose value renders as markup (`admin_logged_in_as_account`'s bold
 username) is called with a marker in the value's place and split around it.
-
-## Popovers
-
-- `popover.svelte.ts` — `Popover` class. Owns `visible`, `position`,
-  `align`, `offset`, `popover_class`, `disable_outside_click` as
-  `$state.raw`. Three `Attachment` factories: `container`,
-  `trigger(params?)`, `content(params?)`. `show()` / `hide()` /
-  `toggle()`, plus `update(params)` to swap config. ARIA wired
-  automatically: the content gets `role="dialog"` (unless it sets a role)
-  and `aria-labelledby` the trigger (unless it carries its own name); the
-  trigger gets `aria-expanded`, and `aria-controls` only while visible with
-  content mounted (cleared on hide). While visible, a `document` `keydown`
-  listener hides on Escape — preventing the default so enclosing layers
-  (fuz_ui's `AppShell` overlay, pinned by
-  `src/test/ui/app_shell_popover.dom.test.ts`) leave it alone, skipping an Escape already
-  prevented, and returning focus to the trigger when it was in the content.
-  Only the newest visible popover handles Escape (a module-level stack), so
-  nested ones close innermost first, and while a `:modal` is open a popover
-  outside it leaves Escape to the modal's close request.
-- `position_helpers.ts` — `Position` / `Alignment` / `CardinalPosition`
-  types; `generate_position_styles(position, align, offset)` returns
-  CSS styles record for absolute positioning (left/right/top/bottom/
-  center/overlay).
-- `PopoverButton.svelte` — button + popover composition. Required
-  `popover_content: Snippet<[Popover]>`. Either `children` (simple
-  content inside the default `<button>`) or `button: Snippet<[Popover]>`
-  (custom trigger) — logs in DEV if both or neither are supplied.
-  Auto-hides when `disabled`.
-- `ConfirmButton.svelte` — wraps `PopoverButton` for destructive
-  actions. Required `onconfirm: (Popover) => void`. `hide_on_confirm`
-  default `true`. `position` default `'left'`. Three optional
-  snippets — `children`, `popover_content`, `popover_button_content` —
-  each receiving `(Popover, confirm)`. Falls back to a remove-glyph
-  button when no snippets are supplied.
 
 ## Data
 

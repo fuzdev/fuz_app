@@ -26,7 +26,7 @@
 	import { AppSettingsState, app_settings_rpc_context } from './app_settings_state.svelte.ts';
 	import { AUDIT_LOG_LIST_LIMIT_MAX } from '../auth/admin_action_specs.ts';
 	import { format_datetime_local, count_in_window } from './ui_format.ts';
-	import ConfirmButton from './ConfirmButton.svelte';
+	import ConfirmButton from '@fuzdev/fuz_ui/ConfirmButton.svelte';
 	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 	import { format_request_error } from './request_error.ts';
 

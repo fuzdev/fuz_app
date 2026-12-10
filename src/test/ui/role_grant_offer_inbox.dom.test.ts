@@ -93,8 +93,14 @@ describe('RoleGrantOfferInbox', () => {
 		const [accept_first, accept_second] = accept_buttons(target);
 		accept_second!.click();
 		await settle();
-		assert.isTrue(accept_second!.disabled, 'the pending row disables its own accept');
+		assert.strictEqual(
+			accept_second!.getAttribute('aria-disabled'),
+			'true',
+			'the pending row marks its own accept disabled'
+		);
+		assert.isFalse(accept_second!.disabled, 'while keeping it focusable');
 		assert.isFalse(accept_first!.disabled, 'another row stays live');
+		assert.notStrictEqual(accept_first!.getAttribute('aria-disabled'), 'true');
 
 		accept_first!.click();
 		await settle();

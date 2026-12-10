@@ -50,8 +50,8 @@
 	);
 
 	const handle_signup = async (): Promise<void> => {
-		// while verifying the fields are `readonly` and the button `aria-disabled` —
-		// `disabled` would drop focus to `<body>` — so Enter and clicks still land here
+		// while verifying the fields are `readonly` and the `PendingButton` swallows
+		// clicks, but Enter still submits the form and lands here
 		if (auth_state.verifying) return;
 		form_state.attempt();
 		if (!can_submit) {
@@ -142,8 +142,6 @@
 	<div class="row gap_sm">
 		<PendingButton
 			pending={auth_state.verifying}
-			disabled={false}
-			aria-disabled={auth_state.verifying}
 			onclick={handle_signup}
 			class={auth_state.verify_error ? 'palette_c' : ''}
 		>

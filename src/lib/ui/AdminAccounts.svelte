@@ -19,7 +19,7 @@
 		can_offer_global_role,
 		grant_key
 	} from './admin_accounts_state.svelte.ts';
-	import ConfirmButton from './ConfirmButton.svelte';
+	import ConfirmButton from '@fuzdev/fuz_ui/ConfirmButton.svelte';
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
 	import type { AdminAccountEntryJson } from '../auth/account_schema.ts';

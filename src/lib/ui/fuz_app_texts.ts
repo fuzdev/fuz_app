@@ -1,9 +1,9 @@
 /**
  * The text fuz_app's UI components show on their own — the auth forms,
  * `LogoutButton`, `AccountSessions`, the role-grant offer inbox, form, and
- * history, `ConfirmButton`'s defaults, `Datatable`'s empty state, the admin
- * components (`AdminOverview`, `AdminAccounts`, `AdminSessions`,
- * `AdminInvites`, `AdminAuditLog`, `AdminRoleGrantHistory`, `AdminSettings`,
+ * history, `Datatable`'s empty state, the admin components (`AdminOverview`,
+ * `AdminAccounts`, `AdminSessions`, `AdminInvites`, `AdminAuditLog`,
+ * `AdminRoleGrantHistory`, `AdminSettings`,
  * `OpenSignupToggle`, `AdminSurface`, `SurfaceExplorer`) — and the wording of
  * a failed request (`RequestError`, `AuthError`), which every component
  * showing one renders through `format_request_error`. Content a caller passes
@@ -77,10 +77,6 @@ export const FUZ_APP_TEXT_SET = define_texts({
 	sign_up: { en: 'sign up' },
 	/** `BootstrapForm`'s submit. */
 	create_account: { en: 'create account' },
-	/** `ConfirmButton`'s confirm button title with no `title` of its own. */
-	confirm: { en: 'confirm' },
-	/** `ConfirmButton`'s confirm button title, given the trigger's `title`. */
-	confirm_action: { en: 'confirm {title}' },
 	cancel: { en: 'cancel' },
 	// `Datatable`
 	/** `Datatable`'s empty state, unless the caller passes an `empty` snippet. */
