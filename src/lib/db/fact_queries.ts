@@ -15,6 +15,7 @@ import type { QueryDeps } from './query_deps.ts';
 
 import type { FactHash } from '@fuzdev/fuz_util/hash_schemas.ts';
 import { columns_sql, iso8601_timestamp_column, omit_columns } from './sql_columns.ts';
+import { assert_valid_sql_identifier } from './sql_identifier.ts';
 
 /** Row shape for `SELECT … FROM fact`. */
 export interface FactRow {
@@ -193,17 +194,82 @@ export const query_delete_fact = async (
 };
 
 /**
- * Correlated `NOT EXISTS` over `cell` — a fact is orphaned when no active
- * (non-tombstone) cell's `refs` array contains its hash. Spliced into the
- * orphan queries (the count, the sample, and the sweep's lock and its delete)
- * so the predicate lives in one place. Twin of the Rust
- * `ORPHAN_FACT_NOT_REFERENCED`.
+ * A table column that references facts by hash — an app's own typed reference
+ * to a fact, outside `cell.refs` (an attachment row, say), which the orphan
+ * queries must count as keeping the fact alive.
+ *
+ * Each one adds `AND NOT EXISTS (SELECT 1 FROM <table> r WHERE r.<column> =
+ * f.hash)` beside the live-cell clause, in every place the orphan predicate is
+ * spliced: the count and the sample of `query_orphan_facts_list`, and the lock
+ * and the recheck-and-delete of `query_orphan_facts_delete`. Identifiers can't
+ * be bound as parameters, so `table` and `column` are interpolated; each query
+ * throws before it runs any SQL when either fails `assert_valid_sql_identifier`
+ * — never quoted, never guessed at.
+ *
+ * The contract a referencing table meets:
+ *
+ * - **A foreign key from `column` to `fact(hash)`.** It is the lock the sweep
+ *   meets: inserting a referencing row takes the `fact` row `FOR KEY SHARE` for
+ *   its FK check and holds it to the insert's commit. The sweep takes its
+ *   candidates `FOR UPDATE SKIP LOCKED`, which conflicts, so a fact an
+ *   uncommitted row is referencing is skipped; and an insert that reaches a
+ *   fact the sweep holds waits, then fails its FK check once the delete
+ *   commits — loud, never a reference to a missing fact. A table without the
+ *   FK takes no lock, and a sweep can delete a fact under a referencing row it
+ *   can't yet see. `ON DELETE RESTRICT` (or the default `NO ACTION`) is the
+ *   right action: the sweep never deletes a fact a committed row references,
+ *   so the action only fires for a sweep that wasn't told about the table,
+ *   which then fails rather than cascading the app's rows away.
+ * - **An index on `column`.** The predicate probes it once per `fact` row.
+ * - **The stored `blake3:<hex>` form**, as `fact.hash` holds it (the FK
+ *   requires the same type and value).
+ *
+ * Any row keeps its fact, a soft-deleted one included: the predicate reads
+ * presence alone, so a table whose tombstones should let their facts go
+ * deletes the row (or nulls the column) when it tombstones it. Twin of the
+ * Rust `fuz_fact::FactReferenceColumn`.
  */
-const ORPHAN_FACT_NOT_REFERENCED = `NOT EXISTS (
+export interface FactReferenceColumn {
+	/**
+	 * The referencing table, unqualified (it resolves on the search path).
+	 * Unquoted, so it folds to lowercase and can't be a reserved word.
+	 */
+	readonly table: string;
+	/** The column holding the referenced fact's hash. */
+	readonly column: string;
+}
+
+/**
+ * Correlated `NOT EXISTS` over `cell` — no active (non-tombstone) cell's
+ * `refs` array contains the fact's hash. Always the first clause of
+ * `orphan_fact_not_referenced_sql`. Twin of the Rust
+ * `ORPHAN_FACT_NOT_IN_LIVE_CELL`.
+ */
+const ORPHAN_FACT_NOT_IN_LIVE_CELL = `NOT EXISTS (
 		   SELECT 1 FROM cell c
 		   WHERE c.refs @> ARRAY[f.hash]::text[]
 		     AND c.deleted_at IS NULL
 		 )`;
+
+/**
+ * The orphan predicate's reference half: a fact is orphaned when no active
+ * cell's `refs` contains its hash and no row of any of `references` names it.
+ * Spliced into the orphan queries (the count, the sample, and the sweep's
+ * lock and its delete) so the predicate is built in one place; each query
+ * keeps its own `older_than` filter, which pairs `fact.created_at` with
+ * `ORPHAN_FACT_NOT_RECENTLY_HELD`. Twin of the Rust function of the same name.
+ *
+ * @throws Error when a reference names an invalid SQL identifier
+ */
+const orphan_fact_not_referenced_sql = (references: ReadonlyArray<FactReferenceColumn>): string => {
+	let sql = ORPHAN_FACT_NOT_IN_LIVE_CELL;
+	for (const { table, column } of references) {
+		assert_valid_sql_identifier(table);
+		assert_valid_sql_identifier(column);
+		sql += ` AND NOT EXISTS (SELECT 1 FROM ${table} r WHERE r.${column} = f.hash)`;
+	}
+	return sql;
+};
 
 /**
  * The grace-window half of the orphan cutoff: no `fact_holder` row was
@@ -241,14 +307,14 @@ export interface OrphanFactsListResult {
 
 /**
  * Compute the "orphan facts" set: rows in `fact` where no active
- * (non-tombstone) `cell.refs` array contains the hash.
+ * (non-tombstone) `cell.refs` array contains the hash and no row of
+ * `references` names it (the app's own typed references,
+ * `FactReferenceColumn`; pass `[]` when cells are its only fact consumer).
  *
  * The `cell` join is deliberately app-coupled — `fact` lives in the
- * `fuz_facts` namespace and `cell.refs` lives in `fuz_cell`, but the
- * orphan predicate only makes sense in apps that route content through
- * cells. When a non-cell fact consumer ever appears (signed memo
- * outputs? external fact mirrors?) the predicate moves to a generic
- * `fact_consumers` registry; today the cell layer is the only consumer.
+ * `fuz_facts` namespace and `cell.refs` lives in `fuz_cell` — so every app
+ * that runs the orphan queries carries the `cell` table; one that references
+ * facts elsewhere too names those columns in `references`.
  *
  * The `older_than` filter is the grace cutoff: a fact passes it when both
  * its `created_at` and every `fact_holder` row's are older (a re-put
@@ -257,22 +323,26 @@ export interface OrphanFactsListResult {
  * for "any orphan".
  *
  * @param deps - query deps
+ * @param references - the app's typed references to facts, beside `cell.refs`
  * @param older_than - filter to facts created, and last put by any holder,
  *   before this Date (or null to skip)
  * @param sample_limit - row cap for the returned `sample`
+ * @throws Error when a reference names an invalid SQL identifier, before any query runs
  */
 export const query_orphan_facts_list = async (
 	deps: QueryDeps,
+	references: ReadonlyArray<FactReferenceColumn>,
 	older_than: Date | null,
 	sample_limit: number
 ): Promise<OrphanFactsListResult> => {
+	const not_referenced = orphan_fact_not_referenced_sql(references);
 	const summary = await deps.db.query_one<{
 		count: number | string;
 		total: number | string | null;
 	}>(
 		`SELECT COUNT(*)::bigint AS count, COALESCE(SUM(size), 0)::bigint AS total
 		 FROM fact f
-		 WHERE ${ORPHAN_FACT_NOT_REFERENCED}
+		 WHERE ${not_referenced}
 		 AND ($1::timestamptz IS NULL
 		      OR (f.created_at < $1::timestamptz AND ${ORPHAN_FACT_NOT_RECENTLY_HELD}))`,
 		[older_than]
@@ -285,7 +355,7 @@ export const query_orphan_facts_list = async (
 	}>(
 		`SELECT hash, size, ${iso8601_timestamp_column('f', 'created_at')} AS created_at, external_url
 		 FROM fact f
-		 WHERE ${ORPHAN_FACT_NOT_REFERENCED}
+		 WHERE ${not_referenced}
 		 AND ($1::timestamptz IS NULL
 		      OR (f.created_at < $1::timestamptz AND ${ORPHAN_FACT_NOT_RECENTLY_HELD}))
 		 ORDER BY f.created_at ASC, f.hash ASC
@@ -308,7 +378,9 @@ export const query_orphan_facts_list = async (
  * Delete the orphan facts past the `older_than` grace cutoff, returning the
  * deleted rows in hash order: the admin sweep's one query, run on the
  * caller's transaction. The caller unlinks each returned row's disk file once
- * that transaction commits.
+ * that transaction commits. `references` are the app's own typed references
+ * to facts, as for `query_orphan_facts_list`; pass the same set to both, or
+ * the preview and the sweep disagree.
  *
  * The cutoff is required: bulk delete is always operator-scoped to a time
  * window (a "delete all" sweep passes a far-future cutoff, not `null`). It is
@@ -332,6 +404,14 @@ export const query_orphan_facts_list = async (
  * 3. rechecks the orphan predicates and deletes in a fresh statement, whose
  *    snapshot sees every write that committed while the locks were taken.
  *
+ * A referencing row of one of `references` meets the sweep the same way,
+ * through its foreign key to `fact(hash)` (the contract on
+ * `FactReferenceColumn`): its insert's FK check takes the `fact` row `FOR KEY
+ * SHARE`, so step 1 skips a fact an uncommitted row names, and an insert
+ * reaching a fact step 1 locked waits, then fails its FK check once the delete
+ * commits. An app that checks possession before its insert takes the lock
+ * first itself (`query_fact_lock_key_share`), as admission does.
+ *
  * A write that locked a fact first commits its ref before the sweep reads it,
  * or the sweep skips the fact; a write that reaches a fact the sweep holds
  * waits, then finds the row and its holders gone, and admission refuses the
@@ -340,18 +420,22 @@ export const query_orphan_facts_list = async (
  * the Rust `fuz_fact::query_orphan_facts_delete`.
  *
  * @param deps - query deps on the sweep's transaction
+ * @param references - the app's typed references to facts, beside `cell.refs`
  * @param older_than - delete facts created, and last put by any holder, before this Date
  * @returns the deleted rows, in hash order
+ * @throws Error when a reference names an invalid SQL identifier, before any query runs
  */
 export const query_orphan_facts_delete = async (
 	deps: QueryDeps,
+	references: ReadonlyArray<FactReferenceColumn>,
 	older_than: Date
 ): Promise<Array<{ hash: FactHash; size: number; external_url: string | null }>> => {
+	const not_referenced = orphan_fact_not_referenced_sql(references);
 	// the subqueries are their own query level, so only `fact` rows lock
 	const locked = (
 		await deps.db.query<{ hash: FactHash }>(
 			`SELECT f.hash FROM fact f
-			 WHERE ${ORPHAN_FACT_NOT_REFERENCED}
+			 WHERE ${not_referenced}
 			 AND f.created_at < $1::timestamptz
 			 AND ${ORPHAN_FACT_NOT_RECENTLY_HELD}
 			 ORDER BY f.hash
@@ -379,7 +463,7 @@ export const query_orphan_facts_delete = async (
 		`DELETE FROM fact WHERE hash IN (
 		   SELECT f.hash FROM fact f
 		   WHERE f.hash = ANY($2::text[])
-		   AND ${ORPHAN_FACT_NOT_REFERENCED}
+		   AND ${not_referenced}
 		   AND f.created_at < $1::timestamptz
 		   AND ${ORPHAN_FACT_NOT_RECENTLY_HELD}
 		 )
@@ -394,10 +478,13 @@ export const query_orphan_facts_delete = async (
 
 /**
  * Lock the `fact` rows stored under `hashes` `FOR KEY SHARE`, in hash order,
- * in one statement; a hash with no row locks nothing. Cell ref admission's
- * lock, the one the orphan sweep (`query_orphan_facts_delete`) meets: held to
- * the write's commit, it keeps the fact out of a sweep, or waits out one
- * already deleting it.
+ * in one statement; a hash with no row locks nothing. The lock a write takes
+ * on each fact it is about to reference, before it reads possession
+ * (`query_fact_holder_unheld`), the one the orphan sweep
+ * (`query_orphan_facts_delete`) meets: held to the write's commit, it keeps
+ * the fact out of a sweep, or waits out one already deleting it. Cell ref
+ * admission takes it on each new ref; an app's typed reference takes it before
+ * its possession read. Twin of the Rust `fuz_fact::query_fact_lock_key_share`.
  *
  * @param deps - query deps on the write's transaction
  * @param hashes - the hashes to lock

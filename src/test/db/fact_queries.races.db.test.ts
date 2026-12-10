@@ -9,6 +9,10 @@
  * on the fact row) then the cell insert, in one transaction, as the cell verbs
  * run them. Twin of the Rust `fuz_cell_actions` `cell_authz` sweep races.
  *
+ * Also the sweep against an app's typed reference (`FactReferenceColumn`), whose
+ * insert's foreign key check is the lock the sweep meets. Twin of the Rust
+ * `fuz_fact` `fact_store` reference races.
+ *
  * @module
  */
 
@@ -25,7 +29,7 @@ import { ERROR_CELL_REF_NOT_HELD } from '#lib/auth/cell_action_specs.ts';
 import { query_cell_create } from '#lib/db/cell_queries.ts';
 import { CELL_DROP_TABLES } from '#lib/db/cell_ddl.ts';
 import { FACT_DROP_TABLES } from '#lib/db/fact_ddl.ts';
-import { query_orphan_facts_delete } from '#lib/db/fact_queries.ts';
+import { query_orphan_facts_delete, type FactReferenceColumn } from '#lib/db/fact_queries.ts';
 import { PgFactStore } from '#lib/db/fact_store.ts';
 import { ThrownJsonrpcError } from '#lib/http/jsonrpc_errors.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
@@ -98,7 +102,7 @@ const hold_transaction = async <T>(
 };
 
 const sweep_past_an_hour = async (db: Db): Promise<Array<string>> =>
-	(await query_orphan_facts_delete({ db }, new Date(Date.now() - HOUR_MS))).map((o) => o.hash);
+	(await query_orphan_facts_delete({ db }, [], new Date(Date.now() - HOUR_MS))).map((o) => o.hash);
 
 const fact_exists = async (db: Db, hash: string): Promise<boolean> =>
 	(
@@ -171,7 +175,7 @@ describe_pg('the orphan sweep across a cell write and a purge', (get_db) => {
 		const data = { cover: alice.hash };
 
 		const sweep = await hold_transaction(db, (tx) =>
-			query_orphan_facts_delete({ db: tx }, new Date(Date.now() - HOUR_MS))
+			query_orphan_facts_delete({ db: tx }, [], new Date(Date.now() - HOUR_MS))
 		);
 		const settled = { value: false };
 		let written = null as Promise<
@@ -253,5 +257,127 @@ describe_pg('the orphan sweep across a cell write and a purge', (get_db) => {
 		assert.ok(result.ok, String(!result.ok && result.error));
 		assert.deepEqual(result.value, [alice.hash], 'the orphan still goes');
 		assert.ok(!(await fact_exists(db, alice.hash)));
+	}, 30_000);
+});
+
+/**
+ * Run `body` with an `attachment` table referencing facts under the
+ * `FactReferenceColumn` contract, dropped after it.
+ */
+const with_attachment_table = async (db: Db, body: () => Promise<void>): Promise<void> => {
+	await db.query(`CREATE TABLE attachment (
+		id SERIAL PRIMARY KEY,
+		hash TEXT NOT NULL REFERENCES fact(hash) ON DELETE RESTRICT
+	)`);
+	await db.query('CREATE INDEX idx_attachment_hash ON attachment (hash)');
+	try {
+		await body();
+	} finally {
+		await db.query('DROP TABLE attachment');
+	}
+};
+
+const ATTACHMENT_REFERENCES: ReadonlyArray<FactReferenceColumn> = [
+	{ table: 'attachment', column: 'hash' }
+];
+
+describe_pg('the orphan sweep across a typed reference', (get_db) => {
+	// An uncommitted row referencing a fact holds the `fact` row `FOR KEY SHARE`
+	// through its foreign key check, so the sweep's `FOR UPDATE SKIP LOCKED`
+	// skips it: the row isn't visible to the predicate yet, and the lock is
+	// what keeps the fact.
+	test('a sweep skips a fact an uncommitted reference holds', async () => {
+		const db = get_db();
+		const alice = await seed_old_holding(db);
+		await with_attachment_table(db, async () => {
+			const insert = await hold_transaction(db, (tx) =>
+				tx.query('INSERT INTO attachment (hash) VALUES ($1)', [alice.hash])
+			);
+			try {
+				const swept = await query_orphan_facts_delete(
+					{ db },
+					ATTACHMENT_REFERENCES,
+					new Date(Date.now() - HOUR_MS)
+				);
+				assert.deepEqual(swept, [], 'the sweep skips the held fact');
+			} finally {
+				insert.release();
+				await insert.committed;
+			}
+			// committed, the predicate keeps it
+			assert.deepEqual(
+				await query_orphan_facts_delete(
+					{ db },
+					ATTACHMENT_REFERENCES,
+					new Date(Date.now() - HOUR_MS)
+				),
+				[]
+			);
+			assert.ok(await fact_exists(db, alice.hash));
+		});
+	}, 30_000);
+
+	// A fact a committed reference names is never a sweep candidate, so the
+	// sweep leaves it unlocked: a write referencing it meanwhile doesn't wait.
+	// Pins the reference predicate in the sweep's lock step; the recheck's copy
+	// has no deterministic test, and `RESTRICT` makes a miss there fail loudly.
+	test('a sweep leaves a referenced fact unlocked', async () => {
+		const db = get_db();
+		const alice = await seed_old_holding(db);
+		await with_attachment_table(db, async () => {
+			await db.query('INSERT INTO attachment (hash) VALUES ($1)', [alice.hash]);
+			const sweep = await hold_transaction(db, (tx) =>
+				query_orphan_facts_delete({ db: tx }, ATTACHMENT_REFERENCES, new Date(Date.now() - HOUR_MS))
+			);
+			try {
+				assert.deepEqual(sweep.answer, [], 'the sweep keeps the referenced fact');
+				await db.query('SELECT hash FROM fact WHERE hash = $1 FOR KEY SHARE NOWAIT', [alice.hash]);
+			} finally {
+				sweep.release();
+				await sweep.committed;
+			}
+			assert.ok(await fact_exists(db, alice.hash));
+		});
+	}, 30_000);
+
+	// An insert reaching a fact a sweep has deleted but not committed waits on
+	// the fact row through its foreign key check, then fails it once the delete
+	// commits: the app's write is refused, never left naming a missing fact.
+	test('a reference insert waits out a sweep and fails its foreign key', async () => {
+		const db = get_db();
+		const alice = await seed_old_holding(db);
+		await with_attachment_table(db, async () => {
+			const sweep = await hold_transaction(db, (tx) =>
+				query_orphan_facts_delete({ db: tx }, ATTACHMENT_REFERENCES, new Date(Date.now() - HOUR_MS))
+			);
+			const settled = { value: false };
+			let inserted = null as Promise<
+				{ ok: true; value: unknown } | { ok: false; error: unknown }
+			> | null;
+			try {
+				assert.deepEqual(
+					sweep.answer.map((o) => o.hash),
+					[alice.hash]
+				);
+				inserted = outcome(
+					db.query('INSERT INTO attachment (hash) VALUES ($1)', [alice.hash]),
+					settled
+				);
+				const waited = await until_lock_waiter(
+					db,
+					settled,
+					"the insert's foreign key check waits on the sweep's lock"
+				);
+				if (!waited)
+					assert.fail(`the insert didn't wait on the sweep: ${JSON.stringify(await inserted)}`);
+			} finally {
+				sweep.release();
+				await sweep.committed;
+			}
+			const result = await inserted;
+			assert.ok(!result.ok, 'the insert is refused');
+			assert.strictEqual((result.error as { code?: string }).code, '23503', String(result.error));
+			assert.ok(!(await fact_exists(db, alice.hash)));
+		});
 	}, 30_000);
 });

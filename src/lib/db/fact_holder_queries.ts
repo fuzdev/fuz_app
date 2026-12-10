@@ -4,9 +4,12 @@
  * A `fact_holder` row says an actor has put a fact's bytes. `PgFactStore`
  * writes one on every put that names a holder (`HeldFactPutOptions.holder`),
  * deduplicated puts included: identical bytes put again by a second actor
- * make that actor a holder too. Cell ref admission
- * (`auth/cell_ref_admission.ts`) reads it back — a write may introduce a fact
- * ref only for a fact the acting actor holds.
+ * make that actor a holder too. A write that introduces a reference to a fact
+ * reads it back through `query_fact_holder_unheld` — a write may introduce a
+ * reference only to a fact the acting actor holds — after taking the fact's
+ * lock (`query_fact_lock_key_share`): cell ref admission
+ * (`auth/cell_ref_admission.ts`) for cell refs, and an app's own typed
+ * references the same way.
  *
  * Same discipline as `db/fact_queries.ts`: `deps: QueryDeps` first (the caller
  * owns the transaction), no audit side effects, idempotent writes.
@@ -69,9 +72,10 @@ export const query_put_fact_holder = async (
  * the cell verbs without the fact chain.
  *
  * Probed before `query_fact_holder_unheld`, since naming a missing table
- * would abort the caller's transaction. Twin of the Rust admission's
- * `to_regclass('fact_holder')` probe, read from `information_schema` (which
- * every supported driver answers).
+ * would abort the caller's transaction. Twin of the Rust
+ * `fuz_fact::query_fact_holder_table_exists` (its `to_regclass('fact_holder')`
+ * probe), read from `information_schema` (which every supported driver
+ * answers).
  */
 export const query_fact_holder_table_exists = async (deps: QueryDeps): Promise<boolean> => {
 	const row = await deps.db.query_one<{ exists: boolean }>(
@@ -87,8 +91,10 @@ export const query_fact_holder_table_exists = async (deps: QueryDeps): Promise<b
  * The subset of `hashes` that `actor_id` does **not** hold, in input order.
  *
  * Answered from `fact_holder` alone: a hash with no stored fact and a stored
- * fact the actor never put read the same. Hashes are compared as text. The
- * caller has checked the table exists.
+ * fact the actor never put read the same. Hashes are compared as text. Takes
+ * no lock of its own; a caller deciding a write on it first locks the facts
+ * with `query_fact_lock_key_share`. The caller has checked the table exists.
+ * Twin of the Rust `fuz_fact::query_fact_holder_unheld`.
  *
  * @param deps - query deps
  * @param actor_id - the acting actor

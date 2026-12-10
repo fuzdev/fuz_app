@@ -254,9 +254,13 @@ records who holds them. Optional — minimal consumers never migrate it.
 DO NOTHING`), `_put_fact_refs`, `_get_fact` / `_get_fact_meta` / `_has_fact`
   / `_get_fact_refs`, `_delete_fact` (returns `{size, external_url}` for
   external unlink; it locks and checks nothing), `query_fact_lock_key_share`
-  (cell ref admission's lock), and the cell-coupled orphan queries
-  `query_orphan_facts_list` / `query_orphan_facts_delete` (a fact is orphan
-  when no active `cell.refs` names it; the `older_than` cutoff keeps a fact
+  (the lock a write takes on a fact it's about to reference, before reading
+  possession: cell ref admission's, and an app's typed reference's), and the
+  orphan queries `query_orphan_facts_list` / `query_orphan_facts_delete` (a
+  fact is orphan when no active `cell.refs` names it and no row of the
+  caller's `FactReferenceColumn`s does — an app's typed references, each a
+  foreign key to `fact(hash)` with an index; an invalid identifier throws
+  before any SQL; the `older_than` cutoff keeps a fact
   whose `created_at` or any `fact_holder.created_at` is within the window, so
   a deduplicated re-upload survives any sweep whose window covers it). The
   sweep locks its candidates `FOR UPDATE SKIP LOCKED`, then the holders'
@@ -265,8 +269,9 @@ DO NOTHING`), `_put_fact_refs`, `_get_fact` / `_get_fact_meta` / `_has_fact`
   runs it yet; visiones' Rust admin verb runs the twin.
 - **`fact_holder_queries.ts`** — `FACT_HOLDER_COLUMNS`, `query_put_fact_holder`
   (idempotent upsert — a repeat put refreshes the row's `created_at` to the
-  most recent put), and the admission reads `query_fact_holder_table_exists` /
-  `query_fact_holder_unheld` (answered from holder rows alone).
+  most recent put), and the possession reads `query_fact_holder_table_exists` /
+  `query_fact_holder_unheld` (answered from holder rows alone), which cell ref
+  admission and an app's typed references share.
 - **`fact_store.ts`** — `PgFactStore`, implementing `HeldFactStore` (reads per
   the `@fuzdev/fuz_util/fact_store.ts` `FactStore` contract; puts take
   `HeldFactPutOptions`, whose required `holder` — an actor id, or `null` for a

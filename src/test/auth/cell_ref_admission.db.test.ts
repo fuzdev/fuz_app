@@ -54,7 +54,9 @@ const count_cells = async (db: Db): Promise<number> =>
  * returning the swept hashes (the query's hash order).
  */
 const sweep_orphans_past_an_hour = async (db: Db): Promise<Array<string>> =>
-	(await query_orphan_facts_delete({ db }, new Date(Date.now() - 3_600_000))).map((c) => c.hash);
+	(await query_orphan_facts_delete({ db }, [], new Date(Date.now() - 3_600_000))).map(
+		(c) => c.hash
+	);
 
 const by_json = (x: Array<string>, y: Array<string>): number =>
 	JSON.stringify(x).localeCompare(JSON.stringify(y));
