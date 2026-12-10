@@ -1,5 +1,7 @@
 # @fuzdev/fuz_app
 
+<img src="static/logo.svg" alt="a friendly teal spider facing you" align="right" width="192" height="192">
+
 > fullstack app library 🗝 pre-alpha ⚠️ do not use in production
 
 fuz_app is a fullstack app library for
