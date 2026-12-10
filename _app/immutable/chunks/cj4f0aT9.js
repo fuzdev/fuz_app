@@ -1,4 +1,4 @@
-import{j as e,k as t,lt as n,ut as r}from"./qzjbwbTS.js";import{t as i}from"./DNsKk2ZP.js";import{n as a}from"./D7P638yv.js";var o=e(`<section><p>fuz_app is a fullstack app library for TypeScript, <a href="https://svelte.dev/">Svelte</a>,
+import{j as e,k as t,lt as n,ut as r}from"./qzjbwbTS.js";import{t as i}from"./DjNLjgxG.js";import{n as a}from"./D7P638yv.js";var o=e(`<section><p>fuz_app is a fullstack app library for TypeScript, <a href="https://svelte.dev/">Svelte</a>,
 			SvelteKit, <a href="https://hono.dev/">Hono</a>, and <a href="https://www.postgresql.org/">PostgreSQL</a> with <a href="https://pglite.dev/">PGlite</a> for embedded targets. It provides auth, sessions,
 			accounts, database integration, middleware, CLI utilities, and more, the goal being an
 			excellent and flexible whole-stack experience for developers, operators, and end-users.</p> <p>fuz_app supports deploying with Node and Bun, to servers, static websites, and local-first
