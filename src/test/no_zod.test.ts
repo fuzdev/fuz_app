@@ -84,7 +84,9 @@ test('no library module imports Zod', () => {
 	);
 });
 
-test('no library module emits a declaration that references Zod', () => {
+// emits a declaration per library module, which can run past vitest's
+// default 5s under the full suite's load
+test('no library module emits a declaration that references Zod', { timeout: 30_000 }, () => {
 	const leaking = list_sources(LIB_DIR)
 		.filter((path) => path.endsWith('.ts'))
 		.filter(
