@@ -128,6 +128,7 @@ import type {
 	RoomWatchAdmit
 } from './room_registry.ts';
 import { utf8_length } from './transports.ts';
+import { admit_in_place, request_cancelled, require_connection } from './hub_flow.ts';
 
 // -- The authorizer ---------------------------------------------------------------
 
@@ -286,9 +287,9 @@ export const watch_rooms = async (
 	room_ids: ReadonlyArray<RoomId>
 ): Promise<Array<RoomOccupancy | null>> => {
 	const { registry, authorize } = deps;
-	if (ctx.connection_id === undefined) throw jsonrpc_errors.method_not_found(method);
+	const connection_id = require_connection(ctx.connection_id, method);
 	if (room_ids.length === 0) return [];
-	const reserved = registry.reserve_watches(ctx.connection_id, ctx.auth.actor.id, room_ids);
+	const reserved = registry.reserve_watches(connection_id, ctx.auth.actor.id, room_ids);
 	if (!reserved.ok) throw to_room_jsonrpc_error(reserved.error);
 	const pending = reserved.value;
 	try {
@@ -305,20 +306,16 @@ export const watch_rooms = async (
 		}
 		// a client `cancel`, or its socket closing, while the authorizer read
 		if (ctx.signal.aborted) throw request_cancelled();
-		// the allowed watches, each with its place in the batch
-		const places: Array<number> = [];
-		const allowed: Array<RoomWatchAdmit> = [];
-		for (const [place, watch] of pending.entries()) {
+		// the allowed watches at their places in the batch
+		const entries = pending.map((watch, place): RoomWatchAdmit | null => {
 			const verdict = verdicts[place];
-			if (!verdict?.allow) continue;
-			places.push(place);
-			allowed.push({ pending: watch, scope: verdict.scope ?? null });
-		}
-		const admitted = registry.admit_watches(allowed);
-		if (!admitted.ok) throw to_room_jsonrpc_error(admitted.error);
-		const watched: Array<RoomOccupancy | null> = room_ids.map(() => null);
-		for (const [i, place] of places.entries()) watched[place] = admitted.value[i] ?? null;
-		return watched;
+			return verdict?.allow ? { pending: watch, scope: verdict.scope ?? null } : null;
+		});
+		return admit_in_place(entries, (allowed) => {
+			const admitted = registry.admit_watches(allowed);
+			if (!admitted.ok) throw to_room_jsonrpc_error(admitted.error);
+			return admitted.value;
+		});
 	} finally {
 		// a no-op once admitted; otherwise the watch leaves nothing in flight
 		for (const p of pending) p.withdraw();
@@ -644,9 +641,6 @@ export interface RoomActionsOptions extends RoomActionSpecsOptions {
 const room_not_found = (): ThrownJsonrpcError =>
 	jsonrpc_errors.not_found('room', { reason: ERROR_ROOM_NOT_FOUND });
 
-const request_cancelled = (): ThrownJsonrpcError =>
-	jsonrpc_errors.request_cancelled('request cancelled');
-
 /**
  * The answer for a registry refusal — the codes and reasons of the Rust
  * `room_error`.
@@ -710,12 +704,6 @@ export const create_room_actions = (
 		const error = check_room_limits(registry.options, limiter.options);
 		if (error) throw new Error(`create_room_actions: ${format_room_limits_error(error)}`);
 	}
-
-	/** The caller's socket; the verbs are WS-only, so its absence is a mount on the wrong endpoint. */
-	const require_connection = (connection_id: Uuid | undefined, method: string): Uuid => {
-		if (connection_id === undefined) throw jsonrpc_errors.method_not_found(method);
-		return connection_id;
-	};
 
 	/** Charge the connection's limiter one request and `bytes`, as escaped. */
 	const charge = (connection_id: Uuid, bytes: number): void => {

@@ -35,6 +35,7 @@ same-named `Infer` type export. New schemas keep the pair invariant.
 - `connection_registry.ts` — `ConnectionRegistry`; `ws_outbound_writer.ts` — one connection's outbound queue; `peer_request.ts` — server→client request correlation
 - `connection_closer.ts` — `ConnectionCloser`, `RealtimeCloser`, the revocation guard; `notification_sender.ts` — `NotificationSender`
 - `room_registry.ts`, `room_action_specs.ts`, `room_actions.ts`, `room_ice.ts`, `room_client.svelte.ts` — rooms
+- `hub_flight.ts`, `hub_target.ts`, `hub_waiter.ts`, `hub_watchers.ts`, `hub_fanout.ts`, `hub_flow.ts` — the internal building blocks the room registry and the room verbs compose (work in flight, eviction targets, the disconnect waiter, watchers and their bound, the fan-out, the verbs' shared flow); each export is `@internal`, not stable API
 - `protocol.ts`, `heartbeat.ts`, `cancel.ts`, `peer_ping.ts` — the protocol actions
 - `action_event_types.ts`, `action_event_data.ts`, `action_event_helpers.ts`, `action_event.ts`, `action_dispatcher.ts` — the event state machine
 - `transports.ts`, `transports_http.ts`, `transports_ws.ts` — `Transport`, the frontend transports, the WS close codes

@@ -20,7 +20,15 @@
  *
  * The verbs over it — the specs, the authorizer hook, the per-connection
  * limiter — are `actions/room_action_specs.ts` and `actions/room_actions.ts`;
- * this module holds the state and the fan-out.
+ * this module holds the state, composed of the building blocks below.
+ *
+ * The registry is composed of the building blocks for a registry over the
+ * connection registry: the work in flight (`actions/hub_flight.ts`), the
+ * eviction target (`actions/hub_target.ts`), the disconnect waiter
+ * (`actions/hub_waiter.ts`), the watchers (`actions/hub_watchers.ts`), and the
+ * fan-out (`actions/hub_fanout.ts`). What is a room's alone lives here: the
+ * seats and their members, the room's `seq` and its events, exclusivity and
+ * the rejoin guard, and the one step and its state.
  *
  * ## One step, one order
  *
@@ -231,6 +239,19 @@ import {
 	type RoomWatchEndedReason
 } from './room_action_specs.ts';
 import { utf8_length } from './transports.ts';
+import { Fanout, publish_frame } from './hub_fanout.ts';
+import {
+	Flight,
+	flight_entry_poisoned_by,
+	flight_handle_set,
+	flight_handle_take,
+	flight_handle_withdraw,
+	type FlightEntry,
+	type FlightRefusal
+} from './hub_flight.ts';
+import { evict_target_key, evict_target_matches, type EvictTarget } from './hub_target.ts';
+import { arm_waiter } from './hub_waiter.ts';
+import { tell_watches_ended, watch_batch_fits, WatchBudget, Watchers } from './hub_watchers.ts';
 
 /**
  * The prefix of the spine's own room notifications, which `publish` refuses in
@@ -429,25 +450,6 @@ export interface RoomWithdrawn {
 	pending: number;
 }
 
-/** What a pending seat or watch carries privately: its registry, ticket, and release. */
-interface PendingHandle {
-	readonly registry: RoomRegistry;
-	readonly ticket: number;
-	/** Forgets the entry in flight; `null` once withdrawn or handed to an admit. */
-	forget: (() => void) | null;
-}
-
-const pending_handles: WeakMap<PendingSeat | PendingWatch, PendingHandle> = new WeakMap();
-
-/** Release a pending seat or watch, once. */
-const withdraw_pending = (pending: PendingSeat | PendingWatch): void => {
-	const handle = pending_handles.get(pending);
-	const forget = handle?.forget;
-	if (!handle || !forget) return;
-	handle.forget = null;
-	forget();
-};
-
 /**
  * A join in flight, between `RoomRegistry.reserve_seat` and
  * `RoomRegistry.admit_seat`. The admit consumes it; a caller that never
@@ -468,7 +470,7 @@ export class PendingSeat {
 
 	/** Withdraw the join, if it is still in flight. */
 	withdraw(): void {
-		withdraw_pending(this);
+		flight_handle_withdraw(this);
 	}
 }
 
@@ -486,7 +488,7 @@ export class PendingWatch {
 
 	/** Withdraw the watch, if it is still in flight. */
 	withdraw(): void {
-		withdraw_pending(this);
+		flight_handle_withdraw(this);
 	}
 }
 
@@ -498,18 +500,11 @@ interface Seat {
 	state: string | null;
 }
 
-interface Watcher {
-	connection_id: Uuid;
-	actor_id: Uuid;
-	scope: RoomScope | null;
-}
-
 interface Room {
 	seq: number;
 	/** In seating order. */
 	seats: Array<Seat>;
-	/** One per connection. */
-	watchers: Array<Watcher>;
+	watchers: Watchers;
 }
 
 /** What one connection holds. */
@@ -519,22 +514,36 @@ interface ConnectionRooms {
 	/** Each room's seats on this connection, by actor — one unless requests act as several actors of the account. */
 	seats: Map<RoomId, Map<Uuid, MemberId>>;
 	watches: Set<RoomId>;
-	pending: Set<number>;
 }
 
+/** What a room's entry in flight is. */
 type PendingKind =
 	{ type: 'seat'; member_id: MemberId; rejoin_of: MemberId | null } | { type: 'watch' };
 
-interface Pending {
-	kind: PendingKind;
-	connection_id: Uuid;
-	actor_id: Uuid;
-	room_id: RoomId;
-	/** Why it will be refused at admission, once something refused it. */
-	refused: RoomError | null;
-	/** Scopes evicted while it was in flight. */
-	poisoned: Array<RoomScope>;
-}
+/** A join or watch in flight. */
+type Pending = FlightEntry<RoomId, PendingKind>;
+
+/** Whether `pending` is `actor_id`'s join of `room_id`. */
+const is_join = (pending: Pending, actor_id: Uuid, room_id: RoomId): boolean =>
+	pending.key === room_id && pending.actor_id === actor_id && pending.kind.type === 'seat';
+
+/** The registry's refusal for a join or watch refused in flight. */
+const refusal_error = (refusal: FlightRefusal): RoomError =>
+	refusal === 'superseded' ? 'join_superseded' : refusal;
+
+/** A `RoomEvictTarget` as the building blocks match it. */
+const to_evict_target = (target: RoomEvictTarget): EvictTarget<RoomId> => {
+	switch (target.kind) {
+		case 'actor':
+		case 'actor_in_scope':
+		case 'scope':
+			return target;
+		case 'actor_in_room':
+			return { kind: 'actor_in_key', actor_id: target.actor_id, key: target.room_id };
+		case 'room':
+			return { kind: 'key', key: target.room_id };
+	}
+};
 
 interface Tombstone {
 	member_id: MemberId;
@@ -644,13 +653,10 @@ const member_connections = (room: Room, except: MemberId | null): Set<Uuid> => {
 	return ids;
 };
 
-const to_notification_frame = (method: string, params: unknown): string =>
-	JSON.stringify({ jsonrpc: '2.0', method, params });
-
 /** The connections a member event goes to: every member's but the seat `except`'s, and every watcher's. */
 const recipients_of = (room: Room, except: MemberId | null): Set<Uuid> => {
 	const ids = member_connections(room, except);
-	for (const watcher of room.watchers) ids.add(watcher.connection_id);
+	for (const id of room.watchers.connections()) ids.add(id);
 	return ids;
 };
 
@@ -660,40 +666,19 @@ const actor_recipients_of = (room: Room, actor_ids: ReadonlySet<Uuid>): Set<Uuid
 	for (const seat of room.seats) {
 		if (actor_ids.has(seat.actor_id)) ids.add(seat.connection_id);
 	}
-	for (const watcher of room.watchers) {
-		if (actor_ids.has(watcher.actor_id)) ids.add(watcher.connection_id);
-	}
+	for (const id of room.watchers.of_actors(actor_ids)) ids.add(id);
 	return ids;
 };
 
-/** Whether an eviction `target` names a seat or watch of `actor_id`, admitted under `scope`, in `room_id`. */
-const target_matches = (
-	target: RoomEvictTarget,
-	actor_id: Uuid,
-	scope: RoomScope | null,
-	room_id: RoomId
-): boolean => {
-	switch (target.kind) {
-		case 'actor':
-			return actor_id === target.actor_id;
-		case 'actor_in_scope':
-			return actor_id === target.actor_id && scope === target.scope;
-		case 'actor_in_room':
-			return actor_id === target.actor_id && room_id === target.room_id;
-		case 'room':
-			return room_id === target.room_id;
-		case 'scope':
-			return scope === target.scope;
+/** A publish's frame, `method` with `params`, refusing the room notifications' reserved prefix. */
+const room_publish_frame = (method: string, params: Record<string, unknown>): string => {
+	const frame = publish_frame(ROOM_RESERVED_METHOD_PREFIX, method, params);
+	if (!frame.ok) {
+		throw new Error(
+			`room publish: the method ${JSON.stringify(method)} takes the room notifications' reserved prefix`
+		);
 	}
-};
-
-const poison = (pending: Pending, scope: RoomScope): void => {
-	if (pending.poisoned.includes(scope)) return;
-	if (pending.poisoned.length >= MAX_POISONED_SCOPES) {
-		pending.refused = 'revoked';
-	} else {
-		pending.poisoned.push(scope);
-	}
+	return frame.value;
 };
 
 /** A positive integer option, or its default; anything else throws. */
@@ -719,13 +704,13 @@ export class RoomRegistry {
 	readonly options: RoomRegistryLimits;
 
 	readonly #connections: ConnectionRegistry;
+	readonly #fanout: Fanout;
 	readonly #now: () => number;
 
 	readonly #rooms: Map<RoomId, Room> = new Map();
 	readonly #by_connection: Map<Uuid, ConnectionRooms> = new Map();
-	/** Joins and watches in flight, by ticket. */
-	readonly #pending: Map<number, Pending> = new Map();
-	#last_ticket = 0;
+	/** Joins and watches in flight. */
+	readonly #flight: Flight<RoomId, PendingKind> = new Flight(MAX_POISONED_SCOPES);
 	/** Each actor's one seat, on an exclusive registry. */
 	readonly #seat_of_actor: Map<Uuid, { room_id: RoomId; member_id: MemberId }> = new Map();
 	/** Seats ended without a leave, per actor, on an exclusive registry. */
@@ -739,6 +724,7 @@ export class RoomRegistry {
 	 */
 	constructor(connections: ConnectionRegistry, options: RoomRegistryOptions = {}) {
 		this.#connections = connections;
+		this.#fanout = new Fanout(connections);
 		this.#now = options.now ?? (() => performance.now());
 		this.options = Object.freeze({
 			exclusive: options.exclusive ?? false,
@@ -795,7 +781,6 @@ export class RoomRegistry {
 		const member_id = create_uuid();
 		return ok(
 			this.#reserve(
-				conn,
 				{ type: 'seat', member_id, rejoin_of },
 				connection_id,
 				actor_id,
@@ -824,25 +809,25 @@ export class RoomRegistry {
 	 * @mutates this - seats the member, moving what the join displaces
 	 */
 	admit_seat(pending: PendingSeat, admit: RoomSeatAdmit = {}): RoomResult<RoomJoined> {
-		const ticket = this.#disarm(pending);
+		const ticket = flight_handle_take(pending, this);
 		if (ticket === null) return refuse('revoked');
 		const member_state = admit.state ?? null;
 		if (member_state !== null && utf8_length(member_state) > this.options.max_state_bytes) {
-			this.#take_pending(ticket);
+			this.#flight.take(ticket);
 			return refuse('state_too_large');
 		}
 		const scope = admit.scope ?? null;
 		const exclusive = this.options.exclusive;
 
-		const entry = this.#take_pending(ticket);
+		const entry = this.#flight.take(ticket);
 		if (!entry || entry.kind.type !== 'seat') return refuse('revoked');
 		const { member_id, rejoin_of } = entry.kind;
-		if (entry.refused !== null) return refuse(entry.refused);
-		const { connection_id, actor_id, room_id } = entry;
+		if (entry.refused !== null) return refuse(refusal_error(entry.refused));
+		const { connection_id, actor_id, key: room_id } = entry;
 		const conn = this.#by_connection.get(connection_id);
 		if (!conn || conn.signal.aborted) return refuse('connection_closed');
 		const own_seat = conn_seat(conn, room_id, actor_id);
-		if (scope !== null && entry.poisoned.includes(scope)) return refuse('revoked');
+		if (flight_entry_poisoned_by(entry, scope)) return refuse('revoked');
 		const now = this.#now();
 		if (exclusive && rejoin_of !== null && this.#rejoin_moved(actor_id, rejoin_of, now)) {
 			return refuse('seat_moved');
@@ -877,7 +862,7 @@ export class RoomRegistry {
 		const room = this.#room_entry(room_id);
 		room.seats.push({ member_id, connection_id, actor_id, scope, state: member_state });
 		const seq = ++room.seq;
-		this.#send(recipients_of(room, member_id), room_member_joined_action_spec.method, {
+		this.#fanout.send(recipients_of(room, member_id), room_member_joined_action_spec.method, {
 			room_id,
 			seq,
 			member: { member_id, actor_id, state: member_state }
@@ -904,25 +889,11 @@ export class RoomRegistry {
 		const conn = this.#by_connection.get(connection_id);
 		if (!conn) return false;
 		const seat = conn_seat(conn, room_id, actor_id);
-		let left = false;
-		for (const ticket of conn.pending) {
-			const pending = this.#pending.get(ticket);
-			if (
-				pending &&
-				pending.room_id === room_id &&
-				pending.actor_id === actor_id &&
-				pending.kind.type === 'seat' &&
-				pending.refused === null
-			) {
-				pending.refused = 'join_superseded';
-				left = true;
-			}
-		}
-		if (seat !== null) {
-			this.#remove(room_id, [seat], [], { kind: 'left' });
-			left = true;
-		}
-		return left;
+		const superseded = this.#flight.refuse_on_connection(connection_id, 'superseded', (pending) =>
+			is_join(pending, actor_id, room_id)
+		);
+		if (seat !== null) this.#remove(room_id, [seat], [], { kind: 'left' });
+		return superseded > 0 || seat !== null;
 	}
 
 	/**
@@ -957,7 +928,7 @@ export class RoomRegistry {
 			recipients = new Set([addressee.connection_id]);
 		}
 		const seq = ++room.seq;
-		this.#send(recipients, room_message_action_spec.method, {
+		this.#fanout.send(recipients, room_message_action_spec.method, {
 			room_id,
 			seq,
 			from,
@@ -989,7 +960,7 @@ export class RoomRegistry {
 		if (!seat) return refuse('not_joined');
 		seat.state = member_state;
 		const seq = ++room.seq;
-		this.#send(recipients_of(room, member_id), room_member_state_action_spec.method, {
+		this.#fanout.send(recipients_of(room, member_id), room_member_state_action_spec.method, {
 			room_id,
 			seq,
 			member_id,
@@ -1013,15 +984,10 @@ export class RoomRegistry {
 	 *   when `params` fail to serialize (`JSON.stringify`'s own error)
 	 */
 	publish(room_id: RoomId, method: string, params: Record<string, unknown>): number {
-		if (method.startsWith(ROOM_RESERVED_METHOD_PREFIX)) {
-			throw new Error(
-				`room publish: the method ${JSON.stringify(method)} takes the room notifications' reserved prefix`
-			);
-		}
 		// serialized before the room lookup, so bad params throw even for a missing room
-		const frame = to_notification_frame(method, params);
+		const frame = room_publish_frame(method, params);
 		const room = this.#rooms.get(room_id);
-		return room ? this.#send_frame(recipients_of(room, null), frame) : 0;
+		return room ? this.#fanout.send_frame(recipients_of(room, null), frame) : 0;
 	}
 
 	/**
@@ -1043,15 +1009,10 @@ export class RoomRegistry {
 		method: string,
 		params: Record<string, unknown>
 	): number {
-		if (method.startsWith(ROOM_RESERVED_METHOD_PREFIX)) {
-			throw new Error(
-				`room publish: the method ${JSON.stringify(method)} takes the room notifications' reserved prefix`
-			);
-		}
-		const frame = to_notification_frame(method, params);
+		const frame = room_publish_frame(method, params);
 		if (actor_ids.size === 0) return 0;
 		const room = this.#rooms.get(room_id);
-		return room ? this.#send_frame(actor_recipients_of(room, actor_ids), frame) : 0;
+		return room ? this.#fanout.send_frame(actor_recipients_of(room, actor_ids), frame) : 0;
 	}
 
 	/**
@@ -1089,17 +1050,12 @@ export class RoomRegistry {
 	): RoomResult<Array<PendingWatch>> {
 		const conn = this.#connection_entry(connection_id);
 		if (!conn) return refuse('connection_closed');
-		const max = this.options.max_watches_per_connection;
-		const added: Set<RoomId> = new Set();
-		for (const room_id of room_ids) {
-			if (!conn.watches.has(room_id)) added.add(room_id);
-		}
-		if (room_ids.length > max || conn.watches.size + added.size > max) {
+		if (!watch_batch_fits(conn.watches, room_ids, this.options.max_watches_per_connection)) {
 			return refuse('watch_limit');
 		}
 		return ok(
 			room_ids.map((room_id) =>
-				this.#reserve(conn, { type: 'watch' }, connection_id, actor_id, new PendingWatch(room_id))
+				this.#reserve({ type: 'watch' }, connection_id, actor_id, new PendingWatch(room_id))
 			)
 		);
 	}
@@ -1138,14 +1094,14 @@ export class RoomRegistry {
 	admit_watches(watches: ReadonlyArray<RoomWatchAdmit>): RoomResult<Array<RoomOccupancy | null>> {
 		// every watch leaves flight whatever the answer
 		const entries = watches.map(({ pending, scope }) => {
-			const ticket = this.#disarm(pending);
-			const entry = ticket === null ? null : this.#take_pending(ticket);
+			const ticket = flight_handle_take(pending, this);
+			const entry = ticket === null ? null : this.#flight.take(ticket);
 			return entry ? { entry, scope: scope ?? null } : null;
 		});
 
 		// the watches still admissible, and each connection's added rooms
 		const admitted: Array<{ entry: Pending; scope: RoomScope | null } | null> = [];
-		const added: Map<Uuid, Set<RoomId>> = new Map();
+		const budget: WatchBudget<RoomId> = new WatchBudget();
 		for (const item of entries) {
 			if (!item || item.entry.kind.type !== 'watch') {
 				admitted.push(null);
@@ -1156,25 +1112,20 @@ export class RoomRegistry {
 				admitted.push(null);
 				continue;
 			}
-			if (entry.refused !== null) return refuse(entry.refused);
-			if (scope !== null && entry.poisoned.includes(scope)) {
+			if (entry.refused !== null) return refuse(refusal_error(entry.refused));
+			if (flight_entry_poisoned_by(entry, scope)) {
 				admitted.push(null);
 				continue;
 			}
 			const conn = this.#by_connection.get(entry.connection_id);
 			if (!conn || conn.signal.aborted) return refuse('connection_closed');
-			if (!conn.watches.has(entry.room_id)) {
-				let rooms = added.get(entry.connection_id);
-				if (!rooms) added.set(entry.connection_id, (rooms = new Set()));
-				rooms.add(entry.room_id);
-			}
+			budget.add(entry.connection_id, conn.watches, entry.key);
 			admitted.push(item);
 		}
-		for (const [connection_id, rooms] of added) {
-			const watching = this.#by_connection.get(connection_id)?.watches.size ?? 0;
-			if (watching + rooms.size > this.options.max_watches_per_connection) {
-				return refuse('watch_limit');
-			}
+		const watching = (connection_id: Uuid): number =>
+			this.#by_connection.get(connection_id)?.watches.size ?? 0;
+		if (!budget.fits(this.options.max_watches_per_connection, watching)) {
+			return refuse('watch_limit');
 		}
 
 		return ok(admitted.map((item) => (item ? this.#watch(item.entry, item.scope) : null)));
@@ -1207,47 +1158,18 @@ export class RoomRegistry {
 	 * @returns what it removed and reached
 	 */
 	evict(target: RoomEvictTarget, reason: RoomEvictReason): RoomEvicted {
-		const evicted: RoomEvicted = { seats: 0, watches: 0, pending: 0 };
+		const hub_target = to_evict_target(target);
+		const evicted: RoomEvicted = { seats: 0, watches: 0, pending: this.#flight.evict(hub_target) };
 
-		for (const pending of this.#pending.values()) {
-			if (pending.refused !== null) continue;
-			switch (target.kind) {
-				case 'actor':
-					if (pending.actor_id !== target.actor_id) continue;
-					pending.refused = 'revoked';
-					break;
-				case 'actor_in_room':
-					if (pending.actor_id !== target.actor_id || pending.room_id !== target.room_id) continue;
-					pending.refused = 'revoked';
-					break;
-				case 'room':
-					if (pending.room_id !== target.room_id) continue;
-					pending.refused = 'revoked';
-					break;
-				case 'actor_in_scope':
-					if (pending.actor_id !== target.actor_id) continue;
-					poison(pending, target.scope);
-					break;
-				case 'scope':
-					poison(pending, target.scope);
-					break;
-			}
-			evicted.pending++;
-		}
-
-		const room_ids: Array<RoomId> =
-			target.kind === 'room' || target.kind === 'actor_in_room'
-				? [target.room_id]
-				: [...this.#rooms.keys()];
+		const key = evict_target_key(hub_target);
+		const room_ids: Array<RoomId> = key === null ? [...this.#rooms.keys()] : [key];
 		for (const room_id of room_ids) {
 			const room = this.#rooms.get(room_id);
 			if (!room) continue;
 			const seats = room.seats
-				.filter((seat) => target_matches(target, seat.actor_id, seat.scope, room_id))
+				.filter((seat) => evict_target_matches(hub_target, seat.actor_id, seat.scope, room_id))
 				.map((seat) => seat.member_id);
-			const watchers = room.watchers
-				.filter((watcher) => target_matches(target, watcher.actor_id, watcher.scope, room_id))
-				.map((watcher) => watcher.connection_id);
+			const watchers = room.watchers.matching(hub_target, room_id);
 			if (seats.length === 0 && watchers.length === 0) continue;
 			evicted.seats += seats.length;
 			evicted.watches += watchers.length;
@@ -1270,18 +1192,12 @@ export class RoomRegistry {
 	 * @returns what it removed and refused
 	 */
 	withdraw_seats(actor_id: Uuid, room_id: RoomId): RoomWithdrawn {
-		const withdrawn: RoomWithdrawn = { seats: 0, pending: 0 };
-		for (const pending of this.#pending.values()) {
-			if (
-				pending.refused === null &&
-				pending.actor_id === actor_id &&
-				pending.room_id === room_id &&
-				pending.kind.type === 'seat'
-			) {
-				pending.refused = 'revoked';
-				withdrawn.pending++;
-			}
-		}
+		const withdrawn: RoomWithdrawn = {
+			seats: 0,
+			pending: this.#flight.refuse_where('revoked', (pending) =>
+				is_join(pending, actor_id, room_id)
+			)
+		};
 		const room = this.#rooms.get(room_id);
 		if (!room) return withdrawn;
 		const seats = room.seats
@@ -1316,9 +1232,7 @@ export class RoomRegistry {
 		this.#rooms.clear();
 		this.#seat_of_actor.clear();
 		this.#tombstones.clear();
-		for (const pending of this.#pending.values()) {
-			if (pending.refused === null) pending.refused = 'revoked';
-		}
+		this.#flight.refuse_where('revoked', () => true);
 		for (const conn of this.#by_connection.values()) {
 			conn.seats.clear();
 			conn.watches.clear();
@@ -1341,22 +1255,12 @@ export class RoomRegistry {
 	#connection_entry(connection_id: Uuid): ConnectionRooms | null {
 		const existing = this.#by_connection.get(connection_id);
 		if (existing) return existing.signal.aborted ? null : existing;
-		const signal = this.#connections.socket_signal(connection_id);
-		if (!signal || signal.aborted) return null;
-		// the release runs on the next microtask, as the Rust waiter runs as its
-		// own task: a close made inside a fan-out (an overflow) aborts this signal
-		// mid-step, and must not re-enter the registry there
-		signal.addEventListener(
-			'abort',
-			() => queueMicrotask(() => this.#release_connection(connection_id)),
-			{ once: true }
+		// the connection's one disconnect listener (module doc, "Disconnect")
+		const signal = arm_waiter(this.#connections, connection_id, (id) =>
+			this.#release_connection(id)
 		);
-		const conn: ConnectionRooms = {
-			signal,
-			seats: new Map(),
-			watches: new Set(),
-			pending: new Set()
-		};
+		if (!signal) return null;
+		const conn: ConnectionRooms = { signal, seats: new Map(), watches: new Set() };
 		this.#by_connection.set(connection_id, conn);
 		return conn;
 	}
@@ -1369,10 +1273,7 @@ export class RoomRegistry {
 		const conn = this.#by_connection.get(connection_id);
 		if (!conn) return;
 		this.#by_connection.delete(connection_id);
-		for (const ticket of conn.pending) {
-			const pending = this.#pending.get(ticket);
-			if (pending && pending.refused === null) pending.refused = 'connection_closed';
-		}
+		this.#flight.release_connection(connection_id);
 		for (const room_id of conn.watches) {
 			this.#remove(room_id, [], [connection_id], { kind: 'disconnected' });
 		}
@@ -1394,42 +1295,22 @@ export class RoomRegistry {
 	 * the caller checked, and answer the room's occupancy.
 	 */
 	#watch(entry: Pending, scope: RoomScope | null): RoomOccupancy {
-		const { connection_id, actor_id, room_id } = entry;
+		const { connection_id, actor_id, key: room_id } = entry;
 		this.#by_connection.get(connection_id)?.watches.add(room_id);
 		const room = this.#room_entry(room_id);
-		const watcher = room.watchers.find((w) => w.connection_id === connection_id);
-		if (watcher) {
-			watcher.actor_id = actor_id;
-			watcher.scope = scope;
-		} else {
-			room.watchers.push({ connection_id, actor_id, scope });
-		}
+		room.watchers.admit(connection_id, actor_id, scope);
 		return { room_id, seq: room.seq, members: members_of(room) };
 	}
 
-	/** Put a join or watch in flight on `conn`, and hand `pending` its ticket. */
+	/** Put a join or watch in flight, and hand `pending` its ticket. */
 	#reserve<P extends PendingSeat | PendingWatch>(
-		conn: ConnectionRooms,
 		kind: PendingKind,
 		connection_id: Uuid,
 		actor_id: Uuid,
 		pending: P
 	): P {
-		const ticket = ++this.#last_ticket;
-		conn.pending.add(ticket);
-		this.#pending.set(ticket, {
-			kind,
-			connection_id,
-			actor_id,
-			room_id: pending.room_id,
-			refused: null,
-			poisoned: []
-		});
-		pending_handles.set(pending, {
-			registry: this,
-			ticket,
-			forget: () => this.#take_pending(ticket)
-		});
+		const ticket = this.#flight.insert(connection_id, actor_id, pending.room_id, kind);
+		flight_handle_set(pending, this, ticket, () => this.#flight.take(ticket));
 		return pending;
 	}
 
@@ -1437,51 +1318,10 @@ export class RoomRegistry {
 	#room_entry(room_id: RoomId): Room {
 		let room = this.#rooms.get(room_id);
 		if (!room) {
-			room = { seq: 0, seats: [], watchers: [] };
+			room = { seq: 0, seats: [], watchers: new Watchers() };
 			this.#rooms.set(room_id, room);
 		}
 		return room;
-	}
-
-	/** Take a pending seat's or watch's ticket for its admit, or `null` when it is withdrawn, spent, or another registry's. */
-	#disarm(pending: PendingSeat | PendingWatch): number | null {
-		const handle = pending_handles.get(pending);
-		if (!handle) return null;
-		if (handle.registry !== this) {
-			// another registry's: release it there, as a dropped Rust guard would
-			withdraw_pending(pending);
-			return null;
-		}
-		if (!handle.forget) return null;
-		handle.forget = null;
-		return handle.ticket;
-	}
-
-	#take_pending(ticket: number): Pending | null {
-		const pending = this.#pending.get(ticket);
-		if (!pending) return null;
-		this.#pending.delete(ticket);
-		this.#by_connection.get(pending.connection_id)?.pending.delete(ticket);
-		return pending;
-	}
-
-	/** Queue one notification for each connection, never waiting. */
-	#send(ids: ReadonlySet<Uuid>, method: string, params: unknown): void {
-		if (ids.size === 0) return;
-		this.#send_frame(ids, to_notification_frame(method, params));
-	}
-
-	/**
-	 * Queue a serialized frame for each connection, never waiting.
-	 *
-	 * @returns how many connections took it
-	 */
-	#send_frame(ids: Iterable<Uuid>, frame: string): number {
-		let sent = 0;
-		for (const id of ids) {
-			if (this.#connections.send_to(id, frame)) sent++;
-		}
-		return sent;
 	}
 
 	/**
@@ -1502,20 +1342,19 @@ export class RoomRegistry {
 		if (!room) return [];
 		const removed_seats = room.seats.filter((seat) => seats.includes(seat.member_id));
 		room.seats = room.seats.filter((seat) => !seats.includes(seat.member_id));
-		const removed_watchers = room.watchers.filter((w) => watchers.includes(w.connection_id));
-		room.watchers = room.watchers.filter((w) => !watchers.includes(w.connection_id));
+		const removed_watchers = room.watchers.remove(watchers);
 
 		// the room's remaining members and watchers hear each departure
 		const recipients = recipients_of(room, null);
 		for (const seat of removed_seats) {
 			const seq = ++room.seq;
-			this.#send(recipients, room_member_left_action_spec.method, {
+			this.#fanout.send(recipients, room_member_left_action_spec.method, {
 				room_id,
 				seq,
 				member_id: seat.member_id
 			} satisfies RoomMemberLeftParams);
 			if (seat_lost) {
-				this.#send(new Set([seat.connection_id]), room_seat_lost_action_spec.method, {
+				this.#fanout.send(new Set([seat.connection_id]), room_seat_lost_action_spec.method, {
 					room_id,
 					member_id: seat.member_id,
 					reason: seat_lost.reason,
@@ -1524,14 +1363,12 @@ export class RoomRegistry {
 			}
 		}
 		if (watch_ended !== null) {
-			for (const watcher of removed_watchers) {
-				this.#send(new Set([watcher.connection_id]), room_watch_ended_action_spec.method, {
-					room_id,
-					reason: watch_ended
-				} satisfies RoomWatchEndedParams);
-			}
+			tell_watches_ended(this.#fanout, removed_watchers, room_watch_ended_action_spec.method, {
+				room_id,
+				reason: watch_ended
+			} satisfies RoomWatchEndedParams);
 		}
-		if (room.seats.length === 0 && room.watchers.length === 0) this.#rooms.delete(room_id);
+		if (room.seats.length === 0 && room.watchers.is_empty) this.#rooms.delete(room_id);
 
 		for (const seat of removed_seats) {
 			const conn = this.#by_connection.get(seat.connection_id);
