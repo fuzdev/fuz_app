@@ -17,6 +17,9 @@ import {
 	RoomJoinInput,
 	RoomSendInput,
 	RoomIdInput,
+	RoomMemberLeftParams,
+	RoomSeatLostParams,
+	RoomWatchEndedParams,
 	all_room_action_specs,
 	all_room_specs,
 	json_escaped_len,
@@ -153,5 +156,43 @@ describe('the room specs', () => {
 			]
 		);
 		assert.strictEqual(all_room_specs.length, 12);
+	});
+});
+
+describe('who hears why', () => {
+	const member_id = '0b4f5b0e-1c8a-4d63-9a51-1f0c2a3b4c5d';
+
+	test('room_member_left says who left and never why', () => {
+		assert.isTrue(is(RoomMemberLeftParams, { room_id: 'line', seq: 3, member_id }));
+		for (const reason of ['left', 'disconnected', 'moved', 'removed', 'withdrawn']) {
+			assert.isFalse(
+				is(RoomMemberLeftParams, { room_id: 'line', seq: 3, member_id, reason }),
+				reason
+			);
+		}
+		assert.isFalse(
+			is(RoomMemberLeftParams, { room_id: 'line', seq: 3, member_id, moved_to: 'other' })
+		);
+	});
+
+	test("room_seat_lost and room_watch_ended carry their own enums, the Rust twins' values", () => {
+		for (const reason of ['moved', 'removed', 'access_ended', 'room_closed', 'withdrawn']) {
+			assert.isTrue(
+				is(RoomSeatLostParams, { room_id: 'line', member_id, reason, moved_to: null }),
+				reason
+			);
+		}
+		for (const reason of ['evicted', 'left', 'disconnected']) {
+			assert.isFalse(
+				is(RoomSeatLostParams, { room_id: 'line', member_id, reason, moved_to: null }),
+				reason
+			);
+		}
+		for (const reason of ['removed', 'access_ended', 'room_closed']) {
+			assert.isTrue(is(RoomWatchEndedParams, { room_id: 'line', reason }), reason);
+		}
+		for (const reason of ['evicted', 'moved', 'withdrawn']) {
+			assert.isFalse(is(RoomWatchEndedParams, { room_id: 'line', reason }), reason);
+		}
 	});
 });

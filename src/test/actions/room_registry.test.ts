@@ -159,8 +159,7 @@ describe('RoomRegistry seats and events', () => {
 		assert.deepStrictEqual((await frames(b)).at(-1)?.params, {
 			room_id: 'line',
 			seq: 3,
-			member_id,
-			reason: 'left'
+			member_id
 		});
 		assert.isFalse(h.rooms.leave(a.id, a.actor, 'line'), 'idempotent');
 		assert.isTrue(h.rooms.leave(b.id, b.actor, 'line'));
@@ -286,8 +285,8 @@ describe('RoomRegistry watches', () => {
 		};
 		watch_as(first);
 		watch_as(second);
-		assert.strictEqual(h.rooms.evict({ kind: 'actor', actor_id: first }, 'evicted').watches, 0);
-		assert.strictEqual(h.rooms.evict({ kind: 'actor', actor_id: second }, 'evicted').watches, 1);
+		assert.strictEqual(h.rooms.evict({ kind: 'actor', actor_id: first }, 'removed').watches, 0);
+		assert.strictEqual(h.rooms.evict({ kind: 'actor', actor_id: second }, 'removed').watches, 1);
 	});
 
 	/** Reserve `room_ids` as one batch on `client`, then admit each under `scope`. */
@@ -372,7 +371,7 @@ describe('RoomRegistry watches', () => {
 		const pending = unwrap(h.rooms.reserve_watches(w.id, w.actor, ['a', 'b', 'c']));
 		// one room closed, one scope evicted, while the authorizer read
 		h.rooms.evict({ kind: 'room', room_id: 'a' }, 'room_closed');
-		h.rooms.evict({ kind: 'scope', scope: 'gone' }, 'evicted');
+		h.rooms.evict({ kind: 'scope', scope: 'gone' }, 'removed');
 		const scopes = ['kept', 'gone', 'kept'];
 		const watched = unwrap(
 			h.rooms.admit_watches(pending.map((p, i) => ({ pending: p, scope: scopes[i] })))
@@ -473,7 +472,7 @@ describe('RoomRegistry caps', () => {
 				undefined,
 				String(max_members)
 			);
-			assert.strictEqual(h.rooms.evict({ kind: 'actor', actor_id: a.actor }, 'evicted').pending, 0);
+			assert.strictEqual(h.rooms.evict({ kind: 'actor', actor_id: a.actor }, 'removed').pending, 0);
 		}
 		assert.isNull(h.rooms.occupancy('line'));
 		// zero is a cap, the room full at once
@@ -631,7 +630,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		for (const target of targets) {
 			const pending = reserve(a);
 			assert.deepStrictEqual(
-				h.rooms.evict(target, 'evicted'),
+				h.rooms.evict(target, 'removed'),
 				{ seats: 0, watches: 0, pending: 1 },
 				target.kind
 			);
@@ -647,7 +646,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		// than refusing it: a join admitted under another scope is seated
 		for (const target of targets.slice(2)) {
 			const pending = reserve(a);
-			h.rooms.evict(target, 'evicted');
+			h.rooms.evict(target, 'removed');
 			unwrap(h.rooms.admit_seat(pending, { scope: 'g2' }));
 			h.rooms.leave(a.id, a.actor, 'line');
 		}
@@ -655,7 +654,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		const b = h.connect();
 		for (const target of [targets[0]!, targets[3]!]) {
 			const pending = reserve(b);
-			assert.strictEqual(h.rooms.evict(target, 'evicted').pending, 0, target.kind);
+			assert.strictEqual(h.rooms.evict(target, 'removed').pending, 0, target.kind);
 			unwrap(h.rooms.admit_seat(pending, { scope: 'g1' }));
 			h.rooms.leave(b.id, b.actor, 'line');
 		}
@@ -710,11 +709,14 @@ describe('RoomRegistry two-phase join and eviction', () => {
 				params: { room_id: 'line', reason: 'access_ended' }
 			}
 		] as Array<unknown>);
-		const heard = await frames(stays);
-		assert.deepStrictEqual(
-			heard.map((f) => [f.method, f.params.member_id, f.params.reason]),
-			[['room_member_left', line_seat, 'access_ended']]
-		);
+		// the room hears who left, never why
+		assert.deepStrictEqual(await frames(stays), [
+			{
+				jsonrpc: '2.0',
+				method: 'room_member_left',
+				params: { room_id: 'line', seq: 3, member_id: line_seat }
+			}
+		] as Array<unknown>);
 
 		const line_members = h.rooms.occupancy('line')!.members;
 		assert.strictEqual(line_members.length, 1);
@@ -731,7 +733,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		);
 	});
 
-	test('an actor-seats-in-room eviction ends the seats on every socket and keeps the watches', async () => {
+	test('a withdrawal ends the seats on every socket and keeps the watches', async () => {
 		const h = new Harness();
 		const actor = create_uuid();
 		// the evictee sits in and watches the line on two sockets, and sits in
@@ -750,23 +752,17 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		unwrap(h.watch(watcher, 'line'));
 		await Promise.all([first, second, stays, watcher].map(frames));
 
-		assert.deepStrictEqual(
-			h.rooms.evict(
-				{ kind: 'actor_seats_in_room', actor_id: actor, room_id: 'line' },
-				'access_ended'
-			),
-			{ seats: 2, watches: 0, pending: 0 }
-		);
+		assert.deepStrictEqual(h.rooms.withdraw_seats(actor, 'line'), { seats: 2, pending: 0 });
 		const seq = stays_joined.seq;
 		const left = (member_id: MemberId, at: number) => ({
 			jsonrpc: '2.0',
 			method: 'room_member_left',
-			params: { room_id: 'line', seq: at, member_id, reason: 'access_ended' }
+			params: { room_id: 'line', seq: at, member_id }
 		});
 		const lost = (member_id: MemberId) => ({
 			jsonrpc: '2.0',
 			method: 'room_seat_lost',
-			params: { room_id: 'line', member_id, reason: 'access_ended', moved_to: null }
+			params: { room_id: 'line', member_id, reason: 'withdrawn', moved_to: null }
 		});
 		// each socket's own seat is lost; its watch hears both seats leave
 		assert.deepStrictEqual(await frames(first), [
@@ -830,20 +826,14 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		unwrap(h.join(first, 'line'));
 	});
 
-	test('an actor-seats-in-room eviction of the only seats keeps a room of watches', async () => {
+	test('a withdrawal of the only seats keeps a room of watches', async () => {
 		const h = new Harness();
 		const a = h.connect();
 		unwrap(h.watch(a, 'line'));
 		const joined = unwrap(h.join(a, 'line'));
 		await frames(a);
 
-		assert.deepStrictEqual(
-			h.rooms.evict(
-				{ kind: 'actor_seats_in_room', actor_id: a.actor, room_id: 'line' },
-				'access_ended'
-			),
-			{ seats: 1, watches: 0, pending: 0 }
-		);
+		assert.deepStrictEqual(h.rooms.withdraw_seats(a.actor, 'line'), { seats: 1, pending: 0 });
 		assert.deepStrictEqual(
 			(await frames(a)).map((f) => f.method),
 			['room_member_left', 'room_seat_lost']
@@ -861,7 +851,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		assert.strictEqual(unwrap(h.join(h.connect(), 'line')).seq, joined.seq + 2);
 	});
 
-	test('an actor-seats-in-room eviction refuses only the joins in flight to the room', () => {
+	test('a withdrawal refuses only the joins in flight to the room', () => {
 		const h = new Harness();
 		const a = h.connect();
 		const b = h.connect();
@@ -872,13 +862,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		const elsewhere = reserve(a, 'other');
 		const neighbour = reserve(b, 'line');
 
-		assert.deepStrictEqual(
-			h.rooms.evict(
-				{ kind: 'actor_seats_in_room', actor_id: a.actor, room_id: 'line' },
-				'access_ended'
-			),
-			{ seats: 0, watches: 0, pending: 1 }
-		);
+		assert.deepStrictEqual(h.rooms.withdraw_seats(a.actor, 'line'), { seats: 0, pending: 1 });
 		assert.strictEqual(refusal(h.rooms.admit_seat(join, {})), 'evicted');
 		unwrap(h.rooms.admit_watch(watch, null));
 		unwrap(h.rooms.admit_seat(elsewhere, {}));
@@ -889,7 +873,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		const h = new Harness();
 		const w = h.connect();
 		const pending = unwrap(h.rooms.reserve_watch(w.id, w.actor, 'line'));
-		assert.deepStrictEqual(h.rooms.evict({ kind: 'scope', scope: 'g1' }, 'evicted'), {
+		assert.deepStrictEqual(h.rooms.evict({ kind: 'scope', scope: 'g1' }, 'removed'), {
 			seats: 0,
 			watches: 0,
 			pending: 1
@@ -897,7 +881,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		assert.strictEqual(refusal(h.rooms.admit_watch(pending, 'g1')), 'evicted');
 		assert.isNull(h.rooms.occupancy('line'));
 		const other = unwrap(h.rooms.reserve_watch(w.id, w.actor, 'line'));
-		h.rooms.evict({ kind: 'scope', scope: 'g1' }, 'evicted');
+		h.rooms.evict({ kind: 'scope', scope: 'g1' }, 'removed');
 		unwrap(h.rooms.admit_watch(other, 'g2'));
 	});
 
@@ -908,7 +892,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 			h.rooms.reserve_seat({ connection_id: a.id, actor_id: a.actor, room_id: 'line' })
 		);
 		for (let i = 0; i <= MAX_POISONED_SCOPES; i++) {
-			h.rooms.evict({ kind: 'scope', scope: `s${i}` }, 'evicted');
+			h.rooms.evict({ kind: 'scope', scope: `s${i}` }, 'removed');
 		}
 		assert.strictEqual(refusal(h.rooms.admit_seat(pending, { scope: 'unrelated' })), 'evicted');
 	});
@@ -924,17 +908,17 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		await Promise.all([m, n, w].map(frames));
 
 		assert.deepStrictEqual(
-			h.rooms.evict({ kind: 'actor_in_scope', actor_id: m.actor, scope: 'g1' }, 'evicted'),
+			h.rooms.evict({ kind: 'actor_in_scope', actor_id: m.actor, scope: 'g1' }, 'removed'),
 			{ seats: 1, watches: 0, pending: 0 }
 		);
 		assert.deepStrictEqual(
 			(await frames(m)).map((f) => f.params),
-			[{ room_id: 'line', member_id: mm, reason: 'evicted', moved_to: null }]
+			[{ room_id: 'line', member_id: mm, reason: 'removed', moved_to: null }]
 		);
 		for (const c of [n, w]) {
 			assert.deepStrictEqual(
 				(await frames(c)).map((f) => f.params),
-				[{ room_id: 'line', seq: 3, member_id: mm, reason: 'evicted' }]
+				[{ room_id: 'line', seq: 3, member_id: mm }]
 			);
 		}
 		assert.deepStrictEqual(h.rooms.evict({ kind: 'room', room_id: 'line' }, 'room_closed'), {
@@ -975,7 +959,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		pending.withdraw();
 		pending.withdraw();
 		assert.strictEqual(refusal(h.rooms.admit_seat(pending)), 'evicted');
-		assert.deepStrictEqual(h.rooms.evict({ kind: 'actor', actor_id: a.actor }, 'evicted'), {
+		assert.deepStrictEqual(h.rooms.evict({ kind: 'actor', actor_id: a.actor }, 'removed'), {
 			seats: 0,
 			watches: 0,
 			pending: 0
@@ -1086,7 +1070,7 @@ describe('RoomRegistry publish', () => {
 			const stays = h.connect();
 			unwrap(h.join(stays, 'line'));
 
-			h.rooms.evict(target, 'evicted');
+			h.rooms.evict(target, 'removed');
 			await Promise.all([seated, watching, stays].map(frames));
 			const sent = h.rooms.publish('line', PUBLISHED, {});
 			assert.deepStrictEqual(await frames(seated), [], target.kind);
@@ -1273,11 +1257,12 @@ describe('RoomRegistry disconnect', () => {
 		);
 		await frames(stays);
 		await h.disconnect(goes);
-		assert.sameMembers(
-			(await frames(stays)).map(
-				(f) => `${f.params.member_id as string} ${f.params.reason as string}`
-			),
-			[`${m1} disconnected`, `${second} disconnected`]
+		assert.sameDeepMembers(
+			(await frames(stays)).map((f) => f.params),
+			[
+				{ room_id: 'line', seq: 4, member_id: m1 },
+				{ room_id: 'line', seq: 5, member_id: second }
+			]
 		);
 		assert.isNull(h.rooms.occupancy('watched'));
 		assert.strictEqual(refusal(h.rooms.admit_seat(in_flight)), 'connection_closed');
@@ -1363,7 +1348,7 @@ describe('RoomRegistry disconnect', () => {
 		assert.strictEqual(h.rooms.occupancy('line')?.members.length, 1);
 		assert.deepStrictEqual(
 			(await frames(sender)).map((f) => f.params),
-			[{ room_id: 'line', seq: 3 + sent, member_id: slow_seat, reason: 'disconnected' }]
+			[{ room_id: 'line', seq: 3 + sent, member_id: slow_seat }]
 		);
 	});
 

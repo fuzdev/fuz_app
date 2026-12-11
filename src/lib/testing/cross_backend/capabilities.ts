@@ -264,8 +264,9 @@ export interface BackendCapabilities {
 	 * answering the test ICE env (`test_room_ice.ts`, the twin of the stub's
 	 * `TEST_ROOM_ICE_*`) through `create_ice_join_extra`. Gates
 	 * `describe_rooms_ws_cross_tests`. A backend declaring it also mounts
-	 * `_testing_room_evict` and `_testing_room_publish`, which the eviction and
-	 * publish cases drive, and declares them in `testing_backdoors`, as
+	 * `_testing_room_evict`, `_testing_room_withdraw`, and
+	 * `_testing_room_publish`, which the eviction, withdrawal, and publish
+	 * cases drive, and declares them in `testing_backdoors`, as
 	 * `describe_spine_cross_suites` requires. Like `cell_gated_create`,
 	 * the authorizer is a test policy, so `true` only on the reference spine
 	 * binaries (the TS spine binary + the Rust `testing_spine_stub`) and on a

@@ -41,9 +41,12 @@
  * ## Seats lost, and reconnects
  *
  * `room_seat_lost` ends a seat the server took: `moved` (a newer join of the
- * same actor took over, `moved_to` naming its room), `evicted`,
- * `access_ended`, or `room_closed`. None is rejoined. A socket that closes loses every seat and
- * watch with it, and the client tells them apart: a seat lost to the
+ * same actor took over, `moved_to` naming its room), `removed`,
+ * `access_ended`, or `room_closed` (an eviction), or `withdrawn` (the server
+ * took back a seat the actor chose to hold, as when it hides). None is
+ * rejoined. Only the connection that lost the seat hears why; the room's
+ * other members hear `room_member_left`, which says who left and never
+ * why. A socket that closes loses every seat and watch with it, and the client tells them apart: a seat lost to the
  * disconnect is rejoined on the next connection, naming the seat it held
  * (`rejoin_of`), and a refusal as `room_seat_moved` — the actor took a seat
  * elsewhere meanwhile — ends it as moved, so two tabs never trade a seat back
@@ -118,17 +121,16 @@ import {
 	room_unwatch_action_spec,
 	room_watch_action_spec,
 	type MemberId,
-	type RoomEvictReason,
 	type RoomId,
 	type RoomIdInput,
 	type RoomWatchInput,
 	type RoomJoinInput,
-	type RoomLeftReason,
 	type RoomMember,
 	type RoomSeatLostReason,
 	type RoomSendInput,
 	type RoomStateSetInput,
-	type RoomTopology
+	type RoomTopology,
+	type RoomWatchEndedReason
 } from './room_action_specs.ts';
 
 // -- The verbs ------------------------------------------------------------------
@@ -250,8 +252,11 @@ export interface RoomSeatEnded {
 
 /**
  * Why a seat ended, as `RoomListener.unseated` hears it: the caller left, the
- * socket closed (`disconnected`, rejoined on the next connection), the server
- * ended it (`RoomSeatLostReason`), or the client was disposed (`closed`).
+ * socket closed (`disconnected`, rejoined on the next connection), the client
+ * was disposed (`closed`), or the server ended it (`RoomSeatLostReason`:
+ * `moved`; `removed`, `access_ended`, or `room_closed`, an eviction; or
+ * `withdrawn`, a seat the actor chose taken back, as when it hides, which is
+ * nothing to warn about). Only `disconnected` is rejoined.
  */
 export type RoomUnseatedReason = 'left' | 'disconnected' | 'closed' | RoomSeatLostReason;
 
@@ -275,7 +280,8 @@ export interface RoomListener {
 	/** The seat ended. */
 	unseated?: (seat: RoomSeat, reason: RoomUnseatedReason) => void;
 	member_joined?: (member: RoomMember) => void;
-	member_left?: (member_id: MemberId, reason: RoomLeftReason) => void;
+	/** A member's seat ended; the room is never told why. */
+	member_left?: (member_id: MemberId) => void;
 	member_state?: (member: RoomMember) => void;
 	message?: (message: RoomMessageParams) => void;
 }
@@ -393,7 +399,7 @@ export class RoomState {
 	/** Why the server last ended the seat; cleared by the next `join`. */
 	ended: RoomSeatEnded | null = $state.raw(null);
 	/** Why the server last ended the watch; cleared by the next `watch`. */
-	watch_ended: RoomEvictReason | null = $state.raw(null);
+	watch_ended: RoomWatchEndedReason | null = $state.raw(null);
 	/** The last refusal of a join, watch, or state set in this room; `null` once one succeeds, and cleared by the next `join`. */
 	error: JsonrpcErrorObject | null = $state.raw(null);
 	/** The member state the caller wants, sent with the join and with every change while seated. */
@@ -694,9 +700,9 @@ export class RoomState {
 				break;
 			}
 			case 'room_member_left': {
-				const { member_id, reason } = event.params;
+				const { member_id } = event.params;
 				this.members = this.members.filter((m) => m.member_id !== member_id);
-				this.#emit('member_left', member_id, reason);
+				this.#emit('member_left', member_id);
 				break;
 			}
 			case 'room_member_state': {

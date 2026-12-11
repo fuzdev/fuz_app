@@ -265,8 +265,9 @@ Rules a handler author would miss:
   open, and the dispatcher opens one only for a `side_effects: true` action
   (`auth/CLAUDE.md` §Audit emitter).
 - **Post-commit work goes on `ctx.post_commit_effects`** (`emit_after_commit`,
-  `queue_connection_close`, `queue_room_evict`); the queue is discarded when
-  the action rolls back, but for the revocations (closes and room evictions,
+  `queue_connection_close`, `queue_room_evict`, `queue_room_withdraw`); the
+  queue is discarded when the action rolls back, but for the revocations
+  (closes and room evictions and withdrawals,
   `emit_revocation`) when the commit step itself fails. The eager and
   deferred queues have one home: `http/CLAUDE.md` §Pending Effects.
 - **Authorization refusals fold to JSON-RPC.** The auth domain's
@@ -617,13 +618,22 @@ module doc holds the detail; the shape:
   `admit_watches`) is all or none against the per-connection watch bound, a
   watch evicted in flight left out and answered `null`.
 - **Eviction** — `evict(target, reason)` by actor, actor in scope, actor in
-  room, room or scope, with a reason (`evicted`: removed from the group the
-  room belongs to; `access_ended`: still in the group, out of this one room;
-  `room_closed`), called after the consumer's authority change commits, queued with
-  `queue_room_evict` (`actions/room_actions.ts`), a revocation
-  (`emit_revocation`) that also runs when the commit step fails, since that
-  commit may have landed; evicting for one that didn't only sends the members
-  back to rejoin.
+  room, room or scope, with a reason (`RoomEvictReason`: `removed` from the
+  group the room belongs to; `access_ended`: still in the group, out of this
+  one room; `room_closed`), called after the consumer's authority change
+  commits, queued with `queue_room_evict` (`actions/room_actions.ts`), a
+  revocation (`emit_revocation`) that also runs when the commit step fails,
+  since that commit may have landed; evicting for one that didn't only sends
+  the members back to rejoin. `withdraw_seats(actor_id, room_id)` is the
+  narrower call for a seat the actor chose (appearing online, say): its
+  seats in one room and its joins in flight there end, its watches stay,
+  queued with `queue_room_withdraw` the same way.
+- **Who hears why** — `room_member_left` tells the room who left, never why
+  (no reason, whatever the departure). Why goes only to the connection that
+  lost it: `room_seat_lost` (`RoomSeatLostReason`: `moved` with `moved_to`,
+  an eviction's `removed`, `access_ended`, or `room_closed`, or `withdrawn`)
+  and `room_watch_ended` (`RoomWatchEndedReason`: an eviction's). A leave,
+  unwatch, or disconnect tells its own connection nothing.
 - **Publish** — `publish(room_id, method, params)` sends the server's own
   notification to every connection in the room, seats' and watchers' once,
   with no `seq`, in one step with `evict`; answers how many connections took
@@ -661,7 +671,8 @@ module doc holds the detail; the shape:
   want, and one runner per room sends the requests that close the gap, one at
   a time, straight over the socket (`create_room_rpc`), never through the RPC
   client's transports, whose HTTP fallback mounts no room verb. It follows the
-  socket's connection, rejoins a seat lost to a reconnect, replays buffered
+  socket's connection, rejoins a seat lost to a reconnect (and no other: a
+  seat the server ended, `withdrawn` included, stays ended), replays buffered
   events past each answer's `seq`, and hears notifications through the RPC
   client's `'receive'` handlers. `RtcMesh` (`rtc/`) follows a room through its
   listener.

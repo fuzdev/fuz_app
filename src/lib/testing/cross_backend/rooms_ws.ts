@@ -25,19 +25,22 @@ import '../assert_dev_env.ts';
  * the displaced seat told `room_seat_lost` with `moved_to`) and the rejoin
  * tombstone (`room_seat_moved`); eviction through `_testing_room_evict`, which
  * ends seats and watches alike, an actor-in-room target that room's alone,
- * told `access_ended`, and an actor-seats-in-room target that room's seats
- * alone, its watch there kept and hearing the seat leave; a server publish
+ * told `access_ended`, and withdrawal through `_testing_room_withdraw`, that
+ * room's seats alone, told `withdrawn`, its watch there kept and hearing the
+ * seat leave; why a seat or watch ended told only to the connection that
+ * lost it, `room_member_left` carrying no reason, a move's `moved_to`
+ * included; a server publish
  * through `_testing_room_publish`, reaching each seat and watch once, or the
  * named actors' alone, and no one outside the room or evicted before it; a
- * closed socket's seat leaving as
- * `disconnected`; the per-connection limiter's `rate_limited`, charged by
+ * closed socket's seat leaving; the per-connection limiter's `rate_limited`, charged by
  * escaped bytes, with a watch and a leave still answered past the byte budget. Error messages
  * are not compared — codes and `data.reason` are the contract. The room verbs'
  * action-manifest entries (`transport: 'ws'`) are the manifest parity gate's.
  *
  * Gated on `capabilities.ws` and `capabilities.rooms`. A backend declaring
- * `rooms` declares `_testing_room_evict` and `_testing_room_publish` too,
- * which the eviction and publish cases drive and `describe_spine_cross_suites`
+ * `rooms` declares `_testing_room_evict`, `_testing_room_withdraw`, and
+ * `_testing_room_publish` too, which the eviction, withdrawal, and publish
+ * cases drive and `describe_spine_cross_suites`
  * requires. Cross-process only.
  *
  * @module
@@ -304,11 +307,11 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 				assert.deepStrictEqual(received(a, 'room_member_state', room_id), []);
 
 				assert.deepStrictEqual(await call(a, 'room_leave', { room_id }), { left: true });
+				// who left, never why
 				assert.deepStrictEqual(await heard(b, 'room_member_left'), {
 					room_id,
 					seq: 6,
-					member_id: member_a,
-					reason: 'left'
+					member_id: member_a
 				});
 				assert.deepStrictEqual(await call(a, 'room_leave', { room_id }), { left: false });
 			} finally {
@@ -603,12 +606,13 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 					reason: 'moved',
 					moved_to: second
 				});
-				assert.deepStrictEqual(await heard<{ reason: string }>(watcher, 'room_member_left'), {
+				// the room hears the seat leave, not that it moved, nor where
+				assert.deepStrictEqual(await heard(watcher, 'room_member_left'), {
 					room_id: first,
 					seq: 2,
-					member_id: m1,
-					reason: 'moved'
+					member_id: m1
 				});
+				assert.deepStrictEqual(received(watcher, 'room_seat_lost'), []);
 				// the moved seat is gone from its room
 				assert.deepStrictEqual(
 					await call<RoomOccupancy>(watcher, 'room_watch', { room_id: first }),
@@ -654,7 +658,7 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 			}
 		});
 
-		test_if(enabled, "a closed socket's seats leave as disconnected", async () => {
+		test_if(enabled, "a closed socket's seats leave, the room told no reason", async () => {
 			const fixture = await setup_test();
 			const stays = await open(await fixture.create_account());
 			const goes = await open(await fixture.create_account());
@@ -667,8 +671,7 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 				assert.deepStrictEqual(await heard(stays, 'room_member_left'), {
 					room_id,
 					seq: 3,
-					member_id,
-					reason: 'disconnected'
+					member_id
 				});
 			} finally {
 				await close_all([stays, goes]);
@@ -691,25 +694,25 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 				assert.deepStrictEqual(
 					await backdoor(fixture, '_testing_room_evict', {
 						target: { kind: 'scope', scope: 'g1' },
-						reason: 'evicted'
+						reason: 'removed'
 					}),
 					{ seats: 1, watches: 1, pending: 0 }
 				);
 				assert.deepStrictEqual(await heard(evictee, 'room_seat_lost'), {
 					room_id: scoped,
 					member_id,
-					reason: 'evicted',
+					reason: 'removed',
 					moved_to: null
 				});
 				assert.deepStrictEqual(await heard(watcher, 'room_watch_ended'), {
 					room_id: scoped,
-					reason: 'evicted'
+					reason: 'removed'
 				});
 				assert.deepStrictEqual(await call(watcher, 'room_unwatch', { room_id: scoped }), {
 					unwatched: false
 				});
 
-				// an actor within a scope: the others hear it leave as evicted
+				// an actor within a scope: the others hear it leave, and not why
 				const shared = room('scoped:g2:');
 				await call(watcher, 'room_watch', { room_id: shared });
 				const evicted_member = (await join(evictee, { room_id: shared })).member_id;
@@ -717,15 +720,23 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 				assert.deepStrictEqual(
 					await backdoor(fixture, '_testing_room_evict', {
 						target: { kind: 'actor_in_scope', actor_id: evictee_account.actor.id, scope: 'g2' },
-						reason: 'evicted'
+						reason: 'removed'
 					}),
 					{ seats: 1, watches: 0, pending: 0 }
 				);
 				for (const ws of [stayer, watcher]) {
 					assert.deepStrictEqual(
 						await heard<{ room_id: string }>(ws, 'room_member_left', (p) => p.room_id === shared),
-						{ room_id: shared, seq: 3, member_id: evicted_member, reason: 'evicted' }
+						{ room_id: shared, seq: 3, member_id: evicted_member }
 					);
+				}
+				// only the evicted connection hears why
+				assert.deepStrictEqual(
+					await heard<{ room_id: string }>(evictee, 'room_seat_lost', (p) => p.room_id === shared),
+					{ room_id: shared, member_id: evicted_member, reason: 'removed', moved_to: null }
+				);
+				for (const ws of [stayer, watcher]) {
+					assert.deepStrictEqual(received(ws, 'room_seat_lost', shared), []);
 				}
 				// the evicted seat sends nothing more
 				assert_refusal(
@@ -793,28 +804,26 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 						'room_member_left',
 						(p) => p.room_id === in_room
 					),
-					{ room_id: in_room, seq: 3, member_id: in_room_member, reason: 'access_ended' }
+					{ room_id: in_room, seq: 3, member_id: in_room_member }
 				);
+				assert.deepStrictEqual(received(stayer, 'room_seat_lost', in_room), []);
 				assert.deepStrictEqual(await call(evictee, 'room_unwatch', { room_id: kept }), {
 					unwatched: true
 				});
 
-				// an actor's seats within a room end there, and its watch of the
-				// room stays, hearing its own seat leave
+				// a withdrawal ends an actor's seats within a room, told
+				// `withdrawn`, and its watch of the room stays, hearing its own seat
+				// leave as the room does, with no reason
 				const seats_only = room('open:');
 				const seats_only_member = (await join(evictee, { room_id: seats_only })).member_id;
 				await call(evictee, 'room_watch', { room_id: seats_only });
 				await join(stayer, { room_id: seats_only });
 				assert.deepStrictEqual(
-					await backdoor(fixture, '_testing_room_evict', {
-						target: {
-							kind: 'actor_seats_in_room',
-							actor_id: evictee_account.actor.id,
-							room_id: seats_only
-						},
-						reason: 'access_ended'
+					await backdoor(fixture, '_testing_room_withdraw', {
+						actor_id: evictee_account.actor.id,
+						room_id: seats_only
 					}),
-					{ seats: 1, watches: 0, pending: 0 }
+					{ seats: 1, pending: 0 }
 				);
 				assert.deepStrictEqual(
 					await heard<{ room_id: string }>(
@@ -825,7 +834,7 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 					{
 						room_id: seats_only,
 						member_id: seats_only_member,
-						reason: 'access_ended',
+						reason: 'withdrawn',
 						moved_to: null
 					}
 				);
@@ -836,10 +845,11 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 							'room_member_left',
 							(p) => p.room_id === seats_only
 						),
-						{ room_id: seats_only, seq: 3, member_id: seats_only_member, reason: 'access_ended' }
+						{ room_id: seats_only, seq: 3, member_id: seats_only_member }
 					);
 				}
 				assert.deepStrictEqual(received(evictee, 'room_watch_ended', seats_only), []);
+				assert.deepStrictEqual(received(stayer, 'room_seat_lost', seats_only), []);
 				assert.deepStrictEqual(await call(evictee, 'room_unwatch', { room_id: seats_only }), {
 					unwatched: true
 				});
@@ -850,14 +860,14 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 				assert.deepStrictEqual(
 					await backdoor(fixture, '_testing_room_evict', {
 						target: { kind: 'actor', actor_id: stayer_account.actor.id },
-						reason: 'evicted'
+						reason: 'removed'
 					}),
 					{ seats: 1, watches: 0, pending: 0 }
 				);
 				assert.deepStrictEqual(
 					await backdoor(fixture, '_testing_room_evict', {
 						target: { kind: 'actor', actor_id: stayer_account.actor.id },
-						reason: 'evicted'
+						reason: 'removed'
 					}),
 					{ seats: 0, watches: 0, pending: 0 }
 				);
@@ -936,7 +946,7 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 					assert.deepStrictEqual(
 						await backdoor(fixture, '_testing_room_evict', {
 							target: { kind: 'actor', actor_id: watcher_account.actor.id },
-							reason: 'evicted'
+							reason: 'removed'
 						}),
 						{ seats: 0, watches: 1, pending: 0 }
 					);

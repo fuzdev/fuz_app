@@ -260,8 +260,7 @@ describe('RtcMesh.set_track in an $effect', () => {
 		ctx.client.receive('room_member_left', {
 			room_id: ROOM,
 			seq: 4,
-			member_id: other.member_id,
-			reason: 'left'
+			member_id: other.member_id
 		});
 		await settle();
 		assert.strictEqual(mesh.peers.size, 1);

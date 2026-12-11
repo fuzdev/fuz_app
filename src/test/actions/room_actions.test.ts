@@ -27,6 +27,7 @@ import {
 	type RoomWatchAuthorize,
 	type RoomWatchAuthorizeInput,
 	queue_room_evict,
+	queue_room_withdraw,
 	watch_rooms
 } from '#lib/actions/room_actions.ts';
 import {
@@ -277,7 +278,7 @@ describe('the room verbs around the authorizer', () => {
 		await assert_thrown(joined, JSONRPC_ERROR_CODES.request_cancelled);
 		assert.isNull(registry.occupancy('line'));
 		// the join in flight is gone: an eviction reaches nothing
-		assert.strictEqual(registry.evict({ kind: 'room', room_id: 'line' }, 'evicted').pending, 0);
+		assert.strictEqual(registry.evict({ kind: 'room', room_id: 'line' }, 'removed').pending, 0);
 	});
 
 	test('a join_extra answering nothing puts extra: null on the wire', async () => {
@@ -384,7 +385,7 @@ describe('the room verbs around the authorizer', () => {
 		} catch (error) {
 			assert.match(String(error), /query failed/);
 		}
-		assert.strictEqual(registry.evict({ kind: 'room', room_id: 'line' }, 'evicted').pending, 0);
+		assert.strictEqual(registry.evict({ kind: 'room', room_id: 'line' }, 'removed').pending, 0);
 	});
 
 	test('a leave supersedes a join held in the authorizer', async () => {
@@ -415,7 +416,7 @@ describe('the room verbs around the authorizer', () => {
 			actor
 		);
 		await settle();
-		assert.strictEqual(registry.evict({ kind: 'actor', actor_id: actor }, 'evicted').pending, 1);
+		assert.strictEqual(registry.evict({ kind: 'actor', actor_id: actor }, 'removed').pending, 1);
 		held.shift()!.release({ allow: true });
 		await assert_thrown(joined, JSONRPC_ERROR_CODES.not_found, 'room_not_found');
 	});
@@ -556,7 +557,7 @@ describe('watch_rooms', () => {
 		batch.hold();
 		const watching = watch(['ok:g1:x', 'ok:g2:y']);
 		await settle();
-		assert.strictEqual(registry.evict({ kind: 'scope', scope: 'g1' }, 'evicted').pending, 2);
+		assert.strictEqual(registry.evict({ kind: 'scope', scope: 'g1' }, 'removed').pending, 2);
 		batch.release();
 		assert.deepStrictEqual(rooms_of(await watching), [null, 'ok:g2:y']);
 		assert.isNull(registry.occupancy('ok:g1:x'));
@@ -577,7 +578,7 @@ describe('watch_rooms', () => {
 			assert.strictEqual(error.code, JSONRPC_ERROR_CODES.request_cancelled);
 		}
 		assert.isNull(registry.occupancy('ok:g2:y'));
-		assert.strictEqual(registry.evict({ kind: 'scope', scope: 'g2' }, 'evicted').pending, 0);
+		assert.strictEqual(registry.evict({ kind: 'scope', scope: 'g2' }, 'removed').pending, 0);
 	});
 
 	test('a verdict count other than the batch is an internal error', async () => {
@@ -613,7 +614,7 @@ describe('watch_rooms', () => {
 		assert.strictEqual(logged.length, 1);
 		assert.include(String(logged[0]![0]), '[test_watch_rooms]');
 		assert.deepStrictEqual(logged[0]![1], { rooms: 2, verdicts: 1 });
-		assert.strictEqual(registry.evict({ kind: 'room', room_id: 'a' }, 'evicted').pending, 0);
+		assert.strictEqual(registry.evict({ kind: 'room', room_id: 'a' }, 'removed').pending, 0);
 	});
 
 	test('off a socket it answers method_not_found', async () => {
@@ -681,8 +682,8 @@ describe('admit_credential_types', () => {
 	});
 });
 
-describe('queue_room_evict', () => {
-	/** A registry with one member seated in `line`, and a check that it still is. */
+describe('queue_room_evict and queue_room_withdraw', () => {
+	/** A registry with one actor seated in `line`, and a check that it still is. */
 	const seated_registry = () => {
 		const connections = new ConnectionRegistry({ log: null });
 		const registry = new RoomRegistry(connections);
@@ -691,34 +692,26 @@ describe('queue_room_evict', () => {
 			create_test_identity({ account_id: create_uuid() }),
 			new AbortController()
 		);
+		const actor_id = create_uuid();
 		const seat = () => {
-			const pending = registry.reserve_seat({
-				connection_id: id,
-				actor_id: create_uuid(),
-				room_id: 'line'
-			});
+			const pending = registry.reserve_seat({ connection_id: id, actor_id, room_id: 'line' });
 			assert.ok(pending.ok);
 			assert.ok(registry.admit_seat(pending.value).ok);
 		};
 		seat();
 		const seated = () => (registry.occupancy('line')?.members.length ?? 0) > 0;
-		return { registry, seat, seated };
+		return { registry, actor_id, connection_id: id, seat, seated };
 	};
 
-	/** Dispatch a handler that queues the eviction then ends as `outcome`, and flush what stays queued. */
+	/** Dispatch a handler that runs `queue` then ends as `outcome`, and flush what stays queued. */
 	const dispatch = async (
-		registry: RoomRegistry,
+		queue: (ctx: { post_commit_effects: Array<() => void | Promise<void>> }) => void,
 		outcome: 'commit' | 'commit_failed' | 'throw'
 	): Promise<void> => {
 		const post_commit_effects: Array<() => void | Promise<void>> = [];
 		try {
 			await dispatch_with_post_commit_rollback(post_commit_effects, () => {
-				queue_room_evict(
-					{ post_commit_effects },
-					registry,
-					{ kind: 'room', room_id: 'line' },
-					'room_closed'
-				);
+				queue({ post_commit_effects });
 				if (outcome === 'commit_failed') {
 					throw new TransactionCommitError({ cause: new Error('connection lost') });
 				}
@@ -732,12 +725,31 @@ describe('queue_room_evict', () => {
 
 	test('a commit and a failed commit step evict; a handler throw does not', async () => {
 		const { registry, seat, seated } = seated_registry();
-		await dispatch(registry, 'throw');
+		const queue = (ctx: { post_commit_effects: Array<() => void | Promise<void>> }) =>
+			queue_room_evict(ctx, registry, { kind: 'room', room_id: 'line' }, 'room_closed');
+		await dispatch(queue, 'throw');
 		assert.isTrue(seated(), 'a rollback evicts no one');
-		await dispatch(registry, 'commit_failed');
+		await dispatch(queue, 'commit_failed');
 		assert.isFalse(seated(), 'a failed commit step evicts');
 		seat();
-		await dispatch(registry, 'commit');
+		await dispatch(queue, 'commit');
 		assert.isFalse(seated(), 'a commit evicts');
+	});
+
+	test('a commit and a failed commit step withdraw, keeping the watch; a handler throw does not', async () => {
+		const { registry, actor_id, connection_id, seat, seated } = seated_registry();
+		const watch = registry.reserve_watch(connection_id, actor_id, 'line');
+		assert.ok(watch.ok);
+		assert.ok(registry.admit_watch(watch.value).ok);
+		const queue = (ctx: { post_commit_effects: Array<() => void | Promise<void>> }) =>
+			queue_room_withdraw(ctx, registry, actor_id, 'line');
+		await dispatch(queue, 'throw');
+		assert.isTrue(seated(), 'a rollback withdraws nothing');
+		await dispatch(queue, 'commit_failed');
+		assert.isFalse(seated(), 'a failed commit step withdraws');
+		seat();
+		await dispatch(queue, 'commit');
+		assert.isFalse(seated(), 'a commit withdraws');
+		assert.isNotNull(registry.occupancy('line'), 'the watch stays, so the room does');
 	});
 });

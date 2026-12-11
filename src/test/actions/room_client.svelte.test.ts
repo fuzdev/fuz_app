@@ -45,7 +45,7 @@ const setup = () => {
 		seated: (seat) => heard.push(`seated ${seat.member_id}`),
 		unseated: (_seat, reason) => heard.push(`unseated ${reason}`),
 		member_joined: (m) => heard.push(`joined ${m.member_id}`),
-		member_left: (id, reason) => heard.push(`left ${id} ${reason}`),
+		member_left: (id) => heard.push(`left ${id}`),
 		member_state: (m) => heard.push(`state ${m.member_id} ${m.state}`),
 		message: (m) => heard.push(`message ${m.payload}`)
 	};
@@ -65,12 +65,7 @@ const join = async (ctx: ReturnType<typeof setup>, seq = 5, others = [member()])
 };
 
 const joined_params = (seq: number, m = member()) => ({ room_id: ROOM, seq, member: m });
-const left_params = (seq: number, member_id: MemberId) => ({
-	room_id: ROOM,
-	seq,
-	member_id,
-	reason: 'left'
-});
+const left_params = (seq: number, member_id: MemberId) => ({ room_id: ROOM, seq, member_id });
 const message_params = (seq: number, from: MemberId, to: MemberId | null, payload: string) => ({
 	room_id: ROOM,
 	seq,
@@ -169,6 +164,7 @@ describe('seq', () => {
 
 		ctx.client.receive('room_member_left', left_params(6, others[0]!.member_id));
 		assert.isFalse(ctx.room.members.some((m) => m.member_id === others[0]!.member_id));
+		assert.strictEqual(ctx.heard.at(-1), `left ${others[0]!.member_id}`);
 		// the same seq again is a duplicate
 		const fresh = member();
 		ctx.client.receive('room_member_joined', joined_params(6, fresh));
@@ -399,10 +395,10 @@ describe('RoomState.watch', () => {
 		await settle();
 		ctx.take('room_watch').resolve(occupancy(ROOM, 2, [member()]));
 		await settle();
-		ctx.client.receive('room_watch_ended', { room_id: ROOM, reason: 'evicted' });
+		ctx.client.receive('room_watch_ended', { room_id: ROOM, reason: 'removed' });
 		assert.isFalse(ctx.room.watching);
 		assert.isFalse(ctx.room.want_watch);
-		assert.strictEqual(ctx.room.watch_ended, 'evicted');
+		assert.strictEqual(ctx.room.watch_ended, 'removed');
 		assert.deepEqual(ctx.room.members, []);
 		ctx.set_connection({});
 		ctx.client.sync_connection();

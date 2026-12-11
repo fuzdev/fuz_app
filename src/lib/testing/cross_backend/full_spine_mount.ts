@@ -20,8 +20,9 @@ import '../assert_dev_env.ts';
  * - the `_testing_credential_read` probe the credential conformance table drives,
  * - the `_testing_shorten_credential_expiry` seam the credential-deadline
  *   suite drives,
- * - the `_testing_room_evict` and `_testing_room_publish` seams the rooms
- *   suite drives, over the room registry the WebSocket-only room verbs run on,
+ * - the `_testing_room_evict`, `_testing_room_withdraw`, and
+ *   `_testing_room_publish` seams the rooms suite drives, over the room
+ *   registry the WebSocket-only room verbs run on,
  * - the `_testing_action_manifest` backdoor, appended last (it dumps the live
  *   method set for the cross-impl manifest-parity gate, so it must enumerate
  *   every method above it — and the room verbs, as `transport: 'ws'`).
@@ -73,6 +74,7 @@ import {
 	create_testing_actions,
 	create_testing_room_evict_action,
 	create_testing_room_publish_action,
+	create_testing_room_withdraw_action,
 	create_testing_shorten_credential_expiry_action
 } from './testing_reset_actions.ts';
 import { test_room_authorize } from './test_room_authorize.ts';
@@ -116,7 +118,7 @@ const create_reset_spine_domain_state =
  * default bounds. Twin of the Rust stub's `stub_room_registry`.
  *
  * @param connections - the connection registry the binary's WS endpoints share
- * @returns the registry its room verbs, `_testing_room_evict`, and `_testing_room_publish` run on
+ * @returns the registry its room verbs and room backdoors (`_testing_room_evict`, `_testing_room_withdraw`, `_testing_room_publish`) run on
  */
 export const create_spine_room_registry = (connections: ConnectionRegistry): RoomRegistry =>
 	new RoomRegistry(connections, { exclusive: true });
@@ -132,8 +134,8 @@ export interface FullSpineMountOptions {
 	 */
 	readonly daemon_token_state: DaemonTokenState;
 	/**
-	 * The room registry the room verbs, `_testing_room_evict`, and
-	 * `_testing_room_publish` run on — built
+	 * The room registry the room verbs, `_testing_room_evict`,
+	 * `_testing_room_withdraw`, and `_testing_room_publish` run on — built
 	 * by `create_spine_room_registry` over the SAME `ConnectionRegistry` the WS
 	 * endpoints register connections against (a room registry over another
 	 * names no socket, and refuses every join). Omitted for enumeration: a
@@ -243,9 +245,10 @@ const build_full_spine_actions = (
 		// the credential-deadline suite's shorten-only seam — kept out of
 		// `create_testing_actions` for the same reason
 		create_testing_shorten_credential_expiry_action(),
-		// the rooms suite's eviction and publish seams, over the registry the room
-		// verbs run on
+		// the rooms suite's eviction, withdrawal, and publish seams, over the
+		// registry the room verbs run on
 		create_testing_room_evict_action(room_registry),
+		create_testing_room_withdraw_action(room_registry),
 		create_testing_room_publish_action(room_registry),
 		// `peer/ping` is mounted on the HTTP RPC endpoint too (not just WS) so an
 		// HTTP invocation reaches the handler and refuses with `peer_no_transport`

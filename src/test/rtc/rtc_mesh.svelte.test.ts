@@ -83,7 +83,7 @@ class FakeRoom implements RtcMeshRoom {
 
 	member_left(member_id: MemberId): void {
 		this.members = this.members.filter((m) => m.member_id !== member_id);
-		for (const l of this.#listeners) l.member_left?.(member_id, 'left');
+		for (const l of this.#listeners) l.member_left?.(member_id);
 	}
 
 	message(

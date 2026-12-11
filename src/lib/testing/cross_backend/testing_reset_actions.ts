@@ -510,7 +510,6 @@ export const TestingRoomEvictTarget = variant('kind', [
 	object({ kind: literal('actor'), actor_id: Uuid }),
 	object({ kind: literal('actor_in_scope'), actor_id: Uuid, scope: string }),
 	object({ kind: literal('actor_in_room'), actor_id: Uuid, room_id: RoomId }),
-	object({ kind: literal('actor_seats_in_room'), actor_id: Uuid, room_id: RoomId }),
 	object({ kind: literal('room'), room_id: RoomId }),
 	object({ kind: literal('scope'), scope: string })
 ]);
@@ -557,6 +556,48 @@ export const testing_room_evict_action_spec = {
 export const create_testing_room_evict_action = (registry: RoomRegistry): RpcAction =>
 	rpc_action(testing_room_evict_action_spec, ({ target, reason }) =>
 		registry.evict(target, reason)
+	);
+
+/**
+ * `_testing_room_withdraw` — call the backend's room registry's
+ * `withdraw_seats`, as a consumer does when an actor takes back a seat it
+ * chose, so the cross suites pin withdrawal (the seats end, told `withdrawn`;
+ * the watches stay) on both spines without a consumer's domain to drive it.
+ * The answer is the registry's `RoomWithdrawn` count: the seats it removed
+ * and the joins in flight it refused.
+ *
+ * Without side effects, like the room verbs: the registry is memory, so no
+ * transaction opens. `auth` gates on the daemon-token credential, matching
+ * `_testing_reset`. The Rust mirror is
+ * `fuz_testing::create_testing_room_withdraw_action_spec`.
+ */
+export const testing_room_withdraw_action_spec = {
+	method: '_testing_room_withdraw',
+	kind: 'request_response',
+	initiator: 'frontend',
+	auth: TESTING_ACTION_AUTH,
+	side_effects: false,
+	input: object({ actor_id: Uuid, room_id: RoomId }),
+	output: object({
+		seats: pipe(number, safe_integer, min_value(0)),
+		pending: pipe(number, safe_integer, min_value(0))
+	}),
+	async: true,
+	description:
+		"Test-binary only — withdraw an actor's seats in one room of the backend's room " +
+		'registry, keeping its watches, as a consumer does when the actor takes back its seat.'
+} as const satisfies RequestResponseActionSpec;
+
+/**
+ * Build the `_testing_room_withdraw` action over the registry the backend's
+ * room verbs run on (see the spec doc). Not bundled by
+ * `create_testing_actions`, for `_testing_room_evict`'s reason.
+ *
+ * @param registry - the backend's room registry
+ */
+export const create_testing_room_withdraw_action = (registry: RoomRegistry): RpcAction =>
+	rpc_action(testing_room_withdraw_action_spec, ({ actor_id, room_id }) =>
+		registry.withdraw_seats(actor_id, room_id)
 	);
 
 /**

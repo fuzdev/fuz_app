@@ -95,8 +95,9 @@ import '../assert_dev_env.ts';
  * `_testing_db_invariants` (the per-test invariant check) unless
  * `setup.exclude_db_invariants` turns the check off with `all`,
  * `_testing_put_fact` when it declares `fact_serving`, and
- * `ROOM_TESTING_BACKDOOR_METHODS` (`_testing_room_evict` and
- * `_testing_room_publish`) when it declares `rooms`; the call throws otherwise.
+ * `ROOM_TESTING_BACKDOOR_METHODS` (`_testing_room_evict`,
+ * `_testing_room_withdraw`, and `_testing_room_publish`) when it declares
+ * `rooms`; the call throws otherwise.
  * A suite every case of which drives another backdoor
  * (`credential_conformance`, `credential_deadline`, `origin_conformance`,
  * `ws_outbound_overflow`) skips itself on a backend not declaring it, shown
@@ -1800,7 +1801,7 @@ const validate_spine_cross_suites_options = (
 			declared,
 			ROOM_TESTING_BACKDOOR_METHODS,
 			'capabilities.rooms',
-			'the rooms suite evicts and publishes through ROOM_TESTING_BACKDOOR_METHODS'
+			'the rooms suite evicts, withdraws, and publishes through ROOM_TESTING_BACKDOOR_METHODS'
 		);
 	}
 };

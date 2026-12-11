@@ -120,8 +120,8 @@
  * connection's socket signal (`ConnectionRegistry.socket_signal` — the signal
  * every close path aborts), and the connection keeps it for its life, however
  * many joins and leaves it makes. When the signal aborts, the registry
- * releases every seat (`room_member_left` with reason `disconnected`), watch,
- * and join in flight the connection holds — on the next microtask, as the Rust
+ * releases every seat (the room hears `room_member_left`), watch, and join in
+ * flight the connection holds — on the next microtask, as the Rust
  * waiter runs as its own task, so a close made inside a fan-out (an overflow)
  * never re-enters the registry mid-step.
  *
@@ -134,15 +134,26 @@
  * room while another actor of the same account is seated there or holds the
  * watch, on that actor's own authority.
  *
- * One target is narrower: an actor's seats in one room (`actor_seats_in_room`)
- * ends those seats on every connection and refuses the actor's joins in flight
- * to the room, while its watches there, and its watches in flight, stay. It is
- * for a seat the actor holds by its own choice beside a watch held on the
- * consumer's authority (a member who stops appearing online in a group whose
- * room their tabs watch), so taking the choice back ends the seats and leaves
- * the room's stream. The seats hear `room_seat_lost` and the room
- * `room_member_left` with the caller's reason, as for any eviction; no watch
- * hears `room_watch_ended`.
+ * `withdraw_seats` is narrower, and no eviction: it ends an actor's seats in
+ * one room on every connection and refuses the actor's joins in flight to the
+ * room, while its watches there, and its watches in flight, stay. It is for a
+ * seat the actor holds by its own choice beside a watch held on the consumer's
+ * authority (a member who stops appearing online in a group whose room their
+ * tabs watch), so taking the choice back ends the seats and leaves the room's
+ * stream. It takes no reason: each seat hears `room_seat_lost` with reason
+ * `withdrawn`, which a client never rejoins on.
+ *
+ * ## Who hears why
+ *
+ * A departure tells the room who left and nothing more: `room_member_left`
+ * carries no reason, whether the member left, its socket closed, it moved to
+ * another room, or the consumer evicted or withdrew it. Why — a move and its
+ * `moved_to`, an eviction's reason, a withdrawal — goes only to the
+ * connection that lost the seat (`room_seat_lost`, `RoomSeatLostReason`) or
+ * the watch (`room_watch_ended`, `RoomWatchEndedReason`), so a room never
+ * learns of a member's moderation, its hiding, or a room it moved to. A
+ * member's own leave, unwatch, and disconnect tell its connection nothing: it
+ * asked, or it is gone.
  *
  * ## Publish
  *
@@ -206,7 +217,6 @@ import {
 	type MemberId,
 	type RoomEvictReason,
 	type RoomId,
-	type RoomLeftReason,
 	type RoomMember,
 	type RoomMemberJoinedParams,
 	type RoomMemberLeftParams,
@@ -216,7 +226,8 @@ import {
 	type RoomSeatLostParams,
 	type RoomSeatLostReason,
 	type RoomTopology,
-	type RoomWatchEndedParams
+	type RoomWatchEndedParams,
+	type RoomWatchEndedReason
 } from './room_action_specs.ts';
 import { utf8_length } from './transports.ts';
 
@@ -266,7 +277,7 @@ export type RoomScope = string;
  * A room operation's refusal — the twin of the Rust `RoomError`:
  *
  * - `connection_closed` — the connection is gone or closing, so nothing is seated on it
- * - `evicted` — an eviction reached the join or watch while it was in flight
+ * - `evicted` — an eviction (or, for a join, a withdrawal) reached the join or watch while it was in flight
  * - `join_superseded` — the connection left the room while its join was in flight
  * - `seat_moved` — the seat a rejoin names moved elsewhere since
  * - `full` — the room seats its maximum already
@@ -389,13 +400,6 @@ export type RoomEvictTarget =
 	| { readonly kind: 'actor_in_scope'; readonly actor_id: Uuid; readonly scope: RoomScope }
 	/** An actor's seats and watches in one room, whatever their scope. */
 	| { readonly kind: 'actor_in_room'; readonly actor_id: Uuid; readonly room_id: RoomId }
-	/**
-	 * An actor's seats in one room, whatever their scope, and its joins in
-	 * flight to it; its watches there stay. For a consumer that seats an actor
-	 * on a choice the actor can take back (appearing online, say) while the
-	 * same connections watch the room on an authority that stands.
-	 */
-	| { readonly kind: 'actor_seats_in_room'; readonly actor_id: Uuid; readonly room_id: RoomId }
 	/** Every seat and watch of a room. */
 	| { readonly kind: 'room'; readonly room_id: RoomId }
 	/** Every seat and watch admitted under a scope. */
@@ -410,10 +414,17 @@ export interface RoomEvicted {
 	/**
 	 * Joins and watches in flight it reached: refused outright by an actor,
 	 * actor-in-room, or room target (a join or watch in flight already names
-	 * its actor and room), and joins alone by an actor-seats-in-room target;
-	 * marked by a scope or actor-in-scope target (refused at admission only if
-	 * their verdict names the scope).
+	 * its actor and room); marked by a scope or actor-in-scope target (refused
+	 * at admission only if their verdict names the scope).
 	 */
+	pending: number;
+}
+
+/** What one `RoomRegistry.withdraw_seats` removed. */
+export interface RoomWithdrawn {
+	/** Seated members removed. */
+	seats: number;
+	/** Joins in flight it refused. */
 	pending: number;
 }
 
@@ -533,17 +544,19 @@ interface Tombstone {
 
 /**
  * Why seats and watchers leave a room, which decides what `#remove` tells:
- * the room hears `room_member_left` for each removed seat, with the
- * matching reason; a move also
- * tells each removed seat `room_seat_lost` (`moved_to` its new room), and an
- * eviction tells each removed seat `room_seat_lost` and each removed watcher
- * `room_watch_ended`. A leave and a disconnect tell the removed no more.
+ * the room hears `room_member_left` for each removed seat, with no reason
+ * (module doc, "Who hears why"); a move also tells each removed seat
+ * `room_seat_lost` (`moved_to` its new room), an eviction tells each removed
+ * seat `room_seat_lost` and each removed watcher `room_watch_ended`, and a
+ * withdrawal tells each removed seat `room_seat_lost`. A leave and a
+ * disconnect tell the removed no more.
  */
 type Departure =
 	| { kind: 'left' }
 	| { kind: 'disconnected' }
 	| { kind: 'moved'; to: RoomId }
-	| { kind: 'evicted'; reason: RoomEvictReason };
+	| { kind: 'evicted'; reason: RoomEvictReason }
+	| { kind: 'withdrawn' };
 
 /** `actor_id`'s seat in the room on `conn`, or `null`. */
 const conn_seat = (conn: ConnectionRooms, room_id: RoomId, actor_id: Uuid): MemberId | null =>
@@ -633,8 +646,6 @@ const target_matches = (
 		case 'actor_in_scope':
 			return actor_id === target.actor_id && scope === target.scope;
 		case 'actor_in_room':
-		// matches watches too: `evict` skips watches for this target
-		case 'actor_seats_in_room':
 			return actor_id === target.actor_id && room_id === target.room_id;
 		case 'room':
 			return room_id === target.room_id;
@@ -766,8 +777,8 @@ export class RoomRegistry {
 	 *
 	 * Moves the actor's own seat in the room on this connection, and on an
 	 * exclusive registry the actor's seat anywhere, to this one: each hears
-	 * `room_seat_lost` with reason `moved`, its room `room_member_left` with
-	 * reason `moved`. Then the room hears `room_member_joined`.
+	 * `room_seat_lost` with reason `moved`, its room `room_member_left`. Then
+	 * the room hears `room_member_joined`.
 	 *
 	 * @returns the seat and the room, or `state_too_large`; `evicted`,
 	 *   `join_superseded`, or `connection_closed` when the join was refused in
@@ -848,8 +859,8 @@ export class RoomRegistry {
 	}
 
 	/**
-	 * End `actor_id`'s seat in the room on the connection (`room_member_left`
-	 * with reason `left`), and refuse that actor's joins of the room still in
+	 * End `actor_id`'s seat in the room on the connection (the room hears
+	 * `room_member_left`), and refuse that actor's joins of the room still in
 	 * flight on it (`join_superseded`). Another actor's seat on the same
 	 * connection is untouched. Idempotent.
 	 *
@@ -1152,10 +1163,9 @@ export class RoomRegistry {
 
 	/**
 	 * Remove the seats and watches `target` names, and refuse its joins and
-	 * watches in flight (module doc, "Eviction"); an actor-seats-in-room target
-	 * names seats and joins alone. Each removed seat hears
-	 * `room_seat_lost`, its room `room_member_left`, each removed watch
-	 * `room_watch_ended`, all with `reason`.
+	 * watches in flight (module doc, "Eviction"). Each removed seat hears
+	 * `room_seat_lost` and each removed watch `room_watch_ended`, with
+	 * `reason`; the room hears `room_member_left`, with no reason.
 	 *
 	 * A join in flight has no scope until its verdict, so a scope target marks
 	 * it instead, and its admit refuses when its verdict's scope is that one; a
@@ -1177,16 +1187,6 @@ export class RoomRegistry {
 					if (pending.actor_id !== target.actor_id || pending.room_id !== target.room_id) continue;
 					pending.refused = 'evicted';
 					break;
-				case 'actor_seats_in_room':
-					if (
-						pending.actor_id !== target.actor_id ||
-						pending.room_id !== target.room_id ||
-						pending.kind.type !== 'seat'
-					) {
-						continue;
-					}
-					pending.refused = 'evicted';
-					break;
 				case 'room':
 					if (pending.room_id !== target.room_id) continue;
 					pending.refused = 'evicted';
@@ -1203,12 +1203,9 @@ export class RoomRegistry {
 		}
 
 		const room_ids: Array<RoomId> =
-			target.kind === 'room' ||
-			target.kind === 'actor_in_room' ||
-			target.kind === 'actor_seats_in_room'
+			target.kind === 'room' || target.kind === 'actor_in_room'
 				? [target.room_id]
 				: [...this.#rooms.keys()];
-		const ends_watches = target.kind !== 'actor_seats_in_room';
 		for (const room_id of room_ids) {
 			const room = this.#rooms.get(room_id);
 			if (!room) continue;
@@ -1216,10 +1213,7 @@ export class RoomRegistry {
 				.filter((seat) => target_matches(target, seat.actor_id, seat.scope, room_id))
 				.map((seat) => seat.member_id);
 			const watchers = room.watchers
-				.filter(
-					(watcher) =>
-						ends_watches && target_matches(target, watcher.actor_id, watcher.scope, room_id)
-				)
+				.filter((watcher) => target_matches(target, watcher.actor_id, watcher.scope, room_id))
 				.map((watcher) => watcher.connection_id);
 			if (seats.length === 0 && watchers.length === 0) continue;
 			evicted.seats += seats.length;
@@ -1227,6 +1221,44 @@ export class RoomRegistry {
 			this.#remove(room_id, seats, watchers, { kind: 'evicted', reason });
 		}
 		return evicted;
+	}
+
+	/**
+	 * End `actor_id`'s seats in `room_id` on every connection, whatever their
+	 * scope, and refuse its joins in flight to the room, keeping its watches
+	 * there and its watches in flight (module doc, "Eviction"). Each removed
+	 * seat hears `room_seat_lost` with reason `withdrawn`, the room
+	 * `room_member_left`.
+	 *
+	 * For a seat the actor holds by its own choice, which the consumer takes
+	 * back when the actor does (a member hiding from a roster), made after that
+	 * change commits, as an eviction is.
+	 *
+	 * @returns what it removed and refused
+	 */
+	withdraw_seats(actor_id: Uuid, room_id: RoomId): RoomWithdrawn {
+		const withdrawn: RoomWithdrawn = { seats: 0, pending: 0 };
+		for (const pending of this.#pending.values()) {
+			if (
+				pending.refused === null &&
+				pending.actor_id === actor_id &&
+				pending.room_id === room_id &&
+				pending.kind.type === 'seat'
+			) {
+				pending.refused = 'evicted';
+				withdrawn.pending++;
+			}
+		}
+		const room = this.#rooms.get(room_id);
+		if (!room) return withdrawn;
+		const seats = room.seats
+			.filter((seat) => seat.actor_id === actor_id)
+			.map((seat) => seat.member_id);
+		if (seats.length > 0) {
+			withdrawn.seats = seats.length;
+			this.#remove(room_id, seats, [], { kind: 'withdrawn' });
+		}
+		return withdrawn;
 	}
 
 	/**
@@ -1297,9 +1329,8 @@ export class RoomRegistry {
 	}
 
 	/**
-	 * Release everything a closed connection holds: its seats
-	 * (`room_member_left` with reason `disconnected`), watches, and joins and
-	 * watches in flight.
+	 * Release everything a closed connection holds: its seats (the room hears
+	 * `room_member_left`), watches, and joins and watches in flight.
 	 */
 	#release_connection(connection_id: Uuid): void {
 		const conn = this.#by_connection.get(connection_id);
@@ -1432,14 +1463,16 @@ export class RoomRegistry {
 		watchers: ReadonlyArray<Uuid>,
 		why: Departure
 	): Array<Seat> {
-		const left: RoomLeftReason = why.kind === 'evicted' ? why.reason : why.kind;
 		const seat_lost: { reason: RoomSeatLostReason; moved_to: RoomId | null } | null =
 			why.kind === 'moved'
 				? { reason: 'moved', moved_to: why.to }
 				: why.kind === 'evicted'
 					? { reason: why.reason, moved_to: null }
-					: null;
-		const watch_ended = why.kind === 'evicted' ? why.reason : null;
+					: why.kind === 'withdrawn'
+						? { reason: 'withdrawn', moved_to: null }
+						: null;
+		// an eviction's reasons are a subset of each wire enum's, by name
+		const watch_ended: RoomWatchEndedReason | null = why.kind === 'evicted' ? why.reason : null;
 		const room = this.#rooms.get(room_id);
 		if (!room) return [];
 		const removed_seats = room.seats.filter((seat) => seats.includes(seat.member_id));
@@ -1454,8 +1487,7 @@ export class RoomRegistry {
 			this.#send(recipients, room_member_left_action_spec.method, {
 				room_id,
 				seq,
-				member_id: seat.member_id,
-				reason: left
+				member_id: seat.member_id
 			} satisfies RoomMemberLeftParams);
 			if (seat_lost) {
 				this.#send(new Set([seat.connection_id]), room_seat_lost_action_spec.method, {

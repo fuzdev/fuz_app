@@ -43,7 +43,11 @@ export const TESTING_ACTION_AUTH = {
 
 // the room backdoors, the source of `ROOM_TESTING_BACKDOOR_METHODS` and
 // spread into `TESTING_BACKDOOR_METHODS`, so the two lists can't drift
-const room_testing_backdoor_methods = ['_testing_room_evict', '_testing_room_publish'] as const;
+const room_testing_backdoor_methods = [
+	'_testing_room_evict',
+	'_testing_room_withdraw',
+	'_testing_room_publish'
+] as const;
 
 /**
  * Every `_testing_*` backdoor the shipped cross suites know: the daemon-token

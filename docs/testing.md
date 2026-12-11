@@ -1100,7 +1100,8 @@ gets the refused-credential rows. The one call requires `_testing_reset` and
 `_testing_drain_effects`; `_testing_db_invariants` unless
 `setup: {exclude_db_invariants: {all: '…'}}` turns the invariant check off;
 `_testing_put_fact` with `fact_serving`; and `ROOM_TESTING_BACKDOOR_METHODS`
-(`_testing_room_evict`, `_testing_room_publish`) with `rooms`. A suite needing
+(`_testing_room_evict`, `_testing_room_withdraw`, `_testing_room_publish`) with
+`rooms`. A suite needing
 another backdoor (`credential_conformance`, `credential_deadline`,
 `origin_conformance`, `ws_outbound_overflow`) skips itself on a backend not
 declaring it, naming the backdoor. A config that declares the whole

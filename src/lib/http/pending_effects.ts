@@ -24,7 +24,8 @@
  * their handler in `dispatch_with_post_commit_rollback` (see its TSDoc below
  * for the full two-sided contract and the Rust-twin parity note). Effects run
  * iff the transaction committed; revocations — a revocation's connection
- * closes (`queue_connection_close`), a room eviction (`queue_room_evict`) —
+ * closes (`queue_connection_close`), a room eviction or withdrawal
+ * (`queue_room_evict`, `queue_room_withdraw`) —
  * also run when the commit step itself fails (`TransactionCommitError`),
  * since that commit may have landed. The eager
  * `pending_effects` queue is the deliberate opposite: its pool writes run
@@ -125,9 +126,9 @@ const revocations: WeakSet<() => void | Promise<void>> = new WeakSet();
  * over-fires only drops what reconnects or rejoins on authority still good,
  * read afresh.
  *
- * Its callers are `queue_connection_close` (a close) and `queue_room_evict`
- * (a room eviction); a revocation queued as a plain `emit_after_commit` thunk
- * is discarded with the rest when the commit fails. Never queue an
+ * Its callers are `queue_connection_close` (a close), `queue_room_evict` (a
+ * room eviction), and `queue_room_withdraw` (a room withdrawal); a
+ * revocation queued as a plain `emit_after_commit` thunk is discarded with the rest when the commit fails. Never queue an
  * announcement here: a broadcast must not tell of rows that may not exist.
  * `fn` is sync, so the flush runs it to the end. Twin of the Rust
  * `PostCommitEffects::push_revocation`.
@@ -160,7 +161,8 @@ export interface DispatchWithPostCommitRollbackOptions {
  * **Revocations survive a failed commit step.** When the throw is a
  * `TransactionCommitError` — the callback returned and the commit itself
  * failed, refused or unanswered — the revocations the dispatch queued
- * (`emit_revocation`, through `queue_connection_close` or `queue_room_evict`)
+ * (`emit_revocation`, through `queue_connection_close`, `queue_room_evict`, or
+ * `queue_room_withdraw`)
  * stay queued for the flush, and only they: every other effect is still
  * discarded. A handler throw, a refused statement, and a refused audit row
  * revoke nothing. So effects run iff committed, and revocations also run when

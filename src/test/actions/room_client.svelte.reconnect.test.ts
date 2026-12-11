@@ -11,7 +11,7 @@
 
 import { describe, test, assert } from 'vitest';
 
-import { ERROR_ROOM_SEAT_MOVED } from '#lib/actions/room_action_specs.ts';
+import { ERROR_ROOM_SEAT_MOVED, type RoomSeatLostReason } from '#lib/actions/room_action_specs.ts';
 import {
 	ROOM_REJOIN_RATE_LIMITED_RETRIES_MAX,
 	RoomClient,
@@ -49,10 +49,12 @@ const setup = async (options?: RoomClientOptions) => {
 };
 
 describe('room_seat_lost', () => {
-	const reasons: Array<[reason: 'moved' | 'evicted' | 'room_closed', moved_to: string | null]> = [
+	const reasons: Array<[reason: RoomSeatLostReason, moved_to: string | null]> = [
 		['moved', 'room_2'],
-		['evicted', null],
-		['room_closed', null]
+		['removed', null],
+		['access_ended', null],
+		['room_closed', null],
+		['withdrawn', null]
 	];
 
 	test.each(reasons)('%s ends the seat, and no reconnect rejoins it', async (reason, moved_to) => {
