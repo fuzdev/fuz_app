@@ -42,9 +42,9 @@
  * `<expiry>:<user>`, the expiry in Unix seconds, and the credential is
  * `base64(HMAC-SHA1(secret, username))`, standard alphabet, padded. The relay
  * recomputes it and refuses a username whose expiry has passed. The room's
- * `<user>` is the seat's member id, opaque and per seat, so the relay's logs
- * name no account. Synchronous (`node:crypto`'s `createHmac`), since the
- * `join_extra` hook is.
+ * `<user>` is the member's id in the room (by default one per seat), opaque,
+ * so the relay's logs name no account. Synchronous (`node:crypto`'s
+ * `createHmac`), since the `join_extra` hook is.
  *
  * ## The answer (`ice_servers`)
  *
@@ -157,7 +157,7 @@ export interface TurnCredential {
  *
  * @param secret - the relay's shared secret
  * @param expires_at - the expiry, in Unix seconds
- * @param user - the name the relay sees (a seat's member id)
+ * @param user - the name the relay sees (a member's id in the room)
  * @returns the username and credential
  */
 export const turn_credential = (
@@ -346,7 +346,7 @@ export const parse_ice_env = (vars: IceEnvVars): Result<{ value: IceEnv }, { mes
  * no URLs has no entry.
  *
  * @param env - the parsed env
- * @param user - the name the relay sees (a seat's member id)
+ * @param user - the name the relay sees (a member's id in the room)
  * @param now - the time, in whole Unix seconds
  * @returns the `RTCIceServer` list
  * @throws Error when `now` isn't whole Unix seconds — a fraction
@@ -371,8 +371,9 @@ export const ice_servers = (env: IceEnv, user: string, now: number): Array<IceSe
 };
 
 /**
- * The join's `extra` for each admitted seat: `{ice_servers}`, the seat's
- * member id as the TURN user. An env with no URLs answers `{ice_servers: []}`.
+ * The join's `extra` for each admitted seat: `{ice_servers}`, the member's id
+ * in the room as the TURN user. An env with no URLs answers
+ * `{ice_servers: []}`.
  *
  * @param env - the parsed env
  * @param now - the clock, in whole Unix seconds; default the system clock

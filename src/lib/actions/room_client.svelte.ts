@@ -51,10 +51,11 @@
  * (`rejoin_of`), and a refusal as `room_seat_moved` — the actor took a seat
  * elsewhere meanwhile — ends it as moved, so two tabs never trade a seat back
  * and forth. A rejoin refused `rate_limited` is retried after the refusal's
- * `retry_after`, still naming the seat, up to `ROOM_REJOIN_RATE_LIMITED_RETRIES_MAX`
- * times. A rejoin refused otherwise, or past those retries, gives the seat
- * up, and listeners hear `rejoin_refused`; one that succeeds is heard as
- * `seated` with `rejoined`. Watches are taken again.
+ * `retry_after`, still naming the seat, up to
+ * `ROOM_REJOIN_RATE_LIMITED_RETRIES_MAX` times. A rejoin refused otherwise, or
+ * past those retries, gives the seat up, sets `RoomState.join_error`, and
+ * listeners hear `rejoin_refused`; one that succeeds is heard as `seated` with
+ * `rejoined`. Watches are taken again.
  *
  * The client learns of a new connection through `RoomRpc.connection`, an
  * identity that changes each time the socket opens. The client follows it on
@@ -236,7 +237,7 @@ export const is_room_notification_method = (method: string): boolean =>
 
 // -- Room state -----------------------------------------------------------------
 
-/** The caller's seat in a room, from the join's answer. */
+/** The caller's seat in a room, from the join's answer; `member_id` is the caller's id in the room. */
 export interface RoomSeat {
 	room_id: RoomId;
 	member_id: MemberId;
@@ -292,16 +293,16 @@ export interface RoomListener {
 	unseated?: (seat: RoomSeat, reason: RoomUnseatedReason) => void;
 	/**
 	 * The server refused to take back a seat lost to a disconnect, so the
-	 * client gave it up: the seat stays unwanted, `RoomState.error` holds
-	 * `error`, and a refusal as `room_seat_moved` also sets `RoomState.ended`
-	 * to `moved`. Heard only after `unseated` with `disconnected`, never for a
-	 * fresh join, whose refusal its `join` answers; a `join` waiting on the
-	 * rejoin also answers the refusal. A `rate_limited` refusal is retried
-	 * first, and heard here once the retries are spent.
+	 * client gave it up: heard once the seat is unwanted and
+	 * `RoomState.join_error` holds `error`, and a refusal as `room_seat_moved`
+	 * has set `RoomState.ended` to `moved`. Heard only after `unseated` with
+	 * `disconnected`, never for a fresh join, whose refusal its `join` answers;
+	 * a `join` waiting on the rejoin also answers the refusal. A `rate_limited`
+	 * refusal is retried first, and heard here once the retries are spent.
 	 */
 	rejoin_refused?: (error: JsonrpcErrorObject) => void;
 	member_joined?: (member: RoomMember) => void;
-	/** A member's seat ended; the room is never told why. */
+	/** A member left the room, by its id in the room; the room is never told why. */
 	member_left?: (member_id: MemberId) => void;
 	member_state?: (member: RoomMember) => void;
 	message?: (message: RoomMessageParams) => void;
@@ -421,8 +422,17 @@ export class RoomState {
 	ended: RoomSeatEnded | null = $state.raw(null);
 	/** Why the server last ended the watch; cleared by the next `watch`. */
 	watch_ended: RoomWatchEndedReason | null = $state.raw(null);
-	/** The last refusal of a join, watch, or state set in this room; `null` once one succeeds, and cleared by the next `join`. */
-	error: JsonrpcErrorObject | null = $state.raw(null);
+	/**
+	 * The last refusal of the seat: a join's, a rejoin's, or a state set's
+	 * while seated. `null` once a join or state set succeeds, and cleared by
+	 * the next `join` that takes a seat; a watch's answer never touches it.
+	 */
+	join_error: JsonrpcErrorObject | null = $state.raw(null);
+	/**
+	 * The last refusal of a watch. `null` once a watch succeeds, and cleared
+	 * by the next `watch`; a join's or state set's answer never touches it.
+	 */
+	watch_error: JsonrpcErrorObject | null = $state.raw(null);
 	/** The member state the caller wants, sent with the join and with every change while seated. */
 	local_state: string | null = $state.raw(null);
 	/** Whether a seat is wanted. */
@@ -528,7 +538,7 @@ export class RoomState {
 		}
 		this.want_seat = true;
 		this.ended = null;
-		this.error = null;
+		this.join_error = null;
 		const answer = new Promise<RoomRpcResult<RoomSeat>>((resolve) => {
 			this.#join_waiters.push(resolve);
 		});
@@ -567,6 +577,7 @@ export class RoomState {
 		if (this.#host.is_disposed()) return Promise.resolve();
 		this.want_watch = true;
 		this.watch_ended = null;
+		this.watch_error = null;
 		this.#kick();
 		return this.#settled();
 	}
@@ -931,7 +942,7 @@ export class RoomState {
 			if (wait_ms !== null && this.#retry_attempts < ROOM_REJOIN_RATE_LIMITED_RETRIES_MAX) {
 				// still rejoining, naming the same seat, once the limiter allows
 				this.#retry_attempts++;
-				this.error = result.error;
+				this.join_error = result.error;
 				this.#retry_timer = host.set_timeout(() => {
 					this.#retry_timer = null;
 					this.#kick();
@@ -940,7 +951,7 @@ export class RoomState {
 			}
 			const rejoin_heard = this.#rejoin_heard;
 			this.#unwant_seat();
-			this.error = result.error;
+			this.join_error = result.error;
 			if (error_reason(result.error) === ERROR_ROOM_SEAT_MOVED) {
 				this.ended = { reason: 'moved', moved_to: null };
 			}
@@ -964,7 +975,7 @@ export class RoomState {
 		const rejoined = this.#rejoin_heard;
 		this.rejoin_of = null;
 		this.#rejoin_heard = false;
-		this.error = null;
+		this.join_error = null;
 		this.#state_sent = state ?? null;
 		this.#apply_snapshot(value.seq, value.members);
 		this.seat = seat;
@@ -993,7 +1004,7 @@ export class RoomState {
 		if (!result.ok) {
 			if (this.#seq === null) this.#buffer = [];
 			this.want_watch = false;
-			this.error = result.error;
+			this.watch_error = result.error;
 			return true;
 		}
 		if (!this.want_watch) {
@@ -1001,7 +1012,7 @@ export class RoomState {
 			if (this.#seq === null) this.#buffer = [];
 			return true;
 		}
-		this.error = null;
+		this.watch_error = null;
 		this.#apply_snapshot(result.value.seq, result.value.members);
 		this.watching = true;
 		this.#replay_buffer();
@@ -1018,10 +1029,10 @@ export class RoomState {
 		// recorded as sent either way, so a refused state isn't sent again in a loop
 		this.#state_sent = state;
 		if (!result.ok) {
-			this.error = result.error;
+			this.join_error = result.error;
 			return true;
 		}
-		this.error = null;
+		this.join_error = null;
 		// the server tells the other members, not the seat that set it
 		if (this.seat === seat) {
 			const member = this.#set_member_state(seat.member_id, state);
@@ -1132,15 +1143,15 @@ export class RoomClient {
 	/**
 	 * Take a pushed notification. A room notification is parsed with its
 	 * params schema and routed to its room; one for a room this client doesn't
-	 * hold is dropped.
+	 * hold is dropped, as is any other method (`is_room_notification_method`
+	 * tells a caller which ones are the client's).
 	 *
 	 * @param method - the notification's method
 	 * @param params - its params, unparsed
-	 * @returns whether `method` is a room notification
 	 */
-	receive(method: string, params: unknown): boolean {
-		if (!is_room_notification_method(method)) return false;
-		if (this.disposed) return true;
+	receive(method: string, params: unknown): void {
+		if (!is_room_notification_method(method)) return;
+		if (this.disposed) return;
 		this.sync_connection();
 		switch (method) {
 			case 'room_member_joined': {
@@ -1174,7 +1185,6 @@ export class RoomClient {
 				break;
 			}
 		}
-		return true;
 	}
 
 	/**

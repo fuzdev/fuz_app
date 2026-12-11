@@ -72,9 +72,7 @@ import { FACT_DROP_TABLES } from '../../db/fact_ddl.ts';
 import {
 	create_testing_action_manifest_action,
 	create_testing_actions,
-	create_testing_room_evict_action,
-	create_testing_room_publish_action,
-	create_testing_room_withdraw_action,
+	create_testing_room_actions,
 	create_testing_shorten_credential_expiry_action
 } from './testing_reset_actions.ts';
 import { test_room_authorize } from './test_room_authorize.ts';
@@ -247,9 +245,7 @@ const build_full_spine_actions = (
 		create_testing_shorten_credential_expiry_action(),
 		// the rooms suite's eviction, withdrawal, and publish seams, over the
 		// registry the room verbs run on
-		create_testing_room_evict_action(room_registry),
-		create_testing_room_withdraw_action(room_registry),
-		create_testing_room_publish_action(room_registry),
+		...create_testing_room_actions(room_registry),
 		// `peer/ping` is mounted on the HTTP RPC endpoint too (not just WS) so an
 		// HTTP invocation reaches the handler and refuses with `peer_no_transport`
 		// rather than `method_not_found`. It's a protocol action, so it's filtered

@@ -326,8 +326,9 @@ export const watch_rooms = async (
 };
 
 /**
- * What `RoomJoinExtra` gets for an admitted seat: the seat, never the caller's
- * authority (the seat was admitted on the authorizer's live read).
+ * What `RoomJoinExtra` gets for an admitted seat: the room and the seated
+ * member's id in it, never the caller's authority (the seat was admitted on
+ * the authorizer's live read).
  */
 export interface RoomJoinExtraInput {
 	readonly room_id: RoomId;

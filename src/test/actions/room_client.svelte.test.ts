@@ -1,8 +1,8 @@
 /**
  * Tests for `RoomClient` and `RoomState` — joining, watching, the `seq`
  * buffer and drop, messages held for a join in flight, member events,
- * listeners that throw, state sets, sends, the one-request-at-a-time runner,
- * and dispose. Reconnects and lost seats are in
+ * listeners that throw, state sets, refusals by kind, sends, the
+ * one-request-at-a-time runner, and dispose. Reconnects and lost seats are in
  * `room_client.svelte.reconnect.test.ts`.
  *
  * @module
@@ -14,6 +14,7 @@ import { create_uuid } from '#lib/primitive_schemas.ts';
 import {
 	ERROR_ROOM_FULL,
 	ERROR_ROOM_JOIN_SUPERSEDED,
+	ERROR_ROOM_NOT_FOUND,
 	ERROR_ROOM_NOT_JOINED,
 	type MemberId
 } from '#lib/actions/room_action_specs.ts';
@@ -115,7 +116,7 @@ describe('RoomState.join', () => {
 		assert.ok(!result.ok);
 		assert.strictEqual((result.error.data as { reason: string }).reason, ERROR_ROOM_FULL);
 		assert.strictEqual(ctx.room.seat_status, 'idle');
-		assert.strictEqual(ctx.room.error, result.error);
+		assert.strictEqual(ctx.room.join_error, result.error);
 		await settle();
 		assert.strictEqual(ctx.calls.length, 0);
 	});
@@ -360,8 +361,9 @@ describe('member events', () => {
 
 	test('a malformed notification is dropped; other methods are not the client’s', () => {
 		const ctx = setup();
-		assert.isTrue(ctx.client.receive('room_member_joined', { room_id: ROOM }));
-		assert.isFalse(ctx.client.receive('account_verify', {}));
+		ctx.client.receive('room_member_joined', { room_id: ROOM });
+		ctx.client.receive('account_verify', {});
+		assert.deepEqual(ctx.heard, []);
 		assert.isTrue(is_room_notification_method('room_seat_lost'));
 		assert.isFalse(is_room_notification_method('room_join'));
 	});
@@ -404,6 +406,86 @@ describe('RoomState.watch', () => {
 		ctx.client.sync_connection();
 		await settle();
 		assert.strictEqual(ctx.calls.length, 0);
+	});
+});
+
+describe('refusals by kind', () => {
+	test('a refused watch lands in watch_error, and a join’s success keeps it', async () => {
+		const ctx = setup();
+		void ctx.room.watch();
+		await settle();
+		const watch_refusal = refusal(ERROR_ROOM_NOT_FOUND);
+		ctx.take('room_watch').resolve(watch_refusal);
+		await settle();
+		assert.strictEqual(ctx.room.watch_error, watch_refusal.error);
+		assert.isNull(ctx.room.join_error);
+		await join(ctx);
+		assert.strictEqual(ctx.room.watch_error, watch_refusal.error, 'a join answers for the seat');
+		assert.isNull(ctx.room.join_error);
+	});
+
+	test('a refused join lands in join_error, and a watch’s success keeps it', async () => {
+		const ctx = setup();
+		const joined = ctx.room.join();
+		await settle();
+		const join_refusal = refusal(ERROR_ROOM_FULL);
+		ctx.take('room_join').resolve(join_refusal);
+		await joined;
+		assert.strictEqual(ctx.room.join_error, join_refusal.error);
+		assert.isNull(ctx.room.watch_error);
+		const watched = ctx.room.watch();
+		await settle();
+		ctx.take('room_watch').resolve(occupancy(ROOM, 2, [member()]));
+		await watched;
+		assert.isTrue(ctx.room.watching);
+		assert.strictEqual(ctx.room.join_error, join_refusal.error, 'a watch answers for itself');
+		assert.isNull(ctx.room.watch_error);
+	});
+
+	test('a refused state set is the seat’s: join_error, cleared by a state set’s success', async () => {
+		const ctx = setup();
+		await join(ctx);
+		void ctx.room.watch();
+		await settle();
+		const watch_refusal = refusal(ERROR_ROOM_NOT_FOUND);
+		ctx.take('room_watch').resolve(watch_refusal);
+		await settle();
+		void ctx.room.set_state('x'.repeat(10));
+		await settle();
+		const state_refusal = refusal('room_state_too_large');
+		ctx.take('room_state_set').resolve(state_refusal);
+		await settle();
+		assert.strictEqual(ctx.room.join_error, state_refusal.error);
+		assert.strictEqual(ctx.room.watch_error, watch_refusal.error);
+		void ctx.room.set_state('ok');
+		await settle();
+		ctx.take('room_state_set').resolve({ ok: true, value: { seq: 6 } });
+		await settle();
+		assert.isNull(ctx.room.join_error);
+		assert.strictEqual(
+			ctx.room.watch_error,
+			watch_refusal.error,
+			'a state set answers for the seat'
+		);
+	});
+
+	test('the next watch clears watch_error, and the next join join_error', async () => {
+		const ctx = setup();
+		void ctx.room.watch();
+		await settle();
+		ctx.take('room_watch').resolve(refusal(ERROR_ROOM_NOT_FOUND));
+		await settle();
+		const joined = ctx.room.join();
+		await settle();
+		ctx.take('room_join').resolve(refusal(ERROR_ROOM_FULL));
+		await joined;
+		assert.ok(ctx.room.watch_error);
+		assert.ok(ctx.room.join_error);
+		void ctx.room.watch();
+		assert.isNull(ctx.room.watch_error);
+		assert.ok(ctx.room.join_error, 'a watch leaves the seat’s refusal');
+		void ctx.room.join();
+		assert.isNull(ctx.room.join_error);
 	});
 });
 
@@ -508,7 +590,7 @@ describe('RoomState.set_state', () => {
 		ctx.take('room_state_set').resolve(refusal('room_state_too_large'));
 		await settle();
 		assert.strictEqual(ctx.calls.length, 0);
-		assert.ok(ctx.room.error);
+		assert.ok(ctx.room.join_error);
 	});
 });
 

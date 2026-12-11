@@ -525,7 +525,7 @@ export type TestingRoomEvictTarget = Infer<typeof TestingRoomEvictTarget>;
  * Without side effects, like the room verbs: the registry is memory, so no
  * transaction opens. `auth` gates on the daemon-token credential, matching
  * `_testing_reset`. The Rust mirror is
- * `fuz_testing::create_testing_room_evict_action_spec`.
+ * `fuz_testing::create_testing_room_action_specs`.
  */
 export const testing_room_evict_action_spec = {
 	method: '_testing_room_evict',
@@ -546,19 +546,6 @@ export const testing_room_evict_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * Build the `_testing_room_evict` action over the registry the backend's room
- * verbs run on (see the spec doc). Not bundled by `create_testing_actions`: a
- * backend without rooms has no registry to evict from, so the full-mount layer
- * (`build_full_spine_rpc_actions`) appends it beside its room verbs.
- *
- * @param registry - the backend's room registry
- */
-export const create_testing_room_evict_action = (registry: RoomRegistry): RpcAction =>
-	rpc_action(testing_room_evict_action_spec, ({ target, reason }) =>
-		registry.evict(target, reason)
-	);
-
-/**
  * `_testing_room_withdraw` — call the backend's room registry's
  * `withdraw_seats`, as a consumer does when an actor takes back a seat it
  * chose, so the cross suites pin withdrawal (the seats end, told `withdrawn`;
@@ -569,7 +556,7 @@ export const create_testing_room_evict_action = (registry: RoomRegistry): RpcAct
  * Without side effects, like the room verbs: the registry is memory, so no
  * transaction opens. `auth` gates on the daemon-token credential, matching
  * `_testing_reset`. The Rust mirror is
- * `fuz_testing::create_testing_room_withdraw_action_spec`.
+ * `fuz_testing::create_testing_room_action_specs`.
  */
 export const testing_room_withdraw_action_spec = {
 	method: '_testing_room_withdraw',
@@ -589,18 +576,6 @@ export const testing_room_withdraw_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * Build the `_testing_room_withdraw` action over the registry the backend's
- * room verbs run on (see the spec doc). Not bundled by
- * `create_testing_actions`, for `_testing_room_evict`'s reason.
- *
- * @param registry - the backend's room registry
- */
-export const create_testing_room_withdraw_action = (registry: RoomRegistry): RpcAction =>
-	rpc_action(testing_room_withdraw_action_spec, ({ actor_id, room_id }) =>
-		registry.withdraw_seats(actor_id, room_id)
-	);
-
-/**
  * `_testing_room_publish` — call the backend's room registry's `publish` with
  * `TESTING_ROOM_PUBLISHED_METHOD` and `params` as given, or its
  * `publish_to_actors` when the call names `actor_ids`, as a consumer does
@@ -613,7 +588,7 @@ export const create_testing_room_withdraw_action = (registry: RoomRegistry): Rpc
  * Without side effects, like the room verbs: the registry is memory, so no
  * transaction opens. `auth` gates on the daemon-token credential, matching
  * `_testing_reset`. The Rust mirror is
- * `fuz_testing::create_testing_room_publish_action_spec`.
+ * `fuz_testing::create_testing_room_action_specs`.
  */
 export const testing_room_publish_action_spec = {
 	method: '_testing_room_publish',
@@ -630,13 +605,24 @@ export const testing_room_publish_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * Build the `_testing_room_publish` action over the registry the backend's
- * room verbs run on (see the spec doc). Not bundled by
- * `create_testing_actions`, for `_testing_room_evict`'s reason.
+ * Build the room backdoors, `_testing_room_evict`, `_testing_room_withdraw`,
+ * and `_testing_room_publish` (`ROOM_TESTING_BACKDOOR_METHODS`), over the
+ * registry the backend's room verbs run on (see each spec's doc). Not
+ * bundled by `create_testing_actions`: a backend without rooms has no
+ * registry to drive, so the full-mount layer (`build_full_spine_rpc_actions`)
+ * appends them beside its room verbs. The Rust mirror is
+ * `fuz_testing::create_testing_room_action_specs`.
  *
  * @param registry - the backend's room registry
+ * @returns the room backdoors' actions, in `ROOM_TESTING_BACKDOOR_METHODS`' order
  */
-export const create_testing_room_publish_action = (registry: RoomRegistry): RpcAction =>
+export const create_testing_room_actions = (registry: RoomRegistry): Array<RpcAction> => [
+	rpc_action(testing_room_evict_action_spec, ({ target, reason }) =>
+		registry.evict(target, reason)
+	),
+	rpc_action(testing_room_withdraw_action_spec, ({ actor_id, room_id }) =>
+		registry.withdraw_seats(actor_id, room_id)
+	),
 	rpc_action(testing_room_publish_action_spec, ({ room_id, params, actor_ids }) => ({
 		sent:
 			actor_ids === undefined
@@ -647,7 +633,8 @@ export const create_testing_room_publish_action = (registry: RoomRegistry): RpcA
 						TESTING_ROOM_PUBLISHED_METHOD,
 						params
 					)
-	}));
+	}))
+];
 
 /**
  * `_testing_schema_snapshot` — introspect the live database into a normalized

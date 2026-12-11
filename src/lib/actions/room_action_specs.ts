@@ -4,9 +4,10 @@
  * bounds — the TS twin of the Rust spine's `fuz_actions::room` specs and
  * `fuz_realtime::room_registry` notification shapes.
  *
- * A room is a key (`RoomId`) the consumer chooses and parses, holding seats
- * (members, each with a random `MemberId` and a small client-encoded state)
- * and watches (occupancy without a seat). `actions/room_registry.ts` holds
+ * A room is a key (`RoomId`) the consumer chooses and parses, holding seats,
+ * through which its members sit in it (each member with its id in the room, a
+ * random `MemberId`, and a small client-encoded state), and watches (occupancy
+ * without a seat). `actions/room_registry.ts` holds
  * the state and the fan-out; `actions/room_actions.ts` builds the handlers
  * over it. Every verb is WebSocket-only — a room belongs to a socket — so a
  * consumer mounts them on a WS endpoint and never on an RPC one, actor-required
@@ -186,10 +187,12 @@ export const RoomId = meta(
 export type RoomId = Infer<typeof RoomId>;
 
 /**
- * One seat's id — random per join, so a client addresses members without
- * ever seeing a connection id, and a rejoin gets a new one. A UUID on the wire.
+ * A member's id in the room — random, so a client addresses members without
+ * ever seeing a connection id. A UUID on the wire. By default each seat is a
+ * member of its own, so every join, a rejoin included, gets a new one; the id
+ * names the member, not the seat or connection behind it.
  */
-export const MemberId = meta(Uuid, { description: "A seat's id, random per join." });
+export const MemberId = meta(Uuid, { description: "A member's id in the room, random." });
 export type MemberId = Infer<typeof MemberId>;
 
 /** A room's `seq`: the count of its events, starting again at zero when the room is deleted. */
@@ -239,7 +242,7 @@ export type RoomWatchEndedReason = Infer<typeof RoomWatchEndedReason>;
 export const RoomEvictReason = one_of(['removed', 'access_ended', 'room_closed']);
 export type RoomEvictReason = Infer<typeof RoomEvictReason>;
 
-/** One seated member, as members and watchers see it. */
+/** One member of a room, as members and watchers see it, by its id in the room (`member_id`). */
 export const RoomMember = object({
 	member_id: MemberId,
 	actor_id: Uuid,
@@ -249,8 +252,8 @@ export const RoomMember = object({
 export type RoomMember = Infer<typeof RoomMember>;
 
 /**
- * A room's members as of `seq` — what a watch answers, and what
- * `RoomRegistry.occupancy` reads.
+ * A room's members as of `seq`, each by its id in the room — what a watch
+ * answers, and what `RoomRegistry.occupancy` reads.
  */
 export const RoomOccupancy = object({
 	room_id: RoomId,
@@ -276,10 +279,11 @@ export const RoomJoinInput = object({
 export type RoomJoinInput = Infer<typeof RoomJoinInput>;
 
 /**
- * Output of `room_join`: the seat, and the room as of `seq` — the seq of the
- * joiner's own `room_member_joined`, so a client drops every buffered event at
- * or below it. `members` holds every member, the joiner included, in seating
- * order; `extra` is the consumer's `join_extra` value, `null` without one.
+ * Output of `room_join`: the seat, its `member_id` the caller's id in the room,
+ * and the room as of `seq` — the seq of the joiner's own `room_member_joined`,
+ * so a client drops every buffered event at or below it. `members` holds every
+ * member, the joiner included, in seating order; `extra` is the consumer's
+ * `join_extra` value, `null` without one.
  */
 export const RoomJoinOutput = object({
 	room_id: RoomId,
@@ -532,7 +536,7 @@ export const to_room_action_specs = (
 
 // -- Notifications ----------------------------------------------------------------
 
-/** Params of `room_member_joined`. */
+/** Params of `room_member_joined`: a member joined the room. */
 export const RoomMemberJoinedParams = object({
 	room_id: RoomId,
 	seq: RoomSeq,
@@ -541,8 +545,9 @@ export const RoomMemberJoinedParams = object({
 export type RoomMemberJoinedParams = Infer<typeof RoomMemberJoinedParams>;
 
 /**
- * Params of `room_member_left`: who left, never why. Only the connection that
- * lost the seat hears why (`room_seat_lost`).
+ * Params of `room_member_left`: who left (`member_id`, its id in the room),
+ * never why. Only the connection that lost the seat hears why
+ * (`room_seat_lost`).
  */
 export const RoomMemberLeftParams = object({
 	room_id: RoomId,
@@ -551,7 +556,7 @@ export const RoomMemberLeftParams = object({
 });
 export type RoomMemberLeftParams = Infer<typeof RoomMemberLeftParams>;
 
-/** Params of `room_member_state`. */
+/** Params of `room_member_state`: a member, by its id in the room (`member_id`), set its state. */
 export const RoomMemberStateParams = object({
 	room_id: RoomId,
 	seq: RoomSeq,
@@ -586,7 +591,7 @@ export const RoomWatchEndedParams = object({
 });
 export type RoomWatchEndedParams = Infer<typeof RoomWatchEndedParams>;
 
-/** A member was seated — to the room's other members and its watchers. */
+/** A member joined the room — to its other members and its watchers. */
 export const room_member_joined_action_spec = {
 	method: 'room_member_joined',
 	kind: 'remote_notification',
@@ -596,10 +601,10 @@ export const room_member_joined_action_spec = {
 	input: RoomMemberJoinedParams,
 	output: fuz_void,
 	async: true,
-	description: 'A member was seated in the room — to its other members and its watchers.'
+	description: 'A member joined the room — to its other members and its watchers.'
 } satisfies RemoteNotificationActionSpec;
 
-/** A member's seat ended — to the room's remaining members and its watchers. */
+/** A member left the room — to its remaining members and its watchers. */
 export const room_member_left_action_spec = {
 	method: 'room_member_left',
 	kind: 'remote_notification',
@@ -609,7 +614,7 @@ export const room_member_left_action_spec = {
 	input: RoomMemberLeftParams,
 	output: fuz_void,
 	async: true,
-	description: "A member's seat ended — to the room's remaining members and its watchers."
+	description: 'A member left the room — to its remaining members and its watchers.'
 } satisfies RemoteNotificationActionSpec;
 
 /** A member set its state — to the room's other members and its watchers. */

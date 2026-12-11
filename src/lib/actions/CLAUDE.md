@@ -604,10 +604,11 @@ the TS twin of the Rust spine's `fuz_realtime::RoomRegistry` and
 `fuz_actions::room`, one wire, held to it by the `rooms_ws` cross suite. Each
 module doc holds the detail; the shape:
 
-- **`RoomRegistry`** — rooms keyed by a consumer's `RoomId`, holding seats
-  (a random `MemberId` per join) and watches; options for exclusivity (one
-  seat per actor, newest wins), member, payload, state and watch bounds, and
-  topology. Every method runs without an `await`, so no check is separated
+- **`RoomRegistry`** — rooms keyed by a consumer's `RoomId`, holding seats and
+  watches; a member's id in the room is a random `MemberId` (by default each
+  seat is a member of its own, a fresh id per join); options for exclusivity
+  (one seat per actor, newest wins), member, payload, state and watch bounds,
+  and topology. Every method runs without an `await`, so no check is separated
   from its mutation (the Rust registry's one lock). Each room's events carry a
   per-room `seq`. Refusals are a `RoomResult`, not throws.
 - **Two-phase join and watch** — `reserve_*` before the consumer's authorizer
@@ -674,10 +675,11 @@ module doc holds the detail; the shape:
   socket's connection, rejoins a seat lost to a reconnect (and no other: a
   seat the server ended, `withdrawn` included, stays ended; listeners hear a
   rejoin as `seated` with `rejoined`, and one refused as `rejoin_refused`),
-  replays buffered
-  events past each answer's `seq`, and hears notifications through the RPC
-  client's `'receive'` handlers. `RtcMesh` (`rtc/`) follows a room through its
-  listener.
+  replays buffered events past each answer's `seq`, and hears notifications
+  through the RPC client's `'receive'` handlers. A refusal is kept by kind: a
+  join's, a rejoin's, or a state set's in `RoomState.join_error`, a watch's in
+  `watch_error`, each cleared only by its own kind. `RtcMesh` (`rtc/`) follows
+  a room through its listener.
 
 ## Protocol actions (`actions/protocol.ts`)
 

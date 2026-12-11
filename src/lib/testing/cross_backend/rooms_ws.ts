@@ -221,7 +221,7 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 					assert.deepStrictEqual(Object.keys(turn).sort(), ['credential', 'urls', 'username']);
 					assert.deepStrictEqual(turn.urls, TEST_ROOM_ICE_TURN_URLS);
 					const [expiry, user, ...rest] = turn.username.split(':');
-					assert.strictEqual(user, member_id, 'the TURN user is the seat');
+					assert.strictEqual(user, member_id, "the TURN user is the member's id");
 					assert.deepStrictEqual(rest, []);
 					assert.match(expiry!, /^\d+$/);
 					const expires_at = Number(expiry);
