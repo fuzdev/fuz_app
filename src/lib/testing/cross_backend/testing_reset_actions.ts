@@ -510,6 +510,7 @@ export const TestingRoomEvictTarget = variant('kind', [
 	object({ kind: literal('actor'), actor_id: Uuid }),
 	object({ kind: literal('actor_in_scope'), actor_id: Uuid, scope: string }),
 	object({ kind: literal('actor_in_room'), actor_id: Uuid, room_id: RoomId }),
+	object({ kind: literal('actor_seats_in_room'), actor_id: Uuid, room_id: RoomId }),
 	object({ kind: literal('room'), room_id: RoomId }),
 	object({ kind: literal('scope'), scope: string })
 ]);

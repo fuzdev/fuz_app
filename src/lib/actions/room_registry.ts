@@ -134,6 +134,16 @@
  * room while another actor of the same account is seated there or holds the
  * watch, on that actor's own authority.
  *
+ * One target is narrower: an actor's seats in one room (`actor_seats_in_room`)
+ * ends those seats on every connection and refuses the actor's joins in flight
+ * to the room, while its watches there, and its watches in flight, stay. It is
+ * for a seat the actor holds by its own choice beside a watch held on the
+ * consumer's authority (a member who stops appearing online in a group whose
+ * room their tabs watch), so taking the choice back ends the seats and leaves
+ * the room's stream. The seats hear `room_seat_lost` and the room
+ * `room_member_left` with the caller's reason, as for any eviction; no watch
+ * hears `room_watch_ended`.
+ *
  * ## Publish
  *
  * `publish` is the consumer's own notification to a room — server-originated,
@@ -379,6 +389,13 @@ export type RoomEvictTarget =
 	| { readonly kind: 'actor_in_scope'; readonly actor_id: Uuid; readonly scope: RoomScope }
 	/** An actor's seats and watches in one room, whatever their scope. */
 	| { readonly kind: 'actor_in_room'; readonly actor_id: Uuid; readonly room_id: RoomId }
+	/**
+	 * An actor's seats in one room, whatever their scope, and its joins in
+	 * flight to it; its watches there stay. For a consumer that seats an actor
+	 * on a choice the actor can take back (appearing online, say) while the
+	 * same connections watch the room on an authority that stands.
+	 */
+	| { readonly kind: 'actor_seats_in_room'; readonly actor_id: Uuid; readonly room_id: RoomId }
 	/** Every seat and watch of a room. */
 	| { readonly kind: 'room'; readonly room_id: RoomId }
 	/** Every seat and watch admitted under a scope. */
@@ -393,8 +410,9 @@ export interface RoomEvicted {
 	/**
 	 * Joins and watches in flight it reached: refused outright by an actor,
 	 * actor-in-room, or room target (a join or watch in flight already names
-	 * its actor and room), marked by a scope or actor-in-scope target (refused
-	 * at admission only if their verdict names the scope).
+	 * its actor and room), and joins alone by an actor-seats-in-room target;
+	 * marked by a scope or actor-in-scope target (refused at admission only if
+	 * their verdict names the scope).
 	 */
 	pending: number;
 }
@@ -615,6 +633,8 @@ const target_matches = (
 		case 'actor_in_scope':
 			return actor_id === target.actor_id && scope === target.scope;
 		case 'actor_in_room':
+		// matches watches too: `evict` skips watches for this target
+		case 'actor_seats_in_room':
 			return actor_id === target.actor_id && room_id === target.room_id;
 		case 'room':
 			return room_id === target.room_id;
@@ -1132,7 +1152,8 @@ export class RoomRegistry {
 
 	/**
 	 * Remove the seats and watches `target` names, and refuse its joins and
-	 * watches in flight (module doc, "Eviction"). Each removed seat hears
+	 * watches in flight (module doc, "Eviction"); an actor-seats-in-room target
+	 * names seats and joins alone. Each removed seat hears
 	 * `room_seat_lost`, its room `room_member_left`, each removed watch
 	 * `room_watch_ended`, all with `reason`.
 	 *
@@ -1156,6 +1177,16 @@ export class RoomRegistry {
 					if (pending.actor_id !== target.actor_id || pending.room_id !== target.room_id) continue;
 					pending.refused = 'evicted';
 					break;
+				case 'actor_seats_in_room':
+					if (
+						pending.actor_id !== target.actor_id ||
+						pending.room_id !== target.room_id ||
+						pending.kind.type !== 'seat'
+					) {
+						continue;
+					}
+					pending.refused = 'evicted';
+					break;
 				case 'room':
 					if (pending.room_id !== target.room_id) continue;
 					pending.refused = 'evicted';
@@ -1172,9 +1203,12 @@ export class RoomRegistry {
 		}
 
 		const room_ids: Array<RoomId> =
-			target.kind === 'room' || target.kind === 'actor_in_room'
+			target.kind === 'room' ||
+			target.kind === 'actor_in_room' ||
+			target.kind === 'actor_seats_in_room'
 				? [target.room_id]
 				: [...this.#rooms.keys()];
+		const ends_watches = target.kind !== 'actor_seats_in_room';
 		for (const room_id of room_ids) {
 			const room = this.#rooms.get(room_id);
 			if (!room) continue;
@@ -1182,7 +1216,10 @@ export class RoomRegistry {
 				.filter((seat) => target_matches(target, seat.actor_id, seat.scope, room_id))
 				.map((seat) => seat.member_id);
 			const watchers = room.watchers
-				.filter((watcher) => target_matches(target, watcher.actor_id, watcher.scope, room_id))
+				.filter(
+					(watcher) =>
+						ends_watches && target_matches(target, watcher.actor_id, watcher.scope, room_id)
+				)
 				.map((watcher) => watcher.connection_id);
 			if (seats.length === 0 && watchers.length === 0) continue;
 			evicted.seats += seats.length;

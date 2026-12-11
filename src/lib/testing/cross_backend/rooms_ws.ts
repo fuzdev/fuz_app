@@ -25,9 +25,11 @@ import '../assert_dev_env.ts';
  * the displaced seat told `room_seat_lost` with `moved_to`) and the rejoin
  * tombstone (`room_seat_moved`); eviction through `_testing_room_evict`, which
  * ends seats and watches alike, an actor-in-room target that room's alone,
- * told `access_ended`; a server publish through `_testing_room_publish`,
- * reaching each seat and watch once, or the named actors' alone, and no one
- * outside the room or evicted before it; a closed socket's seat leaving as
+ * told `access_ended`, and an actor-seats-in-room target that room's seats
+ * alone, its watch there kept and hearing the seat leave; a server publish
+ * through `_testing_room_publish`, reaching each seat and watch once, or the
+ * named actors' alone, and no one outside the room or evicted before it; a
+ * closed socket's seat leaving as
  * `disconnected`; the per-connection limiter's `rate_limited`, charged by
  * escaped bytes, with a watch and a leave still answered past the byte budget. Error messages
  * are not compared — codes and `data.reason` are the contract. The room verbs'
@@ -794,6 +796,51 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 					{ room_id: in_room, seq: 3, member_id: in_room_member, reason: 'access_ended' }
 				);
 				assert.deepStrictEqual(await call(evictee, 'room_unwatch', { room_id: kept }), {
+					unwatched: true
+				});
+
+				// an actor's seats within a room end there, and its watch of the
+				// room stays, hearing its own seat leave
+				const seats_only = room('open:');
+				const seats_only_member = (await join(evictee, { room_id: seats_only })).member_id;
+				await call(evictee, 'room_watch', { room_id: seats_only });
+				await join(stayer, { room_id: seats_only });
+				assert.deepStrictEqual(
+					await backdoor(fixture, '_testing_room_evict', {
+						target: {
+							kind: 'actor_seats_in_room',
+							actor_id: evictee_account.actor.id,
+							room_id: seats_only
+						},
+						reason: 'access_ended'
+					}),
+					{ seats: 1, watches: 0, pending: 0 }
+				);
+				assert.deepStrictEqual(
+					await heard<{ room_id: string }>(
+						evictee,
+						'room_seat_lost',
+						(p) => p.room_id === seats_only
+					),
+					{
+						room_id: seats_only,
+						member_id: seats_only_member,
+						reason: 'access_ended',
+						moved_to: null
+					}
+				);
+				for (const ws of [evictee, stayer]) {
+					assert.deepStrictEqual(
+						await heard<{ room_id: string }>(
+							ws,
+							'room_member_left',
+							(p) => p.room_id === seats_only
+						),
+						{ room_id: seats_only, seq: 3, member_id: seats_only_member, reason: 'access_ended' }
+					);
+				}
+				assert.deepStrictEqual(received(evictee, 'room_watch_ended', seats_only), []);
+				assert.deepStrictEqual(await call(evictee, 'room_unwatch', { room_id: seats_only }), {
 					unwatched: true
 				});
 

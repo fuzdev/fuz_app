@@ -12,6 +12,7 @@ import { assert, describe, test } from 'vitest';
 import { ConnectionRegistry } from '#lib/actions/connection_registry.ts';
 import {
 	DEFAULT_ROOM_MAX_STATE_BYTES,
+	type MemberId,
 	type RoomOccupancy
 } from '#lib/actions/room_action_specs.ts';
 import {
@@ -728,6 +729,160 @@ describe('RoomRegistry two-phase join and eviction', () => {
 			(await frames(watching)).map((f) => f.method),
 			['room_member_state']
 		);
+	});
+
+	test('an actor-seats-in-room eviction ends the seats on every socket and keeps the watches', async () => {
+		const h = new Harness();
+		const actor = create_uuid();
+		// the evictee sits in and watches the line on two sockets, and sits in
+		// another room on the first
+		const first = h.connect(actor);
+		const second = h.connect(actor);
+		unwrap(h.watch(first, 'line'));
+		unwrap(h.watch(second, 'line'));
+		const first_seat = unwrap(h.join(first, 'line')).member_id;
+		const second_seat = unwrap(h.join(second, 'line')).member_id;
+		const other_seat = unwrap(h.join(first, 'other')).member_id;
+		// another actor seated in the line, and one only watching it
+		const stays = h.connect();
+		const stays_joined = unwrap(h.join(stays, 'line'));
+		const watcher = h.connect();
+		unwrap(h.watch(watcher, 'line'));
+		await Promise.all([first, second, stays, watcher].map(frames));
+
+		assert.deepStrictEqual(
+			h.rooms.evict(
+				{ kind: 'actor_seats_in_room', actor_id: actor, room_id: 'line' },
+				'access_ended'
+			),
+			{ seats: 2, watches: 0, pending: 0 }
+		);
+		const seq = stays_joined.seq;
+		const left = (member_id: MemberId, at: number) => ({
+			jsonrpc: '2.0',
+			method: 'room_member_left',
+			params: { room_id: 'line', seq: at, member_id, reason: 'access_ended' }
+		});
+		const lost = (member_id: MemberId) => ({
+			jsonrpc: '2.0',
+			method: 'room_seat_lost',
+			params: { room_id: 'line', member_id, reason: 'access_ended', moved_to: null }
+		});
+		// each socket's own seat is lost; its watch hears both seats leave
+		assert.deepStrictEqual(await frames(first), [
+			left(first_seat, seq + 1),
+			lost(first_seat),
+			left(second_seat, seq + 2)
+		] as Array<unknown>);
+		assert.deepStrictEqual(await frames(second), [
+			left(first_seat, seq + 1),
+			left(second_seat, seq + 2),
+			lost(second_seat)
+		] as Array<unknown>);
+		for (const client of [stays, watcher]) {
+			assert.deepStrictEqual(await frames(client), [
+				left(first_seat, seq + 1),
+				left(second_seat, seq + 2)
+			] as Array<unknown>);
+		}
+
+		// the line seats the other actor alone, the other room keeps its seat
+		assert.deepStrictEqual(
+			h.rooms.occupancy('line')!.members.map((m) => m.member_id),
+			[stays_joined.member_id]
+		);
+		assert.deepStrictEqual(
+			h.rooms.occupancy('other')!.members.map((m) => m.member_id),
+			[other_seat]
+		);
+		// the watches stay: both sockets hear the room's events and publishes
+		unwrap(h.rooms.set_state(stays.id, stays.actor, 'line', 's'));
+		for (const client of [first, second, watcher]) {
+			assert.deepStrictEqual(
+				(await frames(client)).map((f) => f.method),
+				['room_member_state']
+			);
+		}
+		await frames(stays);
+		assert.strictEqual(h.rooms.publish('line', 'chat_message_created', {}), 4);
+		for (const client of [first, second, stays, watcher]) {
+			assert.deepStrictEqual(
+				(await frames(client)).map((f) => f.method),
+				['chat_message_created']
+			);
+		}
+		// a push narrowed to the actor still reaches its watches, seated nowhere
+		assert.strictEqual(
+			h.rooms.publish_to_actors('line', new Set([actor]), 'chat_message_created', {}),
+			2
+		);
+		for (const client of [first, second]) {
+			assert.deepStrictEqual(
+				(await frames(client)).map((f) => f.method),
+				['chat_message_created']
+			);
+		}
+		assert.deepStrictEqual(await frames(stays), []);
+		assert.deepStrictEqual(await frames(watcher), []);
+		// and the sockets are seated nowhere in the line
+		assert.strictEqual(refusal(h.rooms.set_state(first.id, actor, 'line', 's')), 'not_joined');
+		// the actor may sit again
+		unwrap(h.join(first, 'line'));
+	});
+
+	test('an actor-seats-in-room eviction of the only seats keeps a room of watches', async () => {
+		const h = new Harness();
+		const a = h.connect();
+		unwrap(h.watch(a, 'line'));
+		const joined = unwrap(h.join(a, 'line'));
+		await frames(a);
+
+		assert.deepStrictEqual(
+			h.rooms.evict(
+				{ kind: 'actor_seats_in_room', actor_id: a.actor, room_id: 'line' },
+				'access_ended'
+			),
+			{ seats: 1, watches: 0, pending: 0 }
+		);
+		assert.deepStrictEqual(
+			(await frames(a)).map((f) => f.method),
+			['room_member_left', 'room_seat_lost']
+		);
+		const occupancy = h.rooms.occupancy('line');
+		assert.isNotNull(occupancy);
+		assert.deepStrictEqual(occupancy.members, []);
+		assert.strictEqual(occupancy.seq, joined.seq + 1);
+		assert.strictEqual(h.rooms.publish('line', 'chat_message_created', {}), 1);
+		assert.deepStrictEqual(
+			(await frames(a)).map((f) => f.method),
+			['chat_message_created']
+		);
+		// a later join takes the next seq
+		assert.strictEqual(unwrap(h.join(h.connect(), 'line')).seq, joined.seq + 2);
+	});
+
+	test('an actor-seats-in-room eviction refuses only the joins in flight to the room', () => {
+		const h = new Harness();
+		const a = h.connect();
+		const b = h.connect();
+		const reserve = (client: Client, room_id: string) =>
+			unwrap(h.rooms.reserve_seat({ connection_id: client.id, actor_id: client.actor, room_id }));
+		const join = reserve(a, 'line');
+		const watch = unwrap(h.rooms.reserve_watch(a.id, a.actor, 'line'));
+		const elsewhere = reserve(a, 'other');
+		const neighbour = reserve(b, 'line');
+
+		assert.deepStrictEqual(
+			h.rooms.evict(
+				{ kind: 'actor_seats_in_room', actor_id: a.actor, room_id: 'line' },
+				'access_ended'
+			),
+			{ seats: 0, watches: 0, pending: 1 }
+		);
+		assert.strictEqual(refusal(h.rooms.admit_seat(join, {})), 'evicted');
+		unwrap(h.rooms.admit_watch(watch, null));
+		unwrap(h.rooms.admit_seat(elsewhere, {}));
+		unwrap(h.rooms.admit_seat(neighbour, {}));
 	});
 
 	test('a scope eviction reaches a watch in flight, under that scope only', () => {
