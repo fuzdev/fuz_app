@@ -21,7 +21,7 @@
  * - **`RoomAuthorize`** decides each join and watch: `{allow: false}` answers
  *   `room_not_found`, the same as a room that doesn't exist, so a caller
  *   learns nothing of rooms it can't enter; `{allow: true, scope,
- *   max_members}` carries the `RoomScope` the seat or watch is admitted under,
+ *   max_members}` carries the `RealtimeScope` the seat or watch is admitted under,
  *   for eviction, and an optional member cap below the registry's. It gets the
  *   caller's ids and the database, not the request's role grants: authority is
  *   read through the database inside the reserve window (`RoomAuthorize`'s doc).
@@ -115,7 +115,7 @@ import {
 	to_room_admit_action_spec,
 	type MemberId,
 	type RoomActionSpecsOptions,
-	type RoomEvictReason,
+	type EvictReason,
 	type RoomId,
 	type RoomOccupancy
 } from './room_action_specs.ts';
@@ -124,7 +124,7 @@ import type {
 	RoomEvictTarget,
 	RoomRegistry,
 	RoomRegistryLimits,
-	RoomScope,
+	RealtimeScope,
 	RoomWatchAdmit
 } from './room_registry.ts';
 import { utf8_length } from './transports.ts';
@@ -170,7 +170,7 @@ export type RoomVerdict =
 	| { readonly allow: false }
 	| {
 			readonly allow: true;
-			readonly scope?: RoomScope | null;
+			readonly scope?: RealtimeScope | null;
 			readonly max_members?: number | null;
 	  };
 
@@ -595,7 +595,7 @@ export const queue_room_evict = (
 	ctx: EmitAfterCommitContext,
 	registry: RoomRegistry,
 	target: RoomEvictTarget,
-	reason: RoomEvictReason
+	reason: EvictReason
 ): void => {
 	emit_revocation(ctx, () => {
 		registry.evict(target, reason);

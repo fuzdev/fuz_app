@@ -224,7 +224,7 @@ import {
 	room_seat_lost_action_spec,
 	room_watch_ended_action_spec,
 	type MemberId,
-	type RoomEvictReason,
+	type EvictReason,
 	type RoomId,
 	type RoomMember,
 	type RoomMemberJoinedParams,
@@ -293,7 +293,7 @@ const TOMBSTONE_SWEEP_FLOOR = 64;
  * Eviction targets it: when that authority changes, the consumer evicts the
  * scope, or an actor within it.
  */
-export type RoomScope = string;
+export type RealtimeScope = string;
 
 /**
  * A room operation's refusal — the twin of the Rust `RoomError`:
@@ -384,13 +384,13 @@ export interface RoomSeatRequest {
 export interface RoomWatchAdmit {
 	readonly pending: PendingWatch;
 	/** The authority the watch is admitted under, for eviction. */
-	readonly scope?: RoomScope | null;
+	readonly scope?: RealtimeScope | null;
 }
 
 /** What the authorizer's verdict and the request add at admission. */
 export interface RoomSeatAdmit {
 	/** The authority the seat is admitted under, for eviction. */
-	readonly scope?: RoomScope | null;
+	readonly scope?: RealtimeScope | null;
 	/**
 	 * This join's member cap, a non-negative integer, below the registry's;
 	 * omitted keeps the registry's.
@@ -419,13 +419,13 @@ export type RoomEvictTarget =
 	/** Every seat and watch of an actor. */
 	| { readonly kind: 'actor'; readonly actor_id: Uuid }
 	/** An actor's seats and watches admitted under one scope. */
-	| { readonly kind: 'actor_in_scope'; readonly actor_id: Uuid; readonly scope: RoomScope }
+	| { readonly kind: 'actor_in_scope'; readonly actor_id: Uuid; readonly scope: RealtimeScope }
 	/** An actor's seats and watches in one room, whatever their scope. */
 	| { readonly kind: 'actor_in_room'; readonly actor_id: Uuid; readonly room_id: RoomId }
 	/** Every seat and watch of a room. */
 	| { readonly kind: 'room'; readonly room_id: RoomId }
 	/** Every seat and watch admitted under a scope. */
-	| { readonly kind: 'scope'; readonly scope: RoomScope };
+	| { readonly kind: 'scope'; readonly scope: RealtimeScope };
 
 /** What one `RoomRegistry.evict` removed. */
 export interface RoomEvicted {
@@ -496,7 +496,7 @@ interface Seat {
 	member_id: MemberId;
 	connection_id: Uuid;
 	actor_id: Uuid;
-	scope: RoomScope | null;
+	scope: RealtimeScope | null;
 	state: string | null;
 }
 
@@ -567,7 +567,7 @@ type Departure =
 	| { kind: 'left' }
 	| { kind: 'disconnected' }
 	| { kind: 'moved'; to: RoomId }
-	| { kind: 'evicted'; reason: RoomEvictReason }
+	| { kind: 'evicted'; reason: EvictReason }
 	| { kind: 'withdrawn' };
 
 /** What `room_seat_lost` tells a removed seat's connection, or `null` when it hears nothing. */
@@ -1070,7 +1070,10 @@ export class RoomRegistry {
 	 *   the watch was refused in flight or its socket closed, or `watch_limit`
 	 * @mutates this - records the watch
 	 */
-	admit_watch(pending: PendingWatch, scope: RoomScope | null = null): RoomResult<RoomOccupancy> {
+	admit_watch(
+		pending: PendingWatch,
+		scope: RealtimeScope | null = null
+	): RoomResult<RoomOccupancy> {
 		const admitted = this.admit_watches([{ pending, scope }]);
 		if (!admitted.ok) return admitted;
 		const [occupancy] = admitted.value;
@@ -1100,7 +1103,7 @@ export class RoomRegistry {
 		});
 
 		// the watches still admissible, and each connection's added rooms
-		const admitted: Array<{ entry: Pending; scope: RoomScope | null } | null> = [];
+		const admitted: Array<{ entry: Pending; scope: RealtimeScope | null } | null> = [];
 		const budget: WatchBudget<RoomId> = new WatchBudget();
 		for (const item of entries) {
 			if (!item || item.entry.kind.type !== 'watch') {
@@ -1157,7 +1160,7 @@ export class RoomRegistry {
 	 *
 	 * @returns what it removed and reached
 	 */
-	evict(target: RoomEvictTarget, reason: RoomEvictReason): RoomEvicted {
+	evict(target: RoomEvictTarget, reason: EvictReason): RoomEvicted {
 		const hub_target = to_evict_target(target);
 		const evicted: RoomEvicted = { seats: 0, watches: 0, pending: this.#flight.evict(hub_target) };
 
@@ -1294,7 +1297,7 @@ export class RoomRegistry {
 	 * Record the watch `entry` asked for under `scope`, on a live connection
 	 * the caller checked, and answer the room's occupancy.
 	 */
-	#watch(entry: Pending, scope: RoomScope | null): RoomOccupancy {
+	#watch(entry: Pending, scope: RealtimeScope | null): RoomOccupancy {
 		const { connection_id, actor_id, key: room_id } = entry;
 		this.#by_connection.get(connection_id)?.watches.add(room_id);
 		const room = this.#room_entry(room_id);

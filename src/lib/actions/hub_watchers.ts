@@ -18,7 +18,7 @@
  */
 
 import type { Uuid } from '../primitive_schemas.ts';
-import type { RoomScope } from './room_registry.ts';
+import type { RealtimeScope } from './room_registry.ts';
 import type { Fanout } from './hub_fanout.ts';
 import { evict_target_matches, type EvictTarget } from './hub_target.ts';
 
@@ -32,7 +32,7 @@ export interface Watcher {
 	/** The actor that last asked for it. */
 	actor_id: Uuid;
 	/** The authority it was admitted under, for eviction. */
-	scope: RoomScope | null;
+	scope: RealtimeScope | null;
 }
 
 /**
@@ -49,7 +49,7 @@ export class Watchers {
 	 *
 	 * @mutates this - records the watch
 	 */
-	admit(connection_id: Uuid, actor_id: Uuid, scope: RoomScope | null): void {
+	admit(connection_id: Uuid, actor_id: Uuid, scope: RealtimeScope | null): void {
 		const watcher = this.#watchers.find((w) => w.connection_id === connection_id);
 		if (watcher) {
 			watcher.actor_id = actor_id;

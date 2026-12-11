@@ -24,7 +24,7 @@
  */
 
 import type { Uuid } from '../primitive_schemas.ts';
-import type { RoomScope } from './room_registry.ts';
+import type { RealtimeScope } from './room_registry.ts';
 import type { EvictTarget } from './hub_target.ts';
 
 /**
@@ -51,7 +51,7 @@ export interface FlightEntry<K, T> {
 	/** Why it will be refused at admission, once something refused it. */
 	refused: FlightRefusal | null;
 	/** Scopes evicted while it was in flight. */
-	readonly poisoned: Array<RoomScope>;
+	readonly poisoned: Array<RealtimeScope>;
 }
 
 /**
@@ -61,7 +61,7 @@ export interface FlightEntry<K, T> {
  */
 export const flight_entry_poisoned_by = (
 	entry: FlightEntry<unknown, unknown>,
-	scope: RoomScope | null
+	scope: RealtimeScope | null
 ): boolean => scope !== null && entry.poisoned.includes(scope);
 
 /**
@@ -231,7 +231,7 @@ export class Flight<K, T> {
 	}
 
 	/** Mark `entry` with an evicted scope, refusing it once it holds the bound's marks. */
-	#poison(entry: FlightEntry<K, T>, scope: RoomScope): void {
+	#poison(entry: FlightEntry<K, T>, scope: RealtimeScope): void {
 		if (entry.poisoned.includes(scope)) return;
 		if (entry.poisoned.length >= this.#max_poisoned) {
 			entry.refused = 'revoked';

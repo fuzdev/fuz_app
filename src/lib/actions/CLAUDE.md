@@ -620,7 +620,7 @@ module doc holds the detail; the shape:
   `admit_watches`) is all or none against the per-connection watch bound, a
   watch evicted in flight left out and answered `null`.
 - **Eviction** — `evict(target, reason)` by actor, actor in scope, actor in
-  room, room or scope, with a reason (`RoomEvictReason`: `removed` from the
+  room, room or scope, with a reason (`EvictReason`: `removed` from the
   group the room belongs to; `access_ended`: still in the group, out of this
   one room; `room_closed`), called after the consumer's authority change
   commits, queued with `queue_room_evict` (`actions/room_actions.ts`), a

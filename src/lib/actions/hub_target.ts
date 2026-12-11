@@ -15,7 +15,7 @@
  */
 
 import type { Uuid } from '../primitive_schemas.ts';
-import type { RoomScope } from './room_registry.ts';
+import type { RealtimeScope } from './room_registry.ts';
 
 /**
  * What an eviction removes, over a registry's key `K`.
@@ -26,13 +26,13 @@ export type EvictTarget<K> =
 	/** Every holding of an actor. */
 	| { readonly kind: 'actor'; readonly actor_id: Uuid }
 	/** An actor's holdings admitted under one scope. */
-	| { readonly kind: 'actor_in_scope'; readonly actor_id: Uuid; readonly scope: RoomScope }
+	| { readonly kind: 'actor_in_scope'; readonly actor_id: Uuid; readonly scope: RealtimeScope }
 	/** An actor's holdings at one key, whatever their scope. */
 	| { readonly kind: 'actor_in_key'; readonly actor_id: Uuid; readonly key: K }
 	/** Every holding at a key. */
 	| { readonly kind: 'key'; readonly key: K }
 	/** Every holding admitted under a scope. */
-	| { readonly kind: 'scope'; readonly scope: RoomScope };
+	| { readonly kind: 'scope'; readonly scope: RealtimeScope };
 
 /**
  * Whether `target` names a holding of `actor_id`, admitted under `scope`, at
@@ -43,7 +43,7 @@ export type EvictTarget<K> =
 export const evict_target_matches = <K>(
 	target: EvictTarget<K>,
 	actor_id: Uuid,
-	scope: RoomScope | null,
+	scope: RealtimeScope | null,
 	key: K
 ): boolean => {
 	switch (target.kind) {

@@ -211,7 +211,7 @@ export type RoomTopology = Infer<typeof RoomTopology>;
  * Why the server ended a seat, as `room_seat_lost` tells the seat's own
  * connection and no one else (the room hears only that the member left):
  * `moved` (a newer seat took over; `moved_to` names its room), `removed`,
- * `access_ended`, or `room_closed` (an eviction, `RoomEvictReason`), or
+ * `access_ended`, or `room_closed` (an eviction, `EvictReason`), or
  * `withdrawn` (the consumer took back a seat the actor chose,
  * `RoomRegistry.withdraw_seats`; nothing to rejoin).
  */
@@ -226,7 +226,7 @@ export type RoomSeatLostReason = Infer<typeof RoomSeatLostReason>;
 
 /**
  * Why the server ended a watch, as `room_watch_ended` tells the watcher's own
- * connection: an eviction's reason (`RoomEvictReason`).
+ * connection: an eviction's reason (`EvictReason`).
  */
 export const RoomWatchEndedReason = one_of(['removed', 'access_ended', 'room_closed']);
 export type RoomWatchEndedReason = Infer<typeof RoomWatchEndedReason>;
@@ -239,8 +239,8 @@ export type RoomWatchEndedReason = Infer<typeof RoomWatchEndedReason>;
  * the group), `access_ended` (the actor keeps its place in the group but lost
  * access to this one room), `room_closed` (the room itself is gone).
  */
-export const RoomEvictReason = one_of(['removed', 'access_ended', 'room_closed']);
-export type RoomEvictReason = Infer<typeof RoomEvictReason>;
+export const EvictReason = one_of(['removed', 'access_ended', 'room_closed']);
+export type EvictReason = Infer<typeof EvictReason>;
 
 /** One member of a room, as members and watchers see it, by its id in the room (`member_id`). */
 export const RoomMember = object({

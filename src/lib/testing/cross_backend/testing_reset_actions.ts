@@ -109,7 +109,7 @@ import { rpc_action, type RpcAction } from '../../actions/action_types.ts';
 import { jsonrpc_errors } from '../../http/jsonrpc_errors.ts';
 import { emit_after_commit, type RequestTracker } from '../../http/pending_effects.ts';
 import { protocol_action_specs } from '../../actions/protocol.ts';
-import { RoomEvictReason, RoomId } from '../../actions/room_action_specs.ts';
+import { EvictReason, RoomId } from '../../actions/room_action_specs.ts';
 import type { RoomRegistry } from '../../actions/room_registry.ts';
 import { query_put_fact } from '../../db/fact_queries.ts';
 import { query_put_fact_holder } from '../../db/fact_holder_queries.ts';
@@ -533,7 +533,7 @@ export const testing_room_evict_action_spec = {
 	initiator: 'frontend',
 	auth: TESTING_ACTION_AUTH,
 	side_effects: false,
-	input: object({ target: TestingRoomEvictTarget, reason: RoomEvictReason }),
+	input: object({ target: TestingRoomEvictTarget, reason: EvictReason }),
 	output: object({
 		seats: pipe(number, safe_integer, min_value(0)),
 		watches: pipe(number, safe_integer, min_value(0)),
