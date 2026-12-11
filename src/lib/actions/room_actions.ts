@@ -655,7 +655,7 @@ const request_cancelled = (): ThrownJsonrpcError =>
  */
 export const to_room_jsonrpc_error = (error: RoomError): ThrownJsonrpcError => {
 	switch (error) {
-		case 'evicted':
+		case 'revoked':
 			return room_not_found();
 		// the socket is closing; nothing will read this
 		case 'connection_closed':

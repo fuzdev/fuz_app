@@ -401,7 +401,7 @@ describe('RoomRegistry watches', () => {
 		const w = h.connect();
 		const pending = unwrap(h.rooms.reserve_watches(w.id, w.actor, ['a', 'b']));
 		for (const p of pending) p.withdraw();
-		assert.strictEqual(refusal(h.rooms.admit_watch(pending[0]!)), 'evicted');
+		assert.strictEqual(refusal(h.rooms.admit_watch(pending[0]!)), 'revoked');
 		assert.deepStrictEqual(live_rooms(h, ['a', 'b']), []);
 		// nothing held in flight blocks the next batch
 		assert.strictEqual(unwrap(watch_batch(h, w, ['c', 'd'])).length, 2);
@@ -636,7 +636,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 			);
 			assert.strictEqual(
 				refusal(h.rooms.admit_seat(pending, { scope: 'g1' })),
-				'evicted',
+				'revoked',
 				target.kind
 			);
 			assert.isNull(h.rooms.occupancy('line'), target.kind);
@@ -672,7 +672,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 			watches: 0,
 			pending: 1
 		});
-		assert.strictEqual(refusal(h.rooms.admit_seat(pending, { scope: 'g1' })), 'evicted');
+		assert.strictEqual(refusal(h.rooms.admit_seat(pending, { scope: 'g1' })), 'revoked');
 		unwrap(h.rooms.admit_seat(elsewhere, { scope: 'g1' }));
 		unwrap(h.rooms.admit_seat(neighbour, { scope: 'g1' }));
 	});
@@ -863,7 +863,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		const neighbour = reserve(b, 'line');
 
 		assert.deepStrictEqual(h.rooms.withdraw_seats(a.actor, 'line'), { seats: 0, pending: 1 });
-		assert.strictEqual(refusal(h.rooms.admit_seat(join, {})), 'evicted');
+		assert.strictEqual(refusal(h.rooms.admit_seat(join, {})), 'revoked');
 		unwrap(h.rooms.admit_watch(watch, null));
 		unwrap(h.rooms.admit_seat(elsewhere, {}));
 		unwrap(h.rooms.admit_seat(neighbour, {}));
@@ -878,7 +878,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 			watches: 0,
 			pending: 1
 		});
-		assert.strictEqual(refusal(h.rooms.admit_watch(pending, 'g1')), 'evicted');
+		assert.strictEqual(refusal(h.rooms.admit_watch(pending, 'g1')), 'revoked');
 		assert.isNull(h.rooms.occupancy('line'));
 		const other = unwrap(h.rooms.reserve_watch(w.id, w.actor, 'line'));
 		h.rooms.evict({ kind: 'scope', scope: 'g1' }, 'removed');
@@ -894,7 +894,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		for (let i = 0; i <= MAX_POISONED_SCOPES; i++) {
 			h.rooms.evict({ kind: 'scope', scope: `s${i}` }, 'removed');
 		}
-		assert.strictEqual(refusal(h.rooms.admit_seat(pending, { scope: 'unrelated' })), 'evicted');
+		assert.strictEqual(refusal(h.rooms.admit_seat(pending, { scope: 'unrelated' })), 'revoked');
 	});
 
 	test('an eviction covers seats and watches, by scope, actor in scope, and room', async () => {
@@ -958,7 +958,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		);
 		pending.withdraw();
 		pending.withdraw();
-		assert.strictEqual(refusal(h.rooms.admit_seat(pending)), 'evicted');
+		assert.strictEqual(refusal(h.rooms.admit_seat(pending)), 'revoked');
 		assert.deepStrictEqual(h.rooms.evict({ kind: 'actor', actor_id: a.actor }, 'removed'), {
 			seats: 0,
 			watches: 0,
@@ -1010,8 +1010,8 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		const pending = unwrap(
 			h.rooms.reserve_seat({ connection_id: a.id, actor_id: a.actor, room_id: 'line' })
 		);
-		assert.strictEqual(refusal(other.admit_seat(pending)), 'evicted');
-		assert.strictEqual(refusal(h.rooms.admit_seat(pending)), 'evicted');
+		assert.strictEqual(refusal(other.admit_seat(pending)), 'revoked');
+		assert.strictEqual(refusal(h.rooms.admit_seat(pending)), 'revoked');
 	});
 });
 
@@ -1366,7 +1366,7 @@ describe('RoomRegistry disconnect', () => {
 		assert.deepStrictEqual(await frames(a), [], 'silent');
 		assert.isNull(h.rooms.occupancy('line'));
 		assert.isNull(h.rooms.occupancy('other'));
-		assert.strictEqual(refusal(h.rooms.admit_seat(pending)), 'evicted');
+		assert.strictEqual(refusal(h.rooms.admit_seat(pending)), 'revoked');
 		// the connection keeps its listener and joins again
 		unwrap(h.join(a, 'line'));
 		assert.strictEqual(h.rooms.connection_count(), 1);

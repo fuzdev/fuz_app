@@ -672,7 +672,9 @@ module doc holds the detail; the shape:
   a time, straight over the socket (`create_room_rpc`), never through the RPC
   client's transports, whose HTTP fallback mounts no room verb. It follows the
   socket's connection, rejoins a seat lost to a reconnect (and no other: a
-  seat the server ended, `withdrawn` included, stays ended), replays buffered
+  seat the server ended, `withdrawn` included, stays ended; listeners hear a
+  rejoin as `seated` with `rejoined`, and one refused as `rejoin_refused`),
+  replays buffered
   events past each answer's `seq`, and hears notifications through the RPC
   client's `'receive'` handlers. `RtcMesh` (`rtc/`) follows a room through its
   listener.

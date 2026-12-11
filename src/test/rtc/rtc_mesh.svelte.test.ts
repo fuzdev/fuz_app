@@ -65,7 +65,7 @@ class FakeRoom implements RtcMeshRoom {
 		const seat: RoomSeat = { room_id: ROOM_ID, member_id, topology, extra };
 		this.members = members;
 		this.seat = seat;
-		for (const l of this.#listeners) l.seated?.(seat);
+		for (const l of this.#listeners) l.seated?.(seat, { rejoined: false });
 		return seat;
 	}
 

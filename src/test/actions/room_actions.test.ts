@@ -146,7 +146,7 @@ describe('to_room_jsonrpc_error', () => {
 			return [thrown.code, (thrown.data as { reason?: string } | undefined)?.reason];
 		};
 		const { not_found, conflict, invalid_params, request_cancelled } = JSONRPC_ERROR_CODES;
-		assert.deepStrictEqual(answer('evicted'), [not_found, 'room_not_found']);
+		assert.deepStrictEqual(answer('revoked'), [not_found, 'room_not_found']);
 		assert.deepStrictEqual(answer('connection_closed'), [request_cancelled, undefined]);
 		assert.deepStrictEqual(answer('full'), [conflict, 'room_full']);
 		assert.deepStrictEqual(answer('join_superseded'), [conflict, 'room_join_superseded']);

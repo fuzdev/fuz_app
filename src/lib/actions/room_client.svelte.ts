@@ -52,7 +52,9 @@
  * elsewhere meanwhile — ends it as moved, so two tabs never trade a seat back
  * and forth. A rejoin refused `rate_limited` is retried after the refusal's
  * `retry_after`, still naming the seat, up to `ROOM_REJOIN_RATE_LIMITED_RETRIES_MAX`
- * times. Watches are taken again.
+ * times. A rejoin refused otherwise, or past those retries, gives the seat
+ * up, and listeners hear `rejoin_refused`; one that succeeds is heard as
+ * `seated` with `rejoined`. Watches are taken again.
  *
  * The client learns of a new connection through `RoomRpc.connection`, an
  * identity that changes each time the socket opens. The client follows it on
@@ -250,6 +252,15 @@ export interface RoomSeatEnded {
 	moved_to: RoomId | null;
 }
 
+/** What `RoomListener.seated` hears beside the seat. */
+export interface RoomSeatedDetail {
+	/**
+	 * Whether the seat takes back one lost to a disconnect — the listener heard
+	 * it end as `disconnected` — rather than a fresh join.
+	 */
+	rejoined: boolean;
+}
+
 /**
  * Why a seat ended, as `RoomListener.unseated` hears it: the caller left, the
  * socket closed (`disconnected`, rejoined on the next connection), the client
@@ -276,9 +287,19 @@ export type RoomSeatStatus = 'idle' | 'joining' | 'rejoining' | 'joined';
  */
 export interface RoomListener {
 	/** A seat was taken — `RoomState.members` already holds the room as of the answer. */
-	seated?: (seat: RoomSeat) => void;
+	seated?: (seat: RoomSeat, detail: RoomSeatedDetail) => void;
 	/** The seat ended. */
 	unseated?: (seat: RoomSeat, reason: RoomUnseatedReason) => void;
+	/**
+	 * The server refused to take back a seat lost to a disconnect, so the
+	 * client gave it up: the seat stays unwanted, `RoomState.error` holds
+	 * `error`, and a refusal as `room_seat_moved` also sets `RoomState.ended`
+	 * to `moved`. Heard only after `unseated` with `disconnected`, never for a
+	 * fresh join, whose refusal its `join` answers; a `join` waiting on the
+	 * rejoin also answers the refusal. A `rate_limited` refusal is retried
+	 * first, and heard here once the retries are spent.
+	 */
+	rejoin_refused?: (error: JsonrpcErrorObject) => void;
 	member_joined?: (member: RoomMember) => void;
 	/** A member's seat ended; the room is never told why. */
 	member_left?: (member_id: MemberId) => void;
@@ -441,6 +462,12 @@ export class RoomState {
 	#retry_timer: unknown = null;
 	/** Rate-limited retries since the connection last changed, which starts every rejoin. */
 	#retry_attempts = 0;
+	/**
+	 * Whether the listeners heard the seat being rejoined end as
+	 * `disconnected`; a join answered after its connection closed rejoins a
+	 * seat they never heard of.
+	 */
+	#rejoin_heard = false;
 
 	#leave_owed = false;
 	#unwatch_owed = false;
@@ -649,7 +676,10 @@ export class RoomState {
 		this.#clear_retry();
 		this.#retry_attempts = 0;
 		if (seat) {
-			if (this.want_seat) this.rejoin_of = seat.member_id;
+			if (this.want_seat) {
+				this.rejoin_of = seat.member_id;
+				this.#rejoin_heard = true;
+			}
 			this.#end_seat(seat, 'disconnected');
 		} else {
 			this.#reset_stream();
@@ -669,6 +699,7 @@ export class RoomState {
 	#unwant_seat(): void {
 		this.want_seat = false;
 		this.rejoin_of = null;
+		this.#rejoin_heard = false;
 		this.#clear_retry();
 	}
 
@@ -907,11 +938,13 @@ export class RoomState {
 				}, wait_ms);
 				return true;
 			}
+			const rejoin_heard = this.#rejoin_heard;
 			this.#unwant_seat();
 			this.error = result.error;
 			if (error_reason(result.error) === ERROR_ROOM_SEAT_MOVED) {
 				this.ended = { reason: 'moved', moved_to: null };
 			}
+			if (rejoin_heard) this.#emit('rejoin_refused', result.error);
 			this.#resolve_join_waiters({ ok: false, error: result.error });
 			return true;
 		}
@@ -928,12 +961,14 @@ export class RoomState {
 			topology: value.topology,
 			extra: value.extra
 		};
+		const rejoined = this.#rejoin_heard;
 		this.rejoin_of = null;
+		this.#rejoin_heard = false;
 		this.error = null;
 		this.#state_sent = state ?? null;
 		this.#apply_snapshot(value.seq, value.members);
 		this.seat = seat;
-		this.#emit('seated', seat);
+		this.#emit('seated', seat, { rejoined });
 		this.#replay_buffer();
 		for (const event of held) this.#apply(event);
 		this.#resolve_join_waiters({ ok: true, value: seat });

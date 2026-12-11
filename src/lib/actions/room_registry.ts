@@ -277,7 +277,7 @@ export type RoomScope = string;
  * A room operation's refusal — the twin of the Rust `RoomError`:
  *
  * - `connection_closed` — the connection is gone or closing, so nothing is seated on it
- * - `evicted` — an eviction (or, for a join, a withdrawal) reached the join or watch while it was in flight
+ * - `revoked` — the join or watch can't be admitted: an eviction (or, for a join, a withdrawal) or a `clear` reached it in flight, or its ticket was already spent or withdrawn
  * - `join_superseded` — the connection left the room while its join was in flight
  * - `seat_moved` — the seat a rejoin names moved elsewhere since
  * - `full` — the room seats its maximum already
@@ -289,7 +289,7 @@ export type RoomScope = string;
  */
 export type RoomError =
 	| 'connection_closed'
-	| 'evicted'
+	| 'revoked'
 	| 'join_superseded'
 	| 'seat_moved'
 	| 'full'
@@ -549,7 +549,9 @@ interface Tombstone {
  * `room_seat_lost` (`moved_to` its new room), an eviction tells each removed
  * seat `room_seat_lost` and each removed watcher `room_watch_ended`, and a
  * withdrawal tells each removed seat `room_seat_lost`. A leave and a
- * disconnect tell the removed no more.
+ * disconnect tell the removed no more. An eviction's reasons are a subset of
+ * both `RoomSeatLostReason` and `RoomWatchEndedReason`, by name, so each
+ * passes through as the removed hear it.
  */
 type Departure =
 	| { kind: 'left' }
@@ -557,6 +559,36 @@ type Departure =
 	| { kind: 'moved'; to: RoomId }
 	| { kind: 'evicted'; reason: RoomEvictReason }
 	| { kind: 'withdrawn' };
+
+/** What `room_seat_lost` tells a removed seat's connection, or `null` when it hears nothing. */
+const departure_seat_lost = (
+	why: Departure
+): { reason: RoomSeatLostReason; moved_to: RoomId | null } | null => {
+	switch (why.kind) {
+		case 'left':
+		case 'disconnected':
+			return null;
+		case 'moved':
+			return { reason: 'moved', moved_to: why.to };
+		case 'evicted':
+			return { reason: why.reason, moved_to: null };
+		case 'withdrawn':
+			return { reason: 'withdrawn', moved_to: null };
+	}
+};
+
+/** What `room_watch_ended` tells a removed watcher, or `null` when it hears nothing. */
+const departure_watch_ended = (why: Departure): RoomWatchEndedReason | null => {
+	switch (why.kind) {
+		case 'evicted':
+			return why.reason;
+		case 'left':
+		case 'disconnected':
+		case 'moved':
+		case 'withdrawn':
+			return null;
+	}
+};
 
 /** `actor_id`'s seat in the room on `conn`, or `null`. */
 const conn_seat = (conn: ConnectionRooms, room_id: RoomId, actor_id: Uuid): MemberId | null =>
@@ -657,7 +689,7 @@ const target_matches = (
 const poison = (pending: Pending, scope: RoomScope): void => {
 	if (pending.poisoned.includes(scope)) return;
 	if (pending.poisoned.length >= MAX_POISONED_SCOPES) {
-		pending.refused = 'evicted';
+		pending.refused = 'revoked';
 	} else {
 		pending.poisoned.push(scope);
 	}
@@ -780,7 +812,7 @@ export class RoomRegistry {
 	 * `room_seat_lost` with reason `moved`, its room `room_member_left`. Then
 	 * the room hears `room_member_joined`.
 	 *
-	 * @returns the seat and the room, or `state_too_large`; `evicted`,
+	 * @returns the seat and the room, or `state_too_large`; `revoked`,
 	 *   `join_superseded`, or `connection_closed` when the join was refused in
 	 *   flight or its socket closed; `seat_moved` for a rejoin of a moved seat;
 	 *   `full` when the room seats its cap (the lower of the registry's and
@@ -792,7 +824,7 @@ export class RoomRegistry {
 	 */
 	admit_seat(pending: PendingSeat, admit: RoomSeatAdmit = {}): RoomResult<RoomJoined> {
 		const ticket = this.#disarm(pending);
-		if (ticket === null) return refuse('evicted');
+		if (ticket === null) return refuse('revoked');
 		const member_state = admit.state ?? null;
 		if (member_state !== null && utf8_length(member_state) > this.options.max_state_bytes) {
 			this.#take_pending(ticket);
@@ -802,14 +834,14 @@ export class RoomRegistry {
 		const exclusive = this.options.exclusive;
 
 		const entry = this.#take_pending(ticket);
-		if (!entry || entry.kind.type !== 'seat') return refuse('evicted');
+		if (!entry || entry.kind.type !== 'seat') return refuse('revoked');
 		const { member_id, rejoin_of } = entry.kind;
 		if (entry.refused !== null) return refuse(entry.refused);
 		const { connection_id, actor_id, room_id } = entry;
 		const conn = this.#by_connection.get(connection_id);
 		if (!conn || conn.signal.aborted) return refuse('connection_closed');
 		const own_seat = conn_seat(conn, room_id, actor_id);
-		if (scope !== null && entry.poisoned.includes(scope)) return refuse('evicted');
+		if (scope !== null && entry.poisoned.includes(scope)) return refuse('revoked');
 		const now = this.#now();
 		if (exclusive && rejoin_of !== null && this.#rejoin_moved(actor_id, rejoin_of, now)) {
 			return refuse('seat_moved');
@@ -1034,7 +1066,7 @@ export class RoomRegistry {
 		const reserved = this.reserve_watches(connection_id, actor_id, [room_id]);
 		if (!reserved.ok) return reserved;
 		const [pending] = reserved.value;
-		return pending ? ok(pending) : refuse('evicted');
+		return pending ? ok(pending) : refuse('revoked');
 	}
 
 	/**
@@ -1075,9 +1107,9 @@ export class RoomRegistry {
 	 * Phase two of a watch: from now on the connection hears the room's member
 	 * events. Watching a room already watched answers its occupancy again and
 	 * takes the new scope and actor. Consumes `pending`, whatever it answers:
-	 * `admit_watches` for one watch, its absence answered `evicted`.
+	 * `admit_watches` for one watch, its absence answered `revoked`.
 	 *
-	 * @returns the room's occupancy, or `evicted` or `connection_closed` when
+	 * @returns the room's occupancy, or `revoked` or `connection_closed` when
 	 *   the watch was refused in flight or its socket closed, or `watch_limit`
 	 * @mutates this - records the watch
 	 */
@@ -1085,7 +1117,7 @@ export class RoomRegistry {
 		const admitted = this.admit_watches([{ pending, scope }]);
 		if (!admitted.ok) return admitted;
 		const [occupancy] = admitted.value;
-		return occupancy ? ok(occupancy) : refuse('evicted');
+		return occupancy ? ok(occupancy) : refuse('revoked');
 	}
 
 	/**
@@ -1119,7 +1151,7 @@ export class RoomRegistry {
 				continue;
 			}
 			const { entry, scope } = item;
-			if (entry.refused === 'evicted') {
+			if (entry.refused === 'revoked') {
 				admitted.push(null);
 				continue;
 			}
@@ -1181,15 +1213,15 @@ export class RoomRegistry {
 			switch (target.kind) {
 				case 'actor':
 					if (pending.actor_id !== target.actor_id) continue;
-					pending.refused = 'evicted';
+					pending.refused = 'revoked';
 					break;
 				case 'actor_in_room':
 					if (pending.actor_id !== target.actor_id || pending.room_id !== target.room_id) continue;
-					pending.refused = 'evicted';
+					pending.refused = 'revoked';
 					break;
 				case 'room':
 					if (pending.room_id !== target.room_id) continue;
-					pending.refused = 'evicted';
+					pending.refused = 'revoked';
 					break;
 				case 'actor_in_scope':
 					if (pending.actor_id !== target.actor_id) continue;
@@ -1245,7 +1277,7 @@ export class RoomRegistry {
 				pending.room_id === room_id &&
 				pending.kind.type === 'seat'
 			) {
-				pending.refused = 'evicted';
+				pending.refused = 'revoked';
 				withdrawn.pending++;
 			}
 		}
@@ -1274,7 +1306,7 @@ export class RoomRegistry {
 
 	/**
 	 * Drop every room, seat, watch, and tombstone, telling no one, and refuse
-	 * every join and watch in flight (`evicted`). For a test server's reset
+	 * every join and watch in flight (`revoked`). For a test server's reset
 	 * between cases; the connections' disconnect listeners stay.
 	 *
 	 * @mutates this - empties the registry
@@ -1284,7 +1316,7 @@ export class RoomRegistry {
 		this.#seat_of_actor.clear();
 		this.#tombstones.clear();
 		for (const pending of this.#pending.values()) {
-			if (pending.refused === null) pending.refused = 'evicted';
+			if (pending.refused === null) pending.refused = 'revoked';
 		}
 		for (const conn of this.#by_connection.values()) {
 			conn.seats.clear();
@@ -1463,16 +1495,8 @@ export class RoomRegistry {
 		watchers: ReadonlyArray<Uuid>,
 		why: Departure
 	): Array<Seat> {
-		const seat_lost: { reason: RoomSeatLostReason; moved_to: RoomId | null } | null =
-			why.kind === 'moved'
-				? { reason: 'moved', moved_to: why.to }
-				: why.kind === 'evicted'
-					? { reason: why.reason, moved_to: null }
-					: why.kind === 'withdrawn'
-						? { reason: 'withdrawn', moved_to: null }
-						: null;
-		// an eviction's reasons are a subset of each wire enum's, by name
-		const watch_ended: RoomWatchEndedReason | null = why.kind === 'evicted' ? why.reason : null;
+		const seat_lost = departure_seat_lost(why);
+		const watch_ended = departure_watch_ended(why);
 		const room = this.#rooms.get(room_id);
 		if (!room) return [];
 		const removed_seats = room.seats.filter((seat) => seats.includes(seat.member_id));
