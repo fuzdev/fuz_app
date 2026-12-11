@@ -23,6 +23,7 @@ import type {
 	SetupTest
 } from '#lib/testing/cross_backend/setup.ts';
 import {
+	PRESENCE_TESTING_BACKDOOR_METHODS,
 	ROOM_TESTING_BACKDOOR_METHODS,
 	TESTING_BACKDOOR_METHODS,
 	type TestingBackdoorMethod
@@ -325,6 +326,10 @@ describe('the spine suite backdoor declarations', () => {
 			// and declaring `rooms` requires `ROOM_TESTING_BACKDOOR_METHODS`
 			if (source.includes('capabilities.rooms')) {
 				for (const m of ROOM_TESTING_BACKDOOR_METHODS) allowed.add(m);
+			}
+			// and declaring `presence` requires `PRESENCE_TESTING_BACKDOOR_METHODS`
+			if (source.includes('capabilities.presence')) {
+				for (const m of PRESENCE_TESTING_BACKDOOR_METHODS) allowed.add(m);
 			}
 			const named: ReadonlySet<string> = new Set([
 				...[...source.matchAll(/['"`](_testing_\w+)['"`]/g)].map(([, m]) => m!),

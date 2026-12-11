@@ -35,7 +35,8 @@ same-named `Infer` type export. New schemas keep the pair invariant.
 - `connection_registry.ts` — `ConnectionRegistry`; `ws_outbound_writer.ts` — one connection's outbound queue; `peer_request.ts` — server→client request correlation
 - `connection_closer.ts` — `ConnectionCloser`, `RealtimeCloser`, the revocation guard; `notification_sender.ts` — `NotificationSender`
 - `room_registry.ts`, `room_action_specs.ts`, `room_actions.ts`, `room_ice.ts`, `room_client.svelte.ts` — rooms
-- `hub_flight.ts`, `hub_target.ts`, `hub_waiter.ts`, `hub_watchers.ts`, `hub_fanout.ts`, `hub_flow.ts` — the internal building blocks the room registry and the room verbs compose (work in flight, eviction targets, the disconnect waiter, watchers and their bound, the fan-out, the verbs' shared flow); each export is `@internal`, not stable API
+- `presence_registry.ts`, `presence_action_specs.ts`, `presence_actions.ts` — presence sets
+- `hub_flight.ts`, `hub_target.ts`, `hub_waiter.ts`, `hub_watchers.ts`, `hub_batch.ts`, `hub_key.ts`, `hub_fanout.ts`, `hub_flow.ts` — the internal building blocks the room and presence registries and their verbs compose (work in flight, eviction targets, the disconnect waiter, watchers, a batch's bound and its admissible entries, the key's bounds, the fan-out, the verbs' shared flow); each export is `@internal`, not stable API
 - `protocol.ts`, `heartbeat.ts`, `cancel.ts`, `peer_ping.ts` — the protocol actions
 - `action_event_types.ts`, `action_event_data.ts`, `action_event_helpers.ts`, `action_event.ts`, `action_dispatcher.ts` — the event state machine
 - `transports.ts`, `transports_http.ts`, `transports_ws.ts` — `Transport`, the frontend transports, the WS close codes
@@ -266,9 +267,10 @@ Rules a handler author would miss:
   open, and the dispatcher opens one only for a `side_effects: true` action
   (`auth/CLAUDE.md` §Audit emitter).
 - **Post-commit work goes on `ctx.post_commit_effects`** (`emit_after_commit`,
-  `queue_connection_close`, `queue_room_evict`, `queue_room_withdraw`); the
-  queue is discarded when the action rolls back, but for the revocations
-  (closes and room evictions and withdrawals,
+  `queue_connection_close`, `queue_room_evict`, `queue_room_withdraw`,
+  `queue_presence_evict`, `queue_presence_withdraw`); the queue is discarded
+  when the action rolls back, but for the revocations (closes, and room and
+  presence evictions and withdrawals,
   `emit_revocation`) when the commit step itself fails. The eager and
   deferred queues have one home: `http/CLAUDE.md` §Pending Effects.
 - **Authorization refusals fold to JSON-RPC.** The auth domain's
@@ -681,6 +683,52 @@ module doc holds the detail; the shape:
   join's, a rejoin's, or a state set's in `RoomState.join_error`, a watch's in
   `watch_error`, each cleared only by its own kind. `RtcMesh` (`rtc/`) follows
   a room through its listener.
+
+## Presence (`actions/presence_registry.ts`, `actions/presence_action_specs.ts`, `actions/presence_actions.ts`)
+
+A presence set's watchers hear the set's publishes and who is present. The
+twin of the Rust `fuz_realtime::presence_registry` and `fuz_actions::presence`,
+one wire, held to it by the `presence_ws` cross suite.
+
+- **How it differs from a room** — a hold is an actor's place in a set on one
+  connection, keyed by connection and actor, and an actor is present while it
+  has any hold, so a person's tabs are one member; a room's newer join takes
+  over the seat instead. A watch (one per connection and set) is the set's
+  audience; a hold alone hears nothing of the set.
+- **`PresenceRegistry`** — sets keyed by a consumer's `PresenceSetId` (bounded
+  as a `RoomId` is, `hub_key.ts`). An actor's first hold tells the watchers
+  `presence_joined`, its last hold's end `presence_left`; later holds and
+  ends are silent, and a call ending several of an actor's holds in a set
+  leaves once, so nothing on the wire counts holds. A per-set `seq` moves on
+  those two alone. The cap (`max_present_per_set`) counts actors; a
+  verdict's `max_present` lowers it only for a new actor. Holds and watches
+  run in batches, reserve then admit around the consumer's one read, each
+  all or none against its per-connection bound (`hold_limit`,
+  `watch_limit`); an entry an eviction reached in flight answers `null`. A
+  repeat hold on the same connection answers held, its scope kept.
+  Refusals are a `PresenceResult`, not throws.
+- **Departures** — `leave` (the connection's own hold), `withdraw(actor_id,
+  set_id)` (a hold the actor chose, taken back; watches kept), `evict` by
+  actor, actor in scope, actor in set, set, or scope (a scope matches each
+  hold by its own scope), and a disconnect, which releases everything. The
+  set hears only who left; `presence_hold_lost` (`{set_id, actor_id,
+  reason}`) goes once per connection and actor whose hold the server ended,
+  even while its person stays present, and
+  `presence_watch_ended` to each watch an eviction ended.
+- **Publish** — `publish(set_id, method, params)` and `publish_to_actors`
+  reach watches alone, once per connection, and throw on a
+  `presence_`-prefixed method.
+- **The verbs** — `create_presence_actions` returns `presence_watch`,
+  `presence_unwatch`, `presence_hold`, and `presence_release`, for a WS
+  endpoint (beside `presence_notification_actions`). Each takes `set_ids`,
+  at most `max_set_ids_per_request` (`presence_set_ids_too_many`). The
+  consumer's `PresenceAuthorize` decides a batch with one read for a watch
+  or a hold; a denied set is absent from the answer.
+  `admit_credential_types` (required) names the credentials watch and hold
+  take; both carry the per-account rate-limit class, charged once per
+  request. Evictions and withdrawals the consumer queues with
+  `queue_presence_evict` and `queue_presence_withdraw`, revocations like the
+  room ones.
 
 ## Protocol actions (`actions/protocol.ts`)
 

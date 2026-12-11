@@ -49,6 +49,14 @@ const room_testing_backdoor_methods = [
 	'_testing_room_publish'
 ] as const;
 
+// the presence backdoors, the source of `PRESENCE_TESTING_BACKDOOR_METHODS`
+// and spread into `TESTING_BACKDOOR_METHODS`, as the room ones are
+const presence_testing_backdoor_methods = [
+	'_testing_presence_evict',
+	'_testing_presence_withdraw',
+	'_testing_presence_publish'
+] as const;
+
 /**
  * Every `_testing_*` backdoor the shipped cross suites know: the daemon-token
  * actions a test binary may mount for the harness to drive. The one list a
@@ -74,7 +82,8 @@ export const TESTING_BACKDOOR_METHODS = [
 	'_testing_origin_check',
 	'_testing_credential_read',
 	'_testing_shorten_credential_expiry',
-	...room_testing_backdoor_methods
+	...room_testing_backdoor_methods,
+	...presence_testing_backdoor_methods
 ] as const;
 
 /**
@@ -83,6 +92,13 @@ export const TESTING_BACKDOOR_METHODS = [
  * Rust `fuz_testing::TESTING_ROOM_PUBLISHED_METHOD`.
  */
 export const TESTING_ROOM_PUBLISHED_METHOD = '_testing_room_published';
+
+/**
+ * The notification method every `_testing_presence_publish` sends, so the
+ * presence suite tells a published frame from the registry's own events. Twin
+ * of the Rust `fuz_testing::TESTING_PRESENCE_PUBLISHED_METHOD`.
+ */
+export const TESTING_PRESENCE_PUBLISHED_METHOD = '_testing_presence_published';
 
 /** A `_testing_*` backdoor the shipped cross suites know — see `TESTING_BACKDOOR_METHODS`. */
 export type TestingBackdoorMethod = (typeof TESTING_BACKDOOR_METHODS)[number];
@@ -96,6 +112,15 @@ export type TestingBackdoorMethod = (typeof TESTING_BACKDOOR_METHODS)[number];
 export const ROOM_TESTING_BACKDOOR_METHODS: ReadonlyArray<TestingBackdoorMethod> = Object.freeze(
 	room_testing_backdoor_methods
 );
+
+/**
+ * The presence registry's backdoors, `TESTING_BACKDOOR_METHODS`' entries that
+ * only a backend mounting presence has: what `describe_spine_cross_suites`
+ * requires of one declaring `presence`, and what a backend without presence
+ * filters out of the full list as a group.
+ */
+export const PRESENCE_TESTING_BACKDOOR_METHODS: ReadonlyArray<TestingBackdoorMethod> =
+	Object.freeze(presence_testing_backdoor_methods);
 
 /** RPC endpoint mount path — matches the binary's `/api/rpc`. */
 export const SPINE_RPC_PATH = '/api/rpc';

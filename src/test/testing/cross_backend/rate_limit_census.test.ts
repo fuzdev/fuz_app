@@ -30,6 +30,7 @@ import { all_actor_lookup_action_specs } from '#lib/auth/actor_lookup_action_spe
 import { all_actor_search_action_specs } from '#lib/auth/actor_search_action_specs.ts';
 import { all_self_service_role_action_specs } from '#lib/auth/self_service_role_action_specs.ts';
 import { all_room_action_specs } from '#lib/actions/room_action_specs.ts';
+import { all_presence_action_specs } from '#lib/actions/presence_action_specs.ts';
 
 /** The live manifest of the spine's full mount, as `_testing_action_manifest` answers it. */
 const spine_manifest = async (): Promise<ActionManifest> => {
@@ -86,7 +87,8 @@ describe('the spine mount', () => {
 			...all_actor_lookup_action_specs,
 			...all_actor_search_action_specs,
 			...all_self_service_role_action_specs,
-			...all_room_action_specs
+			...all_room_action_specs,
+			...all_presence_action_specs
 		].map((spec) => spec.method);
 		assert.deepStrictEqual(
 			production.filter((m) => m.startsWith(RATE_LIMIT_CENSUS_SKIPPED_PREFIX)),

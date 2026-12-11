@@ -251,7 +251,8 @@ import {
 } from './hub_flight.ts';
 import { evict_target_key, evict_target_matches, type EvictTarget } from './hub_target.ts';
 import { arm_waiter } from './hub_waiter.ts';
-import { tell_watches_ended, watch_batch_fits, WatchBudget, Watchers } from './hub_watchers.ts';
+import { admissible, batch_fits, BatchBudget } from './hub_batch.ts';
+import { tell_watches_ended, Watchers } from './hub_watchers.ts';
 
 /**
  * The prefix of the spine's own room notifications, which `publish` refuses in
@@ -1050,7 +1051,9 @@ export class RoomRegistry {
 	): RoomResult<Array<PendingWatch>> {
 		const conn = this.#connection_entry(connection_id);
 		if (!conn) return refuse('connection_closed');
-		if (!watch_batch_fits(conn.watches, room_ids, this.options.max_watches_per_connection)) {
+		const watching = conn.watches;
+		const max = this.options.max_watches_per_connection;
+		if (!batch_fits(watching.size, (room_id) => watching.has(room_id), room_ids, max)) {
 			return refuse('watch_limit');
 		}
 		return ok(
@@ -1099,39 +1102,30 @@ export class RoomRegistry {
 		const entries = watches.map(({ pending, scope }) => {
 			const ticket = flight_handle_take(pending, this);
 			const entry = ticket === null ? null : this.#flight.take(ticket);
-			return entry ? { entry, scope: scope ?? null } : null;
+			return entry ? { entry, verdict: scope ?? null } : null;
 		});
 
 		// the watches still admissible, and each connection's added rooms
-		const admitted: Array<{ entry: Pending; scope: RealtimeScope | null } | null> = [];
-		const budget: WatchBudget<RoomId> = new WatchBudget();
-		for (const item of entries) {
-			if (!item || item.entry.kind.type !== 'watch') {
-				admitted.push(null);
-				continue;
+		const budget: BatchBudget<RoomId> = new BatchBudget();
+		const admitted = admissible(
+			entries,
+			(scope) => scope,
+			(kind) => kind.type === 'watch',
+			(entry) => {
+				const conn = this.#by_connection.get(entry.connection_id);
+				if (!conn || conn.signal.aborted) return false;
+				budget.add(entry.connection_id, conn.watches.has(entry.key), entry.key);
+				return true;
 			}
-			const { entry, scope } = item;
-			if (entry.refused === 'revoked') {
-				admitted.push(null);
-				continue;
-			}
-			if (entry.refused !== null) return refuse(refusal_error(entry.refused));
-			if (flight_entry_poisoned_by(entry, scope)) {
-				admitted.push(null);
-				continue;
-			}
-			const conn = this.#by_connection.get(entry.connection_id);
-			if (!conn || conn.signal.aborted) return refuse('connection_closed');
-			budget.add(entry.connection_id, conn.watches, entry.key);
-			admitted.push(item);
-		}
+		);
+		if (!admitted.ok) return refuse(admitted.error);
 		const watching = (connection_id: Uuid): number =>
 			this.#by_connection.get(connection_id)?.watches.size ?? 0;
 		if (!budget.fits(this.options.max_watches_per_connection, watching)) {
 			return refuse('watch_limit');
 		}
 
-		return ok(admitted.map((item) => (item ? this.#watch(item.entry, item.scope) : null)));
+		return ok(admitted.value.map((item) => (item ? this.#watch(item.entry, item.verdict) : null)));
 	}
 
 	/**

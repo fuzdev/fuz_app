@@ -97,7 +97,9 @@ import '../assert_dev_env.ts';
  * `_testing_put_fact` when it declares `fact_serving`, and
  * `ROOM_TESTING_BACKDOOR_METHODS` (`_testing_room_evict`,
  * `_testing_room_withdraw`, and `_testing_room_publish`) when it declares
- * `rooms`; the call throws otherwise.
+ * `rooms`, and `PRESENCE_TESTING_BACKDOOR_METHODS` (`_testing_presence_evict`,
+ * `_testing_presence_withdraw`, and `_testing_presence_publish`) when it
+ * declares `presence`; the call throws otherwise.
  * A suite every case of which drives another backdoor
  * (`credential_conformance`, `credential_deadline`, `origin_conformance`,
  * `ws_outbound_overflow`) skips itself on a backend not declaring it, shown
@@ -258,6 +260,10 @@ import {
 } from './role_grant_role_grammar.ts';
 import { describe_rooms_ws_cross_tests, type RoomsWsCrossTestOptions } from './rooms_ws.ts';
 import {
+	describe_presence_ws_cross_tests,
+	type PresenceWsCrossTestOptions
+} from './presence_ws.ts';
+import {
 	describe_rpc_adversarial_cross_tests,
 	type RpcAdversarialCrossTestOptions
 } from './rpc_adversarial.ts';
@@ -287,6 +293,7 @@ import {
 	type SimpleRequestCrossTestOptions
 } from './simple_request.ts';
 import {
+	PRESENCE_TESTING_BACKDOOR_METHODS,
 	ROOM_TESTING_BACKDOOR_METHODS,
 	SPINE_PARTICIPANT_ROLE,
 	SPINE_ROLE_GATED_WS_PATH,
@@ -380,6 +387,7 @@ export const SUITE_NAMES = [
 	'origin_conformance',
 	'origin_scope',
 	'peer_ping_ws',
+	'presence_ws',
 	'query_shape',
 	'ready',
 	'request_header_conformance_wire',
@@ -531,6 +539,7 @@ export interface SuiteOptionsMap {
 	origin_conformance: OriginConformanceCrossTestOptions;
 	origin_scope: OriginScopeCrossTestOptions;
 	peer_ping_ws: PeerPingWsTestOptions;
+	presence_ws: PresenceWsCrossTestOptions;
 	query_shape: QueryShapeCrossTestOptions;
 	ready: ReadyCrossTestOptions;
 	request_header_conformance_wire: RequestHeaderConformanceWireCrossTestOptions;
@@ -1310,6 +1319,18 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 		transcript: 'http',
 		required: { setup_test: true }
 	},
+	presence_ws: {
+		derive: (c) => ({
+			setup_test: c.setup(),
+			capabilities: c.config.capabilities,
+			base_url: c.config.base_url,
+			ws_path: c.config.ws_path,
+			rpc_path: c.config.rpc_path
+		}),
+		describe: describe_presence_ws_cross_tests,
+		transcript: TRANSCRIPT_WEBSOCKET,
+		required: { setup_test: true, capabilities: true, base_url: true, ws_path: true }
+	},
 	rooms_ws: {
 		derive: (c) => ({
 			setup_test: c.setup(),
@@ -1802,6 +1823,14 @@ const validate_spine_cross_suites_options = (
 			ROOM_TESTING_BACKDOOR_METHODS,
 			'capabilities.rooms',
 			'the rooms suite evicts, withdraws, and publishes through ROOM_TESTING_BACKDOOR_METHODS'
+		);
+	}
+	if (capabilities.presence) {
+		require_declared(
+			declared,
+			PRESENCE_TESTING_BACKDOOR_METHODS,
+			'capabilities.presence',
+			'the presence suite evicts, withdraws, and publishes through PRESENCE_TESTING_BACKDOOR_METHODS'
 		);
 	}
 };
@@ -2326,8 +2355,8 @@ const to_registered_names = (
  *   override or `exclude_cases` entry for a suite that skips itself or isn't
  *   run, a backend not declaring `SPINE_SUITES_REQUIRED_BACKDOORS` (or
  *   `_testing_db_invariants` without `setup.exclude_db_invariants.all`, or
- *   `_testing_put_fact` with `fact_serving`, or `ROOM_TESTING_BACKDOOR_METHODS`
- *   with `rooms`), or a suite missing an input the handle doesn't carry
+ *   `_testing_put_fact` with `fact_serving`, `ROOM_TESTING_BACKDOOR_METHODS`
+ *   with `rooms`, or `PRESENCE_TESTING_BACKDOOR_METHODS` with `presence`), or a suite missing an input the handle doesn't carry
  */
 export const describe_spine_cross_suites = (
 	handle: ReconstructedBootstrappedBackendHandle,

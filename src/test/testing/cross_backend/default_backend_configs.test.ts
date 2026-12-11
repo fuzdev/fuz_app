@@ -197,7 +197,8 @@ describe('testing_backdoors has no family default', () => {
 		peer_request: false,
 		ws_account_actions: false,
 		ws_role_gated: false,
-		rooms: false
+		rooms: false,
+		presence: false
 	} as const;
 	const options = {
 		name: 'backdoor_declaration_probe',

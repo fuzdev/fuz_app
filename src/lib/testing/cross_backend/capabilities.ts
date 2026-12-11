@@ -275,6 +275,23 @@ export interface BackendCapabilities {
 	 */
 	readonly rooms: boolean;
 	/**
+	 * The presence verbs (`create_presence_actions` — `presence_watch`,
+	 * `presence_unwatch`, `presence_hold`, `presence_release`) are mounted on
+	 * the backend's ungated `ws_path`, over a presence registry on that
+	 * endpoint's connection registry at the default bounds, taking any
+	 * credential, with the test presence authorizer (`test_presence_authorize`,
+	 * the twin of the Rust stub's `TestPresenceAuthorize`: the set id's prefix
+	 * picks the rule). Gates `describe_presence_ws_cross_tests`. A backend
+	 * declaring it also mounts `_testing_presence_evict`,
+	 * `_testing_presence_withdraw`, and `_testing_presence_publish`, which the
+	 * eviction, withdrawal, and publish cases drive, and declares them in
+	 * `testing_backdoors`, as `describe_spine_cross_suites` requires. As with
+	 * `rooms`, the authorizer is a test policy, so `true` only on the reference
+	 * spine binaries and on a consumer's test binary that mounts the same; a
+	 * consumer mounting presence over its own authorizer states `false`.
+	 */
+	readonly presence: boolean;
+	/**
 	 * A refused WebSocket upgrade carries its refusal body — the flat
 	 * `{error, ...}` the same refusal answers over plain HTTP. Not a gate: it
 	 * forks how `describe_transport_composition_cross_tests` reads its WS rows
@@ -355,8 +372,9 @@ export interface BackendCapabilities {
 	 * (`_testing_shorten_credential_expiry`), `origin_conformance`
 	 * (`_testing_origin_check`), `ws_outbound_overflow`
 	 * (`_testing_flood_notifications`) — and requires `_testing_put_fact` of a
-	 * backend declaring `fact_serving` and `ROOM_TESTING_BACKDOOR_METHODS` of one
-	 * declaring `rooms`. `default_cross_process_setup` requires
+	 * backend declaring `fact_serving`, `ROOM_TESTING_BACKDOOR_METHODS` of one
+	 * declaring `rooms`, and `PRESENCE_TESTING_BACKDOOR_METHODS` of one
+	 * declaring `presence`. `default_cross_process_setup` requires
 	 * `_testing_db_invariants`, its per-test invariant check, unless the setup
 	 * turns the check off (`exclude_db_invariants: {all: reason}`).
 	 *
@@ -389,6 +407,7 @@ export type MountFlag = keyof Pick<
 	| 'ws_account_actions'
 	| 'ws_role_gated'
 	| 'rooms'
+	| 'presence'
 >;
 
 /**
@@ -402,7 +421,7 @@ export type MountFlag = keyof Pick<
  *   ws: true, sse: true, ready: true, peer_request: true,
  *   cell_crud: false, cell_relations: false, cell_gated_create: false,
  *   fact_serving: false, fact_serving_admin_hash: false,
- *   ws_account_actions: false, ws_role_gated: false, rooms: false,
+ *   ws_account_actions: false, ws_role_gated: false, rooms: false, presence: false,
  *   testing_backdoors: ['_testing_reset', '_testing_drain_effects'],
  * }
  * ```
@@ -448,7 +467,7 @@ export type GatingCapability = Exclude<
  * transport itself supports server-initiated requests),
  * `ws_handshake_pipelining` (raw bytes on a real socket),
  * `ws_account_actions` (a real socket's reply-then-close ordering),
- * `cell_gated_create`, `ws_role_gated`, and `rooms`. Cross-process consumers declare each flag explicitly
+ * `cell_gated_create`, `ws_role_gated`, `rooms`, and `presence`. Cross-process consumers declare each flag explicitly
  * per backend.
  */
 export const in_process_capabilities: BackendCapabilities = Object.freeze({
@@ -476,6 +495,8 @@ export const in_process_capabilities: BackendCapabilities = Object.freeze({
 	// Cross-process-only: the room verbs are a spine-binary WS mount, and the
 	// suite reads real sockets' pushes.
 	rooms: false,
+	// Cross-process-only, as `rooms` is: a spine-binary WS mount.
+	presence: false,
 	// Read only by the front-door table's WS rows and the WS suite's
 	// disallowed-origin case, neither of which runs in-process (no socket to
 	// upgrade); Hono's own refusals carry their bodies.

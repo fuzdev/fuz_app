@@ -70,6 +70,7 @@ const ts_spine_capabilities: BackendCapabilities = Object.freeze({
 	cell_gated_create: true,
 	ws_role_gated: true,
 	rooms: true,
+	presence: true,
 	testing_backdoors: TESTING_BACKDOOR_METHODS
 });
 

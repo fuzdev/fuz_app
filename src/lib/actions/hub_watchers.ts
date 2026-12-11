@@ -1,18 +1,12 @@
 /**
  * Watchers: who follows a key without holding a place there, one per
- * connection, and the bound on how many keys a connection watches. One of the
- * building blocks a registry over the WebSocket connection registry composes
- * (`RoomRegistry`, `actions/room_registry.ts`); the twin of the Rust spine's
- * crate-private `fuz_realtime` `hub::watchers`.
+ * connection. One of the building blocks a registry over the WebSocket
+ * connection registry composes (`RoomRegistry`, `PresenceRegistry`); the twin
+ * of the Rust spine's crate-private `fuz_realtime` `hub::watchers`.
  *
  * A watch is the connection's, whichever actor last asked for it: watching a
- * key again takes the new actor and scope. The bound holds for a batch as a
- * whole, at its reserve (`watch_batch_fits`) and again at its admit
- * (`WatchBudget`): the connection's watches plus the keys the batch adds, each
- * counted once and a key it already watches not at all, so a batch that would
- * pass it refuses whole, where one-by-one admits would stop partway; a batch
- * holding more entries than the bound, repeats included, refuses at its
- * reserve, so a repeat can't swell the watches in flight.
+ * key again takes the new actor and scope. The bound on a connection's
+ * watches is a batch's (`actions/hub_batch.ts`).
  *
  * @module
  */
@@ -110,54 +104,3 @@ export const tell_watches_ended = (
 ): void => {
 	for (const watcher of removed) fanout.send(new Set([watcher.connection_id]), method, params);
 };
-
-/**
- * Whether a batch reserving watches of `keys` fits a connection already
- * watching `watching` under the bound `max` (module doc).
- *
- * @internal
- */
-export const watch_batch_fits = <K>(
-	watching: ReadonlySet<K>,
-	keys: ReadonlyArray<K>,
-	max: number
-): boolean => {
-	const added: Set<K> = new Set();
-	for (const key of keys) {
-		if (!watching.has(key)) added.add(key);
-	}
-	return keys.length <= max && watching.size + added.size <= max;
-};
-
-/**
- * The keys a batch's admitted watches add to each connection, checked against
- * the bound once the batch is read (module doc).
- *
- * @internal
- */
-export class WatchBudget<K> {
-	readonly #added: Map<Uuid, Set<K>> = new Map();
-
-	/**
-	 * Count a watch of `key` on a connection already watching `watching`.
-	 *
-	 * @mutates this - counts the key
-	 */
-	add(connection_id: Uuid, watching: ReadonlySet<K>, key: K): void {
-		if (watching.has(key)) return;
-		let keys = this.#added.get(connection_id);
-		if (!keys) this.#added.set(connection_id, (keys = new Set()));
-		keys.add(key);
-	}
-
-	/**
-	 * Whether every connection's watches, `watching` of each, plus what the
-	 * batch adds stay within `max`.
-	 */
-	fits(max: number, watching: (connection_id: Uuid) => number): boolean {
-		for (const [connection_id, keys] of this.#added) {
-			if (watching(connection_id) + keys.size > max) return false;
-		}
-		return true;
-	}
-}

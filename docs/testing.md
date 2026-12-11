@@ -1078,7 +1078,7 @@ capabilities: {
   ws: true, sse: true, ready: true, peer_request: true,
   cell_crud: false, cell_relations: false, cell_gated_create: false,
   fact_serving: false, fact_serving_admin_hash: false,
-  ws_account_actions: false, ws_role_gated: false, rooms: false,
+  ws_account_actions: false, ws_role_gated: false, rooms: false, presence: false,
   testing_backdoors: ['_testing_reset', '_testing_drain_effects', '_testing_db_invariants'],
 }
 ```
@@ -1099,14 +1099,17 @@ known backdoor it leaves out must answer `method_not_found`, and each it names
 gets the refused-credential rows. The one call requires `_testing_reset` and
 `_testing_drain_effects`; `_testing_db_invariants` unless
 `setup: {exclude_db_invariants: {all: '…'}}` turns the invariant check off;
-`_testing_put_fact` with `fact_serving`; and `ROOM_TESTING_BACKDOOR_METHODS`
+`_testing_put_fact` with `fact_serving`; `ROOM_TESTING_BACKDOOR_METHODS`
 (`_testing_room_evict`, `_testing_room_withdraw`, `_testing_room_publish`) with
-`rooms`. A suite needing
+`rooms`; and `PRESENCE_TESTING_BACKDOOR_METHODS` (`_testing_presence_evict`,
+`_testing_presence_withdraw`, `_testing_presence_publish`) with `presence`. A
+suite needing
 another backdoor (`credential_conformance`, `credential_deadline`,
 `origin_conformance`, `ws_outbound_overflow`) skips itself on a backend not
 declaring it, naming the backdoor. A config that declares the whole
 `TESTING_BACKDOOR_METHODS` list declares every one, so its binary must mount
-each; one without rooms filters `ROOM_TESTING_BACKDOOR_METHODS` out of it.
+each; one without rooms filters `ROOM_TESTING_BACKDOOR_METHODS` out of it, and
+one without presence `PRESENCE_TESTING_BACKDOOR_METHODS`.
 
 ### Lifecycle — `BackendConfig` + `spawn_backend`
 
@@ -1265,7 +1268,8 @@ describe_spine_cross_suites(handle, {
 	},
 	// required: each capability flag this backend lacks, with its reason
 	expected_capability_skips: {
-		rooms: 'no room verbs mounted'
+		rooms: 'no room verbs mounted',
+		presence: 'no presence verbs mounted'
 	},
 	// required: `{}` declares this backend owes no other gated skip
 	expected_skips: {},

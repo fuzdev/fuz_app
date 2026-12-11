@@ -23,9 +23,13 @@ import '../assert_dev_env.ts';
  * - the `_testing_room_evict`, `_testing_room_withdraw`, and
  *   `_testing_room_publish` seams the rooms suite drives, over the room
  *   registry the WebSocket-only room verbs run on,
+ * - the `_testing_presence_evict`, `_testing_presence_withdraw`, and
+ *   `_testing_presence_publish` seams the presence suite drives, over the
+ *   presence registry the WebSocket-only presence verbs run on,
  * - the `_testing_action_manifest` backdoor, appended last (it dumps the live
  *   method set for the cross-impl manifest-parity gate, so it must enumerate
- *   every method above it — and the room verbs, as `transport: 'ws'`).
+ *   every method above it — and the room and presence verbs, as
+ *   `transport: 'ws'`).
  *
  * Single-sourcing the mount here lets the binary, the in-process parity
  * setup, and the `spine_method_coverage` reconciliation test all build the
@@ -36,7 +40,7 @@ import '../assert_dev_env.ts';
  * builds it once and hands the WS mount the protocol actions plus every RPC
  * action, twinning the Rust `testing_spine_stub`, which compiles one action
  * registry and serves it on both transports — plus the room verbs and their
- * notifications, which only the WS endpoint serves (the stub's `ws_only`
+ * notifications and the presence verbs and theirs, which only the WS endpoint serves (the stub's `ws_only`
  * specs, which its RPC dispatcher refuses). The reconciliation test
  * enumerates `build_full_spine_rpc_actions` with stub deps and asserts the live method set equals the tagged coverage
  * manifest; see `src/test/cross_backend/spine_method_coverage.ts`.
@@ -56,6 +60,9 @@ import {
 	RoomRateLimiter
 } from '../../actions/room_actions.ts';
 import { RoomRegistry } from '../../actions/room_registry.ts';
+import { presence_notification_actions } from '../../actions/presence_action_specs.ts';
+import { create_presence_actions } from '../../actions/presence_actions.ts';
+import { PresenceRegistry } from '../../actions/presence_registry.ts';
 import { create_ice_join_extra } from '../../actions/room_ice.ts';
 import type { AppDeps } from '../../auth/deps.ts';
 import type { DaemonTokenState } from '../../auth/daemon_token.ts';
@@ -72,10 +79,12 @@ import { FACT_DROP_TABLES } from '../../db/fact_ddl.ts';
 import {
 	create_testing_action_manifest_action,
 	create_testing_actions,
+	create_testing_presence_actions,
 	create_testing_room_actions,
 	create_testing_shorten_credential_expiry_action
 } from './testing_reset_actions.ts';
 import { test_room_authorize } from './test_room_authorize.ts';
+import { test_presence_authorize } from './test_presence_authorize.ts';
 import { create_test_room_ice_env } from './test_room_ice.ts';
 import { create_testing_credential_read_action } from './testing_credential_read.ts';
 import { create_testing_origin_check_action } from './testing_origin_check.ts';
@@ -97,14 +106,16 @@ const SPINE_DOMAIN_RESET_TABLES = [...CELL_DROP_TABLES, ...FACT_DROP_TABLES];
 
 /**
  * `_testing_reset`'s `reset_state` for the full spine mount — drops every
- * room, silently, so no seat or watch outlives its test, then empties
+ * room and presence set, silently, so no seat, hold, or watch outlives its
+ * test, then empties
  * `SPINE_DOMAIN_RESET_TABLES` on the reset's own transaction. The Rust stub's
  * reset does the same, in the same order.
  */
 const create_reset_spine_domain_state =
-	(room_registry: RoomRegistry) =>
+	(room_registry: RoomRegistry, presence_registry: PresenceRegistry) =>
 	async (db: Db): Promise<void> => {
 		room_registry.clear();
+		presence_registry.clear();
 		for (const table of SPINE_DOMAIN_RESET_TABLES) {
 			await db.query(`DELETE FROM ${table}`);
 		}
@@ -120,6 +131,16 @@ const create_reset_spine_domain_state =
  */
 export const create_spine_room_registry = (connections: ConnectionRegistry): RoomRegistry =>
 	new RoomRegistry(connections, { exclusive: true });
+
+/**
+ * The spine binary's presence registry over `connections`, at the default
+ * bounds. Twin of the Rust stub's `stub_presence_registry`.
+ *
+ * @param connections - the connection registry the binary's WS endpoints share
+ * @returns the registry its presence verbs and presence backdoors (`_testing_presence_evict`, `_testing_presence_withdraw`, `_testing_presence_publish`) run on
+ */
+export const create_spine_presence_registry = (connections: ConnectionRegistry): PresenceRegistry =>
+	new PresenceRegistry(connections);
 
 /** Options for `build_full_spine_rpc_actions` / `build_full_spine_mount`. */
 export interface FullSpineMountOptions {
@@ -142,6 +163,14 @@ export interface FullSpineMountOptions {
 	 */
 	readonly room_registry?: RoomRegistry;
 	/**
+	 * The presence registry the presence verbs, `_testing_presence_evict`,
+	 * `_testing_presence_withdraw`, and `_testing_presence_publish` run on —
+	 * built by `create_spine_presence_registry` over the SAME
+	 * `ConnectionRegistry` as `room_registry`. Omitted for enumeration, as
+	 * `room_registry` is.
+	 */
+	readonly presence_registry?: PresenceRegistry;
+	/**
 	 * The login failure limiter `account_lockout_clear` clears — the one the
 	 * binary passes `create_app_server`. `null` for enumeration.
 	 */
@@ -151,8 +180,8 @@ export interface FullSpineMountOptions {
 /** The full mount's action lists, built once. */
 interface FullSpineActions {
 	readonly rpc_actions: Array<RpcAction>;
-	/** The room verbs, WS-only. */
-	readonly room_actions: Array<RpcAction>;
+	/** The room and presence verbs, WS-only. */
+	readonly ws_only_actions: Array<RpcAction>;
 }
 
 /**
@@ -166,7 +195,7 @@ interface FullSpineActions {
  * runtime-varying inputs are the daemon-token state and the room registry.
  *
  * @param deps - the backend `AppDeps` (stub deps suffice for method enumeration)
- * @param options - daemon-token state + optional room registry
+ * @param options - daemon-token state + optional room and presence registries
  * @returns every `RpcAction` the binary exposes, in mount order
  */
 export const build_full_spine_rpc_actions = (
@@ -180,6 +209,9 @@ const build_full_spine_actions = (
 ): FullSpineActions => {
 	const room_registry =
 		options.room_registry ?? create_spine_room_registry(new ConnectionRegistry({ log: null }));
+	const presence_registry =
+		options.presence_registry ??
+		create_spine_presence_registry(new ConnectionRegistry({ log: null }));
 	// The room verbs, WS-only, over the test authorizer (twin of the Rust stub's
 	// `TestRoomAuthorize`) — the limiter on at the defaults, which no cross case
 	// nears unless it means to (it is per connection, so a fresh socket starts
@@ -198,6 +230,12 @@ const build_full_spine_actions = (
 			admit_credential_types: null
 		}
 	);
+	// The presence verbs, WS-only, over the test authorizer (twin of the Rust
+	// stub's `TestPresenceAuthorize`), taking any credential as the stub does.
+	const presence_actions = create_presence_actions(
+		{ registry: presence_registry, authorize: test_presence_authorize },
+		{ admit_credential_types: null }
+	);
 	const actions: Array<RpcAction> = [
 		...create_standard_rpc_actions(deps, {
 			roles: spine_roles,
@@ -205,7 +243,7 @@ const build_full_spine_actions = (
 		}),
 		...create_testing_actions(deps, {
 			daemon_token_state: options.daemon_token_state,
-			reset_state: create_reset_spine_domain_state(room_registry)
+			reset_state: create_reset_spine_domain_state(room_registry, presence_registry)
 		}),
 		// Mount the directory-model `cell_gated_create` test policy (twin of the
 		// Rust stub's `TestCellGatedCreateAuthorize`) so the cross-backend
@@ -246,6 +284,9 @@ const build_full_spine_actions = (
 		// the rooms suite's eviction, withdrawal, and publish seams, over the
 		// registry the room verbs run on
 		...create_testing_room_actions(room_registry),
+		// the presence suite's eviction, withdrawal, and publish seams, over the
+		// registry the presence verbs run on
+		...create_testing_presence_actions(presence_registry),
 		// `peer/ping` is mounted on the HTTP RPC endpoint too (not just WS) so an
 		// HTTP invocation reaches the handler and refuses with `peer_no_transport`
 		// rather than `method_not_found`. It's a protocol action, so it's filtered
@@ -256,9 +297,11 @@ const build_full_spine_actions = (
 	// Append the `_testing_action_manifest` backdoor last — it closes over the
 	// complete `actions` list (plus its own spec) to dump the live method set
 	// for the cross-impl manifest-parity gate, so it must come after every
-	// method it enumerates. The room verbs join it as `transport: 'ws'`.
-	actions.push(create_testing_action_manifest_action(actions, room_actions));
-	return { rpc_actions: actions, room_actions };
+	// method it enumerates. The room and presence verbs join it as
+	// `transport: 'ws'`.
+	const ws_only_actions = [...room_actions, ...presence_actions];
+	actions.push(create_testing_action_manifest_action(actions, ws_only_actions));
+	return { rpc_actions: actions, ws_only_actions };
 };
 
 /** The spine binary's RPC and WS action sets, built from one action list. */
@@ -268,7 +311,7 @@ export interface FullSpineMount {
 	/**
 	 * The WS endpoint's actions: `protocol_actions` first, then every RPC
 	 * action not already among them (`peer/ping` is on both lists), then the
-	 * WS-only room verbs and their notifications. The same handler instances as
+	 * WS-only room and presence verbs and their notifications. The same handler instances as
 	 * `rpc_actions`.
 	 */
 	readonly ws_actions: Array<Action>;
@@ -287,22 +330,23 @@ export interface FullSpineMount {
  * (never dispatched) on Rust.
  *
  * @param deps - the backend `AppDeps`
- * @param options - daemon-token state + optional room registry
+ * @param options - daemon-token state + optional room and presence registries
  * @returns the RPC and WS action lists, built once and sharing handler instances
  */
 export const build_full_spine_mount = (
 	deps: AppDeps,
 	options: FullSpineMountOptions
 ): FullSpineMount => {
-	const { rpc_actions, room_actions } = build_full_spine_actions(deps, options);
+	const { rpc_actions, ws_only_actions } = build_full_spine_actions(deps, options);
 	const protocol_methods = new Set(protocol_actions.map((action) => action.spec.method));
 	return {
 		rpc_actions,
 		ws_actions: [
 			...protocol_actions,
 			...rpc_actions.filter((action) => !protocol_methods.has(action.spec.method)),
-			...room_actions,
-			...room_notification_actions
+			...ws_only_actions,
+			...room_notification_actions,
+			...presence_notification_actions
 		]
 	};
 };

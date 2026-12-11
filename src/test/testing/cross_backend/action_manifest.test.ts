@@ -28,6 +28,7 @@ import {
 import type { RouteAuth } from '#lib/http/auth_shape.ts';
 import type { RateLimitKey } from '#lib/rate_limiter.ts';
 import { all_room_action_specs } from '#lib/actions/room_action_specs.ts';
+import { all_presence_action_specs } from '#lib/actions/presence_action_specs.ts';
 import { build_full_spine_rpc_actions } from '#lib/testing/cross_backend/full_spine_mount.ts';
 import { create_stub_app_deps } from '#lib/testing/stubs.ts';
 
@@ -180,6 +181,13 @@ const ROOM_ID_ACCESS: Record<string, Record<string, string>> = {
 	room_unwatch: { room_id: 'own:connection' }
 };
 
+const PRESENCE_ID_ACCESS: Record<string, Record<string, string>> = {
+	presence_watch: { 'set_ids[]': 'delegated' },
+	presence_unwatch: { 'set_ids[]': 'own:connection' },
+	presence_hold: { 'set_ids[]': 'delegated' },
+	presence_release: { 'set_ids[]': 'own:connection' }
+};
+
 describe('the transport key', () => {
 	test('a WebSocket-only method says so; every other entry has no `transport` key', () => {
 		const manifest = build_action_manifest(
@@ -206,7 +214,7 @@ describe('the transport key', () => {
 		assert.notOk(is(ActionManifestEntry, { ...zeta_read, transport: 'both' }));
 	});
 
-	test("the spine's full mount lists the room verbs as WebSocket-only, and nothing else", async () => {
+	test("the spine's full mount lists the room and presence verbs as WebSocket-only, and nothing else", async () => {
 		const actions = build_full_spine_rpc_actions(create_stub_app_deps(), {
 			login_account_rate_limiter: null,
 			daemon_token_state: {
@@ -219,7 +227,10 @@ describe('the transport key', () => {
 			methods: Array<ActionManifestEntry>;
 		};
 		const ws_only = manifest.methods.filter((m) => m.transport === 'ws').map((m) => m.method);
-		assert.deepStrictEqual(ws_only.sort(), all_room_action_specs.map((s) => s.method).sort());
+		assert.deepStrictEqual(
+			ws_only.sort(),
+			[...all_room_action_specs, ...all_presence_action_specs].map((s) => s.method).sort()
+		);
 		for (const room_spec of all_room_action_specs) {
 			const entry = manifest.methods.find((m) => m.method === room_spec.method);
 			assert.deepStrictEqual(entry, {
@@ -235,8 +246,23 @@ describe('the transport key', () => {
 				id_access: ROOM_ID_ACCESS[room_spec.method]!
 			});
 		}
-		// the room verbs stay off the RPC endpoint
-		for (const room_spec of all_room_action_specs) {
+		for (const presence_spec of all_presence_action_specs) {
+			const entry = manifest.methods.find((m) => m.method === presence_spec.method);
+			assert.deepStrictEqual(entry, {
+				method: presence_spec.method,
+				input: 'object',
+				side_effects: false,
+				account: 'required',
+				actor: 'required',
+				roles: [],
+				credential_types: [],
+				rate_limit: 'rate_limit' in presence_spec ? presence_spec.rate_limit : null,
+				transport: 'ws',
+				id_access: PRESENCE_ID_ACCESS[presence_spec.method]!
+			});
+		}
+		// the room and presence verbs stay off the RPC endpoint
+		for (const room_spec of [...all_room_action_specs, ...all_presence_action_specs]) {
 			assert.notOk(
 				actions.some((a) => a.spec.method === room_spec.method),
 				room_spec.method

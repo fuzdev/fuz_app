@@ -71,6 +71,7 @@ import {
 } from '#lib/testing/cross_backend/default_spine_surface.ts';
 import {
 	build_full_spine_mount,
+	create_spine_presence_registry,
 	create_spine_room_registry
 } from '#lib/testing/cross_backend/full_spine_mount.ts';
 import {
@@ -344,6 +345,10 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 	// as the Rust stub's (`create_spine_room_registry`).
 	const room_registry = create_spine_room_registry(connection_registry);
 
+	// The presence registry over that same connection registry, for the
+	// presence verbs (WS-only) and `_testing_presence_*`, as the Rust stub's.
+	const presence_registry = create_spine_presence_registry(connection_registry);
+
 	// Login rate limiting is OFF by default — the standard cross suites fire
 	// many login/signup round-trips per backend lifetime from one host (loopback),
 	// which a live limiter would 429. The dedicated security cross project
@@ -442,6 +447,7 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 	const full_mount = build_full_spine_mount(app_backend.deps, {
 		daemon_token_state: daemon_token_file.state,
 		room_registry,
+		presence_registry,
 		login_account_rate_limiter
 	});
 

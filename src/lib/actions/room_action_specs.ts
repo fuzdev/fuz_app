@@ -32,8 +32,6 @@ import {
 	array,
 	boolean,
 	literal,
-	max_length,
-	min_length,
 	min_value,
 	nullable,
 	number,
@@ -41,7 +39,6 @@ import {
 	one_of,
 	optional,
 	pipe,
-	regex,
 	safe_integer,
 	string,
 	unknown,
@@ -58,6 +55,7 @@ import type {
 	RequestResponseActionSpec
 } from './action_spec.ts';
 import type { Action } from './action_types.ts';
+import { hub_key_schema } from './hub_key.ts';
 
 // -- Bounds -------------------------------------------------------------------
 
@@ -180,10 +178,9 @@ export const json_escaped_len = (text: string): number => {
  * keeps the bound one number on both twins, where a UTF-16 length and a UTF-8
  * one would differ. Twin of the Rust `RoomId::parse`.
  */
-export const RoomId = meta(
-	pipe(string, min_length(1), max_length(ROOM_ID_MAX_LENGTH), regex(/^[!-~]+$/)),
-	{ description: 'A room key: 1 to 128 printable ASCII characters, no spaces.' }
-);
+export const RoomId = meta(hub_key_schema(ROOM_ID_MAX_LENGTH), {
+	description: 'A room key: 1 to 128 printable ASCII characters, no spaces.'
+});
 export type RoomId = Infer<typeof RoomId>;
 
 /**

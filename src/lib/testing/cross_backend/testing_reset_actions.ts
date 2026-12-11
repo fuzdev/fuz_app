@@ -111,6 +111,8 @@ import { emit_after_commit, type RequestTracker } from '../../http/pending_effec
 import { protocol_action_specs } from '../../actions/protocol.ts';
 import { EvictReason, RoomId } from '../../actions/room_action_specs.ts';
 import type { RoomRegistry } from '../../actions/room_registry.ts';
+import { PresenceSetId } from '../../actions/presence_action_specs.ts';
+import type { PresenceRegistry } from '../../actions/presence_registry.ts';
 import { query_put_fact } from '../../db/fact_queries.ts';
 import { query_put_fact_holder } from '../../db/fact_holder_queries.ts';
 import type { RequestResponseActionSpec } from '../../actions/action_spec.ts';
@@ -135,7 +137,11 @@ import {
 } from '../app_server.ts';
 import { DEFAULT_TEST_PASSWORD } from '../test_credentials.ts';
 import { reset_auth_state } from '../db.ts';
-import { TESTING_ACTION_AUTH, TESTING_ROOM_PUBLISHED_METHOD } from './spine_surface_constants.ts';
+import {
+	TESTING_ACTION_AUTH,
+	TESTING_PRESENCE_PUBLISHED_METHOD,
+	TESTING_ROOM_PUBLISHED_METHOD
+} from './spine_surface_constants.ts';
 
 /** Output shape for an individual seeded account (keeper or extra). */
 const SeededAccountShape = object({
@@ -631,6 +637,145 @@ export const create_testing_room_actions = (registry: RoomRegistry): Array<RpcAc
 						room_id,
 						new Set(actor_ids),
 						TESTING_ROOM_PUBLISHED_METHOD,
+						params
+					)
+	}))
+];
+
+/**
+ * What `_testing_presence_evict` evicts — `PresenceEvictTarget` on the wire, a
+ * `variant` on `kind` of strict objects.
+ */
+export const TestingPresenceEvictTarget = variant('kind', [
+	object({ kind: literal('actor'), actor_id: Uuid }),
+	object({ kind: literal('actor_in_scope'), actor_id: Uuid, scope: string }),
+	object({ kind: literal('actor_in_set'), actor_id: Uuid, set_id: PresenceSetId }),
+	object({ kind: literal('set'), set_id: PresenceSetId }),
+	object({ kind: literal('scope'), scope: string })
+]);
+export type TestingPresenceEvictTarget = Infer<typeof TestingPresenceEvictTarget>;
+
+/**
+ * `_testing_presence_evict` — call the backend's presence registry's `evict`,
+ * as a consumer does after its own authority change commits, so the cross
+ * suites pin eviction on both spines without a consumer's domain to drive it.
+ * The answer is the registry's `PresenceEvicted` count: the holds and watches
+ * it removed and the holds and watches in flight it reached.
+ *
+ * Without side effects, like the presence verbs: the registry is memory, so no
+ * transaction opens. `auth` gates on the daemon-token credential, matching
+ * `_testing_reset`. The Rust mirror is
+ * `fuz_testing::create_testing_presence_action_specs`.
+ */
+export const testing_presence_evict_action_spec = {
+	method: '_testing_presence_evict',
+	kind: 'request_response',
+	initiator: 'frontend',
+	auth: TESTING_ACTION_AUTH,
+	side_effects: false,
+	input: object({ target: TestingPresenceEvictTarget, reason: EvictReason }),
+	output: object({
+		holds: pipe(number, safe_integer, min_value(0)),
+		watches: pipe(number, safe_integer, min_value(0)),
+		pending: pipe(number, safe_integer, min_value(0))
+	}),
+	async: true,
+	description:
+		"Test-binary only — evict holds, watches, and work in flight from the backend's presence " +
+		'registry, as a consumer does after an authority change commits.'
+} as const satisfies RequestResponseActionSpec;
+
+/**
+ * `_testing_presence_withdraw` — call the backend's presence registry's
+ * `withdraw`, as a consumer does when an actor takes back a hold it chose, so
+ * the cross suites pin withdrawal (the holds end, each told `withdrawn`; the
+ * watches stay) on both spines without a consumer's domain to drive it. The
+ * answer is the registry's `PresenceWithdrawn` count: the holds it removed and
+ * the holds in flight it refused.
+ *
+ * Without side effects, like the presence verbs: the registry is memory, so no
+ * transaction opens. `auth` gates on the daemon-token credential, matching
+ * `_testing_reset`. The Rust mirror is
+ * `fuz_testing::create_testing_presence_action_specs`.
+ */
+export const testing_presence_withdraw_action_spec = {
+	method: '_testing_presence_withdraw',
+	kind: 'request_response',
+	initiator: 'frontend',
+	auth: TESTING_ACTION_AUTH,
+	side_effects: false,
+	input: object({ actor_id: Uuid, set_id: PresenceSetId }),
+	output: object({
+		holds: pipe(number, safe_integer, min_value(0)),
+		pending: pipe(number, safe_integer, min_value(0))
+	}),
+	async: true,
+	description:
+		"Test-binary only — withdraw an actor's holds of one set of the backend's presence " +
+		'registry, keeping its watches, as a consumer does when the actor takes back its hold.'
+} as const satisfies RequestResponseActionSpec;
+
+/**
+ * `_testing_presence_publish` — call the backend's presence registry's
+ * `publish` with `TESTING_PRESENCE_PUBLISHED_METHOD` and `params` as given, or
+ * its `publish_to_actors` when the call names `actor_ids`, as a consumer does
+ * after its own write commits, so the cross suites pin who a publish reaches
+ * (every watch, or the named actors' alone, once per connection, no hold, and
+ * no one evicted before it) on both spines without a consumer's domain to
+ * drive it. The answer is `sent`, how many connections took the frame (`0` for
+ * a set no one watches, or an empty `actor_ids`).
+ *
+ * Without side effects, like the presence verbs: the registry is memory, so no
+ * transaction opens. `auth` gates on the daemon-token credential, matching
+ * `_testing_reset`. The Rust mirror is
+ * `fuz_testing::create_testing_presence_action_specs`.
+ */
+export const testing_presence_publish_action_spec = {
+	method: '_testing_presence_publish',
+	kind: 'request_response',
+	initiator: 'frontend',
+	auth: TESTING_ACTION_AUTH,
+	side_effects: false,
+	input: object({
+		set_id: PresenceSetId,
+		params: record(unknown),
+		actor_ids: optional(array(Uuid))
+	}),
+	output: object({ sent: pipe(number, safe_integer, min_value(0)) }),
+	async: true,
+	description:
+		"Test-binary only — publish a server notification to a set of the backend's presence " +
+		'registry, as a consumer does after a write commits.'
+} as const satisfies RequestResponseActionSpec;
+
+/**
+ * Build the presence backdoors, `_testing_presence_evict`,
+ * `_testing_presence_withdraw`, and `_testing_presence_publish`
+ * (`PRESENCE_TESTING_BACKDOOR_METHODS`), over the registry the backend's
+ * presence verbs run on (see each spec's doc). Not bundled by
+ * `create_testing_actions`: a backend without presence has no registry to
+ * drive, so the full-mount layer (`build_full_spine_rpc_actions`) appends them
+ * beside its presence verbs. The Rust mirror is
+ * `fuz_testing::create_testing_presence_action_specs`.
+ *
+ * @param registry - the backend's presence registry
+ * @returns the presence backdoors' actions, in `PRESENCE_TESTING_BACKDOOR_METHODS`' order
+ */
+export const create_testing_presence_actions = (registry: PresenceRegistry): Array<RpcAction> => [
+	rpc_action(testing_presence_evict_action_spec, ({ target, reason }) =>
+		registry.evict(target, reason)
+	),
+	rpc_action(testing_presence_withdraw_action_spec, ({ actor_id, set_id }) =>
+		registry.withdraw(actor_id, set_id)
+	),
+	rpc_action(testing_presence_publish_action_spec, ({ set_id, params, actor_ids }) => ({
+		sent:
+			actor_ids === undefined
+				? registry.publish(set_id, TESTING_PRESENCE_PUBLISHED_METHOD, params)
+				: registry.publish_to_actors(
+						set_id,
+						new Set(actor_ids),
+						TESTING_PRESENCE_PUBLISHED_METHOD,
 						params
 					)
 	}))
