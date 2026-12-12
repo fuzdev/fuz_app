@@ -1319,8 +1319,10 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 		required: { setup_test: true }
 	},
 	presence_ws: {
+		// the multi-actor setup reaches a connection acting as two actors
 		derive: (c) => ({
 			setup_test: c.setup(),
+			setup_test_multi_actor: c.setup({ extra_actors: ['presence_second_persona'] }),
 			capabilities: c.config.capabilities,
 			base_url: c.config.base_url,
 			ws_path: c.config.ws_path,

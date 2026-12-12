@@ -571,6 +571,69 @@ describe('RoomRegistry one seat per actor and the rejoin guard', () => {
 		assert.strictEqual(refusal(h.join(s5, 'line', {}, m4)), 'seat_moved');
 	});
 
+	test('a seat once rejoined is seated again until another join seats its actor', async () => {
+		const h = new Harness();
+		const actor = create_uuid();
+		const s1 = h.connect(actor);
+		const m1 = unwrap(h.join(s1, 'line')).member_id;
+		await h.disconnect(s1);
+		// the rejoin's answer is lost with its socket, so its client names m1 again
+		const s2 = h.connect(actor);
+		const m2 = unwrap(h.join(s2, 'line', {}, m1)).member_id;
+		await h.disconnect(s2);
+		// before any other join: seated again, moving the first rejoin's seat
+		const s3 = h.connect(actor);
+		const m3 = unwrap(h.join(s3, 'line', {}, m1)).member_id;
+		assert.strictEqual(h.rooms.occupancy('line')?.members[0]?.member_id, m3);
+		const s4 = h.connect(actor);
+		const m4 = unwrap(h.join(s4, 'line', {}, m1)).member_id;
+		assert.deepStrictEqual(
+			(await frames(s3)).map((f) => f.params),
+			[{ room_id: 'line', member_id: m3, reason: 'moved', moved_to: 'line' }]
+		);
+		// the rejoined seats are moved; m1 alone is still named
+		assert.strictEqual(refusal(h.join(h.connect(actor), 'line', {}, m2)), 'seat_moved');
+		// once another join seats the actor, naming m1 again is refused, and the
+		// newer tab keeps its seat
+		await h.disconnect(s4);
+		const tab = h.connect(actor);
+		const newer = unwrap(h.join(tab, 'other')).member_id;
+		assert.strictEqual(refusal(h.join(h.connect(actor), 'line', {}, m1)), 'seat_moved');
+		assert.strictEqual(refusal(h.join(h.connect(actor), 'line', {}, m4)), 'seat_moved');
+		assert.strictEqual(h.rooms.occupancy('other')?.members[0]?.member_id, newer);
+	});
+
+	test('a rejoin taking back a seat its old socket still holds can be named again', async () => {
+		const h = new Harness();
+		const actor = create_uuid();
+		// the half-open socket still holds its seat
+		const s1 = h.connect(actor);
+		const m1 = unwrap(h.join(s1, 'line')).member_id;
+		const s2 = h.connect(actor);
+		unwrap(h.join(s2, 'line', {}, m1));
+		await h.disconnect(s2);
+		// no other join seated the actor: naming m1 again is seated
+		unwrap(h.join(h.connect(actor), 'line', {}, m1));
+		unwrap(h.join(h.connect(actor), 'other'));
+		assert.strictEqual(refusal(h.join(h.connect(actor), 'line', {}, m1)), 'seat_moved');
+	});
+
+	test('a tombstone turned moved ages from the join that moved it', async () => {
+		const h = new Harness();
+		const actor = create_uuid();
+		const s1 = h.connect(actor);
+		const m1 = unwrap(h.join(s1, 'line')).member_id;
+		await h.disconnect(s1);
+		h.clock += (ROOM_REJOIN_TOMBSTONE_TTL_MS * 3) / 4;
+		unwrap(h.join(h.connect(actor), 'other'));
+		// past a TTL from the disconnect, within one from the join
+		h.clock += ROOM_REJOIN_TOMBSTONE_TTL_MS / 2;
+		assert.strictEqual(refusal(h.join(h.connect(actor), 'line', {}, m1)), 'seat_moved');
+		// a TTL from the join: it guards nothing
+		h.clock += ROOM_REJOIN_TOMBSTONE_TTL_MS / 2;
+		unwrap(h.join(h.connect(actor), 'line', {}, m1));
+	});
+
 	test('a rejoin in flight when the actor moved on is refused at the admit', () => {
 		const h = new Harness();
 		const actor = create_uuid();

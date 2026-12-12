@@ -89,7 +89,9 @@
  * connection holds a set once per actor — and
  * `presence_watch_ended` (`PresenceWatchEndedReason`) to each watch an
  * eviction ended. A connection's own release, unwatch, and disconnect tell it
- * nothing.
+ * nothing. In each set a step reaches, every hold and watch it ends there is
+ * removed before anyone is told; then the set hears each departure, then each
+ * connection that lost a hold hears why, then each removed watch its end.
  *
  * ## Publish
  *

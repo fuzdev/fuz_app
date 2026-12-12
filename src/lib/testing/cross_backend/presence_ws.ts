@@ -13,14 +13,20 @@ import '../assert_dev_env.ts';
  * reads another's; the per-test `_testing_reset` drops every set besides.
  *
  * Pinned: a watch's snapshot; an actor's first hold telling the watchers
- * `presence_joined`, a later hold (another tab, or the same tab again,
- * answered held) silent, and its last hold's end `presence_left`, each with
- * its set's `seq`, which only those two move; a batch answering the allowed
- * sets in order, each once, a denied one absent; the cap counting actors, not
- * holds, a verdict's cap of 0 holding no one new; the refusals' codes and
- * reasons (`presence_set_ids_too_many`, `presence_watch_limit`,
+ * `presence_joined`, a holder's own watch hearing it ahead of the hold's
+ * answer, a later hold (another tab, or the same tab again, answered held)
+ * silent, and its last hold's end `presence_left`, each with its set's `seq`,
+ * which only those two move; an emptied set deleted, its `seq` starting again
+ * at zero, a watched one kept; a batch answering the allowed sets in order,
+ * each once, a denied one absent; the cap counting actors, not holds, a
+ * verdict's cap of 0 holding no one new; the refusals' codes and reasons
+ * (`presence_set_ids_too_many`, `presence_watch_limit`,
  * `presence_hold_limit`, the invalid set id as the input schema's reasonless
- * refusal, and `method_not_found` over HTTP); eviction through
+ * refusal, and `method_not_found` over HTTP); a batch past a bound refused
+ * whole and a repeat at the bound admitted; a connection acting as two actors
+ * holding once per actor, each hold counted, its watch the last actor's, and
+ * its close telling the set each actor left in the order they joined;
+ * eviction through
  * `_testing_presence_evict` and withdrawal through
  * `_testing_presence_withdraw`, `presence_hold_lost` naming the actor told to
  * each connection whose hold the server ended and no other, its person still
@@ -29,14 +35,19 @@ import '../assert_dev_env.ts';
  * `presence_left` per actor no longer present and never why; a closed socket's
  * holds released; a server publish through `_testing_presence_publish`
  * reaching each watch once, or the named actors' alone, never a hold alone,
- * and no one evicted before it. Error messages are not compared — codes and
+ * and no one evicted before it. Each socket's events in a set are checked as
+ * an exact list, and an absence only after a round trip on that socket, since
+ * a connection's frames arrive in order; a closed socket's release is awaited
+ * through an event it sends. Error messages are not compared — codes and
  * `data.reason` are the contract. The presence verbs' action-manifest entries
  * (`transport: 'ws'`) are the manifest parity gate's.
  *
  * Gated on `capabilities.ws` and `capabilities.presence`. A backend declaring
  * `presence` declares `_testing_presence_evict`, `_testing_presence_withdraw`,
  * and `_testing_presence_publish` too, which the eviction, withdrawal, and
- * publish cases drive and `describe_spine_cross_suites` requires.
+ * publish cases drive and `describe_spine_cross_suites` requires. The case
+ * of a connection acting as two actors also needs `setup_test_multi_actor`,
+ * a keeper seeded with a second actor, and is skipped without it.
  * Cross-process only.
  *
  * @module
@@ -79,6 +90,12 @@ export interface PresenceWsCrossTestOptions extends WsEndpointTarget {
 	readonly capabilities: BackendCapabilities;
 	/** JSON-RPC endpoint path. Default `SPINE_RPC_PATH`. */
 	readonly rpc_path?: string;
+	/**
+	 * A fixture producer whose keeper holds a second actor (`extra_actors`),
+	 * for the case of a connection acting as two actors. Omitted, that case
+	 * is skipped.
+	 */
+	readonly setup_test_multi_actor?: SetupTest;
 }
 
 /** A JSON-RPC error object, as a refusal carries it. */
@@ -88,13 +105,33 @@ interface PresenceRefusal {
 	readonly data?: { readonly reason?: string };
 }
 
+/** A presence notification as a socket received it: its method and params. */
+type PresenceEvent = [method: string, params: unknown];
+
+const joined_event = (set_id: string, seq: number, actor_id: string): PresenceEvent => [
+	'presence_joined',
+	{ set_id, seq, member: { actor_id } }
+];
+const left_event = (set_id: string, seq: number, actor_id: string): PresenceEvent => [
+	'presence_left',
+	{ set_id, seq, actor_id }
+];
+const hold_lost_event = (set_id: string, actor_id: string, reason: string): PresenceEvent => [
+	'presence_hold_lost',
+	{ set_id, actor_id, reason }
+];
+const watch_ended_event = (set_id: string, reason: string): PresenceEvent => [
+	'presence_watch_ended',
+	{ set_id, reason }
+];
+
 /**
  * Register the presence suite (module doc).
  *
  * @param options - the backend, its capabilities, and the fixture producer
  */
 export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOptions): void => {
-	const { setup_test, capabilities, rpc_path = SPINE_RPC_PATH } = options;
+	const { setup_test, setup_test_multi_actor, capabilities, rpc_path = SPINE_RPC_PATH } = options;
 	const enabled = requires(capabilities, ['ws', 'presence']);
 
 	let next_id = 0;
@@ -110,13 +147,43 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 	const call = <R = unknown>(ws: WsClient, method: string, params: unknown): Promise<R> =>
 		ws.request<R>(`presence_${++next_id}`, method, params, WAIT_MS);
 
-	const watch = async (ws: WsClient, set_ids: Array<string>): Promise<Array<PresenceSnapshot>> =>
-		(await call<{ snapshots: Array<PresenceSnapshot> }>(ws, 'presence_watch', { set_ids }))
-			.snapshots;
-	const hold = async (ws: WsClient, set_ids: Array<string>): Promise<Array<string>> =>
-		(await call<{ set_ids: Array<string> }>(ws, 'presence_hold', { set_ids })).set_ids;
-	const release = async (ws: WsClient, set_ids: Array<string>): Promise<Array<string>> =>
-		(await call<{ set_ids: Array<string> }>(ws, 'presence_release', { set_ids })).set_ids;
+	/** A verb's params, with `acting` when the caller's account holds several actors. */
+	const params_of = (set_ids: Array<string>, acting?: string): Record<string, unknown> =>
+		acting === undefined ? { set_ids } : { set_ids, acting };
+
+	const watch = async (
+		ws: WsClient,
+		set_ids: Array<string>,
+		acting?: string
+	): Promise<Array<PresenceSnapshot>> =>
+		(
+			await call<{ snapshots: Array<PresenceSnapshot> }>(
+				ws,
+				'presence_watch',
+				params_of(set_ids, acting)
+			)
+		).snapshots;
+	const unwatch = async (
+		ws: WsClient,
+		set_ids: Array<string>,
+		acting?: string
+	): Promise<Array<string>> =>
+		(await call<{ set_ids: Array<string> }>(ws, 'presence_unwatch', params_of(set_ids, acting)))
+			.set_ids;
+	const hold = async (
+		ws: WsClient,
+		set_ids: Array<string>,
+		acting?: string
+	): Promise<Array<string>> =>
+		(await call<{ set_ids: Array<string> }>(ws, 'presence_hold', params_of(set_ids, acting)))
+			.set_ids;
+	const release = async (
+		ws: WsClient,
+		set_ids: Array<string>,
+		acting?: string
+	): Promise<Array<string>> =>
+		(await call<{ set_ids: Array<string> }>(ws, 'presence_release', params_of(set_ids, acting)))
+			.set_ids;
 
 	/** A request's error, failing on a result. */
 	const refused = async (
@@ -170,7 +237,7 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 			.map((m) => m.params);
 
 	/** Every presence event for `set_id` received so far, as `[method, params]`. */
-	const events = (ws: WsClient, set_id: string): Array<[string, unknown]> =>
+	const events = (ws: WsClient, set_id: string): Array<PresenceEvent> =>
 		ws.messages
 			.filter(
 				(m): m is JsonrpcNotificationFrame<{ set_id?: string }> =>
@@ -183,10 +250,12 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 	/**
 	 * A round trip on each client: a server-side call queued its frames before
 	 * it answered, and a connection's frames go out in order, so once this
-	 * answers, every frame the call sent a client has arrived.
+	 * answers, every frame the call sent a client has arrived. Every absence
+	 * check, and every exact list, runs after one; `acting` names the actor for
+	 * clients whose account holds several.
 	 */
-	const flush = async (clients: ReadonlyArray<WsClient>): Promise<void> => {
-		for (const ws of clients) await release(ws, [set('open:')]);
+	const flush = async (clients: ReadonlyArray<WsClient>, acting?: string): Promise<void> => {
+		for (const ws of clients) await release(ws, [set('open:')], acting);
 	};
 
 	/** Daemon-token RPC, for the `_testing_*` seams. */
@@ -249,14 +318,14 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 						['presence_joined', { set_id, seq: 1, member: { actor_id: alice.actor.id } }]
 					]);
 					assert.deepStrictEqual(await release(tab2, [set_id]), [set_id]);
-					for (const ws of [watcher, late]) {
-						assert.deepStrictEqual(await heard(ws, 'presence_left', set_id), {
-							set_id,
-							seq: 2,
-							actor_id: alice.actor.id
-						});
-					}
 					await flush(clients);
+					const left = left_event(set_id, 2, alice.actor.id);
+					assert.deepStrictEqual(events(watcher, set_id), [
+						joined_event(set_id, 1, alice.actor.id),
+						left
+					]);
+					// the late watch heard only what came after its snapshot
+					assert.deepStrictEqual(events(late, set_id), [left]);
 					// a holder hears nothing of its own holds, and no one learns why
 					for (const ws of [tab1, tab2]) assert.deepStrictEqual(events(ws, set_id), []);
 					assert.deepStrictEqual(received(watcher, 'presence_hold_lost'), []);
@@ -405,18 +474,26 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 				const tab2 = await open(alice);
 				try {
 					const set_id = set('open:');
-					await watch(watcher, [set_id]);
-					await hold(tab1, [set_id]);
+					// a set tab1 alone holds: its left shows the close was released,
+					// since a connection's release ends all its holds in one step
+					const marker = set('open:');
+					await watch(watcher, [set_id, marker]);
+					await hold(tab1, [set_id, marker]);
 					await hold(tab2, [set_id]);
 					await tab1.close();
+					await heard(watcher, 'presence_left', marker);
 					await flush([watcher, tab2]);
-					assert.deepStrictEqual(received(watcher, 'presence_left', set_id), []);
+					const joined = joined_event(set_id, 1, alice.actor.id);
+					assert.deepStrictEqual(events(watcher, set_id), [joined]);
 					await tab2.close();
-					assert.deepStrictEqual(await heard(watcher, 'presence_left', set_id), {
-						set_id,
-						seq: 2,
-						actor_id: alice.actor.id
-					});
+					await heard(watcher, 'presence_left', set_id);
+					await flush([watcher]);
+					assert.deepStrictEqual(events(watcher, set_id), [
+						joined,
+						left_event(set_id, 2, alice.actor.id)
+					]);
+					// a closed socket's holds tell no one why
+					assert.deepStrictEqual(received(watcher, 'presence_hold_lost'), []);
 				} finally {
 					await close_all([watcher, tab1, tab2]);
 				}
@@ -429,6 +506,7 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 			async () => {
 				const fixture = await setup_test();
 				const evictee_account = await fixture.create_account();
+				const evictee_id = evictee_account.actor.id;
 				const evictee = await open(evictee_account);
 				const other_tab = await open(evictee_account);
 				const watcher = await open(await fixture.create_account());
@@ -445,43 +523,29 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 					await hold(other_tab, [shared, other_scope]);
 					assert.deepStrictEqual(
 						await backdoor(fixture, '_testing_presence_evict', {
-							target: {
-								kind: 'actor_in_scope',
-								actor_id: evictee_account.actor.id,
-								scope: 'g1'
-							},
+							target: { kind: 'actor_in_scope', actor_id: evictee_id, scope: 'g1' },
 							reason: 'access_ended'
 						}),
 						{ holds: 2, watches: 1, pending: 0 }
 					);
-					// each names the actor whose hold ended
-					for (const ws of [evictee, other_tab]) {
-						assert.deepStrictEqual(await heard(ws, 'presence_hold_lost', shared), {
-							set_id: shared,
-							actor_id: evictee_account.actor.id,
-							reason: 'access_ended'
-						});
-					}
-					assert.deepStrictEqual(await heard(evictee, 'presence_watch_ended', shared), {
-						set_id: shared,
-						reason: 'access_ended'
-					});
-					assert.deepStrictEqual(await heard(watcher, 'presence_left', shared), {
-						set_id: shared,
-						seq: 2,
-						actor_id: evictee_account.actor.id
-					});
 					await flush(clients);
+					// the evictee's socket heard its own join, then what it lost: the hold,
+					// then the watch, so no left
+					assert.deepStrictEqual(events(evictee, shared), [
+						joined_event(shared, 1, evictee_id),
+						hold_lost_event(shared, evictee_id, 'access_ended'),
+						watch_ended_event(shared, 'access_ended')
+					]);
+					// the other tab, holding alone, hears its hold end, named by its actor
+					assert.deepStrictEqual(events(other_tab, shared), [
+						hold_lost_event(shared, evictee_id, 'access_ended')
+					]);
 					// the set heard one left for two holds, and never why
-					const evictee_id = evictee_account.actor.id;
 					assert.deepStrictEqual(events(watcher, shared), [
-						['presence_joined', { set_id: shared, seq: 1, member: { actor_id: evictee_id } }],
-						['presence_left', { set_id: shared, seq: 2, actor_id: evictee_id }]
+						joined_event(shared, 1, evictee_id),
+						left_event(shared, 2, evictee_id)
 					]);
-					// one hold_lost per connection, and the other scope's hold untouched
-					assert.deepStrictEqual(received(other_tab, 'presence_hold_lost'), [
-						{ set_id: shared, actor_id: evictee_id, reason: 'access_ended' }
-					]);
+					assert.deepStrictEqual(events(other_tab, other_scope), []);
 					assert.deepStrictEqual(await release(other_tab, [other_scope]), [other_scope]);
 
 					// a set target closes it: holds and watches, told `closed`
@@ -495,36 +559,41 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 						}),
 						{ holds: 1, watches: 1, pending: 0 }
 					);
-					assert.deepStrictEqual(await heard(evictee, 'presence_hold_lost', closing), {
-						set_id: closing,
-						actor_id: evictee_account.actor.id,
-						reason: 'closed'
-					});
-					assert.deepStrictEqual(await heard(watcher, 'presence_watch_ended', closing), {
-						set_id: closing,
-						reason: 'closed'
-					});
-					// the watcher's watch ended with the hold, so it hears no left
 					await flush(clients);
-					assert.deepStrictEqual(received(watcher, 'presence_left', closing), []);
+					assert.deepStrictEqual(events(evictee, closing), [
+						hold_lost_event(closing, evictee_id, 'closed')
+					]);
+					// the watcher's watch ended with the hold, so it hears no left
+					assert.deepStrictEqual(events(watcher, closing), [
+						joined_event(closing, 1, evictee_id),
+						watch_ended_event(closing, 'closed')
+					]);
 
-					// an actor within a set: that set alone
+					// an actor within a set: its hold and watch there alone
 					const [here, kept] = [set('open:'), set('open:')];
 					await watch(watcher, [here]);
+					await watch(evictee, [here, kept]);
 					await hold(evictee, [here, kept]);
 					assert.deepStrictEqual(
 						await backdoor(fixture, '_testing_presence_evict', {
-							target: { kind: 'actor_in_set', actor_id: evictee_account.actor.id, set_id: here },
+							target: { kind: 'actor_in_set', actor_id: evictee_id, set_id: here },
 							reason: 'removed'
 						}),
-						{ holds: 1, watches: 0, pending: 0 }
+						{ holds: 1, watches: 1, pending: 0 }
 					);
-					assert.deepStrictEqual(await heard(evictee, 'presence_hold_lost', here), {
-						set_id: here,
-						actor_id: evictee_account.actor.id,
-						reason: 'removed'
-					});
+					await flush(clients);
+					assert.deepStrictEqual(events(evictee, here), [
+						joined_event(here, 1, evictee_id),
+						hold_lost_event(here, evictee_id, 'removed'),
+						watch_ended_event(here, 'removed')
+					]);
+					assert.deepStrictEqual(events(evictee, kept), [joined_event(kept, 1, evictee_id)]);
+					assert.deepStrictEqual(events(watcher, here), [
+						joined_event(here, 1, evictee_id),
+						left_event(here, 2, evictee_id)
+					]);
 					assert.deepStrictEqual(await release(evictee, [here, kept]), [kept]);
+					assert.deepStrictEqual(await unwatch(evictee, [here, kept]), [kept]);
 				} finally {
 					await close_all(clients);
 				}
@@ -533,63 +602,257 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 
 		test_if(
 			enabled,
-			"a withdrawal ends the actor's holds, told to each tab, keeping its watches",
+			'a scope eviction ends every actor in it and the watch, which hears no left; an actor eviction leaves the rest present',
+			async () => {
+				const fixture = await setup_test();
+				const [alice, bob, carol] = [
+					await fixture.create_account(),
+					await fixture.create_account(),
+					await fixture.create_account()
+				];
+				const a = await open(alice);
+				const b = await open(bob);
+				const c = await open(carol);
+				const watcher = await open(await fixture.create_account());
+				const clients = [a, b, c, watcher];
+				try {
+					const scoped = set('scoped:g3:');
+					await watch(watcher, [scoped]);
+					await hold(a, [scoped]);
+					await hold(b, [scoped]);
+					assert.deepStrictEqual(
+						await backdoor(fixture, '_testing_presence_evict', {
+							target: { kind: 'scope', scope: 'g3' },
+							reason: 'removed'
+						}),
+						{ holds: 2, watches: 1, pending: 0 }
+					);
+					await flush(clients);
+					assert.deepStrictEqual(events(watcher, scoped), [
+						joined_event(scoped, 1, alice.actor.id),
+						joined_event(scoped, 2, bob.actor.id),
+						watch_ended_event(scoped, 'removed')
+					]);
+					assert.deepStrictEqual(events(a, scoped), [
+						hold_lost_event(scoped, alice.actor.id, 'removed')
+					]);
+					assert.deepStrictEqual(events(b, scoped), [
+						hold_lost_event(scoped, bob.actor.id, 'removed')
+					]);
+					// emptied, the set is gone: watched again, it starts at zero
+					assert.deepStrictEqual(await watch(watcher, [scoped]), [
+						{ set_id: scoped, seq: 0, members: [] }
+					]);
+
+					const set_id = set('open:');
+					await watch(watcher, [set_id]);
+					await hold(a, [set_id]);
+					await hold(c, [set_id]);
+					await hold(b, [set_id]);
+					assert.deepStrictEqual(
+						await backdoor(fixture, '_testing_presence_evict', {
+							target: { kind: 'actor', actor_id: carol.actor.id },
+							reason: 'removed'
+						}),
+						{ holds: 1, watches: 0, pending: 0 }
+					);
+					await flush(clients);
+					assert.deepStrictEqual(events(watcher, set_id), [
+						joined_event(set_id, 1, alice.actor.id),
+						joined_event(set_id, 2, carol.actor.id),
+						joined_event(set_id, 3, bob.actor.id),
+						left_event(set_id, 4, carol.actor.id)
+					]);
+					assert.deepStrictEqual(events(c, set_id), [
+						hold_lost_event(set_id, carol.actor.id, 'removed')
+					]);
+					for (const ws of [a, b]) assert.deepStrictEqual(events(ws, set_id), []);
+					assert.deepStrictEqual(await watch(watcher, [set_id]), [
+						{
+							set_id,
+							seq: 4,
+							members: [{ actor_id: alice.actor.id }, { actor_id: bob.actor.id }]
+						}
+					]);
+				} finally {
+					await close_all(clients);
+				}
+			}
+		);
+
+		test_if(
+			enabled,
+			'an emptied set is gone unless watched, its seq starting again at zero',
+			async () => {
+				const fixture = await setup_test();
+				const account = await fixture.create_account();
+				const ws = await open(account);
+				try {
+					const set_id = set('open:');
+					await hold(ws, [set_id]);
+					await release(ws, [set_id]);
+					assert.deepStrictEqual(await watch(ws, [set_id]), [{ set_id, seq: 0, members: [] }]);
+					// a watched set is kept when its last actor leaves
+					await hold(ws, [set_id]);
+					await release(ws, [set_id]);
+					assert.deepStrictEqual(await watch(ws, [set_id]), [{ set_id, seq: 2, members: [] }]);
+					await flush([ws]);
+					assert.deepStrictEqual(events(ws, set_id), [
+						joined_event(set_id, 1, account.actor.id),
+						left_event(set_id, 2, account.actor.id)
+					]);
+					// and gone with its last watch
+					assert.deepStrictEqual(await unwatch(ws, [set_id]), [set_id]);
+					assert.deepStrictEqual(await watch(ws, [set_id]), [{ set_id, seq: 0, members: [] }]);
+				} finally {
+					await ws.close();
+				}
+			}
+		);
+
+		test_if(
+			enabled,
+			'a batch past a bound is refused whole, and a repeat at the bound adds nothing',
+			async () => {
+				const fixture = await setup_test();
+				const ws = await open(await fixture.create_account());
+				try {
+					const fill = (count: number): Array<string> =>
+						Array.from({ length: count }, () => set('open:'));
+					const bounds: Array<
+						[
+							verb: string,
+							bound: number,
+							admit: (set_ids: Array<string>) => Promise<Array<unknown>>,
+							end: (set_ids: Array<string>) => Promise<Array<string>>,
+							reason: string
+						]
+					> = [
+						[
+							'presence_watch',
+							DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION,
+							(set_ids) => watch(ws, set_ids),
+							(set_ids) => unwatch(ws, set_ids),
+							ERROR_PRESENCE_WATCH_LIMIT
+						],
+						[
+							'presence_hold',
+							DEFAULT_PRESENCE_MAX_HOLDS_PER_CONNECTION,
+							(set_ids) => hold(ws, set_ids),
+							(set_ids) => release(ws, set_ids),
+							ERROR_PRESENCE_HOLD_LIMIT
+						]
+					];
+					for (const [verb, bound, admit, end, reason] of bounds) {
+						const filled = fill(bound - 1);
+						assert.strictEqual((await admit(filled)).length, bound - 1, verb);
+						const [x, y] = [set('open:'), set('open:')];
+						assert_refusal(
+							await refused(ws, verb, { set_ids: [x, y] }),
+							JSONRPC_ERROR_CODES.conflict,
+							reason,
+							`${verb}: two past one place left`
+						);
+						// none of the refused batch was admitted
+						assert.deepStrictEqual(await end([x, y]), [], `${verb}: the refused batch`);
+						assert.strictEqual((await admit([x])).length, 1, `${verb}: the last place`);
+						// at the bound, repeats are answered and a new set refused
+						assert.strictEqual((await admit([x, filled[0]!])).length, 2, `${verb}: repeats`);
+						assert_refusal(
+							await refused(ws, verb, { set_ids: [y] }),
+							JSONRPC_ERROR_CODES.conflict,
+							reason,
+							`${verb}: a new set at the bound`
+						);
+					}
+				} finally {
+					await ws.close();
+				}
+			}
+		);
+
+		test_if(
+			enabled,
+			"a holder watching its set hears its own join ahead of the hold's answer",
+			async () => {
+				const fixture = await setup_test();
+				const account = await fixture.create_account();
+				const ws = await open(account);
+				try {
+					const set_id = set('open:');
+					await watch(ws, [set_id]);
+					const id = `presence_${++next_id}`;
+					await ws.send({
+						jsonrpc: '2.0',
+						id,
+						method: 'presence_hold',
+						params: { set_ids: [set_id] }
+					});
+					await ws.wait_for(is_response_for(id), WAIT_MS);
+					const joined_at = ws.messages.findIndex(
+						is_notification_with<{ set_id: string }>('presence_joined', (p) => p.set_id === set_id)
+					);
+					const answer_at = ws.messages.findIndex(is_response_for(id));
+					assert.ok(
+						joined_at !== -1 && joined_at < answer_at,
+						`the join at ${joined_at}, the answer at ${answer_at}`
+					);
+					assert.deepStrictEqual(events(ws, set_id), [joined_event(set_id, 1, account.actor.id)]);
+				} finally {
+					await ws.close();
+				}
+			}
+		);
+
+		test_if(
+			enabled,
+			"a withdrawal ends the actor's holds in one set, told to each tab, keeping its watches",
 			async () => {
 				const fixture = await setup_test();
 				const alice = await fixture.create_account();
+				const alice_id = alice.actor.id;
 				const tab1 = await open(alice);
 				const tab2 = await open(alice);
 				const watcher = await open(await fixture.create_account());
 				const clients = [tab1, tab2, watcher];
 				try {
-					const set_id = set('open:');
-					await hold(tab1, [set_id]);
+					const [set_id, other] = [set('open:'), set('open:')];
+					await hold(tab1, [set_id, other]);
 					await hold(tab2, [set_id]);
 					await watch(tab1, [set_id]);
-					await watch(watcher, [set_id]);
+					await watch(watcher, [set_id, other]);
 					assert.deepStrictEqual(
-						await backdoor(fixture, '_testing_presence_withdraw', {
-							actor_id: alice.actor.id,
-							set_id
-						}),
+						await backdoor(fixture, '_testing_presence_withdraw', { actor_id: alice_id, set_id }),
 						{ holds: 2, pending: 0 }
 					);
-					for (const ws of [tab1, tab2]) {
-						assert.deepStrictEqual(await heard(ws, 'presence_hold_lost', set_id), {
-							set_id,
-							actor_id: alice.actor.id,
-							reason: 'withdrawn'
-						});
-					}
-					// the watchers, the actor's own watching tab among them, hear one left
-					for (const ws of [watcher, tab1]) {
-						assert.deepStrictEqual(await heard(ws, 'presence_left', set_id), {
-							set_id,
-							seq: 2,
-							actor_id: alice.actor.id
-						});
-					}
 					await flush(clients);
-					assert.deepStrictEqual(received(watcher, 'presence_hold_lost'), []);
-					assert.deepStrictEqual(received(tab1, 'presence_watch_ended'), []);
-					assert.strictEqual(received(tab1, 'presence_hold_lost', set_id).length, 1);
-					// the watch stayed
-					assert.deepStrictEqual(await call(tab1, 'presence_unwatch', { set_ids: [set_id] }), {
-						set_ids: [set_id]
-					});
-					// and the actor holds again from nothing
+					// the watchers, the actor's own watching tab among them, hear one left
+					// before the tabs hear their holds end
+					assert.deepStrictEqual(events(tab1, set_id), [
+						left_event(set_id, 2, alice_id),
+						hold_lost_event(set_id, alice_id, 'withdrawn')
+					]);
+					assert.deepStrictEqual(events(tab2, set_id), [
+						hold_lost_event(set_id, alice_id, 'withdrawn')
+					]);
+					assert.deepStrictEqual(events(watcher, set_id), [left_event(set_id, 2, alice_id)]);
+					// the other set is untouched
+					for (const ws of clients) assert.deepStrictEqual(events(ws, other), []);
+
+					// and the actor holds again from nothing, its tab's watch still hearing it
 					assert.deepStrictEqual(await hold(tab2, [set_id]), [set_id]);
-					const rejoined = await heard<{ set_id: string; seq: number }>(
-						watcher,
-						'presence_joined',
-						set_id,
-						(p) => p.seq === 3
-					);
-					assert.deepStrictEqual(rejoined, {
-						set_id,
-						seq: 3,
-						member: { actor_id: alice.actor.id }
-					});
+					await flush(clients);
+					assert.deepStrictEqual(events(tab1, set_id), [
+						left_event(set_id, 2, alice_id),
+						hold_lost_event(set_id, alice_id, 'withdrawn'),
+						joined_event(set_id, 3, alice_id)
+					]);
+					assert.deepStrictEqual(events(watcher, set_id), [
+						left_event(set_id, 2, alice_id),
+						joined_event(set_id, 3, alice_id)
+					]);
+					assert.deepStrictEqual(await unwatch(tab1, [set_id]), [set_id]);
+					assert.deepStrictEqual(await release(tab1, [set_id, other]), [other]);
 				} finally {
 					await close_all(clients);
 				}
@@ -666,6 +929,29 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 				await flush(clients);
 				assert.deepStrictEqual(published(watcher), [{ n: 1 }]);
 				assert.deepStrictEqual(published(holder), [{ n: 'holder' }, { n: 2 }]);
+				// the evicted watch heard why, and its watch only
+				assert.deepStrictEqual(events(watcher, set_id), [
+					joined_event(set_id, 1, holder_account.actor.id),
+					watch_ended_event(set_id, 'removed')
+				]);
+				assert.deepStrictEqual(events(holder, set_id), []);
+
+				// one actor watching from two sockets: once per connection
+				const holder_tab = await open(holder_account);
+				clients.push(holder_tab);
+				await watch(holder_tab, [set_id, set_id]);
+				assert.deepStrictEqual(
+					await backdoor(fixture, '_testing_presence_publish', {
+						set_id,
+						params: { n: 'tabs' },
+						actor_ids: [holder_account.actor.id, holder_account.actor.id]
+					}),
+					{ sent: 2 }
+				);
+				await flush(clients);
+				assert.deepStrictEqual(published(holder), [{ n: 'holder' }, { n: 2 }, { n: 'tabs' }]);
+				assert.deepStrictEqual(published(holder_tab), [{ n: 'tabs' }]);
+				assert.deepStrictEqual(published(watcher), [{ n: 1 }]);
 				// a set no one watches sends nothing
 				assert.deepStrictEqual(
 					await backdoor(fixture, '_testing_presence_publish', {
@@ -678,5 +964,110 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 				await close_all(clients);
 			}
 		});
+
+		test_if(
+			requires(capabilities, ['ws', 'presence'], setup_test_multi_actor !== undefined),
+			'a connection acting as two actors holds once per actor, and watches as the last',
+			async () => {
+				const fixture = await setup_test_multi_actor!();
+				const second = fixture.extra_actors[0];
+				assert.ok(second, 'the multi-actor setup seeded no second actor');
+				const [first_id, second_id] = [fixture.actor.id, second.id];
+				// a multi-actor account names an actor at the upgrade; each request
+				// then acts as the one it names
+				const keeper = await open_session_ws(
+					{ ...options, ws_path: `${options.ws_path}?acting=${encodeURIComponent(first_id)}` },
+					fixture,
+					{ admitted: true, default_timeout_ms: WAIT_MS }
+				);
+				const watcher = await open(await fixture.create_account());
+				const clients = [keeper, watcher];
+				const published = (ws: WsClient): Array<unknown> =>
+					received(ws, TESTING_PRESENCE_PUBLISHED_METHOD);
+				try {
+					const set_id = set('open:');
+					await watch(watcher, [set_id]);
+					assert.deepStrictEqual(await hold(keeper, [set_id], first_id), [set_id]);
+
+					// the bound counts a hold per set and actor: at the bound, the set the
+					// connection holds as one actor is a new hold as the other
+					const filled = Array.from({ length: DEFAULT_PRESENCE_MAX_HOLDS_PER_CONNECTION - 1 }, () =>
+						set('open:')
+					);
+					assert.strictEqual((await hold(keeper, filled, first_id)).length, filled.length);
+					assert_refusal(
+						await refused(keeper, 'presence_hold', { set_ids: [set_id], acting: second_id }),
+						JSONRPC_ERROR_CODES.conflict,
+						ERROR_PRESENCE_HOLD_LIMIT,
+						'a second actor holding at the bound'
+					);
+					assert.deepStrictEqual(await hold(keeper, [set_id], first_id), [set_id]);
+					assert.deepStrictEqual(await release(keeper, filled, first_id), filled);
+					assert.deepStrictEqual(await hold(keeper, [set_id], second_id), [set_id]);
+
+					// an eviction of one actor names it, and leaves the other's hold
+					assert.deepStrictEqual(
+						await backdoor(fixture, '_testing_presence_evict', {
+							target: { kind: 'actor_in_set', actor_id: first_id, set_id },
+							reason: 'removed'
+						}),
+						{ holds: 1, watches: 0, pending: 0 }
+					);
+					await flush([keeper], second_id);
+					await flush([watcher]);
+					assert.deepStrictEqual(events(keeper, set_id), [
+						hold_lost_event(set_id, first_id, 'removed')
+					]);
+					assert.deepStrictEqual(events(watcher, set_id), [
+						joined_event(set_id, 1, first_id),
+						joined_event(set_id, 2, second_id),
+						left_event(set_id, 3, first_id)
+					]);
+
+					// a watch is the connection's, admitted as the actor that last asked
+					await watch(keeper, [set_id], first_id);
+					await watch(keeper, [set_id], second_id);
+					for (const [actor_id, sent] of [
+						[first_id, 0],
+						[second_id, 1]
+					] as const) {
+						assert.deepStrictEqual(
+							await backdoor(fixture, '_testing_presence_publish', {
+								set_id,
+								params: { to: actor_id },
+								actor_ids: [actor_id]
+							}),
+							{ sent },
+							`a publish to the ${actor_id === first_id ? 'first' : 'second'} actor`
+						);
+					}
+					await flush([keeper], second_id);
+					assert.deepStrictEqual(published(keeper), [{ to: second_id }]);
+					assert.deepStrictEqual(await release(keeper, [set_id], second_id), [set_id]);
+
+					// its close: the set hears each actor leave, in the order they joined
+					const closing = set('open:');
+					await watch(watcher, [closing]);
+					await hold(keeper, [closing], first_id);
+					await hold(keeper, [closing], second_id);
+					await keeper.close();
+					await heard<{ set_id: string; actor_id: string }>(
+						watcher,
+						'presence_left',
+						closing,
+						(p) => p.actor_id === second_id
+					);
+					await flush([watcher]);
+					assert.deepStrictEqual(events(watcher, closing), [
+						joined_event(closing, 1, first_id),
+						joined_event(closing, 2, second_id),
+						left_event(closing, 3, first_id),
+						left_event(closing, 4, second_id)
+					]);
+				} finally {
+					await close_all(clients);
+				}
+			}
+		);
 	});
 };

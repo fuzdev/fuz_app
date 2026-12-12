@@ -121,11 +121,16 @@
  * reconnecting, rejoins naming the seat it held (`rejoin_of`), and must not
  * take back the seat its actor holds now. So the registry keeps a
  * short per-actor **tombstone** of seats that ended without a leave: each seat
- * moved away, and each released by its disconnect, which counts as moved once
+ * moved away, and each released by its disconnect, or taken back by a rejoin
+ * naming it before its socket's close was seen, which counts as moved once
  * the actor is seated again by any other join. A rejoin naming a moved seat is
- * refused (`seat_moved`) instead of seated; one naming a seat released by its
- * disconnect and not moved since is seated, as is any other. Tombstones last
- * `ROOM_REJOIN_TOMBSTONE_TTL_MS`, at most `ROOM_REJOIN_TOMBSTONES_PER_ACTOR`
+ * refused (`seat_moved`) instead of seated; one naming a seat released (by its
+ * disconnect or a rejoin) and not moved since is seated, as is any other. A rejoin keeps the
+ * tombstone it names as it was: a client whose rejoin answer was lost with its
+ * socket names the same seat again, and is seated again until another join
+ * seats the actor, after which it is refused, so it never takes the seat back
+ * from a newer tab. Tombstones last
+ * `ROOM_REJOIN_TOMBSTONE_TTL_MS` (a moved one from the join that moved it), at most `ROOM_REJOIN_TOMBSTONES_PER_ACTOR`
  * per actor; past either bound a rejoin is seated like a fresh join.
  *
  * ## Disconnect
@@ -157,7 +162,11 @@
  * (`room_seat_lost`, `RoomSeatLostReason`) or the watch (`room_watch_ended`,
  * `RoomWatchEndedReason`), so a room never learns of a member's moderation or a
  * room it moved to. A member's own leave, unwatch, and disconnect tell its
- * connection nothing: it asked, or it is gone.
+ * connection nothing: it asked, or it is gone. In each room a step reaches,
+ * every seat and watch it ends there is removed before anyone is told; then,
+ * seat by seat, the room hears its departure and the seat's own connection its
+ * `room_seat_lost`, and after every seat each removed watch hears its
+ * `room_watch_ended`.
  *
  * ## Bounds
  *
@@ -221,7 +230,7 @@ import { tell_watches_ended, Watchers } from './hub_watchers.ts';
  */
 export const ROOM_REJOIN_TOMBSTONE_TTL_MS = 15 * 60 * 1000;
 
-/** The most tombstones the registry keeps per actor; past it the oldest goes. */
+/** The most tombstones the registry keeps per actor; past it the earliest ended goes. */
 export const ROOM_REJOIN_TOMBSTONES_PER_ACTOR = 8;
 
 /**
@@ -469,7 +478,11 @@ const to_evict_target = (target: RoomEvictTarget): EvictTarget<RoomId> => {
 interface Tombstone {
 	member_id: MemberId;
 	at: number;
-	/** Moved away, or released by a disconnect and the actor seated since. */
+	/**
+	 * Moved away, or released by a disconnect (or taken back by a rejoin naming
+	 * it before its socket's close was seen) and the actor seated since by a
+	 * join that didn't name it.
+	 */
 	moved: boolean;
 }
 
@@ -746,7 +759,11 @@ export class RoomRegistry {
 				kind: 'moved',
 				to: room_id
 			});
-			for (const seat of removed) this.#push_tombstone(seat.actor_id, seat.member_id, now, true);
+			// a rejoin taking back the very seat it names, its old socket's close not
+			// yet seen, leaves that seat released, not moved
+			for (const seat of removed) {
+				this.#push_tombstone(seat.actor_id, seat.member_id, now, seat.member_id !== rejoin_of);
+			}
 		}
 
 		const room = this.#room_entry(room_id);
@@ -1207,17 +1224,23 @@ export class RoomRegistry {
 	}
 
 	/**
-	 * `actor_id` was just seated (by a rejoin of `rejoin_of`, or fresh): the
-	 * rejoined seat's tombstone is spent, and every other seat it lost to a
-	 * disconnect now counts as moved.
+	 * `actor_id` was just seated (by a rejoin of `rejoin_of`, or fresh): every
+	 * seat it lost but the rejoined one now counts as moved. The rejoined
+	 * seat's tombstone stays as it is, since the client that named it may
+	 * never have heard the answer and name it again; once another join seats
+	 * the actor, it counts as moved too. A tombstone this turns moved ages from
+	 * now, so the guard lasts a TTL from the join that moved it. Nothing is
+	 * deleted here: the TTL and the per-actor bound prune.
 	 */
 	#settle_tombstones(actor_id: Uuid, rejoin_of: MemberId | null, now: number): void {
 		const tombstones = this.#live_tombstones(actor_id, now);
 		if (!tombstones) return;
-		const kept = tombstones.filter((t) => t.member_id !== rejoin_of);
-		for (const t of kept) t.moved = true;
-		if (kept.length === 0) this.#tombstones.delete(actor_id);
-		else this.#tombstones.set(actor_id, kept);
+		for (const t of tombstones) {
+			if (t.member_id !== rejoin_of && !t.moved) {
+				t.moved = true;
+				t.at = now;
+			}
+		}
 	}
 
 	/** `actor_id`'s unexpired tombstones, pruning the expired ones. */

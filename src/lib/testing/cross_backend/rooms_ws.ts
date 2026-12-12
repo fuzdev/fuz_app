@@ -20,21 +20,35 @@ import '../assert_dev_env.ts';
  * (`room_not_found` for a denial and a missing room alike, the invalid room id
  * as the input schema's reasonless refusal, `room_not_joined`,
  * `room_member_not_found`, the payload and state bounds, `room_full`,
- * `room_watch_limit`, and `method_not_found` over HTTP); one seat per actor,
- * the newest admitted winning, the displaced seat told `room_seat_lost` with
- * `moved_to`, and the rejoin tombstone (`room_seat_moved`); eviction through
- * `_testing_room_evict`, which ends seats and watches alike, an actor-in-room
- * target that room's alone, told `access_ended`, a room target told
- * `room_closed`; why a seat or watch ended told only to the connection that
- * lost it, `room_member_left` carrying no reason, a move's `moved_to` included;
- * a closed socket's seat leaving; the per-connection limiter's `rate_limited`,
+ * `room_watch_limit`, and `method_not_found` over HTTP); the `admin:` rule's
+ * grant read live, a revoke denying the same socket's next join; one seat per
+ * actor, the newest admitted winning, in another room or the same one, from
+ * either socket, the room hearing the old seat leave before the new one joins,
+ * the displaced seat told `room_seat_lost` with `moved_to`; a move within a
+ * full room admitted, the seat it moves freeing its place, and a join refused
+ * as full moving nothing; the rejoin tombstone (`room_seat_moved` for a moved
+ * seat, and for one its disconnect released once its actor sat elsewhere,
+ * whether or not a rejoin took it back meanwhile; a released seat, or one a
+ * rejoin took from a socket whose close wasn't yet seen, seated again until
+ * then, and an unknown one joining fresh); a
+ * member watching its own room hearing its own join and state, never its own
+ * message; an emptied room deleted, its `seq` starting again at zero, a
+ * watched one kept; eviction through `_testing_room_evict`, a table of its
+ * targets over one layout, each socket's events in that room checked whole:
+ * seats and watches alike, a scope's and no other's, an actor-in-room target
+ * that room's alone, told `access_ended`, a room target told `room_closed`;
+ * why a seat or watch ended told only to the connection that lost it,
+ * `room_member_left` carrying no reason, a move's `moved_to` included; a
+ * closed socket's seat leaving; the per-connection limiter's `rate_limited`,
  * charged by escaped bytes, with a watch and a leave still answered past the
- * byte budget. Error messages are not compared — codes and `data.reason` are
+ * byte budget. An absence, and an exact list of a socket's events, is checked
+ * only after a round trip on that socket, since a connection's frames arrive
+ * in order. Error messages are not compared — codes and `data.reason` are
  * the contract. The room verbs' action-manifest entries (`transport: 'ws'`) are
  * the manifest parity gate's.
  *
  * Gated on `capabilities.ws` and `capabilities.rooms`. A backend declaring
- * `rooms` declares `_testing_room_evict` too, which the eviction case drives
+ * `rooms` declares `_testing_room_evict` too, which the eviction cases drive
  * and `describe_spine_cross_suites` requires. Cross-process only.
  *
  * @module
@@ -70,6 +84,7 @@ import {
 	type WsClient
 } from '../transports/ws_client.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
+import { create_active_role_grant } from './role_grant_cross_helpers.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 import {
@@ -106,6 +121,38 @@ interface WireMember {
 	actor_id: string;
 	state: string | null;
 }
+
+/** An id no seat, member, or actor carries. */
+const UNKNOWN_ID = '0b4f5b0e-1c8a-4d63-9a51-1f0c2a3b4c5d';
+
+/** A member seated with no state, as the wire carries it. */
+const member_of = (actor_id: string, member_id: string): WireMember => ({
+	member_id,
+	actor_id,
+	state: null
+});
+
+/** A room notification as a socket received it: its method and params. */
+type RoomEvent = [method: string, params: unknown];
+
+const member_joined = (room_id: string, seq: number, member: WireMember): RoomEvent => [
+	'room_member_joined',
+	{ room_id, seq, member }
+];
+const member_left = (room_id: string, seq: number, member_id: string): RoomEvent => [
+	'room_member_left',
+	{ room_id, seq, member_id }
+];
+const seat_lost = (
+	room_id: string,
+	member_id: string,
+	reason: string,
+	moved_to: string | null = null
+): RoomEvent => ['room_seat_lost', { room_id, member_id, reason, moved_to }];
+const watch_ended = (room_id: string, reason: string): RoomEvent => [
+	'room_watch_ended',
+	{ room_id, reason }
+];
 
 /**
  * Register the rooms suite (module doc).
@@ -169,6 +216,27 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 			)
 			.filter((m) => room_id === undefined || m.params.room_id === room_id)
 			.map((m) => m.params);
+
+	/** Every room notification for `room_id` received so far, in arrival order. */
+	const events = (ws: WsClient, room_id: string): Array<RoomEvent> =>
+		ws.messages
+			.filter(
+				(m): m is JsonrpcNotificationFrame<{ room_id?: string }> =>
+					typeof (m as { method?: unknown }).method === 'string' &&
+					(m as { method: string }).method.startsWith('room_') &&
+					(m as JsonrpcNotificationFrame<{ room_id?: string }>).params?.room_id === room_id
+			)
+			.map((m) => [m.method, m.params]);
+
+	/**
+	 * A round trip on each client: a server-side call queued its frames before
+	 * it answered, and a connection's frames go out in order, so once this
+	 * answers, every frame the call sent a client has arrived. Every absence
+	 * check, and every exact list, runs after one.
+	 */
+	const flush = async (clients: ReadonlyArray<WsClient>): Promise<void> => {
+		for (const ws of clients) await call(ws, 'room_leave', { room_id: room('open:') });
+	};
 
 	const join = (ws: WsClient, params: Record<string, unknown>): Promise<RoomJoinOutput> =>
 		call<RoomJoinOutput>(ws, 'room_join', params);
@@ -466,7 +534,7 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 				assert_refusal(
 					await refused(ws, 'room_send', {
 						room_id,
-						to: '0b4f5b0e-1c8a-4d63-9a51-1f0c2a3b4c5d',
+						to: UNKNOWN_ID,
 						payload: 'x'
 					}),
 					JSONRPC_ERROR_CODES.not_found,
@@ -500,8 +568,8 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 					for (const account of accounts) clients.push(await open(account));
 					const [a, b, c] = clients as [WsClient, WsClient, WsClient];
 					const pair = room('pair:');
-					await join(a, { room_id: pair });
-					await join(b, { room_id: pair });
+					const seated_a = await join(a, { room_id: pair });
+					const seated_b = await join(b, { room_id: pair });
 					assert_refusal(
 						await refused(c, 'room_join', { room_id: pair }),
 						JSONRPC_ERROR_CODES.conflict,
@@ -509,10 +577,21 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 						'a third member of a pair'
 					);
 					// a refused join displaced nothing
-					assert.deepStrictEqual(received(a, 'room_member_left', pair), []);
+					await flush([a]);
+					assert.deepStrictEqual(events(a, pair), [
+						member_joined(pair, 2, {
+							member_id: seated_b.member_id,
+							actor_id: accounts[1]!.actor.id,
+							state: null
+						})
+					]);
 					// a seat freed is a seat taken
 					await call(b, 'room_leave', { room_id: pair });
-					await join(c, { room_id: pair });
+					const seated_c = await join(c, { room_id: pair });
+					assert.deepStrictEqual(
+						seated_c.members.map((m) => m.member_id),
+						[seated_a.member_id, seated_c.member_id]
+					);
 
 					// a member without the global admin role is denied, the keeper admitted
 					const admin_room = room('admin:');
@@ -526,10 +605,31 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 					clients.push(keeper);
 					const joined = await join(keeper, { room_id: admin_room });
 					assert.strictEqual(joined.members[0]?.actor_id, fixture.actor.id);
-					// and a fresh admin too, its grant read live
-					const admin = await open(await fixture.create_account({ roles: [ROLE_ADMIN] }));
+					// and a fresh admin too, its grant read live: revoked, the same
+					// socket's next watch is denied
+					const admin_account = await fixture.create_account({ roles: [ROLE_ADMIN] });
+					const admin = await open(admin_account);
 					clients.push(admin);
 					await call(admin, 'room_watch', { room_id: admin_room });
+					const role_grant_id = await create_active_role_grant(fixture, admin_account, {
+						rpc_path
+					});
+					const revoked = await rpc_call({
+						app: fixture.transport,
+						path: rpc_path,
+						method: 'role_grant_revoke',
+						params: { actor_id: admin_account.actor.id, role_grant_id },
+						headers: fixture.create_session_headers()
+					});
+					if (!revoked.ok) assert.fail(`revoke failed: ${JSON.stringify(revoked)}`);
+					for (const method of ['room_watch', 'room_join']) {
+						assert_refusal(
+							await refused(admin, method, { room_id: room('admin:') }),
+							JSONRPC_ERROR_CODES.not_found,
+							ERROR_ROOM_NOT_FOUND,
+							`${method} of an admin room once the grant is revoked`
+						);
+					}
 				} finally {
 					await close_all(clients);
 				}
@@ -584,71 +684,355 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 		test_if(enabled, 'one seat per actor: the newest admitted join moves the other', async () => {
 			const fixture = await setup_test();
 			const account = await fixture.create_account();
-			const watcher_account = await fixture.create_account();
 			const s1 = await open(account);
 			const s2 = await open(account);
-			const watcher = await open(watcher_account);
+			const watcher = await open(await fixture.create_account());
+			const clients = [s1, s2, watcher];
 			try {
 				const first = room('open:');
 				const second = room('open:');
 				await call(watcher, 'room_watch', { room_id: first });
+				await call(watcher, 'room_watch', { room_id: second });
 				const m1 = (await join(s1, { room_id: first })).member_id;
 				const m2 = (await join(s2, { room_id: second })).member_id;
-				assert.deepStrictEqual(await heard(s1, 'room_seat_lost'), {
-					room_id: first,
-					member_id: m1,
-					reason: 'moved',
-					moved_to: second
-				});
-				// the room hears the seat leave, not that it moved, nor where
-				assert.deepStrictEqual(await heard(watcher, 'room_member_left'), {
-					room_id: first,
-					seq: 2,
-					member_id: m1
-				});
-				assert.deepStrictEqual(received(watcher, 'room_seat_lost'), []);
-				// the moved seat is gone from its room
+				await flush(clients);
+				// the moved seat alone hears why, and where
+				assert.deepStrictEqual(events(s1, first), [seat_lost(first, m1, 'moved', second)]);
+				assert.deepStrictEqual(events(s2, second), []);
+				// one room hears a seat leave, the other a seat join, and neither that it moved
+				assert.deepStrictEqual(events(watcher, first), [
+					member_joined(first, 1, member_of(account.actor.id, m1)),
+					member_left(first, 2, m1)
+				]);
+				assert.deepStrictEqual(events(watcher, second), [
+					member_joined(second, 1, member_of(account.actor.id, m2))
+				]);
+				// the moved seat is gone from its room, and sends nothing more
 				assert.deepStrictEqual(
 					await call<RoomOccupancy>(watcher, 'room_watch', { room_id: first }),
 					{ room_id: first, seq: 2, members: [] }
 				);
+				assert_refusal(
+					await refused(s1, 'room_send', { room_id: first, to: null, payload: 'x' }),
+					JSONRPC_ERROR_CODES.conflict,
+					ERROR_ROOM_NOT_JOINED,
+					'a send from a moved seat'
+				);
 
-				// a rejoin naming the moved seat would take the newer seat back: refused
+				// a rejoin naming the moved seat would take the newer seat back: refused,
+				// and the newer seat untouched
 				assert_refusal(
 					await refused(s1, 'room_join', { room_id: first, rejoin_of: m1 }),
 					JSONRPC_ERROR_CODES.conflict,
 					ERROR_ROOM_SEAT_MOVED,
 					'a rejoin of a moved seat'
 				);
-				// a fresh join moves it again
-				const m3 = (await join(s1, { room_id: first })).member_id;
-				assert.deepStrictEqual(await heard(s2, 'room_seat_lost'), {
-					room_id: second,
-					member_id: m2,
-					reason: 'moved',
-					moved_to: first
-				});
-
-				// joining again on one connection moves its own seat, to a fresh id
-				const m4 = (await join(s1, { room_id: first })).member_id;
-				assert.notStrictEqual(m4, m3);
-				assert.deepStrictEqual(
-					await heard<{ member_id: string }>(s1, 'room_seat_lost', (p) => p.member_id === m3),
-					{ room_id: first, member_id: m3, reason: 'moved', moved_to: first }
-				);
-
-				// a seat released by its disconnect is rejoined, not refused
-				await s1.close();
-				await heard<{ member_id: string }>(watcher, 'room_member_left', (p) => p.member_id === m4);
-				const s3 = await open(account);
-				try {
-					const rejoined = await join(s3, { room_id: first, rejoin_of: m4 });
-					assert.notStrictEqual(rejoined.member_id, m4);
-				} finally {
-					await s3.close();
-				}
+				await flush(clients);
+				assert.deepStrictEqual(events(s2, second), []);
+				assert.deepStrictEqual(events(watcher, second), [
+					member_joined(second, 1, member_of(account.actor.id, m2))
+				]);
 			} finally {
-				await close_all([s1, s2, watcher]);
+				await close_all(clients);
+			}
+		});
+
+		test_if(
+			enabled,
+			'a join of the room its actor sits in moves the seat to a fresh id, from either socket',
+			async () => {
+				const fixture = await setup_test();
+				const account = await fixture.create_account();
+				const s1 = await open(account);
+				const s2 = await open(account);
+				const watcher = await open(await fixture.create_account());
+				const clients = [s1, s2, watcher];
+				try {
+					const room_id = room('open:');
+					await call(watcher, 'room_watch', { room_id });
+					const m1 = (await join(s1, { room_id })).member_id;
+					// on the same connection
+					const m2 = (await join(s1, { room_id })).member_id;
+					// and on another socket of the actor
+					const third = await join(s2, { room_id });
+					const m3 = third.member_id;
+					assert.strictEqual(new Set([m1, m2, m3]).size, 3, 'each join seats a fresh id');
+					assert.strictEqual(third.seq, 5);
+					assert.deepStrictEqual(third.members, [member_of(account.actor.id, m3)]);
+					await flush(clients);
+					// the room hears each seat leave before its successor joins, in seq order
+					assert.deepStrictEqual(events(watcher, room_id), [
+						member_joined(room_id, 1, member_of(account.actor.id, m1)),
+						member_left(room_id, 2, m1),
+						member_joined(room_id, 3, member_of(account.actor.id, m2)),
+						member_left(room_id, 4, m2),
+						member_joined(room_id, 5, member_of(account.actor.id, m3))
+					]);
+					assert.deepStrictEqual(events(s1, room_id), [
+						seat_lost(room_id, m1, 'moved', room_id),
+						seat_lost(room_id, m2, 'moved', room_id)
+					]);
+					assert.deepStrictEqual(events(s2, room_id), []);
+				} finally {
+					await close_all(clients);
+				}
+			}
+		);
+
+		test_if(
+			enabled,
+			'a move within a full room is admitted; a join refused as full keeps the seat it would move',
+			async () => {
+				const fixture = await setup_test();
+				const mover = await fixture.create_account();
+				const partner = await fixture.create_account();
+				const blocked = await fixture.create_account();
+				const a1 = await open(mover);
+				const a2 = await open(mover);
+				const b = await open(partner);
+				const c = await open(blocked);
+				const watcher = await open(await fixture.create_account());
+				const clients = [a1, a2, b, c, watcher];
+				try {
+					const pair = room('pair:');
+					const ma1 = (await join(a1, { room_id: pair })).member_id;
+					const mb = (await join(b, { room_id: pair })).member_id;
+					// full, but the seat it moves frees the place it takes
+					const moved = await join(a2, { room_id: pair });
+					const ma2 = moved.member_id;
+					assert.strictEqual(moved.seq, 4);
+					assert.deepStrictEqual(moved.members, [
+						{ member_id: mb, actor_id: partner.actor.id, state: null },
+						{ member_id: ma2, actor_id: mover.actor.id, state: null }
+					] satisfies Array<WireMember>);
+					await flush([a1, a2, b]);
+					assert.deepStrictEqual(events(b, pair), [
+						member_left(pair, 3, ma1),
+						member_joined(pair, 4, { member_id: ma2, actor_id: mover.actor.id, state: null })
+					]);
+					assert.deepStrictEqual(events(a1, pair), [
+						member_joined(pair, 2, { member_id: mb, actor_id: partner.actor.id, state: null }),
+						seat_lost(pair, ma1, 'moved', pair)
+					]);
+					assert.deepStrictEqual(events(a2, pair), []);
+
+					// a seated actor's join of a full room is refused before it moves anything
+					const home = room('open:');
+					await call(watcher, 'room_watch', { room_id: home });
+					const mc = (await join(c, { room_id: home })).member_id;
+					assert_refusal(
+						await refused(c, 'room_join', { room_id: pair }),
+						JSONRPC_ERROR_CODES.conflict,
+						ERROR_ROOM_FULL,
+						'a seated actor joining a full room'
+					);
+					await flush([c, watcher, b]);
+					assert.deepStrictEqual(events(watcher, home), [
+						member_joined(home, 1, { member_id: mc, actor_id: blocked.actor.id, state: null })
+					]);
+					assert.deepStrictEqual(events(c, home), []);
+					assert.strictEqual(events(b, pair).length, 2, 'the full room heard nothing');
+					assert.strictEqual(
+						await call(c, 'room_send', { room_id: home, to: null, payload: 'still here' }),
+						null
+					);
+				} finally {
+					await close_all(clients);
+				}
+			}
+		);
+
+		test_if(
+			enabled,
+			'the rejoin guard: a seat its disconnect released is seated again, unless its actor sat elsewhere since; an unknown one joins fresh',
+			async () => {
+				const fixture = await setup_test();
+				const account = await fixture.create_account();
+				const other_account = await fixture.create_account();
+				const half_account = await fixture.create_account();
+				const watcher = await open(await fixture.create_account());
+				const clients = [watcher];
+				const open_tab = async (): Promise<WsClient> => {
+					const ws = await open(account);
+					clients.push(ws);
+					return ws;
+				};
+				/** Close `ws`, then wait for its seat's leave, which the server's release sends. */
+				const drop = async (ws: WsClient, member_id: string): Promise<void> => {
+					await ws.close();
+					await heard<{ member_id: string }>(
+						watcher,
+						'room_member_left',
+						(p) => p.member_id === member_id
+					);
+				};
+				try {
+					const room_id = room('open:');
+					await call(watcher, 'room_watch', { room_id });
+
+					// released by its disconnect and not moved since: rejoined, to a fresh id
+					const s1 = await open_tab();
+					const m1 = (await join(s1, { room_id })).member_id;
+					await drop(s1, m1);
+					const s2 = await open_tab();
+					const m2 = (await join(s2, { room_id, rejoin_of: m1 })).member_id;
+					assert.notStrictEqual(m2, m1);
+
+					// naming it again, while no other join has seated its actor, seats it
+					// again, moving the first rejoin's seat
+					const s3 = await open_tab();
+					const m3 = (await join(s3, { room_id, rejoin_of: m1 })).member_id;
+					await flush([s2, s3, watcher]);
+					assert.deepStrictEqual(events(s2, room_id), [seat_lost(room_id, m2, 'moved', room_id)]);
+					assert.deepStrictEqual(events(s3, room_id), []);
+
+					// released by its disconnect, then its actor seated elsewhere: refused,
+					// as is the seat the rejoins named, and the seat elsewhere untouched
+					await drop(s3, m3);
+					const elsewhere = room('open:');
+					await call(watcher, 'room_watch', { room_id: elsewhere });
+					const s4 = await open_tab();
+					const m4 = (await join(s4, { room_id: elsewhere })).member_id;
+					for (const [rejoin_of, label] of [
+						[m3, 'a released seat'],
+						[m1, 'a seat rejoins took back']
+					] as const) {
+						assert_refusal(
+							await refused(await open_tab(), 'room_join', { room_id, rejoin_of }),
+							JSONRPC_ERROR_CODES.conflict,
+							ERROR_ROOM_SEAT_MOVED,
+							`a rejoin of ${label}, once its actor sat elsewhere`
+						);
+					}
+					await flush([s4, watcher]);
+					assert.deepStrictEqual(events(s4, elsewhere), []);
+					assert.deepStrictEqual(events(watcher, elsewhere), [
+						member_joined(elsewhere, 1, member_of(account.actor.id, m4))
+					]);
+
+					// a rejoin taking back a seat its old socket still holds, that socket's
+					// close not yet seen, leaves the seat named: once the rejoin's socket
+					// closes too, naming it again is seated
+					const half_room = room('open:');
+					await call(watcher, 'room_watch', { room_id: half_room });
+					const half_open = await open(half_account);
+					clients.push(half_open);
+					const h1 = (await join(half_open, { room_id: half_room })).member_id;
+					const rejoin_tab = await open(half_account);
+					clients.push(rejoin_tab);
+					const h2 = (await join(rejoin_tab, { room_id: half_room, rejoin_of: h1 })).member_id;
+					await drop(rejoin_tab, h2);
+					const again_tab = await open(half_account);
+					clients.push(again_tab);
+					const h3 = (await join(again_tab, { room_id: half_room, rejoin_of: h1 })).member_id;
+					assert.strictEqual(new Set([h1, h2, h3]).size, 3);
+					await flush([half_open, watcher]);
+					// h1 was still seated when the rejoin took it back
+					assert.deepStrictEqual(events(half_open, half_room), [
+						seat_lost(half_room, h1, 'moved', half_room)
+					]);
+
+					// a rejoin naming a seat the registry never held is a fresh join
+					const other = await open(other_account);
+					clients.push(other);
+					const m5 = (await join(other, { room_id, rejoin_of: UNKNOWN_ID })).member_id;
+					assert.notStrictEqual(m5, UNKNOWN_ID);
+
+					await flush([watcher]);
+					assert.deepStrictEqual(events(watcher, room_id), [
+						member_joined(room_id, 1, member_of(account.actor.id, m1)),
+						member_left(room_id, 2, m1),
+						member_joined(room_id, 3, member_of(account.actor.id, m2)),
+						member_left(room_id, 4, m2),
+						member_joined(room_id, 5, member_of(account.actor.id, m3)),
+						member_left(room_id, 6, m3),
+						member_joined(room_id, 7, {
+							member_id: m5,
+							actor_id: other_account.actor.id,
+							state: null
+						})
+					]);
+				} finally {
+					await close_all(clients);
+				}
+			}
+		);
+
+		test_if(
+			enabled,
+			'a member watching its own room hears its own join and state, never its own message',
+			async () => {
+				const fixture = await setup_test();
+				const self_account = await fixture.create_account();
+				const other_account = await fixture.create_account();
+				const self = await open(self_account);
+				const other = await open(other_account);
+				try {
+					const room_id = room('open:');
+					await call(self, 'room_watch', { room_id });
+					const ms = (await join(self, { room_id })).member_id;
+					const mo = (await join(other, { room_id })).member_id;
+					await call(self, 'room_send', { room_id, to: null, payload: 'mine' });
+					await call(self, 'room_state_set', { room_id, state: 'live' });
+					await call(other, 'room_send', { room_id, to: null, payload: 'theirs' });
+					await flush([self, other]);
+					const state: RoomEvent = [
+						'room_member_state',
+						{ room_id, seq: 4, member_id: ms, state: 'live' }
+					];
+					assert.deepStrictEqual(events(self, room_id), [
+						member_joined(room_id, 1, {
+							member_id: ms,
+							actor_id: self_account.actor.id,
+							state: null
+						}),
+						member_joined(room_id, 2, {
+							member_id: mo,
+							actor_id: other_account.actor.id,
+							state: null
+						}),
+						state,
+						['room_message', { room_id, seq: 5, from: mo, to: null, payload: 'theirs' }]
+					]);
+					assert.deepStrictEqual(events(other, room_id), [
+						['room_message', { room_id, seq: 3, from: ms, to: null, payload: 'mine' }],
+						state
+					]);
+				} finally {
+					await close_all([self, other]);
+				}
+			}
+		);
+
+		test_if(enabled, 'an emptied room is gone, its seq starting again at zero', async () => {
+			const fixture = await setup_test();
+			const ws = await open(await fixture.create_account());
+			try {
+				const room_id = room('open:');
+				assert.strictEqual((await join(ws, { room_id })).seq, 1);
+				await call(ws, 'room_leave', { room_id });
+				assert.deepStrictEqual(await call<RoomOccupancy>(ws, 'room_watch', { room_id }), {
+					room_id,
+					seq: 0,
+					members: []
+				});
+				// a watched room is kept when its last seat leaves
+				assert.strictEqual((await join(ws, { room_id })).seq, 1);
+				await call(ws, 'room_leave', { room_id });
+				assert.deepStrictEqual(await call<RoomOccupancy>(ws, 'room_watch', { room_id }), {
+					room_id,
+					seq: 2,
+					members: []
+				});
+				// and gone with its last watch
+				await call(ws, 'room_unwatch', { room_id });
+				assert.deepStrictEqual(await call<RoomOccupancy>(ws, 'room_watch', { room_id }), {
+					room_id,
+					seq: 0,
+					members: []
+				});
+			} finally {
+				await ws.close();
 			}
 		});
 
@@ -672,160 +1056,248 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 			}
 		});
 
-		test_if(enabled, 'an eviction ends seats and watches alike', async () => {
-			const fixture = await setup_test();
-			const evictee_account = await fixture.create_account();
-			const stayer_account = await fixture.create_account();
-			const evictee = await open(evictee_account);
-			const stayer = await open(stayer_account);
-			const watcher = await open(await fixture.create_account());
-			try {
-				// a scope target ends the scope's seats and watches
-				const scoped = room('scoped:g1:');
-				await call(watcher, 'room_watch', { room_id: scoped });
-				const { member_id } = await join(evictee, { room_id: scoped });
-				await heard(watcher, 'room_member_joined');
-				assert.deepStrictEqual(
-					await backdoor(fixture, '_testing_room_evict', {
-						target: { kind: 'scope', scope: 'g1' },
-						reason: 'removed'
-					}),
-					{ seats: 1, watches: 1, pending: 0 }
-				);
-				assert.deepStrictEqual(await heard(evictee, 'room_seat_lost'), {
-					room_id: scoped,
-					member_id,
-					reason: 'removed',
-					moved_to: null
-				});
-				assert.deepStrictEqual(await heard(watcher, 'room_watch_ended'), {
-					room_id: scoped,
-					reason: 'removed'
-				});
-				assert.deepStrictEqual(await call(watcher, 'room_unwatch', { room_id: scoped }), {
-					unwatched: false
-				});
+		/** The rooms of the eviction layout, by name. */
+		type EvictRoom = 's1' | 'x1' | 'w2' | 'o';
+		const EVICT_ROOMS: ReadonlyArray<EvictRoom> = ['s1', 'x1', 'w2', 'o'];
 
-				// an actor within a scope: the others hear it leave, and not why
-				const shared = room('scoped:g2:');
-				await call(watcher, 'room_watch', { room_id: shared });
-				const evicted_member = (await join(evictee, { room_id: shared })).member_id;
-				const stayer_member = (await join(stayer, { room_id: shared })).member_id;
-				assert.deepStrictEqual(
-					await backdoor(fixture, '_testing_room_evict', {
-						target: { kind: 'actor_in_scope', actor_id: evictee_account.actor.id, scope: 'g2' },
-						reason: 'removed'
-					}),
-					{ seats: 1, watches: 0, pending: 0 }
-				);
-				for (const ws of [stayer, watcher]) {
-					assert.deepStrictEqual(
-						await heard<{ room_id: string }>(ws, 'room_member_left', (p) => p.room_id === shared),
-						{ room_id: shared, seq: 3, member_id: evicted_member }
-					);
+		/** One eviction case: its target, what it removes, and how the removed hear why. */
+		interface EvictCase {
+			readonly label: string;
+			readonly target: (ids: { evictee: string; s1: string }) => Record<string, unknown>;
+			readonly reason: string;
+			/** The reason as the removed seats and watches are told it. */
+			readonly told: string;
+			readonly counts: { seats: number; watches: number };
+			readonly ends: {
+				evictee_seat: boolean;
+				stayer_seat: boolean;
+				watcher_watch: boolean;
+				evictee_watches: ReadonlyArray<EvictRoom>;
+			};
+		}
+
+		/**
+		 * The eviction cases, each over one layout: in `s1` (`scoped:g1:`) the
+		 * evictee then the stayer are seated and the watcher watches; the evictee
+		 * also watches `s1`, `x1` (`scoped:g1:` too), `w2` (`scoped:g2:`), and `o`
+		 * (`open:`). In each room, every seat and watch the target matches is
+		 * removed before anyone is told, so a removed watch hears no leave.
+		 */
+		const evict_cases: Array<EvictCase> = [
+			{
+				label: 'a scope ends its seats and watches, and no other scope',
+				target: () => ({ kind: 'scope', scope: 'g1' }),
+				reason: 'removed',
+				told: 'removed',
+				counts: { seats: 2, watches: 3 },
+				ends: {
+					evictee_seat: true,
+					stayer_seat: true,
+					watcher_watch: true,
+					evictee_watches: ['s1', 'x1']
 				}
-				// only the evicted connection hears why
-				assert.deepStrictEqual(
-					await heard<{ room_id: string }>(evictee, 'room_seat_lost', (p) => p.room_id === shared),
-					{ room_id: shared, member_id: evicted_member, reason: 'removed', moved_to: null }
-				);
-				for (const ws of [stayer, watcher]) {
-					assert.deepStrictEqual(received(ws, 'room_seat_lost', shared), []);
+			},
+			{
+				label: "an actor within a scope ends that actor's seat and watches under it",
+				target: ({ evictee }) => ({ kind: 'actor_in_scope', actor_id: evictee, scope: 'g1' }),
+				reason: 'removed',
+				told: 'removed',
+				counts: { seats: 1, watches: 2 },
+				ends: {
+					evictee_seat: true,
+					stayer_seat: false,
+					watcher_watch: false,
+					evictee_watches: ['s1', 'x1']
 				}
-				// the evicted seat sends nothing more
-				assert_refusal(
-					await refused(evictee, 'room_send', { room_id: shared, to: null, payload: 'x' }),
-					JSONRPC_ERROR_CODES.conflict,
-					ERROR_ROOM_NOT_JOINED,
-					'a send from an evicted seat'
-				);
-
-				// a room target closes the room
-				assert.deepStrictEqual(
-					await backdoor(fixture, '_testing_room_evict', {
-						target: { kind: 'room', room_id: shared },
-						reason: 'closed'
-					}),
-					{ seats: 1, watches: 1, pending: 0 }
-				);
-				assert.deepStrictEqual(
-					await heard<{ room_id: string }>(stayer, 'room_seat_lost', (p) => p.room_id === shared),
-					{ room_id: shared, member_id: stayer_member, reason: 'room_closed', moved_to: null }
-				);
-				assert.deepStrictEqual(
-					await heard<{ room_id: string }>(
-						watcher,
-						'room_watch_ended',
-						(p) => p.room_id === shared
-					),
-					{ room_id: shared, reason: 'room_closed' }
-				);
-
-				// an actor within a room ends its seat and watch there, told
-				// `access_ended`, and leaves its watch of another room
-				const in_room = room('open:');
-				const kept = room('open:');
-				const in_room_member = (await join(evictee, { room_id: in_room })).member_id;
-				await call(evictee, 'room_watch', { room_id: in_room });
-				await call(evictee, 'room_watch', { room_id: kept });
-				await join(stayer, { room_id: in_room });
-				assert.deepStrictEqual(
-					await backdoor(fixture, '_testing_room_evict', {
-						target: {
-							kind: 'actor_in_room',
-							actor_id: evictee_account.actor.id,
-							room_id: in_room
-						},
-						reason: 'access_ended'
-					}),
-					{ seats: 1, watches: 1, pending: 0 }
-				);
-				assert.deepStrictEqual(
-					await heard<{ room_id: string }>(evictee, 'room_seat_lost', (p) => p.room_id === in_room),
-					{ room_id: in_room, member_id: in_room_member, reason: 'access_ended', moved_to: null }
-				);
-				assert.deepStrictEqual(
-					await heard<{ room_id: string }>(
-						evictee,
-						'room_watch_ended',
-						(p) => p.room_id === in_room
-					),
-					{ room_id: in_room, reason: 'access_ended' }
-				);
-				assert.deepStrictEqual(
-					await heard<{ room_id: string }>(
-						stayer,
-						'room_member_left',
-						(p) => p.room_id === in_room
-					),
-					{ room_id: in_room, seq: 3, member_id: in_room_member }
-				);
-				assert.deepStrictEqual(received(stayer, 'room_seat_lost', in_room), []);
-				assert.deepStrictEqual(await call(evictee, 'room_unwatch', { room_id: kept }), {
-					unwatched: true
-				});
-
-				// an actor target reaches every room; a target naming nothing removes nothing
-				const third = room('open:');
-				await join(stayer, { room_id: third });
-				assert.deepStrictEqual(
-					await backdoor(fixture, '_testing_room_evict', {
-						target: { kind: 'actor', actor_id: stayer_account.actor.id },
-						reason: 'removed'
-					}),
-					{ seats: 1, watches: 0, pending: 0 }
-				);
-				assert.deepStrictEqual(
-					await backdoor(fixture, '_testing_room_evict', {
-						target: { kind: 'actor', actor_id: stayer_account.actor.id },
-						reason: 'removed'
-					}),
-					{ seats: 0, watches: 0, pending: 0 }
-				);
-			} finally {
-				await close_all([evictee, stayer, watcher]);
+			},
+			{
+				label: "an actor within a room ends that actor's seat and watch there alone",
+				target: ({ evictee, s1 }) => ({ kind: 'actor_in_room', actor_id: evictee, room_id: s1 }),
+				reason: 'access_ended',
+				told: 'access_ended',
+				counts: { seats: 1, watches: 1 },
+				ends: {
+					evictee_seat: true,
+					stayer_seat: false,
+					watcher_watch: false,
+					evictee_watches: ['s1']
+				}
+			},
+			{
+				label: 'a room closes it, told `room_closed`',
+				target: ({ s1 }) => ({ kind: 'room', room_id: s1 }),
+				reason: 'closed',
+				told: 'room_closed',
+				counts: { seats: 2, watches: 2 },
+				ends: {
+					evictee_seat: true,
+					stayer_seat: true,
+					watcher_watch: true,
+					evictee_watches: ['s1']
+				}
+			},
+			{
+				label: "an actor ends that actor's seat and every watch",
+				target: ({ evictee }) => ({ kind: 'actor', actor_id: evictee }),
+				reason: 'removed',
+				told: 'removed',
+				counts: { seats: 1, watches: 4 },
+				ends: {
+					evictee_seat: true,
+					stayer_seat: false,
+					watcher_watch: false,
+					evictee_watches: ['s1', 'x1', 'w2', 'o']
+				}
+			},
+			{
+				label: "another scope ends only that scope's watch",
+				target: () => ({ kind: 'scope', scope: 'g2' }),
+				reason: 'removed',
+				told: 'removed',
+				counts: { seats: 0, watches: 1 },
+				ends: {
+					evictee_seat: false,
+					stayer_seat: false,
+					watcher_watch: false,
+					evictee_watches: ['w2']
+				}
+			},
+			{
+				label: 'a target naming no one removes nothing',
+				target: () => ({ kind: 'actor', actor_id: UNKNOWN_ID }),
+				reason: 'removed',
+				told: 'removed',
+				counts: { seats: 0, watches: 0 },
+				ends: {
+					evictee_seat: false,
+					stayer_seat: false,
+					watcher_watch: false,
+					evictee_watches: []
+				}
 			}
-		});
+		];
+
+		for (const { label, target, reason, told, counts, ends } of evict_cases) {
+			test_if(enabled, `an eviction: ${label}`, async () => {
+				const fixture = await setup_test();
+				const evictee_account = await fixture.create_account();
+				const stayer_account = await fixture.create_account();
+				const evictee = await open(evictee_account);
+				const stayer = await open(stayer_account);
+				const watcher = await open(await fixture.create_account());
+				const clients = [evictee, stayer, watcher];
+				try {
+					const rooms: Record<EvictRoom, string> = {
+						s1: room('scoped:g1:'),
+						x1: room('scoped:g1:'),
+						w2: room('scoped:g2:'),
+						o: room('open:')
+					};
+					const { s1 } = rooms;
+					await call(watcher, 'room_watch', { room_id: s1 });
+					for (const room_id of Object.values(rooms)) {
+						await call(evictee, 'room_watch', { room_id });
+					}
+					const me = (await join(evictee, { room_id: s1 })).member_id;
+					const mt = (await join(stayer, { room_id: s1 })).member_id;
+					assert.deepStrictEqual(
+						await backdoor(fixture, '_testing_room_evict', {
+							target: target({ evictee: evictee_account.actor.id, s1 }),
+							reason
+						}),
+						{ ...counts, pending: 0 }
+					);
+					await flush(clients);
+
+					// what each socket heard in `s1`, as the registry sends it: every
+					// removed seat's leave to the seats and watches that remain, its
+					// `room_seat_lost` to its own socket, then each removed watch's end
+					const removed_seats = [
+						...(ends.evictee_seat ? [{ member_id: me, ws: evictee }] : []),
+						...(ends.stayer_seat ? [{ member_id: mt, ws: stayer }] : [])
+					];
+					const evictee_watch_ended = ends.evictee_watches.includes('s1');
+					const expected = (
+						ws: WsClient,
+						before: Array<RoomEvent>,
+						remains: boolean,
+						watch_removed: boolean
+					): Array<RoomEvent> => [
+						...before,
+						...removed_seats.flatMap(({ member_id, ws: seat_ws }, i): Array<RoomEvent> => [
+							...(remains ? [member_left(s1, 3 + i, member_id)] : []),
+							...(seat_ws === ws ? [seat_lost(s1, member_id, told)] : [])
+						]),
+						...(watch_removed ? [watch_ended(s1, told)] : [])
+					];
+					const joins = [
+						member_joined(s1, 1, {
+							member_id: me,
+							actor_id: evictee_account.actor.id,
+							state: null
+						}),
+						member_joined(s1, 2, { member_id: mt, actor_id: stayer_account.actor.id, state: null })
+					];
+					assert.deepStrictEqual(
+						events(evictee, s1),
+						expected(
+							evictee,
+							joins,
+							!ends.evictee_seat || !evictee_watch_ended,
+							evictee_watch_ended
+						),
+						'the evictee'
+					);
+					// the stayer joined second, so heard no join
+					assert.deepStrictEqual(
+						events(stayer, s1),
+						expected(stayer, [], !ends.stayer_seat, false),
+						'the stayer'
+					);
+					assert.deepStrictEqual(
+						events(watcher, s1),
+						expected(watcher, joins, !ends.watcher_watch, ends.watcher_watch),
+						'the watcher'
+					);
+					// the evictee's other watches: ended as the row says, the rest intact
+					for (const name of EVICT_ROOMS) {
+						const room_id = rooms[name];
+						const ended = ends.evictee_watches.includes(name);
+						if (room_id !== s1) {
+							assert.deepStrictEqual(
+								events(evictee, room_id),
+								ended ? [watch_ended(room_id, told)] : [],
+								name
+							);
+						}
+						assert.deepStrictEqual(
+							await call(evictee, 'room_unwatch', { room_id }),
+							{ unwatched: !ended },
+							`the evictee's watch of ${name}`
+						);
+					}
+					// an evicted seat sends nothing more; a kept one still sends
+					for (const [ws, removed] of [
+						[evictee, ends.evictee_seat],
+						[stayer, ends.stayer_seat]
+					] as const) {
+						const params = { room_id: s1, to: null, payload: 'x' };
+						if (removed) {
+							assert_refusal(
+								await refused(ws, 'room_send', params),
+								JSONRPC_ERROR_CODES.conflict,
+								ERROR_ROOM_NOT_JOINED,
+								'a send from an evicted seat'
+							);
+						} else {
+							assert.strictEqual(await call(ws, 'room_send', params), null);
+						}
+					}
+				} finally {
+					await close_all(clients);
+				}
+			});
+		}
 
 		test_if(
 			enabled,
