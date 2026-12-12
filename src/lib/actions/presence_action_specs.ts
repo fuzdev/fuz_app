@@ -12,9 +12,10 @@
  * `actions/presence_actions.ts` builds the handlers over it. Every verb takes
  * a batch (`{set_ids}`), is WebSocket-only, actor-required (`acting` selects
  * the actor on a multi-actor account), and without side effects (the registry
- * is memory). The consumer names the credential types the two that admit,
- * watch and hold, take (`to_presence_action_specs`, `PresenceActionSpecsOptions`,
- * required); the rest take any credential.
+ * is memory). The two that admit, watch and hold, take a cookie session only
+ * as declared (`actions/admit_action_spec.ts`; `to_presence_action_specs`
+ * widens or changes it); the rest take any credential. A batch names at most
+ * `PRESENCE_SET_IDS_MAX` sets, its schema's `max_length`.
  *
  * Refusals carry `data.reason`, the `ERROR_PRESENCE_*` constants. A set the
  * caller may not watch or hold is absent from the answer, never refused.
@@ -27,6 +28,7 @@
 import { meta } from '@fuzdev/fuz_schema/meta.ts';
 import {
 	array,
+	max_length,
 	min_value,
 	number,
 	object,
@@ -38,7 +40,6 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { ActingActor, Uuid } from '../primitive_schemas.ts';
-import type { BuiltinCredentialType } from '../auth/credential_type_schema.ts';
 import type {} from '../id_access.ts';
 import type {
 	ActionSpecUnion,
@@ -48,6 +49,7 @@ import type {
 import type { Action } from './action_types.ts';
 import { hub_key_schema } from './hub_key.ts';
 import { ROOM_ID_MAX_LENGTH } from './room_action_specs.ts';
+import { to_admit_action_spec, type AdmitActionSpecsOptions } from './admit_action_spec.ts';
 
 // -- Bounds -------------------------------------------------------------------
 
@@ -69,8 +71,12 @@ export const DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION = 256;
 /** Default `PresenceRegistryOptions.max_holds_per_connection`. */
 export const DEFAULT_PRESENCE_MAX_HOLDS_PER_CONNECTION = 256;
 
-/** Default `PresenceActionsOptions.max_set_ids_per_request`. */
-export const DEFAULT_PRESENCE_MAX_SET_IDS_PER_REQUEST = 256;
+/**
+ * The most set ids one request names, repeats included: the `max_length` of
+ * every presence verb's `set_ids`, refused as `invalid_params` past it. Twin
+ * of the Rust `PRESENCE_SET_IDS_MAX`.
+ */
+export const PRESENCE_SET_IDS_MAX = 256;
 
 // -- Refusal reasons ------------------------------------------------------------
 
@@ -78,8 +84,6 @@ export const DEFAULT_PRESENCE_MAX_SET_IDS_PER_REQUEST = 256;
 export const ERROR_PRESENCE_WATCH_LIMIT = 'presence_watch_limit' as const;
 /** The batch would pass the connection's bound on holds. A `conflict`. */
 export const ERROR_PRESENCE_HOLD_LIMIT = 'presence_hold_limit' as const;
-/** The batch names more set ids than the verbs take. An `invalid_params`. */
-export const ERROR_PRESENCE_SET_IDS_TOO_MANY = 'presence_set_ids_too_many' as const;
 
 // -- Schemas --------------------------------------------------------------------
 
@@ -143,7 +147,9 @@ export type PresenceWatchEndedReason = Infer<typeof PresenceWatchEndedReason>;
  * consumer's authorizer (`PresenceAuthorize`) checks.
  */
 export const PresenceAdmitInput = object({
-	set_ids: meta(array(PresenceSetId), { id_access: { kind: 'delegated' } }),
+	set_ids: meta(pipe(array(PresenceSetId), max_length(PRESENCE_SET_IDS_MAX)), {
+		id_access: { kind: 'delegated' }
+	}),
 	acting: ActingActor
 });
 export type PresenceAdmitInput = Infer<typeof PresenceAdmitInput>;
@@ -153,7 +159,9 @@ export type PresenceAdmitInput = Infer<typeof PresenceAdmitInput>;
  * connection's own watches and holds.
  */
 export const PresenceEndInput = object({
-	set_ids: meta(array(PresenceSetId), { id_access: { kind: 'own', grain: 'connection' } }),
+	set_ids: meta(pipe(array(PresenceSetId), max_length(PRESENCE_SET_IDS_MAX)), {
+		id_access: { kind: 'own', grain: 'connection' }
+	}),
 	acting: ActingActor
 });
 export type PresenceEndInput = Infer<typeof PresenceEndInput>;
@@ -174,19 +182,20 @@ export type PresenceSetIdsOutput = Infer<typeof PresenceSetIdsOutput>;
  * its events and what the consumer publishes there. Two phases on the server
  * around the consumer's one read for the batch, and on the per-account
  * rate-limit class, charged once however many sets it names. A set the caller
- * may not watch is absent from the answer.
+ * may not watch is absent from the answer. Takes a cookie session only
+ * (`actions/admit_action_spec.ts`).
  */
 export const presence_watch_action_spec = {
 	method: 'presence_watch',
 	kind: 'request_response',
 	initiator: 'frontend',
-	auth: { account: 'required', actor: 'required' },
+	auth: { account: 'required', actor: 'required', credential_types: ['session'] },
 	side_effects: false,
 	input: PresenceAdmitInput,
 	output: PresenceWatchOutput,
 	async: true,
 	rate_limit: 'account',
-	error_reasons: [ERROR_PRESENCE_WATCH_LIMIT, ERROR_PRESENCE_SET_IDS_TOO_MANY],
+	error_reasons: [ERROR_PRESENCE_WATCH_LIMIT],
 	description: "Watch presence sets; answers each admitted set's snapshot."
 } as const satisfies RequestResponseActionSpec;
 
@@ -200,7 +209,6 @@ export const presence_unwatch_action_spec = {
 	input: PresenceEndInput,
 	output: PresenceSetIdsOutput,
 	async: true,
-	error_reasons: [ERROR_PRESENCE_SET_IDS_TOO_MANY],
 	description: 'Stop watching presence sets; answers the sets it was watching.'
 } as const satisfies RequestResponseActionSpec;
 
@@ -209,19 +217,20 @@ export const presence_unwatch_action_spec = {
  * actor present. A set the connection holds already as the actor is answered
  * held with no read; the rest run two phases around the consumer's one read,
  * on the per-account rate-limit class. A set the caller may not hold, or one
- * whose cap refused a new actor, is absent from the answer.
+ * whose cap refused a new actor, is absent from the answer. Takes a cookie
+ * session only (`actions/admit_action_spec.ts`).
  */
 export const presence_hold_action_spec = {
 	method: 'presence_hold',
 	kind: 'request_response',
 	initiator: 'frontend',
-	auth: { account: 'required', actor: 'required' },
+	auth: { account: 'required', actor: 'required', credential_types: ['session'] },
 	side_effects: false,
 	input: PresenceAdmitInput,
 	output: PresenceSetIdsOutput,
 	async: true,
 	rate_limit: 'account',
-	error_reasons: [ERROR_PRESENCE_HOLD_LIMIT, ERROR_PRESENCE_SET_IDS_TOO_MANY],
+	error_reasons: [ERROR_PRESENCE_HOLD_LIMIT],
 	description: 'Hold presence sets as the acting actor; answers the sets held.'
 } as const satisfies RequestResponseActionSpec;
 
@@ -238,7 +247,6 @@ export const presence_release_action_spec = {
 	input: PresenceEndInput,
 	output: PresenceSetIdsOutput,
 	async: true,
-	error_reasons: [ERROR_PRESENCE_SET_IDS_TOO_MANY],
 	description: "End the caller's holds of presence sets; answers the sets released."
 } as const satisfies RequestResponseActionSpec;
 
@@ -250,59 +258,22 @@ export const all_presence_action_specs = [
 	presence_release_action_spec
 ] as const;
 
-/** Options for `to_presence_action_specs` and `create_presence_actions`. */
-export interface PresenceActionSpecsOptions {
-	/**
-	 * The credential types `presence_watch` and `presence_hold` take — the verbs
-	 * that admit: a watch hears the set's publishes and a hold shows the actor.
-	 * Required, since it is a security axis each consumer decides: `null` for
-	 * any credential; `['session']` for sets a leaked API token must not reach
-	 * (a token can still open the socket). Unwatch and release take any
-	 * credential either way. Twin of the Rust
-	 * `PresenceSpecSetOptions::admit_credentials`.
-	 */
-	readonly admit_credential_types: ReadonlyArray<BuiltinCredentialType> | null;
-}
-
-/**
- * `spec` taking only `options.admit_credential_types`, when it names any — for
- * `presence_watch` and `presence_hold`.
- *
- * @param spec - the spec to gate
- * @param options - the credential types
- * @returns `spec` itself when `null`, else a copy with its
- *   `auth.credential_types` set
- * @throws Error when `options.admit_credential_types` is empty: an empty
- *   allowlist would admit any credential, so it's refused as the Rust
- *   `CredentialGate::Only` refuses an empty one
- */
-export const to_presence_admit_action_spec = <T extends RequestResponseActionSpec>(
-	spec: T,
-	options: PresenceActionSpecsOptions
-): T => {
-	const credential_types = options.admit_credential_types;
-	if (credential_types === null) return spec;
-	if (credential_types.length === 0) {
-		throw new Error('admit_credential_types is empty: name the types, or null for any credential');
-	}
-	return { ...spec, auth: { ...spec.auth, credential_types } };
-};
-
 /**
  * The presence verbs as a consumer mounts them: `all_presence_action_specs`,
- * with watch and hold taking only `options.admit_credential_types` when it
- * names any — for a consumer's declared surface.
+ * with watch and hold taking `options.admit_credential_types`
+ * (`to_admit_action_spec`; a session only when omitted) — for a consumer's
+ * declared surface.
  *
  * @param options - the credential types watch and hold take
  * @returns the specs, in `all_presence_action_specs` order
  */
 export const to_presence_action_specs = (
-	options: PresenceActionSpecsOptions
+	options: AdmitActionSpecsOptions = {}
 ): Array<RequestResponseActionSpec> =>
 	all_presence_action_specs.map((spec): RequestResponseActionSpec =>
 		spec.method === presence_watch_action_spec.method ||
 		spec.method === presence_hold_action_spec.method
-			? to_presence_admit_action_spec(spec, options)
+			? to_admit_action_spec(spec, options.admit_credential_types)
 			: spec
 	);
 

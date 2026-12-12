@@ -10,7 +10,7 @@ import '../assert_dev_env.ts';
  * the test presence authorizer (`create_test_presence_authorize`, the twin of
  * the Rust stub's `TestPresenceAuthorize`: the set id's prefix picks the rule,
  * and a batch naming a `gate:<name>:<rest>` set parks until
- * `_testing_presence_gate` releases it) — what `capabilities.presence`
+ * `_testing_gate` releases it) — what `capabilities.presence`
  * declares. Each case names fresh sets, so no case
  * reads another's; the per-test `_testing_reset` drops every set besides.
  *
@@ -22,9 +22,9 @@ import '../assert_dev_env.ts';
  * at zero, a watched one kept; a batch answering the allowed sets in order,
  * each once, a denied one absent; the cap counting actors, not holds, a
  * verdict's cap of 0 holding no one new; the refusals' codes and reasons
- * (`presence_set_ids_too_many`, `presence_watch_limit`,
- * `presence_hold_limit`, the invalid set id as the input schema's reasonless
- * refusal, and `method_not_found` over HTTP); a batch past a bound refused
+ * (`presence_watch_limit`, `presence_hold_limit`, a batch past
+ * `PRESENCE_SET_IDS_MAX` and an invalid set id as the input schema's
+ * reasonless refusal, and `method_not_found` over HTTP); a batch past a bound refused
  * whole and a repeat at the bound admitted; a connection acting as two actors
  * holding once per actor, each hold counted, its watch the last actor's, and
  * its close telling the set each actor left in the order they joined;
@@ -52,7 +52,7 @@ import '../assert_dev_env.ts';
  *
  * Gated on `capabilities.ws` and `capabilities.presence`. A backend declaring
  * `presence` declares `_testing_presence_evict`, `_testing_presence_withdraw`,
- * `_testing_presence_publish`, and `_testing_presence_gate` too, which the
+ * `_testing_presence_publish`, and `_testing_gate` too, which the
  * eviction, withdrawal, publish, and in-flight cases drive and
  * `describe_spine_cross_suites` requires. The case
  * of a connection acting as two actors also needs `setup_test_multi_actor`,
@@ -66,11 +66,10 @@ import { assert, describe } from 'vitest';
 
 import {
 	DEFAULT_PRESENCE_MAX_HOLDS_PER_CONNECTION,
-	DEFAULT_PRESENCE_MAX_SET_IDS_PER_REQUEST,
 	DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION,
 	ERROR_PRESENCE_HOLD_LIMIT,
-	ERROR_PRESENCE_SET_IDS_TOO_MANY,
 	ERROR_PRESENCE_WATCH_LIMIT,
+	PRESENCE_SET_IDS_MAX,
 	all_presence_action_specs,
 	type PresenceSnapshot
 } from '../../actions/presence_action_specs.ts';
@@ -321,13 +320,13 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 		return { gate, set_id: set(`gate:${gate}:${prefix}`) };
 	};
 
-	/** `_testing_presence_gate`'s `wait`: answers once a batch is parked on `gate`. */
+	/** `_testing_gate`'s `wait`: answers once a batch is parked on `gate`. */
 	const gate_wait = (fixture: TestFixture, gate: string): Promise<{ parked: number }> =>
-		backdoor(fixture, '_testing_presence_gate', { gate, op: 'wait' });
+		backdoor(fixture, '_testing_gate', { gate, op: 'wait' });
 
-	/** `_testing_presence_gate`'s `release`: frees every batch parked on `gate` now. */
+	/** `_testing_gate`'s `release`: frees every batch parked on `gate` now. */
 	const gate_release = (fixture: TestFixture, gate: string): Promise<{ released: number }> =>
-		backdoor(fixture, '_testing_presence_gate', { gate, op: 'release' });
+		backdoor(fixture, '_testing_gate', { gate, op: 'release' });
 
 	/** A watch of a gated set, let through its gate at once; its snapshots. */
 	const watch_through_gate = async (
@@ -463,12 +462,14 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 			const ws = await open(account);
 			try {
 				for (const { method } of all_presence_action_specs) {
+					// past the batch bound, repeats included: the input schema's
+					// `max_length`, refused with no reason
 					assert_refusal(
 						await refused(ws, method, {
-							set_ids: Array(DEFAULT_PRESENCE_MAX_SET_IDS_PER_REQUEST + 1).fill(set('open:'))
+							set_ids: Array(PRESENCE_SET_IDS_MAX + 1).fill(set('open:'))
 						}),
 						JSONRPC_ERROR_CODES.invalid_params,
-						ERROR_PRESENCE_SET_IDS_TOO_MANY,
+						undefined,
 						`${method} past the batch bound`
 					);
 					// an invalid set id is the input schema's refusal, with no reason

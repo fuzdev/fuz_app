@@ -24,9 +24,9 @@
  *
  * A set the caller may not watch or hold, one an eviction reached in flight,
  * and one whose cap refused a new actor, are simply absent from the answer (the
- * IDOR mask), never an error. A batch names at most
- * `max_set_ids_per_request` ids, repeats included (`presence_set_ids_too_many`
- * past it), and each set once in its answer.
+ * IDOR mask), never an error. A batch names at most `PRESENCE_SET_IDS_MAX` ids,
+ * repeats included, its input schema's `max_length` (`invalid_params` past it,
+ * with no reason), and each set once in its answer.
  *
  * ## The consumer's seams
  *
@@ -36,11 +36,12 @@
  *   a hold an optional cap on actors present below the registry's. It gets the
  *   caller's ids and the database, never the request's role grants, and reads
  *   inside the reserve window, as `room_join`'s authorizer does.
- * - **Credentials** — `admit_credential_types` (required) names the credential
- *   types of the two that admit, watch and hold: `['session']` for sets a
- *   leaked API token must not hear or show itself in. Unwatch and release take
- *   any credential: they act only on what the connection's own watch or hold
- *   granted.
+ * - **Credentials** — `admit_credential_types` names the credential types of
+ *   the two that admit, watch and hold: a cookie session only when omitted, so
+ *   a leaked API token can't hear a set or show itself in one
+ *   (`actions/admit_action_spec.ts`), `null` for any credential. Unwatch and
+ *   release take any credential: they act only on what the connection's own
+ *   watch or hold granted.
  * - **Rate limits.** Watch and hold carry the per-account class
  *   (`rate_limit: 'account'`), charged once per request however many sets it
  *   names: each runs the authorizer's one read.
@@ -57,10 +58,10 @@
  *
  * ## A batch, step by step
  *
- * The dispatcher's account charge and input parse; bound and dedupe; for a
- * hold, the sets already held set aside; the registry's reserve (the batch is
- * now reachable by evictions); the authorizer's one read; then the request's
- * own signal — a client `cancel`, or its socket closing, answers
+ * The dispatcher's account charge and input parse (the bound included);
+ * dedupe; for a hold, the sets already held set aside; the registry's reserve
+ * (the batch is now reachable by evictions); the authorizer's one read; then
+ * the request's own signal — a client `cancel`, or its socket closing, answers
  * `request_cancelled` — and the registry's admit. A batch whose socket closes
  * mid-authorizer keeps running here, unlike the Rust one, whose request future
  * is dropped; its admit refuses (`connection_closed`, answered
@@ -75,16 +76,12 @@ import { jsonrpc_errors, type ThrownJsonrpcError } from '../http/jsonrpc_errors.
 import { emit_revocation, type EmitAfterCommitContext } from '../http/pending_effects.ts';
 import { rpc_action, type ActionActorContext, type RpcAction } from './action_types.ts';
 import {
-	DEFAULT_PRESENCE_MAX_SET_IDS_PER_REQUEST,
 	ERROR_PRESENCE_HOLD_LIMIT,
-	ERROR_PRESENCE_SET_IDS_TOO_MANY,
 	ERROR_PRESENCE_WATCH_LIMIT,
 	presence_hold_action_spec,
 	presence_release_action_spec,
 	presence_unwatch_action_spec,
 	presence_watch_action_spec,
-	to_presence_admit_action_spec,
-	type PresenceActionSpecsOptions,
 	type PresenceSetId
 } from './presence_action_specs.ts';
 import type {
@@ -96,6 +93,7 @@ import type {
 } from './presence_registry.ts';
 import type { EvictReason, RealtimeScope } from './realtime_scope.ts';
 import { admit_in_place, request_cancelled, require_connection } from './hub_flow.ts';
+import { to_admit_action_spec, type AdmitActionSpecsOptions } from './admit_action_spec.ts';
 
 /** Which access an authorizer decides: a watch (the set's audience) or a hold (presence in it). */
 export type PresenceAccess = 'watch' | 'hold';
@@ -156,16 +154,10 @@ export interface PresenceActionsDeps {
 
 /**
  * Options for `create_presence_actions`: the credential types watch and hold
- * take (`PresenceActionSpecsOptions`), and the batch bound.
+ * take (`AdmitActionSpecsOptions`), a cookie session only when omitted. Twin
+ * of the Rust `PresenceSpecSetOptions`.
  */
-export interface PresenceActionsOptions extends PresenceActionSpecsOptions {
-	/**
-	 * The most set ids one request names, repeats included, a positive integer.
-	 * Default `DEFAULT_PRESENCE_MAX_SET_IDS_PER_REQUEST`. Twin of the Rust
-	 * `PresenceSpecSetOptions::max_set_ids_per_request`.
-	 */
-	readonly max_set_ids_per_request?: number;
-}
+export type PresenceActionsOptions = AdmitActionSpecsOptions;
 
 /**
  * Queue an eviction of `target` from `registry` with `reason` on `ctx`'s
@@ -238,24 +230,14 @@ export const to_presence_jsonrpc_error = (error: PresenceError): ThrownJsonrpcEr
 };
 
 /**
- * `set_ids` bounded at `max`, repeats included, then each once in the order
- * first named.
+ * `set_ids`, each once in the order first named — the input schema bounds them
+ * first (`PRESENCE_SET_IDS_MAX`).
  *
  * @returns the sets
- * @throws ThrownJsonrpcError `invalid_params` with `presence_set_ids_too_many`
- *   past the bound
  */
-export const to_bounded_presence_set_ids = (
-	set_ids: ReadonlyArray<PresenceSetId>,
-	max: number
-): Array<PresenceSetId> => {
-	if (set_ids.length > max) {
-		throw jsonrpc_errors.invalid_params(`set_ids names at most ${max} sets`, {
-			reason: ERROR_PRESENCE_SET_IDS_TOO_MANY
-		});
-	}
-	return [...new Set(set_ids)];
-};
+const to_unique_presence_set_ids = (
+	set_ids: ReadonlyArray<PresenceSetId>
+): Array<PresenceSetId> => [...new Set(set_ids)];
 
 /**
  * Build the presence verbs (module doc), ready for a WebSocket endpoint's
@@ -264,21 +246,16 @@ export const to_bounded_presence_set_ids = (
  * registry pushes.
  *
  * @param deps - the registry and the authorizer
- * @param options - the credential types watch and hold take, and the batch bound
+ * @param options - the credential types watch and hold take, a session only
+ *   when omitted
  * @returns the actions, in `all_presence_action_specs` order
- * @throws Error when `max_set_ids_per_request` is not a positive integer
  */
 export const create_presence_actions = (
 	deps: PresenceActionsDeps,
-	options: PresenceActionsOptions
+	options: PresenceActionsOptions = {}
 ): Array<RpcAction> => {
 	const { registry, authorize } = deps;
-	const max = options.max_set_ids_per_request ?? DEFAULT_PRESENCE_MAX_SET_IDS_PER_REQUEST;
-	if (!Number.isSafeInteger(max) || max < 1) {
-		throw new Error(
-			`create_presence_actions: max_set_ids_per_request must be a positive integer, got ${max}`
-		);
-	}
+	const { admit_credential_types } = options;
 
 	/** The authorizer's verdicts, checked to be one per set, and the request still live. */
 	const verdicts_for = async (
@@ -305,9 +282,9 @@ export const create_presence_actions = (
 
 	return [
 		rpc_action(
-			to_presence_admit_action_spec(presence_watch_action_spec, options),
+			to_admit_action_spec(presence_watch_action_spec, admit_credential_types),
 			async (input, ctx) => {
-				const set_ids = to_bounded_presence_set_ids(input.set_ids, max);
+				const set_ids = to_unique_presence_set_ids(input.set_ids);
 				const connection_id = require_connection(
 					ctx.connection_id,
 					presence_watch_action_spec.method
@@ -335,12 +312,12 @@ export const create_presence_actions = (
 					return { snapshots: snapshots.filter((snapshot) => snapshot !== null) };
 				} finally {
 					// a no-op once admitted; otherwise the watch leaves nothing in flight
-					for (const p of pending) p.withdraw();
+					for (const p of pending) p.cancel();
 				}
 			}
 		),
 		rpc_action(presence_unwatch_action_spec, (input, ctx) => {
-			const set_ids = to_bounded_presence_set_ids(input.set_ids, max);
+			const set_ids = to_unique_presence_set_ids(input.set_ids);
 			const connection_id = require_connection(
 				ctx.connection_id,
 				presence_unwatch_action_spec.method
@@ -348,9 +325,9 @@ export const create_presence_actions = (
 			return { set_ids: set_ids.filter((set_id) => registry.unwatch(connection_id, set_id)) };
 		}),
 		rpc_action(
-			to_presence_admit_action_spec(presence_hold_action_spec, options),
+			to_admit_action_spec(presence_hold_action_spec, admit_credential_types),
 			async (input, ctx) => {
-				const set_ids = to_bounded_presence_set_ids(input.set_ids, max);
+				const set_ids = to_unique_presence_set_ids(input.set_ids);
 				const connection_id = require_connection(
 					ctx.connection_id,
 					presence_hold_action_spec.method
@@ -399,21 +376,21 @@ export const create_presence_actions = (
 						}
 					} finally {
 						// a no-op once admitted; otherwise the hold leaves nothing in flight
-						for (const p of pending) p.withdraw();
+						for (const p of pending) p.cancel();
 					}
 				}
 				return { set_ids: set_ids.filter((set_id) => held.has(set_id)) };
 			}
 		),
 		rpc_action(presence_release_action_spec, (input, ctx) => {
-			const set_ids = to_bounded_presence_set_ids(input.set_ids, max);
+			const set_ids = to_unique_presence_set_ids(input.set_ids);
 			const connection_id = require_connection(
 				ctx.connection_id,
 				presence_release_action_spec.method
 			);
 			return {
 				set_ids: set_ids.filter((set_id) =>
-					registry.leave(connection_id, ctx.auth.actor.id, set_id)
+					registry.release(connection_id, ctx.auth.actor.id, set_id)
 				)
 			};
 		})

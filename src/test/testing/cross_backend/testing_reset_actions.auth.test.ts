@@ -37,11 +37,10 @@ import {
 	testing_migration_tracker_action_spec,
 	testing_action_manifest_action_spec,
 	testing_room_evict_action_spec,
-	testing_room_gate_action_spec,
 	testing_presence_evict_action_spec,
 	testing_presence_withdraw_action_spec,
 	testing_presence_publish_action_spec,
-	testing_presence_gate_action_spec,
+	testing_gate_action_spec,
 	testing_shorten_credential_expiry_action_spec
 } from '#lib/testing/cross_backend/testing_reset_actions.ts';
 import { testing_credential_read_action_spec } from '#lib/testing/cross_backend/testing_credential_read.ts';
@@ -64,11 +63,10 @@ const testing_action_specs: ReadonlyArray<{ name: string; spec: RequestResponseA
 		spec: testing_shorten_credential_expiry_action_spec
 	},
 	{ name: '_testing_room_evict', spec: testing_room_evict_action_spec },
-	{ name: '_testing_room_gate', spec: testing_room_gate_action_spec },
 	{ name: '_testing_presence_evict', spec: testing_presence_evict_action_spec },
 	{ name: '_testing_presence_withdraw', spec: testing_presence_withdraw_action_spec },
 	{ name: '_testing_presence_publish', spec: testing_presence_publish_action_spec },
-	{ name: '_testing_presence_gate', spec: testing_presence_gate_action_spec }
+	{ name: '_testing_gate', spec: testing_gate_action_spec }
 ];
 
 describe('_testing_* backdoor action specs carry the daemon-token gate', () => {

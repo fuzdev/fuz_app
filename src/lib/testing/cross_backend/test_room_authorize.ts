@@ -17,7 +17,7 @@ import '../assert_dev_env.ts';
  * - `admin:<rest>` — join and watch for an actor holding the global `admin`
  *   role, denied to anyone else;
  * - `gate:<name>:<rest>` — park on the gate `<name>` (non-empty, no `:`)
- *   until a test releases it (`TestingGate`, `_testing_room_gate`), then
+ *   until a test releases it (`TestingGate`, `_testing_gate`), then
  *   decide `<rest>` by the rules above, so `gate:g1:pair:x` is a pair room
  *   once released; a `gate:` id with an empty name or no `:` after it is
  *   denied without parking, and a `<rest>` gated again is denied;
@@ -97,7 +97,7 @@ export const test_room_verdict = (
  * the request's `db` and parking a gated id on `gate`. Twin of the Rust
  * `TestRoomAuthorize`.
  *
- * @param gate - the gate the room backdoor (`_testing_room_gate`) drives
+ * @param gate - the gate the backdoor (`_testing_gate`) drives
  * @returns the authorizer
  */
 export const create_test_room_authorize = (gate: TestingGate): RoomAuthorize => ({

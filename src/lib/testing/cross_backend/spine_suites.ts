@@ -95,12 +95,11 @@ import '../assert_dev_env.ts';
  * `_testing_db_invariants` (the per-test invariant check) unless
  * `setup.exclude_db_invariants` turns the check off with `all`,
  * `_testing_put_fact` when it declares `fact_serving`, and
- * `ROOM_TESTING_BACKDOOR_METHODS` (`_testing_room_evict` and
- * `_testing_room_gate`) when it declares `rooms`, and
- * `PRESENCE_TESTING_BACKDOOR_METHODS` (`_testing_presence_evict`,
- * `_testing_presence_withdraw`, `_testing_presence_publish`, and
- * `_testing_presence_gate`) when it declares `presence`; the call throws
- * otherwise.
+ * `ROOM_TESTING_BACKDOOR_METHODS` (`_testing_room_evict`) when it declares
+ * `rooms`, `PRESENCE_TESTING_BACKDOOR_METHODS` (`_testing_presence_evict`,
+ * `_testing_presence_withdraw`, and `_testing_presence_publish`) when it
+ * declares `presence`, and `TESTING_GATE_BACKDOOR_METHODS` (`_testing_gate`)
+ * when it declares either; the call throws otherwise.
  * A suite every case of which drives another backdoor
  * (`credential_conformance`, `credential_deadline`, `origin_conformance`,
  * `ws_outbound_overflow`) skips itself on a backend not declaring it, shown
@@ -296,6 +295,7 @@ import {
 import {
 	PRESENCE_TESTING_BACKDOOR_METHODS,
 	ROOM_TESTING_BACKDOOR_METHODS,
+	TESTING_GATE_BACKDOOR_METHODS,
 	SPINE_PARTICIPANT_ROLE,
 	SPINE_ROLE_GATED_WS_PATH,
 	SPINE_ROLE_GATED_WS_ROLES,
@@ -1823,17 +1823,17 @@ const validate_spine_cross_suites_options = (
 	if (capabilities.rooms) {
 		require_declared(
 			declared,
-			ROOM_TESTING_BACKDOOR_METHODS,
+			[...ROOM_TESTING_BACKDOOR_METHODS, ...TESTING_GATE_BACKDOOR_METHODS],
 			'capabilities.rooms',
-			'the rooms suite evicts and gates through ROOM_TESTING_BACKDOOR_METHODS'
+			'the rooms suite evicts through ROOM_TESTING_BACKDOOR_METHODS and gates through TESTING_GATE_BACKDOOR_METHODS'
 		);
 	}
 	if (capabilities.presence) {
 		require_declared(
 			declared,
-			PRESENCE_TESTING_BACKDOOR_METHODS,
+			[...PRESENCE_TESTING_BACKDOOR_METHODS, ...TESTING_GATE_BACKDOOR_METHODS],
 			'capabilities.presence',
-			'the presence suite evicts, withdraws, publishes, and gates through PRESENCE_TESTING_BACKDOOR_METHODS'
+			'the presence suite evicts, withdraws, and publishes through PRESENCE_TESTING_BACKDOOR_METHODS and gates through TESTING_GATE_BACKDOOR_METHODS'
 		);
 	}
 };
@@ -2359,7 +2359,8 @@ const to_registered_names = (
  *   run, a backend not declaring `SPINE_SUITES_REQUIRED_BACKDOORS` (or
  *   `_testing_db_invariants` without `setup.exclude_db_invariants.all`, or
  *   `_testing_put_fact` with `fact_serving`, `ROOM_TESTING_BACKDOOR_METHODS`
- *   with `rooms`, or `PRESENCE_TESTING_BACKDOOR_METHODS` with `presence`), or a suite missing an input the handle doesn't carry
+ *   with `rooms`, `PRESENCE_TESTING_BACKDOOR_METHODS` with `presence`, or
+ *   `TESTING_GATE_BACKDOOR_METHODS` with either), or a suite missing an input the handle doesn't carry
  */
 export const describe_spine_cross_suites = (
 	handle: ReconstructedBootstrappedBackendHandle,

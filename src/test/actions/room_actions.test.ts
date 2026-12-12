@@ -24,10 +24,7 @@ import {
 	type RoomActionsOptions,
 	type RoomAuthorize,
 	type RoomVerdict,
-	type RoomWatchAuthorize,
-	type RoomWatchAuthorizeInput,
-	queue_room_evict,
-	watch_rooms
+	queue_room_evict
 } from '#lib/actions/room_actions.ts';
 import {
 	DEFAULT_ROOM_MAX_PAYLOAD_BYTES,
@@ -40,7 +37,7 @@ import {
 	type RoomError,
 	type RoomRegistryOptions
 } from '#lib/actions/room_registry.ts';
-import type { ActionActorContext, ActionContext } from '#lib/actions/action_types.ts';
+import type { ActionContext } from '#lib/actions/action_types.ts';
 import { JSONRPC_ERROR_CODES, ThrownJsonrpcError } from '#lib/http/jsonrpc_errors.ts';
 import { dispatch_with_post_commit_rollback } from '#lib/http/pending_effects.ts';
 import { TransactionCommitError } from '#lib/db/db.ts';
@@ -128,10 +125,9 @@ describe('check_room_limits', () => {
 				create_room_actions(
 					{
 						registry: new RoomRegistry(new ConnectionRegistry({ log: null })),
-						authorize: { authorize: () => ({ allow: false }) },
-						limiter: new RoomRateLimiter({ ...DEFAULT_ROOM_RATE_LIMIT, max_bytes: 1024 })
+						authorize: { authorize: () => ({ allow: false }) }
 					},
-					{ admit_credential_types: null }
+					{ limit: { ...DEFAULT_ROOM_RATE_LIMIT, max_bytes: 1024 } }
 				),
 			/max_bytes \(1024\)/
 		);
@@ -175,13 +171,12 @@ describe('the room verbs around the authorizer', () => {
 		authorize: RoomAuthorize,
 		registry_options: RoomRegistryOptions = {},
 		options: RoomActionsOptions = {
-			join_extra: ({ member_id }) => ({ member: member_id }),
-			admit_credential_types: null
+			join_extra: ({ member_id }) => ({ member: member_id })
 		}
 	) => {
 		const connections = new ConnectionRegistry({ log: null });
 		const registry = new RoomRegistry(connections, registry_options);
-		const actions = create_room_actions({ registry, authorize, limiter: null }, options);
+		const actions = create_room_actions({ registry, authorize }, { limit: null, ...options });
 		const by_method = new Map(actions.map((action) => [action.spec.method, action]));
 		const connect = () => {
 			const controller = new AbortController();
@@ -285,8 +280,7 @@ describe('the room verbs around the authorizer', () => {
 			{ authorize: () => ({ allow: true }) },
 			{},
 			{
-				join_extra: () => undefined,
-				admit_credential_types: null
+				join_extra: () => undefined
 			}
 		);
 		const a = connect();
@@ -298,11 +292,7 @@ describe('the room verbs around the authorizer', () => {
 		assert.ok('extra' in output);
 		assert.isNull(output.extra);
 		// and without a hook
-		const bare = setup(
-			{ authorize: () => ({ allow: true }) },
-			{},
-			{ admit_credential_types: null }
-		);
+		const bare = setup({ authorize: () => ({ allow: true }) }, {}, {});
 		const b = bare.connect();
 		const bare_output = (await bare.run(
 			'room_join',
@@ -327,6 +317,38 @@ describe('the room verbs around the authorizer', () => {
 		held.shift()!.release({ allow: true });
 		await assert_thrown(watched, JSONRPC_ERROR_CODES.request_cancelled);
 		assert.isNull(registry.occupancy('line'), 'no watch was recorded');
+	});
+
+	test('an eviction landing mid-authorizer refuses the watch', async () => {
+		const { authorize, held } = create_held_authorize();
+		const { registry, connect, run } = setup(authorize);
+		const a = connect();
+		const watched = run(
+			'room_watch',
+			{ room_id: 'line' },
+			{ id: a.id, signal: a.controller.signal }
+		);
+		await settle();
+		assert.strictEqual(registry.evict({ kind: 'scope', scope: 'g1' }, 'removed').pending, 1);
+		held.shift()!.release({ allow: true, scope: 'g1' });
+		await assert_thrown(watched, JSONRPC_ERROR_CODES.not_found, 'room_not_found');
+		assert.isNull(registry.occupancy('line'));
+	});
+
+	test('a throwing authorizer cancels the watch', async () => {
+		const { registry, connect, run } = setup({
+			authorize: () => {
+				throw new Error('query failed');
+			}
+		});
+		const a = connect();
+		try {
+			await run('room_watch', { room_id: 'line' }, { id: a.id, signal: a.controller.signal });
+			assert.fail('expected the throw');
+		} catch (error) {
+			assert.match(String(error), /query failed/);
+		}
+		assert.strictEqual(registry.evict({ kind: 'room', room_id: 'line' }, 'removed').pending, 0);
 	});
 
 	test('a rejoin of a moved seat answers room_seat_moved before the authorizer runs', async () => {
@@ -368,7 +390,7 @@ describe('the room verbs around the authorizer', () => {
 		assert.strictEqual(calls, 2, 'the authorizer never ran for the rejoin');
 	});
 
-	test('a throwing authorizer withdraws the join', async () => {
+	test('a throwing authorizer cancels the join', async () => {
 		const { registry, connect, run } = setup({
 			authorize: () => {
 				throw new Error('query failed');
@@ -436,17 +458,15 @@ describe('the room verbs around the authorizer', () => {
 	test('the limiter charges joins, sends, and state sets, not watches or leaves', async () => {
 		const connections = new ConnectionRegistry({ log: null });
 		const registry = new RoomRegistry(connections);
-		const limiter = new RoomRateLimiter(
-			{ max_requests: 2, max_bytes: DEFAULT_ROOM_RATE_LIMIT.max_bytes, window_ms: 60_000 },
-			() => 0
-		);
+		// a minute's window, so the few ms the case takes refill no request
 		const actions = create_room_actions(
 			{
 				registry,
-				authorize: { authorize: () => ({ allow: true }) },
-				limiter
+				authorize: { authorize: () => ({ allow: true }) }
 			},
-			{ admit_credential_types: null }
+			{
+				limit: { max_requests: 2, max_bytes: DEFAULT_ROOM_RATE_LIMIT.max_bytes, window_ms: 60_000 }
+			}
 		);
 		const handler = (method: string) => actions.find((a) => a.spec.method === method)!.handler;
 		const controller = new AbortController();
@@ -473,182 +493,24 @@ describe('the room verbs around the authorizer', () => {
 	});
 });
 
-describe('watch_rooms', () => {
-	/** A batch authorizer the case holds open, deciding by each room id's prefix: `ok:<scope>:…` allowed under `<scope>`, anything else denied. */
-	const create_batch_authorize = () => {
-		const reads: Array<RoomWatchAuthorizeInput> = [];
-		let release: (() => void) | null = null;
-		let hold = false;
-		const authorize: RoomWatchAuthorize = {
-			authorize_watches: async (input) => {
-				reads.push(input);
-				if (hold) await new Promise<void>((resolve) => (release = resolve));
-				return input.room_ids.map((room_id): RoomVerdict => {
-					const scope = /^ok:([^:]*)/.exec(room_id)?.[1];
-					return scope === undefined ? { allow: false } : { allow: true, scope };
-				});
-			}
-		};
-		return {
-			authorize,
-			reads,
-			hold: () => {
-				hold = true;
-			},
-			release: () => release?.()
-		};
-	};
-
-	const setup = (registry_options: RoomRegistryOptions = {}) => {
-		const connections = new ConnectionRegistry({ log: null });
-		const registry = new RoomRegistry(connections, registry_options);
-		const batch = create_batch_authorize();
-		const controller = new AbortController();
-		const request = new AbortController();
-		const id = connections.add_connection(
-			create_fake_ws().ws,
-			create_test_identity({ account_id: create_uuid() }),
-			controller
-		);
-		const ctx = {
-			auth: { account: { id: create_uuid() }, actor: { id: create_uuid() }, role_grants: [] },
-			connection_id: id,
-			db: {},
-			signal: AbortSignal.any([controller.signal, request.signal])
-		} as unknown as ActionActorContext;
-		const watch = (room_ids: Array<string>) =>
-			watch_rooms(ctx, 'test_watch_rooms', { registry, authorize: batch.authorize }, room_ids);
-		return { registry, batch, ctx, request, watch };
-	};
-
-	const rooms_of = (watched: Array<{ room_id: string } | null>) =>
-		watched.map((o) => o?.room_id ?? null);
-
-	test('the allowed rooms are watched, in order, with one read', async () => {
-		const { registry, batch, watch } = setup();
-		const watched = await watch(['ok:g1:a', 'closed:b', 'ok:g2:c', 'ok:g1:a']);
-		assert.deepStrictEqual(rooms_of(watched), ['ok:g1:a', null, 'ok:g2:c', 'ok:g1:a']);
-		assert.strictEqual(batch.reads.length, 1);
-		assert.isNull(registry.occupancy('closed:b'));
-		assert.isNotNull(registry.occupancy('ok:g2:c'));
-		assert.deepStrictEqual(await watch([]), []);
-		assert.strictEqual(batch.reads.length, 1, 'an empty batch reads nothing');
-	});
-
-	test('a batch past the watch bound watches none, before the read', async () => {
-		const { registry, batch, watch } = setup({ max_watches_per_connection: 2 });
-		try {
-			await watch(['ok:g1:x', 'ok:g1:y', 'ok:g1:z']);
-			assert.fail('expected a refusal');
-		} catch (error) {
-			assert.instanceOf(error, ThrownJsonrpcError);
-			assert.strictEqual((error.data as { reason?: string }).reason, 'room_watch_limit');
-		}
-		assert.strictEqual(batch.reads.length, 0);
-		assert.isNull(registry.occupancy('ok:g1:x'));
-	});
-
-	test('an eviction landing mid-read leaves its room out', async () => {
-		const { registry, batch, watch } = setup();
-		batch.hold();
-		const watching = watch(['ok:g1:x', 'ok:g2:y']);
-		await settle();
-		assert.strictEqual(registry.evict({ kind: 'scope', scope: 'g1' }, 'removed').pending, 2);
-		batch.release();
-		assert.deepStrictEqual(rooms_of(await watching), [null, 'ok:g2:y']);
-		assert.isNull(registry.occupancy('ok:g1:x'));
-	});
-
-	test('a cancelled batch watches none and leaves nothing in flight', async () => {
-		const { registry, batch, request, watch } = setup();
-		batch.hold();
-		const watching = watch(['ok:g1:x', 'ok:g2:y']);
-		await settle();
-		request.abort();
-		batch.release();
-		try {
-			await watching;
-			assert.fail('expected a refusal');
-		} catch (error) {
-			assert.instanceOf(error, ThrownJsonrpcError);
-			assert.strictEqual(error.code, JSONRPC_ERROR_CODES.request_cancelled);
-		}
-		assert.isNull(registry.occupancy('ok:g2:y'));
-		assert.strictEqual(registry.evict({ kind: 'scope', scope: 'g2' }, 'removed').pending, 0);
-	});
-
-	test('a verdict count other than the batch is an internal error', async () => {
-		const connections = new ConnectionRegistry({ log: null });
-		const registry = new RoomRegistry(connections);
-		const controller = new AbortController();
-		const id = connections.add_connection(
-			create_fake_ws().ws,
-			create_test_identity({ account_id: create_uuid() }),
-			controller
-		);
-		const logged: Array<Array<unknown>> = [];
-		const ctx = {
-			auth: { account: { id: create_uuid() }, actor: { id: create_uuid() }, role_grants: [] },
-			connection_id: id,
-			db: {},
-			signal: controller.signal,
-			log: { error: (...args: Array<unknown>) => logged.push(args) }
-		} as unknown as ActionActorContext;
-		try {
-			await watch_rooms(
-				ctx,
-				'test_watch_rooms',
-				{ registry, authorize: { authorize_watches: () => [{ allow: true }] } },
-				['a', 'b']
-			);
-			assert.fail('expected a refusal');
-		} catch (error) {
-			assert.instanceOf(error, ThrownJsonrpcError);
-			assert.strictEqual(error.code, JSONRPC_ERROR_CODES.internal_error);
-			assert.strictEqual(error.message, 'room watch authorization failed');
-		}
-		assert.strictEqual(logged.length, 1);
-		assert.include(String(logged[0]![0]), '[test_watch_rooms]');
-		assert.deepStrictEqual(logged[0]![1], { rooms: 2, verdicts: 1 });
-		assert.strictEqual(registry.evict({ kind: 'room', room_id: 'a' }, 'removed').pending, 0);
-	});
-
-	test('off a socket it answers method_not_found', async () => {
-		const { ctx, registry, batch } = setup();
-		try {
-			await watch_rooms(
-				{ ...ctx, connection_id: undefined },
-				'test_watch_rooms',
-				{ registry, authorize: batch.authorize },
-				['ok:g1:a']
-			);
-			assert.fail('expected a refusal');
-		} catch (error) {
-			assert.instanceOf(error, ThrownJsonrpcError);
-			assert.strictEqual(error.code, JSONRPC_ERROR_CODES.method_not_found);
-		}
-	});
-});
-
 describe('admit_credential_types', () => {
-	const build = (options: RoomActionsOptions) =>
+	const build = (options?: RoomActionsOptions) =>
 		create_room_actions(
 			{
 				registry: new RoomRegistry(new ConnectionRegistry({ log: null })),
-				authorize: { authorize: () => ({ allow: true }) },
-				limiter: null
+				authorize: { authorize: () => ({ allow: true }) }
 			},
 			options
 		);
 
-	test('narrows join and watch alone, and the specs match the actions', () => {
-		const options: RoomActionsOptions = { admit_credential_types: ['session'] };
-		const actions = build(options);
-		const specs = to_room_action_specs(options);
+	test('omitted, join and watch alone take a session, as declared', () => {
+		const actions = build();
+		const specs = to_room_action_specs();
 		assert.deepStrictEqual(
 			actions.map((a) => a.spec),
 			specs
 		);
+		assert.deepStrictEqual(specs, [...all_room_action_specs]);
 		for (const spec of specs) {
 			const admits = spec.method === 'room_join' || spec.method === 'room_watch';
 			assert.deepStrictEqual(
@@ -659,17 +521,30 @@ describe('admit_credential_types', () => {
 		}
 	});
 
-	test('null, every verb is the declared spec', () => {
+	test('null widens join and watch to any credential', () => {
 		const options: RoomActionsOptions = { admit_credential_types: null };
+		const specs = to_room_action_specs(options);
 		assert.deepStrictEqual(
 			build(options).map((a) => a.spec),
-			[...all_room_action_specs]
+			specs
 		);
-		assert.deepStrictEqual(to_room_action_specs(options), [...all_room_action_specs]);
+		for (const spec of specs) {
+			assert.isUndefined(spec.auth?.credential_types, spec.method);
+		}
 		// the declared specs stay untouched
-		assert.isUndefined(
-			(all_room_action_specs[0].auth as { credential_types?: unknown }).credential_types
-		);
+		assert.deepStrictEqual(all_room_action_specs[0].auth.credential_types, ['session']);
+	});
+
+	test('a list names the types join and watch take', () => {
+		const options: RoomActionsOptions = { admit_credential_types: ['session', 'api_token'] };
+		for (const spec of to_room_action_specs(options)) {
+			const admits = spec.method === 'room_join' || spec.method === 'room_watch';
+			assert.deepStrictEqual(
+				spec.auth?.credential_types,
+				admits ? ['session', 'api_token'] : undefined,
+				spec.method
+			);
+		}
 	});
 
 	test('an empty list is refused, never read as any credential', () => {

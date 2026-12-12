@@ -37,6 +37,7 @@ same-named `Infer` type export. New schemas keep the pair invariant.
 - `room_registry.ts`, `room_action_specs.ts`, `room_actions.ts`, `room_ice.ts`, `room_client.svelte.ts` — rooms
 - `presence_registry.ts`, `presence_action_specs.ts`, `presence_actions.ts` — presence sets
 - `realtime_scope.ts` — what the room and presence registries share about authority: `RealtimeScope`, `EvictReason`, `MAX_POISONED_SCOPES`
+- `admit_action_spec.ts` — `to_admit_action_spec` and `AdmitActionSpecsOptions`, the credential gate of the room and presence verbs that admit (a cookie session only unless widened)
 - `hub_flight.ts`, `hub_target.ts`, `hub_waiter.ts`, `hub_watchers.ts`, `hub_batch.ts`, `hub_key.ts`, `hub_fanout.ts`, `hub_flow.ts` — the internal building blocks the room and presence registries and their verbs compose (work in flight, eviction targets, the disconnect waiter, watchers, a batch's bound and its admissible entries, the key's bounds, the fan-out, the verbs' shared flow); each export is `@internal`, not stable API
 - `protocol.ts`, `heartbeat.ts`, `cancel.ts`, `peer_ping.ts` — the protocol actions
 - `action_event_types.ts`, `action_event_data.ts`, `action_event_helpers.ts`, `action_event.ts`, `action_dispatcher.ts` — the event state machine
@@ -621,11 +622,10 @@ holds the detail; the shape:
   carry a per-room `seq`. Refusals are a `RoomResult`, not throws.
 - **Two-phase join and watch** — `reserve_*` before the consumer's authorizer
   reads, `admit_*` after, so an eviction committing mid-authorizer still
-  reaches the request; a caller that never admits calls `withdraw` in a
-  `finally`. A disconnect (the connection's `socket_signal`) releases every
-  seat, watch and join in flight. A batch of watches (`reserve_watches`,
-  `admit_watches`) is all or none against the per-connection watch bound, a
-  watch evicted in flight left out and answered `null`.
+  reaches the request; a caller that never admits calls the pending one's
+  `cancel` in a `finally`. A disconnect (the connection's `socket_signal`)
+  releases every seat, watch and join in flight. A watch names one room;
+  watching many groups in one request is presence's job (§Presence).
 - **Eviction** — `evict(target, reason)` by actor, actor in scope, actor in
   room, room or scope, with a reason (`EvictReason`: `removed` from the
   group the room belongs to; `access_ended`: still in the group, out of this
@@ -645,19 +645,17 @@ holds the detail; the shape:
 - **The verbs** — `create_room_actions` returns the `room_*` actions,
   **WS-only**: mount them on a `ws_endpoints` entry (with
   `room_notification_actions` for the surface), never an RPC endpoint.
-  `admit_credential_types` (required; `null` for any credential) names the
-  credential types of the two that admit, `room_join` and `room_watch`
-  (`['session']` for rooms a leaked API token must not reach);
+  The two that admit, `room_join` and `room_watch`, take a cookie session
+  only as their exported specs declare, so a leaked API token reaches no
+  room; `admit_credential_types` (`actions/admit_action_spec.ts`, shared with
+  presence) widens it (`null`, any credential) or names the types;
   `to_room_action_specs` is the same specs for a consumer's declared
   surface.
   `RoomAuthorize.authorize` gets the caller's ids and the pool `db`, never the
   request's role grants (possibly older than an eviction); a refusal answers
-  `room_not_found`, the IDOR mask. `RoomRateLimiter` charges per connection.
-  `watch_rooms(ctx, method, deps, room_ids)` is the watch flow for a
-  consumer's own verb that watches many rooms in one request: one reserve,
-  one `RoomWatchAuthorize.authorize_watches` read for the batch, one
-  all-or-none admit, answering each room's occupancy or `null`; `room_watch`
-  runs on it over one room.
+  `room_not_found`, the IDOR mask. The options' `limit` builds the
+  per-connection `RoomRateLimiter` (`DEFAULT_ROOM_RATE_LIMIT` when omitted,
+  `null` for none).
 - **ICE servers** (`actions/room_ice.ts`) — `create_ice_join_extra` is a
   `join_extra` answering `{ice_servers}` for `RtcMesh`'s peers: the STUN URLs
   in one entry, the TURN URLs in one with a TURN REST credential minted per
@@ -704,7 +702,7 @@ one wire, held to it by the `presence_ws` cross suite.
   repeat hold on the same connection answers held, its scope kept.
   A batch's refusals are a `PresenceResult`; a caller's bug (a reserved
   publish method, a verdict's bad `max_present`) throws.
-- **Departures** — `leave` (the connection's own hold), `withdraw(actor_id,
+- **Departures** — `release` (the connection's own hold), `withdraw(actor_id,
   set_id)` (a hold the actor chose, taken back; watches kept), `evict` by
   actor, actor in scope, actor in set, set, or scope (a scope matches each
   hold by its own scope), and a disconnect, which releases everything. The
@@ -719,12 +717,12 @@ one wire, held to it by the `presence_ws` cross suite.
 - **The verbs** — `create_presence_actions` returns `presence_watch`,
   `presence_unwatch`, `presence_hold`, and `presence_release`, for a WS
   endpoint (beside `presence_notification_actions`). Each takes `set_ids`,
-  at most `max_set_ids_per_request` (`presence_set_ids_too_many`). The
+  at most `PRESENCE_SET_IDS_MAX`, its input schema's `max_length`. The
   consumer's `PresenceAuthorize` decides a batch with one read for a watch
   or a hold; a denied set is absent from the answer.
-  `admit_credential_types` (required) names the credentials watch and hold
-  take; both carry the per-account rate-limit class, charged once per
-  request. Evictions and withdrawals the consumer queues with
+  Watch and hold take a cookie session only as declared, widened or named
+  by `admit_credential_types`, as the room verbs are; both carry the
+  per-account rate-limit class, charged once per request. Evictions and withdrawals the consumer queues with
   `queue_presence_evict` and `queue_presence_withdraw`, revocations like the
   room ones.
 

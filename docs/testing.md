@@ -1100,19 +1100,20 @@ gets the refused-credential rows. The one call requires `_testing_reset` and
 `_testing_drain_effects`; `_testing_db_invariants` unless
 `setup: {exclude_db_invariants: {all: '…'}}` turns the invariant check off;
 `_testing_put_fact` with `fact_serving`; `ROOM_TESTING_BACKDOOR_METHODS`
-(`_testing_room_evict`, `_testing_room_gate`) with `rooms`; and
-`PRESENCE_TESTING_BACKDOOR_METHODS` (`_testing_presence_evict`,
-`_testing_presence_withdraw`, `_testing_presence_publish`,
-`_testing_presence_gate`) with `presence`. The gate backdoors drive the gate
-the room and presence test authorizers park a `gate:<name>:<rest>` key on
-(`testing_gate.ts`), so a backend declaring `rooms` or `presence` mounts those
-authorizers and their gates. A suite needing another backdoor
+(`_testing_room_evict`) with `rooms`; `PRESENCE_TESTING_BACKDOOR_METHODS`
+(`_testing_presence_evict`, `_testing_presence_withdraw`,
+`_testing_presence_publish`) with `presence`; and
+`TESTING_GATE_BACKDOOR_METHODS` (`_testing_gate`) with either. The gate
+backdoor drives the one gate the room and presence test authorizers park a
+`gate:<name>:<rest>` key on (`testing_gate.ts`), so a backend declaring
+`rooms` or `presence` mounts those authorizers over one gate. A suite needing another backdoor
 (`credential_conformance`, `credential_deadline`, `origin_conformance`,
 `ws_outbound_overflow`) skips itself on a backend not declaring it, naming the
 backdoor. A config that declares the whole `TESTING_BACKDOOR_METHODS` list
 declares every one, so its binary must mount each; one without rooms filters
-`ROOM_TESTING_BACKDOOR_METHODS` out of it, and one without presence
-`PRESENCE_TESTING_BACKDOOR_METHODS`.
+`ROOM_TESTING_BACKDOOR_METHODS` out of it, one without presence
+`PRESENCE_TESTING_BACKDOOR_METHODS`, and one with neither
+`TESTING_GATE_BACKDOOR_METHODS` too.
 
 ### Lifecycle — `BackendConfig` + `spawn_backend`
 

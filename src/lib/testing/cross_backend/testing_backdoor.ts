@@ -155,11 +155,9 @@ const BACKDOOR_PARAMS: Readonly<Record<TestingBackdoorMethod, unknown>> = {
 	// A presence publish — a valid `{set_id, params}` pair naming a set no case
 	// watches, so it clears the 400 phase like the rest.
 	_testing_presence_publish: { set_id: 'open:backdoor-probe', params: {} },
-	// A room gate's release — a valid `{gate, op}` pair naming a gate nothing
-	// parks on, so it clears the 400 phase like the rest.
-	_testing_room_gate: { gate: 'backdoor-probe', op: 'release' },
-	// A presence gate's release, as the room one.
-	_testing_presence_gate: { gate: 'backdoor-probe', op: 'release' }
+	// A gate's release — a valid `{gate, op}` pair naming a gate nothing parks
+	// on, so it clears the 400 phase like the rest.
+	_testing_gate: { gate: 'backdoor-probe', op: 'release' }
 };
 
 /**

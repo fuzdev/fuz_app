@@ -25,6 +25,7 @@ import type {
 import {
 	PRESENCE_TESTING_BACKDOOR_METHODS,
 	ROOM_TESTING_BACKDOOR_METHODS,
+	TESTING_GATE_BACKDOOR_METHODS,
 	TESTING_BACKDOOR_METHODS,
 	type TestingBackdoorMethod
 } from '#lib/testing/cross_backend/spine_surface_constants.ts';
@@ -330,6 +331,10 @@ describe('the spine suite backdoor declarations', () => {
 			// and declaring `presence` requires `PRESENCE_TESTING_BACKDOOR_METHODS`
 			if (source.includes('capabilities.presence')) {
 				for (const m of PRESENCE_TESTING_BACKDOOR_METHODS) allowed.add(m);
+			}
+			// and declaring either requires `TESTING_GATE_BACKDOOR_METHODS`
+			if (source.includes('capabilities.rooms') || source.includes('capabilities.presence')) {
+				for (const m of TESTING_GATE_BACKDOOR_METHODS) allowed.add(m);
 			}
 			const named: ReadonlySet<string> = new Set([
 				...[...source.matchAll(/['"`](_testing_\w+)['"`]/g)].map(([, m]) => m!),

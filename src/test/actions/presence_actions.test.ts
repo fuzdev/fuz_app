@@ -15,9 +15,13 @@
  */
 
 import { assert, describe, test } from 'vitest';
+import { is } from '@fuzdev/fuz_schema/schema.ts';
 
 import { ConnectionRegistry } from '#lib/actions/connection_registry.ts';
 import {
+	PRESENCE_SET_IDS_MAX,
+	PresenceAdmitInput,
+	PresenceEndInput,
 	all_presence_action_specs,
 	presence_notification_action_specs,
 	to_presence_action_specs
@@ -26,7 +30,6 @@ import {
 	create_presence_actions,
 	queue_presence_evict,
 	queue_presence_withdraw,
-	to_bounded_presence_set_ids,
 	to_presence_jsonrpc_error,
 	type PresenceAuthorize,
 	type PresenceAuthorizeInput,
@@ -52,19 +55,25 @@ describe('the presence specs', () => {
 		for (const spec of all_presence_action_specs) {
 			const admits = spec.method === 'presence_watch' || spec.method === 'presence_hold';
 			assert.strictEqual(spec.side_effects, false, spec.method);
-			assert.deepStrictEqual(spec.auth, { account: 'required', actor: 'required' }, spec.method);
+			// the verbs that admit take a session only, as declared
+			assert.deepStrictEqual(
+				spec.auth,
+				admits
+					? { account: 'required', actor: 'required', credential_types: ['session'] }
+					: { account: 'required', actor: 'required' },
+				spec.method
+			);
 			assert.strictEqual(
 				(spec as { rate_limit?: string }).rate_limit,
 				admits ? 'account' : undefined,
 				spec.method
 			);
 		}
-		const gated = to_presence_action_specs({ admit_credential_types: ['session'] });
-		for (const spec of gated) {
-			const admits = spec.method === 'presence_watch' || spec.method === 'presence_hold';
-			assert.deepStrictEqual(
+		// omitted, the specs as declared; null widens watch and hold to any
+		assert.deepStrictEqual(to_presence_action_specs(), [...all_presence_action_specs]);
+		for (const spec of to_presence_action_specs({ admit_credential_types: null })) {
+			assert.isUndefined(
 				(spec.auth as { credential_types?: unknown }).credential_types,
-				admits ? ['session'] : undefined,
 				spec.method
 			);
 		}
@@ -80,16 +89,12 @@ describe('the presence specs', () => {
 	});
 });
 
-describe('to_bounded_presence_set_ids and to_presence_jsonrpc_error', () => {
-	test('a batch is bounded with repeats, then deduplicated in order', () => {
-		assert.deepStrictEqual(to_bounded_presence_set_ids(['b', 'a', 'b', 'c'], 4), ['b', 'a', 'c']);
-		try {
-			to_bounded_presence_set_ids(['a', 'a', 'a'], 2);
-			assert.fail('expected a refusal');
-		} catch (error) {
-			assert.instanceOf(error, ThrownJsonrpcError);
-			assert.strictEqual(error.code, JSONRPC_ERROR_CODES.invalid_params);
-			assert.deepStrictEqual(error.data, { reason: 'presence_set_ids_too_many' });
+describe('the batch bound and to_presence_jsonrpc_error', () => {
+	test('a batch is bounded in the input schemas, repeats included', () => {
+		for (const input of [PresenceAdmitInput, PresenceEndInput]) {
+			const copies = (n: number) => ({ set_ids: Array<string>(n).fill('a') });
+			assert.ok(is(input, copies(PRESENCE_SET_IDS_MAX)));
+			assert.ok(!is(input, copies(PRESENCE_SET_IDS_MAX + 1)));
 		}
 	});
 
@@ -110,19 +115,6 @@ describe('to_bounded_presence_set_ids and to_presence_jsonrpc_error', () => {
 			JSONRPC_ERROR_CODES.conflict,
 			'presence_hold_limit'
 		]);
-	});
-
-	test('create_presence_actions checks its batch bound', () => {
-		const registry = new PresenceRegistry(new ConnectionRegistry({ log: null }));
-		const authorize: PresenceAuthorize = { authorize: () => [] };
-		for (const max of [0, -1, 1.5]) {
-			assert.throws(() =>
-				create_presence_actions(
-					{ registry, authorize },
-					{ admit_credential_types: null, max_set_ids_per_request: max }
-				)
-			);
-		}
 	});
 });
 
@@ -159,17 +151,14 @@ const create_batch_authorize = () => {
 };
 
 describe('the presence verbs around the authorizer', () => {
-	const setup = (max_set_ids_per_request = 4) => {
+	const setup = () => {
 		const connections = new ConnectionRegistry({ log: null });
 		const registry = new PresenceRegistry(connections, {
 			max_watches_per_connection: 3,
 			max_holds_per_connection: 3
 		});
 		const batch = create_batch_authorize();
-		const actions = create_presence_actions(
-			{ registry, authorize: batch.authorize },
-			{ admit_credential_types: null, max_set_ids_per_request }
-		);
+		const actions = create_presence_actions({ registry, authorize: batch.authorize });
 		const by_method = new Map(actions.map((action) => [action.spec.method, action]));
 		const connect = () => {
 			const controller = new AbortController();
@@ -243,17 +232,10 @@ describe('the presence verbs around the authorizer', () => {
 		assert.strictEqual(batch.reads.length, 2);
 	});
 
-	test('the bounds refuse whole, with their reasons', async () => {
+	test("the registry's bounds refuse whole, with their reasons", async () => {
 		const { registry, connect, run } = setup();
 		const a = connect();
 		const on_a = { id: a.id, signal: a.controller.signal };
-		for (const method of all_presence_action_specs.map((s) => s.method)) {
-			await assert_thrown(
-				run(method, Array(5).fill('ok:g:a'), on_a),
-				JSONRPC_ERROR_CODES.invalid_params,
-				'presence_set_ids_too_many'
-			);
-		}
 		await run('presence_watch', ['ok:g:a', 'ok:g:b'], on_a);
 		await assert_thrown(
 			run('presence_watch', ['ok:g:c', 'ok:g:d'], on_a),

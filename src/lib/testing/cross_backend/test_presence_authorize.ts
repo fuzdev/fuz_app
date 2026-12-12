@@ -17,7 +17,7 @@ import '../assert_dev_env.ts';
  *   present;
  * - `watch:<rest>` — watch only; a hold is denied;
  * - `gate:<name>:<rest>` — park on the gate `<name>` (non-empty, no `:`)
- *   until a test releases it (`TestingGate`, `_testing_presence_gate`), then
+ *   until a test releases it (`TestingGate`, `_testing_gate`), then
  *   decide `<rest>` by the rules above; a `gate:` id with an empty name or no
  *   `:` after it is denied without parking, and a `<rest>` gated again is
  *   denied. A batch parks on each distinct gate its sets name, in the order
@@ -91,7 +91,7 @@ export const test_presence_gates = (set_ids: ReadonlyArray<string>): Array<strin
  * The test policy (module doc), parking a gated batch on `gate`. Twin of the
  * Rust `TestPresenceAuthorize`.
  *
- * @param gate - the gate the presence backdoor (`_testing_presence_gate`) drives
+ * @param gate - the gate the backdoor (`_testing_gate`) drives
  * @returns the authorizer
  */
 export const create_test_presence_authorize = (gate: TestingGate): PresenceAuthorize => ({

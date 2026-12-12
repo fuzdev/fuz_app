@@ -12,10 +12,10 @@
  * over it. Every verb is WebSocket-only — a room belongs to a socket — so a
  * consumer mounts them on a WS endpoint and never on an RPC one, actor-required
  * (`acting` selects the actor on a multi-actor account), and without side
- * effects (the registry is memory, so no transaction opens). The consumer
- * names the credential types the two that admit, join and watch, take
- * (`to_room_action_specs`, `RoomActionSpecsOptions`, required); the rest take
- * any credential.
+ * effects (the registry is memory, so no transaction opens). The two that
+ * admit, join and watch, take a cookie session only as declared
+ * (`actions/admit_action_spec.ts`; `to_room_action_specs` widens or changes
+ * it); the rest take any credential.
  *
  * `payload` and `state` are strings the client encodes, so both twins measure
  * their bounds alike, in UTF-8 bytes, and charge the per-connection limiter
@@ -47,7 +47,6 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { ActingActor, Uuid } from '../primitive_schemas.ts';
-import type { BuiltinCredentialType } from '../auth/credential_type_schema.ts';
 import type {} from '../id_access.ts';
 import type {
 	ActionSpecUnion,
@@ -56,6 +55,7 @@ import type {
 } from './action_spec.ts';
 import type { Action } from './action_types.ts';
 import { hub_key_schema } from './hub_key.ts';
+import { to_admit_action_spec, type AdmitActionSpecsOptions } from './admit_action_spec.ts';
 
 // -- Bounds -------------------------------------------------------------------
 
@@ -278,13 +278,14 @@ export type RoomJoinOutput = Infer<typeof RoomJoinOutput>;
  * eviction committing while the authorizer reads still reaches the join.
  * Charges the per-account rate-limit class (the authorizer reads the
  * database, and one account may hold many sockets) and the connection's room
- * limiter (one request, plus the state's escaped bytes).
+ * limiter (one request, plus the state's escaped bytes). Takes a cookie
+ * session only (`actions/admit_action_spec.ts`).
  */
 export const room_join_action_spec = {
 	method: 'room_join',
 	kind: 'request_response',
 	initiator: 'frontend',
-	auth: { account: 'required', actor: 'required' },
+	auth: { account: 'required', actor: 'required', credential_types: ['session'] },
 	side_effects: false,
 	input: RoomJoinInput,
 	output: RoomJoinOutput,
@@ -416,12 +417,13 @@ export type RoomWatchInput = Infer<typeof RoomWatchInput>;
  * then the member events. Two phases like a join, and on the per-account
  * rate-limit class; a watch fans out nothing, so the room limiter doesn't
  * charge it. Watching a room already watched answers its occupancy again.
+ * Takes a cookie session only (`actions/admit_action_spec.ts`).
  */
 export const room_watch_action_spec = {
 	method: 'room_watch',
 	kind: 'request_response',
 	initiator: 'frontend',
-	auth: { account: 'required', actor: 'required' },
+	auth: { account: 'required', actor: 'required', credential_types: ['session'] },
 	side_effects: false,
 	input: RoomWatchInput,
 	output: RoomOccupancy,
@@ -458,62 +460,22 @@ export const all_room_action_specs = [
 	room_unwatch_action_spec
 ] as const;
 
-/** Options for `to_room_action_specs` and `create_room_actions`. */
-export interface RoomActionSpecsOptions {
-	/**
-	 * The credential types `room_join` and `room_watch` take — the verbs that
-	 * admit: a seat hears the room live and a watch sees who is in it.
-	 * Required, since it is a security axis each consumer decides: `null` for
-	 * any credential, as the specs declare; `['session']` for rooms a leaked
-	 * API token must not reach (a token can still open the socket): the
-	 * dispatcher then answers a token's join or watch
-	 * `credential_type_required`, before any reserve. Leave, send, state set,
-	 * and unwatch act only on what the connection's own join or watch granted,
-	 * so they take any credential either way. Twin of the Rust
-	 * `RoomSpecSetOptions::admit_credentials`.
-	 */
-	readonly admit_credential_types: ReadonlyArray<BuiltinCredentialType> | null;
-}
-
-/**
- * `spec` taking only `options.admit_credential_types`, when it names any —
- * for `room_join` and `room_watch` (`RoomActionSpecsOptions`).
- *
- * @param spec - the spec to gate
- * @param options - the credential types
- * @returns `spec` itself when `null`, else a copy with its
- *   `auth.credential_types` set
- * @throws Error when `options.admit_credential_types` is empty: an empty
- *   allowlist would admit any credential, so it's refused as the Rust
- *   `CredentialGate::Only` refuses an empty one
- */
-export const to_room_admit_action_spec = <T extends RequestResponseActionSpec>(
-	spec: T,
-	options: RoomActionSpecsOptions
-): T => {
-	const credential_types = options.admit_credential_types;
-	if (credential_types === null) return spec;
-	if (credential_types.length === 0) {
-		throw new Error('admit_credential_types is empty: name the types, or null for any credential');
-	}
-	return { ...spec, auth: { ...spec.auth, credential_types } };
-};
-
 /**
  * The room verbs as a consumer mounts them: `all_room_action_specs`, with
- * `room_join` and `room_watch` taking only `options.admit_credential_types`
- * when it names any — the specs `create_room_actions` builds its handlers
- * over, for a consumer's declared surface.
+ * `room_join` and `room_watch` taking `options.admit_credential_types`
+ * (`to_admit_action_spec`; a session only when omitted) — the specs
+ * `create_room_actions` builds its handlers over, for a consumer's declared
+ * surface.
  *
  * @param options - the credential types join and watch take
  * @returns the specs, in `all_room_action_specs` order
  */
 export const to_room_action_specs = (
-	options: RoomActionSpecsOptions
+	options: AdmitActionSpecsOptions = {}
 ): Array<RequestResponseActionSpec> =>
 	all_room_action_specs.map((spec): RequestResponseActionSpec =>
 		spec.method === room_join_action_spec.method || spec.method === room_watch_action_spec.method
-			? to_room_admit_action_spec(spec, options)
+			? to_admit_action_spec(spec, options.admit_credential_types)
 			: spec
 	);
 

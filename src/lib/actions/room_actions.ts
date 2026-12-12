@@ -45,19 +45,20 @@
  * - **Rate limits.** `room_join` and `room_watch` carry the per-account class
  *   (`rate_limit: 'account'`, charged by the dispatcher): each runs the
  *   consumer's database authorizer, and one account may hold many sockets.
- *   **`RoomRateLimiter`** is per connection, outside the account budget: it
- *   bounds the count of joins, sends, and state sets, and the bytes of payloads
- *   and states as each frame carries them (JSON-escaped, `json_escaped_len`),
- *   because every room-wide byte lands in each member's outbound queue
- *   (`DEFAULT_WS_OUTBOUND_QUEUE_BYTES`) and a member reading slower than its
- *   room sends is closed for the overflow. A join stays on it too, since its
+ *   **`RoomActionsOptions.limit`** builds a `RoomRateLimiter`, per connection,
+ *   outside the account budget: it bounds the count of joins, sends, and state
+ *   sets, and the bytes of payloads and states as each frame carries them
+ *   (JSON-escaped, `json_escaped_len`), because every room-wide byte lands in
+ *   each member's outbound queue (`DEFAULT_WS_OUTBOUND_QUEUE_BYTES`) and a
+ *   member reading slower than its room sends is closed for the overflow. A join stays on it too, since its
  *   state and the seats it moves fan out to every member; a watch fans out
  *   nothing, so it costs only its account charge.
- * - **Credentials.** `admit_credential_types` (required) names the
- *   credential types of the two that admit, `room_join` and `room_watch`:
- *   `['session']` for rooms a leaked API token must not hear or see into,
- *   `null` for any credential. The rest take any credential: they act only on
- *   what the connection's own join or watch granted. The specs a consumer declares for its surface are
+ * - **Credentials.** `admit_credential_types` names the credential types of
+ *   the two that admit, `room_join` and `room_watch`: a cookie session only
+ *   when omitted, so a leaked API token can't hear or see into a room
+ *   (`actions/admit_action_spec.ts`), `null` for any credential. The rest take
+ *   any credential: they act only on what the connection's own join or watch
+ *   granted. The specs a consumer declares for its surface are
  *   `to_room_action_specs` with the same options.
  * - **`join_extra`**, a hook whose value the join answers as `extra` (`null`
  *   without one) — for what a consumer mints per seat. `create_ice_join_extra`
@@ -76,15 +77,11 @@
  * `request_cancelled`), so it seats nothing either way. A watch runs the same
  * steps through the watch halves, without the connection's limiter.
  *
- * ## A consumer's batch of watches
+ * ## One room per watch
  *
- * `watch_rooms` is the watch flow as a helper, for a consumer verb that
- * watches many rooms in one request: the batch reserved together, one
- * `RoomWatchAuthorize` read for all of it, the signal, then one all-or-none
- * admit (`actions/room_registry.ts`, "Batch watches"). It answers each room's
- * occupancy, `null` for a room denied or evicted in flight. `room_watch` is
- * the same helper over one room, its `RoomAuthorize` asked once, an absent
- * room answered `room_not_found`.
+ * A watch names one room. Watching many groups in one request (a tab
+ * following every group it belongs to) is `actions/presence_actions.ts`'s job,
+ * whose verbs take a batch.
  *
  * @module
  */
@@ -95,7 +92,7 @@ import type { Uuid } from '../primitive_schemas.ts';
 import type { Db } from '../db/db.ts';
 import { jsonrpc_errors, type ThrownJsonrpcError } from '../http/jsonrpc_errors.ts';
 import { emit_revocation, type EmitAfterCommitContext } from '../http/pending_effects.ts';
-import { rpc_action, type ActionActorContext, type RpcAction } from './action_types.ts';
+import { rpc_action, type RpcAction } from './action_types.ts';
 import {
 	ERROR_ROOM_FULL,
 	ERROR_ROOM_JOIN_SUPERSEDED,
@@ -114,22 +111,19 @@ import {
 	room_state_set_action_spec,
 	room_unwatch_action_spec,
 	room_watch_action_spec,
-	to_room_admit_action_spec,
 	type MemberId,
-	type RoomActionSpecsOptions,
-	type RoomId,
-	type RoomOccupancy
+	type RoomId
 } from './room_action_specs.ts';
 import type {
 	RoomError,
 	RoomEvictTarget,
 	RoomRegistry,
-	RoomRegistryLimits,
-	RoomWatchAdmit
+	RoomRegistryLimits
 } from './room_registry.ts';
 import type { EvictReason, RealtimeScope } from './realtime_scope.ts';
 import { utf8_length } from './transports.ts';
-import { admit_in_place, request_cancelled, require_connection } from './hub_flow.ts';
+import { request_cancelled, require_connection } from './hub_flow.ts';
+import { to_admit_action_spec, type AdmitActionSpecsOptions } from './admit_action_spec.ts';
 
 // -- The authorizer ---------------------------------------------------------------
 
@@ -199,129 +193,6 @@ export type RoomVerdict =
 export interface RoomAuthorize {
 	readonly authorize: (input: RoomAuthorizeInput, db: Db) => RoomVerdict | Promise<RoomVerdict>;
 }
-
-/**
- * What `RoomWatchAuthorize` decides on: `RoomAuthorizeInput` for a batch of
- * watches — the caller's identity, never its authority, and the rooms, in the
- * batch's order.
- */
-export interface RoomWatchAuthorizeInput {
-	readonly actor_id: Uuid;
-	readonly account_id: Uuid;
-	readonly room_ids: ReadonlyArray<RoomId>;
-}
-
-/**
- * A consumer's decision on a batch of watches (`watch_rooms`), made with one
- * read for the whole batch where `RoomAuthorize` decides one room.
- *
- * The same contract as `RoomAuthorize`: it runs between the registry's
- * reserve and admit, reads authority through `db` inside that window and
- * never from the request, must only read, and denies a room it doesn't know.
- * It answers one verdict per room, in `input.room_ids`' order; a list of
- * another length is a bug, answered `internal_error`. A watch ignores a
- * verdict's `max_members`. A throw is a hard failure, answered as it is.
- */
-export interface RoomWatchAuthorize {
-	readonly authorize_watches: (
-		input: RoomWatchAuthorizeInput,
-		db: Db
-	) => Array<RoomVerdict> | Promise<Array<RoomVerdict>>;
-}
-
-/** A `RoomAuthorize` deciding a batch of watches one room at a time: how `room_watch` runs on `watch_rooms`. */
-const watch_each_room = (authorize: RoomAuthorize): RoomWatchAuthorize => ({
-	authorize_watches: async ({ actor_id, account_id, room_ids }, db) => {
-		const verdicts: Array<RoomVerdict> = [];
-		for (const room_id of room_ids) {
-			verdicts.push(
-				await authorize.authorize({ actor_id, account_id, room_id, access: 'watch' }, db)
-			);
-		}
-		return verdicts;
-	}
-});
-
-/** What `watch_rooms` runs on. */
-export interface WatchRoomsDeps {
-	/** The registry, over the connection registry of the WebSocket endpoint the verb is mounted on. */
-	readonly registry: RoomRegistry;
-	readonly authorize: RoomWatchAuthorize;
-}
-
-/**
- * Watch `room_ids` on the caller's socket, all or none: the spine's watch flow
- * for a consumer verb that watches many rooms in one request (a tab following
- * every group it belongs to), as `room_watch` does one. Twin of the Rust
- * `fuz_actions::room::watch_rooms`.
- *
- * Reserves every watch (`RoomRegistry.reserve_watches`, so an eviction
- * committing from here on reaches them), asks `deps.authorize` once for the
- * batch, throws `request_cancelled` if the request was cancelled or its socket
- * closed meanwhile, then admits the allowed watches under their verdicts'
- * scopes (`RoomRegistry.admit_watches`). A repeated room is watched once and
- * answered at each place it appears; dedupe first to answer it once. An empty
- * batch reads nothing.
- *
- * The consumer's verb is actor-required and mounted on a WebSocket endpoint
- * only, as the room verbs are; `method` is its name, answered
- * `method_not_found` off a socket. It charges its own rate-limit class: the
- * spine's verbs charge `'account'` for the authorizer's read.
- *
- * @param ctx - the verb's context
- * @param method - the verb's method name
- * @param deps - the registry and the batch authorizer
- * @param room_ids - the rooms to watch
- * @returns each room's occupancy in `room_ids`' order, `null` for one denied
- *   or reached by an eviction in flight — a room the caller may not watch is
- *   simply absent (the IDOR mask)
- * @throws ThrownJsonrpcError the authorizer's own failure; `room_watch_limit`
- *   when the batch would pass the registry's per-connection bound, admitting
- *   none; `request_cancelled` when the request was cancelled or its socket
- *   closed; `internal_error` when the authorizer answered a verdict count
- *   other than the batch's
- */
-export const watch_rooms = async (
-	ctx: ActionActorContext,
-	method: string,
-	deps: WatchRoomsDeps,
-	room_ids: ReadonlyArray<RoomId>
-): Promise<Array<RoomOccupancy | null>> => {
-	const { registry, authorize } = deps;
-	const connection_id = require_connection(ctx.connection_id, method);
-	if (room_ids.length === 0) return [];
-	const reserved = registry.reserve_watches(connection_id, ctx.auth.actor.id, room_ids);
-	if (!reserved.ok) throw to_room_jsonrpc_error(reserved.error);
-	const pending = reserved.value;
-	try {
-		const verdicts = await authorize.authorize_watches(
-			{ actor_id: ctx.auth.actor.id, account_id: ctx.auth.account.id, room_ids },
-			ctx.db
-		);
-		if (verdicts.length !== room_ids.length) {
-			ctx.log.error(
-				`[${method}] a room watch authorizer answered a verdict count other than the batch's`,
-				{ rooms: room_ids.length, verdicts: verdicts.length }
-			);
-			throw jsonrpc_errors.internal_error('room watch authorization failed');
-		}
-		// a client `cancel`, or its socket closing, while the authorizer read
-		if (ctx.signal.aborted) throw request_cancelled();
-		// the allowed watches at their places in the batch
-		const entries = pending.map((watch, place): RoomWatchAdmit | null => {
-			const verdict = verdicts[place];
-			return verdict?.allow ? { pending: watch, scope: verdict.scope ?? null } : null;
-		});
-		return admit_in_place(entries, (allowed) => {
-			const admitted = registry.admit_watches(allowed);
-			if (!admitted.ok) throw to_room_jsonrpc_error(admitted.error);
-			return admitted.value;
-		});
-	} finally {
-		// a no-op once admitted; otherwise the watch leaves nothing in flight
-		for (const p of pending) p.withdraw();
-	}
-};
 
 /**
  * What `RoomJoinExtra` gets for an admitted seat: the room and the seated
@@ -571,11 +442,6 @@ export interface RoomActionsDeps {
 	/** The registry, over the connection registry of the WebSocket endpoint the verbs are mounted on. */
 	readonly registry: RoomRegistry;
 	readonly authorize: RoomAuthorize;
-	/**
-	 * The per-connection limiter; `null` leaves the verbs unlimited — a test
-	 * server's choice, not a deployment's.
-	 */
-	readonly limiter: RoomRateLimiter | null;
 }
 
 /**
@@ -604,10 +470,17 @@ export const queue_room_evict = (
 };
 
 /**
- * Options for `create_room_actions`: the join's `extra`, and the credential
- * types join and watch take (`RoomActionSpecsOptions`).
+ * Options for `create_room_actions`: the limit, the join's `extra`, and the
+ * credential types join and watch take (`AdmitActionSpecsOptions`). Every
+ * one has a default, failing closed. Twin of the Rust `RoomSpecSetOptions`.
  */
-export interface RoomActionsOptions extends RoomActionSpecsOptions {
+export interface RoomActionsOptions extends AdmitActionSpecsOptions {
+	/**
+	 * The budgets of the per-connection limiter the verbs build
+	 * (`RoomRateLimiter`); default `DEFAULT_ROOM_RATE_LIMIT`. `null` leaves the
+	 * verbs unlimited — a test server's choice, not a deployment's.
+	 */
+	readonly limit?: RoomRateLimitOptions | null;
 	/** The join's `extra`; omitted answers `extra: null`. */
 	readonly join_extra?: RoomJoinExtra;
 }
@@ -660,25 +533,27 @@ export const to_room_jsonrpc_error = (error: RoomError): ThrownJsonrpcError => {
  * list — beside `room_notification_actions` (`actions/room_action_specs.ts`)
  * for the surface to list what the registry pushes.
  *
- * @param deps - the registry, the authorizer, and the limiter
- * @param options - the join's `extra`, and the credential types join and watch
- *   take
+ * @param deps - the registry and the authorizer
+ * @param options - the limit, the join's `extra`, and the credential types
+ *   join and watch take, each defaulted when omitted
  * @returns the actions, over `to_room_action_specs(options)`, in its order
- * @throws Error when the limiter can never cover a request the registry's
+ * @throws Error when the limit can never cover a request the registry's
  *   bounds admit (`check_room_limits`): no request budget, or a byte budget
- *   below a max-size payload's or state's worst-case escaped charge
+ *   below a max-size payload's or state's worst-case escaped charge; or when
+ *   a budget is not a non-negative integer, or the window not positive
  */
 export const create_room_actions = (
 	deps: RoomActionsDeps,
-	options: RoomActionsOptions
+	options: RoomActionsOptions = {}
 ): Array<RpcAction> => {
-	const { registry, authorize, limiter } = deps;
-	const { join_extra } = options;
-	const watch_deps: WatchRoomsDeps = { registry, authorize: watch_each_room(authorize) };
-	if (limiter) {
-		const error = check_room_limits(registry.options, limiter.options);
+	const { registry, authorize } = deps;
+	const { join_extra, admit_credential_types } = options;
+	const limit = options.limit === undefined ? DEFAULT_ROOM_RATE_LIMIT : options.limit;
+	if (limit) {
+		const error = check_room_limits(registry.options, limit);
 		if (error) throw new Error(`create_room_actions: ${format_room_limits_error(error)}`);
 	}
+	const limiter = limit ? new RoomRateLimiter(limit) : null;
 
 	/** Charge the connection's limiter one request and `bytes`, as escaped. */
 	const charge = (connection_id: Uuid, bytes: number): void => {
@@ -690,52 +565,55 @@ export const create_room_actions = (
 	};
 
 	return [
-		rpc_action(to_room_admit_action_spec(room_join_action_spec, options), async (input, ctx) => {
-			const connection_id = require_connection(ctx.connection_id, room_join_action_spec.method);
-			const { room_id } = input;
-			const state = input.state ?? null;
-			if (state !== null && utf8_length(state) > registry.options.max_state_bytes) {
-				throw to_room_jsonrpc_error('state_too_large');
-			}
-			charge(connection_id, state === null ? 0 : json_escaped_len(state));
-			const reserved = registry.reserve_seat({
-				connection_id,
-				actor_id: ctx.auth.actor.id,
-				room_id,
-				rejoin_of: input.rejoin_of ?? null
-			});
-			if (!reserved.ok) throw to_room_jsonrpc_error(reserved.error);
-			const pending = reserved.value;
-			try {
-				const verdict = await authorize.authorize(
-					{
-						actor_id: ctx.auth.actor.id,
-						account_id: ctx.auth.account.id,
-						room_id,
-						access: 'join'
-					},
-					ctx.db
-				);
-				if (!verdict.allow) throw room_not_found();
-				// a client `cancel` of the join, or its socket closing, while the
-				// authorizer read
-				if (ctx.signal.aborted) throw request_cancelled();
-				const joined = registry.admit_seat(pending, {
-					scope: verdict.scope ?? null,
-					max_members: verdict.max_members ?? null,
-					state
+		rpc_action(
+			to_admit_action_spec(room_join_action_spec, admit_credential_types),
+			async (input, ctx) => {
+				const connection_id = require_connection(ctx.connection_id, room_join_action_spec.method);
+				const { room_id } = input;
+				const state = input.state ?? null;
+				if (state !== null && utf8_length(state) > registry.options.max_state_bytes) {
+					throw to_room_jsonrpc_error('state_too_large');
+				}
+				charge(connection_id, state === null ? 0 : json_escaped_len(state));
+				const reserved = registry.reserve_seat({
+					connection_id,
+					actor_id: ctx.auth.actor.id,
+					room_id,
+					rejoin_of: input.rejoin_of ?? null
 				});
-				if (!joined.ok) throw to_room_jsonrpc_error(joined.error);
-				// `extra` is always on the wire, `null` for a hook answering nothing, as in Rust
-				const extra = join_extra
-					? (join_extra({ room_id, member_id: joined.value.member_id }) ?? null)
-					: null;
-				return { ...joined.value, extra };
-			} finally {
-				// a no-op once admitted; otherwise the join leaves nothing in flight
-				pending.withdraw();
+				if (!reserved.ok) throw to_room_jsonrpc_error(reserved.error);
+				const pending = reserved.value;
+				try {
+					const verdict = await authorize.authorize(
+						{
+							actor_id: ctx.auth.actor.id,
+							account_id: ctx.auth.account.id,
+							room_id,
+							access: 'join'
+						},
+						ctx.db
+					);
+					if (!verdict.allow) throw room_not_found();
+					// a client `cancel` of the join, or its socket closing, while the
+					// authorizer read
+					if (ctx.signal.aborted) throw request_cancelled();
+					const joined = registry.admit_seat(pending, {
+						scope: verdict.scope ?? null,
+						max_members: verdict.max_members ?? null,
+						state
+					});
+					if (!joined.ok) throw to_room_jsonrpc_error(joined.error);
+					// `extra` is always on the wire, `null` for a hook answering nothing, as in Rust
+					const extra = join_extra
+						? (join_extra({ room_id, member_id: joined.value.member_id }) ?? null)
+						: null;
+					return { ...joined.value, extra };
+				} finally {
+					// a no-op once admitted; otherwise the join leaves nothing in flight
+					pending.cancel();
+				}
 			}
-		}),
+		),
 		rpc_action(room_leave_action_spec, (input, ctx) => {
 			const connection_id = require_connection(ctx.connection_id, room_leave_action_spec.method);
 			return { left: registry.leave(connection_id, ctx.auth.actor.id, input.room_id) };
@@ -769,13 +647,37 @@ export const create_room_actions = (
 			if (!set.ok) throw to_room_jsonrpc_error(set.error);
 			return { seq: set.value };
 		}),
-		rpc_action(to_room_admit_action_spec(room_watch_action_spec, options), async (input, ctx) => {
-			const [watched] = await watch_rooms(ctx, room_watch_action_spec.method, watch_deps, [
-				input.room_id
-			]);
-			if (!watched) throw room_not_found();
-			return watched;
-		}),
+		rpc_action(
+			to_admit_action_spec(room_watch_action_spec, admit_credential_types),
+			async (input, ctx) => {
+				const connection_id = require_connection(ctx.connection_id, room_watch_action_spec.method);
+				const { room_id } = input;
+				const reserved = registry.reserve_watch(connection_id, ctx.auth.actor.id, room_id);
+				if (!reserved.ok) throw to_room_jsonrpc_error(reserved.error);
+				const pending = reserved.value;
+				try {
+					const verdict = await authorize.authorize(
+						{
+							actor_id: ctx.auth.actor.id,
+							account_id: ctx.auth.account.id,
+							room_id,
+							access: 'watch'
+						},
+						ctx.db
+					);
+					if (!verdict.allow) throw room_not_found();
+					// a client `cancel` of the watch, or its socket closing, while the
+					// authorizer read
+					if (ctx.signal.aborted) throw request_cancelled();
+					const watched = registry.admit_watch(pending, verdict.scope ?? null);
+					if (!watched.ok) throw to_room_jsonrpc_error(watched.error);
+					return watched.value;
+				} finally {
+					// a no-op once admitted; otherwise the watch leaves nothing in flight
+					pending.cancel();
+				}
+			}
+		),
 		rpc_action(room_unwatch_action_spec, (input, ctx) => {
 			const connection_id = require_connection(ctx.connection_id, room_unwatch_action_spec.method);
 			return { unwatched: registry.unwatch(connection_id, input.room_id) };

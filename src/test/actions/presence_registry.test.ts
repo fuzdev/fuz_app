@@ -166,11 +166,11 @@ describe('PresenceRegistry holds', () => {
 		assert.deepStrictEqual(h.present('open:a'), [actor]);
 		assert.deepStrictEqual(await heard(watcher), [joined('open:a', 1, actor)]);
 
-		assert.ok(h.presence.leave(tab1.id, actor, 'open:a'));
+		assert.ok(h.presence.release(tab1.id, actor, 'open:a'));
 		assert.deepStrictEqual(await heard(watcher), [], "a hold that isn't the last is silent");
-		assert.ok(h.presence.leave(tab2.id, actor, 'open:a'));
+		assert.ok(h.presence.release(tab2.id, actor, 'open:a'));
 		assert.deepStrictEqual(await heard(watcher), [left('open:a', 2, actor)]);
-		assert.ok(!h.presence.leave(tab2.id, actor, 'open:a'), 'idempotent');
+		assert.ok(!h.presence.release(tab2.id, actor, 'open:a'), 'idempotent');
 		assert.deepStrictEqual(h.present('open:a'), []);
 	});
 
@@ -185,14 +185,14 @@ describe('PresenceRegistry holds', () => {
 		const watcher = h.connect();
 		assert.strictEqual(h.watch(watcher, 'open:a').seq, 1);
 		h.presence.publish('open:a', 'app_event', {});
-		assert.ok(h.presence.leave(tab2.id, actor, 'open:a'));
+		assert.ok(h.presence.release(tab2.id, actor, 'open:a'));
 		const other = h.connect();
 		h.watch(other, 'open:a');
 		assert.ok(h.presence.unwatch(other.id, 'open:a'));
 		assert.strictEqual(h.presence.snapshot('open:a')!.seq, 1);
 		h.hold(h.connect(), 'open:a');
 		assert.strictEqual(h.presence.snapshot('open:a')!.seq, 2);
-		assert.ok(h.presence.leave(tab1.id, actor, 'open:a'));
+		assert.ok(h.presence.release(tab1.id, actor, 'open:a'));
 		const snapshot = h.presence.snapshot('open:a')!;
 		assert.strictEqual(snapshot.seq, 3);
 		assert.deepStrictEqual(h.watch(watcher, 'open:a'), snapshot, 'a watch answers the current seq');
@@ -202,7 +202,7 @@ describe('PresenceRegistry holds', () => {
 		const h = new Harness();
 		const client = h.connect();
 		h.hold(client, 'open:a');
-		assert.ok(h.presence.leave(client.id, client.actor, 'open:a'));
+		assert.ok(h.presence.release(client.id, client.actor, 'open:a'));
 		assert.strictEqual(h.presence.snapshot('open:a'), null);
 		assert.strictEqual(h.watch(h.connect(), 'open:a').seq, 0);
 	});
@@ -255,7 +255,7 @@ describe('PresenceRegistry holds', () => {
 			pending: 0
 		});
 		assert.ok(h.presence.holds(client.id, client.actor, 'open:a'));
-		assert.ok(h.presence.leave(client.id, client.actor, 'open:a'));
+		assert.ok(h.presence.release(client.id, client.actor, 'open:a'));
 		assert.ok(!h.presence.holds(client.id, client.actor, 'open:a'));
 	});
 
@@ -274,7 +274,7 @@ describe('PresenceRegistry holds', () => {
 			joined('open:a', 2, other)
 		]);
 		// a leave touches the acting actor's own hold alone
-		assert.ok(h.presence.leave(client.id, other, 'open:a'));
+		assert.ok(h.presence.release(client.id, other, 'open:a'));
 		assert.deepStrictEqual(await heard(watcher), [left('open:a', 3, other)]);
 		assert.deepStrictEqual(h.present('open:a'), [client.actor]);
 		// a disconnect releases each actor's hold
@@ -482,7 +482,7 @@ describe('PresenceRegistry batches', () => {
 		// a set already held counts nothing; a new one counts once
 		const fits = h.reserve(client, ['open:a', 'open:b']);
 		assert.strictEqual(fits.length, 2);
-		for (const p of fits) p.withdraw();
+		for (const p of fits) p.cancel();
 		assert.strictEqual(
 			refusal(h.presence.reserve_holds(client.id, client.actor, ['open:b', 'open:c'])),
 			'hold_limit'
@@ -514,7 +514,7 @@ describe('PresenceRegistry batches', () => {
 		const h = new Harness();
 		const client = h.connect();
 		const pending = h.reserve(client, ['open:a']);
-		assert.ok(h.presence.leave(client.id, client.actor, 'open:a'));
+		assert.ok(h.presence.release(client.id, client.actor, 'open:a'));
 		assert.deepStrictEqual(h.admit(pending), [null]);
 		assert.strictEqual(h.presence.snapshot('open:a'), null);
 	});
@@ -640,7 +640,7 @@ describe('PresenceRegistry disconnect, publish, and clear', () => {
 			[true, false, false]
 		);
 		assert.deepStrictEqual(h.watch(h.connect(), 'open:a').members, [{ actor_id: actor }]);
-		for (const tab of tabs) h.presence.leave(tab.id, actor, 'open:a');
+		for (const tab of tabs) h.presence.release(tab.id, actor, 'open:a');
 		assert.deepStrictEqual(await heard(watcher), [
 			joined('open:a', 1, actor),
 			left('open:a', 2, actor)

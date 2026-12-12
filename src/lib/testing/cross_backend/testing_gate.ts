@@ -7,10 +7,9 @@ import '../assert_dev_env.ts';
  * hold is in flight — between the registry's reserve and its admit — on both
  * spines. The twin of the Rust `fuz_testing::TestingGate`.
  *
- * The reference spines build one gate per registry and hand it to both the
- * registry's test authorizer (`create_test_room_authorize`,
- * `create_test_presence_authorize`) and its backdoor (`_testing_room_gate`,
- * `_testing_presence_gate`, `{gate, op}`): `wait` answers `{parked}` once at
+ * The reference spines build one gate and hand it to both test authorizers
+ * (`create_test_room_authorize`, `create_test_presence_authorize`) and to the
+ * one backdoor (`_testing_gate`, `{gate, op}`): `wait` answers `{parked}` once at
  * least one request is parked on the gate, refusing past
  * `TESTING_GATE_WAIT_TIMEOUT_MS` (`timeout`, reason
  * `ERROR_TESTING_GATE_WAIT_TIMEOUT`); `release` releases every request parked

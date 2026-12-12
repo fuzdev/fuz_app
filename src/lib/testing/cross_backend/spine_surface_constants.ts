@@ -43,16 +43,19 @@ export const TESTING_ACTION_AUTH = {
 
 // the room backdoors, the source of `ROOM_TESTING_BACKDOOR_METHODS` and
 // spread into `TESTING_BACKDOOR_METHODS`, so the two lists can't drift
-const room_testing_backdoor_methods = ['_testing_room_evict', '_testing_room_gate'] as const;
+const room_testing_backdoor_methods = ['_testing_room_evict'] as const;
 
 // the presence backdoors, the source of `PRESENCE_TESTING_BACKDOOR_METHODS`
 // and spread into `TESTING_BACKDOOR_METHODS`, as the room ones are
 const presence_testing_backdoor_methods = [
 	'_testing_presence_evict',
 	'_testing_presence_withdraw',
-	'_testing_presence_publish',
-	'_testing_presence_gate'
+	'_testing_presence_publish'
 ] as const;
+
+// the gate backdoor both the room and presence authorizers park on, the
+// source of `TESTING_GATE_BACKDOOR_METHODS`, as the room ones are
+const gate_testing_backdoor_methods = ['_testing_gate'] as const;
 
 /**
  * Every `_testing_*` backdoor the shipped cross suites know: the daemon-token
@@ -80,7 +83,8 @@ export const TESTING_BACKDOOR_METHODS = [
 	'_testing_credential_read',
 	'_testing_shorten_credential_expiry',
 	...room_testing_backdoor_methods,
-	...presence_testing_backdoor_methods
+	...presence_testing_backdoor_methods,
+	...gate_testing_backdoor_methods
 ] as const;
 
 /**
@@ -111,6 +115,17 @@ export const ROOM_TESTING_BACKDOOR_METHODS: ReadonlyArray<TestingBackdoorMethod>
  */
 export const PRESENCE_TESTING_BACKDOOR_METHODS: ReadonlyArray<TestingBackdoorMethod> =
 	Object.freeze(presence_testing_backdoor_methods);
+
+/**
+ * The gate's backdoor, `_testing_gate`, the one `TESTING_BACKDOOR_METHODS`
+ * entry a backend mounting rooms or presence has, whose test authorizers both
+ * park on its one gate: what `describe_spine_cross_suites` requires of one
+ * declaring `rooms` or `presence`, and what a backend with neither filters
+ * out of the full list.
+ */
+export const TESTING_GATE_BACKDOOR_METHODS: ReadonlyArray<TestingBackdoorMethod> = Object.freeze(
+	gate_testing_backdoor_methods
+);
 
 /** RPC endpoint mount path — matches the binary's `/api/rpc`. */
 export const SPINE_RPC_PATH = '/api/rpc';

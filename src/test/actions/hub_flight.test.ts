@@ -13,7 +13,7 @@ import {
 	flight_entry_poisoned_by,
 	flight_handle_set,
 	flight_handle_take,
-	flight_handle_withdraw
+	flight_handle_cancel
 } from '#lib/actions/hub_flight.ts';
 import { create_uuid } from '#lib/primitive_schemas.ts';
 
@@ -102,14 +102,14 @@ describe('Flight', () => {
 			flight_handle_set(h, issuer, ticket, () => forgotten.push(ticket));
 			return h;
 		};
-		const withdrawn = handle(1);
-		flight_handle_withdraw(withdrawn);
-		flight_handle_withdraw(withdrawn);
+		const cancelled = handle(1);
+		flight_handle_cancel(cancelled);
+		flight_handle_cancel(cancelled);
 		assert.deepEqual(forgotten, [1]);
 		const taken = handle(2);
 		assert.strictEqual(flight_handle_take(taken, issuer), 2);
 		assert.strictEqual(flight_handle_take(taken, issuer), null);
-		flight_handle_withdraw(taken);
+		flight_handle_cancel(taken);
 		assert.deepEqual(forgotten, [1]);
 		// another issuer's admit releases it at the issuer
 		assert.strictEqual(flight_handle_take(handle(3), other), null);

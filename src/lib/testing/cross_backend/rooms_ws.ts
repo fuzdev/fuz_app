@@ -8,7 +8,7 @@ import '../assert_dev_env.ts';
  * Runs against a backend mounting the room verbs on `ws_path` over a
  * registry with the test room authorizer (`create_test_room_authorize`, the
  * twin of the Rust stub's `TestRoomAuthorize`: the room id's prefix picks the
- * rule, and a `gate:<name>:<rest>` id parks it until `_testing_room_gate`
+ * rule, and a `gate:<name>:<rest>` id parks it until `_testing_gate`
  * releases it), join and watch taking a session only, the room limiter at its
  * defaults, and joins answering the test ICE env (`test_room_ice.ts`, the twin
  * of the stub's `TEST_ROOM_ICE_*`) — what `capabilities.rooms` declares. Each case names fresh rooms, so no case reads another's; the
@@ -70,7 +70,7 @@ import '../assert_dev_env.ts';
  * the manifest parity gate's.
  *
  * Gated on `capabilities.ws` and `capabilities.rooms`. A backend declaring
- * `rooms` declares `_testing_room_evict` and `_testing_room_gate` too, which
+ * `rooms` declares `_testing_room_evict` and `_testing_gate` too, which
  * the eviction and in-flight cases drive and `describe_spine_cross_suites`
  * requires. Cross-process only.
  *
@@ -325,13 +325,13 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 		return { gate, room_id: room(`gate:${gate}:${prefix}`) };
 	};
 
-	/** `_testing_room_gate`'s `wait`: answers once a join or watch is parked on `gate`. */
+	/** `_testing_gate`'s `wait`: answers once a join or watch is parked on `gate`. */
 	const gate_wait = (fixture: TestFixture, gate: string): Promise<{ parked: number }> =>
-		backdoor(fixture, '_testing_room_gate', { gate, op: 'wait' });
+		backdoor(fixture, '_testing_gate', { gate, op: 'wait' });
 
-	/** `_testing_room_gate`'s `release`: frees every join and watch parked on `gate` now. */
+	/** `_testing_gate`'s `release`: frees every join and watch parked on `gate` now. */
 	const gate_release = (fixture: TestFixture, gate: string): Promise<{ released: number }> =>
-		backdoor(fixture, '_testing_room_gate', { gate, op: 'release' });
+		backdoor(fixture, '_testing_gate', { gate, op: 'release' });
 
 	/** A request on a gated room, let through its gate at once; its result, failing on an error. */
 	const through_gate = async <R>(

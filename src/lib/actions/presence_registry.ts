@@ -62,7 +62,7 @@
  * withdrawal, an eviction) tells them once. So the set learns who is present
  * and never how many holds anyone has.
  *
- * - `leave` ends the connection's own hold as an actor, and refuses that hold
+ * - `release` ends the connection's own hold as an actor, and refuses that hold
  *   in flight.
  * - `withdraw` ends an actor's holds in a set on every connection and its holds
  *   in flight there, keeping its watches: for a hold the actor chose
@@ -155,7 +155,7 @@ import {
 	Flight,
 	flight_handle_set,
 	flight_handle_take,
-	flight_handle_withdraw,
+	flight_handle_cancel,
 	type FlightEntry
 } from './hub_flight.ts';
 import { evict_target_key, evict_target_matches, type EvictTarget } from './hub_target.ts';
@@ -280,7 +280,7 @@ export interface PresenceWithdrawn {
 /**
  * A hold in flight, between `PresenceRegistry.reserve_holds` and
  * `PresenceRegistry.admit_holds`. The admit consumes it; a caller that never
- * reaches the admit calls `withdraw`, which removes it (in a `finally`, as the
+ * reaches the admit calls `cancel`, which removes it (in a `finally`, as the
  * Rust ticket's drop does).
  */
 export class PendingPresenceHold {
@@ -291,9 +291,9 @@ export class PendingPresenceHold {
 		this.set_id = set_id;
 	}
 
-	/** Withdraw the hold, if it is still in flight. */
-	withdraw(): void {
-		flight_handle_withdraw(this);
+	/** Cancel the hold, dropping its reservation, if it is still in flight. */
+	cancel(): void {
+		flight_handle_cancel(this);
 	}
 }
 
@@ -309,9 +309,9 @@ export class PendingPresenceWatch {
 		this.set_id = set_id;
 	}
 
-	/** Withdraw the watch, if it is still in flight. */
-	withdraw(): void {
-		flight_handle_withdraw(this);
+	/** Cancel the watch, dropping its reservation, if it is still in flight. */
+	cancel(): void {
+		flight_handle_cancel(this);
 	}
 }
 
@@ -584,7 +584,7 @@ export class PresenceRegistry {
 	 * @returns `true` when it ended or refused anything
 	 * @mutates this - removes the hold, marks the holds in flight
 	 */
-	leave(connection_id: Uuid, actor_id: Uuid, set_id: PresenceSetId): boolean {
+	release(connection_id: Uuid, actor_id: Uuid, set_id: PresenceSetId): boolean {
 		const conn = this.#by_connection.get(connection_id);
 		if (!conn) return false;
 		const held = conn.holds.has(hold_key(set_id, actor_id));

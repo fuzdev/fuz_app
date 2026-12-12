@@ -123,15 +123,21 @@ describe('the room inputs are strict', () => {
 });
 
 describe('the room specs', () => {
-	test('are actor-required, without side effects, and join and watch on the account class', () => {
+	test('are actor-required, without side effects, and join and watch session-only on the account class', () => {
 		assert.deepStrictEqual(
 			all_room_action_specs.map((spec) => spec.method),
 			['room_join', 'room_leave', 'room_send', 'room_state_set', 'room_watch', 'room_unwatch']
 		);
 		for (const spec of all_room_action_specs) {
-			assert.deepStrictEqual(spec.auth, { account: 'required', actor: 'required' }, spec.method);
-			assert.isFalse(spec.side_effects, spec.method);
 			const expected = spec.method === 'room_join' || spec.method === 'room_watch';
+			assert.deepStrictEqual(
+				spec.auth,
+				expected
+					? { account: 'required', actor: 'required', credential_types: ['session'] }
+					: { account: 'required', actor: 'required' },
+				spec.method
+			);
+			assert.isFalse(spec.side_effects, spec.method);
 			assert.strictEqual('rate_limit' in spec && spec.rate_limit === 'account', expected);
 		}
 	});

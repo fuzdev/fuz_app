@@ -14,10 +14,10 @@
  * refused outright. A closed connection refuses every entry it has in flight
  * (`Flight.release_connection`).
  *
- * A caller that never reaches the admit withdraws its handle
- * (`flight_handle_withdraw`, in a `finally` — the Rust ticket's drop), which
+ * A caller that never reaches the admit cancels its handle
+ * (`flight_handle_cancel`, in a `finally` — the Rust ticket's drop), which
  * removes the entry, so nothing is left behind. A handle taken by another
- * registry's admit is withdrawn there, which releases it at the registry that
+ * registry's admit is cancelled there, which releases it at the registry that
  * issued it.
  *
  * @module
@@ -245,7 +245,7 @@ export class Flight<K, T> {
 interface FlightHandle {
 	readonly issuer: object;
 	readonly ticket: number;
-	/** Forgets the entry in flight; `null` once withdrawn or handed to an admit. */
+	/** Forgets the entry in flight; `null` once cancelled or handed to an admit. */
 	forget: (() => void) | null;
 }
 
@@ -268,12 +268,12 @@ export const flight_handle_set = (
 };
 
 /**
- * Release `handle`'s entry in flight, once: a no-op once withdrawn or handed
+ * Release `handle`'s entry in flight, once: a no-op once cancelled or handed
  * to an admit.
  *
  * @internal
  */
-export const flight_handle_withdraw = (handle: object): void => {
+export const flight_handle_cancel = (handle: object): void => {
 	const entry = flight_handles.get(handle);
 	const forget = entry?.forget;
 	if (!entry || !forget) return;
@@ -284,7 +284,7 @@ export const flight_handle_withdraw = (handle: object): void => {
 /**
  * Take `handle`'s ticket for `issuer`'s admit, which removes the entry itself.
  *
- * @returns the ticket, or `null` when it is withdrawn, spent, or another
+ * @returns the ticket, or `null` when it is cancelled, spent, or another
  *   issuer's — released there, as a dropped Rust ticket would be
  * @internal
  */
@@ -292,7 +292,7 @@ export const flight_handle_take = (handle: object, issuer: object): number | nul
 	const entry = flight_handles.get(handle);
 	if (!entry) return null;
 	if (entry.issuer !== issuer) {
-		flight_handle_withdraw(handle);
+		flight_handle_cancel(handle);
 		return null;
 	}
 	if (!entry.forget) return null;

@@ -266,8 +266,8 @@ export interface BackendCapabilities {
 	 * answering the test ICE env (`test_room_ice.ts`, the twin of the stub's
 	 * `TEST_ROOM_ICE_*`) through `create_ice_join_extra`. Gates
 	 * `describe_rooms_ws_cross_tests`. A backend declaring it also mounts
-	 * `_testing_room_evict` and `_testing_room_gate` (over the authorizer's
-	 * gate), which the eviction and in-flight cases drive, and declares them in
+	 * `_testing_room_evict` and `_testing_gate` (over the authorizer's gate),
+	 * which the eviction and in-flight cases drive, and declares them in
 	 * `testing_backdoors`, as
 	 * `describe_spine_cross_suites` requires. Like `cell_gated_create`,
 	 * the authorizer is a test policy, so `true` only on the reference spine
@@ -287,8 +287,9 @@ export interface BackendCapabilities {
 	 * `gate:<name>:<rest>` id parks its batch on a `TestingGate`). Gates
 	 * `describe_presence_ws_cross_tests`. A backend declaring it also mounts
 	 * `_testing_presence_evict`, `_testing_presence_withdraw`,
-	 * `_testing_presence_publish`, and `_testing_presence_gate` (over the
-	 * authorizer's gate), which the eviction, withdrawal, publish, and
+	 * `_testing_presence_publish`, and `_testing_gate` (over the authorizer's
+	 * gate, the one the room authorizer parks on), which the eviction,
+	 * withdrawal, publish, and
 	 * in-flight cases drive, and declares them in
 	 * `testing_backdoors`, as `describe_spine_cross_suites` requires. As with
 	 * `rooms`, the authorizer is a test policy, so `true` only on the reference
@@ -378,8 +379,9 @@ export interface BackendCapabilities {
 	 * (`_testing_origin_check`), `ws_outbound_overflow`
 	 * (`_testing_flood_notifications`) — and requires `_testing_put_fact` of a
 	 * backend declaring `fact_serving`, `ROOM_TESTING_BACKDOOR_METHODS` of one
-	 * declaring `rooms`, and `PRESENCE_TESTING_BACKDOOR_METHODS` of one
-	 * declaring `presence`. `default_cross_process_setup` requires
+	 * declaring `rooms`, `PRESENCE_TESTING_BACKDOOR_METHODS` of one declaring
+	 * `presence`, and `TESTING_GATE_BACKDOOR_METHODS` of one declaring
+	 * either. `default_cross_process_setup` requires
 	 * `_testing_db_invariants`, its per-test invariant check, unless the setup
 	 * turns the check off (`exclude_db_invariants: {all: reason}`).
 	 *

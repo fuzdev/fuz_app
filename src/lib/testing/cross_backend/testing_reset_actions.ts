@@ -587,20 +587,21 @@ const run_testing_gate = async (
 };
 
 /**
- * `_testing_room_gate` — drive the gate the backend's test room authorizer
- * parks a `gate:<name>:<rest>` room on (`testing_gate.ts`): `wait` answers
- * `{parked}` once a join or watch is parked on `gate`, refusing `timeout`
- * (`ERROR_TESTING_GATE_WAIT_TIMEOUT`) past `TESTING_GATE_WAIT_TIMEOUT_MS`;
- * `release` releases every one parked on it now and answers `{released}`. So
- * the rooms suite lands an eviction, a leave, a move, or a close while a join
- * is in flight on both spines.
+ * `_testing_gate` — drive the gate the backend's test room and presence
+ * authorizers park a `gate:<name>:<rest>` room or set on (`testing_gate.ts`):
+ * `wait` answers `{parked}` once a join, watch, or hold batch is parked on
+ * `gate`, refusing `timeout` (`ERROR_TESTING_GATE_WAIT_TIMEOUT`) past
+ * `TESTING_GATE_WAIT_TIMEOUT_MS`; `release` releases every one parked on it
+ * now and answers `{released}`. So the rooms and presence suites land an
+ * eviction, a leave, a move, a withdrawal, or a close while a request is in
+ * flight on both spines.
  *
  * Without side effects: the gate is memory. `auth` gates on the daemon-token
  * credential, matching `_testing_reset`. The Rust mirror is
- * `fuz_testing::create_testing_room_action_specs`.
+ * `fuz_testing::create_testing_gate_action_spec`.
  */
-export const testing_room_gate_action_spec = {
-	method: '_testing_room_gate',
+export const testing_gate_action_spec = {
+	method: '_testing_gate',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: TESTING_ACTION_AUTH,
@@ -610,31 +611,40 @@ export const testing_room_gate_action_spec = {
 	async: true,
 	error_reasons: [ERROR_TESTING_GATE_WAIT_TIMEOUT],
 	description:
-		"Test-binary only — wait for, or release, the joins and watches the backend's test room " +
-		'authorizer parks on a gate.'
+		"Test-binary only — wait for, or release, the joins, watches, and hold batches the backend's " +
+		'test authorizers park on a gate.'
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * Build the room backdoors, `_testing_room_evict` and `_testing_room_gate`
+ * Build the gate backdoor, `_testing_gate` (`TESTING_GATE_BACKDOOR_METHODS`),
+ * over the one gate the backend's test room and presence authorizers
+ * (`create_test_room_authorize`, `create_test_presence_authorize`) park on.
+ * Not bundled by `create_testing_actions`: a backend without rooms or presence
+ * has nothing to park, so the full-mount layer (`build_full_spine_rpc_actions`)
+ * appends it once beside their backdoors, and releases the gate on its reset.
+ * The Rust mirror is `fuz_testing::create_testing_gate_action_spec`.
+ *
+ * @param gate - the gate the test authorizers park on
+ * @returns the gate backdoor's actions, in `TESTING_GATE_BACKDOOR_METHODS`' order
+ */
+export const create_testing_gate_actions = (gate: TestingGate): Array<RpcAction> => [
+	rpc_action(testing_gate_action_spec, (input) => run_testing_gate(gate, input))
+];
+
+/**
+ * Build the room backdoors, `_testing_room_evict`
  * (`ROOM_TESTING_BACKDOOR_METHODS`), over the registry the backend's room verbs
- * run on and the gate its test room authorizer parks on (see each spec's doc).
- * Not bundled by `create_testing_actions`: a backend without rooms has no
- * registry to drive, so the full-mount layer (`build_full_spine_rpc_actions`)
- * appends them beside its room verbs. The Rust mirror is
- * `fuz_testing::create_testing_room_action_specs`.
+ * run on. Not bundled by `create_testing_actions`: a backend without rooms has
+ * no registry to drive, so the full-mount layer (`build_full_spine_rpc_actions`)
+ * appends them beside its room verbs; `_testing_gate`
+ * (`create_testing_gate_actions`) lands an eviction while a join or watch is in
+ * flight. The Rust mirror is `fuz_testing::create_testing_room_action_specs`.
  *
  * @param registry - the backend's room registry
- * @param gate - the gate its test room authorizer (`create_test_room_authorize`) parks on
  * @returns the room backdoors' actions, in `ROOM_TESTING_BACKDOOR_METHODS`' order
  */
-export const create_testing_room_actions = (
-	registry: RoomRegistry,
-	gate: TestingGate
-): Array<RpcAction> => [
-	rpc_action(testing_room_evict_action_spec, ({ target, reason }) =>
-		registry.evict(target, reason)
-	),
-	rpc_action(testing_room_gate_action_spec, (input) => run_testing_gate(gate, input))
+export const create_testing_room_actions = (registry: RoomRegistry): Array<RpcAction> => [
+	rpc_action(testing_room_evict_action_spec, ({ target, reason }) => registry.evict(target, reason))
 ];
 
 /**
@@ -744,52 +754,20 @@ export const testing_presence_publish_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * `_testing_presence_gate` — drive the gate the backend's test presence
- * authorizer parks a batch naming a `gate:<name>:<rest>` set on
- * (`testing_gate.ts`), as `_testing_room_gate` drives the room one: `wait`
- * answers `{parked}` once a watch or hold batch is parked on `gate`, `release`
- * releases every one parked on it now and answers `{released}`. So the
- * presence suite lands an eviction, a withdrawal, or a close while a batch is
- * in flight on both spines.
- *
- * Without side effects: the gate is memory. `auth` gates on the daemon-token
- * credential, matching `_testing_reset`. The Rust mirror is
- * `fuz_testing::create_testing_presence_action_specs`.
- */
-export const testing_presence_gate_action_spec = {
-	method: '_testing_presence_gate',
-	kind: 'request_response',
-	initiator: 'frontend',
-	auth: TESTING_ACTION_AUTH,
-	side_effects: false,
-	input: TestingGateInput,
-	output: TestingGateOutput,
-	async: true,
-	error_reasons: [ERROR_TESTING_GATE_WAIT_TIMEOUT],
-	description:
-		"Test-binary only — wait for, or release, the watch and hold batches the backend's test " +
-		'presence authorizer parks on a gate.'
-} as const satisfies RequestResponseActionSpec;
-
-/**
  * Build the presence backdoors, `_testing_presence_evict`,
- * `_testing_presence_withdraw`, `_testing_presence_publish`, and
- * `_testing_presence_gate` (`PRESENCE_TESTING_BACKDOOR_METHODS`), over the
- * registry the backend's presence verbs run on and the gate its test presence
- * authorizer parks on (see each spec's doc). Not bundled by
+ * `_testing_presence_withdraw`, and `_testing_presence_publish`
+ * (`PRESENCE_TESTING_BACKDOOR_METHODS`), over the registry the backend's
+ * presence verbs run on (see each spec's doc). Not bundled by
  * `create_testing_actions`: a backend without presence has no registry to
  * drive, so the full-mount layer (`build_full_spine_rpc_actions`) appends them
- * beside its presence verbs. The Rust mirror is
+ * beside its presence verbs; `_testing_gate` (`create_testing_gate_actions`)
+ * lands one while a batch is in flight. The Rust mirror is
  * `fuz_testing::create_testing_presence_action_specs`.
  *
  * @param registry - the backend's presence registry
- * @param gate - the gate its test presence authorizer (`create_test_presence_authorize`) parks on
  * @returns the presence backdoors' actions, in `PRESENCE_TESTING_BACKDOOR_METHODS`' order
  */
-export const create_testing_presence_actions = (
-	registry: PresenceRegistry,
-	gate: TestingGate
-): Array<RpcAction> => [
+export const create_testing_presence_actions = (registry: PresenceRegistry): Array<RpcAction> => [
 	rpc_action(testing_presence_evict_action_spec, ({ target, reason }) =>
 		registry.evict(target, reason)
 	),
@@ -806,8 +784,7 @@ export const create_testing_presence_actions = (
 						TESTING_PRESENCE_PUBLISHED_METHOD,
 						params
 					)
-	})),
-	rpc_action(testing_presence_gate_action_spec, (input) => run_testing_gate(gate, input))
+	}))
 ];
 
 /**

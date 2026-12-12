@@ -15,15 +15,13 @@ import {
 	DEFAULT_ROOM_MAX_MEMBERS,
 	DEFAULT_ROOM_MAX_PAYLOAD_BYTES,
 	DEFAULT_ROOM_MAX_STATE_BYTES,
-	DEFAULT_ROOM_MAX_WATCHES_PER_CONNECTION,
-	type RoomOccupancy
+	DEFAULT_ROOM_MAX_WATCHES_PER_CONNECTION
 } from '#lib/actions/room_action_specs.ts';
 import {
 	ROOM_REJOIN_TOMBSTONE_TTL_MS,
 	ROOM_REJOIN_TOMBSTONES_PER_ACTOR,
 	RoomRegistry,
 	type RoomEvictTarget,
-	type PendingWatch,
 	type RoomJoined,
 	type RoomRegistryOptions,
 	type RoomResult,
@@ -292,122 +290,67 @@ describe('RoomRegistry watches', () => {
 		assert.strictEqual(h.rooms.evict({ kind: 'actor', actor_id: second }, 'removed').watches, 1);
 	});
 
-	/** Reserve `room_ids` as one batch on `client`, then admit each under `scope`. */
-	const watch_batch = (
-		h: Harness,
-		client: Client,
-		room_ids: Array<string>,
-		scope: string | null = null
-	): RoomResult<Array<RoomOccupancy | null>> => {
-		const reserved = h.rooms.reserve_watches(client.id, client.actor, room_ids);
-		if (!reserved.ok) return reserved;
-		return h.rooms.admit_watches(reserved.value.map((pending) => ({ pending, scope })));
-	};
-
 	/** Which of `room_ids` exist — watched, in a test with one watcher and no seats. */
 	const live_rooms = (h: Harness, room_ids: Array<string>): Array<string> =>
 		room_ids.filter((room_id) => h.rooms.occupancy(room_id) !== null);
 
-	test('a batch watch admits every room, in order', () => {
-		const h = new Harness();
-		const a = h.connect();
-		const { member_id } = unwrap(h.join(a, 'b'));
+	test('a watch at the bound refuses, and a room already watched counts nothing', () => {
+		const h = new Harness({ max_watches_per_connection: 2 });
 		const w = h.connect();
-		const watched = unwrap(watch_batch(h, w, ['a', 'b', 'c']));
-		assert.deepStrictEqual(
-			watched.map((o) => o?.room_id),
-			['a', 'b', 'c']
-		);
-		assert.strictEqual(watched[1]?.members[0]?.member_id, member_id);
-		assert.deepStrictEqual(live_rooms(h, ['a', 'c']), ['a', 'c']);
+		unwrap(h.watch(w, 'a'));
+		unwrap(h.watch(w, 'b'));
+		// the reserve refuses a watch that can't fit, before any read
+		assert.strictEqual(refusal(h.rooms.reserve_watch(w.id, w.actor, 'c')), 'watch_limit');
+		// a room already watched adds nothing, so it fits at the bound
+		unwrap(h.watch(w, 'a'));
+		assert.deepStrictEqual(live_rooms(h, ['a', 'b', 'c']), ['a', 'b']);
 	});
 
-	test('a batch past the bound admits none', () => {
-		const h = new Harness({ max_watches_per_connection: 3 });
+	test('an admit counts the watches admitted while it was in flight', () => {
+		const h = new Harness({ max_watches_per_connection: 1 });
 		const w = h.connect();
-		unwrap(h.watch(w, 'held'));
-		// the reserve refuses a batch that can't fit, before any read
-		assert.strictEqual(refusal(watch_batch(h, w, ['a', 'b', 'c'])), 'watch_limit');
-		assert.strictEqual(
-			refusal(watch_batch(h, w, ['a', 'b', 'c', 'd'])),
-			'watch_limit',
-			'more rooms than a connection may watch'
-		);
-		assert.strictEqual(
-			refusal(watch_batch(h, w, ['held', 'held', 'held', 'held'])),
-			'watch_limit',
-			'more entries than the bound, repeats included, though they add no room'
-		);
-		assert.deepStrictEqual(live_rooms(h, ['a', 'b', 'c', 'd']), []);
-		// a room already watched counts nothing, and a repeat counts once
-		assert.isTrue(unwrap(watch_batch(h, w, ['held', 'a', 'b'])).every((o) => o !== null));
-		assert.isTrue(h.rooms.unwatch(w.id, 'a'));
-		assert.isTrue(h.rooms.unwatch(w.id, 'b'));
-		const repeated = unwrap(watch_batch(h, w, ['c', 'c']));
-		assert.deepStrictEqual(
-			repeated.map((o) => o?.room_id),
-			['c', 'c']
-		);
-		assert.deepStrictEqual(live_rooms(h, ['a', 'b', 'c']), ['c']);
+		// two watches reserve side by side, each fitting alone
+		const first = unwrap(h.rooms.reserve_watch(w.id, w.actor, 'a'));
+		const second = unwrap(h.rooms.reserve_watch(w.id, w.actor, 'b'));
+		unwrap(h.rooms.admit_watch(first));
+		assert.strictEqual(refusal(h.rooms.admit_watch(second)), 'watch_limit');
+		assert.deepStrictEqual(live_rooms(h, ['a', 'b']), ['a'], 'the second admitted nothing');
 	});
 
-	test('a batch admit counts the watches admitted while it was in flight', () => {
-		const h = new Harness({ max_watches_per_connection: 3 });
-		const w = h.connect();
-		// two batches reserve side by side, each fitting alone
-		const first = unwrap(h.rooms.reserve_watches(w.id, w.actor, ['a', 'b']));
-		const second = unwrap(h.rooms.reserve_watches(w.id, w.actor, ['c', 'd']));
-		const admit = (pending: Array<PendingWatch>) =>
-			h.rooms.admit_watches(pending.map((p) => ({ pending: p, scope: null })));
-		assert.strictEqual(unwrap(admit(first)).length, 2);
-		assert.strictEqual(refusal(admit(second)), 'watch_limit');
-		assert.deepStrictEqual(
-			live_rooms(h, ['a', 'b', 'c', 'd']),
-			['a', 'b'],
-			'the second admitted none'
-		);
-	});
-
-	test('a batch leaves out a watch evicted in flight', () => {
+	test('a watch evicted in flight is refused', () => {
 		const h = new Harness();
 		const w = h.connect();
-		const pending = unwrap(h.rooms.reserve_watches(w.id, w.actor, ['a', 'b', 'c']));
+		const closed = unwrap(h.rooms.reserve_watch(w.id, w.actor, 'a'));
+		const marked = unwrap(h.rooms.reserve_watch(w.id, w.actor, 'b'));
+		const kept = unwrap(h.rooms.reserve_watch(w.id, w.actor, 'c'));
 		// one room closed, one scope evicted, while the authorizer read
 		h.rooms.evict({ kind: 'room', room_id: 'a' }, 'closed');
 		h.rooms.evict({ kind: 'scope', scope: 'gone' }, 'removed');
-		const scopes = ['kept', 'gone', 'kept'];
-		const watched = unwrap(
-			h.rooms.admit_watches(pending.map((p, i) => ({ pending: p, scope: scopes[i] })))
-		);
-		assert.deepStrictEqual(
-			watched.map((o) => o?.room_id ?? null),
-			[null, null, 'c']
-		);
+		assert.strictEqual(refusal(h.rooms.admit_watch(closed, 'kept')), 'revoked');
+		assert.strictEqual(refusal(h.rooms.admit_watch(marked, 'gone')), 'revoked');
+		unwrap(h.rooms.admit_watch(kept, 'kept'));
 		assert.deepStrictEqual(live_rooms(h, ['a', 'b', 'c']), ['c']);
 	});
 
-	test('a batch on a closed socket admits none', async () => {
+	test('a watch on a closed socket is refused', async () => {
 		const h = new Harness();
 		const w = h.connect();
-		const pending = unwrap(h.rooms.reserve_watches(w.id, w.actor, ['a', 'b']));
+		const pending = unwrap(h.rooms.reserve_watch(w.id, w.actor, 'a'));
 		await h.disconnect(w);
-		assert.strictEqual(
-			refusal(h.rooms.admit_watches(pending.map((p) => ({ pending: p })))),
-			'connection_closed'
-		);
-		assert.deepStrictEqual(live_rooms(h, ['a', 'b']), []);
-		assert.strictEqual(refusal(h.rooms.reserve_watches(w.id, w.actor, ['a'])), 'connection_closed');
+		assert.strictEqual(refusal(h.rooms.admit_watch(pending)), 'connection_closed');
+		assert.deepStrictEqual(live_rooms(h, ['a']), []);
+		assert.strictEqual(refusal(h.rooms.reserve_watch(w.id, w.actor, 'a')), 'connection_closed');
 	});
 
-	test('a withdrawn batch leaves nothing in flight', () => {
-		const h = new Harness({ max_watches_per_connection: 2 });
+	test('a cancelled watch leaves nothing in flight', () => {
+		const h = new Harness({ max_watches_per_connection: 1 });
 		const w = h.connect();
-		const pending = unwrap(h.rooms.reserve_watches(w.id, w.actor, ['a', 'b']));
-		for (const p of pending) p.withdraw();
-		assert.strictEqual(refusal(h.rooms.admit_watch(pending[0]!)), 'revoked');
-		assert.deepStrictEqual(live_rooms(h, ['a', 'b']), []);
-		// nothing held in flight blocks the next batch
-		assert.strictEqual(unwrap(watch_batch(h, w, ['c', 'd'])).length, 2);
+		const pending = unwrap(h.rooms.reserve_watch(w.id, w.actor, 'a'));
+		pending.cancel();
+		assert.strictEqual(refusal(h.rooms.admit_watch(pending)), 'revoked');
+		assert.deepStrictEqual(live_rooms(h, ['a']), []);
+		// nothing held in flight blocks the next watch
+		unwrap(h.watch(w, 'b'));
 	});
 });
 
@@ -875,26 +818,26 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		assert.strictEqual(refusal(h.rooms.admit_seat(pending)), 'join_superseded');
 	});
 
-	test('a withdrawn join leaves nothing, and admits nothing after', () => {
+	test('a cancelled join leaves nothing, and admits nothing after', () => {
 		const h = new Harness();
 		const a = h.connect();
 		const pending = unwrap(
 			h.rooms.reserve_seat({ connection_id: a.id, actor_id: a.actor, room_id: 'line' })
 		);
-		pending.withdraw();
-		pending.withdraw();
+		pending.cancel();
+		pending.cancel();
 		assert.strictEqual(refusal(h.rooms.admit_seat(pending)), 'revoked');
 		assert.deepStrictEqual(h.rooms.evict({ kind: 'actor', actor_id: a.actor }, 'removed'), {
 			seats: 0,
 			watches: 0,
 			pending: 0
 		});
-		// an admitted seat's withdraw is a no-op
+		// an admitted seat's cancel is a no-op
 		const admitted = unwrap(
 			h.rooms.reserve_seat({ connection_id: a.id, actor_id: a.actor, room_id: 'line' })
 		);
 		unwrap(h.rooms.admit_seat(admitted));
-		admitted.withdraw();
+		admitted.cancel();
 		assert.strictEqual(h.rooms.occupancy('line')?.members.length, 1);
 	});
 
