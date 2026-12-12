@@ -14,7 +14,7 @@ import { ConnectionRegistry } from '#lib/actions/connection_registry.ts';
 import { PresenceSetId, type PresenceSnapshot } from '#lib/actions/presence_action_specs.ts';
 import {
 	PresenceRegistry,
-	type PendingHold,
+	type PendingPresenceHold,
 	type PresenceHeld,
 	type PresenceRegistryOptions,
 	type PresenceResult
@@ -73,11 +73,18 @@ class Harness {
 		return { id, actor, fake, controller, read: 0 };
 	}
 
-	reserve(client: Client, set_ids: Array<string>, actor: Uuid = client.actor): Array<PendingHold> {
+	reserve(
+		client: Client,
+		set_ids: Array<string>,
+		actor: Uuid = client.actor
+	): Array<PendingPresenceHold> {
 		return unwrap(this.presence.reserve_holds(client.id, actor, set_ids));
 	}
 
-	admit(pending: Array<PendingHold>, verdict: HoldVerdict = {}): Array<PresenceHeld | null> {
+	admit(
+		pending: Array<PendingPresenceHold>,
+		verdict: HoldVerdict = {}
+	): Array<PresenceHeld | null> {
 		return unwrap(this.presence.admit_holds(pending.map((p) => ({ pending: p, ...verdict }))));
 	}
 

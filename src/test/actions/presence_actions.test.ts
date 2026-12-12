@@ -26,7 +26,7 @@ import {
 	create_presence_actions,
 	queue_presence_evict,
 	queue_presence_withdraw,
-	to_bounded_set_ids,
+	to_bounded_presence_set_ids,
 	to_presence_jsonrpc_error,
 	type PresenceAuthorize,
 	type PresenceAuthorizeInput,
@@ -80,11 +80,11 @@ describe('the presence specs', () => {
 	});
 });
 
-describe('to_bounded_set_ids and to_presence_jsonrpc_error', () => {
+describe('to_bounded_presence_set_ids and to_presence_jsonrpc_error', () => {
 	test('a batch is bounded with repeats, then deduplicated in order', () => {
-		assert.deepStrictEqual(to_bounded_set_ids(['b', 'a', 'b', 'c'], 4), ['b', 'a', 'c']);
+		assert.deepStrictEqual(to_bounded_presence_set_ids(['b', 'a', 'b', 'c'], 4), ['b', 'a', 'c']);
 		try {
-			to_bounded_set_ids(['a', 'a', 'a'], 2);
+			to_bounded_presence_set_ids(['a', 'a', 'a'], 2);
 			assert.fail('expected a refusal');
 		} catch (error) {
 			assert.instanceOf(error, ThrownJsonrpcError);

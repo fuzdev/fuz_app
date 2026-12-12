@@ -5,7 +5,9 @@
  * refused `rate_limited` is retried after its `retry_after` (bounded), a
  * close and reopen seen at once still counts as a new connection, and an
  * answer that lands after its connection closed is dropped, and a seat lost or
- * a watch ended before the answer that took it ends as that answer lands.
+ * a watch ended before the answer that took it ends as that answer lands,
+ * even one landing after its connection closed (a rejoined seat so lost
+ * heard as a refused rejoin).
  * Listeners hear
  * a rejoin as `seated` with `rejoined`, and a refused one as
  * `rejoin_refused`.
@@ -15,7 +17,11 @@
 
 import { describe, test, assert } from 'vitest';
 
-import { ERROR_ROOM_SEAT_MOVED, type RoomSeatLostReason } from '#lib/actions/room_action_specs.ts';
+import {
+	ERROR_ROOM_NOT_FOUND,
+	ERROR_ROOM_SEAT_MOVED,
+	type RoomSeatLostReason
+} from '#lib/actions/room_action_specs.ts';
 import {
 	ROOM_REJOIN_RATE_LIMITED_RETRIES_MAX,
 	RoomClient,
@@ -203,9 +209,45 @@ describe('a loss told before its answer', () => {
 		call.resolve(join_output(ROOM, me.member_id, 3, [me]));
 		const result = await joined;
 		assert.ok(!result.ok);
+		assert.strictEqual((result.error.data as { reason: string }).reason, ERROR_ROOM_NOT_FOUND);
+		assert.strictEqual(ctx.room.join_error, result.error);
 		assert.isFalse(ctx.room.want_seat);
 		assert.isNull(ctx.room.rejoin_of);
 		assert.deepEqual(ctx.room.ended, { reason: 'access_ended', moved_to: null });
+		assert.deepEqual(ctx.refused, [], 'a fresh join is answered by its join alone');
+		ctx.set_connection({});
+		ctx.client.sync_connection();
+		await settle();
+		assert.strictEqual(ctx.calls.length, 0, 'a seat the server ended is never rejoined');
+	});
+
+	test('a rejoined seat lost before an answer that lands after a disconnect is a refused rejoin', async () => {
+		const ctx = await setup();
+		ctx.set_connection(null);
+		ctx.client.sync_connection();
+		ctx.set_connection({});
+		ctx.client.sync_connection();
+		await settle();
+		const call = ctx.take('room_join');
+		assert.strictEqual(call.input.rejoin_of, ctx.me.member_id);
+		const again = member();
+		ctx.client.receive('room_seat_lost', {
+			room_id: ROOM,
+			member_id: again.member_id,
+			reason: 'moved',
+			moved_to: 'room_2'
+		});
+		ctx.set_connection(null);
+		ctx.client.sync_connection();
+		call.resolve(join_output(ROOM, again.member_id, 1, [again]));
+		await settle();
+		assert.isFalse(ctx.room.want_seat);
+		assert.isNull(ctx.room.rejoin_of);
+		assert.deepEqual(ctx.room.ended, { reason: 'moved', moved_to: 'room_2' });
+		assert.strictEqual(ctx.refused.length, 1, 'listeners hear the seat given up');
+		assert.strictEqual((ctx.refused[0]!.data as { reason: string }).reason, ERROR_ROOM_SEAT_MOVED);
+		assert.strictEqual(ctx.room.join_error, ctx.refused[0]);
+		assert.strictEqual(ctx.heard.at(-1), 'unseated disconnected', 'never heard as seated');
 		ctx.set_connection({});
 		ctx.client.sync_connection();
 		await settle();
@@ -244,6 +286,25 @@ describe('a loss told before its answer', () => {
 		assert.isFalse(ctx.room.want_watch);
 		assert.strictEqual(ctx.room.watch_ended, 'access_ended');
 		assert.deepEqual(ctx.room.members, []);
+		ctx.set_connection({});
+		ctx.client.sync_connection();
+		await settle();
+		assert.strictEqual(ctx.calls.length, 0, 'an ended watch is never taken again');
+	});
+
+	test('a watch ended before an answer that lands after a disconnect is not taken again', async () => {
+		const ctx = setup_unseated();
+		const watched = ctx.room.watch();
+		await settle();
+		const call = ctx.take('room_watch');
+		ctx.client.receive('room_watch_ended', { room_id: ROOM, reason: 'access_ended' });
+		ctx.set_connection(null);
+		ctx.client.sync_connection();
+		call.resolve(occupancy(ROOM, 2, [member()]));
+		await watched;
+		assert.isFalse(ctx.room.watching);
+		assert.isFalse(ctx.room.want_watch);
+		assert.strictEqual(ctx.room.watch_ended, 'access_ended');
 		ctx.set_connection({});
 		ctx.client.sync_connection();
 		await settle();

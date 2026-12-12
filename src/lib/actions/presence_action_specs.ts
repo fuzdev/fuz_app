@@ -90,7 +90,7 @@ export const ERROR_PRESENCE_SET_IDS_TOO_MANY = 'presence_set_ids_too_many' as co
  * `PresenceSetId::parse`.
  */
 export const PresenceSetId = meta(hub_key_schema(PRESENCE_SET_ID_MAX_LENGTH), {
-	description: 'A presence set key: 1 to 128 printable ASCII characters, no spaces.'
+	description: `A presence set key: 1 to ${PRESENCE_SET_ID_MAX_LENGTH} printable ASCII characters, no spaces.`
 });
 export type PresenceSetId = Infer<typeof PresenceSetId>;
 

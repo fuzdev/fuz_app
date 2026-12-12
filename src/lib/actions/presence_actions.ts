@@ -245,7 +245,7 @@ export const to_presence_jsonrpc_error = (error: PresenceError): ThrownJsonrpcEr
  * @throws ThrownJsonrpcError `invalid_params` with `presence_set_ids_too_many`
  *   past the bound
  */
-export const to_bounded_set_ids = (
+export const to_bounded_presence_set_ids = (
 	set_ids: ReadonlyArray<PresenceSetId>,
 	max: number
 ): Array<PresenceSetId> => {
@@ -307,7 +307,7 @@ export const create_presence_actions = (
 		rpc_action(
 			to_presence_admit_action_spec(presence_watch_action_spec, options),
 			async (input, ctx) => {
-				const set_ids = to_bounded_set_ids(input.set_ids, max);
+				const set_ids = to_bounded_presence_set_ids(input.set_ids, max);
 				const connection_id = require_connection(
 					ctx.connection_id,
 					presence_watch_action_spec.method
@@ -340,7 +340,7 @@ export const create_presence_actions = (
 			}
 		),
 		rpc_action(presence_unwatch_action_spec, (input, ctx) => {
-			const set_ids = to_bounded_set_ids(input.set_ids, max);
+			const set_ids = to_bounded_presence_set_ids(input.set_ids, max);
 			const connection_id = require_connection(
 				ctx.connection_id,
 				presence_unwatch_action_spec.method
@@ -350,7 +350,7 @@ export const create_presence_actions = (
 		rpc_action(
 			to_presence_admit_action_spec(presence_hold_action_spec, options),
 			async (input, ctx) => {
-				const set_ids = to_bounded_set_ids(input.set_ids, max);
+				const set_ids = to_bounded_presence_set_ids(input.set_ids, max);
 				const connection_id = require_connection(
 					ctx.connection_id,
 					presence_hold_action_spec.method
@@ -406,7 +406,7 @@ export const create_presence_actions = (
 			}
 		),
 		rpc_action(presence_release_action_spec, (input, ctx) => {
-			const set_ids = to_bounded_set_ids(input.set_ids, max);
+			const set_ids = to_bounded_presence_set_ids(input.set_ids, max);
 			const connection_id = require_connection(
 				ctx.connection_id,
 				presence_release_action_spec.method

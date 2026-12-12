@@ -702,7 +702,8 @@ one wire, held to it by the `presence_ws` cross suite.
   all or none against its per-connection bound (`hold_limit`,
   `watch_limit`); an entry an eviction reached in flight answers `null`. A
   repeat hold on the same connection answers held, its scope kept.
-  Refusals are a `PresenceResult`, not throws.
+  A batch's refusals are a `PresenceResult`; a caller's bug (a reserved
+  publish method, a verdict's bad `max_present`) throws.
 - **Departures** — `leave` (the connection's own hold), `withdraw(actor_id,
   set_id)` (a hold the actor chose, taken back; watches kept), `evict` by
   actor, actor in scope, actor in set, set, or scope (a scope matches each

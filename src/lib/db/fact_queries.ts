@@ -346,7 +346,8 @@ export interface OrphanFactsListResult {
  * @param older_than - filter to facts created, and last put by any holder,
  *   before this Date (or null to skip)
  * @param sample_limit - row cap for the returned `sample`
- * @throws Error when a reference names an invalid SQL identifier, before any query runs
+ * @throws Error when a reference names an invalid SQL identifier or one of
+ *   `FACT_STORE_TABLES`, before any query runs
  */
 export const query_orphan_facts_list = async (
 	deps: QueryDeps,
@@ -442,7 +443,8 @@ export const query_orphan_facts_list = async (
  * @param references - the app's typed references to facts, beside `cell.refs`
  * @param older_than - delete facts created, and last put by any holder, before this Date
  * @returns the deleted rows, in hash order
- * @throws Error when a reference names an invalid SQL identifier, before any query runs
+ * @throws Error when a reference names an invalid SQL identifier or one of
+ *   `FACT_STORE_TABLES`, before any query runs
  */
 export const query_orphan_facts_delete = async (
 	deps: QueryDeps,

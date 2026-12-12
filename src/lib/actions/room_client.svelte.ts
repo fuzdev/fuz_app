@@ -105,6 +105,7 @@ import {
 import { safe_parse_dropping_unknown_keys } from '../http/schema_helpers.ts';
 import {
 	ERROR_ROOM_JOIN_SUPERSEDED,
+	ERROR_ROOM_NOT_FOUND,
 	ERROR_ROOM_NOT_JOINED,
 	ERROR_ROOM_SEAT_MOVED,
 	RoomJoinOutput,
@@ -293,7 +294,9 @@ export interface RoomListener {
 	/** The seat ended. */
 	unseated?: (seat: RoomSeat, reason: RoomUnseatedReason) => void;
 	/**
-	 * The server refused to take back a seat lost to a disconnect, so the
+	 * The server refused to take back a seat lost to a disconnect, or had
+	 * ended the rejoined seat before its answer reached a connection that
+	 * has since closed (worded as the refusal a rejoin of it meets), so the
 	 * client gave it up: heard once the seat is unwanted and
 	 * `RoomState.join_error` holds `error`, and a refusal as `room_seat_moved`
 	 * has set `RoomState.ended` to `moved`. Heard only after `unseated` with
@@ -361,6 +364,18 @@ const join_superseded_error = (room_id: RoomId): JsonrpcErrorObject =>
 		reason: ERROR_ROOM_JOIN_SUPERSEDED
 	});
 
+/**
+ * The refusal a rejoin of a seat the server ended would have met: a moved
+ * seat's tombstone refuses it `room_seat_moved`, and an eviction's authorizer
+ * `room_not_found`.
+ */
+const seat_lost_error = (lost: RoomSeatLostParams): JsonrpcErrorObject =>
+	lost.reason === 'moved'
+		? jsonrpc_error_messages.conflict(`the seat in room ${lost.room_id} has moved`, {
+				reason: ERROR_ROOM_SEAT_MOVED
+			})
+		: jsonrpc_error_messages.not_found('room', { reason: ERROR_ROOM_NOT_FOUND });
+
 const error_data_field = (error: JsonrpcErrorObject, key: string): unknown =>
 	error.data !== null && typeof error.data === 'object'
 		? (error.data as Record<string, unknown>)[key]
@@ -426,7 +441,7 @@ export class RoomState {
 	/**
 	 * The last refusal of the seat: a join's, a rejoin's, or a state set's
 	 * while seated. `null` once a join or state set succeeds, and cleared by
-	 * the next `join` that takes a seat; a watch's answer never touches it.
+	 * the next `join` call that wants a seat; a watch's answer never touches it.
 	 */
 	join_error: JsonrpcErrorObject | null = $state.raw(null);
 	/**
@@ -976,10 +991,15 @@ export class RoomState {
 		if (this.#lost(connection)) {
 			if (result.ok && this.want_seat) {
 				if (lost?.member_id === result.value.member_id) {
-					// the server ended the seat before the connection closed: never rejoined
+					// the server ended the seat before the connection closed: never
+					// rejoined, and ended as the refusal a rejoin would have met
+					const rejoin_heard = this.#rejoin_heard;
+					const error = seat_lost_error(lost);
 					this.#unwant_seat();
 					this.ended = { reason: lost.reason, moved_to: lost.moved_to };
-					this.#resolve_join_waiters({ ok: false, error: join_superseded_error(room_id) });
+					this.join_error = error;
+					if (rejoin_heard) this.#emit('rejoin_refused', error);
+					this.#resolve_join_waiters({ ok: false, error });
 				} else {
 					// seated on a connection that has since closed: the next one rejoins it
 					this.rejoin_of = result.value.member_id;
@@ -1055,6 +1075,11 @@ export class RoomState {
 		}
 		const ended = this.#take_watch_ended_in_flight();
 		if (this.#lost(connection)) {
+			if (result.ok && ended !== null && this.want_watch) {
+				// the server ended the watch before the connection closed: never rewatched
+				this.want_watch = false;
+				this.watch_ended = ended;
+			}
 			if (this.#seq === null) this.#buffer = [];
 			return true;
 		}

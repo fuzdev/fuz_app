@@ -7,7 +7,9 @@
  * Migrates one namespace at a time onto a fresh database and holds each list
  * to the tables that namespace's migrations added, then holds each list, and
  * the two concatenated as the spine binary resets them, to children-first
- * order: no table is listed after a table holding a foreign key to it.
+ * order: no table is listed after a table holding a foreign key to it. Holds
+ * `FACT_STORE_TABLES`, the tables no fact reference column may name, to the
+ * fact namespace's too.
  *
  * @module
  */
@@ -20,6 +22,7 @@ import { query_public_columns } from '#lib/db/schema_ready.ts';
 import { AUTH_MIGRATION_NS } from '#lib/auth/migrations.ts';
 import { CELL_DROP_TABLES, CELL_MIGRATION_NS } from '#lib/db/cell_ddl.ts';
 import { FACT_DROP_TABLES, FACT_MIGRATION_NS } from '#lib/db/fact_ddl.ts';
+import { FACT_STORE_TABLES } from '#lib/db/fact_queries.ts';
 import { create_default_db_factory } from '#lib/testing/db.ts';
 
 const factory = create_default_db_factory(async (db) => {
@@ -101,6 +104,10 @@ describe.skipIf(factory.skip)('namespace drop lists', () => {
 
 	test('FACT_DROP_TABLES names exactly the tables the fact namespace creates', () => {
 		assert.deepEqual([...FACT_DROP_TABLES].sort(), fact_tables);
+	});
+
+	test('FACT_STORE_TABLES, which no fact reference column may name, are the fact namespace’s', () => {
+		assert.deepEqual([...FACT_STORE_TABLES].sort(), fact_tables);
 	});
 
 	test('each list, and the two concatenated, drop a referencing table first', async () => {

@@ -212,7 +212,7 @@ export interface PresenceRegistryLimits {
 
 /** A hold in flight to admit, with its verdict — one entry of `PresenceRegistry.admit_holds`. */
 export interface PresenceHoldAdmit {
-	readonly pending: PendingHold;
+	readonly pending: PendingPresenceHold;
 	/** The authority the hold is admitted under, for eviction. */
 	readonly scope?: RealtimeScope | null;
 	/**
@@ -281,7 +281,7 @@ export interface PresenceWithdrawn {
  * reaches the admit calls `withdraw`, which removes it (in a `finally`, as the
  * Rust ticket's drop does).
  */
-export class PendingHold {
+export class PendingPresenceHold {
 	/** The set the hold is for. */
 	readonly set_id: PresenceSetId;
 
@@ -297,7 +297,7 @@ export class PendingHold {
 
 /**
  * A watch in flight, between `PresenceRegistry.reserve_watches` and
- * `PresenceRegistry.admit_watches` — the watch half of `PendingHold`.
+ * `PresenceRegistry.admit_watches` — the watch half of `PendingPresenceHold`.
  */
 export class PendingPresenceWatch {
 	/** The set the watch is for. */
@@ -399,6 +399,9 @@ const to_evict_target = (target: PresenceEvictTarget): EvictTarget<PresenceSetId
 	}
 };
 
+/** Order two ids as the Rust twin's byte order does, whatever the locale. */
+const compare_ids = (a: Uuid, b: Uuid): number => (a < b ? -1 : a > b ? 1 : 0);
+
 const ok = <T>(value: T): PresenceResult<T> => ({ ok: true, value });
 const refuse = <T>(error: PresenceError): PresenceResult<T> => ({ ok: false, error });
 
@@ -494,7 +497,7 @@ export class PresenceRegistry {
 		connection_id: Uuid,
 		actor_id: Uuid,
 		set_ids: ReadonlyArray<PresenceSetId>
-	): PresenceResult<Array<PendingHold>> {
+	): PresenceResult<Array<PendingPresenceHold>> {
 		const conn = this.#connection_entry(connection_id);
 		if (!conn) return refuse('connection_closed');
 		const holds = conn.holds;
@@ -507,7 +510,7 @@ export class PresenceRegistry {
 		if (!fits) return refuse('hold_limit');
 		return ok(
 			set_ids.map((set_id) =>
-				this.#reserve('hold', connection_id, actor_id, new PendingHold(set_id))
+				this.#reserve('hold', connection_id, actor_id, new PendingPresenceHold(set_id))
 			)
 		);
 	}
@@ -868,7 +871,7 @@ export class PresenceRegistry {
 	}
 
 	/** Put a hold or watch in flight, and hand `pending` its ticket. */
-	#reserve<P extends PendingHold | PendingPresenceWatch>(
+	#reserve<P extends PendingPresenceHold | PendingPresenceWatch>(
 		kind: PendingKind,
 		connection_id: Uuid,
 		actor_id: Uuid,
@@ -921,16 +924,16 @@ export class PresenceRegistry {
 		return { set_id, joined };
 	}
 
-	/**
-	 * Record the watch `entry` asked for under `scope`, on a live connection the
-	 * caller checked, and answer the set's snapshot.
-	 */
 	/** The keys a connection watches, `null` once it closed (or never reserved here). */
 	#live_watches(connection_id: Uuid): ReadonlySet<PresenceSetId> | null {
 		const conn = this.#by_connection.get(connection_id);
 		return conn && !conn.signal.aborted ? conn.watches : null;
 	}
 
+	/**
+	 * Record the watch `entry` asked for under `scope`, on a live connection the
+	 * caller checked, and answer the set's snapshot.
+	 */
 	#watch(entry: Pending, scope: RealtimeScope | null): PresenceSnapshot {
 		const { connection_id, actor_id, key: set_id } = entry;
 		this.#by_connection.get(connection_id)?.watches.add(set_id);
@@ -992,7 +995,7 @@ export class PresenceRegistry {
 			// actor, so each removed hold is one of these
 			const lost = [...removed_holds].sort(
 				(a, b) =>
-					a.connection_id.localeCompare(b.connection_id) || a.actor_id.localeCompare(b.actor_id)
+					compare_ids(a.connection_id, b.connection_id) || compare_ids(a.actor_id, b.actor_id)
 			);
 			for (const { connection_id, actor_id } of lost) {
 				this.#fanout.send(new Set([connection_id]), presence_hold_lost_action_spec.method, {

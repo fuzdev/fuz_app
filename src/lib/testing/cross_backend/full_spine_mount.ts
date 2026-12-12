@@ -186,10 +186,10 @@ interface FullSpineActions {
  * its single endpoint: the declared `create_standard_rpc_actions` bundle plus
  * the off-surface families (`_testing_*` backdoors, cells, actor resolvers).
  *
- * Mirrors the previous inline assembly in `testing_spine_server.ts` exactly —
- * `session_cookie_name` is pinned to `SESSION_COOKIE_NAME` (the binary's cookie
- * config) and `roles` to `spine_roles` (carrying `cell_editor`), so the only
- * runtime-varying inputs are the daemon-token state and the room registry.
+ * `session_cookie_name` is pinned to `SESSION_COOKIE_NAME` (the binary's
+ * cookie config) and `roles` to `spine_roles` (carrying `cell_editor`), so the
+ * runtime-varying inputs are the daemon-token state, the room and presence
+ * registries, and the login limiter.
  *
  * @param deps - the backend `AppDeps` (stub deps suffice for method enumeration)
  * @param options - daemon-token state + optional room and presence registries

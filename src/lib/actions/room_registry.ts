@@ -28,7 +28,8 @@
  * this module holds the state, composed of the building blocks below.
  *
  * The registry is composed of the building blocks for a registry over the
- * connection registry: the work in flight (`actions/hub_flight.ts`), the
+ * connection registry: the work in flight (`actions/hub_flight.ts`), a
+ * batch's bound and its admissible entries (`actions/hub_batch.ts`), the
  * eviction target (`actions/hub_target.ts`), the disconnect waiter
  * (`actions/hub_waiter.ts`), the watchers (`actions/hub_watchers.ts`), and the
  * fan-out (`actions/hub_fanout.ts`). What is a room's alone lives here: the
@@ -1081,16 +1082,16 @@ export class RoomRegistry {
 		}
 	}
 
-	/**
-	 * Record the watch `entry` asked for under `scope`, on a live connection
-	 * the caller checked, and answer the room's occupancy.
-	 */
 	/** The keys a connection watches, `null` once it closed (or never reserved here). */
 	#live_watches(connection_id: Uuid): ReadonlySet<RoomId> | null {
 		const conn = this.#by_connection.get(connection_id);
 		return conn && !conn.signal.aborted ? conn.watches : null;
 	}
 
+	/**
+	 * Record the watch `entry` asked for under `scope`, on a live connection
+	 * the caller checked, and answer the room's occupancy.
+	 */
 	#watch(entry: Pending, scope: RealtimeScope | null): RoomOccupancy {
 		const { connection_id, actor_id, key: room_id } = entry;
 		this.#by_connection.get(connection_id)?.watches.add(room_id);

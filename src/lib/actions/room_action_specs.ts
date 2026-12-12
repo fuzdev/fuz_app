@@ -176,7 +176,7 @@ export const json_escaped_len = (text: string): number => {
  * one would differ. Twin of the Rust `RoomId::parse`.
  */
 export const RoomId = meta(hub_key_schema(ROOM_ID_MAX_LENGTH), {
-	description: 'A room key: 1 to 128 printable ASCII characters, no spaces.'
+	description: `A room key: 1 to ${ROOM_ID_MAX_LENGTH} printable ASCII characters, no spaces.`
 });
 export type RoomId = Infer<typeof RoomId>;
 

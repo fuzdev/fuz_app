@@ -259,8 +259,8 @@ DO NOTHING`), `_put_fact_refs`, `_get_fact` / `_get_fact_meta` / `_has_fact`
   orphan queries `query_orphan_facts_list` / `query_orphan_facts_delete` (a
   fact is orphan when no active `cell.refs` names it and no row of the
   caller's `FactReferenceColumn`s does — an app's typed references, each a
-  foreign key to `fact(hash)` with an index; an invalid identifier throws
-  before any SQL; the `older_than` cutoff keeps a fact
+  foreign key to `fact(hash)` with an index; an invalid identifier or a fact
+  store table (`FACT_STORE_TABLES`) throws before any SQL; the `older_than` cutoff keeps a fact
   whose `created_at` or any `fact_holder.created_at` is within the window, so
   a deduplicated re-upload survives any sweep whose window covers it). The
   sweep locks its candidates `FOR UPDATE SKIP LOCKED`, then the holders'
