@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/qzjbwbTS.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/6sp0h1_q.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.CHifCPCZ.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.aBxEOxFz.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.DvAaDcj3.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.Cw1Y4O0U.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/C2e8YK1Q.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BO6mWsIp.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Cs8us9i6.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/Wh4bA6U-.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.CSwC9xpL.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/R-bDWc1Y.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.DSW8ZlQh.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CxuY1yZB.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/D7P638yv.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -112,7 +112,7 @@ dispatcher resolves it to one of the caller's own actors. Declared once
 here, so <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->acting<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> appears in no column and declares nothing itself.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--> <code data-lang="ts" class="svelte-jqsy8a"><!--[-1--><!----><span class="token_special_keyword">import</span> <span class="token_punctuation">{</span><span class="token_constant">ACTING_ID_ACCESS</span><span class="token_punctuation">}</span> <span class="token_special_keyword">from</span> <span class="token_string">'@fuzdev/fuz_app/id_access.ts'</span><span class="token_punctuation">;</span><!----><!--]--></code><!----> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--><!----></article><!----></section><section><header><!----><h3 class="tome-section-header svelte-dz8ld7"><div class="flex:1"><!--[0--><div class="word-break:break-all">find_id_access_fields</div><!----><!--]--></div> <a aria-label="link to this section" class="hashlink  svelte-1aeep1w" href="#find_id_access_fields"><!--[-1-->#<!--]--></a> <span class="hashlink-scroll-target svelte-1aeep1w" id="find_id_access_fields" aria-hidden="true"></span><!----><!----></h3><!----></header><!----> <article><p class="row justify-content:space-between"><!--[0--><a class="module-link chip " href="/docs/api/id_access.ts"><!--[-1-->id_access.ts<!--]--></a><!--]--><!----> <!--[0--><a class="chip" href="https://github.com/fuzdev/fuz_app/blob/main/src/lib/id_access.ts#L231" target="_blank" rel="noopener">view source</a><!--]--></p>  <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[0--><code class="declaration-signature signature-block svelte-pitz0d" title="(input: AnySchema): IdAccessField[]"><!--[--><!--[1--><!----><strong class="signature-name svelte-pitz0d">find_id_access_fields<!----></strong><!----><!--]--><!--[-1-->(input: <!--]--><!--[2--><!--[-1--><code data-lang="ts" class="svelte-jqsy8a inline"><!--[-1--><!----><span class="token_capitalized_identifier token_class_name">AnySchema</span><!----><!--]--></code><!--]--><!--]--><!--[-1-->): <!--]--><!--[2--><!--[0--><!--[-1--><code class="type-json-view svelte-jzdoj9" title="IdAccessField[]"><!--[--><!--[1--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/id_access.ts#IdAccessField"><!--[-1-->IdAccessField<!--]--></a><!--]--><!--]--><!--]--><!--[0-->[]<!--]--><!--]--></code><!--]--><!--]--><!--]--><!--]--><!----></code><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[0--><!----><div class="mb_lg"><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Every id field of an action's input schema, one record per path, sorted by
 path in byte order.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->The walk descends object entries (resetting the declarations in scope),
 array items (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->[]<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->), record and <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->object_with_rest<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> values (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->{}<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->), every
-option of a union or variant (no discriminant in the path), and every
+option of a union or tagged union (no discriminant in the path), and every
 wrapper; a <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->pipe<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> is walked through its first schema with every step read.
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->unknown<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> and every other kind is a leaf. A top-level <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->acting<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> is skipped
 (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/id_access.ts#ACTING_ID_ACCESS"><!--[0--><!--[-1-->ACTING_ID_ACCESS<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->).<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->A leaf is an id when one of its layers or pipe steps is a <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->uuid<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, a <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->regex<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
@@ -139,16 +139,16 @@ It never enters the manifest; <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code>
 			
 			<script>
 				{
-					__sveltekit_1h06l33 = {
+					__sveltekit_r0a1ty = {
 						base: "",
-						version: "5483407b5ef2b07df01aa0df16d1373c3c1a6aff"
+						version: "52418c909e7eeb6ee92244ee3995683e7df9bd23"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.qFpG7AgQ.js").then(async (kit) => {
-						kit.init(__sveltekit_1h06l33);
-						const app = await import("/_app/immutable/entry/app.CHifCPCZ.js");
+						kit.init(__sveltekit_r0a1ty);
+						const app = await import("/_app/immutable/entry/app.DvAaDcj3.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],
