@@ -35,8 +35,8 @@ same-named `Infer` type export. New schemas keep the pair invariant.
 - `connection_registry.ts` — `ConnectionRegistry`; `ws_outbound_writer.ts` — one connection's outbound queue; `peer_request.ts` — server→client request correlation
 - `connection_closer.ts` — `ConnectionCloser`, `RealtimeCloser`, the revocation guard; `notification_sender.ts` — `NotificationSender`
 - `room_registry.ts`, `room_action_specs.ts`, `room_actions.ts`, `room_ice.ts`, `room_rpc.ts`, `room_client.svelte.ts` — rooms
-- `presence_registry.ts`, `presence_action_specs.ts`, `presence_actions.ts`, `presence_rpc.ts` — presence sets
-- `ws_request_rpc.ts` — what the room and presence RPC wrappers share: `WsRequestSocket`, `WsRpcResult`, `create_ws_rpc_call`, the notification handler map (no Svelte)
+- `presence_registry.ts`, `presence_action_specs.ts`, `presence_actions.ts`, `presence_rpc.ts`, `presence_client.svelte.ts` — presence sets
+- `ws_request_rpc.ts` — what the room and presence RPC wrappers and clients share: `WsRequestSocket`, `WsRpcResult`, `create_ws_rpc_call`, the notification handler map, and the refusal readers (`error_data_field`, `error_data_reason`, `rate_limited_wait_ms`) (no Svelte)
 - `realtime_scope.ts` — what the room and presence registries share about authority: `RealtimeScope`, `EvictReason`, `MAX_POISONED_SCOPES`
 - `admit_action_spec.ts` — `to_admit_action_spec` and `AdmitActionSpecsOptions`, the credential gate of the room and presence verbs that admit (a cookie session only unless widened)
 - `hub_flight.ts`, `hub_target.ts`, `hub_waiter.ts`, `hub_watchers.ts`, `hub_batch.ts`, `hub_key.ts`, `hub_fanout.ts`, `hub_flow.ts` — the internal building blocks the room and presence registries and their verbs compose (work in flight, eviction targets, the disconnect waiter, watchers, a batch's bound and its admissible entries, the key's bounds, the fan-out, the verbs' shared flow); each export is `@internal`, not stable API
@@ -761,6 +761,28 @@ one wire, held to it by the `presence_ws` cross suite.
   `connection` identity a client follows;
   `to_presence_notification_handlers` is the notifications' handler map, one
   per `PresenceNotificationMethod`.
+- **`PresenceClient`** (`actions/presence_client.svelte.ts`) — the frontend
+  side, `RoomClient`'s twin for sets: one per socket and actor, over a
+  `PresenceRpc`, with a reactive `PresenceSetState` per set (`members` as of
+  `seq`, `watching` and its `watching_since` token, `held`, and each verb's
+  want, denial, refusal, and end). One client per socket: the server keeps
+  one watch per connection and set, whatever the actor. Verbs record a want,
+  and one runner per client converges every set one request at a time, in
+  batches of at most `PRESENCE_SET_IDS_MAX`: owed unwatches and releases,
+  then holds, then watches. It follows the connection, watching and holding
+  again on a new one; buffers a set's events while its watch is in flight and
+  replays them past the snapshot's `seq`; backs off on a transient refusal
+  (`rate_limited`, waiting at least its `retry_after`, `internal_error`,
+  `service_unavailable`, `timeout`, `queue_overflow`); and marks a set the
+  server left out of an answer, or refused any other way, denied until the
+  next connection or the next call of that verb. A watch the server ended
+  (`presence_watch_ended`) is not taken again until the consumer calls
+  `watch`; a hold it ended (`presence_hold_lost`) stays wanted and is held
+  again on the next connection, where the server decides, or on the next
+  `hold`. `hears(set_id)` reads a set without making one, and `forget`
+  drops a set nothing is wanted of, live, in flight, or owed. Listeners hear
+  `watched`, `watch_ended`, and `hold_lost`. The `presence_ws` cross suite
+  drives it over a `SocketTab`.
 
 ## Protocol actions (`actions/protocol.ts`)
 

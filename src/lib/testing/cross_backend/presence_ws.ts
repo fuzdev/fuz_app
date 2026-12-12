@@ -49,7 +49,16 @@ import '../assert_dev_env.ts';
  * socket's events in a set are checked as
  * an exact list, and an absence only after a round trip on that socket, since
  * a connection's frames arrive in order; a closed socket's release is awaited
- * through an event it sends. Error messages are not compared — codes and
+ * through an event it sends.
+ *
+ * `PresenceClient` over a real socket (`create_presence_rpc` over a
+ * `SocketTab`, `socket_tab.ts`: notifications delivered through `receive` in
+ * arrival order, ahead of the answer that follows them, and
+ * `sync_connection` called by hand): a watch's snapshot, then who joins and
+ * leaves past its `seq`; an actor's two tabs present once, until the last
+ * releases; a withdrawn hold heard as `hold_lost`, not held again on its
+ * connection, and held again on the next, where the server decides; a
+ * reconnect watching and holding again, under a new `watching_since`. Error messages are not compared — codes and
  * `data.reason` are the contract. The presence verbs' action-manifest entries
  * (`transport: 'ws'`) are the manifest parity gate's.
  *
@@ -76,6 +85,8 @@ import {
 	all_presence_action_specs,
 	type PresenceSnapshot
 } from '../../actions/presence_action_specs.ts';
+import { PresenceClient, type PresenceSetState } from '../../actions/presence_client.svelte.ts';
+import { create_presence_rpc } from '../../actions/presence_rpc.ts';
 import { ERROR_CREDENTIAL_TYPE_REQUIRED } from '../../http/error_schemas.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
 import { create_admitted_ws_transport } from '../transports/ws_transport.ts';
@@ -92,6 +103,7 @@ import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
 import type { TestAccount } from '../test_app.ts';
 import { SPINE_RPC_PATH, TESTING_PRESENCE_PUBLISHED_METHOD } from './spine_surface_constants.ts';
+import { SocketTab } from './socket_tab.ts';
 import { open_session_ws, type WsEndpointTarget, type WsSessionAccount } from './ws_endpoint.ts';
 
 /** Bound on every wait a broken case could otherwise turn into a hang. */
@@ -1338,5 +1350,220 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 				await close_all(clients);
 			}
 		});
+	});
+
+	/**
+	 * A `PresenceClient` over a `SocketTab`, through `create_presence_rpc`: the
+	 * tab's socket is swapped by hand, and its notifications reach the client in
+	 * the order a browser socket's frames arrive (`testing/cross_backend/socket_tab.ts`).
+	 */
+	interface PresenceTab {
+		readonly tab: SocketTab;
+		readonly client: PresenceClient;
+	}
+
+	const create_presence_tab = (): PresenceTab => {
+		// the sink reads `client` only once the tab connects, after it is built
+		const tab = new SocketTab(
+			{
+				receive: (method, params) => client.receive(method, params),
+				sync_connection: () => client.sync_connection()
+			},
+			{ wait_ms: WAIT_MS, id_prefix: 'presence_client' }
+		);
+		const client = new PresenceClient(create_presence_rpc(tab));
+		return { tab, client };
+	};
+
+	/** The actor ids a set's state holds present, in order. */
+	const present = (state: PresenceSetState): Array<string> => state.members.map((m) => m.actor_id);
+
+	describe('PresenceClient over the socket (cross-process)', () => {
+		test_if(enabled, "a watch's snapshot, then who joins and leaves past its seq", async () => {
+			const fixture = await setup_test();
+			const [alice, bob] = [await fixture.create_account(), await fixture.create_account()];
+			const a = await open(alice);
+			const b = await open(bob);
+			const viewer = create_presence_tab();
+			const clients = [a, b];
+			try {
+				const set_id = set('open:');
+				await hold(a, [set_id]);
+				const ws = await open(await fixture.create_account());
+				clients.push(ws);
+				viewer.tab.connect(ws);
+				const state = viewer.client.set(set_id);
+				await state.watch();
+				assert.isTrue(state.watching);
+				assert.isNotNull(state.watching_since);
+				assert.strictEqual(state.seq, 1);
+				assert.deepStrictEqual(present(state), [alice.actor.id]);
+
+				await hold(b, [set_id]);
+				await viewer.tab.until(() => state.seq === 2, 'bob joining');
+				assert.deepStrictEqual(present(state), [alice.actor.id, bob.actor.id]);
+				await release(a, [set_id]);
+				await viewer.tab.until(() => state.seq === 3, 'alice leaving');
+				assert.deepStrictEqual(present(state), [bob.actor.id]);
+			} finally {
+				await viewer.client.dispose();
+				await close_all(clients);
+			}
+		});
+
+		test_if(enabled, "an actor's two tabs are present once, until the last releases", async () => {
+			const fixture = await setup_test();
+			const alice = await fixture.create_account();
+			const tab1 = create_presence_tab();
+			const tab2 = create_presence_tab();
+			const viewer = create_presence_tab();
+			const clients: Array<WsClient> = [];
+			try {
+				const set_id = set('open:');
+				for (const [presence, account] of [
+					[tab1, alice],
+					[tab2, alice],
+					[viewer, await fixture.create_account()]
+				] as const) {
+					const ws = await open(account);
+					clients.push(ws);
+					presence.tab.connect(ws);
+				}
+				const watched = viewer.client.set(set_id);
+				await watched.watch();
+				await tab1.client.set(set_id).hold();
+				await tab2.client.set(set_id).hold();
+				assert.isTrue(tab1.client.set(set_id).held);
+				assert.isTrue(tab2.client.set(set_id).held);
+				await viewer.tab.until(() => watched.seq === 1, 'alice joining');
+				assert.deepStrictEqual(present(watched), [alice.actor.id], 'one member for two tabs');
+
+				await tab1.client.set(set_id).release();
+				await flush([clients[2]!]);
+				viewer.tab.pump();
+				assert.strictEqual(watched.seq, 1, "a hold that isn't the last is silent");
+				assert.deepStrictEqual(present(watched), [alice.actor.id]);
+				await tab2.client.set(set_id).release();
+				await viewer.tab.until(() => watched.seq === 2, 'alice leaving');
+				assert.deepStrictEqual(present(watched), []);
+			} finally {
+				for (const presence of [tab1, tab2, viewer]) await presence.client.dispose();
+				await close_all(clients);
+			}
+		});
+
+		test_if(
+			enabled,
+			'a withdrawn hold is heard as lost, not held again on its connection, and held again on the next',
+			async () => {
+				const fixture = await setup_test();
+				const alice = await fixture.create_account();
+				const holder = create_presence_tab();
+				const watcher = await open(await fixture.create_account());
+				const clients = [watcher];
+				try {
+					const set_id = set('open:');
+					await watch(watcher, [set_id]);
+					const s1 = await open(alice);
+					clients.push(s1);
+					holder.tab.connect(s1);
+					const state = holder.client.set(set_id);
+					await state.hold();
+					assert.isTrue(state.held);
+					assert.deepStrictEqual(
+						await backdoor(fixture, '_testing_presence_withdraw', {
+							actor_id: alice.actor.id,
+							set_id
+						}),
+						{ holds: 1, pending: 0 }
+					);
+					await holder.tab.until(() => state.hold_lost !== null, 'the hold lost');
+					assert.strictEqual(state.hold_lost, 'withdrawn');
+					assert.isFalse(state.held);
+					assert.isTrue(state.want_hold, 'still wanted');
+
+					// the runner runs for another set: the lost hold isn't sent on this connection
+					await holder.client.set(set('open:')).watch();
+					await flush([s1, watcher]);
+					assert.isFalse(state.held);
+					assert.deepStrictEqual(events(watcher, set_id), [
+						joined_event(set_id, 1, alice.actor.id),
+						left_event(set_id, 2, alice.actor.id)
+					]);
+
+					// the next connection holds again, and the server, reading afresh, admits it
+					await holder.tab.drop();
+					const s2 = await open(alice);
+					clients.push(s2);
+					holder.tab.connect(s2);
+					await holder.tab.until(() => state.held, 'the hold again');
+					assert.isNull(state.hold_lost);
+					await heard(
+						watcher,
+						'presence_joined',
+						set_id,
+						(p: { set_id: string; seq: number }) => p.seq === 3
+					);
+					await flush([watcher]);
+					assert.deepStrictEqual(events(watcher, set_id), [
+						joined_event(set_id, 1, alice.actor.id),
+						left_event(set_id, 2, alice.actor.id),
+						joined_event(set_id, 3, alice.actor.id)
+					]);
+				} finally {
+					await holder.client.dispose();
+					await close_all(clients);
+				}
+			}
+		);
+
+		test_if(
+			enabled,
+			'a reconnect watches and holds again, under a new watching_since',
+			async () => {
+				const fixture = await setup_test();
+				const alice = await fixture.create_account();
+				const bob = await fixture.create_account();
+				const b = await open(bob);
+				const presence = create_presence_tab();
+				const clients = [b];
+				try {
+					const set_id = set('open:');
+					await hold(b, [set_id]);
+					await watch(b, [set_id]);
+					const s1 = await open(alice);
+					clients.push(s1);
+					presence.tab.connect(s1);
+					const state = presence.client.set(set_id);
+					await state.watch();
+					await state.hold();
+					await presence.tab.until(() => state.seq === 2, 'its own hold');
+					assert.deepStrictEqual(present(state), [bob.actor.id, alice.actor.id]);
+					const first = state.watching_since!;
+
+					await presence.tab.drop();
+					assert.isFalse(state.watching);
+					assert.isFalse(state.held);
+					assert.deepStrictEqual(present(state), []);
+					// the server released the hold with its socket
+					await heard(b, 'presence_left', set_id);
+
+					const s2 = await open(alice);
+					clients.push(s2);
+					presence.tab.connect(s2);
+					await presence.tab.until(
+						() => state.watching && state.held,
+						'the watch and the hold again'
+					);
+					assert.isAbove(state.watching_since!, first);
+					// held before it watched again, so the snapshot holds it present
+					assert.deepStrictEqual(present(state), [bob.actor.id, alice.actor.id]);
+					assert.strictEqual(state.seq, 4, 'its old hold left, its new one joined');
+				} finally {
+					await presence.client.dispose();
+					await close_all(clients);
+				}
+			}
+		);
 	});
 };

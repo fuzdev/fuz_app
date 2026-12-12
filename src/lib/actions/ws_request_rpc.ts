@@ -12,7 +12,11 @@ import { to_error_message } from '@fuzdev/fuz_util/error.ts';
 import type { Schema } from '@fuzdev/fuz_schema/schema.ts';
 
 import type { JsonrpcErrorObject, JsonrpcRequestId } from '../http/jsonrpc.ts';
-import { jsonrpc_error_messages, to_thrown_jsonrpc_error } from '../http/jsonrpc_errors.ts';
+import {
+	JSONRPC_ERROR_CODES,
+	jsonrpc_error_messages,
+	to_thrown_jsonrpc_error
+} from '../http/jsonrpc_errors.ts';
 import { safe_parse_dropping_unknown_keys } from '../http/schema_helpers.ts';
 
 /** A WebSocket-only verb's answer: its output, or the JSON-RPC error that refused it. */
@@ -112,4 +116,47 @@ export const to_ws_notification_handlers = <M extends string>(
 		handlers[method] = { receive: (event) => receive(method, event.data.input) };
 	}
 	return handlers;
+};
+
+/**
+ * A key of a refusal's `data`, when `data` is an object — how the clients read
+ * a refusal's `reason` and `retry_after`.
+ *
+ * @param error - the refusal
+ * @param key - the `data` key
+ * @returns its value, or `undefined`
+ */
+export const error_data_field = (error: JsonrpcErrorObject, key: string): unknown =>
+	error.data !== null && typeof error.data === 'object'
+		? (error.data as Record<string, unknown>)[key]
+		: undefined;
+
+/**
+ * A refusal's `data.reason`, the `ERROR_*` constant that names it.
+ *
+ * @param error - the refusal
+ * @returns the reason, or `undefined` when it names none
+ */
+export const error_data_reason = (error: JsonrpcErrorObject): unknown =>
+	error_data_field(error, 'reason');
+
+/** The wait before a `rate_limited` refusal's retry when it names no `retry_after`. */
+export const RATE_LIMITED_RETRY_AFTER_FALLBACK_SECONDS = 1;
+
+/**
+ * How long a `rate_limited` refusal asks the caller to wait: its
+ * `data.retry_after` (seconds) when that is a positive finite number, else
+ * `RATE_LIMITED_RETRY_AFTER_FALLBACK_SECONDS`.
+ *
+ * @param error - the refusal
+ * @returns the wait in milliseconds, or `null` for a refusal other than `rate_limited`
+ */
+export const rate_limited_wait_ms = (error: JsonrpcErrorObject): number | null => {
+	if (error.code !== JSONRPC_ERROR_CODES.rate_limited) return null;
+	const retry_after = error_data_field(error, 'retry_after');
+	const seconds =
+		typeof retry_after === 'number' && Number.isFinite(retry_after) && retry_after > 0
+			? retry_after
+			: RATE_LIMITED_RETRY_AFTER_FALLBACK_SECONDS;
+	return seconds * 1000;
 };

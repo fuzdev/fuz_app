@@ -96,9 +96,9 @@ import { SvelteMap } from 'svelte/reactivity';
 
 import type { Uuid } from '../primitive_schemas.ts';
 import type { JsonrpcErrorObject } from '../http/jsonrpc.ts';
-import { JSONRPC_ERROR_CODES, jsonrpc_error_messages } from '../http/jsonrpc_errors.ts';
+import { jsonrpc_error_messages } from '../http/jsonrpc_errors.ts';
 import { is_room_notification_method, type RoomRpc } from './room_rpc.ts';
-import type { WsRpcResult } from './ws_request_rpc.ts';
+import { error_data_reason, rate_limited_wait_ms, type WsRpcResult } from './ws_request_rpc.ts';
 import {
 	ERROR_ROOM_JOIN_SUPERSEDED,
 	ERROR_ROOM_NOT_FOUND,
@@ -226,9 +226,6 @@ export interface RoomClientOptions {
  */
 export const ROOM_REJOIN_RATE_LIMITED_RETRIES_MAX = 3;
 
-/** The wait before a rate-limited rejoin's retry when the refusal names none. */
-const REJOIN_RETRY_AFTER_FALLBACK_SECONDS = 1;
-
 /** A buffered or live member event. */
 type RoomEvent =
 	| { method: 'room_member_joined'; params: RoomMemberJoinedParams }
@@ -257,24 +254,6 @@ const seat_lost_error = (lost: RoomSeatLostParams): JsonrpcErrorObject =>
 				reason: ERROR_ROOM_SEAT_MOVED
 			})
 		: jsonrpc_error_messages.not_found('room', { reason: ERROR_ROOM_NOT_FOUND });
-
-const error_data_field = (error: JsonrpcErrorObject, key: string): unknown =>
-	error.data !== null && typeof error.data === 'object'
-		? (error.data as Record<string, unknown>)[key]
-		: undefined;
-
-const error_reason = (error: JsonrpcErrorObject): unknown => error_data_field(error, 'reason');
-
-/** A `rate_limited` refusal's wait in milliseconds, else `null`. */
-const rate_limited_wait_ms = (error: JsonrpcErrorObject): number | null => {
-	if (error.code !== JSONRPC_ERROR_CODES.rate_limited) return null;
-	const retry_after = error_data_field(error, 'retry_after');
-	const seconds =
-		typeof retry_after === 'number' && Number.isFinite(retry_after) && retry_after > 0
-			? retry_after
-			: REJOIN_RETRY_AFTER_FALLBACK_SECONDS;
-	return seconds * 1000;
-};
 
 /** What a `RoomState` needs of its `RoomClient`. */
 interface RoomHost {
@@ -907,7 +886,7 @@ export class RoomState {
 			const rejoin_heard = this.#rejoin_heard;
 			this.#unwant_seat();
 			this.join_error = result.error;
-			if (error_reason(result.error) === ERROR_ROOM_SEAT_MOVED) {
+			if (error_data_reason(result.error) === ERROR_ROOM_SEAT_MOVED) {
 				this.ended = { reason: 'moved', moved_to: null };
 			}
 			if (rejoin_heard) this.#emit('rejoin_refused', result.error);
