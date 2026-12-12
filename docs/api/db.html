@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/qzjbwbTS.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/6sp0h1_q.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.Bmu4bv2C.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.BLFsSk2S.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.CHifCPCZ.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.aBxEOxFz.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/C2e8YK1Q.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BO6mWsIp.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Cs8us9i6.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/DqQftaE5.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.CH8rLPTN.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/Wh4bA6U-.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.CSwC9xpL.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CxuY1yZB.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/D7P638yv.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -302,9 +302,12 @@ match their name — a re-upload heals the CAS. <!--]--><!--[3--><!--[0--><!--[-
 (no EXDEV).<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--></li><li><h3><!--[0--><a class="module-link chip " href="/docs/api/db/fact_holder_queries.ts"><!--[-1-->db/fact_holder_queries.ts<!--]--></a><!--]--><!----></h3> <!--[-1--><!--]--><!----> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Raw queries against <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fact_holder<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> — the possession record.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->A <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fact_holder<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> row says an actor has put a fact's bytes. <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/db/fact_store.ts#PgFactStore"><!--[0--><!--[-1-->PgFactStore<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->
 writes one on every put that names a holder (<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/db/fact_store.ts#HeldFactPutOptions.holder"><!--[0--><!--[-1-->HeldFactPutOptions.holder<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->),
 deduplicated puts included: identical bytes put again by a second actor
-make that actor a holder too. Cell ref admission
-(<!--]--><!--[3--><!--[0--><!--[--><!--[2--><!--[0--><a class="module-link chip " href="/docs/api/auth/cell_ref_admission.ts"><!--[0--><!--[-1-->auth/cell_ref_admission.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->) reads it back — a write may introduce a fact
-ref only for a fact the acting actor holds.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Same discipline as <!--]--><!--[3--><!--[0--><!--[--><!--[2--><!--[0--><a class="module-link chip " href="/docs/api/db/fact_queries.ts"><!--[0--><!--[-1-->db/fact_queries.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->: <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->deps: QueryDeps<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> first (the caller
+make that actor a holder too. A write that introduces a reference to a fact
+reads it back through <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/db/fact_holder_queries.ts#query_fact_holder_unheld"><!--[0--><!--[-1-->query_fact_holder_unheld<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> — a write may introduce a
+reference only to a fact the acting actor holds — after taking the fact's
+lock (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/db/fact_queries.ts#query_fact_lock_key_share"><!--[0--><!--[-1-->query_fact_lock_key_share<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->): cell ref admission
+(<!--]--><!--[3--><!--[0--><!--[--><!--[2--><!--[0--><a class="module-link chip " href="/docs/api/auth/cell_ref_admission.ts"><!--[0--><!--[-1-->auth/cell_ref_admission.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->) for cell refs, and an app's own typed
+references the same way.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Same discipline as <!--]--><!--[3--><!--[0--><!--[--><!--[2--><!--[0--><a class="module-link chip " href="/docs/api/db/fact_queries.ts"><!--[0--><!--[-1-->db/fact_queries.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->: <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->deps: QueryDeps<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> first (the caller
 owns the transaction), no audit side effects, idempotent writes.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--></li><li><h3><!--[0--><a class="module-link chip " href="/docs/api/db/fact_queries.ts"><!--[-1-->db/fact_queries.ts<!--]--></a><!--]--><!----></h3> <!--[-1--><!--]--><!----> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Raw queries against the <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fact<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> and <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fact_ref<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> tables.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Convention: <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->deps: QueryDeps<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> first, no audit side effects, mutations are
 idempotent (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->ON CONFLICT DO NOTHING<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->) so the same hash can be written by
 two callers without the second observing an error.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Higher-level lifecycle (verify-on-read, embedded-vs-referenced selection)
@@ -488,16 +491,16 @@ renders <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->DIVERGED<!--
 			
 			<script>
 				{
-					__sveltekit_nqal51 = {
+					__sveltekit_1h06l33 = {
 						base: "",
-						version: "3a1fa6a34f42130e7fdfe2d257ebeb844eb0baf9"
+						version: "5483407b5ef2b07df01aa0df16d1373c3c1a6aff"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.qFpG7AgQ.js").then(async (kit) => {
-						kit.init(__sveltekit_nqal51);
-						const app = await import("/_app/immutable/entry/app.Bmu4bv2C.js");
+						kit.init(__sveltekit_1h06l33);
+						const app = await import("/_app/immutable/entry/app.CHifCPCZ.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],

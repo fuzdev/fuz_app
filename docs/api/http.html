@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/qzjbwbTS.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/6sp0h1_q.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.Bmu4bv2C.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.BLFsSk2S.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.CHifCPCZ.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.aBxEOxFz.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/C2e8YK1Q.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BO6mWsIp.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Cs8us9i6.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/DqQftaE5.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.CH8rLPTN.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/Wh4bA6U-.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.CSwC9xpL.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CxuY1yZB.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/D7P638yv.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -358,7 +358,9 @@ state that never committed. Both dispatch sites enforce this by wrapping
 their handler in <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/http/pending_effects.ts#dispatch_with_post_commit_rollback"><!--[0--><!--[-1-->dispatch_with_post_commit_rollback<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> (see its TSDoc below
 for the full two-sided contract and the Rust-twin parity note). Effects run
 iff the transaction committed; revocations — a revocation's connection
-closes (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/actions/connection_closer.ts#queue_connection_close"><!--[0--><!--[-1-->queue_connection_close<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->), a room eviction (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/actions/room_actions.ts#queue_room_evict"><!--[0--><!--[-1-->queue_room_evict<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->) —
+closes (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/actions/connection_closer.ts#queue_connection_close"><!--[0--><!--[-1-->queue_connection_close<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->), a room eviction (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/actions/room_actions.ts#queue_room_evict"><!--[0--><!--[-1-->queue_room_evict<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->),
+a presence eviction or withdrawal (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/actions/presence_actions.ts#queue_presence_evict"><!--[0--><!--[-1-->queue_presence_evict<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->,
+<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/actions/presence_actions.ts#queue_presence_withdraw"><!--[0--><!--[-1-->queue_presence_withdraw<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->) —
 also run when the commit step itself fails (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/db/db.ts#TransactionCommitError"><!--[0--><!--[-1-->TransactionCommitError<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->),
 since that commit may have landed. The eager
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->pending_effects<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> queue is the deliberate opposite: its pool writes run
@@ -498,16 +500,16 @@ error map (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declara
 			
 			<script>
 				{
-					__sveltekit_nqal51 = {
+					__sveltekit_1h06l33 = {
 						base: "",
-						version: "3a1fa6a34f42130e7fdfe2d257ebeb844eb0baf9"
+						version: "5483407b5ef2b07df01aa0df16d1373c3c1a6aff"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.qFpG7AgQ.js").then(async (kit) => {
-						kit.init(__sveltekit_nqal51);
-						const app = await import("/_app/immutable/entry/app.Bmu4bv2C.js");
+						kit.init(__sveltekit_1h06l33);
+						const app = await import("/_app/immutable/entry/app.CHifCPCZ.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],
