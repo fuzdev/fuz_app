@@ -481,15 +481,21 @@ export interface RoomActionSpecsOptions {
  *
  * @param spec - the spec to gate
  * @param options - the credential types
- * @returns `spec` itself when `null` or empty, else a copy with its
+ * @returns `spec` itself when `null`, else a copy with its
  *   `auth.credential_types` set
+ * @throws Error when `options.admit_credential_types` is empty: an empty
+ *   allowlist would admit any credential, so it's refused as the Rust
+ *   `CredentialGate::Only` refuses an empty one
  */
 export const to_room_admit_action_spec = <T extends RequestResponseActionSpec>(
 	spec: T,
 	options: RoomActionSpecsOptions
 ): T => {
 	const credential_types = options.admit_credential_types;
-	if (!credential_types?.length) return spec;
+	if (credential_types === null) return spec;
+	if (credential_types.length === 0) {
+		throw new Error('admit_credential_types is empty: name the types, or null for any credential');
+	}
 	return { ...spec, auth: { ...spec.auth, credential_types } };
 };
 

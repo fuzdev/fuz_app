@@ -210,7 +210,7 @@ import {
 } from './hub_flight.ts';
 import { evict_target_key, evict_target_matches, type EvictTarget } from './hub_target.ts';
 import { arm_waiter } from './hub_waiter.ts';
-import { admissible, batch_fits, BatchBudget } from './hub_batch.ts';
+import { admissible_watches, batch_fits } from './hub_batch.ts';
 import { tell_watches_ended, Watchers } from './hub_watchers.ts';
 
 /**
@@ -945,26 +945,14 @@ export class RoomRegistry {
 			return entry ? { entry, verdict: scope ?? null } : null;
 		});
 
-		// the watches still admissible, and each connection's added rooms
-		const budget: BatchBudget<RoomId> = new BatchBudget();
-		const admitted = admissible(
+		const admitted = admissible_watches(
 			entries,
 			(scope) => scope,
 			(kind) => kind.type === 'watch',
-			(entry) => {
-				const conn = this.#by_connection.get(entry.connection_id);
-				if (!conn || conn.signal.aborted) return false;
-				budget.add(entry.connection_id, conn.watches.has(entry.key), entry.key);
-				return true;
-			}
+			(connection_id) => this.#live_watches(connection_id),
+			this.options.max_watches_per_connection
 		);
 		if (!admitted.ok) return refuse(admitted.error);
-		const watching = (connection_id: Uuid): number =>
-			this.#by_connection.get(connection_id)?.watches.size ?? 0;
-		if (!budget.fits(this.options.max_watches_per_connection, watching)) {
-			return refuse('watch_limit');
-		}
-
 		return ok(admitted.value.map((item) => (item ? this.#watch(item.entry, item.verdict) : null)));
 	}
 
@@ -1097,6 +1085,12 @@ export class RoomRegistry {
 	 * Record the watch `entry` asked for under `scope`, on a live connection
 	 * the caller checked, and answer the room's occupancy.
 	 */
+	/** The keys a connection watches, `null` once it closed (or never reserved here). */
+	#live_watches(connection_id: Uuid): ReadonlySet<RoomId> | null {
+		const conn = this.#by_connection.get(connection_id);
+		return conn && !conn.signal.aborted ? conn.watches : null;
+	}
+
 	#watch(entry: Pending, scope: RealtimeScope | null): RoomOccupancy {
 		const { connection_id, actor_id, key: room_id } = entry;
 		this.#by_connection.get(connection_id)?.watches.add(room_id);

@@ -125,3 +125,38 @@ export const admissible = <K, T, A>(
 	}
 	return { ok: true, value: admitted };
 };
+
+/**
+ * A batch of watches' admit, after its entries are taken out of flight: the
+ * entries `admissible` keeps, each connection's watches counted against
+ * `max` (`BatchBudget`), the room and presence registries' one rule.
+ * `watches_of` answers the keys a connection watches, `null` once it closed.
+ *
+ * @returns the admissible watches at their places, or `connection_closed`
+ *   when a watch's connection closed, or `watch_limit` when a connection's
+ *   watches and those the batch adds would pass `max` — nothing is admitted
+ *   then
+ * @internal
+ */
+export const admissible_watches = <K, T, A>(
+	entries: ReadonlyArray<BatchEntry<K, T, A> | null>,
+	scope_of: (verdict: A) => RealtimeScope | null,
+	is_watch: (kind: T) => boolean,
+	watches_of: (connection_id: Uuid) => ReadonlySet<K> | null,
+	max: number
+):
+	| { ok: true; value: Array<BatchEntry<K, T, A> | null> }
+	| { ok: false; error: 'connection_closed' | 'watch_limit' } => {
+	const budget: BatchBudget<K> = new BatchBudget();
+	const admitted = admissible(entries, scope_of, is_watch, (entry) => {
+		const watches = watches_of(entry.connection_id);
+		if (!watches) return false;
+		budget.add(entry.connection_id, watches.has(entry.key), entry.key);
+		return true;
+	});
+	if (!admitted.ok) return admitted;
+	if (!budget.fits(max, (connection_id) => watches_of(connection_id)?.size ?? 0)) {
+		return { ok: false, error: 'watch_limit' };
+	}
+	return admitted;
+};

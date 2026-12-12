@@ -659,22 +659,23 @@ describe('admit_credential_types', () => {
 		}
 	});
 
-	test('null or empty, every verb is the declared spec', () => {
-		const each: Array<RoomActionsOptions> = [
-			{ admit_credential_types: null },
-			{ admit_credential_types: [] }
-		];
-		for (const options of each) {
-			assert.deepStrictEqual(
-				build(options).map((a) => a.spec),
-				[...all_room_action_specs]
-			);
-			assert.deepStrictEqual(to_room_action_specs(options), [...all_room_action_specs]);
-		}
+	test('null, every verb is the declared spec', () => {
+		const options: RoomActionsOptions = { admit_credential_types: null };
+		assert.deepStrictEqual(
+			build(options).map((a) => a.spec),
+			[...all_room_action_specs]
+		);
+		assert.deepStrictEqual(to_room_action_specs(options), [...all_room_action_specs]);
 		// the declared specs stay untouched
 		assert.isUndefined(
 			(all_room_action_specs[0].auth as { credential_types?: unknown }).credential_types
 		);
+	});
+
+	test('an empty list is refused, never read as any credential', () => {
+		const options: RoomActionsOptions = { admit_credential_types: [] };
+		assert.throws(() => build(options), /admit_credential_types is empty/);
+		assert.throws(() => to_room_action_specs(options), /admit_credential_types is empty/);
 	});
 });
 

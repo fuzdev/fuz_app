@@ -68,6 +68,11 @@ describe('the presence specs', () => {
 				spec.method
 			);
 		}
+		// an empty list is refused, never read as any credential
+		assert.throws(
+			() => to_presence_action_specs({ admit_credential_types: [] }),
+			/admit_credential_types is empty/
+		);
 		assert.deepStrictEqual(
 			presence_notification_action_specs.map((s) => s.method),
 			['presence_joined', 'presence_left', 'presence_watch_ended', 'presence_hold_lost']

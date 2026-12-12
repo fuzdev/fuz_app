@@ -147,7 +147,7 @@ import {
 	type PresenceWatchEndedReason
 } from './presence_action_specs.ts';
 import { MAX_POISONED_SCOPES, type EvictReason, type RealtimeScope } from './realtime_scope.ts';
-import { admissible, batch_fits, BatchBudget } from './hub_batch.ts';
+import { admissible, admissible_watches, batch_fits, BatchBudget } from './hub_batch.ts';
 import { Fanout, publish_frame } from './hub_fanout.ts';
 import {
 	Flight,
@@ -656,24 +656,14 @@ export class PresenceRegistry {
 			const entry = ticket === null ? null : this.#flight.take(ticket);
 			return entry ? { entry, verdict: scope ?? null } : null;
 		});
-		const budget: BatchBudget<PresenceSetId> = new BatchBudget();
-		const admitted = admissible(
+		const admitted = admissible_watches(
 			entries,
 			(scope) => scope,
 			(kind) => kind === 'watch',
-			(entry) => {
-				const conn = this.#by_connection.get(entry.connection_id);
-				if (!conn || conn.signal.aborted) return false;
-				budget.add(entry.connection_id, conn.watches.has(entry.key), entry.key);
-				return true;
-			}
+			(connection_id) => this.#live_watches(connection_id),
+			this.options.max_watches_per_connection
 		);
 		if (!admitted.ok) return refuse(admitted.error);
-		const watching = (connection_id: Uuid): number =>
-			this.#by_connection.get(connection_id)?.watches.size ?? 0;
-		if (!budget.fits(this.options.max_watches_per_connection, watching)) {
-			return refuse('watch_limit');
-		}
 		return ok(admitted.value.map((item) => (item ? this.#watch(item.entry, item.verdict) : null)));
 	}
 
@@ -935,6 +925,12 @@ export class PresenceRegistry {
 	 * Record the watch `entry` asked for under `scope`, on a live connection the
 	 * caller checked, and answer the set's snapshot.
 	 */
+	/** The keys a connection watches, `null` once it closed (or never reserved here). */
+	#live_watches(connection_id: Uuid): ReadonlySet<PresenceSetId> | null {
+		const conn = this.#by_connection.get(connection_id);
+		return conn && !conn.signal.aborted ? conn.watches : null;
+	}
+
 	#watch(entry: Pending, scope: RealtimeScope | null): PresenceSnapshot {
 		const { connection_id, actor_id, key: set_id } = entry;
 		this.#by_connection.get(connection_id)?.watches.add(set_id);
