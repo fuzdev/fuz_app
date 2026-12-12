@@ -16,7 +16,7 @@
  */
 
 import type { Uuid } from '../primitive_schemas.ts';
-import type { RealtimeScope } from './room_registry.ts';
+import type { RealtimeScope } from './realtime_scope.ts';
 
 /**
  * What an eviction removes, over a registry's key `K`.

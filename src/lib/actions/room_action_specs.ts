@@ -219,20 +219,6 @@ export type RoomSeatLostReason = Infer<typeof RoomSeatLostReason>;
 export const RoomWatchEndedReason = one_of(['removed', 'access_ended', 'room_closed']);
 export type RoomWatchEndedReason = Infer<typeof RoomWatchEndedReason>;
 
-/**
- * Why the consumer evicts (`RoomRegistry.evict`), which each removed seat
- * hears as its `RoomSeatLostReason` and each removed watch as its
- * `RoomWatchEndedReason`, and the room never: `removed` (the actor was
- * removed from the group the room belongs to, and with it from every room of
- * the group), `access_ended` (the actor keeps its place in the group but lost
- * access to this one room), `closed` (the room or presence set itself is
- * gone). Each side keeps its own wire word for `closed`: a room's seats and
- * watches hear `room_closed`, a presence set's holds and watches `closed`.
- * Twin of the Rust `EvictReason`.
- */
-export const EvictReason = one_of(['removed', 'access_ended', 'closed']);
-export type EvictReason = Infer<typeof EvictReason>;
-
 /** One member of a room, as members and watchers see it, by its id in the room (`member_id`). */
 export const RoomMember = object({
 	member_id: MemberId,

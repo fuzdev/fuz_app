@@ -22,7 +22,7 @@
  */
 
 import type { Uuid } from '../primitive_schemas.ts';
-import type { RealtimeScope } from './room_registry.ts';
+import type { RealtimeScope } from './realtime_scope.ts';
 import { flight_entry_poisoned_by, type FlightEntry } from './hub_flight.ts';
 
 /**

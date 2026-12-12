@@ -204,7 +204,8 @@ export const query_delete_fact = async (
  * and the recheck-and-delete of `query_orphan_facts_delete`. Identifiers can't
  * be bound as parameters, so `table` and `column` are interpolated; each query
  * throws before it runs any SQL when either fails `assert_valid_sql_identifier`
- * — never quoted, never guessed at.
+ * — never quoted, never guessed at — and when `table` is one of the fact
+ * store's own, `FACT_STORE_TABLES`.
  *
  * The contract a referencing table meets:
  *
@@ -240,6 +241,19 @@ export interface FactReferenceColumn {
 }
 
 /**
+ * The fact store's own tables, which a `FactReferenceColumn` never names: a
+ * reference to `fact` itself keeps every fact, and one to `fact_ref`,
+ * `fact_holder`, or `memo` keeps facts the store's own rules let go, so the
+ * sweep would silently delete nothing. Twin of the Rust `FACT_STORE_TABLES`.
+ */
+export const FACT_STORE_TABLES: ReadonlyArray<string> = Object.freeze([
+	'fact',
+	'fact_ref',
+	'fact_holder',
+	'memo'
+]);
+
+/**
  * Correlated `NOT EXISTS` over `cell` — no active (non-tombstone) cell's
  * `refs` array contains the fact's hash. Always the first clause of
  * `orphan_fact_not_referenced_sql`. Twin of the Rust
@@ -259,13 +273,18 @@ const ORPHAN_FACT_NOT_IN_LIVE_CELL = `NOT EXISTS (
  * keeps its own `older_than` filter, which pairs `fact.created_at` with
  * `ORPHAN_FACT_NOT_RECENTLY_HELD`. Twin of the Rust function of the same name.
  *
- * @throws Error when a reference names an invalid SQL identifier
+ * @throws Error when a reference names an invalid SQL identifier or one of
+ *   `FACT_STORE_TABLES`
  */
 const orphan_fact_not_referenced_sql = (references: ReadonlyArray<FactReferenceColumn>): string => {
 	let sql = ORPHAN_FACT_NOT_IN_LIVE_CELL;
 	for (const { table, column } of references) {
 		assert_valid_sql_identifier(table);
 		assert_valid_sql_identifier(column);
+		// unquoted, so the table folds to lowercase as it resolves
+		if (FACT_STORE_TABLES.includes(table.toLowerCase())) {
+			throw new Error(`A fact reference column can't name the fact store's own table: ${table}`);
+		}
 		sql += ` AND NOT EXISTS (SELECT 1 FROM ${table} r WHERE r.${column} = f.hash)`;
 	}
 	return sql;

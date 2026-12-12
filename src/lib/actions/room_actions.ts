@@ -117,7 +117,6 @@ import {
 	to_room_admit_action_spec,
 	type MemberId,
 	type RoomActionSpecsOptions,
-	type EvictReason,
 	type RoomId,
 	type RoomOccupancy
 } from './room_action_specs.ts';
@@ -126,9 +125,9 @@ import type {
 	RoomEvictTarget,
 	RoomRegistry,
 	RoomRegistryLimits,
-	RealtimeScope,
 	RoomWatchAdmit
 } from './room_registry.ts';
+import type { EvictReason, RealtimeScope } from './realtime_scope.ts';
 import { utf8_length } from './transports.ts';
 import { admit_in_place, request_cancelled, require_connection } from './hub_flow.ts';
 

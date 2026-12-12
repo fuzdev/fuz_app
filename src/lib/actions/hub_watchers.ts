@@ -12,7 +12,7 @@
  */
 
 import type { Uuid } from '../primitive_schemas.ts';
-import type { RealtimeScope } from './room_registry.ts';
+import type { RealtimeScope } from './realtime_scope.ts';
 import type { Fanout } from './hub_fanout.ts';
 import { evict_target_matches, type EvictTarget } from './hub_target.ts';
 

@@ -36,6 +36,7 @@ same-named `Infer` type export. New schemas keep the pair invariant.
 - `connection_closer.ts` — `ConnectionCloser`, `RealtimeCloser`, the revocation guard; `notification_sender.ts` — `NotificationSender`
 - `room_registry.ts`, `room_action_specs.ts`, `room_actions.ts`, `room_ice.ts`, `room_client.svelte.ts` — rooms
 - `presence_registry.ts`, `presence_action_specs.ts`, `presence_actions.ts` — presence sets
+- `realtime_scope.ts` — what the room and presence registries share about authority: `RealtimeScope`, `EvictReason`, `MAX_POISONED_SCOPES`
 - `hub_flight.ts`, `hub_target.ts`, `hub_waiter.ts`, `hub_watchers.ts`, `hub_batch.ts`, `hub_key.ts`, `hub_fanout.ts`, `hub_flow.ts` — the internal building blocks the room and presence registries and their verbs compose (work in flight, eviction targets, the disconnect waiter, watchers, a batch's bound and its admissible entries, the key's bounds, the fan-out, the verbs' shared flow); each export is `@internal`, not stable API
 - `protocol.ts`, `heartbeat.ts`, `cancel.ts`, `peer_ping.ts` — the protocol actions
 - `action_event_types.ts`, `action_event_data.ts`, `action_event_helpers.ts`, `action_event.ts`, `action_dispatcher.ts` — the event state machine

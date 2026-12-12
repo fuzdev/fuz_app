@@ -19,7 +19,6 @@ import {
 	type RoomOccupancy
 } from '#lib/actions/room_action_specs.ts';
 import {
-	MAX_POISONED_SCOPES,
 	ROOM_REJOIN_TOMBSTONE_TTL_MS,
 	ROOM_REJOIN_TOMBSTONES_PER_ACTOR,
 	RoomRegistry,
@@ -30,6 +29,7 @@ import {
 	type RoomResult,
 	type RoomSeatAdmit
 } from '#lib/actions/room_registry.ts';
+import { MAX_POISONED_SCOPES } from '#lib/actions/realtime_scope.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 import { create_fake_ws, type FakeWs } from '#lib/testing/ws_round_trip.ts';
 import { create_test_identity } from './connection_identity_helpers.ts';

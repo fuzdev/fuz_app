@@ -24,7 +24,7 @@
  */
 
 import type { Uuid } from '../primitive_schemas.ts';
-import type { RealtimeScope } from './room_registry.ts';
+import type { RealtimeScope } from './realtime_scope.ts';
 import type { EvictTarget } from './hub_target.ts';
 
 /**

@@ -183,7 +183,6 @@ import {
 	room_seat_lost_action_spec,
 	room_watch_ended_action_spec,
 	type MemberId,
-	type EvictReason,
 	type RoomId,
 	type RoomMember,
 	type RoomMemberJoinedParams,
@@ -197,6 +196,7 @@ import {
 	type RoomWatchEndedParams,
 	type RoomWatchEndedReason
 } from './room_action_specs.ts';
+import { MAX_POISONED_SCOPES, type EvictReason, type RealtimeScope } from './realtime_scope.ts';
 import { utf8_length } from './transports.ts';
 import { Fanout } from './hub_fanout.ts';
 import {
@@ -224,29 +224,10 @@ export const ROOM_REJOIN_TOMBSTONE_TTL_MS = 15 * 60 * 1000;
 export const ROOM_REJOIN_TOMBSTONES_PER_ACTOR = 8;
 
 /**
- * The most scope evictions one join or watch in flight records; past it the
- * join or watch is refused outright, whatever its verdict's scope.
- *
- * A client sees what any eviction of its request in flight answers: the join
- * or watch is refused as if the room were missing (`room_not_found` from the
- * verbs). It trips only when more distinct scopes than this are evicted during
- * one authorizer read. Both twins hold the same bound.
- */
-export const MAX_POISONED_SCOPES = 16;
-
-/**
  * The fewest actors the tombstone map holds before it sweeps expired entries;
  * it sweeps again at twice what a sweep leaves.
  */
 const TOMBSTONE_SWEEP_FLOOR = 64;
-
-/**
- * A consumer's tag for the authority a seat or watch was admitted under, from
- * the authorizer's verdict — e.g. the group whose membership let the actor in.
- * Eviction targets it: when that authority changes, the consumer evicts the
- * scope, or an actor within it.
- */
-export type RealtimeScope = string;
 
 /**
  * A room operation's refusal — the twin of the Rust `RoomError`:

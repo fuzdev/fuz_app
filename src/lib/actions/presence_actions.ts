@@ -94,8 +94,7 @@ import type {
 	PresenceRegistry,
 	PresenceWatchAdmit
 } from './presence_registry.ts';
-import type { EvictReason } from './room_action_specs.ts';
-import type { RealtimeScope } from './room_registry.ts';
+import type { EvictReason, RealtimeScope } from './realtime_scope.ts';
 import { admit_in_place, request_cancelled, require_connection } from './hub_flow.ts';
 
 /** Which access an authorizer decides: a watch (the set's audience) or a hold (presence in it). */

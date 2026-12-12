@@ -13,7 +13,6 @@ import { is } from '@fuzdev/fuz_schema/schema.ts';
 import {
 	JSON_ESCAPE_MAX_EXPANSION,
 	ROOM_ID_MAX_LENGTH,
-	EvictReason,
 	RoomId,
 	RoomJoinInput,
 	RoomSendInput,
@@ -27,6 +26,7 @@ import {
 	room_notification_action_specs,
 	room_notification_actions
 } from '#lib/actions/room_action_specs.ts';
+import { EvictReason } from '#lib/actions/realtime_scope.ts';
 import { utf8_length } from '#lib/actions/transports.ts';
 import { compile_action_registry } from '#lib/actions/compile_action_registry.ts';
 import { rpc_action } from '#lib/actions/action_types.ts';

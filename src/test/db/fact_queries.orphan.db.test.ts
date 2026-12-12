@@ -236,4 +236,29 @@ describe_db('orphan facts and reference columns', (get_db) => {
 		// refused before any SQL ran: the fact, an orphan, is still there
 		assert.ok(await store.has(kept));
 	});
+
+	test("a reference naming the fact store's own table is refused before any SQL", async () => {
+		const db = get_db();
+		const store = new PgFactStore({ deps: { db } });
+		const kept = await store.put(encode('kept'), { holder: null });
+		// the same cases as the Rust suite's
+		const own: Array<FactReferenceColumn> = [
+			{ table: 'fact', column: 'hash' },
+			{ table: 'FACT', column: 'hash' },
+			{ table: 'fact_ref', column: 'hash' },
+			{ table: 'fact_holder', column: 'hash' },
+			{ table: 'memo', column: 'hash' }
+		];
+		for (const reference of own) {
+			await assert_rejects(
+				() => query_orphan_facts_list({ db }, [reference], null, 20),
+				/the fact store's own table/
+			);
+			await assert_rejects(
+				() => query_orphan_facts_delete({ db }, [reference], FAR_FUTURE),
+				/the fact store's own table/
+			);
+		}
+		assert.ok(await store.has(kept));
+	});
 });

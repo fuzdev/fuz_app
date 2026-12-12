@@ -146,8 +146,7 @@ import {
 	type PresenceWatchEndedParams,
 	type PresenceWatchEndedReason
 } from './presence_action_specs.ts';
-import type { EvictReason } from './room_action_specs.ts';
-import { MAX_POISONED_SCOPES, type RealtimeScope } from './room_registry.ts';
+import { MAX_POISONED_SCOPES, type EvictReason, type RealtimeScope } from './realtime_scope.ts';
 import { admissible, batch_fits, BatchBudget } from './hub_batch.ts';
 import { Fanout, publish_frame } from './hub_fanout.ts';
 import {
@@ -162,9 +161,10 @@ import { arm_waiter } from './hub_waiter.ts';
 import { tell_watches_ended, Watchers } from './hub_watchers.ts';
 
 /**
- * The prefixes of the spine's own notifications on a socket: the presence
- * registry's (`presence_joined` and the rest) and the room registry's
- * (`room_member_joined` and the rest). `publish` refuses each in a consumer's
+ * The prefixes of the presence and room registries' notifications: the
+ * presence registry's (`presence_joined` and the rest) and the room registry's
+ * (`room_member_joined` and the rest). The spine's other notifications on a
+ * socket (`role_grant_offer_*`, say) aren't reserved. `publish` refuses each in a consumer's
  * method, so a published notification is never read as a presence or room
  * event. Twin of the Rust `PRESENCE_RESERVED_METHOD_PREFIXES`.
  */
