@@ -58,7 +58,10 @@ import { AuthAxisState, type RouteAuth } from '../../http/auth_shape.ts';
 import { RateLimitKey } from '../../rate_limiter.ts';
 import { id_access_column, IdAccessToken } from '../../id_access.ts';
 import { is_void_schema } from '../../http/schema_helpers.ts';
-import type { RequestResponseActionSpec } from '../../actions/action_spec.ts';
+import type { ActionSpecUnion, RequestResponseActionSpec } from '../../actions/action_spec.ts';
+import { is_protocol_action_method } from '../../actions/action_codegen.ts';
+import { all_room_action_specs } from '../../actions/room_action_specs.ts';
+import { all_presence_action_specs } from '../../actions/presence_action_specs.ts';
 
 /**
  * One method's normalized RPC metadata — the cross-impl-comparable unit.
@@ -182,3 +185,38 @@ export const build_action_manifest = (
 		...ws_only_specs.map((spec) => action_manifest_entry(spec, true))
 	].sort(compare_method)
 });
+
+/**
+ * The spine's WebSocket-only requests: the room verbs and the presence verbs.
+ * What `build_frontend_action_manifest` marks `transport: 'ws'` by default.
+ */
+export const SPINE_WS_ONLY_METHODS: ReadonlyArray<string> = Object.freeze(
+	[...all_room_action_specs, ...all_presence_action_specs].map((spec) => spec.method)
+);
+
+/**
+ * The manifest a frontend's specs declare: the requests the server answers
+ * (`request_response`, not backend-initiated, not a protocol action), each
+ * `ws_only_methods` one marked `transport: 'ws'`. The declared side of
+ * `assert_frontend_specs_registered`.
+ *
+ * @param specs - the specs a frontend registers, notifications and all
+ * @param ws_only_methods - the methods the server serves on its WebSocket
+ *   only; the spine's room and presence verbs by default
+ */
+export const build_frontend_action_manifest = (
+	specs: ReadonlyArray<ActionSpecUnion>,
+	ws_only_methods: ReadonlyArray<string> = SPINE_WS_ONLY_METHODS
+): ActionManifest => {
+	const ws_only = new Set(ws_only_methods);
+	const requests = specs.filter(
+		(spec): spec is RequestResponseActionSpec =>
+			spec.kind === 'request_response' &&
+			spec.initiator !== 'backend' &&
+			!is_protocol_action_method(spec.method)
+	);
+	return build_action_manifest(
+		requests.filter((spec) => !ws_only.has(spec.method)),
+		requests.filter((spec) => ws_only.has(spec.method))
+	);
+};

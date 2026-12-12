@@ -1136,7 +1136,10 @@ const socket = new FrontendWebsocketClient(to_same_origin_ws_url('/api/ws'));
 const { api, api_result } = create_frontend_rpc_client<FrontendActionsApi>({
 	specs: [...protocol_action_specs, ...all_specs],
 	ws: { client: socket },
-	lookup_action_handler // server-pushed notifications on the socket
+	// server-pushed notifications on the socket: the generated
+	// `FrontendActionHandlers`, read at each dispatch; several maps fold into
+	// one with `merge_frontend_action_handlers`
+	action_handlers
 });
 // in the browser, once the session exists:
 socket.connect();

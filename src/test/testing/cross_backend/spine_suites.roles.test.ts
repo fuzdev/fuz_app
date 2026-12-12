@@ -31,6 +31,8 @@ import type {
 	ReconstructedBootstrappedBackendHandle
 } from '#lib/testing/cross_backend/setup.ts';
 
+import { SURFACE_GATED_LIVE_RPC_ENDPOINTS } from './surface_gated_endpoints.ts';
+
 // the `UNEXCLUDABLE_SPINE_SUITES` register beside the suite under test — as
 // nothing, to keep the calls collection-free
 vi.mock('#lib/testing/cross_backend/capability_mounts.ts', async (import_original) => ({
@@ -87,6 +89,8 @@ const derive = (
 				id_access_overrides: {},
 				id_seeders: {},
 				id_seeding_skips: {},
+				rpc_endpoints: [],
+				live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS,
 				...options,
 				exclude: Object.fromEntries(
 					SUITE_NAMES.filter((n) => n !== name && !(n in UNEXCLUDABLE_SPINE_SUITES)).map((n) => [

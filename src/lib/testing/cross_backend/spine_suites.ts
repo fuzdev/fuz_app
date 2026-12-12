@@ -42,7 +42,12 @@ import '../assert_dev_env.ts';
  *   an undeclared gated skip, on a path whose test runs or that names no test,
  *   and on a flag no skip lacks, and a skip is never only a skipped line in the
  *   report. A declared flag the backend's capabilities hold `true` throws at
- *   collection. An `exclude` entry declares its suite's skip itself.
+ *   collection. An `exclude` entry declares its suite's skip itself. A skip
+ *   the suites read off what the backend already passed needs no declaration,
+ *   and one declared fails as stale or redundant: a resolver suite whose
+ *   method the mounted surface lacks (`SURFACE_GATED_SPINE_SUITES`), and the
+ *   scoped conferral cases and the stream's keep case when the conferral role
+ *   applies at the global scope only (`to_global_only_role_reason`).
  * - `rate_limit_exemptions` names the backend's own methods that have side
  *   effects or are callable without an account yet carry no rate class, each
  *   with its reason.
@@ -130,7 +135,11 @@ import {
 
 import { ROLE_KEEPER, ROLE_ADMIN, type RoleRegistry } from '../../auth/role_schema.ts';
 import type { AppSurfaceSpec } from '../../http/surface.ts';
-import { resolve_rpc_endpoints_for_setup, type RpcEndpointsSuiteOption } from '../rpc_helpers.ts';
+import {
+	resolve_rpc_endpoints_for_setup,
+	to_rpc_surface_specs,
+	type RpcEndpointsSuiteOption
+} from '../rpc_helpers.ts';
 import type { RpcSuccessFixtures } from '../rpc_round_trip.ts';
 import {
 	describe_account_lifecycle_cross_tests,
@@ -645,6 +654,11 @@ export interface SpineSuiteRoles {
 	 * `ROLE_ADMIN` serves a backend with only the builtin roles (the scoped
 	 * assign, scoped revoke and `actor_search` cases then skip, as a builtin is
 	 * global-only, and so does `sse_round_trip`'s keep case, `admin` being the stream's gate).
+	 * The scoped assign, the scope teardown, the scoped revoke, the `actor_search`
+	 * cases, and the keep
+	 * case skip by what the backend already passed — a builtin, or a role
+	 * `roles` holds with no applicable scope kind — so the suites declare
+	 * those skips themselves, and `expected_skips` naming one fails as stale.
 	 */
 	readonly conferral?: string;
 }
@@ -677,8 +691,10 @@ export interface SpineCrossSuitesOptions {
 	/**
 	 * Suites this backend doesn't run, each with a non-empty reason. Each shows
 	 * in the run as one skipped test carrying the reason. Not a suite in
-	 * `UNEXCLUDABLE_SPINE_SUITES`, nor one that already skips itself for an
-	 * undeclared backdoor.
+	 * `UNEXCLUDABLE_SPINE_SUITES`, nor one that already skips itself — for an
+	 * undeclared backdoor, or for the method it drives missing from the
+	 * mounted surface (`SURFACE_GATED_SPINE_SUITES`: `actor_lookup`,
+	 * `actor_search`, `self_service_role_set`).
 	 */
 	readonly exclude?: Readonly<Partial<Record<SuiteName, string>>>;
 	/**
@@ -959,6 +975,7 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 			setup_test: c.setup(),
 			rpc_path: c.config.rpc_path,
 			role: c.options.suite_roles?.conferral,
+			roles: c.options.roles,
 			scope_world:
 				c.actor_search_world &&
 				((fixture: TestFixture) =>
@@ -1298,7 +1315,8 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 			base_url: c.config.base_url,
 			ws_path: c.config.ws_path,
 			ws_required_roles: c.options.ws_required_roles,
-			scoped_role: c.options.suite_roles?.conferral
+			scoped_role: c.options.suite_roles?.conferral,
+			roles: c.options.roles
 		}),
 		describe: describe_role_grant_offer_notification_ws_tests,
 		transcript: TRANSCRIPT_WEBSOCKET,
@@ -1308,7 +1326,8 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 		derive: (c) => ({
 			setup_test: c.setup(),
 			rpc_path: c.config.rpc_path,
-			role: c.options.suite_roles?.conferral
+			role: c.options.suite_roles?.conferral,
+			roles: c.options.roles
 		}),
 		describe: describe_role_grant_participation_cross_tests,
 		transcript: 'http',
@@ -1652,10 +1671,47 @@ const to_backdoor_skips = (
 };
 
 /**
+ * The suites that drive one opt-in method, each with it: a backend whose
+ * mounted surface (`rpc_endpoints`, then `live_rpc_endpoints`) lacks the
+ * method has nothing for the suite to drive, so the suite skips itself.
+ */
+export const SURFACE_GATED_SPINE_SUITES: Readonly<Partial<Record<SuiteName, string>>> =
+	Object.freeze({
+		actor_lookup: 'actor_lookup',
+		actor_search: 'actor_search',
+		self_service_role: 'self_service_role_set'
+	});
+
+/**
+ * The suites in the run that skip themselves for a method the mounted surface
+ * lacks (`SURFACE_GATED_SPINE_SUITES`), each with its reason. The suite
+ * declares the skip itself, since the backend said it by its surface, so it
+ * is owed no declaration, and an `exclude`, override or `exclude_cases` entry
+ * naming it is refused as redundant.
+ */
+const to_surface_skips = (
+	options: SpineSuiteRegistrationOptions,
+	run: ReadonlySet<SuiteName>
+): Map<SuiteName, string> => {
+	const skips: Map<SuiteName, string> = new Map();
+	const gated = Object.entries(SURFACE_GATED_SPINE_SUITES).filter(([name]) =>
+		run.has(name as SuiteName)
+	);
+	if (gated.length === 0) return skips;
+	const mounted = new Set(to_mounted_rpc_specs(options).map((spec) => spec.method));
+	for (const [name, method] of gated) {
+		if (!mounted.has(method)) {
+			skips.set(name as SuiteName, `the mounted surface declares no \`${method}\``);
+		}
+	}
+	return skips;
+};
+
+/**
  * Refuse an exclude with an empty reason, an unknown suite name, a suite both
  * excluded and overridden, a backend missing a backdoor the suites share, an
  * exclude or override of a suite that skips itself for an undeclared
- * backdoor, any exclusion of an `UNEXCLUDABLE_SPINE_SUITES` suite, and an `exclude_cases` entry
+ * backdoor or for a method the mounted surface lacks, any exclusion of an `UNEXCLUDABLE_SPINE_SUITES` suite, and an `exclude_cases` entry
  * naming a suite the call doesn't run or carrying no reason — before anything
  * is registered.
  */
@@ -1664,8 +1720,11 @@ const validate_spine_cross_suites_options = (
 	declared: ReadonlyArray<string>,
 	backdoor_skips: ReadonlyMap<SuiteName, string>,
 	capabilities: BackendCapabilities,
-	run: ReadonlySet<SuiteName>
+	run: ReadonlySet<SuiteName>,
+	surface_skips: ReadonlyMap<SuiteName, string> = new Map()
 ): void => {
+	const self_skip = (name: SuiteName): string | undefined =>
+		backdoor_skips.get(name) ?? surface_skips.get(name);
 	// an entry for a suite the registration neither runs nor reads beside one it
 	// runs (`SIBLING_READS`) would be ignored silently; a case exclusion is read
 	// only by its own suite
@@ -1723,7 +1782,7 @@ const validate_spine_cross_suites_options = (
 		if (unexcludable !== undefined) {
 			throw new Error(`describe_spine_cross_suites: '${name}' can't be excluded — ${unexcludable}`);
 		}
-		const skip = backdoor_skips.get(name);
+		const skip = self_skip(name);
 		if (skip !== undefined) {
 			throw new Error(
 				`describe_spine_cross_suites: exclude '${name}' is redundant — the suite skips itself (${skip})`
@@ -1734,7 +1793,7 @@ const validate_spine_cross_suites_options = (
 		if (!is_suite_name(name)) {
 			throw new Error(`describe_spine_cross_suites: overrides names unknown suite '${name}'`);
 		}
-		const skip = backdoor_skips.get(name);
+		const skip = self_skip(name);
 		if (skip !== undefined) {
 			throw new Error(
 				`describe_spine_cross_suites: overrides names '${name}', which skips itself (${skip})`
@@ -1778,7 +1837,7 @@ const validate_spine_cross_suites_options = (
 					'and a case of it failing is a wrong declaration or a bug, not a case to skip'
 			);
 		}
-		const skip = backdoor_skips.get(name);
+		const skip = self_skip(name);
 		if (skip !== undefined) {
 			throw new Error(
 				`describe_spine_cross_suites: exclude_cases names '${name}', which skips itself (${skip})`
@@ -2237,7 +2296,15 @@ export const register_spine_suites = (
 	const config = to_cross_suite_options(handle);
 	const declared: ReadonlyArray<string> = config.capabilities.testing_backdoors;
 	const backdoor_skips = to_backdoor_skips(declared, run);
-	validate_spine_cross_suites_options(options, declared, backdoor_skips, config.capabilities, run);
+	const surface_skips = to_surface_skips(options, run);
+	validate_spine_cross_suites_options(
+		options,
+		declared,
+		backdoor_skips,
+		config.capabilities,
+		run,
+		surface_skips
+	);
 	const derived_setups: WeakSet<SetupTest> = new WeakSet();
 	const merged: Map<SuiteName, unknown> = new Map();
 	const context: SuiteContext = {
@@ -2280,6 +2347,11 @@ export const register_spine_suites = (
 			skipped.push([name, skip]);
 			continue;
 		}
+		const surface_skip = surface_skips.get(name);
+		if (surface_skip !== undefined) {
+			skipped.push([name, surface_skip]);
+			continue;
+		}
 		const start = collector.tasks.length;
 		run_suite(name, context);
 		ranges.push({ name, start, end: collector.tasks.length });
@@ -2310,9 +2382,10 @@ export const register_spine_suites = (
 		});
 	}
 	if (options.expected_skips !== undefined) {
-		// an exclude is its suite's declaration; a backdoor skip is owed one
+		// an exclude is its suite's declaration, and a surface skip the suite's
+		// own; a backdoor skip is owed one
 		const excluded = Object.fromEntries(
-			excluded_run.map(([name, reason]) => [
+			[...excluded_run, ...surface_skips].map(([name, reason]) => [
 				`${SPINE_SUITES_SKIPPED_TITLE} > ${name}: ${reason}`,
 				reason
 			])
@@ -2488,23 +2561,12 @@ const describe_id_access_census = (
  */
 const to_mounted_rpc_specs = (
 	options: SpineSuiteRegistrationOptions
-): Array<RequestResponseActionSpec> => {
-	const endpoints = [
-		...resolve_rpc_endpoints_for_setup(options.rpc_endpoints, options.session_cookie_name),
-		...(options.live_rpc_endpoints
-			? resolve_rpc_endpoints_for_setup(options.live_rpc_endpoints, options.session_cookie_name)
-			: [])
-	];
-	const seen: Set<string> = new Set();
-	return endpoints.flatMap((endpoint) =>
-		endpoint.actions.flatMap((action) => {
-			const { spec } = action;
-			if (spec.kind !== 'request_response' || seen.has(spec.method)) return [];
-			seen.add(spec.method);
-			return [spec];
-		})
+): Array<RequestResponseActionSpec> =>
+	to_rpc_surface_specs(
+		options.rpc_endpoints,
+		options.session_cookie_name,
+		options.live_rpc_endpoints
 	);
-};
 
 /**
  * The `actor_search` world a registration's id seeding gives the reach suite:

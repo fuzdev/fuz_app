@@ -82,7 +82,7 @@ import {
 	is_response_for,
 	type WsClient
 } from '../transports/ws_client.ts';
-import { ROLE_ADMIN, is_builtin_role } from '../../auth/role_schema.ts';
+import { ROLE_ADMIN, type RoleRegistry } from '../../auth/role_schema.ts';
 import {
 	WS_CLOSE_PERMISSION_REVOKED,
 	WS_CLOSE_PERMISSION_REVOKED_REASON
@@ -114,7 +114,11 @@ import {
 	SPINE_RPC_PATH,
 	SPINE_SCOPE_KIND
 } from './spine_surface_constants.ts';
-import { create_spine_space_scope, type CreateTestScope } from './test_scope.ts';
+import {
+	create_spine_space_scope,
+	to_global_only_role_reason,
+	type CreateTestScope
+} from './test_scope.ts';
 import { open_session_ws, type WsEndpointTarget, type WsSessionAccount } from './ws_endpoint.ts';
 
 /** The request id the bystander's barrier `heartbeat` goes out under. */
@@ -162,9 +166,16 @@ export interface RoleGrantOfferNotificationWsTestOptions extends WsEndpointTarge
 	/**
 	 * A scope kind `scoped_role` applies to, for the scoped-revoke case; `null`
 	 * skips that case. Default `SPINE_SCOPE_KIND` (the spine participant's), or
-	 * `null` for a builtin role, which is global-only.
+	 * `null` for a role that applies at the global scope only — a builtin, or
+	 * one `roles` holds with no applicable scope kind — whose skip the suite
+	 * declares itself (`to_global_only_role_reason`).
 	 */
 	readonly scope_kind?: string | null;
+	/**
+	 * The backend's role registry, which says whether `scoped_role` applies at
+	 * the global scope only.
+	 */
+	readonly roles?: RoleRegistry;
 	/**
 	 * Makes a live scope of `scope_kind` for the scoped-revoke case — the grant
 	 * verbs refuse a scope that doesn't exist. Default
@@ -188,11 +199,17 @@ export const describe_role_grant_offer_notification_ws_tests = (
 	const { setup_test, capabilities, ws_required_roles = [] } = options;
 	const revoke_closes_the_socket = ws_required_roles.includes(ROLE_ADMIN);
 	const scoped_role = options.scoped_role ?? SPINE_PARTICIPANT_ROLE;
+	// a global-only role skips the scoped case, a skip the suite declares
+	// itself, since the backend said it by its role and registry
+	const global_only_reason =
+		options.scope_kind === undefined
+			? to_global_only_role_reason(scoped_role, options.roles)
+			: null;
 	const scope_kind =
 		options.scope_kind === undefined
-			? is_builtin_role(scoped_role)
-				? null
-				: SPINE_SCOPE_KIND
+			? global_only_reason === null
+				? SPINE_SCOPE_KIND
+				: null
 			: options.scope_kind;
 	const create_scope = options.create_scope ?? create_spine_space_scope();
 
@@ -633,7 +650,8 @@ export const describe_role_grant_offer_notification_ws_tests = (
 				} finally {
 					await bystander_ws.close();
 				}
-			}
+			},
+			global_only_reason ?? undefined
 		);
 
 		test_if(

@@ -15,6 +15,7 @@ import { find_id_access_fields, type IdAccess, type IdAccessOverride } from '#li
 import { ActingActor, Uuid } from '#lib/primitive_schemas.ts';
 import {
 	assert_id_access_census,
+	assert_rpc_surface_id_access_census,
 	check_id_access_census,
 	DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES,
 	ID_ACCESS_CENSUS_SKIPPED_PREFIX,
@@ -95,6 +96,32 @@ describe('the spine', () => {
 			"delegated without an override: room_join.room_id — the mounting's predicate decides it, restate its concrete kind in an override",
 			"delegated without an override: room_watch.room_id — the mounting's predicate decides it, restate its concrete kind in an override"
 		]);
+	});
+
+	test('the surface census reads each method of the endpoints once, then the extra specs', () => {
+		const actions = [...all_standard_action_specs].map((spec) => ({
+			spec,
+			handler: () => undefined
+		}));
+		assert_rpc_surface_id_access_census({
+			rpc_endpoints: [{ path: '/api/rpc', actions }],
+			// a live mount repeating a declared method reads it once
+			live_rpc_endpoints: [{ path: '/api/rpc', actions: actions.slice(0, 1) }],
+			session_cookie_name: 'fuz_session',
+			exemptions: {},
+			overrides: DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES
+		});
+		assert.throws(
+			() =>
+				assert_rpc_surface_id_access_census({
+					rpc_endpoints: [{ path: '/api/rpc', actions }],
+					session_cookie_name: 'fuz_session',
+					extra_specs: all_room_action_specs,
+					exemptions: {},
+					overrides: DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES
+				}),
+			/delegated without an override: room_join\.room_id/
+		);
 	});
 
 	test('the default offer overrides fit the standard bundle, which mounts no room verbs', () => {

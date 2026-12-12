@@ -13,6 +13,7 @@ import { describe, test, assert, vi, afterEach } from 'vitest';
 
 import {
 	AccountSessionsState,
+	create_account_sessions_rpc_adapter,
 	type AccountSessionsRpc
 } from '#lib/ui/account_sessions_state.svelte.ts';
 import type { SessionId } from '#lib/auth/account_schema.ts';
@@ -138,5 +139,33 @@ describe('AccountSessionsState.submit_revoke_all', () => {
 		const state = new AccountSessionsState({ get_rpc: () => rpc });
 		await state.submit_revoke_all();
 		assert.strictEqual((rpc.revoke_all as ReturnType<typeof vi.fn>).mock.calls.length, 1);
+	});
+});
+
+describe('create_account_sessions_rpc_adapter', () => {
+	test('each method calls its action through the api, passing the params on', async () => {
+		const calls: Array<[string, unknown]> = [];
+		const adapter = create_account_sessions_rpc_adapter({
+			account_session_list: async () => {
+				calls.push(['account_session_list', undefined]);
+				return { sessions: [] };
+			},
+			account_session_revoke: async (input) => {
+				calls.push(['account_session_revoke', input]);
+				return { ok: true, revoked: true };
+			},
+			account_session_revoke_all: async () => {
+				calls.push(['account_session_revoke_all', undefined]);
+				return { ok: true, count: 0 };
+			}
+		});
+		await adapter.list();
+		await adapter.revoke({ session_id: session_id('s1') });
+		await adapter.revoke_all();
+		assert.deepEqual(calls, [
+			['account_session_list', undefined],
+			['account_session_revoke', { session_id: 's1' }],
+			['account_session_revoke_all', undefined]
+		]);
 	});
 });

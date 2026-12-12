@@ -3,10 +3,12 @@
  *
  * Bundles the `ActionRegistry + ActionEventEnvironment + Transports +
  * ActionDispatcher + create_rpc_client + create_throwing_api` boilerplate every
- * consumer repeats. `lookup_action_handler` defaults to `() => undefined`
- * (HTTP-only frontends rarely need handlers); pass `options.lookup_action_handler`
- * to wire WS-pushed `remote_notification` dispatch or a `receive_error` /
- * `local_call` hook.
+ * consumer repeats. Handlers default to none (HTTP-only frontends rarely
+ * need them); pass `options.action_handlers` — a handler map by method then
+ * phase, the generated `FrontendActionHandlers` — or, for a resolver of
+ * your own, `options.lookup_action_handler`, to wire WS-pushed
+ * `remote_notification` dispatch or a `receive_error` / `local_call` hook.
+ * `merge_frontend_action_handlers` folds several maps into one.
  *
  * Transports: always a `FrontendHttpTransport` on `path` — a read
  * (`side_effects: false`) goes as a `GET` unless its input carries a
@@ -68,7 +70,109 @@ import {
 } from './rpc_client.ts';
 import type { ActionEvent } from './action_event.ts';
 import type { ActionEventEnvironment } from './action_event_types.ts';
-import type { ActionSpecUnion } from './action_spec.ts';
+import type { ActionEventPhase, ActionSpecUnion } from './action_spec.ts';
+
+/** One handler, as the dispatcher calls it. */
+type PhaseHandler = (event: any) => any;
+
+/** A handler map read loosely, by method then phase. */
+type LooseActionHandlers = Readonly<
+	Record<string, Partial<Record<ActionEventPhase, PhaseHandler>> | undefined>
+>;
+
+/**
+ * The handler `handlers` holds for `method` and `phase`, read at each call,
+ * so a handler added to the map later is found.
+ *
+ * @param handlers - a handler map by method then phase, the generated `FrontendActionHandlers`
+ * @param method - the action's method
+ * @param phase - the phase dispatching
+ * @returns the handler, or `undefined`
+ */
+export const lookup_frontend_action_handler = (
+	handlers: object,
+	method: string,
+	phase: ActionEventPhase
+): PhaseHandler | undefined => (handlers as LooseActionHandlers)[method]?.[phase];
+
+/**
+ * A handler map by method then phase, checked against itself — what a
+ * generated `FrontendActionHandlers` interface satisfies, and a value that
+ * isn't such a map doesn't.
+ */
+export type ActionHandlerMap<T> = {
+	readonly [K in keyof T]?: Partial<Record<ActionEventPhase, (event: never) => unknown>>;
+};
+
+/**
+ * The phases whose handler's result the dispatcher reads: the output of a
+ * `request_response` handler (`receive_request`, `receive_response`) and of a
+ * `local_call` (`execute`), which a sync `local_call` also needs at once.
+ * Several handlers' results can't be combined into one, so
+ * `merge_frontend_action_handlers` refuses to merge two at one of these.
+ */
+const RESULT_READ_PHASES: ReadonlySet<ActionEventPhase> = new Set([
+	'receive_request',
+	'receive_response',
+	'execute'
+]);
+
+/**
+ * Merge handler maps, for the notification-style phases: where several
+ * handle the same method and phase, each runs, in the order given, even when
+ * one before it throws, and the first failure surfaces once all have run —
+ * so two views of one notification both hear it. The merged handler is async
+ * and answers nothing.
+ *
+ * @param handler_maps - the maps to merge, each by method then phase (the generated `FrontendActionHandlers`)
+ * @returns one map with every handler
+ * @throws Error - when two handlers share a method and a phase whose result
+ *   the dispatcher reads (`receive_request`, `receive_response`, `execute`):
+ *   their results can't be combined
+ */
+export const merge_frontend_action_handlers = <T extends ActionHandlerMap<T>>(
+	...handler_maps: Array<T>
+): T => {
+	const merged: Record<string, Partial<Record<ActionEventPhase, Array<PhaseHandler>>>> = {};
+	for (const handlers of handler_maps) {
+		for (const [method, phases] of Object.entries(handlers as LooseActionHandlers)) {
+			const target = (merged[method] ??= {});
+			for (const [phase, handler] of Object.entries(phases ?? {})) {
+				if (handler) (target[phase as ActionEventPhase] ??= []).push(handler);
+			}
+		}
+	}
+	const result: Record<string, Partial<Record<ActionEventPhase, PhaseHandler>>> = {};
+	for (const [method, phases] of Object.entries(merged)) {
+		const entry: Partial<Record<ActionEventPhase, PhaseHandler>> = {};
+		for (const [phase, list] of Object.entries(phases) as Array<
+			[ActionEventPhase, Array<PhaseHandler>]
+		>) {
+			if (list.length > 1 && RESULT_READ_PHASES.has(phase)) {
+				throw new Error(
+					`merge_frontend_action_handlers: ${list.length} handlers for ${method} '${phase}', ` +
+						"whose result the dispatcher reads — their results can't be combined, so give the phase one handler"
+				);
+			}
+			entry[phase] =
+				list.length === 1
+					? list[0]
+					: async (event: unknown) => {
+							let failure: { error: unknown } | null = null;
+							for (const handler of list) {
+								try {
+									await handler(event);
+								} catch (error) {
+									failure ??= { error };
+								}
+							}
+							if (failure) throw failure.error;
+						};
+		}
+		result[method] = entry;
+	}
+	return result as T;
+};
 
 /** Options for `create_frontend_rpc_client`. */
 export interface CreateFrontendRpcClientOptions<TApi extends object = object> {
@@ -142,7 +246,14 @@ export interface CreateFrontendRpcClientOptions<TApi extends object = object> {
 	 */
 	on_action_event?: (event: ActionEvent<keyof TApi & string>) => void;
 	/**
-	 * Optional handler resolver. Wired onto `environment.lookup_action_handler`
+	 * Handlers by method then phase — the generated `FrontendActionHandlers` —
+	 * read at each dispatch (`lookup_frontend_action_handler`), so a handler
+	 * added to the map later is found. Exclusive with `lookup_action_handler`.
+	 */
+	action_handlers?: object;
+	/**
+	 * Optional handler resolver, for a frontend that resolves handlers its own
+	 * way; a plain map is `action_handlers`. Wired onto `environment.lookup_action_handler`
 	 * — the registry the dispatcher uses to find handlers for inbound
 	 * messages and lifecycle phases. Defaults to `() => undefined`, which
 	 * is fine for HTTP-only frontends that never receive a server-pushed
@@ -214,7 +325,12 @@ export interface FrontendRpcClient<TApi> {
 export const create_frontend_rpc_client = <TApi extends object>(
 	options: CreateFrontendRpcClientOptions<TApi>
 ): FrontendRpcClient<TApi> => {
-	const { ws } = options;
+	const { ws, action_handlers } = options;
+	if (action_handlers && options.lookup_action_handler) {
+		throw new Error(
+			'create_frontend_rpc_client: `action_handlers` and `lookup_action_handler` both resolve handlers — pass one'
+		);
+	}
 	if (
 		options.transports &&
 		(ws || options.http_headers !== undefined || options.max_get_url_length !== undefined)
@@ -227,7 +343,11 @@ export const create_frontend_rpc_client = <TApi extends object>(
 	const environment: ActionEventEnvironment = {
 		executor: 'frontend',
 		lookup_action_spec: (method) => registry.spec_by_method.get(method),
-		lookup_action_handler: options.lookup_action_handler ?? (() => undefined),
+		lookup_action_handler:
+			options.lookup_action_handler ??
+			(action_handlers
+				? (method, phase) => lookup_frontend_action_handler(action_handlers, method, phase)
+				: () => undefined),
 		log: options.log
 	};
 	const transports = new Transports();

@@ -54,7 +54,7 @@ import '../assert_dev_env.ts';
 
 import { describe, test, assert } from 'vitest';
 
-import { is_builtin_role } from '../../auth/role_schema.ts';
+import type { RoleRegistry } from '../../auth/role_schema.ts';
 
 import { rpc_call, type RpcCallResult } from '../rpc_helpers.ts';
 import {
@@ -73,6 +73,7 @@ import {
 import {
 	create_spine_space_scope,
 	delete_spine_space_scope,
+	to_global_only_role_reason,
 	type CreateTestScope,
 	type DeleteTestScope
 } from './test_scope.ts';
@@ -93,10 +94,17 @@ export interface RoleGrantParticipationCrossTestOptions {
 	/**
 	 * A scope kind `role` applies to, for the scoped-assign case; `null` skips
 	 * that case. Default `'space'` (the spine participant's), or `null` for a
-	 * builtin role, which is global-only (a scoped builtin is refused
-	 * `role_grant_builtin_scoped`).
+	 * role that applies at the global scope only — a builtin (a scoped builtin
+	 * is refused `role_grant_builtin_scoped`), or one `roles` holds with no
+	 * applicable scope kind — whose skips the suite declares itself
+	 * (`to_global_only_role_reason`).
 	 */
 	readonly scope_kind?: string | null;
+	/**
+	 * The backend's role registry, which says whether `role` applies at the
+	 * global scope only.
+	 */
+	readonly roles?: RoleRegistry;
 	/**
 	 * Makes a live scope of `scope_kind` for the scoped-assign case — the grant
 	 * verbs refuse a scope that doesn't exist. Default
@@ -121,12 +129,17 @@ export const describe_role_grant_participation_cross_tests = (
 	const delete_scope =
 		options.delete_scope ??
 		(options.create_scope === undefined ? delete_spine_space_scope(rpc_path) : null);
+	// a global-only role skips the scoped cases, a skip the suite declares
+	// itself, since the backend said it by its role and registry
+	const global_only_reason =
+		options.scope_kind === undefined ? to_global_only_role_reason(role, options.roles) : null;
 	const scope_kind =
 		options.scope_kind === undefined
-			? is_builtin_role(role)
-				? null
-				: SPINE_SCOPE_KIND
+			? global_only_reason === null
+				? SPINE_SCOPE_KIND
+				: null
 			: options.scope_kind;
+	const suite_reason = global_only_reason ?? undefined;
 
 	const rpc = (
 		transport: Parameters<typeof rpc_call>[0]['app'],
@@ -237,7 +250,8 @@ export const describe_role_grant_participation_cross_tests = (
 				assert.ok(global_row, 'the global grant is listed');
 				assert.strictEqual(global_row.scope_kind, null);
 				assert.strictEqual(global_row.scope_id, null);
-			}
+			},
+			suite_reason
 		);
 
 		test(`admin offers the ${role} app-role and the recipient accepts`, async () => {
@@ -403,7 +417,8 @@ export const describe_role_grant_participation_cross_tests = (
 					reason: 'scope_destroyed',
 					cause_id: scope_id
 				});
-			}
+			},
+			suite_reason
 		);
 
 		/** Offer `role` to `recipient` as the keeper and accept it; returns the ids. */

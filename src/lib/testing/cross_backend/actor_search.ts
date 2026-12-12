@@ -23,8 +23,9 @@ import '../assert_dev_env.ts';
  * `auth/actor_search_parity.db.test.ts`.
  *
  * The cases need a role grantable in a scope (`role`, `scope_kind`); a backend
- * with only the builtin roles, which are global-only, passes `scope_kind: null`
- * or a builtin `role`, and they skip. The held and foreign scopes are made by
+ * with only the builtin roles, which are global-only, passes a builtin `role`,
+ * and they skip, the suite declaring the skips itself; `scope_kind: null`
+ * skips them as the backend's own choice, owed a declaration. The held and foreign scopes are made by
  * `create_scope` (a `space` cell each, by default); given `scope_world` (`describe_spine_cross_suites` passes the
  * world of a backend's own `actor_search` id seeder, one replacing the
  * spine's), each test seeds two worlds and uses their `rows.scope_id`, so a
@@ -40,7 +41,7 @@ import {
 	ActorSearchOutput,
 	actor_search_action_spec
 } from '../../auth/actor_search_action_specs.ts';
-import { is_builtin_role } from '../../auth/role_schema.ts';
+import type { RoleRegistry } from '../../auth/role_schema.ts';
 import { test_if } from './capabilities.ts';
 import { cross_rpc_call, expect_output } from './cross_rpc.ts';
 import type { IdSeededWorld } from './id_seeding.ts';
@@ -50,7 +51,11 @@ import {
 	SPINE_RPC_PATH,
 	SPINE_SCOPE_KIND
 } from './spine_surface_constants.ts';
-import { create_spine_space_scope, type CreateTestScope } from './test_scope.ts';
+import {
+	create_spine_space_scope,
+	to_global_only_role_reason,
+	type CreateTestScope
+} from './test_scope.ts';
 
 /** Options for the actor-search reach suite. */
 export interface ActorSearchCrossTestOptions extends RpcPathCrossSuiteOptions {
@@ -61,9 +66,14 @@ export interface ActorSearchCrossTestOptions extends RpcPathCrossSuiteOptions {
 	readonly role?: string;
 	/**
 	 * A scope kind `role` applies to; `null` skips the suite's cases. Default
-	 * `'space'` (the spine participant's), or `null` for a builtin role.
+	 * `'space'` (the spine participant's), or `null` for a role that applies at
+	 * the global scope only — a builtin, or one `roles` holds with no
+	 * applicable scope kind — whose skips the suite declares itself
+	 * (`to_global_only_role_reason`).
 	 */
 	readonly scope_kind?: string | null;
+	/** The backend's role registry, which says whether `role` applies at the global scope only. */
+	readonly roles?: RoleRegistry;
 	/**
 	 * Seeds a world whose `rows.scope_id` is a real scope of `scope_kind`;
 	 * given, each test takes its held and foreign scopes from two worlds
@@ -84,13 +94,18 @@ export const describe_actor_search_cross_tests = (options: ActorSearchCrossTestO
 	const rpc_path = options.rpc_path ?? SPINE_RPC_PATH;
 	const role = options.role ?? SPINE_PARTICIPANT_ROLE;
 	const create_scope = options.create_scope ?? create_spine_space_scope(rpc_path);
+	// a global-only role skips the cases, a skip the suite declares itself,
+	// since the backend said it by its role and registry
+	const global_only_reason =
+		options.scope_kind === undefined ? to_global_only_role_reason(role, options.roles) : null;
 	const scope_kind =
 		options.scope_kind === undefined
-			? is_builtin_role(role)
-				? null
-				: SPINE_SCOPE_KIND
+			? global_only_reason === null
+				? SPINE_SCOPE_KIND
+				: null
 			: options.scope_kind;
 	const enabled = scope_kind !== null;
+	const suite_reason = global_only_reason ?? undefined;
 
 	type Fixture = Awaited<ReturnType<typeof setup_test>>;
 	interface Caller {
@@ -150,61 +165,81 @@ export const describe_actor_search_cross_tests = (options: ActorSearchCrossTestO
 		).actors.map((a) => a.id);
 
 	describe('actor_search reach parity', () => {
-		test_if(enabled, 'a populated scope the caller does not hold answers []', async () => {
-			const fixture = await setup_test();
-			const { caller, in_foreign, held, foreign } = await seed(fixture);
-			assert.deepStrictEqual(await search(fixture, caller, [foreign]), []);
-			assert.deepStrictEqual(await search(fixture, caller, [held, foreign]), []);
-			assert.deepStrictEqual(await search(fixture, caller), [], 'nothing held is not everyone');
-			assert.deepStrictEqual(
-				await search(fixture, in_foreign, [foreign]),
-				[in_foreign.actor.id],
-				'the scope is populated: its own member finds it'
-			);
-			assert.deepStrictEqual(
-				await search(fixture, fixture, [foreign]),
-				[in_foreign.actor.id],
-				'an admin reaches a scope it holds nothing on'
-			);
-		});
+		test_if(
+			enabled,
+			'a populated scope the caller does not hold answers []',
+			async () => {
+				const fixture = await setup_test();
+				const { caller, in_foreign, held, foreign } = await seed(fixture);
+				assert.deepStrictEqual(await search(fixture, caller, [foreign]), []);
+				assert.deepStrictEqual(await search(fixture, caller, [held, foreign]), []);
+				assert.deepStrictEqual(await search(fixture, caller), [], 'nothing held is not everyone');
+				assert.deepStrictEqual(
+					await search(fixture, in_foreign, [foreign]),
+					[in_foreign.actor.id],
+					'the scope is populated: its own member finds it'
+				);
+				assert.deepStrictEqual(
+					await search(fixture, fixture, [foreign]),
+					[in_foreign.actor.id],
+					'an admin reaches a scope it holds nothing on'
+				);
+			},
+			suite_reason
+		);
 
-		test_if(enabled, 'no list is every held scope, an empty one none', async () => {
-			const fixture = await setup_test();
-			const { caller, in_held, in_foreign, held } = await seed(fixture);
-			await assign(fixture, caller.account.id, held);
-			assert.deepStrictEqual(await search(fixture, caller), [in_held.actor.id]);
-			assert.deepStrictEqual(await search(fixture, caller, []), []);
-			// by display name: `reach_foreign`, then `reach_held`
-			assert.deepStrictEqual(
-				await search(fixture, fixture),
-				[in_foreign.actor.id, in_held.actor.id],
-				'an admin reaches everyone'
-			);
-			assert.deepStrictEqual(await search(fixture, fixture, []), [], "an admin's empty list too");
-		});
+		test_if(
+			enabled,
+			'no list is every held scope, an empty one none',
+			async () => {
+				const fixture = await setup_test();
+				const { caller, in_held, in_foreign, held } = await seed(fixture);
+				await assign(fixture, caller.account.id, held);
+				assert.deepStrictEqual(await search(fixture, caller), [in_held.actor.id]);
+				assert.deepStrictEqual(await search(fixture, caller, []), []);
+				// by display name: `reach_foreign`, then `reach_held`
+				assert.deepStrictEqual(
+					await search(fixture, fixture),
+					[in_foreign.actor.id, in_held.actor.id],
+					'an admin reaches everyone'
+				);
+				assert.deepStrictEqual(await search(fixture, fixture, []), [], "an admin's empty list too");
+			},
+			suite_reason
+		);
 
-		test_if(enabled, 'a mixed list answers its held part', async () => {
-			const fixture = await setup_test();
-			const { caller, in_held, held, foreign } = await seed(fixture);
-			await assign(fixture, caller.account.id, held);
-			assert.deepStrictEqual(await search(fixture, caller, [foreign, held]), [in_held.actor.id]);
-			assert.deepStrictEqual(await search(fixture, caller, [foreign]), []);
-		});
+		test_if(
+			enabled,
+			'a mixed list answers its held part',
+			async () => {
+				const fixture = await setup_test();
+				const { caller, in_held, held, foreign } = await seed(fixture);
+				await assign(fixture, caller.account.id, held);
+				assert.deepStrictEqual(await search(fixture, caller, [foreign, held]), [in_held.actor.id]);
+				assert.deepStrictEqual(await search(fixture, caller, [foreign]), []);
+			},
+			suite_reason
+		);
 
-		test_if(enabled, 'a revoked grant lends no reach', async () => {
-			const fixture = await setup_test();
-			const { caller, in_held, held } = await seed(fixture);
-			const role_grant_id = await assign(fixture, caller.account.id, held);
-			assert.deepStrictEqual(await search(fixture, caller, [held]), [in_held.actor.id]);
-			const revoked = await cross_rpc_call(
-				fixture.transport,
-				rpc_path,
-				'role_grant_revoke',
-				{ actor_id: caller.actor.id, role_grant_id },
-				fixture.create_session_headers()
-			);
-			assert.ok(revoked.ok, `role_grant_revoke failed: ${JSON.stringify(revoked.error)}`);
-			assert.deepStrictEqual(await search(fixture, caller, [held]), []);
-		});
+		test_if(
+			enabled,
+			'a revoked grant lends no reach',
+			async () => {
+				const fixture = await setup_test();
+				const { caller, in_held, held } = await seed(fixture);
+				const role_grant_id = await assign(fixture, caller.account.id, held);
+				assert.deepStrictEqual(await search(fixture, caller, [held]), [in_held.actor.id]);
+				const revoked = await cross_rpc_call(
+					fixture.transport,
+					rpc_path,
+					'role_grant_revoke',
+					{ actor_id: caller.actor.id, role_grant_id },
+					fixture.create_session_headers()
+				);
+				assert.ok(revoked.ok, `role_grant_revoke failed: ${JSON.stringify(revoked.error)}`);
+				assert.deepStrictEqual(await search(fixture, caller, [held]), []);
+			},
+			suite_reason
+		);
 	});
 };

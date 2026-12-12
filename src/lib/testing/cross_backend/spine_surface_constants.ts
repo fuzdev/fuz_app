@@ -115,6 +115,29 @@ export const CONSUMER_TESTING_BACKDOOR_METHODS: ReadonlyArray<ConsumerTestingBac
 export type ConsumerTestingBackdoorMethod = (typeof consumer_testing_backdoor_methods)[number];
 
 /**
+ * The backdoors a Rust `testing_*` binary built on `fuz_testing`'s kit mounts:
+ * `testing_standard_specs` (the reset, drain, and invariants backdoors, then
+ * the conformance ones) and `testing_action_manifest_factory`. A Rust
+ * consumer's `capabilities.testing_backdoors` spreads it and adds what its
+ * binary mounts beside (`_testing_mint_session`, `_testing_put_fact`, …).
+ *
+ * Twin of the Rust `fuz_testing::TESTING_STANDARD_BACKDOOR_METHODS`, in its
+ * order; the parity project's `conformance_table_copies.cross.test.ts` reads
+ * it out of the Rust source and holds the two equal.
+ */
+export const RUST_STANDARD_TESTING_BACKDOOR_METHODS: ReadonlyArray<ConsumerTestingBackdoorMethod> =
+	Object.freeze([
+		'_testing_reset',
+		'_testing_drain_effects',
+		'_testing_db_invariants',
+		'_testing_credential_read',
+		'_testing_origin_check',
+		'_testing_shorten_credential_expiry',
+		'_testing_flood_notifications',
+		'_testing_action_manifest'
+	]);
+
+/**
  * The backdoors only fuz_app's reference spines mount — the room, presence,
  * and gate backdoors, which drive the test authorizers behind the
  * reference-policy capabilities (`REFERENCE_POLICY_CAPABILITIES`). A

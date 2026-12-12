@@ -23,8 +23,12 @@ import { Uuid } from '#lib/primitive_schemas.ts';
 import {
 	ActionManifestEntry,
 	action_manifest_entry,
-	build_action_manifest
+	build_action_manifest,
+	build_frontend_action_manifest,
+	SPINE_WS_ONLY_METHODS
 } from '#lib/testing/cross_backend/action_manifest.ts';
+import type { ActionSpecUnion } from '#lib/actions/action_spec.ts';
+import { heartbeat_action_spec } from '#lib/actions/heartbeat.ts';
 import type { RouteAuth } from '#lib/http/auth_shape.ts';
 import type { RateLimitKey } from '#lib/rate_limiter.ts';
 import { all_room_action_specs } from '#lib/actions/room_action_specs.ts';
@@ -280,6 +284,58 @@ describe('the transport key', () => {
 		assert.notProperty(
 			manifest.methods.find((m) => m.method === '_testing_room_evict'),
 			'transport'
+		);
+	});
+});
+
+describe('build_frontend_action_manifest', () => {
+	const request = (
+		method: string,
+		initiator: 'frontend' | 'backend' = 'frontend'
+	): ActionSpecUnion => ({
+		...spec(method, { account: 'required', actor: 'none' }),
+		kind: 'request_response',
+		initiator,
+		output: fuz_void,
+		async: true,
+		description: method
+	});
+
+	test('keeps the requests the server answers, the room and presence verbs WebSocket-only', () => {
+		const notification = {
+			...request('pushed', 'backend'),
+			kind: 'remote_notification'
+		} as unknown as ActionSpecUnion;
+		const manifest = build_frontend_action_manifest([
+			request('zeta_read'),
+			request('server_asks', 'backend'),
+			notification,
+			heartbeat_action_spec,
+			...all_room_action_specs,
+			...all_presence_action_specs
+		]);
+		const by_method = new Map(manifest.methods.map((entry) => [entry.method, entry]));
+		assert.deepStrictEqual(
+			[...by_method.keys()].sort(),
+			['zeta_read', ...SPINE_WS_ONLY_METHODS].sort()
+		);
+		assert.strictEqual(by_method.get('zeta_read')?.transport, undefined);
+		for (const method of SPINE_WS_ONLY_METHODS) {
+			assert.strictEqual(by_method.get(method)?.transport, 'ws', method);
+		}
+	});
+
+	test("the WebSocket-only methods are the caller's when given", () => {
+		const manifest = build_frontend_action_manifest(
+			[request('zeta_read'), request('socket_only')],
+			['socket_only']
+		);
+		assert.deepStrictEqual(
+			manifest.methods.map((entry) => [entry.method, entry.transport]),
+			[
+				['socket_only', 'ws'],
+				['zeta_read', undefined]
+			]
 		);
 	});
 });

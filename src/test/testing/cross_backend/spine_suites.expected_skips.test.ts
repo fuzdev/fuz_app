@@ -25,6 +25,7 @@ import {
 	RATE_LIMIT_CENSUS_TEST_PATH,
 	SPINE_SUITES_SKIPPED_TITLE,
 	SUITE_NAMES,
+	SURFACE_GATED_SPINE_SUITES,
 	UNEXCLUDABLE_SPINE_SUITES,
 	type SpineCrossSuitesOptions
 } from '#lib/testing/cross_backend/spine_suites.ts';
@@ -60,10 +61,12 @@ const handle = {
 } as unknown as ReconstructedBootstrappedBackendHandle;
 
 const exclude = Object.fromEntries(
-	SUITE_NAMES.filter((n) => !(n in SELF_SKIPPING) && !(n in UNEXCLUDABLE_SPINE_SUITES)).map((n) => [
-		n,
-		'not under test'
-	])
+	SUITE_NAMES.filter(
+		(n) =>
+			!(n in SELF_SKIPPING) &&
+			!(n in UNEXCLUDABLE_SPINE_SUITES) &&
+			!(n in SURFACE_GATED_SPINE_SUITES)
+	).map((n) => [n, 'not under test'])
 );
 
 /** The skip line's path for the suite `name` skipped for `backdoor`. */
@@ -98,6 +101,15 @@ describe('every backdoor skip declared, the excludes declaring themselves', () =
 		assert.ok(skipped?.type === 'suite');
 		assert.ok(skipped.tasks.length > Object.keys(SELF_SKIPPING).length);
 		for (const task of skipped.tasks) assert.ok(is_gated_skip(task), task.name);
+	});
+
+	test('a resolver suite whose method the surface lacks skips itself, owing no declaration', (ctx) => {
+		const skipped = ctx.task.suite!.tasks.find((t) => t.name === SPINE_SUITES_SKIPPED_TITLE);
+		assert.ok(skipped?.type === 'suite');
+		const names = skipped.tasks.map((t) => t.name);
+		for (const [name, method] of Object.entries(SURFACE_GATED_SPINE_SUITES)) {
+			assert.include(names, `${name}: the mounted surface declares no \`${method}\``);
+		}
 	});
 });
 

@@ -476,6 +476,14 @@ per-method auth shape.
   `schema_parity.ts`) — asserts exact method-set + per-method input-shape and
   auth-shape parity. `ActionManifestDiff` kinds: `method_only_in`, `input_differs`, `side_effects_differ`,
   `rate_limit_differs`, `id_access_differs`, `auth_field_differs`.
+- `assert_frontend_specs_registered(handle, specs, {ws_only_methods?, label?})`
+  (`action_manifest_parity.ts`) — a consumer's frontend specs held to its
+  backend's registry: `build_frontend_action_manifest` (`action_manifest.ts`)
+  keeps the requests the server answers, marking `SPINE_WS_ONLY_METHODS` (the
+  room and presence verbs) or the caller's list `transport: 'ws'`, and the
+  `_testing_*` entries are dropped from both sides. fuz_app runs it over its own
+  spine's declared specs against every single-backend spine
+  (`frontend_specs.cross.test.ts`), the Rust stub included.
 - `cross_backend/setup.ts` `capture_action_manifest(handle)` — dumps a backend's
   manifest over the daemon-token `_testing_action_manifest` channel (twin of
   `capture_schema_snapshot`).
@@ -1449,7 +1457,15 @@ here never reaches it.
   explains — an option-derived predicate (`scope_kind !== null`), a gate whose
   flags hold but whose residue fails, and the suites skipped for an undeclared
   backdoor (their line under `SPINE_SUITES_SKIPPED_TITLE`) — each by its name
-  path below the calling suite with a required reason. A path naming a
+  path below the calling suite with a required reason. The skips the suites
+  read off what the backend already passed declare themselves, and an entry
+  for one fails as stale: the scoped conferral cases, the `actor_search`
+  reach cases, and the stream's keep case when `suite_roles.conferral` applies at the global scope only (a
+  builtin, or a role `roles` holds with no applicable scope kind;
+  `to_global_only_role_reason`, `test_scope.ts`), and the resolver suites
+  whose method the mounted surface lacks (`SURFACE_GATED_SPINE_SUITES`:
+  `actor_lookup`, `actor_search`, `self_service_role_set`), whose `exclude`
+  throws as redundant. A path naming a
   capability skip fails. Both are required — `{}` declares none, and a call
   without one throws — so the call always ends with `check_declared_skips`
   over them, an `exclude`d suite's line declared by its `exclude` entry.
@@ -1479,12 +1495,17 @@ here never reaches it.
   `{['method.field']: {access, reason}}` restating a field's kind for this
   mounting — every `delegated` spine field it mounts needs one
   (`DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES` for the default offer
-  predicate). The call registers the id-access census
+  predicate). The call
+  registers the id-access census
   (`id_access_census.ts`: `check_id_access_census`, the throwing
   `assert_id_access_census`) as `ID_ACCESS_CENSUS_TITLE` >
   `ID_ACCESS_CENSUS_TEST_NAME`, over the request-response specs of
-  `rpc_endpoints` and `live_rpc_endpoints` (each method once); it reads no
-  live backend, so it never skips. It fails on an
+  `rpc_endpoints` and `live_rpc_endpoints` (each method once,
+  `to_rpc_surface_specs` in `rpc_helpers.ts`); it reads no live backend, so it
+  never skips. `assert_rpc_surface_id_access_census({rpc_endpoints,
+  session_cookie_name, live_rpc_endpoints?, extra_specs?, exemptions,
+  overrides})` runs the same census in `gro check`, `extra_specs` adding what
+  the endpoints can't show (the WebSocket-only room and presence verbs). It fails on an
   undeclared, conflicting or misplaced declaration (a non-id field, `acting`),
   `admin:role` on a method that isn't admin-gated (at least one role, every
   one `admin` or `keeper`) or `admin:field` on one that is, a `bound` field naming no
@@ -1506,7 +1527,9 @@ here never reaches it.
   when its effective kind is `view`, `edit`, `manage`, `member`, `own:*` or
   `self_or_admin`, or `bound` to such a field (`find_masked_id_fields`). Per
   method the runner seeds two worlds (`IdSeeder.world`, an `IdWorldSeeder`
-  given the fixture and `IdSeedingContext` `{rpc_path, capabilities}`), then
+  given the fixture and `IdSeedingContext` `{rpc_path, capabilities}`, its
+  calls made through `id_seed_call(fixture, context, caller, method, params)`,
+  which answers the result or fails naming the method), then
   as world A's owner sends each masked field foreign (B's value, `[b]` for
   an array path) and nil (`to_nil_id` by detected format, or the seeder's
   `nil`), asserting `{status, body}` equal and below 500, then A's params
@@ -1638,9 +1661,11 @@ wire-shape check passes green on even when behavior is wrong.
   checks stay hand-written rows. fuz_app spreads it into both conformance
   legs.
 - `declared_skips.ts` — gated skips and the check over them.
-  `test_skip_gated(name, fn, missing?)` registers a skipped test tagged
-  `TaskMeta.fuz_gated_skip` (`GatedSkip`, the flags it lacks; `read_gated_skip`
-  and `is_gated_skip` read it) — what `test_if`,
+  `test_skip_gated(name, fn, missing?, reason?)` registers a skipped test tagged
+  `TaskMeta.fuz_gated_skip` (`GatedSkip`, the flags it lacks, or the reason
+  when the suite declares the skip itself; `read_gated_skip` and
+  `is_gated_skip` read it; `test_if`'s fourth argument, `suite_reason`, sets
+  it on a skip with no missing flag) — what `test_if`,
   `describe_spine_cross_suites`' skipped-suite lines and `capability_mounts`'
   rows with no WebSocket endpoint to probe (`gated_skip`) register; every skip a
   backend's declarations cause goes through it, and only the informational
@@ -1654,8 +1679,9 @@ wire-shape check passes green on even when behavior is wrong.
   (`expected_capability_skips`, checked against the config at registration by
   `assert_declared_capability_skips`), any other by its name path below that
   suite → required reason. An undeclared skip fails, so does a path whose
-  test was registered to run (stale), that names no test, or that names a
-  capability skip, and a declared flag no skip lacks (stale). A nested suite with a check of its own owns its subtree: an outer
+  test was registered to run (stale), that names no test, names a
+  capability skip, or names a skip the suite declares itself (stale), and a
+  declared flag no skip lacks (stale). A nested suite with a check of its own owns its subtree: an outer
   check neither collects nor needs declared what sits below it. fuz_app calls
   it in every single-backend cross file with a gated case, and per backend in
   the security and timing projects; the transcript differential holds both
@@ -2177,7 +2203,9 @@ Conventions that hold across them:
 ws?, extra_methods?})` holds `capabilities.testing_backdoors` to the backend
 both ways — a known backdoor (`TESTING_BACKDOOR_METHODS`: the
 `CONSUMER_TESTING_BACKDOOR_METHODS` any test binary may mount, then the
-reference spines' `REFERENCE_TESTING_BACKDOOR_METHODS`) left out must
+reference spines' `REFERENCE_TESTING_BACKDOOR_METHODS`; a Rust consumer on
+`fuz_testing`'s kit declares `RUST_STANDARD_TESTING_BACKDOOR_METHODS`, the
+twin of `fuz_testing::TESTING_STANDARD_BACKDOOR_METHODS`, plus its own) left out must
 answer `method_not_found` anonymously, a declared one must be mounted — then
 sends every declared backdoor and `extra_methods` probe (each starting
 `_testing_`, never a known backdoor) as anonymous (401), session and bearer

@@ -687,21 +687,30 @@ export const requires = <F extends GatingCapability>(
  * a gate whose flags hold but whose residue fails register a skip with no
  * missing flag, declared by its path in `expected_skips`.
  *
+ * A skip with no missing flag whose cause the suite reads off what the
+ * backend already passed takes `suite_reason`: the suite declares it itself
+ * (`GatedSkip.reason`), so the backend owes no declaration.
+ *
  * @param cond - a `CapabilityGate`, or a boolean for an option-derived predicate
  * @param name - the test name
  * @param fn - the test body
+ * @param suite_reason - why the case skips, when the suite declares the skip
+ *   itself; ignored when the case runs or a capability flag is missing
  */
 export const test_if = (
 	cond: boolean | CapabilityGate,
 	name: string,
-	fn: () => void | Promise<void>
+	fn: () => void | Promise<void>,
+	suite_reason?: string
 ): void => {
 	if (typeof cond === 'boolean') {
 		if (cond) test(name, fn);
-		else test_skip_gated(name, fn);
+		else test_skip_gated(name, fn, [], suite_reason);
 	} else if (cond.ok) {
 		test(name, fn);
-	} else {
+	} else if (cond.missing.length > 0) {
 		test_skip_gated(name, fn, cond.missing);
+	} else {
+		test_skip_gated(name, fn, [], suite_reason);
 	}
 };

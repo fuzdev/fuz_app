@@ -19,7 +19,9 @@ import {
 	create_spine_room_registry
 } from '#lib/testing/cross_backend/full_spine_mount.ts';
 import {
+	CONSUMER_TESTING_BACKDOOR_METHODS,
 	PRESENCE_TESTING_BACKDOOR_METHODS,
+	RUST_STANDARD_TESTING_BACKDOOR_METHODS,
 	ROOM_TESTING_BACKDOOR_METHODS,
 	TESTING_BACKDOOR_METHODS,
 	TESTING_GATE_BACKDOOR_METHODS
@@ -81,4 +83,14 @@ test('the gate backdoor is the known `_testing_gate`, and its factory builds it'
 		create_testing_gate_actions(new TestingGate()).map((action) => action.spec.method),
 		[...TESTING_GATE_BACKDOOR_METHODS]
 	);
+});
+
+test("the Rust kit's backdoors are distinct consumer backdoors", () => {
+	assert.strictEqual(
+		new Set(RUST_STANDARD_TESTING_BACKDOOR_METHODS).size,
+		RUST_STANDARD_TESTING_BACKDOOR_METHODS.length
+	);
+	for (const method of RUST_STANDARD_TESTING_BACKDOOR_METHODS) {
+		assert.include(CONSUMER_TESTING_BACKDOOR_METHODS, method);
+	}
 });

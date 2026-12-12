@@ -873,10 +873,17 @@ client, so an HTTP-only bundle never imports `socket.svelte.ts`. `ws.queue`
 sets the peer's default `queue` (§Transports). `transports` replaces the
 built-ins.
 
-`lookup_action_handler` defaults to `() => undefined`; pass one to receive
-WS-pushed notifications (`'receive'`, what `RoomClient` relies on) or hook
-`receive_error`. A `local_call` spec no-ops unless it resolves an
-`'execute'` handler.
+Handlers default to none. `action_handlers` takes a handler map by method
+then phase — the generated `FrontendActionHandlers` — read at each dispatch
+(`lookup_frontend_action_handler`), so a handler added later is found;
+`lookup_action_handler` is for a resolver of a consumer's own, exclusive with
+it. Either receives WS-pushed notifications (`'receive'`, what `RoomClient`
+relies on) or hooks `receive_error`. `merge_frontend_action_handlers(...maps)`
+folds several maps into one for the notification-style phases, every handler
+of a method and phase running in order even when one before it throws, the
+first failure surfacing; two handlers at a phase whose result the dispatcher
+reads (`receive_request`, `receive_response`, `execute`) throw at merge. A
+`local_call` spec no-ops unless it resolves an `'execute'` handler.
 
 `all_standard_action_specs` (`auth/standard_action_specs.ts`) is
 transport-agnostic: with the standard actions on both endpoints,

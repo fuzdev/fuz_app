@@ -1226,6 +1226,7 @@ import {
 	make_default_rust_backend_config,
 	rust_default_capabilities
 } from '@fuzdev/fuz_app/testing/cross_backend/default_backend_configs.ts';
+import { RUST_STANDARD_TESTING_BACKDOOR_METHODS } from '@fuzdev/fuz_app/testing/cross_backend/spine_surface_constants.ts';
 
 export const MY_CARGO_BINARY = {
 	workspace_dir: fileURLToPath(new URL('../../..', import.meta.url)),
@@ -1242,7 +1243,9 @@ export const rust_backend_config = (database_url: string): BackendConfig =>
 		daemon_token_dir_env: 'MY_APP_DAEMON_TOKEN_DIR',
 		capabilities: {
 			...rust_default_capabilities /* every MountFlag stated */,
-			testing_backdoors: ['_testing_reset', '_testing_drain_effects', '_testing_db_invariants']
+			// what `fuz_testing`'s kit mounts (`testing_standard_specs` and
+			// `testing_action_manifest_factory`), then any backdoor of your own
+			testing_backdoors: RUST_STANDARD_TESTING_BACKDOOR_METHODS
 		}
 	});
 
@@ -1270,16 +1273,16 @@ describe_spine_cross_suites(handle, {
 	session_cookie_name: my_session_cookie_name,
 	rpc_endpoints: my_rpc_endpoints,
 	roles: my_roles,
-	exclude: {
-		actor_lookup: 'no actor_lookup resolver mounted',
-		actor_search: 'no actor_search resolver mounted'
-	},
+	// no `exclude` for a resolver suite whose method the surface doesn't
+	// mount (`actor_lookup`, `actor_search`, `self_service_role_set`): it
+	// skips itself, and an exclude of it throws as redundant
 	// required: each capability flag this backend lacks, with its reason
 	// (never a reference policy: the spine declares those)
 	expected_capability_skips: {
 		sse: 'no audit stream mounted'
 	},
-	// required: `{}` declares this backend owes no other gated skip
+	// required: `{}` declares this backend owes no other gated skip (a
+	// global-only conferral role's skips declare themselves)
 	expected_skips: {},
 	// required: your own methods with side effects or callable without an
 	// account that declare no `rate_limit`, each with its reason (the spine's

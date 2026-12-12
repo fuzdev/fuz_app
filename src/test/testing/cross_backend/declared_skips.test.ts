@@ -480,3 +480,50 @@ describe('an outer check cannot declare what a nested check owns', () => {
 	});
 	check_failing({ 'inner > gated off': REASON });
 });
+
+describe('skips the suite declares itself', () => {
+	const suite_skipped = (path: string, reason: string): CollectedTest => ({
+		path,
+		gated_skip: { missing: [], reason }
+	});
+
+	test('one needs no declaration', () => {
+		assert.deepEqual(
+			find_declared_skip_problems({ expected_skips: {}, expected_capability_skips: {} }, [
+				suite_skipped('a > scoped', 'global only')
+			]),
+			[]
+		);
+	});
+
+	test('declaring one is stale, naming the reason', () => {
+		assert.deepEqual(
+			find_declared_skip_problems(
+				{ expected_skips: { 'a > scoped': REASON }, expected_capability_skips: {} },
+				[suite_skipped('a > scoped', 'global only')]
+			),
+			[
+				'declared skip the suite declares itself (stale — remove its entry; global only): a > scoped'
+			]
+		);
+	});
+});
+
+describe('test_if with a suite reason', () => {
+	test_if(false, 'skipped by the option', () => {}, 'global only');
+	test_if(requires(CAPABILITIES, ['ws'], false), 'skipped by the residue', () => {}, 'global only');
+	test_if(requires(CAPABILITIES, ['ready'], false), 'skipped by a flag', () => {}, 'global only');
+	test("tags a residue skip with the suite's reason, and a capability skip without it", (ctx) => {
+		const tags = ctx.task.suite!.tasks.filter((t) => t !== ctx.task).map((t) => read_gated_skip(t));
+		assert.deepEqual(tags, [
+			{ missing: [], reason: 'global only' },
+			{ missing: [], reason: 'global only' },
+			{ missing: ['ready'] }
+		]);
+	});
+});
+
+describe('a skip the suite declares itself passes undeclared', () => {
+	test_if(false, 'skipped by the option', () => {}, 'global only');
+	check_declared_skips({});
+});

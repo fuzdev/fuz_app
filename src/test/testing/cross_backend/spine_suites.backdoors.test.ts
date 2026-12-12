@@ -16,6 +16,7 @@ import {
 	RATE_LIMIT_CENSUS_TEST_PATH,
 	SPINE_SUITES_SKIPPED_TITLE,
 	SUITE_NAMES,
+	SURFACE_GATED_SPINE_SUITES,
 	UNEXCLUDABLE_SPINE_SUITES,
 	type SpineCrossSuitesOptions
 } from '#lib/testing/cross_backend/spine_suites.ts';
@@ -63,7 +64,10 @@ describe('a backend declaring only the shared backdoors', () => {
 	describe_spine_cross_suites(handle, {
 		exclude: Object.fromEntries(
 			SUITE_NAMES.filter(
-				(n) => !SELF_SKIPPING.includes(n) && !(n in UNEXCLUDABLE_SPINE_SUITES)
+				(n) =>
+					!SELF_SKIPPING.includes(n) &&
+					!(n in UNEXCLUDABLE_SPINE_SUITES) &&
+					!(n in SURFACE_GATED_SPINE_SUITES)
 			).map((n) => [n, 'not under test'])
 		),
 		// an override keeping the derived capabilities passes through

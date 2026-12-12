@@ -30,7 +30,14 @@ import '../assert_dev_env.ts';
  */
 
 import type { RateLimitKey } from '../../rate_limiter.ts';
-import type { ActionManifest, ActionManifestEntry } from './action_manifest.ts';
+import type { ActionSpecUnion } from '../../actions/action_spec.ts';
+import { TESTING_METHOD_PREFIX } from '../surface_invariants.ts';
+import {
+	build_frontend_action_manifest,
+	type ActionManifest,
+	type ActionManifestEntry
+} from './action_manifest.ts';
+import { capture_action_manifest, type ReconstructedBootstrappedBackendHandle } from './setup.ts';
 
 /** The auth axes compared as scalars (`'none' | 'optional' | 'required'`). */
 const AUTH_SCALAR_FIELDS = ['account', 'actor'] as const satisfies ReadonlyArray<
@@ -229,5 +236,51 @@ export const assert_action_manifests_equal = (
 		`Action-manifest parity failed: ${diffs.length} diff(s) between ${label_a} and ${
 			label_b
 		}\n${format_action_manifest_diffs(diffs, labels)}`
+	);
+};
+
+/** Options for `assert_frontend_specs_registered`. */
+export interface FrontendSpecsRegisteredOptions {
+	/**
+	 * The methods the server serves on its WebSocket only, which the declared
+	 * side marks `transport: 'ws'`; the spine's room and presence verbs
+	 * (`SPINE_WS_ONLY_METHODS`) by default.
+	 */
+	readonly ws_only_methods?: ReadonlyArray<string>;
+	/** The declared side's name in a failure; `'the frontend specs'` by default. */
+	readonly label?: string;
+}
+
+/**
+ * Assert the requests in `specs` are exactly what the backend registers: each
+ * method's input shape, auth axes, role and credential gates, `side_effects`,
+ * rate-limit class, id access, and transport. The protocol actions
+ * (`build_frontend_action_manifest`) and the `_testing_*` actions are out of
+ * both sides: test seams, not a frontend's surface.
+ *
+ * A consumer's cross suite calls it with the specs its frontend registers, so
+ * a spec added, dropped, or changed on one side alone fails; the backend's
+ * side is its `_testing_action_manifest`, mounted last over the assembled
+ * list.
+ *
+ * @param handle - the backend under test
+ * @param specs - the specs a frontend registers
+ * @param options - the WebSocket-only methods and the declared side's label
+ */
+export const assert_frontend_specs_registered = async (
+	handle: ReconstructedBootstrappedBackendHandle,
+	specs: ReadonlyArray<ActionSpecUnion>,
+	options: FrontendSpecsRegisteredOptions = {}
+): Promise<void> => {
+	const declared = build_frontend_action_manifest(specs, options.ws_only_methods);
+	const registered = await capture_action_manifest(handle);
+	assert_action_manifests_equal(
+		{
+			methods: declared.methods.filter((entry) => !entry.method.startsWith(TESTING_METHOD_PREFIX))
+		},
+		{
+			methods: registered.methods.filter((entry) => !entry.method.startsWith(TESTING_METHOD_PREFIX))
+		},
+		{ a: options.label ?? 'the frontend specs', b: handle.config.name }
 	);
 };

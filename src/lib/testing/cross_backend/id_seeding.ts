@@ -645,20 +645,33 @@ export const register_id_seeding_tests = (options: IdSeedingTestOptions): void =
 
 // -- the spine's seeders ----------------------------------------------------
 
-/** A JSON-RPC call that must succeed, its result. */
-const seed_call = async (
+/**
+ * A JSON-RPC call a world seeder makes through the backend's public verbs,
+ * which must succeed: `method` with `params` on a fresh transport, under
+ * `caller`'s session. A consumer's seeders build their worlds with it, as the
+ * spine's do.
+ *
+ * @param fixture - the test's fixture
+ * @param context - the seeding context, for the backend's RPC path
+ * @param caller - whose session the call carries (an account, or the fixture's keeper)
+ * @param method - the method to call
+ * @param params - its params
+ * @returns the call's result
+ * @throws AssertionError - naming the method and the response when the call fails
+ */
+export const id_seed_call = async (
 	fixture: TestFixture,
 	context: IdSeedingContext,
+	caller: Pick<TestAccount, 'create_session_headers'>,
 	method: string,
-	params: unknown,
-	headers: Record<string, string>
+	params: unknown
 ): Promise<any> => {
 	const res = await rpc_call({
 		app: fixture.fresh_transport(),
 		path: context.rpc_path,
 		method,
 		params,
-		headers
+		headers: caller.create_session_headers()
 	});
 	assert.ok(res.ok, `id seeding: ${method} failed while seeding: ${JSON.stringify(res)}`);
 	return res.result;
@@ -670,12 +683,12 @@ const seed_suffix = (): string => crypto.randomUUID().replaceAll('-', '').slice(
 /** A fresh account and its own session id. */
 const session_world: IdWorldSeeder = async (fixture, context) => {
 	const owner = await fixture.create_account();
-	const { sessions } = await seed_call(
+	const { sessions } = await id_seed_call(
 		fixture,
 		context,
+		owner,
 		'account_session_list',
-		undefined,
-		owner.create_session_headers()
+		undefined
 	);
 	const session = (sessions as Array<{ id: string; is_current: boolean }>).find(
 		(s) => s.is_current
@@ -687,13 +700,11 @@ const session_world: IdWorldSeeder = async (fixture, context) => {
 /** A fresh account and an API token it created. */
 const token_world: IdWorldSeeder = async (fixture, context) => {
 	const owner = await fixture.create_account();
-	const token = await seed_call(
-		fixture,
-		context,
-		'account_token_create',
-		{ name: 'id seeding', scope: { kind: 'full' }, lifetime: { kind: 'eternal' } },
-		owner.create_session_headers()
-	);
+	const token = await id_seed_call(fixture, context, owner, 'account_token_create', {
+		name: 'id seeding',
+		scope: { kind: 'full' },
+		lifetime: { kind: 'eternal' }
+	});
 	return { owner, rows: { token_id: token.id } };
 };
 
@@ -706,13 +717,10 @@ const account_world: IdWorldSeeder = async (fixture) => {
 /** A fresh account holding a pending `admin` offer from the keeper. */
 const offer_recipient_world: IdWorldSeeder = async (fixture, context) => {
 	const owner = await fixture.create_account();
-	const { offer } = await seed_call(
-		fixture,
-		context,
-		'role_grant_offer_create',
-		{ to_account_id: owner.account.id, role: ROLE_ADMIN },
-		fixture.create_session_headers()
-	);
+	const { offer } = await id_seed_call(fixture, context, fixture, 'role_grant_offer_create', {
+		to_account_id: owner.account.id,
+		role: ROLE_ADMIN
+	});
 	return { owner, rows: { offer_id: offer.id } };
 };
 
@@ -720,13 +728,10 @@ const offer_recipient_world: IdWorldSeeder = async (fixture, context) => {
 const offer_grantor_world: IdWorldSeeder = async (fixture, context) => {
 	const owner = await fixture.create_account({ roles: [ROLE_ADMIN] });
 	const recipient = await fixture.create_account();
-	const { offer } = await seed_call(
-		fixture,
-		context,
-		'role_grant_offer_create',
-		{ to_account_id: recipient.account.id, role: ROLE_ADMIN },
-		owner.create_session_headers()
-	);
+	const { offer } = await id_seed_call(fixture, context, owner, 'role_grant_offer_create', {
+		to_account_id: recipient.account.id,
+		role: ROLE_ADMIN
+	});
 	return { owner, rows: { offer_id: offer.id } };
 };
 
@@ -745,57 +750,38 @@ const SEEDED_CHILD_KIND = 'seeded';
  */
 const cell_world: IdWorldSeeder = async (fixture, context) => {
 	const owner = await fixture.create_account();
-	const headers = owner.create_session_headers();
-	const { cell: root } = await seed_call(
-		fixture,
-		context,
-		'cell_create',
-		{
-			data: { seeded: 'root' },
-			...(context.capabilities.cell_gated_create && {
-				policy: { [SEEDED_CHILD_KIND]: {} }
-			})
-		},
-		headers
-	);
+	const { cell: root } = await id_seed_call(fixture, context, owner, 'cell_create', {
+		data: { seeded: 'root' },
+		...(context.capabilities.cell_gated_create && {
+			policy: { [SEEDED_CHILD_KIND]: {} }
+		})
+	});
 	const fact_ref = context.capabilities.fact_serving
 		? await cross_put_fact(fixture, context.rpc_path, {
 				content: `id seeding ${seed_suffix()}`,
 				holder: owner.actor.id
 			})
 		: undefined;
-	const { cell: child } = await seed_call(
-		fixture,
-		context,
-		'cell_create',
-		{
-			data: { seeded: 'child', ...(fact_ref !== undefined && { attachment: fact_ref }) },
-			kind: SEEDED_CHILD_KIND,
-			parent_id: root.id
-		},
-		headers
-	);
-	await seed_call(
-		fixture,
-		context,
-		'cell_item_insert',
-		{ parent_id: root.id, child_id: child.id, position: 'a0' },
-		headers
-	);
-	await seed_call(
-		fixture,
-		context,
-		'cell_field_set',
-		{ source_id: root.id, name: 'link', target_id: child.id },
-		headers
-	);
-	const { grant } = await seed_call(
-		fixture,
-		context,
-		'cell_grant_create',
-		{ cell_id: root.id, level: 'viewer', principal: { kind: 'actor', actor_id: fixture.actor.id } },
-		headers
-	);
+	const { cell: child } = await id_seed_call(fixture, context, owner, 'cell_create', {
+		data: { seeded: 'child', ...(fact_ref !== undefined && { attachment: fact_ref }) },
+		kind: SEEDED_CHILD_KIND,
+		parent_id: root.id
+	});
+	await id_seed_call(fixture, context, owner, 'cell_item_insert', {
+		parent_id: root.id,
+		child_id: child.id,
+		position: 'a0'
+	});
+	await id_seed_call(fixture, context, owner, 'cell_field_set', {
+		source_id: root.id,
+		name: 'link',
+		target_id: child.id
+	});
+	const { grant } = await id_seed_call(fixture, context, owner, 'cell_grant_create', {
+		cell_id: root.id,
+		level: 'viewer',
+		principal: { kind: 'actor', actor_id: fixture.actor.id }
+	});
 	return {
 		owner,
 		rows: {
@@ -821,18 +807,12 @@ const actor_search_world: IdWorldSeeder = async (fixture, context) => {
 	const owner = await fixture.create_account({ username: `seeded_owner_${seed_suffix()}` });
 	const member = await fixture.create_account({ username: `seeded_member_${seed_suffix()}` });
 	for (const account of [owner, member]) {
-		await seed_call(
-			fixture,
-			context,
-			'role_grant_assign',
-			{
-				to_account_id: account.account.id,
-				role: SPINE_PARTICIPANT_ROLE,
-				scope_kind: SPINE_SCOPE_KIND,
-				scope_id
-			},
-			fixture.create_session_headers()
-		);
+		await id_seed_call(fixture, context, fixture, 'role_grant_assign', {
+			to_account_id: account.account.id,
+			role: SPINE_PARTICIPANT_ROLE,
+			scope_kind: SPINE_SCOPE_KIND,
+			scope_id
+		});
 	}
 	return { owner, rows: { scope_id, member_actor_id: member.actor.id } };
 };
@@ -853,40 +833,27 @@ const create_proposal_world =
 	async (fixture, context) => {
 		const root_owner = await fixture.create_account();
 		const author = await fixture.create_account();
-		const { cell: root } = await seed_call(
-			fixture,
-			context,
-			'cell_create',
-			{
-				kind: 'seeded_root',
-				data: { seeded: 'proposal root' },
-				// public, so the author can contribute under it
-				visibility: 'public',
-				policy: { [SEEDED_CHILD_KIND]: { review_required: true } }
-			},
-			root_owner.create_session_headers()
-		);
-		const { cell } = await seed_call(
-			fixture,
-			context,
-			'cell_create',
-			{ data: { seeded: 'contribution' }, kind: SEEDED_CHILD_KIND, parent_id: root.id },
-			author.create_session_headers()
-		);
-		await seed_call(
-			fixture,
-			context,
-			'cell_review',
-			{ cell_id: cell.id, verdict: 'admit', expected_revision: 0 },
-			root_owner.create_session_headers()
-		);
-		const { proposal } = await seed_call(
-			fixture,
-			context,
-			'cell_update',
-			{ cell_id: cell.id, data: { seeded: 'proposed' } },
-			author.create_session_headers()
-		);
+		const { cell: root } = await id_seed_call(fixture, context, root_owner, 'cell_create', {
+			kind: 'seeded_root',
+			data: { seeded: 'proposal root' },
+			// public, so the author can contribute under it
+			visibility: 'public',
+			policy: { [SEEDED_CHILD_KIND]: { review_required: true } }
+		});
+		const { cell } = await id_seed_call(fixture, context, author, 'cell_create', {
+			data: { seeded: 'contribution' },
+			kind: SEEDED_CHILD_KIND,
+			parent_id: root.id
+		});
+		await id_seed_call(fixture, context, root_owner, 'cell_review', {
+			cell_id: cell.id,
+			verdict: 'admit',
+			expected_revision: 0
+		});
+		const { proposal } = await id_seed_call(fixture, context, author, 'cell_update', {
+			cell_id: cell.id,
+			data: { seeded: 'proposed' }
+		});
 		return {
 			owner: as_author ? author : root_owner,
 			rows: { proposal_id: proposal.id, cell_id: cell.id, root_id: root.id }

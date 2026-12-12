@@ -12,6 +12,7 @@ import { assert } from 'vitest';
 import { parse_or_throw } from '@fuzdev/fuz_schema/schema.ts';
 
 import { CellCreateOutput } from '../../auth/cell_action_specs.ts';
+import { is_builtin_role, type RoleRegistry } from '../../auth/role_schema.ts';
 import type { Uuid } from '../../primitive_schemas.ts';
 import { cross_rpc_call } from './cross_rpc.ts';
 import type { TestFixture } from './setup.ts';
@@ -74,3 +75,27 @@ export const delete_spine_space_scope =
 		);
 		assert.ok(deleted.ok, `cell_delete of a scope failed: ${JSON.stringify(deleted)}`);
 	};
+
+/**
+ * Why a scoped case of `role` can't run, when the role applies at the global
+ * scope only: a builtin (`admin`, `keeper`; a scoped one is refused
+ * `role_grant_builtin_scoped`), or a role `roles` holds with no applicable
+ * scope kind. `null` when the role may be scoped, or `roles` doesn't hold it
+ * and it's no builtin. The scoped suites skip those cases with this reason,
+ * declaring the skip themselves, since the backend already said it by its
+ * role and registry.
+ *
+ * @param role - the role a scoped case would grant
+ * @param roles - the backend's role registry, when it passed one
+ * @returns the skip's reason, or `null`
+ */
+export const to_global_only_role_reason = (role: string, roles?: RoleRegistry): string | null => {
+	if (is_builtin_role(role)) {
+		return `\`${role}\` is a builtin role, which applies at the global scope only`;
+	}
+	const spec = roles?.role_specs.get(role);
+	if (spec !== undefined && (spec.applicable_scope_kinds ?? []).length === 0) {
+		return `\`${role}\` applies at the global scope only, by the backend's role registry`;
+	}
+	return null;
+};

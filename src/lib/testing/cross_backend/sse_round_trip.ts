@@ -171,7 +171,8 @@ export interface CrossProcessSseTestOptions {
 	 * A role the stream is not gated on, which the keep case assigns globally
 	 * and revokes, the stream staying open — one the backend's registry holds
 	 * with the `admin` grant path. Default `SPINE_PARTICIPANT_ROLE`, the
-	 * spine's own; `ROLE_ADMIN`, the stream's own gate, skips that case.
+	 * spine's own; `ROLE_ADMIN`, the stream's own gate, skips that case, a
+	 * skip the suite declares itself.
 	 */
 	readonly other_role?: string;
 }
@@ -619,7 +620,10 @@ export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOpt
 				} finally {
 					await sse.close();
 				}
-			}
+			},
+			rpc_path !== undefined && other_role === ROLE_ADMIN
+				? "the other role is `admin`, the stream's own gate, so there's no other role to revoke"
+				: undefined
 		);
 
 		// A soft-deleted account's credentials stop authenticating, and a stream

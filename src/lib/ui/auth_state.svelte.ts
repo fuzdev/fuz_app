@@ -194,6 +194,18 @@ const to_auth_error = async (
 	return refusal ? { ...refusal.error } : error;
 };
 
+/** The account status route `check_session` and `probe_session` read: 200 with a live session, 401 without. */
+export const ACCOUNT_STATUS_PATH = '/api/account/status';
+
+/**
+ * What a session probe learned: `valid` (200, naming the account asked about,
+ * or any account when none was asked about), `changed` (200, naming another
+ * account: the browser is signed in as someone else now), `invalid` (401), or
+ * `unknown` (a network failure, an abort, any other status, or a body naming
+ * no account — none of which says the session ended).
+ */
+export type SessionProbe = 'valid' | 'changed' | 'invalid' | 'unknown';
+
 /**
  * Svelte context for `AuthState`.
  * Use `auth_state_context.set(state)` in the provider and `auth_state_context.get()` to access.
@@ -234,6 +246,16 @@ export class AuthState {
 	needs_bootstrap = $state.raw(false);
 
 	/**
+	 * True once a `check_session` call has settled, whatever its outcome.
+	 * Pages prerender without a session, so before the first check `verified`
+	 * is false for everyone; a page waits on this to show a neutral state
+	 * rather than flash the signed-out view at someone signed in. A gate in
+	 * front of the auth forms must not also wait on `verifying`, which turns
+	 * true mid-submit too: unmounting a form loses its typed input.
+	 */
+	session_checked = $state.raw(false);
+
+	/**
 	 * Whether the account holds an active global grant of `role` — reactive
 	 * when read in a `$derived` or the template. A scoped grant doesn't count;
 	 * see `global_roles`.
@@ -251,12 +273,19 @@ export class AuthState {
 	 * 401 with optional `bootstrap_available` flag.
 	 * Called on init, and after login/bootstrap to refresh state.
 	 *
+	 * A check that settles unverified (a 401, another status, a failed
+	 * request) clears the account, actor, and role grants, as `logout` does,
+	 * so once a check settles unverified, `account` is null: otherwise a
+	 * later `login`, which sets `verified` before its own check lands, would
+	 * read the previous identity's account and grants as its own. Every check
+	 * sets `session_checked` once it settles.
+	 *
 	 * @mutates `this`
 	 */
 	async check_session(): Promise<void> {
 		this.verifying = true;
 		try {
-			const response = await ui_fetch('/api/account/status');
+			const response = await ui_fetch(ACCOUNT_STATUS_PATH);
 			if (response.ok) {
 				const data = await response.json();
 				this.verified = true;
@@ -278,8 +307,49 @@ export class AuthState {
 		} catch {
 			this.verified = false;
 		} finally {
+			if (!this.verified) this.#clear_identity();
 			this.verifying = false;
+			this.session_checked = true;
 		}
+	}
+
+	/**
+	 * Ask the server whether the session is live, and whose it is, changing
+	 * nothing. Unlike `check_session`, which reads any failure as signed out,
+	 * this tells a 401 apart from an unreachable server: only a 401 is
+	 * `invalid`, so a caller that only suspects the session ended (a socket
+	 * closed as revoked, reconnects that keep failing) acts on a definitive
+	 * answer alone, and a server restart signs no one out. The session cookie
+	 * is the browser's, not the tab's, so a live session may be another
+	 * account's than the one this tab shows: given `expected_account_id`, that
+	 * reads `changed`.
+	 *
+	 * @param expected_account_id - the account this tab is signed in as; omitted,
+	 *   any live session reads `valid`
+	 * @param signal - aborts the request, which then reads `unknown`
+	 * @returns what the probe learned
+	 */
+	async probe_session(expected_account_id?: string, signal?: AbortSignal): Promise<SessionProbe> {
+		try {
+			const response = await ui_fetch(ACCOUNT_STATUS_PATH, { signal });
+			if (response.status === 401) return 'invalid';
+			if (!response.ok) return 'unknown';
+			const body: unknown = await response.json();
+			const account_id = (body as { account?: { id?: unknown } | null } | null)?.account?.id;
+			if (typeof account_id !== 'string') return 'unknown';
+			return expected_account_id === undefined || account_id === expected_account_id
+				? 'valid'
+				: 'changed';
+		} catch {
+			return 'unknown';
+		}
+	}
+
+	/** Forget whoever was signed in. */
+	#clear_identity(): void {
+		this.account = null;
+		this.actor = null;
+		this.role_grants = [];
 	}
 
 	/**
@@ -410,8 +480,74 @@ export class AuthState {
 			// Best-effort — clear local state regardless
 		}
 		this.verified = false;
-		this.account = null;
-		this.actor = null;
-		this.role_grants = [];
+		this.#clear_identity();
 	}
 }
+
+/** The default bound on one `create_session_recheck` probe, in ms. */
+export const SESSION_RECHECK_TIMEOUT_MS = 10_000;
+
+/** Options for `create_session_recheck`. */
+export interface SessionRecheckOptions {
+	/**
+	 * Probes the session, honoring `signal` — typically
+	 * `(signal) => auth.probe_session(auth.account?.id, signal)`.
+	 */
+	readonly probe: (signal: AbortSignal) => Promise<SessionProbe>;
+	/**
+	 * Called once the probe finds the session ended (`invalid`) or another
+	 * account's (`changed`) — typically `AuthState.check_session`, which signs
+	 * the tab out or moves it to whoever is signed in now. It must settle: the
+	 * recheck stays in flight, and every later call shares it, until it does.
+	 */
+	readonly on_invalid: () => void | Promise<void>;
+	/**
+	 * Called once the probe finds the session still this tab's (`valid`) — to
+	 * reopen a socket the server closed as revoked, say: some revocations close
+	 * every socket of an account while its sessions stay live. It must settle,
+	 * as `on_invalid` must: `timeout_ms` bounds the probe, not the handlers.
+	 */
+	readonly on_valid?: () => void | Promise<void>;
+	/**
+	 * Bounds the probe; one still unanswered then reads `unknown`, so a hung
+	 * request can't hold every later recheck. Default `SESSION_RECHECK_TIMEOUT_MS`.
+	 */
+	readonly timeout_ms?: number;
+}
+
+/**
+ * Create a coalescing session recheck, for when something hints the session
+ * may have ended — a socket closed as revoked, an `unauthenticated` error,
+ * reconnects that keep failing. Calls made while a recheck is in flight share
+ * it, so a burst of hints costs one probe. Only a definitive answer acts: an
+ * `unknown` (an unreachable server, a timeout) calls nothing.
+ *
+ * @param options - the probe, what to do on each answer, and the probe's bound
+ * @returns a function that rechecks the session and resolves when done (never rejects)
+ */
+export const create_session_recheck = (options: SessionRecheckOptions): (() => Promise<void>) => {
+	const { probe, on_invalid, on_valid, timeout_ms = SESSION_RECHECK_TIMEOUT_MS } = options;
+	let in_flight: Promise<void> | null = null;
+	const run = async (): Promise<void> => {
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), timeout_ms);
+		try {
+			const result = await Promise.race([
+				probe(controller.signal),
+				new Promise<SessionProbe>((resolve) => {
+					controller.signal.addEventListener('abort', () => resolve('unknown'), { once: true });
+				})
+			]);
+			if (result === 'invalid' || result === 'changed') await on_invalid();
+			else if (result === 'valid') await on_valid?.();
+		} catch (error) {
+			console.error('[session_recheck] recheck failed:', error);
+		} finally {
+			clearTimeout(timer);
+		}
+	};
+	return () =>
+		(in_flight ??= run().finally(() => {
+			in_flight = null;
+		}));
+};

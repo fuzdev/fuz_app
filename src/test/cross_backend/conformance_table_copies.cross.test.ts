@@ -9,7 +9,9 @@
  * spine's `_testing_db_invariants`, so an invariant added here fails until
  * the regenerated file is copied over. So do the SQL statements the two
  * resets share as constants (`TWIN_SQL_CONSTANTS`), each read out of the
- * Rust source as a plain string literal.
+ * Rust source as a plain string literal, and the Rust testing kit's
+ * backdoor list (`RUST_STANDARD_TESTING_BACKDOOR_METHODS`), read the same way
+ * as a slice of plain literals.
  *
  * It reads the Cargo workspace the Rust stub is built from
  * (`resolve_rust_spine_stub_workspace_dir`), so it runs under the dual-spawn
@@ -26,6 +28,7 @@ import { describe, test, assert } from 'vitest';
 import { CREDENTIAL_CONFORMANCE_URL } from '#lib/testing/cross_backend/credential_conformance.ts';
 import { REQUEST_HEADER_CONFORMANCE_URL } from '#lib/testing/cross_backend/request_header_conformance.ts';
 import { REQUEST_TARGET_CONFORMANCE_URL } from '#lib/testing/cross_backend/request_target_conformance.ts';
+import { RUST_STANDARD_TESTING_BACKDOOR_METHODS } from '#lib/testing/cross_backend/spine_surface_constants.ts';
 import { RESET_SESSION_CLOCK_STAMP_SQL } from '#lib/testing/cross_backend/testing_reset_actions.ts';
 
 import { resolve_rust_spine_stub_workspace_dir } from './global_setup_helpers.ts';
@@ -115,4 +118,44 @@ describe('shared SQL constants', () => {
 			assert.strictEqual(rust_value, ts_value, `${name} differs from ${rust_file}`);
 		}
 	);
+});
+
+/**
+ * The items of `const <name>: &[&str] = &[...];` in Rust source — plain
+ * string literals with no escapes; anything else is refused rather than read
+ * wrong.
+ */
+const read_rust_str_slice_const = (source: string, name: string): Array<string> | null => {
+	const match = new RegExp(`const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\];`).exec(source);
+	if (!match) return null;
+	const items = match[1]!
+		.split(',')
+		.map((item) => item.trim())
+		.filter((item) => item !== '');
+	const values: Array<string> = [];
+	for (const item of items) {
+		const literal = /^"([^"\\]*)"$/.exec(item);
+		if (!literal) return null;
+		values.push(literal[1]!);
+	}
+	return values;
+};
+
+describe('shared method lists', () => {
+	test('the Rust testing kit mounts RUST_STANDARD_TESTING_BACKDOOR_METHODS, in order', () => {
+		const rust_file = join(
+			resolve_rust_spine_stub_workspace_dir(),
+			'crates/fuz_testing/src/testing_server.rs'
+		);
+		assert.ok(existsSync(rust_file), `the Rust source is missing: ${rust_file}`);
+		const rust_value = read_rust_str_slice_const(
+			readFileSync(rust_file, 'utf8'),
+			'TESTING_STANDARD_BACKDOOR_METHODS'
+		);
+		assert.ok(
+			rust_value !== null,
+			`no plain-literal \`const TESTING_STANDARD_BACKDOOR_METHODS: &[&str]\` in ${rust_file}`
+		);
+		assert.deepStrictEqual(rust_value, [...RUST_STANDARD_TESTING_BACKDOOR_METHODS]);
+	});
 });

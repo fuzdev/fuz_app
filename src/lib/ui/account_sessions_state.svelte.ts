@@ -51,6 +51,35 @@ export interface AccountSessionsRpc {
  */
 export const account_sessions_rpc_context = create_context<() => AccountSessionsRpc>();
 
+/**
+ * The wire methods `create_account_sessions_rpc_adapter` calls — the typed
+ * throwing Proxy from `create_frontend_rpc_client` satisfies it, structurally.
+ */
+export interface AccountSessionsRpcApi {
+	account_session_list: () => Promise<SessionListOutput>;
+	account_session_revoke: (input: SessionRevokeInput) => Promise<SessionRevokeOutput>;
+	account_session_revoke_all: () => Promise<SessionRevokeAllOutput>;
+}
+
+/**
+ * The `AccountSessionsRpc` over a typed throwing RPC client, for
+ * `account_sessions_rpc_context`:
+ *
+ * ```ts
+ * account_sessions_rpc_context.set(() => create_account_sessions_rpc_adapter(api));
+ * ```
+ *
+ * @param api - the typed throwing Proxy from `create_frontend_rpc_client`
+ * @returns the adapter, each method calling its action through `api`
+ */
+export const create_account_sessions_rpc_adapter = (
+	api: AccountSessionsRpcApi
+): AccountSessionsRpc => ({
+	list: () => api.account_session_list(),
+	revoke: (params) => api.account_session_revoke(params),
+	revoke_all: () => api.account_session_revoke_all()
+});
+
 export interface AccountSessionsStateOptions {
 	/**
 	 * Reactive accessor for the RPC adapter. Matches the `get_rpc` pattern on

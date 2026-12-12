@@ -303,9 +303,21 @@ destructive actions.
   `active_role_grants` (derived via `is_role_grant_active`, every scope),
   `global_roles` (derived `ReadonlySet` — the roles of active grants with
   `scope_id === null`), `is_admin` (derived — a global `admin` grant),
-  `needs_bootstrap`. Methods: `check_session()`
-  (GET `/api/account/status`), `login`, `bootstrap`, `signup`,
-  `logout`, `has_global_role(role)`. `verify_error` is an `AuthError`
+  `needs_bootstrap`, `session_checked` (true once a `check_session` has
+  settled, whatever its outcome: a page waits on it rather than flash the
+  signed-out view through prerender). Methods: `check_session()`
+  (GET `ACCOUNT_STATUS_PATH`; a check settling unverified — a 401, another
+  status, a failed request — clears `account`, `actor`, and `role_grants`, so
+  once a check settles unverified, `account` is null), `probe_session(
+  expected_account_id?, signal?)` (changes nothing; answers a `SessionProbe`:
+  `valid`, `changed` for another account's live session, `invalid` only for a
+  401, `unknown` for anything else, so a restart signs no one out), `login`,
+  `bootstrap`, `signup`, `logout`, `has_global_role(role)`. Beside it,
+  `create_session_recheck({probe, on_invalid, on_valid?, timeout_ms?})`: a
+  coalescing recheck for when a socket closes as revoked or reconnects keep
+  failing — calls in flight share one probe, bounded by `timeout_ms`
+  (`SESSION_RECHECK_TIMEOUT_MS`), `invalid` and `changed` run `on_invalid`,
+  `valid` runs `on_valid`, `unknown` nothing. `verify_error` is an `AuthError`
   (data, never prose): a `RequestError` (a 429 as `rate_limited`, any other
   failure as `response`, `connection`, or `unexpected`), or one of the auth
   refusals with words of their own, each matched on its status and code

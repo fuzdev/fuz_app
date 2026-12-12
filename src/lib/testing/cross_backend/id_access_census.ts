@@ -51,6 +51,7 @@ import {
 	type IdAccessOverride
 } from '../../id_access.ts';
 import { has_reason } from './rate_limit_census.ts';
+import { to_rpc_surface_specs, type RpcEndpointsSuiteOption } from '../rpc_helpers.ts';
 
 /**
  * The spine's own id-access exemptions: `method.field` → why it declares no
@@ -86,7 +87,11 @@ export type IdAccessCensusSpec = Pick<RequestResponseActionSpec, 'method' | 'inp
 export interface IdAccessCensusOptions {
 	/** `method.field` → non-empty reason; `{}` declares none. */
 	readonly exemptions: Readonly<Record<string, string>>;
-	/** `method.field` → `{access, reason}`; `{}` declares none. */
+	/**
+	 * `method.field` → `{access, reason}`; `{}` declares none. A mounting that
+	 * keeps the spine's default role-grant offer predicate passes
+	 * `DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES`, spread beside its own.
+	 */
 	readonly overrides: Readonly<Record<string, IdAccessOverride>>;
 	/**
 	 * Exemptions inherited from the spine, held loosely: an entry whose method
@@ -308,4 +313,48 @@ export const assert_id_access_census = (
 	if (problems.length > 0) {
 		throw new Error(`id access census failed:\n  ${problems.join('\n  ')}`);
 	}
+};
+
+/** Options for `assert_rpc_surface_id_access_census`. */
+export interface RpcSurfaceIdAccessCensusOptions extends IdAccessCensusOptions {
+	/** The declared RPC surface, as the suites take it. */
+	readonly rpc_endpoints: RpcEndpointsSuiteOption;
+	/** The cookie name a factory is resolved with; the resolved specs don't depend on it. */
+	readonly session_cookie_name: string;
+	/** The methods mounted beside the declared surface, each method once after it. */
+	readonly live_rpc_endpoints?: RpcEndpointsSuiteOption;
+	/**
+	 * Specs served beside the RPC surface, which a census over its endpoints
+	 * can't see — the WebSocket-only room and presence verbs a backend mounts.
+	 */
+	readonly extra_specs?: ReadonlyArray<IdAccessCensusSpec>;
+}
+
+/**
+ * The id-access census over a backend's declared RPC surface, with no
+ * backend: the request-response specs of `rpc_endpoints` (then
+ * `live_rpc_endpoints`), each method once (`to_rpc_surface_specs`), then
+ * `extra_specs` — so a consumer runs in `gro check` what
+ * `describe_spine_cross_suites` runs over the same surface.
+ *
+ * @param options - the surface, and its exemptions and overrides
+ * @throws Error - `id access census failed:` and one line per offense
+ */
+export const assert_rpc_surface_id_access_census = (
+	options: RpcSurfaceIdAccessCensusOptions
+): void => {
+	const {
+		rpc_endpoints,
+		session_cookie_name,
+		live_rpc_endpoints,
+		extra_specs = [],
+		...census
+	} = options;
+	assert_id_access_census(
+		[
+			...to_rpc_surface_specs(rpc_endpoints, session_cookie_name, live_rpc_endpoints),
+			...extra_specs
+		],
+		census
+	);
 };

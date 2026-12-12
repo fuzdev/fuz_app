@@ -2,8 +2,8 @@
  * The role-shaped suites on the builtin roles, as a backend whose registry
  * holds no app roles runs them: `cell_grant_role` granting to `ROLE_KEEPER`,
  * `role_grant_offer_lifecycle` and `role_grant_participation` offering and
- * conferring `ROLE_ADMIN` (the scoped-assign case skips — a builtin is
- * global-only) — and the socket-opening suites with their accounts holding
+ * conferring `ROLE_ADMIN` (the scoped-assign and scope-teardown cases skip
+ * — a builtin is global-only, a skip the suite declares itself) — and the socket-opening suites with their accounts holding
  * `ROLE_ADMIN` (`ws_account_roles`). Pins the role options the spine's own
  * wiring leaves at their defaults. Runs under `cross_backend_ts_node` only
  * (`NODE_ONLY_CROSS_TESTS`): the option paths are the harness's, the same on
@@ -87,9 +87,6 @@ describe('builtin roles: socket accounts holding admin', () => {
 	});
 });
 
-check_declared_skips({
-	'builtin roles: participation on admin > role-gated participation conferral (success paths) > admin assigns a scoped admin grant that round-trips scope_kind':
-		'a builtin role is global-only, so the participation suite has no scope kind to assign on admin',
-	"builtin roles: participation on admin > role-gated participation conferral (success paths) > a scope's delete revokes its admin grants and supersedes its offers (scope_destroyed)":
-		'a builtin role is global-only, so the participation suite has no scope to grant or offer admin at'
-});
+// the scoped cases skip on `admin`, a builtin and so global-only, a skip the
+// suite declares itself: the check holds that nothing else skips
+check_declared_skips({});

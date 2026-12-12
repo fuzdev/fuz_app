@@ -11,6 +11,7 @@ import {
 	SPINE_SUITES_REQUIRED_BACKDOORS,
 	STANDALONE_CROSS_SUITES,
 	SUITE_NAMES,
+	SURFACE_GATED_SPINE_SUITES,
 	UNEXCLUDABLE_SPINE_SUITES,
 	type SpineCrossSuitesOptions,
 	type SuiteName
@@ -29,6 +30,8 @@ import {
 	TESTING_BACKDOOR_METHODS,
 	type TestingBackdoorMethod
 } from '#lib/testing/cross_backend/spine_surface_constants.ts';
+
+import { SURFACE_GATED_LIVE_RPC_ENDPOINTS } from './surface_gated_endpoints.ts';
 
 // the `UNEXCLUDABLE_SPINE_SUITES` can't be excluded, so the calls below that
 // run one suite alone also reach them — registering nothing keeps them
@@ -368,10 +371,28 @@ describe('describe_spine_cross_suites option validation', () => {
 		id_access_exemptions: {},
 		id_access_overrides: {},
 		id_seeders: {},
-		id_seeding_skips: {}
+		id_seeding_skips: {},
+		rpc_endpoints: [],
+		live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS
 	} as unknown as SpineCrossSuitesOptions;
 	const call = (options: Partial<SpineCrossSuitesOptions>) => () =>
 		describe_spine_cross_suites(handle, { ...base, ...options });
+
+	test('an exclude of a suite whose method the mounted surface lacks is refused as redundant', () => {
+		for (const [name, method] of Object.entries(SURFACE_GATED_SPINE_SUITES)) {
+			assert.throws(
+				call({ live_rpc_endpoints: undefined, exclude: { [name]: 'mounts no resolver' } }),
+				new RegExp(
+					`exclude '${name}' is redundant — the suite skips itself \\(the mounted surface declares no \`${method}\`\\)`
+				)
+			);
+			// mounted, the suite would run, so its exclude is a real one
+			assert.throws(
+				call({ exclude: { [name]: 'not under test', ready: '' } }),
+				/exclude 'ready' needs a reason/
+			);
+		}
+	});
 
 	test('an exclude needs a reason', () => {
 		assert.throws(call({ exclude: { ready: '' } }), /exclude 'ready' needs a reason/);
@@ -509,7 +530,9 @@ describe('describe_spine_cross_suites backdoor declaration', () => {
 		id_access_exemptions: {},
 		id_access_overrides: {},
 		id_seeders: {},
-		id_seeding_skips: {}
+		id_seeding_skips: {},
+		rpc_endpoints: [],
+		live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS
 	} as unknown as SpineCrossSuitesOptions;
 	const call =
 		(handle: ReconstructedBootstrappedBackendHandle, options: Partial<SpineCrossSuitesOptions>) =>
@@ -663,6 +686,8 @@ describe('describe_spine_cross_suites exclude_cases validation', () => {
 			id_access_overrides: {},
 			id_seeders: {},
 			id_seeding_skips: {},
+			rpc_endpoints: [],
+			live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS,
 			...options
 		} as SpineCrossSuitesOptions);
 
@@ -731,7 +756,9 @@ describe('describe_spine_cross_suites required options', () => {
 			id_access_exemptions: {},
 			id_access_overrides: {},
 			id_seeders: {},
-			id_seeding_skips: {}
+			id_seeding_skips: {},
+			rpc_endpoints: [],
+			live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS
 		}) as unknown as SpineCrossSuitesOptions;
 
 	test('an override that clears a required option throws, naming suite and key', () => {
@@ -834,8 +861,10 @@ describe('describe_spine_cross_suites unexcludable overrides', () => {
 				id_access_exemptions: {},
 				id_access_overrides: {},
 				id_seeders: {},
-				id_seeding_skips: {}
-			} as SpineCrossSuitesOptions);
+				id_seeding_skips: {},
+				rpc_endpoints: [],
+				live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS
+			} as unknown as SpineCrossSuitesOptions);
 
 	test('an override changing a probed flag is refused', () => {
 		assert.throws(

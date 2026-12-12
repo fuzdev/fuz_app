@@ -24,6 +24,12 @@ import '../assert_dev_env.ts';
  *   titles and test name below that suite, joined with `' > '`) is in
  *   `expected_skips`.
  *
+ * A skip the suite declares itself — an option-derived one whose cause the
+ * suite reads off what the backend already passed (a conferral role that
+ * applies at the global scope only) — carries its reason in its tag
+ * (`GatedSkip.reason`) and is owed no declaration; declaring its path fails as
+ * stale.
+ *
  * An undeclared skip fails, as does a declaration covering nothing: a path
  * whose test was registered to run (stale), names no test, or names a
  * capability skip (declare its flags instead), and a flag no skip in the run
@@ -55,6 +61,13 @@ export interface GatedSkip {
 	 * gate whose flags hold but whose residue doesn't, a skipped suite).
 	 */
 	readonly missing: ReadonlyArray<GatingCapability>;
+	/**
+	 * Why the suite skips the test, when it declares the skip itself: the
+	 * cause is read off what the backend already passed, so the backend owes
+	 * no declaration, and declaring its path is stale. Only on a skip with no
+	 * missing flag.
+	 */
+	readonly reason?: string;
 }
 
 declare module 'vitest' {
@@ -87,13 +100,21 @@ export const DECLARED_SKIPS_CHECK_NAME = 'every gated skip is declared';
  * @param missing - the capability flags the backend lacks that skip it, so
  *   `expected_capability_skips` covers it; empty (the default) holds it to
  *   `expected_skips` by its path
+ * @param reason - why the suite skips it, when it declares the skip itself
+ *   (`GatedSkip.reason`); only with no missing flag
  */
 export const test_skip_gated = (
 	name: string,
 	fn: () => void | Promise<void>,
-	missing: ReadonlyArray<GatingCapability> = []
+	missing: ReadonlyArray<GatingCapability> = [],
+	reason?: string
 ): void => {
-	const tag: GatedSkip = { missing: [...missing] };
+	if (reason !== undefined && (missing.length > 0 || reason.trim() === '')) {
+		throw new Error(
+			`test_skip_gated: '${name}': a skip the suite declares itself needs a reason and no missing flag`
+		);
+	}
+	const tag: GatedSkip = { missing: [...missing], ...(reason !== undefined && { reason }) };
 	test.skip(name, { meta: { fuz_gated_skip: tag } }, fn);
 };
 
@@ -105,8 +126,12 @@ export const test_skip_gated = (
 export const read_gated_skip = (task: { readonly meta?: object }): GatedSkip | null => {
 	const tag = (task.meta as { fuz_gated_skip?: unknown } | undefined)?.fuz_gated_skip;
 	if (typeof tag !== 'object' || tag === null) return null;
-	const missing = (tag as { missing?: unknown }).missing;
-	return Array.isArray(missing) ? { missing: missing as Array<GatingCapability> } : null;
+	const { missing, reason } = tag as { missing?: unknown; reason?: unknown };
+	if (!Array.isArray(missing)) return null;
+	return {
+		missing: missing as Array<GatingCapability>,
+		...(typeof reason === 'string' && { reason })
+	};
 };
 
 /**
@@ -149,6 +174,7 @@ export const find_declared_skip_problems = (
 ): Array<string> => {
 	const { expected_skips, expected_capability_skips } = declared;
 	const by_path: Set<string> = new Set();
+	const by_suite: Map<string, string> = new Map();
 	const by_capability: Set<string> = new Set();
 	const running: Set<string> = new Set();
 	const covered: Set<string> = new Set();
@@ -158,7 +184,11 @@ export const find_declared_skip_problems = (
 			running.add(t.path);
 			continue;
 		}
-		const { missing } = t.gated_skip;
+		const { missing, reason } = t.gated_skip;
+		if (reason !== undefined) {
+			by_suite.set(t.path, reason);
+			continue;
+		}
 		if (missing.length === 0) {
 			by_path.add(t.path);
 			if (!(t.path in expected_skips)) problems.push(`undeclared skip: ${t.path}`);
@@ -177,6 +207,13 @@ export const find_declared_skip_problems = (
 	}
 	for (const path of Object.keys(expected_skips)) {
 		if (by_path.has(path)) continue;
+		const suite_reason = by_suite.get(path);
+		if (suite_reason !== undefined) {
+			problems.push(
+				`declared skip the suite declares itself (stale — remove its entry; ${suite_reason}): ${path}`
+			);
+			continue;
+		}
 		problems.push(
 			by_capability.has(path)
 				? `declared skip is a capability skip (remove its entry; expected_capability_skips covers it): ${path}`

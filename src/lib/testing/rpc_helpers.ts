@@ -94,6 +94,38 @@ export const resolve_rpc_endpoints_for_setup = (
 };
 
 /**
+ * The request-response specs of a mounted RPC surface: `rpc_endpoints`, then
+ * `live_rpc_endpoints`, each method once (the first spec wins, so a declared
+ * spec wins over its live twin). What the suites that read a surface's specs
+ * rather than a live backend's take — the id-access census and id seeding.
+ *
+ * @param rpc_endpoints - the declared surface, as the suites take it
+ * @param session_cookie_name - the cookie name a factory is resolved with
+ * @param live_rpc_endpoints - the methods mounted beside the declared surface
+ * @returns each method's spec once, in mount order
+ */
+export const to_rpc_surface_specs = (
+	rpc_endpoints: RpcEndpointsSuiteOption,
+	session_cookie_name: string,
+	live_rpc_endpoints?: RpcEndpointsSuiteOption
+): Array<RequestResponseActionSpec> => {
+	const endpoints = [
+		...resolve_rpc_endpoints_for_setup(rpc_endpoints, session_cookie_name),
+		...(live_rpc_endpoints
+			? resolve_rpc_endpoints_for_setup(live_rpc_endpoints, session_cookie_name)
+			: [])
+	];
+	const seen: Set<string> = new Set();
+	return endpoints.flatMap((endpoint) =>
+		endpoint.actions.flatMap(({ spec }) => {
+			if (spec.kind !== 'request_response' || seen.has(spec.method)) return [];
+			seen.add(spec.method);
+			return [spec];
+		})
+	);
+};
+
+/**
  * Create a `RequestInit` for a JSON-RPC POST request.
  *
  * @param params - params (omit for parameterless methods; `null` is also
