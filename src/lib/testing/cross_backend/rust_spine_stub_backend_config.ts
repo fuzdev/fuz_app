@@ -70,8 +70,8 @@ export const RUST_SPINE_STUB_EXPECTED_SCHEMA_PATH_ENV = 'FUZ_RUST_SPINE_STUB_EXP
  * (it mounts the `TestCellGatedCreateAuthorize` policy on its cell layer), and
  * `ws_role_gated` (it mounts the role-gated WS endpoint at
  * `SPINE_ROLE_GATED_WS_PATH`, sharing its connection registry), and `rooms`
- * (its registry carries the WS-only room verbs over an exclusive room
- * registry and `TestRoomAuthorize`), and every
+ * (its registry carries the WS-only room verbs with `TestRoomAuthorize`), and
+ * every
  * `TESTING_BACKDOOR_METHODS` entry as `testing_backdoors` (it mounts them all,
  * on one registry for both transports). Named
  * (not inline) so every spine preset is greppable, mirroring

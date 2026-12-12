@@ -139,8 +139,7 @@ import { DEFAULT_TEST_PASSWORD } from '../test_credentials.ts';
 import { reset_auth_state } from '../db.ts';
 import {
 	TESTING_ACTION_AUTH,
-	TESTING_PRESENCE_PUBLISHED_METHOD,
-	TESTING_ROOM_PUBLISHED_METHOD
+	TESTING_PRESENCE_PUBLISHED_METHOD
 } from './spine_surface_constants.ts';
 
 /** Output shape for an individual seeded account (keeper or extra). */
@@ -552,94 +551,18 @@ export const testing_room_evict_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * `_testing_room_withdraw` — call the backend's room registry's
- * `withdraw_seats`, as a consumer does when an actor takes back a seat it
- * chose, so the cross suites pin withdrawal (the seats end, told `withdrawn`;
- * the watches stay) on both spines without a consumer's domain to drive it.
- * The answer is the registry's `RoomWithdrawn` count: the seats it removed
- * and the joins in flight it refused.
- *
- * Without side effects, like the room verbs: the registry is memory, so no
- * transaction opens. `auth` gates on the daemon-token credential, matching
- * `_testing_reset`. The Rust mirror is
- * `fuz_testing::create_testing_room_action_specs`.
- */
-export const testing_room_withdraw_action_spec = {
-	method: '_testing_room_withdraw',
-	kind: 'request_response',
-	initiator: 'frontend',
-	auth: TESTING_ACTION_AUTH,
-	side_effects: false,
-	input: object({ actor_id: Uuid, room_id: RoomId }),
-	output: object({
-		seats: pipe(number, safe_integer, min_value(0)),
-		pending: pipe(number, safe_integer, min_value(0))
-	}),
-	async: true,
-	description:
-		"Test-binary only — withdraw an actor's seats in one room of the backend's room " +
-		'registry, keeping its watches, as a consumer does when the actor takes back its seat.'
-} as const satisfies RequestResponseActionSpec;
-
-/**
- * `_testing_room_publish` — call the backend's room registry's `publish` with
- * `TESTING_ROOM_PUBLISHED_METHOD` and `params` as given, or its
- * `publish_to_actors` when the call names `actor_ids`, as a consumer does
- * after its own write commits, so the cross suites pin who a publish reaches
- * (every seat and watch, or the named actors' alone, once per connection, and
- * no one evicted before it) on both spines without a consumer's domain to
- * drive it. The answer is `sent`, how many connections took the frame (`0`
- * for a room with no one in it, or an empty `actor_ids`).
- *
- * Without side effects, like the room verbs: the registry is memory, so no
- * transaction opens. `auth` gates on the daemon-token credential, matching
- * `_testing_reset`. The Rust mirror is
- * `fuz_testing::create_testing_room_action_specs`.
- */
-export const testing_room_publish_action_spec = {
-	method: '_testing_room_publish',
-	kind: 'request_response',
-	initiator: 'frontend',
-	auth: TESTING_ACTION_AUTH,
-	side_effects: false,
-	input: object({ room_id: RoomId, params: record(unknown), actor_ids: optional(array(Uuid)) }),
-	output: object({ sent: pipe(number, safe_integer, min_value(0)) }),
-	async: true,
-	description:
-		"Test-binary only — publish a server notification to a room of the backend's room " +
-		'registry, as a consumer does after a write commits.'
-} as const satisfies RequestResponseActionSpec;
-
-/**
- * Build the room backdoors, `_testing_room_evict`, `_testing_room_withdraw`,
- * and `_testing_room_publish` (`ROOM_TESTING_BACKDOOR_METHODS`), over the
- * registry the backend's room verbs run on (see each spec's doc). Not
- * bundled by `create_testing_actions`: a backend without rooms has no
- * registry to drive, so the full-mount layer (`build_full_spine_rpc_actions`)
- * appends them beside its room verbs. The Rust mirror is
- * `fuz_testing::create_testing_room_action_specs`.
+ * Build the room backdoors, `_testing_room_evict` alone
+ * (`ROOM_TESTING_BACKDOOR_METHODS`), over the registry the backend's room verbs
+ * run on (see its spec's doc). Not bundled by `create_testing_actions`: a
+ * backend without rooms has no registry to drive, so the full-mount layer
+ * (`build_full_spine_rpc_actions`) appends them beside its room verbs. The Rust
+ * mirror is `fuz_testing::create_testing_room_action_specs`.
  *
  * @param registry - the backend's room registry
  * @returns the room backdoors' actions, in `ROOM_TESTING_BACKDOOR_METHODS`' order
  */
 export const create_testing_room_actions = (registry: RoomRegistry): Array<RpcAction> => [
-	rpc_action(testing_room_evict_action_spec, ({ target, reason }) =>
-		registry.evict(target, reason)
-	),
-	rpc_action(testing_room_withdraw_action_spec, ({ actor_id, room_id }) =>
-		registry.withdraw_seats(actor_id, room_id)
-	),
-	rpc_action(testing_room_publish_action_spec, ({ room_id, params, actor_ids }) => ({
-		sent:
-			actor_ids === undefined
-				? registry.publish(room_id, TESTING_ROOM_PUBLISHED_METHOD, params)
-				: registry.publish_to_actors(
-						room_id,
-						new Set(actor_ids),
-						TESTING_ROOM_PUBLISHED_METHOD,
-						params
-					)
-	}))
+	rpc_action(testing_room_evict_action_spec, ({ target, reason }) => registry.evict(target, reason))
 ];
 
 /**

@@ -538,23 +538,10 @@ describe('describe_spine_cross_suites backdoor declaration', () => {
 		);
 	});
 
-	test('rooms needs the room evict, withdraw, and publish backdoors declared', () => {
+	test('rooms needs the room evict backdoor declared', () => {
 		assert.throws(
 			call(handle_declaring(HARNESS_ONLY, { rooms: true }), {}),
 			/rooms needs _testing_room_evict/
-		);
-		assert.throws(
-			call(handle_declaring([...HARNESS_ONLY, '_testing_room_evict'], { rooms: true }), {}),
-			/rooms needs _testing_room_withdraw/
-		);
-		assert.throws(
-			call(
-				handle_declaring([...HARNESS_ONLY, '_testing_room_evict', '_testing_room_withdraw'], {
-					rooms: true
-				}),
-				{}
-			),
-			/rooms needs _testing_room_publish/
 		);
 	});
 

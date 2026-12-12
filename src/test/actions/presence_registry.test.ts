@@ -306,7 +306,7 @@ describe('PresenceRegistry departures', () => {
 		// a set eviction ending both: one hold_lost per actor
 		h.hold(client, 'open:a');
 		await heard(client);
-		h.presence.evict({ kind: 'set', set_id: 'open:a' }, 'room_closed');
+		h.presence.evict({ kind: 'set', set_id: 'open:a' }, 'closed');
 		const by_actor = (a: Heard, b: Heard): number =>
 			JSON.stringify(a[1]).localeCompare(JSON.stringify(b[1]));
 		assert.deepStrictEqual(
@@ -405,7 +405,7 @@ describe('PresenceRegistry departures', () => {
 		h.hold(stayer, 'open:b');
 		await heard(evictee);
 		await heard(stayer);
-		assert.deepStrictEqual(h.presence.evict({ kind: 'set', set_id: 'open:b' }, 'room_closed'), {
+		assert.deepStrictEqual(h.presence.evict({ kind: 'set', set_id: 'open:b' }, 'closed'), {
 			holds: 2,
 			watches: 2,
 			pending: 0
@@ -450,10 +450,7 @@ describe('PresenceRegistry departures', () => {
 		const h = new Harness();
 		const client = h.connect();
 		const pending = h.reserve(client, ['open:a']);
-		assert.strictEqual(
-			h.presence.evict({ kind: 'set', set_id: 'open:a' }, 'room_closed').pending,
-			1
-		);
+		assert.strictEqual(h.presence.evict({ kind: 'set', set_id: 'open:a' }, 'closed').pending, 1);
 		assert.deepStrictEqual(h.admit(pending), [null]);
 		assert.strictEqual(h.presence.snapshot('open:a'), null);
 	});
@@ -587,6 +584,19 @@ describe('PresenceRegistry disconnect, publish, and clear', () => {
 		assert.deepStrictEqual(await heard(holder), [], 'a hold alone hears no publish');
 		assert.strictEqual(h.presence.publish('open:none', 'app_event', {}), 0);
 		assert.throws(() => h.presence.publish('open:a', 'presence_joined', {}), /reserved prefix/);
+	});
+
+	test("a publish refuses a room method: nothing published passes for a room's event", async () => {
+		const h = new Harness();
+		const a = h.connect();
+		h.watch(a, 'open:a');
+		await heard(a);
+		assert.throws(() => h.presence.publish('open:a', 'room_x', {}), /reserved prefix/);
+		assert.throws(
+			() => h.presence.publish_to_actors('open:a', new Set([a.actor]), 'room_x', {}),
+			/reserved prefix/
+		);
+		assert.deepStrictEqual(await heard(a), [], 'nothing was sent');
 	});
 
 	test('a publish to actors reaches only their watches, and none evicted', async () => {

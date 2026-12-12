@@ -267,10 +267,10 @@ Rules a handler author would miss:
   open, and the dispatcher opens one only for a `side_effects: true` action
   (`auth/CLAUDE.md` §Audit emitter).
 - **Post-commit work goes on `ctx.post_commit_effects`** (`emit_after_commit`,
-  `queue_connection_close`, `queue_room_evict`, `queue_room_withdraw`,
-  `queue_presence_evict`, `queue_presence_withdraw`); the queue is discarded
-  when the action rolls back, but for the revocations (closes, and room and
-  presence evictions and withdrawals,
+  `queue_connection_close`, `queue_room_evict`, `queue_presence_evict`,
+  `queue_presence_withdraw`); the queue is discarded when the action rolls
+  back, but for the revocations (closes, room and presence evictions, and
+  presence withdrawals,
   `emit_revocation`) when the commit step itself fails. The eager and
   deferred queues have one home: `http/CLAUDE.md` §Pending Effects.
 - **Authorization refusals fold to JSON-RPC.** The auth domain's
@@ -602,18 +602,22 @@ The rules a caller would miss:
 
 ## Rooms (`actions/room_registry.ts`, `actions/room_action_specs.ts`, `actions/room_actions.ts`, `actions/room_ice.ts`)
 
-A generic live-room primitive over one WS endpoint's `ConnectionRegistry` —
-the TS twin of the Rust spine's `fuz_realtime::RoomRegistry` and
-`fuz_actions::room`, one wire, held to it by the `rooms_ws` cross suite. Each
-module doc holds the detail; the shape:
+A call's members over one WS endpoint's `ConnectionRegistry` — the TS twin of
+the Rust spine's `fuz_realtime::RoomRegistry` and `fuz_actions::room`, one
+wire, held to it by the `rooms_ws` cross suite. A room is a call: each member
+one addressable endpoint with one state, an actor seated in one room at a
+time. Who is present, a person present while any tab is, is presence's job
+(§Presence), as is a consumer's own notification to a group. Each module doc
+holds the detail; the shape:
 
 - **`RoomRegistry`** — rooms keyed by a consumer's `RoomId`, holding seats and
-  watches; a member's id in the room is a random `MemberId` (by default each
-  seat is a member of its own, a fresh id per join); options for exclusivity
-  (one seat per actor, newest wins), member, payload, state and watch bounds,
-  and topology. Every method runs without an `await`, so no check is separated
-  from its mutation (the Rust registry's one lock). Each room's events carry a
-  per-room `seq`. Refusals are a `RoomResult`, not throws.
+  watches; a member's id in the room is a random `MemberId` (each seat a member
+  of its own, a fresh id per join); one seat per actor across the registry, the
+  newest admitted join taking it over, and a rejoin guard that keeps a dead seat
+  from taking back a newer one; options for member, payload, state and watch
+  bounds, and topology. Every method runs without an `await`, so no check is
+  separated from its mutation (the Rust registry's one lock). Each room's events
+  carry a per-room `seq`. Refusals are a `RoomResult`, not throws.
 - **Two-phase join and watch** — `reserve_*` before the consumer's authorizer
   reads, `admit_*` after, so an eviction committing mid-authorizer still
   reaches the request; a caller that never admits calls `withdraw` in a
@@ -624,28 +628,18 @@ module doc holds the detail; the shape:
 - **Eviction** — `evict(target, reason)` by actor, actor in scope, actor in
   room, room or scope, with a reason (`EvictReason`: `removed` from the
   group the room belongs to; `access_ended`: still in the group, out of this
-  one room; `room_closed`), called after the consumer's authority change
+  one room; `closed`: the room itself gone, heard on a room's wire as
+  `room_closed`), called after the consumer's authority change
   commits, queued with `queue_room_evict` (`actions/room_actions.ts`), a
   revocation (`emit_revocation`) that also runs when the commit step fails,
   since that commit may have landed; evicting for one that didn't only sends
-  the members back to rejoin. `withdraw_seats(actor_id, room_id)` is the
-  narrower call for a seat the actor chose (appearing online, say): its
-  seats in one room and its joins in flight there end, its watches stay,
-  queued with `queue_room_withdraw` the same way.
+  the members back to rejoin.
 - **Who hears why** — `room_member_left` tells the room who left, never why
   (no reason, whatever the departure). Why goes only to the connection that
   lost it: `room_seat_lost` (`RoomSeatLostReason`: `moved` with `moved_to`,
-  an eviction's `removed`, `access_ended`, or `room_closed`, or `withdrawn`)
+  an eviction's `removed`, `access_ended`, or `room_closed`)
   and `room_watch_ended` (`RoomWatchEndedReason`: an eviction's). A leave,
   unwatch, or disconnect tells its own connection nothing.
-- **Publish** — `publish(room_id, method, params)` sends the server's own
-  notification to every connection in the room, seats' and watchers' once,
-  with no `seq`, in one step with `evict`; answers how many connections took
-  it, and throws on a `room_`-prefixed method or unserializable params (the
-  Rust twin returns `RoomPublishError`). `publish_to_actors(room_id,
-  actor_ids, method, params)` narrows it to the seats and watches admitted as
-  one of `actor_ids`, once per connection. The module doc holds the ordering
-  window against an eviction.
 - **The verbs** — `create_room_actions` returns the `room_*` actions,
   **WS-only**: mount them on a `ws_endpoints` entry (with
   `room_notification_actions` for the surface), never an RPC endpoint.
@@ -676,7 +670,7 @@ module doc holds the detail; the shape:
   a time, straight over the socket (`create_room_rpc`), never through the RPC
   client's transports, whose HTTP fallback mounts no room verb. It follows the
   socket's connection, rejoins a seat lost to a reconnect (and no other: a
-  seat the server ended, `withdrawn` included, stays ended; listeners hear a
+  seat the server ended stays ended; listeners hear a
   rejoin as `seated` with `rejoined`, and one refused as `rejoin_refused`),
   replays buffered events past each answer's `seq`, and hears notifications
   through the RPC client's `'receive'` handlers. A refusal is kept by kind: a
@@ -716,8 +710,9 @@ one wire, held to it by the `presence_ws` cross suite.
   even while its person stays present, and
   `presence_watch_ended` to each watch an eviction ended.
 - **Publish** — `publish(set_id, method, params)` and `publish_to_actors`
-  reach watches alone, once per connection, and throw on a
-  `presence_`-prefixed method.
+  reach watches alone, once per connection, and throw on a method under
+  `PRESENCE_RESERVED_METHOD_PREFIXES` (`presence_` and `room_`), so nothing
+  published passes for a presence or room event.
 - **The verbs** — `create_presence_actions` returns `presence_watch`,
   `presence_unwatch`, `presence_hold`, and `presence_release`, for a WS
   endpoint (beside `presence_notification_actions`). Each takes `set_ids`,

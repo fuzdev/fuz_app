@@ -13,6 +13,7 @@ import { is } from '@fuzdev/fuz_schema/schema.ts';
 import {
 	JSON_ESCAPE_MAX_EXPANSION,
 	ROOM_ID_MAX_LENGTH,
+	EvictReason,
 	RoomId,
 	RoomJoinInput,
 	RoomSendInput,
@@ -176,13 +177,14 @@ describe('who hears why', () => {
 	});
 
 	test("room_seat_lost and room_watch_ended carry their own enums, the Rust twins' values", () => {
-		for (const reason of ['moved', 'removed', 'access_ended', 'room_closed', 'withdrawn']) {
+		for (const reason of ['moved', 'removed', 'access_ended', 'room_closed']) {
 			assert.isTrue(
 				is(RoomSeatLostParams, { room_id: 'line', member_id, reason, moved_to: null }),
 				reason
 			);
 		}
-		for (const reason of ['evicted', 'left', 'disconnected']) {
+		// `closed` is the eviction's own word, `room_closed` on a room's wire
+		for (const reason of ['evicted', 'left', 'disconnected', 'withdrawn', 'closed']) {
 			assert.isFalse(
 				is(RoomSeatLostParams, { room_id: 'line', member_id, reason, moved_to: null }),
 				reason
@@ -191,8 +193,17 @@ describe('who hears why', () => {
 		for (const reason of ['removed', 'access_ended', 'room_closed']) {
 			assert.isTrue(is(RoomWatchEndedParams, { room_id: 'line', reason }), reason);
 		}
-		for (const reason of ['evicted', 'moved', 'withdrawn']) {
+		for (const reason of ['evicted', 'moved', 'withdrawn', 'closed']) {
 			assert.isFalse(is(RoomWatchEndedParams, { room_id: 'line', reason }), reason);
+		}
+	});
+
+	test("an eviction's reasons are the Rust EvictReason's, its closed shared with presence", () => {
+		for (const reason of ['removed', 'access_ended', 'closed']) {
+			assert.isTrue(is(EvictReason, reason), reason);
+		}
+		for (const reason of ['room_closed', 'moved', 'withdrawn']) {
+			assert.isFalse(is(EvictReason, reason), reason);
 		}
 	});
 });

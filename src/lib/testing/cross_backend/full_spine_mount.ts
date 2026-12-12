@@ -20,8 +20,7 @@ import '../assert_dev_env.ts';
  * - the `_testing_credential_read` probe the credential conformance table drives,
  * - the `_testing_shorten_credential_expiry` seam the credential-deadline
  *   suite drives,
- * - the `_testing_room_evict`, `_testing_room_withdraw`, and
- *   `_testing_room_publish` seams the rooms suite drives, over the room
+ * - the `_testing_room_evict` seam the rooms suite drives, over the room
  *   registry the WebSocket-only room verbs run on,
  * - the `_testing_presence_evict`, `_testing_presence_withdraw`, and
  *   `_testing_presence_publish` seams the presence suite drives, over the
@@ -122,15 +121,14 @@ const create_reset_spine_domain_state =
 	};
 
 /**
- * The spine binary's room registry over `connections`: exclusive — one seat
- * per actor, the newest admitted winning, with the rejoin guard — at the
- * default bounds. Twin of the Rust stub's `stub_room_registry`.
+ * The spine binary's room registry over `connections`, at the default bounds.
+ * Twin of the Rust stub's `stub_room_registry`.
  *
  * @param connections - the connection registry the binary's WS endpoints share
- * @returns the registry its room verbs and room backdoors (`_testing_room_evict`, `_testing_room_withdraw`, `_testing_room_publish`) run on
+ * @returns the registry its room verbs and room backdoor (`_testing_room_evict`) run on
  */
 export const create_spine_room_registry = (connections: ConnectionRegistry): RoomRegistry =>
-	new RoomRegistry(connections, { exclusive: true });
+	new RoomRegistry(connections);
 
 /**
  * The spine binary's presence registry over `connections`, at the default
@@ -153,8 +151,7 @@ export interface FullSpineMountOptions {
 	 */
 	readonly daemon_token_state: DaemonTokenState;
 	/**
-	 * The room registry the room verbs, `_testing_room_evict`,
-	 * `_testing_room_withdraw`, and `_testing_room_publish` run on — built
+	 * The room registry the room verbs and `_testing_room_evict` run on — built
 	 * by `create_spine_room_registry` over the SAME `ConnectionRegistry` the WS
 	 * endpoints register connections against (a room registry over another
 	 * names no socket, and refuses every join). Omitted for enumeration: a

@@ -97,8 +97,21 @@
  * connection, with no `seq`; `publish_to_actors` narrows it to the watches
  * admitted as one of the named actors. Both run in one step with `evict`, so a
  * publish made after the evict call never reaches the evicted watch; one made
- * before it may (`actions/room_registry.ts`, "Publish", holds the window). A
- * consumer's method must not start with `PRESENCE_RESERVED_METHOD_PREFIX`.
+ * before it may.
+ *
+ * The step orders the calls, not the commits behind them: a write that
+ * commits after the evicting one, but publishes before that request's evict
+ * runs, still reaches the evicted watch, a window bounded by the evicting
+ * request's effect drain. A consumer that needs such a write never to reach
+ * the evicted orders its own publishes against its evictions (a lock per
+ * group, say, that an eviction holds until it has run). A connection may also
+ * hear a publish before its own watch's answer arrives; a published
+ * notification that needs ordering carries its own.
+ *
+ * A consumer's method must not start with any of
+ * `PRESENCE_RESERVED_METHOD_PREFIXES` — the presence registry's own
+ * notifications' and the room registry's — so nothing published on a socket
+ * passes for a presence or room event.
  *
  * ## Bounds
  *
@@ -146,12 +159,16 @@ import { arm_waiter } from './hub_waiter.ts';
 import { tell_watches_ended, Watchers } from './hub_watchers.ts';
 
 /**
- * The prefix of the spine's own presence notifications, which `publish`
- * refuses in a consumer's method, so a published notification is never read as
- * one of the registry's events. Twin of the Rust
- * `PRESENCE_RESERVED_METHOD_PREFIX`.
+ * The prefixes of the spine's own notifications on a socket: the presence
+ * registry's (`presence_joined` and the rest) and the room registry's
+ * (`room_member_joined` and the rest). `publish` refuses each in a consumer's
+ * method, so a published notification is never read as a presence or room
+ * event. Twin of the Rust `PRESENCE_RESERVED_METHOD_PREFIXES`.
  */
-export const PRESENCE_RESERVED_METHOD_PREFIX = 'presence_';
+export const PRESENCE_RESERVED_METHOD_PREFIXES: ReadonlyArray<string> = Object.freeze([
+	'presence_',
+	'room_'
+]);
 
 /**
  * A presence batch's refusal, the whole batch's — the twin of the Rust
@@ -350,24 +367,20 @@ type Departure =
 	| { kind: 'evicted'; reason: EvictReason }
 	| { kind: 'withdrawn' };
 
-/** An eviction's reason as a set's connections hear it: `room_closed` reads as the set `closed`. */
-const to_ended_reason = (reason: EvictReason): PresenceWatchEndedReason =>
-	reason === 'room_closed' ? 'closed' : reason;
-
 const departure_hold_lost = (why: Departure): PresenceHoldLostReason | null => {
 	switch (why.kind) {
 		case 'left':
 		case 'disconnected':
 			return null;
 		case 'evicted':
-			return to_ended_reason(why.reason);
+			return why.reason;
 		case 'withdrawn':
 			return 'withdrawn';
 	}
 };
 
 const departure_watch_ended = (why: Departure): PresenceWatchEndedReason | null =>
-	why.kind === 'evicted' ? to_ended_reason(why.reason) : null;
+	why.kind === 'evicted' ? why.reason : null;
 
 /** A `PresenceEvictTarget` as the building blocks match it. */
 const to_evict_target = (target: PresenceEvictTarget): EvictTarget<PresenceSetId> => {
@@ -392,12 +405,12 @@ const snapshot_of = (set_id: PresenceSetId, set: PresenceSet): PresenceSnapshot 
 	members: set.present.map((present) => ({ actor_id: present.actor_id }))
 });
 
-/** A publish's frame, `method` with `params`, refusing the presence notifications' reserved prefix. */
+/** A publish's frame, `method` with `params`, refusing the spine notifications' reserved prefixes. */
 const presence_publish_frame = (method: string, params: Record<string, unknown>): string => {
-	const frame = publish_frame(PRESENCE_RESERVED_METHOD_PREFIX, method, params);
+	const frame = publish_frame(PRESENCE_RESERVED_METHOD_PREFIXES, method, params);
 	if (!frame.ok) {
 		throw new Error(
-			`presence publish: the method ${JSON.stringify(method)} takes the presence notifications' reserved prefix`
+			`presence publish: the method ${JSON.stringify(method)} takes a reserved prefix of the spine's notifications`
 		);
 	}
 	return frame.value;
@@ -744,11 +757,12 @@ export class PresenceRegistry {
 	 * `PresencePublishError`); either way nothing is sent.
 	 *
 	 * @param set_id - the set to publish to
-	 * @param method - the notification's method, outside `PRESENCE_RESERVED_METHOD_PREFIX`
+	 * @param method - the notification's method, outside `PRESENCE_RESERVED_METHOD_PREFIXES`
 	 * @param params - the notification's params, serialized as given
 	 * @returns how many connections took the frame; `0` for a missing set
-	 * @throws Error when `method` starts with `PRESENCE_RESERVED_METHOD_PREFIX`,
-	 *   or when `params` fail to serialize (`JSON.stringify`'s own error)
+	 * @throws Error when `method` starts with one of
+	 *   `PRESENCE_RESERVED_METHOD_PREFIXES`, or when `params` fail to serialize
+	 *   (`JSON.stringify`'s own error)
 	 */
 	publish(set_id: PresenceSetId, method: string, params: Record<string, unknown>): number {
 		// serialized before the set lookup, so bad params throw even for a missing set
@@ -763,7 +777,7 @@ export class PresenceRegistry {
 	 *
 	 * @param set_id - the set to publish to
 	 * @param actor_ids - the actors whose watches it reaches
-	 * @param method - the notification's method, outside `PRESENCE_RESERVED_METHOD_PREFIX`
+	 * @param method - the notification's method, outside `PRESENCE_RESERVED_METHOD_PREFIXES`
 	 * @param params - the notification's params, serialized as given
 	 * @returns how many connections took the frame; `0` for a missing set or an
 	 *   empty `actor_ids`

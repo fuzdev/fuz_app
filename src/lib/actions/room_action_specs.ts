@@ -95,10 +95,7 @@ export const ERROR_ROOM_NOT_FOUND = 'room_not_found' as const;
 export const ERROR_ROOM_FULL = 'room_full' as const;
 /** The caller's own leave of the room overtook the join. A `conflict`. */
 export const ERROR_ROOM_JOIN_SUPERSEDED = 'room_join_superseded' as const;
-/**
- * A rejoin names a seat that has moved since — its actor sits elsewhere now
- * (exclusive registries). A `conflict`.
- */
+/** A rejoin names a seat that has moved since — its actor sits elsewhere now. A `conflict`. */
 export const ERROR_ROOM_SEAT_MOVED = 'room_seat_moved' as const;
 /** The caller's connection holds no seat in the room. A `conflict`. */
 export const ERROR_ROOM_NOT_JOINED = 'room_not_joined' as const;
@@ -207,23 +204,17 @@ export type RoomTopology = Infer<typeof RoomTopology>;
 /**
  * Why the server ended a seat, as `room_seat_lost` tells the seat's own
  * connection and no one else (the room hears only that the member left):
- * `moved` (a newer seat took over; `moved_to` names its room), `removed`,
- * `access_ended`, or `room_closed` (an eviction, `EvictReason`), or
- * `withdrawn` (the consumer took back a seat the actor chose,
- * `RoomRegistry.withdraw_seats`; nothing to rejoin).
+ * `moved` (a newer seat took over; `moved_to` names its room), or `removed`,
+ * `access_ended`, or `room_closed` (an eviction, `EvictReason`, its `closed`
+ * worded `room_closed` on a room's wire).
  */
-export const RoomSeatLostReason = one_of([
-	'moved',
-	'removed',
-	'access_ended',
-	'room_closed',
-	'withdrawn'
-]);
+export const RoomSeatLostReason = one_of(['moved', 'removed', 'access_ended', 'room_closed']);
 export type RoomSeatLostReason = Infer<typeof RoomSeatLostReason>;
 
 /**
  * Why the server ended a watch, as `room_watch_ended` tells the watcher's own
- * connection: an eviction's reason (`EvictReason`).
+ * connection: an eviction's reason (`EvictReason`, its `closed` worded
+ * `room_closed` on a room's wire).
  */
 export const RoomWatchEndedReason = one_of(['removed', 'access_ended', 'room_closed']);
 export type RoomWatchEndedReason = Infer<typeof RoomWatchEndedReason>;
@@ -234,9 +225,12 @@ export type RoomWatchEndedReason = Infer<typeof RoomWatchEndedReason>;
  * `RoomWatchEndedReason`, and the room never: `removed` (the actor was
  * removed from the group the room belongs to, and with it from every room of
  * the group), `access_ended` (the actor keeps its place in the group but lost
- * access to this one room), `room_closed` (the room itself is gone).
+ * access to this one room), `closed` (the room or presence set itself is
+ * gone). Each side keeps its own wire word for `closed`: a room's seats and
+ * watches hear `room_closed`, a presence set's holds and watches `closed`.
+ * Twin of the Rust `EvictReason`.
  */
-export const EvictReason = one_of(['removed', 'access_ended', 'room_closed']);
+export const EvictReason = one_of(['removed', 'access_ended', 'closed']);
 export type EvictReason = Infer<typeof EvictReason>;
 
 /** One member of a room, as members and watchers see it, by its id in the room (`member_id`). */
@@ -268,7 +262,7 @@ export const RoomJoinInput = object({
 	state: optional(string),
 	/**
 	 * The seat this join takes up again after a reconnect — refused as
-	 * `room_seat_moved` on an exclusive registry when that seat has moved since.
+	 * `room_seat_moved` when that seat has moved since.
 	 */
 	rejoin_of: meta(optional(MemberId), { id_access: { kind: 'own', grain: 'actor' } }),
 	acting: ActingActor

@@ -1,6 +1,7 @@
 /**
  * Tests for `RoomRegistry` — seats, messages, state, watches, the two-phase
- * join, exclusivity and the rejoin tombstone, eviction, and disconnect —
+ * join, one seat per actor and the rejoin tombstone, eviction, and
+ * disconnect —
  * over a real `ConnectionRegistry` with fake sockets. The twin of the Rust
  * `fuz_realtime` room registry's unit tests.
  *
@@ -11,8 +12,10 @@ import { assert, describe, test } from 'vitest';
 
 import { ConnectionRegistry } from '#lib/actions/connection_registry.ts';
 import {
+	DEFAULT_ROOM_MAX_MEMBERS,
+	DEFAULT_ROOM_MAX_PAYLOAD_BYTES,
 	DEFAULT_ROOM_MAX_STATE_BYTES,
-	type MemberId,
+	DEFAULT_ROOM_MAX_WATCHES_PER_CONNECTION,
 	type RoomOccupancy
 } from '#lib/actions/room_action_specs.ts';
 import {
@@ -370,7 +373,7 @@ describe('RoomRegistry watches', () => {
 		const w = h.connect();
 		const pending = unwrap(h.rooms.reserve_watches(w.id, w.actor, ['a', 'b', 'c']));
 		// one room closed, one scope evicted, while the authorizer read
-		h.rooms.evict({ kind: 'room', room_id: 'a' }, 'room_closed');
+		h.rooms.evict({ kind: 'room', room_id: 'a' }, 'closed');
 		h.rooms.evict({ kind: 'scope', scope: 'gone' }, 'removed');
 		const scopes = ['kept', 'gone', 'kept'];
 		const watched = unwrap(
@@ -411,18 +414,19 @@ describe('RoomRegistry watches', () => {
 describe('RoomRegistry caps', () => {
 	test('a full room refuses, and a verdict lowers the cap but never raises it', () => {
 		const h = new Harness({ max_members_per_room: 3 });
-		const [a, b, c, d] = [h.connect(), h.connect(), h.connect(), h.connect()];
+		const [a, b, c] = [h.connect(), h.connect(), h.connect()];
 		unwrap(h.join(a, 'pair', { max_members: 2 }));
 		unwrap(h.join(b, 'pair', { max_members: 2 }));
 		assert.strictEqual(refusal(h.join(c, 'pair', { max_members: 2 })), 'full');
-		unwrap(h.join(a, 'big', { max_members: 10 }));
-		unwrap(h.join(b, 'big', { max_members: 10 }));
-		unwrap(h.join(c, 'big', { max_members: 10 }));
-		assert.strictEqual(refusal(h.join(d, 'big', { max_members: 10 })), 'full');
+		const [d, e, f, g] = [h.connect(), h.connect(), h.connect(), h.connect()];
+		unwrap(h.join(d, 'big', { max_members: 10 }));
+		unwrap(h.join(e, 'big', { max_members: 10 }));
+		unwrap(h.join(f, 'big', { max_members: 10 }));
+		assert.strictEqual(refusal(h.join(g, 'big', { max_members: 10 })), 'full');
 	});
 
 	test('a refused join displaces nothing, and a move within a full room frees its own seat', async () => {
-		const h = new Harness({ exclusive: true, max_members_per_room: 2 });
+		const h = new Harness({ max_members_per_room: 2 });
 		const actor = create_uuid();
 		const s1 = h.connect(actor);
 		const other = h.connect();
@@ -448,7 +452,7 @@ describe('RoomRegistry caps', () => {
 	test("a seat that ended frees nothing at the actor's next join", () => {
 		// the actor's seat index forgets a removed seat, so a later join of a full
 		// room counts no seat of its own to move
-		const h = new Harness({ exclusive: true });
+		const h = new Harness();
 		const actor = create_uuid();
 		const s1 = h.connect(actor);
 		unwrap(h.join(s1, 'pair', { max_members: 2 }));
@@ -480,9 +484,9 @@ describe('RoomRegistry caps', () => {
 	});
 });
 
-describe('RoomRegistry exclusivity and the rejoin guard', () => {
-	test("an exclusive join moves the actor's seat, the newest admitted winning", async () => {
-		const h = new Harness({ exclusive: true });
+describe('RoomRegistry one seat per actor and the rejoin guard', () => {
+	test("a join moves the actor's seat, the newest admitted winning", async () => {
+		const h = new Harness();
 		const actor = create_uuid();
 		const s1 = h.connect(actor);
 		const s2 = h.connect(actor);
@@ -507,15 +511,6 @@ describe('RoomRegistry exclusivity and the rejoin guard', () => {
 			(await frames(w)).map((f) => f.method),
 			['room_member_joined']
 		);
-	});
-
-	test('a non-exclusive registry seats an actor on each socket', () => {
-		const h = new Harness();
-		const actor = create_uuid();
-		unwrap(h.join(h.connect(actor), 'one'));
-		unwrap(h.join(h.connect(actor), 'two'));
-		assert.strictEqual(h.rooms.occupancy('one')?.members.length, 1);
-		assert.strictEqual(h.rooms.occupancy('two')?.members.length, 1);
 	});
 
 	test("joining again moves the connection's own seat; seats are per actor on one connection", async () => {
@@ -553,7 +548,7 @@ describe('RoomRegistry exclusivity and the rejoin guard', () => {
 	});
 
 	test('a seat lost to a disconnect is rejoined; one moved since is refused', async () => {
-		const h = new Harness({ exclusive: true });
+		const h = new Harness();
 		const actor = create_uuid();
 		const s1 = h.connect(actor);
 		const m1 = unwrap(h.join(s1, 'line')).member_id;
@@ -577,7 +572,7 @@ describe('RoomRegistry exclusivity and the rejoin guard', () => {
 	});
 
 	test('a rejoin in flight when the actor moved on is refused at the admit', () => {
-		const h = new Harness({ exclusive: true });
+		const h = new Harness();
 		const actor = create_uuid();
 		const s1 = h.connect(actor);
 		const m1 = unwrap(h.join(s1, 'line')).member_id;
@@ -595,7 +590,7 @@ describe('RoomRegistry exclusivity and the rejoin guard', () => {
 	});
 
 	test('tombstones are short and few', () => {
-		const h = new Harness({ exclusive: true });
+		const h = new Harness();
 		const actor = create_uuid();
 		const s = h.connect(actor);
 		const first = unwrap(h.join(s, 'line')).member_id;
@@ -680,16 +675,18 @@ describe('RoomRegistry two-phase join and eviction', () => {
 	test('an actor-in-room eviction ends only that room, telling each access_ended', async () => {
 		const h = new Harness();
 		const actor = create_uuid();
-		// the evictee sits in both rooms on one socket and watches both on another
+		// the evictee sits in the line on one socket and watches both rooms on
+		// another, where someone else sits
 		const seated = h.connect(actor);
 		const watching = h.connect(actor);
 		const line_seat = unwrap(h.join(seated, 'line')).member_id;
-		const other_seat = unwrap(h.join(seated, 'other')).member_id;
 		unwrap(h.watch(watching, 'line'));
 		unwrap(h.watch(watching, 'other'));
 		const stays = h.connect();
 		unwrap(h.join(stays, 'line'));
-		await Promise.all([seated, watching, stays].map(frames));
+		const elsewhere = h.connect();
+		const other_seat = unwrap(h.join(elsewhere, 'other')).member_id;
+		await Promise.all([seated, watching, stays, elsewhere].map(frames));
 
 		assert.deepStrictEqual(
 			h.rooms.evict({ kind: 'actor_in_room', actor_id: actor, room_id: 'line' }, 'access_ended'),
@@ -726,147 +723,12 @@ describe('RoomRegistry two-phase join and eviction', () => {
 			[other_seat]
 		);
 		// the watch of the other room stays: it still hears that room's events
-		unwrap(h.rooms.set_state(seated.id, actor, 'other', 's'));
+		unwrap(h.rooms.set_state(elsewhere.id, elsewhere.actor, 'other', 's'));
 		assert.deepStrictEqual(
 			(await frames(watching)).map((f) => f.method),
 			['room_member_state']
 		);
-	});
-
-	test('a withdrawal ends the seats on every socket and keeps the watches', async () => {
-		const h = new Harness();
-		const actor = create_uuid();
-		// the evictee sits in and watches the line on two sockets, and sits in
-		// another room on the first
-		const first = h.connect(actor);
-		const second = h.connect(actor);
-		unwrap(h.watch(first, 'line'));
-		unwrap(h.watch(second, 'line'));
-		const first_seat = unwrap(h.join(first, 'line')).member_id;
-		const second_seat = unwrap(h.join(second, 'line')).member_id;
-		const other_seat = unwrap(h.join(first, 'other')).member_id;
-		// another actor seated in the line, and one only watching it
-		const stays = h.connect();
-		const stays_joined = unwrap(h.join(stays, 'line'));
-		const watcher = h.connect();
-		unwrap(h.watch(watcher, 'line'));
-		await Promise.all([first, second, stays, watcher].map(frames));
-
-		assert.deepStrictEqual(h.rooms.withdraw_seats(actor, 'line'), { seats: 2, pending: 0 });
-		const seq = stays_joined.seq;
-		const left = (member_id: MemberId, at: number) => ({
-			jsonrpc: '2.0',
-			method: 'room_member_left',
-			params: { room_id: 'line', seq: at, member_id }
-		});
-		const lost = (member_id: MemberId) => ({
-			jsonrpc: '2.0',
-			method: 'room_seat_lost',
-			params: { room_id: 'line', member_id, reason: 'withdrawn', moved_to: null }
-		});
-		// each socket's own seat is lost; its watch hears both seats leave
-		assert.deepStrictEqual(await frames(first), [
-			left(first_seat, seq + 1),
-			lost(first_seat),
-			left(second_seat, seq + 2)
-		] as Array<unknown>);
-		assert.deepStrictEqual(await frames(second), [
-			left(first_seat, seq + 1),
-			left(second_seat, seq + 2),
-			lost(second_seat)
-		] as Array<unknown>);
-		for (const client of [stays, watcher]) {
-			assert.deepStrictEqual(await frames(client), [
-				left(first_seat, seq + 1),
-				left(second_seat, seq + 2)
-			] as Array<unknown>);
-		}
-
-		// the line seats the other actor alone, the other room keeps its seat
-		assert.deepStrictEqual(
-			h.rooms.occupancy('line')!.members.map((m) => m.member_id),
-			[stays_joined.member_id]
-		);
-		assert.deepStrictEqual(
-			h.rooms.occupancy('other')!.members.map((m) => m.member_id),
-			[other_seat]
-		);
-		// the watches stay: both sockets hear the room's events and publishes
-		unwrap(h.rooms.set_state(stays.id, stays.actor, 'line', 's'));
-		for (const client of [first, second, watcher]) {
-			assert.deepStrictEqual(
-				(await frames(client)).map((f) => f.method),
-				['room_member_state']
-			);
-		}
-		await frames(stays);
-		assert.strictEqual(h.rooms.publish('line', 'chat_message_created', {}), 4);
-		for (const client of [first, second, stays, watcher]) {
-			assert.deepStrictEqual(
-				(await frames(client)).map((f) => f.method),
-				['chat_message_created']
-			);
-		}
-		// a push narrowed to the actor still reaches its watches, seated nowhere
-		assert.strictEqual(
-			h.rooms.publish_to_actors('line', new Set([actor]), 'chat_message_created', {}),
-			2
-		);
-		for (const client of [first, second]) {
-			assert.deepStrictEqual(
-				(await frames(client)).map((f) => f.method),
-				['chat_message_created']
-			);
-		}
-		assert.deepStrictEqual(await frames(stays), []);
-		assert.deepStrictEqual(await frames(watcher), []);
-		// and the sockets are seated nowhere in the line
-		assert.strictEqual(refusal(h.rooms.set_state(first.id, actor, 'line', 's')), 'not_joined');
-		// the actor may sit again
-		unwrap(h.join(first, 'line'));
-	});
-
-	test('a withdrawal of the only seats keeps a room of watches', async () => {
-		const h = new Harness();
-		const a = h.connect();
-		unwrap(h.watch(a, 'line'));
-		const joined = unwrap(h.join(a, 'line'));
-		await frames(a);
-
-		assert.deepStrictEqual(h.rooms.withdraw_seats(a.actor, 'line'), { seats: 1, pending: 0 });
-		assert.deepStrictEqual(
-			(await frames(a)).map((f) => f.method),
-			['room_member_left', 'room_seat_lost']
-		);
-		const occupancy = h.rooms.occupancy('line');
-		assert.isNotNull(occupancy);
-		assert.deepStrictEqual(occupancy.members, []);
-		assert.strictEqual(occupancy.seq, joined.seq + 1);
-		assert.strictEqual(h.rooms.publish('line', 'chat_message_created', {}), 1);
-		assert.deepStrictEqual(
-			(await frames(a)).map((f) => f.method),
-			['chat_message_created']
-		);
-		// a later join takes the next seq
-		assert.strictEqual(unwrap(h.join(h.connect(), 'line')).seq, joined.seq + 2);
-	});
-
-	test('a withdrawal refuses only the joins in flight to the room', () => {
-		const h = new Harness();
-		const a = h.connect();
-		const b = h.connect();
-		const reserve = (client: Client, room_id: string) =>
-			unwrap(h.rooms.reserve_seat({ connection_id: client.id, actor_id: client.actor, room_id }));
-		const join = reserve(a, 'line');
-		const watch = unwrap(h.rooms.reserve_watch(a.id, a.actor, 'line'));
-		const elsewhere = reserve(a, 'other');
-		const neighbour = reserve(b, 'line');
-
-		assert.deepStrictEqual(h.rooms.withdraw_seats(a.actor, 'line'), { seats: 0, pending: 1 });
-		assert.strictEqual(refusal(h.rooms.admit_seat(join, {})), 'revoked');
-		unwrap(h.rooms.admit_watch(watch, null));
-		unwrap(h.rooms.admit_seat(elsewhere, {}));
-		unwrap(h.rooms.admit_seat(neighbour, {}));
+		assert.deepStrictEqual(await frames(elsewhere), []);
 	});
 
 	test('a scope eviction reaches a watch in flight, under that scope only', () => {
@@ -921,7 +783,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 				[{ room_id: 'line', seq: 3, member_id: mm }]
 			);
 		}
-		assert.deepStrictEqual(h.rooms.evict({ kind: 'room', room_id: 'line' }, 'room_closed'), {
+		assert.deepStrictEqual(h.rooms.evict({ kind: 'room', room_id: 'line' }, 'closed'), {
 			seats: 1,
 			watches: 1,
 			pending: 0
@@ -1015,230 +877,9 @@ describe('RoomRegistry two-phase join and eviction', () => {
 	});
 });
 
-describe('RoomRegistry publish', () => {
-	/** The method the publish tests send. */
-	const PUBLISHED = 'chat_message_created';
-
-	test('a publish reaches each seat and watcher once', async () => {
-		const h = new Harness();
-		const a = h.connect();
-		const b = h.connect();
-		const watcher = h.connect();
-		// seated and watching on one connection: one frame
-		const both = h.connect();
-		// outside the room, and the seated actor's other socket, which never entered
-		const outside = h.connect();
-		const a_elsewhere = h.connect(a.actor);
-		unwrap(h.join(a, 'line'));
-		unwrap(h.join(b, 'line'));
-		unwrap(h.watch(watcher, 'line'));
-		unwrap(h.join(both, 'line'));
-		unwrap(h.watch(both, 'line'));
-		unwrap(h.join(outside, 'elsewhere'));
-		await Promise.all([a, b, watcher, both, outside].map(frames));
-		const seq = h.rooms.occupancy('line')!.seq;
-
-		assert.strictEqual(h.rooms.publish('line', PUBLISHED, { seq: 7, body: 'hi' }), 4);
-		for (const client of [a, b, watcher, both]) {
-			assert.deepStrictEqual(await frames(client), [
-				{ jsonrpc: '2.0', method: PUBLISHED, params: { seq: 7, body: 'hi' } }
-			] as Array<unknown>);
-		}
-		assert.deepStrictEqual(await frames(outside), []);
-		assert.deepStrictEqual(await frames(a_elsewhere), []);
-		assert.strictEqual(h.rooms.occupancy('line')!.seq, seq, 'a publish takes no seq');
-	});
-
-	test('a publish after an eviction skips the evicted', async () => {
-		const scope = 'group';
-		const actor = create_uuid();
-		const targets: Array<RoomEvictTarget> = [
-			{ kind: 'actor', actor_id: actor },
-			{ kind: 'actor_in_scope', actor_id: actor, scope },
-			{ kind: 'scope', scope },
-			{ kind: 'room', room_id: 'line' },
-			{ kind: 'actor_in_room', actor_id: actor, room_id: 'line' }
-		];
-		for (const target of targets) {
-			const h = new Harness();
-			// the evictee sits in the room on one socket and watches it on another
-			const seated = h.connect(actor);
-			const watching = h.connect(actor);
-			unwrap(h.join(seated, 'line', { scope }));
-			unwrap(h.watch(watching, 'line', scope));
-			// a member outside the scope, whom only the room target reaches
-			const stays = h.connect();
-			unwrap(h.join(stays, 'line'));
-
-			h.rooms.evict(target, 'removed');
-			await Promise.all([seated, watching, stays].map(frames));
-			const sent = h.rooms.publish('line', PUBLISHED, {});
-			assert.deepStrictEqual(await frames(seated), [], target.kind);
-			assert.deepStrictEqual(await frames(watching), [], target.kind);
-			if (target.kind === 'room') {
-				assert.strictEqual(sent, 0);
-				assert.deepStrictEqual(await frames(stays), []);
-			} else {
-				assert.strictEqual(sent, 1, target.kind);
-				assert.deepStrictEqual(
-					(await frames(stays)).map((f) => f.method),
-					[PUBLISHED]
-				);
-			}
-		}
-	});
-
-	test('a publish to a missing room sends nothing', async () => {
-		const h = new Harness();
-		const a = h.connect();
-		unwrap(h.join(a, 'line'));
-		await frames(a);
-		assert.strictEqual(h.rooms.publish('nowhere', PUBLISHED, {}), 0);
-		assert.deepStrictEqual(await frames(a), []);
-	});
-
-	test('a publish skips joins and watches in flight', async () => {
-		const h = new Harness();
-		const a = h.connect();
-		const joining = h.connect();
-		const watching = h.connect();
-		unwrap(h.join(a, 'line'));
-		const seat = unwrap(
-			h.rooms.reserve_seat({
-				connection_id: joining.id,
-				actor_id: joining.actor,
-				room_id: 'line',
-				rejoin_of: null
-			})
-		);
-		const watch = unwrap(h.rooms.reserve_watch(watching.id, watching.actor, 'line'));
-		await frames(a);
-
-		assert.strictEqual(h.rooms.publish('line', PUBLISHED, {}), 1);
-		assert.deepStrictEqual(
-			(await frames(a)).map((f) => f.method),
-			[PUBLISHED]
-		);
-		assert.deepStrictEqual(await frames(joining), []);
-		assert.deepStrictEqual(await frames(watching), []);
-		// admitted, they hear the next one
-		unwrap(h.rooms.admit_seat(seat));
-		unwrap(h.rooms.admit_watch(watch));
-		await Promise.all([a, joining, watching].map(frames));
-		assert.strictEqual(h.rooms.publish('line', PUBLISHED, {}), 3);
-	});
-
-	test('a publish refuses a reserved method and unserializable params', async () => {
-		const h = new Harness();
-		const a = h.connect();
-		unwrap(h.join(a, 'line'));
-		await frames(a);
-		assert.throws(() => h.rooms.publish('line', 'room_message', {}), /reserved prefix/);
-		// a bigint has no JSON form
-		assert.throws(() => h.rooms.publish('line', PUBLISHED, { n: 1n }), TypeError);
-		assert.deepStrictEqual(await frames(a), [], 'a refused publish sends nothing');
-	});
-
-	test('a publish to actors reaches only the named actors, once per connection', async () => {
-		const h = new Harness();
-		const a = h.connect();
-		const b = h.connect();
-		const a_watching = h.connect(a.actor);
-		const b_watching = h.connect(b.actor);
-		// a named actor seated and watching on one connection: one frame
-		const both = h.connect();
-		// a named actor's seat in another room
-		const a_elsewhere = h.connect(a.actor);
-		// an unnamed actor seated on a named actor's connection hears it, once
-		const shared = h.connect();
-		const guest = create_uuid();
-		unwrap(h.join(a, 'line'));
-		unwrap(h.join(b, 'line'));
-		unwrap(h.watch(a_watching, 'line'));
-		unwrap(h.watch(b_watching, 'line'));
-		unwrap(h.join(both, 'line'));
-		unwrap(h.watch(both, 'line'));
-		unwrap(h.join(a_elsewhere, 'elsewhere'));
-		unwrap(h.join(shared, 'line'));
-		unwrap(
-			h.rooms.admit_seat(
-				unwrap(h.rooms.reserve_seat({ connection_id: shared.id, actor_id: guest, room_id: 'line' }))
-			)
-		);
-		const clients = [a, b, a_watching, b_watching, both, a_elsewhere, shared];
-		await Promise.all(clients.map(frames));
-		const seq = h.rooms.occupancy('line')!.seq;
-
-		const named = new Set([a.actor, both.actor, guest, create_uuid()]);
-		assert.strictEqual(h.rooms.publish_to_actors('line', named, PUBLISHED, { body: 'hi' }), 4);
-		for (const client of [a, a_watching, both, shared]) {
-			assert.deepStrictEqual(await frames(client), [
-				{ jsonrpc: '2.0', method: PUBLISHED, params: { body: 'hi' } }
-			] as Array<unknown>);
-		}
-		for (const client of [b, b_watching, a_elsewhere]) {
-			assert.deepStrictEqual(await frames(client), []);
-		}
-		assert.strictEqual(h.rooms.occupancy('line')!.seq, seq, 'a publish takes no seq');
-
-		// the named actors' seats elsewhere don't pull the frame into this room
-		assert.strictEqual(
-			h.rooms.publish_to_actors('elsewhere', new Set([b.actor]), PUBLISHED, {}),
-			0
-		);
-		assert.deepStrictEqual(await frames(a_elsewhere), []);
-	});
-
-	test('a publish to no actors or a missing room sends nothing', async () => {
-		const h = new Harness();
-		const a = h.connect();
-		unwrap(h.join(a, 'line'));
-		await frames(a);
-		const none: Set<Uuid> = new Set();
-		const named = new Set([a.actor]);
-		assert.strictEqual(h.rooms.publish_to_actors('line', none, PUBLISHED, {}), 0);
-		assert.strictEqual(h.rooms.publish_to_actors('nowhere', named, PUBLISHED, {}), 0);
-		assert.deepStrictEqual(await frames(a), []);
-		// the refusals hold whatever the set
-		for (const actors of [none, named]) {
-			assert.throws(
-				() => h.rooms.publish_to_actors('line', actors, 'room_message', {}),
-				/reserved prefix/
-			);
-			assert.throws(
-				() => h.rooms.publish_to_actors('line', actors, PUBLISHED, { n: 1n }),
-				TypeError
-			);
-		}
-		assert.deepStrictEqual(await frames(a), [], 'a refused publish sends nothing');
-	});
-
-	test('a publish to actors after an eviction skips the evicted', async () => {
-		const h = new Harness();
-		const a = h.connect();
-		const a_watching = h.connect(a.actor);
-		const b = h.connect();
-		unwrap(h.join(a, 'line'));
-		unwrap(h.watch(a_watching, 'line'));
-		unwrap(h.join(b, 'line'));
-		h.rooms.evict({ kind: 'actor_in_room', actor_id: a.actor, room_id: 'line' }, 'access_ended');
-		await Promise.all([a, a_watching, b].map(frames));
-		assert.strictEqual(
-			h.rooms.publish_to_actors('line', new Set([a.actor, b.actor]), PUBLISHED, {}),
-			1
-		);
-		assert.deepStrictEqual(await frames(a), []);
-		assert.deepStrictEqual(await frames(a_watching), []);
-		assert.deepStrictEqual(
-			(await frames(b)).map((f) => f.method),
-			[PUBLISHED]
-		);
-	});
-});
-
 describe('RoomRegistry disconnect', () => {
 	test("a disconnect releases every seat, every actor's, and every watch", async () => {
-		const h = new Harness({ exclusive: true });
+		const h = new Harness();
 		const stays = h.connect();
 		const goes = h.connect();
 		const second_actor = create_uuid();
@@ -1299,7 +940,7 @@ describe('RoomRegistry disconnect', () => {
 			}
 		}
 		const connections = new ClosingConnections({ log: null });
-		const rooms = new RoomRegistry(connections, { exclusive: true });
+		const rooms = new RoomRegistry(connections);
 		const controller = new AbortController();
 		const fake = create_fake_ws();
 		const client: Client = {
@@ -1353,7 +994,7 @@ describe('RoomRegistry disconnect', () => {
 	});
 
 	test('clear drops everything, silently, and refuses what is in flight', async () => {
-		const h = new Harness({ exclusive: true });
+		const h = new Harness();
 		const a = h.connect();
 		unwrap(h.join(a, 'line'));
 		unwrap(h.join(a, 'other'));
@@ -1385,6 +1026,12 @@ describe('RoomRegistry options', () => {
 		]) {
 			assert.throws(() => new RoomRegistry(connections, options), /RoomRegistry/);
 		}
-		assert.strictEqual(new RoomRegistry(connections).options.exclusive, false);
+		assert.deepStrictEqual(new RoomRegistry(connections).options, {
+			max_members_per_room: DEFAULT_ROOM_MAX_MEMBERS,
+			max_payload_bytes: DEFAULT_ROOM_MAX_PAYLOAD_BYTES,
+			max_state_bytes: DEFAULT_ROOM_MAX_STATE_BYTES,
+			max_watches_per_connection: DEFAULT_ROOM_MAX_WATCHES_PER_CONNECTION,
+			topology: 'mesh'
+		});
 	});
 });

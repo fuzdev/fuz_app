@@ -27,7 +27,6 @@ import {
 	type RoomWatchAuthorize,
 	type RoomWatchAuthorizeInput,
 	queue_room_evict,
-	queue_room_withdraw,
 	watch_rooms
 } from '#lib/actions/room_actions.ts';
 import {
@@ -334,15 +333,12 @@ describe('the room verbs around the authorizer', () => {
 		// the authorizer would deny it: the reserve refuses first, so the client
 		// learns its seat moved rather than that the room is gone
 		let calls = 0;
-		const { connect, run } = setup(
-			{
-				authorize: () => {
-					calls++;
-					return calls <= 2 ? { allow: true } : { allow: false };
-				}
-			},
-			{ exclusive: true }
-		);
+		const { connect, run } = setup({
+			authorize: () => {
+				calls++;
+				return calls <= 2 ? { allow: true } : { allow: false };
+			}
+		});
 		const actor = create_uuid();
 		const first = connect();
 		const second = connect();
@@ -682,7 +678,7 @@ describe('admit_credential_types', () => {
 	});
 });
 
-describe('queue_room_evict and queue_room_withdraw', () => {
+describe('queue_room_evict', () => {
 	/** A registry with one actor seated in `line`, and a check that it still is. */
 	const seated_registry = () => {
 		const connections = new ConnectionRegistry({ log: null });
@@ -726,7 +722,7 @@ describe('queue_room_evict and queue_room_withdraw', () => {
 	test('a commit and a failed commit step evict; a handler throw does not', async () => {
 		const { registry, seat, seated } = seated_registry();
 		const queue = (ctx: { post_commit_effects: Array<() => void | Promise<void>> }) =>
-			queue_room_evict(ctx, registry, { kind: 'room', room_id: 'line' }, 'room_closed');
+			queue_room_evict(ctx, registry, { kind: 'room', room_id: 'line' }, 'closed');
 		await dispatch(queue, 'throw');
 		assert.isTrue(seated(), 'a rollback evicts no one');
 		await dispatch(queue, 'commit_failed');
@@ -734,22 +730,5 @@ describe('queue_room_evict and queue_room_withdraw', () => {
 		seat();
 		await dispatch(queue, 'commit');
 		assert.isFalse(seated(), 'a commit evicts');
-	});
-
-	test('a commit and a failed commit step withdraw, keeping the watch; a handler throw does not', async () => {
-		const { registry, actor_id, connection_id, seat, seated } = seated_registry();
-		const watch = registry.reserve_watch(connection_id, actor_id, 'line');
-		assert.ok(watch.ok);
-		assert.ok(registry.admit_watch(watch.value).ok);
-		const queue = (ctx: { post_commit_effects: Array<() => void | Promise<void>> }) =>
-			queue_room_withdraw(ctx, registry, actor_id, 'line');
-		await dispatch(queue, 'throw');
-		assert.isTrue(seated(), 'a rollback withdraws nothing');
-		await dispatch(queue, 'commit_failed');
-		assert.isFalse(seated(), 'a failed commit step withdraws');
-		seat();
-		await dispatch(queue, 'commit');
-		assert.isFalse(seated(), 'a commit withdraws');
-		assert.isNotNull(registry.occupancy('line'), 'the watch stays, so the room does');
 	});
 });

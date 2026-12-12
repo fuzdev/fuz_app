@@ -20,19 +20,22 @@ const notification_frame = (method: string, params: unknown): string =>
 
 /**
  * A consumer's published frame, `method` with `params`, refused when the
- * method starts with `reserved_prefix` (the registry's own notifications'), so
- * a client never reads a published frame as one of the registry's events.
+ * method starts with any of `reserved_prefixes` (the spine's own
+ * notifications'), so a client never reads a published frame as one of the
+ * spine's events.
  *
  * @returns the frame, or `reserved_method`
  * @throws Error when `params` fail to serialize (`JSON.stringify`'s own error)
  * @internal
  */
 export const publish_frame = (
-	reserved_prefix: string,
+	reserved_prefixes: ReadonlyArray<string>,
 	method: string,
 	params: unknown
 ): Result<{ value: string }, { error: 'reserved_method' }> => {
-	if (method.startsWith(reserved_prefix)) return { ok: false, error: 'reserved_method' };
+	if (reserved_prefixes.some((prefix) => method.startsWith(prefix))) {
+		return { ok: false, error: 'reserved_method' };
+	}
 	return { ok: true, value: notification_frame(method, params) };
 };
 

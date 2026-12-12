@@ -5,8 +5,8 @@ import '../assert_dev_env.ts';
  * (`create_room_actions`) and the notifications their registry fans out, held
  * to one wire on both spines.
  *
- * Runs against a backend mounting the room verbs on `ws_path` over an
- * exclusive registry with the test room authorizer (`test_room_authorize`, the
+ * Runs against a backend mounting the room verbs on `ws_path` over a
+ * registry with the test room authorizer (`test_room_authorize`, the
  * twin of the Rust stub's `TestRoomAuthorize`: the room id's prefix picks the
  * rule), the room limiter at its defaults, and joins answering the test ICE
  * env (`test_room_ice.ts`, the twin of the stub's `TEST_ROOM_ICE_*`) — what
@@ -14,34 +14,28 @@ import '../assert_dev_env.ts';
  * per-test `_testing_reset` drops every room besides.
  *
  * Pinned: join, leave, send, state, and watch round trips, with each event's
- * shape and its room's `seq` in order; the join's `extra`, the ICE servers
- * with a TURN credential per seat, checked against this side's
- * `turn_credential`; an event never reaches the seat that
- * caused it; the refusals' codes and reasons (`room_not_found` for a denial
- * and a missing room alike, the invalid room id as the input schema's
- * reasonless refusal, `room_not_joined`, `room_member_not_found`, the payload
- * and state bounds, `room_full`, `room_watch_limit`, and `method_not_found`
- * over HTTP); exclusivity (one seat per actor, the newest admitted winning,
- * the displaced seat told `room_seat_lost` with `moved_to`) and the rejoin
- * tombstone (`room_seat_moved`); eviction through `_testing_room_evict`, which
- * ends seats and watches alike, an actor-in-room target that room's alone,
- * told `access_ended`, and withdrawal through `_testing_room_withdraw`, that
- * room's seats alone, told `withdrawn`, its watch there kept and hearing the
- * seat leave; why a seat or watch ended told only to the connection that
- * lost it, `room_member_left` carrying no reason, a move's `moved_to`
- * included; a server publish
- * through `_testing_room_publish`, reaching each seat and watch once, or the
- * named actors' alone, and no one outside the room or evicted before it; a
- * closed socket's seat leaving; the per-connection limiter's `rate_limited`, charged by
- * escaped bytes, with a watch and a leave still answered past the byte budget. Error messages
- * are not compared — codes and `data.reason` are the contract. The room verbs'
- * action-manifest entries (`transport: 'ws'`) are the manifest parity gate's.
+ * shape and its room's `seq` in order; the join's `extra`, the ICE servers with
+ * a TURN credential per seat, checked against this side's `turn_credential`; an
+ * event never reaches the seat that caused it; the refusals' codes and reasons
+ * (`room_not_found` for a denial and a missing room alike, the invalid room id
+ * as the input schema's reasonless refusal, `room_not_joined`,
+ * `room_member_not_found`, the payload and state bounds, `room_full`,
+ * `room_watch_limit`, and `method_not_found` over HTTP); one seat per actor,
+ * the newest admitted winning, the displaced seat told `room_seat_lost` with
+ * `moved_to`, and the rejoin tombstone (`room_seat_moved`); eviction through
+ * `_testing_room_evict`, which ends seats and watches alike, an actor-in-room
+ * target that room's alone, told `access_ended`, a room target told
+ * `room_closed`; why a seat or watch ended told only to the connection that
+ * lost it, `room_member_left` carrying no reason, a move's `moved_to` included;
+ * a closed socket's seat leaving; the per-connection limiter's `rate_limited`,
+ * charged by escaped bytes, with a watch and a leave still answered past the
+ * byte budget. Error messages are not compared — codes and `data.reason` are
+ * the contract. The room verbs' action-manifest entries (`transport: 'ws'`) are
+ * the manifest parity gate's.
  *
  * Gated on `capabilities.ws` and `capabilities.rooms`. A backend declaring
- * `rooms` declares `_testing_room_evict`, `_testing_room_withdraw`, and
- * `_testing_room_publish` too, which the eviction, withdrawal, and publish
- * cases drive and `describe_spine_cross_suites`
- * requires. Cross-process only.
+ * `rooms` declares `_testing_room_evict` too, which the eviction case drives
+ * and `describe_spine_cross_suites` requires. Cross-process only.
  *
  * @module
  */
@@ -77,7 +71,7 @@ import {
 } from '../transports/ws_client.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
-import { SPINE_RPC_PATH, TESTING_ROOM_PUBLISHED_METHOD } from './spine_surface_constants.ts';
+import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 import {
 	TEST_ROOM_ICE_SECRET,
 	TEST_ROOM_ICE_STUN_URL,
@@ -750,7 +744,7 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 				assert.deepStrictEqual(
 					await backdoor(fixture, '_testing_room_evict', {
 						target: { kind: 'room', room_id: shared },
-						reason: 'room_closed'
+						reason: 'closed'
 					}),
 					{ seats: 1, watches: 1, pending: 0 }
 				);
@@ -811,49 +805,6 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 					unwatched: true
 				});
 
-				// a withdrawal ends an actor's seats within a room, told
-				// `withdrawn`, and its watch of the room stays, hearing its own seat
-				// leave as the room does, with no reason
-				const seats_only = room('open:');
-				const seats_only_member = (await join(evictee, { room_id: seats_only })).member_id;
-				await call(evictee, 'room_watch', { room_id: seats_only });
-				await join(stayer, { room_id: seats_only });
-				assert.deepStrictEqual(
-					await backdoor(fixture, '_testing_room_withdraw', {
-						actor_id: evictee_account.actor.id,
-						room_id: seats_only
-					}),
-					{ seats: 1, pending: 0 }
-				);
-				assert.deepStrictEqual(
-					await heard<{ room_id: string }>(
-						evictee,
-						'room_seat_lost',
-						(p) => p.room_id === seats_only
-					),
-					{
-						room_id: seats_only,
-						member_id: seats_only_member,
-						reason: 'withdrawn',
-						moved_to: null
-					}
-				);
-				for (const ws of [evictee, stayer]) {
-					assert.deepStrictEqual(
-						await heard<{ room_id: string }>(
-							ws,
-							'room_member_left',
-							(p) => p.room_id === seats_only
-						),
-						{ room_id: seats_only, seq: 3, member_id: seats_only_member }
-					);
-				}
-				assert.deepStrictEqual(received(evictee, 'room_watch_ended', seats_only), []);
-				assert.deepStrictEqual(received(stayer, 'room_seat_lost', seats_only), []);
-				assert.deepStrictEqual(await call(evictee, 'room_unwatch', { room_id: seats_only }), {
-					unwatched: true
-				});
-
 				// an actor target reaches every room; a target naming nothing removes nothing
 				const third = room('open:');
 				await join(stayer, { room_id: third });
@@ -875,113 +826,6 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 				await close_all([evictee, stayer, watcher]);
 			}
 		});
-
-		test_if(
-			enabled,
-			'a publish reaches each seat and watcher once, and no one evicted',
-			async () => {
-				const fixture = await setup_test();
-				const seated_account = await fixture.create_account();
-				const watcher_account = await fixture.create_account();
-				const seated = await open(seated_account);
-				const watcher = await open(watcher_account);
-				const outside_account = await fixture.create_account();
-				const outside = await open(outside_account);
-				// the seated account's other socket, which never enters the room
-				const seated_elsewhere = await open(seated_account);
-				const clients = [seated, watcher, outside, seated_elsewhere];
-				/** The published params each client has received so far. */
-				const published = (ws: WsClient): Array<unknown> =>
-					received(ws, TESTING_ROOM_PUBLISHED_METHOD);
-				/**
-				 * A round trip on each client: the publish queued its frames before the
-				 * backdoor answered, and a connection's frames go out in order, so once
-				 * this answers, every frame the publish sent a client has arrived.
-				 */
-				const flush = async (): Promise<void> => {
-					for (const ws of clients) {
-						await call(ws, 'room_unwatch', { room_id: room('open:') });
-					}
-				};
-				try {
-					const room_id = room('open:');
-					await join(seated, { room_id });
-					await call(watcher, 'room_watch', { room_id });
-					await join(outside, { room_id: room('open:') });
-
-					assert.deepStrictEqual(
-						await backdoor(fixture, '_testing_room_publish', { room_id, params: { n: 1 } }),
-						{ sent: 2 }
-					);
-					await flush();
-					assert.deepStrictEqual(published(seated), [{ n: 1 }]);
-					assert.deepStrictEqual(published(watcher), [{ n: 1 }]);
-					assert.deepStrictEqual(published(outside), []);
-					assert.deepStrictEqual(published(seated_elsewhere), []);
-
-					// a publish to named actors reaches only their seats and watches
-					assert.deepStrictEqual(
-						await backdoor(fixture, '_testing_room_publish', {
-							room_id,
-							params: { n: 'watcher' },
-							actor_ids: [watcher_account.actor.id, outside_account.actor.id]
-						}),
-						{ sent: 1 }
-					);
-					assert.deepStrictEqual(
-						await backdoor(fixture, '_testing_room_publish', {
-							room_id,
-							params: { n: 'nobody' },
-							actor_ids: []
-						}),
-						{ sent: 0 }
-					);
-					await flush();
-					assert.deepStrictEqual(published(seated), [{ n: 1 }]);
-					assert.deepStrictEqual(published(watcher), [{ n: 1 }, { n: 'watcher' }]);
-					assert.deepStrictEqual(published(outside), []);
-					assert.deepStrictEqual(published(seated_elsewhere), []);
-
-					// after the watcher's eviction, a publish reaches only the seat
-					assert.deepStrictEqual(
-						await backdoor(fixture, '_testing_room_evict', {
-							target: { kind: 'actor', actor_id: watcher_account.actor.id },
-							reason: 'removed'
-						}),
-						{ seats: 0, watches: 1, pending: 0 }
-					);
-					// and one to the evicted watcher reaches no one
-					assert.deepStrictEqual(
-						await backdoor(fixture, '_testing_room_publish', {
-							room_id,
-							params: { n: 'evicted' },
-							actor_ids: [watcher_account.actor.id]
-						}),
-						{ sent: 0 }
-					);
-					assert.deepStrictEqual(
-						await backdoor(fixture, '_testing_room_publish', { room_id, params: { n: 2 } }),
-						{ sent: 1 }
-					);
-					await flush();
-					assert.deepStrictEqual(published(seated), [{ n: 1 }, { n: 2 }]);
-					assert.deepStrictEqual(published(watcher), [{ n: 1 }, { n: 'watcher' }]);
-					assert.deepStrictEqual(published(outside), []);
-					assert.deepStrictEqual(published(seated_elsewhere), []);
-
-					// a room no one is in sends nothing
-					assert.deepStrictEqual(
-						await backdoor(fixture, '_testing_room_publish', {
-							room_id: room('open:'),
-							params: {}
-						}),
-						{ sent: 0 }
-					);
-				} finally {
-					await close_all(clients);
-				}
-			}
-		);
 
 		test_if(
 			enabled,

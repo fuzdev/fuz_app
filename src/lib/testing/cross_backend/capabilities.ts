@@ -256,17 +256,16 @@ export interface BackendCapabilities {
 	/**
 	 * The room verbs (`create_room_actions` — `room_join`, `room_leave`,
 	 * `room_send`, `room_state_set`, `room_watch`, `room_unwatch`) are mounted
-	 * on the backend's ungated `ws_path`, over an **exclusive** room registry on
-	 * that endpoint's connection registry, with the test room authorizer
+	 * on the backend's ungated `ws_path`, over a room registry on that
+	 * endpoint's connection registry, with the test room authorizer
 	 * (`test_room_authorize`, the twin of the Rust stub's `TestRoomAuthorize`:
 	 * the room id's prefix picks the rule), the per-connection room limiter at
 	 * `DEFAULT_ROOM_RATE_LIMIT`, the default registry bounds, and joins
 	 * answering the test ICE env (`test_room_ice.ts`, the twin of the stub's
 	 * `TEST_ROOM_ICE_*`) through `create_ice_join_extra`. Gates
 	 * `describe_rooms_ws_cross_tests`. A backend declaring it also mounts
-	 * `_testing_room_evict`, `_testing_room_withdraw`, and
-	 * `_testing_room_publish`, which the eviction, withdrawal, and publish
-	 * cases drive, and declares them in `testing_backdoors`, as
+	 * `_testing_room_evict`, which the eviction case drives, and declares it in
+	 * `testing_backdoors`, as
 	 * `describe_spine_cross_suites` requires. Like `cell_gated_create`,
 	 * the authorizer is a test policy, so `true` only on the reference spine
 	 * binaries (the TS spine binary + the Rust `testing_spine_stub`) and on a

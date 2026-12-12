@@ -93,8 +93,7 @@ describe('room_seat_lost', () => {
 		['moved', 'room_2'],
 		['removed', null],
 		['access_ended', null],
-		['room_closed', null],
-		['withdrawn', null]
+		['room_closed', null]
 	];
 
 	test.each(reasons)('%s ends the seat, and no reconnect rejoins it', async (reason, moved_to) => {

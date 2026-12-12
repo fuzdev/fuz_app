@@ -95,8 +95,7 @@ import '../assert_dev_env.ts';
  * `_testing_db_invariants` (the per-test invariant check) unless
  * `setup.exclude_db_invariants` turns the check off with `all`,
  * `_testing_put_fact` when it declares `fact_serving`, and
- * `ROOM_TESTING_BACKDOOR_METHODS` (`_testing_room_evict`,
- * `_testing_room_withdraw`, and `_testing_room_publish`) when it declares
+ * `ROOM_TESTING_BACKDOOR_METHODS` (`_testing_room_evict`) when it declares
  * `rooms`, and `PRESENCE_TESTING_BACKDOOR_METHODS` (`_testing_presence_evict`,
  * `_testing_presence_withdraw`, and `_testing_presence_publish`) when it
  * declares `presence`; the call throws otherwise.
@@ -1822,7 +1821,7 @@ const validate_spine_cross_suites_options = (
 			declared,
 			ROOM_TESTING_BACKDOOR_METHODS,
 			'capabilities.rooms',
-			'the rooms suite evicts, withdraws, and publishes through ROOM_TESTING_BACKDOOR_METHODS'
+			'the rooms suite evicts through ROOM_TESTING_BACKDOOR_METHODS'
 		);
 	}
 	if (capabilities.presence) {

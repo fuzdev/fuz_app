@@ -122,7 +122,7 @@ export type PresenceSnapshot = Infer<typeof PresenceSnapshot>;
 /**
  * Why the server ended a hold, as `presence_hold_lost` tells the hold's own
  * connection and no one else: an eviction's `removed`, `access_ended`, or
- * `closed` (its `EvictReason`, `room_closed` read as the set closed), or
+ * `closed` (its `EvictReason`, by name), or
  * `withdrawn` (the consumer took back a hold the actor chose,
  * `PresenceRegistry.withdraw`; nothing to hold again).
  */
@@ -131,7 +131,7 @@ export type PresenceHoldLostReason = Infer<typeof PresenceHoldLostReason>;
 
 /**
  * Why the server ended a watch, as `presence_watch_ended` tells the watcher's
- * own connection: an eviction's reason, `room_closed` read as `closed`.
+ * own connection: an eviction's reason (`EvictReason`), by name.
  */
 export const PresenceWatchEndedReason = one_of(['removed', 'access_ended', 'closed']);
 export type PresenceWatchEndedReason = Infer<typeof PresenceWatchEndedReason>;

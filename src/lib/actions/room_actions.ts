@@ -12,6 +12,12 @@
  * transaction opens for a relayed message. The registry does the work and the
  * fan-out; this module parses, bounds, authorizes, and limits.
  *
+ * A room is a call's members: each member one addressable endpoint with one
+ * state, and an actor seated in one room at a time, a newer join taking its
+ * seat over. Who is present in a group, a person present while any tab is,
+ * is `actions/presence_actions.ts`'s, as is a consumer's own notification to a
+ * group.
+ *
  * Seats are keyed by connection and actor: under the dispatcher's `acting`
  * selector, a leave, send, or state set acts on the acting actor's own seat,
  * never another actor's on the same socket.
@@ -34,12 +40,6 @@
  *   to rejoin, and the authorizer reads afresh. Only the evicted connection
  *   hears why (`room_seat_lost`, `room_watch_ended`); the room hears only
  *   that a member left.
- * - **Withdrawal** is the narrower call for a seat the actor holds by its own
- *   choice beside a watch on the consumer's authority:
- *   `RoomRegistry.withdraw_seats` ends the actor's seats in one room and its
- *   joins in flight there, keeping its watches, each seat told
- *   `room_seat_lost` with reason `withdrawn`; `queue_room_withdraw` queues it
- *   as `queue_room_evict` does an eviction, a revocation.
  * - **Rate limits.** `room_join` and `room_watch` carry the per-account class
  *   (`rate_limit: 'account'`, charged by the dispatcher): each runs the
  *   consumer's database authorizer, and one account may hold many sockets.
@@ -599,32 +599,6 @@ export const queue_room_evict = (
 ): void => {
 	emit_revocation(ctx, () => {
 		registry.evict(target, reason);
-	});
-};
-
-/**
- * Queue a withdrawal of `actor_id`'s seats in `room_id` from `registry`
- * (`RoomRegistry.withdraw_seats`) on `ctx`'s post-commit queue: it runs once
- * the request's transaction commits, and also when its commit step fails, as
- * `queue_room_evict` does; a handler throw drops it. How a consumer's action
- * that takes back a seat the actor chose — a member hiding from a roster —
- * ends those seats while the actor's watches stay. Twin of the Rust
- * `fuz_actions::room::queue_room_withdraw`.
- *
- * @param ctx - the request's context, carrying its `post_commit_effects`
- * @param registry - the registry to withdraw from
- * @param actor_id - the actor whose seats end
- * @param room_id - the room they end in
- * @mutates `ctx.post_commit_effects` - appends the withdrawal
- */
-export const queue_room_withdraw = (
-	ctx: EmitAfterCommitContext,
-	registry: RoomRegistry,
-	actor_id: Uuid,
-	room_id: RoomId
-): void => {
-	emit_revocation(ctx, () => {
-		registry.withdraw_seats(actor_id, room_id);
 	});
 };
 

@@ -491,7 +491,7 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 					assert.deepStrictEqual(
 						await backdoor(fixture, '_testing_presence_evict', {
 							target: { kind: 'set', set_id: closing },
-							reason: 'room_closed'
+							reason: 'closed'
 						}),
 						{ holds: 1, watches: 1, pending: 0 }
 					);

@@ -1,22 +1,27 @@
 /**
- * Rooms over the WebSocket connection registry: members seated in a room by
- * key, relayed messages, per-member state, and occupancy watches. The TS twin
- * of the Rust spine's `fuz_realtime::RoomRegistry`.
+ * Rooms over the WebSocket connection registry: a call's members, seated in a
+ * room by key, their relayed messages and per-member state, and occupancy
+ * watches. The TS twin of the Rust spine's `fuz_realtime::RoomRegistry`.
  *
  * A room is a key (`RoomId`) the consumer chooses — e.g. a voice room keyed
  * by a space id — holding **seats** and **watches**. A seat is one actor's
- * place in the room on one connection, through which a member sits there:
- * each member has its id in the room, a random `MemberId` that clients address
- * each other by (a connection id never reaches the wire), and a small
- * client-encoded state string. By default each seat is a member of its own.
- * Seats are keyed by connection and actor: a connection whose requests act as
- * different actors of one account (the dispatcher's `acting` selector) holds a
- * seat per actor, and a leave, send, or state set touches only the acting
- * actor's own seat; an event skips the seat that caused it, not its connection.
- * A watch sees the members without joining; it is one per connection and room,
+ * place in a call on one connection: each member is one addressable endpoint
+ * with one state, its id in the room a random `MemberId` that clients address
+ * each other by (a connection id never reaches the wire), and its state a
+ * small client-encoded string. An actor holds **one seat across the
+ * registry**: a newer join, in this room or another, takes it over (module
+ * doc, "One seat per actor"). A connection whose requests act as different
+ * actors of one account (the dispatcher's `acting` selector) holds a seat per
+ * actor, and a leave, send, or state set touches only the acting actor's own
+ * seat; an event skips the seat that caused it, not its connection. A watch
+ * sees the members without joining; it is one per connection and room,
  * whichever actor last asked for it. The registry relays opaque payloads
  * between members and knows nothing of what they carry. Rooms live in memory
  * and die with the process: a restart drops every room and clients rejoin.
+ *
+ * Who is present — a person present while any of their tabs is — is not a
+ * room's job but the presence registry's (`actions/presence_registry.ts`),
+ * which also carries a consumer's own notifications to those it holds.
  *
  * The verbs over it — the specs, the authorizer hook, the per-connection
  * limiter — are `actions/room_action_specs.ts` and `actions/room_actions.ts`;
@@ -27,14 +32,14 @@
  * eviction target (`actions/hub_target.ts`), the disconnect waiter
  * (`actions/hub_waiter.ts`), the watchers (`actions/hub_watchers.ts`), and the
  * fan-out (`actions/hub_fanout.ts`). What is a room's alone lives here: the
- * seats and their members, the room's `seq` and its events, exclusivity and
- * the rejoin guard, and the one step and its state.
+ * seats and their members, the room's `seq` and its events, the one seat per
+ * actor and the rejoin guard, and the one step and its state.
  *
  * ## One step, one order
  *
  * The Rust registry holds rooms, seats, watches, joins in flight, and the
- * per-connection and per-actor indexes under one lock, since exclusivity and
- * eviction span rooms. Here every method runs to completion without an
+ * per-connection and per-actor indexes under one lock, since an actor's one
+ * seat and eviction span rooms. Here every method runs to completion without an
  * `await`, so JavaScript's single thread gives the same guarantee: no check is
  * ever separated from the mutation it guards. Every notification is queued
  * inside that step through `ConnectionRegistry.send_to`, which never waits, so
@@ -103,18 +108,17 @@
  * refuses the batch. The single-watch halves are the batch halves over one
  * room.
  *
- * ## Exclusivity and the rejoin guard
+ * ## One seat per actor, and the rejoin guard
  *
- * With `exclusive` an actor holds one seat across the registry: the newest
- * **admitted** join wins (two sockets racing settle by which admits last, not
- * which sent first), and the seat it displaces hears `room_seat_lost` with
- * reason `moved` and `moved_to`, the new seat's room. Either way a connection
- * holds one seat per room for each actor; joining again as that actor moves its
- * old seat the same way.
+ * An actor holds one seat across the registry: the newest **admitted** join
+ * wins (two sockets racing settle by which admits last, not which sent first),
+ * and the seat it displaces — in another room, or in the same one, on this
+ * connection or another — hears `room_seat_lost` with reason `moved` and
+ * `moved_to`, the new seat's room.
  *
  * A seat whose socket died never hears that it moved. Its client, on
  * reconnecting, rejoins naming the seat it held (`rejoin_of`), and must not
- * take back the seat its actor holds now. So an exclusive registry keeps a
+ * take back the seat its actor holds now. So the registry keeps a
  * short per-actor **tombstone** of seats that ended without a leave: each seat
  * moved away, and each released by its disconnect, which counts as moved once
  * the actor is seated again by any other join. A rejoin naming a moved seat is
@@ -143,65 +147,20 @@
  * room while another actor of the same account is seated there or holds the
  * watch, on that actor's own authority.
  *
- * `withdraw_seats` is narrower, and no eviction: it ends an actor's seats in
- * one room on every connection and refuses the actor's joins in flight to the
- * room, while its watches there, and its watches in flight, stay. It is for a
- * seat the actor holds by its own choice beside a watch held on the consumer's
- * authority (a member who stops appearing online in a group whose room their
- * tabs watch), so taking the choice back ends the seats and leaves the room's
- * stream. It takes no reason: each seat hears `room_seat_lost` with reason
- * `withdrawn`, which a client never rejoins on.
- *
  * ## Who hears why
  *
  * A departure tells the room who left and nothing more: `room_member_left`
  * carries no reason, whether the member left, its socket closed, it moved to
- * another room, or the consumer evicted or withdrew it. Why — a move and its
- * `moved_to`, an eviction's reason, a withdrawal — goes only to the
- * connection that lost the seat (`room_seat_lost`, `RoomSeatLostReason`) or
- * the watch (`room_watch_ended`, `RoomWatchEndedReason`), so a room never
- * learns of a member's moderation, its hiding, or a room it moved to. A
- * member's own leave, unwatch, and disconnect tell its connection nothing: it
- * asked, or it is gone.
- *
- * ## Publish
- *
- * `publish` is the consumer's own notification to a room — server-originated,
- * its method and params the consumer's — sent to every connection in it: each
- * seat's and each watcher's, once per connection. That is wider than a
- * member's `room_send`, which watchers never get, so a consumer can hold a
- * connection in a room as a watch alone and still hear what it publishes
- * there. It carries no `seq` and bumps none: the room's `seq` orders the
- * registry's own events, and a published notification orders by its own params
- * if it needs to. Joins and watches still in flight get nothing until
- * admitted.
- *
- * It runs in one step like `evict`, so a publish made after the evict call
- * never reaches the evicted connection; one made before it may. The step
- * orders the calls, not the commits behind them: a write that commits after
- * the evicting one but publishes before that request's evict runs still
- * reaches the evicted, a window bounded by the evicting request's effect
- * drain. A connection may also hear a publish before its own join's or
- * watch's answer arrives; a published notification that needs ordering
- * carries its own.
- *
- * `publish_to_actors` is the same publish narrowed to the seats and watches
- * whose admitted actor the consumer names — for a room whose audience is
- * wider than who may read a given notification (one push room per group, some
- * of whose notifications only part of the group may see). It reaches a
- * connection once if any seat or watch on it is a named actor's, so a
- * connection also holding another actor's seat or watch hears it too: the
- * filter is by actor, and a connection is one account's. It runs in the same
- * one step and keeps every guarantee above.
- *
- * A consumer's method must not start
- * with `ROOM_RESERVED_METHOD_PREFIX`, the spine's own notifications'
- * (`room_member_joined` and the rest), which the publish refuses, so a client
- * never reads a published frame as a room event.
+ * another room, or the consumer evicted it. Why — a move and its `moved_to`, an
+ * eviction's reason — goes only to the connection that lost the seat
+ * (`room_seat_lost`, `RoomSeatLostReason`) or the watch (`room_watch_ended`,
+ * `RoomWatchEndedReason`), so a room never learns of a member's moderation or a
+ * room it moved to. A member's own leave, unwatch, and disconnect tell its
+ * connection nothing: it asked, or it is gone.
  *
  * ## Bounds
  *
- * Seats are bounded by the rooms' cap (and by one per actor when exclusive),
+ * Seats are bounded by the rooms' cap and by one per actor,
  * watches per connection, joins in flight by the connection's in-flight
  * request cap, listeners at one per connection, and tombstones as above.
  *
@@ -239,7 +198,7 @@ import {
 	type RoomWatchEndedReason
 } from './room_action_specs.ts';
 import { utf8_length } from './transports.ts';
-import { Fanout, publish_frame } from './hub_fanout.ts';
+import { Fanout } from './hub_fanout.ts';
 import {
 	Flight,
 	flight_entry_poisoned_by,
@@ -255,20 +214,13 @@ import { admissible, batch_fits, BatchBudget } from './hub_batch.ts';
 import { tell_watches_ended, Watchers } from './hub_watchers.ts';
 
 /**
- * The prefix of the spine's own room notifications, which `publish` refuses in
- * a consumer's method, so a published notification is never read as one of the
- * registry's events. Twin of the Rust `ROOM_RESERVED_METHOD_PREFIX`.
- */
-export const ROOM_RESERVED_METHOD_PREFIX = 'room_';
-
-/**
- * How long an exclusive registry remembers a seat that ended without a leave,
+ * How long the registry remembers a seat that ended without a leave,
  * for the rejoin guard (module doc). Twin of the Rust
  * `ROOM_REJOIN_TOMBSTONE_TTL` (15 minutes).
  */
 export const ROOM_REJOIN_TOMBSTONE_TTL_MS = 15 * 60 * 1000;
 
-/** The most tombstones an exclusive registry keeps per actor; past it the oldest goes. */
+/** The most tombstones the registry keeps per actor; past it the oldest goes. */
 export const ROOM_REJOIN_TOMBSTONES_PER_ACTOR = 8;
 
 /**
@@ -300,7 +252,7 @@ export type RealtimeScope = string;
  * A room operation's refusal — the twin of the Rust `RoomError`:
  *
  * - `connection_closed` — the connection is gone or closing, so nothing is seated on it
- * - `revoked` — the join or watch can't be admitted: an eviction (or, for a join, a withdrawal) or a `clear` reached it in flight, or its ticket was already spent or withdrawn
+ * - `revoked` — the join or watch can't be admitted: an eviction or a `clear` reached it in flight, or its ticket was already spent or withdrawn
  * - `join_superseded` — the connection left the room while its join was in flight
  * - `seat_moved` — the seat a rejoin names moved elsewhere since
  * - `full` — the room seats its maximum already
@@ -325,15 +277,11 @@ export type RoomError =
 /** A room operation's outcome: its value, or its refusal. */
 export type RoomResult<T> = Result<{ value: T }, { error: RoomError }>;
 
-/** A `RoomRegistry`'s bounds and rules; each omitted field takes its default. */
+/**
+ * A `RoomRegistry`'s bounds; each omitted field takes its default. An actor's
+ * one seat across the registry is no option: it is what a room is (module doc).
+ */
 export interface RoomRegistryOptions {
-	/**
-	 * One seat per actor across the whole registry: an admitted join moves the
-	 * actor's other seat, wherever it is, and the newest admitted seat wins
-	 * (`room_seat_lost` with reason `moved` to the seat it displaced). Default
-	 * `false`.
-	 */
-	readonly exclusive?: boolean;
 	/**
 	 * The most members a room seats, a positive integer; an authorizer's
 	 * verdict may lower it for one join, never raise it. Default
@@ -360,7 +308,6 @@ export interface RoomRegistryOptions {
 
 /** A registry's resolved options — every bound set. */
 export interface RoomRegistryLimits {
-	readonly exclusive: boolean;
 	readonly max_members_per_room: number;
 	readonly max_payload_bytes: number;
 	readonly max_state_bytes: number;
@@ -375,8 +322,7 @@ export interface RoomSeatRequest {
 	readonly room_id: RoomId;
 	/**
 	 * The seat this join takes up again after a reconnect — refused as
-	 * `seat_moved` on an exclusive registry when that seat has moved since
-	 * (module doc); ignored otherwise.
+	 * `seat_moved` when that seat has moved since (module doc).
 	 */
 	readonly rejoin_of?: MemberId | null;
 }
@@ -440,14 +386,6 @@ export interface RoomEvicted {
 	 * its actor and room); marked by a scope or actor-in-scope target (refused
 	 * at admission only if their verdict names the scope).
 	 */
-	pending: number;
-}
-
-/** What one `RoomRegistry.withdraw_seats` removed. */
-export interface RoomWithdrawn {
-	/** Seated members removed. */
-	seats: number;
-	/** Joins in flight it refused. */
 	pending: number;
 }
 
@@ -557,19 +495,24 @@ interface Tombstone {
  * Why seats and watchers leave a room, which decides what `#remove` tells:
  * the room hears `room_member_left` for each removed seat, with no reason
  * (module doc, "Who hears why"); a move also tells each removed seat
- * `room_seat_lost` (`moved_to` its new room), an eviction tells each removed
- * seat `room_seat_lost` and each removed watcher `room_watch_ended`, and a
- * withdrawal tells each removed seat `room_seat_lost`. A leave and a
- * disconnect tell the removed no more. An eviction's reasons are a subset of
- * both `RoomSeatLostReason` and `RoomWatchEndedReason`, by name, so each
- * passes through as the removed hear it.
+ * `room_seat_lost` (`moved_to` its new room), and an eviction tells each
+ * removed seat `room_seat_lost` and each removed watcher `room_watch_ended`.
+ * A leave and a disconnect tell the removed no more. An eviction's reason
+ * reaches the removed as `to_room_ended_reason` words it.
  */
 type Departure =
 	| { kind: 'left' }
 	| { kind: 'disconnected' }
 	| { kind: 'moved'; to: RoomId }
-	| { kind: 'evicted'; reason: EvictReason }
-	| { kind: 'withdrawn' };
+	| { kind: 'evicted'; reason: EvictReason };
+
+/**
+ * An eviction's reason as a room's seats and watches hear it: `closed` is
+ * `room_closed` on a room's wire, the rest by their own name. Twin of the
+ * Rust `From<EvictReason>` for `RoomSeatLostReason` and `RoomWatchEndedReason`.
+ */
+const to_room_ended_reason = (reason: EvictReason): RoomWatchEndedReason =>
+	reason === 'closed' ? 'room_closed' : reason;
 
 /** What `room_seat_lost` tells a removed seat's connection, or `null` when it hears nothing. */
 const departure_seat_lost = (
@@ -582,9 +525,7 @@ const departure_seat_lost = (
 		case 'moved':
 			return { reason: 'moved', moved_to: why.to };
 		case 'evicted':
-			return { reason: why.reason, moved_to: null };
-		case 'withdrawn':
-			return { reason: 'withdrawn', moved_to: null };
+			return { reason: to_room_ended_reason(why.reason), moved_to: null };
 	}
 };
 
@@ -592,11 +533,10 @@ const departure_seat_lost = (
 const departure_watch_ended = (why: Departure): RoomWatchEndedReason | null => {
 	switch (why.kind) {
 		case 'evicted':
-			return why.reason;
+			return to_room_ended_reason(why.reason);
 		case 'left':
 		case 'disconnected':
 		case 'moved':
-		case 'withdrawn':
 			return null;
 	}
 };
@@ -661,27 +601,6 @@ const recipients_of = (room: Room, except: MemberId | null): Set<Uuid> => {
 	return ids;
 };
 
-/** The connections a filtered publish goes to: each seat's and each watcher's whose actor is one of `actor_ids`. */
-const actor_recipients_of = (room: Room, actor_ids: ReadonlySet<Uuid>): Set<Uuid> => {
-	const ids: Set<Uuid> = new Set();
-	for (const seat of room.seats) {
-		if (actor_ids.has(seat.actor_id)) ids.add(seat.connection_id);
-	}
-	for (const id of room.watchers.of_actors(actor_ids)) ids.add(id);
-	return ids;
-};
-
-/** A publish's frame, `method` with `params`, refusing the room notifications' reserved prefix. */
-const room_publish_frame = (method: string, params: Record<string, unknown>): string => {
-	const frame = publish_frame(ROOM_RESERVED_METHOD_PREFIX, method, params);
-	if (!frame.ok) {
-		throw new Error(
-			`room publish: the method ${JSON.stringify(method)} takes the room notifications' reserved prefix`
-		);
-	}
-	return frame.value;
-};
-
 /** A positive integer option, or its default; anything else throws. */
 const resolve_count = (name: string, value: number | undefined, fallback: number, min: number) => {
 	const resolved = value ?? fallback;
@@ -712,9 +631,9 @@ export class RoomRegistry {
 	readonly #by_connection: Map<Uuid, ConnectionRooms> = new Map();
 	/** Joins and watches in flight. */
 	readonly #flight: Flight<RoomId, PendingKind> = new Flight(MAX_POISONED_SCOPES);
-	/** Each actor's one seat, on an exclusive registry. */
+	/** Each actor's one seat. */
 	readonly #seat_of_actor: Map<Uuid, { room_id: RoomId; member_id: MemberId }> = new Map();
-	/** Seats ended without a leave, per actor, on an exclusive registry. */
+	/** Seats ended without a leave, per actor. */
 	readonly #tombstones: Map<Uuid, Array<Tombstone>> = new Map();
 	/** The actor count past which the tombstones sweep. */
 	#tombstone_sweep_at = 0;
@@ -728,7 +647,6 @@ export class RoomRegistry {
 		this.#fanout = new Fanout(connections);
 		this.#now = options.now ?? (() => performance.now());
 		this.options = Object.freeze({
-			exclusive: options.exclusive ?? false,
 			max_members_per_room: resolve_count(
 				'max_members_per_room',
 				options.max_members_per_room,
@@ -763,18 +681,14 @@ export class RoomRegistry {
 	 *
 	 * @returns the join in flight, or `connection_closed` when the connection
 	 *   is gone or closing, or `seat_moved` when the request is a rejoin of a
-	 *   seat that has moved (exclusive registries)
+	 *   seat that has moved
 	 * @mutates this - records the join in flight, and on the connection's first
 	 *   reserve adds its one disconnect listener
 	 */
 	reserve_seat(request: RoomSeatRequest): RoomResult<PendingSeat> {
 		const { connection_id, actor_id, room_id } = request;
 		const rejoin_of = request.rejoin_of ?? null;
-		if (
-			this.options.exclusive &&
-			rejoin_of !== null &&
-			this.#rejoin_moved(actor_id, rejoin_of, this.#now())
-		) {
+		if (rejoin_of !== null && this.#rejoin_moved(actor_id, rejoin_of, this.#now())) {
 			return refuse('seat_moved');
 		}
 		const conn = this.#connection_entry(connection_id);
@@ -794,8 +708,7 @@ export class RoomRegistry {
 	 * Phase two of a join: seat the member (module doc). Consumes `pending`,
 	 * whatever it answers.
 	 *
-	 * Moves the actor's own seat in the room on this connection, and on an
-	 * exclusive registry the actor's seat anywhere, to this one: each hears
+	 * Moves the actor's one seat, wherever it is, to this one: it hears
 	 * `room_seat_lost` with reason `moved`, its room `room_member_left`. Then
 	 * the room hears `room_member_joined`.
 	 *
@@ -803,7 +716,7 @@ export class RoomRegistry {
 	 *   `join_superseded`, or `connection_closed` when the join was refused in
 	 *   flight or its socket closed; `seat_moved` for a rejoin of a moved seat;
 	 *   `full` when the room seats its cap (the lower of the registry's and
-	 *   `admit.max_members`) after the moves this join makes
+	 *   `admit.max_members`) after the move this join makes
 	 * @throws Error when `admit.max_members` is not a non-negative integer (a
 	 *   consumer's authorizer bug), checked once the join passes its other
 	 *   refusals; `pending` is consumed all the same
@@ -818,7 +731,6 @@ export class RoomRegistry {
 			return refuse('state_too_large');
 		}
 		const scope = admit.scope ?? null;
-		const exclusive = this.options.exclusive;
 
 		const entry = this.#flight.take(ticket);
 		if (!entry || entry.kind.type !== 'seat') return refuse('revoked');
@@ -827,21 +739,14 @@ export class RoomRegistry {
 		const { connection_id, actor_id, key: room_id } = entry;
 		const conn = this.#by_connection.get(connection_id);
 		if (!conn || conn.signal.aborted) return refuse('connection_closed');
-		const own_seat = conn_seat(conn, room_id, actor_id);
 		if (flight_entry_poisoned_by(entry, scope)) return refuse('revoked');
 		const now = this.#now();
-		if (exclusive && rejoin_of !== null && this.#rejoin_moved(actor_id, rejoin_of, now)) {
+		if (rejoin_of !== null && this.#rejoin_moved(actor_id, rejoin_of, now)) {
 			return refuse('seat_moved');
 		}
 
-		// the seats this join moves: the actor's own on this connection in the
-		// room, and on an exclusive registry the actor's, wherever it is
-		const displaced: Array<{ room_id: RoomId; member_id: MemberId }> = [];
-		if (own_seat !== null) displaced.push({ room_id, member_id: own_seat });
-		const actor_seat = exclusive ? this.#seat_of_actor.get(actor_id) : undefined;
-		if (actor_seat && !displaced.some((d) => d.member_id === actor_seat.member_id)) {
-			displaced.push({ room_id: actor_seat.room_id, member_id: actor_seat.member_id });
-		}
+		// the seat this join moves: the actor's one seat, wherever it is
+		const displaced = this.#seat_of_actor.get(actor_id);
 
 		const registry_cap = this.options.max_members_per_room;
 		const cap_in = admit.max_members ?? null;
@@ -850,14 +755,16 @@ export class RoomRegistry {
 		}
 		const cap = cap_in === null ? registry_cap : Math.min(cap_in, registry_cap);
 		const seated = this.#rooms.get(room_id)?.seats.length ?? 0;
-		const freed = displaced.filter((d) => d.room_id === room_id).length;
+		// a seat moved within this room frees its place for the join
+		const freed = displaced?.room_id === room_id ? 1 : 0;
 		if (Math.max(seated - freed, 0) >= cap) return refuse('full');
 
-		for (const d of displaced) {
-			const removed = this.#remove(d.room_id, [d.member_id], [], { kind: 'moved', to: room_id });
-			if (exclusive) {
-				for (const seat of removed) this.#push_tombstone(seat.actor_id, seat.member_id, now, true);
-			}
+		if (displaced) {
+			const removed = this.#remove(displaced.room_id, [displaced.member_id], [], {
+				kind: 'moved',
+				to: room_id
+			});
+			for (const seat of removed) this.#push_tombstone(seat.actor_id, seat.member_id, now, true);
 		}
 
 		const room = this.#room_entry(room_id);
@@ -870,10 +777,8 @@ export class RoomRegistry {
 		} satisfies RoomMemberJoinedParams);
 		const members = members_of(room);
 		conn_set_seat(conn, room_id, actor_id, member_id);
-		if (exclusive) {
-			this.#seat_of_actor.set(actor_id, { room_id, member_id });
-			this.#settle_tombstones(actor_id, rejoin_of, now);
-		}
+		this.#seat_of_actor.set(actor_id, { room_id, member_id });
+		this.#settle_tombstones(actor_id, rejoin_of, now);
 		return ok({ room_id, member_id, seq, members, topology: this.options.topology });
 	}
 
@@ -968,52 +873,6 @@ export class RoomRegistry {
 			state: member_state
 		} satisfies RoomMemberStateParams);
 		return ok(seq);
-	}
-
-	/**
-	 * Send the server's own notification, `method` with `params` as given, to
-	 * every connection in the room: each seat's and each watcher's, once per
-	 * connection (module doc, "Publish"). A refusal is the caller's bug, so it
-	 * throws rather than answering a `RoomResult` (the Rust twin returns a
-	 * `RoomPublishError`); either way nothing is sent.
-	 *
-	 * @param room_id - the room to publish to
-	 * @param method - the notification's method, outside `ROOM_RESERVED_METHOD_PREFIX`
-	 * @param params - the notification's params, serialized as given
-	 * @returns how many connections took the frame; `0` for a missing room
-	 * @throws Error when `method` starts with `ROOM_RESERVED_METHOD_PREFIX`, or
-	 *   when `params` fail to serialize (`JSON.stringify`'s own error)
-	 */
-	publish(room_id: RoomId, method: string, params: Record<string, unknown>): number {
-		// serialized before the room lookup, so bad params throw even for a missing room
-		const frame = room_publish_frame(method, params);
-		const room = this.#rooms.get(room_id);
-		return room ? this.#fanout.send_frame(recipients_of(room, null), frame) : 0;
-	}
-
-	/**
-	 * `publish` to the room's connections holding a seat or watch admitted as
-	 * one of `actor_ids`, once per connection (module doc, "Publish").
-	 *
-	 * @param room_id - the room to publish to
-	 * @param actor_ids - the actors whose seats and watches it reaches
-	 * @param method - the notification's method, outside `ROOM_RESERVED_METHOD_PREFIX`
-	 * @param params - the notification's params, serialized as given
-	 * @returns how many connections took the frame; `0` for a missing room or
-	 *   an empty `actor_ids`
-	 * @throws Error as `publish` does, checked before the set is read, so an
-	 *   empty set still refuses a reserved method
-	 */
-	publish_to_actors(
-		room_id: RoomId,
-		actor_ids: ReadonlySet<Uuid>,
-		method: string,
-		params: Record<string, unknown>
-	): number {
-		const frame = room_publish_frame(method, params);
-		if (actor_ids.size === 0) return 0;
-		const room = this.#rooms.get(room_id);
-		return room ? this.#fanout.send_frame(actor_recipients_of(room, actor_ids), frame) : 0;
 	}
 
 	/**
@@ -1176,38 +1035,6 @@ export class RoomRegistry {
 	}
 
 	/**
-	 * End `actor_id`'s seats in `room_id` on every connection, whatever their
-	 * scope, and refuse its joins in flight to the room, keeping its watches
-	 * there and its watches in flight (module doc, "Eviction"). Each removed
-	 * seat hears `room_seat_lost` with reason `withdrawn`, the room
-	 * `room_member_left`.
-	 *
-	 * For a seat the actor holds by its own choice, which the consumer takes
-	 * back when the actor does (a member hiding from a roster), made after that
-	 * change commits, as an eviction is.
-	 *
-	 * @returns what it removed and refused
-	 */
-	withdraw_seats(actor_id: Uuid, room_id: RoomId): RoomWithdrawn {
-		const withdrawn: RoomWithdrawn = {
-			seats: 0,
-			pending: this.#flight.refuse_where('revoked', (pending) =>
-				is_join(pending, actor_id, room_id)
-			)
-		};
-		const room = this.#rooms.get(room_id);
-		if (!room) return withdrawn;
-		const seats = room.seats
-			.filter((seat) => seat.actor_id === actor_id)
-			.map((seat) => seat.member_id);
-		if (seats.length > 0) {
-			withdrawn.seats = seats.length;
-			this.#remove(room_id, seats, [], { kind: 'withdrawn' });
-		}
-		return withdrawn;
-	}
-
-	/**
 	 * The room's members as of its current `seq`.
 	 *
 	 * @returns the occupancy, or `null` when no room by that id exists (no seats and no watches)
@@ -1278,10 +1105,8 @@ export class RoomRegistry {
 		for (const [room_id, by_actor] of conn.seats) {
 			for (const member_id of by_actor.values()) {
 				const removed = this.#remove(room_id, [member_id], [], { kind: 'disconnected' });
-				if (this.options.exclusive) {
-					for (const seat of removed) {
-						this.#push_tombstone(seat.actor_id, seat.member_id, now, false);
-					}
+				for (const seat of removed) {
+					this.#push_tombstone(seat.actor_id, seat.member_id, now, false);
 				}
 			}
 		}

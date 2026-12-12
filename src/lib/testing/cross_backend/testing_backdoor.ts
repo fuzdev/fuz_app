@@ -137,22 +137,13 @@ const BACKDOOR_PARAMS: Readonly<Record<TestingBackdoorMethod, unknown>> = {
 	// holds, so it clears the 400 phase like the rest.
 	_testing_room_evict: {
 		target: { kind: 'room', room_id: 'open:backdoor-probe' },
-		reason: 'room_closed'
+		reason: 'closed'
 	},
-	// A room withdrawal — a valid `{actor_id, room_id}` pair naming a room no
-	// case holds, so it clears the 400 phase like the rest.
-	_testing_room_withdraw: {
-		actor_id: '00000000-0000-4000-8000-000000000000',
-		room_id: 'open:backdoor-probe'
-	},
-	// A room publish — a valid `{room_id, params}` pair naming a room no case
-	// holds, so it clears the 400 phase like the rest.
-	_testing_room_publish: { room_id: 'open:backdoor-probe', params: {} },
 	// A presence eviction — a valid `{target, reason}` pair naming a set no
 	// case holds, so it clears the 400 phase like the rest.
 	_testing_presence_evict: {
 		target: { kind: 'set', set_id: 'open:backdoor-probe' },
-		reason: 'room_closed'
+		reason: 'closed'
 	},
 	// A presence withdrawal — a valid `{actor_id, set_id}` pair naming a set no
 	// case holds, so it clears the 400 phase like the rest.

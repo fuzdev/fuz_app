@@ -43,11 +43,7 @@ export const TESTING_ACTION_AUTH = {
 
 // the room backdoors, the source of `ROOM_TESTING_BACKDOOR_METHODS` and
 // spread into `TESTING_BACKDOOR_METHODS`, so the two lists can't drift
-const room_testing_backdoor_methods = [
-	'_testing_room_evict',
-	'_testing_room_withdraw',
-	'_testing_room_publish'
-] as const;
+const room_testing_backdoor_methods = ['_testing_room_evict'] as const;
 
 // the presence backdoors, the source of `PRESENCE_TESTING_BACKDOOR_METHODS`
 // and spread into `TESTING_BACKDOOR_METHODS`, as the room ones are
@@ -85,13 +81,6 @@ export const TESTING_BACKDOOR_METHODS = [
 	...room_testing_backdoor_methods,
 	...presence_testing_backdoor_methods
 ] as const;
-
-/**
- * The notification method every `_testing_room_publish` sends, so the rooms
- * suite tells a published frame from the registry's own events. Twin of the
- * Rust `fuz_testing::TESTING_ROOM_PUBLISHED_METHOD`.
- */
-export const TESTING_ROOM_PUBLISHED_METHOD = '_testing_room_published';
 
 /**
  * The notification method every `_testing_presence_publish` sends, so the

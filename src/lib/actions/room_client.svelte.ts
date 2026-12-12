@@ -41,17 +41,16 @@
  * ## Seats lost, and reconnects
  *
  * `room_seat_lost` ends a seat the server took: `moved` (a newer join of the
- * same actor took over, `moved_to` naming its room), `removed`,
- * `access_ended`, or `room_closed` (an eviction), or `withdrawn` (the server
- * took back a seat the actor chose to hold, as when it hides). None is
- * rejoined. Only the connection that lost the seat hears why; the room's
- * other members hear `room_member_left`, which says who left and never
- * why. A socket that closes loses every seat and watch with it, and the client tells them apart: a seat lost to the
- * disconnect is rejoined on the next connection, naming the seat it held
- * (`rejoin_of`), and a refusal as `room_seat_moved` — the actor took a seat
- * elsewhere meanwhile — ends it as moved, so two tabs never trade a seat back
- * and forth. A rejoin refused `rate_limited` is retried after the refusal's
- * `retry_after`, still naming the seat, up to
+ * same actor took over, `moved_to` naming its room), or `removed`,
+ * `access_ended`, or `room_closed` (an eviction). None is rejoined. Only the
+ * connection that lost the seat hears why; the room's other members hear
+ * `room_member_left`, which says who left and never why. A socket that closes
+ * loses every seat and watch with it, and the client tells them apart: a seat
+ * lost to the disconnect is rejoined on the next connection, naming the seat it
+ * held (`rejoin_of`), and a refusal as `room_seat_moved` — the actor took a
+ * seat elsewhere meanwhile — ends it as moved, so two tabs never trade a seat
+ * back and forth. A rejoin refused `rate_limited` is retried after the
+ * refusal's `retry_after`, still naming the seat, up to
  * `ROOM_REJOIN_RATE_LIMITED_RETRIES_MAX` times. A rejoin refused otherwise, or
  * past those retries, gives the seat up, sets `RoomState.join_error`, and
  * listeners hear `rejoin_refused`; one that succeeds is heard as `seated` with
@@ -266,9 +265,8 @@ export interface RoomSeatedDetail {
  * Why a seat ended, as `RoomListener.unseated` hears it: the caller left, the
  * socket closed (`disconnected`, rejoined on the next connection), the client
  * was disposed (`closed`), or the server ended it (`RoomSeatLostReason`:
- * `moved`; `removed`, `access_ended`, or `room_closed`, an eviction; or
- * `withdrawn`, a seat the actor chose taken back, as when it hides, which is
- * nothing to warn about). Only `disconnected` is rejoined.
+ * `moved`; or `removed`, `access_ended`, or `room_closed`, an eviction).
+ * Only `disconnected` is rejoined.
  */
 export type RoomUnseatedReason = 'left' | 'disconnected' | 'closed' | RoomSeatLostReason;
 

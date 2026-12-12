@@ -375,7 +375,7 @@ describe('queue_presence_evict and queue_presence_withdraw', () => {
 	test('a commit and a failed commit step end the holds; a handler throw does not', async () => {
 		for (const make of [
 			(r: PresenceRegistry) => (ctx: { post_commit_effects: Array<() => void | Promise<void>> }) =>
-				queue_presence_evict(ctx, r, { kind: 'set', set_id: 'group' }, 'room_closed'),
+				queue_presence_evict(ctx, r, { kind: 'set', set_id: 'group' }, 'closed'),
 			(r: PresenceRegistry, actor_id: Uuid) =>
 				(ctx: { post_commit_effects: Array<() => void | Promise<void>> }) =>
 					queue_presence_withdraw(ctx, r, actor_id, 'group')
