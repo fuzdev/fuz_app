@@ -63,14 +63,11 @@ import {
 } from '../hono_context.ts';
 import { create_test_resolved_auth } from './resolved_auth.ts';
 import type { BuiltinCredentialType } from '../auth/credential_type_schema.ts';
-import { create_jsonrpc_request } from '../http/jsonrpc_helpers.ts';
 import { create_test_context } from './entities.ts';
 import {
 	create_ws_waiters,
 	deliver_inbound,
-	is_response_for,
-	type JsonrpcErrorResponseFrame,
-	type JsonrpcSuccessResponseFrame,
+	request_over_ws_client,
 	type WsClient,
 	type WsRequestResponder
 } from './transports/ws_client.ts';
@@ -594,24 +591,8 @@ export const create_ws_test_harness = (options: CreateWsTestHarnessOptions): WsT
 				return received;
 			},
 			send: send_impl,
-			async request<R = unknown>(
-				id: number | string,
-				method: string,
-				params: unknown,
-				timeout_ms?: number
-			): Promise<R> {
-				await send_impl(create_jsonrpc_request(method, params as never, id));
-				const msg = await wait_for<JsonrpcSuccessResponseFrame<R> | JsonrpcErrorResponseFrame>(
-					is_response_for(id),
-					timeout_ms
-				);
-				if ('error' in msg) {
-					const detail =
-						msg.error.data === undefined ? '' : ` data=${JSON.stringify(msg.error.data)}`;
-					throw new Error(`rpc #${id} failed: [${msg.error.code}] ${msg.error.message}${detail}`);
-				}
-				return msg.result;
-			},
+			request: (method, params, options) =>
+				request_over_ws_client({ send: send_impl, wait_for }, method, params, options),
 			async close(code, reason) {
 				if (!is_closed) ws.close(code, reason);
 				if (close_pending) await close_pending;

@@ -22,13 +22,16 @@ import '../assert_dev_env.ts';
  *   cross-process-only ones.
  * - `ts_default_capabilities` / `rust_default_capabilities` — consumer-facing
  *   family defaults, in `default_backend_configs.ts` — every flag but the
- *   `MountFlag`s (`FamilyDefaultCapabilities`), as full literals, so adding a
- *   non-mount capability is a compile error until each family declares it.
+ *   `MountFlag`s and the reference policies (`FamilyDefaultCapabilities`), as
+ *   full literals, so adding a non-mount capability is a compile error until
+ *   each family declares it.
  * - `ts_spine_capabilities` / `ts_spine_bun_capabilities` — fuz_app's own TS
  *   spine presets, in `ts_spine_backend_config.ts` (the family
- *   default plus every mount flag; Bun flips `ws_handshake_pipelining`).
+ *   default plus every mount flag and every reference policy; Bun flips
+ *   `ws_handshake_pipelining`).
  * - `rust_spine_stub_capabilities` — fuz_app's Rust spine-stub preset, in
- *   `rust_spine_stub_backend_config.ts` (the rust family default plus every mount flag).
+ *   `rust_spine_stub_backend_config.ts` (the rust family default plus every
+ *   mount flag and every reference policy).
  *
  * **Mount flags have no default.** A flag naming something a backend mounts
  * (a `MountFlag`) is never inherited, nor is the `testing_backdoors` list: the
@@ -42,6 +45,19 @@ import '../assert_dev_env.ts';
  * `ws_refusal_body`: Node for TS, hyper for Rust), which a backend on another
  * runtime overrides.
  *
+ * **Reference policies are the spine's.** A flag naming a test policy only
+ * fuz_app's reference spines mount (a `ReferencePolicyCapability`:
+ * `cell_gated_create`, `rooms`, `presence` — a test authorizer the reference
+ * suites drive, not a surface a consumer serves) is never a consumer's to
+ * declare. A consumer states `ConsumerCapabilities`, which has no such flag,
+ * and the backend config builders set each `false`
+ * (`REFERENCE_POLICIES_OFF`); the cases gated on one skip with the spine's
+ * own reason (`REFERENCE_POLICY_SKIP_REASONS`), so a consumer's
+ * `expected_capability_skips` names none of them either, and naming one
+ * throws. The reference presets set them `true`
+ * (`to_reference_spine_capabilities`), along with the reference-spine
+ * backdoors (`REFERENCE_TESTING_BACKDOOR_METHODS`).
+ *
  * **Gating flags only.** `BackendCapabilities` holds only flags a suite
  * actually gates on (each a `GatingCapability`, read through `requires`), or
  * that pick the answer a case expects (each an `AnswerCapability`), plus the
@@ -54,7 +70,11 @@ import '../assert_dev_env.ts';
 import { test } from 'vitest';
 
 import { test_skip_gated } from './declared_skips.ts';
-import type { TestingBackdoorMethod } from './spine_surface_constants.ts';
+import {
+	REFERENCE_TESTING_BACKDOOR_METHODS,
+	type ConsumerTestingBackdoorMethod,
+	type TestingBackdoorMethod
+} from './spine_surface_constants.ts';
 
 /**
  * The upgrade refusals a runtime makes before the app runs, which
@@ -237,7 +257,8 @@ export interface BackendCapabilities {
 	 * catches one. `true` only on the reference spine binaries that mount the
 	 * test policy (the TS spine `full_spine_mount` + the Rust
 	 * `testing_spine_stub`); consumers and the in-process default app don't
-	 * mount it. The same binaries mount the steward-revoke test policy
+	 * mount it. A `ReferencePolicyCapability`: a consumer never declares it.
+	 * The same binaries mount the steward-revoke test policy
 	 * (`test_cell_grant_steward_revoke_authorize`) beside it, so the flag also
 	 * gates `describe_cell_grant_steward_cross_tests` (with `cell_relations`).
 	 */
@@ -270,10 +291,10 @@ export interface BackendCapabilities {
 	 * which the eviction and in-flight cases drive, and declares them in
 	 * `testing_backdoors`, as
 	 * `describe_spine_cross_suites` requires. Like `cell_gated_create`,
-	 * the authorizer is a test policy, so `true` only on the reference spine
-	 * binaries (the TS spine binary + the Rust `testing_spine_stub`) and on a
-	 * consumer's test binary that mounts the same; a consumer mounting rooms
-	 * over its own authorizer states `false`.
+	 * the authorizer is a test policy, so a `ReferencePolicyCapability`:
+	 * `true` only on the reference spine binaries (the TS spine binary + the
+	 * Rust `testing_spine_stub`), and never declared by a consumer, which
+	 * mounts rooms over its own authorizer and tests them with its own suites.
 	 */
 	readonly rooms: boolean;
 	/**
@@ -292,9 +313,9 @@ export interface BackendCapabilities {
 	 * withdrawal, publish, and
 	 * in-flight cases drive, and declares them in
 	 * `testing_backdoors`, as `describe_spine_cross_suites` requires. As with
-	 * `rooms`, the authorizer is a test policy, so `true` only on the reference
-	 * spine binaries and on a consumer's test binary that mounts the same; a
-	 * consumer mounting presence over its own authorizer states `false`.
+	 * `rooms`, the authorizer is a test policy, so a
+	 * `ReferencePolicyCapability`: `true` only on the reference spine binaries,
+	 * and never declared by a consumer.
 	 */
 	readonly presence: boolean;
 	/**
@@ -366,7 +387,9 @@ export interface BackendCapabilities {
 	readonly host_gate: boolean;
 	/**
 	 * The `_testing_*` backdoors the backend mounts on its RPC endpoint, from
-	 * `TESTING_BACKDOOR_METHODS` (a consumer's own seams stay off it). Not a
+	 * `TESTING_BACKDOOR_METHODS` (a consumer's own seams stay off it) — a
+	 * consumer's from `CONSUMER_TESTING_BACKDOOR_METHODS` (`ConsumerCapabilities`),
+	 * the reference-spine ones being the reference presets' alone. Not a
 	 * flag, but declared like a `MountFlag`: no family default, so every config
 	 * states it. `describe_testing_backdoor_cross_tests` checks the declaration
 	 * against the backend — a declared method must be mounted, an undeclared one
@@ -406,34 +429,124 @@ export type MountFlag = keyof Pick<
 	| 'sse'
 	| 'cell_crud'
 	| 'cell_relations'
-	| 'cell_gated_create'
 	| 'fact_serving'
 	| 'fact_serving_admin_hash'
 	| 'ready'
 	| 'peer_request'
 	| 'ws_account_actions'
 	| 'ws_role_gated'
-	| 'rooms'
-	| 'presence'
 >;
 
 /**
- * A family's default capabilities: every flag but the `MountFlag`s and the
- * `testing_backdoors` list, which each backend config states itself. Spread
- * one and add every mount flag and the backdoor list:
+ * The reference policies: capability flags naming a test policy only
+ * fuz_app's reference spines mount — `cell_gated_create` (the test cell
+ * contribution authorizer), `rooms` (the test room authorizer), and
+ * `presence` (the test presence authorizer). Each is a test authorizer the
+ * reference suites drive, which no request can tell from a consumer's own
+ * authorizer over the same verbs, so no consumer declares one: see the module
+ * doc.
+ */
+export const REFERENCE_POLICY_CAPABILITIES = [
+	'cell_gated_create',
+	'rooms',
+	'presence'
+] as const satisfies ReadonlyArray<keyof BackendCapabilities>;
+
+/** One of `REFERENCE_POLICY_CAPABILITIES`. */
+export type ReferencePolicyCapability = (typeof REFERENCE_POLICY_CAPABILITIES)[number];
+
+/**
+ * Whether `flag` is a reference policy.
+ *
+ * @param flag - a capability flag
+ */
+export const is_reference_policy_capability = (flag: string): flag is ReferencePolicyCapability =>
+	(REFERENCE_POLICY_CAPABILITIES as ReadonlyArray<string>).includes(flag);
+
+/**
+ * The reason a case gated on a reference policy skips on any backend but a
+ * reference spine — the spine's declaration, so no consumer writes one.
+ */
+export const REFERENCE_POLICY_SKIP_REASONS: Readonly<Record<ReferencePolicyCapability, string>> =
+	Object.freeze({
+		cell_gated_create:
+			"drives the test cell contribution authorizer, which only fuz_app's reference spines mount",
+		rooms: "drives the test room authorizer, which only fuz_app's reference spines mount",
+		presence: "drives the test presence authorizer, which only fuz_app's reference spines mount"
+	});
+
+/** Every reference policy off — what the backend config builders set on a consumer's config. */
+export const REFERENCE_POLICIES_OFF: Readonly<Record<ReferencePolicyCapability, false>> =
+	Object.freeze({ cell_gated_create: false, rooms: false, presence: false });
+
+/**
+ * What a consumer's backend config declares: every capability but the
+ * reference policies, its `testing_backdoors` from
+ * `CONSUMER_TESTING_BACKDOOR_METHODS`. Typed so a stale declaration fails to
+ * compile — a reference policy stated in an object literal, or a
+ * reference-spine backdoor listed.
+ */
+export type ConsumerCapabilities = Omit<
+	BackendCapabilities,
+	ReferencePolicyCapability | 'testing_backdoors'
+> & {
+	readonly testing_backdoors: ReadonlyArray<ConsumerTestingBackdoorMethod>;
+};
+
+/**
+ * A consumer's declared capabilities as a backend's: each reference policy
+ * `false`. The backend config builders call it.
+ *
+ * @param capabilities - the consumer's declaration
+ * @returns the full capabilities
+ */
+export const to_consumer_backend_capabilities = (
+	capabilities: ConsumerCapabilities
+): BackendCapabilities => ({ ...capabilities, ...REFERENCE_POLICIES_OFF });
+
+/**
+ * A reference spine's capabilities: its declared ones with every reference
+ * policy `true` and the reference-spine backdoors
+ * (`REFERENCE_TESTING_BACKDOOR_METHODS`) added to its `testing_backdoors` —
+ * what fuz_app's own spine presets declare, and nothing else.
+ *
+ * @param capabilities - the spine's declaration, as a consumer's would be
+ * @returns the full capabilities
+ */
+export const to_reference_spine_capabilities = (
+	capabilities: ConsumerCapabilities
+): BackendCapabilities =>
+	Object.freeze({
+		...capabilities,
+		cell_gated_create: true,
+		rooms: true,
+		presence: true,
+		testing_backdoors: Object.freeze([
+			...capabilities.testing_backdoors,
+			...REFERENCE_TESTING_BACKDOOR_METHODS
+		])
+	});
+
+/**
+ * A family's default capabilities: every flag but the `MountFlag`s, the
+ * reference policies, and the `testing_backdoors` list. Spread one into a
+ * `ConsumerCapabilities` and add every mount flag and the backdoor list:
  *
  * ```ts
  * capabilities: {
  *   ...rust_default_capabilities,
  *   ws: true, sse: true, ready: true, peer_request: true,
- *   cell_crud: false, cell_relations: false, cell_gated_create: false,
+ *   cell_crud: false, cell_relations: false,
  *   fact_serving: false, fact_serving_admin_hash: false,
- *   ws_account_actions: false, ws_role_gated: false, rooms: false, presence: false,
+ *   ws_account_actions: false, ws_role_gated: false,
  *   testing_backdoors: ['_testing_reset', '_testing_drain_effects'],
  * }
  * ```
  */
-export type FamilyDefaultCapabilities = Omit<BackendCapabilities, MountFlag | 'testing_backdoors'>;
+export type FamilyDefaultCapabilities = Omit<
+	BackendCapabilities,
+	MountFlag | ReferencePolicyCapability | 'testing_backdoors'
+>;
 
 /**
  * The boolean flags that pick the answer a case expects rather than gating
@@ -465,6 +578,13 @@ export type GatingCapability = Exclude<
 >;
 
 /**
+ * The gating flags a backend declares a skip for in
+ * `expected_capability_skips` — every `GatingCapability` but the reference
+ * policies, whose skips the spine declares.
+ */
+export type ConsumerGatingCapability = Exclude<GatingCapability, ReferencePolicyCapability>;
+
+/**
  * Capability declarations for the in-process Hono transport. Nearly every
  * flag is `true` because in-process testing exercises the full backend
  * with no missing optional behaviors. The exceptions are the flags whose
@@ -474,8 +594,9 @@ export type GatingCapability = Exclude<
  * transport itself supports server-initiated requests),
  * `ws_handshake_pipelining` (raw bytes on a real socket),
  * `ws_account_actions` (a real socket's reply-then-close ordering),
- * `cell_gated_create`, `ws_role_gated`, `rooms`, and `presence`. Cross-process consumers declare each flag explicitly
- * per backend.
+ * `cell_gated_create`, `ws_role_gated`, `rooms`, and `presence`. Cross-process
+ * consumers declare each flag but the reference policies explicitly per
+ * backend.
  */
 export const in_process_capabilities: BackendCapabilities = Object.freeze({
 	ws: true,

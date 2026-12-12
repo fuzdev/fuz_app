@@ -68,19 +68,20 @@
  * for that case and for tests, and runs on its own before each request and
  * notification.
  *
+ * The client sends through a `RoomRpc`, which `create_room_rpc`
+ * (`actions/room_rpc.ts`) builds over the socket:
+ *
  * ```ts
  * const rooms = new RoomClient(create_room_rpc(socket));
  * ```
  *
  * Notifications reach the client through `receive`, from the RPC client's
- * `lookup_action_handler` for the `'receive'` phase (with
- * `room_notification_action_specs` among the RPC client's specs):
+ * `'receive'` handlers (with `room_notification_action_specs` among the RPC
+ * client's specs); `to_room_notification_handlers` builds one per room
+ * notification:
  *
  * ```ts
- * lookup_action_handler: (method, phase) =>
- *   phase === 'receive' && is_room_notification_method(method)
- *     ? (event) => rooms.receive(method, event.data.input)
- *     : undefined
+ * ...to_room_notification_handlers((method, params) => rooms.receive(method, params))
  * ```
  *
  * `dispose` leaves every seat and drops every watch, for a clean teardown.
@@ -89,154 +90,35 @@
  */
 
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
-import type { Result } from '@fuzdev/fuz_util/result.ts';
-import { to_error_message } from '@fuzdev/fuz_util/error.ts';
 import { parse, type Infer, type Schema } from '@fuzdev/fuz_schema/schema.ts';
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 
 import type { Uuid } from '../primitive_schemas.ts';
-import type { JsonrpcErrorObject, JsonrpcRequestId } from '../http/jsonrpc.ts';
-import {
-	JSONRPC_ERROR_CODES,
-	jsonrpc_error_messages,
-	to_thrown_jsonrpc_error
-} from '../http/jsonrpc_errors.ts';
-import { safe_parse_dropping_unknown_keys } from '../http/schema_helpers.ts';
+import type { JsonrpcErrorObject } from '../http/jsonrpc.ts';
+import { JSONRPC_ERROR_CODES, jsonrpc_error_messages } from '../http/jsonrpc_errors.ts';
+import { is_room_notification_method, type RoomRpc } from './room_rpc.ts';
+import type { WsRpcResult } from './ws_request_rpc.ts';
 import {
 	ERROR_ROOM_JOIN_SUPERSEDED,
 	ERROR_ROOM_NOT_FOUND,
 	ERROR_ROOM_NOT_JOINED,
 	ERROR_ROOM_SEAT_MOVED,
 	RoomJoinOutput,
-	RoomLeaveOutput,
 	RoomMemberJoinedParams,
 	RoomMemberLeftParams,
 	RoomMemberStateParams,
 	RoomMessageParams,
 	RoomOccupancy,
 	RoomSeatLostParams,
-	RoomStateSetOutput,
-	RoomUnwatchOutput,
 	RoomWatchEndedParams,
-	room_join_action_spec,
-	room_leave_action_spec,
-	room_notification_action_specs,
-	room_send_action_spec,
-	room_state_set_action_spec,
-	room_unwatch_action_spec,
-	room_watch_action_spec,
 	type MemberId,
 	type RoomId,
-	type RoomIdInput,
-	type RoomWatchInput,
-	type RoomJoinInput,
 	type RoomMember,
 	type RoomSeatLostReason,
-	type RoomSendInput,
-	type RoomStateSetInput,
 	type RoomTopology,
 	type RoomWatchEndedReason
 } from './room_action_specs.ts';
-
-// -- The verbs ------------------------------------------------------------------
-
-/** A room verb's answer: its output, or the JSON-RPC error that refused it. */
-export type RoomRpcResult<T> = Result<{ value: T }, { error: JsonrpcErrorObject }>;
-
-/**
- * The room verbs over one socket, and the socket's identity — what
- * `RoomClient` needs of the connection. `create_room_rpc` builds it over a
- * `FrontendWebsocketClient`; a test passes a fake.
- */
-export interface RoomRpc {
-	room_join: (input: RoomJoinInput) => Promise<RoomRpcResult<RoomJoinOutput>>;
-	room_leave: (input: RoomIdInput) => Promise<RoomRpcResult<RoomLeaveOutput>>;
-	room_send: (input: RoomSendInput) => Promise<RoomRpcResult<null>>;
-	room_state_set: (input: RoomStateSetInput) => Promise<RoomRpcResult<RoomStateSetOutput>>;
-	room_watch: (input: RoomWatchInput) => Promise<RoomRpcResult<RoomOccupancy>>;
-	room_unwatch: (input: RoomIdInput) => Promise<RoomRpcResult<RoomUnwatchOutput>>;
-	/**
-	 * The open connection — a value that changes each time the socket opens,
-	 * compared by identity — or `null` while the socket is down. Seats and
-	 * watches belong to one connection; when this changes they are gone.
-	 * Reactive when it reads reactive state, so an `$effect` calling
-	 * `RoomClient.sync_connection` reruns on a change.
-	 */
-	readonly connection: object | null;
-}
-
-/**
- * What `create_room_rpc` needs of the socket — a `FrontendWebsocketClient`
- * satisfies it. `ws` is the current `WebSocket`, a new one per connection.
- */
-export interface RoomRpcSocket {
-	readonly connected: boolean;
-	readonly ws: object | null;
-	request: (
-		method: string,
-		params: unknown,
-		options?: { signal?: AbortSignal; queue?: boolean; id?: JsonrpcRequestId }
-	) => Promise<unknown>;
-}
-
-/**
- * The room verbs straight over the socket's `request`, never through the RPC
- * client's transports: those fall back to HTTP while the socket is down, and
- * the room verbs are mounted only on a WebSocket endpoint. A request is never
- * queued — while the socket is down it fails at once, and `RoomClient` sends
- * it again on the next connection. Answers are parsed with the verbs' output
- * schemas, forward-compatibly as the RPC client reads a remote result (keys a
- * newer server added are dropped, `safe_parse_dropping_unknown_keys`); one
- * that still doesn't parse is an `internal_error`.
- *
- * @param socket - the socket the room verbs go over
- * @returns the verbs, and `connection` — the open `WebSocket`, else `null`
- */
-export const create_room_rpc = (socket: RoomRpcSocket): RoomRpc => {
-	const call =
-		<T>(method: string, output: Schema) =>
-		async (input: unknown): Promise<RoomRpcResult<T>> => {
-			let result: unknown;
-			try {
-				result = await socket.request(method, input, { queue: false });
-			} catch (error) {
-				return {
-					ok: false,
-					error:
-						to_thrown_jsonrpc_error(error) ??
-						jsonrpc_error_messages.internal_error(to_error_message(error))
-				};
-			}
-			const parsed = safe_parse_dropping_unknown_keys(output, result);
-			if (!parsed.ok) {
-				return {
-					ok: false,
-					error: jsonrpc_error_messages.internal_error(`${method}: malformed answer`)
-				};
-			}
-			return { ok: true, value: parsed.value as T };
-		};
-	return {
-		room_join: call(room_join_action_spec.method, room_join_action_spec.output),
-		room_leave: call(room_leave_action_spec.method, room_leave_action_spec.output),
-		room_send: call(room_send_action_spec.method, room_send_action_spec.output),
-		room_state_set: call(room_state_set_action_spec.method, room_state_set_action_spec.output),
-		room_watch: call(room_watch_action_spec.method, room_watch_action_spec.output),
-		room_unwatch: call(room_unwatch_action_spec.method, room_unwatch_action_spec.output),
-		get connection() {
-			return socket.connected ? socket.ws : null;
-		}
-	};
-};
-
-const ROOM_NOTIFICATION_METHODS: ReadonlySet<string> = new Set(
-	room_notification_action_specs.map((spec) => spec.method)
-);
-
-/** Whether `method` is one of the `room_*` notifications `RoomClient.receive` takes. */
-export const is_room_notification_method = (method: string): boolean =>
-	ROOM_NOTIFICATION_METHODS.has(method);
 
 // -- Room state -----------------------------------------------------------------
 
@@ -517,7 +399,7 @@ export class RoomState {
 	#running = false;
 	#dirty = false;
 	#idle_waiters: Array<() => void> = [];
-	#join_waiters: Array<(result: RoomRpcResult<RoomSeat>) => void> = [];
+	#join_waiters: Array<(result: WsRpcResult<RoomSeat>) => void> = [];
 
 	/** Built by `RoomClient.room`. */
 	constructor(host: RoomHost, room_id: RoomId) {
@@ -553,11 +435,11 @@ export class RoomState {
 	 *
 	 * @returns the seat, or why there is none
 	 */
-	join(options?: RoomJoinOptions): Promise<RoomRpcResult<RoomSeat>> {
+	join(options?: RoomJoinOptions): Promise<WsRpcResult<RoomSeat>> {
 		return untrack(() => this.#join(options));
 	}
 
-	#join(options: RoomJoinOptions | undefined): Promise<RoomRpcResult<RoomSeat>> {
+	#join(options: RoomJoinOptions | undefined): Promise<WsRpcResult<RoomSeat>> {
 		if (this.#host.is_disposed()) {
 			return Promise.resolve({ ok: false, error: join_superseded_error(this.room_id) });
 		}
@@ -569,7 +451,7 @@ export class RoomState {
 		this.want_seat = true;
 		this.ended = null;
 		this.join_error = null;
-		const answer = new Promise<RoomRpcResult<RoomSeat>>((resolve) => {
+		const answer = new Promise<WsRpcResult<RoomSeat>>((resolve) => {
 			this.#join_waiters.push(resolve);
 		});
 		this.#kick();
@@ -650,7 +532,7 @@ export class RoomState {
 	 *
 	 * @returns `null`, or the refusal — `room_not_joined` without a seat
 	 */
-	send(to: MemberId | null, payload: string): Promise<RoomRpcResult<null>> {
+	send(to: MemberId | null, payload: string): Promise<WsRpcResult<null>> {
 		return untrack(() => {
 			// a seat on a connection that has since closed is gone
 			if (this.#host.live_connection() === null || !this.seat) {
@@ -881,7 +763,7 @@ export class RoomState {
 		this.members = [];
 	}
 
-	#resolve_join_waiters(result: RoomRpcResult<RoomSeat>): void {
+	#resolve_join_waiters(result: WsRpcResult<RoomSeat>): void {
 		const waiters = this.#join_waiters;
 		this.#join_waiters = [];
 		for (const resolve of waiters) resolve(result);
@@ -979,7 +861,7 @@ export class RoomState {
 		const rejoin_of = this.rejoin_of ?? undefined;
 		this.#in_flight = 'join';
 		this.#lost_in_flight = null;
-		let result: RoomRpcResult<RoomJoinOutput>;
+		let result: WsRpcResult<RoomJoinOutput>;
 		try {
 			result = await host.rpc.room_join({ room_id, state, rejoin_of, acting: host.acting });
 		} finally {
@@ -1064,7 +946,7 @@ export class RoomState {
 	async #send_watch(connection: object): Promise<boolean> {
 		this.#in_flight = 'watch';
 		this.#watch_ended_in_flight = null;
-		let result: RoomRpcResult<RoomOccupancy>;
+		let result: WsRpcResult<RoomOccupancy>;
 		try {
 			result = await this.#host.rpc.room_watch({
 				room_id: this.room_id,

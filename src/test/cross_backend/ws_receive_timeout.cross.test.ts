@@ -95,7 +95,7 @@ const describe_ws_receive_timeout_tests = (
 			for (let id = 1; HEARTBEAT_EVERY_MS * id < CHATTY_OPEN_MS; id++) {
 				await sleep(started + HEARTBEAT_EVERY_MS * id - performance.now());
 				assert.strictEqual(ws.close_code, null, `closed before heartbeat ${id}`);
-				const response = ws.request(`heartbeat_${id}`, heartbeat_action_spec.method, {});
+				const response = ws.request(heartbeat_action_spec.method, {}, { id: `heartbeat_${id}` });
 				// awaited below; handled now so an early failure is no unhandled rejection
 				response.catch(() => {});
 				responses.push(response);

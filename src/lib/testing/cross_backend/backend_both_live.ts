@@ -350,11 +350,9 @@ const assert_socket_still_serves = async (
 		`${limit}: the socket closed (${socket.close_code}) — a cross-process close landed? ` +
 			'lift the declared limit and flip this test'
 	);
-	const verified = await socket.request<SessionAccountJson>(
-		'still_serves',
-		'account_verify',
-		undefined
-	);
+	const verified = await socket.request<SessionAccountJson>('account_verify', undefined, {
+		id: 'still_serves'
+	});
 	assert.strictEqual(verified.id, account_id, `${limit}: the socket still acts as the account`);
 };
 
@@ -939,7 +937,7 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 							try {
 								// admitted at the gate: the grant is live on the first
 								socket = await open_session_socket(first, session, gated_ws_path);
-								await socket.request('admin_before', 'invite_list', undefined);
+								await socket.request('invite_list', undefined, { id: 'admin_before' });
 								const revoked = await backend_rpc_as(
 									second,
 									live.keeper_cookies,
@@ -957,10 +955,12 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 								);
 								// per-message dispatch re-reads the grants: the socket keeps
 								// the gate's pushes, not the role's actions
-								const refused = await socket.request('admin_after', 'invite_list', undefined).then(
-									() => null,
-									(err: unknown) => err
-								);
+								const refused = await socket
+									.request('invite_list', undefined, { id: 'admin_after' })
+									.then(
+										() => null,
+										(err: unknown) => err
+									);
 								assert.ok(
 									refused instanceof Error,
 									'the revoked role still authorizes a per-message call'

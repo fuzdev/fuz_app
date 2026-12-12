@@ -1278,7 +1278,9 @@ describe('register_action_ws max_connections_per_account', () => {
 
 		for (const client of [second, third, other]) {
 			assert.strictEqual(client.close_code, null);
-			assert.deepStrictEqual(await client.request(1, 'echo', { value: 'hi' }), { value: 'hi' });
+			assert.deepStrictEqual(await client.request('echo', { value: 'hi' }, { id: 1 }), {
+				value: 'hi'
+			});
 		}
 		assert.strictEqual(harness.registry.connection_count(), 3);
 	});

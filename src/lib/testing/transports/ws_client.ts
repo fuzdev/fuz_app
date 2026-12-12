@@ -22,13 +22,20 @@ import '../assert_dev_env.ts';
 
 import {
 	create_jsonrpc_error_response,
+	create_jsonrpc_request,
 	create_jsonrpc_response,
 	is_jsonrpc_error_response,
 	is_jsonrpc_notification,
 	is_jsonrpc_request,
 	is_jsonrpc_response
 } from '../../http/jsonrpc_helpers.ts';
-import { JSONRPC_VERSION, type JsonrpcRequest } from '../../http/jsonrpc.ts';
+import {
+	JSONRPC_VERSION,
+	type JsonrpcErrorCode,
+	type JsonrpcRequest,
+	type JsonrpcRequestId
+} from '../../http/jsonrpc.ts';
+import { ThrownJsonrpcError } from '../../http/jsonrpc_errors.ts';
 
 // ---------------------------------------------------------------------
 // Wire-frame types — describe a parsed wire message as observed on the
@@ -287,6 +294,68 @@ export const create_ws_waiters = (
 	};
 };
 
+/** Options for `WsClient.request`. */
+export interface WsClientRequestOptions {
+	/** The request's id; omitted, one is generated, unique in the process. */
+	readonly id?: JsonrpcRequestId;
+	/** How long to wait for the answer; defaults to the client's own default. */
+	readonly timeout_ms?: number;
+}
+
+/**
+ * The params `WsClient.request` sends: what JSON-RPC allows — an object (an
+ * array included), or none. A string or number is refused at compile time,
+ * so an old `request(id, method, params)` call, whose second argument is a
+ * method name, fails to typecheck rather than sending the id as the method.
+ */
+export type WsClientRequestParams = object | undefined;
+
+let next_ws_client_request_id = 0;
+
+/**
+ * Send a JSON-RPC request over `client` and await its answer — the one
+ * `WsClient.request` both drivers run.
+ *
+ * @param client - the driver's `send` and `wait_for`
+ * @param method - the method
+ * @param params - the params, sent as given
+ * @param options - the id and the timeout
+ * @returns the answer's `result`
+ * @throws Error if `params` is a string or number — an old `request(id, method,
+ *   params)` call an untyped caller made — before anything is sent
+ * @throws ThrownJsonrpcError if the answer is an error frame, carrying its `code` and `data`
+ * @throws Error if the send fails, or no answer arrives in time
+ */
+export const request_over_ws_client = async <R = unknown>(
+	client: Pick<WsClient, 'send' | 'wait_for'>,
+	method: string,
+	params: WsClientRequestParams,
+	options?: WsClientRequestOptions
+): Promise<R> => {
+	const params_type: string = typeof params;
+	if (params_type === 'string' || params_type === 'number') {
+		throw new Error(
+			`request(method, params, options): params is a ${params_type} — an old request(id, method, params) call?`
+		);
+	}
+	const id = options?.id ?? `ws_client_request_${++next_ws_client_request_id}`;
+	await client.send(create_jsonrpc_request(method, params as never, id));
+	const msg = await client.wait_for<JsonrpcSuccessResponseFrame<R> | JsonrpcErrorResponseFrame>(
+		is_response_for(id),
+		options?.timeout_ms
+	);
+	if ('error' in msg) {
+		const { code, message, data } = msg.error;
+		const detail = data === undefined ? '' : ` data=${JSON.stringify(data)}`;
+		throw new ThrownJsonrpcError(
+			code as JsonrpcErrorCode,
+			`rpc #${id} failed: [${code}] ${message}${detail}`,
+			data
+		);
+	}
+	return msg.result;
+};
+
 /** A test WS client: send requests, inspect / await incoming messages. */
 export interface WsClient {
 	/**
@@ -299,21 +368,22 @@ export interface WsClient {
 	send: (message: unknown) => Promise<void>;
 	/**
 	 * Send a JSON-RPC request and await its response. Resolves with the
-	 * `result`; throws with a useful message (code, text, and any `data`
-	 * payload) on an error frame — without this, asserting on
-	 * `result.foo` for a failed request throws
-	 * `Cannot read property 'foo' of undefined`, hiding the real cause.
-	 * Use `send` + `wait_for(is_response_for(id))` directly when the test
-	 * needs to assert on the error frame itself.
+	 * `result`; throws a `ThrownJsonrpcError` on an error frame, carrying the
+	 * frame's `code` and `data`, its message naming the request, the code, the
+	 * text, and any `data` — without this, asserting on `result.foo` for a
+	 * failed request throws `Cannot read property 'foo' of undefined`, hiding
+	 * the real cause. Use `send` + `wait_for(is_response_for(id))` directly
+	 * when the test needs to assert on the error frame itself.
 	 *
-	 * @throws Error if the server returns a JSON-RPC error frame for `id`,
-	 *   or if `wait_for` times out before a matching response arrives.
+	 * @throws ThrownJsonrpcError if the server returns a JSON-RPC error frame
+	 *   for the request
+	 * @throws Error if called after the socket closed, or if `wait_for` times
+	 *   out before a matching response arrives
 	 */
 	request: <R = unknown>(
-		id: number | string,
 		method: string,
-		params: unknown,
-		timeout_ms?: number
+		params: WsClientRequestParams,
+		options?: WsClientRequestOptions
 	) => Promise<R>;
 	/**
 	 * Close the connection. Returns a promise that resolves once the

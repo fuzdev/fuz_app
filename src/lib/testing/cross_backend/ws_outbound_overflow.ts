@@ -222,7 +222,7 @@ export const describe_ws_outbound_overflow_cross_tests = (
 		id: string,
 		message: string
 	): Promise<void> => {
-		assert.deepStrictEqual(await client.request(id, HEARTBEAT_METHOD, {}), {}, message);
+		assert.deepStrictEqual(await client.request(HEARTBEAT_METHOD, {}, { id }), {}, message);
 		assert.strictEqual(client.close_code, null, message);
 	};
 
@@ -234,7 +234,7 @@ export const describe_ws_outbound_overflow_cross_tests = (
 				const fixture = await setup_test();
 				const client = await open_flooder(fixture);
 				try {
-					const result = await client.request('fits', FLOOD_METHOD, FITS);
+					const result = await client.request(FLOOD_METHOD, FITS, { id: 'fits' });
 					assert.deepStrictEqual(result, { queued: FITS.count });
 					assert.deepStrictEqual(flood_indices(client), [0, 1, 2]);
 					const frames = client.messages.filter(
@@ -261,12 +261,10 @@ export const describe_ws_outbound_overflow_cross_tests = (
 				const fixture = await setup_test();
 				const client = await open_flooder(fixture);
 				try {
-					const result = await client.request(
-						'large_fits',
-						FLOOD_METHOD,
-						LARGE_FITS,
-						LARGE_BURST_TIMEOUT_MS
-					);
+					const result = await client.request(FLOOD_METHOD, LARGE_FITS, {
+						id: 'large_fits',
+						timeout_ms: LARGE_BURST_TIMEOUT_MS
+					});
 					assert.deepStrictEqual(result, { queued: LARGE_FITS.count });
 					assert.deepStrictEqual(flood_indices(client), [0, 1, 2]);
 					const frames = client.messages.filter(

@@ -14,6 +14,8 @@
 import { assert, describe, test, TestRunner } from 'vitest';
 
 import {
+	REFERENCE_POLICY_CAPABILITIES,
+	REFERENCE_POLICY_SKIP_REASONS,
 	requires,
 	test_if,
 	type BackendCapabilities,
@@ -34,12 +36,18 @@ import {
 
 const REASON = 'the backend lacks it';
 
-/** A backend lacking `rooms` and `ws_role_gated`, holding every other flag the tests name. */
+/**
+ * A backend lacking `ready` and `ws_role_gated`, and every reference policy as
+ * any consumer does, holding every other flag the tests name.
+ */
 const CAPABILITIES = {
 	ws: true,
 	sse: true,
+	ready: false,
+	ws_role_gated: false,
 	rooms: false,
-	ws_role_gated: false
+	presence: false,
+	cell_gated_create: false
 } as unknown as Pick<BackendCapabilities, GatingCapability>;
 
 /** `CAPABILITIES` with `declared`, for `check_declared_skips`. */
@@ -99,8 +107,8 @@ describe('find_declared_skip_problems', () => {
 	test('a declared flag covers every skip lacking it', () => {
 		assert.deepEqual(
 			find_declared_skip_problems(
-				{ expected_skips: {}, expected_capability_skips: { rooms: REASON } },
-				[skipped('a > one', ['rooms']), skipped('b > two', ['rooms']), running('a > runs')]
+				{ expected_skips: {}, expected_capability_skips: { ready: REASON } },
+				[skipped('a > one', ['ready']), skipped('b > two', ['ready']), running('a > runs')]
 			),
 			[]
 		);
@@ -109,31 +117,31 @@ describe('find_declared_skip_problems', () => {
 	test('a skip lacking an undeclared flag fails, naming the flag', () => {
 		assert.deepEqual(
 			find_declared_skip_problems({ expected_skips: {}, expected_capability_skips: {} }, [
-				skipped('a > one', ['rooms'])
+				skipped('a > one', ['ready'])
 			]),
-			['undeclared capability skip (declare rooms in expected_capability_skips): a > one']
+			['undeclared capability skip (declare ready in expected_capability_skips): a > one']
 		);
 	});
 
 	test('a skip lacking two flags is covered only when both are declared', () => {
-		const tests = [skipped('a > both', ['ws', 'rooms'])];
+		const tests = [skipped('a > both', ['ws', 'ready'])];
 		assert.deepEqual(
 			find_declared_skip_problems(
 				{ expected_skips: {}, expected_capability_skips: { ws: REASON } },
 				tests
 			),
-			['undeclared capability skip (declare rooms in expected_capability_skips): a > both']
+			['undeclared capability skip (declare ready in expected_capability_skips): a > both']
 		);
 		assert.deepEqual(
 			find_declared_skip_problems(
-				{ expected_skips: {}, expected_capability_skips: { rooms: REASON } },
+				{ expected_skips: {}, expected_capability_skips: { ready: REASON } },
 				tests
 			),
 			['undeclared capability skip (declare ws in expected_capability_skips): a > both']
 		);
 		assert.deepEqual(
 			find_declared_skip_problems(
-				{ expected_skips: {}, expected_capability_skips: { ws: REASON, rooms: REASON } },
+				{ expected_skips: {}, expected_capability_skips: { ws: REASON, ready: REASON } },
 				tests
 			),
 			[]
@@ -143,8 +151,8 @@ describe('find_declared_skip_problems', () => {
 	test('a declared flag no skip lacks is stale', () => {
 		assert.deepEqual(
 			find_declared_skip_problems(
-				{ expected_skips: {}, expected_capability_skips: { rooms: REASON, ws_role_gated: REASON } },
-				[skipped('a > one', ['rooms']), running('a > runs')]
+				{ expected_skips: {}, expected_capability_skips: { ready: REASON, ws_role_gated: REASON } },
+				[skipped('a > one', ['ready']), running('a > runs')]
 			),
 			['declared capability covers no skipped test (stale — remove its entry): ws_role_gated']
 		);
@@ -153,8 +161,8 @@ describe('find_declared_skip_problems', () => {
 	test('a skip with no missing flag is held to its path, not to a flag', () => {
 		assert.deepEqual(
 			find_declared_skip_problems(
-				{ expected_skips: {}, expected_capability_skips: { rooms: REASON } },
-				[skipped('a > residue'), skipped('a > gated', ['rooms'])]
+				{ expected_skips: {}, expected_capability_skips: { ready: REASON } },
+				[skipped('a > residue'), skipped('a > gated', ['ready'])]
 			),
 			['undeclared skip: a > residue']
 		);
@@ -163,8 +171,8 @@ describe('find_declared_skip_problems', () => {
 	test('a capability skip declared by its path fails, whether or not its flag is declared', () => {
 		assert.deepEqual(
 			find_declared_skip_problems(
-				{ expected_skips: { 'a > gated': REASON }, expected_capability_skips: { rooms: REASON } },
-				[skipped('a > gated', ['rooms'])]
+				{ expected_skips: { 'a > gated': REASON }, expected_capability_skips: { ready: REASON } },
+				[skipped('a > gated', ['ready'])]
 			),
 			[
 				'declared skip is a capability skip (remove its entry; expected_capability_skips covers it): a > gated'
@@ -173,10 +181,10 @@ describe('find_declared_skip_problems', () => {
 		assert.deepEqual(
 			find_declared_skip_problems(
 				{ expected_skips: { 'a > gated': REASON }, expected_capability_skips: {} },
-				[skipped('a > gated', ['rooms'])]
+				[skipped('a > gated', ['ready'])]
 			),
 			[
-				'undeclared capability skip (declare rooms in expected_capability_skips): a > gated',
+				'undeclared capability skip (declare ready in expected_capability_skips): a > gated',
 				'declared skip is a capability skip (remove its entry; expected_capability_skips covers it): a > gated'
 			]
 		);
@@ -185,9 +193,9 @@ describe('find_declared_skip_problems', () => {
 
 describe('requires', () => {
 	test('names the flags the backend lacks, in the order given', () => {
-		assert.deepEqual(requires(CAPABILITIES, ['rooms', 'ws', 'ws_role_gated']), {
+		assert.deepEqual(requires(CAPABILITIES, ['ready', 'ws', 'ws_role_gated']), {
 			ok: false,
-			missing: ['rooms', 'ws_role_gated']
+			missing: ['ready', 'ws_role_gated']
 		});
 	});
 
@@ -201,16 +209,16 @@ describe('requires', () => {
 	});
 
 	test('a missing flag is named whatever the residue', () => {
-		assert.deepEqual(requires(CAPABILITIES, ['ws', 'rooms'], false), {
+		assert.deepEqual(requires(CAPABILITIES, ['ws', 'ready'], false), {
 			ok: false,
-			missing: ['rooms']
+			missing: ['ready']
 		});
 	});
 });
 
 describe('assert_declared_capability_skips', () => {
 	test('a flag false in the config with a reason passes', () => {
-		assert_declared_capability_skips({ rooms: REASON }, CAPABILITIES, 'label');
+		assert_declared_capability_skips({ ready: REASON }, CAPABILITIES, 'label');
 	});
 
 	test('a flag true in the config throws, naming it', () => {
@@ -222,8 +230,8 @@ describe('assert_declared_capability_skips', () => {
 
 	test('an empty reason throws', () => {
 		assert.throws(
-			() => assert_declared_capability_skips({ rooms: ' ' }, CAPABILITIES, 'label'),
-			/^label: 'rooms' needs a reason$/
+			() => assert_declared_capability_skips({ ready: ' ' }, CAPABILITIES, 'label'),
+			/^label: 'ready' needs a reason$/
 		);
 	});
 
@@ -261,6 +269,59 @@ describe('assert_declared_capability_skips', () => {
 			/^check_declared_skips: expected_capability_skips: 'ws' is true in the backend's capabilities, so it skips nothing$/
 		);
 	});
+});
+
+describe('reference policies', () => {
+	test('a skip lacking only reference policies needs no declaration', () => {
+		assert.deepEqual(
+			find_declared_skip_problems({ expected_skips: {}, expected_capability_skips: {} }, [
+				skipped('a > rooms', ['rooms']),
+				skipped('a > presence', ['presence']),
+				skipped('a > cells', ['cell_gated_create'])
+			]),
+			[]
+		);
+	});
+
+	test('a skip lacking a reference policy and another flag needs the other declared', () => {
+		const tests = [skipped('a > both', ['ready', 'rooms'])];
+		assert.deepEqual(
+			find_declared_skip_problems({ expected_skips: {}, expected_capability_skips: {} }, tests),
+			['undeclared capability skip (declare ready in expected_capability_skips): a > both']
+		);
+		assert.deepEqual(
+			find_declared_skip_problems(
+				{ expected_skips: {}, expected_capability_skips: { ready: REASON } },
+				tests
+			),
+			[]
+		);
+	});
+
+	test('declaring one throws, naming it', () => {
+		for (const flag of REFERENCE_POLICY_CAPABILITIES) {
+			assert.throws(
+				() => assert_declared_capability_skips({ [flag]: REASON }, CAPABILITIES, 'label'),
+				new RegExp(`^label: '${flag}' is a reference policy: the spine declares its skip`)
+			);
+		}
+	});
+
+	test('the spine writes a reason for each', () => {
+		assert.deepEqual(
+			Object.keys(REFERENCE_POLICY_SKIP_REASONS).sort(),
+			[...REFERENCE_POLICY_CAPABILITIES].sort()
+		);
+		for (const reason of Object.values(REFERENCE_POLICY_SKIP_REASONS)) {
+			assert.ok(reason.trim().length > 0);
+		}
+	});
+});
+
+describe('a skip lacking a reference policy passes undeclared', () => {
+	test_if(requires(CAPABILITIES, ['rooms']), 'rooms', () => {});
+	test_if(requires(CAPABILITIES, ['presence', 'ws']), 'presence', () => {});
+	check_declared_skips({}, declare_capabilities({}));
 });
 
 describe('declare_skips', () => {
@@ -302,7 +363,7 @@ describe('check_declared_skips reasons', () => {
 describe('test_if tags the skip it registers', () => {
 	test_if(false, 'gated off', () => {});
 	test_if(true, 'gated on', () => {});
-	test_if(requires(CAPABILITIES, ['ws', 'rooms', 'ws_role_gated']), 'capability off', () => {});
+	test_if(requires(CAPABILITIES, ['ws', 'ready', 'ws_role_gated']), 'capability off', () => {});
 	test_if(requires(CAPABILITIES, ['ws'], false), 'residue off', () => {});
 	test_if(requires(CAPABILITIES, ['ws']), 'capability on', () => {});
 
@@ -318,7 +379,7 @@ describe('test_if tags the skip it registers', () => {
 		assert.deepEqual(read_gated_skip(off), { missing: [] });
 		const capability_off = find('capability off');
 		assert.strictEqual(capability_off.mode, 'skip');
-		assert.deepEqual(read_gated_skip(capability_off), { missing: ['rooms', 'ws_role_gated'] });
+		assert.deepEqual(read_gated_skip(capability_off), { missing: ['ready', 'ws_role_gated'] });
 		const residue_off = find('residue off');
 		assert.strictEqual(residue_off.mode, 'skip');
 		assert.deepEqual(read_gated_skip(residue_off), { missing: [] });
@@ -333,24 +394,24 @@ describe('test_if tags the skip it registers', () => {
 });
 
 describe('a capability skip covered by its declared flags passes', () => {
-	test_if(requires(CAPABILITIES, ['rooms']), 'one gap', () => {});
-	test_if(requires(CAPABILITIES, ['rooms', 'ws_role_gated']), 'two gaps', () => {});
-	check_declared_skips({}, declare_capabilities({ rooms: REASON, ws_role_gated: REASON }));
+	test_if(requires(CAPABILITIES, ['ready']), 'one gap', () => {});
+	test_if(requires(CAPABILITIES, ['ready', 'ws_role_gated']), 'two gaps', () => {});
+	check_declared_skips({}, declare_capabilities({ ready: REASON, ws_role_gated: REASON }));
 });
 
 describe('a capability skip with an undeclared flag fails', () => {
-	test_if(requires(CAPABILITIES, ['rooms', 'ws_role_gated']), 'two gaps', () => {});
-	check_failing({}, declare_capabilities({ rooms: REASON }));
+	test_if(requires(CAPABILITIES, ['ready', 'ws_role_gated']), 'two gaps', () => {});
+	check_failing({}, declare_capabilities({ ready: REASON }));
 });
 
 describe('a capability skip with no declarations fails', () => {
-	test_if(requires(CAPABILITIES, ['rooms']), 'one gap', () => {});
+	test_if(requires(CAPABILITIES, ['ready']), 'one gap', () => {});
 	check_failing({});
 });
 
 describe('a declared flag no skip lacks fails', () => {
-	test_if(requires(CAPABILITIES, ['rooms']), 'one gap', () => {});
-	check_failing({}, declare_capabilities({ rooms: REASON, ws_role_gated: REASON }));
+	test_if(requires(CAPABILITIES, ['ready']), 'one gap', () => {});
+	check_failing({}, declare_capabilities({ ready: REASON, ws_role_gated: REASON }));
 });
 
 describe('a residue-only skip is declared by its path', () => {
@@ -360,8 +421,8 @@ describe('a residue-only skip is declared by its path', () => {
 
 describe('a residue-only skip is not covered by a flag', () => {
 	test_if(requires(CAPABILITIES, ['ws'], false), 'residue off', () => {});
-	test_if(requires(CAPABILITIES, ['rooms']), 'one gap', () => {});
-	check_failing({}, declare_capabilities({ rooms: REASON }));
+	test_if(requires(CAPABILITIES, ['ready']), 'one gap', () => {});
+	check_failing({}, declare_capabilities({ ready: REASON }));
 });
 
 describe('a declared skip passes', () => {

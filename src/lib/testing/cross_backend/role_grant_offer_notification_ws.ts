@@ -243,7 +243,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 	 * completes in the drain's first poll.
 	 */
 	const assert_bystander_heard_nothing = async (bystander_ws: WsClient): Promise<void> => {
-		await bystander_ws.request(BYSTANDER_BARRIER_ID, 'heartbeat', {}, 5000);
+		await bystander_ws.request('heartbeat', {}, { id: BYSTANDER_BARRIER_ID, timeout_ms: 5000 });
 		const strays = bystander_ws.messages.filter(
 			(msg) =>
 				!is_response_for(WS_ADMISSION_PROBE_ID)(msg) && !is_response_for(BYSTANDER_BARRIER_ID)(msg)
@@ -264,7 +264,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 		target_ws: WsClient,
 		expected: ReadonlyArray<string>
 	): Promise<void> => {
-		await target_ws.request(TARGET_BARRIER_ID, 'heartbeat', {}, 5000);
+		await target_ws.request('heartbeat', {}, { id: TARGET_BARRIER_ID, timeout_ms: 5000 });
 		assert.deepStrictEqual(
 			to_heard_frames(target_ws),
 			expected,

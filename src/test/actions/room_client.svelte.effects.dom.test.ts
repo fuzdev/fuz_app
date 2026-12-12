@@ -11,7 +11,8 @@
 import { describe, test, assert, vi } from 'vitest';
 import { flushSync } from 'svelte';
 
-import { RoomClient, type RoomRpc } from '#lib/actions/room_client.svelte.ts';
+import { RoomClient } from '#lib/actions/room_client.svelte.ts';
+import type { RoomRpc } from '#lib/actions/room_rpc.ts';
 import { RtcMesh } from '#lib/rtc/rtc_mesh.svelte.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 

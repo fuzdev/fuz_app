@@ -16,12 +16,13 @@ import type {
 	RoomMember,
 	RoomOccupancy
 } from '#lib/actions/room_action_specs.ts';
-import type { RoomRpc, RoomRpcResult } from '#lib/actions/room_client.svelte.ts';
+import type { RoomRpc } from '#lib/actions/room_rpc.ts';
+import type { WsRpcResult } from '#lib/actions/ws_request_rpc.ts';
 
 export interface FakeCall {
 	method: keyof Omit<RoomRpc, 'connection'>;
 	input: Record<string, unknown>;
-	resolve: (result: RoomRpcResult<unknown>) => void;
+	resolve: (result: WsRpcResult<unknown>) => void;
 }
 
 export interface FakeRoomRpc {
@@ -39,7 +40,7 @@ export const create_fake_room_rpc = (): FakeRoomRpc => {
 	let connection: object | null = {};
 	const call =
 		(method: FakeCall['method']) =>
-		(input: unknown): Promise<RoomRpcResult<any>> =>
+		(input: unknown): Promise<WsRpcResult<any>> =>
 			new Promise((resolve) => {
 				calls.push({ method, input: input as Record<string, unknown>, resolve });
 			});
@@ -80,7 +81,7 @@ export const join_output = (
 	member_id: MemberId,
 	seq: number,
 	members: Array<RoomMember>
-): RoomRpcResult<RoomJoinOutput> => ({
+): WsRpcResult<RoomJoinOutput> => ({
 	ok: true,
 	value: { room_id, member_id, seq, members, topology: 'mesh', extra: null }
 });
@@ -89,7 +90,7 @@ export const occupancy = (
 	room_id: string,
 	seq: number,
 	members: Array<RoomMember>
-): RoomRpcResult<RoomOccupancy> => ({ ok: true, value: { room_id, seq, members } });
+): WsRpcResult<RoomOccupancy> => ({ ok: true, value: { room_id, seq, members } });
 
 export const refusal = (reason: string): { ok: false; error: JsonrpcErrorObject } => ({
 	ok: false,

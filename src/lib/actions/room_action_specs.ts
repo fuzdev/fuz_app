@@ -614,6 +614,24 @@ export const room_watch_ended_action_spec = {
 	description: 'The server ended a watch — to the watcher.'
 } satisfies RemoteNotificationActionSpec;
 
+/**
+ * The room notifications' methods, as a tuple, so `RoomNotificationMethod` is
+ * their union: what `to_room_notification_handlers` (`actions/room_rpc.ts`)
+ * keys its map by. In `room_notification_action_specs`' order, which a test
+ * holds it to.
+ */
+export const ROOM_NOTIFICATION_METHODS = [
+	'room_member_joined',
+	'room_member_left',
+	'room_member_state',
+	'room_message',
+	'room_seat_lost',
+	'room_watch_ended'
+] as const;
+
+/** One of `ROOM_NOTIFICATION_METHODS`. */
+export type RoomNotificationMethod = (typeof ROOM_NOTIFICATION_METHODS)[number];
+
 /** The room notifications. */
 export const room_notification_action_specs: ReadonlyArray<RemoteNotificationActionSpec> = [
 	room_member_joined_action_spec,

@@ -343,7 +343,7 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 					origin: ws.origin
 				});
 				try {
-					const result = await client.request(1, 'account_session_list', undefined);
+					const result = await client.request('account_session_list', undefined, { id: 1 });
 					const parsed = parse(SessionListOutput, result);
 					assert.ok(parsed.ok, `the socket's session list parses (got ${JSON.stringify(result)})`);
 					const current = parsed.value.sessions.filter((s) => s.is_current).map((s) => s.id);
@@ -386,12 +386,12 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 				let survivor: Awaited<ReturnType<typeof open_socket>> | null = null;
 				try {
 					// admitted and dispatching before the evicting logins
-					await client.request(1, heartbeat_action_spec.method, {});
+					await client.request(heartbeat_action_spec.method, {}, { id: 1 });
 					for (let i = 0; i < max_sessions; i++) {
 						const evicting = await login(fixture, `evicting login ${i + 1}/${max_sessions}`);
 						if (i === 0) {
 							survivor = await open_socket(evicting);
-							await survivor.request(1, heartbeat_action_spec.method, {});
+							await survivor.request(heartbeat_action_spec.method, {}, { id: 1 });
 						}
 					}
 					const closed = await client.wait_for_close(2000);
@@ -405,7 +405,7 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 					// the barrier: a close the eviction sent it lands ahead of it
 					assert.ok(survivor, 'the surviving socket was opened');
 					assert.deepStrictEqual(
-						await survivor.request(2, heartbeat_action_spec.method, {}),
+						await survivor.request(heartbeat_action_spec.method, {}, { id: 2 }),
 						{},
 						"a kept session's socket must still dispatch"
 					);

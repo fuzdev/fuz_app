@@ -18,11 +18,8 @@ import {
 	ERROR_ROOM_NOT_JOINED,
 	type MemberId
 } from '#lib/actions/room_action_specs.ts';
-import {
-	RoomClient,
-	is_room_notification_method,
-	type RoomListener
-} from '#lib/actions/room_client.svelte.ts';
+import { RoomClient, type RoomListener } from '#lib/actions/room_client.svelte.ts';
+import { is_room_notification_method } from '#lib/actions/room_rpc.ts';
 
 import {
 	create_fake_room_rpc,

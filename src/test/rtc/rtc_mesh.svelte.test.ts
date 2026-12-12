@@ -15,10 +15,10 @@ import type { MemberId, RoomMember, RoomTopology } from '#lib/actions/room_actio
 import {
 	RoomClient,
 	type RoomListener,
-	type RoomRpcResult,
 	type RoomSeat,
 	type RoomUnseatedReason
 } from '#lib/actions/room_client.svelte.ts';
+import type { WsRpcResult } from '#lib/actions/ws_request_rpc.ts';
 import { RtcMesh, type RtcMeshRoom } from '#lib/rtc/rtc_mesh.svelte.ts';
 import { RtcPeer } from '#lib/rtc/rtc_peer.svelte.ts';
 import { decode_rtc_signal, encode_rtc_signal, type RtcSignal } from '#lib/rtc/rtc_signal.ts';
@@ -32,7 +32,7 @@ const ROOM_ID = 'line_1';
 interface Outgoing {
 	to: MemberId;
 	payload: string;
-	resolve: (result: RoomRpcResult<null>) => void;
+	resolve: (result: WsRpcResult<null>) => void;
 }
 
 /** A room as one member sees it, driven by the test. */
@@ -48,7 +48,7 @@ class FakeRoom implements RtcMeshRoom {
 		return () => this.#listeners.delete(listener);
 	}
 
-	send(to: MemberId, payload: string): Promise<RoomRpcResult<null>> {
+	send(to: MemberId, payload: string): Promise<WsRpcResult<null>> {
 		return new Promise((resolve) => this.outbox.push({ to, payload, resolve }));
 	}
 

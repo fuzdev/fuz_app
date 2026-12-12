@@ -97,7 +97,7 @@ describe('register_action_ws outbound overflow', () => {
 			registry: new ConnectionRegistry({ log: null })
 		});
 		const client = await harness.connect({ credential_type: 'daemon_token' });
-		const result = await client.request('flood', FLOOD, { count: 3, size: 8 });
+		const result = await client.request(FLOOD, { count: 3, size: 8 }, { id: 'flood' });
 		assert.deepStrictEqual(result, { queued: 3 });
 		const frames = client.messages as ReadonlyArray<JsonrpcNotificationFrame<{ payload: string }>>;
 		assert.deepStrictEqual(flood_indices(client.messages), [0, 1, 2]);
@@ -141,7 +141,7 @@ describe('register_action_ws outbound overflow', () => {
 
 		// the account's other connection is untouched and keeps dispatching
 		assert.strictEqual(other.close_code, null);
-		assert.deepStrictEqual(await other.request('hb', 'heartbeat', {}), {});
+		assert.deepStrictEqual(await other.request('heartbeat', {}, { id: 'hb' }), {});
 		assert.strictEqual(harness.registry.connection_count(), 1);
 	});
 
@@ -549,7 +549,7 @@ describe('_testing_flood_notifications', () => {
 			})
 		});
 		const client = await harness.connect({ credential_type: 'daemon_token' });
-		const result = await client.request('flood', FLOOD, { count: 64, size: 1024 * 1024 });
+		const result = await client.request(FLOOD, { count: 64, size: 1024 * 1024 }, { id: 'flood' });
 		assert.deepStrictEqual(result, { queued: 64 });
 	});
 

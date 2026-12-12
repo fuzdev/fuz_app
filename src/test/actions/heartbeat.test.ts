@@ -52,7 +52,7 @@ describe('heartbeat_action', () => {
 		const harness = create_ws_test_harness({ actions: [heartbeat_action] });
 		const client = await harness.connect();
 
-		const result = await client.request(1, heartbeat_action_spec.method, {});
+		const result = await client.request(heartbeat_action_spec.method, {}, { id: 1 });
 		assert.deepStrictEqual(result, {});
 	});
 
@@ -80,8 +80,8 @@ describe('heartbeat_action', () => {
 		});
 		const client = await harness.connect();
 
-		assert.deepStrictEqual(await client.request(1, heartbeat_action_spec.method, {}), {});
-		assert.deepStrictEqual(await client.request(2, 'consumer_echo', { value: 'ok' }), {
+		assert.deepStrictEqual(await client.request(heartbeat_action_spec.method, {}, { id: 1 }), {});
+		assert.deepStrictEqual(await client.request('consumer_echo', { value: 'ok' }, { id: 2 }), {
 			value: 'ok'
 		});
 	});

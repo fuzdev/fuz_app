@@ -43,12 +43,8 @@ import { SvelteMap } from 'svelte/reactivity';
 import { to_error_message } from '@fuzdev/fuz_util/error.ts';
 
 import type { MemberId, RoomMember, RoomMessageParams } from '../actions/room_action_specs.ts';
-import type {
-	RoomListener,
-	RoomRpcResult,
-	RoomSeat,
-	RoomUnseatedReason
-} from '../actions/room_client.svelte.ts';
+import type { RoomListener, RoomSeat, RoomUnseatedReason } from '../actions/room_client.svelte.ts';
+import type { WsRpcResult } from '../actions/ws_request_rpc.ts';
 import { decode_rtc_signal, encode_rtc_signal, type RtcSignal } from './rtc_signal.ts';
 import {
 	RTC_VOICE_SLOTS,
@@ -67,7 +63,7 @@ export interface RtcMeshRoom {
 	/** Subscribe to the room's events; returns the remover. */
 	add_listener: (listener: RoomListener) => () => void;
 	/** Relay a payload to one member. */
-	send: (to: MemberId, payload: string) => Promise<RoomRpcResult<null>>;
+	send: (to: MemberId, payload: string) => Promise<WsRpcResult<null>>;
 }
 
 /** Options for `RtcMesh`. */

@@ -143,10 +143,9 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 				const ws = await open_ws(fixture, echo_responder);
 				try {
 					const result = await ws.request<{ nonce: number; protocol_version: number }>(
-						1,
 						PEER_PING_METHOD,
 						{ nonce: 42 },
-						8000
+						{ id: 1, timeout_ms: 8000 }
 					);
 					assert.strictEqual(result.nonce, 42, 'the server echoes the issued nonce back');
 					assert.strictEqual(typeof result.protocol_version, 'number');
@@ -315,10 +314,9 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 					// A legitimate round-trip still works → the junk frame neither
 					// crashed the read loop nor corrupted the pending registry.
 					const result = await ws.request<{ nonce: number }>(
-						5,
 						PEER_PING_METHOD,
 						{ nonce: 99 },
-						8000
+						{ id: 5, timeout_ms: 8000 }
 					);
 					assert.strictEqual(result.nonce, 99);
 				} finally {
@@ -374,10 +372,9 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 					// reading the forged reply ahead of it on the same socket, so
 					// once it lands the forged reply has been processed.
 					const barrier = await ws_b.request<{ nonce: number }>(
-						7,
 						PEER_PING_METHOD,
 						{ nonce: 7 },
-						8000
+						{ id: 7, timeout_ms: 8000 }
 					);
 					assert.strictEqual(barrier.nonce, 7);
 					const answered_before_barrier = a_answered;

@@ -41,35 +41,10 @@ export const TESTING_ACTION_AUTH = {
 	credential_types: ['daemon_token']
 } as const satisfies RouteAuth;
 
-// the room backdoors, the source of `ROOM_TESTING_BACKDOOR_METHODS` and
-// spread into `TESTING_BACKDOOR_METHODS`, so the two lists can't drift
-const room_testing_backdoor_methods = ['_testing_room_evict'] as const;
-
-// the presence backdoors, the source of `PRESENCE_TESTING_BACKDOOR_METHODS`
-// and spread into `TESTING_BACKDOOR_METHODS`, as the room ones are
-const presence_testing_backdoor_methods = [
-	'_testing_presence_evict',
-	'_testing_presence_withdraw',
-	'_testing_presence_publish'
-] as const;
-
-// the gate backdoor both the room and presence authorizers park on, the
-// source of `TESTING_GATE_BACKDOOR_METHODS`, as the room ones are
-const gate_testing_backdoor_methods = ['_testing_gate'] as const;
-
-/**
- * Every `_testing_*` backdoor the shipped cross suites know: the daemon-token
- * actions a test binary may mount for the harness to drive. The one list a
- * backend's `capabilities.testing_backdoors` declares from, the
- * testing-backdoor suite probes, and `describe_spine_cross_suites` gates suites
- * on. A consumer's own seams stay off it — the testing-backdoor suite takes
- * those as `extra_methods`.
- *
- * `spine_surface_constants.testing_backdoors.test.ts` holds it to the `_testing_*` methods
- * fuz_app's spine binary mounts, so an action added there fails until it is
- * listed here.
- */
-export const TESTING_BACKDOOR_METHODS = [
+// the backdoors any test binary may mount, the source of
+// `CONSUMER_TESTING_BACKDOOR_METHODS` and spread into
+// `TESTING_BACKDOOR_METHODS`, so the lists can't drift
+const consumer_testing_backdoor_methods = [
 	'_testing_reset',
 	'_testing_drain_effects',
 	'_testing_mint_session',
@@ -81,11 +56,75 @@ export const TESTING_BACKDOOR_METHODS = [
 	'_testing_action_manifest',
 	'_testing_origin_check',
 	'_testing_credential_read',
-	'_testing_shorten_credential_expiry',
+	'_testing_shorten_credential_expiry'
+] as const;
+
+// the room backdoors, the source of `ROOM_TESTING_BACKDOOR_METHODS`, spread
+// into the reference lists as the consumer ones are
+const room_testing_backdoor_methods = ['_testing_room_evict'] as const;
+
+// the presence backdoors, the source of `PRESENCE_TESTING_BACKDOOR_METHODS`,
+// as the room ones are
+const presence_testing_backdoor_methods = [
+	'_testing_presence_evict',
+	'_testing_presence_withdraw',
+	'_testing_presence_publish'
+] as const;
+
+// the gate backdoor both the room and presence authorizers park on, the
+// source of `TESTING_GATE_BACKDOOR_METHODS`, as the room ones are
+const gate_testing_backdoor_methods = ['_testing_gate'] as const;
+
+// the backdoors only a reference spine mounts, beside its test authorizers
+const reference_testing_backdoor_methods = [
 	...room_testing_backdoor_methods,
 	...presence_testing_backdoor_methods,
 	...gate_testing_backdoor_methods
 ] as const;
+
+/**
+ * Every `_testing_*` backdoor the shipped cross suites know: the daemon-token
+ * actions a test binary may mount for the harness to drive — the
+ * `CONSUMER_TESTING_BACKDOOR_METHODS` any test binary may mount, then the
+ * `REFERENCE_TESTING_BACKDOOR_METHODS` only fuz_app's reference spines mount.
+ * The list the testing-backdoor suite probes and `describe_spine_cross_suites`
+ * gates suites on. A consumer's own seams stay off it — the testing-backdoor
+ * suite takes those as `extra_methods`.
+ *
+ * `spine_surface_constants.testing_backdoors.test.ts` holds it to the `_testing_*` methods
+ * fuz_app's spine binary mounts, so an action added there fails until it is
+ * listed here.
+ */
+export const TESTING_BACKDOOR_METHODS = [
+	...consumer_testing_backdoor_methods,
+	...reference_testing_backdoor_methods
+] as const;
+
+/** A `_testing_*` backdoor the shipped cross suites know — see `TESTING_BACKDOOR_METHODS`. */
+export type TestingBackdoorMethod = (typeof TESTING_BACKDOOR_METHODS)[number];
+
+/**
+ * The backdoors any test binary may mount: what a consumer's
+ * `capabilities.testing_backdoors` declares from (`ConsumerCapabilities`), so
+ * a consumer mounting every one declares this list as it stands.
+ */
+export const CONSUMER_TESTING_BACKDOOR_METHODS: ReadonlyArray<ConsumerTestingBackdoorMethod> =
+	Object.freeze(consumer_testing_backdoor_methods);
+
+/** One of `CONSUMER_TESTING_BACKDOOR_METHODS`. */
+export type ConsumerTestingBackdoorMethod = (typeof consumer_testing_backdoor_methods)[number];
+
+/**
+ * The backdoors only fuz_app's reference spines mount — the room, presence,
+ * and gate backdoors, which drive the test authorizers behind the
+ * reference-policy capabilities (`REFERENCE_POLICY_CAPABILITIES`). A
+ * consumer never declares them.
+ */
+export const REFERENCE_TESTING_BACKDOOR_METHODS: ReadonlyArray<ReferenceTestingBackdoorMethod> =
+	Object.freeze(reference_testing_backdoor_methods);
+
+/** One of `REFERENCE_TESTING_BACKDOOR_METHODS`. */
+export type ReferenceTestingBackdoorMethod = (typeof reference_testing_backdoor_methods)[number];
 
 /**
  * The notification method every `_testing_presence_publish` sends, so the
@@ -94,38 +133,30 @@ export const TESTING_BACKDOOR_METHODS = [
  */
 export const TESTING_PRESENCE_PUBLISHED_METHOD = '_testing_presence_published';
 
-/** A `_testing_*` backdoor the shipped cross suites know — see `TESTING_BACKDOOR_METHODS`. */
-export type TestingBackdoorMethod = (typeof TESTING_BACKDOOR_METHODS)[number];
+/**
+ * The room registry's backdoors, `REFERENCE_TESTING_BACKDOOR_METHODS`' entries
+ * a reference spine mounts beside the room verbs: what
+ * `describe_spine_cross_suites` requires of a backend declaring `rooms`.
+ */
+export const ROOM_TESTING_BACKDOOR_METHODS: ReadonlyArray<ReferenceTestingBackdoorMethod> =
+	Object.freeze(room_testing_backdoor_methods);
 
 /**
- * The room registry's backdoors, `TESTING_BACKDOOR_METHODS`' entries that only
- * a backend mounting rooms has: what `describe_spine_cross_suites` requires of
- * one declaring `rooms`, and what a backend without rooms filters out of the
- * full list as a group.
+ * The presence registry's backdoors, `REFERENCE_TESTING_BACKDOOR_METHODS`'
+ * entries a reference spine mounts beside the presence verbs: what
+ * `describe_spine_cross_suites` requires of a backend declaring `presence`.
  */
-export const ROOM_TESTING_BACKDOOR_METHODS: ReadonlyArray<TestingBackdoorMethod> = Object.freeze(
-	room_testing_backdoor_methods
-);
-
-/**
- * The presence registry's backdoors, `TESTING_BACKDOOR_METHODS`' entries that
- * only a backend mounting presence has: what `describe_spine_cross_suites`
- * requires of one declaring `presence`, and what a backend without presence
- * filters out of the full list as a group.
- */
-export const PRESENCE_TESTING_BACKDOOR_METHODS: ReadonlyArray<TestingBackdoorMethod> =
+export const PRESENCE_TESTING_BACKDOOR_METHODS: ReadonlyArray<ReferenceTestingBackdoorMethod> =
 	Object.freeze(presence_testing_backdoor_methods);
 
 /**
- * The gate's backdoor, `_testing_gate`, the one `TESTING_BACKDOOR_METHODS`
- * entry a backend mounting rooms or presence has, whose test authorizers both
- * park on its one gate: what `describe_spine_cross_suites` requires of one
- * declaring `rooms` or `presence`, and what a backend with neither filters
- * out of the full list.
+ * The gate's backdoor, `_testing_gate`, the one
+ * `REFERENCE_TESTING_BACKDOOR_METHODS` entry both test authorizers park on:
+ * what `describe_spine_cross_suites` requires of a backend declaring `rooms`
+ * or `presence`.
  */
-export const TESTING_GATE_BACKDOOR_METHODS: ReadonlyArray<TestingBackdoorMethod> = Object.freeze(
-	gate_testing_backdoor_methods
-);
+export const TESTING_GATE_BACKDOOR_METHODS: ReadonlyArray<ReferenceTestingBackdoorMethod> =
+	Object.freeze(gate_testing_backdoor_methods);
 
 /** RPC endpoint mount path — matches the binary's `/api/rpc`. */
 export const SPINE_RPC_PATH = '/api/rpc';

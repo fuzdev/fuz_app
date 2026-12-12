@@ -969,9 +969,16 @@ reader's `wait_for_close`. `close_code` is the connection's close code once
 closed (`1006` for a drop without a close frame), `null` while open;
 `close_reason` is the text sent with it (empty when the close carried none),
 `null` while open.
-`request` throws with code + message + data on error frames (so asserting `result.foo` on a
-failed request surfaces the real cause, not a `Cannot read property 'foo'
-of undefined`). `wait_for(predicate, timeout_ms?)` checks already-received
+`request(method, params, {id?, timeout_ms?})` takes `params` as JSON-RPC
+allows (`WsClientRequestParams`: an object, an array, or `undefined`), so an
+old `request(id, method, params)` call fails to typecheck and, from an
+untyped caller, throws before sending; it generates its id when none is
+given (`request_over_ws_client`, the one body both impls run), and rejects on
+an error frame with a `ThrownJsonrpcError` carrying the frame's `code` and
+`data`, its message naming the request, the code, the text, and the data (so
+asserting `result.foo` on a failed request surfaces the real cause, not a
+`Cannot read property 'foo' of undefined`, and a test reads the refusal's
+`code` and `data.reason` off the error). `wait_for(predicate, timeout_ms?)` checks already-received
 messages first, then waits for new arrivals (default 1000ms); drops the
 waiter on timeout so the `waiters` array doesn't grow.
 
@@ -1295,12 +1302,13 @@ have files of their own.
   split, seed `extra_accounts: [{username, roles: [ROLE_KEEPER]}]`
   (`ROLE_KEEPER` is bootstrap-only).
 
-- `testing/cross_backend/capabilities.ts` — `BackendCapabilities`, `GatingCapability` (every boolean flag but the answer-picking `AnswerCapability`s), `requires(capabilities, flags, residue?)` → `CapabilityGate`, `test_if(cond, name, fn)` (a skipped case registered through `test_skip_gated`, tagged with the flags a gate lacks, so `check_declared_skips` holds it to a declaration), `in_process_capabilities`. A new gated case passes `requires(capabilities, [...flags])`, an option-derived part as its residue; a plain boolean is for an option-derived predicate alone. A flag exists only if a suite reads it. `MountFlag`s and `testing_backdoors` have no family default (`FamilyDefaultCapabilities` omits them, and `capabilities` is required on `make_default_{ts,rust}_backend_config`), so a config leaving one out fails typecheck by name, and `capability_mounts` probes each mount a request observes, so a `false` beside a mounted surface fails too. Each field's TSDoc carries its meaning and what it gates; the table is the map.
+- `testing/cross_backend/capabilities.ts` — `BackendCapabilities`, `GatingCapability` (every boolean flag but the answer-picking `AnswerCapability`s), `requires(capabilities, flags, residue?)` → `CapabilityGate`, `test_if(cond, name, fn)` (a skipped case registered through `test_skip_gated`, tagged with the flags a gate lacks, so `check_declared_skips` holds it to a declaration), `in_process_capabilities`. A new gated case passes `requires(capabilities, [...flags])`, an option-derived part as its residue; a plain boolean is for an option-derived predicate alone. A flag exists only if a suite reads it. `MountFlag`s and `testing_backdoors` have no family default (`FamilyDefaultCapabilities` omits them, and `capabilities` is required on `make_default_{ts,rust}_backend_config`), so a config leaving one out fails typecheck by name, and `capability_mounts` probes each mount a request observes, so a `false` beside a mounted surface fails too. The reference policies (`REFERENCE_POLICY_CAPABILITIES`: `cell_gated_create`, `rooms`, `presence`) are the spine's: a consumer states `ConsumerCapabilities`, which has none of them and takes its `testing_backdoors` from `CONSUMER_TESTING_BACKDOOR_METHODS`; the builders set each `false` (`to_consumer_backend_capabilities`), the reference presets each `true` with the reference-spine backdoors (`to_reference_spine_capabilities`), and their skips need no declaration (`REFERENCE_POLICY_SKIP_REASONS`) — declaring one throws. Each field's TSDoc carries its meaning and what it gates; the table is the map.
 
   | flags | kind | TS / Rust default | in-process |
   | --- | --- | --- | --- |
   | `ws`, `sse`, `cell_crud`, `cell_relations`, `fact_serving`, `fact_serving_admin_hash`, `ready` | mount | none (stated per config) | `true` |
-  | `peer_request`, `ws_account_actions`, `cell_gated_create`, `ws_role_gated`, `rooms` | mount, cross-process only | none | `false` |
+  | `peer_request`, `ws_account_actions`, `ws_role_gated` | mount, cross-process only | none | `false` |
+  | `cell_gated_create`, `rooms`, `presence` | reference policy, cross-process only | `false`, never declared | `false` |
   | `account_lifecycle`, `account_status`, `spine_fallback`, `host_gate` | declared spine surface / config | `true` / `true` | `true` |
   | `ws_handshake_pipelining` | runtime | `true` (Bun `false`) / `true` | `false` |
   | `ws_refusal_body` | runtime, not a gate | `false` (Bun `true`) / `true` | `true` |
@@ -1308,8 +1316,8 @@ have files of their own.
   | `runtime_resolves_dot_segments` | runtime, not a gate | `true` / `false` | `true` |
   | `testing_backdoors` | list (§Testing-backdoor declaration) | none | `[]` |
 
-  `cell_gated_create`, `rooms`, and `presence` are `true` only on a backend
-  mounting the test policies (`test_cell_gated_create_authorize`,
+  `cell_gated_create`, `rooms`, and `presence` are `true` only on the
+  reference spines, which mount the test policies (`test_cell_gated_create_authorize`,
   `create_test_room_authorize` with the test ICE env `test_room_ice`,
   `create_test_presence_authorize`, each room and presence one over a
   `TestingGate` its gate backdoor drives) — the
@@ -1429,13 +1437,14 @@ here never reaches it.
   (`testing_backdoor`, which checks the backdoor declaration the gating reads,
   and `capability_mounts`, which checks the mount flags), or a suite already
   skipping itself for an undeclared backdoor throws before anything registers.
-- **Backdoors.** `capabilities.testing_backdoors` must declare `SPINE_SUITES_REQUIRED_BACKDOORS` (`_testing_reset`, `_testing_drain_effects`), `_testing_db_invariants` unless `setup` turns the invariant check off (`exclude_db_invariants: {all: reason}`), plus `_testing_put_fact` with `fact_serving`, `ROOM_TESTING_BACKDOOR_METHODS` (`_testing_room_evict`) with `rooms`, `PRESENCE_TESTING_BACKDOOR_METHODS` (`_testing_presence_evict`, `_testing_presence_withdraw`, `_testing_presence_publish`) with `presence`, and `TESTING_GATE_BACKDOOR_METHODS` (`_testing_gate`) with either, or the call throws. A suite whose every case drives another backdoor (`SuiteEntry.backdoors`) skips itself, with the reason, on a backend not declaring it — an exclude, override or `exclude_cases` entry for it throws as dead; `spine_suites.test.ts` holds each entry's `backdoors` to the names its module uses.
+- **Backdoors.** `capabilities.testing_backdoors` must declare `SPINE_SUITES_REQUIRED_BACKDOORS` (`_testing_reset`, `_testing_drain_effects`), `_testing_db_invariants` unless `setup` turns the invariant check off (`exclude_db_invariants: {all: reason}`), plus `_testing_put_fact` with `fact_serving`, and on a reference spine `ROOM_TESTING_BACKDOOR_METHODS` (`_testing_room_evict`) with `rooms`, `PRESENCE_TESTING_BACKDOOR_METHODS` (`_testing_presence_evict`, `_testing_presence_withdraw`, `_testing_presence_publish`) with `presence`, and `TESTING_GATE_BACKDOOR_METHODS` (`_testing_gate`) with either, or the call throws. A suite whose every case drives another backdoor (`SuiteEntry.backdoors`) skips itself, with the reason, on a backend not declaring it — an exclude, override or `exclude_cases` entry for it throws as dead; `spine_suites.test.ts` holds each entry's `backdoors` to the names its module uses.
 - **`exclude_cases`** — `SuiteCaseExclusions`, `{[suite]: {[name path]: reason}}`: single tests of a running suite by full name path (describe titles and test name joined with `' > '`, below the calling suite), skipped at run time with the reason. An entry for an unknown, excluded, self-skipping or unexcludable suite throws at collection; one naming no collected test fails the closing test (`check_spine_case_exclusions`).
-- **`expected_capability_skips`** — `{[GatingCapability]: reason}`: each flag
-  the backend lacks, once. It covers every case gated on the flag
+- **`expected_capability_skips`** — `{[ConsumerGatingCapability]: reason}`:
+  each flag the backend lacks, once. It covers every case gated on the flag
   (`requires`); a case lacking several is covered only when each is
-  declared. A declared flag the backend's capabilities hold `true` throws at
-  collection; one no skip in the run lacks fails as stale.
+  declared, a reference policy covered by the spine. A declared flag the
+  backend's capabilities hold `true` throws at collection, as does a
+  reference policy; one no skip in the run lacks fails as stale.
 - **`expected_skips`** — `{[name path]: reason}`: the gated skips no flag
   explains — an option-derived predicate (`scope_kind !== null`), a gate whose
   flags hold but whose residue fails, and the suites skipped for an undeclared
@@ -2031,7 +2040,8 @@ Conventions that hold across them:
   resolves.
 - `testing/transports/ws_client.ts` — shared `WsClient` interface (`send` /
   `request` / `close` / `messages` / `wait_for` / `wait_for_close` / `close_code` /
-  `close_reason`),
+  `close_reason`), `request_over_ws_client` (the `request` both impls run:
+  the id generated when omitted, an error frame a `ThrownJsonrpcError`),
   wire-frame types, and
   predicates (`is_notification`, `is_response_for`, ...). Both in-process
   (`ws_round_trip.ts`) and cross-process (`ws_transport.ts`) impls satisfy
@@ -2047,6 +2057,7 @@ Conventions that hold across them:
   `deliver_inbound` fills, `wait_for` / `wait_for_close` (a timed-out waiter
   is dropped), and `resolve_close` for the impl's close handler.
 - `testing/transports/ws_transport.ts` — `create_ws_transport({base_url, ws_path, cookies, origin?, on_request?, headers?, default_timeout_ms?})` (`origin: null` sends no `Origin`, which a daemon-token upgrade needs; a refused upgrade rejects with `WsUpgradeRefusedError`, carrying the refusal's `status` and `body`), returning a `WsTransportClient` — a `WsClient` plus `send_text(text)`, which writes one frame verbatim (a frame that is not JSON), and `send_binary(bytes)`, one binary frame.
+- `testing/cross_backend/socket_tab.ts` — `SocketTab`, one browser tab's socket over the harness's sockets, for driving a frontend client cross-process: built over a sink (`{receive, sync_connection?}`, the client's) and `{wait_ms?, id_prefix?}`, it is a `WsRequestSocket` (`connected`, `ws`, `request`), so `create_room_rpc` and `create_presence_rpc` take it as they take the browser's socket. `connect(ws)` and `drop()` swap the socket by hand and call `sync_connection`; `pump()` hands the sink every notification heard so far, and `request(method, params)` every one ahead of its answer first (the browser's frame order), rejecting with a `ThrownJsonrpcError` as the browser socket does. `until(done, what, wait_ms?)` pumps and polls. Svelte-free; `rooms_ws` drives `RoomClient` through it.
   It builds a real-upgrade WS client using the `ws` npm package (optional
   peerDep; consumers wiring cross-process tests `npm install --save-dev ws`).
   Threads the keeper cookie onto the upgrade so per-action auth succeeds on
@@ -2164,7 +2175,9 @@ Conventions that hold across them:
 
 `describe_testing_backdoor_cross_tests({setup_test, capabilities, rpc_path?,
 ws?, extra_methods?})` holds `capabilities.testing_backdoors` to the backend
-both ways — a known backdoor (`TESTING_BACKDOOR_METHODS`) left out must
+both ways — a known backdoor (`TESTING_BACKDOOR_METHODS`: the
+`CONSUMER_TESTING_BACKDOOR_METHODS` any test binary may mount, then the
+reference spines' `REFERENCE_TESTING_BACKDOOR_METHODS`) left out must
 answer `method_not_found` anonymously, a declared one must be mounted — then
 sends every declared backdoor and `extra_methods` probe (each starting
 `_testing_`, never a known backdoor) as anonymous (401), session and bearer

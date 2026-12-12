@@ -230,7 +230,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 			async () => {
 				const client = await open_authed();
 				try {
-					const result = await client.request(1, heartbeat_action_spec.method, {});
+					const result = await client.request(heartbeat_action_spec.method, {}, { id: 1 });
 					assert.deepStrictEqual(result, {}, 'heartbeat returns an empty result over the wire');
 				} finally {
 					await client.close();
@@ -482,7 +482,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 				try {
 					// Confirm the socket dispatches before revoking, so a failed
 					// close assertion can't be confused with a dead connection.
-					await client.request(1, heartbeat_action_spec.method, {});
+					await client.request(heartbeat_action_spec.method, {}, { id: 1 });
 					const res = await fixture.transport(
 						rpc_path!,
 						create_rpc_post_init(account_session_revoke_all_action_spec.method)
@@ -516,7 +516,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 				try {
 					// admitted and dispatching before the delete, so a failed close
 					// assertion can't be confused with a dead connection
-					await client.request(1, heartbeat_action_spec.method, {});
+					await client.request(heartbeat_action_spec.method, {}, { id: 1 });
 					const res = await fixture.transport(
 						rpc_path!,
 						create_rpc_post_init(account_delete_action_spec.method, {
@@ -580,7 +580,10 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 						assert.strictEqual(res.revoked, true);
 						await assert_revoked_close(revoked, 'account_token_revoke');
 						// the account's other token keeps its socket
-						assert.deepStrictEqual(await other.request(2, heartbeat_action_spec.method, {}), {});
+						assert.deepStrictEqual(
+							await other.request(heartbeat_action_spec.method, {}, { id: 2 }),
+							{}
+						);
 						assert.strictEqual(other.close_code, null);
 					}
 				);
@@ -640,7 +643,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 									['other session socket', other_session]
 								] as const) {
 									assert.deepStrictEqual(
-										await client.request(2, heartbeat_action_spec.method, {}),
+										await client.request(heartbeat_action_spec.method, {}, { id: 2 }),
 										{},
 										`${label}: the ${what} still answers`
 									);
@@ -709,7 +712,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 			async () => {
 				const client = await open_authed();
 				try {
-					await client.request(1, heartbeat_action_spec.method, {});
+					await client.request(heartbeat_action_spec.method, {}, { id: 1 });
 					const revoke_id = 2;
 					await client.send({
 						jsonrpc: '2.0',
@@ -742,11 +745,15 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 				const fixture = await setup_test();
 				const client = await open_session_ws(options, fixture, { admitted: false });
 				try {
-					await client.request(1, account_token_create_action_spec.method, {
-						name: 'ws drain probe',
-						scope: { kind: 'full' },
-						lifetime: { kind: 'eternal' }
-					});
+					await client.request(
+						account_token_create_action_spec.method,
+						{
+							name: 'ws drain probe',
+							scope: { kind: 'full' },
+							lifetime: { kind: 'eternal' }
+						},
+						{ id: 1 }
+					);
 				} finally {
 					await client.close();
 				}

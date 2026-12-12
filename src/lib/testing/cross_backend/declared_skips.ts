@@ -18,7 +18,8 @@ import '../assert_dev_env.ts';
  *
  * - a skip tagged with missing flags passes only when every one of them is
  *   declared in `expected_capability_skips` (flag → reason) — one line per
- *   capability gap, however many cases it skips;
+ *   capability gap, however many cases it skips — or is a reference policy,
+ *   whose skip the spine declares (`REFERENCE_POLICY_SKIP_REASONS`);
  * - a skip with none missing passes only when its test name path (describe
  *   titles and test name below that suite, joined with `' > '`) is in
  *   `expected_skips`.
@@ -39,7 +40,9 @@ import { assert, test, type RunnerTask } from 'vitest';
 
 import {
 	ANSWER_CAPABILITIES,
+	is_reference_policy_capability,
 	type BackendCapabilities,
+	type ConsumerGatingCapability,
 	type GatingCapability
 } from './capabilities.ts';
 
@@ -65,8 +68,11 @@ declare module 'vitest' {
 	}
 }
 
-/** A backend's capability skip declarations: flag → the reason the backend lacks it. */
-export type ExpectedCapabilitySkips = Readonly<Partial<Record<GatingCapability, string>>>;
+/**
+ * A backend's capability skip declarations: flag → the reason the backend
+ * lacks it. No reference policy: the spine declares those skips.
+ */
+export type ExpectedCapabilitySkips = Readonly<Partial<Record<ConsumerGatingCapability, string>>>;
 
 /** The name of the test `check_declared_skips` registers. */
 export const DECLARED_SKIPS_CHECK_NAME = 'every gated skip is declared';
@@ -160,7 +166,9 @@ export const find_declared_skip_problems = (
 		}
 		by_capability.add(t.path);
 		for (const flag of missing) covered.add(flag);
-		const undeclared = missing.filter((flag) => !(flag in expected_capability_skips));
+		const undeclared = missing.filter(
+			(flag) => !is_reference_policy_capability(flag) && !(flag in expected_capability_skips)
+		);
 		if (undeclared.length > 0) {
 			problems.push(
 				`undeclared capability skip (declare ${undeclared.join(', ')} in expected_capability_skips): ${t.path}`
@@ -215,8 +223,9 @@ export const assert_declared_skip_reasons = (
  * @param capabilities - the backend's declared capabilities
  * @param label - who passed it, for the error
  * @throws Error - naming every entry with an empty reason, every key that is
- *   no boolean capability flag or is an `AnswerCapability`, and every flag
- *   `capabilities` holds `true`
+ *   no boolean capability flag, is an `AnswerCapability`, or is a reference
+ *   policy (the spine declares its skip), and every flag `capabilities` holds
+ *   `true`
  */
 export const assert_declared_capability_skips = (
 	expected: ExpectedCapabilitySkips,
@@ -228,6 +237,10 @@ export const assert_declared_capability_skips = (
 		const value: unknown = capabilities[flag as GatingCapability];
 		if ((ANSWER_CAPABILITIES as ReadonlyArray<string>).includes(flag)) {
 			problems.push(`'${flag}' is not a gating flag: it picks an answer, and skips nothing`);
+		} else if (is_reference_policy_capability(flag)) {
+			problems.push(
+				`'${flag}' is a reference policy: the spine declares its skip (REFERENCE_POLICY_SKIP_REASONS), so remove the entry`
+			);
 		} else if (typeof value !== 'boolean') {
 			problems.push(`'${flag}' is not a capability flag`);
 		} else if (value) {

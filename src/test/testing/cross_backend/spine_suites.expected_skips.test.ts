@@ -129,21 +129,29 @@ describe('expected_skips is required', () => {
 	});
 });
 
-/** A backend that mounts WebSockets but not the room verbs, so `rooms_ws` skips every case for `rooms`. */
-const rooms_handle = {
-	config: {
-		...handle.config,
-		capabilities: { ...handle.config.capabilities, ws: true, rooms: false },
-		ws_path: '/api/ws'
-	}
-} as unknown as ReconstructedBootstrappedBackendHandle;
+/**
+ * A backend whose `ws` is `with_ws` and whose `rooms` is off, as on every
+ * consumer, so `rooms_ws` skips every case lacking `rooms`, and `ws` too when
+ * it is off.
+ */
+const rooms_handle = (with_ws: boolean): ReconstructedBootstrappedBackendHandle =>
+	({
+		config: {
+			...handle.config,
+			capabilities: { ...handle.config.capabilities, ws: with_ws, rooms: false },
+			ws_path: '/api/ws'
+		}
+	}) as unknown as ReconstructedBootstrappedBackendHandle;
 
 /** `exclude` less `rooms_ws`, which runs on `rooms_handle`. */
 const { rooms_ws: _rooms_ws, ...exclude_but_rooms } = exclude;
 
-/** `describe_spine_cross_suites` on `rooms_handle`, declaring `expected_capability_skips`. */
-const describe_rooms_skipped = (expected_capability_skips: Record<string, string>): void => {
-	describe_spine_cross_suites(rooms_handle, {
+/** `describe_spine_cross_suites` on `rooms_handle(with_ws)`, declaring `expected_capability_skips`. */
+const describe_rooms_skipped = (
+	with_ws: boolean,
+	expected_capability_skips: Record<string, string>
+): void => {
+	describe_spine_cross_suites(rooms_handle(with_ws), {
 		exclude: exclude_but_rooms,
 		expected_capability_skips,
 		expected_skips: {
@@ -159,8 +167,8 @@ const describe_rooms_skipped = (expected_capability_skips: Record<string, string
 	} as unknown as SpineCrossSuitesOptions);
 };
 
-describe('a lacking flag declared in expected_capability_skips covers its suite', () => {
-	describe_rooms_skipped({ rooms: 'the backend mounts no room verbs' });
+describe('a reference policy the backend lacks needs no declaration', () => {
+	describe_rooms_skipped(true, {});
 
 	test('the rooms cases are gated skips lacking rooms', (ctx) => {
 		const rooms_tests = ctx.task
@@ -170,11 +178,32 @@ describe('a lacking flag declared in expected_capability_skips covers its suite'
 	});
 });
 
+describe('a lacking flag declared in expected_capability_skips covers its suite', () => {
+	describe_rooms_skipped(false, { ws: 'the backend mounts no socket' });
+
+	test('the rooms cases are gated skips lacking ws and rooms', (ctx) => {
+		const rooms_tests = ctx.task
+			.suite!.tasks.flatMap((t) => (t.type === 'suite' ? t.tasks : [t]))
+			.filter((t) => read_gated_skip(t)?.missing.includes('ws'));
+		assert.ok(rooms_tests.length > 0);
+		for (const t of rooms_tests) assert.deepEqual(read_gated_skip(t)?.missing, ['ws', 'rooms']);
+	});
+});
+
 describe('a lacking flag left out of expected_capability_skips', () => {
-	describe_rooms_skipped({});
+	describe_rooms_skipped(false, {});
 	const check = TestRunner.getCurrentSuite().tasks.at(-1);
 	assert.ok(check?.type === 'test' && check.name === DECLARED_SKIPS_CHECK_NAME);
 	check.fails = true;
+});
+
+describe('a reference policy declared in expected_capability_skips', () => {
+	test('throws at registration, the spine declaring its skip', () => {
+		assert.throws(
+			() => describe_rooms_skipped(true, { rooms: 'the backend mounts its own authorizer' }),
+			/'rooms' is a reference policy: the spine declares its skip/
+		);
+	});
 });
 
 describe('expected_capability_skips is required', () => {

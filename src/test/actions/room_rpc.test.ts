@@ -1,7 +1,8 @@
 /**
- * Tests for `create_room_rpc` — the room verbs over a socket's `request`:
- * unqueued requests, answers parsed (keys a newer server added dropped),
- * thrown JSON-RPC errors kept, and the connection identity.
+ * Tests for `actions/room_rpc.ts` — `create_room_rpc`, the room verbs over a
+ * socket's `request` (unqueued requests, answers parsed with keys a newer
+ * server added dropped, thrown JSON-RPC errors kept, and the connection
+ * identity), and the room notifications' handler map.
  *
  * @module
  */
@@ -10,12 +11,21 @@ import { describe, test, assert } from 'vitest';
 
 import { create_uuid } from '#lib/primitive_schemas.ts';
 import { JSONRPC_ERROR_CODES, ThrownJsonrpcError } from '#lib/http/jsonrpc_errors.ts';
-import { ERROR_ROOM_FULL } from '#lib/actions/room_action_specs.ts';
-import { create_room_rpc, type RoomRpcSocket } from '#lib/actions/room_client.svelte.ts';
+import {
+	ERROR_ROOM_FULL,
+	ROOM_NOTIFICATION_METHODS,
+	room_notification_action_specs
+} from '#lib/actions/room_action_specs.ts';
+import {
+	create_room_rpc,
+	is_room_notification_method,
+	to_room_notification_handlers
+} from '#lib/actions/room_rpc.ts';
+import type { WsRequestSocket } from '#lib/actions/ws_request_rpc.ts';
 
 const create_socket = (respond: (method: string, params: unknown) => unknown) => {
 	const requests: Array<{ method: string; params: unknown; options: unknown }> = [];
-	const socket: RoomRpcSocket & { connected: boolean; ws: object | null } = {
+	const socket: WsRequestSocket & { connected: boolean; ws: object | null } = {
 		connected: true,
 		ws: {},
 		request: async (method, params, options) => {
@@ -102,5 +112,35 @@ describe('create_room_rpc', () => {
 		socket.connected = true;
 		socket.ws = {};
 		assert.notStrictEqual(rpc.connection, ws);
+	});
+});
+
+describe('the room notifications', () => {
+	test('ROOM_NOTIFICATION_METHODS is the notification specs’ methods, in order', () => {
+		assert.deepEqual(
+			[...ROOM_NOTIFICATION_METHODS],
+			room_notification_action_specs.map((spec) => spec.method)
+		);
+	});
+
+	test('is_room_notification_method knows each and nothing else', () => {
+		for (const method of ROOM_NOTIFICATION_METHODS) assert.ok(is_room_notification_method(method));
+		assert.ok(!is_room_notification_method('room_join'));
+		assert.ok(!is_room_notification_method('presence_joined'));
+	});
+
+	test('to_room_notification_handlers hands each notification’s params to receive', () => {
+		const heard: Array<[string, unknown]> = [];
+		const handlers = to_room_notification_handlers((method, params) =>
+			heard.push([method, params])
+		);
+		assert.deepEqual(Object.keys(handlers), [...ROOM_NOTIFICATION_METHODS]);
+		for (const method of ROOM_NOTIFICATION_METHODS) {
+			handlers[method].receive({ data: { input: { method } } });
+		}
+		assert.deepEqual(
+			heard,
+			ROOM_NOTIFICATION_METHODS.map((method) => [method, { method }])
+		);
 	});
 });

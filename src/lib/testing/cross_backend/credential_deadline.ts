@@ -146,7 +146,7 @@ export const describe_credential_deadline_cross_tests = (
 	 */
 	const assert_closes_at_deadline = async (client: WsClient, called_at: number): Promise<void> => {
 		// open and dispatching before the deadline
-		assert.deepStrictEqual(await client.request(1, heartbeat_action_spec.method, {}), {});
+		assert.deepStrictEqual(await client.request(heartbeat_action_spec.method, {}, { id: 1 }), {});
 		assert.ok(
 			await client.wait_for_close(EXPIRY_SECONDS * 1000 + CLOSE_GRACE_MS),
 			'the socket did not close at its credential deadline'

@@ -45,7 +45,11 @@ import '../assert_dev_env.ts';
 import { basename, dirname, join } from 'node:path';
 
 import type { BackendBootstrapConfig, BackendConfig } from './backend_config.ts';
-import type { BackendCapabilities, FamilyDefaultCapabilities } from './capabilities.ts';
+import {
+	to_consumer_backend_capabilities,
+	type ConsumerCapabilities,
+	type FamilyDefaultCapabilities
+} from './capabilities.ts';
 import {
 	SPINE_CROSS_SUITE_BACKEND_ERRORS,
 	type BackendLogAllowance,
@@ -176,8 +180,9 @@ export const timing_env = (options: TimingEnvOptions): Record<string, string> =>
 /**
  * Capabilities shared by TS-family backends — only what the family
  * guarantees: the declared spine surface's mounts and the behavior of its
- * reference runtime, Node. Carries no `MountFlag` and no `testing_backdoors`;
- * each backend config states those itself (`FamilyDefaultCapabilities`).
+ * reference runtime, Node. Carries no `MountFlag`, no reference policy, and no
+ * `testing_backdoors`; each backend config states those itself
+ * (`FamilyDefaultCapabilities`).
  */
 export const ts_default_capabilities: FamilyDefaultCapabilities = Object.freeze({
 	// The account-lifecycle verbs are on the declared surface
@@ -211,7 +216,8 @@ export const ts_default_capabilities: FamilyDefaultCapabilities = Object.freeze(
 /**
  * Capabilities for the Rust family — only what the family guarantees, as with
  * `ts_default_capabilities`: the declared spine surface's mounts and the
- * behavior of hyper. Carries no `MountFlag` and no `testing_backdoors`.
+ * behavior of hyper. Carries no `MountFlag`, no reference policy, and no
+ * `testing_backdoors`.
  */
 export const rust_default_capabilities: FamilyDefaultCapabilities = Object.freeze({
 	// The account-lifecycle verbs are in the spine's admin action set, on the
@@ -295,12 +301,13 @@ export interface MakeDefaultTsBackendConfigOptions extends DefaultBackendLogOpti
 	/** Merged on top of the generic env baseline; later keys win. */
 	readonly extra_env?: Readonly<Record<string, string>>;
 	/**
-	 * Every capability, stated: spread `ts_default_capabilities` and add each
-	 * `MountFlag` and the `testing_backdoors` list. Required, so a mount flag or
-	 * the backdoor list left out is a type error rather than a suite that
-	 * silently skips.
+	 * Every capability a consumer states: spread `ts_default_capabilities` and
+	 * add each `MountFlag` and the `testing_backdoors` list. Required, so a
+	 * mount flag or the backdoor list left out is a type error rather than a
+	 * suite that silently skips. The reference policies are no consumer's: the
+	 * builder sets each `false` (`to_consumer_backend_capabilities`).
 	 */
-	readonly capabilities: BackendCapabilities;
+	readonly capabilities: ConsumerCapabilities;
 	/** Pre-computed paths; defaults to `default_test_backend_paths(name)`. */
 	readonly paths?: TestBackendPaths;
 	/** Override individual bootstrap fields (username/password/token). */
@@ -392,7 +399,7 @@ export const make_default_ts_backend_config = (
 			...extra_env
 		},
 		bootstrap,
-		capabilities,
+		capabilities: to_consumer_backend_capabilities(capabilities),
 		...to_default_backend_log(paths, opts)
 	};
 };
@@ -414,12 +421,13 @@ export interface MakeDefaultRustBackendConfigOptions extends DefaultBackendLogOp
 	/** Merged on top of the generic env baseline; later keys win. */
 	readonly extra_env?: Readonly<Record<string, string>>;
 	/**
-	 * Every capability, stated: spread `rust_default_capabilities` and add each
-	 * `MountFlag` and the `testing_backdoors` list. Required, so a mount flag or
-	 * the backdoor list left out is a type error rather than a suite that
-	 * silently skips.
+	 * Every capability a consumer states: spread `rust_default_capabilities`
+	 * and add each `MountFlag` and the `testing_backdoors` list. Required, so a
+	 * mount flag or the backdoor list left out is a type error rather than a
+	 * suite that silently skips. The reference policies are no consumer's: the
+	 * builder sets each `false` (`to_consumer_backend_capabilities`).
 	 */
-	readonly capabilities: BackendCapabilities;
+	readonly capabilities: ConsumerCapabilities;
 	/** Pre-computed paths; defaults to `default_test_backend_paths(name)`. */
 	readonly paths?: TestBackendPaths;
 	/** Override individual bootstrap fields (username/password/token). */
@@ -500,7 +508,7 @@ export const make_default_rust_backend_config = (
 			...extra_env
 		},
 		bootstrap,
-		capabilities,
+		capabilities: to_consumer_backend_capabilities(capabilities),
 		...to_default_backend_log(paths, opts)
 	};
 };

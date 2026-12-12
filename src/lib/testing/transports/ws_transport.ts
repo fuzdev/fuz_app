@@ -25,13 +25,10 @@ import { WebSocket, type RawData } from 'ws';
 import {
 	create_ws_waiters,
 	deliver_inbound,
-	is_response_for,
-	type JsonrpcErrorResponseFrame,
-	type JsonrpcSuccessResponseFrame,
+	request_over_ws_client,
 	type WsClient,
 	type WsRequestResponder
 } from './ws_client.ts';
-import { create_jsonrpc_request } from '../../http/jsonrpc_helpers.ts';
 import { heartbeat_action_spec } from '../../actions/heartbeat.ts';
 
 /**
@@ -267,24 +264,8 @@ export const create_ws_transport = async (
 		send: send_impl,
 		send_text: send_text_impl,
 		send_binary: send_binary_impl,
-		async request<R = unknown>(
-			id: number | string,
-			method: string,
-			params: unknown,
-			timeout_ms?: number
-		): Promise<R> {
-			await send_impl(create_jsonrpc_request(method, params as never, id));
-			const msg = await wait_for<JsonrpcSuccessResponseFrame<R> | JsonrpcErrorResponseFrame>(
-				is_response_for(id),
-				timeout_ms
-			);
-			if ('error' in msg) {
-				const detail =
-					msg.error.data === undefined ? '' : ` data=${JSON.stringify(msg.error.data)}`;
-				throw new Error(`rpc #${id} failed: [${msg.error.code}] ${msg.error.message}${detail}`);
-			}
-			return msg.result;
-		},
+		request: (method, params, options) =>
+			request_over_ws_client({ send: send_impl, wait_for }, method, params, options),
 		async close(code, reason) {
 			if (!is_closed()) socket.close(code, reason);
 			if (socket.readyState !== WebSocket.CLOSED) {
@@ -323,7 +304,7 @@ export const create_admitted_ws_transport = async (
 ): Promise<WsTransportClient> => {
 	const client = await create_ws_transport(options);
 	try {
-		await client.request(WS_ADMISSION_PROBE_ID, heartbeat_action_spec.method, {});
+		await client.request(heartbeat_action_spec.method, {}, { id: WS_ADMISSION_PROBE_ID });
 	} catch (error) {
 		await client.close().catch(() => {});
 		throw error;

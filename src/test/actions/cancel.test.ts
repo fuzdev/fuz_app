@@ -212,7 +212,7 @@ describe('cancel via register_action_ws', () => {
 			params: { request_id: 99999 }
 		});
 		// Send a real request to prove dispatch is still healthy.
-		const result = await client.request(1, 'slow', {});
+		const result = await client.request('slow', {}, { id: 1 });
 		assert.deepStrictEqual(result, {});
 	});
 
@@ -229,7 +229,7 @@ describe('cancel via register_action_ws', () => {
 		});
 		// No error frame — the dispatcher only rejects malformed envelopes on
 		// the request path. Follow-up request still dispatches.
-		const result = await client.request(1, 'slow', {});
+		const result = await client.request('slow', {}, { id: 1 });
 		assert.deepStrictEqual(result, {});
 		// No error frame arrived for the bad cancel.
 		const error_frames = client.messages.filter(

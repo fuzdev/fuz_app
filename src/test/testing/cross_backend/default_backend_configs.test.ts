@@ -25,9 +25,25 @@ import {
 	default_test_backend_paths
 } from '#lib/testing/cross_backend/build_test_backend_paths.ts';
 import {
+	REFERENCE_POLICY_CAPABILITIES,
 	in_process_capabilities,
+	to_reference_spine_capabilities,
+	type ConsumerCapabilities,
 	type FamilyDefaultCapabilities
 } from '#lib/testing/cross_backend/capabilities.ts';
+import {
+	CONSUMER_TESTING_BACKDOOR_METHODS,
+	PRESENCE_TESTING_BACKDOOR_METHODS,
+	REFERENCE_TESTING_BACKDOOR_METHODS,
+	ROOM_TESTING_BACKDOOR_METHODS,
+	TESTING_BACKDOOR_METHODS,
+	TESTING_GATE_BACKDOOR_METHODS
+} from '#lib/testing/cross_backend/spine_surface_constants.ts';
+import {
+	ts_spine_bun_backend_config,
+	ts_spine_node_backend_config
+} from '#lib/testing/cross_backend/ts_spine_backend_config.ts';
+import { rust_spine_stub_backend_config } from '#lib/testing/cross_backend/rust_spine_stub_backend_config.ts';
 
 const make = (daemon_token_path?: string) =>
 	make_default_rust_backend_config({
@@ -35,7 +51,11 @@ const make = (daemon_token_path?: string) =>
 		port: 1,
 		start_command: ['true'],
 		database_url: 'postgres://localhost/x',
-		capabilities: { ...in_process_capabilities, ...rust_default_capabilities },
+		capabilities: {
+			...in_process_capabilities,
+			...rust_default_capabilities,
+			testing_backdoors: []
+		},
 		daemon_token_dir_env: 'PROBE_DAEMON_TOKEN_DIR',
 		...(daemon_token_path === undefined ? {} : { bootstrap_overrides: { daemon_token_path } })
 	});
@@ -65,11 +85,19 @@ describe('default tmpdir', () => {
 			make_default_rust_backend_config({
 				...shared,
 				database_url: 'postgres://localhost/x',
-				capabilities: { ...in_process_capabilities, ...rust_default_capabilities }
+				capabilities: {
+					...in_process_capabilities,
+					...rust_default_capabilities,
+					testing_backdoors: []
+				}
 			}),
 			make_default_ts_backend_config({
 				...shared,
-				capabilities: { ...in_process_capabilities, ...ts_default_capabilities }
+				capabilities: {
+					...in_process_capabilities,
+					...ts_default_capabilities,
+					testing_backdoors: []
+				}
 			})
 		].map((config) => config.bootstrap.token_path);
 	};
@@ -101,7 +129,11 @@ describe('TS backend log level', () => {
 			name: 'log_level_probe',
 			port: 1,
 			start_command: ['true'],
-			capabilities: { ...in_process_capabilities, ...ts_default_capabilities },
+			capabilities: {
+				...in_process_capabilities,
+				...ts_default_capabilities,
+				testing_backdoors: []
+			},
 			...(extra_env === undefined ? {} : { extra_env })
 		});
 
@@ -143,7 +175,11 @@ describe('TS backend log level', () => {
 			name: 'log_level_probe',
 			port: 1,
 			start_command: ['true'],
-			capabilities: { ...in_process_capabilities, ...ts_default_capabilities },
+			capabilities: {
+				...in_process_capabilities,
+				...ts_default_capabilities,
+				testing_backdoors: []
+			},
 			log_allow_errors: [extra]
 		});
 		assert.deepStrictEqual(with_extra.log?.allow_errors, [
@@ -154,7 +190,11 @@ describe('TS backend log level', () => {
 			name: 'log_level_probe',
 			port: 1,
 			start_command: ['true'],
-			capabilities: { ...in_process_capabilities, ...ts_default_capabilities },
+			capabilities: {
+				...in_process_capabilities,
+				...ts_default_capabilities,
+				testing_backdoors: []
+			},
 			log_path: null
 		});
 		assert.strictEqual(off.log, undefined);
@@ -190,15 +230,12 @@ describe('testing_backdoors has no family default', () => {
 		sse: false,
 		cell_crud: false,
 		cell_relations: false,
-		cell_gated_create: false,
 		fact_serving: false,
 		fact_serving_admin_hash: false,
 		ready: false,
 		peer_request: false,
 		ws_account_actions: false,
-		ws_role_gated: false,
-		rooms: false,
-		presence: false
+		ws_role_gated: false
 	} as const;
 	const options = {
 		name: 'backdoor_declaration_probe',
@@ -245,5 +282,108 @@ describe('testing_backdoors has no family default', () => {
 			testing_backdoors: []
 		};
 		assert.ok(family);
+	});
+});
+
+describe('reference policies are the spine’s', () => {
+	const options = {
+		name: 'reference_policy_probe',
+		port: 1,
+		start_command: ['true'],
+		database_url: 'postgres://localhost/x'
+	};
+	const declared: ConsumerCapabilities = {
+		...in_process_capabilities,
+		...rust_default_capabilities,
+		testing_backdoors: ['_testing_reset', '_testing_drain_effects']
+	};
+
+	test('a consumer config has every reference policy false', () => {
+		const config = make_default_rust_backend_config({ ...options, capabilities: declared });
+		for (const flag of REFERENCE_POLICY_CAPABILITIES) {
+			assert.strictEqual(config.capabilities[flag], false, flag);
+		}
+		const ts_config = make_default_ts_backend_config({
+			...options,
+			capabilities: {
+				...in_process_capabilities,
+				...ts_default_capabilities,
+				testing_backdoors: []
+			}
+		});
+		for (const flag of REFERENCE_POLICY_CAPABILITIES) {
+			assert.strictEqual(ts_config.capabilities[flag], false, flag);
+		}
+	});
+
+	test('a consumer can’t declare one, nor a reference-spine backdoor', () => {
+		make_default_rust_backend_config({
+			...options,
+			capabilities: {
+				...declared,
+				// @ts-expect-error - a reference policy is no consumer's to declare
+				rooms: false
+			}
+		});
+		make_default_rust_backend_config({
+			...options,
+			capabilities: {
+				...declared,
+				// @ts-expect-error - a reference-spine backdoor is no consumer's to declare
+				testing_backdoors: ['_testing_reset', '_testing_room_evict']
+			}
+		});
+		const family: FamilyDefaultCapabilities = {
+			...rust_default_capabilities,
+			// @ts-expect-error - a family default can't carry a reference policy
+			presence: false
+		};
+		assert.ok(family);
+	});
+
+	test('a reference spine has every one true, and the reference backdoors besides', () => {
+		const reference = to_reference_spine_capabilities(declared);
+		for (const flag of REFERENCE_POLICY_CAPABILITIES) {
+			assert.strictEqual(reference[flag], true, flag);
+		}
+		assert.deepStrictEqual(reference.testing_backdoors, [
+			'_testing_reset',
+			'_testing_drain_effects',
+			...REFERENCE_TESTING_BACKDOOR_METHODS
+		]);
+	});
+
+	test('the reference presets have every one true, and every reference backdoor', () => {
+		const presets = {
+			ts_spine_node: ts_spine_node_backend_config({ name: 'p', port: 1 }),
+			ts_spine_bun: ts_spine_bun_backend_config({ name: 'p', port: 1 }),
+			rust_spine_stub: rust_spine_stub_backend_config({
+				binary_path: 'stub',
+				database_url: 'postgres://x/y'
+			})
+		};
+		for (const [name, { capabilities }] of Object.entries(presets)) {
+			for (const flag of REFERENCE_POLICY_CAPABILITIES) {
+				assert.strictEqual(capabilities[flag], true, `${name}: ${flag}`);
+			}
+			for (const method of REFERENCE_TESTING_BACKDOOR_METHODS) {
+				assert.include(capabilities.testing_backdoors, method, `${name}: ${method}`);
+			}
+		}
+	});
+
+	test('the consumer and reference backdoor lists split the known ones', () => {
+		assert.deepStrictEqual(
+			[...CONSUMER_TESTING_BACKDOOR_METHODS, ...REFERENCE_TESTING_BACKDOOR_METHODS],
+			[...TESTING_BACKDOOR_METHODS]
+		);
+		assert.deepStrictEqual(
+			[...REFERENCE_TESTING_BACKDOOR_METHODS].sort(),
+			[
+				...ROOM_TESTING_BACKDOOR_METHODS,
+				...PRESENCE_TESTING_BACKDOOR_METHODS,
+				...TESTING_GATE_BACKDOOR_METHODS
+			].sort()
+		);
 	});
 });

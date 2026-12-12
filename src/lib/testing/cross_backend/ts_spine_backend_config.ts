@@ -19,7 +19,11 @@ import '../assert_dev_env.ts';
  */
 
 import type { BackendConfig } from './backend_config.ts';
-import type { BackendCapabilities } from './capabilities.ts';
+import {
+	to_reference_spine_capabilities,
+	type BackendCapabilities,
+	type ConsumerCapabilities
+} from './capabilities.ts';
 import { default_test_backend_paths } from './build_test_backend_paths.ts';
 import {
 	action_rate_limit_env,
@@ -30,12 +34,13 @@ import {
 import {
 	LOGIN_RATE_LIMIT_ENABLED_ENV,
 	SPINE_SSE_PATH,
-	TESTING_BACKDOOR_METHODS,
+	CONSUMER_TESTING_BACKDOOR_METHODS,
 	TS_SPINE_DIR_ENV
 } from './spine_surface_constants.ts';
 
 /**
- * Capabilities for the TS spine binary — `ts_default_capabilities` with every `MountFlag` stated, all `true`: `ws`
+ * What the TS spine binary declares as any backend would —
+ * `ts_default_capabilities` with every `MountFlag` stated, all `true`: `ws`
  * (the binary mounts `/api/ws` through `create_app_server`'s `ws_endpoints`),
  * `cell_crud` + `cell_relations` (`full_spine_mount` live-mounts the full cell
  * surface over the `fuz_cell` namespace), `fact_serving` (the cell-gated serve
@@ -45,18 +50,14 @@ import {
  * `/ready` deploy gate in `build_spine_app`), `peer_request` (the backend
  * WS transport's `request_connection` path drives server→client `peer/ping`),
  * `ws_account_actions` (the binary mounts its full action set on `/api/ws`,
- * the account actions among them),
- * `cell_gated_create` (the binary's `full_spine_mount` mounts the
- * `test_cell_gated_create_authorize` policy), `ws_role_gated` (the binary
- * mounts the role-gated WS endpoint at `SPINE_ROLE_GATED_WS_PATH`), and
- * `rooms` (`full_spine_mount` mounts the room verbs on its WS endpoints with
- * `create_test_room_authorize`), and every
- * `TESTING_BACKDOOR_METHODS` entry as `testing_backdoors` (`full_spine_mount`
- * mounts them all, on `/api/rpc` and `/api/ws`). The Node
- * binary's preset; `ws_refusal_body` stays `false`, as `@hono/node-server` drops a
+ * the account actions among them), `ws_role_gated` (the binary mounts the
+ * role-gated WS endpoint at `SPINE_ROLE_GATED_WS_PATH`), and every
+ * `CONSUMER_TESTING_BACKDOOR_METHODS` entry as `testing_backdoors`
+ * (`full_spine_mount` mounts them all, on `/api/rpc` and `/api/ws`). The Node
+ * binary's; `ws_refusal_body` stays `false`, as `@hono/node-server` drops a
  * refused upgrade's body.
  */
-const ts_spine_capabilities: BackendCapabilities = Object.freeze({
+const ts_spine_declared_capabilities: ConsumerCapabilities = Object.freeze({
 	...ts_default_capabilities,
 	ws: true,
 	sse: true,
@@ -67,15 +68,25 @@ const ts_spine_capabilities: BackendCapabilities = Object.freeze({
 	ready: true,
 	peer_request: true,
 	ws_account_actions: true,
-	cell_gated_create: true,
 	ws_role_gated: true,
-	rooms: true,
-	presence: true,
-	testing_backdoors: TESTING_BACKDOOR_METHODS
+	testing_backdoors: CONSUMER_TESTING_BACKDOOR_METHODS
 });
 
 /**
- * Capabilities for the **Bun** spine binary — `ts_spine_capabilities` with
+ * Capabilities for the TS spine binary — its declared ones with every
+ * reference policy `true` (`to_reference_spine_capabilities`):
+ * `cell_gated_create` (`full_spine_mount` mounts the
+ * `test_cell_gated_create_authorize` policy), `rooms` and `presence`
+ * (`full_spine_mount` mounts the room and presence verbs on its WS endpoints
+ * with `create_test_room_authorize` and `create_test_presence_authorize`),
+ * and the reference-spine backdoors beside them.
+ */
+const ts_spine_capabilities: BackendCapabilities = to_reference_spine_capabilities(
+	ts_spine_declared_capabilities
+);
+
+/**
+ * What the **Bun** spine binary declares — the Node binary's with
  * `ws_handshake_pipelining: false`, `ws_refusal_body: true` (`Bun.serve`
  * sends a refused upgrade's response as built) and no
  * `ws_upgrade_runtime_refusals` (the host gate answers an empty `Host`).
@@ -88,12 +99,17 @@ const ts_spine_capabilities: BackendCapabilities = Object.freeze({
  * synchronously in `fetch`, or after an await that settles in the same
  * microtask run, takes the frames).
  */
-const ts_spine_bun_capabilities = Object.freeze({
-	...ts_spine_capabilities,
+const ts_spine_bun_declared_capabilities: ConsumerCapabilities = Object.freeze({
+	...ts_spine_declared_capabilities,
 	ws_handshake_pipelining: false,
 	ws_refusal_body: true,
 	ws_upgrade_runtime_refusals: Object.freeze([])
 });
+
+/** Capabilities for the Bun spine binary, as `ts_spine_capabilities` are the Node one's. */
+const ts_spine_bun_capabilities: BackendCapabilities = to_reference_spine_capabilities(
+	ts_spine_bun_declared_capabilities
+);
 
 /** Default port for the Node TS spine binary — slots beside the Rust `spine_stub` (1177). */
 export const TS_SPINE_NODE_DEFAULT_PORT = 1178;
@@ -222,8 +238,9 @@ export const ts_spine_node_backend_config = (
 				...action_rate_limit_env(options),
 				...timing_env(options)
 			},
-			capabilities: ts_spine_capabilities
+			capabilities: ts_spine_declared_capabilities
 		}),
+		capabilities: ts_spine_capabilities,
 		sse_path: SPINE_SSE_PATH
 	};
 };
@@ -256,8 +273,9 @@ export const ts_spine_bun_backend_config = (
 				...action_rate_limit_env(options),
 				...timing_env(options)
 			},
-			capabilities: ts_spine_bun_capabilities
+			capabilities: ts_spine_bun_declared_capabilities
 		}),
+		capabilities: ts_spine_bun_capabilities,
 		sse_path: SPINE_SSE_PATH
 	};
 };

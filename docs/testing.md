@@ -1068,20 +1068,30 @@ carries only what the family guarantees — the declared spine surface's
 flags and its reference runtime's behavior; a backend on another runtime
 (Bun) overrides those. The flags that describe a backend's own mounts
 (`MountFlag`) have no default, and neither does `testing_backdoors`:
-`capabilities` is required and the family defaults omit them, so a config
-states each one, and one left out fails typecheck by name instead of silently
-skipping its suites:
+`capabilities` (a `ConsumerCapabilities`) is required and the family defaults
+omit them, so a config states each one, and one left out fails typecheck by
+name instead of silently skipping its suites:
 
 ```ts
 capabilities: {
   ...rust_default_capabilities,
   ws: true, sse: true, ready: true, peer_request: true,
-  cell_crud: false, cell_relations: false, cell_gated_create: false,
+  cell_crud: false, cell_relations: false,
   fact_serving: false, fact_serving_admin_hash: false,
-  ws_account_actions: false, ws_role_gated: false, rooms: false, presence: false,
+  ws_account_actions: false, ws_role_gated: false,
   testing_backdoors: ['_testing_reset', '_testing_drain_effects', '_testing_db_invariants'],
 }
 ```
+
+The reference policies (`REFERENCE_POLICY_CAPABILITIES`: `cell_gated_create`,
+`rooms`, `presence`) are no backend's to declare: each names a test
+authorizer only fuz_app's reference spines mount, which the reference suites
+drive and no request can tell from your own authorizer over the same verbs.
+`ConsumerCapabilities` has no such flag, so stating one fails typecheck; the
+config builders set each `false`, and the spine declares their skips
+(`REFERENCE_POLICY_SKIP_REASONS`), so `expected_capability_skips` names none
+of them either — naming one throws. A backend mounting rooms or presence over
+its own authorizer tests them with its own suites.
 
 State each truthfully: the capability-mount suite
 (`describe_capability_mounts_cross_tests`, run by the one call and never
@@ -1093,27 +1103,21 @@ catch-all route under `/api`, or an RPC dispatcher answering unknown methods,
 fails the suite's unmounted controls, with no exclusion.
 
 `testing_backdoors` lists the `_testing_*` backdoors your test binary mounts,
-from `TESTING_BACKDOOR_METHODS` (`spine_surface_constants.ts`) — your own seams
-stay off it. The testing-backdoor suite holds the list to the backend: each
+from `CONSUMER_TESTING_BACKDOOR_METHODS` (`spine_surface_constants.ts`) — your
+own seams stay off it, and so do the reference spines' own
+(`REFERENCE_TESTING_BACKDOOR_METHODS`: the room, presence, and gate
+backdoors, which drive the reference policies' test authorizers). The testing-backdoor suite holds the list to the backend: each
 known backdoor it leaves out must answer `method_not_found`, and each it names
 gets the refused-credential rows. The one call requires `_testing_reset` and
 `_testing_drain_effects`; `_testing_db_invariants` unless
 `setup: {exclude_db_invariants: {all: '…'}}` turns the invariant check off;
-`_testing_put_fact` with `fact_serving`; `ROOM_TESTING_BACKDOOR_METHODS`
-(`_testing_room_evict`) with `rooms`; `PRESENCE_TESTING_BACKDOOR_METHODS`
-(`_testing_presence_evict`, `_testing_presence_withdraw`,
-`_testing_presence_publish`) with `presence`; and
-`TESTING_GATE_BACKDOOR_METHODS` (`_testing_gate`) with either. The gate
-backdoor drives the one gate the room and presence test authorizers park a
-`gate:<name>:<rest>` key on (`testing_gate.ts`), so a backend declaring
-`rooms` or `presence` mounts those authorizers over one gate. A suite needing another backdoor
-(`credential_conformance`, `credential_deadline`, `origin_conformance`,
-`ws_outbound_overflow`) skips itself on a backend not declaring it, naming the
-backdoor. A config that declares the whole `TESTING_BACKDOOR_METHODS` list
-declares every one, so its binary must mount each; one without rooms filters
-`ROOM_TESTING_BACKDOOR_METHODS` out of it, one without presence
-`PRESENCE_TESTING_BACKDOOR_METHODS`, and one with neither
-`TESTING_GATE_BACKDOOR_METHODS` too.
+and `_testing_put_fact` with `fact_serving` (the reference spines also mount
+the room, presence, and gate backdoors their test authorizers need). A suite
+needing another backdoor (`credential_conformance`, `credential_deadline`,
+`origin_conformance`, `ws_outbound_overflow`) skips itself on a backend not
+declaring it, naming the backdoor. A config that declares the whole
+`CONSUMER_TESTING_BACKDOOR_METHODS` list declares every one, so its binary
+must mount each.
 
 ### Lifecycle — `BackendConfig` + `spawn_backend`
 
@@ -1271,9 +1275,9 @@ describe_spine_cross_suites(handle, {
 		actor_search: 'no actor_search resolver mounted'
 	},
 	// required: each capability flag this backend lacks, with its reason
+	// (never a reference policy: the spine declares those)
 	expected_capability_skips: {
-		rooms: 'no room verbs mounted',
-		presence: 'no presence verbs mounted'
+		sse: 'no audit stream mounted'
 	},
 	// required: `{}` declares this backend owes no other gated skip
 	expected_skips: {},
@@ -1353,8 +1357,9 @@ options, each with its rules in its TSDoc there:
 - `expected_capability_skips` (required) — each capability flag the backend
   lacks, once, with its reason; `{}` for none. It covers every case gated on
   the flag, and a case lacking several flags only when each is declared. A
-  declared flag your config holds `true` throws at collection, and one no
-  skip lacks fails as stale. Write it out per backend — derived from the
+  declared flag your config holds `true` throws at collection, as does a
+  reference policy (the spine declares those skips), and one no skip lacks
+  fails as stale. Write it out per backend — derived from the
   capabilities, it would declare a mistaken flag's skips for it:
 
   ```ts

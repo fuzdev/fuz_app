@@ -387,13 +387,22 @@ describe('describe_spine_cross_suites option validation', () => {
 
 	test('a declared capability flag needs a reason, and must be false in the config', () => {
 		const with_flags = {
-			config: { capabilities: { testing_backdoors: [], ws: true, rooms: false }, env: {} }
+			config: {
+				capabilities: { testing_backdoors: [], ws: true, ready: false, rooms: false },
+				env: {}
+			}
 		} as unknown as ReconstructedBootstrappedBackendHandle;
 		const call_with = (options: Partial<SpineCrossSuitesOptions>) => () =>
 			describe_spine_cross_suites(with_flags, { ...base, ...options });
 		assert.throws(
-			call_with({ expected_capability_skips: { rooms: ' ' } }),
-			/^describe_spine_cross_suites: expected_capability_skips: 'rooms' needs a reason$/
+			call_with({ expected_capability_skips: { ready: ' ' } }),
+			/^describe_spine_cross_suites: expected_capability_skips: 'ready' needs a reason$/
+		);
+		assert.throws(
+			call_with({
+				expected_capability_skips: { rooms: 'not the test authorizer' } as never
+			}),
+			/^describe_spine_cross_suites: expected_capability_skips: 'rooms' is a reference policy: the spine declares its skip/
 		);
 		assert.throws(
 			call_with({ expected_capability_skips: { ws: 'no sockets' } }),

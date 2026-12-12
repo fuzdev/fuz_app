@@ -115,7 +115,7 @@ export const describe_ws_connection_cap_cross_tests = (
 		message: string
 	): Promise<void> => {
 		const results = await Promise.all(
-			clients.map((client) => client.request(id, heartbeat_action_spec.method, {}))
+			clients.map((client) => client.request(heartbeat_action_spec.method, {}, { id }))
 		);
 		assert.deepStrictEqual(
 			results,

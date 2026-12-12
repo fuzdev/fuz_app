@@ -371,6 +371,23 @@ export const presence_hold_lost_action_spec = {
 	description: "The server ended a presence hold — to the hold's own connection."
 } satisfies RemoteNotificationActionSpec;
 
+/**
+ * The presence notifications' methods, as a tuple, so
+ * `PresenceNotificationMethod` is their union: what
+ * `to_presence_notification_handlers` (`actions/presence_rpc.ts`) keys its map
+ * by. In `presence_notification_action_specs`' order, which a test holds it
+ * to.
+ */
+export const PRESENCE_NOTIFICATION_METHODS = [
+	'presence_joined',
+	'presence_left',
+	'presence_watch_ended',
+	'presence_hold_lost'
+] as const;
+
+/** One of `PRESENCE_NOTIFICATION_METHODS`. */
+export type PresenceNotificationMethod = (typeof PRESENCE_NOTIFICATION_METHODS)[number];
+
 /** The presence notifications. */
 export const presence_notification_action_specs: ReadonlyArray<RemoteNotificationActionSpec> = [
 	presence_joined_action_spec,

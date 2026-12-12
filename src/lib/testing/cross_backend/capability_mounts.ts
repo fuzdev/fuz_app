@@ -128,11 +128,11 @@ export const UNPROBED_CAPABILITIES: Readonly<Record<UnprobedCapability, string>>
 	peer_request:
 		'the server→client request direction (`peer/ping`, a protocol action), which no request a client sends can observe; the peer suite drives it',
 	cell_gated_create:
-		'names a test policy over the cell verbs, not a mount — a backend mounting the verbs over its own policy states `false`; `cell_crud` probes the verbs',
+		'a reference policy (the test cell contribution authorizer), not a mount: no consumer declares it, and no request tells it from a policy of their own; `cell_crud` probes the verbs',
 	rooms:
-		'names a test policy (the test room authorizer) over the room verbs, not a mount — a backend mounting rooms over its own authorizer states `false`',
+		'a reference policy (the test room authorizer), not a mount: no consumer declares it, and no request tells it from an authorizer of their own',
 	presence:
-		'names a test policy (the test presence authorizer) over the presence verbs, not a mount — a backend mounting presence over its own authorizer states `false`',
+		'a reference policy (the test presence authorizer), not a mount: no consumer declares it, and no request tells it from an authorizer of their own',
 	ws_handshake_pipelining: "a trait of the backend's HTTP runtime, not a mount",
 	ws_refusal_body: "a trait of the backend's HTTP runtime, not a mount",
 	ws_upgrade_runtime_refusals:

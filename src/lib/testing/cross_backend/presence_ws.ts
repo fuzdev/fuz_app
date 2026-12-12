@@ -82,7 +82,8 @@ import {
 	is_response_for,
 	type JsonrpcErrorResponseFrame,
 	type JsonrpcNotificationFrame,
-	type WsClient
+	type WsClient,
+	type WsClientRequestParams
 } from '../transports/ws_client.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
@@ -155,8 +156,12 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 		open_session_ws(options, account, { admitted: true, default_timeout_ms: WAIT_MS });
 
 	/** A request's result, failing on an error. */
-	const call = <R = unknown>(ws: WsClient, method: string, params: unknown): Promise<R> =>
-		ws.request<R>(`presence_${++next_id}`, method, params, WAIT_MS);
+	const call = <R = unknown>(
+		ws: WsClient,
+		method: string,
+		params: WsClientRequestParams
+	): Promise<R> =>
+		ws.request<R>(method, params, { id: `presence_${++next_id}`, timeout_ms: WAIT_MS });
 
 	/** A verb's params, with `acting` when the caller's account holds several actors. */
 	const params_of = (set_ids: Array<string>, acting?: string): Record<string, unknown> =>

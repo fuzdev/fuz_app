@@ -170,7 +170,10 @@ export const describe_ws_role_gated_cross_tests = (options: WsRoleGatedCrossTest
 
 					// the account's ungated socket on the same backend stays open
 					assert.strictEqual(ungated.close_code, null);
-					assert.deepStrictEqual(await ungated.request(2, heartbeat_action_spec.method, {}), {});
+					assert.deepStrictEqual(
+						await ungated.request(heartbeat_action_spec.method, {}, { id: 2 }),
+						{}
+					);
 
 					// and the gate refuses the account a new gated socket
 					await assert_ws_upgrade_refused(
@@ -216,7 +219,10 @@ export const describe_ws_role_gated_cross_tests = (options: WsRoleGatedCrossTest
 					await gated.wait_for_close(STAYS_OPEN_MS),
 					`closed with ${gated.close_code} on a scoped revoke`
 				);
-				assert.deepStrictEqual(await gated.request(2, heartbeat_action_spec.method, {}), {});
+				assert.deepStrictEqual(
+					await gated.request(heartbeat_action_spec.method, {}, { id: 2 }),
+					{}
+				);
 			} finally {
 				await gated.close();
 			}

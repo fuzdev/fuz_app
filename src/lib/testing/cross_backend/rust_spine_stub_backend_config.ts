@@ -32,12 +32,16 @@ import '../assert_dev_env.ts';
 import { fileURLToPath } from 'node:url';
 
 import type { BackendConfig } from './backend_config.ts';
-import type { BackendCapabilities } from './capabilities.ts';
+import {
+	to_reference_spine_capabilities,
+	type BackendCapabilities,
+	type ConsumerCapabilities
+} from './capabilities.ts';
 import { default_test_backend_paths } from './build_test_backend_paths.ts';
 import {
 	LOGIN_RATE_LIMIT_ENABLED_ENV,
 	SPINE_EXPECTED_SCHEMA_URL,
-	TESTING_BACKDOOR_METHODS
+	CONSUMER_TESTING_BACKDOOR_METHODS
 } from './spine_surface_constants.ts';
 import {
 	action_rate_limit_env,
@@ -58,26 +62,23 @@ export const RUST_SPINE_STUB_BIN_ENV = 'FUZ_TESTING_RUST_SPINE_STUB_BIN';
 export const RUST_SPINE_STUB_EXPECTED_SCHEMA_PATH_ENV = 'FUZ_RUST_SPINE_STUB_EXPECTED_SCHEMA_PATH';
 
 /**
- * Capabilities for the Rust `testing_spine_stub` — `rust_default_capabilities`
- * with every `MountFlag` stated, all `true`: `ws` (it mounts `/api/ws`), `peer_request` (its registry carries
- * `peer/ping` on both transports), `cell_crud` + `cell_relations` (it mounts the
- * full cell surface over the `fuz_cell` namespace), `fact_serving` (the
- * cell-gated serve route, the `fuz_facts` namespace and `_testing_put_fact`),
- * `fact_serving_admin_hash` (the admin bare-hash route), `sse` (the stub serves `GET /api/admin/audit/stream` over the spine
+ * What the Rust `testing_spine_stub` declares as any backend would —
+ * `rust_default_capabilities` with every `MountFlag` stated, all `true`: `ws`
+ * (it mounts `/api/ws`), `peer_request` (its registry carries `peer/ping` on
+ * both transports), `cell_crud` + `cell_relations` (it mounts the full cell
+ * surface over the `fuz_cell` namespace), `fact_serving` (the cell-gated
+ * serve route, the `fuz_facts` namespace and `_testing_put_fact`),
+ * `fact_serving_admin_hash` (the admin bare-hash route), `sse` (the stub
+ * serves `GET /api/admin/audit/stream` over the spine
  * `fuz_realtime::SseRegistry` + audit listener), `ready` (it live-mounts
  * `/ready` over the env-supplied fixture path), `ws_account_actions` (it
- * serves one action registry on `/api/rpc` and `/api/ws`), `cell_gated_create`
- * (it mounts the `TestCellGatedCreateAuthorize` policy on its cell layer), and
- * `ws_role_gated` (it mounts the role-gated WS endpoint at
- * `SPINE_ROLE_GATED_WS_PATH`, sharing its connection registry), and `rooms`
- * (its registry carries the WS-only room verbs with `TestRoomAuthorize`), and
- * every
- * `TESTING_BACKDOOR_METHODS` entry as `testing_backdoors` (it mounts them all,
- * on one registry for both transports). Named
- * (not inline) so every spine preset is greppable, mirroring
- * `ts_spine_capabilities`.
+ * serves one action registry on `/api/rpc` and `/api/ws`), `ws_role_gated`
+ * (it mounts the role-gated WS endpoint at `SPINE_ROLE_GATED_WS_PATH`,
+ * sharing its connection registry), and every
+ * `CONSUMER_TESTING_BACKDOOR_METHODS` entry as `testing_backdoors` (it mounts
+ * them all, on one registry for both transports).
  */
-const rust_spine_stub_capabilities: BackendCapabilities = Object.freeze({
+const rust_spine_stub_declared_capabilities: ConsumerCapabilities = Object.freeze({
 	...rust_default_capabilities,
 	ws: true,
 	peer_request: true,
@@ -88,12 +89,23 @@ const rust_spine_stub_capabilities: BackendCapabilities = Object.freeze({
 	fact_serving_admin_hash: true,
 	ready: true,
 	ws_account_actions: true,
-	cell_gated_create: true,
 	ws_role_gated: true,
-	rooms: true,
-	presence: true,
-	testing_backdoors: TESTING_BACKDOOR_METHODS
+	testing_backdoors: CONSUMER_TESTING_BACKDOOR_METHODS
 });
+
+/**
+ * Capabilities for the Rust `testing_spine_stub` — its declared ones with
+ * every reference policy `true` (`to_reference_spine_capabilities`):
+ * `cell_gated_create` (it mounts the `TestCellGatedCreateAuthorize` policy on
+ * its cell layer), `rooms` and `presence` (its registry carries the WS-only
+ * room and presence verbs with `TestRoomAuthorize` and
+ * `TestPresenceAuthorize`), and the reference-spine backdoors beside them.
+ * Named (not inline) so every spine preset is greppable, mirroring
+ * `ts_spine_capabilities`.
+ */
+const rust_spine_stub_capabilities: BackendCapabilities = to_reference_spine_capabilities(
+	rust_spine_stub_declared_capabilities
+);
 
 /** Default listening port — slots beside zzz's 1175/1176; matches the binary's `DEFAULT_PORT`. */
 export const RUST_SPINE_STUB_DEFAULT_PORT = 1177;
@@ -219,7 +231,7 @@ export const rust_spine_stub_backend_config = (
 		);
 	}
 	const paths = default_test_backend_paths(name);
-	return make_default_rust_backend_config({
+	const config = make_default_rust_backend_config({
 		name,
 		port,
 		// `--port` is the binary's authoritative port input; the
@@ -227,7 +239,7 @@ export const rust_spine_stub_backend_config = (
 		// is the lower-precedence fallback — both carry the same value.
 		start_command: [binary_path, '--port', String(port)],
 		database_url,
-		capabilities: rust_spine_stub_capabilities,
+		capabilities: rust_spine_stub_declared_capabilities,
 		port_env_var: 'FUZ_RUST_SPINE_STUB_PORT',
 		rust_log: 'info,testing_spine_stub=info',
 		paths,
@@ -251,4 +263,5 @@ export const rust_spine_stub_backend_config = (
 			...timing_env(options)
 		}
 	});
+	return { ...config, capabilities: rust_spine_stub_capabilities };
 };

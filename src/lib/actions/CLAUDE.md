@@ -34,8 +34,9 @@ same-named `Infer` type export. New schemas keep the pair invariant.
 - `register_action_ws.ts` — the WS upgrade route; `ws_socket_session.ts` — one upgraded socket's events
 - `connection_registry.ts` — `ConnectionRegistry`; `ws_outbound_writer.ts` — one connection's outbound queue; `peer_request.ts` — server→client request correlation
 - `connection_closer.ts` — `ConnectionCloser`, `RealtimeCloser`, the revocation guard; `notification_sender.ts` — `NotificationSender`
-- `room_registry.ts`, `room_action_specs.ts`, `room_actions.ts`, `room_ice.ts`, `room_client.svelte.ts` — rooms
-- `presence_registry.ts`, `presence_action_specs.ts`, `presence_actions.ts` — presence sets
+- `room_registry.ts`, `room_action_specs.ts`, `room_actions.ts`, `room_ice.ts`, `room_rpc.ts`, `room_client.svelte.ts` — rooms
+- `presence_registry.ts`, `presence_action_specs.ts`, `presence_actions.ts`, `presence_rpc.ts` — presence sets
+- `ws_request_rpc.ts` — what the room and presence RPC wrappers share: `WsRequestSocket`, `WsRpcResult`, `create_ws_rpc_call`, the notification handler map (no Svelte)
 - `realtime_scope.ts` — what the room and presence registries share about authority: `RealtimeScope`, `EvictReason`, `MAX_POISONED_SCOPES`
 - `admit_action_spec.ts` — `to_admit_action_spec` and `AdmitActionSpecsOptions`, the credential gate of the room and presence verbs that admit (a cookie session only unless widened)
 - `hub_flight.ts`, `hub_target.ts`, `hub_waiter.ts`, `hub_watchers.ts`, `hub_batch.ts`, `hub_key.ts`, `hub_fanout.ts`, `hub_flow.ts` — the internal building blocks the room and presence registries and their verbs compose (work in flight, eviction targets, the disconnect waiter, watchers, a batch's bound and its admissible entries, the key's bounds, the fan-out, the verbs' shared flow); each export is `@internal`, not stable API
@@ -667,13 +668,17 @@ holds the detail; the shape:
 - **`RoomClient`** (`actions/room_client.svelte.ts`) — the frontend side, one
   per socket and actor, with a reactive `RoomState` per room. Verbs record a
   want, and one runner per room sends the requests that close the gap, one at
-  a time, straight over the socket (`create_room_rpc`), never through the RPC
-  client's transports, whose HTTP fallback mounts no room verb. It follows the
+  a time, straight over the socket (`create_room_rpc`, `actions/room_rpc.ts`,
+  over a `WsRequestSocket`), never through the RPC client's transports, whose
+  HTTP fallback mounts no room verb. It follows the
   socket's connection, rejoins a seat lost to a reconnect (and no other: a
   seat the server ended stays ended; listeners hear a
   rejoin as `seated` with `rejoined`, and one refused as `rejoin_refused`),
   replays buffered events past each answer's `seq`, and hears notifications
-  through the RPC client's `'receive'` handlers. A refusal is kept by kind: a
+  through the RPC client's `'receive'` handlers
+  (`to_room_notification_handlers`, one per `RoomNotificationMethod`, so a
+  consumer's generated `FrontendActionHandlers` takes them as a spread and
+  misses none). A refusal is kept by kind: a
   join's, a rejoin's, or a state set's in `RoomState.join_error`, a watch's in
   `watch_error`, each cleared only by its own kind. `RtcMesh` (`rtc/`) follows
   a room through its listener.
@@ -725,6 +730,14 @@ one wire, held to it by the `presence_ws` cross suite.
   per-account rate-limit class, charged once per request. Evictions and withdrawals the consumer queues with
   `queue_presence_evict` and `queue_presence_withdraw`, revocations like the
   room ones.
+- **The client side** (`actions/presence_rpc.ts`, no Svelte) —
+  `create_presence_rpc` sends the four verbs straight over a
+  `WsRequestSocket`, as `create_room_rpc` does the room ones (one shared
+  call, `create_ws_rpc_call`: never queued, never over HTTP, each answer
+  parsed forward-compatibly, a refusal answered as a `WsRpcResult`), with the
+  `connection` identity a client follows;
+  `to_presence_notification_handlers` is the notifications' handler map, one
+  per `PresenceNotificationMethod`.
 
 ## Protocol actions (`actions/protocol.ts`)
 

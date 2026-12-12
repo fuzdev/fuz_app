@@ -53,9 +53,10 @@ import '../assert_dev_env.ts';
  * winning, so a parked join admitted after a newer one moves the newer seat;
  * a socket closing while its join is parked seating no one.
  *
- * `RoomClient` over a real socket (`create_room_rpc` over the harness client,
- * notifications delivered through `receive` in arrival order, ahead of the
- * answer that follows them, and `sync_connection` called by hand): a seat lost
+ * `RoomClient` over a real socket (`create_room_rpc` over a `SocketTab`,
+ * `socket_tab.ts`: notifications delivered through `receive` in arrival
+ * order, ahead of the answer that follows them, and `sync_connection` called
+ * by hand): a seat lost
  * to a disconnect rejoined on the next connection under a new id, heard
  * `seated` with `rejoined`, the room hearing the old seat leave and the new one
  * join; a rejoin refused as moved giving the seat up (`rejoin_refused`,
@@ -79,12 +80,8 @@ import '../assert_dev_env.ts';
 
 import { assert, describe } from 'vitest';
 
-import {
-	RoomClient,
-	create_room_rpc,
-	type RoomListener,
-	type RoomRpcSocket
-} from '../../actions/room_client.svelte.ts';
+import { RoomClient, type RoomListener } from '../../actions/room_client.svelte.ts';
+import { create_room_rpc } from '../../actions/room_rpc.ts';
 import {
 	DEFAULT_ROOM_MAX_PAYLOAD_BYTES,
 	DEFAULT_ROOM_MAX_STATE_BYTES,
@@ -105,7 +102,7 @@ import {
 import { TurnSecret, turn_credential } from '../../actions/room_ice.ts';
 import { ROLE_ADMIN } from '../../auth/role_schema.ts';
 import { ERROR_CREDENTIAL_TYPE_REQUIRED } from '../../http/error_schemas.ts';
-import { JSONRPC_ERROR_CODES, ThrownJsonrpcError } from '../../http/jsonrpc_errors.ts';
+import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
 import { create_admitted_ws_transport } from '../transports/ws_transport.ts';
 import { rpc_call, rpc_call_non_browser } from '../rpc_helpers.ts';
 import {
@@ -113,7 +110,8 @@ import {
 	is_response_for,
 	type JsonrpcErrorResponseFrame,
 	type JsonrpcNotificationFrame,
-	type WsClient
+	type WsClient,
+	type WsClientRequestParams
 } from '../transports/ws_client.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import { create_active_role_grant } from './role_grant_cross_helpers.ts';
@@ -126,6 +124,7 @@ import {
 	TEST_ROOM_ICE_TTL_SECONDS,
 	TEST_ROOM_ICE_TURN_URLS
 } from './test_room_ice.ts';
+import { SocketTab } from './socket_tab.ts';
 import { open_session_ws, type WsEndpointTarget, type WsSessionAccount } from './ws_endpoint.ts';
 
 /** Bound on every wait a broken case could otherwise turn into a hang. */
@@ -206,8 +205,11 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 		open_session_ws(options, account, { admitted: true, default_timeout_ms: WAIT_MS });
 
 	/** A request's result, failing on an error. */
-	const call = <R = unknown>(ws: WsClient, method: string, params: unknown): Promise<R> =>
-		ws.request<R>(`room_${++next_id}`, method, params, WAIT_MS);
+	const call = <R = unknown>(
+		ws: WsClient,
+		method: string,
+		params: WsClientRequestParams
+	): Promise<R> => ws.request<R>(method, params, { id: `room_${++next_id}`, timeout_ms: WAIT_MS });
 
 	/** A request's error, failing on a result. */
 	const refused = async (ws: WsClient, method: string, params: unknown): Promise<RoomRefusal> => {
@@ -1667,102 +1669,31 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 	});
 
 	/**
-	 * A `RoomClient` over the harness's sockets, through `create_room_rpc`: the
-	 * socket it sends on is swapped by hand (`socket`, `connect`), `pump`
-	 * delivers the notifications the socket has received, in order, to the
-	 * client's `receive`, and an answer delivers every notification ahead of
-	 * it first, as a browser socket's frames arrive. Nothing follows the
-	 * connection on its own (`$effect.root` is a no-op off the browser), so
-	 * `connect` and `drop` call `sync_connection` by hand.
+	 * A `RoomClient` over a `SocketTab`, through `create_room_rpc`: the tab's
+	 * socket is swapped by hand, and its notifications reach the client in the
+	 * order a browser socket's frames arrive (`testing/cross_backend/socket_tab.ts`).
 	 */
-	class SocketRooms {
-		socket: WsClient | null = null;
+	interface RoomTab {
+		readonly tab: SocketTab;
 		readonly client: RoomClient;
-		#cursor = 0;
-
-		constructor() {
-			this.client = new RoomClient(create_room_rpc(to_room_rpc_socket(this)));
-		}
-
-		/** Deliver every notification the current socket has received. */
-		pump(): void {
-			const socket = this.socket;
-			if (socket) this.#deliver(socket, socket.messages.length);
-		}
-
-		/** Send on `socket` from now on, and let the client see the new connection. */
-		connect(socket: WsClient): void {
-			this.socket = socket;
-			this.#cursor = 0;
-			this.client.sync_connection();
-		}
-
-		/** Deliver what the socket heard, close it, and let the client see it gone. */
-		async drop(): Promise<void> {
-			this.pump();
-			await this.socket?.close();
-			this.client.sync_connection();
-		}
-
-		#deliver(socket: WsClient, end: number): void {
-			const messages = socket.messages;
-			while (this.#cursor < end) {
-				const frame = messages[this.#cursor++] as {
-					method?: unknown;
-					id?: unknown;
-					params?: unknown;
-				};
-				if (typeof frame.method === 'string' && frame.id === undefined) {
-					this.client.receive(frame.method, frame.params);
-				}
-			}
-		}
-
-		/**
-		 * Send a room verb on the current socket and read its answer, delivering
-		 * the notifications ahead of it first; a refusal throws as the browser
-		 * socket's `request` does.
-		 */
-		async request(method: string, params: unknown): Promise<unknown> {
-			const socket = this.socket;
-			if (socket === null || socket.close_code !== null) {
-				throw new ThrownJsonrpcError(JSONRPC_ERROR_CODES.service_unavailable, 'the socket is down');
-			}
-			const id = `room_client_${++next_id}`;
-			await socket.send({ jsonrpc: '2.0', id, method, params });
-			const is_answer = is_response_for(id);
-			await Promise.race([socket.wait_for(is_answer, WAIT_MS), socket.wait_for_close(WAIT_MS)]);
-			const index = socket.messages.findIndex(is_answer);
-			if (index === -1) {
-				throw new ThrownJsonrpcError(JSONRPC_ERROR_CODES.service_unavailable, 'the socket closed');
-			}
-			if (socket === this.socket) this.#deliver(socket, index + 1);
-			const frame = socket.messages[index] as { result?: unknown; error?: RoomRefusal };
-			if (frame.error) {
-				throw new ThrownJsonrpcError(
-					frame.error.code as never,
-					frame.error.message,
-					frame.error.data
-				);
-			}
-			return frame.result;
-		}
 	}
 
-	/** The socket `create_room_rpc` reads: `rooms`' current one, open or not. */
-	const to_room_rpc_socket = (rooms: SocketRooms): RoomRpcSocket => ({
-		get connected() {
-			return rooms.socket !== null && rooms.socket.close_code === null;
-		},
-		get ws() {
-			return rooms.socket;
-		},
-		request: (method, params) => rooms.request(method, params)
-	});
+	const create_room_tab = (): RoomTab => {
+		// the sink reads `client` only once the tab connects, after it is built
+		const tab = new SocketTab(
+			{
+				receive: (method, params) => client.receive(method, params),
+				sync_connection: () => client.sync_connection()
+			},
+			{ wait_ms: WAIT_MS, id_prefix: 'room_client' }
+		);
+		const client = new RoomClient(create_room_rpc(tab));
+		return { tab, client };
+	};
 
 	/** Every event a room's listener heard, by name, in order. */
 	const listen = (
-		rooms: SocketRooms,
+		rooms: RoomTab,
 		room_id: string
 	): Array<[name: keyof RoomListener, ...args: Array<unknown>]> => {
 		const heard_events: Array<[name: keyof RoomListener, ...args: Array<unknown>]> = [];
@@ -1776,17 +1707,6 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 		return heard_events;
 	};
 
-	/** Wait until `done` holds, pumping the client's socket, failing after `WAIT_MS`. */
-	const until = async (rooms: SocketRooms, done: () => boolean, what: string): Promise<void> => {
-		const end = Date.now() + WAIT_MS;
-		for (;;) {
-			rooms.pump();
-			if (done()) return;
-			if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
-			await new Promise((resolve) => setTimeout(resolve, 10));
-		}
-	};
-
 	describe('RoomClient over the socket (cross-process)', () => {
 		test_if(
 			enabled,
@@ -1795,14 +1715,14 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 				const fixture = await setup_test();
 				const account = await fixture.create_account();
 				const peer = await open(await fixture.create_account());
-				const rooms = new SocketRooms();
+				const rooms = create_room_tab();
 				const clients = [peer];
 				try {
 					const room_id = room('open:');
 					const peer_id = (await join(peer, { room_id })).member_id;
 					const s1 = await open(account);
 					clients.push(s1);
-					rooms.connect(s1);
+					rooms.tab.connect(s1);
 					const heard_events = listen(rooms, room_id);
 					const state = rooms.client.room(room_id);
 					const joined = await state.join();
@@ -1813,7 +1733,7 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 						[peer_id, m1]
 					);
 
-					await rooms.drop();
+					await rooms.tab.drop();
 					assert.strictEqual(state.seat_status, 'rejoining');
 					assert.strictEqual(state.rejoin_of, m1);
 					// the server released the seat with its socket
@@ -1821,8 +1741,8 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 
 					const s2 = await open(account);
 					clients.push(s2);
-					rooms.connect(s2);
-					await until(rooms, () => state.seat !== null, 'the rejoin');
+					rooms.tab.connect(s2);
+					await rooms.tab.until(() => state.seat !== null, 'the rejoin');
 					const m2 = state.seat!.member_id;
 					assert.notStrictEqual(m2, m1, 'a rejoin seats a fresh id');
 					assert.strictEqual(state.seat_status, 'joined');
@@ -1858,26 +1778,26 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 				const account = await fixture.create_account();
 				const s1 = await open(account);
 				const elsewhere = await open(account);
-				const rooms = new SocketRooms();
+				const rooms = create_room_tab();
 				const clients = [s1, elsewhere];
 				try {
 					const room_id = room('open:');
 					const other_room = room('open:');
-					rooms.connect(s1);
+					rooms.tab.connect(s1);
 					const heard_events = listen(rooms, room_id);
 					const state = rooms.client.room(room_id);
 					const joined = await state.join();
 					assert.ok(joined.ok, JSON.stringify(joined));
 					const m1 = joined.value.member_id;
 
-					await rooms.drop();
+					await rooms.tab.drop();
 					// while the client is down, its actor sits elsewhere
 					const m2 = (await join(elsewhere, { room_id: other_room })).member_id;
 
 					const s2 = await open(account);
 					clients.push(s2);
-					rooms.connect(s2);
-					await until(rooms, () => state.seat_status === 'idle', 'the refused rejoin');
+					rooms.tab.connect(s2);
+					await rooms.tab.until(() => state.seat_status === 'idle', 'the refused rejoin');
 					assert.strictEqual(state.seat, null);
 					assert.strictEqual(state.rejoin_of, null);
 					assert.strictEqual(state.join_error?.code, JSONRPC_ERROR_CODES.conflict);
@@ -1909,14 +1829,14 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 				const account = await fixture.create_account();
 				const s1 = await open(account);
 				const s2 = await open(account);
-				const rooms = new SocketRooms();
-				const others = new SocketRooms();
+				const rooms = create_room_tab();
+				const others = create_room_tab();
 				const clients = [s1, s2];
 				try {
 					const { gate, room_id } = gated_room('open:');
 					const other_room = room('open:');
-					rooms.connect(s1);
-					others.connect(s2);
+					rooms.tab.connect(s1);
+					others.tab.connect(s2);
 					const heard_events = listen(rooms, room_id);
 					const other_events = listen(others, other_room);
 					const state = rooms.client.room(room_id);
@@ -1930,14 +1850,14 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 					const joined = await joining;
 					assert.ok(joined.ok, JSON.stringify(joined));
 					const m1 = joined.value.member_id;
-					await until(others, () => other_state.seat === null, 'the newer seat moved');
+					await others.tab.until(() => other_state.seat === null, 'the newer seat moved');
 					assert.deepStrictEqual(other_state.ended, { reason: 'moved', moved_to: room_id });
 					assert.deepStrictEqual(other_events, [
 						['seated', m2, { rejoined: false }],
 						['unseated', m2, 'moved']
 					]);
 					await flush([s1]);
-					rooms.pump();
+					rooms.tab.pump();
 					assert.strictEqual(state.seat?.member_id, m1);
 					assert.deepStrictEqual(heard_events, [['seated', m1, { rejoined: false }]]);
 				} finally {
