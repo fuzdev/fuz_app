@@ -3,7 +3,7 @@
  * never wait, inside the calling registry's one step. A recipient that cannot
  * take a frame is closed for the overflow by the connection registry. One of
  * the building blocks a registry over the WebSocket connection registry
- * composes (`RoomRegistry`, `actions/room_registry.ts`); the twin of the Rust
+ * composes (`RoomRegistry`, `PresenceRegistry`); the twin of the Rust
  * spine's crate-private `fuz_realtime` `hub::fanout`.
  *
  * @module

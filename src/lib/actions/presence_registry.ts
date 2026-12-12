@@ -106,7 +106,10 @@
  * the evicted orders its own publishes against its evictions (a lock per
  * group, say, that an eviction holds until it has run). A connection may also
  * hear a publish before its own watch's answer arrives; a published
- * notification that needs ordering carries its own.
+ * notification that needs ordering carries its own. Likewise a
+ * `presence_hold_lost` or `presence_watch_ended` may arrive before the answer
+ * that admitted the hold or watch it ends: a client applies each when it
+ * arrives and never takes a set back from a later answer.
  *
  * A consumer's method must not start with any of
  * `PRESENCE_RESERVED_METHOD_PREFIXES` — the presence registry's own
@@ -866,7 +869,7 @@ export class PresenceRegistry {
 			this.#remove(set_id, () => false, [connection_id], { kind: 'disconnected' });
 		}
 		const held: Set<PresenceSetId> = new Set();
-		for (const key of conn.holds) held.add(key.slice(0, key.indexOf(' ')));
+		for (const key of conn.holds) held.add(key.slice(0, key.lastIndexOf(' ')));
 		for (const set_id of held) {
 			this.#remove(set_id, (_, hold) => hold.connection_id === connection_id, [], {
 				kind: 'disconnected'

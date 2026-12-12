@@ -1,9 +1,10 @@
 /**
- * What an eviction names: an actor, a key (a room), a scope, or an actor
- * within one of those — and whether it names a holding (a seat, a watch) of an
+ * What an eviction names: an actor, a key (a room or a presence set), a scope,
+ * or an actor within one of those — and whether it names a holding (a seat, a
+ * hold, a watch) of an
  * actor, admitted under a scope, at a key. One of the building blocks a
  * registry over the WebSocket connection registry composes (`RoomRegistry`,
- * `actions/room_registry.ts`); the twin of the Rust spine's crate-private
+ * `PresenceRegistry`); the twin of the Rust spine's crate-private
  * `fuz_realtime` `hub::target`.
  *
  * A registry's public target converts into `EvictTarget`, so the work in

@@ -392,6 +392,12 @@ export const create_presence_actions = (
 							return result.value;
 						});
 						for (const answer of admitted) if (answer) held.add(answer.set_id);
+						// a set held before the read may have lost its hold during it (an
+						// eviction or a withdrawal, told by `presence_hold_lost`): answered
+						// only while still held, so the answer never names a set already lost
+						for (const set_id of held) {
+							if (!registry.holds(connection_id, actor_id, set_id)) held.delete(set_id);
+						}
 					} finally {
 						// a no-op once admitted; otherwise the hold leaves nothing in flight
 						for (const p of pending) p.withdraw();

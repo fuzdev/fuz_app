@@ -320,6 +320,24 @@ describe('the presence verbs around the authorizer', () => {
 		assert.deepStrictEqual(await held, { set_ids: ['ok:g2:y'] });
 	});
 
+	test('a set held before the read and lost during it is left out', async () => {
+		const { registry, batch, connect, run } = setup();
+		const a = connect();
+		const on_a = { id: a.id, signal: a.controller.signal };
+		const actor = create_uuid();
+		assert.deepStrictEqual(await run('presence_hold', ['ok:g1:x'], on_a, actor), {
+			set_ids: ['ok:g1:x']
+		});
+		batch.hold();
+		const held = run('presence_hold', ['ok:g1:x', 'ok:g2:y'], on_a, actor);
+		await settle();
+		// the set-aside `ok:g1:x` loses its hold while `ok:g2:y` is read
+		assert.strictEqual(registry.withdraw(actor, 'ok:g1:x').holds, 1);
+		batch.release();
+		assert.deepStrictEqual(await held, { set_ids: ['ok:g2:y'] });
+		assert.isFalse(registry.holds(a.id, actor, 'ok:g1:x'));
+	});
+
 	test('without a connection the verbs answer method_not_found', async () => {
 		const { run } = setup();
 		for (const method of all_presence_action_specs.map((s) => s.method)) {

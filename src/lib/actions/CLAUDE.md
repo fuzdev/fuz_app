@@ -632,8 +632,9 @@ holds the detail; the shape:
   `room_closed`), called after the consumer's authority change
   commits, queued with `queue_room_evict` (`actions/room_actions.ts`), a
   revocation (`emit_revocation`) that also runs when the commit step fails,
-  since that commit may have landed; evicting for one that didn't only sends
-  the members back to rejoin.
+  since that commit may have landed; evicting for one that didn't ends those
+  seats and watches as a landed one would, and what that means to a member
+  (rejoin, or end and say why) is the client's to decide.
 - **Who hears why** — `room_member_left` tells the room who left, never why
   (no reason, whatever the departure). Why goes only to the connection that
   lost it: `room_seat_lost` (`RoomSeatLostReason`: `moved` with `moved_to`,

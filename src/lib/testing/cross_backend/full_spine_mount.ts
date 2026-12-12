@@ -278,8 +278,7 @@ const build_full_spine_actions = (
 		// the credential-deadline suite's shorten-only seam — kept out of
 		// `create_testing_actions` for the same reason
 		create_testing_shorten_credential_expiry_action(),
-		// the rooms suite's eviction, withdrawal, and publish seams, over the
-		// registry the room verbs run on
+		// the rooms suite's eviction seam, over the registry the room verbs run on
 		...create_testing_room_actions(room_registry),
 		// the presence suite's eviction, withdrawal, and publish seams, over the
 		// registry the presence verbs run on

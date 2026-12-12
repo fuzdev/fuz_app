@@ -42,7 +42,10 @@
  *
  * `room_seat_lost` ends a seat the server took: `moved` (a newer join of the
  * same actor took over, `moved_to` naming its room), or `removed`,
- * `access_ended`, or `room_closed` (an eviction). None is rejoined. Only the
+ * `access_ended`, or `room_closed` (an eviction). None is rejoined. One heard
+ * while the join that took the seat is in flight is held until its answer, and
+ * ends the seat as the answer lands; a `room_watch_ended` heard while a watch
+ * is in flight is held the same way. Only the
  * connection that lost the seat hears why; the room's other members hear
  * `room_member_left`, which says who left and never why. A socket that closes
  * loses every seat and watch with it, and the client tells them apart: a seat
@@ -466,6 +469,20 @@ export class RoomState {
 	#in_flight: 'join' | 'watch' | null = null;
 	/** Messages that reached a live watch while the join was in flight, for the seat it takes. */
 	#held_messages: Array<RoomEvent> = [];
+	/**
+	 * A seat lost while the join was in flight: the server may tell the loss
+	 * before the answer that seated it, so it's held until the answer names
+	 * the seat.
+	 */
+	#lost_in_flight: RoomSeatLostParams | null = null;
+	/**
+	 * A watch ended while the watch was in flight, held as the seat's loss is.
+	 * `room_watch_ended` names no watch, so this rests on order: an earlier
+	 * watch's end always reaches the socket before the `room_unwatch` answer the
+	 * runner waits on before watching again, so an end heard mid-watch is the
+	 * new watch's.
+	 */
+	#watch_ended_in_flight: RoomWatchEndedReason | null = null;
 	/** The wait before a rate-limited rejoin's retry, while one is pending. */
 	#retry_timer: unknown = null;
 	/** Rate-limited retries since the connection last changed, which starts every rejoin. */
@@ -657,17 +674,44 @@ export class RoomState {
 
 	#seat_lost(params: RoomSeatLostParams): void {
 		const seat = this.seat;
-		if (!seat || seat.member_id !== params.member_id) return;
+		if (!seat) {
+			// the answer seating it may still be on its way
+			if (this.#in_flight === 'join') this.#lost_in_flight = params;
+			return;
+		}
+		if (seat.member_id !== params.member_id) return;
 		this.#unwant_seat();
 		this.ended = { reason: params.reason, moved_to: params.moved_to };
 		this.#end_seat(seat, params.reason);
 	}
 
 	#watch_ended(params: RoomWatchEndedParams): void {
-		if (!this.watching) return;
+		if (!this.watching) {
+			// the answer admitting it may still be on its way
+			if (this.#in_flight === 'watch') this.#watch_ended_in_flight = params.reason;
+			return;
+		}
+		this.#end_watch(params.reason);
+	}
+
+	/** The seat's loss heard while its join was in flight, cleared as it's taken. */
+	#take_lost_in_flight(): RoomSeatLostParams | null {
+		const lost = this.#lost_in_flight;
+		this.#lost_in_flight = null;
+		return lost;
+	}
+
+	/** The watch's end heard while it was in flight, cleared as it's taken. */
+	#take_watch_ended_in_flight(): RoomWatchEndedReason | null {
+		const ended = this.#watch_ended_in_flight;
+		this.#watch_ended_in_flight = null;
+		return ended;
+	}
+
+	#end_watch(reason: RoomWatchEndedReason): void {
 		this.watching = false;
 		this.want_watch = false;
-		this.watch_ended = params.reason;
+		this.watch_ended = reason;
 		if (!this.seat) this.#reset_stream();
 	}
 
@@ -919,17 +963,28 @@ export class RoomState {
 		const state = this.local_state ?? undefined;
 		const rejoin_of = this.rejoin_of ?? undefined;
 		this.#in_flight = 'join';
+		this.#lost_in_flight = null;
 		let result: RoomRpcResult<RoomJoinOutput>;
 		try {
 			result = await host.rpc.room_join({ room_id, state, rejoin_of, acting: host.acting });
 		} finally {
 			this.#in_flight = null;
 		}
+		const lost = this.#take_lost_in_flight();
 		const held = this.#held_messages;
 		this.#held_messages = [];
 		if (this.#lost(connection)) {
-			// seated on a connection that has since closed: the next one rejoins it
-			if (result.ok && this.want_seat) this.rejoin_of = result.value.member_id;
+			if (result.ok && this.want_seat) {
+				if (lost?.member_id === result.value.member_id) {
+					// the server ended the seat before the connection closed: never rejoined
+					this.#unwant_seat();
+					this.ended = { reason: lost.reason, moved_to: lost.moved_to };
+					this.#resolve_join_waiters({ ok: false, error: join_superseded_error(room_id) });
+				} else {
+					// seated on a connection that has since closed: the next one rejoins it
+					this.rejoin_of = result.value.member_id;
+				}
+			}
 			if (this.#seq === null) this.#buffer = [];
 			return true;
 		}
@@ -981,11 +1036,14 @@ export class RoomState {
 		this.#replay_buffer();
 		for (const event of held) this.#apply(event);
 		this.#resolve_join_waiters({ ok: true, value: seat });
+		// told before its answer: the seat ended as soon as it was taken
+		if (lost?.member_id === seat.member_id && this.seat === seat) this.#seat_lost(lost);
 		return true;
 	}
 
 	async #send_watch(connection: object): Promise<boolean> {
 		this.#in_flight = 'watch';
+		this.#watch_ended_in_flight = null;
 		let result: RoomRpcResult<RoomOccupancy>;
 		try {
 			result = await this.#host.rpc.room_watch({
@@ -995,6 +1053,7 @@ export class RoomState {
 		} finally {
 			this.#in_flight = null;
 		}
+		const ended = this.#take_watch_ended_in_flight();
 		if (this.#lost(connection)) {
 			if (this.#seq === null) this.#buffer = [];
 			return true;
@@ -1014,6 +1073,8 @@ export class RoomState {
 		this.#apply_snapshot(result.value.seq, result.value.members);
 		this.watching = true;
 		this.#replay_buffer();
+		// told before its answer: the watch ended as soon as it was admitted
+		if (ended !== null) this.#end_watch(ended);
 		return true;
 	}
 

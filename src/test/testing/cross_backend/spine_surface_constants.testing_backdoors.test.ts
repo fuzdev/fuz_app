@@ -2,8 +2,9 @@
  * Holds `TESTING_BACKDOOR_METHODS` to the `_testing_*` actions fuz_app's spine
  * binary mounts, so a backdoor added to the binary fails until it is listed
  * (and, through the testing-backdoor suite's params record, given params),
- * and `ROOM_TESTING_BACKDOOR_METHODS` to its room entries and to what
- * `create_testing_room_actions` builds.
+ * and `ROOM_TESTING_BACKDOOR_METHODS` and `PRESENCE_TESTING_BACKDOOR_METHODS`
+ * to their entries and to what `create_testing_room_actions` and
+ * `create_testing_presence_actions` build.
  *
  * @module
  */
@@ -13,13 +14,18 @@ import { assert, test } from 'vitest';
 import { ConnectionRegistry } from '#lib/actions/connection_registry.ts';
 import {
 	create_spine_live_rpc_endpoints,
+	create_spine_presence_registry,
 	create_spine_room_registry
 } from '#lib/testing/cross_backend/full_spine_mount.ts';
 import {
+	PRESENCE_TESTING_BACKDOOR_METHODS,
 	ROOM_TESTING_BACKDOOR_METHODS,
 	TESTING_BACKDOOR_METHODS
 } from '#lib/testing/cross_backend/spine_surface_constants.ts';
-import { create_testing_room_actions } from '#lib/testing/cross_backend/testing_reset_actions.ts';
+import {
+	create_testing_presence_actions,
+	create_testing_room_actions
+} from '#lib/testing/cross_backend/testing_reset_actions.ts';
 import { TESTING_METHOD_PREFIX } from '#lib/testing/surface_invariants.ts';
 
 test("the known backdoors are exactly the spine binary's `_testing_*` actions", () => {
@@ -42,5 +48,20 @@ test('the room factory builds exactly the room backdoors, in their order', () =>
 	assert.deepStrictEqual(
 		create_testing_room_actions(registry).map((action) => action.spec.method),
 		[...ROOM_TESTING_BACKDOOR_METHODS]
+	);
+});
+
+test('the presence backdoors are exactly the known `_testing_presence_*` ones', () => {
+	assert.deepStrictEqual(
+		[...PRESENCE_TESTING_BACKDOOR_METHODS],
+		TESTING_BACKDOOR_METHODS.filter((m) => m.startsWith('_testing_presence_'))
+	);
+});
+
+test('the presence factory builds exactly the presence backdoors, in their order', () => {
+	const registry = create_spine_presence_registry(new ConnectionRegistry({ log: null }));
+	assert.deepStrictEqual(
+		create_testing_presence_actions(registry).map((action) => action.spec.method),
+		[...PRESENCE_TESTING_BACKDOOR_METHODS]
 	);
 });

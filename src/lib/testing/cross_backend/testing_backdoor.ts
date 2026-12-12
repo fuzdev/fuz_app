@@ -10,8 +10,9 @@ import '../assert_dev_env.ts';
  * introspection reads (the live schema, the `schema_version` migration tracker,
  * the database invariant rows, and the live RPC registry — the highest
  * info-leak of the set were the gate to break), a probe of the origin allowlist
- * parser, a rewrite of an account's credential expiries, and an eviction from
- * and a publish to the room registry. Their only structural fence is the
+ * parser, a rewrite of an account's credential expiries, an eviction from the
+ * room registry, and an eviction, a withdrawal, and a publish on the presence
+ * registry. Their only structural fence is the
  * **daemon-token** credential gate on each spec's `auth` axis. A test binary
  * live-mounts them on its RPC endpoint (and, on fuz_app's spine binary and the
  * Rust stub, its WS endpoint) but keeps them off the declared surface — so the

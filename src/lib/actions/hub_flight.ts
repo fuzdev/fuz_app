@@ -1,7 +1,7 @@
 /**
  * Work in flight: an admission's two phases around a consumer's authorizer.
  * One of the building blocks a registry over the WebSocket connection registry
- * composes (`RoomRegistry`, `actions/room_registry.ts`); the twin of the Rust
+ * composes (`RoomRegistry`, `PresenceRegistry`); the twin of the Rust
  * spine's crate-private `fuz_realtime` `hub::flight`.
  *
  * A reserve puts an entry in flight (`Flight.insert`) before the authorizer

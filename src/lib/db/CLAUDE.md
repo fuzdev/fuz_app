@@ -266,7 +266,8 @@ DO NOTHING`), `_put_fact_refs`, `_get_fact` / `_get_fact_meta` / `_has_fact`
   sweep locks its candidates `FOR UPDATE SKIP LOCKED`, then the holders'
   accounts `FOR KEY SHARE`, then rechecks and deletes, so it meets a cell
   write's admission lock on the fact row (the function's TSDoc). No action
-  runs it yet; visiones' Rust admin verb runs the twin.
+  runs it yet; visiones' Rust admin verb and cord's attachment sweep run the
+  twin.
 - **`fact_holder_queries.ts`** — `FACT_HOLDER_COLUMNS`, `query_put_fact_holder`
   (idempotent upsert — a repeat put refreshes the row's `created_at` to the
   most recent put), and the possession reads `query_fact_holder_table_exists` /

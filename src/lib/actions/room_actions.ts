@@ -36,8 +36,10 @@
  *   a revocation (`emit_revocation`): it runs on a commit, and also when the
  *   commit step fails, since that commit may have landed the change, and a
  *   seat or watch it should have ended would hear the room until its socket
- *   closed. Evicting for a change that didn't land only sends its members back
- *   to rejoin, and the authorizer reads afresh. Only the evicted connection
+ *   closed. Evicting for a change that didn't land ends those seats and
+ *   watches as a landed one would; what an eviction means to a member (rejoin,
+ *   or end and say why) is the client's to decide, and a rejoin meets the
+ *   authorizer reading afresh. Only the evicted connection
  *   hears why (`room_seat_lost`, `room_watch_ended`); the room hears only
  *   that a member left.
  * - **Rate limits.** `room_join` and `room_watch` carry the per-account class

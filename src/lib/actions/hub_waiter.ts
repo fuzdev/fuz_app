@@ -4,7 +4,7 @@
  * signal (`ConnectionRegistry.socket_signal` — the signal every close path
  * aborts), that then has the registry release everything the connection
  * holds. One of the building blocks a registry over the WebSocket connection
- * registry composes (`RoomRegistry`, `actions/room_registry.ts`); the twin of
+ * registry composes (`RoomRegistry`, `PresenceRegistry`); the twin of
  * the Rust spine's crate-private `fuz_realtime` `hub::waiter`.
  *
  * The release runs on the next microtask, as the Rust waiter runs as its own
