@@ -6,10 +6,12 @@ import '../assert_dev_env.ts';
  * held to one wire on both spines.
  *
  * Runs against a backend mounting the presence verbs on `ws_path` over a
- * registry at the default bounds, taking any credential, with the test
- * presence authorizer (`test_presence_authorize`, the twin of the Rust stub's
- * `TestPresenceAuthorize`: the set id's prefix picks the rule) — what
- * `capabilities.presence` declares. Each case names fresh sets, so no case
+ * registry at the default bounds, watch and hold taking a session only, with
+ * the test presence authorizer (`create_test_presence_authorize`, the twin of
+ * the Rust stub's `TestPresenceAuthorize`: the set id's prefix picks the rule,
+ * and a batch naming a `gate:<name>:<rest>` set parks until
+ * `_testing_presence_gate` releases it) — what `capabilities.presence`
+ * declares. Each case names fresh sets, so no case
  * reads another's; the per-test `_testing_reset` drops every set besides.
  *
  * Pinned: a watch's snapshot; an actor's first hold telling the watchers
@@ -35,7 +37,13 @@ import '../assert_dev_env.ts';
  * `presence_left` per actor no longer present and never why; a closed socket's
  * holds released; a server publish through `_testing_presence_publish`
  * reaching each watch once, or the named actors' alone, never a hold alone,
- * and no one evicted before it. Each socket's events in a set are checked as
+ * and no one evicted before it; an API token socket refused a watch and a
+ * hold (`credential_type_required`) while an unwatch and a release still
+ * answer. In flight, through the gate: an eviction landing while a hold is
+ * parked counted `pending`, its set absent from the answer and no one hearing
+ * a join; a set held before the batch and lost while it is parked left out of
+ * its answer; a socket closing while its hold is parked holding nothing. Each
+ * socket's events in a set are checked as
  * an exact list, and an absence only after a round trip on that socket, since
  * a connection's frames arrive in order; a closed socket's release is awaited
  * through an event it sends. Error messages are not compared — codes and
@@ -44,8 +52,9 @@ import '../assert_dev_env.ts';
  *
  * Gated on `capabilities.ws` and `capabilities.presence`. A backend declaring
  * `presence` declares `_testing_presence_evict`, `_testing_presence_withdraw`,
- * and `_testing_presence_publish` too, which the eviction, withdrawal, and
- * publish cases drive and `describe_spine_cross_suites` requires. The case
+ * `_testing_presence_publish`, and `_testing_presence_gate` too, which the
+ * eviction, withdrawal, publish, and in-flight cases drive and
+ * `describe_spine_cross_suites` requires. The case
  * of a connection acting as two actors also needs `setup_test_multi_actor`,
  * a keeper seeded with a second actor, and is skipped without it.
  * Cross-process only.
@@ -65,7 +74,9 @@ import {
 	all_presence_action_specs,
 	type PresenceSnapshot
 } from '../../actions/presence_action_specs.ts';
+import { ERROR_CREDENTIAL_TYPE_REQUIRED } from '../../http/error_schemas.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
+import { create_admitted_ws_transport } from '../transports/ws_transport.ts';
 import { rpc_call, rpc_call_non_browser } from '../rpc_helpers.ts';
 import {
 	is_notification_with,
@@ -76,6 +87,7 @@ import {
 } from '../transports/ws_client.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
+import type { TestAccount } from '../test_app.ts';
 import { SPINE_RPC_PATH, TESTING_PRESENCE_PUBLISHED_METHOD } from './spine_surface_constants.ts';
 import { open_session_ws, type WsEndpointTarget, type WsSessionAccount } from './ws_endpoint.ts';
 
@@ -278,6 +290,58 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 	/** Close every client, whatever a case left open. */
 	const close_all = async (clients: ReadonlyArray<WsClient>): Promise<void> => {
 		await Promise.all(clients.map((client) => client.close()));
+	};
+
+	/** Open a socket on `account`'s API token, outside a browser context. */
+	const open_token = (account: TestAccount): Promise<WsClient> =>
+		create_admitted_ws_transport({
+			base_url: options.base_url,
+			ws_path: options.ws_path,
+			cookies: [],
+			origin: null,
+			headers: { Authorization: `Bearer ${account.api_token}` },
+			default_timeout_ms: WAIT_MS
+		});
+
+	/** A request sent now, its answer frame awaited later, whatever it holds. */
+	const begin = async (
+		ws: WsClient,
+		method: string,
+		params: unknown
+	): Promise<{ result?: unknown; error?: PresenceRefusal }> => {
+		const id = `presence_${++next_id}`;
+		await ws.send({ jsonrpc: '2.0', id, method, params });
+		return ws.wait_for(is_response_for(id), WAIT_MS);
+	};
+
+	let next_gate = 0;
+	/** A fresh gate name, and a set id gated on it under `prefix` (`open:`, `pair:`, …). */
+	const gated_set = (prefix: string): { gate: string; set_id: string } => {
+		const gate = `g${++next_gate}-${Math.random().toString(36).slice(2, 10)}`;
+		return { gate, set_id: set(`gate:${gate}:${prefix}`) };
+	};
+
+	/** `_testing_presence_gate`'s `wait`: answers once a batch is parked on `gate`. */
+	const gate_wait = (fixture: TestFixture, gate: string): Promise<{ parked: number }> =>
+		backdoor(fixture, '_testing_presence_gate', { gate, op: 'wait' });
+
+	/** `_testing_presence_gate`'s `release`: frees every batch parked on `gate` now. */
+	const gate_release = (fixture: TestFixture, gate: string): Promise<{ released: number }> =>
+		backdoor(fixture, '_testing_presence_gate', { gate, op: 'release' });
+
+	/** A watch of a gated set, let through its gate at once; its snapshots. */
+	const watch_through_gate = async (
+		fixture: TestFixture,
+		gate: string,
+		ws: WsClient,
+		set_ids: Array<string>
+	): Promise<Array<PresenceSnapshot>> => {
+		const answer = begin(ws, 'presence_watch', { set_ids });
+		assert.deepStrictEqual(await gate_wait(fixture, gate), { parked: 1 });
+		assert.deepStrictEqual(await gate_release(fixture, gate), { released: 1 });
+		const frame = await answer;
+		if (frame.error) assert.fail(`presence_watch: refused ${JSON.stringify(frame.error)}`);
+		return (frame.result as { snapshots: Array<PresenceSnapshot> }).snapshots;
 	};
 
 	describe('presence over the socket (cross-process)', () => {
@@ -1069,5 +1133,141 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 				}
 			}
 		);
+
+		test_if(
+			enabled,
+			'an API token socket is refused a watch and a hold, and still unwatches and releases',
+			async () => {
+				const fixture = await setup_test();
+				const account = await fixture.create_account();
+				const ws = await open_token(account);
+				try {
+					const set_id = set('open:');
+					for (const method of ['presence_watch', 'presence_hold']) {
+						assert_refusal(
+							await refused(ws, method, { set_ids: [set_id] }),
+							JSONRPC_ERROR_CODES.forbidden,
+							ERROR_CREDENTIAL_TYPE_REQUIRED,
+							`${method} over a token`
+						);
+					}
+					// what acts only on the connection's own watches and holds still answers
+					assert.deepStrictEqual(await release(ws, [set_id]), []);
+					assert.deepStrictEqual(await unwatch(ws, [set_id]), []);
+					// a session socket of the same account is admitted
+					const session = await open(account);
+					try {
+						assert.deepStrictEqual(await hold(session, [set_id]), [set_id]);
+					} finally {
+						await session.close();
+					}
+				} finally {
+					await ws.close();
+				}
+			}
+		);
+	});
+
+	describe('presence in flight (cross-process)', () => {
+		test_if(
+			enabled,
+			'an eviction while a hold is parked leaves its set out of the answer, and no one hears a join',
+			async () => {
+				const fixture = await setup_test();
+				const alice = await fixture.create_account();
+				const holder = await open(alice);
+				const watcher = await open(await fixture.create_account());
+				const clients = [holder, watcher];
+				try {
+					const { gate, set_id } = gated_set('open:');
+					assert.deepStrictEqual(await watch_through_gate(fixture, gate, watcher, [set_id]), [
+						{ set_id, seq: 0, members: [] }
+					]);
+					const holding = begin(holder, 'presence_hold', { set_ids: [set_id] });
+					assert.deepStrictEqual(await gate_wait(fixture, gate), { parked: 1 });
+					assert.deepStrictEqual(
+						await backdoor(fixture, '_testing_presence_evict', {
+							target: { kind: 'actor', actor_id: alice.actor.id },
+							reason: 'removed'
+						}),
+						{ holds: 0, watches: 0, pending: 1 }
+					);
+					assert.deepStrictEqual(await gate_release(fixture, gate), { released: 1 });
+					const answer = await holding;
+					assert.deepStrictEqual(answer.result, { set_ids: [] });
+					await flush(clients);
+					assert.deepStrictEqual(events(watcher, set_id), []);
+					// a hold refused in flight was never held, so it is told nothing
+					assert.deepStrictEqual(events(holder, set_id), []);
+					assert.deepStrictEqual(await release(holder, [set_id]), []);
+				} finally {
+					await close_all(clients);
+				}
+			}
+		);
+
+		test_if(
+			enabled,
+			'a set held before the batch, lost while the batch is parked, is left out of its answer',
+			async () => {
+				const fixture = await setup_test();
+				const alice = await fixture.create_account();
+				const holder = await open(alice);
+				const clients = [holder];
+				try {
+					const kept = set('open:');
+					const { gate, set_id: added } = gated_set('open:');
+					assert.deepStrictEqual(await hold(holder, [kept]), [kept]);
+					// `kept` is answered held with no read; `added` parks the batch
+					const holding = begin(holder, 'presence_hold', { set_ids: [kept, added] });
+					assert.deepStrictEqual(await gate_wait(fixture, gate), { parked: 1 });
+					assert.deepStrictEqual(
+						await backdoor(fixture, '_testing_presence_withdraw', {
+							actor_id: alice.actor.id,
+							set_id: kept
+						}),
+						{ holds: 1, pending: 0 }
+					);
+					assert.deepStrictEqual(await gate_release(fixture, gate), { released: 1 });
+					const answer = await holding;
+					assert.deepStrictEqual(answer.result, { set_ids: [added] });
+					await flush(clients);
+					assert.deepStrictEqual(events(holder, kept), [
+						hold_lost_event(kept, alice.actor.id, 'withdrawn')
+					]);
+					assert.deepStrictEqual(await release(holder, [kept, added]), [added]);
+				} finally {
+					await close_all(clients);
+				}
+			}
+		);
+
+		test_if(enabled, 'a socket closing while its hold is parked holds nothing', async () => {
+			const fixture = await setup_test();
+			const holder = await open(await fixture.create_account());
+			const watcher = await open(await fixture.create_account());
+			const late = await open(await fixture.create_account());
+			const clients = [holder, watcher, late];
+			try {
+				const { gate, set_id } = gated_set('open:');
+				await watch_through_gate(fixture, gate, watcher, [set_id]);
+				// its answer never comes: its socket is gone first
+				void begin(holder, 'presence_hold', { set_ids: [set_id] }).catch(() => undefined);
+				assert.deepStrictEqual(await gate_wait(fixture, gate), { parked: 1 });
+				await holder.close();
+				// a Rust batch is dropped with its socket and stops counting as parked,
+				// where a TS one stays parked until released and its admit then
+				// refuses: the count isn't read
+				await gate_release(fixture, gate);
+				await flush([watcher]);
+				assert.deepStrictEqual(events(watcher, set_id), []);
+				// a watch through the gate after it finds no one present
+				assert.deepStrictEqual(await watch_through_gate(fixture, gate, late, [set_id]), [
+					{ set_id, seq: 0, members: [] }
+				]);
+			} finally {
+				await close_all(clients);
+			}
+		});
 	});
 };

@@ -231,6 +231,15 @@ describe('the transport key', () => {
 			ws_only.sort(),
 			[...all_room_action_specs, ...all_presence_action_specs].map((s) => s.method).sort()
 		);
+		// the reference mounts admit join, watch, and hold on a session only
+		const session_only: ReadonlySet<string> = new Set([
+			'room_join',
+			'room_watch',
+			'presence_watch',
+			'presence_hold'
+		]);
+		const credential_types_of = (method: string): Array<string> =>
+			session_only.has(method) ? ['session'] : [];
 		for (const room_spec of all_room_action_specs) {
 			const entry = manifest.methods.find((m) => m.method === room_spec.method);
 			assert.deepStrictEqual(entry, {
@@ -240,7 +249,7 @@ describe('the transport key', () => {
 				account: 'required',
 				actor: 'required',
 				roles: [],
-				credential_types: [],
+				credential_types: credential_types_of(room_spec.method),
 				rate_limit: 'rate_limit' in room_spec ? room_spec.rate_limit : null,
 				transport: 'ws',
 				id_access: ROOM_ID_ACCESS[room_spec.method]!
@@ -255,7 +264,7 @@ describe('the transport key', () => {
 				account: 'required',
 				actor: 'required',
 				roles: [],
-				credential_types: [],
+				credential_types: credential_types_of(presence_spec.method),
 				rate_limit: 'rate_limit' in presence_spec ? presence_spec.rate_limit : null,
 				transport: 'ws',
 				id_access: PRESENCE_ID_ACCESS[presence_spec.method]!

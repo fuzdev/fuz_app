@@ -95,10 +95,12 @@ import '../assert_dev_env.ts';
  * `_testing_db_invariants` (the per-test invariant check) unless
  * `setup.exclude_db_invariants` turns the check off with `all`,
  * `_testing_put_fact` when it declares `fact_serving`, and
- * `ROOM_TESTING_BACKDOOR_METHODS` (`_testing_room_evict`) when it declares
- * `rooms`, and `PRESENCE_TESTING_BACKDOOR_METHODS` (`_testing_presence_evict`,
- * `_testing_presence_withdraw`, and `_testing_presence_publish`) when it
- * declares `presence`; the call throws otherwise.
+ * `ROOM_TESTING_BACKDOOR_METHODS` (`_testing_room_evict` and
+ * `_testing_room_gate`) when it declares `rooms`, and
+ * `PRESENCE_TESTING_BACKDOOR_METHODS` (`_testing_presence_evict`,
+ * `_testing_presence_withdraw`, `_testing_presence_publish`, and
+ * `_testing_presence_gate`) when it declares `presence`; the call throws
+ * otherwise.
  * A suite every case of which drives another backdoor
  * (`credential_conformance`, `credential_deadline`, `origin_conformance`,
  * `ws_outbound_overflow`) skips itself on a backend not declaring it, shown
@@ -1823,7 +1825,7 @@ const validate_spine_cross_suites_options = (
 			declared,
 			ROOM_TESTING_BACKDOOR_METHODS,
 			'capabilities.rooms',
-			'the rooms suite evicts through ROOM_TESTING_BACKDOOR_METHODS'
+			'the rooms suite evicts and gates through ROOM_TESTING_BACKDOOR_METHODS'
 		);
 	}
 	if (capabilities.presence) {
@@ -1831,7 +1833,7 @@ const validate_spine_cross_suites_options = (
 			declared,
 			PRESENCE_TESTING_BACKDOOR_METHODS,
 			'capabilities.presence',
-			'the presence suite evicts, withdraws, and publishes through PRESENCE_TESTING_BACKDOOR_METHODS'
+			'the presence suite evicts, withdraws, publishes, and gates through PRESENCE_TESTING_BACKDOOR_METHODS'
 		);
 	}
 };

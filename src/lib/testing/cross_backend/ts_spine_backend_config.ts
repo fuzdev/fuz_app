@@ -50,7 +50,7 @@ import {
  * `test_cell_gated_create_authorize` policy), `ws_role_gated` (the binary
  * mounts the role-gated WS endpoint at `SPINE_ROLE_GATED_WS_PATH`), and
  * `rooms` (`full_spine_mount` mounts the room verbs on its WS endpoints with
- * `test_room_authorize`), and every
+ * `create_test_room_authorize`), and every
  * `TESTING_BACKDOOR_METHODS` entry as `testing_backdoors` (`full_spine_mount`
  * mounts them all, on `/api/rpc` and `/api/ws`). The Node
  * binary's preset; `ws_refusal_body` stays `false`, as `@hono/node-server` drops a

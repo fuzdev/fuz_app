@@ -258,13 +258,16 @@ export interface BackendCapabilities {
 	 * `room_send`, `room_state_set`, `room_watch`, `room_unwatch`) are mounted
 	 * on the backend's ungated `ws_path`, over a room registry on that
 	 * endpoint's connection registry, with the test room authorizer
-	 * (`test_room_authorize`, the twin of the Rust stub's `TestRoomAuthorize`:
-	 * the room id's prefix picks the rule), the per-connection room limiter at
+	 * (`create_test_room_authorize`, the twin of the Rust stub's
+	 * `TestRoomAuthorize`: the room id's prefix picks the rule, and a
+	 * `gate:<name>:<rest>` id parks it on a `TestingGate`), join and watch
+	 * taking a session only, the per-connection room limiter at
 	 * `DEFAULT_ROOM_RATE_LIMIT`, the default registry bounds, and joins
 	 * answering the test ICE env (`test_room_ice.ts`, the twin of the stub's
 	 * `TEST_ROOM_ICE_*`) through `create_ice_join_extra`. Gates
 	 * `describe_rooms_ws_cross_tests`. A backend declaring it also mounts
-	 * `_testing_room_evict`, which the eviction case drives, and declares it in
+	 * `_testing_room_evict` and `_testing_room_gate` (over the authorizer's
+	 * gate), which the eviction and in-flight cases drive, and declares them in
 	 * `testing_backdoors`, as
 	 * `describe_spine_cross_suites` requires. Like `cell_gated_create`,
 	 * the authorizer is a test policy, so `true` only on the reference spine
@@ -277,13 +280,16 @@ export interface BackendCapabilities {
 	 * The presence verbs (`create_presence_actions` — `presence_watch`,
 	 * `presence_unwatch`, `presence_hold`, `presence_release`) are mounted on
 	 * the backend's ungated `ws_path`, over a presence registry on that
-	 * endpoint's connection registry at the default bounds, taking any
-	 * credential, with the test presence authorizer (`test_presence_authorize`,
-	 * the twin of the Rust stub's `TestPresenceAuthorize`: the set id's prefix
-	 * picks the rule). Gates `describe_presence_ws_cross_tests`. A backend
-	 * declaring it also mounts `_testing_presence_evict`,
-	 * `_testing_presence_withdraw`, and `_testing_presence_publish`, which the
-	 * eviction, withdrawal, and publish cases drive, and declares them in
+	 * endpoint's connection registry at the default bounds, watch and hold
+	 * taking a session only, with the test presence authorizer
+	 * (`create_test_presence_authorize`, the twin of the Rust stub's
+	 * `TestPresenceAuthorize`: the set id's prefix picks the rule, and a
+	 * `gate:<name>:<rest>` id parks its batch on a `TestingGate`). Gates
+	 * `describe_presence_ws_cross_tests`. A backend declaring it also mounts
+	 * `_testing_presence_evict`, `_testing_presence_withdraw`,
+	 * `_testing_presence_publish`, and `_testing_presence_gate` (over the
+	 * authorizer's gate), which the eviction, withdrawal, publish, and
+	 * in-flight cases drive, and declares them in
 	 * `testing_backdoors`, as `describe_spine_cross_suites` requires. As with
 	 * `rooms`, the authorizer is a test policy, so `true` only on the reference
 	 * spine binaries and on a consumer's test binary that mounts the same; a

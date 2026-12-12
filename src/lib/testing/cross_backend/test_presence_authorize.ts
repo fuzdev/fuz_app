@@ -16,10 +16,17 @@ import '../assert_dev_env.ts';
  * - `zero:<rest>` — watch and hold, a cap of 0, so a hold makes no one new
  *   present;
  * - `watch:<rest>` — watch only; a hold is denied;
+ * - `gate:<name>:<rest>` — park on the gate `<name>` (non-empty, no `:`)
+ *   until a test releases it (`TestingGate`, `_testing_presence_gate`), then
+ *   decide `<rest>` by the rules above; a `gate:` id with an empty name or no
+ *   `:` after it is denied without parking, and a `<rest>` gated again is
+ *   denied. A batch parks on each distinct gate its sets name, in the order
+ *   they first appear, then decides every set;
  * - anything else — denied (absent from the answer).
  *
- * A test policy, not a model: it reads nothing. A cross-language test
- * contract.
+ * A test policy, not a model: it reads nothing. The gate parks inside the
+ * reserve window, so an eviction, a withdrawal, or a close landing while a
+ * batch is parked reaches it in flight. A cross-language test contract.
  *
  * @module
  */
@@ -29,6 +36,7 @@ import type {
 	PresenceAuthorize,
 	PresenceVerdict
 } from '../../actions/presence_actions.ts';
+import { split_testing_gate_key, type TestingGate } from './testing_gate.ts';
 
 /**
  * The verdict for `set_id`, as the module doc lists. Twin of the Rust
@@ -39,10 +47,11 @@ import type {
  * @returns the verdict
  */
 export const test_presence_verdict = (set_id: string, access: PresenceAccess): PresenceVerdict => {
-	const colon = set_id.indexOf(':');
+	const key = split_testing_gate_key(set_id)?.rest ?? set_id;
+	const colon = key.indexOf(':');
 	if (colon === -1) return { allow: false };
-	const kind = set_id.slice(0, colon);
-	const rest = set_id.slice(colon + 1);
+	const kind = key.slice(0, colon);
+	const rest = key.slice(colon + 1);
 	switch (kind) {
 		case 'open':
 			return { allow: true };
@@ -62,7 +71,32 @@ export const test_presence_verdict = (set_id: string, access: PresenceAccess): P
 	}
 };
 
-/** The test policy (module doc). */
-export const test_presence_authorize: PresenceAuthorize = {
-	authorize: (input) => input.set_ids.map((set_id) => test_presence_verdict(set_id, input.access))
+/**
+ * The gates a batch parks on: each distinct gate its sets name, in the order
+ * they first appear. Twin of the Rust `TestPresenceAuthorize::gates`.
+ *
+ * @param set_ids - the batch's sets
+ * @returns the gates' names
+ */
+export const test_presence_gates = (set_ids: ReadonlyArray<string>): Array<string> => {
+	const names: Array<string> = [];
+	for (const set_id of set_ids) {
+		const name = split_testing_gate_key(set_id)?.name;
+		if (name !== undefined && !names.includes(name)) names.push(name);
+	}
+	return names;
 };
+
+/**
+ * The test policy (module doc), parking a gated batch on `gate`. Twin of the
+ * Rust `TestPresenceAuthorize`.
+ *
+ * @param gate - the gate the presence backdoor (`_testing_presence_gate`) drives
+ * @returns the authorizer
+ */
+export const create_test_presence_authorize = (gate: TestingGate): PresenceAuthorize => ({
+	authorize: async (input) => {
+		for (const name of test_presence_gates(input.set_ids)) await gate.park(name);
+		return input.set_ids.map((set_id) => test_presence_verdict(set_id, input.access));
+	}
+});

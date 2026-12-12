@@ -6,9 +6,10 @@
  * `_testing_flood_notifications`, `_testing_schema_snapshot`,
  * `_testing_migration_tracker`, `_testing_action_manifest`,
  * `_testing_origin_check`, `_testing_credential_read`,
- * `_testing_shorten_credential_expiry`, `_testing_room_evict`) are privileged:
- * they run direct DB writes, dump internal state, drive a connection past its
- * limits, evict from the room registry, or answer probes of
+ * `_testing_shorten_credential_expiry`, and the room and presence backdoors)
+ * are privileged: they run direct DB writes, dump internal state, drive a
+ * connection past its limits, evict from, withdraw from, or publish on the
+ * room and presence registries, park their authorizers, or answer probes of
  * the server's own configuration — nothing the production wire exposes. Their
  * only structural fence is the daemon-token credential gate on every spec's
  * `auth` axis. This test pins that
@@ -36,6 +37,11 @@ import {
 	testing_migration_tracker_action_spec,
 	testing_action_manifest_action_spec,
 	testing_room_evict_action_spec,
+	testing_room_gate_action_spec,
+	testing_presence_evict_action_spec,
+	testing_presence_withdraw_action_spec,
+	testing_presence_publish_action_spec,
+	testing_presence_gate_action_spec,
 	testing_shorten_credential_expiry_action_spec
 } from '#lib/testing/cross_backend/testing_reset_actions.ts';
 import { testing_credential_read_action_spec } from '#lib/testing/cross_backend/testing_credential_read.ts';
@@ -57,7 +63,12 @@ const testing_action_specs: ReadonlyArray<{ name: string; spec: RequestResponseA
 		name: '_testing_shorten_credential_expiry',
 		spec: testing_shorten_credential_expiry_action_spec
 	},
-	{ name: '_testing_room_evict', spec: testing_room_evict_action_spec }
+	{ name: '_testing_room_evict', spec: testing_room_evict_action_spec },
+	{ name: '_testing_room_gate', spec: testing_room_gate_action_spec },
+	{ name: '_testing_presence_evict', spec: testing_presence_evict_action_spec },
+	{ name: '_testing_presence_withdraw', spec: testing_presence_withdraw_action_spec },
+	{ name: '_testing_presence_publish', spec: testing_presence_publish_action_spec },
+	{ name: '_testing_presence_gate', spec: testing_presence_gate_action_spec }
 ];
 
 describe('_testing_* backdoor action specs carry the daemon-token gate', () => {

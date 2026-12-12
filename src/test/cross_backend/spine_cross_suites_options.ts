@@ -26,12 +26,12 @@ import type { IdAccessOverride } from '#lib/id_access.ts';
 
 /** The reason the reference spines' room fields restate as `public`. */
 const TEST_ROOM_AUTHORIZE_REASON =
-	"test_room_authorize: the room id's prefix picks the rule, and open: rooms admit any actor; " +
+	"create_test_room_authorize: the room id's prefix picks the rule, and open: rooms admit any actor; " +
 	'this is the test policy, and a production authorizer restates its own kind';
 
 /**
  * The id-access overrides of the reference spines' mount: the default offer
- * predicate, and the test room policy (`test_room_authorize`) for the
+ * predicate, and the test room policy (`create_test_room_authorize`) for the
  * `delegated` room fields.
  */
 export const SPINE_REFERENCE_ID_ACCESS_OVERRIDES: Readonly<Record<string, IdAccessOverride>> = {

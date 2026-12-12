@@ -16,12 +16,18 @@ import '../assert_dev_env.ts';
  * - `watch:<rest>` — watch only; a join is denied;
  * - `admin:<rest>` — join and watch for an actor holding the global `admin`
  *   role, denied to anyone else;
+ * - `gate:<name>:<rest>` — park on the gate `<name>` (non-empty, no `:`)
+ *   until a test releases it (`TestingGate`, `_testing_room_gate`), then
+ *   decide `<rest>` by the rules above, so `gate:g1:pair:x` is a pair room
+ *   once released; a `gate:` id with an empty name or no `:` after it is
+ *   denied without parking, and a `<rest>` gated again is denied;
  * - anything else — denied (`room_not_found`).
  *
  * A test policy, not a model. The `admin:` rule reads the grant live through
  * the request's database, inside the reserve window, as every authorizer must
- * (`RoomAuthorize`); no other rule reads the database. A cross-language test
- * contract.
+ * (`RoomAuthorize`); no other rule reads the database. The gate parks inside
+ * that window too, so an eviction, a leave, or a move landing while a join or
+ * watch is parked reaches it in flight. A cross-language test contract.
  *
  * @module
  */
@@ -29,6 +35,10 @@ import '../assert_dev_env.ts';
 import type { RoomAccess, RoomAuthorize, RoomVerdict } from '../../actions/room_actions.ts';
 import { query_actor_has_active_global_role } from '../../auth/role_grant_queries.ts';
 import { ROLE_ADMIN } from '../../auth/role_schema.ts';
+import { split_testing_gate_key, type TestingGate } from './testing_gate.ts';
+
+/** The id the rules decide: a gated id's rest, any other id itself. */
+const ungated = (room_id: string): string => split_testing_gate_key(room_id)?.rest ?? room_id;
 
 /**
  * Whether `room_id`'s rule reads the actor's global `admin` grant.
@@ -37,8 +47,9 @@ import { ROLE_ADMIN } from '../../auth/role_schema.ts';
  * @returns `true` for an `admin:` room
  */
 export const test_room_rule_reads_admin = (room_id: string): boolean => {
-	const colon = room_id.indexOf(':');
-	return colon !== -1 && room_id.slice(0, colon) === 'admin';
+	const key = ungated(room_id);
+	const colon = key.indexOf(':');
+	return colon !== -1 && key.slice(0, colon) === 'admin';
 };
 
 /**
@@ -55,10 +66,11 @@ export const test_room_verdict = (
 	access: RoomAccess,
 	holds_admin: boolean
 ): RoomVerdict => {
-	const colon = room_id.indexOf(':');
+	const key = ungated(room_id);
+	const colon = key.indexOf(':');
 	if (colon === -1) return { allow: false };
-	const kind = room_id.slice(0, colon);
-	const rest = room_id.slice(colon + 1);
+	const kind = key.slice(0, colon);
+	const rest = key.slice(colon + 1);
 	switch (kind) {
 		case 'open':
 			return { allow: true, scope: null, max_members: null };
@@ -80,12 +92,21 @@ export const test_room_verdict = (
 	}
 };
 
-/** The test policy (module doc), reading the `admin:` rule's grant live through the request's `db`. */
-export const test_room_authorize: RoomAuthorize = {
+/**
+ * The test policy (module doc), reading the `admin:` rule's grant live through
+ * the request's `db` and parking a gated id on `gate`. Twin of the Rust
+ * `TestRoomAuthorize`.
+ *
+ * @param gate - the gate the room backdoor (`_testing_room_gate`) drives
+ * @returns the authorizer
+ */
+export const create_test_room_authorize = (gate: TestingGate): RoomAuthorize => ({
 	authorize: async (input, db) => {
+		const gated = split_testing_gate_key(input.room_id);
+		if (gated) await gate.park(gated.name);
 		const holds_admin = test_room_rule_reads_admin(input.room_id)
 			? await query_actor_has_active_global_role({ db }, input.actor_id, ROLE_ADMIN)
 			: false;
 		return test_room_verdict(input.room_id, input.access, holds_admin);
 	}
-};
+});

@@ -38,7 +38,19 @@ test('the test room authorizer reads the room id', () => {
 		[admin, 'admin:a', 'join', allow(null, null)],
 		[admin, 'admin:a', 'watch', allow(null, null)],
 		[member, 'other:a', 'join', deny],
-		[admin, 'open', 'join', deny]
+		[admin, 'open', 'join', deny],
+		// a gated id is decided by its rest once released
+		[member, 'gate:g1:open:a', 'join', allow(null, null)],
+		[member, 'gate:g1:pair:a', 'join', allow(null, 2)],
+		[member, 'gate:g1:scoped:s1:a', 'watch', allow('s1', null)],
+		[member, 'gate:g1:watch:a', 'join', deny],
+		[member, 'gate:g1:admin:a', 'join', deny],
+		[admin, 'gate:g1:admin:a', 'join', allow(null, null)],
+		// a rest gated again, an empty name, or no rest is no gate
+		[member, 'gate:g1:gate:g2:open:a', 'join', deny],
+		[member, 'gate::open:a', 'join', deny],
+		[member, 'gate:g1', 'join', deny],
+		[member, 'gate:', 'join', deny]
 	];
 	for (const [holds_admin, room_id, access, expected] of rows) {
 		assert.deepStrictEqual(
@@ -49,7 +61,8 @@ test('the test room authorizer reads the room id', () => {
 	}
 	assert.isTrue(test_room_rule_reads_admin('admin:a'));
 	assert.isTrue(test_room_rule_reads_admin('admin:'));
-	for (const room_id of ['admin', 'open:a', 'administrator:a', 'x:admin:a']) {
+	assert.isTrue(test_room_rule_reads_admin('gate:g1:admin:a'));
+	for (const room_id of ['admin', 'open:a', 'administrator:a', 'x:admin:a', 'gate::admin:a']) {
 		assert.isFalse(test_room_rule_reads_admin(room_id), room_id);
 	}
 });

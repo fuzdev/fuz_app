@@ -6,11 +6,12 @@ import '../assert_dev_env.ts';
  * to one wire on both spines.
  *
  * Runs against a backend mounting the room verbs on `ws_path` over a
- * registry with the test room authorizer (`test_room_authorize`, the
+ * registry with the test room authorizer (`create_test_room_authorize`, the
  * twin of the Rust stub's `TestRoomAuthorize`: the room id's prefix picks the
- * rule), the room limiter at its defaults, and joins answering the test ICE
- * env (`test_room_ice.ts`, the twin of the stub's `TEST_ROOM_ICE_*`) — what
- * `capabilities.rooms` declares. Each case names fresh rooms, so no case reads another's; the
+ * rule, and a `gate:<name>:<rest>` id parks it until `_testing_room_gate`
+ * releases it), join and watch taking a session only, the room limiter at its
+ * defaults, and joins answering the test ICE env (`test_room_ice.ts`, the twin
+ * of the stub's `TEST_ROOM_ICE_*`) — what `capabilities.rooms` declares. Each case names fresh rooms, so no case reads another's; the
  * per-test `_testing_reset` drops every room besides.
  *
  * Pinned: join, leave, send, state, and watch round trips, with each event's
@@ -41,15 +42,37 @@ import '../assert_dev_env.ts';
  * `room_member_left` carrying no reason, a move's `moved_to` included; a
  * closed socket's seat leaving; the per-connection limiter's `rate_limited`,
  * charged by escaped bytes, with a watch and a leave still answered past the
- * byte budget. An absence, and an exact list of a socket's events, is checked
+ * byte budget; an API token socket refused a join and a watch
+ * (`credential_type_required`) while a leave and an unwatch still answer.
+ *
+ * In flight, through the gate: an eviction landing while a join is parked
+ * (an actor's, an actor-in-room's, or a scope's, which marks the join its
+ * verdict's scope then refuses) counted `pending` and answering the join
+ * `room_not_found`, no one hearing it join; a leave on the same socket
+ * refusing its parked join as `room_join_superseded`; the newest admitted join
+ * winning, so a parked join admitted after a newer one moves the newer seat;
+ * a socket closing while its join is parked seating no one.
+ *
+ * `RoomClient` over a real socket (`create_room_rpc` over the harness client,
+ * notifications delivered through `receive` in arrival order, ahead of the
+ * answer that follows them, and `sync_connection` called by hand): a seat lost
+ * to a disconnect rejoined on the next connection under a new id, heard
+ * `seated` with `rejoined`, the room hearing the old seat leave and the new one
+ * join; a rejoin refused as moved giving the seat up (`rejoin_refused`,
+ * `room_seat_moved`, `ended` moved); a parked join admitted after a newer one
+ * standing while the newer client's seat ends as moved. A seat lost before
+ * its join answer reaches the client is `RoomClient`'s own unit tests': no
+ * gate can make a server send the loss first. An absence, and an exact list of
+ * a socket's events, is checked
  * only after a round trip on that socket, since a connection's frames arrive
  * in order. Error messages are not compared — codes and `data.reason` are
  * the contract. The room verbs' action-manifest entries (`transport: 'ws'`) are
  * the manifest parity gate's.
  *
  * Gated on `capabilities.ws` and `capabilities.rooms`. A backend declaring
- * `rooms` declares `_testing_room_evict` too, which the eviction cases drive
- * and `describe_spine_cross_suites` requires. Cross-process only.
+ * `rooms` declares `_testing_room_evict` and `_testing_room_gate` too, which
+ * the eviction and in-flight cases drive and `describe_spine_cross_suites`
+ * requires. Cross-process only.
  *
  * @module
  */
@@ -57,10 +80,17 @@ import '../assert_dev_env.ts';
 import { assert, describe } from 'vitest';
 
 import {
+	RoomClient,
+	create_room_rpc,
+	type RoomListener,
+	type RoomRpcSocket
+} from '../../actions/room_client.svelte.ts';
+import {
 	DEFAULT_ROOM_MAX_PAYLOAD_BYTES,
 	DEFAULT_ROOM_MAX_STATE_BYTES,
 	DEFAULT_ROOM_MAX_WATCHES_PER_CONNECTION,
 	ERROR_ROOM_FULL,
+	ERROR_ROOM_JOIN_SUPERSEDED,
 	ERROR_ROOM_MEMBER_NOT_FOUND,
 	ERROR_ROOM_NOT_FOUND,
 	ERROR_ROOM_NOT_JOINED,
@@ -74,7 +104,9 @@ import {
 } from '../../actions/room_action_specs.ts';
 import { TurnSecret, turn_credential } from '../../actions/room_ice.ts';
 import { ROLE_ADMIN } from '../../auth/role_schema.ts';
-import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
+import { ERROR_CREDENTIAL_TYPE_REQUIRED } from '../../http/error_schemas.ts';
+import { JSONRPC_ERROR_CODES, ThrownJsonrpcError } from '../../http/jsonrpc_errors.ts';
+import { create_admitted_ws_transport } from '../transports/ws_transport.ts';
 import { rpc_call, rpc_call_non_browser } from '../rpc_helpers.ts';
 import {
 	is_notification_with,
@@ -86,6 +118,7 @@ import {
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import { create_active_role_grant } from './role_grant_cross_helpers.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
+import type { TestAccount } from '../test_app.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 import {
 	TEST_ROOM_ICE_SECRET,
@@ -261,6 +294,59 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 	/** Close every client, whatever a case left open. */
 	const close_all = async (clients: ReadonlyArray<WsClient>): Promise<void> => {
 		await Promise.all(clients.map((client) => client.close()));
+	};
+
+	/** Open a socket on `account`'s API token, outside a browser context. */
+	const open_token = (account: TestAccount): Promise<WsClient> =>
+		create_admitted_ws_transport({
+			base_url: options.base_url,
+			ws_path: options.ws_path,
+			cookies: [],
+			origin: null,
+			headers: { Authorization: `Bearer ${account.api_token}` },
+			default_timeout_ms: WAIT_MS
+		});
+
+	/** A request sent now, its answer frame awaited later, whatever it holds. */
+	const begin = async (
+		ws: WsClient,
+		method: string,
+		params: unknown
+	): Promise<{ result?: unknown; error?: RoomRefusal }> => {
+		const id = `room_${++next_id}`;
+		await ws.send({ jsonrpc: '2.0', id, method, params });
+		return ws.wait_for(is_response_for(id), WAIT_MS);
+	};
+
+	let next_gate = 0;
+	/** A fresh gate name, and a room id gated on it under `prefix` (`open:`, `pair:`, …). */
+	const gated_room = (prefix: string): { gate: string; room_id: string } => {
+		const gate = `g${++next_gate}-${Math.random().toString(36).slice(2, 10)}`;
+		return { gate, room_id: room(`gate:${gate}:${prefix}`) };
+	};
+
+	/** `_testing_room_gate`'s `wait`: answers once a join or watch is parked on `gate`. */
+	const gate_wait = (fixture: TestFixture, gate: string): Promise<{ parked: number }> =>
+		backdoor(fixture, '_testing_room_gate', { gate, op: 'wait' });
+
+	/** `_testing_room_gate`'s `release`: frees every join and watch parked on `gate` now. */
+	const gate_release = (fixture: TestFixture, gate: string): Promise<{ released: number }> =>
+		backdoor(fixture, '_testing_room_gate', { gate, op: 'release' });
+
+	/** A request on a gated room, let through its gate at once; its result, failing on an error. */
+	const through_gate = async <R>(
+		fixture: TestFixture,
+		gate: string,
+		ws: WsClient,
+		method: string,
+		params: unknown
+	): Promise<R> => {
+		const answer = begin(ws, method, params);
+		assert.deepStrictEqual(await gate_wait(fixture, gate), { parked: 1 });
+		assert.deepStrictEqual(await gate_release(fixture, gate), { released: 1 });
+		const frame = await answer;
+		if (frame.error) assert.fail(`${method}: refused ${JSON.stringify(frame.error)}`);
+		return frame.result as R;
 	};
 
 	describe('rooms over the socket (cross-process)', () => {
@@ -1357,6 +1443,507 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 					}
 				} finally {
 					await ws.close();
+				}
+			}
+		);
+
+		test_if(
+			enabled,
+			'an API token socket is refused a join and a watch, and still leaves and unwatches',
+			async () => {
+				const fixture = await setup_test();
+				const account = await fixture.create_account();
+				const ws = await open_token(account);
+				try {
+					const room_id = room('open:');
+					for (const method of ['room_join', 'room_watch']) {
+						assert_refusal(
+							await refused(ws, method, { room_id }),
+							JSONRPC_ERROR_CODES.forbidden,
+							ERROR_CREDENTIAL_TYPE_REQUIRED,
+							`${method} over a token`
+						);
+					}
+					// what acts only on the connection's own seats and watches still answers
+					assert.deepStrictEqual(await call(ws, 'room_leave', { room_id }), { left: false });
+					assert.deepStrictEqual(await call(ws, 'room_unwatch', { room_id }), {
+						unwatched: false
+					});
+					// a session socket of the same account is admitted
+					const session = await open(account);
+					try {
+						await join(session, { room_id });
+					} finally {
+						await session.close();
+					}
+				} finally {
+					await ws.close();
+				}
+			}
+		);
+	});
+
+	describe('rooms in flight (cross-process)', () => {
+		/** One eviction landing while a join is parked: its target, and what it reaches. */
+		interface InFlightEvictCase {
+			readonly label: string;
+			readonly prefix: (scope: string) => string;
+			readonly target: (ids: { actor_id: string; room_id: string; scope: string }) => unknown;
+			readonly counts: { seats: number; watches: number; pending: number };
+			/** What the room's watcher hears: its watch ended by the same eviction, or nothing. */
+			readonly watcher_hears: (room_id: string) => Array<RoomEvent>;
+		}
+		const in_flight_evict_cases: Array<InFlightEvictCase> = [
+			{
+				label: 'an actor eviction refuses the parked join',
+				prefix: () => 'open:',
+				target: ({ actor_id }) => ({ kind: 'actor', actor_id }),
+				counts: { seats: 0, watches: 0, pending: 1 },
+				watcher_hears: () => []
+			},
+			{
+				label: 'an actor-in-room eviction refuses the parked join of that room',
+				prefix: () => 'open:',
+				target: ({ actor_id, room_id }) => ({ kind: 'actor_in_room', actor_id, room_id }),
+				counts: { seats: 0, watches: 0, pending: 1 },
+				watcher_hears: () => []
+			},
+			{
+				label: "a scope eviction marks the parked join, which its verdict's scope then refuses",
+				prefix: (scope) => `scoped:${scope}:`,
+				target: ({ scope }) => ({ kind: 'scope', scope }),
+				counts: { seats: 0, watches: 1, pending: 1 },
+				watcher_hears: (room_id) => [watch_ended(room_id, 'removed')]
+			}
+		];
+		for (const { label, prefix, target, counts, watcher_hears } of in_flight_evict_cases) {
+			test_if(enabled, `${label}: room_not_found, and no one hears a join`, async () => {
+				const fixture = await setup_test();
+				const account = await fixture.create_account();
+				const joiner = await open(account);
+				const watcher = await open(await fixture.create_account());
+				const clients = [joiner, watcher];
+				try {
+					const scope = `sc${++next_room}`;
+					const { gate, room_id } = gated_room(prefix(scope));
+					await through_gate(fixture, gate, watcher, 'room_watch', { room_id });
+					const joining = begin(joiner, 'room_join', { room_id });
+					assert.deepStrictEqual(await gate_wait(fixture, gate), { parked: 1 });
+					assert.deepStrictEqual(
+						await backdoor(fixture, '_testing_room_evict', {
+							target: target({ actor_id: account.actor.id, room_id, scope }),
+							reason: 'removed'
+						}),
+						counts
+					);
+					assert.deepStrictEqual(await gate_release(fixture, gate), { released: 1 });
+					const answer = await joining;
+					assert.ok(answer.error, `the join was seated: ${JSON.stringify(answer)}`);
+					assert_refusal(
+						answer.error,
+						JSONRPC_ERROR_CODES.not_found,
+						ERROR_ROOM_NOT_FOUND,
+						'a join evicted in flight'
+					);
+					await flush(clients);
+					assert.deepStrictEqual(events(watcher, room_id), watcher_hears(room_id));
+					// a join refused in flight was never seated, so it is told nothing
+					assert.deepStrictEqual(events(joiner, room_id), []);
+				} finally {
+					await close_all(clients);
+				}
+			});
+		}
+
+		test_if(
+			enabled,
+			'a leave on the socket while its join is parked supersedes the join',
+			async () => {
+				const fixture = await setup_test();
+				const ws = await open(await fixture.create_account());
+				const watcher = await open(await fixture.create_account());
+				const clients = [ws, watcher];
+				try {
+					const { gate, room_id } = gated_room('open:');
+					await through_gate(fixture, gate, watcher, 'room_watch', { room_id });
+					const joining = begin(ws, 'room_join', { room_id });
+					assert.deepStrictEqual(await gate_wait(fixture, gate), { parked: 1 });
+					// the socket's requests run concurrently: the leave answers while the
+					// join is parked, and counts the join it refused as left
+					assert.deepStrictEqual(await call(ws, 'room_leave', { room_id }), { left: true });
+					assert.deepStrictEqual(await gate_release(fixture, gate), { released: 1 });
+					const answer = await joining;
+					assert.ok(answer.error, `the join was seated: ${JSON.stringify(answer)}`);
+					assert_refusal(
+						answer.error,
+						JSONRPC_ERROR_CODES.conflict,
+						ERROR_ROOM_JOIN_SUPERSEDED,
+						'a join superseded in flight'
+					);
+					await flush(clients);
+					assert.deepStrictEqual(events(watcher, room_id), []);
+					assert.deepStrictEqual(events(ws, room_id), []);
+				} finally {
+					await close_all(clients);
+				}
+			}
+		);
+
+		test_if(
+			enabled,
+			'the newest admitted join wins: a parked join admitted last moves the seat taken meanwhile',
+			async () => {
+				const fixture = await setup_test();
+				const account = await fixture.create_account();
+				const s1 = await open(account);
+				const s2 = await open(account);
+				const watcher = await open(await fixture.create_account());
+				const clients = [s1, s2, watcher];
+				try {
+					const { gate, room_id: parked_room } = gated_room('open:');
+					const other_room = room('open:');
+					await through_gate(fixture, gate, watcher, 'room_watch', { room_id: parked_room });
+					await call(watcher, 'room_watch', { room_id: other_room });
+					const joining = begin(s1, 'room_join', { room_id: parked_room });
+					assert.deepStrictEqual(await gate_wait(fixture, gate), { parked: 1 });
+					// sent after s1's join, admitted before it
+					const m2 = (await join(s2, { room_id: other_room })).member_id;
+					assert.deepStrictEqual(await gate_release(fixture, gate), { released: 1 });
+					const answer = await joining;
+					assert.ok(answer.result, `the parked join was refused: ${JSON.stringify(answer)}`);
+					const m1 = (answer.result as RoomJoinOutput).member_id;
+					await flush(clients);
+					// the seat admitted first is the one moved, told where
+					assert.deepStrictEqual(events(s2, other_room), [
+						seat_lost(other_room, m2, 'moved', parked_room)
+					]);
+					assert.deepStrictEqual(events(s1, parked_room), []);
+					assert.deepStrictEqual(events(watcher, other_room), [
+						member_joined(other_room, 1, member_of(account.actor.id, m2)),
+						member_left(other_room, 2, m2)
+					]);
+					assert.deepStrictEqual(events(watcher, parked_room), [
+						member_joined(parked_room, 1, member_of(account.actor.id, m1))
+					]);
+				} finally {
+					await close_all(clients);
+				}
+			}
+		);
+
+		test_if(enabled, 'a socket closing while its join is parked seats no one', async () => {
+			const fixture = await setup_test();
+			const joiner = await open(await fixture.create_account());
+			const watcher = await open(await fixture.create_account());
+			const late_account = await fixture.create_account();
+			const late = await open(late_account);
+			const clients = [joiner, watcher, late];
+			try {
+				const { gate, room_id } = gated_room('open:');
+				await through_gate(fixture, gate, watcher, 'room_watch', { room_id });
+				// its answer never comes: its socket is gone first
+				void begin(joiner, 'room_join', { room_id }).catch(() => undefined);
+				assert.deepStrictEqual(await gate_wait(fixture, gate), { parked: 1 });
+				await joiner.close();
+				// a Rust join's request is dropped with its socket and stops counting as
+				// parked, where a TS one stays parked until released and its admit then
+				// refuses: the count isn't read
+				await gate_release(fixture, gate);
+				await flush([watcher]);
+				assert.deepStrictEqual(events(watcher, room_id), []);
+				// a join through the gate after it finds the room empty
+				const joined = await through_gate<RoomJoinOutput>(fixture, gate, late, 'room_join', {
+					room_id
+				});
+				const member = member_of(late_account.actor.id, joined.member_id);
+				assert.strictEqual(joined.seq, 1);
+				assert.deepStrictEqual(joined.members, [member]);
+				await flush([watcher]);
+				assert.deepStrictEqual(events(watcher, room_id), [member_joined(room_id, 1, member)]);
+			} finally {
+				await close_all(clients);
+			}
+		});
+	});
+
+	/**
+	 * A `RoomClient` over the harness's sockets, through `create_room_rpc`: the
+	 * socket it sends on is swapped by hand (`socket`, `connect`), `pump`
+	 * delivers the notifications the socket has received, in order, to the
+	 * client's `receive`, and an answer delivers every notification ahead of
+	 * it first, as a browser socket's frames arrive. Nothing follows the
+	 * connection on its own (`$effect.root` is a no-op off the browser), so
+	 * `connect` and `drop` call `sync_connection` by hand.
+	 */
+	class SocketRooms {
+		socket: WsClient | null = null;
+		readonly client: RoomClient;
+		#cursor = 0;
+
+		constructor() {
+			this.client = new RoomClient(create_room_rpc(to_room_rpc_socket(this)));
+		}
+
+		/** Deliver every notification the current socket has received. */
+		pump(): void {
+			const socket = this.socket;
+			if (socket) this.#deliver(socket, socket.messages.length);
+		}
+
+		/** Send on `socket` from now on, and let the client see the new connection. */
+		connect(socket: WsClient): void {
+			this.socket = socket;
+			this.#cursor = 0;
+			this.client.sync_connection();
+		}
+
+		/** Deliver what the socket heard, close it, and let the client see it gone. */
+		async drop(): Promise<void> {
+			this.pump();
+			await this.socket?.close();
+			this.client.sync_connection();
+		}
+
+		#deliver(socket: WsClient, end: number): void {
+			const messages = socket.messages;
+			while (this.#cursor < end) {
+				const frame = messages[this.#cursor++] as {
+					method?: unknown;
+					id?: unknown;
+					params?: unknown;
+				};
+				if (typeof frame.method === 'string' && frame.id === undefined) {
+					this.client.receive(frame.method, frame.params);
+				}
+			}
+		}
+
+		/**
+		 * Send a room verb on the current socket and read its answer, delivering
+		 * the notifications ahead of it first; a refusal throws as the browser
+		 * socket's `request` does.
+		 */
+		async request(method: string, params: unknown): Promise<unknown> {
+			const socket = this.socket;
+			if (socket === null || socket.close_code !== null) {
+				throw new ThrownJsonrpcError(JSONRPC_ERROR_CODES.service_unavailable, 'the socket is down');
+			}
+			const id = `room_client_${++next_id}`;
+			await socket.send({ jsonrpc: '2.0', id, method, params });
+			const is_answer = is_response_for(id);
+			await Promise.race([socket.wait_for(is_answer, WAIT_MS), socket.wait_for_close(WAIT_MS)]);
+			const index = socket.messages.findIndex(is_answer);
+			if (index === -1) {
+				throw new ThrownJsonrpcError(JSONRPC_ERROR_CODES.service_unavailable, 'the socket closed');
+			}
+			if (socket === this.socket) this.#deliver(socket, index + 1);
+			const frame = socket.messages[index] as { result?: unknown; error?: RoomRefusal };
+			if (frame.error) {
+				throw new ThrownJsonrpcError(
+					frame.error.code as never,
+					frame.error.message,
+					frame.error.data
+				);
+			}
+			return frame.result;
+		}
+	}
+
+	/** The socket `create_room_rpc` reads: `rooms`' current one, open or not. */
+	const to_room_rpc_socket = (rooms: SocketRooms): RoomRpcSocket => ({
+		get connected() {
+			return rooms.socket !== null && rooms.socket.close_code === null;
+		},
+		get ws() {
+			return rooms.socket;
+		},
+		request: (method, params) => rooms.request(method, params)
+	});
+
+	/** Every event a room's listener heard, by name, in order. */
+	const listen = (
+		rooms: SocketRooms,
+		room_id: string
+	): Array<[name: keyof RoomListener, ...args: Array<unknown>]> => {
+		const heard_events: Array<[name: keyof RoomListener, ...args: Array<unknown>]> = [];
+		rooms.client.room(room_id).add_listener({
+			seated: (seat, detail) => heard_events.push(['seated', seat.member_id, detail]),
+			unseated: (seat, reason) => heard_events.push(['unseated', seat.member_id, reason]),
+			rejoin_refused: (error) => heard_events.push(['rejoin_refused', error.data]),
+			member_joined: (member) => heard_events.push(['member_joined', member.member_id]),
+			member_left: (member_id) => heard_events.push(['member_left', member_id])
+		});
+		return heard_events;
+	};
+
+	/** Wait until `done` holds, pumping the client's socket, failing after `WAIT_MS`. */
+	const until = async (rooms: SocketRooms, done: () => boolean, what: string): Promise<void> => {
+		const end = Date.now() + WAIT_MS;
+		for (;;) {
+			rooms.pump();
+			if (done()) return;
+			if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+	};
+
+	describe('RoomClient over the socket (cross-process)', () => {
+		test_if(
+			enabled,
+			'a seat lost to a disconnect is rejoined on the next connection, under a new id',
+			async () => {
+				const fixture = await setup_test();
+				const account = await fixture.create_account();
+				const peer = await open(await fixture.create_account());
+				const rooms = new SocketRooms();
+				const clients = [peer];
+				try {
+					const room_id = room('open:');
+					const peer_id = (await join(peer, { room_id })).member_id;
+					const s1 = await open(account);
+					clients.push(s1);
+					rooms.connect(s1);
+					const heard_events = listen(rooms, room_id);
+					const state = rooms.client.room(room_id);
+					const joined = await state.join();
+					assert.ok(joined.ok, JSON.stringify(joined));
+					const m1 = joined.value.member_id;
+					assert.deepStrictEqual(
+						state.members.map((m) => m.member_id),
+						[peer_id, m1]
+					);
+
+					await rooms.drop();
+					assert.strictEqual(state.seat_status, 'rejoining');
+					assert.strictEqual(state.rejoin_of, m1);
+					// the server released the seat with its socket
+					await heard(peer, 'room_member_left');
+
+					const s2 = await open(account);
+					clients.push(s2);
+					rooms.connect(s2);
+					await until(rooms, () => state.seat !== null, 'the rejoin');
+					const m2 = state.seat!.member_id;
+					assert.notStrictEqual(m2, m1, 'a rejoin seats a fresh id');
+					assert.strictEqual(state.seat_status, 'joined');
+					assert.strictEqual(state.join_error, null);
+					assert.deepStrictEqual(
+						state.members.map((m) => m.member_id),
+						[peer_id, m2]
+					);
+					assert.deepStrictEqual(heard_events, [
+						['seated', m1, { rejoined: false }],
+						['unseated', m1, 'disconnected'],
+						['seated', m2, { rejoined: true }]
+					]);
+					// the room heard the old seat leave, then the rejoined one join
+					await flush([peer]);
+					assert.deepStrictEqual(events(peer, room_id), [
+						member_joined(room_id, 2, member_of(account.actor.id, m1)),
+						member_left(room_id, 3, m1),
+						member_joined(room_id, 4, member_of(account.actor.id, m2))
+					]);
+				} finally {
+					await rooms.client.dispose();
+					await close_all(clients);
+				}
+			}
+		);
+
+		test_if(
+			enabled,
+			'a rejoin refused as moved gives the seat up, the newer seat untouched',
+			async () => {
+				const fixture = await setup_test();
+				const account = await fixture.create_account();
+				const s1 = await open(account);
+				const elsewhere = await open(account);
+				const rooms = new SocketRooms();
+				const clients = [s1, elsewhere];
+				try {
+					const room_id = room('open:');
+					const other_room = room('open:');
+					rooms.connect(s1);
+					const heard_events = listen(rooms, room_id);
+					const state = rooms.client.room(room_id);
+					const joined = await state.join();
+					assert.ok(joined.ok, JSON.stringify(joined));
+					const m1 = joined.value.member_id;
+
+					await rooms.drop();
+					// while the client is down, its actor sits elsewhere
+					const m2 = (await join(elsewhere, { room_id: other_room })).member_id;
+
+					const s2 = await open(account);
+					clients.push(s2);
+					rooms.connect(s2);
+					await until(rooms, () => state.seat_status === 'idle', 'the refused rejoin');
+					assert.strictEqual(state.seat, null);
+					assert.strictEqual(state.rejoin_of, null);
+					assert.strictEqual(state.join_error?.code, JSONRPC_ERROR_CODES.conflict);
+					assert.deepStrictEqual(state.join_error?.data, { reason: ERROR_ROOM_SEAT_MOVED });
+					assert.deepStrictEqual(state.ended, { reason: 'moved', moved_to: null });
+					assert.deepStrictEqual(heard_events, [
+						['seated', m1, { rejoined: false }],
+						['unseated', m1, 'disconnected'],
+						['rejoin_refused', { reason: ERROR_ROOM_SEAT_MOVED }]
+					]);
+					await flush([elsewhere]);
+					assert.deepStrictEqual(events(elsewhere, other_room), []);
+					assert.deepStrictEqual(
+						(await call<RoomOccupancy>(elsewhere, 'room_watch', { room_id: other_room })).members,
+						[member_of(account.actor.id, m2)]
+					);
+				} finally {
+					await rooms.client.dispose();
+					await close_all(clients);
+				}
+			}
+		);
+
+		test_if(
+			enabled,
+			'a parked join admitted after a newer one stands, and the newer seat hears it moved',
+			async () => {
+				const fixture = await setup_test();
+				const account = await fixture.create_account();
+				const s1 = await open(account);
+				const s2 = await open(account);
+				const rooms = new SocketRooms();
+				const others = new SocketRooms();
+				const clients = [s1, s2];
+				try {
+					const { gate, room_id } = gated_room('open:');
+					const other_room = room('open:');
+					rooms.connect(s1);
+					others.connect(s2);
+					const heard_events = listen(rooms, room_id);
+					const other_events = listen(others, other_room);
+					const state = rooms.client.room(room_id);
+					const other_state = others.client.room(other_room);
+					const joining = state.join();
+					assert.deepStrictEqual(await gate_wait(fixture, gate), { parked: 1 });
+					const other_joined = await other_state.join();
+					assert.ok(other_joined.ok, JSON.stringify(other_joined));
+					const m2 = other_joined.value.member_id;
+					assert.deepStrictEqual(await gate_release(fixture, gate), { released: 1 });
+					const joined = await joining;
+					assert.ok(joined.ok, JSON.stringify(joined));
+					const m1 = joined.value.member_id;
+					await until(others, () => other_state.seat === null, 'the newer seat moved');
+					assert.deepStrictEqual(other_state.ended, { reason: 'moved', moved_to: room_id });
+					assert.deepStrictEqual(other_events, [
+						['seated', m2, { rejoined: false }],
+						['unseated', m2, 'moved']
+					]);
+					await flush([s1]);
+					rooms.pump();
+					assert.strictEqual(state.seat?.member_id, m1);
+					assert.deepStrictEqual(heard_events, [['seated', m1, { rejoined: false }]]);
+				} finally {
+					await rooms.client.dispose();
+					await others.client.dispose();
+					await close_all(clients);
 				}
 			}
 		);

@@ -43,14 +43,15 @@ export const TESTING_ACTION_AUTH = {
 
 // the room backdoors, the source of `ROOM_TESTING_BACKDOOR_METHODS` and
 // spread into `TESTING_BACKDOOR_METHODS`, so the two lists can't drift
-const room_testing_backdoor_methods = ['_testing_room_evict'] as const;
+const room_testing_backdoor_methods = ['_testing_room_evict', '_testing_room_gate'] as const;
 
 // the presence backdoors, the source of `PRESENCE_TESTING_BACKDOOR_METHODS`
 // and spread into `TESTING_BACKDOOR_METHODS`, as the room ones are
 const presence_testing_backdoor_methods = [
 	'_testing_presence_evict',
 	'_testing_presence_withdraw',
-	'_testing_presence_publish'
+	'_testing_presence_publish',
+	'_testing_presence_gate'
 ] as const;
 
 /**

@@ -20,11 +20,13 @@ import '../assert_dev_env.ts';
  * - the `_testing_credential_read` probe the credential conformance table drives,
  * - the `_testing_shorten_credential_expiry` seam the credential-deadline
  *   suite drives,
- * - the `_testing_room_evict` seam the rooms suite drives, over the room
- *   registry the WebSocket-only room verbs run on,
- * - the `_testing_presence_evict`, `_testing_presence_withdraw`, and
- *   `_testing_presence_publish` seams the presence suite drives, over the
- *   presence registry the WebSocket-only presence verbs run on,
+ * - the `_testing_room_evict` and `_testing_room_gate` seams the rooms suite
+ *   drives, over the room registry the WebSocket-only room verbs run on and
+ *   the gate their test authorizer parks on,
+ * - the `_testing_presence_evict`, `_testing_presence_withdraw`,
+ *   `_testing_presence_publish`, and `_testing_presence_gate` seams the
+ *   presence suite drives, over the presence registry the WebSocket-only
+ *   presence verbs run on and the gate their test authorizer parks on,
  * - the `_testing_action_manifest` backdoor, appended last (it dumps the live
  *   method set for the cross-impl manifest-parity gate, so it must enumerate
  *   every method above it — and the room and presence verbs, as
@@ -82,8 +84,9 @@ import {
 	create_testing_room_actions,
 	create_testing_shorten_credential_expiry_action
 } from './testing_reset_actions.ts';
-import { test_room_authorize } from './test_room_authorize.ts';
-import { test_presence_authorize } from './test_presence_authorize.ts';
+import { create_test_room_authorize } from './test_room_authorize.ts';
+import { create_test_presence_authorize } from './test_presence_authorize.ts';
+import { TestingGate } from './testing_gate.ts';
 import { create_test_room_ice_env } from './test_room_ice.ts';
 import { create_testing_credential_read_action } from './testing_credential_read.ts';
 import { create_testing_origin_check_action } from './testing_origin_check.ts';
@@ -104,15 +107,21 @@ import type { RateLimiter } from '../../rate_limiter.ts';
 const SPINE_DOMAIN_RESET_TABLES = [...CELL_DROP_TABLES, ...FACT_DROP_TABLES];
 
 /**
- * `_testing_reset`'s `reset_state` for the full spine mount — drops every
- * room and presence set, silently, so no seat, hold, or watch outlives its
- * test, then empties
+ * `_testing_reset`'s `reset_state` for the full spine mount — releases every
+ * request parked on the test authorizers' gates and drops every room and
+ * presence set, silently, so no parked request, seat, hold, or watch outlives
+ * its test, then empties
  * `SPINE_DOMAIN_RESET_TABLES` on the reset's own transaction. The Rust stub's
  * reset does the same, in the same order.
  */
 const create_reset_spine_domain_state =
-	(room_registry: RoomRegistry, presence_registry: PresenceRegistry) =>
+	(
+		room_registry: RoomRegistry,
+		presence_registry: PresenceRegistry,
+		gates: ReadonlyArray<TestingGate>
+	) =>
 	async (db: Db): Promise<void> => {
+		for (const gate of gates) gate.release_all();
 		room_registry.clear();
 		presence_registry.clear();
 		for (const table of SPINE_DOMAIN_RESET_TABLES) {
@@ -125,7 +134,7 @@ const create_reset_spine_domain_state =
  * Twin of the Rust stub's `stub_room_registry`.
  *
  * @param connections - the connection registry the binary's WS endpoints share
- * @returns the registry its room verbs and room backdoor (`_testing_room_evict`) run on
+ * @returns the registry its room verbs and room backdoors (`ROOM_TESTING_BACKDOOR_METHODS`) run on
  */
 export const create_spine_room_registry = (connections: ConnectionRegistry): RoomRegistry =>
 	new RoomRegistry(connections);
@@ -135,7 +144,7 @@ export const create_spine_room_registry = (connections: ConnectionRegistry): Roo
  * bounds. Twin of the Rust stub's `stub_presence_registry`.
  *
  * @param connections - the connection registry the binary's WS endpoints share
- * @returns the registry its presence verbs and presence backdoors (`_testing_presence_evict`, `_testing_presence_withdraw`, `_testing_presence_publish`) run on
+ * @returns the registry its presence verbs and presence backdoors (`PRESENCE_TESTING_BACKDOOR_METHODS`) run on
  */
 export const create_spine_presence_registry = (connections: ConnectionRegistry): PresenceRegistry =>
 	new PresenceRegistry(connections);
@@ -151,7 +160,7 @@ export interface FullSpineMountOptions {
 	 */
 	readonly daemon_token_state: DaemonTokenState;
 	/**
-	 * The room registry the room verbs and `_testing_room_evict` run on — built
+	 * The room registry the room verbs and room backdoors run on — built
 	 * by `create_spine_room_registry` over the SAME `ConnectionRegistry` the WS
 	 * endpoints register connections against (a room registry over another
 	 * names no socket, and refuses every join). Omitted for enumeration: a
@@ -160,8 +169,7 @@ export interface FullSpineMountOptions {
 	 */
 	readonly room_registry?: RoomRegistry;
 	/**
-	 * The presence registry the presence verbs, `_testing_presence_evict`,
-	 * `_testing_presence_withdraw`, and `_testing_presence_publish` run on —
+	 * The presence registry the presence verbs and presence backdoors run on —
 	 * built by `create_spine_presence_registry` over the SAME
 	 * `ConnectionRegistry` as `room_registry`. Omitted for enumeration, as
 	 * `room_registry` is.
@@ -209,29 +217,35 @@ const build_full_spine_actions = (
 	const presence_registry =
 		options.presence_registry ??
 		create_spine_presence_registry(new ConnectionRegistry({ log: null }));
+	// One gate per registry, shared by its test authorizer, which parks a
+	// `gate:<name>:<rest>` key on it, and its gate backdoor, which waits for and
+	// releases what parked (twin of the Rust stub's gates).
+	const room_gate = new TestingGate();
+	const presence_gate = new TestingGate();
 	// The room verbs, WS-only, over the test authorizer (twin of the Rust stub's
 	// `TestRoomAuthorize`) — the limiter on at the defaults, which no cross case
 	// nears unless it means to (it is per connection, so a fresh socket starts
 	// with a full budget), as on the stub. Joins answer the test ICE env
-	// (`test_room_ice.ts`, twin of the stub's `TEST_ROOM_ICE_*`).
+	// (`test_room_ice.ts`, twin of the stub's `TEST_ROOM_ICE_*`). Join and watch
+	// take a session only, as on the stub, so the rooms suite pins a token's
+	// refusal.
 	const room_actions = create_room_actions(
 		{
 			registry: room_registry,
-			authorize: test_room_authorize,
+			authorize: create_test_room_authorize(room_gate),
 			limiter: new RoomRateLimiter(DEFAULT_ROOM_RATE_LIMIT)
 		},
 		{
 			join_extra: create_ice_join_extra(create_test_room_ice_env()),
-			// the rooms suite drives join and watch over a token too, as the
-			// Rust stub's gate does
-			admit_credential_types: null
+			admit_credential_types: ['session']
 		}
 	);
 	// The presence verbs, WS-only, over the test authorizer (twin of the Rust
-	// stub's `TestPresenceAuthorize`), taking any credential as the stub does.
+	// stub's `TestPresenceAuthorize`), watch and hold taking a session only, as
+	// on the stub.
 	const presence_actions = create_presence_actions(
-		{ registry: presence_registry, authorize: test_presence_authorize },
-		{ admit_credential_types: null }
+		{ registry: presence_registry, authorize: create_test_presence_authorize(presence_gate) },
+		{ admit_credential_types: ['session'] }
 	);
 	const actions: Array<RpcAction> = [
 		...create_standard_rpc_actions(deps, {
@@ -240,7 +254,10 @@ const build_full_spine_actions = (
 		}),
 		...create_testing_actions(deps, {
 			daemon_token_state: options.daemon_token_state,
-			reset_state: create_reset_spine_domain_state(room_registry, presence_registry)
+			reset_state: create_reset_spine_domain_state(room_registry, presence_registry, [
+				room_gate,
+				presence_gate
+			])
 		}),
 		// Mount the directory-model `cell_gated_create` test policy (twin of the
 		// Rust stub's `TestCellGatedCreateAuthorize`) so the cross-backend
@@ -278,11 +295,13 @@ const build_full_spine_actions = (
 		// the credential-deadline suite's shorten-only seam — kept out of
 		// `create_testing_actions` for the same reason
 		create_testing_shorten_credential_expiry_action(),
-		// the rooms suite's eviction seam, over the registry the room verbs run on
-		...create_testing_room_actions(room_registry),
-		// the presence suite's eviction, withdrawal, and publish seams, over the
-		// registry the presence verbs run on
-		...create_testing_presence_actions(presence_registry),
+		// the rooms suite's eviction and gate seams, over the registry the room
+		// verbs run on and the gate their authorizer parks on
+		...create_testing_room_actions(room_registry, room_gate),
+		// the presence suite's eviction, withdrawal, publish, and gate seams, over
+		// the registry the presence verbs run on and the gate their authorizer
+		// parks on
+		...create_testing_presence_actions(presence_registry, presence_gate),
 		// `peer/ping` is mounted on the HTTP RPC endpoint too (not just WS) so an
 		// HTTP invocation reaches the handler and refuses with `peer_no_transport`
 		// rather than `method_not_found`. It's a protocol action, so it's filtered

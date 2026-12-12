@@ -26,6 +26,7 @@ import {
 	create_testing_presence_actions,
 	create_testing_room_actions
 } from '#lib/testing/cross_backend/testing_reset_actions.ts';
+import { TestingGate } from '#lib/testing/cross_backend/testing_gate.ts';
 import { TESTING_METHOD_PREFIX } from '#lib/testing/surface_invariants.ts';
 
 test("the known backdoors are exactly the spine binary's `_testing_*` actions", () => {
@@ -46,7 +47,7 @@ test('the room backdoors are exactly the known `_testing_room_*` ones', () => {
 test('the room factory builds exactly the room backdoors, in their order', () => {
 	const registry = create_spine_room_registry(new ConnectionRegistry({ log: null }));
 	assert.deepStrictEqual(
-		create_testing_room_actions(registry).map((action) => action.spec.method),
+		create_testing_room_actions(registry, new TestingGate()).map((action) => action.spec.method),
 		[...ROOM_TESTING_BACKDOOR_METHODS]
 	);
 });
@@ -61,7 +62,9 @@ test('the presence backdoors are exactly the known `_testing_presence_*` ones', 
 test('the presence factory builds exactly the presence backdoors, in their order', () => {
 	const registry = create_spine_presence_registry(new ConnectionRegistry({ log: null }));
 	assert.deepStrictEqual(
-		create_testing_presence_actions(registry).map((action) => action.spec.method),
+		create_testing_presence_actions(registry, new TestingGate()).map(
+			(action) => action.spec.method
+		),
 		[...PRESENCE_TESTING_BACKDOOR_METHODS]
 	);
 });

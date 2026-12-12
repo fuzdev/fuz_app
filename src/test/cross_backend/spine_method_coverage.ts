@@ -309,6 +309,12 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 		note: 'the eviction seam the rooms suite calls'
 	},
 	{
+		method: '_testing_room_gate',
+		tier: 'backdoor',
+		suite: 'describe_testing_backdoor_cross_tests',
+		note: 'the gate seam the rooms suite calls'
+	},
+	{
 		method: '_testing_presence_evict',
 		tier: 'backdoor',
 		suite: 'describe_testing_backdoor_cross_tests',
@@ -325,6 +331,12 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 		tier: 'backdoor',
 		suite: 'describe_testing_backdoor_cross_tests',
 		note: 'the publish seam the presence suite calls'
+	},
+	{
+		method: '_testing_presence_gate',
+		tier: 'backdoor',
+		suite: 'describe_testing_backdoor_cross_tests',
+		note: 'the gate seam the presence suite calls'
 	},
 	{
 		method: '_testing_drain_effects',

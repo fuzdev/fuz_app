@@ -93,6 +93,10 @@ const ALLOWED_PACKAGES: ReadonlyArray<string> = [
 	'node:path',
 	'node:url',
 	'pg',
+	// the rooms suite drives `RoomClient`, a runes class: Svelte's runtime
+	// and its reactive collections, no socket
+	'svelte',
+	'svelte/reactivity',
 	'vitest'
 ];
 

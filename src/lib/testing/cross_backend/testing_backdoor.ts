@@ -11,8 +11,8 @@ import '../assert_dev_env.ts';
  * the database invariant rows, and the live RPC registry — the highest
  * info-leak of the set were the gate to break), a probe of the origin allowlist
  * parser, a rewrite of an account's credential expiries, an eviction from the
- * room registry, and an eviction, a withdrawal, and a publish on the presence
- * registry. Their only structural fence is the
+ * room registry, an eviction, a withdrawal, and a publish on the presence
+ * registry, and the room and presence test authorizers' gates. Their only structural fence is the
  * **daemon-token** credential gate on each spec's `auth` axis. A test binary
  * live-mounts them on its RPC endpoint (and, on fuz_app's spine binary and the
  * Rust stub, its WS endpoint) but keeps them off the declared surface — so the
@@ -154,7 +154,12 @@ const BACKDOOR_PARAMS: Readonly<Record<TestingBackdoorMethod, unknown>> = {
 	},
 	// A presence publish — a valid `{set_id, params}` pair naming a set no case
 	// watches, so it clears the 400 phase like the rest.
-	_testing_presence_publish: { set_id: 'open:backdoor-probe', params: {} }
+	_testing_presence_publish: { set_id: 'open:backdoor-probe', params: {} },
+	// A room gate's release — a valid `{gate, op}` pair naming a gate nothing
+	// parks on, so it clears the 400 phase like the rest.
+	_testing_room_gate: { gate: 'backdoor-probe', op: 'release' },
+	// A presence gate's release, as the room one.
+	_testing_presence_gate: { gate: 'backdoor-probe', op: 'release' }
 };
 
 /**
