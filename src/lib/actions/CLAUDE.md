@@ -271,10 +271,11 @@ Rules a handler author would miss:
   (`auth/CLAUDE.md` §Audit emitter).
 - **Post-commit work goes on `ctx.post_commit_effects`** (`emit_after_commit`,
   `queue_connection_close`, `queue_room_evict`, `queue_presence_evict`,
-  `queue_presence_withdraw`); the queue is discarded when the action rolls
-  back, but for the revocations (closes, room and presence evictions, and
-  presence withdrawals,
-  `emit_revocation`) when the commit step itself fails. The eager and
+  `queue_presence_withdraw`, `queue_presence_publish`); the queue is
+  discarded when the action rolls back, but for the revocations (closes, room
+  and presence evictions, and presence withdrawals, `emit_revocation`) when
+  the commit step itself fails. A discarded revocation runs its `on_discard`
+  (a fenced eviction's fence released). The eager and
   deferred queues have one home: `http/CLAUDE.md` §Pending Effects.
 - **Authorization refusals fold to JSON-RPC.** The auth domain's
   `{status, body}` becomes an error whose code is
@@ -716,9 +717,29 @@ one wire, held to it by the `presence_ws` cross suite.
   even while its person stays present, and
   `presence_watch_ended` to each watch an eviction ended.
 - **Publish** — `publish(set_id, method, params)` and `publish_to_actors`
-  reach watches alone, once per connection, and throw on a method under
+  reach watches alone, once per connection, and reject a method under
   `PRESENCE_RESERVED_METHOD_PREFIXES` (`presence_` and `room_`), so nothing
-  published passes for a presence or room event.
+  published passes for a presence or room event. Both are async: each waits
+  out the set's publish fence, fanning out in the call's own step when none
+  is held. Always await or queue one, never `void` it: a refusal rejects.
+- **The publish fence** — the registry orders a publish against an evict
+  call, not against commits, so a write committing after a removal could
+  publish before the removal's eviction runs and reach the removed. A removal
+  awaits `queue_presence_evict(ctx, registry, {fence, targets, reason})` last
+  in its transaction, after every database lock it takes: it acquires the
+  named sets' fences (sorted, deduped) and queues, in the same step, the
+  revocation that evicts and then releases them in a `finally` (its discard
+  on a throw releases them unevicted); every publish waits out the fences
+  held when it was called. `fence(set_id)` hands out a bare `PresenceFence`
+  for test seams, not consumers. Always await it, never `void` it: an
+  unawaited call that outlives its request's handler (its queue sealed,
+  `is_post_commit_effects_sealed`) evicts at once, releases its fences, and
+  logs on its context's `log`, never throwing. One fence per set per request (a repeat throws; a
+  released fence leaves the record; neither lock is reentrant); publish only
+  after commit, never inside a transaction; two removals whose fence lists
+  overlap share a database lock taken before fencing.
+  `presence_joined` and `presence_left` take no fence. The rule and the
+  lock-order argument are `presence_registry.ts`' "The publish fence".
 - **The verbs** — `create_presence_actions` returns `presence_watch`,
   `presence_unwatch`, `presence_hold`, and `presence_release`, for a WS
   endpoint (beside `presence_notification_actions`). Each takes `set_ids`,
@@ -728,8 +749,10 @@ one wire, held to it by the `presence_ws` cross suite.
   Watch and hold take a cookie session only as declared, widened or named
   by `admit_credential_types`, as the room verbs are; both carry the
   per-account rate-limit class, charged once per request. Evictions and withdrawals the consumer queues with
-  `queue_presence_evict` and `queue_presence_withdraw`, revocations like the
-  room ones.
+  `queue_presence_evict` (the sets to fence, then the targets) and
+  `queue_presence_withdraw` (several sets), revocations like the room ones,
+  and publishes with `queue_presence_publish` (after commit, behind the
+  fence, an optional audience).
 - **The client side** (`actions/presence_rpc.ts`, no Svelte) —
   `create_presence_rpc` sends the four verbs straight over a
   `WsRequestSocket`, as `create_room_rpc` does the room ones (one shared

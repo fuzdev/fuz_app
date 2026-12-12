@@ -69,6 +69,7 @@ import { ERROR_SERVICE_UNAVAILABLE } from '../http/error_schemas.ts';
 import {
 	create_request_tracker_view,
 	flush_request_effects,
+	seal_post_commit_effects,
 	type EffectErrorContext
 } from '../http/pending_effects.ts';
 import { create_auth_middleware_specs } from '../auth/middleware.ts';
@@ -1497,6 +1498,10 @@ const assemble_app_server = async (
 					log,
 					on_effect_error ? (reason) => on_effect_error(reason, error_ctx) : undefined
 				);
+			} else {
+				// nothing to flush, but the handler is over all the same: an
+				// unawaited fence must see it (`is_post_commit_effects_sealed`)
+				seal_post_commit_effects(deferred);
 			}
 			accepted.finish(flushed);
 			if (flushed && options.await_pending_effects) await flushed;

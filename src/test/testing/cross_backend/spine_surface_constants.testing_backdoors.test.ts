@@ -65,7 +65,9 @@ test('the presence backdoors are exactly the known `_testing_presence_*` ones', 
 test('the presence factory builds exactly the presence backdoors, in their order', () => {
 	const registry = create_spine_presence_registry(new ConnectionRegistry({ log: null }));
 	assert.deepStrictEqual(
-		create_testing_presence_actions(registry).map((action) => action.spec.method),
+		create_testing_presence_actions(registry, new TestingGate()).map(
+			(action) => action.spec.method
+		),
 		[...PRESENCE_TESTING_BACKDOOR_METHODS]
 	);
 });

@@ -118,6 +118,51 @@ export const emit_after_commit = (
 const revocations: WeakSet<() => void | Promise<void>> = new WeakSet();
 
 /**
+ * The queues whose request's handler is over, so a fence acquired for one now
+ * could outlive the flush (`is_post_commit_effects_sealed`): flushed, left
+ * with nothing to flush, or discarded by the request's own dispatch with
+ * nothing left to run.
+ */
+const sealed: WeakSet<ReadonlyArray<() => void | Promise<void>>> = new WeakSet();
+
+/**
+ * Seal a request's deferred queue: its request's handler is over, so a fence
+ * acquired for it now could outlive the flush (`is_post_commit_effects_sealed`).
+ * `flush_post_commit_effects` calls it before running anything; a transport
+ * that skips the flush for an empty queue calls it in the flush's place.
+ *
+ * @param post_commit_effects - a request's deferred queue
+ * @mutates the module's sealed set - adds `post_commit_effects`
+ */
+export const seal_post_commit_effects = (
+	post_commit_effects: ReadonlyArray<() => void | Promise<void>>
+): void => {
+	sealed.add(post_commit_effects);
+};
+
+/**
+ * Whether `post_commit_effects` is sealed: its request's handler is over, so a
+ * fence acquired now could outlive the flush — flushed
+ * (`flush_post_commit_effects`), left with nothing to flush
+ * (`seal_post_commit_effects`), or discarded by its dispatch with nothing to
+ * run (`dispatch_with_post_commit_rollback`). `queue_presence_evict` checks it
+ * once its fences are held and, when an unawaited call outlived its request,
+ * evicts at once and releases them rather than queue onto a dead queue.
+ *
+ * @param post_commit_effects - a request's deferred queue
+ * @returns whether the request's queue is sealed
+ */
+export const is_post_commit_effects_sealed = (
+	post_commit_effects: ReadonlyArray<() => void | Promise<void>>
+): boolean => sealed.has(post_commit_effects);
+
+/**
+ * The discard of each revocation queued with one: what a rollback runs in
+ * place of the revocation, as a Rust revocation's captures drop with it.
+ */
+const discards: WeakMap<() => void | Promise<void>, () => void> = new WeakMap();
+
+/**
  * Defer a revocation until after the handler's transaction commits —
  * `emit_after_commit` for the effects that also run when the commit step
  * itself fails (`TransactionCommitError`). A commit whose outcome is unknown
@@ -135,12 +180,26 @@ const revocations: WeakSet<() => void | Promise<void>> = new WeakSet();
  * `fn` is sync, so the flush runs it to the end. Twin of the Rust
  * `PostCommitEffects::push_revocation`.
  *
+ * `on_discard` runs instead when the dispatch discards the revocation (a
+ * handler throw, a rolled-back transaction of the handler's own), releasing
+ * what `fn` would have released after its work: `queue_presence_evict`'s
+ * publish fences. The Rust twin needs none, since its revocation's captures
+ * drop with it. Only the two rollback helpers here run it, so a revocation
+ * queued where neither wraps the dispatch (a bare harness that never flushes)
+ * runs neither.
+ *
  * @param ctx - context carrying the `post_commit_effects` queue
  * @param fn - the revocation
+ * @param on_discard - run in `fn`'s place when the revocation is discarded unrun
  * @mutates `ctx.post_commit_effects` - appends `fn` verbatim
  */
-export const emit_revocation = (ctx: EmitAfterCommitContext, fn: () => void): void => {
+export const emit_revocation = (
+	ctx: EmitAfterCommitContext,
+	fn: () => void,
+	on_discard?: () => void
+): void => {
 	revocations.add(fn);
+	if (on_discard) discards.set(fn, on_discard);
 	ctx.post_commit_effects.push(fn);
 };
 
@@ -170,7 +229,9 @@ export interface DispatchWithPostCommitRollbackOptions {
  * revoke nothing. So effects run iff committed, and revocations also run when
  * the commit step fails. A close or eviction made through a raw
  * `emit_after_commit` thunk is not covered; use the helpers. Twin of the Rust
- * spine's commit-failed settle arm.
+ * spine's commit-failed settle arm. Each revocation discarded unrun has its
+ * `on_discard` run (`emit_revocation`), as a Rust revocation's captures drop:
+ * a fenced presence eviction's fences are released.
  *
  * The eager `pending_effects` queue is deliberately never touched here: its
  * pool writes run outside the transaction and intentionally survive rollback
@@ -194,24 +255,51 @@ export interface DispatchWithPostCommitRollbackOptions {
  * @mutates `post_commit_effects` - truncated to its pre-dispatch depth on
  *   throw, keeping only the revocations when the commit step failed
  */
-export const dispatch_with_post_commit_rollback = async <T>(
+export const dispatch_with_post_commit_rollback = <T>(
 	post_commit_effects: Array<() => void | Promise<void>> | undefined,
 	dispatch: () => T | Promise<T>,
 	options?: DispatchWithPostCommitRollbackOptions
+): Promise<Awaited<T>> => rollback_on_throw(post_commit_effects, dispatch, options, true);
+
+/**
+ * `dispatch_with_post_commit_rollback`'s body; `seal` seals the queue once a
+ * throw leaves it with nothing to run, which only the request's own dispatch
+ * does, never a handler's inner transaction, after which the request goes on.
+ */
+const rollback_on_throw = async <T>(
+	post_commit_effects: Array<() => void | Promise<void>> | undefined,
+	dispatch: () => T | Promise<T>,
+	options: DispatchWithPostCommitRollbackOptions | undefined,
+	seal: boolean
 ): Promise<Awaited<T>> => {
 	const depth = post_commit_effects?.length ?? 0;
 	try {
 		return await dispatch();
 	} catch (err) {
 		if (post_commit_effects) {
-			const kept = is_transaction_commit_error(err)
-				? post_commit_effects.slice(depth).filter((fn) => revocations.has(fn))
-				: [];
+			const queued = post_commit_effects.slice(depth);
+			const keep = is_transaction_commit_error(err);
+			const kept = keep ? queued.filter((fn) => revocations.has(fn)) : [];
 			post_commit_effects.length = depth;
 			if (kept.length > 0) {
 				post_commit_effects.push(...kept);
 				options?.log.warn(`commit failed: running the revocations anyway: ${options.label}`);
 			}
+			// a discarded revocation releases what it held (a publish fence)
+			for (const fn of queued) {
+				if (keep && revocations.has(fn)) continue;
+				const discard = discards.get(fn);
+				if (!discard) continue;
+				try {
+					discard();
+				} catch (discard_err) {
+					options?.log.error('revocation discard failed:', discard_err);
+				}
+			}
+			// the request is over and its queue holds nothing to run: whatever
+			// arrives after (an unawaited fence) must not wait on a flush that
+			// already happened or never will
+			if (seal && kept.length === 0) seal_post_commit_effects(post_commit_effects);
 		}
 		throw err;
 	}
@@ -267,16 +355,20 @@ export const transaction_with_post_commit_rollback = <T>(
 	ctx: RequestEffectsContext,
 	fn: (tx_ctx: RequestEffectsContext) => Promise<T>
 ): Promise<Awaited<T>> =>
-	dispatch_with_post_commit_rollback(ctx.post_commit_effects, () =>
-		ctx.db.transaction(async (tx) => {
-			const result = await fn({
-				db: tx,
-				pending_effects: ctx.pending_effects,
-				post_commit_effects: ctx.post_commit_effects
-			});
-			if (ctx.before_commit) await ctx.before_commit(tx);
-			return result;
-		})
+	rollback_on_throw(
+		ctx.post_commit_effects,
+		() =>
+			ctx.db.transaction(async (tx) => {
+				const result = await fn({
+					db: tx,
+					pending_effects: ctx.pending_effects,
+					post_commit_effects: ctx.post_commit_effects
+				});
+				if (ctx.before_commit) await ctx.before_commit(tx);
+				return result;
+			}),
+		undefined,
+		false
 	);
 
 /**
@@ -321,12 +413,16 @@ export const flush_pending_effects = async (
  * `log.error` so one failing effect cannot starve siblings.
  *
  * Returned promise resolves once every thunk has finished. Never
- * rejects.
+ * rejects. Seals the queue first (`is_post_commit_effects_sealed`): its
+ * request is over.
  */
 export const flush_post_commit_effects = async (
 	effects: ReadonlyArray<() => void | Promise<void>>,
 	log: Logger
 ): Promise<void> => {
+	// sealed before anything runs: a fence acquired for this request from now
+	// on would outlive this flush
+	seal_post_commit_effects(effects);
 	const promises: Array<Promise<void>> = [];
 	for (const fn of effects) {
 		try {

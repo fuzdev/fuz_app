@@ -281,7 +281,7 @@ const build_full_spine_actions = (
 		...create_testing_room_actions(room_registry),
 		// the presence suite's eviction, withdrawal, and publish seams, over the
 		// registry the presence verbs run on
-		...create_testing_presence_actions(presence_registry),
+		...create_testing_presence_actions(presence_registry, gate),
 		// both suites' gate seam, over the gate their authorizers park on
 		...create_testing_gate_actions(gate),
 		// `peer/ping` is mounted on the HTTP RPC endpoint too (not just WS) so an

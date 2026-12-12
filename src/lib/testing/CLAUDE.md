@@ -1727,7 +1727,7 @@ without.
 | `origin_conformance` | every row of `origin_conformance.json` (allowlist parse, host, and match rows) through `_testing_origin_check` | `_testing_origin_check` |
 | `origin_scope` | the origin check off `/api`: a foreign `Origin` on `GET /ready` → 403 | `ready` (the `/ready` rows; the unrouted-path rows are ungated) |
 | `peer_ping_ws` | the server→client `peer/ping` round trip and its negatives (unsolicited response, id isolation, timeout, wrong shape, a reply echoing another nonce, client error, no transport over HTTP) | `peer_request` |
-| `presence_ws` | the presence verbs and their notifications: a watch's snapshot, an actor's first hold joining and its last hold's end leaving with the set's `seq`, later holds silent, a batch answering the allowed sets each once, the cap counting actors, the refusals' codes and reasons, eviction and withdrawal (the reason told only to each connection whose hold or watch the server ended, never to the set), a closed socket's holds, a server publish's audience | `ws` + `presence` |
+| `presence_ws` | the presence verbs and their notifications: a watch's snapshot, an actor's first hold joining and its last hold's end leaving with the set's `seq`, later holds silent, a batch answering the allowed sets each once, the cap counting actors, the refusals' codes and reasons, eviction and withdrawal (the reason told only to each connection whose hold or watch the server ended, never to the set), a closed socket's holds, a server publish's audience, a publish waiting out a removal's fence | `ws` + `presence` |
 | `query_shape` | duplicate-key, unknown-key, and phase-order query semantics on the status route, the RPC `GET`, and the bare-hash fact route | `account_status`, `fact_serving_admin_hash` (per case) |
 | `ready` | anonymous `GET /ready` → `200 {ready: true}` over the committed `expected_schema.json` | `ready` |
 | `request_header_conformance_wire` | raw socket: each row of `request_header_conformance.json` sent as an RPC `POST` and as a WebSocket upgrade — an empty, repeated or off-grammar `Origin`, `Host` or `Content-Type` refused with its code, any `Origin` or `Referer` line discarding a bearer or daemon token, the gates' order; the accounts and raw sends shared with the credential wire suite (`credential_wire.ts`). Assumes the backend's own origin allowed (`overrides` names another) | `ws` (the upgrade leg), `ws_refusal_body`, `ws_upgrade_runtime_refusals` (per row), `host_gate` (the rows the host gate refuses) |
@@ -2160,10 +2160,10 @@ Conventions that hold across them:
   | `_testing_origin_check`, `_testing_credential_read` | no | the origin matcher and the credential header readers, pure |
   | `_testing_shorten_credential_expiry` | no | pulls an account's session and token expiries in (shorten-only) |
   | `_testing_room_evict` | no | the room registry's `evict` |
-  | `_testing_presence_evict` | no | the presence registry's `evict` |
+  | `_testing_presence_evict` | no | the presence registry's `evict`; with `fence: {set_id, gate}`, holding the set's publish fence parked on the gate first, then evicting and releasing it |
   | `_testing_presence_withdraw` | no | the presence registry's `withdraw` |
   | `_testing_presence_publish` | no | the presence registry's `publish`, or `publish_to_actors` given `actor_ids`, as `_testing_presence_published` with the given params |
-  | `_testing_gate` | no | `{gate, op}`: `wait` answers `{parked}` once a join, watch, or hold batch is parked on the test authorizers' one gate (a `timeout`, `testing_gate_wait_timeout`, past `TESTING_GATE_WAIT_TIMEOUT_MS`), `release` frees every one parked now, `{released}` |
+  | `_testing_gate` | no | `{gate, op}`: `wait` answers `{parked}` once a join, watch, hold batch, or fenced presence eviction is parked on the test authorizers' one gate (a `timeout`, `testing_gate_wait_timeout`, past `TESTING_GATE_WAIT_TIMEOUT_MS`), `release` frees every one parked now, `{released}` |
   | `_testing_action_manifest` | no | the live registry as an `ActionManifest` |
 
   No free-form grant backdoor exists (the module doc says why). The keeper's

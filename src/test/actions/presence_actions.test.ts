@@ -16,6 +16,8 @@
 
 import { assert, describe, test } from 'vitest';
 import { is } from '@fuzdev/fuz_schema/schema.ts';
+import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
+import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import { ConnectionRegistry } from '#lib/actions/connection_registry.ts';
 import {
@@ -29,6 +31,7 @@ import {
 import {
 	create_presence_actions,
 	queue_presence_evict,
+	queue_presence_publish,
 	queue_presence_withdraw,
 	to_presence_jsonrpc_error,
 	type PresenceAuthorize,
@@ -38,11 +41,25 @@ import {
 import { PresenceRegistry, type PresenceError } from '#lib/actions/presence_registry.ts';
 import type { ActionContext } from '#lib/actions/action_types.ts';
 import { JSONRPC_ERROR_CODES, ThrownJsonrpcError } from '#lib/http/jsonrpc_errors.ts';
-import { dispatch_with_post_commit_rollback } from '#lib/http/pending_effects.ts';
-import { TransactionCommitError } from '#lib/db/db.ts';
+import {
+	dispatch_with_post_commit_rollback,
+	flush_post_commit_effects,
+	is_post_commit_effects_sealed,
+	transaction_with_post_commit_rollback
+} from '#lib/http/pending_effects.ts';
+import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { TransactionCommitError, type Db } from '#lib/db/db.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 import { create_fake_ws } from '#lib/testing/ws_round_trip.ts';
 import { create_test_identity } from './connection_identity_helpers.ts';
+
+const log = new Logger('test', { level: 'off' });
+
+/** A request's queue with the logger `queue_presence_evict` reports on. */
+const with_log = (ctx: { post_commit_effects: Array<() => void | Promise<void>> }) => ({
+	post_commit_effects: ctx.post_commit_effects,
+	log
+});
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -359,13 +376,15 @@ describe('queue_presence_evict and queue_presence_withdraw', () => {
 
 	/** Dispatch a handler that runs `queue` then ends as `outcome`, and flush what stays queued. */
 	const dispatch = async (
-		queue: (ctx: { post_commit_effects: Array<() => void | Promise<void>> }) => void,
+		queue: (ctx: {
+			post_commit_effects: Array<() => void | Promise<void>>;
+		}) => void | Promise<void>,
 		outcome: 'commit' | 'commit_failed' | 'throw'
 	): Promise<void> => {
 		const post_commit_effects: Array<() => void | Promise<void>> = [];
 		try {
-			await dispatch_with_post_commit_rollback(post_commit_effects, () => {
-				queue({ post_commit_effects });
+			await dispatch_with_post_commit_rollback(post_commit_effects, async () => {
+				await queue({ post_commit_effects });
 				if (outcome === 'commit_failed') {
 					throw new TransactionCommitError({ cause: new Error('connection lost') });
 				}
@@ -374,16 +393,20 @@ describe('queue_presence_evict and queue_presence_withdraw', () => {
 		} catch {
 			// the dispatcher answers the error; the flush still runs
 		}
-		for (const fn of post_commit_effects) void fn();
+		await flush_post_commit_effects(post_commit_effects, log);
 	};
 
 	test('a commit and a failed commit step end the holds; a handler throw does not', async () => {
 		for (const make of [
 			(r: PresenceRegistry) => (ctx: { post_commit_effects: Array<() => void | Promise<void>> }) =>
-				queue_presence_evict(ctx, r, { kind: 'set', set_id: 'group' }, 'closed'),
+				queue_presence_evict(with_log(ctx), r, {
+					fence: ['group'],
+					targets: [{ kind: 'set', set_id: 'group' }],
+					reason: 'closed'
+				}),
 			(r: PresenceRegistry, actor_id: Uuid) =>
 				(ctx: { post_commit_effects: Array<() => void | Promise<void>> }) =>
-					queue_presence_withdraw(ctx, r, actor_id, 'group')
+					queue_presence_withdraw(ctx, r, actor_id, ['group'])
 		]) {
 			const { registry, actor_id, hold, present } = held_registry();
 			const queue = make(registry, actor_id);
@@ -395,5 +418,312 @@ describe('queue_presence_evict and queue_presence_withdraw', () => {
 			await dispatch(queue, 'commit');
 			assert.isFalse(present(), 'a commit ends the holds');
 		}
+	});
+});
+
+describe('the publish fence through the effect queue', () => {
+	type Effects = Array<() => void | Promise<void>>;
+	interface Ctx {
+		post_commit_effects: Effects;
+	}
+
+	/** Let the pending turns and write pumps run. */
+	const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+	/** A registry, a set, and two watchers of it: one a removal takes out, one who stays. */
+	const fenced = (registry_class: typeof PresenceRegistry = PresenceRegistry) => {
+		const connections = new ConnectionRegistry({ log: null });
+		const registry = new registry_class(connections);
+		const watcher = () => {
+			const fake = create_fake_ws();
+			const id = connections.add_connection(
+				fake.ws,
+				create_test_identity({ account_id: create_uuid() }),
+				new AbortController()
+			);
+			const actor_id = create_uuid();
+			const pending = registry.reserve_watches(id, actor_id, ['group']);
+			assert.ok(pending.ok);
+			assert.ok(registry.admit_watches(pending.value.map((p) => ({ pending: p }))).ok);
+			let read = fake.sends.length;
+			/** The methods sent to this watcher since the last read. */
+			const methods = async (): Promise<Array<string>> => {
+				await settle();
+				const fresh = fake.sends.slice(read);
+				read = fake.sends.length;
+				return fresh.map((text) => (JSON.parse(text) as { method: string }).method);
+			};
+			return { actor_id, methods };
+		};
+		const gone = watcher();
+		const stays = watcher();
+		/** Queue `gone`'s removal, fenced, as a removal does last in its transaction. */
+		const queue_removal = (ctx: Ctx): Promise<void> =>
+			queue_presence_evict(with_log(ctx), registry, {
+				fence: ['group'],
+				targets: [{ kind: 'actor_in_set', actor_id: gone.actor_id, set_id: 'group' }],
+				reason: 'removed'
+			});
+		return { registry, gone, stays, queue_removal };
+	};
+
+	/** Dispatch a handler that runs `queue` then ends as `outcome`; what stays queued. */
+	const dispatch = async (
+		queue: (ctx: Ctx) => void | Promise<void>,
+		outcome: 'commit' | 'commit_failed' | 'throw'
+	): Promise<Effects> => {
+		const post_commit_effects: Effects = [];
+		try {
+			await dispatch_with_post_commit_rollback(post_commit_effects, async () => {
+				await queue({ post_commit_effects });
+				if (outcome === 'commit_failed') {
+					throw new TransactionCommitError({ cause: new Error('connection lost') });
+				}
+				if (outcome === 'throw') throw new Error('handler boom');
+			});
+		} catch {
+			// the dispatcher answers the error; the flush still runs
+		}
+		return post_commit_effects;
+	};
+
+	/** The dispatchers' own flush. */
+	const flush = (effects: Effects): Promise<void> => flush_post_commit_effects(effects, log);
+
+	test('a publish waits out a committed fenced removal', async () => {
+		const { registry, gone, stays, queue_removal } = fenced();
+		const effects = await dispatch(queue_removal, 'commit');
+		const publishing = registry.publish('group', 'app_event', {});
+		await settle();
+		assert.deepStrictEqual(await gone.methods(), [], 'the removal holds the fence');
+		await flush(effects);
+		assert.strictEqual(await publishing, 1);
+		assert.deepStrictEqual(await gone.methods(), ['presence_watch_ended']);
+		assert.deepStrictEqual(await stays.methods(), ['app_event']);
+		assert.strictEqual(registry.fenced_sets, 0);
+	});
+
+	test('a handler throw releases the fence unevicted, and the waiting publish lands', async () => {
+		const { registry, gone, stays, queue_removal } = fenced();
+		const publishing: Array<Promise<number>> = [];
+		const effects = await dispatch(async (ctx) => {
+			await queue_removal(ctx);
+			publishing.push(registry.publish('group', 'app_event', {}));
+		}, 'throw');
+		assert.deepStrictEqual(effects, [], 'the eviction is discarded');
+		assert.strictEqual(await publishing[0], 2);
+		assert.deepStrictEqual(await gone.methods(), ['app_event']);
+		assert.deepStrictEqual(await stays.methods(), ['app_event']);
+		assert.strictEqual(registry.fenced_sets, 0);
+	});
+
+	test('a failed commit step evicts, then releases; its own publish never goes out', async () => {
+		const { registry, gone, stays, queue_removal } = fenced();
+		const effects = await dispatch(async (ctx) => {
+			await queue_removal(ctx);
+			queue_presence_publish(ctx, registry, 'group', null, 'app_own', {});
+		}, 'commit_failed');
+		assert.strictEqual(effects.length, 1, 'only the revocation stays');
+		const publishing = registry.publish('group', 'app_event', {});
+		await settle();
+		assert.deepStrictEqual(await stays.methods(), [], 'the removal holds the fence');
+		await flush(effects);
+		assert.strictEqual(await publishing, 1);
+		assert.deepStrictEqual(await gone.methods(), ['presence_watch_ended']);
+		assert.deepStrictEqual(await stays.methods(), ['app_event']);
+		assert.strictEqual(registry.fenced_sets, 0);
+	});
+
+	test('a throwing eviction still releases its fences', async () => {
+		class ThrowingRegistry extends PresenceRegistry {
+			override evict(): never {
+				throw new Error('evict boom');
+			}
+		}
+		const { registry, gone, queue_removal } = fenced(ThrowingRegistry);
+		const effects = await dispatch(queue_removal, 'commit');
+		const publishing = registry.publish('group', 'app_event', {});
+		expect_logged_error('evict boom');
+		await flush(effects);
+		assert.strictEqual(await publishing, 2, 'released, the publish lands');
+		assert.deepStrictEqual(await gone.methods(), ['app_event']);
+		assert.strictEqual(registry.fenced_sets, 0);
+	});
+
+	test('a removal publishing to its own set lands after its eviction, whichever it queued first', async () => {
+		for (const publish_first of [true, false]) {
+			const { registry, gone, stays, queue_removal } = fenced();
+			const publish = (ctx: Ctx) =>
+				queue_presence_publish(ctx, registry, 'group', null, 'app_own', {});
+			const effects = await dispatch(async (ctx) => {
+				if (publish_first) publish(ctx);
+				await queue_removal(ctx);
+				if (!publish_first) publish(ctx);
+			}, 'commit');
+			await flush(effects);
+			assert.deepStrictEqual(await gone.methods(), ['presence_watch_ended']);
+			assert.deepStrictEqual(await stays.methods(), ['app_own']);
+		}
+	});
+
+	test('a second fence of a set in one request throws instead of waiting on itself', async () => {
+		const { registry, queue_removal } = fenced();
+		const ctx: Ctx = { post_commit_effects: [] };
+		await queue_removal(ctx);
+		await assert_rejects(() => queue_removal(ctx), /already fences "group"/);
+		// nothing more was queued or fenced; another request may fence it after
+		assert.strictEqual(ctx.post_commit_effects.length, 1);
+		await flush(ctx.post_commit_effects);
+		assert.strictEqual(registry.fenced_sets, 0);
+		const next: Ctx = { post_commit_effects: [] };
+		await queue_removal(next);
+		await flush(next.post_commit_effects);
+		assert.strictEqual(registry.fenced_sets, 0);
+	});
+
+	test('an unawaited call that outlives its flushed request evicts at once, releases, and logs', async () => {
+		const { registry, gone, queue_removal } = fenced();
+		const ctx: Ctx = { post_commit_effects: [] };
+		expect_logged_error('the request settled before its fences were held');
+		// the bug: called without an await, then the request settles and flushes
+		const stranded = queue_removal(ctx);
+		await flush(ctx.post_commit_effects);
+		assert.isTrue(is_post_commit_effects_sealed(ctx.post_commit_effects));
+		await stranded; // resolves: nothing awaits it in the bug, so it never rejects
+		assert.deepStrictEqual(ctx.post_commit_effects, [], 'nothing queued on a sealed queue');
+		assert.deepStrictEqual(await gone.methods(), ['presence_watch_ended'], 'evicted at once');
+		assert.strictEqual(registry.fenced_sets, 0);
+		// a later fence of the set is granted at once
+		const later = await registry.fence('group');
+		later.release();
+	});
+
+	test("an unawaited call outliving its request's throw evicts at once, releases, and logs", async () => {
+		const { registry, gone, queue_removal } = fenced();
+		// another request's removal holds the set, so the stranded call's fence
+		// comes only after its own request has thrown
+		const ahead = await registry.fence('group');
+		let stranded: Promise<void> | null = null;
+		const effects = await dispatch((ctx) => {
+			stranded = queue_removal(ctx);
+		}, 'throw');
+		assert.isTrue(is_post_commit_effects_sealed(effects), 'the dispatch sealed it');
+		expect_logged_error('the request settled before its fences were held');
+		ahead.release();
+		await stranded!;
+		assert.deepStrictEqual(effects, []);
+		assert.deepStrictEqual(await gone.methods(), ['presence_watch_ended'], 'evicted at once');
+		assert.strictEqual(registry.fenced_sets, 0);
+	});
+
+	test('a throwing eviction in the sealed branch still resolves, releases, and logs both errors', async () => {
+		class ThrowingRegistry extends PresenceRegistry {
+			override evict(): never {
+				throw new Error('evict boom');
+			}
+		}
+		const { registry, queue_removal } = fenced(ThrowingRegistry);
+		const ctx: Ctx = { post_commit_effects: [] };
+		expect_logged_error('eviction failed after the request settled');
+		expect_logged_error('the request settled before its fences were held');
+		const stranded = queue_removal(ctx);
+		await flush(ctx.post_commit_effects);
+		await stranded; // resolves: an unawaited call must never reject
+		assert.deepStrictEqual(ctx.post_commit_effects, []);
+		assert.strictEqual(registry.fenced_sets, 0);
+		const later = await registry.fence('group');
+		later.release();
+	});
+
+	test("a rolled-back inner transaction's fence leaves the record, so its retry fences again", async () => {
+		const { registry, gone, queue_removal } = fenced();
+		const db = { transaction: (fn: (tx: Db) => Promise<unknown>) => fn(db) } as unknown as Db;
+		const ctx = { db, pending_effects: [], post_commit_effects: [] as Effects };
+		await assert_rejects(
+			() =>
+				transaction_with_post_commit_rollback(ctx, async (tx_ctx) => {
+					await queue_removal(tx_ctx);
+					throw new Error('inner boom');
+				}),
+			/inner boom/
+		);
+		assert.isFalse(is_post_commit_effects_sealed(ctx.post_commit_effects), 'the request goes on');
+		assert.strictEqual(registry.fenced_sets, 0, 'released by the discard');
+		// the retry, in a fresh transaction of the same request
+		await queue_removal(ctx);
+		assert.strictEqual(ctx.post_commit_effects.length, 1);
+		await flush(ctx.post_commit_effects);
+		assert.deepStrictEqual(await gone.methods(), ['presence_watch_ended']);
+		assert.strictEqual(registry.fenced_sets, 0);
+	});
+
+	test('fences go in set-id order, so removals naming them in either order never wait on each other', async () => {
+		const { registry } = fenced();
+		const rounds = Array.from({ length: 50 }, async (_, i) => {
+			const effects = await dispatch(
+				(ctx) =>
+					queue_presence_evict(with_log(ctx), registry, {
+						fence: i % 2 === 0 ? ['a', 'b', 'a'] : ['b', 'a'],
+						targets: [],
+						reason: 'removed'
+					}),
+				'commit'
+			);
+			await settle();
+			await flush(effects);
+		});
+		await Promise.all(rounds);
+		assert.strictEqual(registry.fenced_sets, 0);
+	});
+
+	test('a queued publish runs on a commit, narrowed to its audience; a throw sends nothing', async () => {
+		const { registry, gone, stays } = fenced();
+		const queue = (ctx: Ctx) =>
+			queue_presence_publish(ctx, registry, 'group', new Set([gone.actor_id]), 'app_event', {});
+		await flush(await dispatch(queue, 'throw'));
+		await flush(await dispatch(queue, 'commit'));
+		assert.deepStrictEqual(await gone.methods(), ['app_event']);
+		assert.deepStrictEqual(await stays.methods(), []);
+	});
+
+	test('one withdrawal spans its sets, and nothing to do queues nothing', async () => {
+		const connections = new ConnectionRegistry({ log: null });
+		const registry = new PresenceRegistry(connections);
+		const id = connections.add_connection(
+			create_fake_ws().ws,
+			create_test_identity({ account_id: create_uuid() }),
+			new AbortController()
+		);
+		const actor_id = create_uuid();
+		const pending = registry.reserve_holds(id, actor_id, ['a', 'b']);
+		assert.ok(pending.ok);
+		assert.ok(registry.admit_holds(pending.value.map((p) => ({ pending: p }))).ok);
+		const ctx: Ctx = { post_commit_effects: [] };
+		queue_presence_withdraw(ctx, registry, actor_id, ['a', 'b']);
+		assert.strictEqual(ctx.post_commit_effects.length, 1);
+		await flush(ctx.post_commit_effects);
+		assert.isNull(registry.snapshot('a'));
+		assert.isNull(registry.snapshot('b'));
+
+		const empty: Ctx = { post_commit_effects: [] };
+		queue_presence_withdraw(empty, registry, actor_id, []);
+		await queue_presence_evict(with_log(empty), registry, {
+			fence: [],
+			targets: [],
+			reason: 'removed'
+		});
+		assert.deepStrictEqual(empty.post_commit_effects, []);
+		// fences alone still queue their release, which a throw runs as its discard
+		const effects = await dispatch(
+			(ctx) =>
+				queue_presence_evict(with_log(ctx), registry, {
+					fence: ['a'],
+					targets: [],
+					reason: 'removed'
+				}),
+			'throw'
+		);
+		assert.deepStrictEqual(effects, []);
+		assert.strictEqual(registry.fenced_sets, 0);
 	});
 });

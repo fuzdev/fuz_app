@@ -97,18 +97,14 @@
  *
  * `publish` is the consumer's own notification to a set's watchers, once per
  * connection, with no `seq`; `publish_to_actors` narrows it to the watches
- * admitted as one of the named actors. Both run in one step with `evict`, so a
- * publish made after the evict call never reaches the evicted watch; one made
- * before it may.
+ * admitted as one of the named actors. Both fan out in one step with `evict`,
+ * so a publish made after the evict call never reaches the evicted watch; one
+ * made before it may. Both wait out the set's publish fence first (below), so
+ * a write that commits after a removal never reaches the removed, however the
+ * two requests' effects interleave.
  *
- * The step orders the calls, not the commits behind them: a write that
- * commits after the evicting one, but publishes before that request's evict
- * runs, still reaches the evicted watch, a window bounded by the evicting
- * request's effect drain. A consumer that needs such a write never to reach
- * the evicted orders its own publishes against its evictions (a lock per
- * group, say, that an eviction holds until it has run). A connection may also
- * hear a publish before its own watch's answer arrives; a published
- * notification that needs ordering carries its own. Likewise a
+ * A connection may also hear a publish before its own watch's answer arrives;
+ * a published notification that needs ordering carries its own. Likewise a
  * `presence_hold_lost` or `presence_watch_ended` may arrive before the answer
  * that admitted the hold or watch it ends: a client applies each when it
  * arrives and never takes a set back from a later answer.
@@ -118,11 +114,87 @@
  * notifications' and the room registry's — so nothing published on a socket
  * passes for a presence or room event.
  *
+ * ## The publish fence
+ *
+ * The step orders a publish against an evict *call*, not against the database
+ * commits behind them: a write that commits after a removal, but publishes
+ * before the removal's post-commit eviction has run, would still reach the
+ * removed member. Single-threaded as the process is, that interleaving is
+ * real: two requests' commits answer on two database connections in either
+ * order, and each request flushes its effects when its own answer arrives. So
+ * each set has a **fence** (`fence`, `PresenceFence`):
+ *
+ * - A verb that takes someone out of a set (a member removed, a group
+ *   deleted) acquires the set's fence inside its transaction, last, after
+ *   every database lock it takes, and hands it to the post-commit revocation
+ *   that evicts and only then releases it, both in one call:
+ *   `queue_presence_evict` (`actions/presence_actions.ts`) with the sets to
+ *   fence. `fence` hands out a bare fence for test seams; a consumer holding
+ *   one could strand it.
+ * - Every publish waits, after its own commit, until no fence held or awaited
+ *   when it was called is held, then fans out in one step. A write whose
+ *   commit follows the removal's therefore publishes after the eviction: the
+ *   removal held the fence before it committed. A write that committed before
+ *   the removal and publishes after the eviction reaches everyone still in the
+ *   set.
+ * - A handler throw discards the revocation and releases the fence with it,
+ *   evicting nothing, and the publishes waiting on it go out as they would
+ *   have; a failed commit step runs the revocation, since that commit may have
+ *   landed the removal, so the eviction runs and the fence is released either
+ *   way. A publish is delayed behind a removal in flight, never dropped.
+ *
+ * A set with no fence held or awaited has no entry, so a publish to it fans
+ * out in the call's own step, waiting on nothing; an entry lives while anyone
+ * holds or awaits its fence.
+ *
+ * A fence has no destructor: it is released by the revocation it was handed
+ * to, by that revocation's discard, or by its own `release()`, and by nothing
+ * else. `queue_presence_evict` acquires its fences and queues the revocation
+ * in one step, so no handler holds a bare fence it could strand; the
+ * revocation releases them in a `finally`, so a throwing evict can't skip it.
+ *
+ * **Lock order.** No holder waits on anyone waiting for the same fence, so the
+ * fence adds no deadlock, given the consumer's rule: **acquire the fence last**
+ * in the transaction, after every database lock the verb takes, and **release
+ * it only in the revocation**. Then the only database work left to the holder
+ * is the dispatcher's (its role reconfirm, a share lock on the caller's own
+ * grants, and the commit), and none of it can wait on another fence's waiter:
+ *
+ * - another removal fencing any of the same sets waits for a fence only once
+ *   it holds every database lock its own work takes, so it can hold nothing
+ *   the holder's remaining work needs, provided **two removals whose fence
+ *   lists overlap share a database lock taken before fencing** (a row of the
+ *   group both remove from, say) and so queue on it, not on a fence. Two such
+ *   removals sharing no lock would hold their own locks while one waits on the
+ *   other's fence; the consumer orders them by a lock first.
+ * - a publish waits for the fence only after its own commit, in a post-commit
+ *   effect, whose request has already released its transaction, and it waits
+ *   holding no database client.
+ *
+ * A verb fencing several sets acquires them in one order every verb shares, as
+ * it would any two locks: `queue_presence_evict` sorts and dedupes the sets it
+ * fences, so its callers share set-id order. **One fence per set per
+ * request**: neither the fence nor a publish's wait on it is reentrant, so a
+ * second fence of a set the request holds would wait on itself;
+ * `queue_presence_evict` throws on one, before acquiring anything (the Rust
+ * twin refuses it as an internal error), and `fence` used bare would hang. **Never publish inside a
+ * transaction**: a publish waiting on a fence while its transaction holds
+ * locks can wait on a removal that waits on those locks.
+ *
+ * **What it covers.** The fence orders the consumer's own removals against its
+ * own publishes, and nothing else. An eviction no fence guards (a socket
+ * closed by a credential revocation, after its own commit) leaves the window
+ * above open for it. The registry's own events, `presence_joined` and
+ * `presence_left`, take no fence: they announce the set's state as the
+ * registry holds it, which a watch sees until the evict call ends it, not a
+ * committed write; fencing them would make every hold, release, and
+ * disconnect wait.
+ *
  * ## Bounds
  *
  * Actors present per set, watches and holds per connection, work in flight by
- * the connection's in-flight request cap, and listeners at one per
- * connection.
+ * the connection's in-flight request cap, listeners at one per connection,
+ * and fences at one per set a fence is held or awaited on.
  *
  * @module
  */
@@ -174,6 +246,35 @@ export const PRESENCE_RESERVED_METHOD_PREFIXES: ReadonlyArray<string> = Object.f
 	'presence_',
 	'room_'
 ]);
+
+/**
+ * A set's publish fence, held: every publish to the set waits until it is
+ * released (module doc, "The publish fence"). The twin of the Rust
+ * `PresenceFence`, which releases on drop; here `release` does, once, and
+ * further calls do nothing.
+ *
+ * `queue_presence_evict` acquires it, last in a removal's transaction, and
+ * hands it in the same step to the revocation that evicts and only then
+ * releases it, and whose discard on a handler throw releases it unevicted;
+ * `PresenceRegistry.fence` hands one out bare, for test seams.
+ */
+export interface PresenceFence {
+	/** The set this fence holds. */
+	readonly set_id: PresenceSetId;
+	/** Release the fence; idempotent. */
+	readonly release: () => void;
+}
+
+/**
+ * One set's fences held or awaited: `tail` settles once the last of them is
+ * released, each acquiring only once the one before it is, so it settles
+ * after every one of them.
+ */
+interface FenceQueue {
+	tail: Promise<void>;
+	/** Fences held or awaited. */
+	count: number;
+}
 
 /**
  * A presence batch's refusal, the whole batch's — the twin of the Rust
@@ -453,6 +554,8 @@ export class PresenceRegistry {
 	readonly #by_connection: Map<Uuid, ConnectionPresence> = new Map();
 	/** Holds and watches in flight. */
 	readonly #flight: Flight<PresenceSetId, PendingKind> = new Flight(MAX_POISONED_SCOPES);
+	/** Each set's publish fences held or awaited (module doc, "The publish fence"). */
+	readonly #fences: Map<PresenceSetId, FenceQueue> = new Map();
 
 	/**
 	 * @throws Error when a bound is not an integer in range
@@ -749,10 +852,58 @@ export class PresenceRegistry {
 	}
 
 	/**
+	 * Acquire the set's publish fence, waiting out the fences held or awaited
+	 * ahead of it (module doc, "The publish fence"): until it is released, every
+	 * publish to the set waits.
+	 *
+	 * Not the consumer's recipe: a removal fences through `queue_presence_evict`,
+	 * which acquires the fences and hands them to its revocation in one step, so
+	 * none can be stranded. This is for test seams. Not reentrant: a second
+	 * fence of a set the caller already holds waits forever.
+	 *
+	 * @param set_id - the set to fence
+	 * @returns the fence, once held
+	 * @mutates this - queues the fence on the set
+	 */
+	async fence(set_id: PresenceSetId): Promise<PresenceFence> {
+		let queue = this.#fences.get(set_id);
+		if (!queue) {
+			queue = { tail: Promise.resolve(), count: 0 };
+			this.#fences.set(set_id, queue);
+		}
+		const ahead = queue.tail;
+		let settle!: () => void;
+		queue.tail = new Promise<void>((resolve) => {
+			settle = resolve;
+		});
+		queue.count++;
+		await ahead;
+		let released = false;
+		const fences = this.#fences;
+		const held = queue;
+		return {
+			set_id,
+			release: () => {
+				if (released) return;
+				released = true;
+				held.count--;
+				if (held.count === 0 && fences.get(set_id) === held) fences.delete(set_id);
+				settle();
+			}
+		};
+	}
+
+	/**
 	 * Send the server's own notification, `method` with `params` as given, to
-	 * every watcher of the set, once per connection (module doc, "Publish"). A
-	 * refusal is the caller's bug, so it throws (the Rust twin returns a
-	 * `PresencePublishError`); either way nothing is sent.
+	 * every watcher of the set, once per connection (module doc, "Publish"),
+	 * once no fence of the set is held (module doc, "The publish fence"): in
+	 * the call's own step when none is held or awaited, else after every fence
+	 * held or awaited when it was called. Call it after the write it announces
+	 * has committed, outside any transaction: it may wait for a removal's
+	 * eviction. Always await it or queue it (`queue_presence_publish`), never
+	 * `void` it: a refusal is the caller's bug, and it rejects (the Rust twin
+	 * returns a `PresencePublishError`), so an unawaited one is an unhandled
+	 * rejection; either way nothing is sent.
 	 *
 	 * @param set_id - the set to publish to
 	 * @param method - the notification's method, outside `PRESENCE_RESERVED_METHOD_PREFIXES`
@@ -760,18 +911,25 @@ export class PresenceRegistry {
 	 * @returns how many connections took the frame; `0` for a missing set
 	 * @throws Error when `method` starts with one of
 	 *   `PRESENCE_RESERVED_METHOD_PREFIXES`, or when `params` fail to serialize
-	 *   (`JSON.stringify`'s own error)
+	 *   (`JSON.stringify`'s own error), as a rejection
 	 */
-	publish(set_id: PresenceSetId, method: string, params: Record<string, unknown>): number {
-		// serialized before the set lookup, so bad params throw even for a missing set
+	async publish(
+		set_id: PresenceSetId,
+		method: string,
+		params: Record<string, unknown>
+	): Promise<number> {
+		// serialized before the fence, so bad params refuse even for a missing set
 		const frame = presence_publish_frame(method, params);
+		// awaited only when fenced, so an unfenced publish fans out in this step
+		const fenced = this.#fences.get(set_id)?.tail;
+		if (fenced) await fenced;
 		const set = this.#sets.get(set_id);
 		return set ? this.#fanout.send_frame(new Set(set.watchers.connections()), frame) : 0;
 	}
 
 	/**
 	 * `publish` to the set's watches admitted as one of `actor_ids`, once per
-	 * connection (module doc, "Publish").
+	 * connection, behind the set's fence alike (module doc, "Publish").
 	 *
 	 * @param set_id - the set to publish to
 	 * @param actor_ids - the actors whose watches it reaches
@@ -782,16 +940,23 @@ export class PresenceRegistry {
 	 * @throws Error as `publish` does, checked before the set is read, so an
 	 *   empty set of actors still refuses a reserved method
 	 */
-	publish_to_actors(
+	async publish_to_actors(
 		set_id: PresenceSetId,
 		actor_ids: ReadonlySet<Uuid>,
 		method: string,
 		params: Record<string, unknown>
-	): number {
+	): Promise<number> {
 		const frame = presence_publish_frame(method, params);
 		if (actor_ids.size === 0) return 0;
+		const fenced = this.#fences.get(set_id)?.tail;
+		if (fenced) await fenced;
 		const set = this.#sets.get(set_id);
 		return set ? this.#fanout.send_frame(new Set(set.watchers.of_actors(actor_ids)), frame) : 0;
+	}
+
+	/** Sets with a fence held or awaited. For tests, as the Rust twin's `cfg(test)` count. */
+	get fenced_sets(): number {
+		return this.#fences.size;
 	}
 
 	/**

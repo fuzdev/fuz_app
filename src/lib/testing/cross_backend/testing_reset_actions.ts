@@ -559,12 +559,13 @@ export const testing_room_evict_action_spec = {
 export const TestingGateOp = one_of(['wait', 'release']);
 export type TestingGateOp = Infer<typeof TestingGateOp>;
 
-/**
- * A gate backdoor's input, `{gate, op}`, strict: `gate` a gate's name
- * (non-empty, no `:`, as a `gate:<name>:<rest>` key carries it).
- */
+/** A gate's name: non-empty, no `:`, as a `gate:<name>:<rest>` key carries it. */
+export const TestingGateName = pipe(string, regex(/^[^:]+$/, 'a gate name: non-empty, no ":"'));
+export type TestingGateName = Infer<typeof TestingGateName>;
+
+/** A gate backdoor's input, `{gate, op}`, strict: `gate` a gate's name. */
 export const TestingGateInput = object({
-	gate: pipe(string, regex(/^[^:]+$/, 'a gate name: non-empty, no ":"')),
+	gate: TestingGateName,
 	op: TestingGateOp
 });
 export type TestingGateInput = Infer<typeof TestingGateInput>;
@@ -661,11 +662,27 @@ export const TestingPresenceEvictTarget = variant('kind', [
 export type TestingPresenceEvictTarget = Infer<typeof TestingPresenceEvictTarget>;
 
 /**
+ * A fenced presence eviction's fence, `{set_id, gate}`, strict: the set whose
+ * publish fence it holds, and the gate it parks on while holding it.
+ */
+export const TestingPresenceEvictFence = object({
+	set_id: PresenceSetId,
+	gate: TestingGateName
+});
+export type TestingPresenceEvictFence = Infer<typeof TestingPresenceEvictFence>;
+
+/**
  * `_testing_presence_evict` — call the backend's presence registry's `evict`,
  * as a consumer does after its own authority change commits, so the cross
  * suites pin eviction on both spines without a consumer's domain to drive it.
  * The answer is the registry's `PresenceEvicted` count: the holds and watches
  * it removed and the holds and watches in flight it reached.
+ *
+ * With `fence` it is a removal in flight: it acquires the set's publish fence
+ * (`PresenceRegistry.fence`), parks on the gate until `_testing_gate` releases
+ * it, then evicts and only then releases the fence, as a consumer's removal
+ * holds it from inside its transaction to its eviction, so a cross case
+ * publishes while it is held.
  *
  * Without side effects, like the presence verbs: the registry is memory, so no
  * transaction opens. `auth` gates on the daemon-token credential, matching
@@ -678,7 +695,11 @@ export const testing_presence_evict_action_spec = {
 	initiator: 'frontend',
 	auth: TESTING_ACTION_AUTH,
 	side_effects: false,
-	input: object({ target: TestingPresenceEvictTarget, reason: EvictReason }),
+	input: object({
+		target: TestingPresenceEvictTarget,
+		reason: EvictReason,
+		fence: optional(TestingPresenceEvictFence)
+	}),
 	output: object({
 		holds: pipe(number, safe_integer, min_value(0)),
 		watches: pipe(number, safe_integer, min_value(0)),
@@ -687,7 +708,8 @@ export const testing_presence_evict_action_spec = {
 	async: true,
 	description:
 		"Test-binary only — evict holds, watches, and work in flight from the backend's presence " +
-		'registry, as a consumer does after an authority change commits.'
+		'registry, as a consumer does after an authority change commits, optionally holding the ' +
+		"set's publish fence parked on a gate first."
 } as const satisfies RequestResponseActionSpec;
 
 /**
@@ -757,7 +779,8 @@ export const testing_presence_publish_action_spec = {
  * Build the presence backdoors, `_testing_presence_evict`,
  * `_testing_presence_withdraw`, and `_testing_presence_publish`
  * (`PRESENCE_TESTING_BACKDOOR_METHODS`), over the registry the backend's
- * presence verbs run on (see each spec's doc). Not bundled by
+ * presence verbs run on, and the gate its test authorizers park on, which a
+ * fenced eviction parks on too (see each spec's doc). Not bundled by
  * `create_testing_actions`: a backend without presence has no registry to
  * drive, so the full-mount layer (`build_full_spine_rpc_actions`) appends them
  * beside its presence verbs; `_testing_gate` (`create_testing_gate_actions`)
@@ -765,20 +788,32 @@ export const testing_presence_publish_action_spec = {
  * `fuz_testing::create_testing_presence_action_specs`.
  *
  * @param registry - the backend's presence registry
+ * @param gate - the gate a fenced eviction parks on
  * @returns the presence backdoors' actions, in `PRESENCE_TESTING_BACKDOOR_METHODS`' order
  */
-export const create_testing_presence_actions = (registry: PresenceRegistry): Array<RpcAction> => [
-	rpc_action(testing_presence_evict_action_spec, ({ target, reason }) =>
-		registry.evict(target, reason)
-	),
+export const create_testing_presence_actions = (
+	registry: PresenceRegistry,
+	gate: TestingGate
+): Array<RpcAction> => [
+	rpc_action(testing_presence_evict_action_spec, async ({ target, reason, fence }) => {
+		if (!fence) return registry.evict(target, reason);
+		const held = await registry.fence(fence.set_id);
+		try {
+			await gate.park(fence.gate);
+			return registry.evict(target, reason);
+		} finally {
+			// evicted, then released: a publish waiting on it must find the evicted gone
+			held.release();
+		}
+	}),
 	rpc_action(testing_presence_withdraw_action_spec, ({ actor_id, set_id }) =>
 		registry.withdraw(actor_id, set_id)
 	),
-	rpc_action(testing_presence_publish_action_spec, ({ set_id, params, actor_ids }) => ({
+	rpc_action(testing_presence_publish_action_spec, async ({ set_id, params, actor_ids }) => ({
 		sent:
 			actor_ids === undefined
-				? registry.publish(set_id, TESTING_PRESENCE_PUBLISHED_METHOD, params)
-				: registry.publish_to_actors(
+				? await registry.publish(set_id, TESTING_PRESENCE_PUBLISHED_METHOD, params)
+				: await registry.publish_to_actors(
 						set_id,
 						new Set(actor_ids),
 						TESTING_PRESENCE_PUBLISHED_METHOD,

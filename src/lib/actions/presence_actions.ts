@@ -53,8 +53,15 @@
  *   with `queue_presence_evict`, and `PresenceRegistry.withdraw` when the actor
  *   takes back a hold it chose, queued with `queue_presence_withdraw` — each a
  *   revocation (`emit_revocation`), which runs on a commit and when the commit
- *   step fails. It publishes with `PresenceRegistry.publish` and
- *   `publish_to_actors` after its own write commits.
+ *   step fails. It publishes after its own write commits, queued with
+ *   `queue_presence_publish` (`PresenceRegistry.publish`, `publish_to_actors`).
+ * - **The publish fence.** A removal awaits `queue_presence_evict` last in its
+ *   transaction, naming the sets to fence: it acquires their fences and hands
+ *   them to the revocation that evicts and then releases them, so no publish
+ *   of a write committed after it reaches the removed. One fence per set per
+ *   request (a repeat throws); neither lock is reentrant. The rule and the
+ *   lock-order argument are `actions/presence_registry.ts`' "The publish
+ *   fence".
  *
  * ## A batch, step by step
  *
@@ -70,10 +77,17 @@
  * @module
  */
 
+import type { Logger } from '@fuzdev/fuz_util/log.ts';
+
 import type { Uuid } from '../primitive_schemas.ts';
 import type { Db } from '../db/db.ts';
 import { jsonrpc_errors, type ThrownJsonrpcError } from '../http/jsonrpc_errors.ts';
-import { emit_revocation, type EmitAfterCommitContext } from '../http/pending_effects.ts';
+import {
+	emit_after_commit,
+	emit_revocation,
+	is_post_commit_effects_sealed,
+	type EmitAfterCommitContext
+} from '../http/pending_effects.ts';
 import { rpc_action, type ActionActorContext, type RpcAction } from './action_types.ts';
 import {
 	ERROR_PRESENCE_HOLD_LIMIT,
@@ -87,6 +101,7 @@ import {
 import type {
 	PresenceError,
 	PresenceEvictTarget,
+	PresenceFence,
 	PresenceHoldAdmit,
 	PresenceRegistry,
 	PresenceWatchAdmit
@@ -160,53 +175,201 @@ export interface PresenceActionsDeps {
 export type PresenceActionsOptions = AdmitActionSpecsOptions;
 
 /**
- * Queue an eviction of `target` from `registry` with `reason` on `ctx`'s
- * post-commit queue (`PresenceRegistry.evict`): it runs once the request's
- * transaction commits, and also when its commit step fails; a handler throw
- * drops it. How a consumer's action that takes authority away — a member
- * removed, a group deleted — ends the holds and watches admitted on it. Twin
- * of the Rust `fuz_actions::presence::queue_presence_evict`.
+ * What `queue_presence_evict` does: the sets whose publish fences it holds from
+ * now until its eviction has run, and what it evicts. Twin of the Rust
+ * `fuz_actions::presence::PresenceEviction`.
+ */
+export interface PresenceEviction {
+	/**
+	 * The sets to fence, in any order, repeats allowed: acquired sorted and
+	 * deduped. Empty evicts unfenced, for a removal whose sets have no
+	 * publishes to order.
+	 */
+	readonly fence: ReadonlyArray<PresenceSetId>;
+	/** What to evict, in order. */
+	readonly targets: ReadonlyArray<PresenceEvictTarget>;
+	/** What the evicted hear. */
+	readonly reason: EvictReason;
+}
+
+/**
+ * The sets each request's queue holds fences of, keyed by its
+ * `post_commit_effects` array, so a second fence of a set in one request
+ * throws instead of waiting on itself; a fence leaves it when released.
+ */
+const fenced_by_request: WeakMap<
+	Array<() => void | Promise<void>>,
+	Set<PresenceSetId>
+> = new WeakMap();
+
+/**
+ * What `queue_presence_evict` needs of the request: its post-commit queue and
+ * its logger. `ActionContext` is one; a route handler passes its queues with
+ * the logger it was given.
+ */
+export interface QueuePresenceEvictContext extends EmitAfterCommitContext {
+	readonly log: Logger;
+}
+
+/**
+ * Fence each set of `eviction.fence`, then queue the eviction of each of its
+ * targets from `registry` (`PresenceRegistry.evict`), then the release of the
+ * fences, as one revocation on `ctx`'s post-commit queue: it runs once the
+ * request's transaction commits, and also when its commit step fails, since
+ * that commit may have landed; a handler throw discards it and releases the
+ * fences unevicted. How a consumer's action that takes authority away — a
+ * member removed, a group deleted — ends the holds and watches admitted on it.
+ * Twin of the Rust `fuz_actions::presence::queue_presence_evict`.
  *
- * @param ctx - the request's context, carrying its `post_commit_effects`
- * @param registry - the registry to evict from
- * @param target - what to evict
- * @param reason - what the evicted hear
+ * Call it **last in the transaction**, after every database lock the action
+ * takes, and **always await it, never `void` it**: it waits for each set's fence in set-id order, and
+ * from then until the eviction has run every publish to those sets waits, so
+ * a write that commits after the removal never reaches the removed
+ * (`actions/presence_registry.ts`, "The publish fence", holds the lock-order
+ * argument). The last fence and the revocation's queueing are one step, so
+ * nothing the handler does after can strand a fence. With no targets and no
+ * fences it queues nothing.
+ *
+ * @param ctx - the request's context, carrying its `post_commit_effects` and `log`
+ * @param registry - the registry to fence and evict from
+ * @param eviction - the sets to fence, what to evict, and why
+ * An unawaited call whose request's handler ended before its fences were held
+ * (`is_post_commit_effects_sealed`) can queue nothing that would run: it
+ * evicts at once, releases the fences, and logs the misuse on `ctx.log`,
+ * without throwing, since nothing awaits it to catch a rejection.
+ *
+ * @throws Error when this request already holds a fence of one of the sets:
+ *   one fence per set per request, since neither lock is reentrant (a fence
+ *   released, by its revocation or a rolled-back transaction's discard,
+ *   leaves the record)
  * @mutates `ctx.post_commit_effects` - appends the eviction
  */
-export const queue_presence_evict = (
-	ctx: EmitAfterCommitContext,
+export const queue_presence_evict = async (
+	ctx: QueuePresenceEvictContext,
 	registry: PresenceRegistry,
-	target: PresenceEvictTarget,
-	reason: EvictReason
-): void => {
-	emit_revocation(ctx, () => {
-		registry.evict(target, reason);
-	});
+	eviction: PresenceEviction
+): Promise<void> => {
+	const { targets, reason } = eviction;
+	const set_ids = [...new Set(eviction.fence)].sort();
+	if (targets.length === 0 && set_ids.length === 0) return;
+	let fenced = fenced_by_request.get(ctx.post_commit_effects);
+	if (!fenced) {
+		fenced = new Set();
+		fenced_by_request.set(ctx.post_commit_effects, fenced);
+	}
+	for (const set_id of set_ids) {
+		if (fenced.has(set_id)) {
+			throw new Error(
+				`queue_presence_evict: this request already fences ${JSON.stringify(set_id)}; one fence per set per request`
+			);
+		}
+	}
+	for (const set_id of set_ids) fenced.add(set_id);
+	const evicted = [...targets];
+	const fences: Array<PresenceFence> = [];
+	// a released fence leaves the request's record, so a rolled-back inner
+	// transaction's fence doesn't refuse its retry
+	const held = fenced;
+	const release = (): void => {
+		for (const fence of fences) {
+			fence.release();
+			held.delete(fence.set_id);
+		}
+	};
+	for (const set_id of set_ids) fences.push(await registry.fence(set_id));
+	// no await from here: the fences go straight into the revocation, unless
+	// the request's handler ended while they were awaited (an unawaited call),
+	// when nothing queued now would ever run: evict at once and release, never
+	// throw, since nobody awaits this promise to catch it
+	if (is_post_commit_effects_sealed(ctx.post_commit_effects)) {
+		try {
+			for (const target of evicted) registry.evict(target, reason);
+		} catch (err) {
+			ctx.log.error('queue_presence_evict: eviction failed after the request settled:', err);
+		} finally {
+			release();
+		}
+		ctx.log.error(
+			'queue_presence_evict: the request settled before its fences were held; evicted at once — await it inside the transaction'
+		);
+		return;
+	}
+	emit_revocation(
+		ctx,
+		() => {
+			try {
+				for (const target of evicted) registry.evict(target, reason);
+			} finally {
+				// evict, then release: a publish waiting on a fence resumes after
+				// this step and must find the evicted gone; a throwing evict still
+				// releases
+				release();
+			}
+		},
+		release
+	);
 };
 
 /**
- * Queue a withdrawal of `actor_id`'s holds of `set_id` from `registry`
- * (`PresenceRegistry.withdraw`) on `ctx`'s post-commit queue: it runs once the
- * request's transaction commits, and also when its commit step fails, as
- * `queue_presence_evict` does; a handler throw drops it. How a consumer's
- * action that takes back a hold the actor chose — a member hiding from a
- * roster — ends those holds while the actor's watches stay. Twin of the Rust
+ * Queue a withdrawal of `actor_id`'s holds of each of `set_ids` from
+ * `registry` (`PresenceRegistry.withdraw`), as one revocation on `ctx`'s
+ * post-commit queue: it runs once the request's transaction commits, and also
+ * when its commit step fails, as `queue_presence_evict` does; a handler throw
+ * drops it. How a consumer's action that takes back a hold the actor chose — a
+ * member hiding from a roster — ends those holds while the actor's watches
+ * stay. With no sets it queues nothing. Twin of the Rust
  * `fuz_actions::presence::queue_presence_withdraw`.
  *
  * @param ctx - the request's context, carrying its `post_commit_effects`
  * @param registry - the registry to withdraw from
  * @param actor_id - the actor whose holds end
- * @param set_id - the set they end in
+ * @param set_ids - the sets they end in
  * @mutates `ctx.post_commit_effects` - appends the withdrawal
  */
 export const queue_presence_withdraw = (
 	ctx: EmitAfterCommitContext,
 	registry: PresenceRegistry,
 	actor_id: Uuid,
-	set_id: PresenceSetId
+	set_ids: ReadonlyArray<PresenceSetId>
 ): void => {
+	const withdrawn = [...set_ids];
+	if (withdrawn.length === 0) return;
 	emit_revocation(ctx, () => {
-		registry.withdraw(actor_id, set_id);
+		for (const set_id of withdrawn) registry.withdraw(actor_id, set_id);
+	});
+};
+
+/**
+ * Queue a publish of `method` with `params` to the set `set_id` on `ctx`'s
+ * post-commit queue: `PresenceRegistry.publish`, or `publish_to_actors`
+ * narrowed to `audience` when given. It runs once the request's transaction
+ * commits, behind the set's publish fence, so it waits out a removal in
+ * flight; a handler throw, or a commit step that fails, drops it, since it
+ * announces a write. A refused publish (a reserved method, params that don't
+ * serialize: a build defect) is logged by the flush, since the write it
+ * announces has committed. Twin of the Rust
+ * `fuz_actions::presence::queue_presence_publish`.
+ *
+ * @param ctx - the request's context, carrying its `post_commit_effects`
+ * @param registry - the registry to publish through
+ * @param set_id - the set to publish to
+ * @param audience - the actors whose watches it reaches, or `null` for every watch
+ * @param method - the notification's method, outside `PRESENCE_RESERVED_METHOD_PREFIXES`
+ * @param params - the notification's params
+ * @mutates `ctx.post_commit_effects` - appends the publish
+ */
+export const queue_presence_publish = (
+	ctx: EmitAfterCommitContext,
+	registry: PresenceRegistry,
+	set_id: PresenceSetId,
+	audience: ReadonlySet<Uuid> | null,
+	method: string,
+	params: Record<string, unknown>
+): void => {
+	emit_after_commit(ctx, async () => {
+		await (audience
+			? registry.publish_to_actors(set_id, audience, method, params)
+			: registry.publish(set_id, method, params));
 	});
 };
 

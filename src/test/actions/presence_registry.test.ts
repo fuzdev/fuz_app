@@ -9,6 +9,7 @@
 
 import { assert, describe, test } from 'vitest';
 import { is } from '@fuzdev/fuz_schema/schema.ts';
+import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
 import { ConnectionRegistry } from '#lib/actions/connection_registry.ts';
 import { PresenceSetId, type PresenceSnapshot } from '#lib/actions/presence_action_specs.ts';
@@ -174,7 +175,7 @@ describe('PresenceRegistry holds', () => {
 		assert.deepStrictEqual(h.present('open:a'), []);
 	});
 
-	test('seq moves only on joined and left', () => {
+	test('seq moves only on joined and left', async () => {
 		const h = new Harness();
 		const actor = create_uuid();
 		const [tab1, tab2] = [h.connect(actor), h.connect(actor)];
@@ -184,7 +185,7 @@ describe('PresenceRegistry holds', () => {
 		h.hold(tab2, 'open:a');
 		const watcher = h.connect();
 		assert.strictEqual(h.watch(watcher, 'open:a').seq, 1);
-		h.presence.publish('open:a', 'app_event', {});
+		await h.presence.publish('open:a', 'app_event', {});
 		assert.ok(h.presence.release(tab2.id, actor, 'open:a'));
 		const other = h.connect();
 		h.watch(other, 'open:a');
@@ -584,13 +585,16 @@ describe('PresenceRegistry disconnect, publish, and clear', () => {
 		// watching again is the same watch: one per connection
 		h.watch(both, 'open:a');
 		for (const c of [watcher, holder, both]) await heard(c);
-		assert.strictEqual(h.presence.publish('open:a', 'app_event', { n: 1 }), 2);
+		assert.strictEqual(await h.presence.publish('open:a', 'app_event', { n: 1 }), 2);
 		const event: Heard = ['app_event', { n: 1 }];
 		assert.deepStrictEqual(await heard(watcher), [event]);
 		assert.deepStrictEqual(await heard(both), [event]);
 		assert.deepStrictEqual(await heard(holder), [], 'a hold alone hears no publish');
-		assert.strictEqual(h.presence.publish('open:none', 'app_event', {}), 0);
-		assert.throws(() => h.presence.publish('open:a', 'presence_joined', {}), /reserved prefix/);
+		assert.strictEqual(await h.presence.publish('open:none', 'app_event', {}), 0);
+		await assert_rejects(
+			() => h.presence.publish('open:a', 'presence_joined', {}),
+			/reserved prefix/
+		);
 	});
 
 	test("a publish refuses a room method: nothing published passes for a room's event", async () => {
@@ -598,8 +602,8 @@ describe('PresenceRegistry disconnect, publish, and clear', () => {
 		const a = h.connect();
 		h.watch(a, 'open:a');
 		await heard(a);
-		assert.throws(() => h.presence.publish('open:a', 'room_x', {}), /reserved prefix/);
-		assert.throws(
+		await assert_rejects(() => h.presence.publish('open:a', 'room_x', {}), /reserved prefix/);
+		await assert_rejects(
 			() => h.presence.publish_to_actors('open:a', new Set([a.actor]), 'room_x', {}),
 			/reserved prefix/
 		);
@@ -612,18 +616,18 @@ describe('PresenceRegistry disconnect, publish, and clear', () => {
 		h.watch(a, 'open:a');
 		h.watch(b, 'open:a');
 		const named = new Set([a.actor]);
-		assert.strictEqual(h.presence.publish_to_actors('open:a', named, 'app_event', {}), 1);
+		assert.strictEqual(await h.presence.publish_to_actors('open:a', named, 'app_event', {}), 1);
 		assert.strictEqual((await heard(a)).length, 1);
 		assert.deepStrictEqual(await heard(b), []);
-		assert.strictEqual(h.presence.publish_to_actors('open:a', new Set(), 'app_event', {}), 0);
-		assert.throws(
+		assert.strictEqual(await h.presence.publish_to_actors('open:a', new Set(), 'app_event', {}), 0);
+		await assert_rejects(
 			() => h.presence.publish_to_actors('open:a', new Set(), 'presence_left', {}),
 			/reserved prefix/
 		);
 		h.presence.evict({ kind: 'actor', actor_id: a.actor }, 'removed');
 		assert.deepStrictEqual(await heard(a), [watch_ended('open:a', 'removed')]);
-		assert.strictEqual(h.presence.publish_to_actors('open:a', named, 'app_event', {}), 0);
-		assert.strictEqual(h.presence.publish('open:a', 'app_event', {}), 1);
+		assert.strictEqual(await h.presence.publish_to_actors('open:a', named, 'app_event', {}), 0);
+		assert.strictEqual(await h.presence.publish('open:a', 'app_event', {}), 1);
 		assert.deepStrictEqual(await heard(a), []);
 		assert.strictEqual((await heard(b)).length, 1);
 	});
@@ -668,5 +672,101 @@ describe('PresenceRegistry disconnect, publish, and clear', () => {
 		assert.throws(() => new PresenceRegistry(connections, { max_present_per_set: 0 }));
 		assert.throws(() => new PresenceRegistry(connections, { max_holds_per_connection: -1 }));
 		assert.throws(() => new PresenceRegistry(connections, { max_watches_per_connection: 1.5 }));
+	});
+});
+
+describe('the publish fence', () => {
+	/** Whether `promise` has settled once the pending turns have run. */
+	const is_settled = async (promise: Promise<unknown>): Promise<boolean> => {
+		let settled = false;
+		void promise.then(
+			() => (settled = true),
+			() => (settled = true)
+		);
+		await settle();
+		return settled;
+	};
+
+	test('a publish waits out a held fence and misses the evicted', async () => {
+		const h = new Harness();
+		const [gone, stays] = [h.connect(), h.connect()];
+		h.watch(gone, 'open:a');
+		h.watch(stays, 'open:a');
+		await heard(gone);
+		await heard(stays);
+
+		const fence = await h.presence.fence('open:a');
+		assert.strictEqual(fence.set_id, 'open:a');
+		const publishing = h.presence.publish('open:a', 'app_event', {});
+		const narrowed = h.presence.publish_to_actors(
+			'open:a',
+			new Set([gone.actor, stays.actor]),
+			'app_narrow',
+			{}
+		);
+		assert.isFalse(await is_settled(publishing), 'the fence holds the publish');
+		assert.isFalse(await is_settled(narrowed), 'and the narrowed one');
+		assert.deepStrictEqual(await heard(gone), []);
+
+		h.presence.evict({ kind: 'actor_in_set', actor_id: gone.actor, set_id: 'open:a' }, 'removed');
+		fence.release();
+		assert.strictEqual(await publishing, 1);
+		assert.strictEqual(await narrowed, 1);
+		assert.deepStrictEqual(await heard(gone), [watch_ended('open:a', 'removed')]);
+		assert.deepStrictEqual(await heard(stays), [
+			['app_event', {}],
+			['app_narrow', {}]
+		]);
+		assert.strictEqual(h.presence.fenced_sets, 0);
+	});
+
+	test('a fence holds its own set alone, and a release is idempotent', async () => {
+		const h = new Harness();
+		const watcher = h.connect();
+		h.watch(watcher, 'open:b');
+		await heard(watcher);
+		const fence = await h.presence.fence('open:a');
+		assert.strictEqual(await h.presence.publish('open:b', 'app_event', {}), 1);
+		assert.strictEqual((await heard(watcher)).length, 1);
+		// a refused method rejects at once, even on the fenced set
+		await assert_rejects(() => h.presence.publish('open:a', 'presence_x', {}), /reserved prefix/);
+		assert.strictEqual(h.presence.fenced_sets, 1);
+		fence.release();
+		fence.release();
+		assert.strictEqual(h.presence.fenced_sets, 0);
+	});
+
+	test('fences of one set queue in order, and a publish waits for those ahead of it', async () => {
+		const h = new Harness();
+		const watcher = h.connect();
+		h.watch(watcher, 'open:a');
+		await heard(watcher);
+		const first = await h.presence.fence('open:a');
+		const second = h.presence.fence('open:a');
+		const publishing = h.presence.publish('open:a', 'app_event', {});
+		assert.isFalse(await is_settled(second), 'the first fence holds the second');
+		// a second release of the first changes nothing for the second
+		first.release();
+		first.release();
+		const held = await second;
+		assert.isFalse(await is_settled(publishing), 'queued behind the second too');
+		assert.deepStrictEqual(await heard(watcher), []);
+		assert.strictEqual(h.presence.fenced_sets, 1);
+		held.release();
+		assert.strictEqual(await publishing, 1);
+		assert.strictEqual(h.presence.fenced_sets, 0);
+	});
+
+	test('the fence map holds only sets in use', async () => {
+		const h = new Harness();
+		for (let i = 0; i < 100; i++) {
+			const set_id = `open:${i}`;
+			const fence = await h.presence.fence(set_id);
+			const waiting = h.presence.publish(set_id, 'app_event', {});
+			assert.strictEqual(h.presence.fenced_sets, 1);
+			fence.release();
+			assert.strictEqual(await waiting, 0);
+			assert.strictEqual(h.presence.fenced_sets, 0, `set ${i}`);
+		}
 	});
 });

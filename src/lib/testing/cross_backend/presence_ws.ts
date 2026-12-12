@@ -42,7 +42,10 @@ import '../assert_dev_env.ts';
  * answer. In flight, through the gate: an eviction landing while a hold is
  * parked counted `pending`, its set absent from the answer and no one hearing
  * a join; a set held before the batch and lost while it is parked left out of
- * its answer; a socket closing while its hold is parked holding nothing. Each
+ * its answer; a socket closing while its hold is parked holding nothing; a
+ * publish waiting out a removal that holds the set's publish fence (a fenced
+ * `_testing_presence_evict` parked on the gate), landing after the eviction
+ * and never reaching the removed, while another set's publish goes at once. Each
  * socket's events in a set are checked as
  * an exact list, and an absence only after a round trip on that socket, since
  * a connection's frames arrive in order; a closed socket's release is awaited
@@ -1242,6 +1245,66 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 						hold_lost_event(kept, alice.actor.id, 'withdrawn')
 					]);
 					assert.deepStrictEqual(await release(holder, [kept, added]), [added]);
+				} finally {
+					await close_all(clients);
+				}
+			}
+		);
+
+		test_if(
+			enabled,
+			"a publish waits out a removal holding the set's fence, and never reaches the removed",
+			async () => {
+				const fixture = await setup_test();
+				const gone_account = await fixture.create_account();
+				const stays_account = await fixture.create_account();
+				const gone = await open(gone_account);
+				const stays = await open(stays_account);
+				const clients = [gone, stays];
+				const published = (ws: WsClient): Array<unknown> =>
+					received(ws, TESTING_PRESENCE_PUBLISHED_METHOD);
+				try {
+					const set_id = set('open:');
+					const other = set('open:');
+					await watch(gone, [set_id]);
+					await watch(stays, [set_id, other]);
+					// a removal in flight: the fence held, parked short of its eviction
+					const { gate } = gated_set('open:');
+					const evicting = backdoor(fixture, '_testing_presence_evict', {
+						target: { kind: 'actor_in_set', actor_id: gone_account.actor.id, set_id },
+						reason: 'removed',
+						fence: { set_id, gate }
+					});
+					assert.deepStrictEqual(await gate_wait(fixture, gate), { parked: 1 });
+					const publishing = backdoor<{ sent: number }>(fixture, '_testing_presence_publish', {
+						set_id,
+						params: { n: 1 }
+					});
+					// another set's publish isn't held
+					assert.deepStrictEqual(
+						await backdoor(fixture, '_testing_presence_publish', {
+							set_id: other,
+							params: { n: 'other' }
+						}),
+						{ sent: 1 }
+					);
+					// still waiting on the fence: an unfenced publish answers at once
+					const early = await Promise.race([
+						publishing.then(() => 'answered' as const),
+						new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 250))
+					]);
+					assert.strictEqual(early, 'waiting', 'the publish waits out the fence');
+					await flush(clients);
+					assert.deepStrictEqual(published(gone), []);
+					assert.deepStrictEqual(published(stays), [{ n: 'other' }]);
+
+					assert.deepStrictEqual(await gate_release(fixture, gate), { released: 1 });
+					assert.deepStrictEqual(await evicting, { holds: 0, watches: 1, pending: 0 });
+					assert.deepStrictEqual(await publishing, { sent: 1 });
+					await flush(clients);
+					assert.deepStrictEqual(published(gone), [], 'the removed never hear it');
+					assert.deepStrictEqual(events(gone, set_id), [watch_ended_event(set_id, 'removed')]);
+					assert.deepStrictEqual(published(stays), [{ n: 'other' }, { n: 1 }]);
 				} finally {
 					await close_all(clients);
 				}
