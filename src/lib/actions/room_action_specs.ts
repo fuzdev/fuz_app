@@ -36,7 +36,7 @@ import {
 	nullable,
 	number,
 	object,
-	one_of,
+	literals,
 	optional,
 	pipe,
 	safe_integer,
@@ -198,7 +198,7 @@ export type RoomSeq = Infer<typeof RoomSeq>;
  * a client knows whom to connect to. `mesh`: every member connects to every
  * other; the server relays only the members' messages.
  */
-export const RoomTopology = one_of(['mesh']);
+export const RoomTopology = literals(['mesh']);
 export type RoomTopology = Infer<typeof RoomTopology>;
 
 /**
@@ -208,7 +208,7 @@ export type RoomTopology = Infer<typeof RoomTopology>;
  * `access_ended`, or `room_closed` (an eviction, `EvictReason`, its `closed`
  * worded `room_closed` on a room's wire).
  */
-export const RoomSeatLostReason = one_of(['moved', 'removed', 'access_ended', 'room_closed']);
+export const RoomSeatLostReason = literals(['moved', 'removed', 'access_ended', 'room_closed']);
 export type RoomSeatLostReason = Infer<typeof RoomSeatLostReason>;
 
 /**
@@ -216,7 +216,7 @@ export type RoomSeatLostReason = Infer<typeof RoomSeatLostReason>;
  * connection: an eviction's reason (`EvictReason`, its `closed` worded
  * `room_closed` on a room's wire).
  */
-export const RoomWatchEndedReason = one_of(['removed', 'access_ended', 'room_closed']);
+export const RoomWatchEndedReason = literals(['removed', 'access_ended', 'room_closed']);
 export type RoomWatchEndedReason = Infer<typeof RoomWatchEndedReason>;
 
 /** One member of a room, as members and watchers see it, by its id in the room (`member_id`). */

@@ -18,7 +18,7 @@ import {
 	max_length,
 	number,
 	object,
-	one_of,
+	literals,
 	optional,
 	pipe,
 	record,
@@ -26,7 +26,7 @@ import {
 	string,
 	union,
 	unknown,
-	variant,
+	tagged_union,
 	void as fuz_void,
 	type AnySchema
 } from '@fuzdev/fuz_schema/schema.ts';
@@ -107,7 +107,7 @@ describe('classification', () => {
 					valid: string,
 					idea: string,
 					count_id: number,
-					kind_id: one_of(['a', 'b']),
+					kind_id: literals(['a', 'b']),
 					tag_id: literal('x'),
 					data: unknown
 				})
@@ -129,9 +129,9 @@ describe('paths', () => {
 		]);
 	});
 
-	test('variant options are transparent', () => {
+	test('tagged union options are transparent', () => {
 		const input = object({
-			principal: variant('kind', [
+			principal: tagged_union('kind', [
 				object({ kind: literal('actor'), actor_id: meta(Uuid, { id_access: VIEW }) }),
 				object({ kind: literal('role'), scope_id: meta(optional(Uuid), { id_access: VIEW }) })
 			])
@@ -197,7 +197,7 @@ describe('declarations', () => {
 		assert.deepStrictEqual(
 			find_id_access_fields(
 				object({
-					principal: meta(variant('kind', [object({ kind: literal('a'), x_id: Uuid })]), {
+					principal: meta(tagged_union('kind', [object({ kind: literal('a'), x_id: Uuid })]), {
 						id_access: VIEW
 					}),
 					name: meta(string, { id_access: VIEW })

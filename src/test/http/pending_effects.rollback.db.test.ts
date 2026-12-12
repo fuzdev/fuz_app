@@ -24,7 +24,7 @@
  */
 
 import { test, assert } from 'vitest';
-import { boolean, literal, object, one_of, string } from '@fuzdev/fuz_schema/schema.ts';
+import { boolean, literal, object, literals, string } from '@fuzdev/fuz_schema/schema.ts';
 
 import { create_test_app } from '#lib/testing/test_app.ts';
 import { create_default_db_factory, auth_integration_truncate_tables } from '#lib/testing/db.ts';
@@ -64,7 +64,7 @@ const probe_input = object({ fail: boolean, token: string });
 const probe_output = object({ ok: literal(true) });
 /** The REST probe whose result can't become a response, by `mode`. */
 const build_probe_input = object({
-	mode: one_of(['bare_response', 'malformed', 'unserializable']),
+	mode: literals(['bare_response', 'malformed', 'unserializable']),
 	token: string
 });
 

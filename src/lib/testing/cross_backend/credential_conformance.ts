@@ -52,7 +52,7 @@ import {
 	min_length,
 	nullable,
 	object,
-	one_of,
+	literals,
 	optional,
 	parse,
 	parse_or_throw,
@@ -81,7 +81,7 @@ export const CredentialConformanceRow = object({
 	lines: array(string),
 	read: TestingCredentialReadOutput,
 	/** The credential that authenticates the request, `null` when none does. */
-	authenticates: nullable(one_of(BUILTIN_CREDENTIAL_TYPES)),
+	authenticates: nullable(literals(BUILTIN_CREDENTIAL_TYPES)),
 	/** Whether the response carries the clearing session `Set-Cookie`. */
 	clears_session_cookie: boolean,
 	note: optional(string)

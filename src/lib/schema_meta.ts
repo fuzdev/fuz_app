@@ -14,9 +14,9 @@
 
 import type { AnySchema, SchemaIssue } from '@fuzdev/fuz_schema/schema.ts';
 import {
-	find_schema_meta,
+	collect_schema_meta,
 	get_schema_entries,
-	get_schema_meta,
+	resolve_schema_meta,
 	unwrap_schema
 } from '@fuzdev/fuz_schema/introspect.ts';
 import { get_meta } from '@fuzdev/fuz_schema/meta.ts';
@@ -41,7 +41,7 @@ declare module '@fuzdev/fuz_schema/meta.ts' {
 		 * The declaration is the one source of the reason: the dispatcher reads
 		 * it (`perform_action`), the adversarial suites expect it, and the Rust
 		 * twin owes the same reason on every refusal of the field. Read through
-		 * the field's layers (`get_schema_meta`), the outermost declaration
+		 * the field's layers (`resolve_schema_meta`), the outermost declaration
 		 * winning; a declaration on a nested field overrides its parent's for a
 		 * fault inside it. See `resolve_issues_invalid_reason`.
 		 */
@@ -83,8 +83,8 @@ export const is_empty_input_handler_guarded = (schema: AnySchema): boolean => {
 /**
  * Whether an input schema carries a sensitive value at any depth — `'secret'`
  * or `'personal'` on the schema itself or anywhere inside it, read with
- * `find_schema_meta` and `structural`: every layer, every step of a pipe,
- * every option of a union or variant, a `lazy`'s schema, and the entries,
+ * `collect_schema_meta` and `structural`: every layer, every step of a pipe,
+ * every option of a union or tagged union, a `lazy`'s schema, and the entries,
  * rest, items and values of its objects, arrays and records.
  *
  * What keeps a read's input off the URL: `FrontendHttpTransport` sends a
@@ -99,7 +99,7 @@ export const is_empty_input_handler_guarded = (schema: AnySchema): boolean => {
  */
 export const schema_has_sensitive_field = (schema: AnySchema): boolean => {
 	assert_validation_schema(schema, 'schema_has_sensitive_field: the input');
-	return find_schema_meta(schema, 'sensitivity', { structural: true }).length > 0;
+	return collect_schema_meta(schema, 'sensitivity', { structural: true }).length > 0;
 };
 
 /**
@@ -107,7 +107,7 @@ export const schema_has_sensitive_field = (schema: AnySchema): boolean => {
  * `invalid_reason` of the deepest field along `path` that declares one.
  *
  * Walks object fields only, through their entries (`get_schema_entries`), each
- * read with `get_schema_meta` through its wrappers: a segment that is not a
+ * read with `resolve_schema_meta` through its wrappers: a segment that is not a
  * key of an object schema (an array index, a union member's key, an unknown
  * key) ends the walk, so a fault inside a declared field still resolves to
  * that field's reason. An empty path — a whole-input fault such as an unknown
@@ -129,7 +129,7 @@ export const resolve_invalid_reason = (
 		const entries = get_schema_entries(schema);
 		if (!entries || !Object.hasOwn(entries, segment)) break;
 		const field = entries[segment]!;
-		reason = get_schema_meta(field, 'invalid_reason') ?? reason;
+		reason = resolve_schema_meta(field, 'invalid_reason') ?? reason;
 		schema = field;
 	}
 	return reason;

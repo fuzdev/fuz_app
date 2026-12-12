@@ -196,7 +196,7 @@ export const scan_json_value = (value: unknown): JsonValueScan => {
  * quadratic in a payload of many. So after the first parse that reports
  * unknown keys, one schema-guided pass deletes every key a strict `object`
  * doesn't name anywhere the schema reaches — object entries, array items,
- * record values, the `variant` option the discriminator picks — and the next
+ * record values, the `tagged_union` option the discriminator picks — and the next
  * parse usually succeeds. A key under a `union` is never
  * stripped: which option will match isn't known, and the union fails as one
  * issue of its own. A later `pipe` stage is stripped only as reported, as the
@@ -207,7 +207,7 @@ export const scan_json_value = (value: unknown): JsonValueScan => {
  * returned, so the work stays linear in the payload whatever its shape.
  *
  * A `union` reports one issue of its own, so a key inside one is not
- * stripped and the parse fails; a `variant` reports its matched option's
+ * stripped and the parse fails; a `tagged_union` reports its matched option's
  * issues, so those are.
  *
  * Used for a response's `result` and a received `remote_notification`'s
@@ -258,8 +258,8 @@ export const UNKNOWN_KEY_PASSES_MAX = 4;
 // deletes from `value`, in place, every own key of an object a strict
 // `object` validates that the object doesn't name, walking the schema with
 // the value: object entries, every item of an `array`, every value of a
-// `record` and the `rest` of an `object_with_rest`, a `variant`'s option by
-// its discriminator as the `variant` picks it, and through `optional`,
+// `record` and the `rest` of an `object_with_rest`, a `tagged_union`'s option by
+// its discriminator as the `tagged_union` picks it, and through `optional`,
 // `nullable`, the defaults, a `pipe`'s first schema, and `lazy`
 // (`unwrap_schema`). A `union` is left alone: which option will match isn't
 // known, and one option's strip could delete a key another names. Any key
@@ -280,7 +280,7 @@ const strip_unknown_keys_by_schema = (schema: AnySchema, value: unknown): boolea
 		if (!s) unwrapped.set(node, (s = unwrap_schema(node)));
 		return s;
 	};
-	// each `variant`'s options by discriminator, built as the `variant` builds
+	// each `tagged_union`'s options by discriminator, built as the `tagged_union` builds
 	// its own: the last option of a value wins, and a `Map` compares keys by
 	// SameValueZero
 	const variant_options: Map<AnySchema, Map<unknown, AnySchema>> = new Map();
@@ -295,14 +295,14 @@ const strip_unknown_keys_by_schema = (schema: AnySchema, value: unknown): boolea
 			continue;
 		}
 		const object = current as Record<string, unknown>;
-		if (s.kind === 'variant') {
+		if (s.kind === 'tagged_union') {
 			let by_value = variant_options.get(s);
 			if (!by_value) {
 				by_value = new Map();
 				for (const option of s.def.options) by_value.set(option.def[s.def.key].def, option);
 				variant_options.set(s, by_value);
 			}
-			// read as the `variant` reads it, through the prototype
+			// read as the `tagged_union` reads it, through the prototype
 			const option = by_value.get(object[s.def.key]);
 			if (!option) continue;
 			// an option is an object schema, its discriminator an entry of it

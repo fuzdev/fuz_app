@@ -28,7 +28,7 @@ import {
 	number,
 	object,
 	pipe,
-	variant,
+	tagged_union,
 	type Infer
 } from '@fuzdev/fuz_schema/schema.ts';
 
@@ -47,7 +47,7 @@ export const TOKEN_TTL_DAYS_MAX = 36_500;
  * to `days` from mint time. `eternal` is deliberately the first variant so
  * schema-driven test generators produce it by default.
  */
-export const TokenLifetimeInput = variant('kind', [
+export const TokenLifetimeInput = tagged_union('kind', [
 	object({ kind: literal('eternal') }),
 	object({
 		kind: literal('ttl'),

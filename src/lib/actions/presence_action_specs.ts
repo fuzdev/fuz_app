@@ -32,7 +32,7 @@ import {
 	min_value,
 	number,
 	object,
-	one_of,
+	literals,
 	pipe,
 	safe_integer,
 	void as fuz_void,
@@ -130,14 +130,14 @@ export type PresenceSnapshot = Infer<typeof PresenceSnapshot>;
  * `withdrawn` (the consumer took back a hold the actor chose,
  * `PresenceRegistry.withdraw`; nothing to hold again).
  */
-export const PresenceHoldLostReason = one_of(['removed', 'access_ended', 'closed', 'withdrawn']);
+export const PresenceHoldLostReason = literals(['removed', 'access_ended', 'closed', 'withdrawn']);
 export type PresenceHoldLostReason = Infer<typeof PresenceHoldLostReason>;
 
 /**
  * Why the server ended a watch, as `presence_watch_ended` tells the watcher's
  * own connection: an eviction's reason (`EvictReason`), by name.
  */
-export const PresenceWatchEndedReason = one_of(['removed', 'access_ended', 'closed']);
+export const PresenceWatchEndedReason = literals(['removed', 'access_ended', 'closed']);
 export type PresenceWatchEndedReason = Infer<typeof PresenceWatchEndedReason>;
 
 // -- The verbs ------------------------------------------------------------------

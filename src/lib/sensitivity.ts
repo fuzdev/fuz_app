@@ -15,7 +15,7 @@
  * @module
  */
 
-import { find_schema_meta } from '@fuzdev/fuz_schema/introspect.ts';
+import { collect_schema_meta } from '@fuzdev/fuz_schema/introspect.ts';
 import type { AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 
 // TODO does this belong in its own module like this? and should it be a schema? what other values?
@@ -45,7 +45,7 @@ declare module '@fuzdev/fuz_schema/meta.ts' {
 
 /**
  * The strongest `sensitivity` declared on any schema a `@fuzdev/fuz_schema`
- * field reaches — `'secret'` over `'personal'`. Fail-safe: `find_schema_meta` reads every wrapper,
+ * field reaches — `'secret'` over `'personal'`. Fail-safe: `collect_schema_meta` reads every wrapper,
  * every schema and action of a `pipe` (not only its first), every option of a
  * union, and a `lazy`'s schema, so a secret stays masked however the field is
  * wrapped, `message` included, which carries the metadata of the schema it
@@ -57,7 +57,7 @@ declare module '@fuzdev/fuz_schema/meta.ts' {
  */
 export const find_schema_sensitivity = (schema: AnySchema): Sensitivity | undefined => {
 	let found: Sensitivity | undefined;
-	for (const sensitivity of find_schema_meta(schema, 'sensitivity')) {
+	for (const sensitivity of collect_schema_meta(schema, 'sensitivity')) {
 		if (sensitivity === 'secret') return 'secret';
 		found = sensitivity;
 	}

@@ -18,7 +18,7 @@
  */
 
 import {
-	one_of,
+	literals,
 	type Infer,
 	type void as fuz_void,
 	type AnySchema
@@ -29,12 +29,12 @@ import type { RouteAuth } from '../http/auth_shape.ts';
 
 /** The action kinds, in declaration order — what `ActionKind` and `is_action_spec` read. */
 export const ACTION_KINDS = ['request_response', 'remote_notification', 'local_call'] as const;
-export const ActionKind = one_of(ACTION_KINDS);
+export const ActionKind = literals(ACTION_KINDS);
 export type ActionKind = Infer<typeof ActionKind>;
 
 /** Which side initiates an action — what `ActionInitiator` reads. */
 export const ACTION_INITIATORS = ['frontend', 'backend', 'both'] as const;
-export const ActionInitiator = one_of(ACTION_INITIATORS);
+export const ActionInitiator = literals(ACTION_INITIATORS);
 export type ActionInitiator = Infer<typeof ActionInitiator>;
 
 /** The fields every action spec carries; each kind narrows some of them. */
@@ -156,5 +156,5 @@ export const ACTION_EVENT_PHASES = [
 	'receive',
 	'execute'
 ] as const;
-export const ActionEventPhase = one_of(ACTION_EVENT_PHASES);
+export const ActionEventPhase = literals(ACTION_EVENT_PHASES);
 export type ActionEventPhase = Infer<typeof ActionEventPhase>;

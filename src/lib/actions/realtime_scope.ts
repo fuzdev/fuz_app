@@ -8,7 +8,7 @@
  * @module
  */
 
-import { one_of, type Infer } from '@fuzdev/fuz_schema/schema.ts';
+import { literals, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 
 /**
  * A consumer's tag for the authority a seat, hold, or watch was admitted under, from
@@ -31,7 +31,7 @@ export type RealtimeScope = string;
  * watches hear `room_closed`, a presence set's holds and watches `closed`.
  * Twin of the Rust `EvictReason`.
  */
-export const EvictReason = one_of(['removed', 'access_ended', 'closed']);
+export const EvictReason = literals(['removed', 'access_ended', 'closed']);
 export type EvictReason = Infer<typeof EvictReason>;
 
 /**

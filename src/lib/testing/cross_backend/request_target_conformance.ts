@@ -58,7 +58,7 @@ import {
 	nullable,
 	number,
 	object,
-	one_of,
+	literals,
 	optional,
 	parse_or_throw,
 	pipe,
@@ -71,7 +71,7 @@ import { PERCENT_DECODE_ERRORS } from '../../http/request_target.ts';
 import type { GatingCapability } from './capabilities.ts';
 
 /** A refusal in the table: the reader's `PercentDecodeError`. */
-export const RequestTargetConformanceRefused = object({ refused: one_of(PERCENT_DECODE_ERRORS) });
+export const RequestTargetConformanceRefused = object({ refused: literals(PERCENT_DECODE_ERRORS) });
 export type RequestTargetConformanceRefused = Infer<typeof RequestTargetConformanceRefused>;
 
 /** One row of the `query` section. */
@@ -138,7 +138,7 @@ export const RequestTargetConformanceExpect = object({
 	/** The body byte for byte, under a `text/plain` `Content-Type`. */
 	text: optional(string),
 	/** The `Content-Type`'s kind, for an answer with no body to read — a `HEAD`'s. */
-	media: optional(one_of(REQUEST_TARGET_CONFORMANCE_MEDIA)),
+	media: optional(literals(REQUEST_TARGET_CONFORMANCE_MEDIA)),
 	/** Whether the answer clears the session cookie (`true`) or leaves it alone (`false`). */
 	clears_session: optional(boolean)
 });
@@ -149,7 +149,7 @@ export const RequestTargetConformanceWireRow = object({
 	name: string,
 	method: string,
 	target: string,
-	as: one_of(REQUEST_TARGET_CONFORMANCE_PRINCIPALS),
+	as: literals(REQUEST_TARGET_CONFORMANCE_PRINCIPALS),
 	/** An `Origin` line to send; none when absent. */
 	origin: optional(string),
 	/** The `Host` to send in place of the backend's own. */
@@ -161,7 +161,7 @@ export const RequestTargetConformanceWireRow = object({
 	headers: optional(array(string)),
 	upgrade: optional(boolean),
 	/** The capabilities a backend must declare, every one, to be sent the row. */
-	requires: optional(pipe(array(one_of(REQUEST_TARGET_CONFORMANCE_REQUIREMENTS)), min_length(1))),
+	requires: optional(pipe(array(literals(REQUEST_TARGET_CONFORMANCE_REQUIREMENTS)), min_length(1))),
 	expect: RequestTargetConformanceExpect,
 	/**
 	 * The answer on a backend whose runtime resolves dot segments before the

@@ -32,8 +32,8 @@ import {
 	type Infer,
 	type Schema,
 	type SchemaEntries,
-	type SchemaObjectInput,
-	type SchemaObjectOutput
+	type SchemaEntriesInput,
+	type SchemaEntriesOutput
 } from '@fuzdev/fuz_schema/schema.ts';
 import { meta } from '@fuzdev/fuz_schema/meta.ts';
 
@@ -347,8 +347,8 @@ export type RestErrorEntries<TCode extends string, TFields extends SchemaEntries
 
 /** The body schema of a definition, `loose_object({error: literal(code), ...fields})`. */
 export type RestErrorSchema<TCode extends string, TFields extends SchemaEntries> = Schema<
-	SchemaObjectOutput<RestErrorEntries<TCode, TFields>> & Record<string, unknown>,
-	SchemaObjectInput<RestErrorEntries<TCode, TFields>> & Record<string, unknown>,
+	SchemaEntriesOutput<RestErrorEntries<TCode, TFields>> & Record<string, unknown>,
+	SchemaEntriesInput<RestErrorEntries<TCode, TFields>> & Record<string, unknown>,
 	'loose_object',
 	RestErrorEntries<TCode, TFields>
 >;

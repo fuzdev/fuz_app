@@ -18,7 +18,7 @@ import {
 	max_length,
 	nullable,
 	object,
-	one_of,
+	literals,
 	pipe,
 	string,
 	type Infer
@@ -83,7 +83,7 @@ export type TestingCredentialReadInput = Infer<typeof TestingCredentialReadInput
  * a `SessionCookieRead` (`parse_session_from_cookies`), the wire form of the
  * Rust spine's `fuz_auth::SessionCookieRead`, its variants in lowercase.
  */
-export const SessionCookieReadKind = one_of(['absent', 'invalid', 'valid']);
+export const SessionCookieReadKind = literals(['absent', 'invalid', 'valid']);
 export type SessionCookieReadKind = Infer<typeof SessionCookieReadKind>;
 
 /**

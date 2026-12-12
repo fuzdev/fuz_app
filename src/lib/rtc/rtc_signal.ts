@@ -30,7 +30,7 @@ import {
 	nullable,
 	number,
 	object,
-	one_of,
+	literals,
 	optional,
 	parse,
 	pipe,
@@ -45,7 +45,7 @@ export const RTC_SIGNAL_VERSION = 1;
 
 /** A session description as a signal carries it: an offer or an answer. */
 export const RtcSessionDescription = object({
-	type: one_of(['offer', 'answer']),
+	type: literals(['offer', 'answer']),
 	sdp: string
 });
 export type RtcSessionDescription = Infer<typeof RtcSessionDescription>;

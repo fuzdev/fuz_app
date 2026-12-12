@@ -37,7 +37,7 @@ import {
 	optional,
 	parse,
 	string,
-	variant,
+	tagged_union,
 	type Infer
 } from '@fuzdev/fuz_schema/schema.ts';
 import { to_bytes } from '@fuzdev/fuz_util/bytes.ts';
@@ -69,7 +69,7 @@ export const MAX_TOKEN_SCOPE_BYTES = 4 * 1024;
  * The discriminated union also refuses the contradiction
  * `{kind: 'full', methods: [...]}`.
  */
-export const TokenScope = variant('kind', [
+export const TokenScope = tagged_union('kind', [
 	object({
 		version: literal(TOKEN_SCOPE_VERSION),
 		kind: literal('full'),
@@ -93,7 +93,7 @@ export type TokenScope = Infer<typeof TokenScope>;
  * mark for tokens that predate scoping. Letting a caller forge `grandfathered`
  * would turn a tracked debt into a laundered one.
  */
-export const TokenScopeInput = variant('kind', [
+export const TokenScopeInput = tagged_union('kind', [
 	object({ kind: literal('full') }),
 	object({ kind: literal('methods'), methods: array(string) })
 ]);

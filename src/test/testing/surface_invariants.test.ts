@@ -9,7 +9,7 @@ import {
 	literal,
 	loose_object,
 	object,
-	one_of,
+	literals,
 	string,
 	union,
 	type AnySchema
@@ -284,14 +284,14 @@ describe('assert_error_codes_specific', () => {
 			surface_with_404(loose_object({ error: literal('thing_not_found') }))
 		);
 		assert_error_codes_specific(
-			surface_with_404(loose_object({ error: one_of(['thing_not_found', 'parent_not_found']) }))
+			surface_with_404(loose_object({ error: literals(['thing_not_found', 'parent_not_found']) }))
 		);
 		assert_error_codes_specific(
 			surface_with_404(
 				union([
 					union([
 						loose_object({ error: literal('inner_a') }),
-						loose_object({ error: one_of(['inner_b']) })
+						loose_object({ error: literals(['inner_b']) })
 					]),
 					loose_object({ error: literal('outer') })
 				])

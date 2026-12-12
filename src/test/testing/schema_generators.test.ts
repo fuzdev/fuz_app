@@ -18,7 +18,7 @@ import {
 	regex,
 	string,
 	union,
-	variant
+	tagged_union
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { generate_valid_body, resolve_valid_path } from '#lib/testing/schema_generators.ts';
@@ -375,7 +375,7 @@ describe('generate_valid_body — union synthesis', () => {
 		// `kind: literal('local')` field on the first variant falls through
 		// to `'test_value'`, which fails the literal check and breaks parse.
 		const schema = object({
-			target: variant('kind', [
+			target: tagged_union('kind', [
 				object({ kind: literal('local'), value: pipe(string, min_length(1)) }),
 				object({ kind: literal('remote'), host: pipe(string, min_length(1)) })
 			])

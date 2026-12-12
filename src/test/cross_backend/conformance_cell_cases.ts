@@ -157,7 +157,7 @@ const schema_first_cases: Array<ConformanceCase> = [
 		name: `keeper → cell_list {${key}: 'bogus'} → 400`,
 		request: { method: 'cell_list', as: 'keeper', params: { [key]: 'bogus' } },
 		expect: { status: 400, error_reason: null },
-		note: `auth/cell_action_specs.ts \`CellListInput\` — \`${key}\` is a \`one_of\`, so another value is refused, not defaulted`
+		note: `auth/cell_action_specs.ts \`CellListInput\` — \`${key}\` is a \`literals\`, so another value is refused, not defaulted`
 	})),
 	{
 		name: 'keeper → cell_field_list naming neither endpoint, {limit: 0} → 400',

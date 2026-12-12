@@ -126,14 +126,14 @@ const ZOD_EVENT_TYPE_ANSWERS: Array<Answer> = [
 const ZOD_OUTCOME_ANSWERS: Array<Answer> = [
 	'accepted',
 	'accepted',
-	[['one_of', '"success" | "failure"', 'string', '']],
-	[['one_of', '"success" | "failure"', 'string', '']],
-	[['one_of', '"success" | "failure"', 'string', '']],
-	[['one_of', '"success" | "failure"', 'string', '']],
-	[['one_of', '"success" | "failure"', 'null', '']],
-	[['one_of', '"success" | "failure"', 'undefined', '']],
-	[['one_of', '"success" | "failure"', 'number', '']],
-	[['one_of', '"success" | "failure"', 'array', '']]
+	[['literals', '"success" | "failure"', 'string', '']],
+	[['literals', '"success" | "failure"', 'string', '']],
+	[['literals', '"success" | "failure"', 'string', '']],
+	[['literals', '"success" | "failure"', 'string', '']],
+	[['literals', '"success" | "failure"', 'null', '']],
+	[['literals', '"success" | "failure"', 'undefined', '']],
+	[['literals', '"success" | "failure"', 'number', '']],
+	[['literals', '"success" | "failure"', 'array', '']]
 ];
 
 describe('AuditEventTypeName', () => {

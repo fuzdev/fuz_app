@@ -1,7 +1,7 @@
 /**
  * Tests for the cell wire schemas — the length cap on the wire `kind`, on
  * `cell_create` and on the `cell_list` filter, and the verdicts and issues of
- * the spots with a form of their own: the grant principal's `variant`, the item
+ * the spots with a form of their own: the grant principal's `tagged_union`, the item
  * position's pipe, and `cell_list`'s omitted input; the grant principal's
  * `RoleName` and `cell_list`'s closed review-state filter; and that every cell
  * input is strict and `cell_list`'s paging bounds hold.
@@ -106,7 +106,7 @@ describe('CellGrantPrincipalInput', () => {
 			const result = create(principal);
 			assert.ok(!result.ok);
 			assert.strictEqual(result.issues.length, 1);
-			assert.strictEqual(result.issues[0]!.kind, 'variant');
+			assert.strictEqual(result.issues[0]!.kind, 'tagged_union');
 			assert.deepStrictEqual(result.issues[0]!.path, ['principal', 'kind']);
 		}
 	});

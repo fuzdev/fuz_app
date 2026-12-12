@@ -18,7 +18,7 @@ import {
 	nullable,
 	number,
 	object,
-	one_of,
+	literals,
 	pipe,
 	safe_integer,
 	string,
@@ -48,7 +48,7 @@ export type CellRevision = Infer<typeof CellRevision>;
  * A reviewer's verdict — `cell_review` and `cell_proposal_review` input, and
  * `cell_review_decision.verdict`.
  */
-export const CellReviewVerdict = one_of(['admit', 'reject']);
+export const CellReviewVerdict = literals(['admit', 'reject']);
 export type CellReviewVerdict = Infer<typeof CellReviewVerdict>;
 
 /** The longest review `reason`, in UTF-16 code units (twin of the Rust `CELL_REVIEW_REASON_LENGTH_MAX`). */
@@ -75,7 +75,7 @@ export type CellReviewReason = Infer<typeof CellReviewReason>;
 export const CELL_PROPOSAL_OPS_MAX = 100;
 
 /** The content verbs a proposal stages, by method name. */
-export const CellProposalOpName = one_of([
+export const CellProposalOpName = literals([
 	'cell_update',
 	'cell_field_set',
 	'cell_field_delete',
@@ -100,7 +100,7 @@ export const CellProposalOpJson = object({
 export type CellProposalOpJson = Infer<typeof CellProposalOpJson>;
 
 /** A proposal's lifecycle — `open` until reviewed or withdrawn. */
-export const CellProposalState = one_of(['open', 'applied', 'rejected', 'withdrawn']);
+export const CellProposalState = literals(['open', 'applied', 'rejected', 'withdrawn']);
 export type CellProposalState = Infer<typeof CellProposalState>;
 
 /** Wire form for a `cell_proposal` row. */

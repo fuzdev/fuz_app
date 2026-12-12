@@ -27,7 +27,7 @@ import {
 	transform,
 	union,
 	unknown,
-	variant,
+	tagged_union,
 	void as fuz_void,
 	with_default,
 	with_default_fn,
@@ -299,10 +299,10 @@ describe('safe_parse_dropping_unknown_keys', () => {
 		assert.strictEqual(counter.parses, 2);
 	});
 
-	test("strips an unknown key on every variant item's option in one pass", () => {
+	test("strips an unknown key on every tagged union item's option in one pass", () => {
 		const { counter, counted } = create_counted_at(
 			array(
-				variant('type', [
+				tagged_union('type', [
 					object({ type: literal('a'), a: number }),
 					object({ type: literal('b'), b: number })
 				])
@@ -322,9 +322,12 @@ describe('safe_parse_dropping_unknown_keys', () => {
 		assert.strictEqual(counter.parses, 2);
 	});
 
-	test("a variant's last option of a discriminator wins, as in the variant's own map", () => {
+	test("a tagged union's last option of a discriminator wins, as in its own map", () => {
 		const { counter, counted } = create_counted_at(
-			variant('t', [object({ t: literal('a'), p: number }), object({ t: literal('a'), q: number })])
+			tagged_union('t', [
+				object({ t: literal('a'), p: number }),
+				object({ t: literal('a'), q: number })
+			])
 		);
 		const result = safe_parse_dropping_unknown_keys(counted, {
 			a: 1,
@@ -506,8 +509,8 @@ describe('safe_parse_dropping_unknown_keys', () => {
 		);
 	});
 
-	test("a variant's matched option's unknown keys are stripped", () => {
-		const tagged = variant('type', [
+	test("a tagged union's matched option's unknown keys are stripped", () => {
+		const tagged = tagged_union('type', [
 			object({ type: literal('a'), a: number }),
 			object({ type: literal('b'), b: number })
 		]);

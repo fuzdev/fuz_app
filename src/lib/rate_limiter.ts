@@ -25,7 +25,7 @@
  */
 
 import { LruMap } from '@fuzdev/fuz_util/lru_map.ts';
-import { one_of, type Infer } from '@fuzdev/fuz_schema/schema.ts';
+import { literals, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 
 import { PERIODIC_INTERVAL_MS_MAX } from './periodic.ts';
 
@@ -45,7 +45,7 @@ import { PERIODIC_INTERVAL_MS_MAX } from './periodic.ts';
  *   it; a route spec's `rate_limit` is metadata, and its handler wires its
  *   own limiter.
  */
-export const RateLimitKey = one_of(['ip', 'account', 'both', 'mutation']);
+export const RateLimitKey = literals(['ip', 'account', 'both', 'mutation']);
 export type RateLimitKey = Infer<typeof RateLimitKey>;
 
 /**

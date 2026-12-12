@@ -38,7 +38,7 @@ import '../assert_dev_env.ts';
  * @module
  */
 
-import { get_schema_entries, get_schema_meta } from '@fuzdev/fuz_schema/introspect.ts';
+import { get_schema_entries, resolve_schema_meta } from '@fuzdev/fuz_schema/introspect.ts';
 
 import type { RequestResponseActionSpec } from '../../actions/action_spec.ts';
 import { is_protocol_action_method } from '../../actions/action_codegen.ts';
@@ -177,7 +177,7 @@ export const check_id_access_census = (
 		};
 
 		const acting = get_schema_entries(spec.input)?.acting;
-		if (acting !== undefined && get_schema_meta(acting, 'id_access') !== undefined) {
+		if (acting !== undefined && resolve_schema_meta(acting, 'id_access') !== undefined) {
 			push(
 				`${method}.acting`,
 				6,

@@ -25,7 +25,7 @@ import {
 	min_value,
 	nullable,
 	number,
-	one_of,
+	literals,
 	optional,
 	pipe,
 	string,
@@ -120,7 +120,7 @@ export type JsonrpcServerErrorCode = Infer<typeof JsonrpcServerErrorCode>;
  * server-defined code in the -32000 to -32099 range.
  */
 export const JsonrpcErrorCode = union([
-	one_of([
+	literals([
 		JSONRPC_PARSE_ERROR,
 		JSONRPC_INVALID_REQUEST,
 		JSONRPC_METHOD_NOT_FOUND,

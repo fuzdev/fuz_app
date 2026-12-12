@@ -55,7 +55,7 @@ import {
 	min_length,
 	nullable,
 	object,
-	one_of,
+	literals,
 	optional,
 	parse_or_throw,
 	pipe,
@@ -85,9 +85,13 @@ export type RequestHeaderConformanceRead = Infer<typeof RequestHeaderConformance
 /** What a request observably does — refused with a code, or authenticated as a credential. */
 export const RequestHeaderConformanceOutcome = union([
 	object({
-		refused: one_of([ERROR_FORBIDDEN_HOST, ERROR_FORBIDDEN_ORIGIN, ERROR_UNSUPPORTED_CONTENT_TYPE])
+		refused: literals([
+			ERROR_FORBIDDEN_HOST,
+			ERROR_FORBIDDEN_ORIGIN,
+			ERROR_UNSUPPORTED_CONTENT_TYPE
+		])
 	}),
-	object({ authenticates: nullable(one_of(BUILTIN_CREDENTIAL_TYPES)) })
+	object({ authenticates: nullable(literals(BUILTIN_CREDENTIAL_TYPES)) })
 ]);
 export type RequestHeaderConformanceOutcome = Infer<typeof RequestHeaderConformanceOutcome>;
 
@@ -103,7 +107,7 @@ export const RequestHeaderConformanceRow = object({
 	}),
 	post: optional(RequestHeaderConformanceOutcome),
 	upgrade: optional(RequestHeaderConformanceOutcome),
-	upgrade_runtime_refusal: optional(one_of(WS_UPGRADE_RUNTIME_REFUSALS)),
+	upgrade_runtime_refusal: optional(literals(WS_UPGRADE_RUNTIME_REFUSALS)),
 	wire_reason: optional(string),
 	note: optional(string)
 });

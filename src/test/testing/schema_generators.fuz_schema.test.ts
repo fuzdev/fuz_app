@@ -23,7 +23,7 @@ import {
 	nullable,
 	number,
 	object,
-	one_of,
+	literals,
 	optional,
 	parse,
 	pipe,
@@ -34,7 +34,7 @@ import {
 	transform,
 	union,
 	uuid,
-	variant,
+	tagged_union,
 	void as fuz_void,
 	with_default,
 	type AnySchema
@@ -66,9 +66,9 @@ const Input = object({
 	at: pipe(string, iso_datetime),
 	token_id: TOKEN_ID,
 	kind: literal('full'),
-	mode: one_of(['a', 'b']),
+	mode: literals(['a', 'b']),
 	choice: union([object({ x: number }), string]),
-	shape: variant('type', [object({ type: literal('dot') }), object({ type: literal('box') })]),
+	shape: tagged_union('type', [object({ type: literal('dot') }), object({ type: literal('box') })]),
 	nested: object({ inner: pipe(string, min_length(1)) }),
 	maybe: nullable(string),
 	note: optional(string),
@@ -167,8 +167,8 @@ describe('to_object_schema_view over fuz_schema', () => {
 		assert.strictEqual(by_name.name!.base_type, 'string');
 		assert.strictEqual(by_name.count!.base_type, 'number');
 		assert.strictEqual(by_name.nested!.base_type, 'object');
-		assert.strictEqual(by_name.mode!.base_type, 'one_of');
-		assert.strictEqual(by_name.shape!.base_type, 'variant');
+		assert.strictEqual(by_name.mode!.base_type, 'literals');
+		assert.strictEqual(by_name.shape!.base_type, 'tagged_union');
 		assert.strictEqual(by_name.kind!.base_type, 'literal');
 		assert.isTrue(by_name.maybe!.nullable);
 		assert.isFalse(by_name.note!.required);

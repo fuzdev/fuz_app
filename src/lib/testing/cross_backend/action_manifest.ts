@@ -46,7 +46,7 @@ import {
 	literal,
 	nullable,
 	object,
-	one_of,
+	literals,
 	optional,
 	record,
 	string,
@@ -81,7 +81,7 @@ export const ActionManifestEntry = object({
 	 * `InputShape`, which its dispatcher enforces. An `object({})` input is
 	 * `'object'`.
 	 */
-	input: one_of(['void', 'object']),
+	input: literals(['void', 'object']),
 	/** `true` when the action declares `side_effects` (mutation; POST-only on the RPC transport). */
 	side_effects: boolean,
 	/** The `account` auth axis. */

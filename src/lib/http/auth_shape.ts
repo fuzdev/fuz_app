@@ -34,7 +34,7 @@
  * @module
  */
 
-import { one_of, parse, type AnySchema, type Infer } from '@fuzdev/fuz_schema/schema.ts';
+import { literals, parse, type AnySchema, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 import { get_schema_entries } from '@fuzdev/fuz_schema/introspect.ts';
 
 import { ActingActor } from '../primitive_schemas.ts';
@@ -87,7 +87,7 @@ export const parse_acting = (value: unknown): string | undefined => {
  *   credential; the authorization phase 4xx for `actor === 'required'`
  *   without an actor binding).
  */
-export const AuthAxisState = one_of(['none', 'optional', 'required']);
+export const AuthAxisState = literals(['none', 'optional', 'required']);
 export type AuthAxisState = Infer<typeof AuthAxisState>;
 
 /** One broken cross-axis invariant: the offending field and why. */

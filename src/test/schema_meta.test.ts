@@ -25,7 +25,7 @@ import {
 	string,
 	transform,
 	union,
-	variant,
+	tagged_union,
 	void as void_schema,
 	with_default,
 	type AnySchema,
@@ -56,7 +56,7 @@ const Input = with_default(
 		),
 		lifetime: meta(Inner, { invalid_reason: 'lifetime_bad' }),
 		scope: meta(
-			variant('kind', [
+			tagged_union('kind', [
 				object({ kind: literal('full') }),
 				object({ kind: literal('methods'), methods: array(string) })
 			]),
@@ -100,8 +100,8 @@ describe('schema_has_sensitive_field', () => {
 					object({ a: union([object({ b: number }), object({ c: sensitive })]) })
 				],
 				[
-					'variant',
-					variant('kind', [
+					'tagged_union',
+					tagged_union('kind', [
 						object({ kind: literal('a') }),
 						object({ kind: literal('b'), q: sensitive })
 					])

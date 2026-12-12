@@ -21,7 +21,7 @@
 import { escape_regexp } from '@fuzdev/fuz_util/regexp.ts';
 import type { Result } from '@fuzdev/fuz_util/result.ts';
 import type { Handler } from 'hono';
-import { one_of, type Infer } from '@fuzdev/fuz_schema/schema.ts';
+import { literals, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 
 import { ERROR_FORBIDDEN_ORIGIN } from './error_schemas.ts';
 import { get_header_lines } from './header_lines.ts';
@@ -30,11 +30,11 @@ import { read_origin } from './request_headers.ts';
 import { middleware_applies } from './schema_helpers.ts';
 
 /**
- * Why one allowlist entry was refused, a `@fuzdev/fuz_schema` `one_of` whose
+ * Why one allowlist entry was refused, a `@fuzdev/fuz_schema` `literals` whose
  * `def` is the names. The wire names both spines emit — the Rust spine's
  * `OriginPatternError::kind` returns the same strings.
  */
-export const OriginPatternErrorKind = one_of([
+export const OriginPatternErrorKind = literals([
 	'empty_entry',
 	'not_printable_ascii',
 	'missing_scheme',
@@ -56,9 +56,9 @@ export type OriginPatternErrorKind = Infer<typeof OriginPatternErrorKind>;
 
 /**
  * Why an allowlist value was refused: `no_origins` (a blank value) or an
- * entry's kind. A `one_of` whose `def` is the names.
+ * entry's kind. A `literals` whose `def` is the names.
  */
-export const AllowedOriginsErrorKind = one_of(['no_origins', ...OriginPatternErrorKind.def]);
+export const AllowedOriginsErrorKind = literals(['no_origins', ...OriginPatternErrorKind.def]);
 export type AllowedOriginsErrorKind = Infer<typeof AllowedOriginsErrorKind>;
 
 /** The operator-facing reason for each refusal kind. */

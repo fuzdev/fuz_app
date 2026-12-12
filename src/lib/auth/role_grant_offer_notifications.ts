@@ -41,7 +41,7 @@ import type { Logger } from '@fuzdev/fuz_util/log.ts';
 import {
 	nullable,
 	object,
-	one_of,
+	literals,
 	void as fuz_void,
 	type Infer,
 	parse
@@ -119,7 +119,7 @@ export type RoleGrantOfferDeclinedParams = Infer<typeof RoleGrantOfferDeclinedPa
  */
 export const RoleGrantOfferSupersedeParams = object({
 	offer: RoleGrantOfferJson,
-	reason: one_of(['sibling_accepted', 'role_grant_revoked', 'account_deleted']),
+	reason: literals(['sibling_accepted', 'role_grant_revoked', 'account_deleted']),
 	cause_id: UuidSchema
 });
 export type RoleGrantOfferSupersedeParams = Infer<typeof RoleGrantOfferSupersedeParams>;

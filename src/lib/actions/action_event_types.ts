@@ -4,15 +4,15 @@
  * @module
  */
 
-import { one_of, type Infer } from '@fuzdev/fuz_schema/schema.ts';
+import { literals, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import type { ActionEventPhase, ActionKind, ActionSpecUnion } from './action_spec.ts';
 
-export const ActionExecutor = one_of(['frontend', 'backend']);
+export const ActionExecutor = literals(['frontend', 'backend']);
 export type ActionExecutor = Infer<typeof ActionExecutor>;
 
-export const ActionEventStep = one_of(['initial', 'parsed', 'handling', 'handled', 'failed']);
+export const ActionEventStep = literals(['initial', 'parsed', 'handling', 'handled', 'failed']);
 export type ActionEventStep = Infer<typeof ActionEventStep>;
 
 // The constants below use `Record<K, V> = {...}` rather than

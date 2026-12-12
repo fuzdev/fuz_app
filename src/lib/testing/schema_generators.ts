@@ -355,7 +355,7 @@ const to_array_element = (field_schema: AnySchema): AnySchema | undefined => {
 const to_first_union_option = (field_schema: AnySchema): AnySchema | undefined => {
 	const base = unwrap_schema(field_schema);
 	if (base.kind === 'union') return base.def[0];
-	if (base.kind === 'variant') return base.def.options[0];
+	if (base.kind === 'tagged_union') return base.def.options[0];
 	return undefined;
 };
 
@@ -363,7 +363,7 @@ const to_first_union_option = (field_schema: AnySchema): AnySchema | undefined =
 const to_literal_values = (field_schema: AnySchema): ReadonlyArray<unknown> => {
 	const base = unwrap_schema(field_schema);
 	if (base.kind === 'literal') return [base.def];
-	if (base.kind === 'one_of') return base.def;
+	if (base.kind === 'literals') return base.def;
 	return [];
 };
 
@@ -420,7 +420,7 @@ export const generate_valid_value = (field: SchemaFieldInfo, field_schema: AnySc
 		case 'record':
 			return {};
 		case 'union':
-		case 'variant': {
+		case 'tagged_union': {
 			// Pick the first variant and recurse. Picking the first option is a
 			// pragmatic default; consumers needing a specific branch can pass
 			// an override via the relevant test helper.
@@ -437,7 +437,7 @@ export const generate_valid_value = (field: SchemaFieldInfo, field_schema: AnySc
 			const values = to_literal_values(field_schema);
 			return values.length > 0 ? values[0] : 'test_value';
 		}
-		case 'one_of': {
+		case 'literals': {
 			const values = to_literal_values(field_schema);
 			return values.length > 0 ? values[0] : 'test';
 		}

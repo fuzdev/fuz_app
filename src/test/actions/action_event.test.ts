@@ -13,7 +13,7 @@ import {
 	number,
 	object,
 	string,
-	variant,
+	tagged_union,
 	void as fuz_void,
 	with_default,
 	type AnySchema
@@ -299,7 +299,7 @@ describe('ActionEvent receive_response output validation', () => {
 			output: object({
 				pong: literal(true),
 				items: array(object({ id: number })),
-				meta: variant('kind', [
+				meta: tagged_union('kind', [
 					object({ kind: literal('a'), a: number }),
 					object({ kind: literal('b') })
 				])

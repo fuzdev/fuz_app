@@ -384,7 +384,7 @@ const is_secret_field = (schema: AnySchema, key: string): boolean => {
  * (`find_schema_sensitivity` over the entries `get_schema_entries` finds
  * under any wrapper), a key matching only an own entry, never a name the
  * entries inherit such as `constructor`. A secret field nested under an
- * object field, a field of a union or variant metadata schema, a
+ * object field, a field of a union or tagged union metadata schema, a
  * `sensitivity: 'secret'` on the object schema itself, and a key only a rest
  * schema covers are logged in clear, and so is every
  * `sensitivity: 'personal'` field. Keep secrets out of audit metadata — they

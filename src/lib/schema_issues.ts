@@ -49,7 +49,7 @@ export function assert_validation_schema(
  * On the wire the `unknown_key` rule changes no answer today: a root
  * `unknown_key` comes from a root `object`, which `resolve_issues_invalid_reason`
  * already answers with none from its check of the input's keys, or from a
- * schema such as a `variant` whose fields resolve no reason. It is kept as the
+ * schema such as a `tagged_union` whose fields resolve no reason. It is kept as the
  * direct statement of the rule.
  *
  * @param issue - one issue of a failed parse

@@ -16,7 +16,7 @@ import {
 	message,
 	min_length,
 	object,
-	one_of,
+	literals,
 	optional,
 	pipe,
 	string,
@@ -53,7 +53,7 @@ const DEFAULT_HOST = 'localhost';
  * `env_schema_to_surface`.
  */
 export const BaseServerEnv = object({
-	NODE_ENV: meta(one_of(['development', 'production']), {
+	NODE_ENV: meta(literals(['development', 'production']), {
 		description: 'Runtime environment mode'
 	}),
 	PORT: meta(with_default(env_integer({ min: 1, max: 65535 }), 4040), {
@@ -85,7 +85,7 @@ export const BaseServerEnv = object({
 			description: 'Comma-separated origin patterns for API verification'
 		}
 	),
-	FUZ_ALLOW_ORIGIN_WILDCARDS: meta(optional(one_of(['true', 'false'])), {
+	FUZ_ALLOW_ORIGIN_WILDCARDS: meta(optional(literals(['true', 'false'])), {
 		description:
 			'Exactly `true` lets a wildcard FUZ_ALLOWED_ORIGINS entry (`:*`, a `*` label) boot, warned of on every boot; unset or `false` refuses one'
 	}),

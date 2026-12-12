@@ -20,7 +20,7 @@ import {
 	loose_object,
 	min_length,
 	object,
-	one_of,
+	literals,
 	pipe,
 	string,
 	strip_object,
@@ -43,9 +43,9 @@ import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const ThingParams = object({ thing_id: Uuid });
-const ThingQuery = object({ mode: one_of(['a', 'b']) });
+const ThingQuery = object({ mode: literals(['a', 'b']) });
 const ThingInput = object({ name: pipe(string, min_length(1)) });
-const ThingOutput = object({ id: Uuid, name: string, mode: one_of(['a', 'b']) });
+const ThingOutput = object({ id: Uuid, name: string, mode: literals(['a', 'b']) });
 const REST_THING_NOT_FOUND = rest_error(404, 'thing_not_found');
 
 // a JSON answer the route did not declare, with the bytes and type `c.json` writes
@@ -139,7 +139,7 @@ describe('a fuz_schema route refuses', () => {
 			error: 'invalid_query_params',
 			issues: [
 				{
-					kind: 'one_of',
+					kind: 'literals',
 					path: ['mode'],
 					expected: '"a" | "b"',
 					received: 'string',
@@ -220,7 +220,7 @@ describe('a fuz_schema route delivers', () => {
 	});
 
 	test('the parsed query, not the raw one: a default fills an absent key', async () => {
-		const Q = object({ mode: with_default(one_of(['a', 'b']), 'b') });
+		const Q = object({ mode: with_default(literals(['a', 'b']), 'b') });
 		const spec = define_route({
 			method: 'POST',
 			path: '/q',
@@ -321,8 +321,8 @@ describe('apply_route_specs on a fuz_schema params or query', () => {
 
 	test('throws on a query that is no object schema', () => {
 		assert.throws(
-			() => register({ query: one_of(['a']) }),
-			`Route "POST /api/things/:thing_id": query is a @fuzdev/fuz_schema 'one_of' schema, not an object schema`
+			() => register({ query: literals(['a']) }),
+			`Route "POST /api/things/:thing_id": query is a @fuzdev/fuz_schema 'literals' schema, not an object schema`
 		);
 	});
 

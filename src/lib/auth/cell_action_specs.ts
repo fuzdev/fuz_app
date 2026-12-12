@@ -20,7 +20,7 @@ import {
 	nullable,
 	number,
 	object,
-	one_of,
+	literals,
 	optional,
 	pipe,
 	record,
@@ -90,7 +90,7 @@ import { CellData } from './cell_data_schema.ts';
  * `cell.data`, which is content metadata only. `can_view_cell` reads
  * the column directly.
  */
-export const CellVisibility = one_of(['private', 'public']);
+export const CellVisibility = literals(['private', 'public']);
 export type CellVisibility = Infer<typeof CellVisibility>;
 
 // Re-exported so the codegen's `cell_specs.*` qualifier resolves them
@@ -407,7 +407,7 @@ export const CELL_RELATIONS_BUNDLE_LIMIT = 500;
  * verdict and `cell_review` write, and the only ones the read rules in
  * `db/cell_review.ts` name.
  */
-export const CellReviewState = one_of(['pending', 'admitted', 'rejected']);
+export const CellReviewState = literals(['pending', 'admitted', 'rejected']);
 export type CellReviewState = Infer<typeof CellReviewState>;
 
 /**
@@ -658,8 +658,8 @@ export const CellListInput = with_default_fn(
 			description:
 				'Narrow to cells admitting the caller via `cell_grant`, excluding cells the caller owns. Self-only — a `Uuid` form would need cross-actor role_grant loading.'
 		}),
-		order_by: optional(one_of(['created_at', 'updated_at'])),
-		order_direction: optional(one_of(['asc', 'desc'])),
+		order_by: optional(literals(['created_at', 'updated_at'])),
+		order_direction: optional(literals(['asc', 'desc'])),
 		limit: optional(pipe(number, integer, min_value(1), max_value(CELL_LIST_LIMIT_MAX))),
 		offset: optional(pipe(number, safe_integer, min_value(0))),
 		acting: ActingActor

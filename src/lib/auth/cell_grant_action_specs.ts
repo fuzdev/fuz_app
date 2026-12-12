@@ -21,9 +21,9 @@ import {
 	literal,
 	nullable,
 	object,
-	one_of,
+	literals,
 	optional,
-	variant,
+	tagged_union,
 	type Infer
 } from '@fuzdev/fuz_schema/schema.ts';
 
@@ -70,7 +70,7 @@ export const ERROR_CELL_GRANT_NOT_AUTHORIZED = 'cell_grant_not_authorized' as co
 // -- Shared schemas ---------------------------------------------------------
 
 /** Grant level — view-only or view-plus-edit. */
-export const CellGrantLevel = one_of(['viewer', 'editor']);
+export const CellGrantLevel = literals(['viewer', 'editor']);
 export type CellGrantLevel = Infer<typeof CellGrantLevel>;
 
 /**
@@ -80,7 +80,7 @@ export type CellGrantLevel = Infer<typeof CellGrantLevel>;
  * principal's `role` is a `RoleName`, so a string off the name grammar is
  * refused as `invalid_params` before the handler's role-registry check.
  */
-export const CellGrantPrincipalInput = variant('kind', [
+export const CellGrantPrincipalInput = tagged_union('kind', [
 	object({
 		kind: literal('actor'),
 		actor_id: meta(Uuid, { id_access: { kind: 'target' } })

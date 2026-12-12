@@ -28,7 +28,7 @@
  * @module
  */
 
-import type { SchemaEntries, SchemaObjectInput } from '@fuzdev/fuz_schema/schema.ts';
+import type { SchemaEntries, SchemaEntriesInput } from '@fuzdev/fuz_schema/schema.ts';
 
 import type { RestErrorDef } from './error_schemas.ts';
 import type { SseStream } from '../realtime/sse.ts';
@@ -149,7 +149,7 @@ export type RouteResult =
 /** The input side of a definition's body: what `route_fail` builds from it. */
 export type RestErrorBodyInput<TDef extends RestErrorDef> =
 	TDef extends RestErrorDef<number, infer TCode, infer TFields>
-		? { error: TCode } & SchemaObjectInput<TFields>
+		? { error: TCode } & SchemaEntriesInput<TFields>
 		: never;
 
 /** A definition's failure result. Distributes over a union of definitions. */
@@ -167,9 +167,9 @@ export type RouteFailFields<TDef extends RestErrorDef> =
 			? []
 			: // every field optional: the empty object is a body's fields
 				// eslint-disable-next-line @typescript-eslint/no-generated-empty-object-type
-				Record<never, never> extends SchemaObjectInput<TFields>
-				? [fields?: SchemaObjectInput<TFields>]
-				: [fields: SchemaObjectInput<TFields>]
+				Record<never, never> extends SchemaEntriesInput<TFields>
+				? [fields?: SchemaEntriesInput<TFields>]
+				: [fields: SchemaEntriesInput<TFields>]
 		: never;
 
 /**

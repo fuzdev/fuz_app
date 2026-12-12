@@ -738,7 +738,7 @@ describe('generate_action_method_enums', () => {
 			'BackendActionMethod',
 			'BackendRequestResponseMethod'
 		]) {
-			assert.ok(result.includes(`export const ${name} = one_of([`), `missing const ${name}`);
+			assert.ok(result.includes(`export const ${name} = literals([`), `missing const ${name}`);
 			assert.ok(
 				result.includes(`export type ${name} = Infer<typeof ${name}>;`),
 				`missing type ${name}`
@@ -749,11 +749,11 @@ describe('generate_action_method_enums', () => {
 		// backend-initiated remote_notification is `thing_changed` — so the
 		// broadcast enum exists but FrontendRequestResponseMethod is empty
 		// (skipped). Pin both behaviors.
-		assert.ok(result.includes('export const BroadcastActionMethod = one_of(['));
+		assert.ok(result.includes('export const BroadcastActionMethod = literals(['));
 		assert.ok(!result.includes('export const FrontendRequestResponseMethod'));
 		// Registers the fuz_schema import on the builder, and nothing else.
 		const built = imports.build();
-		assert.strictEqual(built, "import {one_of, type Infer} from '@fuzdev/fuz_schema/schema.ts';");
+		assert.strictEqual(built, "import {literals, type Infer} from '@fuzdev/fuz_schema/schema.ts';");
 	});
 
 	test('BackendRequestResponseMethod selects request_response specs the backend handles', () => {
@@ -877,9 +877,9 @@ describe('generate_action_method_enums', () => {
 		assert.ok(!result.includes('export const BackendActionMethod'));
 	});
 
-	test('skips empty kinds rather than emitting `one_of([])`', () => {
+	test('skips empty kinds rather than emitting `literals([])`', () => {
 		// Spec set with no local_call + no remote_notification → those enums
-		// would be `one_of([])`, which types as `never`.
+		// would be `literals([])`, which types as `never`.
 		const only_rr: ReadonlyArray<ActionSpecUnion> = [create_rr('frontend')];
 		const imports = new ImportBuilder();
 		const result = generate_action_method_enums(only_rr, imports);
@@ -888,8 +888,8 @@ describe('generate_action_method_enums', () => {
 		assert.ok(result.includes('export const RequestResponseActionMethod'));
 		assert.ok(!result.includes('export const RemoteNotificationActionMethod'));
 		assert.ok(!result.includes('export const LocalCallActionMethod'));
-		// No `one_of([\n\n])` artifact anywhere.
-		assert.ok(!/one_of\(\[\s*\]\)/.test(result));
+		// No `literals([\n\n])` artifact anywhere.
+		assert.ok(!/literals\(\[\s*\]\)/.test(result));
 	});
 
 	test('empty specs emits nothing and adds no import', () => {

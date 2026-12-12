@@ -92,7 +92,7 @@ import {
 	min_value,
 	number,
 	object,
-	one_of,
+	literals,
 	optional,
 	pipe,
 	record,
@@ -101,7 +101,7 @@ import {
 	string,
 	union,
 	unknown,
-	variant,
+	tagged_union,
 	void as fuz_void,
 	type Infer
 } from '@fuzdev/fuz_schema/schema.ts';
@@ -514,9 +514,9 @@ export const create_testing_flood_notifications_action = (): RpcAction =>
 
 /**
  * What `_testing_room_evict` evicts — `RoomEvictTarget` on the wire, a
- * `variant` on `kind` of strict objects.
+ * `tagged_union` on `kind` of strict objects.
  */
-export const TestingRoomEvictTarget = variant('kind', [
+export const TestingRoomEvictTarget = tagged_union('kind', [
 	object({ kind: literal('actor'), actor_id: Uuid }),
 	object({ kind: literal('actor_in_scope'), actor_id: Uuid, scope: string }),
 	object({ kind: literal('actor_in_room'), actor_id: Uuid, room_id: RoomId }),
@@ -556,7 +556,7 @@ export const testing_room_evict_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /** What a gate backdoor does: wait for a request to park, or release the parked ones. */
-export const TestingGateOp = one_of(['wait', 'release']);
+export const TestingGateOp = literals(['wait', 'release']);
 export type TestingGateOp = Infer<typeof TestingGateOp>;
 
 /** A gate's name: non-empty, no `:`, as a `gate:<name>:<rest>` key carries it. */
@@ -650,9 +650,9 @@ export const create_testing_room_actions = (registry: RoomRegistry): Array<RpcAc
 
 /**
  * What `_testing_presence_evict` evicts — `PresenceEvictTarget` on the wire, a
- * `variant` on `kind` of strict objects.
+ * `tagged_union` on `kind` of strict objects.
  */
-export const TestingPresenceEvictTarget = variant('kind', [
+export const TestingPresenceEvictTarget = tagged_union('kind', [
 	object({ kind: literal('actor'), actor_id: Uuid }),
 	object({ kind: literal('actor_in_scope'), actor_id: Uuid, scope: string }),
 	object({ kind: literal('actor_in_set'), actor_id: Uuid, set_id: PresenceSetId }),

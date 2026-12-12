@@ -534,9 +534,9 @@ const generate_actions_api_method_signature = (
 // --------------------------------------------------------------------------
 
 /**
- * Format a `@fuzdev/fuz_schema` `one_of([...])` runtime const + matching
+ * Format a `@fuzdev/fuz_schema` `literals([...])` runtime const + matching
  * `Infer` type alias. Caller is responsible for ensuring `methods` is
- * non-empty and registering the `one_of` and `Infer` imports on the
+ * non-empty and registering the `literals` and `Infer` imports on the
  * `ImportBuilder`.
  */
 const format_method_enum_block = (
@@ -548,7 +548,7 @@ const format_method_enum_block = (
 	return `/**
  * ${jsdoc}
  */
-export const ${name} = one_of([
+export const ${name} = literals([
 ${lines}
 ]);
 export type ${name} = Infer<typeof ${name}>;`;
@@ -621,7 +621,7 @@ const resolve_spec_qualifier = (
 };
 
 /**
- * Emit one or more `@fuzdev/fuz_schema` `one_of([...])` declarations for
+ * Emit one or more `@fuzdev/fuz_schema` `literals([...])` declarations for
  * action method names —
  * `ActionMethod`, `RequestResponseActionMethod`, `RemoteNotificationActionMethod`,
  * `LocalCallActionMethod`, `FrontendActionMethod`, `BackendActionMethod`,
@@ -634,7 +634,7 @@ const resolve_spec_qualifier = (
  * wants them on their typed surface. Empty kinds are skipped, so every
  * emitted const names at least one method.
  *
- * Adds `import {one_of, type Infer} from '@fuzdev/fuz_schema/schema.ts';` to
+ * Adds `import {literals, type Infer} from '@fuzdev/fuz_schema/schema.ts';` to
  * `imports` only when at least one block is emitted (idempotent).
  *
  * @param options.emit - subset of enums to emit; defaults to every kind
@@ -725,7 +725,7 @@ export const generate_action_method_enums = (
 	);
 
 	if (blocks.length === 0) return '';
-	imports.add('@fuzdev/fuz_schema/schema.ts', 'one_of');
+	imports.add('@fuzdev/fuz_schema/schema.ts', 'literals');
 	imports.add_type('@fuzdev/fuz_schema/schema.ts', 'Infer');
 	return blocks.join('\n\n');
 };

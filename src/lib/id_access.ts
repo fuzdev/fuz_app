@@ -25,11 +25,11 @@
 import {
 	literal,
 	object,
-	one_of,
+	literals,
 	pipe,
 	regex,
 	string,
-	variant,
+	tagged_union,
 	type AnySchema,
 	type Infer,
 	type SchemaNode
@@ -37,7 +37,7 @@ import {
 import { get_meta } from '@fuzdev/fuz_schema/meta.ts';
 
 /** What an `own` field is owned by: the caller's account, acting actor, or connection. */
-export const IdAccessGrain = one_of(['account', 'actor', 'connection']);
+export const IdAccessGrain = literals(['account', 'actor', 'connection']);
 export type IdAccessGrain = Infer<typeof IdAccessGrain>;
 
 /**
@@ -45,7 +45,7 @@ export type IdAccessGrain = Infer<typeof IdAccessGrain>;
  * one role and every one `admin` or `keeper`), or a handler-level gate on
  * this field alone, the method open to non-admins (`field`).
  */
-export const IdAccessAdminGate = one_of(['role', 'field']);
+export const IdAccessAdminGate = literals(['role', 'field']);
 export type IdAccessAdminGate = Infer<typeof IdAccessAdminGate>;
 
 /**
@@ -65,7 +65,7 @@ export type IdAccessAdminGate = Infer<typeof IdAccessAdminGate>;
  *   restates its concrete kind in the census's overrides
  * - `possession` — holding the id is the capability (a content hash, a secret)
  */
-export const IdAccess = variant('kind', [
+export const IdAccess = tagged_union('kind', [
 	object({ kind: literal('view') }),
 	object({ kind: literal('edit') }),
 	object({ kind: literal('manage') }),
@@ -214,7 +214,7 @@ const DETECTED_RANK: Record<IdAccessDetection, number> = { uuid: 0, hash: 1, tok
  *
  * The walk descends object entries (resetting the declarations in scope),
  * array items (`[]`), record and `object_with_rest` values (`{}`), every
- * option of a union or variant (no discriminant in the path), and every
+ * option of a union or tagged union (no discriminant in the path), and every
  * wrapper; a `pipe` is walked through its first schema with every step read.
  * `unknown` and every other kind is a leaf. A top-level `acting` is skipped
  * (`ACTING_ID_ACCESS`).
@@ -279,7 +279,7 @@ export const find_id_access_fields = (input: AnySchema): Array<IdAccessField> =>
 			case 'union':
 				for (const option of node.def) walk(option, path, key, declarations, layers);
 				break;
-			case 'variant':
+			case 'tagged_union':
 				for (const option of node.def.options) walk(option, path, key, declarations, layers);
 				break;
 			case 'optional':

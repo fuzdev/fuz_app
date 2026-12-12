@@ -22,7 +22,7 @@ import {
 	nullable,
 	number,
 	object,
-	one_of,
+	literals,
 	optional,
 	parse,
 	pipe,
@@ -49,7 +49,7 @@ import { NAME_LENGTH_MAX } from './name_schema.ts';
  * so forensics survive a future loosening or bypass of the spec gate.
  * See `docs/security.md` §Credential-channel gating.
  */
-const credential_type_meta = meta(optional(one_of(BUILTIN_CREDENTIAL_TYPES)), {
+const credential_type_meta = meta(optional(literals(BUILTIN_CREDENTIAL_TYPES)), {
 	description:
 		'Credential channel the request arrived on. Defense in depth — the spec gate restricts to `session`, but the row preserves what actually authenticated the request in case the gate is loosened or bypassed in a future refactor.'
 });
@@ -247,7 +247,7 @@ export const AuditEventTypeName = pipe(
 export type AuditEventTypeName = Infer<typeof AuditEventTypeName>;
 
 /** Audit event outcome. */
-export const AuditOutcome = one_of(['success', 'failure']);
+export const AuditOutcome = literals(['success', 'failure']);
 export type AuditOutcome = Infer<typeof AuditOutcome>;
 
 /**
@@ -472,7 +472,7 @@ export const audit_metadata_schemas = Object.freeze({
 			description: 'Scope of the offered role; null for global offers.'
 		}),
 		reason: meta(
-			one_of(['sibling_accepted', 'role_grant_revoked', 'scope_destroyed', 'account_deleted']),
+			literals(['sibling_accepted', 'role_grant_revoked', 'scope_destroyed', 'account_deleted']),
 			{
 				description:
 					"Trigger that obsoleted the offer: a sibling offer was accepted, the resulting role_grant or one of the grantor's was revoked, the parent scope row was destroyed, or the grantor's account was deleted or purged, or the recipient's deleted."
@@ -602,7 +602,7 @@ export const audit_metadata_schemas = Object.freeze({
 	// owner's). Always `outcome=failure`, on the pool; the
 	// acting actor and its account in the columns.
 	role_snapshot_refused: loose_object({
-		surface: meta(one_of(['action', 'route']), {
+		surface: meta(literals(['action', 'route']), {
 			description: 'What was dispatched: an RPC/WebSocket action, or a REST route.'
 		}),
 		name: meta(string, {

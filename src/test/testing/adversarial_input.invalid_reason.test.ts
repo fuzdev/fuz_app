@@ -61,7 +61,7 @@ describe('expected_invalid_reason', () => {
 				invalid_reason: 'count_invalid'
 			}),
 			id: s.optional(Uuid),
-			mode: meta(s.optional(s.nullable(s.one_of(['a', 'b']))), {
+			mode: meta(s.optional(s.nullable(s.literals(['a', 'b']))), {
 				invalid_reason: 'mode_invalid'
 			})
 		});

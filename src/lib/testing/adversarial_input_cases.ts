@@ -52,7 +52,7 @@ const wrong_type_for = (
 			return { label: 'string instead of array', value: 'not_an_array' };
 		case 'object':
 			return { label: 'string instead of object', value: 'not_an_object' };
-		case 'one_of':
+		case 'literals':
 			return { label: 'number instead of enum', value: 42 };
 		default:
 			return null;

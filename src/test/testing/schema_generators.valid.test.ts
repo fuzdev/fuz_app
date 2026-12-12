@@ -13,7 +13,7 @@ import {
 	min_length,
 	number,
 	object,
-	one_of,
+	literals,
 	optional,
 	parse,
 	parse_or_throw,
@@ -191,7 +191,7 @@ describe('generate_valid_body', () => {
 
 	test('generates valid body with enum field', () => {
 		const schema = object({
-			status: one_of(['active', 'inactive', 'pending'])
+			status: literals(['active', 'inactive', 'pending'])
 		});
 		const body = generate_valid_body(schema);
 		assert.ok(body);
