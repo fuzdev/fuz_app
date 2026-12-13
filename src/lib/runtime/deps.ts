@@ -271,16 +271,6 @@ export interface LogDeps {
 }
 
 /**
- * Terminal I/O operations.
- */
-export interface TerminalDeps {
-	/** Write bytes to stdout. */
-	stdout_write: (data: Uint8Array) => Promise<number>;
-	/** Read bytes from stdin, or null on EOF. */
-	stdin_read: (buffer: Uint8Array) => Promise<number | null>;
-}
-
-/**
  * Process lifecycle.
  */
 export interface ProcessDeps {
@@ -326,7 +316,6 @@ export interface RuntimeDeps
 		FsStreamDeps,
 		FsRemoveDeps,
 		FetchDeps,
-		TerminalDeps,
 		ProcessDeps,
 		ProcessProbeDeps,
 		LogDeps {

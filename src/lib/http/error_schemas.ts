@@ -211,11 +211,6 @@ export const ERROR_ACTOR_NOT_ON_ACCOUNT = 'actor_not_on_account' as const;
  */
 export const ERROR_NO_ACTORS_ON_ACCOUNT = 'no_actors_on_account' as const;
 
-// --- Keeper / daemon token ---
-
-/** Keeper account ID set but account row not found. */
-export const ERROR_KEEPER_ACCOUNT_NOT_FOUND = 'keeper_account_not_found' as const;
-
 // --- Bootstrap ---
 
 /** Bootstrap lock already acquired — system already bootstrapped. */
@@ -261,9 +256,6 @@ export const ERROR_ROLE_NOT_WEB_GRANTABLE = 'role_not_web_grantable' as const;
 
 /** Role grant ID not found or not owned by the target actor. */
 export const ERROR_ROLE_GRANT_NOT_FOUND = 'role_grant_not_found' as const;
-
-/** Query parameter `event_type` is not a valid audit event type. */
-export const ERROR_INVALID_EVENT_TYPE = 'invalid_event_type' as const;
 
 // --- Declared input reasons (paged reads) ---
 // each is a field's `invalid_reason` (`schema_meta.ts`): every refusal of the

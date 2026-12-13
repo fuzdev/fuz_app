@@ -30,13 +30,11 @@ import {
 	ERROR_FORBIDDEN_ORIGIN,
 	ERROR_RATE_LIMIT_EXCEEDED,
 	ERROR_INVALID_CREDENTIALS,
-	ERROR_KEEPER_ACCOUNT_NOT_FOUND,
 	ERROR_ALREADY_BOOTSTRAPPED,
 	ERROR_TOKEN_FILE_MISSING,
 	ERROR_TOKEN_FILE_UNDELETABLE,
 	ERROR_ROLE_NOT_WEB_GRANTABLE,
 	ERROR_ROLE_GRANT_NOT_FOUND,
-	ERROR_INVALID_EVENT_TYPE,
 	ERROR_PAYLOAD_TOO_LARGE,
 	ERROR_INVALID_CONTENT_LENGTH,
 	ERROR_FOREIGN_KEY_VIOLATION,
@@ -377,13 +375,11 @@ describe('error code constants', () => {
 		assert.strictEqual(ERROR_FORBIDDEN_ORIGIN, 'forbidden_origin');
 		assert.strictEqual(ERROR_RATE_LIMIT_EXCEEDED, 'rate_limit_exceeded');
 		assert.strictEqual(ERROR_INVALID_CREDENTIALS, 'invalid_credentials');
-		assert.strictEqual(ERROR_KEEPER_ACCOUNT_NOT_FOUND, 'keeper_account_not_found');
 		assert.strictEqual(ERROR_ALREADY_BOOTSTRAPPED, 'already_bootstrapped');
 		assert.strictEqual(ERROR_TOKEN_FILE_MISSING, 'token_file_missing');
 		assert.strictEqual(ERROR_TOKEN_FILE_UNDELETABLE, 'token_file_undeletable');
 		assert.strictEqual(ERROR_ROLE_NOT_WEB_GRANTABLE, 'role_not_web_grantable');
 		assert.strictEqual(ERROR_ROLE_GRANT_NOT_FOUND, 'role_grant_not_found');
-		assert.strictEqual(ERROR_INVALID_EVENT_TYPE, 'invalid_event_type');
 		assert.strictEqual(ERROR_PAYLOAD_TOO_LARGE, 'payload_too_large');
 		assert.strictEqual(ERROR_INVALID_CONTENT_LENGTH, 'invalid_content_length');
 		assert.strictEqual(ERROR_FOREIGN_KEY_VIOLATION, 'foreign_key_violation');

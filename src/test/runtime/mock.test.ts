@@ -14,7 +14,6 @@ import {
 	create_mock_runtime,
 	mock_program_exit,
 	reset_mock_runtime,
-	set_mock_stdin,
 	MockExitError
 } from '#lib/runtime/mock.ts';
 
@@ -30,7 +29,6 @@ describe('create_mock_runtime', () => {
 		assert.strictEqual(rt.mock_dirs.size, 0);
 		assert.strictEqual(rt.exit_calls.length, 0);
 		assert.strictEqual(rt.mock_processes.size, 0);
-		assert.strictEqual(rt.stdout_writes.length, 0);
 	});
 
 	test('accepts CLI args', () => {
@@ -319,40 +317,6 @@ describe('create_mock_program', () => {
 	});
 });
 
-describe('terminal I/O', () => {
-	test('stdout_write records output', async () => {
-		const rt = create_mock_runtime();
-		const data = new TextEncoder().encode('hello');
-
-		const written = await rt.stdout_write(data);
-
-		assert.strictEqual(written, 5);
-		assert.strictEqual(rt.stdout_writes[0], 'hello');
-	});
-
-	test('stdin_read returns null when no buffer', async () => {
-		const rt = create_mock_runtime();
-
-		const result = await rt.stdin_read(new Uint8Array(10));
-
-		assert.strictEqual(result, null);
-	});
-
-	test('stdin_read consumes buffer once', async () => {
-		const rt = create_mock_runtime();
-		set_mock_stdin(rt, 'y\n');
-		const buf = new Uint8Array(10);
-
-		const n = await rt.stdin_read(buf);
-
-		assert.ok(n);
-		assert.strictEqual(new TextDecoder().decode(buf.subarray(0, n)), 'y\n');
-
-		const n2 = await rt.stdin_read(buf);
-		assert.strictEqual(n2, null);
-	});
-});
-
 describe('reset_mock_runtime', () => {
 	test('clears all state', () => {
 		const rt = create_mock_runtime(['arg']);
@@ -375,19 +339,6 @@ describe('reset_mock_runtime', () => {
 		assert.strictEqual(rt.exit_calls.length, 0);
 		assert.strictEqual(rt.mock_fs_modes.size, 0);
 		assert.strictEqual(rt.mock_processes.size, 0);
-		assert.strictEqual(rt.stdout_writes.length, 0);
-		assert.strictEqual(rt.stdin_buffer, null);
-	});
-});
-
-describe('set_mock_stdin', () => {
-	test('encodes string to stdin buffer', () => {
-		const rt = create_mock_runtime();
-
-		set_mock_stdin(rt, 'test input');
-
-		assert.ok(rt.stdin_buffer);
-		assert.strictEqual(new TextDecoder().decode(rt.stdin_buffer), 'test input');
 	});
 });
 

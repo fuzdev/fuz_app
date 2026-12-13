@@ -53,10 +53,6 @@ export interface MockRuntime extends RuntimeDeps {
 	 * `'not_found'`.
 	 */
 	mock_processes: Map<number, Exclude<ProcessProbe, 'not_found'>>;
-	/** Stdout writes recorded. */
-	stdout_writes: Array<string>;
-	/** Stdin buffer for input simulation. */
-	stdin_buffer: Uint8Array | null;
 	/** Fetch calls recorded. */
 	fetch_calls: Array<{ input: string | URL | Request; init?: RequestInit }>;
 	/** Mock fetch responses (URL substring -> Response). */
@@ -92,10 +88,8 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 	const mock_dirs: Set<string> = new Set();
 	const exit_calls: Array<number> = [];
 	const mock_processes: Map<number, Exclude<ProcessProbe, 'not_found'>> = new Map();
-	const stdout_writes: Array<string> = [];
 	const fetch_calls: Array<{ input: string | URL | Request; init?: RequestInit }> = [];
 	const mock_fetch_responses: Map<string, Response> = new Map();
-	let stdin_buffer: Uint8Array | null = null;
 
 	const runtime: MockRuntime = {
 		args,
@@ -107,15 +101,8 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 		mock_dirs,
 		exit_calls,
 		mock_processes,
-		stdout_writes,
 		fetch_calls,
 		mock_fetch_responses,
-		get stdin_buffer() {
-			return stdin_buffer;
-		},
-		set stdin_buffer(value: Uint8Array | null) {
-			stdin_buffer = value;
-		},
 
 		// === Environment ===
 		env_get: (name) => mock_env.get(name),
@@ -385,19 +372,6 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 			throw new TypeError(`fetch failed (no mock for ${url})`);
 		},
 
-		// === Terminal I/O ===
-		stdout_write: async (data) => {
-			stdout_writes.push(new TextDecoder().decode(data));
-			return data.length;
-		},
-		stdin_read: async (buffer) => {
-			if (stdin_buffer === null) return null;
-			const len = Math.min(buffer.length, stdin_buffer.length);
-			buffer.set(stdin_buffer.subarray(0, len));
-			stdin_buffer = null;
-			return len;
-		},
-
 		// === Logging ===
 		warn: (..._args: Array<unknown>) => {}
 	};
@@ -408,7 +382,7 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 /**
  * Reset a mock runtime to initial state.
  *
- * @mutates runtime - clears all mock state (env, fs, modes, link counts, dirs, processes, exit/stdout/fetch call records, fetch responses, stdin buffer)
+ * @mutates runtime - clears all mock state (env, fs, modes, link counts, dirs, processes, exit/fetch call records, fetch responses)
  */
 export const reset_mock_runtime = (runtime: MockRuntime): void => {
 	runtime.mock_env.clear();
@@ -419,10 +393,8 @@ export const reset_mock_runtime = (runtime: MockRuntime): void => {
 	runtime.mock_fs_modes.clear();
 	runtime.mock_fs_links.clear();
 	runtime.mock_processes.clear();
-	runtime.stdout_writes.length = 0;
 	runtime.fetch_calls.length = 0;
 	runtime.mock_fetch_responses.clear();
-	runtime.stdin_buffer = null;
 };
 
 /** A `Program` fake with its calls recorded for assertions. */
@@ -511,16 +483,6 @@ export const mock_program_exit = (code: number, stderr = '', stdout = ''): Progr
 	stdout,
 	stderr
 });
-
-/**
- * Set stdin buffer for simulating user input.
- *
- * @param input - string to provide as stdin input
- * @mutates `runtime.stdin_buffer`
- */
-export const set_mock_stdin = (runtime: MockRuntime, input: string): void => {
-	runtime.stdin_buffer = new TextEncoder().encode(input);
-};
 
 /**
  * Error thrown when mock `runtime.exit()` is called.

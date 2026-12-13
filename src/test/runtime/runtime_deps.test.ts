@@ -9,7 +9,6 @@ import type {
 	FsRemoveDeps,
 	ProcessProbeDeps,
 	LogDeps,
-	TerminalDeps,
 	ProcessDeps
 } from '#lib/runtime/deps.ts';
 
@@ -37,11 +36,6 @@ test('RuntimeDeps satisfies FsRemoveDeps', () => {
 
 test('RuntimeDeps satisfies ProcessProbeDeps', () => {
 	const _check: ProcessProbeDeps = {} as RuntimeDeps;
-	_check;
-});
-
-test('RuntimeDeps satisfies TerminalDeps', () => {
-	const _check: TerminalDeps = {} as RuntimeDeps;
 	_check;
 });
 

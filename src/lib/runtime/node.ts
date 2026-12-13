@@ -132,39 +132,6 @@ export const create_node_runtime = (
 	// === HTTP ===
 	fetch: globalThis.fetch,
 
-	// === Terminal I/O ===
-	stdout_write: async (data) => {
-		return new Promise((resolve, reject) => {
-			process.stdout.write(data, (err) => {
-				if (err) reject(err);
-				else resolve(data.length);
-			});
-		});
-	},
-
 	// === Logging ===
-	warn: (...args) => console.warn(...args),
-
-	stdin_read: async (buffer) => {
-		// TODO: Implement proper stdin reading for interactive prompts in Node
-		return new Promise((resolve) => {
-			const onData = (chunk: Buffer) => {
-				const bytes = Math.min(chunk.length, buffer.length);
-				chunk.copy(buffer, 0, 0, bytes);
-				process.stdin.off('data', onData);
-				process.stdin.pause();
-				resolve(bytes);
-			};
-
-			const onEnd = () => {
-				process.stdin.off('data', onData);
-				process.stdin.off('end', onEnd);
-				resolve(null);
-			};
-
-			process.stdin.resume();
-			process.stdin.once('data', onData);
-			process.stdin.once('end', onEnd);
-		});
-	}
+	warn: (...args) => console.warn(...args)
 });
