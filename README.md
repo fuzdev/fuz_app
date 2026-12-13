@@ -20,8 +20,8 @@ which mirror its server layers for building app servers in Rust.
 This library has no AI features by design, for that see [zzz](https://github.com/fuzdev/zzz).
 
 For more see the <a href="https://github.com/fuzdev/fuz_app/discussions">discussions</a>.
-fuz_app is part of the Fuz stack
-([fuz.dev](https://www.fuz.dev/), [@fuzdev](https://github.com/fuzdev)).
+fuz_app is part of the [Fuz stack](https://www.fuz.dev/stack)
+([intro post](https://www.fuz.dev/blog/1-fuz-is-a-free-software-stack-for-human-agency), [@fuzdev](https://github.com/fuzdev)).
 
 AI disclosure: this codebase is LLM-generated with uneven human review.
 

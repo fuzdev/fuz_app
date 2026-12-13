@@ -23,7 +23,10 @@
 		</p>
 		<p>
 			For more see the <a href="https://github.com/fuzdev/fuz_app/discussions">discussions</a>.
-			fuz_app is part of the Fuz stack (<a href="https://www.fuz.dev/">fuz.dev</a>).
+			fuz_app is part of the <a href="https://www.fuz.dev/stack">Fuz stack</a>
+			(<a href="https://www.fuz.dev/blog/1-fuz-is-a-free-software-stack-for-human-agency">
+				intro post
+			</a>).
 		</p>
 		<aside>
 			⚠️ This is a pre-alpha release, not ready for production. There are no known security
