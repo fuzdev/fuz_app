@@ -13,7 +13,7 @@
  */
 
 import { describe, test, assert } from 'vitest';
-import { is_schema, parse } from '@fuzdev/fuz_schema/schema.ts';
+import { is_schema } from '@fuzdev/fuz_schema/schema.ts';
 import { to_json_schema } from '@fuzdev/fuz_schema/json_schema.ts';
 
 import {
@@ -25,8 +25,8 @@ import {
 	AuditEventTypeName,
 	AuditOutcome
 } from '#lib/auth/audit_log_schema.ts';
-import { to_wire_issues, type WireIssue } from '#lib/schema_issues.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
+import { outcome_of } from '../schema_test_helpers.ts';
 
 /** Names of the grammar and around it, and values that are no string. */
 const EVENT_TYPE_CORPUS: Array<unknown> = [
@@ -71,17 +71,6 @@ const OUTCOME_CORPUS: Array<unknown> = [
 	0,
 	['success']
 ];
-
-/** What a parse gave: its output, or its wire issues. */
-const outcome_of = (
-	schema: Parameters<typeof parse>[0],
-	input: unknown
-): { ok: true; value: unknown } | { ok: false; issues: Array<WireIssue> } => {
-	const result = parse(schema, input);
-	return result.ok
-		? { ok: true, value: result.value }
-		: { ok: false, issues: to_wire_issues(result.issues) };
-};
 
 /** A refusal's issues as `[kind, expected, received, message]`, the message as `'L'` (the length message), `'P'` (the pattern message) or `''` (the library's default); `'accepted'` otherwise. */
 type Answer =

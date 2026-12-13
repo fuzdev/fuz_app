@@ -70,7 +70,6 @@ import {
 	ROLE_GRANT_REVOKED_NOTIFICATION_METHOD
 } from '#lib/auth/role_grant_offer_notifications.ts';
 import { peer_ping_action } from '#lib/actions/peer_ping.ts';
-import { parse_allowed_origins } from '#lib/http/origin.ts';
 import {
 	ConnectionRegistry,
 	DEFAULT_MAX_CONNECTIONS_PER_ACCOUNT
@@ -94,14 +93,9 @@ import { AUTH_MIDDLEWARE_PATH } from '#lib/auth/middleware.ts';
 import { create_test_keyring } from '../auth/session_test_helpers.ts';
 import { create_test_identity } from '../actions/connection_identity_helpers.ts';
 import { create_request_tracker } from '#lib/http/pending_effects.ts';
+import { parse_origins } from '../http/origin_test_helpers.ts';
 
 /** Parse an allowlist the test knows is valid. */
-const parse_origins = (raw: string): Array<RegExp> => {
-	const result = parse_allowed_origins(raw);
-	if (!result.ok) throw new Error(`invalid allowlist: ${raw}`);
-	return result.origins;
-};
-
 const TEST_KEY = 'test-key-that-is-at-least-32-chars-long!!';
 const keyring = create_test_keyring(TEST_KEY);
 const session_cookie_name = '__Host-test_session';

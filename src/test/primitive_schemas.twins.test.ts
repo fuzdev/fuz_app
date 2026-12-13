@@ -35,7 +35,7 @@ import {
 	bounded_string,
 	type BoundedStringOptions
 } from '#lib/primitive_schemas.ts';
-import { to_wire_issues, type WireIssue } from '#lib/schema_issues.ts';
+import { outcome_of } from './schema_test_helpers.ts';
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -280,17 +280,6 @@ describe('fuz_schema bounded_string', () => {
 		assert.isUndefined(under.issues[0]!.message);
 	});
 });
-
-/** What a parse gave: its output, or its wire issues. */
-const outcome_of = (
-	schema: Parameters<typeof parse>[0],
-	input: unknown
-): { ok: true; value: unknown } | { ok: false; issues: Array<WireIssue> } => {
-	const result = parse(schema, input);
-	return result.ok
-		? { ok: true, value: result.value }
-		: { ok: false, issues: to_wire_issues(result.issues) };
-};
 
 /** A refusal as `[kind, expected, received]` per issue; `'accepted'` otherwise. */
 type Answer = 'accepted' | Array<[string, string, string]>;

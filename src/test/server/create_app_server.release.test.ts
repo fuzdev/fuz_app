@@ -43,6 +43,7 @@ import { PERIODIC_INTERVAL_MS_MAX } from '#lib/periodic.ts';
 import { default_audit_retention } from '#lib/auth/cleanup.ts';
 import { parse_allowed_origins } from '#lib/http/origin.ts';
 import { origin_wildcard_warning } from '#lib/http/origin_wildcard.ts';
+import { parse_origins } from '../http/origin_test_helpers.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -714,12 +715,6 @@ describe('a wildcard allowed_origins entry with the opt-in', () => {
 });
 
 /** The matchers `parse_allowed_origins` builds for `raw`. */
-const parse_origins = (raw: string): Array<RegExp> => {
-	const result = parse_allowed_origins(raw);
-	if (!result.ok) throw new Error(raw);
-	return result.origins;
-};
-
 /** The wildcard text for `entry`, as `admit_origin_wildcards` renders it. */
 const wildcard_text = (entry: string, host_gate = true): string => {
 	const result = parse_allowed_origins(entry);

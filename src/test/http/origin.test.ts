@@ -9,6 +9,7 @@ import {
 	verify_request_source
 } from '#lib/http/origin.ts';
 import { ERROR_FORBIDDEN_ORIGIN } from '#lib/http/error_schemas.ts';
+import { parse_origins } from './origin_test_helpers.ts';
 
 // Test helpers
 const create_mock_context = (headers: Record<string, string> = {}) => {
@@ -32,12 +33,6 @@ const create_mock_context = (headers: Record<string, string> = {}) => {
 };
 
 /** Parse an allowlist the test knows is valid. */
-const parse_origins = (raw: string): Array<RegExp> => {
-	const result = parse_allowed_origins(raw);
-	if (!result.ok) throw new Error(`invalid allowlist: ${raw}`);
-	return result.origins;
-};
-
 const test_middleware_allows = async (handler: Handler, headers: Record<string, string>) => {
 	const { c, next } = create_mock_context(headers);
 	await handler(c as any, next);

@@ -19,8 +19,8 @@ import {
 import { BaseServerEnv, expand_tilde, validate_server_env } from '#lib/server/env.ts';
 import { env_schema_to_surface } from '#lib/http/surface.ts';
 import { find_schema_sensitivity } from '#lib/sensitivity.ts';
-import { parse_allowed_origins } from '#lib/http/origin.ts';
 import { admit_origin_wildcards } from '#lib/http/origin_wildcard.ts';
+import { parse_origins } from '../http/origin_test_helpers.ts';
 
 /** Minimal valid env for BaseServerEnv (only required fields, no defaults). */
 const VALID_ENV: Record<string, string> = {
@@ -450,12 +450,6 @@ describe('validate_server_env', () => {
 });
 
 /** The matchers `parse_allowed_origins` builds for `raw`. */
-const parse_origins = (raw: string): Array<RegExp> => {
-	const result = parse_allowed_origins(raw);
-	if (!result.ok) throw new Error(raw);
-	return result.origins;
-};
-
 // The rows of the Rust `fuz_sys::path` tests, the twin of `expand_tilde`.
 describe('expand_tilde', () => {
 	test('expands only a leading `~` component', () => {

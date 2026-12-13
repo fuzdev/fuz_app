@@ -18,7 +18,6 @@ import { Logger } from '@fuzdev/fuz_util/log.ts';
 import { register_action_ws } from '#lib/actions/register_action_ws.ts';
 import { noop_notification_sender } from '#lib/actions/notification_sender.ts';
 import { heartbeat_action } from '#lib/actions/heartbeat.ts';
-import { parse_allowed_origins } from '#lib/http/origin.ts';
 import { REQUEST_CONTEXT_KEY } from '#lib/auth/request_context.ts';
 import { ROLE_ADMIN, type RoleName } from '#lib/auth/role_schema.ts';
 import {
@@ -32,14 +31,9 @@ import { create_stub_upgrade } from '#lib/testing/ws_round_trip.ts';
 import { create_stub_db } from '#lib/testing/stubs.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
 import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
+import { parse_origins } from '../http/origin_test_helpers.ts';
 
 /** Parse an allowlist the test knows is valid. */
-const parse_origins = (raw: string): Array<RegExp> => {
-	const result = parse_allowed_origins(raw);
-	if (!result.ok) throw new Error(`invalid allowlist: ${raw}`);
-	return result.origins;
-};
-
 const log = new Logger('test', { level: 'off' });
 
 const ALLOWED_ORIGIN = 'http://localhost:3000';
