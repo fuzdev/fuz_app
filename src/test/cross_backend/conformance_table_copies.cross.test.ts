@@ -17,78 +17,22 @@
  * (`resolve_rust_spine_stub_workspace_dir`), so it runs under the
  * `cross_backend_rust_spine_stub` project, whose setup builds from that
  * checkout on any database engine — and fails, rather than skips, when the
- * checkout or a copy is missing. A census holds every JSON table beside the
- * cross-backend modules to a twin entry or a named exemption, so a new table
- * can't go uncompared.
+ * checkout or a copy is missing. The census holding every JSON table beside
+ * the cross-backend modules to a twin entry or a named exemption needs no
+ * checkout, so it runs as a unit test (`conformance_table_census.test.ts`).
  *
  * @module
  */
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, test, assert } from 'vitest';
 
-import { CREDENTIAL_CONFORMANCE_URL } from '#lib/testing/cross_backend/credential_conformance.ts';
-import { REQUEST_HEADER_CONFORMANCE_URL } from '#lib/testing/cross_backend/request_header_conformance.ts';
-import { REQUEST_TARGET_CONFORMANCE_URL } from '#lib/testing/cross_backend/request_target_conformance.ts';
 import { RUST_STANDARD_TESTING_BACKDOOR_METHODS } from '#lib/testing/cross_backend/spine_surface_constants.ts';
 import { RESET_SESSION_CLOCK_STAMP_SQL } from '#lib/testing/cross_backend/testing_reset_actions.ts';
 
+import { TWIN_TABLES } from './conformance_twin_tables.ts';
 import { resolve_rust_spine_stub_workspace_dir } from './global_setup_helpers.ts';
-
-/** A table with a Rust twin: the TS copy, and the Rust copy relative to the Cargo workspace. */
-interface TwinTable {
-	readonly name: string;
-	readonly ts_url: URL;
-	readonly rust_path: string;
-}
-
-const TWIN_TABLES: ReadonlyArray<TwinTable> = [
-	{
-		name: 'credential_conformance.json',
-		ts_url: CREDENTIAL_CONFORMANCE_URL,
-		rust_path: 'crates/fuz_testing/src/credential_conformance.json'
-	},
-	{
-		name: 'request_header_conformance.json',
-		ts_url: REQUEST_HEADER_CONFORMANCE_URL,
-		rust_path: 'crates/fuz_http/src/request_header_conformance.json'
-	},
-	{
-		name: 'request_target_conformance.json',
-		ts_url: REQUEST_TARGET_CONFORMANCE_URL,
-		rust_path: 'crates/fuz_http/src/request_target_conformance.json'
-	},
-	{
-		name: 'x_accel_corpus.json',
-		ts_url: new URL('../server/x_accel_corpus.json', import.meta.url),
-		rust_path: 'crates/fuz_fact_serving/tests/fixtures/x_accel_corpus.json'
-	},
-	{
-		name: 'db_invariants.sql',
-		ts_url: new URL('../../lib/testing/db_invariants.sql', import.meta.url),
-		rust_path: 'crates/fuz_testing/src/db_invariants.sql'
-	}
-];
-
-/** Where the cross-backend modules and their JSON tables live. */
-const CROSS_BACKEND_LIB_URL = new URL('../../lib/testing/cross_backend/', import.meta.url);
-
-/**
- * The JSON files beside the cross-backend modules with no Rust copy, each
- * with the reason it needs none.
- */
-const UNTWINNED_JSON: ReadonlyMap<string, string> = new Map([
-	[
-		'origin_conformance.json',
-		'the Rust spine is held to it over the wire (`describe_origin_conformance_cross_tests`), not by a copy'
-	],
-	[
-		'expected_schema.json',
-		'the stub reads this same file at runtime (`RUST_SPINE_STUB_EXPECTED_SCHEMA_PATH_ENV`), so there is no copy'
-	]
-]);
 
 describe('conformance table copies', () => {
 	test.each(TWIN_TABLES)(
@@ -102,22 +46,6 @@ describe('conformance table copies', () => {
 			);
 		}
 	);
-
-	test('every JSON table beside the cross-backend modules is twinned or exempt', () => {
-		const twinned = new Set(TWIN_TABLES.map(({ ts_url }) => basename(fileURLToPath(ts_url))));
-		const json_files = readdirSync(CROSS_BACKEND_LIB_URL).filter((f) => f.endsWith('.json'));
-		assert.ok(json_files.length > 0, 'no JSON files found beside the cross-backend modules');
-		for (const file of json_files) {
-			assert.ok(
-				twinned.has(file) || UNTWINNED_JSON.has(file),
-				`${file} is neither in TWIN_TABLES nor in UNTWINNED_JSON with a reason`
-			);
-		}
-		for (const file of UNTWINNED_JSON.keys()) {
-			assert.ok(json_files.includes(file), `UNTWINNED_JSON names ${file}, which no longer exists`);
-			assert.ok(!twinned.has(file), `${file} is both twinned and exempt`);
-		}
-	});
 });
 
 /** A SQL statement both spines hold as a constant: the TS value, and the Rust `const` naming it. */
