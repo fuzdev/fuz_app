@@ -1017,10 +1017,9 @@ ${lines.join('\n')}
  * `sync_returns_value: true` (the default) skip `Result` / `JsonrpcErrorObject`.
  *
  * The interface name is fixed at `FrontendActionsApi` — the symmetric counterpart
- * of `BackendActionsApi`. Earlier consumer-named variants (`MyActionsApi`,
- * `VisionesActionsApi`) were retired in API review III to make the side-of-the-wire
- * intent visible at every call site. If a consumer needs a different name they
- * hand-roll the interface (the helper's job is the standard symmetric shape).
+ * of `BackendActionsApi` — so the side of the wire is visible at every call
+ * site. If a consumer needs a different name they hand-roll the interface (the
+ * helper's job is the standard symmetric shape).
  */
 export const generate_frontend_actions_api = (
 	specs: ReadonlyArray<ActionSpecUnion>,

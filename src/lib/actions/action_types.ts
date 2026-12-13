@@ -283,12 +283,8 @@ export type HandlerForSpec<TSpec extends RequestResponseActionSpec> = HandlerFor
  * runtime guarantee without a manual narrowing call.
  *
  * Fits fuz_app's factory-closure pattern (handlers close over
- * `grantable_roles`, `connection_closer`, etc.).
- * zzz uses a different shape — a codegen-keyed `Record<Method, Handler>`
- * map typed via generated `ActionInputs`/`ActionOutputs` — which works when
- * handlers are pure (no closure state) and specs are codegen-enumerated.
- * fuz_app's admin + role-grant-offer actions have neither, so per-pair typing
- * at the registration site is the right fit.
+ * `grantable_roles`, `connection_closer`, etc.), so each pair is typed at
+ * its registration site rather than through a codegen-keyed handler map.
  *
  * Spec-literal preservation is load-bearing: declare specs with
  * `satisfies RequestResponseActionSpec` (canonical) so `auth.actor`

@@ -9,9 +9,9 @@ import './assert_dev_env.ts';
  * test groups into a single call.
  *
  * Stubs, app factories, and assertion helpers live in focused submodules:
- * - `test_auth_stubs` — stub factories and pre-built dep bundles
- * - `test_auth_apps` — auth-level test app factories
- * - `test_auth_assertions` — snapshot, public route, and middleware assertions
+ * - `testing/stubs.ts` — stub factories and pre-built dep bundles
+ * - `testing/auth_apps.ts` — auth-level test app factories
+ * - `testing/assertions.ts` — snapshot, public route, and middleware assertions
  *
  * @module
  */

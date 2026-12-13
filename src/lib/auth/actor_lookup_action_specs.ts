@@ -2,9 +2,9 @@
  * `actor_lookup` RPC spec — authenticated batched id → username/display_name
  * resolver, keyed by actor id.
  *
- * Powers the labels arc for surfaces that stamp an actor id (bylines,
- * owner columns, grantor labels, audit-log "by" cells). One round trip
- * resolves an array of ids to display strings.
+ * Labels the surfaces that stamp an actor id (bylines, owner columns,
+ * grantor labels, audit-log "by" cells). One round trip resolves an array of
+ * ids to display strings.
  *
  * ## Auth + rate-limit posture
  *
@@ -116,8 +116,8 @@ export const actor_lookup_action_spec = {
 
 /**
  * All actor_lookup action specs — independent opt-in registry. Consumers
- * spread alongside `all_standard_action_specs` if they want the labels
- * arc; not folded into the standard bundle because consumers without a
- * byline surface can skip it.
+ * spread alongside `all_standard_action_specs` if they label actor ids; not
+ * folded into the standard bundle because consumers without a byline surface
+ * can skip it.
  */
 export const all_actor_lookup_action_specs = [actor_lookup_action_spec] as const;

@@ -898,7 +898,7 @@ export const query_accept_offer = async (
 	// teacher-A's offer cannot be claimed by teacher-B's actor.
 	//
 	// Ordering contract: this check fires *before* the cross-account
-	// `actor_check` SELECT below. A wrong-actor accept on an actor-grain
+	// `query_actor_on_account` check below. A wrong-actor accept on an actor-grain
 	// offer surfaces as `RoleGrantOfferActorMismatchError` regardless of
 	// whether the supplied `actor_id` belongs to `to_account_id` — the
 	// actor-grain binding is the tighter constraint and dominates. The

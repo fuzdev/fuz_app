@@ -362,7 +362,7 @@ export interface WsTestHarness {
 	registry: ConnectionRegistry;
 	/**
 	 * Open a mock connection. Resolves after `on_socket_open` (and the
-	 * registry's `register_ws`) completes, so broadcasts issued
+	 * registry's `admit`) completes, so broadcasts issued
 	 * immediately after the `await` reach the connection.
 	 *
 	 * Returns the shared `WsClient` interface — same surface the

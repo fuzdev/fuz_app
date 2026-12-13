@@ -3,8 +3,7 @@
  *
  * Sibling to `auth/actor_lookup_queries.ts` — that resolves a batch of ids to
  * labels; this resolves a partial name to candidate actors. Same row
- * shape (`ActorLookupRow`) so the labels arc on the consumer side stays
- * uniform.
+ * shape (`ActorLookupRow`) so a consumer labels both results the same way.
  *
  * Case-insensitive LIKE-prefix on `actor.name` backed by the
  * `idx_actor_name_lower` functional index. LIKE wildcards (`%`, `_`,

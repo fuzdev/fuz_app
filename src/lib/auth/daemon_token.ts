@@ -41,8 +41,10 @@ export const DAEMON_TOKEN_HEADER = 'X-Daemon-Token';
  * Mutable runtime state for the daemon token — the token, static for the
  * server's life, and the keeper it authenticates as.
  *
- * This is runtime state (not `AppDeps` or `*Options`) — it changes during
- * operation. Created at server startup, passed to the middleware factory.
+ * This is runtime state (not `AppDeps` or `*Options`): `keeper_account_id`
+ * can be set after startup — by the bootstrap route once its account commits,
+ * or by the testing reset.
+ * Created at server startup, passed to the middleware factory.
  */
 export interface DaemonTokenState {
 	/** The one valid token, static for the process's life. */

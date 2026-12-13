@@ -59,7 +59,7 @@
  * Splitting the methods keeps the wire contracts independent: `actor_lookup`'s
  * input is `{ids}`, `actor_search`'s is `{query}` + optional filters.
  * Both surface the same `ActorLookupEntryJson` row shape (re-used here),
- * so the labels arc on the consumer side stays uniform.
+ * so a consumer labels both results the same way.
  *
  * @module
  */

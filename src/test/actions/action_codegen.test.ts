@@ -726,9 +726,7 @@ describe('generate_action_method_enums', () => {
 	test('emits all nine enums by default', () => {
 		const imports = new ImportBuilder();
 		const result = generate_action_method_enums(fixture_specs, imports);
-		// Each enum const + matching `type` alias. Nine total after API review III
-		// added FrontendRequestResponseMethod, BackendRequestResponseMethod, and
-		// BroadcastActionMethod to the discriminator.
+		// Each enum const + matching `type` alias, one per `ActionMethodEnumKind`.
 		for (const name of [
 			'ActionMethod',
 			'RequestResponseActionMethod',
@@ -1186,7 +1184,7 @@ describe('generate_frontend_actions_api', () => {
 		const imports = new ImportBuilder();
 		const result = generate_frontend_actions_api(fixture_specs, imports);
 
-		// Hard-mandated interface name from API review III — symmetric counterpart of BackendActionsApi.
+		// Fixed interface name — symmetric counterpart of BackendActionsApi.
 		assert.ok(result.includes('export interface FrontendActionsApi {'));
 		assert.ok(!result.includes('export interface ActionsApi'));
 		// request_response: signature with options + Promise<Result>.

@@ -280,7 +280,7 @@ export const create_admin_actions = (
 		// `audit_log` has no FK on its id columns, so a concurrent hard-delete
 		// of `input.account_id` between the pre-check above and this emit only
 		// leaves a success row naming an account that no longer exists; the
-		// username join in `audit_log_list_with_usernames` is by value and
+		// username join in `query_audit_log_list_with_usernames` is by value and
 		// finds no username for it.
 		await deps.audit.emit(ctx, {
 			event_type,

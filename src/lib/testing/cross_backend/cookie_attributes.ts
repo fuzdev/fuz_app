@@ -77,8 +77,9 @@ interface ParsedSetCookie {
 /**
  * Parse a single `Set-Cookie` header value into `{name, value, attributes}`.
  * Returns `null` for a malformed head (no `=`, empty name). Unlike the
- * transport jar's `parse_set_cookie` (which drops everything after the first
- * `;`), this retains the attributes — they are exactly what the suite asserts.
+ * transport jar's `parse_set_cookie` (which keeps the head and reads only
+ * `Max-Age`, to delete a cleared cookie), this retains every attribute — they
+ * are exactly what the suite asserts.
  */
 const parse_set_cookie = (raw: string): ParsedSetCookie | null => {
 	const parts = raw.split(';');

@@ -751,8 +751,8 @@ export const create_account_route_specs = (
 				// their account-grain failure history. The race-loser branch below
 				// re-records one on top of the wiped slate so net cost stays 1 on
 				// that bucket. Deferring from "after verify" to "after UPDATE
-				// settled" is what closes the S1 bypass — a throw between reset
-				// and the UPDATE could have wiped an attacker's budget.
+				// settled" closes a bypass — a throw between reset and the UPDATE
+				// could have wiped an attacker's budget.
 				//
 				// The IP aggregate is deliberately not cleared: it is the same
 				// instance login uses, so refunding it here reopens the spray path

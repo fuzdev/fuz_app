@@ -1375,9 +1375,7 @@ round-trip and data exposure, the two that resolve route paths.
 Hard-codes the cross-process-safe set with no `skip` knob; if a future
 consumer needs partial opt-out, add the knob then.
 `StandardCrossProcessTestOptions` is both halves' options
-(`StandardAuthCrossTestOptions`, `StandardCrossTestOptions`): the in-process
-suites' shared options minus their in-process-only knobs
-(`create_route_specs`, `rate_limiting_app_options`).
+(`StandardAuthCrossTestOptions`, `StandardCrossTestOptions`).
 
 ### `cross_backend/spine_suites.ts` — `describe_spine_cross_suites`
 

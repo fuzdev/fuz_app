@@ -14,7 +14,7 @@ import '../assert_dev_env.ts';
  * ends.
  *
  * Each case pulls a fresh account's credential expiries in to
- * `expiry_seconds` from now with the daemon-token
+ * `EXPIRY_SECONDS` from now with the daemon-token
  * `_testing_shorten_credential_expiry` seam, **before** opening the
  * connection (the deadline is read when the credential resolves), then checks
  * the connection is open short of the deadline and closed at it:
@@ -33,7 +33,7 @@ import '../assert_dev_env.ts';
  * The cases run concurrently, each on its own account under one reset for the
  * suite: the seam shortens only the account it names, so each case waits out
  * its own deadline and the suite takes about one. Every case keeps the full
- * `expiry_seconds` margin — the "open short of the deadline" check needs it.
+ * `EXPIRY_SECONDS` margin — the "open short of the deadline" check needs it.
  *
  * Gated on `capabilities.ws` (cases 1, 2, 4) and `capabilities.sse` (case 3);
  * cross-process only — the seam is mounted on the spine test binaries.

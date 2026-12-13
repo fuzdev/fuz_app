@@ -105,8 +105,8 @@ export class ActionRegistry {
 
 	// --- Narrow handler-side getters (request_response only) ---
 	// "Handled" = this side **receives** (initiator excludes own side).
-	// Drives `FrontendRequestResponseMethod` / `BackendRequestResponseMethod`
-	// enums and the typed `BackendActionHandlers` mapped type.
+	// Drives the `FrontendRequestResponseMethod` / `BackendRequestResponseMethod`
+	// enums.
 
 	get frontend_handled_specs(): Array<RequestResponseActionSpec> {
 		return this.request_response_specs.filter((spec) => spec.initiator !== 'frontend');

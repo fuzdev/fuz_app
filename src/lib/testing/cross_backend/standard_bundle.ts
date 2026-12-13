@@ -39,8 +39,9 @@ import {
 
 /**
  * Configuration for `describe_standard_cross_process_tests`: both halves'
- * options — the in-process suites' shared options minus their
- * in-process-only knobs (`create_route_specs`, `rate_limiting_app_options`).
+ * options, the auth suites' (`StandardAuthCrossTestOptions`) and the
+ * middleware-gate, round-trip, and data-exposure suites'
+ * (`StandardCrossTestOptions`).
  */
 export interface StandardCrossProcessTestOptions
 	extends StandardAuthCrossTestOptions, StandardCrossTestOptions {}

@@ -134,7 +134,7 @@ only the backend initiates is left out, the frontend's to receive) and
 
 `ActionRegistry` is a query/filter wrapper over `ActionSpecUnion[]`. The
 getter groups codegen reads (each pairs `_specs` with `_methods`): kind-narrow
-(the `*ActionMethod` enums), `*_handled` (`BackendActionHandlers`),
+(the `*ActionMethod` enums), `*_handled` (the `*RequestResponseMethod` enums),
 `specs_relevant_to_*` (the typed-Proxy method enums), and `broadcast`
 (`remote_notification`, not frontend-initiated, streams excluded —
 `BackendActionsApi`).
