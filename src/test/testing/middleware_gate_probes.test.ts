@@ -145,8 +145,10 @@ describe('plan_middleware_gate_probes', () => {
 			max_body_bytes: 2048,
 			rpc_path: RPC_PATH
 		});
-		for (const probe of shared.filter((p) => p.expected === REST_PAYLOAD_TOO_LARGE)) {
-			assert.strictEqual(probe.content_length, 2049);
+		const shared_over_cap = shared.filter((p) => p.expected === REST_PAYLOAD_TOO_LARGE);
+		assert.ok(shared_over_cap.some((p) => p.path === RPC_PATH && p.method === 'POST'));
+		for (const probe of shared_over_cap) {
+			assert.strictEqual(probe.content_length, 2049, format_middleware_gate_probe(probe));
 		}
 	});
 

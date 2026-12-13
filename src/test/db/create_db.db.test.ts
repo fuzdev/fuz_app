@@ -8,6 +8,9 @@
  * @module
  */
 
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, assert, test, beforeAll, afterAll } from 'vitest';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
@@ -175,24 +178,34 @@ describe('create_db', () => {
 		await shared_result.db.query('DROP TABLE tx_test');
 	});
 
-	test('file:// URL creates file-based PGlite', async () => {
-		const { mkdtemp } = await import('node:fs/promises');
-		const { tmpdir } = await import('node:os');
-		const { join } = await import('node:path');
-		const { rm } = await import('node:fs/promises');
+	// two PGlite boots on disk, each seconds under load: the default timeout
+	// flakes
+	test('file:// URL creates a file-based PGlite whose writes persist across a reopen', async () => {
 		const temp_dir = await mkdtemp(join(tmpdir(), 'fuz-test-'));
 		try {
-			const result = await create_db(`file://${temp_dir}`);
+			const first = await create_db(`file://${temp_dir}`);
 			try {
-				assert.strictEqual(result.db_type, 'pglite-file');
-				assert.strictEqual(result.db_name, temp_dir);
+				assert.strictEqual(first.db_type, 'pglite-file');
+				assert.strictEqual(first.db_name, temp_dir);
+				await first.db.query('CREATE TABLE persist_test (val text)');
+				await first.db.query("INSERT INTO persist_test (val) VALUES ('kept')");
 			} finally {
-				await result.close();
+				await first.close();
+			}
+			const second = await create_db(`file://${temp_dir}`);
+			try {
+				const rows = await second.db.query<{ val: string }>('SELECT val FROM persist_test');
+				assert.deepStrictEqual(
+					rows.map((r) => r.val),
+					['kept']
+				);
+			} finally {
+				await second.close();
 			}
 		} finally {
 			await rm(temp_dir, { recursive: true, force: true });
 		}
-	});
+	}, 60_000);
 
 	test('unsupported URL scheme throws', async () => {
 		await assert_rejects(() => create_db('ftp://localhost/db'), /Unsupported database URL scheme/);
