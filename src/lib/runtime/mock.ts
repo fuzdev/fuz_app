@@ -60,6 +60,21 @@ export interface MockRuntime extends RuntimeDeps {
 }
 
 /**
+ * Delete every key of `entries` that starts with `prefix` — the children a
+ * recursive remove takes with it, in each map the mock keeps by path.
+ *
+ * @mutates entries - deletes the matching keys
+ */
+const delete_under_prefix = (
+	entries: { keys: () => Iterable<string>; delete: (key: string) => boolean },
+	prefix: string
+): void => {
+	for (const key of entries.keys()) {
+		if (key.startsWith(prefix)) entries.delete(key);
+	}
+};
+
+/**
  * Create a mock `RuntimeDeps` for testing.
  *
  * The mock `exit` records the code on `exit_calls` and throws `MockExitError`
@@ -350,14 +365,8 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 			mock_dirs.delete(path);
 			if (options?.recursive) {
 				const prefix = path.endsWith('/') ? path : path + '/';
-				for (const key of mock_fs.keys()) {
-					if (key.startsWith(prefix)) mock_fs.delete(key);
-				}
-				for (const key of mock_fs_bytes.keys()) {
-					if (key.startsWith(prefix)) mock_fs_bytes.delete(key);
-				}
-				for (const key of mock_dirs) {
-					if (key.startsWith(prefix)) mock_dirs.delete(key);
+				for (const entries of [mock_fs, mock_fs_bytes, mock_fs_modes, mock_fs_links, mock_dirs]) {
+					delete_under_prefix(entries, prefix);
 				}
 			}
 		},

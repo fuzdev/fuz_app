@@ -248,15 +248,16 @@ describe('disconnect', () => {
 		}
 	});
 
-	test('throws on a code a browser refuses, before any state changes', () => {
-		for (const code of [1001, 1006, 2999, 5000, 0, -1, 65536, 3000.5, NaN]) {
+	test.each([1001, 1006, 2999, 5000, 0, -1, 65536, 3000.5, NaN])(
+		'throws RangeError on close code %s, before any state changes',
+		(code) => {
 			const log = { error: vi.fn() } as any;
 			const client = new FrontendWebsocketClient(TEST_URL, { log });
 			client.connect();
 			last_ws().fire_open();
 			const ws = last_ws();
 
-			assert.throws(() => client.disconnect(code), /invalid close code/);
+			assert.throws(() => client.disconnect(code), RangeError, /invalid close code/);
 
 			// the socket is still open and still tracked
 			assert.strictEqual(client.ws, ws as any);
@@ -271,7 +272,7 @@ describe('disconnect', () => {
 			assert.strictEqual(client.last_close_code, 1006);
 			client.disconnect();
 		}
-	});
+	);
 
 	test('cancels pending reconnect', () => {
 		vi.useFakeTimers();

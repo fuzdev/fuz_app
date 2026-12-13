@@ -151,6 +151,28 @@ describe('file system', () => {
 		assert.strictEqual(rt.mock_fs.has('/file'), false);
 		assert.strictEqual(rt.mock_dirs.has('/dir'), false);
 	});
+
+	test('a recursive remove clears every entry under the path, leaving siblings', async () => {
+		const rt = create_mock_runtime();
+		rt.mock_dirs.add('/d');
+		rt.mock_dirs.add('/d/sub');
+		rt.mock_fs.set('/d/sub/text', 'x');
+		rt.mock_fs_bytes.set('/d/bytes', new Uint8Array([1]));
+		rt.mock_fs_modes.set('/d/sub/text', 0o600);
+		rt.mock_fs_links.set('/d/sub/text', 2);
+		// a sibling whose name only shares the prefix string survives
+		rt.mock_fs.set('/dd', 'y');
+		rt.mock_fs_modes.set('/dd', 0o600);
+		rt.mock_fs_links.set('/dd', 2);
+
+		await rt.remove('/d', { recursive: true });
+
+		assert.deepStrictEqual([...rt.mock_dirs], []);
+		assert.deepStrictEqual([...rt.mock_fs.keys()], ['/dd']);
+		assert.deepStrictEqual([...rt.mock_fs_bytes.keys()], []);
+		assert.deepStrictEqual([...rt.mock_fs_modes.keys()], ['/dd']);
+		assert.deepStrictEqual([...rt.mock_fs_links.keys()], ['/dd']);
+	});
 });
 
 describe('burn_secure_file', () => {

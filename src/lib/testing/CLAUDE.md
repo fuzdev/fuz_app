@@ -223,8 +223,10 @@ client carries, protocol specs included. fuz_app's own:
   the server for (`fire_open`, `fire_message`, `fire_close(code, reason)`,
   `fire_error`; `sent`, `close_code`, `close_reason`, `close_throws`); like a
   browser's, `close(code, reason)` leaves it `CLOSING` and fires no close
-  event until the test fires one, and throws an `InvalidAccessError`
-  `DOMException` for a code other than 1000 or 3000–4999. The install swaps it in as
+  event until the test fires one, converts the code as a browser does
+  (WebIDL's `[Clamp] unsigned short`: clamped, rounded ties-to-even), and
+  throws an `InvalidAccessError` `DOMException` when the result is neither
+  1000 nor in 3000–4999. The install swaps it in as
   `globalThis.WebSocket` and returns `{instances, last(), throw_on_construct,
   restore()}`, a record of its own. Run the real `FrontendWebsocketClient`
   (or a client over it) on it rather than a fake client: the close-code rules,

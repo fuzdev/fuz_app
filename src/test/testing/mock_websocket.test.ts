@@ -76,8 +76,11 @@ describe('MockWebSocket', () => {
 		assert.strictEqual(ws.close_reason, '');
 	});
 
-	test('a close code a browser refuses throws InvalidAccessError and closes nothing', () => {
-		for (const code of [1001, 1006, 2999, 5000]) {
+	// codes convert as WebIDL's `[Clamp] unsigned short` does before the check:
+	// NaN is 0, out-of-range values clamp, fractions round ties-to-even
+	test.each([1001, 1006, 2999, 5000, 0, -1, 65536, NaN, Infinity, 999.4, 4999.5])(
+		'close code %s throws InvalidAccessError and closes nothing',
+		(code) => {
 			const ws = new MockWebSocket('ws://a.fuz.dev/ws');
 			ws.fire_open();
 			try {
@@ -90,9 +93,22 @@ describe('MockWebSocket', () => {
 			assert.strictEqual(ws.readyState, MockWebSocket.OPEN);
 			assert.strictEqual(ws.close_code, null);
 		}
-		for (const code of [1000, 3000, 4999]) {
-			new MockWebSocket('ws://a.fuz.dev/ws').close(code);
-		}
+	);
+
+	test.each([
+		[1000, 1000],
+		[3000, 3000],
+		[4999, 4999],
+		[999.5, 1000],
+		[3000.5, 3000],
+		[3001.5, 3002],
+		[4999.4, 4999]
+	])('close code %s closes with %s', (code, expected) => {
+		const ws = new MockWebSocket('ws://a.fuz.dev/ws');
+		ws.fire_open();
+		ws.close(code);
+		assert.strictEqual(ws.close_code, expected);
+		assert.strictEqual(ws.readyState, MockWebSocket.CLOSING);
 	});
 
 	test('close_throws makes close throw', () => {

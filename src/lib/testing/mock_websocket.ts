@@ -21,9 +21,25 @@ export type MockWebSocketListener = (event: any) => void;
 const NORMAL_CLOSURE = 1000;
 
 /**
+ * Convert `value` as WebIDL's `[Clamp] unsigned short` does, the type of
+ * `WebSocket.close`'s `code`: NaN is 0, the value is clamped to 0–65535,
+ * then rounded to the nearest integer, ties to even.
+ */
+const to_clamped_unsigned_short = (value: number): number => {
+	if (Number.isNaN(value)) return 0;
+	const x = Math.min(Math.max(value, 0), 65535);
+	const floor = Math.floor(x);
+	const fraction = x - floor;
+	if (fraction < 0.5) return floor;
+	if (fraction > 0.5) return floor + 1;
+	return floor % 2 === 0 ? floor : floor + 1;
+};
+
+/**
  * The socket. Like a browser's, `close()` doesn't fire `close` itself: it
  * leaves the socket `CLOSING` until the close event, the server's answer,
- * which a test fires with `fire_close`. It refuses a code a browser refuses.
+ * which a test fires with `fire_close`. It converts and refuses a close code
+ * as a browser does.
  */
 export class MockWebSocket {
 	static readonly CONNECTING = 0;
@@ -70,18 +86,23 @@ export class MockWebSocket {
 	}
 
 	/**
-	 * @throws DOMException `InvalidAccessError` for a code other than 1000 or
-	 *   3000–4999, as a browser does
+	 * Converts `code` as a browser does — clamped to an unsigned short and
+	 * rounded, ties to even, so `3000.5` closes with 3000 and `NaN` is 0 — and
+	 * records the converted code.
+	 *
+	 * @throws DOMException `InvalidAccessError` when the converted code is
+	 *   neither 1000 nor in 3000–4999, as a browser does
 	 */
 	close(code: number = NORMAL_CLOSURE, reason: string = ''): void {
 		if (this.close_throws) throw new Error('MockWebSocket: close failure');
-		if (code !== NORMAL_CLOSURE && !(code >= 3000 && code <= 4999)) {
+		const converted = to_clamped_unsigned_short(code);
+		if (converted !== NORMAL_CLOSURE && !(converted >= 3000 && converted <= 4999)) {
 			throw new DOMException(
 				`MockWebSocket: close code ${code} is neither 1000 nor in 3000-4999`,
 				'InvalidAccessError'
 			);
 		}
-		this.close_code = code;
+		this.close_code = converted;
 		this.close_reason = reason;
 		if (this.readyState !== MockWebSocket.CLOSED) this.readyState = MockWebSocket.CLOSING;
 	}
