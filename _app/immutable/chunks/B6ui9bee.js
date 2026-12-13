@@ -3,6 +3,6 @@ import{j as e,k as t,lt as n,ut as r}from"./qzjbwbTS.js";import{t as i}from"./Dj
 			accounts, database integration, middleware, CLI utilities, and more, the goal being an
 			excellent and flexible whole-stack experience for developers, operators, and end-users.</p> <p>fuz_app supports deploying with Node and Bun, to servers, static websites, and local-first
 			binaries, with more to come, eventually with compatible alternatives written in Rust.</p> <p>For more see the <a href="https://github.com/fuzdev/fuz_app/discussions">discussions</a>.
-			fuz_app is part of the Fuz stack (<a href="https://www.fuz.dev/">fuz.dev</a>).</p> <aside>⚠️ This is a pre-alpha release, not ready for production. There are no known security
+			fuz_app is part of the <a href="https://www.fuz.dev/stack">Fuz stack</a> (<a href="https://www.fuz.dev/blog/1-fuz-is-a-free-software-stack-for-human-agency">intro post</a>).</p> <aside>⚠️ This is a pre-alpha release, not ready for production. There are no known security
 			vulnerabilities, and security has been _the_ primary focus for the initial release, but it
 			shouldn't be trusted until audited.</aside></section>`);function s(e,s){r(s,!0);let c=a(`introduction`);i(e,{get tome(){return c},children:(e,n)=>{var r=o();t(e,r)},$$slots:{default:!0}}),n()}export{s as t};
