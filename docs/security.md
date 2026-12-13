@@ -585,10 +585,10 @@ The keeper credential, `X-Daemon-Token`:
   (a version, say) without changing every reader; matched by the Rust
   spine writer (`fuz_testing::write_token_file`) for wire parity
 - **The producer is test-only on both spines.** No production assembly mints
-  daemon tokens: the TS writer lives in `testing/daemon_token_file.ts`
-  behind the dev-env guard (importing it in a production bundle throws), and
-  the Rust writer lives in `fuz_testing`, which a release audit keeps out of
-  every production binary. The credential's only remaining role is the
+  daemon tokens: the TS generator and writer live in
+  `testing/daemon_token_file.ts` behind the dev-env guard (importing it in a
+  production bundle throws), and the Rust writer lives in `fuz_testing`,
+  which a release audit keeps out of every production binary. The credential's only remaining role is the
   cross-process harness's keeper channel (`_testing_reset` &c.);
   `auth/daemon_token_middleware.ts` keeps only the consumer half. No caller
   in the ecosystem sends `X-Daemon-Token` outside that harness

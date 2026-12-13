@@ -8,7 +8,7 @@
  * cross-process test harness's keeper channel — mirroring the Rust spine,
  * whose producer is confined to `fuz_testing`.
  *
- * Pure token primitives (schema, generation, validation) live in `auth/daemon_token.ts`.
+ * Pure token primitives (schema, validation) live in `auth/daemon_token.ts`.
  * See docs/identity.md for design rationale.
  *
  * @module

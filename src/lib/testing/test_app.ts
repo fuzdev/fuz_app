@@ -29,11 +29,8 @@ import { shutdown_gave_up, type ShutdownDrainGivenUp } from '../server/shutdown_
 import type { AppServerContext } from '../server/app_server_context.ts';
 import type { AppSurface, AppSurfaceSpec } from '../http/surface.ts';
 import type { RouteSpec } from '../http/route_spec.ts';
-import {
-	generate_daemon_token,
-	DAEMON_TOKEN_HEADER,
-	type DaemonTokenState
-} from '../auth/daemon_token.ts';
+import { DAEMON_TOKEN_HEADER, type DaemonTokenState } from '../auth/daemon_token.ts';
+import { generate_daemon_token } from './daemon_token_file.ts';
 import type { RpcEndpointsSuiteOption } from './rpc_helpers.ts';
 import { create_test_request_headers } from './test_origin.ts';
 import {

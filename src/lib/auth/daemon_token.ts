@@ -1,17 +1,16 @@
 /**
- * Daemon token primitives — schema, generation, and validation.
+ * Daemon token primitives — schema and validation.
  *
  * Pure auth operations with no I/O or state management.
  * The middleware lives in `auth/daemon_token_middleware.ts`; the test-only
- * producer that writes the token file in `testing/daemon_token_file.ts`.
+ * producer that generates the token and writes its file in
+ * `testing/daemon_token_file.ts`.
  *
  * @module
  */
 
 import { timingSafeEqual } from 'node:crypto';
 import { message, pipe, regex, string, type Infer } from '@fuzdev/fuz_schema/schema.ts';
-
-import { generate_random_base64url } from '../crypto.ts';
 
 /** Regex for a daemon token: exactly 43 base64url characters (256 bits). */
 export const DAEMON_TOKEN_REGEX = /^[A-Za-z0-9_-]{43}$/;
@@ -56,15 +55,6 @@ export interface DaemonTokenState {
 	 */
 	keeper_account_id: string | null;
 }
-
-/**
- * Generate a new daemon token (256-bit random, base64url).
- *
- * @returns a 43-character base64url string
- */
-export const generate_daemon_token = (): string => {
-	return generate_random_base64url();
-};
 
 /**
  * Validate a daemon token against the current state.

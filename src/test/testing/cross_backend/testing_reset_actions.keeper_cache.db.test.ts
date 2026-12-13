@@ -12,11 +12,8 @@
 
 import { test, assert, beforeAll, afterAll, beforeEach } from 'vitest';
 
-import {
-	DAEMON_TOKEN_HEADER,
-	generate_daemon_token,
-	type DaemonTokenState
-} from '#lib/auth/daemon_token.ts';
+import { DAEMON_TOKEN_HEADER, type DaemonTokenState } from '#lib/auth/daemon_token.ts';
+import { generate_daemon_token } from '#lib/testing/daemon_token_file.ts';
 import { create_app_server } from '#lib/server/app_server.ts';
 import {
 	create_test_app_server,

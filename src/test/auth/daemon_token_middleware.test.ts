@@ -9,7 +9,6 @@ import { Hono } from 'hono';
 import { is, parse } from '@fuzdev/fuz_schema/schema.ts';
 
 import {
-	generate_daemon_token,
 	validate_daemon_token,
 	DaemonToken,
 	DAEMON_TOKEN_HEADER,
@@ -19,6 +18,7 @@ import {
 	create_daemon_token_middleware,
 	resolve_keeper_account_id
 } from '#lib/auth/daemon_token_middleware.ts';
+import { generate_daemon_token } from '#lib/testing/daemon_token_file.ts';
 import { create_bearer_auth_middleware } from '#lib/auth/bearer_auth.ts';
 import { create_request_context_middleware } from '#lib/auth/request_context.ts';
 import { get_resolved_auth, resolved_auth_api_token_id } from '#lib/auth/resolved_auth.ts';
@@ -117,19 +117,6 @@ const create_daemon_app = (state: DaemonTokenState, log: Logger = test_log): Hon
 	});
 	return app;
 };
-
-describe('generate_daemon_token', () => {
-	test('produces a 43-character base64url string', () => {
-		const token = generate_daemon_token();
-		assert.strictEqual(token.length, 43);
-		assert.match(token, /^[A-Za-z0-9_-]{43}$/);
-	});
-
-	test('produces unique tokens', () => {
-		const tokens = new Set(Array.from({ length: 10 }, () => generate_daemon_token()));
-		assert.strictEqual(tokens.size, 10);
-	});
-});
 
 describe('DaemonToken schema', () => {
 	test('accepts valid tokens', () => {

@@ -23,8 +23,16 @@ import './assert_dev_env.ts';
 import type { FsWriteDeps, FsRemoveDeps } from '../runtime/deps.ts';
 import { write_file_atomic } from '../runtime/fs.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
-import { generate_daemon_token, type DaemonTokenState } from '../auth/daemon_token.ts';
+import { generate_random_base64url } from '../crypto.ts';
+import type { DaemonTokenState } from '../auth/daemon_token.ts';
 import { resolve_keeper_account_id } from '../auth/daemon_token_middleware.ts';
+
+/**
+ * Generate a new daemon token (256-bit random, base64url).
+ *
+ * @returns a 43-character base64url string, matching `DAEMON_TOKEN_REGEX`
+ */
+export const generate_daemon_token = (): string => generate_random_base64url();
 
 /** Deps for writing the daemon token to disk. */
 export type DaemonTokenWriteDeps = Pick<FsWriteDeps, 'mkdir' | 'write_text_file' | 'rename'>;

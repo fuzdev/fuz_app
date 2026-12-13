@@ -1,9 +1,10 @@
 /**
- * Tests for `create_daemon_token_file` — the static daemon token a test
- * binary writes for the cross-process harness: written once at mode `0600` in
- * the reader's `{"token"}` shape, matching the returned state, and removed by
- * `stop`, which is safe to call twice, counts a file already gone as removed,
- * and rejects on any other removal failure.
+ * Tests for `generate_daemon_token` and `create_daemon_token_file` — the
+ * static daemon token a test binary writes for the cross-process harness:
+ * daemon-token-shaped and unique, written once at mode `0600` in the reader's
+ * `{"token"}` shape, matching the returned state, and removed by `stop`,
+ * which is safe to call twice, counts a file already gone as removed, and
+ * rejects on any other removal failure.
  *
  * @module
  */
@@ -14,7 +15,8 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { create_daemon_token_file } from '#lib/testing/daemon_token_file.ts';
+import { create_daemon_token_file, generate_daemon_token } from '#lib/testing/daemon_token_file.ts';
+import { is_daemon_token_shaped } from '#lib/auth/daemon_token.ts';
 import { create_node_runtime } from '#lib/runtime/node.ts';
 import { create_stub_db } from '#lib/testing/stubs.ts';
 
@@ -33,6 +35,17 @@ const exists = (path: string): Promise<boolean> =>
 		() => true,
 		() => false
 	);
+
+test('generate_daemon_token produces a daemon-token-shaped string', () => {
+	const token = generate_daemon_token();
+	assert.strictEqual(token.length, 43);
+	assert.ok(is_daemon_token_shaped(token));
+});
+
+test('generate_daemon_token produces unique tokens', () => {
+	const tokens = new Set(Array.from({ length: 10 }, () => generate_daemon_token()));
+	assert.strictEqual(tokens.size, 10);
+});
 
 test('writes the token at mode 0600 under a created directory, matching the state', async () => {
 	const token_path = join(dir, 'run', 'daemon_token');

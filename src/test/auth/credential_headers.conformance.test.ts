@@ -20,7 +20,8 @@ import {
 	read_daemon_token,
 	read_session_cookie_value
 } from '#lib/auth/credential_headers.ts';
-import { generate_daemon_token, is_daemon_token_shaped } from '#lib/auth/daemon_token.ts';
+import { is_daemon_token_shaped } from '#lib/auth/daemon_token.ts';
+import { generate_daemon_token } from '#lib/testing/daemon_token_file.ts';
 import { create_session_cookie_value, is_cookie_value } from '#lib/auth/session_cookie.ts';
 import { to_thrown_jsonrpc_error } from '#lib/http/jsonrpc_errors.ts';
 import { resolve_issues_invalid_reason } from '#lib/schema_meta.ts';

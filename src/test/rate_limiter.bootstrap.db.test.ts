@@ -19,7 +19,8 @@ import { parse_or_throw } from '@fuzdev/fuz_schema/schema.ts';
 
 import { RateLimiter } from '#lib/rate_limiter.ts';
 import { create_bootstrap_route_specs } from '#lib/auth/bootstrap_routes.ts';
-import { generate_daemon_token, type DaemonTokenState } from '#lib/auth/daemon_token.ts';
+import type { DaemonTokenState } from '#lib/auth/daemon_token.ts';
+import { generate_daemon_token } from '#lib/testing/daemon_token_file.ts';
 import {
 	create_file_bootstrap_token_store,
 	type BootstrapTokenStore

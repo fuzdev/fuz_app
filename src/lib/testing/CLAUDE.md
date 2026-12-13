@@ -1962,6 +1962,7 @@ Conventions that hold across them:
   `default_test_keeper_username` / `_password`, `default_test_cookie_keys`),
   each exported so a consumer overrides one alone.
 - `testing/daemon_token_file.ts` — the daemon-token producer, test-only:
+  `generate_daemon_token` mints a token (256-bit random, base64url),
   `write_daemon_token` writes the token file atomically at mode `0600`, and
   `create_daemon_token_file(runtime, deps, token_path)` writes one static
   token (the harness reads it once at spawn, as the Rust stub's never

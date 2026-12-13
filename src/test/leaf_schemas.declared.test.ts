@@ -26,7 +26,8 @@ import { is_null_schema } from '#lib/http/schema_helpers.ts';
 import { create_surface_route_spec } from '#lib/server/surface_route.ts';
 import { XAccelConfig } from '#lib/server/x_accel.ts';
 import { FileFactUrl } from '#lib/db/file_fact_url.ts';
-import { DaemonToken, generate_daemon_token } from '#lib/auth/daemon_token.ts';
+import { DaemonToken } from '#lib/auth/daemon_token.ts';
+import { generate_daemon_token } from '#lib/testing/daemon_token_file.ts';
 import {
 	ALLOWED_ORIGINS_ERROR_MESSAGES,
 	AllowedOriginsErrorKind,

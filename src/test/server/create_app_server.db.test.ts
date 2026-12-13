@@ -58,11 +58,8 @@ import {
 } from '#lib/auth/bootstrap_token_store.ts';
 import { create_mock_runtime } from '#lib/runtime/mock.ts';
 import { create_request_tracker } from '#lib/http/pending_effects.ts';
-import {
-	DAEMON_TOKEN_HEADER,
-	generate_daemon_token,
-	type DaemonTokenState
-} from '#lib/auth/daemon_token.ts';
+import { DAEMON_TOKEN_HEADER, type DaemonTokenState } from '#lib/auth/daemon_token.ts';
+import { generate_daemon_token } from '#lib/testing/daemon_token_file.ts';
 import { query_create_role_grant } from '#lib/auth/role_grant_queries.ts';
 import { ROLE_KEEPER } from '#lib/auth/role_schema.ts';
 import { create_test_account_with_actor } from '#lib/testing/db_entities.ts';
