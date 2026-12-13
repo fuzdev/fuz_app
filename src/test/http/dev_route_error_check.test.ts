@@ -231,9 +231,8 @@ describe('the DEV error check — exemptions', () => {
 				throw new Error('boom');
 			},
 			{
-				method: 'POST',
 				auth: { account: 'optional', actor: 'optional' },
-				input: object({ acting: ActingActor })
+				query: object({ acting: ActingActor })
 			}
 		);
 		assert.strictEqual(got.status, 500);

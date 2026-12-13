@@ -1377,6 +1377,61 @@ describe('input validation', () => {
 	});
 });
 
+describe('identity-optional auth guard', () => {
+	const apply = (spec: RouteSpec): void =>
+		apply_route_specs(new Hono(), [spec], fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
+			inbound_budget: new InboundBytesBudget()
+		});
+	const write = (method: 'POST' | 'PUT' | 'DELETE' | 'PATCH', auth: RouteSpec['auth']): RouteSpec =>
+		define_route({
+			method,
+			path: '/write',
+			auth,
+			description: 'Write',
+			input:
+				auth.actor === 'none'
+					? object({ name: string })
+					: object({ name: string, acting: ActingActor }),
+			output: object({ ok: boolean }),
+			handler: () => route_ok({ ok: true })
+		});
+
+	for (const method of ['POST', 'PUT', 'DELETE', 'PATCH'] as const) {
+		test(`a ${method} with it is refused at registration`, () => {
+			assert.throws(
+				() => apply(write(method, { account: 'optional', actor: 'optional' })),
+				new RegExp(
+					`^Route "${method} /write" pairs an identity-optional auth .* with a ${method} — an identity-optional route must be a GET, or an anonymous caller would reach the write`
+				)
+			);
+		});
+	}
+
+	test('a GET with it is admitted', () => {
+		apply(
+			define_route({
+				method: 'GET',
+				path: '/read',
+				auth: { account: 'optional', actor: 'optional' },
+				description: 'Read',
+				input: literal(null),
+				query: object({ acting: ActingActor }),
+				output: object({ ok: boolean }),
+				handler: () => route_ok({ ok: true })
+			})
+		);
+	});
+
+	test('the anonymous write that resolves no actor is admitted', () => {
+		apply(write('POST', { account: 'optional', actor: 'none' }));
+	});
+
+	test('a write that requires the account is admitted', () => {
+		apply(write('POST', { account: 'required', actor: 'optional' }));
+	});
+});
+
 describe('GET body validation guard', () => {
 	test('GET route with non-null input is refused at registration', () => {
 		const app = new Hono();

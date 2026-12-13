@@ -62,6 +62,7 @@ TSDoc; the rules a caller misses:
 
 - `auth: RouteAuth` — `{account, actor, roles?, credential_types?, required_scope?}`, the same shape as `ActionSpec.auth` (`actions/CLAUDE.md`). `required_scope` is route-only: a `surface:<name>` capability a narrowed api token must admit (an `rpc:<method>` throws at registration; the dispatcher derives that one per action).
 - `mints_credential` (login, signup, bootstrap) and `reads_credential` (a handler that reads the account behind no auth gate, through `get_public_account`) — assembly refuses either outside `AUTH_MIDDLEWARE_PATH`, as it does any route whose `auth.account` isn't `'none'` (`assert_credential_routes_in_auth_scope`).
+- Identity-optional auth (`account: 'optional', actor: 'optional'`) is for a `GET` only; on any other method it throws at registration, since an anonymous caller would reach the write. A deliberate anonymous write resolves no actor (`actor: 'none'`); otherwise require the account — the same rule `compile_action_registry` holds an action with `side_effects: true` to.
 - `input` is `literal(null)` for no body and on every `GET` (any other throws). `raw_body` routes take the body as a stream (`route.request`).
 - `response_headers` are static headers on every answer the route gives once a request reaches it — its refusals, the handler's result, the error catch's — never a name the body or framing owns.
 - `rate_limit` is metadata that derives the 429; the limiter itself is wired in the handler.

@@ -1506,7 +1506,7 @@ const build_rest_error_body = (err: JsonrpcErrorObject): Record<string, unknown>
  * @param db - used for transaction wrapping and `RouteContext`
  * @param options - the server's in-flight budget, the authorization phase, and the SSE opener
  * @mutates `app`
- * @throws Error if two specs share the same `method` + `path` (each combination must be unique), if a schema slot holds a value that is no schema or an `errors` entry is not a definition, if a `GET` declares an `input` other than `literal(null)`, if any spec violates a cross-axis auth invariant or the actor-acting biconditional, if a `params` or `query` is not an object schema, or if `response_headers` is off its rules
+ * @throws Error if two specs share the same `method` + `path` (each combination must be unique), if a schema slot holds a value that is no schema or an `errors` entry is not a definition, if a `GET` declares an `input` other than `literal(null)`, if any spec violates a cross-axis auth invariant or the actor-acting biconditional, if a non-`GET` declares identity-optional auth (`account: 'optional', actor: 'optional'`), if a `params` or `query` is not an object schema, or if `response_headers` is off its rules
  */
 export const apply_route_specs = (
 	app: Hono,
@@ -1543,6 +1543,7 @@ export const apply_route_specs = (
 		assert_object_slot(spec.query, 'query', route_key);
 		assert_response_headers(spec.response_headers, route_key);
 		assert_route_auth_invariants(spec.auth, `Route "${route_key}"`);
+		assert_identity_optional_is_read(spec, route_key);
 		assert_route_auth_acting_biconditional(
 			spec.auth,
 			{ input: spec.input, query: spec.query },
@@ -1833,6 +1834,19 @@ const assert_get_has_no_input = (spec: RouteSpec, route_key: string): void => {
 	if (spec.method !== 'GET' || is_null_schema(spec.input)) return;
 	throw new Error(
 		`Route "${route_key}": input is not \`literal(null)\` — a GET carries no body; declare its fields on \`query\``
+	);
+};
+
+// throws when an identity-optional auth (an actor resolved when a credential
+// is present, none required) guards a mutation — a non-`GET`: an anonymous
+// caller would reach the write. The twin of the action registry's check
+// against the same auth with `side_effects: true`.
+const assert_identity_optional_is_read = (spec: RouteSpec, route_key: string): void => {
+	if (spec.method === 'GET' || spec.auth.account !== 'optional' || spec.auth.actor !== 'optional') {
+		return;
+	}
+	throw new Error(
+		`Route "${route_key}" pairs an identity-optional auth (auth.account: 'optional', auth.actor: 'optional') with a ${spec.method} — an identity-optional route must be a GET, or an anonymous caller would reach the write. Require the account, or resolve no actor (auth.actor: 'none') for a deliberate anonymous write.`
 	);
 };
 
