@@ -1,5 +1,5 @@
 /**
- * D8 — strict target-visibility on relation reads.
+ * Strict target-visibility on relation reads.
  *
  * A caller who can view a parent/source cell must NOT learn about private
  * linked cells they cannot themselves view. Covers:
@@ -81,7 +81,7 @@ const wire_children = async (
 	assert.ok(f1.ok, JSON.stringify(f1));
 };
 
-describe_db('cell relation visibility (D8)', (get_db) => {
+describe_db('cell relation visibility', (get_db) => {
 	test('public parent bundle hides the private child from an anonymous viewer', async () => {
 		const app = await create_cell_test_app(get_db);
 		const owner = await app.create_account({ username: 'rel_owner' });

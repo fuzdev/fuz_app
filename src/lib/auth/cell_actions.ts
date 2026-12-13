@@ -595,7 +595,7 @@ export const create_cell_actions = (
 		const fields_bundled = fields_truncated ? fields.slice(0, CELL_RELATIONS_BUNDLE_LIMIT) : fields;
 		const items_truncated = items.length > CELL_RELATIONS_BUNDLE_LIMIT;
 		const items_bundled = items_truncated ? items.slice(0, CELL_RELATIONS_BUNDLE_LIMIT) : items;
-		// Strict target-visibility (D8): drop bundled relations whose target
+		// Strict target-visibility: drop bundled relations whose target
 		// the caller can't view, so a viewer of this cell can't enumerate
 		// private linked cells by id. One batched filter over both relation
 		// id-sets. `*_truncated` still reflects the raw relation size.
@@ -1011,7 +1011,7 @@ export const create_cell_actions = (
 			: ([] as Array<CellItemRow>);
 
 		// In deep mode, pre-resolve which children are viewable so we can
-		// skip un-viewable ones silently (strict per-target view filter, D8).
+		// skip un-viewable ones silently (strict per-target view filter).
 		// Batched (not per-child): one bulk row load + one batched visibility
 		// filter over the whole child id-set — same shape the forward reads
 		// and `filter_visible_target_ids` use, instead of an N+1 walk. Done
@@ -1029,7 +1029,7 @@ export const create_cell_actions = (
 				const child = child_by_id.get(item.child_id);
 				// Skip missing (soft-deleted/vanished) and non-viewable children
 				// silently — no count is surfaced, so the source's hidden-child
-				// count never leaks to the cloner (D8).
+				// count never leaks to the cloner.
 				if (!child || !visible_children.has(item.child_id)) continue;
 				cloneable_items.push(item);
 				cloneable_children.set(item.child_id, child);
@@ -1049,7 +1049,7 @@ export const create_cell_actions = (
 		// targets the source did (fields are JSON references, not
 		// contents). Cloning `foo` should not deep-clone `foo.author`.
 		//
-		// Strict target-visibility (D8): only copy field edges whose target
+		// Strict target-visibility: only copy field edges whose target
 		// the caller may view. `cell_field_set` gates the target on
 		// `can_view_cell`, so without this filter clone would be a side door
 		// to owning edges that point at private cells the cloner can't see.
@@ -1093,7 +1093,7 @@ export const create_cell_actions = (
 			// the "shallow copies the clone's outgoing edges, sharing
 			// targets with the source" invariant.
 			//
-			// Strict target-visibility (D8): only copy item edges whose child
+			// Strict target-visibility: only copy item edges whose child
 			// the caller may view — the same invariant the deep walk and
 			// `cell_item_insert` enforce. Non-viewable children are skipped
 			// silently (no count surfaced — see the deep-walk note on the

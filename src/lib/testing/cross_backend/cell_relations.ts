@@ -54,12 +54,12 @@ import '../assert_dev_env.ts';
  *   the in-process `auth/cell_actions.list.db.test.ts` §"shared_with: me".
  * - **audit** — `cell_audit_list` is manage-tier: the owner reads the cell's
  *   timeline; a viewer-grant holder who can `cell_get` the cell still gets the
- *   IDOR 404 on the timeline (D14). It pages: `seq_before` walks every row
+ *   IDOR 404 on the timeline. It pages: `seq_before` walks every row
  *   newest first with no gap or duplicate, `seq_before: 1` is an empty page,
  *   and an out-of-range `limit` or `seq_before`, a `null` for either, or an
  *   unknown key is `invalid_params` — the same for a stranger as for the
  *   owner, since the bounds are checked before the manage gate.
- * - **relation-read visibility (D8)** — listing edges toward a cell the caller
+ * - **relation-read visibility** — listing edges toward a cell the caller
  *   can't view filters them out (no-existence-leak-via-edge): an anonymous
  *   viewer of a public parent — and a viewer-grant holder of a private parent —
  *   sees only independently-viewable children in the `cell_get` bundle and the
@@ -71,11 +71,12 @@ import '../assert_dev_env.ts';
  *   (404 `cell_item`), onto a free or a taken position. Pinned as accepted:
  *   a hidden occupant still refuses `cell_item_position_taken`, and deleting
  *   a hidden item or field edge answers `deleted: true`.
- * - **clone D8** — a cloner who can view a public parent but not a private child
- *   silently drops that child: an admin (who *can* view it) reading the clone
- *   still sees only the viewable edge/child, and the `cell_clone` audit row
- *   records no skipped-child count — so the source's hidden-child count can't
- *   leak to the cloner. The cross twin of `auth/cell_actions.clone.db.test.ts`.
+ * - **clone visibility** — a cloner who can view a public parent but not a
+ *   private child silently drops that child: an admin (who *can* view it)
+ *   reading the clone still sees only the viewable edge/child, and the
+ *   `cell_clone` audit row records no skipped-child count — so the source's
+ *   hidden-child count can't leak to the cloner. The cross twin of
+ *   `auth/cell_actions.clone.db.test.ts`.
  *
  * Only **actor-shaped** grants are exercised — role-shaped principals need a
  * closed role registry the Rust spine deliberately lacks, so role-grant
@@ -1317,7 +1318,7 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'relation reads filter non-viewable targets (D8): anon sees only public children',
+			'relation reads filter non-viewable targets: anon sees only public children',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_relvis_owner' });
@@ -1381,7 +1382,7 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'relation reads filter non-viewable targets (D8): viewer-grant sees only independently-viewable children',
+			'relation reads filter non-viewable targets: viewer-grant sees only independently-viewable children',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_relvis_grant_owner' });
@@ -1588,11 +1589,11 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'clone D8: shallow drops edges to non-viewable children (no count leak)',
+			'clone: shallow drops edges to non-viewable children (no count leak)',
 			async () => {
 				const fixture = await setup_test();
-				const owner = await fixture.create_account({ username: 'cell_clone_d8_owner' });
-				const cloner = await fixture.create_account({ username: 'cell_clone_d8_cloner' });
+				const owner = await fixture.create_account({ username: 'cell_clone_vis_owner' });
+				const cloner = await fixture.create_account({ username: 'cell_clone_vis_cloner' });
 				const t = fixture.fresh_transport();
 				const owner_h = owner.create_session_headers();
 				const cloner_h = cloner.create_session_headers();
@@ -1658,11 +1659,11 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'clone D8: deep silently skips non-viewable children (no count leak)',
+			'clone: deep silently skips non-viewable children (no count leak)',
 			async () => {
 				const fixture = await setup_test();
-				const owner = await fixture.create_account({ username: 'cell_clone_d8_deep_owner' });
-				const cloner = await fixture.create_account({ username: 'cell_clone_d8_deep_cloner' });
+				const owner = await fixture.create_account({ username: 'cell_clone_vis_deep_owner' });
+				const cloner = await fixture.create_account({ username: 'cell_clone_vis_deep_cloner' });
 				const t = fixture.fresh_transport();
 				const owner_h = owner.create_session_headers();
 				const cloner_h = cloner.create_session_headers();

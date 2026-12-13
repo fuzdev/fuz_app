@@ -63,7 +63,8 @@ export type CellAuditMetadata = Infer<typeof CellAuditMetadata>;
  * No skipped-child count is recorded: surfacing how many children the
  * caller couldn't view would leak the source's hidden-child count to the
  * cloner (who owns — and can audit — the clone). Non-viewable children are
- * dropped silently (D8).
+ * dropped silently, as every relation read drops a target the caller can't
+ * view.
  */
 export const CellCloneAuditMetadata = loose_object({
 	source_id: Uuid,

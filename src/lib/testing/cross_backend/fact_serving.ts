@@ -4,7 +4,7 @@ import '../assert_dev_env.ts';
  * Cross-backend fact-serving parity suite — the per-reference (cell-scoped)
  * read model over real HTTP.
  *
- * Re-proves the D1 fact-access cases (`docs/security.md` § Fact Access Control)
+ * Re-proves the fact-access cases (`docs/security.md` § Fact Access Control)
  * against each backend's real auth resolution, twinning fuz_app's
  * `server/serve_fact_route.ts` and the Rust `fuz_fact_serving` routers:
  *

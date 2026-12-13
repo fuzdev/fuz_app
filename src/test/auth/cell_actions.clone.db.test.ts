@@ -12,7 +12,7 @@
  * - audit `cell_clone` envelope (`source_id` / `new_id` / `deep` /
  *   `item_count`) — no skipped-child count, so the source's hidden-child
  *   count can't leak to the cloner via the clone's audit trail.
- * - REGRESSION (strict-D8 edge copy): clone must NOT copy item / field
+ * - REGRESSION (strict-visibility edge copy): clone must NOT copy item / field
  *   edges whose target the caller can't view — verified by inspecting the
  *   raw `cell_item` / `cell_field` rows on the clone.
  *
@@ -79,7 +79,7 @@ const wire_children = async (
 	}
 };
 
-/** Raw child ids on a clone's `cell_item` rows (bypasses D8 read filtering). */
+/** Raw child ids on a clone's `cell_item` rows (bypasses the visibility filter on relation reads). */
 const raw_item_children = (db: Db, parent_id: Uuid): Promise<Array<{ child_id: Uuid }>> =>
 	db.query(`SELECT child_id FROM cell_item WHERE parent_id = $1`, [parent_id]);
 
@@ -254,11 +254,11 @@ describe_db('cell_clone', (get_db) => {
 		});
 	});
 
-	describe('strict-D8 edge copy (regression)', () => {
+	describe('strict-visibility edge copy (regression)', () => {
 		test('shallow clone skips item + field edges to unviewable children', async () => {
 			const app = await create_cell_test_app(get_db);
-			const owner = await app.create_account({ username: 'cl_d8_owner' });
-			const cloner = await app.create_account({ username: 'cl_d8_cloner' });
+			const owner = await app.create_account({ username: 'cl_vis_owner' });
+			const cloner = await app.create_account({ username: 'cl_vis_cloner' });
 
 			const { id: parent } = await create_cell(app, {
 				kind: 'collection',
@@ -290,7 +290,7 @@ describe_db('cell_clone', (get_db) => {
 
 			// Only the viewable child's edges are carried over — inspecting the
 			// raw rows proves the private edge was never written (it would be
-			// invisible to a D8-filtered read either way).
+			// invisible to a visibility-filtered read either way).
 			const items = await raw_item_children(get_db(), clone_id);
 			assert.deepStrictEqual(
 				items.map((r) => r.child_id),
@@ -304,7 +304,7 @@ describe_db('cell_clone', (get_db) => {
 
 			// The dropped item is NOT reported anywhere — no skipped-child count
 			// in the audit envelope, so the source's hidden-child count can't
-			// leak to the cloner (who owns and can audit the clone). D8.
+			// leak to the cloner (who owns and can audit the clone).
 			const audit = await query_audit_log_list({ db: get_db() }, { event_type: 'cell_clone' });
 			const meta = audit[0]!.metadata as { new_id: Uuid; skipped_item_count?: number };
 			assert.strictEqual(meta.new_id, clone_id);
@@ -313,8 +313,8 @@ describe_db('cell_clone', (get_db) => {
 
 		test('deep clone silently skips unviewable children (no count leak)', async () => {
 			const app = await create_cell_test_app(get_db);
-			const owner = await app.create_account({ username: 'cl_d8_deep_owner' });
-			const cloner = await app.create_account({ username: 'cl_d8_deep_cloner' });
+			const owner = await app.create_account({ username: 'cl_vis_deep_owner' });
+			const cloner = await app.create_account({ username: 'cl_vis_deep_cloner' });
 
 			const { id: parent } = await create_cell(app, {
 				kind: 'collection',
@@ -355,7 +355,7 @@ describe_db('cell_clone', (get_db) => {
 			assert.strictEqual(meta.deep, true);
 			assert.strictEqual(meta.item_count, 1);
 			// No skipped-child count surfaced — the hidden child's existence
-			// must not leak to the cloner via the clone's audit trail. D8.
+			// must not leak to the cloner via the clone's audit trail.
 			assert.strictEqual(meta.skipped_item_count, undefined);
 		});
 	});

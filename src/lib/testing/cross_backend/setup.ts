@@ -1099,7 +1099,7 @@ const extract_cookie_value = (
  * Signup and login both fire so the per-test fixture exercises both
  * production code paths — signup mints the account + initial session;
  * login replaces the cookie with a fresh one (so any login-specific
- * post-conditions hold). See §Open Q10 for the design rationale.
+ * post-conditions hold).
  */
 const mint_account = async (
 	handle: ReconstructedBootstrappedBackendHandle,

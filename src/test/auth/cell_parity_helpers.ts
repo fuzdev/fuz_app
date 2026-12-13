@@ -34,7 +34,7 @@ import type { RpcEndpointSpec } from '#lib/http/surface.ts';
  * The full cell RPC surface mounted on the spine RPC path, alongside the
  * standard spine surface + the `_testing_drain_effects` barrier — matching
  * what the TS spine binary and the Rust `testing_spine_stub` mount, so the
- * shared suite body can reach `audit_log_list` (the clone-D8 no-count-leak
+ * shared suite body can reach `audit_log_list` (the clone no-count-leak
  * check) and the drain barrier in-process exactly as it does cross-process.
  */
 export const cell_parity_rpc_endpoints = (ctx: AppServerContext): Array<RpcEndpointSpec> => [

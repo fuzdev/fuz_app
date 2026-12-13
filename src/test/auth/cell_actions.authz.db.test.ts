@@ -2,19 +2,16 @@
  * Focused authz-matrix coverage for the generic cell verbs:
  *
  * - owner / admin / stranger / viewer-grant / editor-grant on
- *   `cell_get` / `cell_update` / `cell_delete` (D6 manage tier =
+ *   `cell_get` / `cell_update` / `cell_delete` (manage tier =
  *   admin / owner; edit tier = admin / owner / editor-grant).
  * - public cells readable by unauthenticated callers; private cells
  *   404 (IDOR mask) for non-admitted callers.
- * - D7: `visibility` writes are manage-tier only — an editor-grant
+ * - `visibility` writes are manage-tier only — an editor-grant
  *   holder editing `data` cannot flip visibility
  *   (`ERROR_CELL_VISIBILITY_MANAGE_ONLY`), but round-tripping the
  *   unchanged value is allowed.
- * - D9: `path` writes are admin-only on both create and update
+ * - `path` writes are admin-only on both create and update
  *   (`ERROR_CELL_PATH_ADMIN_ONLY`).
- *
- * Part of the focused first-pass checklist suite. Broader CRUD shape /
- * clone / audit coverage is a later pass.
  *
  * @module
  */
@@ -252,7 +249,7 @@ describe_db('cell_actions authz', (get_db) => {
 		});
 	});
 
-	describe('D7 — visibility is manage-tier only', () => {
+	describe('visibility is manage-tier only', () => {
 		test('editor-grant holder cannot flip visibility', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'owner_vis' });
@@ -307,7 +304,7 @@ describe_db('cell_actions authz', (get_db) => {
 		});
 	});
 
-	describe('D9 — path is admin-only', () => {
+	describe('path is admin-only', () => {
 		test('non-admin create with path is rejected', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'owner_path' });
