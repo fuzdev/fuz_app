@@ -27,7 +27,7 @@ import './assert_dev_env.ts';
  * @module
  */
 
-import { describe, test, assert, afterAll } from 'vitest';
+import { describe, test, assert } from 'vitest';
 import { parse } from '@fuzdev/fuz_schema/schema.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 
@@ -37,12 +37,7 @@ import type { TestAccount, TestApp } from './test_app.ts';
 import { create_test_request_headers } from './test_origin.ts';
 import { DEFAULT_TEST_PASSWORD } from './test_credentials.ts';
 import { role_grant_offer_and_accept } from './role_grant_helpers.ts';
-import { find_auth_route } from './integration_helpers.ts';
-import {
-	ErrorCoverageCollector,
-	assert_error_coverage,
-	DEFAULT_INTEGRATION_ERROR_COVERAGE
-} from './error_coverage.ts';
+import { assert_response_matches_spec, find_auth_route } from './integration_helpers.ts';
 import {
 	find_rpc_action,
 	rpc_call_for_spec,
@@ -79,7 +74,11 @@ import {
 } from '../auth/account_action_specs.ts';
 import { assert_audit_event_metadata } from './audit_drift_guard.ts';
 import type { AppSurfaceSpec } from '../http/surface.ts';
-import type { SetupTest, TestFixture } from './cross_backend/setup.ts';
+import {
+	NON_ADMIN_KEEPER_ACCOUNT,
+	type SetupTest,
+	type TestFixture
+} from './cross_backend/setup.ts';
 import { to_route_content_type } from './schema_generators.ts';
 
 /**
@@ -104,7 +103,7 @@ export interface StandardAdminIntegrationTestOptions {
 	setup_test: SetupTest;
 	/**
 	 * App surface (with route specs + middleware specs) for route iteration
-	 * and error-coverage scoping. Constructed in TS by the consumer (same
+	 * and the 401 probe's error schemas. Constructed in TS by the consumer (same
 	 * shape for in-process and cross-process tests).
 	 */
 	surface_source: AppSurfaceSpec;
@@ -119,7 +118,7 @@ export interface StandardAdminIntegrationTestOptions {
 	rpc_endpoints: RpcEndpointsSuiteOption;
 	/**
 	 * Path prefix where admin routes are mounted (e.g., `'/api/admin'`).
-	 * Used by the 401 error-coverage probe to scope to fuz_app admin
+	 * Used by the 401 probe to scope to fuz_app admin
 	 * routes only, avoiding app-specific admin-gated routes that may use
 	 * stub deps. Default `'/api/admin'`.
 	 */
@@ -146,7 +145,7 @@ const pick_grantable_role = (
  *
  * Exercises account listing, role_grant grant/revoke (via RPC), session
  * management, token management, audit log reads, admin-to-admin
- * isolation, and 401 error-coverage on the admin REST surface.
+ * isolation, and unauthenticated access (401) to the admin REST routes.
  * Output-schema conformance is not in scope — see the module docstring
  * for the suites that cover it.
  *
@@ -171,37 +170,6 @@ export const describe_standard_admin_integration_tests = (
 		const cookie_name = options.session_cookie_name;
 		const { role_specs } = options.roles;
 		const grantable_role = pick_grantable_role(role_specs);
-
-		// Error coverage tracking across test groups
-		const error_collector = new ErrorCoverageCollector(options.surface_source.route_error_maps);
-
-		afterAll(() => {
-			// Scope coverage to admin auth-related routes. Account listing,
-			// session/token revoke-all, audit-log reads, and invite CRUD all
-			// live on the RPC surface; the only admin REST route remaining
-			// is the optional `GET /audit/stream` SSE (admin RPC methods
-			// live behind spec-level role auth on the shared endpoint path).
-			const admin_routes = route_specs.filter(
-				(s) => s.path.endsWith('/audit/stream') && (s.auth.roles?.includes('admin') ?? false)
-			);
-			// Adaptive threshold: when the scoped admin REST surface is
-			// effectively empty (0–1 routes — typical for the RPC-first
-			// admin surface), the 20% baseline is meaningless — a single
-			// SSE route that can't be exercised against an error schema
-			// drops the ratio to 0.0%. Log an informational skip instead
-			// of asserting.
-			if (admin_routes.length <= 1) {
-				console.log(
-					`[error coverage] skipped admin REST coverage assertion — ` +
-						`scoped surface has ${admin_routes.length} route(s); ` +
-						`admin RPC surface is covered by describe_rpc_round_trip_tests`
-				);
-				return;
-			}
-			assert_error_coverage(error_collector, admin_routes, {
-				min_coverage: DEFAULT_INTEGRATION_ERROR_COVERAGE
-			});
-		});
 
 		/** Make request headers for a given session cookie. */
 		const create_headers = (session_cookie: string, extra?: Record<string, string>) =>
@@ -323,19 +291,18 @@ export const describe_standard_admin_integration_tests = (
 			// account (no admin role) must still 403 on admin RPCs. ROLE_KEEPER
 			// is bootstrap-only-grantable, so the only way to seed this account
 			// is via `extra_accounts` at the test-binary bootstrap-equivalent
-			// step. Consumers that want this probe wire
-			// `extra_accounts: [{username: 'non_admin_keeper', roles: [ROLE_KEEPER]}]`
-			// into their `default_*_suite_options(...)` call; otherwise the
-			// test runtime-skips and the looser no-roles probe above carries
-			// the suite's "non-admin gets 403" assertion alone.
+			// step. `default_in_process_suite_options` seeds
+			// `NON_ADMIN_KEEPER_ACCOUNT` by default; a hand-built `setup_test`
+			// that leaves it out skips the probe, and the looser no-roles probe
+			// above carries the suite's "non-admin gets 403" assertion alone.
 			test('keeper-only account cannot list accounts (keeper ≠ admin)', async (ctx) => {
 				const fixture = await options.setup_test();
-				const non_admin_keeper = fixture.extra_accounts.non_admin_keeper;
+				const non_admin_keeper = fixture.extra_accounts[NON_ADMIN_KEEPER_ACCOUNT.username];
 				if (!non_admin_keeper) {
 					ctx.skip(
-						`no \`extra_accounts['non_admin_keeper']\` declared on the fixture — wire ` +
-							`\`extra_accounts: [{username: 'non_admin_keeper', roles: [ROLE_KEEPER]}]\` ` +
-							`in the consumer's suite options to enable the keeper-vs-admin probe.`
+						`no \`extra_accounts['${NON_ADMIN_KEEPER_ACCOUNT.username}']\` on the fixture — seed ` +
+							`\`NON_ADMIN_KEEPER_ACCOUNT\` in the suite's \`extra_accounts\` to enable the ` +
+							`keeper-vs-admin probe.`
 					);
 					return;
 				}
@@ -1130,13 +1097,13 @@ export const describe_standard_admin_integration_tests = (
 			});
 		});
 
-		// --- 8a. Error coverage: unauthenticated access to admin routes ---
+		// --- 8a. Unauthenticated access to admin REST routes ---
 
 		// `/api/admin` is nearly empty — admin reads and mutations live
-		// on the RPC endpoint behind spec-level role auth. The path-prefix carve is still the right scope here
-		// because error coverage is tracked against REST `RouteSpec`s,
-		// not RPC method specs (`describe_rpc_round_trip_tests` covers
-		// the admin RPC surface separately).
+		// on the RPC endpoint behind spec-level role auth, whose refusals
+		// `describe_rpc_round_trip_tests` and `describe_rpc_attack_surface_tests`
+		// cover. Each admin REST route left answers 401 with its declared
+		// error schema.
 		const prefix = options.admin_prefix ?? '/api/admin';
 		const admin_routes = route_specs.filter(
 			(s) =>
@@ -1168,7 +1135,13 @@ export const describe_standard_admin_integration_tests = (
 						});
 						// no credential: every admin route answers 401 before authorization
 						assert.strictEqual(res.status, 401, `${route.method} ${route.path}`);
-						await error_collector.assert_and_record(route_specs, route.method, route.path, res);
+						await assert_response_matches_spec(
+							route_specs,
+							route.method,
+							route.path,
+							res,
+							options.surface_source.route_error_maps
+						);
 					}
 				});
 			});
