@@ -71,7 +71,7 @@
 <form
 	class="width_atmost_md"
 	oninput={() => {
-		auth_state.verify_error = null;
+		auth_state.clear_verify_error();
 	}}
 	onsubmit={(e) => {
 		e.preventDefault();

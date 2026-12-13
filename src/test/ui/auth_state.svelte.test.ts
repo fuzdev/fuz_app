@@ -53,6 +53,29 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+const ALICE = { id: 'acct-1', username: 'alice' };
+
+/**
+ * Apply one status answer through `check_session` — the state's only way in
+ * from outside: a 200 body signs in, a 401 body signs out.
+ */
+const apply_status = async (state: AuthState, body: unknown, status = 200): Promise<AuthState> => {
+	fetch_mock.mockResolvedValueOnce(json_response(body, status));
+	await state.check_session();
+	return state;
+};
+
+/** An `AuthState` signed in as alice holding `role_grants`. */
+const signed_in_with = (role_grants: Array<RoleGrantSummaryJson>): Promise<AuthState> =>
+	apply_status(new AuthState(), { account: ALICE, role_grants });
+
+/** An `AuthState` a 401 left signed out with bootstrap available. */
+const needing_bootstrap = async (): Promise<AuthState> => {
+	const state = await apply_status(new AuthState(), { bootstrap_available: true }, 401);
+	assert.strictEqual(state.needs_bootstrap, true);
+	return state;
+};
+
 /** What the forms show for the state's error, in English. */
 const shown = (state: AuthState): string | null =>
 	state.verify_error && format_auth_error(state.verify_error, FUZ_APP_TEXTS_EN);
@@ -168,8 +191,7 @@ describe('check_session', () => {
 	});
 
 	test('authenticated response clears needs_bootstrap', async () => {
-		const state = new AuthState();
-		state.needs_bootstrap = true;
+		const state = await needing_bootstrap();
 
 		fetch_mock.mockResolvedValueOnce(
 			json_response({ account: { id: 'acct-1', username: 'alice' } })
@@ -314,13 +336,11 @@ describe('login', () => {
 
 describe('bootstrap', () => {
 	test('success returns true and clears needs_bootstrap', async () => {
+		const state = await needing_bootstrap();
 		// bootstrap response
 		fetch_mock.mockResolvedValueOnce(json_response({ ok: true }));
 		// check_session: status
 		fetch_mock.mockResolvedValueOnce(json_response({ account: { id: 'acct-1' } }));
-
-		const state = new AuthState();
-		state.needs_bootstrap = true;
 		const result = await state.bootstrap('token123', 'admin', 'password');
 
 		assert.strictEqual(result, true);
@@ -436,13 +456,54 @@ describe('bootstrap', () => {
 	});
 });
 
+describe('read-only state', () => {
+	test('the state fields refuse assignment from outside', () => {
+		const state = new AuthState();
+		const assigns: Array<() => void> = [
+			// @ts-expect-error the methods are the state's only writers
+			() => (state.account = ALICE as any),
+			// @ts-expect-error the methods are the state's only writers
+			() => (state.verified = true),
+			// @ts-expect-error the methods are the state's only writers
+			() => (state.role_grants = []),
+			// @ts-expect-error the methods are the state's only writers
+			() => (state.verify_error = null)
+		];
+		// never run: the values aren't frozen, so these pin the types alone
+		const write_through = (): void => {
+			// @ts-expect-error the account is `Readonly`
+			state.account!.id = 'acct-2';
+			// @ts-expect-error the actor is `Readonly`
+			state.actor!.name = 'mallory';
+			// @ts-expect-error the grant list is a `ReadonlyArray`
+			state.role_grants.push(make_grant('admin', null));
+			// @ts-expect-error each grant is `Readonly`
+			state.role_grants[0]!.role = 'admin';
+			// @ts-expect-error the derived grant list is a `ReadonlyArray`
+			state.active_role_grants.push(make_grant('admin', null));
+		};
+		void write_through;
+		// a getter with no setter throws on assignment at runtime too
+		for (const assign of assigns) assert.throws(assign, TypeError);
+		assert.strictEqual(state.account, null);
+		assert.strictEqual(state.verified, false);
+	});
+
+	test('clear_verify_error clears the failure a form shows', async () => {
+		fetch_mock.mockResolvedValueOnce(json_response({ error: 'invalid_credentials' }, 401));
+		const state = new AuthState();
+		assert.strictEqual(await state.login('alice', 'wrong'), false);
+		assert.isNotNull(state.verify_error);
+		state.clear_verify_error();
+		assert.strictEqual(state.verify_error, null);
+	});
+});
+
 describe('logout', () => {
 	test('clears verified and account', async () => {
+		const state = await signed_in_with([]);
+		assert.strictEqual(state.verified, true);
 		fetch_mock.mockResolvedValueOnce(new Response(null, { status: 200 }));
-
-		const state = new AuthState();
-		state.verified = true;
-		state.account = { id: 'acct-1', username: 'alice' } as any;
 		await state.logout();
 
 		assert.strictEqual(state.verified, false);
@@ -450,11 +511,9 @@ describe('logout', () => {
 	});
 
 	test('clears state even if fetch fails', async () => {
+		const state = await signed_in_with([]);
+		assert.strictEqual(state.verified, true);
 		fetch_mock.mockRejectedValueOnce(new TypeError('Network error'));
-
-		const state = new AuthState();
-		state.verified = true;
-		state.account = { id: 'acct-1', username: 'alice' } as any;
 		await state.logout();
 
 		assert.strictEqual(state.verified, false);
@@ -585,18 +644,16 @@ describe('signup', () => {
 });
 
 describe('global roles', () => {
-	test('a global admin grant is admin', () => {
-		const state = new AuthState();
-		state.role_grants = [make_grant('admin', null)];
+	test('a global admin grant is admin', async () => {
+		const state = await signed_in_with([make_grant('admin', null)]);
 
 		assert.strictEqual(state.is_admin, true);
 		assert.strictEqual(state.has_global_role('admin'), true);
 		assert.deepEqual([...state.global_roles], ['admin']);
 	});
 
-	test('a scoped admin grant is not admin', () => {
-		const state = new AuthState();
-		state.role_grants = [make_grant('admin', SCOPE)];
+	test('a scoped admin grant is not admin', async () => {
+		const state = await signed_in_with([make_grant('admin', SCOPE)]);
 
 		// the grant is live, it just isn't global
 		assert.strictEqual(state.active_role_grants.length, 1);
@@ -605,14 +662,13 @@ describe('global roles', () => {
 		assert.strictEqual(state.global_roles.size, 0);
 	});
 
-	test('global_roles holds the globally held roles and no scoped one', () => {
-		const state = new AuthState();
-		state.role_grants = [
+	test('global_roles holds the globally held roles and no scoped one', async () => {
+		const state = await signed_in_with([
 			make_grant('educator', null),
 			make_grant('teacher', SCOPE),
 			make_grant('admin', SCOPE),
 			make_grant('keeper', null)
-		];
+		]);
 
 		assert.deepEqual([...state.global_roles].sort(), ['educator', 'keeper']);
 		assert.strictEqual(state.has_global_role('educator'), true);
@@ -620,12 +676,11 @@ describe('global roles', () => {
 		assert.strictEqual(state.is_admin, false);
 	});
 
-	test('an expired global grant is not held', () => {
-		const state = new AuthState();
-		state.role_grants = [
+	test('an expired global grant is not held', async () => {
+		const state = await signed_in_with([
 			make_grant('admin', null, '2000-01-01T00:00:00Z'),
 			make_grant('educator', null, '9999-01-01T00:00:00Z')
-		];
+		]);
 
 		assert.strictEqual(state.is_admin, false);
 		assert.deepEqual([...state.global_roles], ['educator']);
@@ -657,16 +712,18 @@ describe('global roles', () => {
 		assert.strictEqual(state.global_roles.size, 0);
 	});
 
-	test('follows role_grants as it changes', () => {
-		const state = new AuthState();
-		state.role_grants = [make_grant('admin', SCOPE)];
+	test('follows role_grants as each read changes them', async () => {
+		const state = await signed_in_with([make_grant('admin', SCOPE)]);
 		assert.strictEqual(state.is_admin, false);
 
-		state.role_grants = [make_grant('admin', SCOPE), make_grant('admin', null)];
+		await apply_status(state, {
+			account: ALICE,
+			role_grants: [make_grant('admin', SCOPE), make_grant('admin', null)]
+		});
 		assert.strictEqual(state.is_admin, true);
 		assert.strictEqual(state.has_global_role('admin'), true);
 
-		state.role_grants = [make_grant('admin', SCOPE)];
+		await apply_status(state, { account: ALICE, role_grants: [make_grant('admin', SCOPE)] });
 		assert.strictEqual(state.is_admin, false);
 		assert.strictEqual(state.has_global_role('admin'), false);
 	});

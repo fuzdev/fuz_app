@@ -91,7 +91,8 @@ return;`), since Enter and clicks still reach it. Their text comes from
 
 - `LoginForm.svelte` — props `username_label` (default the texts'
   `username_or_email`),
-  `redirect_on_login`. Clears `auth_state.verify_error` on input.
+  `redirect_on_login`. Clears `auth_state.verify_error` on input
+  (`clear_verify_error`), as `BootstrapForm` and `SignupForm` do.
 - `BootstrapForm.svelte` — token + username + password + confirm;
   validates `Username` schema and `PASSWORD_LENGTH_MIN`; focuses the
   first invalid field on submit.
@@ -296,8 +297,13 @@ destructive actions.
   (appends the page `next_cursor` names; a no-op mid-reload), `remove`
   (drops rows a write removed, keeping the loaded pages). A state class
   holds one per paged list as `pages`.
-- `auth_state.svelte.ts` — `AuthState`, `auth_state_context`.
-  Fields: `verifying`, `verified`, `verify_error`, `account`, `actor`
+- `auth_state.svelte.ts` — `AuthState`, `auth_state_context`. Its state is
+  read-only from outside at the type level (getters over private
+  `$state.raw`; `account`, `actor`, and the grant lists typed `Readonly`, not
+  frozen at runtime): the methods are its only writers, so the send order
+  `recheck_session` rests on holds whatever a consumer or subclass writes; a
+  test seeds it through a mocked status answer to `check_session`. Fields:
+  `verifying`, `verified`, `verify_error`, `account`, `actor`
   (the caller's own `ActorSummaryJson` — surfaced directly so consumers
   don't derive `actor_id` from the role_grant list), `role_grants`,
   `active_role_grants` (derived via `is_role_grant_active`, every scope),
@@ -319,7 +325,8 @@ destructive actions.
   restart signs no one out; with no account it answers `unknown` without a
   request, and an answer overtaken by a newer source applies nothing —
   `valid` when that source was a read that re-verified the same account, else
-  `unknown`), `login`, `bootstrap`, `signup` (each, on success, sets
+  `unknown`), `clear_verify_error()` (what an auth form calls on input),
+  `login`, `bootstrap`, `signup` (each, on success, sets
   `verified` and clears `account`, `actor`, and `role_grants` until its own
   check lands, so the tab never shows the previous identity against the new
   cookie), `logout`, `has_global_role(role)`. Both reads apply in order:

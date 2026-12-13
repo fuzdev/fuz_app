@@ -255,20 +255,78 @@ const read_account_status = async (response: Response): Promise<AccountStatus> =
  */
 export const auth_state_context = create_context<AuthState>();
 
+/**
+ * The browser session as this tab knows it. Its state is read-only from
+ * outside at the type level: getters with no setters, `account`, `actor`, and
+ * the grant lists typed `Readonly`, so the methods are its only writers and
+ * what `recheck_session`'s send order assumes — a non-null `account` was
+ * written by an applied status read, and `verified` and the identity move
+ * only through the class's own writes — holds whatever a consumer or subclass
+ * writes. The values are not frozen at runtime: a cast past the types can
+ * still mutate them, and nothing here guards against one.
+ */
 export class AuthState {
-	verifying = $state.raw(false);
-	verified = $state.raw(false);
-	verify_error: AuthError | null = $state.raw(null);
-	account: SessionAccount | null = $state.raw(null);
-	actor: ActorSummaryJson | null = $state.raw(null);
-	role_grants: Array<RoleGrantSummaryJson> = $state.raw([]);
+	#verifying = $state.raw(false);
+	#verified = $state.raw(false);
+	#verify_error: AuthError | null = $state.raw(null);
+	#account: SessionAccount | null = $state.raw(null);
+	#actor: ActorSummaryJson | null = $state.raw(null);
+	#role_grants: Array<RoleGrantSummaryJson> = $state.raw([]);
+	#needs_bootstrap = $state.raw(false);
+	#session_checked = $state.raw(false);
+
+	/**
+	 * True while a `check_session`, `login`, `bootstrap`, or `signup` is in
+	 * flight (a `recheck_session` leaves it alone).
+	 */
+	get verifying(): boolean {
+		return this.#verifying;
+	}
+
+	/**
+	 * True when the last write of the session found it live: an applied status
+	 * read that answered 200, or a `login`, `bootstrap`, or `signup` that
+	 * succeeded (whose own check then fills `account`).
+	 */
+	get verified(): boolean {
+		return this.#verified;
+	}
+
+	/**
+	 * Why the last `login`, `bootstrap`, or `signup` failed, as data (word it
+	 * with `format_auth_error`); `null` once one starts or `clear_verify_error`
+	 * runs.
+	 */
+	get verify_error(): AuthError | null {
+		return this.#verify_error;
+	}
+
+	/**
+	 * The signed-in account, as the last applied status read named it; `null`
+	 * signed out, and from a successful `login`, `bootstrap`, or `signup`
+	 * until its own check lands.
+	 */
+	get account(): Readonly<SessionAccount> | null {
+		return this.#account;
+	}
+
+	/** The account's acting actor, from the same read as `account`. */
+	get actor(): Readonly<ActorSummaryJson> | null {
+		return this.#actor;
+	}
+
+	/** The account's role grants, from the same read as `account`. */
+	get role_grants(): ReadonlyArray<Readonly<RoleGrantSummaryJson>> {
+		return this.#role_grants;
+	}
+
 	/**
 	 * The live subset of `role_grants`, at every scope. Liveness is judged when
 	 * `role_grants` is assigned, so a grant that expires while the page stays
 	 * open reads as active until the next `check_session`.
 	 */
-	readonly active_role_grants: Array<RoleGrantSummaryJson> = $derived(
-		this.role_grants.filter((p) => is_role_grant_active(p))
+	readonly active_role_grants: ReadonlyArray<Readonly<RoleGrantSummaryJson>> = $derived(
+		this.#role_grants.filter((p) => is_role_grant_active(p))
 	);
 	/**
 	 * The roles held globally — the role of each active grant whose `scope_id`
@@ -285,8 +343,10 @@ export class AuthState {
 	/** True for an active global `admin` grant, the rule the server's admin gates apply. */
 	readonly is_admin: boolean = $derived(this.global_roles.has(ROLE_ADMIN));
 
-	/** True when bootstrap is available (no accounts exist yet). */
-	needs_bootstrap = $state.raw(false);
+	/** True when bootstrap is available (no accounts exist yet), as the last 401 read said. */
+	get needs_bootstrap(): boolean {
+		return this.#needs_bootstrap;
+	}
 
 	/**
 	 * True once a `check_session` call has settled, whatever its outcome.
@@ -296,7 +356,19 @@ export class AuthState {
 	 * front of the auth forms must not also wait on `verifying`, which turns
 	 * true mid-submit too: unmounting a form loses its typed input.
 	 */
-	session_checked = $state.raw(false);
+	get session_checked(): boolean {
+		return this.#session_checked;
+	}
+
+	/**
+	 * Clear `verify_error` — for an auth form whose input changed since the
+	 * failure it shows.
+	 *
+	 * @mutates `this`
+	 */
+	clear_verify_error(): void {
+		this.#verify_error = null;
+	}
 
 	/**
 	 * Order of the identity's sources: every status read takes the next
@@ -353,7 +425,7 @@ export class AuthState {
 	 * @mutates `this`
 	 */
 	async check_session(): Promise<void> {
-		this.verifying = true;
+		this.#verifying = true;
 		const seq = ++this.#reads_sent;
 		let status: AccountStatus;
 		try {
@@ -364,8 +436,8 @@ export class AuthState {
 		try {
 			if (seq > this.#identity_written_by) this.#apply_status(status, seq);
 		} finally {
-			this.verifying = false;
-			this.session_checked = true;
+			this.#verifying = false;
+			this.#session_checked = true;
 		}
 	}
 
@@ -397,7 +469,7 @@ export class AuthState {
 	 * @mutates `this` - on `invalid`, signs the tab out as a 401 to `check_session` does (`verified`, the identity, `needs_bootstrap`); on `valid` and `changed`, sets `account`, `actor`, and `role_grants` to the session's
 	 */
 	async recheck_session(signal?: AbortSignal): Promise<SessionRecheck> {
-		const account = this.account;
+		const account = this.#account;
 		if (account === null) return 'unknown';
 		const account_id = account.id;
 		const seq = ++this.#reads_sent;
@@ -409,7 +481,7 @@ export class AuthState {
 		}
 		if (signal?.aborted) return 'unknown';
 		if (this.#identity_written_by > seq) {
-			return this.account?.id === account_id ? 'valid' : 'unknown';
+			return this.#account?.id === account_id ? 'valid' : 'unknown';
 		}
 		switch (status.kind) {
 			case 'signed_out':
@@ -437,25 +509,25 @@ export class AuthState {
 	#apply_status(status: AccountStatus, seq: number): void {
 		this.#identity_written_by = seq;
 		if (status.kind === 'live') {
-			this.verified = true;
-			this.account = status.body.account ?? null;
-			this.actor = status.body.actor ?? null;
-			this.role_grants = status.body.role_grants ?? [];
-			this.needs_bootstrap = false;
+			this.#verified = true;
+			this.#account = status.body.account ?? null;
+			this.#actor = status.body.actor ?? null;
+			this.#role_grants = status.body.role_grants ?? [];
+			this.#needs_bootstrap = false;
 			return;
 		}
-		this.verified = false;
+		this.#verified = false;
 		if (status.kind === 'signed_out' && status.bootstrap_available !== null) {
-			this.needs_bootstrap = status.bootstrap_available;
+			this.#needs_bootstrap = status.bootstrap_available;
 		}
 		this.#clear_identity();
 	}
 
 	/** Forget whoever was signed in. */
 	#clear_identity(): void {
-		this.account = null;
-		this.actor = null;
-		this.role_grants = [];
+		this.#account = null;
+		this.#actor = null;
+		this.#role_grants = [];
 	}
 
 	/**
@@ -468,8 +540,8 @@ export class AuthState {
 	 * @mutates `this`
 	 */
 	async login(username: string, password: string): Promise<boolean> {
-		this.verifying = true;
-		this.verify_error = null;
+		this.#verifying = true;
+		this.#verify_error = null;
 
 		try {
 			const response = await ui_fetch('/api/account/login', {
@@ -479,20 +551,20 @@ export class AuthState {
 			});
 
 			if (response.ok) {
-				this.verified = true;
+				this.#verified = true;
 				this.#stamp_identity_write();
 				// Fetch account info
 				await this.check_session();
 				return true;
 			}
 
-			this.verify_error = await to_auth_error(response, LOGIN_REFUSALS);
+			this.#verify_error = await to_auth_error(response, LOGIN_REFUSALS);
 			return false;
 		} catch (e) {
-			this.verify_error = to_request_error(e);
+			this.#verify_error = to_request_error(e);
 			return false;
 		} finally {
-			this.verifying = false;
+			this.#verifying = false;
 		}
 	}
 
@@ -508,8 +580,8 @@ export class AuthState {
 	 * @mutates `this`
 	 */
 	async bootstrap(token: string, username: string, password: string): Promise<boolean> {
-		this.verifying = true;
-		this.verify_error = null;
+		this.#verifying = true;
+		this.#verify_error = null;
 
 		try {
 			const response = await ui_fetch('/api/account/bootstrap', {
@@ -519,20 +591,20 @@ export class AuthState {
 			});
 
 			if (response.ok) {
-				this.verified = true;
+				this.#verified = true;
 				this.#stamp_identity_write();
-				this.needs_bootstrap = false;
+				this.#needs_bootstrap = false;
 				await this.check_session();
 				return true;
 			}
 
-			this.verify_error = await to_auth_error(response, BOOTSTRAP_REFUSALS);
+			this.#verify_error = await to_auth_error(response, BOOTSTRAP_REFUSALS);
 			return false;
 		} catch (e) {
-			this.verify_error = to_request_error(e);
+			this.#verify_error = to_request_error(e);
 			return false;
 		} finally {
-			this.verifying = false;
+			this.#verifying = false;
 		}
 	}
 
@@ -546,8 +618,8 @@ export class AuthState {
 	 * @mutates `this`
 	 */
 	async signup(username: string, password: string, email?: string): Promise<boolean> {
-		this.verifying = true;
-		this.verify_error = null;
+		this.#verifying = true;
+		this.#verify_error = null;
 
 		try {
 			const body: Record<string, string> = { username, password };
@@ -560,19 +632,19 @@ export class AuthState {
 			});
 
 			if (response.ok) {
-				this.verified = true;
+				this.#verified = true;
 				this.#stamp_identity_write();
 				await this.check_session();
 				return true;
 			}
 
-			this.verify_error = await to_auth_error(response, SIGNUP_REFUSALS);
+			this.#verify_error = await to_auth_error(response, SIGNUP_REFUSALS);
 			return false;
 		} catch (e) {
-			this.verify_error = to_request_error(e);
+			this.#verify_error = to_request_error(e);
 			return false;
 		} finally {
-			this.verifying = false;
+			this.#verifying = false;
 		}
 	}
 
@@ -592,7 +664,7 @@ export class AuthState {
 		} catch {
 			// Best-effort — clear local state regardless
 		}
-		this.verified = false;
+		this.#verified = false;
 		this.#stamp_identity_write();
 	}
 }
