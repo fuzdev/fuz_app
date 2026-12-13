@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/qzjbwbTS.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/6sp0h1_q.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.DvAaDcj3.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.Cw1Y4O0U.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.CpkChFmz.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.DcuLpwdf.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/C2e8YK1Q.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BO6mWsIp.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Cs8us9i6.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/R-bDWc1Y.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.DSW8ZlQh.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/CmmsSJqc.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.JhG4y3oH.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CxuY1yZB.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/D7P638yv.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -155,9 +155,8 @@ JSON-RPC notification, and either broadcasts to every connection or
 fans out with a per-connection ACL predicate.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Counterpart to <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/actions/register_action_ws.ts#register_action_ws"><!--[0--><!--[-1-->register_action_ws<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->: that handles request-scoped dispatch
 (frontend-initiated), this handles broadcast (backend-initiated). Together
 they cover the two primitives fuz_app consumers share. Request-scoped
-streaming (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->completion_progress<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->zap_apply<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> events) stays on
-<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->ctx.notify<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> inside a handler — it's socket-scoped, not broadcast.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Extracted from zzz's <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->backend_actions_api.ts<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> to stop the pattern from
-drifting across consumers.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--></li><li><h3><!--[0--><a class="module-link chip " href="/docs/api/actions/cancel.ts"><!--[-1-->actions/cancel.ts<!--]--></a><!--]--><!----></h3> <!--[-1--><!--]--><!----> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Shared cancel action — a fuz_app protocol action whose behavior the
+streaming (progress events for one request) stays on <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->ctx.notify<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> inside a
+handler — it's socket-scoped, not broadcast.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--></li><li><h3><!--[0--><a class="module-link chip " href="/docs/api/actions/cancel.ts"><!--[-1-->actions/cancel.ts<!--]--></a><!--]--><!----></h3> <!--[-1--><!--]--><!----> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Shared cancel action — a fuz_app protocol action whose behavior the
 dispatcher owns, so it is a spec with no handler.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Semantics: the client sends `{jsonrpc, method: 'cancel', params:
 {request_id}}` to abort an in-flight request on the same socket.
 <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/actions/register_action_ws.ts#register_action_ws"><!--[0--><!--[-1-->register_action_ws<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> intercepts this notification and aborts the
@@ -197,7 +196,11 @@ per-method scope gate inside <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->rpc:&lt;method><!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> capability from <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->spec.method<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> rather than trusting a
 hand-written one.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[4--><strong><!--[--><!--[2-->Rate-limit / account axis<!--]--><!--]--><!----></strong><!--]--><!--[2--> — <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->rate_limit: 'account' | 'both'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
 requires <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->auth.account === 'required'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->; without an account on the
-request there is no key for the per-account bucket.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[4--><strong><!--[--><!--[2-->JSON-RPC §4.2 wire validity<!--]--><!--]--><!----></strong><!--]--><!--[2--> — <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->request_response<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> specs whose
+request there is no key for the per-account bucket.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[4--><strong><!--[--><!--[2-->Identity-optional is read-only<!--]--><!--]--><!----></strong><!--]--><!--[2--> — `auth.account === 'optional' &amp;&amp;
+auth.actor === 'optional'` (an actor resolved when a credential is
+present, none required) refuses <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->side_effects: true<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->: an anonymous
+caller would reach the write. A deliberate anonymous write resolves no
+actor (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->auth.actor: 'none'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->); otherwise require the account.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[4--><strong><!--[--><!--[2-->JSON-RPC §4.2 wire validity<!--]--><!--]--><!----></strong><!--]--><!--[2--> — <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->request_response<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> specs whose
 handler will reach the dispatch map must not use a null schema
 (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->literal(null)<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->) for input (the wire format forbids <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->"params": null<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->;
 use a void schema, <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->s.void<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, for parameterless methods), nor a void schema for output (a
@@ -644,7 +647,21 @@ waits. Any other refusal — past the connection's bound
 doesn't take, invalid params — would only be refused again on this
 connection, so its sets are denied as a set left out is. An unwatch or
 release refused is forgotten: the worst it leaves is a set heard and not
-shown.<!--]--><!--]--><!----></p><!--]--><!--[14--><!----><h2 id="seq"><!--[--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->seq<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--]--><!----></h2><!----><!--]--><!--[8--><p><!--[--><!--[2-->Every <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->presence_joined<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> and <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->presence_left<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> carries its set's <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->seq<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, and a
+shown, or a slot of the connection's bound held until the next connection.<!--]--><!--]--><!----></p><!--]--><!--[14--><!----><h2 id="the-connections-bounds"><!--[--><!--[2-->The connection's bounds<!--]--><!--]--><!----></h2><!----><!--]--><!--[8--><p><!--[--><!--[2-->The server bounds what one connection watches and holds, and refuses whole
+a batch that would pass the bound. The client is told the bound
+(<!--]--><!--[3--><!--[0--><!--[--><!--[0--><!--[0--><a class="declaration-link chip" href="/docs/api/actions/presence_client.svelte.ts#PresenceClientOptions.max_watches_per_connection"><!--[0--><!--[-1-->PresenceClientOptions.max_watches_per_connection<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> and
+<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->max_holds_per_connection<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, by default the server's defaults; a consumer
+whose server sets others passes them, since a bound told too high meets
+the server's refusal of the whole batch) and sizes each batch to the room
+the connection has left: what it watches (or holds) live is counted
+against the bound, and the batch takes the wanted sets in the order the client made them, up to that
+room. A set the answer leaves out takes no room, so the next batch takes
+the next set made. Once no room is left, every set still wanted is denied
+without a request, with the refusal the server would answer
+(<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->presence_watch_limit<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->presence_hold_limit<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->) in its <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->watch_error<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> or
+<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->hold_error<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, as a refusal at the limit is. Room freed later (an unwatch,
+a release, an end) is not taken on its own: a page that wants a denied set
+calls <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->watch<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> or <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->hold<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> again, and the next connection asks afresh.<!--]--><!--]--><!----></p><!--]--><!--[14--><!----><h2 id="seq"><!--[--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->seq<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--]--><!----></h2><!----><!--]--><!--[8--><p><!--[--><!--[2-->Every <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->presence_joined<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> and <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->presence_left<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> carries its set's <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->seq<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, and a
 watch answers the set as of a <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->seq<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->. Events can arrive before that answer
 (the watch is admitted before its answer is sent), so while a set's watch
 is in flight they are buffered; the snapshot is applied, then the buffer
@@ -1317,16 +1334,16 @@ everything and answers nothing.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]-
 			
 			<script>
 				{
-					__sveltekit_r0a1ty = {
+					__sveltekit_lnrsai = {
 						base: "",
-						version: "52418c909e7eeb6ee92244ee3995683e7df9bd23"
+						version: "1d689212e08f7c21448bc032882966e2bc8a92a6"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.qFpG7AgQ.js").then(async (kit) => {
-						kit.init(__sveltekit_r0a1ty);
-						const app = await import("/_app/immutable/entry/app.DvAaDcj3.js");
+						kit.init(__sveltekit_lnrsai);
+						const app = await import("/_app/immutable/entry/app.CpkChFmz.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],
