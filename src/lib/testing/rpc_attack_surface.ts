@@ -201,11 +201,9 @@ const stub_rpc_endpoint_handlers = (
  *   app its auth admits, reaches its handler, a recording stub
  *   (`stub_rpc_endpoint_handlers`), at 200
  */
-const describe_rpc_auth = (options: RpcAttackSurfaceOptions): void => {
-	const { build, roles } = options;
-	const { surface, route_specs, rpc_endpoints: rpc_endpoint_specs } = build();
-
-	if (surface.rpc_endpoints.length === 0) return;
+const describe_rpc_auth = (options: RpcAttackSurfaceOptions, built: AppSurfaceSpec): void => {
+	const { roles } = options;
+	const { surface, route_specs, rpc_endpoints: rpc_endpoint_specs } = built;
 
 	const apps = create_auth_test_apps(route_specs, roles);
 	const reached: Set<string> = new Set();
@@ -388,11 +386,12 @@ const describe_rpc_auth = (options: RpcAttackSurfaceOptions): void => {
  * Runs `create_rpc_envelope_cases` for each endpoint: the dispatcher's
  * envelope parsing, method lookup, and GET read restriction.
  */
-const describe_rpc_adversarial_envelopes = (options: RpcAttackSurfaceOptions): void => {
-	const { build, roles } = options;
-	const { surface, route_specs } = build();
-
-	if (surface.rpc_endpoints.length === 0) return;
+const describe_rpc_adversarial_envelopes = (
+	options: RpcAttackSurfaceOptions,
+	built: AppSurfaceSpec
+): void => {
+	const { roles } = options;
+	const { surface, route_specs } = built;
 
 	const public_apps = create_auth_test_apps(route_specs, []);
 	const authed_apps = create_auth_test_apps(route_specs, roles);
@@ -428,11 +427,12 @@ const describe_rpc_adversarial_envelopes = (options: RpcAttackSurfaceOptions): v
  * Each owes 400 `invalid_params` with the broken field's declared
  * `invalid_reason` as `data.reason`, or no reason (`expected_invalid_reason`).
  */
-const describe_rpc_adversarial_params = (options: RpcAttackSurfaceOptions): void => {
-	const { build, roles } = options;
-	const { surface, route_specs, rpc_endpoints: rpc_endpoint_specs } = build();
-
-	if (surface.rpc_endpoints.length === 0) return;
+const describe_rpc_adversarial_params = (
+	options: RpcAttackSurfaceOptions,
+	built: AppSurfaceSpec
+): void => {
+	const { roles } = options;
+	const { surface, route_specs, rpc_endpoints: rpc_endpoint_specs } = built;
 
 	const apps = create_auth_test_apps(route_specs, roles);
 	let total_cases = 0;
@@ -535,13 +535,13 @@ const format_auth = (auth: RouteAuth): string => {
  * is empty.
  */
 export const describe_rpc_attack_surface_tests = (options: RpcAttackSurfaceOptions): void => {
-	const { surface } = options.build();
-	if (surface.rpc_endpoints.length === 0) {
+	const built = options.build();
+	if (built.surface.rpc_endpoints.length === 0) {
 		test.skip('RPC attack surface (no RPC endpoints declared)', () => {});
 		return;
 	}
 
-	describe_rpc_auth(options);
-	describe_rpc_adversarial_envelopes(options);
-	describe_rpc_adversarial_params(options);
+	describe_rpc_auth(options, built);
+	describe_rpc_adversarial_envelopes(options, built);
+	describe_rpc_adversarial_params(options, built);
 };
