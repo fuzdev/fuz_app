@@ -179,14 +179,16 @@ const assert_fact_headers = (headers: Headers, label: string): void => {
 };
 
 /**
- * Assert a 404 is the masked one: no body, so the response says nothing about
- * which check refused it.
+ * Assert a 404 is the masked one: no body and no content type, so the
+ * response says nothing about which check refused it.
  */
-const assert_masked_404 = (got: { status: number; text: string }, label: string): void => {
+const assert_masked_404 = (
+	got: { status: number; content_type: string | null; text: string },
+	label: string
+): void => {
 	assert.strictEqual(got.status, 404, `${label} did not 404`);
 	assert.strictEqual(got.text, '', `${label}: a masked 404 has no body`);
-	// TODO: the content type isn't pinned — the Node TS spine answers the
-	// bodyless 404 with `text/plain; charset=UTF-8`, Bun and Rust with none
+	assert.isNull(got.content_type, `${label}: a masked 404 has no content type`);
 };
 
 export const describe_fact_serving_cross_tests = (options: FactServingCrossTestOptions): void => {
