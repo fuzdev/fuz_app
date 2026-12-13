@@ -36,6 +36,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { USERNAME_LENGTH_MAX, Uuid } from '../../primitive_schemas.ts';
+import { ROLE_KEEPER } from '../../auth/role_schema.ts';
 import { format_issues } from '../../schema_issues.ts';
 
 import { account_verify_action_spec } from '../../auth/account_action_specs.ts';
@@ -98,6 +99,17 @@ export interface ExtraAccountSpec {
 	readonly password_value?: string;
 	readonly roles: ReadonlyArray<string>;
 }
+
+/**
+ * The keeper-only account (`ROLE_KEEPER`, no `ROLE_ADMIN`) that
+ * `describe_standard_admin_integration_tests`'s keeper ≠ admin probe reads
+ * from `fixture.extra_accounts`. `default_in_process_suite_options` seeds it
+ * by default, as the cross-process `standard_auth` suite does.
+ */
+export const NON_ADMIN_KEEPER_ACCOUNT: ExtraAccountSpec = {
+	username: 'non_admin_keeper',
+	roles: [ROLE_KEEPER]
+};
 
 /**
  * Build a `TestAccount` from a seeded `{account, actor, api_token,

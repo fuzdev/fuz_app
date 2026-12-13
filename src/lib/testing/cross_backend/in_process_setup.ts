@@ -68,6 +68,7 @@ import {
 	EXPIRED_CREDENTIAL_SHORTEN_SECONDS,
 	EXPIRED_CREDENTIAL_WAIT_MS,
 	to_test_account,
+	NON_ADMIN_KEEPER_ACCOUNT,
 	type SetupTest,
 	type TestFixture,
 	type ExtraAccountSpec
@@ -372,7 +373,9 @@ export interface DefaultInProcessSuiteOptions {
 	 * `ExtraAccountSpec` for the cradle-only-bypass rationale. Same shape
 	 * as the cross-process `extra_accounts` option — suites read seeded
 	 * accounts from `fixture.extra_accounts[username]` regardless of
-	 * transport.
+	 * transport. `NON_ADMIN_KEEPER_ACCOUNT` is always seeded beside these,
+	 * for the admin suite's keeper ≠ admin probe; an entry with its username
+	 * replaces it.
 	 */
 	extra_accounts?: ReadonlyArray<ExtraAccountSpec>;
 	/**
@@ -430,6 +433,17 @@ export interface DefaultInProcessSuiteOptions {
 // | `'surface_only'` | `'live'`), one deployment intent per mode.
 
 /**
+ * The consumer's `extra_accounts` plus `NON_ADMIN_KEEPER_ACCOUNT`, unless
+ * one of them already takes its username.
+ */
+const with_non_admin_keeper = (
+	extra_accounts: ReadonlyArray<ExtraAccountSpec> = []
+): ReadonlyArray<ExtraAccountSpec> =>
+	extra_accounts.some((spec) => spec.username === NON_ADMIN_KEEPER_ACCOUNT.username)
+		? extra_accounts
+		: [...extra_accounts, NON_ADMIN_KEEPER_ACCOUNT];
+
+/**
  * Build the full in-process suite bundle in a single helper invocation.
  * Output covers `{setup_test, surface_source, capabilities}` plus every
  * factory input the Tier 1 suites read at their top level
@@ -481,7 +495,7 @@ export const default_in_process_suite_options = <const O extends DefaultInProces
 		bootstrap: options.bootstrap,
 		app_options: options.app_options,
 		roles: [...new Set([...DEFAULT_TEST_KEEPER_ROLES, ...(options.extra_keeper_roles ?? [])])],
-		extra_accounts: options.extra_accounts,
+		extra_accounts: with_non_admin_keeper(options.extra_accounts),
 		extra_actors: options.extra_actors,
 		reject_unknown_audit_metadata_keys: options.reject_unknown_audit_metadata_keys,
 		exclude_db_invariants: options.exclude_db_invariants,

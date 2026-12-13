@@ -291,6 +291,7 @@ import {
 import {
 	capture_action_manifest,
 	default_cross_process_setup,
+	NON_ADMIN_KEEPER_ACCOUNT,
 	type CrossProcessSetupOptions,
 	type ReconstructedBootstrappedBackendHandle,
 	type RpcPathCapabilityGatedCrossSuiteOptions,
@@ -1457,7 +1458,7 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 		// `ROLE_KEEPER` is bootstrap-only, so it is seeded at reset
 		derive: (c) => ({
 			setup_test: c.setup({
-				extra_accounts: [{ username: 'non_admin_keeper', roles: [ROLE_KEEPER] }]
+				extra_accounts: [NON_ADMIN_KEEPER_ACCOUNT]
 			}),
 			surface_source: c.options.surface_source,
 			capabilities: c.config.capabilities,
