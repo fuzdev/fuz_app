@@ -12,10 +12,12 @@
  * its commit (`create_gated_db`'s `hold_commit`) — its UPDATE and its
  * revoke-all cascade written, uncommitted — while the loser passes the auth
  * middleware (its session still reads as live) and verifies against the
- * pre-update hash it loaded there. Only once the loser has opened its own
- * transaction is the winner's commit released, so the loser's conditional
- * UPDATE meets a changed hash. Left to scheduling, the winner can commit its
- * cascade before the loser's middleware reads the session, and the loser
+ * pre-update hash it loaded there. Only once the loser waits on the winner's
+ * account row from inside its own transaction (`until_blocked_by_or`, with
+ * two transactions open) is the winner's commit released, so the loser's
+ * re-read under that lock meets the winner's change. Left to scheduling, the
+ * winner can commit its cascade before the loser's middleware reads the
+ * session, and the loser
  * 401s there with `authentication_required` — the same status, but the
  * password verify never runs and no `password_change` row is written.
  *
@@ -28,7 +30,6 @@
  */
 
 import { assert, beforeEach, afterEach, test } from 'vitest';
-import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
 import { TEST_ORIGIN } from '#lib/testing/test_origin.ts';
@@ -41,6 +42,7 @@ import { create_describe_db } from '#lib/testing/describe_db.ts';
 
 import { pg_factory } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
+import { backend_pid, settled_flag, until_blocked_by_or } from '../lock_race.ts';
 
 const session_cookie_name = '__Host-test_session';
 const ORIGINAL_PW = 'original-pw-12345';
@@ -75,9 +77,9 @@ const try_login = (app: TestApp['app'], password: string) =>
 const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
 
 /**
- * Run `winner` up to its commit, then `loser` until it has opened its own
- * transaction — past the auth middleware and the password verify, both of
- * which read the pre-commit state — then release the winner's commit.
+ * Run `winner` up to its commit, then `loser` until it waits, inside its own
+ * transaction, on a lock the held winner holds — past the auth middleware and
+ * the password verify — then release the winner's commit.
  */
 const race = async (
 	gated: GatedDb,
@@ -89,19 +91,23 @@ const race = async (
 	await held.reached;
 	let loser_request: Promise<Response> | undefined;
 	try {
+		const holder_pid = await backend_pid(await held.transaction);
 		loser_request = Promise.resolve(loser());
-		const deadline = Date.now() + 2000;
-		// a failed request settles before opening a transaction
-		let loser_settled = false;
-		const settle = () => {
-			loser_settled = true;
-		};
-		loser_request.then(settle, settle);
-		while (gated.open_transactions() < 2) {
-			assert.ok(!loser_settled, 'the loser settled without opening its transaction');
-			assert.ok(Date.now() < deadline, 'the loser opened no transaction within 2s');
-			await wait(5);
-		}
+		// a failed request settles without waiting on the winner
+		const waited = await until_blocked_by_or(
+			gated.db,
+			holder_pid,
+			settled_flag(loser_request),
+			'the loser neither waits on the held winner nor answers'
+		);
+		assert.ok(waited, 'the loser settled without waiting on the held winner');
+		// blocked inside its own transaction, so past the verify — a lock met
+		// before it (the middleware, the hash read) blocks with one open
+		assert.strictEqual(
+			gated.open_transactions(),
+			2,
+			'the loser waits on the held winner outside its own transaction'
+		);
 	} finally {
 		held.release();
 	}

@@ -30,7 +30,7 @@ import { create_describe_db } from '#lib/testing/describe_db.ts';
 import type { Db } from '#lib/db/db.ts';
 
 import { describe_db, pg_factory } from '../cell_db_fixture.ts';
-import { until_lock_waiters, until_lock_waiters_or } from '../lock_race.ts';
+import { settled_flag, until_lock_waiters, until_lock_waiters_or } from '../lock_race.ts';
 
 const account = async (db: Db, username: string) => {
 	const { account, actor } = await query_create_account_with_actor(
@@ -102,7 +102,6 @@ describe_pg('a cell write across a purge of its actor', (get_db) => {
 		try {
 			const purged = db.transaction((tx) => query_purge_account({ db: tx }, owner.account_id));
 			await until_lock_waiters(db, 1, 'the purge waits on the pinned grant');
-			const state = { settled: false };
 			const edited = db
 				.transaction((tx) =>
 					query_cell_update({ db: tx }, cell.id, { data: { v: 2 }, updated_by: owner.actor_id })
@@ -110,14 +109,11 @@ describe_pg('a cell write across a purge of its actor', (get_db) => {
 				.then(
 					(value) => ({ ok: true as const, value }),
 					(error: unknown) => ({ ok: false as const, error })
-				)
-				.finally(() => {
-					state.settled = true;
-				});
+				);
 			await until_lock_waiters_or(
 				db,
 				2,
-				() => state.settled,
+				settled_flag(edited),
 				'the edit neither waits nor finishes'
 			);
 			release.resolve();

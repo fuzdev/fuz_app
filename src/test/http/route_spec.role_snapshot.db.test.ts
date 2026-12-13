@@ -38,7 +38,7 @@ import type { RequestEffectsContext } from '#lib/http/pending_effects.ts';
 import type { Db } from '#lib/db/db.ts';
 
 import { pg_factory } from '../db_fixture.ts';
-import { until_lock_waiters_or } from '../lock_race.ts';
+import { settled_flag, until_lock_waiters_or } from '../lock_race.ts';
 
 const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
 
@@ -144,22 +144,20 @@ describe_pg('a REST mutation across a revoke of its role snapshot', (get_db) => 
 				});
 				await Promise.race([held.promise, revoke]);
 
-				const state = { settled: false };
 				const answer = Promise.resolve(
 					test_app.app.request(PROBE_PATH, {
 						method: 'POST',
 						headers: { ...admin.create_session_headers(), 'content-type': 'application/json' },
 						body: '{}'
 					})
-				).finally(() => {
-					state.settled = true;
-				});
+				);
+				const answered = settled_flag(answer);
 				// commit the revoke once the request waits on a lock or has answered
 				try {
 					await until_lock_waiters_or(
 						db,
 						1,
-						() => state.settled,
+						answered,
 						'the request neither reached a lock nor answered'
 					);
 				} finally {

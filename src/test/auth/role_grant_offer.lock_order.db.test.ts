@@ -59,7 +59,7 @@ import type { Db } from '#lib/db/db.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { pg_factory } from '../db_fixture.ts';
-import { until_lock_waiters_or } from '../lock_race.ts';
+import { settled_flag, until_lock_waiters_or } from '../lock_race.ts';
 import {
 	offer_grantor_check_admit_all,
 	offer_grantor_check_refuse_all
@@ -89,19 +89,15 @@ const against_held = async <T>(
 		if (await go.promise) await then(tx);
 	});
 	await locked.promise;
-	const state = { settled: false };
 	const ran = db
 		.transaction((tx) => query(tx))
 		.then(
 			(value) => ({ ok: true as const, value }),
 			(error: unknown) => ({ ok: false as const, error })
-		)
-		.finally(() => {
-			state.settled = true;
-		});
+		);
 	let waited = false;
 	try {
-		await until_lock_waiters_or(db, 1, () => state.settled, 'the query neither waits nor finishes');
+		await until_lock_waiters_or(db, 1, settled_flag(ran), 'the query neither waits nor finishes');
 		waited = true;
 	} finally {
 		// a failed wait still ends the held transaction, so the pool can close

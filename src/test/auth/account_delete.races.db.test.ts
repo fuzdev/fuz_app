@@ -71,6 +71,7 @@ import { describe_db, pg_factory } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
 import {
 	assert_waits_on_held_commit,
+	settled_flag,
 	until_lock_waiters,
 	until_lock_waiters_or
 } from '../lock_race.ts';
@@ -739,16 +740,8 @@ describe_pg('a purge against the rows its cascade reaches', (get_db) => {
 		try {
 			const a = first();
 			await until_lock_waiters(db, 1, 'the first waits on the pinned row');
-			const state = { settled: false };
-			const b = second().finally(() => {
-				state.settled = true;
-			});
-			await until_lock_waiters_or(
-				db,
-				2,
-				() => state.settled,
-				'the second neither waits nor finishes'
-			);
+			const b = second();
+			await until_lock_waiters_or(db, 2, settled_flag(b), 'the second neither waits nor finishes');
 			release.resolve();
 			await holder;
 			return [await a, await b];

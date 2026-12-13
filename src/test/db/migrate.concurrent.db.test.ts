@@ -17,9 +17,7 @@ import { run_migrations, type Migration } from '#lib/db/migrate.ts';
 import { create_describe_db } from '#lib/testing/describe_db.ts';
 
 import { pg_factory } from '../db_fixture.ts';
-
-/** How long a waiting runner may take to show it waits, a bound on a hang only. */
-const LOCK_WAIT_DEADLINE_MS = 20_000;
+import { LOCK_WAIT_DEADLINE_MS, settled_flag } from '../lock_race.ts';
 
 const describe_pg = create_describe_db(pg_factory, []);
 
@@ -87,22 +85,20 @@ describe_pg('concurrent migration runs', (get_db) => {
 			}
 		];
 
-		let runner_done = false;
 		let runner: Promise<unknown> | undefined;
 		// the holder runs on one client, as the Rust runner does: lock, wait, unlock
 		await db.transaction(async (holder) => {
 			await holder.query('SELECT pg_advisory_lock($1::bigint)', [key]);
-			runner = run_migrations(db, [{ namespace, migrations }]).finally(() => {
-				runner_done = true;
-			});
+			runner = run_migrations(db, [{ namespace, migrations }]);
+			const runner_done = settled_flag(runner);
 			try {
 				const deadline = Date.now() + LOCK_WAIT_DEADLINE_MS;
 				while ((await advisory_waiters(db, key)) === 0) {
-					assert.ok(!runner_done, 'the runner finished while the lock was held');
+					assert.ok(!runner_done(), 'the runner finished while the lock was held');
 					assert.ok(Date.now() < deadline, 'the runner never waited on the lock');
 					await new Promise((r) => setTimeout(r, 25));
 				}
-				assert.ok(!runner_done);
+				assert.ok(!runner_done());
 			} finally {
 				// a session lock outlives the transaction, so release it however the wait ended
 				await holder.query('SELECT pg_advisory_unlock($1::bigint)', [key]);
