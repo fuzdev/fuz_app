@@ -35,6 +35,7 @@ import {
 	type ReconstructedBootstrappedBackendHandle
 } from '#lib/testing/cross_backend/setup.ts';
 import { open_session_ws } from '#lib/testing/cross_backend/ws_endpoint.ts';
+import { WS_CROSS_PROCESS_TIMEOUT_MS } from '#lib/testing/transports/ws_client.ts';
 
 import './cross_test_types.ts';
 
@@ -63,7 +64,10 @@ const describe_ws_receive_timeout_tests = (
 		const fixture = await setup_test();
 		const started = performance.now();
 		// admitted: the admission `heartbeat` is the socket's last frame
-		const ws = await open_session_ws(target, fixture, { admitted: true });
+		const ws = await open_session_ws(target, fixture, {
+			admitted: true,
+			default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+		});
 		try {
 			const closed = await ws.wait_for_close(SILENT_CLOSE_DEADLINE_MS);
 			const elapsed = performance.now() - started;
@@ -86,7 +90,10 @@ const describe_ws_receive_timeout_tests = (
 
 	test('a socket sending heartbeats stays open past twice the timeout', async () => {
 		const fixture = await setup_test();
-		const ws = await open_session_ws(target, fixture, { admitted: true });
+		const ws = await open_session_ws(target, fixture, {
+			admitted: true,
+			default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+		});
 		try {
 			const started = performance.now();
 			// sent on a fixed cadence, not after the previous answer, so a slow

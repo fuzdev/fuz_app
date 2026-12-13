@@ -54,7 +54,7 @@ import { ROLE_ADMIN } from '../../auth/role_schema.ts';
 import { SSE_CONNECTED_COMMENT } from '../../realtime/sse_constants.ts';
 import { rpc_call_non_browser } from '../rpc_helpers.ts';
 import { create_sse_transport } from '../transports/sse_transport.ts';
-import type { WsClient } from '../transports/ws_client.ts';
+import { type WsClient, WS_CROSS_PROCESS_TIMEOUT_MS } from '../transports/ws_client.ts';
 import { create_admitted_ws_transport } from '../transports/ws_transport.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { TestAccount } from '../test_app.ts';
@@ -182,7 +182,10 @@ export const describe_credential_deadline_cross_tests = (
 				const { called_at, sessions } = await shorten(fixture, account, EXPIRY_SECONDS);
 				assert.ok(sessions >= 1, 'the seam shortened the account session');
 
-				const client = await open_session_ws(options, account, { admitted: true });
+				const client = await open_session_ws(options, account, {
+					admitted: true,
+					default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+				});
 				try {
 					await assert_closes_at_deadline(client, called_at);
 				} finally {
@@ -206,7 +209,8 @@ export const describe_credential_deadline_cross_tests = (
 					ws_path,
 					cookies: [],
 					origin: null,
-					headers: { Authorization: `Bearer ${account.api_token}` }
+					headers: { Authorization: `Bearer ${account.api_token}` },
+					default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
 				});
 				try {
 					await assert_closes_at_deadline(client, called_at);
@@ -261,7 +265,10 @@ export const describe_credential_deadline_cross_tests = (
 				// asks for a minute; the credentials stay due at the first deadline
 				await shorten(fixture, account, 60);
 
-				const client = await open_session_ws(options, account, { admitted: true });
+				const client = await open_session_ws(options, account, {
+					admitted: true,
+					default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+				});
 				try {
 					await assert_closes_at_deadline(client, called_at);
 				} finally {

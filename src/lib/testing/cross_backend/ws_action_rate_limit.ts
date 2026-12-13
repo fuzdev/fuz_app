@@ -86,7 +86,8 @@ import {
 	is_response_for,
 	type JsonrpcErrorResponseFrame,
 	type JsonrpcSuccessResponseFrame,
-	type WsClient
+	type WsClient,
+	WS_CROSS_PROCESS_TIMEOUT_MS
 } from '../transports/ws_client.ts';
 import type { SetupTest } from './setup.ts';
 import { ACTION_METHOD_RATE_LIMIT_METHOD, SPINE_RPC_PATH } from './spine_surface_constants.ts';
@@ -274,7 +275,8 @@ export const describe_ws_action_rate_limit_cross_tests = (
 	const open_ws = (fixture: Fixture, forwarded_for?: string): Promise<WsClient> =>
 		open_session_ws(options, fixture, {
 			admitted: false,
-			headers: forwarded_for ? { 'x-forwarded-for': forwarded_for } : undefined
+			headers: forwarded_for ? { 'x-forwarded-for': forwarded_for } : undefined,
+			default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
 		});
 
 	const assert_charged_not_limited = (outcome: RpcOutcome, label: string): void => {

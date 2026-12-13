@@ -50,7 +50,7 @@ import {
 	WS_CLOSE_CONNECTION_LIMIT_REASON
 } from '../../actions/transports.ts';
 import { DEFAULT_MAX_CONNECTIONS_PER_ACCOUNT } from '../../actions/connection_registry.ts';
-import type { WsClient } from '../transports/ws_client.ts';
+import { type WsClient, WS_CROSS_PROCESS_TIMEOUT_MS } from '../transports/ws_client.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
 import { open_session_ws, type WsEndpointTarget } from './ws_endpoint.ts';
@@ -95,7 +95,10 @@ export const describe_ws_connection_cap_cross_tests = (
 	 * the connections are registered in the order they were opened.
 	 */
 	const open_registered = (fixture: TestFixture): Promise<WsClient> =>
-		open_session_ws(options, fixture, { admitted: true });
+		open_session_ws(options, fixture, {
+			admitted: true,
+			default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+		});
 
 	const assert_superseded = async (client: WsClient, label: string): Promise<void> => {
 		const closed = await client.wait_for_close(2000);

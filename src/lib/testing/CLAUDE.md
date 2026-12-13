@@ -989,8 +989,12 @@ an error frame with a `ThrownJsonrpcError` carrying the frame's `code` and
 asserting `result.foo` on a failed request surfaces the real cause, not a
 `Cannot read property 'foo' of undefined`, and a test reads the refusal's
 `code` and `data.reason` off the error). `wait_for(predicate, timeout_ms?)` checks already-received
-messages first, then waits for new arrivals (default 1000ms); drops the
-waiter on timeout so the `waiters` array doesn't grow.
+messages first, then waits for new arrivals (default
+`WS_CLIENT_DEFAULT_TIMEOUT_MS`, 1000ms, sized in-process); drops the
+waiter on timeout so the `waiters` array doesn't grow. A cross-process
+suite's waits on a spawned backend use `WS_CROSS_PROCESS_TIMEOUT_MS` (5000ms,
+a bound on a hang only), passed per call or as the transport's
+`default_timeout_ms`.
 
 ## Data exposure + rate limiting
 

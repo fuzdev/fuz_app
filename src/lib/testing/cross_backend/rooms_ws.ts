@@ -111,7 +111,8 @@ import {
 	type JsonrpcErrorResponseFrame,
 	type JsonrpcNotificationFrame,
 	type WsClient,
-	type WsClientRequestParams
+	type WsClientRequestParams,
+	WS_CROSS_PROCESS_TIMEOUT_MS
 } from '../transports/ws_client.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import { create_active_role_grant } from './role_grant_cross_helpers.ts';
@@ -126,9 +127,6 @@ import {
 } from './test_room_ice.ts';
 import { SocketTab } from './socket_tab.ts';
 import { open_session_ws, type WsEndpointTarget, type WsSessionAccount } from './ws_endpoint.ts';
-
-/** Bound on every wait a broken case could otherwise turn into a hang. */
-const WAIT_MS = 5000;
 
 /** Configuration for `describe_rooms_ws_cross_tests`. */
 export interface RoomsWsCrossTestOptions extends WsEndpointTarget {
@@ -202,14 +200,21 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 		`${prefix}${++next_room}-${Math.random().toString(36).slice(2, 10)}`;
 
 	const open = (account: WsSessionAccount): Promise<WsClient> =>
-		open_session_ws(options, account, { admitted: true, default_timeout_ms: WAIT_MS });
+		open_session_ws(options, account, {
+			admitted: true,
+			default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+		});
 
 	/** A request's result, failing on an error. */
 	const call = <R = unknown>(
 		ws: WsClient,
 		method: string,
 		params: WsClientRequestParams
-	): Promise<R> => ws.request<R>(method, params, { id: `room_${++next_id}`, timeout_ms: WAIT_MS });
+	): Promise<R> =>
+		ws.request<R>(method, params, {
+			id: `room_${++next_id}`,
+			timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+		});
 
 	/** A request's error, failing on a result. */
 	const refused = async (ws: WsClient, method: string, params: unknown): Promise<RoomRefusal> => {
@@ -217,7 +222,7 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 		await ws.send({ jsonrpc: '2.0', id, method, params });
 		const frame = await ws.wait_for<Partial<JsonrpcErrorResponseFrame>>(
 			is_response_for(id),
-			WAIT_MS
+			WS_CROSS_PROCESS_TIMEOUT_MS
 		);
 		if (!frame.error) assert.fail(`${method}: expected a refusal, got ${JSON.stringify(frame)}`);
 		return frame.error as RoomRefusal;
@@ -240,7 +245,7 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 		method: string,
 		match: (params: P) => boolean = () => true
 	): Promise<unknown> =>
-		(await ws.wait_for(is_notification_with<P>(method, match), WAIT_MS)).params;
+		(await ws.wait_for(is_notification_with<P>(method, match), WS_CROSS_PROCESS_TIMEOUT_MS)).params;
 
 	/** The params of every `method` notification received so far, for `room_id` when given. */
 	const received = (ws: WsClient, method: string, room_id?: string): Array<unknown> =>
@@ -306,7 +311,7 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 			cookies: [],
 			origin: null,
 			headers: { Authorization: `Bearer ${account.api_token}` },
-			default_timeout_ms: WAIT_MS
+			default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
 		});
 
 	/** A request sent now, its answer frame awaited later, whatever it holds. */
@@ -317,7 +322,7 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 	): Promise<{ result?: unknown; error?: RoomRefusal }> => {
 		const id = `room_${++next_id}`;
 		await ws.send({ jsonrpc: '2.0', id, method, params });
-		return ws.wait_for(is_response_for(id), WAIT_MS);
+		return ws.wait_for(is_response_for(id), WS_CROSS_PROCESS_TIMEOUT_MS);
 	};
 
 	let next_gate = 0;
@@ -1412,7 +1417,7 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 						});
 						const frame = await ws.wait_for<Partial<JsonrpcErrorResponseFrame>>(
 							is_response_for(id),
-							WAIT_MS
+							WS_CROSS_PROCESS_TIMEOUT_MS
 						);
 						if (frame.error) {
 							limited = frame.error as RoomRefusal;
@@ -1685,7 +1690,7 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 				receive: (method, params) => client.receive(method, params),
 				sync_connection: () => client.sync_connection()
 			},
-			{ wait_ms: WAIT_MS, id_prefix: 'room_client' }
+			{ wait_ms: WS_CROSS_PROCESS_TIMEOUT_MS, id_prefix: 'room_client' }
 		);
 		const client = new RoomClient(create_room_rpc(tab));
 		return { tab, client };

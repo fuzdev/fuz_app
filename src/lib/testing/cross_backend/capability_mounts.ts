@@ -86,7 +86,11 @@ import {
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
 import { rpc_call } from '../rpc_helpers.ts';
 import { create_ws_transport, WsUpgradeRefusedError } from '../transports/ws_transport.ts';
-import { is_response_for, type JsonrpcErrorResponseFrame } from '../transports/ws_client.ts';
+import {
+	is_response_for,
+	type JsonrpcErrorResponseFrame,
+	WS_CROSS_PROCESS_TIMEOUT_MS
+} from '../transports/ws_client.ts';
 import type { BackendCapabilities, GatingCapability } from './capabilities.ts';
 import { test_skip_gated } from './declared_skips.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions, SetupTest, TestFixture } from './setup.ts';
@@ -424,7 +428,8 @@ const socket_method_probe = (declared_method: string): MountProbe => ({
 	observe: async (fixture, t, absent) => {
 		const method = absent ? to_absent_method(declared_method) : declared_method;
 		const client = await open_session_ws({ base_url: t.base_url, ws_path: t.ws_path }, fixture, {
-			admitted: true
+			admitted: true,
+			default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
 		});
 		try {
 			const id = `capability_mounts_${method}`;

@@ -111,7 +111,8 @@ import {
 	is_response_for,
 	type JsonrpcErrorResponseFrame,
 	type JsonrpcSuccessResponseFrame,
-	type WsClient
+	type WsClient,
+	WS_CROSS_PROCESS_TIMEOUT_MS
 } from '../transports/ws_client.ts';
 import { create_admitted_ws_transport, create_ws_transport } from '../transports/ws_transport.ts';
 import {
@@ -220,7 +221,10 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 
 	const open_authed = async (): Promise<WsClient> => {
 		const fixture = await setup_test();
-		return open_session_ws(options, fixture, { admitted: false });
+		return open_session_ws(options, fixture, {
+			admitted: false,
+			default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+		});
 	};
 
 	describe('cross-process websocket', () => {
@@ -301,7 +305,8 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 						const frame = await client.wait_for(
 							(f) =>
 								f.opcode === RAW_WS_OPCODE_TEXT &&
-								(JSON.parse(f.payload.toString('utf-8')) as { id?: unknown }).id === id
+								(JSON.parse(f.payload.toString('utf-8')) as { id?: unknown }).id === id,
+							WS_CROSS_PROCESS_TIMEOUT_MS
 						);
 						assert.deepStrictEqual(JSON.parse(frame.payload.toString('utf-8')), {
 							jsonrpc: '2.0',
@@ -370,8 +375,11 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 						method: heartbeat_action_spec.method,
 						params: { pad: 'x'.repeat(max_message_bytes) }
 					});
-					const closed = await client.wait_for_close(5000);
-					assert.ok(closed, 'socket did not close within 5s of an oversized message');
+					const closed = await client.wait_for_close(WS_CROSS_PROCESS_TIMEOUT_MS);
+					assert.ok(
+						closed,
+						`socket did not close within ${WS_CROSS_PROCESS_TIMEOUT_MS}ms of an oversized message`
+					);
 					assert.strictEqual(client.close_code, WS_CLOSE_MESSAGE_TOO_BIG);
 					assert.strictEqual(client.close_reason, WS_CLOSE_MESSAGE_TOO_BIG_REASON);
 				} finally {
@@ -434,11 +442,15 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 				ws_path,
 				cookies: [],
 				origin: null,
-				headers: { Authorization: `Bearer ${token}` }
+				headers: { Authorization: `Bearer ${token}` },
+				default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
 			});
 
 		const open_session = (account: TestAccount): Promise<WsClient> =>
-			open_session_ws(options, account, { admitted: true });
+			open_session_ws(options, account, {
+				admitted: true,
+				default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+			});
 
 		/**
 		 * Open each socket in turn, run `fn` over them, and close every socket
@@ -478,7 +490,10 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 			'session revocation closes the live socket',
 			async () => {
 				const fixture = await setup_test();
-				const client = await open_session_ws(options, fixture, { admitted: false });
+				const client = await open_session_ws(options, fixture, {
+					admitted: false,
+					default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+				});
 				try {
 					// Confirm the socket dispatches before revoking, so a failed
 					// close assertion can't be confused with a dead connection.
@@ -512,7 +527,10 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 					username: 'ws_delete_target',
 					roles: [...ws_account_roles]
 				});
-				const client = await open_session_ws(options, target, { admitted: false });
+				const client = await open_session_ws(options, target, {
+					admitted: false,
+					default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+				});
 				try {
 					// admitted and dispatching before the delete, so a failed close
 					// assertion can't be confused with a dead connection
@@ -631,7 +649,8 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 										base_url,
 										ws_path,
 										cookies: second.cookies(),
-										origin: origin ?? base_url
+										origin: origin ?? base_url,
+										default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
 									})
 							],
 							async (session, bearer, other_session) => {
@@ -743,7 +762,10 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 			"a WS mutation's audit row is visible after _testing_drain_effects",
 			async () => {
 				const fixture = await setup_test();
-				const client = await open_session_ws(options, fixture, { admitted: false });
+				const client = await open_session_ws(options, fixture, {
+					admitted: false,
+					default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+				});
 				try {
 					await client.request(
 						account_token_create_action_spec.method,

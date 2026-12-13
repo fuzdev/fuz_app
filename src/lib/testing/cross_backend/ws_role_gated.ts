@@ -35,7 +35,11 @@ import {
 import { ROLE_ADMIN } from '../../auth/role_schema.ts';
 import { ROLE_GRANT_OFFER_RECEIVED_NOTIFICATION_METHOD } from '../../auth/role_grant_offer_notifications.ts';
 import { rpc_call } from '../rpc_helpers.ts';
-import { is_notification_with, type WsClient } from '../transports/ws_client.ts';
+import {
+	is_notification_with,
+	type WsClient,
+	WS_CROSS_PROCESS_TIMEOUT_MS
+} from '../transports/ws_client.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import {
 	create_active_role_grant,
@@ -126,7 +130,10 @@ export const describe_ws_role_gated_cross_tests = (options: WsRoleGatedCrossTest
 	};
 
 	const open = (target: WsEndpointTarget, account: TestAccount): Promise<WsClient> =>
-		open_session_ws(target, account, { admitted: true });
+		open_session_ws(target, account, {
+			admitted: true,
+			default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+		});
 
 	describe('role-gated websocket (cross-process)', () => {
 		test_if(
@@ -146,7 +153,10 @@ export const describe_ws_role_gated_cross_tests = (options: WsRoleGatedCrossTest
 					});
 					assert.isTrue(revoked.ok, `revoke failed: ${JSON.stringify(revoked)}`);
 
-					assert.ok(await gated.wait_for_close(5000), 'the gated socket did not close');
+					assert.ok(
+						await gated.wait_for_close(WS_CROSS_PROCESS_TIMEOUT_MS),
+						'the gated socket did not close'
+					);
 					assert.strictEqual(gated.close_code, WS_CLOSE_PERMISSION_REVOKED);
 					assert.strictEqual(gated.close_reason, WS_CLOSE_PERMISSION_REVOKED_REASON);
 
@@ -164,7 +174,7 @@ export const describe_ws_role_gated_cross_tests = (options: WsRoleGatedCrossTest
 							ROLE_GRANT_OFFER_RECEIVED_NOTIFICATION_METHOD,
 							(p) => p.offer.to_account_id === target.account.id
 						),
-						5000
+						WS_CROSS_PROCESS_TIMEOUT_MS
 					);
 					assert.strictEqual(gated.messages.length, received_before);
 
@@ -177,7 +187,11 @@ export const describe_ws_role_gated_cross_tests = (options: WsRoleGatedCrossTest
 
 					// and the gate refuses the account a new gated socket
 					await assert_ws_upgrade_refused(
-						() => open_session_ws(gated_target, target, { admitted: false }),
+						() =>
+							open_session_ws(gated_target, target, {
+								admitted: false,
+								default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+							}),
 						403
 					);
 				} finally {

@@ -83,7 +83,11 @@ import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
 import { rpc_call } from '../rpc_helpers.ts';
 import { TESTING_METHOD_PREFIX } from '../surface_invariants.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
-import { is_response_for, type JsonrpcErrorResponseFrame } from '../transports/ws_client.ts';
+import {
+	is_response_for,
+	type JsonrpcErrorResponseFrame,
+	WS_CROSS_PROCESS_TIMEOUT_MS
+} from '../transports/ws_client.ts';
 import { requires, test_if } from './capabilities.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions, TestFixture } from './setup.ts';
 import {
@@ -382,7 +386,10 @@ export const describe_testing_backdoor_cross_tests = (
 				`${method} over a session socket → forbidden ${ERROR_CREDENTIAL_TYPE_REQUIRED}`,
 				async () => {
 					const fixture = await setup_test();
-					const client = await open_session_ws(ws!, fixture, { admitted: true });
+					const client = await open_session_ws(ws!, fixture, {
+						admitted: true,
+						default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+					});
 					try {
 						const id = `backdoor_${method}`;
 						await client.send({ jsonrpc: '2.0', id, method, params });

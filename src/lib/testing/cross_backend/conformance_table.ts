@@ -77,7 +77,7 @@ import {
 } from '../../http/jsonrpc_errors.ts';
 import type { JsonrpcErrorCode } from '../../http/jsonrpc.ts';
 import { create_admitted_ws_transport } from '../transports/ws_transport.ts';
-import { is_response_for } from '../transports/ws_client.ts';
+import { is_response_for, WS_CROSS_PROCESS_TIMEOUT_MS } from '../transports/ws_client.ts';
 import {
 	type ConformanceActingBinding,
 	type ConformanceCase,
@@ -560,7 +560,8 @@ const send_ws_frame = async (
 				: `${ws.ws_path}?acting=${encodeURIComponent(principal.actor_id)}`,
 		cookies: [],
 		headers: principal.headers,
-		origin: principal.suppress_default_origin ? null : (ws.origin ?? ws.base_url)
+		origin: principal.suppress_default_origin ? null : (ws.origin ?? ws.base_url),
+		default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
 	});
 	try {
 		if (params_json === undefined) {

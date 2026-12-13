@@ -74,6 +74,7 @@ import { DEFAULT_MAX_SESSIONS } from '../../auth/account_route_schema.ts';
 import { SessionListOutput } from '../../auth/account_action_specs.ts';
 import { DEFAULT_TEST_PASSWORD } from '../test_credentials.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
+import { WS_CROSS_PROCESS_TIMEOUT_MS } from '../transports/ws_client.ts';
 import { create_ws_transport } from '../transports/ws_transport.ts';
 import { requires, test_if, type BackendCapabilities } from './capabilities.ts';
 import { cross_rpc_call, expect_output } from './cross_rpc.ts';
@@ -340,7 +341,8 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 					base_url: ws.base_url,
 					ws_path: ws.ws_path,
 					cookies: first.cookies(),
-					origin: ws.origin
+					origin: ws.origin,
+					default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
 				});
 				try {
 					const result = await client.request('account_session_list', undefined, { id: 1 });
@@ -379,7 +381,8 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 						base_url: ws!.base_url,
 						ws_path: ws!.ws_path,
 						cookies: transport.cookies(),
-						origin: ws!.origin
+						origin: ws!.origin,
+						default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
 					});
 				const victim = await login(fixture, 'the login whose socket is watched');
 				const client = await open_socket(victim);

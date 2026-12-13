@@ -44,7 +44,8 @@ import {
 	type JsonrpcErrorResponseFrame,
 	type JsonrpcSuccessResponseFrame,
 	type WsClient,
-	type WsRequestResponder
+	type WsRequestResponder,
+	WS_CROSS_PROCESS_TIMEOUT_MS
 } from '../transports/ws_client.ts';
 import { create_jsonrpc_request, is_jsonrpc_request } from '../../http/jsonrpc_helpers.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
@@ -101,7 +102,11 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 
 	/** Open a WS transport on the fixture's session, with an optional responder. */
 	const open_ws = (fixture: TestFixture, on_request?: WsRequestResponder): Promise<WsClient> =>
-		open_session_ws(options, fixture, { admitted: false, on_request });
+		open_session_ws(options, fixture, {
+			admitted: false,
+			on_request,
+			default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+		});
 
 	/** A responder that echoes a valid `PingResponse` for every `peer/ping`. */
 	const echo_responder: WsRequestResponder = (req) => {
@@ -358,7 +363,7 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 					const inbound = await ws_a.wait_for(
 						(m): m is { id: number | string; params: { nonce: number } } =>
 							is_jsonrpc_request(m) && m.method === PEER_PING_METHOD,
-						5000
+						WS_CROSS_PROCESS_TIMEOUT_MS
 					);
 
 					// B replies for A's id — a cross-connection echo. Correct

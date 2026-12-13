@@ -76,7 +76,8 @@ import {
 	is_response_for,
 	type JsonrpcErrorResponseFrame,
 	type JsonrpcNotificationFrame,
-	type WsClient
+	type WsClient,
+	WS_CROSS_PROCESS_TIMEOUT_MS
 } from '../transports/ws_client.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import { cross_rpc_call } from './cross_rpc.ts';
@@ -208,7 +209,8 @@ export const describe_ws_outbound_overflow_cross_tests = (
 			ws_path,
 			cookies: [],
 			origin: null,
-			headers: fixture.create_daemon_token_headers()
+			headers: fixture.create_daemon_token_headers(),
+			default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
 		});
 
 	/** The `index` of every flood notification `client` received, in arrival order. */
@@ -294,7 +296,10 @@ export const describe_ws_outbound_overflow_cross_tests = (
 			async () => {
 				const fixture = await setup_test();
 				// a second connection on the same account (the keeper's session)
-				const bystander = await open_session_ws(options, fixture, { admitted: true });
+				const bystander = await open_session_ws(options, fixture, {
+					admitted: true,
+					default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+				});
 				const client = await open_flooder(fixture);
 				try {
 					await client.send(create_jsonrpc_request(FLOOD_METHOD, OVERFLOWS, 'overflows'));

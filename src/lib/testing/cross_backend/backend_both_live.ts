@@ -80,7 +80,7 @@ import {
 	ERROR_INVALID_CREDENTIALS
 } from '../../http/error_schemas.ts';
 import { bootstrap } from '../transports/bootstrap.ts';
-import { is_notification_with } from '../transports/ws_client.ts';
+import { is_notification_with, WS_CROSS_PROCESS_TIMEOUT_MS } from '../transports/ws_client.ts';
 import {
 	create_admitted_ws_transport,
 	type WsTransportClient
@@ -322,7 +322,8 @@ const open_session_socket = (
 	create_admitted_ws_transport({
 		base_url: config.base_url,
 		ws_path: path,
-		cookies: to_cookie_pairs(cookies)
+		cookies: to_cookie_pairs(cookies),
+		default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
 	});
 
 /** Open an admitted socket on `config`'s `ws_path` on a bearer token (Origin-free). */
@@ -332,7 +333,8 @@ const open_bearer_socket = (config: BackendConfig, token: string): Promise<WsTra
 		ws_path: config.ws_path,
 		cookies: [],
 		origin: null,
-		headers: { authorization: `Bearer ${token}` }
+		headers: { authorization: `Bearer ${token}` },
+		default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
 	});
 
 /**
@@ -982,7 +984,7 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 										ROLE_GRANT_OFFER_RECEIVED_NOTIFICATION_METHOD,
 										(p) => p.offer.id === offer.id
 									),
-									5000
+									WS_CROSS_PROCESS_TIMEOUT_MS
 								);
 							} finally {
 								await close_sockets([socket]);
@@ -1017,7 +1019,7 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 								);
 								// the control: the offering process's socket hears it
 								await near
-									.wait_for(is_this_offer, 5000)
+									.wait_for(is_this_offer, WS_CROSS_PROCESS_TIMEOUT_MS)
 									.catch(() =>
 										assert.fail(`${first.name}'s own socket hears its offer (the near control)`)
 									);
@@ -1045,7 +1047,7 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 									(p) => p.offer.id === far_offer.id
 								);
 								await far
-									.wait_for(is_far_offer, 5000)
+									.wait_for(is_far_offer, WS_CROSS_PROCESS_TIMEOUT_MS)
 									.catch(() =>
 										assert.fail(`${second.name}'s own socket hears its offer (the far control)`)
 									);

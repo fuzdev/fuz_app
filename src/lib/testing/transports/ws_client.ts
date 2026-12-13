@@ -202,9 +202,20 @@ const answer_request = async (
 
 /**
  * Default wait-for timeout shared across in-process + cross-process
- * impls. Tunable per-call via the `timeout_ms` parameter.
+ * impls. Tunable per-call via the `timeout_ms` parameter. Sized for an
+ * in-process harness; a wait on a spawned backend passes
+ * `WS_CROSS_PROCESS_TIMEOUT_MS`.
  */
 export const WS_CLIENT_DEFAULT_TIMEOUT_MS = 1000;
+
+/**
+ * The bound on a cross-process suite's wait for a frame, a close, or a reply
+ * from a spawned backend — a bound on a hang only, so a loaded machine
+ * doesn't fail a correct backend. Under the cross projects' per-test timeout,
+ * so a wait that never ends fails naming what it waited on. A wait that must
+ * outlast a server deadline (a peer request's) sets its own.
+ */
+export const WS_CROSS_PROCESS_TIMEOUT_MS = 5000;
 
 /**
  * The receive-side state both `WsClient` impls share: the inbound log and

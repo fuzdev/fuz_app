@@ -80,7 +80,8 @@ import {
 	is_notification,
 	is_notification_with,
 	is_response_for,
-	type WsClient
+	type WsClient,
+	WS_CROSS_PROCESS_TIMEOUT_MS
 } from '../transports/ws_client.ts';
 import { ROLE_ADMIN, type RoleRegistry } from '../../auth/role_schema.ts';
 import {
@@ -221,7 +222,10 @@ export const describe_role_grant_offer_notification_ws_tests = (
 	 * the handshake alone doesn't say it is one.
 	 */
 	const open_ws = (account: WsSessionAccount): Promise<WsClient> =>
-		open_session_ws(options, account, { admitted: true });
+		open_session_ws(options, account, {
+			admitted: true,
+			default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+		});
 
 	/**
 	 * A third account's admitted socket — party to nothing a case drives. It
@@ -260,7 +264,11 @@ export const describe_role_grant_offer_notification_ws_tests = (
 	 * completes in the drain's first poll.
 	 */
 	const assert_bystander_heard_nothing = async (bystander_ws: WsClient): Promise<void> => {
-		await bystander_ws.request('heartbeat', {}, { id: BYSTANDER_BARRIER_ID, timeout_ms: 5000 });
+		await bystander_ws.request(
+			'heartbeat',
+			{},
+			{ id: BYSTANDER_BARRIER_ID, timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS }
+		);
 		const strays = bystander_ws.messages.filter(
 			(msg) =>
 				!is_response_for(WS_ADMISSION_PROBE_ID)(msg) && !is_response_for(BYSTANDER_BARRIER_ID)(msg)
@@ -281,7 +289,11 @@ export const describe_role_grant_offer_notification_ws_tests = (
 		target_ws: WsClient,
 		expected: ReadonlyArray<string>
 	): Promise<void> => {
-		await target_ws.request('heartbeat', {}, { id: TARGET_BARRIER_ID, timeout_ms: 5000 });
+		await target_ws.request(
+			'heartbeat',
+			{},
+			{ id: TARGET_BARRIER_ID, timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS }
+		);
 		assert.deepStrictEqual(
 			to_heard_frames(target_ws),
 			expected,
@@ -302,7 +314,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 				ROLE_GRANT_OFFER_SUPERSEDE_NOTIFICATION_METHOD,
 				(p) => p.offer.id === offer_id
 			),
-			5000
+			WS_CROSS_PROCESS_TIMEOUT_MS
 		);
 		const params = parse_or_throw(RoleGrantOfferSupersedeParams, frame.params);
 		assert.strictEqual(params.offer.id, offer_id);
@@ -370,7 +382,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 								ROLE_GRANT_OFFER_RECEIVED_NOTIFICATION_METHOD,
 								(p) => p.offer.to_account_id === recipient.account.id
 							),
-							5000
+							WS_CROSS_PROCESS_TIMEOUT_MS
 						);
 
 						// Params strict-parse against the canonical wire schema — guards
@@ -417,7 +429,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 								ROLE_GRANT_OFFER_ACCEPTED_NOTIFICATION_METHOD,
 								(p) => p.offer.id === offer.id
 							),
-							5000
+							WS_CROSS_PROCESS_TIMEOUT_MS
 						);
 						const params = parse_or_throw(RoleGrantOfferAcceptedParams, frame.params);
 						assert.strictEqual(params.offer.id, offer.id);
@@ -460,7 +472,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 								ROLE_GRANT_OFFER_DECLINED_NOTIFICATION_METHOD,
 								(p) => p.offer.id === offer.id
 							),
-							5000
+							WS_CROSS_PROCESS_TIMEOUT_MS
 						);
 						const params = parse_or_throw(RoleGrantOfferDeclinedParams, frame.params);
 						assert.strictEqual(params.offer.id, offer.id);
@@ -505,7 +517,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 								ROLE_GRANT_OFFER_RETRACTED_NOTIFICATION_METHOD,
 								(p) => p.offer.id === offer.id
 							),
-							5000
+							WS_CROSS_PROCESS_TIMEOUT_MS
 						);
 						const params = parse_or_throw(RoleGrantOfferRetractedParams, frame.params);
 						assert.strictEqual(params.offer.id, offer.id);
@@ -571,7 +583,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 							// the socket lost the role its endpoint requires; the revoke
 							// notification may land just ahead of the close or not at all,
 							// and is held to the same shape when it does
-							const closed = await revokee_ws.wait_for_close(5000);
+							const closed = await revokee_ws.wait_for_close(WS_CROSS_PROCESS_TIMEOUT_MS);
 							assert.ok(closed, 'the gated socket did not close after the revoke');
 							assert.strictEqual(revokee_ws.close_code, WS_CLOSE_PERMISSION_REVOKED);
 							assert.strictEqual(revokee_ws.close_reason, WS_CLOSE_PERMISSION_REVOKED_REASON);
@@ -588,7 +600,9 @@ export const describe_role_grant_offer_notification_ws_tests = (
 							return;
 						}
 
-						assert_flat_revoke(await revokee_ws.wait_for(is_revoke_frame, 5000));
+						assert_flat_revoke(
+							await revokee_ws.wait_for(is_revoke_frame, WS_CROSS_PROCESS_TIMEOUT_MS)
+						);
 						await assert_target_heard_exactly(revokee_ws, [ROLE_GRANT_REVOKED_NOTIFICATION_METHOD]);
 						await assert_bystander_heard_nothing(bystander_ws);
 					} finally {
@@ -635,7 +649,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 								ROLE_GRANT_REVOKED_NOTIFICATION_METHOD,
 								(p) => p.role_grant_id === role_grant_id
 							),
-							5000
+							WS_CROSS_PROCESS_TIMEOUT_MS
 						);
 						const params = parse_or_throw(RoleGrantRevokedParams, frame.params);
 						assert.strictEqual(params.role, scoped_role);
@@ -692,7 +706,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 								ROLE_GRANT_OFFER_SUPERSEDE_NOTIFICATION_METHOD,
 								(p) => p.offer.id === keeper_offer.id
 							),
-							5000
+							WS_CROSS_PROCESS_TIMEOUT_MS
 						);
 						const params = parse_or_throw(RoleGrantOfferSupersedeParams, frame.params);
 						assert.strictEqual(params.offer.id, keeper_offer.id);
@@ -777,7 +791,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 					if (revoke_closes_the_socket) {
 						// the gated socket closes with the revoke, hearing at most the
 						// start of what it would have heard, in order
-						const closed = await revokee_ws.wait_for_close(5000);
+						const closed = await revokee_ws.wait_for_close(WS_CROSS_PROCESS_TIMEOUT_MS);
 						assert.ok(closed, 'the gated socket did not close after the revoke');
 						assert.strictEqual(revokee_ws.close_code, WS_CLOSE_PERMISSION_REVOKED);
 						const heard = to_heard_frames(revokee_ws);
@@ -843,7 +857,7 @@ export const describe_role_grant_offer_notification_ws_tests = (
 					assert.strictEqual(params.cause_id, cause_id);
 					await assert_target_heard_exactly(ws, [ROLE_GRANT_OFFER_SUPERSEDE_NOTIFICATION_METHOD]);
 				}
-				const closed = await removed_ws.wait_for_close(5000);
+				const closed = await removed_ws.wait_for_close(WS_CROSS_PROCESS_TIMEOUT_MS);
 				assert.ok(closed, "the removed account's socket did not close");
 				// binds only on a spine that delivers a frame queued ahead of the close;
 				// one whose close drops it passes either way, so the spine's own fan-out

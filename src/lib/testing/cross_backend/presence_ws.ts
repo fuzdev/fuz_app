@@ -97,7 +97,8 @@ import {
 	type JsonrpcErrorResponseFrame,
 	type JsonrpcNotificationFrame,
 	type WsClient,
-	type WsClientRequestParams
+	type WsClientRequestParams,
+	WS_CROSS_PROCESS_TIMEOUT_MS
 } from '../transports/ws_client.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
@@ -105,9 +106,6 @@ import type { TestAccount } from '../test_app.ts';
 import { SPINE_RPC_PATH, TESTING_PRESENCE_PUBLISHED_METHOD } from './spine_surface_constants.ts';
 import { SocketTab } from './socket_tab.ts';
 import { open_session_ws, type WsEndpointTarget, type WsSessionAccount } from './ws_endpoint.ts';
-
-/** Bound on every wait a broken case could otherwise turn into a hang. */
-const WAIT_MS = 5000;
 
 /** Configuration for `describe_presence_ws_cross_tests`. */
 export interface PresenceWsCrossTestOptions extends WsEndpointTarget {
@@ -168,7 +166,10 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 		`${prefix}${++next_set}-${Math.random().toString(36).slice(2, 10)}`;
 
 	const open = (account: WsSessionAccount): Promise<WsClient> =>
-		open_session_ws(options, account, { admitted: true, default_timeout_ms: WAIT_MS });
+		open_session_ws(options, account, {
+			admitted: true,
+			default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+		});
 
 	/** A request's result, failing on an error. */
 	const call = <R = unknown>(
@@ -176,7 +177,10 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 		method: string,
 		params: WsClientRequestParams
 	): Promise<R> =>
-		ws.request<R>(method, params, { id: `presence_${++next_id}`, timeout_ms: WAIT_MS });
+		ws.request<R>(method, params, {
+			id: `presence_${++next_id}`,
+			timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
+		});
 
 	/** A verb's params, with `acting` when the caller's account holds several actors. */
 	const params_of = (set_ids: Array<string>, acting?: string): Record<string, unknown> =>
@@ -226,7 +230,7 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 		await ws.send({ jsonrpc: '2.0', id, method, params });
 		const frame = await ws.wait_for<Partial<JsonrpcErrorResponseFrame>>(
 			is_response_for(id),
-			WAIT_MS
+			WS_CROSS_PROCESS_TIMEOUT_MS
 		);
 		if (!frame.error) assert.fail(`${method}: expected a refusal, got ${JSON.stringify(frame)}`);
 		return frame.error as PresenceRefusal;
@@ -253,7 +257,7 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 		(
 			await ws.wait_for(
 				is_notification_with<P>(method, (p) => p.set_id === set_id && match(p)),
-				WAIT_MS
+				WS_CROSS_PROCESS_TIMEOUT_MS
 			)
 		).params;
 
@@ -319,7 +323,7 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 			cookies: [],
 			origin: null,
 			headers: { Authorization: `Bearer ${account.api_token}` },
-			default_timeout_ms: WAIT_MS
+			default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
 		});
 
 	/** A request sent now, its answer frame awaited later, whatever it holds. */
@@ -330,7 +334,7 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 	): Promise<{ result?: unknown; error?: PresenceRefusal }> => {
 		const id = `presence_${++next_id}`;
 		await ws.send({ jsonrpc: '2.0', id, method, params });
-		return ws.wait_for(is_response_for(id), WAIT_MS);
+		return ws.wait_for(is_response_for(id), WS_CROSS_PROCESS_TIMEOUT_MS);
 	};
 
 	let next_gate = 0;
@@ -873,7 +877,7 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 						method: 'presence_hold',
 						params: { set_ids: [set_id] }
 					});
-					await ws.wait_for(is_response_for(id), WAIT_MS);
+					await ws.wait_for(is_response_for(id), WS_CROSS_PROCESS_TIMEOUT_MS);
 					const joined_at = ws.messages.findIndex(
 						is_notification_with<{ set_id: string }>('presence_joined', (p) => p.set_id === set_id)
 					);
@@ -1063,7 +1067,7 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 				const keeper = await open_session_ws(
 					{ ...options, ws_path: `${options.ws_path}?acting=${encodeURIComponent(first_id)}` },
 					fixture,
-					{ admitted: true, default_timeout_ms: WAIT_MS }
+					{ admitted: true, default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS }
 				);
 				const watcher = await open(await fixture.create_account());
 				const clients = [keeper, watcher];
@@ -1369,7 +1373,7 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 				receive: (method, params) => client.receive(method, params),
 				sync_connection: () => client.sync_connection()
 			},
-			{ wait_ms: WAIT_MS, id_prefix: 'presence_client' }
+			{ wait_ms: WS_CROSS_PROCESS_TIMEOUT_MS, id_prefix: 'presence_client' }
 		);
 		const client = new PresenceClient(create_presence_rpc(tab));
 		return { tab, client };
