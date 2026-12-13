@@ -36,6 +36,7 @@ import {
 	query_revoke_api_token_for_account
 } from '../../auth/api_token_queries.ts';
 import { token_scope_full } from '../../auth/token_scope.ts';
+import { ROLE_ADMIN, ROLE_KEEPER } from '../../auth/role_schema.ts';
 import { create_test_extra_actor } from '../db_entities.ts';
 import {
 	create_test_account_with_credentials,
@@ -375,7 +376,8 @@ export interface DefaultInProcessSuiteOptions {
 	 * accounts from `fixture.extra_accounts[username]` regardless of
 	 * transport. `NON_ADMIN_KEEPER_ACCOUNT` is always seeded beside these,
 	 * for the admin suite's keeper ≠ admin probe; an entry with its username
-	 * replaces it.
+	 * replaces it, and must hold `ROLE_KEEPER` without `ROLE_ADMIN` (else
+	 * `default_in_process_suite_options` throws).
 	 */
 	extra_accounts?: ReadonlyArray<ExtraAccountSpec>;
 	/**
@@ -435,13 +437,26 @@ export interface DefaultInProcessSuiteOptions {
 /**
  * The consumer's `extra_accounts` plus `NON_ADMIN_KEEPER_ACCOUNT`, unless
  * one of them already takes its username.
+ *
+ * @throws Error when the entry taking its username lacks `ROLE_KEEPER` or
+ *   carries `ROLE_ADMIN` — the keeper ≠ admin probe reading it would pass for
+ *   the wrong reason, or fail without naming why
  */
 const with_non_admin_keeper = (
 	extra_accounts: ReadonlyArray<ExtraAccountSpec> = []
-): ReadonlyArray<ExtraAccountSpec> =>
-	extra_accounts.some((spec) => spec.username === NON_ADMIN_KEEPER_ACCOUNT.username)
-		? extra_accounts
-		: [...extra_accounts, NON_ADMIN_KEEPER_ACCOUNT];
+): ReadonlyArray<ExtraAccountSpec> => {
+	const { username } = NON_ADMIN_KEEPER_ACCOUNT;
+	const own = extra_accounts.find((spec) => spec.username === username);
+	if (!own) return [...extra_accounts, NON_ADMIN_KEEPER_ACCOUNT];
+	if (!own.roles.includes(ROLE_KEEPER) || own.roles.includes(ROLE_ADMIN)) {
+		throw new Error(
+			`extra_accounts entry '${username}' replaces NON_ADMIN_KEEPER_ACCOUNT, which the admin ` +
+				`suite's keeper ≠ admin probe reads, so it must hold ROLE_KEEPER without ROLE_ADMIN ` +
+				`(roles: ${JSON.stringify(own.roles)}) — fix its roles or pick another username`
+		);
+	}
+	return extra_accounts;
+};
 
 /**
  * Build the full in-process suite bundle in a single helper invocation.
