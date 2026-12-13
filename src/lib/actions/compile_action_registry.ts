@@ -31,6 +31,11 @@
  * - **Rate-limit / account axis** — `rate_limit: 'account' | 'both'`
  *   requires `auth.account === 'required'`; without an account on the
  *   request there is no key for the per-account bucket.
+ * - **Identity-optional is read-only** — `auth.account === 'optional' &&
+ *   auth.actor === 'optional'` (an actor resolved when a credential is
+ *   present, none required) refuses `side_effects: true`: an anonymous
+ *   caller would reach the write. A deliberate anonymous write resolves no
+ *   actor (`auth.actor: 'none'`); otherwise require the account.
  * - **JSON-RPC §4.2 wire validity** — `request_response` specs whose
  *   handler will reach the dispatch map must not use a null schema
  *   (`literal(null)`) for input (the wire format forbids `"params": null`;
@@ -74,7 +79,7 @@ export interface ActionRegistryCompileResult {
  *
  * @param actions - polymorphic action array; HTTP RPC passes `RpcAction[]` (narrower), WebSocket passes `Action[]` (kind-polymorphic — handler-less notification specs are accepted)
  * @param ctx_label - per-spec error-message prefix, e.g. `'RPC action'` or `'WS action'`. Combined with the spec method as `${ctx_label} "${method}"`.
- * @throws Error on a schema slot holding a value that is no schema, a cross-axis invariant or biconditional violation, rate-limit/account-axis mismatch, JSON-RPC null-input or void-output, or duplicate method.
+ * @throws Error on a schema slot holding a value that is no schema, a cross-axis invariant or biconditional violation, rate-limit/account-axis mismatch, an identity-optional spec with side effects, JSON-RPC null-input or void-output, or duplicate method.
  */
 export const compile_action_registry = (
 	actions: ReadonlyArray<Action>,
@@ -111,6 +116,11 @@ export const compile_action_registry = (
 					`${ctx} declares rate_limit: '${
 						spec.rate_limit
 					}' but auth.account !== 'required' — no account guaranteed for account-keyed limiting. Use 'ip' or set auth.account: 'required'.`
+				);
+			}
+			if (spec.side_effects && spec.auth.account === 'optional' && spec.auth.actor === 'optional') {
+				throw new Error(
+					`${ctx} pairs an identity-optional auth (auth.account: 'optional', auth.actor: 'optional') with side_effects: true — an identity-optional spec must be read-only, or an anonymous caller would reach the write. Require the account, or resolve no actor (auth.actor: 'none') for a deliberate anonymous write.`
 				);
 			}
 		}

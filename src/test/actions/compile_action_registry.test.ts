@@ -2,7 +2,9 @@
  * `compile_action_registry` refuses an `ActionSpec` whose `input` or `output`
  * holds a value that is not a schema at registration, naming the action and the
  * slot — on every spec, a handler-less or notification spec included — and
- * admits a `@fuzdev/fuz_schema` schema in each.
+ * admits a `@fuzdev/fuz_schema` schema in each; and refuses an identity-optional
+ * auth (`account: 'optional', actor: 'optional'`) with side effects, while
+ * admitting that auth read-only and the anonymous write that resolves no actor.
  *
  * @module
  */
@@ -11,6 +13,7 @@ import { describe, assert, test } from 'vitest';
 import { literal, object, string } from '@fuzdev/fuz_schema/schema.ts';
 
 import { compile_action_registry } from '#lib/actions/compile_action_registry.ts';
+import { ActingActor } from '#lib/primitive_schemas.ts';
 import type { Action } from '#lib/actions/action_types.ts';
 
 const base_spec = {
@@ -79,5 +82,42 @@ describe('compile_action_registry refuses a value that is not a schema', () => {
 describe('compile_action_registry admits', () => {
 	test('fuz_schema schemas', () => {
 		compile({});
+	});
+});
+
+describe('compile_action_registry and identity-optional auth', () => {
+	const identity_optional = {
+		auth: { account: 'optional', actor: 'optional' },
+		input: object({ name: string, acting: ActingActor })
+	};
+
+	test('refuses it with side effects', () => {
+		assert.throws(
+			() => compile({ ...identity_optional, side_effects: true }),
+			/^RPC action "take_thing" pairs an identity-optional auth .* must be read-only, or an anonymous caller would reach the write/
+		);
+	});
+
+	test('refuses it with side effects on a handler-less spec', () => {
+		assert.throws(
+			() => compile({ ...identity_optional, side_effects: true }, false),
+			/must be read-only/
+		);
+	});
+
+	test('admits it read-only', () => {
+		compile({ ...identity_optional, side_effects: false });
+	});
+
+	test('admits the anonymous write that resolves no actor', () => {
+		compile({ auth: { account: 'optional', actor: 'none' }, side_effects: true });
+	});
+
+	test('admits a write that requires the account', () => {
+		compile({
+			...identity_optional,
+			auth: { account: 'required', actor: 'optional' },
+			side_effects: true
+		});
 	});
 });

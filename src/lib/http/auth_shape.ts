@@ -31,6 +31,11 @@
  * are plain objects that no registration path parses, so both checks live in
  * code rather than on a schema.
  *
+ * An identity-optional shape (`account === 'optional' && actor === 'optional'`)
+ * is read-only, which needs what the spec does, so its owners check it:
+ * `compile_action_registry` refuses it with `side_effects: true`, and
+ * `apply_route_specs` on any method but `GET`.
+ *
  * @module
  */
 
