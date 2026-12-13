@@ -131,11 +131,10 @@ const DUAL_SPAWN_PROJECTS: ReadonlyArray<DualSpawnProject> = [
 	// action-manifest parity (live RPC method set + auth), and the differential
 	// (every conformance case sent to both, the answers compared), and the
 	// transcript differential (the imperative suites run on each, every
-	// request and answer diffed). The copy check of the twin conformance
-	// tables rides here too: it reads the Rust checkout the stub was built from.
-	// So do the lock pins, which need both spines on PostgreSQL, and the
-	// invariant twin, which reads each spine's database directly — so the
-	// project runs only on PostgreSQL (`POSTGRES_ONLY_PROJECTS`).
+	// request and answer diffed). The lock pins ride here too, needing both
+	// spines on PostgreSQL, and so does the invariant twin, which reads each
+	// spine's database directly — so the project runs only on PostgreSQL
+	// (`POSTGRES_ONLY_PROJECTS`).
 	{
 		name: 'cross_backend_parity',
 		global_setup: './src/test/cross_backend/global_setup_schema_parity.ts',
@@ -144,7 +143,6 @@ const DUAL_SPAWN_PROJECTS: ReadonlyArray<DualSpawnProject> = [
 			'src/test/cross_backend/bootstrap_db_state.cross.test.ts',
 			'src/test/cross_backend/action_manifest_parity.cross.test.ts',
 			'src/test/cross_backend/differential.cross.test.ts',
-			'src/test/cross_backend/conformance_table_copies.cross.test.ts',
 			'src/test/cross_backend/transcript_differential.cross.test.ts',
 			'src/test/cross_backend/lock_pins.cross.test.ts',
 			'src/test/cross_backend/db_invariants_twin.cross.test.ts'
@@ -219,13 +217,21 @@ const NODE_ONLY_CROSS_TESTS = ['src/test/cross_backend/builtin_roles.cross.test.
  */
 const TS_ONLY_CROSS_TESTS = ['src/test/cross_backend/shutdown_in_flight.cross.test.ts'];
 
+/**
+ * Single-backend files that run under `cross_backend_rust_spine_stub` alone:
+ * they read the Rust checkout the stub was built from, not a backend, so they
+ * run there on any database engine.
+ */
+const STUB_ONLY_CROSS_TESTS = ['src/test/cross_backend/conformance_table_copies.cross.test.ts'];
+
 const single_backend_project = (
 	name: CrossProjectName,
 	global_setup: string,
 	{
 		with_node_only = false,
-		with_ts_only = false
-	}: { with_node_only?: boolean; with_ts_only?: boolean } = {}
+		with_ts_only = false,
+		with_stub_only = false
+	}: { with_node_only?: boolean; with_ts_only?: boolean; with_stub_only?: boolean } = {}
 ): CrossBackendProjectOptions => ({
 	name,
 	global_setup,
@@ -233,7 +239,8 @@ const single_backend_project = (
 	exclude: [
 		...DUAL_SPAWN_TESTS,
 		...(with_node_only ? [] : NODE_ONLY_CROSS_TESTS),
-		...(with_ts_only ? [] : TS_ONLY_CROSS_TESTS)
+		...(with_ts_only ? [] : TS_ONLY_CROSS_TESTS),
+		...(with_stub_only ? [] : STUB_ONLY_CROSS_TESTS)
 	]
 });
 
@@ -241,7 +248,8 @@ const single_backend_project = (
 export const CROSS_BACKEND_PROJECTS: ReadonlyArray<CrossBackendProjectOptions> = [
 	single_backend_project(
 		'cross_backend_rust_spine_stub',
-		'./src/test/cross_backend/global_setup.ts'
+		'./src/test/cross_backend/global_setup.ts',
+		{ with_stub_only: true }
 	),
 	single_backend_project(
 		'cross_backend_ts_node',

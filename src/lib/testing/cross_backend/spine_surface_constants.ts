@@ -122,7 +122,7 @@ export type ConsumerTestingBackdoorMethod = (typeof consumer_testing_backdoor_me
  * binary mounts beside (`_testing_mint_session`, `_testing_put_fact`, …).
  *
  * Twin of the Rust `fuz_testing::TESTING_STANDARD_BACKDOOR_METHODS`, in its
- * order; the parity project's `conformance_table_copies.cross.test.ts` reads
+ * order; `conformance_table_copies.cross.test.ts` reads
  * it out of the Rust source and holds the two equal.
  */
 export const RUST_STANDARD_TESTING_BACKDOOR_METHODS: ReadonlyArray<ConsumerTestingBackdoorMethod> =

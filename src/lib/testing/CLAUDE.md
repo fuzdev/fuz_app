@@ -1310,7 +1310,9 @@ have files of their own.
   grants, as a production bootstrap does (in-process,
   `DEFAULT_TEST_KEEPER_ROLES`); keeper reach is not admin reach. To probe the
   split, seed `extra_accounts: [{username, roles: [ROLE_KEEPER]}]`
-  (`ROLE_KEEPER` is bootstrap-only).
+  (`ROLE_KEEPER` is bootstrap-only). `default_in_process_suite_options`
+  seeds one unless an entry takes its username, `NON_ADMIN_KEEPER_ACCOUNT` (`setup.ts`), which the admin
+  suite's keeper ≠ admin probe reads.
 
 - `testing/cross_backend/capabilities.ts` — `BackendCapabilities`, `GatingCapability` (every boolean flag but the answer-picking `AnswerCapability`s), `requires(capabilities, flags, residue?)` → `CapabilityGate`, `test_if(cond, name, fn)` (a skipped case registered through `test_skip_gated`, tagged with the flags a gate lacks, so `check_declared_skips` holds it to a declaration), `in_process_capabilities`. A new gated case passes `requires(capabilities, [...flags])`, an option-derived part as its residue; a plain boolean is for an option-derived predicate alone. A flag exists only if a suite reads it. `MountFlag`s and `testing_backdoors` have no family default (`FamilyDefaultCapabilities` omits them, and `capabilities` is required on `make_default_{ts,rust}_backend_config`), so a config leaving one out fails typecheck by name, and `capability_mounts` probes each mount a request observes, so a `false` beside a mounted surface fails too. The reference policies (`REFERENCE_POLICY_CAPABILITIES`: `cell_gated_create`, `rooms`, `presence`) are the spine's: a consumer states `ConsumerCapabilities`, which has none of them and takes its `testing_backdoors` from `CONSUMER_TESTING_BACKDOOR_METHODS`; the builders set each `false` (`to_consumer_backend_capabilities`), the reference presets each `true` with the reference-spine backdoors (`to_reference_spine_capabilities`), and their skips need no declaration (`REFERENCE_POLICY_SKIP_REASONS`) — declaring one throws. Each field's TSDoc carries its meaning and what it gates; the table is the map.
 
@@ -1420,7 +1422,7 @@ here never reaches it.
   called on its own — the daemon token from the handle, and each suite's
   `setup_test` from `default_cross_process_setup` over the `setup` options
   plus the seeding the suite needs (concatenated): a keeper-only
-  `non_admin_keeper` for `standard_auth`'s keeper ≠ admin probe, the
+  `NON_ADMIN_KEEPER_ACCOUNT` for `standard_auth`'s keeper ≠ admin probe, the
   multi-actor keepers of `fact_serving` and `transport_composition`, the
   offer grantor of `role_grant_offer_enumeration`, the `cell_editor` holder of
   `cell_grant_role`. Suites are registered without a wrapping `describe`, so
@@ -1858,7 +1860,7 @@ What the suites share:
   refuses: no header line, or past its line and line-count caps). A line is bytes, one per character, and live values are
   `{placeholders}` each leg fills from its own keyring and credentials
   (`build_credential_conformance_placeholders`). No generator: edit the JSON
-  by hand and copy the file over the other copy — the parity project fails
+  by hand and copy the file over the other copy — the Rust stub project's `conformance_table_copies` fails
   unless the two are byte-identical. Keep it pure ASCII and tab-indented: a
   byte above `0x7E` or a control character is written as an escape
   (`\u00a0`, `\t`), since a raw U+00A0 or U+0085 is invisible in a diff:
@@ -1867,8 +1869,8 @@ What the suites share:
   `assert_credential_conformance(...)`. Its legs: the TS unit leg
   through the action's input schema and `run_testing_credential_read`, the Rust unit leg in `fuz_testing`
   over a byte-identical copy it embeds, `_testing_credential_read` over the
-  wire, and the raw-socket suite — and fuz_app's parity project holds the two
-  copies byte-equal. `cross_backend/origin_conformance.json` is the
+  wire, and the raw-socket suite — and `conformance_table_copies.cross.test.ts`,
+  in the Rust stub project, holds the two copies byte-equal. `cross_backend/origin_conformance.json` is the
   statement of the origin allowlist grammar and matcher (parse, host, and match
   rows; edited by hand, never generated): `load_origin_conformance()`,
   `to_origin_conformance_checks(table)`, `assert_origin_conformance(...)`, run

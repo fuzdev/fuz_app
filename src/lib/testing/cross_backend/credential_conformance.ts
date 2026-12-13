@@ -31,8 +31,8 @@ import '../assert_dev_env.ts';
  * - the TS unit test, through the action's input schema and
  *   `run_testing_credential_read`;
  * - the Rust unit test in `fuz_testing`, over a byte-identical copy of the
- *   file (fuz_app's cross-backend parity project holds the two copies
- *   byte-equal);
+ *   file (`conformance_table_copies.cross.test.ts`, in the Rust stub cross
+ *   project, holds the two copies byte-equal);
  * - `describe_credential_conformance_cross_tests` here, sending every row to
  *   a backend's `_testing_credential_read` action;
  * - `credential_conformance_wire.ts`, sending each row's lines as a real
