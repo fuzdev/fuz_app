@@ -1,5 +1,62 @@
 # @fuzdev/fuz_app
 
+## 0.204.0
+
+### Minor Changes
+
+- break: `AuthState`'s state is read-only from outside, so the send order `recheck_session` rests on can't be broken by an assignment ([835a4ba](https://github.com/fuzdev/fuz_app/commit/835a4ba))
+  
+  - breaking: `verifying`, `verified`, `verify_error`, `account`, `actor`, `role_grants`, `needs_bootstrap`, and `session_checked` are getters over private state, with the same reactivity, and `account`, `actor`, `role_grants`, and `active_role_grants` are typed `Readonly` (`Readonly<SessionAccount>`, `Readonly<ActorSummaryJson>`, `ReadonlyArray<Readonly<RoleGrantSummaryJson>>`) — read-only at the type level, not frozen at runtime. The methods (`check_session`, `recheck_session`, `login`, `bootstrap`, `signup`, `logout`, `clear_verify_error`) are their only writers, for a subclass too. Code that assigned one, or wrote through one, calls the method that writes it, and a function taking the grant list takes a `ReadonlyArray`; a test seeds the state through a mocked status answer to `check_session` (a 200 body to sign in with grants, a 401 with `bootstrap_available` for `needs_bootstrap`), and through a refused `login` for `verify_error`
+  - `clear_verify_error()` clears `verify_error`, what `LoginForm`, `BootstrapForm`, and `SignupForm` call on input in place of assigning it; a consumer's own auth form does the same
+- break: `generate_daemon_token` moves from `auth/daemon_token.ts` to `testing/daemon_token_file.ts`, beside the rest of the test-only daemon-token producer; import it from `@fuzdev/fuz_app/testing/daemon_token_file.ts` ([190e52d](https://github.com/fuzdev/fuz_app/commit/190e52d))
+- break: remove the unused `TerminalDeps` and two error constants nothing returns ([d778b93](https://github.com/fuzdev/fuz_app/commit/d778b93))
+  
+  - breaking: `TerminalDeps` (`stdout_write`, `stdin_read`) is removed from `runtime/deps.ts` and from `RuntimeDeps`, with its Node implementation and the mock's `stdout_writes`, `stdin_buffer`, and `set_mock_stdin`. A consumer that needs terminal I/O takes it as its own deps
+  - breaking: `ERROR_KEEPER_ACCOUNT_NOT_FOUND` and `ERROR_INVALID_EVENT_TYPE` are removed from `http/error_schemas.ts`; no route or action answered with either
+- break: `AuthState.recheck_session(signal?)` replaces `probe_session`, applying a definitive answer in the request that reads it, so a tab no longer runs as the old account for the round-trip of a second `check_session` ([2c86ed1](https://github.com/fuzdev/fuz_app/commit/2c86ed1))
+  
+  - breaking: `AuthState.probe_session(expected_account_id?, signal?)` is removed. `recheck_session(signal?)` reads `ACCOUNT_STATUS_PATH` once as the tab's own account and answers a `SessionRecheck`: `invalid` (a 401) signs the tab out as `check_session` does — `verified` false, the identity cleared, `needs_bootstrap` from the body; `changed` (another account's live session) sets `account`, `actor`, and `role_grants` to it in one step, `verified` staying true; `valid` refreshes the account, its actor, and its role grants, and `unknown` changes nothing (any other status, a failed or aborted request, a body naming no account). With no account signed in it answers `unknown` without a request. An answer overtaken by a read sent after it, or by a logout, login, bootstrap, or signup, applies nothing: `valid` when the newest write was a read that re-verified the same account, else `unknown` — so a recheck overtaken by a login whose own check hasn't landed reads `unknown`. `check_session` drops an answer overtaken by a newer read, a login, bootstrap, or signup, or a logout, and a 200 whose body isn't a JSON object now settles unverified
+  - breaking: a successful `login`, `bootstrap`, or `signup` clears `account`, `actor`, and `role_grants` until its own check lands, so the tab never shows the previous identity's account or grants against the new cookie — the gap a sign-in from signed out already had, now also when signing in over another identity
+  - breaking: `SessionProbe` is renamed `SessionRecheck`
+  - breaking: `create_session_recheck`'s `probe` option is `recheck`, typically `(signal) => auth.recheck_session(signal)`, and `on_invalid` is removed: an `invalid` or `changed` answer has already moved the state when the recheck resolves. `on_valid` and `timeout_ms` stay; a recheck past `timeout_ms` is aborted, so its answer landing late applies nothing
+  - migration: drop the `probe_session(id, signal)` call and its follow-up `check_session()` for `recheck_session(signal)`, which applies the answer itself, then read `verified` and `account` for whoever it left signed in — after every answer, since one discarded because a newer read, a login, bootstrap, or signup, or a logout overtook it reads `unknown` (the state now names someone else or no one) or `valid` (a newer read re-verified the same account). A `create_session_recheck` caller renames `probe` to `recheck` and drops `on_invalid`, following the state instead; `SessionProbe` becomes `SessionRecheck`
+
+### Patch Changes
+
+- fix: the `actor_lookup` action's surface `description` says what it labels, without a planning note ([a40fcc1](https://github.com/fuzdev/fuz_app/commit/a40fcc1))
+- test: the cell relations parity suite's visibility cases drop an internal tracking id from their names; a consumer listing them (a skip list, an expected-skip declaration) updates to the new names: ([91d0549](https://github.com/fuzdev/fuz_app/commit/91d0549))
+  
+  - `relation reads filter non-viewable targets: anon sees only public children`
+  - `relation reads filter non-viewable targets: viewer-grant sees only independently-viewable children`
+  - `clone: shallow drops edges to non-viewable children (no count leak)`
+  - `clone: deep silently skips non-viewable children (no count leak)`
+- test: the fact-serving suite holds a masked 404 to no content type as well as no body, so a backend answering one with `Content-Type` fails it ([3b1f1be](https://github.com/fuzdev/fuz_app/commit/3b1f1be))
+- fix: `compile_action_registry` refuses an action spec pairing identity-optional auth (`account: 'optional', actor: 'optional'`) with `side_effects: true`, which let an anonymous caller reach the write; require the account, or resolve no actor (`actor: 'none'`) for a deliberate anonymous write ([6e2699d](https://github.com/fuzdev/fuz_app/commit/6e2699d))
+- fix: `apply_route_specs` refuses a non-`GET` route with identity-optional auth (`account: 'optional', actor: 'optional'`), which let an anonymous caller reach the write; require the account, or resolve no actor (`actor: 'none'`) for a deliberate anonymous write ([388e1c0](https://github.com/fuzdev/fuz_app/commit/388e1c0))
+- test: `default_in_process_suite_options` seeds a keeper-only account by default, so the admin suite's keeper ≠ admin probe runs in-process instead of skipping ([8026d61](https://github.com/fuzdev/fuz_app/commit/8026d61))
+  
+  - `NON_ADMIN_KEEPER_ACCOUNT` (`testing/cross_backend/setup.ts`) is the `ExtraAccountSpec` the probe reads; it joins the consumer's `extra_accounts`, and an entry with its username (`non_admin_keeper`) replaces it — that entry must hold `ROLE_KEEPER` without `ROLE_ADMIN`, or `default_in_process_suite_options` throws
+  - every in-process suite's database now holds one more account, `non_admin_keeper`, so a consumer's own test that counts accounts or lists usernames over the bundle's `setup_test` sees it
+- fix: `PresenceClient` sizes each watch and hold batch to the room left under the connection's bound, so a page wanting more sets than the bound watches and holds the earliest-made ones up to it, and the rest are denied with the limit's refusal (`presence_watch_limit`, `presence_hold_limit` in `watch_error` and `hold_error`) without a request; before, the batch past the bound was refused whole, leaving only the sets sent ahead of it ([c6a0d42](https://github.com/fuzdev/fuz_app/commit/c6a0d42))
+  
+  - `PresenceClientOptions.max_watches_per_connection` and `max_holds_per_connection` tell the client the server's bounds, `DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION` and `DEFAULT_PRESENCE_MAX_HOLDS_PER_CONNECTION` by default; a consumer whose server sets other bounds passes them
+  - the `presence_ws` cross suite holds a `PresenceClient` wanting more sets than the bounds to no refused batch on either spine
+- fix: `role_grant_revoke` of a tombstoned admin's global `admin` grant reads whether the revokee is an active admin under its account row, so a revoke across the account's undelete can no longer remove the last admin; the guard's count runs first and again under the row; a revoke racing an undelete and another guard can deadlock, one side answering 503 ([f59d12b](https://github.com/fuzdev/fuz_app/commit/f59d12b))
+- fix: a `require_single_link` refusal names the link count it read (`secure file link count is 0: …`), not "0 hard links" for an entry unlinked between the open and the stat ([e9e0b11](https://github.com/fuzdev/fuz_app/commit/e9e0b11))
+- test: one `Set-Cookie` reader for the testing helpers, read as RFC 6265 §5.2 has a user agent read it ([edfc2ac](https://github.com/fuzdev/fuz_app/commit/edfc2ac))
+  
+  - `testing/set_cookie.ts`: `parse_set_cookie_line`, `set_cookie_attribute`, and `set_cookie_max_age` (the last valid `Max-Age`). The fetch transport's jar, `find_session_cookie_mints`, the cookie-attribute suite, and the request-target conformance's session-clear check read through it, so a line with two `Max-Age`s, a spaced `Max-Age = 5`, or a non-integer `Max-Age=1e3` is read as RFC 6265 applies it: the jar keeps `Max-Age=0; Max-Age=60`, the refusal floor counts `name=; Max-Age=0; Max-Age=5` as a mint and no longer counts `name=; Max-Age=5; Max-Age=0`, the login cookie's `Max-Age` must be digits, and a session clear is one whose last valid `Max-Age` is 0
+- test: the SSE suite's audit data-frame case reads until the `session_revoke_all` frame naming its own target, skipping any other frame, so an unrelated earlier row can neither fail it nor stand in for its row, and checks the stream stays open after it ([698a318](https://github.com/fuzdev/fuz_app/commit/698a318))
+- fix: `SurfaceExplorer`'s event params column lists only an object schema's properties, never a schema's own keywords ([b091c45](https://github.com/fuzdev/fuz_app/commit/b091c45))
+  
+  - `surface_event_param_names` (`http/surface_query.ts`) reads an event's top-level param names, `[]` when its params schema isn't an object with `properties`; the column shows none for those
+- fix: the test doubles match what they stand in for, and `FrontendWebsocketClient.disconnect` refuses a close code with a `RangeError` ([3bf8217](https://github.com/fuzdev/fuz_app/commit/3bf8217))
+  
+  - the mock runtime's recursive `remove` clears every entry under the path — file modes and link counts as well as files, bytes, and directories
+  - `MockWebSocket.close` converts its code as a browser does (WebIDL's `[Clamp] unsigned short`: `NaN` is 0, clamped to 0–65535, rounded ties-to-even), records the converted code, and refuses it when that is neither 1000 nor in 3000–4999
+  - `FrontendWebsocketClient.disconnect` throws a `RangeError`, still an `Error`, for a close code other than 1000 or an integer in 3000–4999
+- test: `WS_CROSS_PROCESS_TIMEOUT_MS` (`testing/transports/ws_client.ts`, 5000ms) bounds the cross-process suites' WebSocket waits: every socket they open through `create_ws_transport` or `create_admitted_ws_transport` takes it as its default in place of the in-process 1000ms one, and their bare 5000ms wait literals are it, so a wait on a spawned backend no longer fails a correct backend on a loaded machine. Waits that must outlast a server deadline keep their own longer bound ([97110fc](https://github.com/fuzdev/fuz_app/commit/97110fc))
+
 ## 0.203.0
 
 ### Minor Changes
