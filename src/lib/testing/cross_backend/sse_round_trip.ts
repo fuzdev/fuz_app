@@ -22,7 +22,8 @@ import '../assert_dev_env.ts';
  *    one `data:` frame to the subscribed keeper **without** closing its stream
  *    (the event targets the secondary, not the subscriber). The secondary is
  *    minted *before* the stream opens so `create_account`'s own audit events
- *    (invite / signup / login / token) don't land on it.
+ *    (invite / signup / login / token) don't land on it, and the case reads
+ *    until the frame naming the secondary, skipping any other row's.
  * 3. **close-on-revoke, account-wide** (gated on `rpc_path`) — the subscriber's
  *    *own* sessions are revoked (`account_session_revoke_all`), which closes
  *    every stream of the account once the revoke commits (the handler's
@@ -406,13 +407,19 @@ export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOpt
 						200,
 						`admin_session_revoke_all RPC failed (status=${res.status})`
 					);
-					// the next data frame is the row the revoke wrote, naming the secondary
-					const payload = assert_audit_data_frame(await sse.read_frame());
-					assert.strictEqual(payload.method, SESSION_REVOKE_ALL_EVENT);
-					assert.strictEqual(
-						(payload.params as { target_account_id?: unknown }).target_account_id,
-						secondary.account.id
+					// the row the revoke wrote, naming the secondary: any other frame
+					// (another row, a comment) is skipped, so it can neither stand in
+					// for that row nor fail the case
+					const payload = await read_audit_frame(
+						sse,
+						SESSION_REVOKE_ALL_EVENT,
+						'the revoke of the secondary',
+						(params) => params.target_account_id === secondary.account.id
 					);
+					assert.strictEqual(payload.method, SESSION_REVOKE_ALL_EVENT);
+					// the revoke targeted another account, so the stream stays open: a
+					// later row still reaches it
+					await read_probe_frame(sse, fixture.transport, rpc_path!, 'the stream after the revoke');
 				} finally {
 					await sse.close();
 				}
