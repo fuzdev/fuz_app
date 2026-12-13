@@ -69,12 +69,14 @@ import type { AppServerContext } from '#lib/server/app_server_context.ts';
 
 import { describe_db, pg_factory } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
+import {
+	assert_waits_on_held_commit,
+	until_lock_waiters,
+	until_lock_waiters_or
+} from '../lock_race.ts';
 import { offer_grantor_check_refuse_all } from './offer_grantor_check_helpers.ts';
 
 const RPC_PATH = '/api/rpc';
-
-/** How long a blocked request is given to show it is blocked. */
-const HOLD_MS = 300;
 
 /**
  * An app role any caller may offer. The grantor's authority comes from this
@@ -291,36 +293,6 @@ describe_db('a create in flight across a delete', (get_db) => {
 
 const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
 
-/**
- * Start `blocked` while `gated` holds a transaction at its commit, wait until
- * `blocked` has opened its own transaction and is still unsettled after
- * `HOLD_MS`, then release the commit.
- */
-const assert_waits_on_held_commit = async (
-	gated: GatedDb,
-	held: { release: () => void },
-	blocked: Promise<unknown>
-): Promise<void> => {
-	let settled = false;
-	const settle = () => {
-		settled = true;
-	};
-	blocked.then(settle, settle);
-	try {
-		const deadline = Date.now() + 2000;
-		while (gated.open_transactions() < 2) {
-			assert.ok(!settled, 'settled without opening its transaction');
-			assert.ok(Date.now() < deadline, 'opened no transaction within 2s');
-			await wait(5);
-		}
-		await wait(HOLD_MS);
-		assert.ok(!settled, 'waits on the held transaction');
-	} finally {
-		// released on a failure too, so no later test waits on its row lock
-		held.release();
-	}
-};
-
 describe_pg('a create in flight across a delete: the locks serialize', (get_db) => {
 	install_audit_drift_guard();
 
@@ -482,15 +454,6 @@ describe_pg('a create in flight across a delete: the locks serialize', (get_db) 
 			const a = admins[0]!;
 			const b = admins.at(-1)!;
 			assert.ok(a.account.id > b.account.id, 'an admin pair written against its id order');
-			const lock_waiters = async (): Promise<number> =>
-				Number(
-					(
-						await db.query<{ n: string }>(
-							`SELECT COUNT(*) AS n FROM pg_stat_activity
-							 WHERE wait_event_type = 'Lock' AND datname = current_database()`
-						)
-					)[0]!.n
-				);
 			// both directions, so each party is once the lower id and once the higher
 			for (const [grantor, recipient, third] of [
 				[a, b, 'guard_third_1'],
@@ -512,11 +475,7 @@ describe_pg('a create in flight across a delete: the locks serialize', (get_db) 
 				});
 				await locked.promise;
 				const deleted = s.del(removed.account.id);
-				const deadline = Date.now() + 2000;
-				while ((await lock_waiters()) < 1) {
-					assert.ok(Date.now() < deadline, "the delete's guard waits on the held row");
-					await wait(5);
-				}
+				await until_lock_waiters(db, 1, "the delete's guard waits on the held row");
 				const created = s.test_app.app.request(RPC_PATH, {
 					method: 'POST',
 					headers: { ...grantor.create_session_headers(), 'content-type': 'application/json' },
@@ -784,11 +743,12 @@ describe_pg('a purge against the rows its cascade reaches', (get_db) => {
 			const b = second().finally(() => {
 				state.settled = true;
 			});
-			const deadline = Date.now() + LOCK_WAIT_DEADLINE_MS;
-			while (!state.settled && (await lock_waiters(db)) < 2) {
-				assert.ok(Date.now() < deadline, 'the second neither waits nor finishes');
-				await wait(5);
-			}
+			await until_lock_waiters_or(
+				db,
+				2,
+				() => state.settled,
+				'the second neither waits nor finishes'
+			);
 			release.resolve();
 			await holder;
 			return [await a, await b];
@@ -1002,32 +962,6 @@ describe_pg('a removal whose target turns the last admin while it waits at its r
 		}, 30_000);
 	}
 });
-
-const lock_waiters = async (db: GatedDb['db']): Promise<number> =>
-	Number(
-		(
-			await db.query<{ n: string }>(
-				`SELECT COUNT(*) AS n FROM pg_stat_activity
-				 WHERE wait_event_type = 'Lock' AND datname = current_database()`
-			)
-		)[0]!.n
-	);
-
-/**
- * Wait until `n` sessions of the database wait on a lock. The deadline fails a
- * wait that never comes; it is no timing assertion, so it is set far past any
- * scheduling delay.
- */
-const until_lock_waiters = async (db: GatedDb['db'], n: number, what: string): Promise<void> => {
-	const deadline = Date.now() + LOCK_WAIT_DEADLINE_MS;
-	while ((await lock_waiters(db)) < n) {
-		assert.ok(Date.now() < deadline, what);
-		await wait(5);
-	}
-};
-
-/** How long a lock wait a test arranged may take to show, a bound on a hang only. */
-const LOCK_WAIT_DEADLINE_MS = 20_000;
 
 const count_pending_from = async (
 	db: GatedDb['db'],

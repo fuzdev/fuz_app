@@ -15,7 +15,7 @@
  */
 
 import { assert, test } from 'vitest';
-import { create_deferred, wait } from '@fuzdev/fuz_util/async.ts';
+import { create_deferred } from '@fuzdev/fuz_util/async.ts';
 
 import { create_test_app } from '#lib/testing/test_app.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
@@ -29,6 +29,7 @@ import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { pg_factory } from '../db_fixture.ts';
+import { until_lock_waiters } from '../lock_race.ts';
 import {
 	RPC_PATH,
 	create_route_specs,
@@ -91,19 +92,7 @@ describe_pg('role_grant_revoke concurrent cross-revoke', (get_db) => {
 		// or the shared database's later truncates and schema resets block on them
 		try {
 			// both revokes are waiting on the holder's row locks
-			const waiting = async (): Promise<number> =>
-				Number(
-					(
-						await db.query_one<{ n: string }>(
-							`SELECT count(*) AS n FROM pg_stat_activity
-						 WHERE datname = current_database() AND wait_event_type = 'Lock'`
-						)
-					)?.n ?? 0
-				);
-			for (let i = 0; (await waiting()) < 2; i++) {
-				assert.isBelow(i, 300, 'both revokes reach the guard');
-				await wait(10);
-			}
+			await until_lock_waiters(db, 2, 'both revokes reach the guard');
 		} finally {
 			release.resolve();
 			await holder.catch(() => {});

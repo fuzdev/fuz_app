@@ -19,31 +19,17 @@
  */
 
 import { assert, test } from 'vitest';
-import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import { query_session_cleanup_expired } from '#lib/auth/session_queries.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import { create_describe_db } from '#lib/testing/describe_db.ts';
-import type { Db } from '#lib/db/db.ts';
 
 import { pg_factory } from '../db_fixture.ts';
+import { until_lock_waiters } from '../lock_race.ts';
 
 const LOW = '0'.repeat(64);
 const HIGH = 'f'.repeat(64);
-
-/** How long the sweep may take to show it waits, a bound on a hang only. */
-const LOCK_WAIT_DEADLINE_MS = 20_000;
-
-const lock_waiters = async (db: Db): Promise<number> =>
-	Number(
-		(
-			await db.query<{ n: string }>(
-				`SELECT COUNT(*) AS n FROM pg_stat_activity
-				 WHERE wait_event_type = 'Lock' AND datname = current_database()`
-			)
-		)[0]!.n
-	);
 
 const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
 
@@ -71,11 +57,7 @@ describe_pg('the expiry sweep takes its rows in id order', (get_db) => {
 			await tx.query(`SELECT id FROM auth_session WHERE id = $1 FOR UPDATE`, [HIGH]);
 		});
 		const swept = db.transaction((tx) => query_session_cleanup_expired({ db: tx }));
-		const deadline = Date.now() + LOCK_WAIT_DEADLINE_MS;
-		while ((await lock_waiters(db)) < 1) {
-			assert.ok(Date.now() < deadline, 'the sweep waits on the lowest row');
-			await wait(5);
-		}
+		await until_lock_waiters(db, 1, 'the sweep waits on the lowest row');
 		take_high.resolve();
 		await holder;
 		assert.deepStrictEqual((await swept).toSorted(), [LOW, HIGH]);

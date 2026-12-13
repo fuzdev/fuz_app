@@ -19,7 +19,6 @@
  */
 
 import { assert, test } from 'vitest';
-import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import { query_create_account_with_actor, query_purge_account } from '#lib/auth/account_queries.ts';
 import { query_cell_create, query_cell_get, query_cell_update } from '#lib/db/cell_queries.ts';
@@ -31,9 +30,7 @@ import { create_describe_db } from '#lib/testing/describe_db.ts';
 import type { Db } from '#lib/db/db.ts';
 
 import { describe_db, pg_factory } from '../cell_db_fixture.ts';
-
-/** How long a lock wait the test arranged may take to show, a bound on a hang only. */
-const LOCK_WAIT_DEADLINE_MS = 20_000;
+import { until_lock_waiters, until_lock_waiters_or } from '../lock_race.ts';
 
 const account = async (db: Db, username: string) => {
 	const { account, actor } = await query_create_account_with_actor(
@@ -42,16 +39,6 @@ const account = async (db: Db, username: string) => {
 	);
 	return { account_id: account.id, actor_id: actor.id };
 };
-
-const lock_waiters = async (db: Db): Promise<number> =>
-	Number(
-		(
-			await db.query<{ n: string }>(
-				`SELECT COUNT(*) AS n FROM pg_stat_activity
-				 WHERE wait_event_type = 'Lock' AND datname = current_database()`
-			)
-		)[0]!.n
-	);
 
 describe_db('a cell write naming a purged actor', (get_db) => {
 	// The stamp carries no foreign key, so the insert no longer fails on it
@@ -114,11 +101,7 @@ describe_pg('a cell write across a purge of its actor', (get_db) => {
 		await locked.promise;
 		try {
 			const purged = db.transaction((tx) => query_purge_account({ db: tx }, owner.account_id));
-			const deadline = Date.now() + LOCK_WAIT_DEADLINE_MS;
-			while ((await lock_waiters(db)) < 1) {
-				assert.ok(Date.now() < deadline, 'the purge waits on the pinned grant');
-				await wait(5);
-			}
+			await until_lock_waiters(db, 1, 'the purge waits on the pinned grant');
 			const state = { settled: false };
 			const edited = db
 				.transaction((tx) =>
@@ -131,10 +114,12 @@ describe_pg('a cell write across a purge of its actor', (get_db) => {
 				.finally(() => {
 					state.settled = true;
 				});
-			while (!state.settled && (await lock_waiters(db)) < 2) {
-				assert.ok(Date.now() < deadline, 'the edit neither waits nor finishes');
-				await wait(5);
-			}
+			await until_lock_waiters_or(
+				db,
+				2,
+				() => state.settled,
+				'the edit neither waits nor finishes'
+			);
 			release.resolve();
 			await pin;
 			const edit = await edited;

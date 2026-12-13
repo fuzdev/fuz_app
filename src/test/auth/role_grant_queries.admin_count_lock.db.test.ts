@@ -14,7 +14,7 @@
  */
 
 import { assert, test } from 'vitest';
-import { create_deferred, wait } from '@fuzdev/fuz_util/async.ts';
+import { create_deferred } from '@fuzdev/fuz_util/async.ts';
 
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import {
@@ -26,6 +26,7 @@ import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import { create_describe_db } from '#lib/testing/describe_db.ts';
 
 import { pg_factory } from '../db_fixture.ts';
+import { backend_pid, until_blocked_by_or } from '../lock_race.ts';
 import { make_account } from './role_grant_offer_queries.fixtures.ts';
 
 const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
@@ -46,7 +47,9 @@ describe_pg(
 
 			const removed = create_deferred<void>();
 			const release_first = create_deferred<void>();
+			const first_pid = create_deferred<number>();
 			const first = db.transaction(async (tx) => {
+				first_pid.resolve(await backend_pid(tx));
 				assert.strictEqual(
 					await query_count_active_accounts_with_global_role_locked({ db: tx }, ROLE_ADMIN),
 					2
@@ -65,8 +68,15 @@ describe_pg(
 				.finally(() => {
 					second_done = true;
 				});
-			await wait(300);
-			assert.isFalse(second_done, 'the second count waits on the first transaction');
+			assert.ok(
+				await until_blocked_by_or(
+					db,
+					await first_pid.promise,
+					() => second_done,
+					'the second count neither waits nor answers'
+				),
+				'the second count waits on the first transaction'
+			);
 
 			release_first.resolve();
 			await first;

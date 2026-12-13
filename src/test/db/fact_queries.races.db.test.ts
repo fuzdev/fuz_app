@@ -17,7 +17,6 @@
  */
 
 import { assert, test } from 'vitest';
-import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import {
 	query_account_lock_for_purge,
@@ -38,36 +37,9 @@ import type { Db } from '#lib/db/db.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { pg_factory } from '../cell_db_fixture.ts';
-
-/** How long a lock wait the test arranged may take to show, a bound on a hang only. */
-const LOCK_WAIT_DEADLINE_MS = 20_000;
+import { until_lock_waiters_or } from '../lock_race.ts';
 
 const HOUR_MS = 3_600_000;
-
-const lock_waiters = async (db: Db): Promise<number> =>
-	Number(
-		(
-			await db.query<{ n: string }>(
-				`SELECT COUNT(*) AS n FROM pg_stat_activity
-				 WHERE wait_event_type = 'Lock' AND datname = current_database()`
-			)
-		)[0]!.n
-	);
-
-/** Wait until a session waits on a lock, or `settled` says the awaited call ended first. */
-const until_lock_waiter = async (
-	db: Db,
-	settled: { value: boolean },
-	what: string
-): Promise<boolean> => {
-	const deadline = Date.now() + LOCK_WAIT_DEADLINE_MS;
-	while (!settled.value) {
-		if ((await lock_waiters(db)) >= 1) return true;
-		assert.ok(Date.now() < deadline, `no lock wait: ${what}`);
-		await wait(5);
-	}
-	return false;
-};
 
 /** `promise` as a settled outcome, flagging `settled` when it ends. */
 const outcome = <T>(
@@ -193,9 +165,10 @@ describe_pg('the orphan sweep across a cell write and a purge', (get_db) => {
 				}),
 				settled
 			);
-			const waited = await until_lock_waiter(
+			const waited = await until_lock_waiters_or(
 				db,
-				settled,
+				1,
+				() => settled.value,
 				'the write waits on the fact row the sweep deleted'
 			);
 			if (!waited)
@@ -241,9 +214,10 @@ describe_pg('the orphan sweep across a cell write and a purge', (get_db) => {
 		> | null;
 		try {
 			swept = outcome(sweep_past_an_hour(db), settled);
-			const waited = await until_lock_waiter(
+			const waited = await until_lock_waiters_or(
 				db,
-				settled,
+				1,
+				() => settled.value,
 				"the sweep waits on the purged holder's account"
 			);
 			if (!waited)
@@ -363,9 +337,10 @@ describe_pg('the orphan sweep across a typed reference', (get_db) => {
 					db.query('INSERT INTO attachment (hash) VALUES ($1)', [alice.hash]),
 					settled
 				);
-				const waited = await until_lock_waiter(
+				const waited = await until_lock_waiters_or(
 					db,
-					settled,
+					1,
+					() => settled.value,
 					"the insert's foreign key check waits on the sweep's lock"
 				);
 				if (!waited)

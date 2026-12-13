@@ -22,7 +22,6 @@
  */
 
 import { assert, test } from 'vitest';
-import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import { create_test_app } from '#lib/testing/test_app.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
@@ -36,6 +35,7 @@ import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { describe_db, pg_factory } from '../db_fixture.ts';
 import { create_gated_db } from '../gated_db.ts';
+import { backend_pid, until_blocked_by } from '../lock_race.ts';
 import {
 	RPC_PATH,
 	create_route_specs,
@@ -143,15 +143,11 @@ describe_pg('the role snapshot reconfirm across a real revoke', (get_db) => {
 				admin.create_session_headers()
 			);
 			// the assign waits on the revoke's locks (the admin's account row)
-			for (let i = 0; ; i++) {
-				const waiting = await get_db().query_one<{ n: string }>(
-					`SELECT count(*) AS n FROM pg_stat_activity
-					 WHERE datname = current_database() AND wait_event_type = 'Lock'`
-				);
-				if (Number(waiting?.n ?? 0) > 0) break;
-				assert.isBelow(i, 500, 'the assign waits on the held revoke');
-				await wait(10);
-			}
+			await until_blocked_by(
+				get_db(),
+				await backend_pid(await held.transaction),
+				'the assign waits on the held revoke'
+			);
 		} finally {
 			held.release();
 		}

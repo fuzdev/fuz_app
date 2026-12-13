@@ -39,7 +39,6 @@
 
 import { assert, test } from 'vitest';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
-import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import {
@@ -60,6 +59,7 @@ import type { Db } from '#lib/db/db.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { pg_factory } from '../db_fixture.ts';
+import { until_lock_waiters_or } from '../lock_race.ts';
 import {
 	offer_grantor_check_admit_all,
 	offer_grantor_check_refuse_all
@@ -67,20 +67,7 @@ import {
 
 const log = new Logger('test', { level: 'off' });
 
-/** How long the query may take to show it waits, a bound on a hang only. */
-const LOCK_WAIT_DEADLINE_MS = 20_000;
-
 const ROLE = 'lock_order_role';
-
-const lock_waiters = async (db: Db): Promise<number> =>
-	Number(
-		(
-			await db.query<{ n: string }>(
-				`SELECT COUNT(*) AS n FROM pg_stat_activity
-				 WHERE wait_event_type = 'Lock' AND datname = current_database()`
-			)
-		)[0]!.n
-	);
 
 /**
  * Hold `held`'s locks, run `query` in a transaction of its own, then — once
@@ -114,11 +101,7 @@ const against_held = async <T>(
 		});
 	let waited = false;
 	try {
-		const deadline = Date.now() + LOCK_WAIT_DEADLINE_MS;
-		while (!state.settled && (await lock_waiters(db)) < 1) {
-			assert.ok(Date.now() < deadline, 'the query neither waits nor finishes');
-			await wait(5);
-		}
+		await until_lock_waiters_or(db, 1, () => state.settled, 'the query neither waits nor finishes');
 		waited = true;
 	} finally {
 		// a failed wait still ends the held transaction, so the pool can close

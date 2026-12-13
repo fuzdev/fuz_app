@@ -44,7 +44,6 @@
  */
 
 import { assert, test } from 'vitest';
-import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import { stub_password_deps } from '#lib/testing/app_server.ts';
 import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
@@ -73,16 +72,14 @@ import type { Uuid } from '#lib/primitive_schemas.ts';
 import { create_rate_limiter, type RateLimiter } from '#lib/rate_limiter.ts';
 
 import { describe_db, pg_factory } from '../db_fixture.ts';
-import { create_gated_db, type GatedDb } from '../gated_db.ts';
+import { create_gated_db } from '../gated_db.ts';
+import { assert_waits_on_held_commit, until_blocked_by } from '../lock_race.ts';
 import { password_change_rate_key } from '#lib/auth/account_rate_keys.ts';
 
 const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 const OLD_PASSWORD = 'old-password-race-1';
 const NEW_PASSWORD = 'new-password-race-2';
-
-/** How long a blocked request is given to show it is blocked. */
-const HOLD_MS = 300;
 
 const json_headers = { 'content-type': 'application/json', host: 'localhost', origin: TEST_ORIGIN };
 
@@ -752,48 +749,7 @@ describe_db('credential mint race', (get_db) => {
 	});
 });
 
-/** Backends waiting on a lock `holder_pid` holds. */
-const count_blocked_by = async (db: Db, holder_pid: number): Promise<number> =>
-	Number(
-		(
-			await db.query<{ n: string }>(
-				`SELECT COUNT(*) AS n FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`,
-				[holder_pid]
-			)
-		)[0]!.n
-	);
-
 const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
-
-/**
- * Start `blocked` while `gated` holds a transaction at its commit, wait until
- * `blocked` has opened its own transaction and is still unsettled after
- * `HOLD_MS`, then release the commit.
- */
-const assert_waits_on_held_commit = async (
-	gated: GatedDb,
-	held: { release: () => void },
-	blocked: Promise<Response | Awaited<ReturnType<typeof rpc_call>>>
-): Promise<void> => {
-	let settled = false;
-	const settle = () => {
-		settled = true;
-	};
-	blocked.then(settle, settle);
-	try {
-		const deadline = Date.now() + 2000;
-		while (gated.open_transactions() < 2) {
-			assert.ok(!settled, 'settled without opening its transaction');
-			assert.ok(Date.now() < deadline, 'opened no transaction within 2s');
-			await wait(5);
-		}
-		await wait(HOLD_MS);
-		assert.ok(!settled, 'waits on the held transaction');
-	} finally {
-		// released on a failure too, so no later test waits on its row lock
-		held.release();
-	}
-};
 
 describe_pg('credential mint race: the lock serializes', (get_db) => {
 	install_audit_drift_guard();
@@ -823,11 +779,7 @@ describe_pg('credential mint race: the lock serializes', (get_db) => {
 		try {
 			const holder_pid = await holding.promise;
 			const raced = change_password(s.test_app, cookie_of(first));
-			const deadline = Date.now() + 20_000;
-			while ((await count_blocked_by(db, holder_pid)) < 1) {
-				assert.ok(Date.now() < deadline, 'the change never waited on the held row');
-				await wait(5);
-			}
+			await until_blocked_by(db, holder_pid, 'the change waits on the held row');
 			assert.strictEqual((await logout(s.test_app, cookie_of(first))).status, 200, 'the logout');
 			release.resolve();
 			await holder;

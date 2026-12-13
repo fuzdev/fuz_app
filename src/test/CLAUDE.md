@@ -196,6 +196,7 @@ the test helpers' route list.
   | `hold_commit()` | the next transaction after its callback, before commit (`release` / `fail`, which throws a `TransactionCommitError`; `transaction` runs a statement inside it, its backend pid say) | `auth/cleanup.sessions.db.test.ts` |
   | `refuse_in_transaction(match, error)` | throws for the next matching in-transaction statement | `auth/session_cookie_commit.db.test.ts` |
   | `open_transactions()` | counts open transactions | `auth/connection_closer.db.test.ts` |
+- `lock_race.ts` — observe a lock wait a test arranged on real `pg`, never with a sleep and a call still unsettled (twin of the Rust `fuz_testing::lock_wait`): `until_lock_waiters(db, n, what)` / `until_blocked_by(db, holder_pid, what)` and their `_or` forms, which also end when a `finished` flag (`settled_flag(promise)`) turns; `assert_waits_on_held_commit` for a call that must wait on a `hold_commit`; `race` for two transactions raced over a lock.
 - `http/route_raw_refusals.ts` — the raw answers `prepare_route_response` refuses and some it admits, built fresh per call; shared by `http/route_result.test.ts` and `http/route_result.refusal.db.test.ts`.
 - `create_mock_runtime()` from `#lib/runtime/mock.ts` for CLI/runtime tests
 - `vi.spyOn()` for fetch mocking in UI tests

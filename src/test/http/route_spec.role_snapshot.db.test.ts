@@ -20,7 +20,7 @@
  */
 
 import { assert, test } from 'vitest';
-import { create_deferred, wait } from '@fuzdev/fuz_util/async.ts';
+import { create_deferred } from '@fuzdev/fuz_util/async.ts';
 import { boolean, object } from '@fuzdev/fuz_schema/schema.ts';
 
 import { create_test_app } from '#lib/testing/test_app.ts';
@@ -38,6 +38,7 @@ import type { RequestEffectsContext } from '#lib/http/pending_effects.ts';
 import type { Db } from '#lib/db/db.ts';
 
 import { pg_factory } from '../db_fixture.ts';
+import { until_lock_waiters_or } from '../lock_race.ts';
 
 const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
 
@@ -155,15 +156,12 @@ describe_pg('a REST mutation across a revoke of its role snapshot', (get_db) => 
 				});
 				// commit the revoke once the request waits on a lock or has answered
 				try {
-					for (let i = 0; !state.settled; i++) {
-						const waiting = await db.query_one<{ n: string }>(
-							`SELECT count(*) AS n FROM pg_stat_activity
-							 WHERE datname = current_database() AND wait_event_type = 'Lock'`
-						);
-						if (Number(waiting?.n ?? 0) > 0) break;
-						assert.isBelow(i, 500, 'the request neither reached a lock nor answered');
-						await wait(10);
-					}
+					await until_lock_waiters_or(
+						db,
+						1,
+						() => state.settled,
+						'the request neither reached a lock nor answered'
+					);
 				} finally {
 					release.resolve();
 					await revoke.catch(() => {});

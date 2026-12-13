@@ -15,7 +15,7 @@
  */
 
 import { assert, test } from 'vitest';
-import { create_deferred, wait } from '@fuzdev/fuz_util/async.ts';
+import { create_deferred } from '@fuzdev/fuz_util/async.ts';
 
 import {
 	query_cell_create,
@@ -29,6 +29,7 @@ import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import { create_describe_db } from '#lib/testing/describe_db.ts';
 
 import { describe_db, pg_factory } from '../cell_db_fixture.ts';
+import { backend_pid, until_blocked_by_or } from '../lock_race.ts';
 
 const FIRST: CellPolicy = { post: { review_required: true } };
 const SECOND: CellPolicy = { post: { review_required: false } };
@@ -83,7 +84,9 @@ describe_pg('query_cell_set_policy under a concurrent set', (get_db) => {
 
 		const written = create_deferred<void>();
 		const release_first = create_deferred<void>();
+		const first_pid = create_deferred<number>();
 		const first = db.transaction(async (tx) => {
+			first_pid.resolve(await backend_pid(tx));
 			let set;
 			try {
 				set = await query_cell_set_policy({ db: tx }, root.id, SECOND, { updated_by: null });
@@ -109,8 +112,15 @@ describe_pg('query_cell_set_policy under a concurrent set', (get_db) => {
 					second_done = true;
 				});
 			second = pending_second;
-			await wait(300);
-			assert.isFalse(second_done, 'the second set waits on the first transaction');
+			assert.ok(
+				await until_blocked_by_or(
+					db,
+					await first_pid.promise,
+					() => second_done,
+					'the second set neither waits nor answers'
+				),
+				'the second set waits on the first transaction'
+			);
 
 			release_first.resolve();
 			await first;

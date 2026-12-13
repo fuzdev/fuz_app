@@ -16,7 +16,6 @@
  */
 
 import { assert, test } from 'vitest';
-import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import { cell_grant_create_action_spec } from '#lib/auth/cell_grant_action_specs.ts';
 import {
@@ -34,44 +33,13 @@ import { FACT_DROP_TABLES } from '#lib/db/fact_ddl.ts';
 import { create_cell_test_app, create_cell, call } from './cell_test_helpers.ts';
 import { pg_factory } from '../cell_db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
-
-/** How long a blocked request is given to show it is blocked. */
-const HOLD_MS = 300;
+import { assert_waits_on_held_commit } from '../lock_race.ts';
 
 const describe_pg = create_describe_db(pg_factory, [
 	...CELL_DROP_TABLES,
 	...FACT_DROP_TABLES,
 	...auth_integration_truncate_tables
 ]);
-
-/**
- * Wait until `blocked` has opened its own transaction and is still unsettled
- * after `HOLD_MS`, then release the held commit.
- */
-const assert_waits_on_held_commit = async (
-	gated: GatedDb,
-	held: { release: () => void },
-	blocked: Promise<unknown>
-): Promise<void> => {
-	let settled = false;
-	const settle = () => {
-		settled = true;
-	};
-	blocked.then(settle, settle);
-	try {
-		const deadline = Date.now() + 2000;
-		while (gated.open_transactions() < 2) {
-			assert.ok(!settled, 'settled without opening its transaction');
-			assert.ok(Date.now() < deadline, 'opened no transaction within 2s');
-			await wait(5);
-		}
-		await wait(HOLD_MS);
-		assert.ok(!settled, 'waits on the held transaction');
-	} finally {
-		// released on a failure too, so no later test waits on its row lock
-		held.release();
-	}
-};
 
 describe_pg(
 	'a cell grant in flight across a delete of its grantee: the locks serialize',
