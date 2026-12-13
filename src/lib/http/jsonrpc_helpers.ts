@@ -141,7 +141,8 @@ export const is_jsonrpc_object = (
 	typeof message === 'object' &&
 	message !== null &&
 	!Array.isArray(message) &&
-	(message as any).jsonrpc === JSONRPC_VERSION;
+	'jsonrpc' in message &&
+	message.jsonrpc === JSONRPC_VERSION;
 
 /** Checks if a value is a JSON-RPC request (has method + id). */
 export const is_jsonrpc_request = (message: unknown): message is JsonrpcRequest =>

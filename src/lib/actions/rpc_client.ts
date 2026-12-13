@@ -235,7 +235,12 @@ const create_request_response_method = (
 			return extract_action_result(event);
 		}
 
-		if (!is_send_request(event.data)) throw Error(); // TODO @many maybe make this an assertion helper?
+		// TODO @many maybe make this an assertion helper?
+		if (!is_send_request(event.data)) {
+			throw Error(
+				`rpc_client: a parsed '${spec.method}' request must be in its send_request phase, got ${event.data.kind} ${event.data.phase}`
+			);
+		}
 
 		if (event.data.step !== 'handled') {
 			return extract_action_result(event);
@@ -274,7 +279,12 @@ const create_remote_notification_method = (
 
 		await event.parse().handle_async();
 
-		if (!is_notification_send(event.data)) throw Error(); // TODO @many maybe make this an assertion helper?
+		// TODO @many maybe make this an assertion helper?
+		if (!is_notification_send(event.data)) {
+			throw Error(
+				`rpc_client: a parsed '${spec.method}' notification must be in its send phase, got ${event.data.kind} ${event.data.phase}`
+			);
+		}
 
 		if (event.data.step === 'handled') {
 			const send_result = await peer.send(event.data.notification, {

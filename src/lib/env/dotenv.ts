@@ -155,8 +155,10 @@ export const load_env_file = async (
 	try {
 		const content = await runtime.read_text_file(path);
 		return parse_dotenv(content);
-	} catch (error: any) {
-		if (error?.code === 'ENOENT') return null;
+	} catch (error) {
+		if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+			return null;
+		}
 		throw error;
 	}
 };
