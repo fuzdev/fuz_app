@@ -49,7 +49,25 @@
  * doesn't take, invalid params — would only be refused again on this
  * connection, so its sets are denied as a set left out is. An unwatch or
  * release refused is forgotten: the worst it leaves is a set heard and not
- * shown.
+ * shown, or a slot of the connection's bound held until the next connection.
+ *
+ * ## The connection's bounds
+ *
+ * The server bounds what one connection watches and holds, and refuses whole
+ * a batch that would pass the bound. The client is told the bound
+ * (`PresenceClientOptions.max_watches_per_connection` and
+ * `max_holds_per_connection`, by default the server's defaults; a consumer
+ * whose server sets others passes them, since a bound told too high meets
+ * the server's refusal of the whole batch) and sizes each batch to the room
+ * the connection has left: what it watches (or holds) live is counted
+ * against the bound, and the batch takes the wanted sets in the order the client made them, up to that
+ * room. A set the answer leaves out takes no room, so the next batch takes
+ * the next set made. Once no room is left, every set still wanted is denied
+ * without a request, with the refusal the server would answer
+ * (`presence_watch_limit`, `presence_hold_limit`) in its `watch_error` or
+ * `hold_error`, as a refusal at the limit is. Room freed later (an unwatch,
+ * a release, an end) is not taken on its own: a page that wants a denied set
+ * calls `watch` or `hold` again, and the next connection asks afresh.
  *
  * ## `seq`
  *
@@ -112,10 +130,12 @@ import { SvelteMap } from 'svelte/reactivity';
 
 import type { Uuid } from '../primitive_schemas.ts';
 import type { JsonrpcErrorObject } from '../http/jsonrpc.ts';
-import { JSONRPC_ERROR_CODES } from '../http/jsonrpc_errors.ts';
+import { JSONRPC_ERROR_CODES, jsonrpc_error_messages } from '../http/jsonrpc_errors.ts';
 import { is_presence_notification_method, type PresenceRpc } from './presence_rpc.ts';
 import { error_data_reason, rate_limited_wait_ms, type WsRpcResult } from './ws_request_rpc.ts';
 import {
+	DEFAULT_PRESENCE_MAX_HOLDS_PER_CONNECTION,
+	DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION,
 	ERROR_PRESENCE_HOLD_LIMIT,
 	ERROR_PRESENCE_WATCH_LIMIT,
 	PRESENCE_SET_IDS_MAX,
@@ -157,6 +177,18 @@ export interface PresenceClientOptions {
 	retry_delay_ms?: number;
 	/** The longest backoff. Default `DEFAULT_PRESENCE_RETRY_DELAY_MAX_MS`. */
 	retry_delay_max_ms?: number;
+	/**
+	 * The server's bound on one connection's watches, a non-negative integer:
+	 * its `PresenceRegistryOptions.max_watches_per_connection`. Default
+	 * `DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION`.
+	 */
+	max_watches_per_connection?: number;
+	/**
+	 * The server's bound on one connection's holds, a non-negative integer:
+	 * its `PresenceRegistryOptions.max_holds_per_connection`. Default
+	 * `DEFAULT_PRESENCE_MAX_HOLDS_PER_CONNECTION`.
+	 */
+	max_holds_per_connection?: number;
 }
 
 /**
@@ -200,6 +232,14 @@ interface PresenceSetRecord {
 	hold_lost_in_flight: PresenceHoldLostReason | null;
 }
 
+/** Whether a set wants a hold the connection may still ask for. */
+const wants_hold = ({ state }: PresenceSetRecord): boolean =>
+	state.want_hold && !state.held && !state.hold_denied && state.hold_lost === null;
+
+/** Whether a set wants a watch the connection may still ask for. */
+const wants_watch = ({ state }: PresenceSetRecord): boolean =>
+	state.want_watch && !state.watching && !state.watch_denied;
+
 /**
  * The refusals worth asking again on the same connection: the rest would be
  * refused again there, so their sets are denied until the next one.
@@ -211,6 +251,24 @@ const TRANSIENT_REFUSAL_CODES: ReadonlySet<number> = new Set([
 	JSONRPC_ERROR_CODES.timeout,
 	JSONRPC_ERROR_CODES.queue_overflow
 ]);
+
+/**
+ * The refusal a set is denied with when the connection has no room left under
+ * its bound: the one the server answers a batch past it.
+ */
+const past_limit_error = (kind: 'watch' | 'hold'): JsonrpcErrorObject =>
+	kind === 'watch'
+		? jsonrpc_error_messages.conflict('too many watches', { reason: ERROR_PRESENCE_WATCH_LIMIT })
+		: jsonrpc_error_messages.conflict('too many holds', { reason: ERROR_PRESENCE_HOLD_LIMIT });
+
+/** A bound option: a non-negative integer, or its default; anything else throws. */
+const resolve_bound = (name: string, value: number | undefined, fallback: number): number => {
+	const resolved = value ?? fallback;
+	if (!Number.isSafeInteger(resolved) || resolved < 0) {
+		throw new Error(`PresenceClient: ${name} must be an integer of at least 0, got ${resolved}`);
+	}
+	return resolved;
+};
 
 /**
  * One presence set as the client sees it: who is present (through a watch),
@@ -240,8 +298,9 @@ export class PresenceSetState {
 	want_hold: boolean = $state.raw(false);
 	/**
 	 * Whether this connection gave up on the watch: an answer left the set out,
-	 * or refused its batch other than transiently. Cleared by the next
-	 * connection and the next `watch`.
+	 * refused its batch other than transiently, or the connection had no room
+	 * left under its bound. Cleared by the next connection and the next
+	 * `watch`.
 	 */
 	watch_denied: boolean = $state.raw(false);
 	/** Whether this connection gave up on the hold, as `watch_denied` is for the watch. */
@@ -344,6 +403,8 @@ export class PresenceClient {
 	readonly #clear_timeout: (handle: unknown) => void;
 	readonly #retry_delay_min: number;
 	readonly #retry_delay_max: number;
+	readonly #max_watches: number;
+	readonly #max_holds: number;
 	/** Ends the effect that follows `rpc.connection`. */
 	readonly #stop_following: () => void;
 
@@ -367,6 +428,16 @@ export class PresenceClient {
 		this.#retry_delay_min = options?.retry_delay_ms ?? DEFAULT_PRESENCE_RETRY_DELAY_MS;
 		this.#retry_delay_max = options?.retry_delay_max_ms ?? DEFAULT_PRESENCE_RETRY_DELAY_MAX_MS;
 		this.#retry_delay = this.#retry_delay_min;
+		this.#max_watches = resolve_bound(
+			'max_watches_per_connection',
+			options?.max_watches_per_connection,
+			DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION
+		);
+		this.#max_holds = resolve_bound(
+			'max_holds_per_connection',
+			options?.max_holds_per_connection,
+			DEFAULT_PRESENCE_MAX_HOLDS_PER_CONNECTION
+		);
 		this.#host = {
 			watch: (set_id) => this.#watch(set_id),
 			unwatch: (set_id) => this.#unwatch(set_id),
@@ -794,15 +865,62 @@ export class PresenceClient {
 		}
 	}
 
-	/** The first `PRESENCE_SET_IDS_MAX` sets matching `pick`, in the order they were made. */
-	#batch(pick: (record: PresenceSetRecord) => boolean): Array<PresenceSetRecord> {
+	/**
+	 * The first sets matching `pick`, in the order they were made, at most
+	 * `max` of them and `PRESENCE_SET_IDS_MAX`.
+	 */
+	#batch(
+		pick: (record: PresenceSetRecord) => boolean,
+		max: number = PRESENCE_SET_IDS_MAX
+	): Array<PresenceSetRecord> {
 		const batch: Array<PresenceSetRecord> = [];
+		const size = Math.min(max, PRESENCE_SET_IDS_MAX);
+		if (size <= 0) return batch;
 		for (const record of this.#records.values()) {
 			if (!pick(record)) continue;
 			batch.push(record);
-			if (batch.length === PRESENCE_SET_IDS_MAX) break;
+			if (batch.length === size) break;
 		}
 		return batch;
+	}
+
+	/**
+	 * The room the connection has left under its bound for `kind`: the bound
+	 * less what it watches or holds live. Nothing is in flight while the runner
+	 * steps, and what's owed the server went out before the step reads this.
+	 */
+	#room(kind: 'watch' | 'hold'): number {
+		let live = 0;
+		for (const { state } of this.#records.values()) {
+			if (kind === 'watch' ? state.watching : state.held) live++;
+		}
+		return (kind === 'watch' ? this.#max_watches : this.#max_holds) - live;
+	}
+
+	/**
+	 * Deny every set matching `pick`: the connection has no room left for
+	 * `kind`, so each is refused as the server would refuse a batch past it.
+	 */
+	#deny_past_limit(pick: (record: PresenceSetRecord) => boolean, kind: 'watch' | 'hold'): void {
+		let denied = 0;
+		for (const record of this.#records.values()) {
+			if (!pick(record)) continue;
+			const { state } = record;
+			if (kind === 'watch') {
+				state.watch_denied = true;
+				state.watch_error = past_limit_error(kind);
+			} else {
+				state.hold_denied = true;
+				state.hold_error = past_limit_error(kind);
+			}
+			denied++;
+		}
+		if (denied > 0) {
+			this.log?.warn(
+				`[presence_client] at the connection's ${kind} limit (${kind === 'watch' ? this.#max_watches : this.#max_holds}), denied:`,
+				denied
+			);
+		}
 	}
 
 	/**
@@ -817,15 +935,20 @@ export class PresenceClient {
 		const release = this.#batch((r) => r.release_owed);
 		if (release.length) return this.#send_end(connection, 'presence_release', release);
 		if (this.disposed || this.#retry_timer !== null) return false;
-		const hold = this.#batch(
-			({ state }) =>
-				state.want_hold && !state.held && !state.hold_denied && state.hold_lost === null
-		);
-		if (hold.length) return this.#send_hold(connection, hold);
-		const watch = this.#batch(
-			({ state }) => state.want_watch && !state.watching && !state.watch_denied
-		);
-		if (watch.length) return this.#send_watch(connection, watch);
+		const hold_room = this.#room('hold');
+		if (hold_room > 0) {
+			const hold = this.#batch(wants_hold, hold_room);
+			if (hold.length) return this.#send_hold(connection, hold);
+		} else {
+			this.#deny_past_limit(wants_hold, 'hold');
+		}
+		const watch_room = this.#room('watch');
+		if (watch_room > 0) {
+			const watch = this.#batch(wants_watch, watch_room);
+			if (watch.length) return this.#send_watch(connection, watch);
+		} else {
+			this.#deny_past_limit(wants_watch, 'watch');
+		}
 		return false;
 	}
 

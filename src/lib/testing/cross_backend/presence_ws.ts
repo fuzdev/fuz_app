@@ -58,9 +58,13 @@ import '../assert_dev_env.ts';
  * leaves past its `seq`; an actor's two tabs present once, until the last
  * releases; a withdrawn hold heard as `hold_lost`, not held again on its
  * connection, and held again on the next, where the server decides; a
- * reconnect watching and holding again, under a new `watching_since`. Error messages are not compared — codes and
- * `data.reason` are the contract. The presence verbs' action-manifest entries
- * (`transport: 'ws'`) are the manifest parity gate's.
+ * reconnect watching and holding again, under a new `watching_since`; more
+ * sets wanted than the connection's bounds watched and held up to the room
+ * left, the earliest made first, the rest denied with the limit's reason and
+ * no batch refused, so the client's default bounds are the server's. Error
+ * messages are not compared — codes and `data.reason` are the contract. The
+ * presence verbs' action-manifest entries (`transport: 'ws'`) are the
+ * manifest parity gate's.
  *
  * Gated on `capabilities.ws` and `capabilities.presence`. A backend declaring
  * `presence` declares `_testing_presence_evict`, `_testing_presence_withdraw`,
@@ -86,7 +90,8 @@ import {
 	type PresenceSnapshot
 } from '../../actions/presence_action_specs.ts';
 import { PresenceClient, type PresenceSetState } from '../../actions/presence_client.svelte.ts';
-import { create_presence_rpc } from '../../actions/presence_rpc.ts';
+import { create_presence_rpc, type PresenceRpc } from '../../actions/presence_rpc.ts';
+import { error_data_reason } from '../../actions/ws_request_rpc.ts';
 import { ERROR_CREDENTIAL_TYPE_REQUIRED } from '../../http/error_schemas.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
 import { create_admitted_ws_transport } from '../transports/ws_transport.ts';
@@ -1366,7 +1371,9 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 		readonly client: PresenceClient;
 	}
 
-	const create_presence_tab = (): PresenceTab => {
+	const create_presence_tab = (
+		wrap: (rpc: PresenceRpc) => PresenceRpc = (rpc) => rpc
+	): PresenceTab => {
 		// the sink reads `client` only once the tab connects, after it is built
 		const tab = new SocketTab(
 			{
@@ -1375,7 +1382,7 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 			},
 			{ wait_ms: WS_CROSS_PROCESS_TIMEOUT_MS, id_prefix: 'presence_client' }
 		);
-		const client = new PresenceClient(create_presence_rpc(tab));
+		const client = new PresenceClient(wrap(create_presence_rpc(tab)));
 		return { tab, client };
 	};
 
@@ -1566,6 +1573,67 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 				} finally {
 					await presence.client.dispose();
 					await close_all(clients);
+				}
+			}
+		);
+
+		test_if(
+			enabled,
+			"more sets wanted than the connection's bounds: the room is watched and held, the rest denied unasked",
+			async () => {
+				const fixture = await setup_test();
+				// every watch and hold the server refused, by its reason
+				const refusals: Array<unknown> = [];
+				const presence = create_presence_tab((rpc) => ({
+					presence_watch: async (input) => {
+						const result = await rpc.presence_watch(input);
+						if (!result.ok) refusals.push(error_data_reason(result.error) ?? result.error.message);
+						return result;
+					},
+					presence_hold: async (input) => {
+						const result = await rpc.presence_hold(input);
+						if (!result.ok) refusals.push(error_data_reason(result.error) ?? result.error.message);
+						return result;
+					},
+					presence_unwatch: (input) => rpc.presence_unwatch(input),
+					presence_release: (input) => rpc.presence_release(input),
+					get connection() {
+						return rpc.connection;
+					}
+				}));
+				const ws = await open(await fixture.create_account());
+				try {
+					presence.tab.connect(ws);
+					// one set live first, as a page that gains the rest later
+					const first = presence.client.set(set('open:'));
+					await first.watch();
+					await first.hold();
+					assert.isTrue(first.watching && first.held);
+					const bound = Math.max(
+						DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION,
+						DEFAULT_PRESENCE_MAX_HOLDS_PER_CONNECTION
+					);
+					const rest = Array.from({ length: bound }, () => presence.client.set(set('open:')));
+					await Promise.all(rest.flatMap((state) => [state.watch(), state.hold()]));
+					assert.deepStrictEqual(refusals, [], 'the server refused no batch');
+					const states = [first, ...rest];
+					assert.strictEqual(
+						states.filter((s) => s.watching).length,
+						DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION
+					);
+					assert.strictEqual(
+						states.filter((s) => s.held).length,
+						DEFAULT_PRESENCE_MAX_HOLDS_PER_CONNECTION
+					);
+					// the earliest made take the room
+					const last = rest.at(-1)!;
+					assert.isTrue(last.watch_denied);
+					assert.strictEqual(error_data_reason(last.watch_error!), ERROR_PRESENCE_WATCH_LIMIT);
+					assert.isTrue(last.hold_denied);
+					assert.strictEqual(error_data_reason(last.hold_error!), ERROR_PRESENCE_HOLD_LIMIT);
+				} finally {
+					await presence.client.dispose();
+					await close_all([ws]);
 				}
 			}
 		);

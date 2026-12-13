@@ -769,9 +769,14 @@ one wire, held to it by the `presence_ws` cross suite.
   one watch per connection and set, whatever the actor. Verbs record a want,
   and one runner per client converges every set one request at a time, in
   batches of at most `PRESENCE_SET_IDS_MAX`: owed unwatches and releases,
-  then holds, then watches. It follows the connection, watching and holding
-  again on a new one; buffers a set's events while its watch is in flight and
-  replays them past the snapshot's `seq`; backs off on a transient refusal
+  then holds, then watches. Each watch or hold batch is sized to the room
+  left under the connection's bound (`max_watches_per_connection`,
+  `max_holds_per_connection`, the server's defaults unless the consumer
+  passes its own), the earliest-made sets first; once none is left, the
+  rest are denied with the limit's refusal, unasked. It follows the
+  connection, watching and holding again on a new one; buffers a set's
+  events while its watch is in flight and replays them past the snapshot's
+  `seq`; backs off on a transient refusal
   (`rate_limited`, waiting at least its `retry_after`, `internal_error`,
   `service_unavailable`, `timeout`, `queue_overflow`); and marks a set the
   server left out of an answer, or refused any other way, denied until the

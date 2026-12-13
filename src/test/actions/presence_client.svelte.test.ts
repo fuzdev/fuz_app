@@ -1,7 +1,8 @@
 /**
  * Tests for `PresenceClient` and `PresenceSetState` — the one-request-at-a-time
  * runner and its order (what's owed, then holds, then watches), batching at
- * `PRESENCE_SET_IDS_MAX`, following the connection and dropping an answer
+ * `PRESENCE_SET_IDS_MAX` and to the room left under the connection's bounds,
+ * following the connection and dropping an answer
  * from a connection since replaced, denials and the backoff, ends and losses
  * never taken again on their own, the `seq` buffer and drop, the
  * `watching_since` token, listeners, and dispose.
@@ -16,6 +17,7 @@ import type { JsonrpcErrorCode, JsonrpcErrorObject } from '#lib/http/jsonrpc.ts'
 import { JSONRPC_ERROR_CODES, jsonrpc_error_messages } from '#lib/http/jsonrpc_errors.ts';
 import { ERROR_CREDENTIAL_TYPE_REQUIRED } from '#lib/http/error_schemas.ts';
 import {
+	DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION,
 	ERROR_PRESENCE_HOLD_LIMIT,
 	ERROR_PRESENCE_WATCH_LIMIT,
 	PRESENCE_SET_IDS_MAX
@@ -119,7 +121,9 @@ describe('PresenceClient watches', () => {
 	});
 
 	test('a batch names at most PRESENCE_SET_IDS_MAX sets', async () => {
-		const { client, take, set_connection } = setup();
+		const { client, take, set_connection } = setup({
+			max_watches_per_connection: PRESENCE_SET_IDS_MAX + 1
+		});
 		set_connection(null);
 		client.sync_connection();
 		const ids = Array.from({ length: PRESENCE_SET_IDS_MAX + 1 }, (_, i) => `set_${i}`);
@@ -331,6 +335,137 @@ describe('PresenceClient refusals', () => {
 		assert.deepEqual(timers.pending(), []);
 		assert.strictEqual(calls.length, 0);
 		assert.isFalse(porch.held);
+	});
+});
+
+describe("PresenceClient and the connection's bounds", () => {
+	/** The refusal the server answers a batch past the connection's bound, and the client marks. */
+	const assert_past_limit = (
+		error: JsonrpcErrorObject | null,
+		reason: typeof ERROR_PRESENCE_WATCH_LIMIT | typeof ERROR_PRESENCE_HOLD_LIMIT
+	) => {
+		assert.ok(error);
+		assert.strictEqual(error.code, JSONRPC_ERROR_CODES.conflict);
+		assert.strictEqual((error.data as { reason: string }).reason, reason);
+	};
+
+	test('more sets wanted than the default bound on an open socket: the room left is watched, the rest denied', async () => {
+		const { client, take, calls } = setup();
+		const first = client.set('set_0');
+		void first.watch();
+		take('presence_watch').answer_all();
+		await settle();
+		assert.isTrue(first.watching);
+		const ids = Array.from(
+			{ length: DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION },
+			(_, i) => `set_${i + 1}`
+		);
+		for (const id of ids) void client.set(id).watch();
+		// the first wanted goes alone, as the runner kicks
+		take('presence_watch').answer_all();
+		await settle();
+		const batch = take('presence_watch');
+		assert.deepEqual(
+			batch.set_ids,
+			ids.slice(1, DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION - 1),
+			'two watches are live, so the batch takes the room left'
+		);
+		batch.answer_all();
+		await settle();
+		assert.strictEqual(calls.length, 0, 'the set past the bound is not asked');
+		const past = client.set(ids.at(-1)!);
+		assert.isFalse(past.watching);
+		assert.isTrue(past.watch_denied);
+		assert.isFalse(past.hears);
+		assert_past_limit(past.watch_error, ERROR_PRESENCE_WATCH_LIMIT);
+		const watching = [...client.sets.values()].filter((s) => s.watching).length;
+		assert.strictEqual(watching, DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION);
+	});
+
+	test('the earliest-made sets take the room; a set left out frees its place for the next', async () => {
+		const { client, take, sent } = setup({ max_watches_per_connection: 3 });
+		const [a, b, c, d, e] = ['a', 'b', 'c', 'd', 'e'].map((id) => client.set(id));
+		for (const s of [a, b, c, d, e]) void s!.watch();
+		// `a` went alone, before the others were wanted
+		take('presence_watch').answer_all();
+		await settle();
+		const second = take('presence_watch');
+		assert.deepEqual(second.set_ids, ['b', 'c']);
+		second.resolve(watched(['c']));
+		await settle();
+		assert.isTrue(b!.watch_denied, 'left out of the answer');
+		take('presence_watch').answer_all();
+		await settle();
+		assert.isTrue(d!.watching);
+		assert.isTrue(e!.watch_denied, 'past the bound');
+		assert_past_limit(e!.watch_error, ERROR_PRESENCE_WATCH_LIMIT);
+		assert.deepEqual(sent, ['presence_watch: a', 'presence_watch: b,c', 'presence_watch: d']);
+
+		// room freed is not taken on its own; the next `watch` asks
+		void a!.unwatch();
+		take('presence_unwatch').answer_all();
+		await settle();
+		assert.isTrue(e!.watch_denied);
+		void e!.watch();
+		const again = take('presence_watch');
+		assert.deepEqual(again.set_ids, ['e']);
+		again.answer_all();
+		await settle();
+		assert.isTrue(e!.watching);
+		assert.isNull(e!.watch_error);
+	});
+
+	test('a set past the bound is asked again on the next connection', async () => {
+		const { client, take, calls, set_connection } = setup({ max_watches_per_connection: 1 });
+		const [a, b] = [client.set('a'), client.set('b')];
+		void a.watch();
+		void b.watch();
+		take('presence_watch').answer_all();
+		await settle();
+		assert.isTrue(b.watch_denied);
+		assert.strictEqual(calls.length, 0);
+		set_connection({});
+		client.sync_connection();
+		assert.isFalse(b.watch_denied, 'a new connection is a fresh bound');
+		const next = take('presence_watch');
+		assert.deepEqual(next.set_ids, ['a'], 'the same set takes the room');
+		next.answer_all();
+		await settle();
+		assert.isTrue(a.watching);
+		assert.isTrue(b.watch_denied);
+	});
+
+	test('holds take the room left under their own bound; the rest are denied', async () => {
+		const { client, take, calls } = setup({ max_holds_per_connection: 2 });
+		const [a, b, c] = ['a', 'b', 'c'].map((id) => client.set(id));
+		for (const s of [a, b, c]) void s!.hold();
+		take('presence_hold').answer_all();
+		await settle();
+		const second = take('presence_hold');
+		assert.deepEqual(second.set_ids, ['b']);
+		second.answer_all();
+		await settle();
+		assert.strictEqual(calls.length, 0);
+		assert.isTrue(a!.held);
+		assert.isTrue(b!.held);
+		assert.isTrue(c!.hold_denied);
+		assert_past_limit(c!.hold_error, ERROR_PRESENCE_HOLD_LIMIT);
+	});
+
+	test('a bound of zero denies every want without a request', async () => {
+		const { client, calls } = setup({ max_watches_per_connection: 0, max_holds_per_connection: 0 });
+		const a = client.set('a');
+		await a.watch();
+		await a.hold();
+		assert.strictEqual(calls.length, 0);
+		assert.isTrue(a.watch_denied);
+		assert.isTrue(a.hold_denied);
+	});
+
+	test('a bound that is not a non-negative integer throws', () => {
+		const fake = create_fake_presence_rpc();
+		assert.throws(() => new PresenceClient(fake.rpc, { max_watches_per_connection: -1 }));
+		assert.throws(() => new PresenceClient(fake.rpc, { max_holds_per_connection: 1.5 }));
 	});
 });
 
