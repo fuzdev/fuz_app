@@ -17,9 +17,10 @@ import {
 	filter_routes_with_params,
 	filter_routes_with_query,
 	format_route_key,
-	surface_auth_summary
+	surface_auth_summary,
+	surface_event_param_names
 } from '#lib/http/surface_query.ts';
-import { generate_app_surface, type AppSurface } from '#lib/http/surface.ts';
+import { generate_app_surface, type AppSurface, type AppSurfaceEvent } from '#lib/http/surface.ts';
 import { define_route, type RouteSpec } from '#lib/http/route_spec.ts';
 import type { MiddlewareSpec } from '#lib/http/middleware_spec.ts';
 import { stub_handler, stub_mw } from '#lib/testing/stubs.ts';
@@ -260,5 +261,36 @@ describe('surface_auth_summary', () => {
 		const summary = surface_auth_summary(build_surface());
 		assert.strictEqual(summary.role.size, 1);
 		assert.ok(summary.role.has('admin'));
+	});
+});
+
+describe('surface_event_param_names', () => {
+	const event_with = (params_schema: unknown): AppSurfaceEvent => ({
+		method: 'thing_changed',
+		description: '',
+		channel: null,
+		params_schema
+	});
+
+	test("names an object schema's properties in order", () => {
+		const schema = {
+			type: 'object',
+			properties: { id: { type: 'string' }, count: { type: 'number' } },
+			required: ['id', 'count']
+		};
+		assert.deepStrictEqual(surface_event_param_names(event_with(schema)), ['id', 'count']);
+	});
+
+	test.each([
+		['a primitive schema', { type: 'string' }],
+		['an array schema', { type: 'array', items: { type: 'string' } }],
+		['a union schema', { anyOf: [{ type: 'string' }, { type: 'number' }] }],
+		['an object with no properties', { type: 'object' }],
+		['a non-object `properties`', { properties: ['id'] }],
+		['a null `properties`', { properties: null }],
+		['no schema', null],
+		['a non-object schema', 'string']
+	])('names nothing for %s', (_label, schema) => {
+		assert.deepStrictEqual(surface_event_param_names(event_with(schema)), []);
 	});
 });

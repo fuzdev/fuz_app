@@ -14,7 +14,7 @@
  * @module
  */
 
-import type { AppSurface, AppSurfaceRoute } from './surface.ts';
+import type { AppSurface, AppSurfaceEvent, AppSurfaceRoute } from './surface.ts';
 import {
 	type RouteAuth,
 	is_credential_gated_auth,
@@ -112,6 +112,25 @@ export const format_route_key = (route: {
 	readonly method: string;
 	readonly path: string;
 }): string => `${route.method} ${route.path}`;
+
+/**
+ * The top-level property names of an event's params, read from the JSON
+ * Schema's `properties`. A params schema that isn't an object with
+ * `properties` (a primitive, an array, a union) names none, rather than
+ * its own JSON Schema keywords.
+ *
+ * @param event - the surface event, its `params_schema` the JSON Schema
+ * @returns the property names in declaration order, or `[]`
+ */
+export const surface_event_param_names = (event: AppSurfaceEvent): Array<string> => {
+	const schema = event.params_schema;
+	if (typeof schema !== 'object' || schema === null || !('properties' in schema)) return [];
+	const { properties } = schema;
+	if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) {
+		return [];
+	}
+	return Object.keys(properties);
+};
 
 /**
  * Summarize route auth distribution across the surface.

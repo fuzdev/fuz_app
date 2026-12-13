@@ -282,7 +282,9 @@ Filters and groupings over `AppSurface`: `filter_protected_routes` /
 `_query`, `format_route_key` (the `METHOD /path` key of the error maps), and
 `surface_auth_summary` (counts per auth bucket; keeper is an authority level
 and names the route, a session gate is a channel restriction, so the audit
-SSE stream counts under `role`). The predicates they compose over live in
+SSE stream counts under `role`), and `surface_event_param_names` (an event's
+top-level params, `[]` unless its schema is an object with `properties`). The
+predicates they compose over live in
 `http/auth_shape.ts`. Consumer code should reach for these rather than
 inlining `.filter` chains.
 

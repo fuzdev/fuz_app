@@ -13,7 +13,11 @@
 	import { slide } from 'svelte/transition';
 
 	import type { AppSurface, AppSurfaceRoute, AppSurfaceDiagnostic } from '../http/surface.ts';
-	import { surface_auth_summary, format_route_key } from '../http/surface_query.ts';
+	import {
+		surface_auth_summary,
+		surface_event_param_names,
+		format_route_key
+	} from '../http/surface_query.ts';
 	import {
 		is_credential_gated_auth,
 		is_keeper_auth,
@@ -344,6 +348,7 @@
 				</thead>
 				<tbody>
 					{#each surface.events as event (event.method)}
+						{@const param_names = surface_event_param_names(event)}
 						<tr>
 							<td>
 								{@render expander(
@@ -356,13 +361,8 @@
 							<td class="text_50">{event.description}</td>
 							<td>{event.channel ?? '-'}</td>
 							<td>
-								<!-- TODO fix the `as any` cast -->
-								{#if event.params_schema}
-									<code>
-										{Object.keys(
-											(event.params_schema as any).properties ?? event.params_schema
-										).join(', ')}
-									</code>
+								{#if param_names.length > 0}
+									<code>{param_names.join(', ')}</code>
 								{:else}
 									<span class="text_50">{texts.admin_surface_none()}</span>
 								{/if}
