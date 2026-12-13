@@ -23,7 +23,10 @@
  * - **The last-admin guard** — two removals of the last two admins, one
  *   played (its count share-locked, its write made once the other waits) and
  *   one requested, for every pairing of delete, revoke and purge: the
- *   requested one is refused as the last admin's and one admin is left.
+ *   requested one is refused as the last admin's and one admin is left. And a
+ *   revoke of a tombstoned admin's grant across its undelete, the caller
+ *   tombstoned with it: the revoke waits at the caller's row, reads the
+ *   revokee live after the count, counts no other admin, and is refused.
  * - **The caps** — a login and a token create at the cap wait on another mint
  *   of the account (one holding even a share lock on the account row) and
  *   evict counting its row, so the account ends at the cap.
@@ -496,6 +499,60 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 				});
 			}
 		}
+
+		// A revoke of a tombstoned admin's grant reads whether its revokee is an
+		// active admin under the revokee's account row, after the count: across
+		// an undelete that tombstones the caller with it, it waits, reads the
+		// revokee live, counts no other admin, and refuses. A read before the
+		// count sees the tombstone, skips the guard, and leaves no admin.
+		test('a revoke of a tombstoned admin across its undelete, the caller tombstoned, is refused', async () => {
+			const f = await setup_test();
+			const caller = await f.create_account({
+				username: 'pin_undelete_caller',
+				roles: [ROLE_ADMIN]
+			});
+			const target = await f.create_account({
+				username: 'pin_undelete_target',
+				roles: [ROLE_ADMIN]
+			});
+			const target_grant = await admin_grant_of(target.actor.id);
+			// the keeper's own admin grant goes, so the caller and the target are the only admins
+			await write(`UPDATE role_grant SET revoked_at = NOW() WHERE actor_id = $1 AND role = $2`, [
+				f.actor.id,
+				ROLE_ADMIN
+			]);
+			await write(`UPDATE account SET deleted_at = NOW() WHERE id = $1`, [target.account.id]);
+			const answer = await against_held(
+				async (tx) => {
+					await tx.query(`UPDATE account SET deleted_at = NULL, deleted_by = NULL WHERE id = $1`, [
+						target.account.id
+					]);
+					await tx.query(`UPDATE account SET deleted_at = NOW() WHERE id = $1`, [
+						caller.account.id
+					]);
+				},
+				() =>
+					rpc(
+						f,
+						'role_grant_revoke',
+						{ actor_id: target.actor.id, role_grant_id: target_grant },
+						caller.create_session_headers()
+					)
+			);
+			assert.ok(!answer.ok, `the revoke went through: ${JSON.stringify(answer)}`);
+			assert.strictEqual(
+				error_reason(answer),
+				ERROR_CANNOT_REVOKE_LAST_ADMIN,
+				JSON.stringify(answer)
+			);
+			assert.strictEqual(
+				await count(`SELECT COUNT(*) AS n FROM role_grant WHERE id = $1 AND revoked_at IS NULL`, [
+					target_grant
+				]),
+				1,
+				"the last admin's grant stands"
+			);
+		});
 
 		// -- the caps ------------------------------------------------------------
 

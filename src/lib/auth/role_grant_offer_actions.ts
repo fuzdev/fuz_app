@@ -1138,6 +1138,17 @@ export const create_role_grant_offer_actions = (
 		// count leaves this grant out, so a second admin actor on the same
 		// account still counts. The count locks what it counted, so a concurrent
 		// revoke or account removal can't pass the same guard.
+		//
+		// Whether the revokee is an active admin is read under its account row:
+		// read unlocked, a tombstoned revokee would skip the guard, and an
+		// undelete committing before the revoke's write would leave it the last
+		// admin with its grant gone. So the count runs first, its value unused,
+		// locking the active admins' rows in id order; then the revokee's row is
+		// taken (an undelete's `UPDATE` holds it), the read runs under it, and the
+		// count runs again, now counting a revokee undeleted since. A revokee
+		// active at the first count is among the rows it locked; one undeleted in
+		// between is taken out of id order, and a deadlock against another guard
+		// rolls one of the two back (answered 503).
 		if (role_grant_row.role === ROLE_ADMIN && role_grant_row.scope_id === null) {
 			if (await query_account_has_global_role(ctx, target_account_id, ROLE_KEEPER)) {
 				await emit_revoke_failure();
@@ -1145,6 +1156,8 @@ export const create_role_grant_offer_actions = (
 					reason: ERROR_CANNOT_REVOKE_KEEPER_ADMIN
 				});
 			}
+			await query_count_active_accounts_with_global_role_locked(ctx, ROLE_ADMIN, role_grant_id);
+			await query_account_lock_for_revoke(ctx, actor_id);
 			if (
 				(await query_account_has_active_global_role(ctx, target_account_id, ROLE_ADMIN)) &&
 				(await query_count_active_accounts_with_global_role_locked(

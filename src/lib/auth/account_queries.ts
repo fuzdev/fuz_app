@@ -425,10 +425,13 @@ export const query_account_purge_advisory_lock = async (deps: QueryDeps): Promis
  * (`query_account_lock_for_offer_accept`), so none claims one. And it is the
  * lock an accept of an offer from the revokee is ordered by: the accept reads
  * its grantor's authority under the grantor's account row, and a revoke of that
- * authority takes the row here whether or not its last-admin guard ran (the
- * guard runs only while the account holds an active global `admin`). A revoke
- * of an admin grant takes it after the guard, which holds it already among the
- * admins' rows in id order. Twin of the Rust
+ * authority takes the row here whether or not its last-admin guard ran (its
+ * refusal applies only while the account holds an active global `admin`). A revoke
+ * of a global `admin` grant takes it after the guard's first count, which
+ * holds it already among the admins' rows in id order when the account is an
+ * active admin, and reads whether it is one under it: a tombstoned revokee's
+ * row is taken here, before the read, so an undelete (whose `UPDATE` holds the row)
+ * commits before the read or waits for the revoke. Twin of the Rust
  * `fuz_auth::account_queries::query_account_lock_for_revoke`.
  *
  * @param deps - query dependencies (must be the revoke's transaction)

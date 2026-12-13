@@ -2875,11 +2875,11 @@ insert naming a counted row, which can only add an admin — the count fails
 closed. No web path grants admin back once the last active admin is gone, so
 the guard holds as an invariant rather than a recoverable foot-gun stop.
 
-Whether the target is an admin — what decides that the count runs — is read
-unlocked. A removal holds no row of a non-admin target before its own, so an
+Whether a delete's or purge's target is an admin — what decides that the
+count runs — is read unlocked. A removal holds no row of a non-admin target before its own, so an
 accept making the target an admin can commit while the removal waits at that
 row, and a revoke the new admin let pass can end every other admin. So a
-removal runs the guards again once it holds the target's row — a purge's
+delete or purge runs the guards again once it holds the target's row — a purge's
 `query_account_lock_for_purge`, a delete's `query_account_lock_live`, both
 taken after the first guard, never before it: taken first, an admin target's
 row would sit ahead of the lower admins' rows the guard then locks, and two
@@ -2888,7 +2888,17 @@ second count re-locks only rows the first holds, unless an admin was made in
 between — the target or another — whose rows it then takes out of id order.
 A deadlock error then rolls one of the two transactions back whole, removing
 nothing: the removal, or the other transaction — which may be a removal that
-would have committed, and answers 500.
+would have committed, and answers 503 (`database unavailable`).
+
+A revoke of a global `admin` grant reads whether its revokee is an active
+admin under the revokee's account row (`query_account_lock_for_revoke`): read
+unlocked, a tombstoned revokee would skip the guard, and an undelete
+committing before the revoke's write would leave it the last admin with its
+grant gone. So the count runs first, its value unused, locking the active
+admins' rows in id order; then the revoke takes the revokee's row, and the read
+and a second count run under it. A revokee undeleted between the first count
+and the row lock is taken out of id order, and a deadlock then rolls one of the
+two transactions back, as above.
 
 ## Investigated and Ruled Out
 

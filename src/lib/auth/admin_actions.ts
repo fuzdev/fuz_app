@@ -782,7 +782,7 @@ export const create_admin_actions = (
 		// in the window, the target or another — out of the guards' id order. A
 		// deadlock error then rolls one of the two transactions back whole,
 		// removing nothing: this purge, or the other, which may be a removal
-		// that would have committed (it answers 500).
+		// that would have committed (it answers 503, `database unavailable`).
 		await assert_account_removable(ctx, target_account_id, 'account_purge');
 	};
 
