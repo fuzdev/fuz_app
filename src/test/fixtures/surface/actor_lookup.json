@@ -58,6 +58,6 @@
 		"additionalProperties": false
 	},
 	"side_effects": false,
-	"description": "Batched id → (username, display_name) resolver, keyed by actor id. Powers the labels arc for surfaces that stamp an actor id (e.g. cell owners, grant grantors). Authenticated + per-account rate-limited to bound batched username enumeration. Cap 50; unknown ids absent from response.",
+	"description": "Batched id → (username, display_name) resolver, keyed by actor id, for labeling surfaces that stamp an actor id (e.g. cell owners, grant grantors). Authenticated + per-account rate-limited to bound batched username enumeration. Cap 50; unknown ids absent from response.",
 	"rate_limit_key": "account"
 }
