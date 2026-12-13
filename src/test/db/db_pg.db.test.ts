@@ -332,5 +332,6 @@ describe.skipIf(!url)('create_pg_pool — the session timeouts', () => {
 			await pool.end();
 			await drop_test_postgres_database(url!, name);
 		}
-	});
+		// a database created and dropped around a migration that sleeps by design
+	}, 30_000);
 });
