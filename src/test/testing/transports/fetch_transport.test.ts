@@ -68,7 +68,9 @@ describe('create_fetch_transport cookie jar', () => {
 		['a positive Max-Age', 's=v; Max-Age=1'],
 		['no Max-Age', 's=v; Path=/'],
 		['a Max-Age that is no integer', 's=v; Max-Age=soon'],
-		['an empty value with no Max-Age', 's=; Path=/']
+		['an empty value with no Max-Age', 's=; Path=/'],
+		['a clear overridden by a later Max-Age', 's=v; Max-Age=0; Max-Age=60'],
+		['a Max-Age with text after its digits', 's=v; Max-Age=0=1']
 	];
 	test.each(kept)('%s keeps the cookie', async (_label, set_cookie) => {
 		stub_fetch([[set_cookie]]);
@@ -77,18 +79,22 @@ describe('create_fetch_transport cookie jar', () => {
 		assert.strictEqual(transport.cookies().length, 1);
 	});
 
-	test.each(['s=v; Max-Age=0', 's=v; max-age=0', 's=v; Path=/; MAX-AGE = -1'])(
-		'%s deletes the cookie',
-		async (set_cookie) => {
-			stub_fetch([[set_cookie]]);
-			const transport = create_fetch_transport({
-				base_url: BASE_URL,
-				initial_cookies: ['s=old', 'other=1']
-			});
-			await transport('/a', {});
-			assert.deepStrictEqual(transport.cookies(), ['other=1']);
-		}
-	);
+	test.each([
+		's=v; Max-Age=0',
+		's=v; max-age=0',
+		's=v; Path=/; MAX-AGE = -1',
+		's=v; Max-Age=-0',
+		's=v; Max-Age=60; Max-Age=00',
+		's=v; Max-Age=60; Max-Age=soon; Max-Age=0'
+	])('%s deletes the cookie', async (set_cookie) => {
+		stub_fetch([[set_cookie]]);
+		const transport = create_fetch_transport({
+			base_url: BASE_URL,
+			initial_cookies: ['s=old', 'other=1']
+		});
+		await transport('/a', {});
+		assert.deepStrictEqual(transport.cookies(), ['other=1']);
+	});
 });
 
 describe('create_fetch_transport credential guard', () => {

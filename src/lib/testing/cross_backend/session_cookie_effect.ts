@@ -21,6 +21,7 @@ import {
 	format_session_set_cookie,
 	is_cookie_value
 } from '../../auth/session_cookie.ts';
+import { parse_set_cookie_line, set_cookie_max_age } from '../set_cookie.ts';
 
 /**
  * What a response does to the session cookie, by its `Set-Cookie` lines for
@@ -36,12 +37,6 @@ import {
  */
 export type SessionCookieEffect = 'none' | 'clear' | 'set' | 'clear_then_set';
 
-/** The name a `Set-Cookie` line sets — the text before its first `=`, or `null` with none. */
-const set_cookie_name = (line: string): string | null => {
-	const eq = line.indexOf('=');
-	return eq <= 0 ? null : line.slice(0, eq).trim();
-};
-
 /**
  * The `Set-Cookie` lines that name the session cookie, in response order.
  *
@@ -51,10 +46,7 @@ const set_cookie_name = (line: string): string | null => {
 export const filter_session_set_cookies = (
 	set_cookies: ReadonlyArray<string>,
 	cookie_name: string
-): Array<string> => set_cookies.filter((line) => set_cookie_name(line) === cookie_name);
-
-/** The positive integer a `Max-Age=` attribute spells, else `null`. */
-const MAX_AGE_REGEX = /;\s*max-age=(\d+)\s*(?:;|$)/i;
+): Array<string> => set_cookies.filter((line) => parse_set_cookie_line(line)?.name === cookie_name);
 
 /**
  * Whether `line` mints the session cookie byte for byte as
@@ -68,10 +60,9 @@ const is_session_mint_line = (line: string, cookie_name: string): boolean => {
 	if (semi === -1) return false;
 	const value = rest.slice(0, semi);
 	if (value === '' || !is_cookie_value(value)) return false;
-	const max_age_match = MAX_AGE_REGEX.exec(rest);
-	if (!max_age_match?.[1]) return false;
-	const max_age = Number(max_age_match[1]);
-	if (!Number.isSafeInteger(max_age) || max_age <= 0) return false;
+	const cookie = parse_set_cookie_line(line);
+	const max_age = cookie ? set_cookie_max_age(cookie) : null;
+	if (max_age === null || !Number.isSafeInteger(max_age) || max_age <= 0) return false;
 	return line === format_session_set_cookie(cookie_name, value, max_age);
 };
 
@@ -110,10 +101,11 @@ export const classify_session_cookie_effect = (
 
 /**
  * The `Set-Cookie` lines that would hand the client a session cookie: a line
- * for the session cookie's name whose value is non-empty or whose `Max-Age` is
- * positive. Read loosely, unlike `classify_session_cookie_effect`, so a mint in
- * a shape no formatter writes still counts — this is the floor a refusal is
- * held to, and a malformed mint is still a mint.
+ * for the session cookie's name whose value is non-empty or whose `Max-Age` —
+ * the one a browser applies (`set_cookie_max_age`) — is positive. Read
+ * loosely, unlike `classify_session_cookie_effect`, so a mint in a shape no
+ * formatter writes still counts — this is the floor a refusal is held to, and
+ * a malformed mint is still a mint.
  *
  * @param set_cookies - every `Set-Cookie` line of the response, in order
  * @param cookie_name - the session cookie's name
@@ -123,10 +115,9 @@ export const find_session_cookie_mints = (
 	cookie_name: string
 ): Array<string> =>
 	filter_session_set_cookies(set_cookies, cookie_name).filter((line) => {
-		const rest = line.slice(line.indexOf('=') + 1);
-		const semi = rest.indexOf(';');
-		const value = (semi === -1 ? rest : rest.slice(0, semi)).trim();
-		if (value !== '') return true;
-		const max_age = MAX_AGE_REGEX.exec(rest)?.[1];
-		return max_age !== undefined && Number(max_age) > 0;
+		const cookie = parse_set_cookie_line(line);
+		if (!cookie) return false;
+		if (cookie.value !== '') return true;
+		const max_age = set_cookie_max_age(cookie);
+		return max_age !== null && max_age > 0;
 	});

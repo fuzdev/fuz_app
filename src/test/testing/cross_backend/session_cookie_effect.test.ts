@@ -62,4 +62,15 @@ describe('find_session_cookie_mints', () => {
 			aged
 		]);
 	});
+
+	test('the Max-Age a browser applies decides an empty value: the last valid one, spaced or not', () => {
+		const later = '__Host-fuz_session=; Max-Age=0; Max-Age=5';
+		const spaced = '__Host-fuz_session=; Max-Age = 5';
+		const overridden = '__Host-fuz_session=; Max-Age=5; Max-Age=0';
+		const ignored = '__Host-fuz_session=; Max-Age=5x';
+		assert.deepEqual(find_session_cookie_mints([later, spaced, overridden, ignored], NAME), [
+			later,
+			spaced
+		]);
+	});
 });

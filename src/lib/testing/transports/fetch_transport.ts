@@ -35,6 +35,7 @@ import '../assert_dev_env.ts';
  */
 
 import type { RpcTestTransport } from '../rpc_helpers.ts';
+import { parse_set_cookie_line, set_cookie_max_age } from '../set_cookie.ts';
 
 /** The request headers that carry a credential of their own, besides `Cookie`. */
 const CREDENTIAL_HEADERS = ['Authorization', 'X-Daemon-Token'] as const;
@@ -80,39 +81,18 @@ export interface FetchTransport extends RpcTestTransport {
 }
 
 /**
- * Parse a `Set-Cookie` value: its `name=value` head, and whether it deletes
- * the cookie — a `Max-Age` of zero or less, which is how both spines clear
- * the session cookie. Returns `null` for malformed inputs (missing `=`, empty
- * name). Every other attribute is dropped — the jar is name-keyed, and
- * `Expires`, `Path`, `Domain` and `SameSite` don't affect cross-process test
- * plumbing.
+ * Apply one `Set-Cookie` line to a jar, as a browser does: set the cookie's
+ * `name=value`, or delete it on a `Max-Age` of zero or less, which is how both
+ * spines clear the session cookie. A line a browser ignores changes nothing.
+ * The jar is name-keyed, and `Expires`, `Path`, `Domain` and `SameSite` don't
+ * affect cross-process test plumbing.
  */
-const parse_set_cookie = (
-	value: string
-): { name: string; cookie: string; deleted: boolean } | null => {
-	const [head_part, ...attributes] = value.split(';');
-	const head = head_part!.trim();
-	const eq = head.indexOf('=');
-	if (eq <= 0) return null;
-	const name = head.slice(0, eq).trim();
-	if (!name) return null;
-	const deleted = attributes.some((attribute) => {
-		const [attribute_name, attribute_value] = attribute.split('=', 2);
-		return (
-			attribute_name!.trim().toLowerCase() === 'max-age' &&
-			/^-?\d+$/.test(attribute_value?.trim() ?? '') &&
-			Number(attribute_value) <= 0
-		);
-	});
-	return { name, cookie: head, deleted };
-};
-
-/** Apply one `Set-Cookie` value to a jar, as a browser does: set, or delete on `Max-Age<=0`. */
-const apply_set_cookie = (jar: Map<string, string>, raw: string): void => {
-	const parsed = parse_set_cookie(raw);
-	if (!parsed) return;
-	if (parsed.deleted) jar.delete(parsed.name);
-	else jar.set(parsed.name, parsed.cookie);
+const apply_set_cookie = (jar: Map<string, string>, line: string): void => {
+	const cookie = parse_set_cookie_line(line);
+	if (!cookie) return;
+	const max_age = set_cookie_max_age(cookie);
+	if (max_age !== null && max_age <= 0) jar.delete(cookie.name);
+	else jar.set(cookie.name, `${cookie.name}=${cookie.value}`);
 };
 
 /**

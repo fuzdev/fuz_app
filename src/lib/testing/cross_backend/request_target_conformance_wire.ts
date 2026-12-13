@@ -68,6 +68,7 @@ import {
 	type RequestTargetConformanceExpect,
 	type RequestTargetConformanceWireRow
 } from './request_target_conformance.ts';
+import { parse_set_cookie_line, set_cookie_max_age } from '../set_cookie.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
 import {
 	SPINE_ACCOUNT_LOGIN_PATH,
@@ -181,9 +182,14 @@ const check_answer = (
 		}
 	}
 	if (expect.clears_session !== undefined) {
-		const clears = context.set_cookies.some(
-			(line) => line.startsWith(`${context.cookie_name}=;`) && /;\s*Max-Age=0(?:;|$)/i.test(line)
-		);
+		const clears = context.set_cookies.some((line) => {
+			const cookie = parse_set_cookie_line(line);
+			return (
+				cookie?.name === context.cookie_name &&
+				cookie.value === '' &&
+				set_cookie_max_age(cookie) === 0
+			);
+		});
 		if (clears !== expect.clears_session) {
 			failures.push(
 				`expected ${expect.clears_session ? 'the session cookie cleared' : 'no session clear'}, got Set-Cookie ${JSON.stringify(context.set_cookies)}`

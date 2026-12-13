@@ -42,6 +42,12 @@ import '../assert_dev_env.ts';
 import { describe, test, assert } from 'vitest';
 
 import { DEFAULT_TEST_PASSWORD } from '../test_credentials.ts';
+import {
+	parse_set_cookie_line,
+	set_cookie_attribute,
+	set_cookie_max_age,
+	type SetCookieLine
+} from '../set_cookie.ts';
 import type { SetupTest } from './setup.ts';
 import { SPINE_ACCOUNT_LOGIN_PATH, SPINE_ACCOUNT_LOGOUT_PATH } from './spine_surface_constants.ts';
 
@@ -62,71 +68,40 @@ export interface CookieAttributesCrossTestOptions {
 	readonly logout_path?: string;
 }
 
-/** A parsed `Set-Cookie` value: name, opaque value, and lowercased attributes. */
-interface ParsedSetCookie {
-	readonly name: string;
-	readonly value: string;
-	/**
-	 * Lowercased attribute name → value. Boolean flags (`HttpOnly`, `Secure`)
-	 * map to the empty string; valued attributes (`Path`, `Max-Age`,
-	 * `SameSite`) carry their value verbatim.
-	 */
-	readonly attributes: ReadonlyMap<string, string>;
-}
-
-/**
- * Parse a single `Set-Cookie` header value into `{name, value, attributes}`.
- * Returns `null` for a malformed head (no `=`, empty name). Unlike the
- * transport jar's `parse_set_cookie` (which keeps the head and reads only
- * `Max-Age`, to delete a cleared cookie), this retains every attribute — they
- * are exactly what the suite asserts.
- */
-const parse_set_cookie = (raw: string): ParsedSetCookie | null => {
-	const parts = raw.split(';');
-	const head = (parts[0] ?? '').trim();
-	const eq = head.indexOf('=');
-	if (eq <= 0) return null;
-	const name = head.slice(0, eq).trim();
-	if (!name) return null;
-	const value = head.slice(eq + 1);
-	const attributes = new Map<string, string>();
-	for (let i = 1; i < parts.length; i++) {
-		const attr = parts[i]!.trim();
-		if (!attr) continue;
-		const attr_eq = attr.indexOf('=');
-		if (attr_eq === -1) {
-			attributes.set(attr.toLowerCase(), '');
-		} else {
-			attributes.set(attr.slice(0, attr_eq).trim().toLowerCase(), attr.slice(attr_eq + 1).trim());
-		}
-	}
-	return { name, value, attributes };
-};
-
 /**
  * Find the `Set-Cookie` for the session cookie among a response's headers.
  * `getSetCookie()` returns each `Set-Cookie` as its own string (the only way
  * to read attributes — `Headers.get()` collapses multiple cookies to one
  * comma-joined string). Returns `undefined` when no session cookie was set.
  */
-const find_session_cookie = (res: Response, cookie_name: string): ParsedSetCookie | undefined => {
-	for (const raw of res.headers.getSetCookie()) {
-		const parsed = parse_set_cookie(raw);
-		if (parsed && parsed.name === cookie_name) return parsed;
+const find_session_cookie = (res: Response, cookie_name: string): SetCookieLine | undefined => {
+	for (const line of res.headers.getSetCookie()) {
+		const cookie = parse_set_cookie_line(line);
+		if (cookie?.name === cookie_name) return cookie;
 	}
 	return undefined;
 };
 
 /** Assert the hardened attribute set shared by the set + cleared cookies. */
-const assert_hardened_flags = (cookie: ParsedSetCookie, label: string): void => {
-	assert.ok(cookie.attributes.has('httponly'), `${label}: cookie must be HttpOnly (no JS read)`);
-	assert.ok(cookie.attributes.has('secure'), `${label}: cookie must be Secure (HTTPS-only)`);
+const assert_hardened_flags = (cookie: SetCookieLine, label: string): void => {
+	assert.ok(
+		set_cookie_attribute(cookie, 'httponly') !== undefined,
+		`${label}: cookie must be HttpOnly (no JS read)`
+	);
+	assert.ok(
+		set_cookie_attribute(cookie, 'secure') !== undefined,
+		`${label}: cookie must be Secure (HTTPS-only)`
+	);
 	assert.strictEqual(
-		cookie.attributes.get('samesite')?.toLowerCase(),
+		set_cookie_attribute(cookie, 'samesite')?.toLowerCase(),
 		'strict',
 		`${label}: cookie must be SameSite=Strict (CSRF backstop)`
 	);
-	assert.strictEqual(cookie.attributes.get('path'), '/', `${label}: cookie Path must be '/'`);
+	assert.strictEqual(
+		set_cookie_attribute(cookie, 'path'),
+		'/',
+		`${label}: cookie Path must be '/'`
+	);
 };
 
 export const describe_cookie_attributes_cross_tests = (
@@ -157,10 +132,11 @@ export const describe_cookie_attributes_cross_tests = (
 			assert.ok(cookie, `login must Set-Cookie the '${cookie_name}' session cookie`);
 			assert.ok(cookie.value.length > 0, 'the session cookie must carry a signed value');
 			assert_hardened_flags(cookie, 'login Set-Cookie');
-			const max_age = Number(cookie.attributes.get('max-age'));
+			const max_age = set_cookie_max_age(cookie);
 			assert.ok(
-				Number.isInteger(max_age) && max_age > 0,
-				`login cookie must carry a positive integer Max-Age (got ${cookie.attributes.get(
+				max_age !== null && max_age > 0,
+				`login cookie must carry a positive integer Max-Age (got ${set_cookie_attribute(
+					cookie,
 					'max-age'
 				)})`
 			);
@@ -207,8 +183,8 @@ export const describe_cookie_attributes_cross_tests = (
 			const cookie = find_session_cookie(res, cookie_name);
 			assert.ok(cookie, `logout must Set-Cookie a cleared '${cookie_name}'`);
 			assert.strictEqual(
-				cookie.attributes.get('max-age'),
-				'0',
+				set_cookie_max_age(cookie),
+				0,
 				'logout must clear the cookie with Max-Age=0'
 			);
 			assert_hardened_flags(cookie, 'logout Set-Cookie');

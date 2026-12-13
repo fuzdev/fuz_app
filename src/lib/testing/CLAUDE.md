@@ -2062,6 +2062,15 @@ Conventions that hold across them:
   it over a cookie-free transport, or pass `Cookie` to send both on purpose.
   Exposes `cookies()` so `ws_transport` can thread the session cookie onto the
   WS upgrade.
+- `testing/set_cookie.ts` — the one `Set-Cookie` reader for the test
+  helpers that read a line's attributes or its `Max-Age` (the jar above,
+  `session_cookie_effect.ts`, `cookie_attributes.ts`, the request-target
+  conformance's clear check), read as RFC 6265 §5.2 has a user agent read it
+  (browsers differ on lines no spine writes): `parse_set_cookie_line`
+  (`SetCookieLine`, `null` for a line a user agent ignores),
+  `set_cookie_attribute` (the last of a name, any case) and
+  `set_cookie_max_age` (the last valid `Max-Age`: an optional `-` then
+  digits). Each caller decides what the reading means.
 - `testing/transports/bootstrap.ts` — stateless `bootstrap({transport, config})`
   POSTs `/api/account/bootstrap` against the running binary, parses the
   `{ok, account, actor}` envelope, returns the keeper credentials. The
