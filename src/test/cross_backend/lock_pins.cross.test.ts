@@ -120,7 +120,6 @@ import {
 	error_reason,
 	type RpcResult
 } from '#lib/testing/cross_backend/cross_rpc.ts';
-import { test_if } from '#lib/testing/cross_backend/capabilities.ts';
 import {
 	SPINE_ACCOUNT_LOGIN_PATH,
 	SPINE_MODERATOR_ROLE,
@@ -1772,6 +1771,12 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 
 		// -- a review across a change to its reviewer's authority --------------
 
+		// both sides are reference spines, which create gated cells: the pins
+		// below run unconditionally, and this holds the flag to it
+		test('the backend declares gated cell creation', () => {
+			assert.isTrue(handle.config.capabilities.cell_gated_create);
+		});
+
 		const cell_of = (answer: RpcResult): { id: string; review_state: string | null } => {
 			assert.ok(answer.ok, JSON.stringify(answer));
 			return (answer.result as { cell: { id: string; review_state: string | null } }).cell;
@@ -1891,24 +1896,55 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 		const decisions_on = (column: 'cell_id' | 'proposal_id', id: string): Promise<number> =>
 			count(`SELECT COUNT(*) AS n FROM cell_review_decision WHERE ${column} = $1`, [id]);
 
-		test_if(
-			handle.config.capabilities.cell_gated_create,
-			'a review by a moderator whose moderator grant is revoked in flight is refused, the post stays pending',
-			async () => {
+		test('a review by a moderator whose moderator grant is revoked in flight is refused, the post stays pending', async () => {
+			const f = await setup_test();
+			const { root, post, reviewer: moderator } = await gated_root(f, 'pin_rr', true);
+			const moderator_grant = await grant_of(moderator.account.id, SPINE_MODERATOR_ROLE, root.id);
+			const answer = await against_held(
+				revoke_grant(moderator.account.id, moderator_grant, f.actor.id),
+				() =>
+					rpc(
+						f,
+						'cell_review',
+						{ cell_id: post.id, verdict: 'admit', expected_revision: 0 },
+						moderator.create_session_headers()
+					)
+			);
+			assert_role_revoked(answer, 'the review');
+			assert.strictEqual(
+				(
+					await read<{ review_state: string }>(`SELECT review_state FROM cell WHERE id = $1`, [
+						post.id
+					])
+				).review_state,
+				'pending',
+				'the post is still pending'
+			);
+			await assert_refusal_row(moderator.account.id, 'cell_review', [moderator_grant]);
+		});
+
+		for (const [reviewer_kind, moderated] of [
+			['the root owner', false],
+			['a moderator', true]
+		] as const) {
+			test(`a review by ${reviewer_kind} across a teardown of the root is refused, nothing decided`, async () => {
 				const f = await setup_test();
-				const { root, post, reviewer: moderator } = await gated_root(f, 'pin_rr', true);
-				const moderator_grant = await grant_of(moderator.account.id, SPINE_MODERATOR_ROLE, root.id);
+				const { root, post, reviewer } = await gated_root(f, 'pin_td', moderated);
+				const ended = moderated
+					? [await grant_of(reviewer.account.id, SPINE_MODERATOR_ROLE, root.id)]
+					: [];
 				const answer = await against_held(
-					revoke_grant(moderator.account.id, moderator_grant, f.actor.id),
+					both(teardown_root(root.id, f.actor.id), hold_post(post.id)),
 					() =>
 						rpc(
 							f,
 							'cell_review',
 							{ cell_id: post.id, verdict: 'admit', expected_revision: 0 },
-							moderator.create_session_headers()
+							reviewer.create_session_headers()
 						)
 				);
 				assert_role_revoked(answer, 'the review');
+				assert.strictEqual(await decisions_on('cell_id', post.id), 0, 'no decision');
 				assert.strictEqual(
 					(
 						await read<{ review_state: string }>(`SELECT review_state FROM cell WHERE id = $1`, [
@@ -1918,167 +1954,110 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 					'pending',
 					'the post is still pending'
 				);
-				await assert_refusal_row(moderator.account.id, 'cell_review', [moderator_grant]);
-			}
-		);
+				await assert_refusal_row(reviewer.account.id, 'cell_review', ended);
+			});
 
-		for (const [reviewer_kind, moderated] of [
-			['the root owner', false],
-			['a moderator', true]
-		] as const) {
-			test_if(
-				handle.config.capabilities.cell_gated_create,
-				`a review by ${reviewer_kind} across a teardown of the root is refused, nothing decided`,
-				async () => {
-					const f = await setup_test();
-					const { root, post, reviewer } = await gated_root(f, 'pin_td', moderated);
-					const ended = moderated
-						? [await grant_of(reviewer.account.id, SPINE_MODERATOR_ROLE, root.id)]
-						: [];
-					const answer = await against_held(
-						both(teardown_root(root.id, f.actor.id), hold_post(post.id)),
-						() =>
-							rpc(
-								f,
-								'cell_review',
-								{ cell_id: post.id, verdict: 'admit', expected_revision: 0 },
-								reviewer.create_session_headers()
-							)
-					);
-					assert_role_revoked(answer, 'the review');
-					assert.strictEqual(await decisions_on('cell_id', post.id), 0, 'no decision');
-					assert.strictEqual(
-						(
-							await read<{ review_state: string }>(`SELECT review_state FROM cell WHERE id = $1`, [
-								post.id
-							])
-						).review_state,
-						'pending',
-						'the post is still pending'
-					);
-					await assert_refusal_row(reviewer.account.id, 'cell_review', ended);
-				}
-			);
-
-			test_if(
-				handle.config.capabilities.cell_gated_create,
-				`a proposal review by ${reviewer_kind} across a teardown of the root is refused, nothing applied`,
-				async () => {
-					const f = await setup_test();
-					const world = await gated_root(f, 'pin_tdp', moderated);
-					const proposal = await staged_proposal(f, world);
-					const ended = moderated
-						? [await grant_of(world.reviewer.account.id, SPINE_MODERATOR_ROLE, world.root.id)]
-						: [];
-					const answer = await against_held(
-						both(teardown_root(world.root.id, f.actor.id), hold_post(world.post.id)),
-						() =>
-							rpc(
-								f,
-								'cell_proposal_review',
-								{
-									proposal_id: proposal.id,
-									verdict: 'admit',
-									expected_revision: proposal.revision
-								},
-								world.reviewer.create_session_headers()
-							)
-					);
-					assert_role_revoked(answer, 'the proposal review');
-					assert.strictEqual(await decisions_on('proposal_id', proposal.id), 0, 'no decision');
-					assert.strictEqual(
-						(
-							await read<{ state: string }>(`SELECT state FROM cell_proposal WHERE id = $1`, [
-								proposal.id
-							])
-						).state,
-						'open',
-						'the proposal is still open'
-					);
-					await assert_refusal_row(world.reviewer.account.id, 'cell_proposal_review', ended);
-				}
-			);
-		}
-
-		test_if(
-			handle.config.capabilities.cell_gated_create,
-			'a review by a moderator whose account is deleted in flight is refused, nothing decided',
-			async () => {
+			test(`a proposal review by ${reviewer_kind} across a teardown of the root is refused, nothing applied`, async () => {
 				const f = await setup_test();
-				const { post, reviewer: moderator } = await gated_root(f, 'pin_rd', true);
-				const answer = await against_held(
-					both(hold_post(post.id), delete_account(moderator.account.id)),
-					() =>
-						rpc(
-							f,
-							'cell_review',
-							{ cell_id: post.id, verdict: 'admit', expected_revision: 0 },
-							moderator.create_session_headers()
-						)
-				);
-				assert_role_revoked(answer, 'the review');
-				assert.strictEqual(await decisions_on('cell_id', post.id), 0, 'no decision');
-				// no grant was revoked: the account that held it is gone
-				await assert_refusal_row(moderator.account.id, 'cell_review', []);
-			}
-		);
-
-		test_if(
-			handle.config.capabilities.cell_gated_create,
-			'a review by a moderator whose account is purged in flight is refused, nothing decided',
-			async () => {
-				const f = await setup_test();
-				const { post, reviewer: moderator } = await gated_root(f, 'pin_rp', true);
-				// the floor alone refuses this too (the cascade deletes the grant, so it
-				// names it); the re-read refuses first, naming none
-				const answer = await against_held(
-					// a purge as both spines write one: the purge lock, its account
-					// row, then the cascading delete
-					both(hold_post(post.id), async (tx) => {
-						await tx.query('SELECT pg_advisory_xact_lock($1, $2)', [
-							...ACCOUNT_PURGE_ADVISORY_LOCK_KEY
-						]);
-						await tx.query(`SELECT id FROM account WHERE id = $1 FOR UPDATE`, [
-							moderator.account.id
-						]);
-						await tx.query(`DELETE FROM account WHERE id = $1`, [moderator.account.id]);
-					}),
-					() =>
-						rpc(
-							f,
-							'cell_review',
-							{ cell_id: post.id, verdict: 'admit', expected_revision: 0 },
-							moderator.create_session_headers()
-						)
-				);
-				assert_role_revoked(answer, 'the review');
-				assert.strictEqual(await decisions_on('cell_id', post.id), 0, 'no decision');
-				await assert_refusal_row(moderator.account.id, 'cell_review', []);
-			}
-		);
-
-		test_if(
-			handle.config.capabilities.cell_gated_create,
-			'a proposal review by a moderator whose account is deleted in flight is refused, nothing applied',
-			async () => {
-				const f = await setup_test();
-				const world = await gated_root(f, 'pin_rdp', true);
+				const world = await gated_root(f, 'pin_tdp', moderated);
 				const proposal = await staged_proposal(f, world);
+				const ended = moderated
+					? [await grant_of(world.reviewer.account.id, SPINE_MODERATOR_ROLE, world.root.id)]
+					: [];
 				const answer = await against_held(
-					both(hold_post(world.post.id), delete_account(world.reviewer.account.id)),
+					both(teardown_root(world.root.id, f.actor.id), hold_post(world.post.id)),
 					() =>
 						rpc(
 							f,
 							'cell_proposal_review',
-							{ proposal_id: proposal.id, verdict: 'admit', expected_revision: proposal.revision },
+							{
+								proposal_id: proposal.id,
+								verdict: 'admit',
+								expected_revision: proposal.revision
+							},
 							world.reviewer.create_session_headers()
 						)
 				);
 				assert_role_revoked(answer, 'the proposal review');
 				assert.strictEqual(await decisions_on('proposal_id', proposal.id), 0, 'no decision');
-				await assert_refusal_row(world.reviewer.account.id, 'cell_proposal_review', []);
-			}
-		);
+				assert.strictEqual(
+					(
+						await read<{ state: string }>(`SELECT state FROM cell_proposal WHERE id = $1`, [
+							proposal.id
+						])
+					).state,
+					'open',
+					'the proposal is still open'
+				);
+				await assert_refusal_row(world.reviewer.account.id, 'cell_proposal_review', ended);
+			});
+		}
+
+		test('a review by a moderator whose account is deleted in flight is refused, nothing decided', async () => {
+			const f = await setup_test();
+			const { post, reviewer: moderator } = await gated_root(f, 'pin_rd', true);
+			const answer = await against_held(
+				both(hold_post(post.id), delete_account(moderator.account.id)),
+				() =>
+					rpc(
+						f,
+						'cell_review',
+						{ cell_id: post.id, verdict: 'admit', expected_revision: 0 },
+						moderator.create_session_headers()
+					)
+			);
+			assert_role_revoked(answer, 'the review');
+			assert.strictEqual(await decisions_on('cell_id', post.id), 0, 'no decision');
+			// no grant was revoked: the account that held it is gone
+			await assert_refusal_row(moderator.account.id, 'cell_review', []);
+		});
+
+		test('a review by a moderator whose account is purged in flight is refused, nothing decided', async () => {
+			const f = await setup_test();
+			const { post, reviewer: moderator } = await gated_root(f, 'pin_rp', true);
+			// the floor alone refuses this too (the cascade deletes the grant, so it
+			// names it); the re-read refuses first, naming none
+			const answer = await against_held(
+				// a purge as both spines write one: the purge lock, its account
+				// row, then the cascading delete
+				both(hold_post(post.id), async (tx) => {
+					await tx.query('SELECT pg_advisory_xact_lock($1, $2)', [
+						...ACCOUNT_PURGE_ADVISORY_LOCK_KEY
+					]);
+					await tx.query(`SELECT id FROM account WHERE id = $1 FOR UPDATE`, [moderator.account.id]);
+					await tx.query(`DELETE FROM account WHERE id = $1`, [moderator.account.id]);
+				}),
+				() =>
+					rpc(
+						f,
+						'cell_review',
+						{ cell_id: post.id, verdict: 'admit', expected_revision: 0 },
+						moderator.create_session_headers()
+					)
+			);
+			assert_role_revoked(answer, 'the review');
+			assert.strictEqual(await decisions_on('cell_id', post.id), 0, 'no decision');
+			await assert_refusal_row(moderator.account.id, 'cell_review', []);
+		});
+
+		test('a proposal review by a moderator whose account is deleted in flight is refused, nothing applied', async () => {
+			const f = await setup_test();
+			const world = await gated_root(f, 'pin_rdp', true);
+			const proposal = await staged_proposal(f, world);
+			const answer = await against_held(
+				both(hold_post(world.post.id), delete_account(world.reviewer.account.id)),
+				() =>
+					rpc(
+						f,
+						'cell_proposal_review',
+						{ proposal_id: proposal.id, verdict: 'admit', expected_revision: proposal.revision },
+						world.reviewer.create_session_headers()
+					)
+			);
+			assert_role_revoked(answer, 'the proposal review');
+			assert.strictEqual(await decisions_on('proposal_id', proposal.id), 0, 'no decision');
+			await assert_refusal_row(world.reviewer.account.id, 'cell_proposal_review', []);
+		});
 	});
 };
 
