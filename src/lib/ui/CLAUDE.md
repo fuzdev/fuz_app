@@ -308,16 +308,33 @@ destructive actions.
   signed-out view through prerender). Methods: `check_session()`
   (GET `ACCOUNT_STATUS_PATH`; a check settling unverified — a 401, another
   status, a failed request — clears `account`, `actor`, and `role_grants`, so
-  once a check settles unverified, `account` is null), `probe_session(
-  expected_account_id?, signal?)` (changes nothing; answers a `SessionProbe`:
-  `valid`, `changed` for another account's live session, `invalid` only for a
-  401, `unknown` for anything else, so a restart signs no one out), `login`,
-  `bootstrap`, `signup`, `logout`, `has_global_role(role)`. Beside it,
-  `create_session_recheck({probe, on_invalid, on_valid?, timeout_ms?})`: a
-  coalescing recheck for when a socket closes as revoked or reconnects keep
-  failing — calls in flight share one probe, bounded by `timeout_ms`
-  (`SESSION_RECHECK_TIMEOUT_MS`), `invalid` and `changed` run `on_invalid`,
-  `valid` runs `on_valid`, `unknown` nothing. `verify_error` is an `AuthError`
+  once a check settles unverified, `account` is null; an answer overtaken by
+  a newer source is dropped), `recheck_session(
+  signal?)` (one request as the tab's own account, its answer a
+  `SessionRecheck` applied in the tick it is read: `invalid`, a 401, signs the
+  tab out as `check_session` does; `changed`, another account's live session,
+  moves the tab to it, `verified` staying true; `valid` refreshes the
+  account, its actor, and its role grants, `unknown` changes nothing (any
+  other status, a failed or aborted request, a body naming no account), so a
+  restart signs no one out; with no account it answers `unknown` without a
+  request, and an answer overtaken by a newer source applies nothing —
+  `valid` when that source was a read that re-verified the same account, else
+  `unknown`), `login`, `bootstrap`, `signup` (each, on success, sets
+  `verified` and clears `account`, `actor`, and `role_grants` until its own
+  check lands, so the tab never shows the previous identity against the new
+  cookie), `logout`, `has_global_role(role)`. Both reads apply in order:
+  each status read is numbered when it is sent, and each identity write (a
+  successful `login` / `bootstrap` / `signup` setting `verified`, a
+  `logout`) when it lands, and a read applies only when nothing numbered
+  after it has written — so a stale 200 can't restore an identity a newer
+  recheck signed out, nor a stale 401 sign out a newer login. Beside it,
+  `create_session_recheck({recheck, on_valid?, timeout_ms?})`: a coalescing
+  recheck for when a socket closes as revoked or reconnects keep failing —
+  calls in flight share one `recheck` (typically `auth.recheck_session`),
+  bounded by `timeout_ms` (`SESSION_RECHECK_TIMEOUT_MS`; past it the recheck
+  is aborted, so a late answer applies nothing); `valid` runs `on_valid` (to
+  reopen a socket closed as revoked), and on `invalid` or `changed` the caller
+  follows the state the recheck already moved. `verify_error` is an `AuthError`
   (data, never prose): a `RequestError` (a 429 as `rate_limited`, any other
   failure as `response`, `connection`, or `unexpected`), or one of the auth
   refusals with words of their own, each matched on its status and code

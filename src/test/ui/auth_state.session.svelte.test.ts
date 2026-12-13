@@ -2,8 +2,8 @@
 
 /**
  * Tests for `AuthState`'s session reads — `check_session` clearing a lapsed
- * identity and settling `session_checked`, `probe_session` telling a 401
- * apart from everything else — and `create_session_recheck`.
+ * identity and settling `session_checked`, `recheck_session` applying only a
+ * definitive answer in one request — and `create_session_recheck`.
  *
  * Mocks `globalThis.fetch`, as `auth_state.svelte.test.ts` does.
  *
@@ -16,7 +16,7 @@ import {
 	ACCOUNT_STATUS_PATH,
 	AuthState,
 	create_session_recheck,
-	type SessionProbe
+	type SessionRecheck
 } from '#lib/ui/auth_state.svelte.ts';
 import type { RoleGrantSummaryJson } from '#lib/auth/account_schema.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
@@ -100,6 +100,17 @@ describe('check_session', () => {
 		}
 	});
 
+	test('a 200 whose body is not a JSON object settles unverified', async () => {
+		for (const body of [null, 'alice', 42, [ACCOUNT]]) {
+			const state = await signed_in();
+			fetch_mock.mockResolvedValueOnce(json_response(body));
+			await state.check_session();
+			assert.strictEqual(state.verified, false, JSON.stringify(body));
+			assert.strictEqual(state.account, null);
+			assert.strictEqual(state.session_checked, true);
+		}
+	});
+
 	test("a login after a lapsed session never reads the previous identity's grants", async () => {
 		const state = await signed_in();
 		fetch_mock.mockResolvedValueOnce(json_response({ error: 'authentication_required' }, 401));
@@ -119,49 +130,358 @@ describe('check_session', () => {
 	});
 });
 
-describe('probe_session', () => {
-	const probe = async (response: Response | Error, expected?: string): Promise<SessionProbe> => {
-		if (response instanceof Error) fetch_mock.mockRejectedValueOnce(response);
-		else fetch_mock.mockResolvedValueOnce(response);
-		return new AuthState().probe_session(expected);
-	};
+describe('recheck_session', () => {
+	const BOB = { id: 'acct-2', username: 'bob' };
+	const BOB_ACTOR = { id: 'actor-2', name: 'bob' };
 
-	test('only a 401 is invalid', async () => {
-		assert.strictEqual(await probe(json_response({}, 401), 'acct-1'), 'invalid');
-		assert.strictEqual(await probe(new Response(null, { status: 500 }), 'acct-1'), 'unknown');
-		assert.strictEqual(await probe(new Response(null, { status: 403 }), 'acct-1'), 'unknown');
-		assert.strictEqual(await probe(new TypeError('Network error'), 'acct-1'), 'unknown');
-	});
-
-	test('a live session is valid for its account, changed for another', async () => {
-		assert.strictEqual(await probe(json_response({ account: ACCOUNT }), 'acct-1'), 'valid');
-		assert.strictEqual(await probe(json_response({ account: ACCOUNT }), 'acct-2'), 'changed');
-	});
-
-	test('with no account asked about, any live session is valid', async () => {
-		assert.strictEqual(await probe(json_response({ account: ACCOUNT })), 'valid');
-	});
-
-	test('a body naming no account says nothing', async () => {
-		assert.strictEqual(await probe(json_response({}), 'acct-1'), 'unknown');
-		assert.strictEqual(await probe(json_response({ account: null }), 'acct-1'), 'unknown');
-		assert.strictEqual(await probe(new Response('not json', { status: 200 }), 'acct-1'), 'unknown');
-	});
-
-	test('changes nothing on the state', async () => {
+	test('a 401 signs the tab out at once, with one request', async () => {
 		const state = await signed_in();
+		fetch_mock.mockResolvedValueOnce(
+			json_response({ error: 'authentication_required', bootstrap_available: false }, 401)
+		);
+		assert.strictEqual(await state.recheck_session(), 'invalid');
+		assert.strictEqual(fetch_mock.mock.calls.length, 2);
+		assert.strictEqual(state.verified, false);
+		assert.strictEqual(state.account, null);
+		assert.strictEqual(state.actor, null);
+		assert.deepEqual(state.role_grants, []);
+		assert.strictEqual(state.is_admin, false);
+		assert.strictEqual(state.session_checked, true);
+		assert.strictEqual(state.verifying, false);
+	});
+
+	test("a 401's bootstrap flag is read as check_session reads it", async () => {
+		const state = await signed_in();
+		fetch_mock.mockResolvedValueOnce(json_response({ bootstrap_available: true }, 401));
+		assert.strictEqual(await state.recheck_session(), 'invalid');
+		assert.strictEqual(state.needs_bootstrap, true);
+	});
+
+	test("another account's session moves the tab to it, with one request", async () => {
+		const state = await signed_in();
+		fetch_mock.mockResolvedValueOnce(
+			json_response({ account: BOB, actor: BOB_ACTOR, role_grants: [] })
+		);
+		assert.strictEqual(await state.recheck_session(), 'changed');
+		assert.strictEqual(fetch_mock.mock.calls.length, 2);
+		assert.strictEqual(state.verified, true);
+		assert.deepEqual(state.account, BOB);
+		assert.deepEqual(state.actor, BOB_ACTOR);
+		assert.deepEqual(state.role_grants, []);
+		assert.strictEqual(state.is_admin, false);
+	});
+
+	test('changed leaves the state check_session leaves on the same body', async () => {
+		const body = { account: BOB, actor: BOB_ACTOR, role_grants: [GRANT] };
+		const rechecked = await signed_in();
+		fetch_mock.mockResolvedValueOnce(json_response(body));
+		await rechecked.recheck_session();
+		const checked = new AuthState();
+		fetch_mock.mockResolvedValueOnce(json_response(body));
+		await checked.check_session();
+		for (const key of ['verified', 'account', 'actor', 'role_grants', 'needs_bootstrap'] as const) {
+			assert.deepEqual(rechecked[key], checked[key], key);
+		}
+	});
+
+	test("the tab's own session is valid and refreshes its actor and role grants", async () => {
+		const state = await signed_in();
+		fetch_mock.mockResolvedValueOnce(
+			json_response({ account: ACCOUNT, actor: BOB_ACTOR, role_grants: [] })
+		);
+		assert.strictEqual(await state.recheck_session(), 'valid');
+		assert.strictEqual(fetch_mock.mock.calls.length, 2);
+		assert.strictEqual(state.verified, true);
+		assert.deepEqual(state.account, ACCOUNT);
+		assert.deepEqual(state.actor, BOB_ACTOR);
+		assert.deepEqual(state.role_grants, []);
+		assert.strictEqual(state.is_admin, false);
+	});
+
+	test('anything but a 401 or a named account is unknown and changes nothing', async () => {
+		for (const fail of [
+			() => fetch_mock.mockResolvedValueOnce(new Response(null, { status: 500 })),
+			() => fetch_mock.mockResolvedValueOnce(new Response(null, { status: 403 })),
+			() => fetch_mock.mockRejectedValueOnce(new TypeError('Network error')),
+			() => fetch_mock.mockResolvedValueOnce(json_response({})),
+			() => fetch_mock.mockResolvedValueOnce(json_response({ account: null })),
+			() => fetch_mock.mockResolvedValueOnce(new Response('not json', { status: 200 })),
+			() => fetch_mock.mockResolvedValueOnce(json_response(null)),
+			() => fetch_mock.mockResolvedValueOnce(json_response('alice')),
+			() => fetch_mock.mockResolvedValueOnce(json_response([ACCOUNT]))
+		]) {
+			const state = await signed_in();
+			fail();
+			assert.strictEqual(await state.recheck_session(), 'unknown');
+			assert.strictEqual(state.verified, true);
+			assert.deepEqual(state.account, ACCOUNT);
+			assert.strictEqual(state.is_admin, true);
+		}
+	});
+
+	test('with no account signed in, answers unknown without a request', async () => {
+		const state = new AuthState();
+		assert.strictEqual(await state.recheck_session(), 'unknown');
+		assert.strictEqual(fetch_mock.mock.calls.length, 0);
+		assert.strictEqual(state.session_checked, false);
+	});
+
+	test('an answer read after the signal aborts applies nothing', async () => {
+		for (const response of [
+			() => json_response({}, 401),
+			() => json_response({ account: BOB, role_grants: [] })
+		]) {
+			const state = await signed_in();
+			const controller = new AbortController();
+			let release!: (response: Response) => void;
+			fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release = resolve)));
+			const recheck = state.recheck_session(controller.signal);
+			controller.abort();
+			release(response());
+			assert.strictEqual(await recheck, 'unknown');
+			assert.strictEqual(state.verified, true);
+			assert.deepEqual(state.account, ACCOUNT);
+		}
+	});
+
+	test('an answer landing after the account moved to another applies nothing', async () => {
+		const state = await signed_in();
+		let release!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release = resolve)));
+		const recheck = state.recheck_session();
+		// a check lands first, moving the tab to Bob
+		fetch_mock.mockResolvedValueOnce(json_response({ account: BOB, role_grants: [] }));
+		await state.check_session();
+		release(json_response({}, 401));
+		assert.strictEqual(await recheck, 'unknown');
+		assert.strictEqual(state.verified, true);
+		assert.deepEqual(state.account, BOB);
+	});
+
+	test('a stale 401 landing after a check re-verified the same account is valid and applies nothing', async () => {
+		const state = await signed_in();
+		let release!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release = resolve)));
+		const recheck = state.recheck_session();
+		// a fresh check re-verifies the same account (a new object, the same id)
+		fetch_mock.mockResolvedValueOnce(
+			json_response({ account: ACCOUNT, actor: ACTOR, role_grants: [GRANT] })
+		);
+		await state.check_session();
+		const reverified = state.account;
+		release(json_response({}, 401));
+		assert.strictEqual(await recheck, 'valid');
+		assert.strictEqual(state.verified, true);
+		assert.strictEqual(state.account, reverified);
+		assert.strictEqual(state.is_admin, true);
+	});
+
+	test('a stale changed answer landing after a check re-verified the same account applies nothing', async () => {
+		const state = await signed_in();
+		let release!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release = resolve)));
+		const recheck = state.recheck_session();
+		fetch_mock.mockResolvedValueOnce(json_response({ account: ACCOUNT, role_grants: [] }));
+		await state.check_session();
+		release(json_response({ account: BOB, role_grants: [] }));
+		assert.strictEqual(await recheck, 'valid');
+		assert.deepEqual(state.account, ACCOUNT);
+	});
+
+	test('a check sent before the recheck, landing while it is out, leaves the newer 401 standing', async () => {
+		const state = await signed_in();
+		// the check goes out while the session is still live
+		let release_check!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release_check = resolve)));
+		const check = state.check_session();
+		// the session is revoked; the recheck goes out after, and the server answers 401
+		let release_recheck!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release_recheck = resolve)));
+		const recheck = state.recheck_session();
+		release_check(json_response({ account: ACCOUNT, actor: ACTOR, role_grants: [GRANT] }));
+		await check;
+		release_recheck(json_response({}, 401));
+		assert.strictEqual(await recheck, 'invalid');
+		assert.strictEqual(state.verified, false);
+		assert.strictEqual(state.account, null);
+	});
+
+	test("a check's 200 landing after a newer recheck signed out is dropped", async () => {
+		const state = await signed_in();
+		let release_check!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release_check = resolve)));
+		const check = state.check_session();
 		fetch_mock.mockResolvedValueOnce(json_response({}, 401));
-		assert.strictEqual(await state.probe_session('acct-1'), 'invalid');
+		assert.strictEqual(await state.recheck_session(), 'invalid');
+		release_check(json_response({ account: ACCOUNT, actor: ACTOR, role_grants: [GRANT] }));
+		await check;
+		assert.strictEqual(state.verified, false);
+		assert.strictEqual(state.account, null);
+		assert.strictEqual(state.is_admin, false);
+		assert.strictEqual(state.session_checked, true);
+		assert.strictEqual(state.verifying, false);
+	});
+
+	test("a check's 401 landing after a newer valid recheck is dropped", async () => {
+		const state = await signed_in();
+		let release_check!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release_check = resolve)));
+		const check = state.check_session();
+		fetch_mock.mockResolvedValueOnce(json_response({ account: ACCOUNT }));
+		assert.strictEqual(await state.recheck_session(), 'valid');
+		release_check(json_response({}, 401));
+		await check;
 		assert.strictEqual(state.verified, true);
 		assert.deepEqual(state.account, ACCOUNT);
 	});
 
+	test("a check's 401 sent before a login and landing after it is dropped", async () => {
+		const state = new AuthState();
+		let release_check!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release_check = resolve)));
+		const check = state.check_session();
+		fetch_mock.mockResolvedValueOnce(json_response({ ok: true }));
+		let release_login_check!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(
+			new Promise<Response>((resolve) => (release_login_check = resolve))
+		);
+		const login = state.login('alice', 'password');
+		await vi.waitFor(() => assert.strictEqual(fetch_mock.mock.calls.length, 3));
+		release_check(json_response({}, 401));
+		await check;
+		assert.strictEqual(state.verified, true);
+		release_login_check(json_response({ account: ACCOUNT, role_grants: [] }));
+		assert.strictEqual(await login, true);
+		assert.deepEqual(state.account, ACCOUNT);
+	});
+
+	test('a valid recheck keeps its own grants, so an older check it overtakes loses nothing', async () => {
+		const state = await signed_in();
+		// an older check goes out (a refresh after a role change, say)
+		let release_check!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release_check = resolve)));
+		const check = state.check_session();
+		fetch_mock.mockResolvedValueOnce(json_response({ account: ACCOUNT, role_grants: [] }));
+		assert.strictEqual(await state.recheck_session(), 'valid');
+		release_check(json_response({ account: ACCOUNT, role_grants: [] }));
+		await check;
+		assert.strictEqual(state.is_admin, false);
+		assert.deepEqual(state.role_grants, []);
+	});
+
+	for (const name of ['bootstrap', 'signup'] as const) {
+		test(`a check's 401 sent before a ${name} and landing after it is dropped`, async () => {
+			const state = new AuthState();
+			let release_check!: (response: Response) => void;
+			fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release_check = resolve)));
+			const check = state.check_session();
+			fetch_mock.mockResolvedValueOnce(json_response({ ok: true }));
+			let release_follow!: (response: Response) => void;
+			fetch_mock.mockReturnValueOnce(
+				new Promise<Response>((resolve) => (release_follow = resolve))
+			);
+			const done =
+				name === 'bootstrap'
+					? state.bootstrap('token', 'alice', 'password')
+					: state.signup('alice', 'password');
+			await vi.waitFor(() => assert.strictEqual(fetch_mock.mock.calls.length, 3));
+			assert.ok(String(fetch_mock.mock.calls[1]![0]).endsWith(name));
+			release_check(json_response({}, 401));
+			await check;
+			assert.strictEqual(state.verified, true);
+			release_follow(json_response({ account: ACCOUNT, role_grants: [] }));
+			assert.strictEqual(await done, true);
+			assert.deepEqual(state.account, ACCOUNT);
+		});
+	}
+
+	for (const name of ['login', 'bootstrap', 'signup'] as const) {
+		test(`a ${name} while signed in shows no account or grants until its own check lands`, async () => {
+			const state = await signed_in();
+			fetch_mock.mockResolvedValueOnce(json_response({ ok: true }));
+			let release_check!: (response: Response) => void;
+			fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release_check = resolve)));
+			const done =
+				name === 'login'
+					? state.login('bob', 'password')
+					: name === 'bootstrap'
+						? state.bootstrap('token', 'bob', 'password')
+						: state.signup('bob', 'password');
+			await vi.waitFor(() => assert.strictEqual(fetch_mock.mock.calls.length, 3));
+			assert.strictEqual(state.verified, true);
+			assert.strictEqual(state.account, null);
+			assert.strictEqual(state.actor, null);
+			assert.deepEqual(state.role_grants, []);
+			assert.strictEqual(state.is_admin, false);
+			release_check(json_response({ account: BOB, actor: BOB_ACTOR, role_grants: [] }));
+			assert.strictEqual(await done, true);
+			assert.deepEqual(state.account, BOB);
+		});
+	}
+
+	for (const name of ['login', 'bootstrap', 'signup'] as const) {
+		test(`a ${name} that fails while signed in leaves the identity as it was`, async () => {
+			const state = await signed_in();
+			const attempt = (): Promise<boolean> =>
+				name === 'login'
+					? state.login('bob', 'password')
+					: name === 'bootstrap'
+						? state.bootstrap('token', 'bob', 'password')
+						: state.signup('bob', 'password');
+			fetch_mock.mockResolvedValueOnce(json_response({ error: 'internal_error' }, 500));
+			assert.strictEqual(await attempt(), false);
+			fetch_mock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+			assert.strictEqual(await attempt(), false);
+			assert.strictEqual(fetch_mock.mock.calls.length, 3);
+			assert.strictEqual(state.verified, true);
+			assert.deepEqual(state.account, ACCOUNT);
+			assert.deepEqual(state.actor, ACTOR);
+			assert.deepEqual(state.role_grants, [GRANT]);
+		});
+	}
+
+	test("a recheck overtaken by a login whose own check hasn't landed is unknown", async () => {
+		const state = await signed_in();
+		let release_recheck!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release_recheck = resolve)));
+		const recheck = state.recheck_session();
+		// the login's POST lands; its own check is still out
+		fetch_mock.mockResolvedValueOnce(json_response({ ok: true }));
+		let release_login_check!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(
+			new Promise<Response>((resolve) => (release_login_check = resolve))
+		);
+		const login = state.login('bob', 'password');
+		await vi.waitFor(() => assert.strictEqual(fetch_mock.mock.calls.length, 4));
+		assert.strictEqual(state.account, null);
+		release_recheck(json_response({ account: ACCOUNT }));
+		assert.strictEqual(await recheck, 'unknown');
+		assert.strictEqual(state.account, null);
+		release_login_check(json_response({ account: BOB, role_grants: [] }));
+		assert.strictEqual(await login, true);
+		assert.deepEqual(state.account, BOB);
+	});
+
+	test('an answer landing after a logout applies nothing', async () => {
+		const state = await signed_in();
+		let release!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release = resolve)));
+		const recheck = state.recheck_session();
+		fetch_mock.mockResolvedValueOnce(json_response({ ok: true }));
+		await state.logout();
+		release(json_response({ account: BOB, role_grants: [] }));
+		assert.strictEqual(await recheck, 'unknown');
+		assert.strictEqual(state.verified, false);
+		assert.strictEqual(state.account, null);
+	});
+
 	test('reads the status route with credentials and the signal', async () => {
+		const state = await signed_in();
 		fetch_mock.mockResolvedValueOnce(json_response({ account: ACCOUNT }));
 		const controller = new AbortController();
-		await new AuthState().probe_session('acct-1', controller.signal);
-		assert.strictEqual(fetch_mock.mock.calls[0]![0], ACCOUNT_STATUS_PATH);
-		assert.deepEqual(fetch_mock.mock.calls[0]![1], {
+		await state.recheck_session(controller.signal);
+		assert.strictEqual(fetch_mock.mock.calls[1]![0], ACCOUNT_STATUS_PATH);
+		assert.deepEqual(fetch_mock.mock.calls[1]![1], {
 			signal: controller.signal,
 			credentials: 'include'
 		});
@@ -169,94 +489,118 @@ describe('probe_session', () => {
 });
 
 describe('create_session_recheck', () => {
-	const counters = () => {
-		const calls = { invalid: 0, valid: 0 };
-		return {
-			calls,
-			on_invalid: () => {
-				calls.invalid++;
-			},
-			on_valid: () => {
-				calls.valid++;
-			}
-		};
-	};
-
-	test('invalid and changed call on_invalid, valid on_valid, unknown nothing', async () => {
+	test('valid calls on_valid; invalid, changed, and unknown call nothing', async () => {
 		for (const [answer, expected] of [
-			['invalid', { invalid: 1, valid: 0 }],
-			['changed', { invalid: 1, valid: 0 }],
-			['valid', { invalid: 0, valid: 1 }],
-			['unknown', { invalid: 0, valid: 0 }]
+			['invalid', 0],
+			['changed', 0],
+			['valid', 1],
+			['unknown', 0]
 		] as const) {
-			const { calls, on_invalid, on_valid } = counters();
+			let valid = 0;
 			const recheck = create_session_recheck({
-				probe: () => Promise.resolve(answer),
-				on_invalid,
-				on_valid
+				recheck: () => Promise.resolve(answer),
+				on_valid: () => {
+					valid++;
+				}
 			});
 			await recheck();
-			assert.deepEqual(calls, expected, answer);
+			assert.strictEqual(valid, expected, answer);
 		}
 	});
 
-	test('calls while one is in flight share it, and the next call probes afresh', async () => {
-		let probes = 0;
-		let release!: (answer: SessionProbe) => void;
-		const { calls, on_invalid } = counters();
+	test('calls while one is in flight share it, and the next call rechecks afresh', async () => {
+		let rechecks = 0;
+		let release!: (answer: SessionRecheck) => void;
+		let valid = 0;
 		const recheck = create_session_recheck({
-			probe: () => {
-				probes++;
-				return new Promise<SessionProbe>((resolve) => (release = resolve));
+			recheck: () => {
+				rechecks++;
+				return new Promise<SessionRecheck>((resolve) => (release = resolve));
 			},
-			on_invalid
+			on_valid: () => {
+				valid++;
+			}
 		});
 		const first = recheck();
 		const second = recheck();
 		assert.strictEqual(first, second);
-		assert.strictEqual(probes, 1);
-		release('invalid');
+		assert.strictEqual(rechecks, 1);
+		release('valid');
 		await first;
-		assert.strictEqual(calls.invalid, 1);
+		assert.strictEqual(valid, 1);
 		const third = recheck();
 		assert.notStrictEqual(third, first);
-		assert.strictEqual(probes, 2);
+		assert.strictEqual(rechecks, 2);
 		release('unknown');
 		await third;
 	});
 
-	test('a probe past the bound reads unknown and aborts, so the next call probes again', async () => {
+	test('a recheck past the bound reads unknown and aborts, so the next call rechecks again', async () => {
 		vi.useFakeTimers();
 		let signal: AbortSignal | undefined;
-		let probes = 0;
-		const { calls, on_invalid, on_valid } = counters();
+		let rechecks = 0;
+		let valid = 0;
 		const recheck = create_session_recheck({
-			probe: (s) => {
-				probes++;
+			recheck: (s) => {
+				rechecks++;
 				signal = s;
-				return new Promise<SessionProbe>(() => {});
+				return new Promise<SessionRecheck>(() => {});
 			},
-			on_invalid,
-			on_valid,
+			on_valid: () => {
+				valid++;
+			},
 			timeout_ms: 1000
 		});
 		const pending = recheck();
 		await vi.advanceTimersByTimeAsync(1000);
 		await pending;
 		assert.strictEqual(signal?.aborted, true);
-		assert.deepEqual(calls, { invalid: 0, valid: 0 });
+		assert.strictEqual(valid, 0);
 		void recheck();
-		assert.strictEqual(probes, 2);
+		assert.strictEqual(rechecks, 2);
 	});
 
 	test('a throwing handler is logged, never rejected', async () => {
 		expect_logged_error('[session_recheck] recheck failed');
 		const recheck = create_session_recheck({
-			probe: () => Promise.resolve('invalid'),
-			on_invalid: () => {
+			recheck: () => Promise.resolve('valid'),
+			on_valid: () => {
 				throw new Error('boom');
 			}
 		});
 		await recheck();
+	});
+
+	test('over AuthState, a definitive answer has moved the state when the recheck resolves', async () => {
+		const state = await signed_in();
+		fetch_mock.mockResolvedValueOnce(json_response({}, 401));
+		const recheck = create_session_recheck({ recheck: (signal) => state.recheck_session(signal) });
+		await recheck();
+		assert.strictEqual(state.verified, false);
+		assert.strictEqual(state.account, null);
+		assert.strictEqual(fetch_mock.mock.calls.length, 2);
+	});
+
+	test('over AuthState, an answer landing past the bound applies nothing', async () => {
+		vi.useFakeTimers();
+		const state = await signed_in();
+		let release!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release = resolve)));
+		let valid = 0;
+		const recheck = create_session_recheck({
+			recheck: (signal) => state.recheck_session(signal),
+			on_valid: () => {
+				valid++;
+			},
+			timeout_ms: 1000
+		});
+		const pending = recheck();
+		await vi.advanceTimersByTimeAsync(1000);
+		await pending;
+		release(json_response({}, 401));
+		await vi.advanceTimersByTimeAsync(0);
+		assert.strictEqual(state.verified, true);
+		assert.deepEqual(state.account, ACCOUNT);
+		assert.strictEqual(valid, 0);
 	});
 });
