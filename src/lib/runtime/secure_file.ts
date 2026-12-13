@@ -93,7 +93,7 @@ export interface SecureReadOptions {
  */
 export const assert_secure_link_count = (path: string, links: number): void => {
 	if (links !== 1) {
-		throw new Error(`secure file has ${links} hard links: ${path} (expected 1)`);
+		throw new Error(`secure file link count is ${links}: ${path} (expected 1)`);
 	}
 };
 

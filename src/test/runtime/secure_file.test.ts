@@ -119,7 +119,7 @@ describe('load_secure_file_node', () => {
 			assert.strictEqual(new TextDecoder().decode(await load_secure_file_node(path)), 'secret');
 			await assert_rejects(
 				() => load_secure_file_node(path, { require_single_link: true }),
-				/has 2 hard links/
+				/link count is 2/
 			);
 			// the other name removed, the same file reads
 			unlinkSync(other);
@@ -147,7 +147,7 @@ describe('assert_secure_link_count', () => {
 		for (const links of [0, 2]) {
 			assert.throws(
 				() => assert_secure_link_count('/token', links),
-				new RegExp(`has ${links} hard links: /token \\(expected 1\\)`)
+				new RegExp(`link count is ${links}: /token \\(expected 1\\)`)
 			);
 		}
 	});

@@ -58,7 +58,7 @@ describe.runIf(process.platform !== 'win32')('the file store on disk', () => {
 		const other = join(dir, 'other_name');
 		linkSync(path, other);
 
-		await assert_rejects(() => store.read_token(), /has 2 hard links/);
+		await assert_rejects(() => store.read_token(), /link count is 2/);
 		// the plain secure read of the same file passes: the strictness is the store's
 		assert.strictEqual(decode(await runtime.read_secure_file(path)), TOKEN);
 
@@ -84,7 +84,7 @@ describe.runIf(process.platform !== 'win32')('the file store on disk', () => {
 		);
 		assert.strictEqual(available, false);
 		assert.strictEqual(warnings.length, 1);
-		assert.include(warnings[0], 'has 2 hard links');
+		assert.include(warnings[0], 'link count is 2');
 	});
 });
 
@@ -97,7 +97,7 @@ describe('the file store on the mock runtime', () => {
 		assert.strictEqual(decode(await store.read_token()), TOKEN);
 
 		runtime.mock_fs_links.set('/token', 2);
-		await assert_rejects(() => store.read_token(), /has 2 hard links/);
+		await assert_rejects(() => store.read_token(), /link count is 2/);
 		assert.strictEqual(decode(await runtime.read_secure_file('/token')), TOKEN);
 
 		assert.strictEqual(await store.burn_token(), 'burned');
