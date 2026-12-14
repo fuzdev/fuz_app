@@ -1,5 +1,17 @@
 # @fuzdev/fuz_app
 
+## 0.205.0
+
+### Minor Changes
+
+- break: `cell_clone` is bounded, refusing a clone past the bound with `400 cell_clone_too_large` (`ERROR_CELL_CLONE_TOO_LARGE`); one call could write far more than its rate limit meant to allow, and cloning a clone with a patch grew a cell without limit ([b2e31cc](https://github.com/fuzdev/fuz_app/commit/b2e31cc))
+  
+  - breaking: a source with more than `CELL_RELATIONS_BUNDLE_LIMIT` fields, or more than that many items, is refused, shallow or deep. Only those the caller may view count
+  - breaking: a clone that would write more than `CELL_CLONE_DATA_BYTES_MAX` (1 MiB) of `data` is refused, counting the patched root and, in a deep clone, each item's child
+  - an app that words cell error reasons adds this one
+  - the `cell_relations` parity suite has a case for the byte bound, so a backend that runs the suite needs the bound to pass
+- break: a route or action spec whose `auth.roles` or `auth.credential_types` is an empty list is refused at registration; it used to check nothing while reading as a gate. Omit the field for an ungated spec ([edbde26](https://github.com/fuzdev/fuz_app/commit/edbde26))
+
 ## 0.204.0
 
 ### Minor Changes
