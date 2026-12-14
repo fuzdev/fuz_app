@@ -9,10 +9,10 @@ import { describe, assert, test } from 'vitest';
 
 import { format_request_error, type RequestError } from '#lib/ui/request_error.ts';
 import { FUZ_APP_TEXTS_EN, type FuzAppTexts } from '#lib/ui/fuz_app_texts.ts';
-import type { JsonrpcErrorName } from '#lib/http/jsonrpc_errors.ts';
 import {
 	JSONRPC_ERROR_CODES,
-	jsonrpc_error_code_to_http_status
+	jsonrpc_error_code_to_http_status,
+	type JsonrpcErrorName
 } from '#lib/http/jsonrpc_errors.ts';
 
 const en = FUZ_APP_TEXTS_EN;

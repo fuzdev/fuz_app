@@ -1651,6 +1651,7 @@ export const apply_route_specs = (
 				// discard of the post-commit effects), as a handler's `Err` rolls
 				// back the Rust dispatcher's transaction
 				if (use_transaction && returned?.ok === false) {
+					// eslint-disable-next-line @typescript-eslint/only-throw-error
 					throw new RouteFailRollback(prepared);
 				}
 				// the guards' pre-commit check, last before a mutation's commit (the

@@ -29,7 +29,7 @@
 		{@const { username } = auth_state.account}
 		<p>
 			<SplitText text={texts.admin_logged_in_as_account} slots={['username']}>
-				{#snippet children()}<strong>{username}</strong>{/snippet}
+				<strong>{username}</strong>
 			</SplitText>
 		</p>
 	{:else}

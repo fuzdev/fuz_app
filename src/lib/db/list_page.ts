@@ -139,6 +139,8 @@ export const parse_list_page_cursor = (
  */
 export const list_page_output = <
 	T extends AnySchema,
+	// one type today, named apart so a cursor kind that diverges is still taken
+	// eslint-disable-next-line @typescript-eslint/no-duplicate-type-constituents
 	C extends typeof ListPageCursor | typeof ListPageHashCursor
 >(
 	item: T,

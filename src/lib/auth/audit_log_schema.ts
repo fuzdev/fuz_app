@@ -738,6 +738,7 @@ export interface RoleGrantAuditGrant {
  */
 export const role_grant_audit_metadata = <
 	G extends RoleGrantAuditGrant,
+	// eslint-disable-next-line @typescript-eslint/no-generated-empty-object-type
 	E extends Record<string, unknown> = Record<never, never>
 >(
 	grant: G,

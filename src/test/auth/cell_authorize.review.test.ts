@@ -28,7 +28,6 @@ import {
 import { builtin_role_registry, create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
 import { create_cell_scope_kind } from '#lib/auth/grant_scope.ts';
-import type { TestRoleGrantOverrides } from '#lib/testing/entities.ts';
 import type { CellRow } from '#lib/db/cell_queries.ts';
 import type { CellGrantRow } from '#lib/db/cell_grant_queries.ts';
 import type { CellVisibility } from '#lib/auth/cell_action_specs.ts';
@@ -40,7 +39,7 @@ import {
 	cell_review_outcome
 } from '#lib/db/cell_review.ts';
 import type { RequestActorContext } from '#lib/auth/request_context.ts';
-import { create_test_context } from '#lib/testing/entities.ts';
+import { create_test_context, type TestRoleGrantOverrides } from '#lib/testing/entities.ts';
 
 const OWNER = '11111111-1111-4111-8111-111111111111' as Uuid;
 const STRANGER = '22222222-2222-4222-8222-222222222222' as Uuid;

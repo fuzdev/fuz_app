@@ -27,7 +27,6 @@
 	let locale: 'en' | 'xx' = $state.raw('en');
 	fuz_app_texts_context.set(() => texts_by_locale[locale]);
 	// the harness mounts once with one client
-	// svelte-ignore state_referenced_locally
 	app_settings_rpc_context.set(() => app_settings_rpc);
 </script>
 

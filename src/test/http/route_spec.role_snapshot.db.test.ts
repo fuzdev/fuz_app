@@ -29,12 +29,14 @@ import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import { create_describe_db } from '#lib/testing/describe_db.ts';
 import { define_route } from '#lib/http/route_spec.ts';
 import { route_fail, route_ok } from '#lib/http/route_result.ts';
-import { transaction_with_post_commit_rollback } from '#lib/http/pending_effects.ts';
+import {
+	transaction_with_post_commit_rollback,
+	type RequestEffectsContext
+} from '#lib/http/pending_effects.ts';
 import { ActingActor, type Uuid } from '#lib/primitive_schemas.ts';
 import { ERROR_ROLE_REVOKED, REST_ROLE_REVOKED } from '#lib/http/error_schemas.ts';
 import { role_revoked_refusal } from '#lib/auth/request_context.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import type { RequestEffectsContext } from '#lib/http/pending_effects.ts';
 import type { Db } from '#lib/db/db.ts';
 
 import { pg_factory } from '../db_fixture.ts';

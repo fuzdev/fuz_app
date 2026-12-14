@@ -18,7 +18,6 @@ import type { QueryDeps } from '../db/query_deps.ts';
 import { assert_row } from '../db/assert_row.ts';
 import { columns_sql, qualify_columns } from '../db/sql_columns.ts';
 import type { RoleGrant } from './account_schema.ts';
-import { query_actor_on_account } from './account_queries.ts';
 import {
 	ROLE_GRANT_OFFER_COLUMNS,
 	role_grant_offer_expr,
@@ -44,7 +43,8 @@ import {
 	query_account_lock_for_offer_accept,
 	query_account_lock_for_revoke,
 	query_account_lock_live_parties,
-	query_actor_by_id
+	query_actor_by_id,
+	query_actor_on_account
 } from './account_queries.ts';
 import { role_grant_audit_metadata, type AuditLogEvent } from './audit_log_schema.ts';
 import type { RequestActorContext } from './request_context.ts';

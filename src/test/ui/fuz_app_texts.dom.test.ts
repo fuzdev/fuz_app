@@ -393,13 +393,13 @@ describe('admin components with data', () => {
 			admin_accounts_rpc_context.set(() => ({
 				...admin_accounts_rpc,
 				list_sessions: async () => ({
-					...(await admin_accounts_rpc.list_sessions({} as any)),
+					...(await admin_accounts_rpc.list_sessions({})),
 					next_cursor: 'more'
 				})
 			}));
 			admin_invites_rpc_context.set(() => ({
 				...admin_invites_rpc,
-				list: async () => ({ ...(await admin_invites_rpc.list({} as any)), next_cursor: 'more' })
+				list: async () => ({ ...(await admin_invites_rpc.list({})), next_cursor: 'more' })
 			}));
 		};
 		const sessions = await mount_with_texts(AdminSessions, FUZ_APP_TEXTS_EN, set_paged_rpcs);

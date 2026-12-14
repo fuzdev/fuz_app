@@ -482,7 +482,7 @@ describe('read-only state', () => {
 			// @ts-expect-error the derived grant list is a `ReadonlyArray`
 			state.active_role_grants.push(make_grant('admin', null));
 		};
-		void write_through;
+		assert.isFunction(write_through);
 		// a getter with no setter throws on assignment at runtime too
 		for (const assign of assigns) assert.throws(assign, TypeError);
 		assert.strictEqual(state.account, null);

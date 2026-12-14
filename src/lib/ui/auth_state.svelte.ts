@@ -243,7 +243,7 @@ const read_account_status = async (response: Response): Promise<AccountStatus> =
 	try {
 		const body: unknown = await response.json();
 		if (typeof body !== 'object' || body === null || Array.isArray(body)) return { kind: 'failed' };
-		return { kind: 'live', body: body as AccountStatusBody };
+		return { kind: 'live', body };
 	} catch {
 		return { kind: 'failed' };
 	}

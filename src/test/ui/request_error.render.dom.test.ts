@@ -68,7 +68,7 @@ const refusal = (reason: string, code: JsonrpcErrorCode): Error => {
 
 /** An RPC client whose every method but those in `methods` rejects with `error`. */
 const failing_rpc = <T>(error: unknown, methods: Partial<T> = {}): T =>
-	new Proxy(methods as Record<string, unknown>, {
+	new Proxy<Record<string, unknown>>(methods, {
 		get: (target, key) => {
 			if (typeof key !== 'string' || key === 'then') return undefined;
 			if (key in target) return target[key];
