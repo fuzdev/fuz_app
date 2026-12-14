@@ -23,7 +23,7 @@
  * Every registry-time invariant is enforced at registration, inside the
  * dispatcher loops every spec passes (`apply_route_specs` for route specs,
  * `compile_action_registry` for `create_rpc_endpoint` and
- * `register_action_ws`): the cross-axis invariants 1, 3, and 4 by
+ * `register_action_ws`): the cross-axis invariants 1, 3, 4, and 5 by
  * `assert_route_auth_invariants`, which reads the auth shape alone, and
  * invariant 2 (the `actor !== 'none' ⟺ input or query declares
  * acting?: ActingActor` biconditional), which introspects the spec's
@@ -102,7 +102,7 @@ interface RouteAuthInvariantViolation {
 }
 
 /**
- * The cross-axis invariants 1, 3, and 4 an auth shape breaks, in that order —
+ * The cross-axis invariants 1, 3, 4, and 5 an auth shape breaks, in that order —
  * the implementation behind `assert_route_auth_invariants`.
  */
 const route_auth_invariant_violations = (auth: {
@@ -145,6 +145,20 @@ const route_auth_invariant_violations = (auth: {
 			});
 		}
 	}
+	// invariant 5: no empty gate
+	if (auth.roles?.length === 0) {
+		violations.push({
+			path: 'roles',
+			message: 'auth.roles is empty, which reads as a gate and checks nothing — omit it instead'
+		});
+	}
+	if (auth.credential_types?.length === 0) {
+		violations.push({
+			path: 'credential_types',
+			message:
+				'auth.credential_types is empty, which reads as a gate and checks nothing — omit it instead'
+		});
+	}
 	return violations;
 };
 
@@ -166,6 +180,10 @@ const route_auth_invariant_violations = (auth: {
  *    rule covers `required_scope`, but enforcing it needs the capability
  *    vocabulary from `auth/`, so it lives with the other `required_scope`
  *    check in `fuz_auth_guard_resolver`.
+ *
+ * 5. **No empty gate.** An empty `roles` or `credential_types` is refused. The
+ *    guards read a list's length, so an empty one, which a list built at
+ *    runtime could be, would open the spec while looking like a gate.
  *
  * Invariant 2 — the `actor !== 'none' ⟺ input or query declares
  * acting?: ActingActor` biconditional — needs introspection of the
@@ -277,7 +295,7 @@ export const is_plain_authenticated_auth = (auth: RouteAuth): boolean =>
 	auth.account === 'required' && !is_role_auth(auth) && !is_credential_gated_auth(auth);
 
 /**
- * Registry-time check of the cross-axis invariants 1, 3, and 4 (see
+ * Registry-time check of the cross-axis invariants 1, 3, 4, and 5 (see
  * `RouteAuth`). Throws on violation, naming every invariant the shape breaks.
  *
  * Called by every dispatcher registration loop (`apply_route_specs`,

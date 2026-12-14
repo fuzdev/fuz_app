@@ -13,8 +13,8 @@
  *   spec, before the checks that read the schemas.
  * - **Auth-shape cross-axis invariants** — per `assert_route_auth_invariants`
  *   in `http/auth_shape.ts`: roles imply a required actor, no accountless
- *   actor, nothing to gate on unrestricted auth (that set's invariants 1, 3,
- *   and 4). Fires for every spec with non-null auth.
+ *   actor, nothing to gate on unrestricted auth, no empty gate (that set's
+ *   invariants 1, 3, 4, and 5). Fires for every spec with non-null auth.
  * - **Auth-shape biconditional** — per `assert_route_auth_acting_biconditional`
  *   in `http/auth_shape.ts`: `auth.actor !== 'none' ⟺ input declares
  *   acting?: ActingActor` (that set's invariant 2). Fires for every spec with

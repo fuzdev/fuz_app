@@ -1,6 +1,6 @@
 /**
  * Tests for `assert_route_auth_invariants` — the cross-axis `RouteAuth`
- * invariants 1, 3, and 4, checked at registration on every route and action
+ * invariants 1, 3, 4, and 5, checked at registration on every route and action
  * spec: directly, through `compile_action_registry` (the loop behind
  * `create_rpc_endpoint` and `register_action_ws`), through
  * `apply_route_specs`, and through the assembled app — and the predicates
@@ -41,6 +41,9 @@ const INVARIANT_3 = /auth\.account === 'none' && auth\.actor !== 'none' is not y
 const INVARIANT_4_ROLES = /unrestricted auth .* cannot declare roles/;
 const INVARIANT_4_CREDENTIAL_TYPES = /unrestricted auth .* cannot declare credential_types/;
 
+const INVARIANT_5_ROLES = /auth\.roles is empty/;
+const INVARIANT_5_CREDENTIAL_TYPES = /auth\.credential_types is empty/;
+
 /** Each invariant's breaking shapes, with the message the check names. */
 const VIOLATIONS: Array<{ name: string; auth: RouteAuth; message: RegExp }> = [
 	{
@@ -72,6 +75,21 @@ const VIOLATIONS: Array<{ name: string; auth: RouteAuth; message: RegExp }> = [
 		name: 'invariant 4: credential types on unrestricted auth',
 		auth: { account: 'none', actor: 'none', credential_types: ['session'] },
 		message: INVARIANT_4_CREDENTIAL_TYPES
+	},
+	{
+		name: 'invariant 5: an empty role list',
+		auth: { account: 'required', actor: 'required', roles: [] },
+		message: INVARIANT_5_ROLES
+	},
+	{
+		name: 'invariant 5: an empty credential type list',
+		auth: { account: 'required', actor: 'none', credential_types: [] },
+		message: INVARIANT_5_CREDENTIAL_TYPES
+	},
+	{
+		name: 'invariant 5: empty lists on unrestricted auth',
+		auth: { account: 'none', actor: 'none', roles: [], credential_types: [] },
+		message: INVARIANT_5_ROLES
 	}
 ];
 
@@ -82,9 +100,7 @@ const VALID: Array<RouteAuth> = [
 	{ account: 'optional', actor: 'none' },
 	{ account: 'required', actor: 'none' },
 	{ account: 'required', actor: 'none', credential_types: ['session'] },
-	{ account: 'required', actor: 'required', roles: ['admin'] },
-	{ account: 'required', actor: 'none', roles: [] },
-	{ account: 'none', actor: 'none', roles: [], credential_types: [] }
+	{ account: 'required', actor: 'required', roles: ['admin'] }
 ];
 
 describe('assert_route_auth_invariants', () => {

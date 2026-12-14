@@ -1482,7 +1482,7 @@ const build_rest_error_body = (err: JsonrpcErrorObject): Record<string, unknown>
  * carries them; a record off their rules throws at registration.
  *
  * Also enforces the auth shape's registry-time invariants: the cross-axis
- * invariants 1, 3, and 4 (`assert_route_auth_invariants`), and invariant 2:
+ * invariants 1, 3, 4, and 5 (`assert_route_auth_invariants`), and invariant 2:
  * `auth.actor !== 'none' ⟺ input or query declares acting?: ActingActor`.
  * REST is bi-located (GETs declare `acting` on `query`, mutations on
  * `input`), so the check passes both slots; the action-dispatcher
