@@ -210,10 +210,8 @@ const login_rate_limit_env = (enable: boolean | undefined): Record<string, strin
 /**
  * `BackendConfig` for the Node TS spine binary — spawned on plain Node (type
  * stripping, with the `development` condition the testing modules assert),
- * not under `gro run`: gro's CLI passes a SIGTERM on to the task's process
- * but then dies by the signal itself, without waiting for the server's exit
- * code, so teardown — which holds the spawned process to exit `0` — would see
- * a signal exit whatever the shutdown exited with.
+ * so the spawned process is the server itself and teardown, which holds it to
+ * exit `0`, reads the shutdown's own exit code.
  */
 export const ts_spine_node_backend_config = (
 	options: TsSpineBackendConfigOptions = {}

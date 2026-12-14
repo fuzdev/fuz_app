@@ -573,7 +573,7 @@ export const spawn_backend = async (config: BackendConfig): Promise<BackendHandl
 		if (exit_info.signal !== null) {
 			return (
 				`died by ${exit} at teardown — the process did not handle SIGTERM ` +
-				'(a wrapper that dies by the signal, e.g. `gro run`)'
+				'(or a wrapper around it died by the signal first)'
 			);
 		}
 		return `exited (${exit}) at teardown, not code=0 — a shutdown that gave up on work still running or failed`;
