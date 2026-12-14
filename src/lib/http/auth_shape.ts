@@ -180,7 +180,6 @@ const route_auth_invariant_violations = (auth: {
  *    rule covers `required_scope`, but enforcing it needs the capability
  *    vocabulary from `auth/`, so it lives with the other `required_scope`
  *    check in `fuz_auth_guard_resolver`.
- *
  * 5. **No empty gate.** An empty `roles` or `credential_types` is refused. The
  *    guards read a list's length, so an empty one, which a list built at
  *    runtime could be, would open the spec while looking like a gate.

@@ -206,8 +206,8 @@ export const ERROR_CELL_REF_NOT_HELD = 'cell_ref_not_held' as const;
  * Error reason — `cell_clone` would copy more than one call may. A **400**.
  *
  * Past `CELL_RELATIONS_BUNDLE_LIMIT` fields or items, or
- * `CELL_CLONE_DATA_BYTES_MAX` of `data`, the patched root's included. Only what the caller may view
- * is counted, so the answer says nothing of hidden children.
+ * `CELL_CLONE_DATA_BYTES_MAX` of `data`, the patched root's included. Only what
+ * the caller may view is counted, so the answer says nothing of hidden children.
  */
 export const ERROR_CELL_CLONE_TOO_LARGE = 'cell_clone_too_large' as const;
 
@@ -407,6 +407,9 @@ export const CELL_LIST_LIMIT_DEFAULT = 50;
  * `LIMIT`). Beyond this the response sets `*_truncated: true` and the
  * client paginates via `cell_item_list({parent_id, position_after})` /
  * `cell_field_list({source_id, name_after})`.
+ *
+ * Also the most fields, and the most items, one `cell_clone` copies; past it
+ * the clone is `ERROR_CELL_CLONE_TOO_LARGE`.
  */
 export const CELL_RELATIONS_BUNDLE_LIMIT = 500;
 
@@ -415,7 +418,7 @@ export const CELL_RELATIONS_BUNDLE_LIMIT = 500;
  * merged, and in a deep clone each item's child, in bytes of jsonb text.
  *
  * About a default request body, so a clone, which spends the same budget as a
- * create, can't write many times what a create can, nor grow a cell by a patch
+ * create, can't write many times what a create can, nor grow a cell one patch
  * at a time. jsonb text can exceed the body a cell was written from, so a cell
  * near the limit may not clone. Past it the clone is
  * `ERROR_CELL_CLONE_TOO_LARGE`.
