@@ -1751,6 +1751,15 @@ manager, or a moderator of it) reads it through a separate steward arm
 grant paths — so reviewing a contribution never lets the reviewer copy it
 out or build under it.
 
+**A clone is bounded.** `cell_clone` spends the budget a create does and
+writes many rows, so it refuses (400 `cell_clone_too_large`) a source with
+more than `CELL_RELATIONS_BUNDLE_LIMIT` fields or items, and a clone that
+would write more than `CELL_CLONE_DATA_BYTES_MAX` of `data`: the root with its
+patch merged, so cloning a clone can't grow a cell, and in a deep clone every
+item's child, weighed before any is loaded. Only edges the caller may
+view are counted, so a refusal doesn't reveal that some are hidden. Nothing
+bounds the total one account stores.
+
 **Review binds to what was reviewed.** An admitted contribution's content
 can't change behind its admission: a content write by its author (or an
 editor) that the contribution authorizer gates is staged as a

@@ -71,6 +71,10 @@ import '../assert_dev_env.ts';
  *   (404 `cell_item`), onto a free or a taken position. Pinned as accepted:
  *   a hidden occupant still refuses `cell_item_position_taken`, and deleting
  *   a hidden item or field edge answers `deleted: true`.
+ * - **clone bound** — a child past half the byte bound clones at one position
+ *   and refuses at two (400 `cell_clone_too_large`), weighed per item; a
+ *   cloner who can't view it clones the source without it; a patched clone's
+ *   own patched clone refuses, so cloning can't grow a cell.
  * - **clone visibility** — a cloner who can view a public parent but not a
  *   private child silently drops that child: an admin (who *can* view it)
  *   reading the clone still sees only the viewable edge/child, and the
@@ -92,6 +96,8 @@ import {
 } from '@fuzdev/fuz_util/fractional_index.ts';
 
 import {
+	CELL_CLONE_DATA_BYTES_MAX,
+	ERROR_CELL_CLONE_TOO_LARGE,
 	CellCreateOutput,
 	CellDeleteOutput,
 	CellUpdateOutput,
@@ -1141,6 +1147,85 @@ export const describe_cell_relations_cross_tests = (
 				);
 				assert.strictEqual(deep_fields.fields.length, 1);
 				assert.strictEqual(deep_fields.fields[0]!.target_id, field_target);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_relations']),
+			'clone: refuses past the byte bound, weighing the patched root and each viewable item',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_clone_bound_owner' });
+				const cloner = await fixture.create_account({ username: 'cell_clone_bound_cloner' });
+				const t = fixture.fresh_transport();
+				const owner_h = owner.create_session_headers();
+				const cloner_h = cloner.create_session_headers();
+
+				const source = await create_cell(t, rpc_path, owner_h, {
+					kind: 'note',
+					data: {},
+					visibility: 'public'
+				});
+				// private, so the cloner's copy leaves it out; many short strings,
+				// since pglet's `idx_cell_data` can't hold one long one
+				const parts = Array.from({ length: Math.ceil(CELL_CLONE_DATA_BYTES_MAX / 2 / 2000) }, () =>
+					'x'.repeat(2000)
+				);
+				const heavy = await create_cell(t, rpc_path, owner_h, { kind: 'note', data: { parts } });
+				const first = fractional_index_between(null, null, { jitter: false });
+				const second = fractional_index_between(first, null, { jitter: false });
+				const insert_at = async (position: string): Promise<void> => {
+					expect_output(
+						await cross_rpc_call(
+							t,
+							rpc_path,
+							'cell_item_insert',
+							{ parent_id: source, child_id: heavy, position },
+							owner_h
+						),
+						CellItemInsertOutput
+					);
+				};
+				const clone = (
+					h: Record<string, string>,
+					deep: boolean,
+					with_data_patch?: Record<string, unknown>
+				) =>
+					cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_clone',
+						{ source_id: source, deep, ...(with_data_patch && { with_data_patch }) },
+						h
+					);
+				const assert_refused = (r: Awaited<ReturnType<typeof clone>>): void => {
+					assert.ok(!r.ok, 'a clone past the byte bound was admitted');
+					assert.strictEqual(r.status, 400);
+					assert.strictEqual(error_reason(r), ERROR_CELL_CLONE_TOO_LARGE);
+				};
+
+				await insert_at(first);
+				expect_output(await clone(owner_h, true), CellCloneOutput);
+
+				// the root and the children share one total: each half fits alone
+				assert_refused(await clone(owner_h, true, { more: parts }));
+
+				await insert_at(second);
+				assert_refused(await clone(owner_h, true));
+
+				expect_output(await clone(owner_h, false), CellCloneOutput);
+				expect_output(await clone(cloner_h, true), CellCloneOutput);
+
+				const patched = (source_id: string, key: string) =>
+					cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_clone',
+						{ source_id, with_data_patch: { [key]: parts } },
+						owner_h
+					);
+				const grown = expect_output(await patched(source, 'one'), CellCloneOutput).cell;
+				assert_refused(await patched(grown.id, 'two'));
 			}
 		);
 

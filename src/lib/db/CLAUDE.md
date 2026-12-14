@@ -164,10 +164,11 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   through one `viewer: CellViewer`; the `kind` filter narrows by the `cell.kind`
   column, the `ref` filter by `cell.refs`, plus `root_id` / `review_state`
   filters for the per-root feed and review queue), `query_cell_load_many` (bulk id load of
-  full rows, no visibility filter — the deep-clone walk), and
+  full rows, no visibility filter), `query_cell_load_many_within` (full rows the viewer sees,
+  refused past a byte bound — the deep-clone walk; `query_cell_data_bytes` weighs a value not yet stored), and
   `query_cell_view_load_many` (the `CELL_VIEW_COLUMNS` view facts alone — feeds
   `filter_visible_target_ids`, the in-memory relation filter the `cell_get`
-  bundle and the clone walk run). `query_cell_update` moves `revision` in its
+  bundle runs). `query_cell_update` moves `revision` in its
   own statement when the patch writes `data` or `path`.
   `query_cell_set_review_state` is the dedicated `cell_review` write
   (`review_state` is absent from `CellUpdatePatch`, so an author can't admit

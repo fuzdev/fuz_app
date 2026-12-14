@@ -113,6 +113,7 @@ import {
 	ERROR_CELL_VISIBILITY_MANAGE_ONLY,
 	ERROR_CELL_GET_REQUIRES_ID_OR_PATH,
 	ERROR_CELL_KIND_EMPTY,
+	ERROR_CELL_CLONE_TOO_LARGE,
 	ERROR_CELL_CREATE_FORBIDDEN,
 	ERROR_CELL_REVIEW_FORBIDDEN,
 	ERROR_CELL_REVIEW_OWN_CONTRIBUTION,
@@ -125,6 +126,7 @@ import {
 	ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH,
 	ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH,
 	CELL_LIST_LIMIT_DEFAULT,
+	CELL_CLONE_DATA_BYTES_MAX,
 	CELL_RELATIONS_BUNDLE_LIMIT,
 	type CellReviewInput,
 	type CellReviewOutput,
@@ -156,7 +158,8 @@ import {
 	query_cell_set_review_state,
 	query_cell_set_policy,
 	query_cell_list,
-	query_cell_load_many,
+	query_cell_data_bytes,
+	query_cell_load_many_within,
 	query_cell_lock_for_write,
 	type CellRow
 } from '../db/cell_queries.ts';
@@ -181,8 +184,7 @@ import {
 } from '../db/cell_field_queries.ts';
 import {
 	query_cell_item_insert,
-	query_cell_item_list_for_parent,
-	type CellItemRow
+	query_cell_item_list_for_parent
 } from '../db/cell_item_queries.ts';
 import {
 	can_view_cell,
@@ -933,13 +935,7 @@ export const create_cell_actions = (
 		auth: RequestActorContext,
 		options: { patch_data?: CellData }
 	): Promise<CellRow> => {
-		// A patch is wire-supplied `data` — reject a stray `kind` (kind is the
-		// immutable top-level column; the clone inherits `source.kind`).
-		if (options.patch_data !== undefined) reject_kind_in_data(options.patch_data);
-		// Both `source.data` and `options.patch_data` are CellData (loose
-		// objects). Patch-last shallow merge composes cleanly.
-		const merged_data: CellData =
-			options.patch_data !== undefined ? { ...source.data, ...options.patch_data } : source.data;
+		const merged_data = merge_clone_data(source, options.patch_data);
 		// Per-kind shape validation runs on the merged result (sub-API), under
 		// the source's kind (the clone inherits it). Source rows are validated
 		// on their original create; the patch could violate the kind shape
@@ -986,6 +982,19 @@ export const create_cell_actions = (
 		});
 	};
 
+	/**
+	 * The data a clone of `source` stores. Both sides are `CellData` (loose
+	 * objects), so a patch-last shallow merge composes cleanly.
+	 */
+	const merge_clone_data = (source: CellRow, patch: CellData | undefined): CellData =>
+		patch !== undefined ? { ...source.data, ...patch } : source.data;
+
+	/** The refusal of a clone past its bounds. */
+	const cell_clone_too_large_error = () =>
+		jsonrpc_errors.invalid_params('cell is too large to clone', {
+			reason: ERROR_CELL_CLONE_TOO_LARGE
+		});
+
 	const clone_handler = async (
 		input: CellCloneInput,
 		ctx: ActionActorContext
@@ -995,45 +1004,50 @@ export const create_cell_actions = (
 		// so the existence of private cells doesn't leak through clones.
 		const source = await require_viewable_cell(ctx, auth, input.source_id);
 
+		// A patch is wire-supplied `data` — reject a stray `kind` (kind is the
+		// immutable top-level column; the clone inherits `source.kind`).
+		if (input.with_data_patch !== undefined) reject_kind_in_data(input.with_data_patch);
+
 		const deep = input.deep === true;
-		// Pre-fetch source relations OUTSIDE the transaction so authz checks
-		// (per-child `can_view_cell`) on `query_cell_get`-fetched grants
-		// don't bloat the transaction. The fetch sees the world as of
-		// pre-transaction; the inserts inside the transaction commit
-		// atomically together.
+		// Strict target-visibility: only edges whose target the caller may view
+		// are read. `cell_field_set` and `cell_item_insert` gate the target on
+		// `can_view_cell`, so copying the rest would make clone a side door to
+		// owning edges into private cells. The bound is on those alone, one read
+		// past it: counting the raw edges would leak that some are hidden.
+		const viewer = cell_viewer_from_auth(auth);
+		const edges_limit = { limit: CELL_RELATIONS_BUNDLE_LIMIT + 1 };
 		const source_fields = await query_cell_field_list_for_source(
 			ctx,
-			CELL_VIEWER_UNRESTRICTED,
-			source.id
+			viewer,
+			source.id,
+			edges_limit
 		);
-		const source_items = deep
-			? await query_cell_item_list_for_parent(ctx, CELL_VIEWER_UNRESTRICTED, source.id)
-			: ([] as Array<CellItemRow>);
-
-		// In deep mode, pre-resolve which children are viewable so we can
-		// skip un-viewable ones silently (strict per-target view filter).
-		// Batched (not per-child): one bulk row load + one batched visibility
-		// filter over the whole child id-set — same shape the forward reads
-		// and `filter_visible_target_ids` use, instead of an N+1 walk. Done
-		// outside the transaction for the same reason as the relation fetch.
-		const cloneable_items: Array<CellItemRow> = [];
-		const cloneable_children = new Map<string, CellRow>();
+		const source_items = await query_cell_item_list_for_parent(ctx, viewer, source.id, edges_limit);
+		if (
+			source_fields.length > CELL_RELATIONS_BUNDLE_LIMIT ||
+			source_items.length > CELL_RELATIONS_BUNDLE_LIMIT
+		) {
+			throw cell_clone_too_large_error();
+		}
+		const root_bytes = await query_cell_data_bytes(
+			ctx,
+			merge_clone_data(source, input.with_data_patch) as unknown as Json
+		);
+		if (root_bytes > CELL_CLONE_DATA_BYTES_MAX) throw cell_clone_too_large_error();
+		// Deep mode: bulk-load the children once (not a per-child get in the
+		// loop). Every item weighs, not every distinct child, since a child held
+		// at two positions is copied twice. Shallow mode copies edges and needs
+		// no row loads.
+		const children = new Map<string, CellRow>();
 		if (deep) {
-			const child_ids = source_items.map((i) => i.child_id);
-			const [child_rows, visible_children] = await Promise.all([
-				query_cell_load_many(ctx, child_ids),
-				filter_visible_target_ids(ctx, auth, child_ids)
-			]);
-			const child_by_id = new Map(child_rows.map((r) => [r.id, r]));
-			for (const item of source_items) {
-				const child = child_by_id.get(item.child_id);
-				// Skip missing (soft-deleted/vanished) and non-viewable children
-				// silently — no count is surfaced, so the source's hidden-child
-				// count never leaks to the cloner.
-				if (!child || !visible_children.has(item.child_id)) continue;
-				cloneable_items.push(item);
-				cloneable_children.set(item.child_id, child);
-			}
+			const child_rows = await query_cell_load_many_within(
+				ctx,
+				viewer,
+				source_items.map((i) => i.child_id),
+				CELL_CLONE_DATA_BYTES_MAX - root_bytes
+			);
+			if (child_rows === null) throw cell_clone_too_large_error();
+			for (const child of child_rows) children.set(child.id, child);
 		}
 
 		// `cell_clone_action_spec.side_effects = true`, so the RPC
@@ -1048,19 +1062,7 @@ export const create_cell_actions = (
 		// Copy outgoing fields shallowly: the clone points at the same
 		// targets the source did (fields are JSON references, not
 		// contents). Cloning `foo` should not deep-clone `foo.author`.
-		//
-		// Strict target-visibility: only copy field edges whose target
-		// the caller may view. `cell_field_set` gates the target on
-		// `can_view_cell`, so without this filter clone would be a side door
-		// to owning edges that point at private cells the cloner can't see.
-		// Non-viewable targets are dropped silently.
-		const field_targets_visible = await filter_visible_target_ids(
-			ctx,
-			auth,
-			source_fields.map((f) => f.target_id)
-		);
 		for (const f of source_fields) {
-			if (!field_targets_visible.has(f.target_id)) continue;
 			// Route through the query layer (not raw SQL) for parity with the
 			// item-copy path below. The clone target is fresh, so the UPSERT's
 			// `ON CONFLICT` is a no-op — behaviorally a plain insert.
@@ -1071,56 +1073,30 @@ export const create_cell_actions = (
 			});
 		}
 
-		if (deep) {
-			// Deep mode: clone each viewable direct child, attach via new
-			// cell_item rows reusing the source position. Reusing the
-			// position keeps lex order stable and avoids the
-			// fractional_index machinery for an internal walk that can't
-			// collide (the clone's `(parent_id, position)` slot is fresh —
-			// no concurrent writer).
-			for (const item of cloneable_items) {
-				const child = cloneable_children.get(item.child_id)!;
-				const cloned_child = await clone_one_cell_row(ctx, child, auth, {});
-				await query_cell_item_insert(ctx, {
-					parent_id: cloned_root.id,
-					position: item.position,
-					child_id: cloned_child.id
-				});
+		// Items: deep clones each child and re-attaches at the source position
+		// (the clone's `(parent_id, position)` slot is fresh, so nothing
+		// collides); shallow copies the edge, sharing both `child_id` and
+		// `position`.
+		let cloned_child_count = 0;
+		for (const item of source_items) {
+			let child_id = item.child_id;
+			if (deep) {
+				// absent: deleted or turned private between the item read and the
+				// bulk load. Dropped silently, as a hidden child is.
+				const child = children.get(item.child_id);
+				if (child === undefined) continue;
+				child_id = (await clone_one_cell_row(ctx, child, auth, {})).id;
+				cloned_child_count++;
 			}
-		} else {
-			// Shallow: copy `cell_item` rows referencing the source's
-			// children, sharing both `child_id` and `position`. Preserves
-			// the "shallow copies the clone's outgoing edges, sharing
-			// targets with the source" invariant.
-			//
-			// Strict target-visibility: only copy item edges whose child
-			// the caller may view — the same invariant the deep walk and
-			// `cell_item_insert` enforce. Non-viewable children are skipped
-			// silently (no count surfaced — see the deep-walk note on the
-			// hidden-child-count leak).
-			const shallow_items = await query_cell_item_list_for_parent(
-				ctx,
-				CELL_VIEWER_UNRESTRICTED,
-				source.id
-			);
-			const shallow_children_visible = await filter_visible_target_ids(
-				ctx,
-				auth,
-				shallow_items.map((i) => i.child_id)
-			);
-			for (const item of shallow_items) {
-				if (!shallow_children_visible.has(item.child_id)) continue;
-				await query_cell_item_insert(ctx, {
-					parent_id: cloned_root.id,
-					position: item.position,
-					child_id: item.child_id
-				});
-			}
+			await query_cell_item_insert(ctx, {
+				parent_id: cloned_root.id,
+				position: item.position,
+				child_id
+			});
 		}
 
 		// `kind` is the source's (not the cloned row's) so the audit trail
 		// attributes the clone to the source's shape.
-		const cloned_child_count = deep ? cloneable_items.length : 0;
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_clone', {
 			source_id: source.id,
 			new_id: cloned_root.id,

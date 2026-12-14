@@ -210,7 +210,8 @@ Rules a caller would miss:
   `authorize`) take the request `ctx` last; `ctx.db` is the request
   transaction.
 - **A clone is no side door**: it runs `authorize_contribution` for every cell it
-  writes as a parentless create.
+  writes as a parentless create. It is bounded over what the caller may view
+  (`ERROR_CELL_CLONE_TOO_LARGE`).
 - **Every miss and denial on a gated read is a 404**, so a private cell's
   existence doesn't leak.
 - **Slot verbs answer by slot.** `cell_item_move` reaches only the slots

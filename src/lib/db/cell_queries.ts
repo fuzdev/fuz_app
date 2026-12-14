@@ -300,7 +300,8 @@ export const query_cell_get_by_path = async (
 
 /**
  * Bulk-load active cell rows by id, **no visibility filter applied** — the
- * full rows, for a caller that copies or returns them (the deep-clone walk).
+ * full rows, for a caller that returns them. A caller that copies them reads
+ * `query_cell_load_many_within`.
  * A caller that needs only the view check reads `query_cell_view_load_many`.
  * Soft-deleted rows are excluded so relations to tombstones never surface.
  *
@@ -319,6 +320,76 @@ export const query_cell_load_many = async (
 		 WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL`,
 		[ids]
 	);
+};
+
+/**
+ * The bytes of `data` as jsonb text — what `query_cell_load_many_within`
+ * weighs, for a value not stored yet. Asked of the database so both spines
+ * measure alike. It can exceed the JSON the value arrived as: jsonb text
+ * spaces its separators and writes a number out in full.
+ *
+ * @param deps - query deps
+ * @param data - the value to weigh
+ * @returns the size in bytes
+ */
+export const query_cell_data_bytes = async (deps: QueryDeps, data: Json): Promise<number> =>
+	assert_row(
+		await deps.db.query_one<{ bytes: number }>(`SELECT octet_length($1::jsonb::text) AS bytes`, [
+			JSON.stringify(data)
+		]),
+		'weigh cell data'
+	).bytes;
+
+/**
+ * Bulk-load the active cells among `ids` that `viewer` may view, refusing a
+ * set too large to copy.
+ *
+ * Each occurrence in `ids` counts, so a cell named twice weighs twice — what a
+ * copy of every slot would write. The weight is the `data` in bytes of jsonb
+ * text. One statement checks the view, weighs, and loads, so no row is loaded
+ * past the bound and none can grow or turn private between the steps.
+ * Soft-deleted rows, ids with no row, and cells the viewer can't view are
+ * absent and weigh nothing.
+ *
+ * @param deps - query deps
+ * @param viewer - who is reading; `CELL_VIEWER_UNRESTRICTED` filters nothing
+ * @param ids - cell ids to load, one per copy
+ * @param data_bytes_max - the most the copies' `data` may total
+ * @returns active rows in arbitrary order (caller indexes by `id`), or `null` past the bound
+ */
+export const query_cell_load_many_within = async (
+	deps: QueryDeps,
+	viewer: CellViewer,
+	ids: ReadonlyArray<Uuid>,
+	data_bytes_max: number
+): Promise<Array<CellRow> | null> => {
+	if (ids.length === 0) return [];
+	// `weight` is always one row, so a refusal and an empty set stay apart:
+	// both answer a single row with no cell, and `within` tells them apart.
+	const rows = await deps.db.query<
+		(CellRow | (Omit<CellRow, 'id'> & { id: null })) & { within: boolean }
+	>(
+		`WITH ${caller_role_grants_cte('$5', '$6')}, slot AS (
+		   SELECT id, COUNT(*) AS n FROM unnest($1::uuid[]) AS s(id) GROUP BY id
+		 ), visible AS (
+		   SELECT c.id, octet_length(c.data::text)::bigint * slot.n AS bytes
+		   FROM slot JOIN cell c ON c.id = slot.id
+		   WHERE c.deleted_at IS NULL AND ${can_view_cell_sql('c', { is_admin: '$3', actor_id: '$4' })}
+		 ), weight AS (
+		   SELECT COALESCE(SUM(bytes), 0) <= $2::bigint AS within FROM visible
+		 )
+		 SELECT ${cell_row_projection('cell')}, weight.within
+		 FROM weight
+		 LEFT JOIN visible ON weight.within
+		 LEFT JOIN cell ON cell.id = visible.id`,
+		[ids, data_bytes_max, ...cell_viewer_params(viewer)]
+	);
+	if (!rows[0]?.within) return null;
+	const cells: Array<CellRow> = [];
+	for (const { within: _, ...cell } of rows) {
+		if (cell.id !== null) cells.push(cell);
+	}
+	return cells;
 };
 
 /**

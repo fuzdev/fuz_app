@@ -203,6 +203,15 @@ export const ERROR_CELL_REVIEW_OWN_CONTRIBUTION = 'cell_review_own_contribution'
 export const ERROR_CELL_REF_NOT_HELD = 'cell_ref_not_held' as const;
 
 /**
+ * Error reason — `cell_clone` would copy more than one call may. A **400**.
+ *
+ * Past `CELL_RELATIONS_BUNDLE_LIMIT` fields or items, or
+ * `CELL_CLONE_DATA_BYTES_MAX` of `data`, the patched root's included. Only what the caller may view
+ * is counted, so the answer says nothing of hidden children.
+ */
+export const ERROR_CELL_CLONE_TOO_LARGE = 'cell_clone_too_large' as const;
+
+/**
  * Error reason — `cell_review` target has no governing root (`root_id` is
  * null): it's a root or an unparented cell, not a gated contribution, so there
  * is nothing to review. A **400** `invalid_params` (twin of the Rust
@@ -400,6 +409,18 @@ export const CELL_LIST_LIMIT_DEFAULT = 50;
  * `cell_field_list({source_id, name_after})`.
  */
 export const CELL_RELATIONS_BUNDLE_LIMIT = 500;
+
+/**
+ * Bound on the `data` one `cell_clone` writes: the new root's, its patch
+ * merged, and in a deep clone each item's child, in bytes of jsonb text.
+ *
+ * About a default request body, so a clone, which spends the same budget as a
+ * create, can't write many times what a create can, nor grow a cell by a patch
+ * at a time. jsonb text can exceed the body a cell was written from, so a cell
+ * near the limit may not clone. Past it the clone is
+ * `ERROR_CELL_CLONE_TOO_LARGE`.
+ */
+export const CELL_CLONE_DATA_BYTES_MAX = 1024 * 1024;
 
 /**
  * A cell's `review_state` marker on the wire, when it has one: `'pending'`,
@@ -688,11 +709,7 @@ export const CellCloneInput = object({
 	deep: meta(optional(boolean), {
 		description: 'Recurse into `items[]` (depth=1 — clones direct children only). Default false.'
 	}),
-	// TODO: cap `with_data_patch` size/depth once a consumer measures the
-	// upper bound. `CellData` is a loose object, unbounded — a multi-MB patch is in scope
-	// today, gated only by the JSON-RPC body limit. Realistic patches are
-	// O(few KB); a `check` on serialized size would tighten the surface
-	// without disturbing the patch-wins-last semantics.
+	// bounded in the handler, merged: `CELL_CLONE_DATA_BYTES_MAX`
 	with_data_patch: meta(optional(CellData), {
 		description:
 			"Optional shallow patch merged into the new root cell's `data` (patch-last semantics)."
@@ -995,7 +1012,7 @@ export const cell_clone_action_spec = {
 	async: true,
 	rate_limit: 'account',
 	description:
-		'Clone a cell (optionally deep). New owner is the caller; `path` is always nulled. Provenance recorded only in the `cell_clone` audit row. Every cell a clone writes passes the mounted creation authorizer as a parentless create (a denial is 403 `cell_create_forbidden`). Per-account rate-limited — `deep: true` walks `cell_item` rows and fans out, so unbounded clone is a write-amplification vector.'
+		'Clone a cell (optionally deep). New owner is the caller; `path` is always nulled. Provenance recorded only in the `cell_clone` audit row. Every cell a clone writes passes the mounted creation authorizer as a parentless create (a denial is 403 `cell_create_forbidden`). Bounded, over what the caller may view: a source past the relation bundle limit, or a clone that would write `data` past its byte bound, is 400 `cell_clone_too_large`. Per-account rate-limited.'
 } satisfies RequestResponseActionSpec;
 
 export const cell_review_action_spec = {

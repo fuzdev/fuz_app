@@ -1,7 +1,7 @@
 /**
  * `query_cell_view_load_many` — the narrow `CELL_VIEW_COLUMNS` read behind
  * `filter_visible_target_ids`, the in-memory relation filter the `cell_get`
- * bundle and the clone walk run. It projects the view facts alone, drops
+ * bundle runs. It projects the view facts alone, drops
  * tombstones and unknown ids, and the filter over it admits exactly what
  * `can_view_cell` over the full row admits.
  *

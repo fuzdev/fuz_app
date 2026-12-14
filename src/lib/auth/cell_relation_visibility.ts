@@ -1,15 +1,14 @@
 /**
  * Strict relation-read visibility filter.
  *
- * Forward relation reads (the `cell_get` bundle, forward `cell_field_list`
- * / `cell_item_list`, the deep-clone walk) must not surface edges whose
- * target the caller cannot view — otherwise an editor of a public parent
- * could enumerate private children by id, or a public cell could leak the
- * existence of private linked cells. This helper bulk-loads the target
- * cells' view facts (`CELL_VIEW_COLUMNS` — never the `data` payload) and
- * their grants, then runs `can_view_cell` per target in memory, returning
- * the set of viewable target ids. Batched (two queries for the whole
- * id-set) to avoid the N+1 a naive per-row check would cause.
+ * Forward relation reads must not surface edges whose target the caller cannot
+ * view — otherwise an editor of a public parent could enumerate private
+ * children by id, or a public cell could leak the existence of private linked
+ * cells. This helper bulk-loads the target cells' view facts
+ * (`CELL_VIEW_COLUMNS` — never the `data` payload) and their grants, then runs
+ * `can_view_cell` per target in memory, returning the set of viewable target
+ * ids. Batched (two queries for the whole id-set) to avoid the N+1 a naive
+ * per-row check would cause.
  *
  * @module
  */

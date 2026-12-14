@@ -12,6 +12,9 @@
  * - audit `cell_clone` envelope (`source_id` / `new_id` / `deep` /
  *   `item_count`) — no skipped-child count, so the source's hidden-child
  *   count can't leak to the cloner via the clone's audit trail.
+ * - bounds: 400 `ERROR_CELL_CLONE_TOO_LARGE` past the edge limit (shallow and
+ *   deep) and past the bytes written (the patched root and, deep, each
+ *   item's child), counting viewable edges alone.
  * - REGRESSION (strict-visibility edge copy): clone must NOT copy item / field
  *   edges whose target the caller can't view — verified by inspecting the
  *   raw `cell_item` / `cell_field` rows on the clone.
@@ -24,8 +27,12 @@ import { describe, test, assert } from 'vitest';
 import {
 	cell_clone_action_spec,
 	cell_get_action_spec,
+	CELL_CLONE_DATA_BYTES_MAX,
+	CELL_RELATIONS_BUNDLE_LIMIT,
+	ERROR_CELL_CLONE_TOO_LARGE,
 	ERROR_CELL_KIND_IN_DATA,
-	ERROR_CELL_NOT_FOUND
+	ERROR_CELL_NOT_FOUND,
+	type CellCloneInput
 } from '#lib/auth/cell_action_specs.ts';
 import {
 	cell_item_insert_action_spec,
@@ -86,6 +93,25 @@ const raw_item_children = (db: Db, parent_id: Uuid): Promise<Array<{ child_id: U
 /** Raw field targets on a clone's `cell_field` rows. */
 const raw_field_targets = (db: Db, source_id: Uuid): Promise<Array<{ target_id: Uuid }>> =>
 	db.query(`SELECT target_id FROM cell_field WHERE source_id = $1`, [source_id]);
+
+/** Put `child_id` at `count` positions under `parent_id`, past the RPC budget. */
+const seed_items = (db: Db, parent_id: Uuid, child_id: Uuid, count: number): Promise<unknown> =>
+	db.query(
+		`INSERT INTO cell_item (parent_id, position, child_id)
+		 SELECT $1, 'a' || lpad(n::text, 6, '0') || '1', $2 FROM generate_series(1, $3::int) AS n`,
+		[parent_id, child_id, count]
+	);
+
+/** Point `count` fields of `source_id` at `target_id`. */
+const seed_fields = (db: Db, source_id: Uuid, target_id: Uuid, count: number): Promise<unknown> =>
+	db.query(
+		`INSERT INTO cell_field (source_id, name, target_id)
+		 SELECT $1, 'f' || n, $2 FROM generate_series(1, $3::int) AS n`,
+		[source_id, target_id, count]
+	);
+
+const count_cells = async (db: Db): Promise<number> =>
+	(await db.query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM cell`))[0]!.n;
 
 describe_db('cell_clone', (get_db) => {
 	describe('shallow clone basics', () => {
@@ -251,6 +277,156 @@ describe_db('cell_clone', (get_db) => {
 			assert.ok(got.ok, JSON.stringify(got));
 			assert.strictEqual(got.result.cell.created_by, owner.actor.id);
 			assert.strictEqual(got.result.cell.data.label, 'kid');
+		});
+	});
+
+	describe('bounds', () => {
+		const setup = async (child_data: Record<string, unknown>, child_visibility?: 'public') => {
+			const app = await create_cell_test_app(get_db);
+			const owner = await app.create_account({ username: 'cl_bound_owner' });
+			const cloner = await app.create_account({ username: 'cl_bound_cloner' });
+			const { id: child } = await create_cell(app, {
+				kind: 'note',
+				data: child_data,
+				visibility: child_visibility,
+				headers: owner.create_session_headers()
+			});
+			const { id: source } = await create_cell(app, {
+				kind: 'collection',
+				data: {},
+				visibility: 'public',
+				headers: owner.create_session_headers()
+			});
+			const clone = (deep: boolean, with_data_patch?: CellCloneInput['with_data_patch']) =>
+				call(
+					app,
+					cell_clone_action_spec,
+					{ source_id: source, deep, with_data_patch },
+					cloner.create_session_headers()
+				);
+			return { child, source, clone };
+		};
+
+		const assert_too_large = (
+			res: Awaited<ReturnType<Awaited<ReturnType<typeof setup>>['clone']>>
+		): void => {
+			assert.ok(!res.ok);
+			assert.strictEqual(res.status, 400);
+			assert.strictEqual(
+				(res.error.data as { reason?: string }).reason,
+				ERROR_CELL_CLONE_TOO_LARGE
+			);
+		};
+
+		/**
+		 * Past half the byte bound, so one copy fits and two don't. Many short
+		 * strings: pglet's `idx_cell_data` can't hold one long one.
+		 */
+		const heavy = {
+			parts: Array.from({ length: Math.ceil(CELL_CLONE_DATA_BYTES_MAX / 2 / 2000) }, () =>
+				'x'.repeat(2000)
+			)
+		};
+
+		test.each([false, true])(
+			'items: the limit clones, one more refuses (deep %s)',
+			async (deep) => {
+				const { child, source, clone } = await setup({ label: 'kid' }, 'public');
+				await seed_items(get_db(), source, child, CELL_RELATIONS_BUNDLE_LIMIT);
+				const at_limit = await clone(deep);
+				assert.ok(at_limit.ok, JSON.stringify(at_limit));
+				const copied = await raw_item_children(get_db(), at_limit.result.cell.id);
+				assert.strictEqual(copied.length, CELL_RELATIONS_BUNDLE_LIMIT);
+
+				await get_db().query(
+					`INSERT INTO cell_item (parent_id, position, child_id) VALUES ($1, 'b1', $2)`,
+					[source, child]
+				);
+				const before = await count_cells(get_db());
+				assert_too_large(await clone(deep));
+				assert.strictEqual(await count_cells(get_db()), before, 'a refused clone wrote a cell');
+			}
+		);
+
+		test('fields: the limit clones, one more refuses', async () => {
+			const { child, source, clone } = await setup({ label: 'kid' }, 'public');
+			await seed_fields(get_db(), source, child, CELL_RELATIONS_BUNDLE_LIMIT);
+			const at_limit = await clone(false);
+			assert.ok(at_limit.ok, JSON.stringify(at_limit));
+			await get_db().query(
+				`INSERT INTO cell_field (source_id, name, target_id) VALUES ($1, 'one_more', $2)`,
+				[source, child]
+			);
+			assert_too_large(await clone(false));
+		});
+
+		test('bytes: one child at two positions weighs twice, and only deep', async () => {
+			const { child, source, clone } = await setup(heavy, 'public');
+			await seed_items(get_db(), source, child, 1);
+			const one = await clone(true);
+			assert.ok(one.ok, 'one copy is under the bound');
+			// the root and the children share one total: each half fits alone
+			assert_too_large(await clone(true, { more: heavy.parts }));
+			await get_db().query(
+				`INSERT INTO cell_item (parent_id, position, child_id) VALUES ($1, 'b1', $2)`,
+				[source, child]
+			);
+			const before = await count_cells(get_db());
+			assert_too_large(await clone(true));
+			assert.strictEqual(await count_cells(get_db()), before, 'a refused clone wrote a cell');
+			const shallow = await clone(false);
+			assert.ok(shallow.ok, 'a shallow clone copies no child');
+		});
+
+		test('bytes: a patched root weighs, so cloning a clone cannot grow a cell', async () => {
+			const app = await create_cell_test_app(get_db);
+			const owner = await app.create_account({ username: 'cl_grow' });
+			const headers = owner.create_session_headers();
+			const { id: source } = await create_cell(app, { kind: 'note', data: {}, headers });
+			const first = await call(
+				app,
+				cell_clone_action_spec,
+				{ source_id: source, with_data_patch: { one: heavy.parts } },
+				headers
+			);
+			assert.ok(first.ok, 'one patch is under the bound');
+			const before = await count_cells(get_db());
+			assert_too_large(
+				await call(
+					app,
+					cell_clone_action_spec,
+					{ source_id: first.result.cell.id, with_data_patch: { two: heavy.parts } },
+					headers
+				)
+			);
+			assert.strictEqual(await count_cells(get_db()), before, 'a refused clone wrote a cell');
+		});
+
+		test('a kind in the patch answers before the bound', async () => {
+			const { child, source, clone } = await setup({ label: 'kid' }, 'public');
+			await seed_items(get_db(), source, child, CELL_RELATIONS_BUNDLE_LIMIT + 1);
+			const res = await clone(false, { kind: 'event' });
+			assert.ok(!res.ok);
+			assert.strictEqual((res.error.data as { reason?: string }).reason, ERROR_CELL_KIND_IN_DATA);
+		});
+
+		test('hidden children count toward neither bound', async () => {
+			const { child, source, clone } = await setup(heavy);
+			await seed_items(get_db(), source, child, CELL_RELATIONS_BUNDLE_LIMIT + 1);
+			await seed_fields(get_db(), source, child, CELL_RELATIONS_BUNDLE_LIMIT + 1);
+			const res = await clone(true);
+			assert.ok(res.ok, JSON.stringify(res));
+			assert.strictEqual((await raw_item_children(get_db(), res.result.cell.id)).length, 0);
+			assert.strictEqual((await raw_field_targets(get_db(), res.result.cell.id)).length, 0);
+		});
+
+		test('a deep clone whose only child is deleted clones empty', async () => {
+			const { child, source, clone } = await setup({ label: 'kid' }, 'public');
+			await seed_items(get_db(), source, child, 1);
+			await get_db().query(`UPDATE cell SET deleted_at = NOW() WHERE id = $1`, [child]);
+			const res = await clone(true);
+			assert.ok(res.ok, JSON.stringify(res));
+			assert.strictEqual((await raw_item_children(get_db(), res.result.cell.id)).length, 0);
 		});
 	});
 
