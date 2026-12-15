@@ -5,7 +5,8 @@
  * The file this guards is typically the highest-value credential on the host
  * (the bootstrap token mints the keeper account), so the read fails loud
  * rather than degrading: a symlink, a non-regular file (FIFO, device node,
- * directory), a group/other-accessible mode, or an oversized file is refused,
+ * directory), a file owned by another user, a group/other-accessible mode, or
+ * an oversized file is refused,
  * never returned — and, for a reader that asks (`SecureReadOptions`), a file
  * with a link count other than 1. The deploy recipe places the token at `0600`, so the check
  * ratifies the shape zap produces; a hand-placed `0644` file fails at boot
@@ -13,10 +14,10 @@
  *
  * The real implementations live here (`load_secure_file_node` and
  * `burn_secure_file_node`, wired as `create_node_runtime().read_secure_file`
- * and `.burn_secure_file`), and the mock honors the mode/size
+ * and `.burn_secure_file`), and the mock honors the owner, mode/size,
  * and link-count checks over its in-memory map (it has no file types). Both
- * refuse through the shared `assert_secure_mode` / `assert_secure_size` /
- * `assert_secure_link_count` helpers, so the checks — and their
+ * refuse through the shared `assert_secure_owner` / `assert_secure_mode` /
+ * `assert_secure_size` / `assert_secure_link_count` helpers, so the checks — and their
  * operator-facing messages — can't drift between them.
  *
  * @module
@@ -55,6 +56,26 @@ export const assert_secure_mode = (path: string, mode: number): void => {
 	if ((mode & 0o077) !== 0) {
 		throw new Error(
 			`insecure permissions on ${path}: ${(mode & 0o777).toString(8)} (expected 0600) — fix with: chmod 600 ${path}`
+		);
+	}
+};
+
+/**
+ * Refuse a file owned by anyone but the reader or root. Another user who could
+ * write in the file's directory could otherwise plant a token of their own
+ * there, at a mode the other checks accept. A root-owned file is accepted, as
+ * ssh's `StrictModes` accepts one: root could change the file anyway.
+ * Skipped where ownership isn't meaningful (Windows), as the mode check is.
+ *
+ * @param owner - the file's owner uid, from the same descriptor `fstat`
+ * @param reader - the reading process's effective uid
+ * @throws Error naming the path, both uids, and the `chown` fix
+ */
+// TODO the Rust twin, `fuz_sys::secure_file::load_secure_file`, doesn't check the owner yet
+export const assert_secure_owner = (path: string, owner: number, reader: number): void => {
+	if (owner !== reader && owner !== 0) {
+		throw new Error(
+			`secure file owned by another user: ${path} (uid ${owner}, expected ${reader} or root) — fix with: chown ${reader} ${path}`
 		);
 	}
 };
@@ -106,9 +127,10 @@ export const assert_secure_link_count = (path: string, links: number): void => {
  *   descriptor then refuses it, a device node, or a directory
  * - `O_NOCTTY` keeps a terminal device at the path from becoming the process's
  *   controlling terminal in the moment before that check refuses it
- * - the permission check runs on the open descriptor, not the path, so the
- *   file can't be swapped between check and read — any group/other access
- *   (not `0600`/`0400`) is refused
+ * - the owner and permission checks run on the open descriptor, not the
+ *   path, so the file can't be swapped between check and read — a file owned
+ *   by anyone but this process's effective uid or root is refused, as is any
+ *   group/other access (not `0600`/`0400`)
  * - with `require_single_link`, a link count other than 1 is refused, read
  *   from the same descriptor `stat`
  * - a size cap bounds the read; the read itself is limited to cap + 1 so a
@@ -117,7 +139,7 @@ export const assert_secure_link_count = (path: string, links: number): void => {
  * @param path - path to the secret file
  * @param options - added strictness, none by default
  * @returns the file's bytes
- * @throws Error on a missing file, symlink, non-regular file, permissive mode, a link count other than 1 when `require_single_link` asks, oversized file, or I/O failure
+ * @throws Error on a missing file, symlink, non-regular file, another user's file, permissive mode, a link count other than 1 when `require_single_link` asks, oversized file, or I/O failure
  */
 export const load_secure_file_node = async (
 	path: string,
@@ -139,7 +161,12 @@ export const load_secure_file_node = async (
 	try {
 		const s = await handle.stat();
 		if (!s.isFile()) throw new Error(`not a regular file: ${path}`);
-		if (modes_apply) assert_secure_mode(path, s.mode);
+		if (modes_apply) {
+			// `geteuid` exists wherever modes apply (POSIX); a host without it fails closed
+			if (!process.geteuid) throw new Error(`can't check the owner of ${path}: no geteuid`);
+			assert_secure_owner(path, s.uid, process.geteuid());
+			assert_secure_mode(path, s.mode);
+		}
 		if (options?.require_single_link) assert_secure_link_count(path, s.nlink);
 		assert_secure_size(path, s.size);
 		// read up to cap + 1 bytes so a file growing between stat and read is

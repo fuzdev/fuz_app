@@ -34,6 +34,7 @@ import process from 'node:process';
 
 import {
 	assert_secure_link_count,
+	assert_secure_owner,
 	burn_secure_file_node,
 	load_secure_file_node,
 	MAX_SECURE_FILE_SIZE
@@ -135,6 +136,19 @@ describe('load_secure_file_node', () => {
 
 		const over = write_token('over', 'x'.repeat(MAX_SECURE_FILE_SIZE + 1), 0o600);
 		await assert_rejects(() => load_secure_file_node(over), /too large/);
+	});
+});
+
+describe('assert_secure_owner', () => {
+	test("admits the reader's own file and root's, refuses another user's", () => {
+		assert_secure_owner('/t', 1000, 1000);
+		assert_secure_owner('/t', 0, 1000);
+		assert_secure_owner('/t', 0, 0);
+		assert.throws(
+			() => assert_secure_owner('/t', 1001, 1000),
+			/owned by another user: \/t \(uid 1001, expected 1000 or root\) — fix with: chown 1000 \/t/
+		);
+		assert.throws(() => assert_secure_owner('/t', 1000, 0), /owned by another user/);
 	});
 });
 

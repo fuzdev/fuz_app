@@ -130,6 +130,19 @@ describe('file system', () => {
 		assert.strictEqual(rt.mock_fs.get('/new.txt'), 'data');
 	});
 
+	test("rename carries the owner and replaces the target's", async () => {
+		const rt = create_mock_runtime();
+		rt.mock_fs.set('/a', 'a');
+		rt.mock_fs_owners.set('/a', 0);
+		rt.mock_fs.set('/b', 'b');
+		rt.mock_fs_owners.set('/b', 1001);
+
+		await rt.rename('/a', '/c');
+		await rt.rename('/c', '/b');
+
+		assert.deepStrictEqual([...rt.mock_fs_owners], [['/b', 0]]);
+	});
+
 	test('mkdir recursive creates intermediate dirs', async () => {
 		const rt = create_mock_runtime();
 
@@ -160,10 +173,12 @@ describe('file system', () => {
 		rt.mock_fs_bytes.set('/d/bytes', new Uint8Array([1]));
 		rt.mock_fs_modes.set('/d/sub/text', 0o600);
 		rt.mock_fs_links.set('/d/sub/text', 2);
+		rt.mock_fs_owners.set('/d/sub/text', 0);
 		// a sibling whose name only shares the prefix string survives
 		rt.mock_fs.set('/dd', 'y');
 		rt.mock_fs_modes.set('/dd', 0o600);
 		rt.mock_fs_links.set('/dd', 2);
+		rt.mock_fs_owners.set('/dd', 0);
 
 		await rt.remove('/d', { recursive: true });
 
@@ -172,6 +187,7 @@ describe('file system', () => {
 		assert.deepStrictEqual([...rt.mock_fs_bytes.keys()], []);
 		assert.deepStrictEqual([...rt.mock_fs_modes.keys()], ['/dd']);
 		assert.deepStrictEqual([...rt.mock_fs_links.keys()], ['/dd']);
+		assert.deepStrictEqual([...rt.mock_fs_owners.keys()], ['/dd']);
 	});
 });
 

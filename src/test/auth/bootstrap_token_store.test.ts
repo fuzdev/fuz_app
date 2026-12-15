@@ -31,7 +31,7 @@ import { create_file_bootstrap_token_store } from '#lib/auth/bootstrap_token_sto
 import { is_bootstrap_available } from '#lib/auth/bootstrap_routes.ts';
 import { BOOTSTRAP_TOKEN_MIN_BYTES } from '#lib/auth/bootstrap_account.ts';
 import { create_node_runtime } from '#lib/runtime/node.ts';
-import { create_mock_runtime } from '#lib/runtime/mock.ts';
+import { create_mock_runtime, MOCK_READER_UID } from '#lib/runtime/mock.ts';
 
 const TOKEN = `${'k'.repeat(BOOTSTRAP_TOKEN_MIN_BYTES)}\n`;
 
@@ -102,5 +102,20 @@ describe('the file store on the mock runtime', () => {
 
 		assert.strictEqual(await store.burn_token(), 'burned');
 		assert.isFalse(runtime.mock_fs_links.has('/token'));
+	});
+
+	test("a file another user owns is refused; root's is read", async () => {
+		const runtime = create_mock_runtime();
+		runtime.mock_fs.set('/token', TOKEN);
+		runtime.mock_fs_modes.set('/token', 0o600);
+		const store = create_file_bootstrap_token_store(runtime, '/token');
+
+		runtime.mock_fs_owners.set('/token', MOCK_READER_UID + 1);
+		await assert_rejects(() => store.read_token(), /owned by another user/);
+		runtime.mock_fs_owners.set('/token', 0);
+		assert.strictEqual(decode(await store.read_token()), TOKEN);
+
+		assert.strictEqual(await store.burn_token(), 'burned');
+		assert.isFalse(runtime.mock_fs_owners.has('/token'));
 	});
 });

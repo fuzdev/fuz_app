@@ -16,10 +16,18 @@ import type {
 	RuntimeDeps,
 	StatResult
 } from './deps.ts';
-import { assert_secure_link_count, assert_secure_mode, assert_secure_size } from './secure_file.ts';
+import {
+	assert_secure_link_count,
+	assert_secure_mode,
+	assert_secure_owner,
+	assert_secure_size
+} from './secure_file.ts';
 import { assert_process_id } from './process_id.ts';
 
 /* eslint-disable @typescript-eslint/require-await */
+
+/** The effective uid the mock reads as, the owner of every file it writes. */
+export const MOCK_READER_UID = 1000;
 
 /**
  * Mock `RuntimeDeps` with observable state for assertions.
@@ -44,6 +52,12 @@ export interface MockRuntime extends RuntimeDeps {
 	 * `read_secure_file`'s `require_single_link` reads.
 	 */
 	mock_fs_links: Map<string, number>;
+	/**
+	 * Recorded owner uids (path -> uid) for a file another user owns; a file
+	 * with no entry is the reader's, `MOCK_READER_UID`, as a file the mock
+	 * writes is. What `read_secure_file`'s owner check reads.
+	 */
+	mock_fs_owners: Map<string, number>;
 	/** Mock directories that exist. */
 	mock_dirs: Set<string>;
 	/** Exit calls recorded (exit codes). */
@@ -100,6 +114,7 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 	const mock_fs_bytes: Map<string, Uint8Array> = new Map();
 	const mock_fs_modes: Map<string, number> = new Map();
 	const mock_fs_links: Map<string, number> = new Map();
+	const mock_fs_owners: Map<string, number> = new Map();
 	const mock_dirs: Set<string> = new Set();
 	const exit_calls: Array<number> = [];
 	const mock_processes: Map<number, Exclude<ProcessProbe, 'not_found'>> = new Map();
@@ -113,6 +128,7 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 		mock_fs_bytes,
 		mock_fs_modes,
 		mock_fs_links,
+		mock_fs_owners,
 		mock_dirs,
 		exit_calls,
 		mock_processes,
@@ -199,6 +215,7 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 			// default-umask hazard — so the secure read refuses it unless the
 			// writer asked for 0600, mirroring the real runtimes (simulated
 			// modes, so no platform gate).
+			assert_secure_owner(path, mock_fs_owners.get(path) ?? MOCK_READER_UID, MOCK_READER_UID);
 			assert_secure_mode(path, mock_fs_modes.get(path) ?? 0o644);
 			if (options?.require_single_link) {
 				assert_secure_link_count(path, mock_fs_links.get(path) ?? 1);
@@ -220,6 +237,7 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 			mock_fs_bytes.delete(path);
 			mock_fs_modes.delete(path);
 			mock_fs_links.delete(path);
+			mock_fs_owners.delete(path);
 			return present ? 'burned' : 'already_gone';
 		},
 		read_file_stream: async (path) => {
@@ -356,16 +374,32 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 			} else {
 				mock_fs_links.delete(new_path);
 			}
+			// and its owner
+			const owner = mock_fs_owners.get(old_path);
+			if (owner !== undefined) {
+				mock_fs_owners.set(new_path, owner);
+				mock_fs_owners.delete(old_path);
+			} else {
+				mock_fs_owners.delete(new_path);
+			}
 		},
 		remove: async (path, options) => {
 			mock_fs.delete(path);
 			mock_fs_bytes.delete(path);
 			mock_fs_modes.delete(path);
 			mock_fs_links.delete(path);
+			mock_fs_owners.delete(path);
 			mock_dirs.delete(path);
 			if (options?.recursive) {
 				const prefix = path.endsWith('/') ? path : path + '/';
-				for (const entries of [mock_fs, mock_fs_bytes, mock_fs_modes, mock_fs_links, mock_dirs]) {
+				for (const entries of [
+					mock_fs,
+					mock_fs_bytes,
+					mock_fs_modes,
+					mock_fs_links,
+					mock_fs_owners,
+					mock_dirs
+				]) {
 					delete_under_prefix(entries, prefix);
 				}
 			}
@@ -401,6 +435,7 @@ export const reset_mock_runtime = (runtime: MockRuntime): void => {
 	runtime.exit_calls.length = 0;
 	runtime.mock_fs_modes.clear();
 	runtime.mock_fs_links.clear();
+	runtime.mock_fs_owners.clear();
 	runtime.mock_processes.clear();
 	runtime.fetch_calls.length = 0;
 	runtime.mock_fetch_responses.clear();
