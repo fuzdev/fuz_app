@@ -39,7 +39,11 @@ export class MockDirError extends Error {
 export interface MockDir extends DirRead, DirWrite, DirRemove {
 	/** File contents by path relative to the handle, with no leading `./`. */
 	readonly mock_files: Map<string, string>;
-	/** Permission bits by path. A file or directory with no entry was given none. */
+	/**
+	 * Permission bits by path, as requested: no umask applies, where a real
+	 * handle's `write` mode has the umask's bits cleared. A file or directory
+	 * with no entry was given none.
+	 */
 	readonly mock_modes: Map<string, number>;
 	/** Directories by path, the handle's own (`''`) always present. */
 	readonly mock_dirs: Set<string>;
@@ -108,6 +112,7 @@ export const create_mock_dir = (
 
 	for (const [name, content] of Object.entries(files)) {
 		const key = to_key(name);
+		if (mock_dirs.has(key)) throw new MockDirError('is_a_directory', name);
 		add_dirs(parent_of(key));
 		mock_files.set(key, content);
 	}
@@ -132,7 +137,8 @@ export const create_mock_dir = (
 		write: async (requested, data, options) => {
 			const key = to_key(requested);
 			if (options.mode !== undefined) assert_mode(options.mode, 0o7777);
-			if (names_dir(requested)) throw new MockDirError('is_a_directory', requested);
+			// a trailing `/` or `/.` names a directory, and a `..` is resolved first
+			if (/(^|\/)\.?$/.test(requested)) throw new MockDirError('is_a_directory', requested);
 			assert_walkable(key, requested);
 			if (mock_files.has(key) || mock_dirs.has(key)) return 'exists';
 			assert_parent(key);
@@ -150,6 +156,7 @@ export const create_mock_dir = (
 			if (mock_files.has(key) || mock_dirs.has(key)) {
 				throw new MockDirError('already_exists', requested);
 			}
+			assert_walkable(key, requested);
 			assert_parent(key);
 			mock_dirs.add(key);
 		},
@@ -167,8 +174,11 @@ export const create_mock_dir = (
 			const target = to_key(to);
 			if (source === '' || target === '') throw new MockDirError('io_error', to);
 			assert_walkable(source, from);
+			assert_walkable(target, to);
 			assert_parent(target);
+			if (source === target && (mock_files.has(source) || mock_dirs.has(source))) return;
 			if (mock_files.has(source)) {
+				if (names_dir(to)) throw new MockDirError('not_a_directory', to);
 				if (mock_dirs.has(target)) throw new MockDirError('is_a_directory', to);
 			} else if (mock_dirs.has(source)) {
 				if (mock_files.has(target)) throw new MockDirError('not_a_directory', to);

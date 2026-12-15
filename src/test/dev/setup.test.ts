@@ -164,7 +164,7 @@ describe('setup_bootstrap_token', () => {
 		});
 	});
 
-	test('every directory it creates is 0700 from the start, under any umask', async () => {
+	test('every directory it creates is 0700 before it has its name', async () => {
 		await with_temp_dir(async (dir) => {
 			await setup_bootstrap_token({ dir, path: 'a/b/' }, { log: silent_log });
 			for (const path of ['a', 'a/b']) {
@@ -183,7 +183,7 @@ describe('setup_bootstrap_token', () => {
 		};
 		await setup_bootstrap_token({ dir, path: 'a/b' }, { log: silent_log });
 		assert.strictEqual(made.length, 2);
-		for (const path of made) assert.match(path, /^(a\/)?\.[ab]\.tmp\.[0-9a-f]{32}$/);
+		for (const path of made) assert.match(path, /^(a\/)?\.[ab]\.tmp\.[\w-]{22}$/);
 		assert.deepStrictEqual([...dir.mock_modes].sort(), [
 			['a', 0o700],
 			['a/b', 0o700],
@@ -528,16 +528,9 @@ describe('create_database', () => {
 });
 
 describe('reset_database', () => {
-	/** A PGlite directory no reset of another kind of database may touch. */
+	/** A PGlite remover no reset of another kind of database may call. */
 	const unused = {
-		pglite_data_dir: {
-			dir: {
-				path: '/unused',
-				stat: () => Promise.reject(new Error('stat must not be called')),
-				remove: () => Promise.reject(new Error('remove must not be called'))
-			},
-			path: 'pglite'
-		}
+		remove_pglite_data_dir: () => Promise.reject(new Error('remove must not be called'))
 	};
 
 	test('drops and recreates on the server the URL names, its password in the environment', async () => {
@@ -625,26 +618,44 @@ describe('reset_database', () => {
 		}
 	});
 
-	test('a file:// URL removes only the named PGlite directory', async () => {
-		const dir = create_mock_dir({ 'pglite/PG_VERSION': '17', kept: '' }, '/data');
+	test('a file:// URL runs only the PGlite remover the root gave', async () => {
 		const programs = { createdb: factory_of(), dropdb: factory_of() };
 		const log = create_recording_log();
-		const deps = { ...programs, pglite_data_dir: { dir, path: 'pglite' } };
-		const result = await reset_database(deps, 'file:///data/pglite', { log });
+		let removals = 0;
+		const remove_pglite_data_dir = async () => {
+			removals++;
+		};
+		const result = await reset_database(
+			{ ...programs, remove_pglite_data_dir },
+			'file:///data/pglite',
+			{
+				log
+			}
+		);
 		assert.deepStrictEqual(result, { reset: true, skipped: false, db_type: 'pglite' });
-		assert.deepStrictEqual([...dir.mock_files.keys()], ['kept']);
+		assert.strictEqual(removals, 1);
 		assert.deepStrictEqual([...programs.createdb.envs, ...programs.dropdb.envs], []);
-		assert.deepStrictEqual(log.lines, ['[ok] Removed pglite directory: /data/pglite']);
+		assert.deepStrictEqual(log.lines, ['[ok] Removed the PGlite data directory']);
 
-		// already gone, and an app that names none
-		for (const pglite_data_dir of [deps.pglite_data_dir, null]) {
-			assert.deepStrictEqual(
-				await reset_database({ ...programs, pglite_data_dir }, 'file:///data/pglite', {
+		// an app that names none
+		assert.deepStrictEqual(
+			await reset_database({ ...programs, remove_pglite_data_dir: null }, 'file:///data/pglite', {
+				log: silent_log
+			}),
+			{ reset: false, skipped: true, db_type: 'pglite' }
+		);
+	});
+
+	test('a remover that refuses, as gro refuses the project, fails the reset', async () => {
+		const programs = { createdb: factory_of(), dropdb: factory_of() };
+		const remove_pglite_data_dir = () => Promise.reject(new Error('io_error: /project'));
+		await assert_rejects(
+			() =>
+				reset_database({ ...programs, remove_pglite_data_dir }, 'file:///project', {
 					log: silent_log
 				}),
-				{ reset: false, skipped: true, db_type: 'pglite' }
-			);
-		}
+			/io_error/
+		);
 	});
 
 	test('memory, empty, and unsupported URLs make and run nothing', async () => {

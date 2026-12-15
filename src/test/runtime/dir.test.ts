@@ -100,4 +100,12 @@ describe('write_dir_file_atomic', () => {
 		await assert_rejects(() => write_dir_file_atomic(dir, 'file', 'new'), /already exists/);
 		assert.deepStrictEqual([...dir.mock_files], [['file', 'old']]);
 	});
+
+	test('a path that names a directory is refused before anything is written', async () => {
+		const dir = create_mock_dir({ 'x/a': '' });
+		for (const path of ['x/', 'x/.', 'x/..', '', '.']) {
+			await assert_rejects(() => write_dir_file_atomic(dir, path, 'new'), /names a directory/);
+		}
+		assert.deepStrictEqual([...dir.mock_files], [['x/a', '']]);
+	});
 });

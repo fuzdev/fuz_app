@@ -14,6 +14,7 @@
  */
 
 import { to_hex } from '@fuzdev/fuz_util/hex.ts';
+import { posix_normalize } from '@fuzdev/fuz_util/path.ts';
 
 import type { ProgramFactory, ProgramOutput } from '../runtime/deps.ts';
 import {
@@ -34,6 +35,7 @@ import {
 	to_dropdb_args,
 	to_postgres_password_env
 } from '../db/postgres_url.ts';
+import { generate_random_base64url } from '../crypto.ts';
 import { parse_dotenv } from '../env/dotenv.ts';
 import { update_env_content } from '../env/update_env_variable.ts';
 import {
@@ -195,12 +197,14 @@ export interface PostgresProgramDeps {
 /** Capabilities for `reset_database`. */
 export interface ResetDatabaseDeps extends PostgresProgramDeps {
 	/**
-	 * The PGlite data directory to remove for a `file://` URL, or `null` for an
-	 * app with none, whose `file://` reset is skipped. Opened by the task root,
-	 * never derived from the URL, so a mistyped `DATABASE_URL` can't aim a
-	 * recursive remove.
+	 * Removes the PGlite data directory, for a `file://` URL, or `null` for an
+	 * app with none, whose `file://` reset is skipped. The task root writes it
+	 * over a remover that refuses the project, the working directory, and
+	 * `$HOME`, with gro `fs_paths.remove_path(data_dir, {recursive: true,
+	 * missing_ok: true})`, and names the directory itself, never deriving it
+	 * from the URL, so a mistyped `DATABASE_URL` can't aim a recursive remove.
 	 */
-	pglite_data_dir: DirPath<Pick<DirRead, 'path' | 'stat'> & DirRemove> | null;
+	remove_pglite_data_dir: (() => Promise<void>) | null;
 }
 
 // === Pure utilities ===
@@ -389,10 +393,13 @@ export const setup_env_file = async (
 const BOOTSTRAP_TOKEN_NAME = 'secret_bootstrap_token';
 
 /**
- * Create each missing directory of `path` at mode `0o700`, never exposing one
- * at a laxer mode: each is made under a random name beside it, set to `0o700`,
+ * Create each missing directory of `path` at mode `0o700`, which it has before
+ * it gets its name: each is made under a random name beside it, set to `0o700`,
  * then renamed into place, since a directory handle's `mkdir` takes no mode.
- * An existing directory keeps its mode.
+ * Until then the temp directory has the umask's mode, so under a umask that
+ * lets the group or others write, they could put an entry in it first.
+ * An existing directory keeps its mode. Two runs racing to create the same
+ * directory can replace each other's, leaving the loser's write to fail.
  *
  * @mutates filesystem - creates the missing directories
  */
@@ -400,24 +407,28 @@ const make_private_dirs = async (
 	dir: Pick<DirRead, 'stat'> & DirWrite & DirRemove,
 	path: string
 ): Promise<void> => {
-	const segments = path.split('/').filter((segment) => segment !== '' && segment !== '.');
-	let at = '';
+	const segments = posix_normalize(path)
+		.split('/')
+		.filter((segment) => segment !== '' && segment !== '.');
+	let parent = '';
 	for (const segment of segments) {
-		at = join_dir_path(at, segment);
-		if ((await dir.stat(at)) !== null) continue;
-		const temp = `${at.slice(0, at.length - segment.length)}.${segment}.tmp.${to_hex(crypto.getRandomValues(new Uint8Array(16)))}`;
-		await dir.mkdir(temp);
-		try {
-			await dir.set_mode(temp, 0o700);
-			await dir.rename(temp, at);
-		} catch (error) {
+		const at = join_dir_path(parent, segment);
+		if ((await dir.stat(at)) === null) {
+			const temp = join_dir_path(parent, `.${segment}.tmp.${generate_random_base64url(16)}`);
+			await dir.mkdir(temp);
 			try {
-				await dir.remove(temp, { missing_ok: true });
-			} catch {
-				// the first error is the one to report
+				await dir.set_mode(temp, 0o700);
+				await dir.rename(temp, at);
+			} catch (error) {
+				try {
+					await dir.remove(temp, { missing_ok: true });
+				} catch {
+					// the first error is the one to report
+				}
+				throw error;
 			}
-			throw error;
 		}
+		parent = at;
 	}
 };
 
@@ -430,13 +441,15 @@ const make_private_dirs = async (
  * state directory, which the task root names, like `~/.{app_name}`.
  *
  * @param state_dir - the state directory, created when missing; at a gro task
- * root, `await fs_paths.open_path(path)`
+ * root, `await fs_paths.open_path(path)`, whose handle for a path outside the
+ * project is on its nearest existing ancestor, usually `$HOME`, so the helper
+ * holds writes and removals there
  * @param options - logger
  * @returns result indicating whether a token was created
  * @mutates filesystem - creates the state directory (`0o700`) and writes the token file atomically at `0o600`
  */
 export const setup_bootstrap_token = async (
-	state_dir: DirPath<DirRead & DirWrite & DirRemove>,
+	state_dir: DirPath<Pick<DirRead, 'path' | 'stat'> & DirWrite & DirRemove>,
 	options?: SetupBootstrapTokenOptions
 ): Promise<SetupTokenResult> => {
 	const log = options?.log ?? default_setup_logger;
@@ -450,7 +463,7 @@ export const setup_bootstrap_token = async (
 	}
 
 	// An already-existing state dir keeps its mode; each directory made here is
-	// 0700 before anyone can reach it. The token itself is always freshly created
+	// 0700 before it has its name. The token itself is always freshly created
 	// (the stat above skipped existing files), so its 0600 holds unconditionally;
 	// the server-side `read_secure_file` refuses anything laxer at read time.
 	await make_private_dirs(dir, state_dir.path);
@@ -469,7 +482,7 @@ export const setup_bootstrap_token = async (
  * @mutates filesystem - removes the existing token file (if any) then writes a fresh one
  */
 export const reset_bootstrap_token = async (
-	state_dir: DirPath<DirRead & DirWrite & DirRemove>,
+	state_dir: DirPath<Pick<DirRead, 'path' | 'stat'> & DirWrite & DirRemove>,
 	options?: SetupBootstrapTokenOptions
 ): Promise<SetupTokenResult> => {
 	const log = options?.log ?? default_setup_logger;
@@ -566,19 +579,16 @@ export const create_database = async (
  * For PostgreSQL: drops and recreates the database `database_url` names, on
  * the server it names, through the programs `deps.dropdb` and `deps.createdb`
  * make (see `PostgresProgramDeps`; argv from `to_dropdb_args` /
- * `to_createdb_args`). For PGlite (`file://`): removes
- * `deps.pglite_data_dir` when there is one. For an in-memory (`memory://`), empty,
- * or missing URL: skips. An unsupported URL is an error, never dropped.
+ * `to_createdb_args`). For PGlite (`file://`): runs
+ * `deps.remove_pglite_data_dir` when there is one. For an in-memory (`memory://`),
+ * empty, or missing URL: skips. An unsupported URL is an error, never dropped.
  *
- * The PGlite removal is recursive and guarded by nothing but the handle: the
- * root opens exactly the data directory, never a path derived from input.
- *
- * @param deps - the Postgres program factories and the PGlite data directory
+ * @param deps - the Postgres program factories and the PGlite data directory's remover
  * @param database_url - the `DATABASE_URL` value
  * @param options - logger
  * @returns result describing what happened
  * @mutates external database - drops and recreates the PostgreSQL database on the server `database_url` names
- * @mutates filesystem - removes `deps.pglite_data_dir` recursively for `file://` URLs
+ * @mutates filesystem - through `deps.remove_pglite_data_dir`, for `file://` URLs
  */
 export const reset_database = async (
 	deps: ResetDatabaseDeps,
@@ -606,13 +616,12 @@ export const reset_database = async (
 	}
 
 	if (db_type === 'pglite') {
-		const data_dir = deps.pglite_data_dir;
-		if (data_dir && (await data_dir.dir.stat(data_dir.path))?.kind === 'directory') {
-			await data_dir.dir.remove(data_dir.path, { recursive: true });
-			log.ok(`Removed pglite directory: ${to_dir_display_path(data_dir)}`);
+		if (deps.remove_pglite_data_dir) {
+			await deps.remove_pglite_data_dir();
+			log.ok('Removed the PGlite data directory');
 			return { reset: true, skipped: false, db_type };
 		}
-		log.skip('No pglite directory to remove');
+		log.skip('No PGlite data directory to remove');
 		return { reset: false, skipped: true, db_type };
 	}
 

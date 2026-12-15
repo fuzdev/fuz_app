@@ -60,6 +60,48 @@ const cases: Record<string, (dir: Dir) => Promise<void>> = {
 		assert.strictEqual(await dir.stat('a'), null);
 		assert.strictEqual(await kind_of(dir.rename('a', 'b')), 'not_found');
 	},
+	'rename moves a directory with its contents': async (dir) => {
+		await dir.mkdir('d/e', { recursive: true });
+		await dir.write('d/e/a', 'text', CREATE);
+		await dir.mkdir('empty');
+		await dir.rename('d', 'empty');
+		assert.strictEqual(await dir.read_text('empty/e/a'), 'text');
+		assert.strictEqual(await dir.stat('d'), null);
+		await dir.mkdir('full/x', { recursive: true });
+		await dir.write('f', '', CREATE);
+		assert.strictEqual(await kind_of(dir.rename('empty', 'full')), 'not_empty');
+		assert.strictEqual(await kind_of(dir.rename('empty', 'f')), 'not_a_directory');
+		assert.strictEqual(await kind_of(dir.rename('f', 'full')), 'is_a_directory');
+		assert.strictEqual(await kind_of(dir.rename('empty', 'empty/e/z')), 'io_error');
+	},
+	'a path that names a directory': async (dir) => {
+		await dir.mkdir('e');
+		await dir.write('g', '', CREATE);
+		assert.strictEqual(await dir.write('e/..', '', CREATE), 'exists');
+		assert.strictEqual(await kind_of(dir.write('e/', '', CREATE)), 'is_a_directory');
+		assert.strictEqual(await kind_of(dir.write('e/.', '', CREATE)), 'is_a_directory');
+		assert.strictEqual(await kind_of(dir.write('g/', '', CREATE)), 'is_a_directory');
+		assert.strictEqual(await kind_of(dir.rename('g', 'new/')), 'not_a_directory');
+		assert.strictEqual(await kind_of(dir.rename('g/', 'new')), 'not_a_directory');
+		assert.strictEqual(await dir.stat('new'), null);
+	},
+	'rename onto itself changes nothing': async (dir) => {
+		await dir.write('f', 'text', { create_new: true, mode: 0o600 });
+		await dir.mkdir('d');
+		await dir.rename('f', 'f');
+		await dir.rename('d', 'd');
+		await dir.rename('d', './d/');
+		assert.strictEqual(await dir.read_text('f'), 'text');
+		assert.strictEqual((await dir.stat('d'))?.kind, 'directory');
+	},
+	'a path through a file, for mkdir and a rename target': async (dir) => {
+		await dir.write('f', '', CREATE);
+		await dir.write('g', '', CREATE);
+		assert.strictEqual(await kind_of(dir.mkdir('f/x/y')), 'not_a_directory');
+		assert.strictEqual(await kind_of(dir.mkdir('f/x')), 'not_a_directory');
+		assert.strictEqual(await kind_of(dir.rename('g', 'f/x/y')), 'not_a_directory');
+		assert.strictEqual(await kind_of(dir.rename('g', 'f/x')), 'not_a_directory');
+	},
 	remove: async (dir) => {
 		await dir.mkdir('d/e', { recursive: true });
 		await dir.write('d/a', '', CREATE);
@@ -127,4 +169,9 @@ test('seeded files get their parents, and modes are recorded', async () => {
 	await dir.write('b', '', { create_new: true, mode: 0o600 });
 	await dir.rename('b', 'c');
 	assert.deepStrictEqual([...dir.mock_modes], [['c', 0o600]]);
+});
+
+test('a seeded path is a file or a directory, never both', () => {
+	assert.throws(() => create_mock_dir({ 'x/a': '', x: '' }), /is_a_directory/);
+	assert.throws(() => create_mock_dir({ x: '', 'x/a': '' }), /not_a_directory/);
 });

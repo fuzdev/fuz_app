@@ -110,7 +110,8 @@ export const join_dir_path = (path: string, name: string): string =>
  * @param data - the whole contents
  * @param options - `mode`, the permission bits; the umask's default when omitted
  * @mutates filesystem - creates the temp file, then renames it to `path`
- * @throws Error when the write or the rename fails
+ * @throws Error when `path` names a directory (`''`, or ending in `/`, `.`, or
+ * `..`), or when the write or the rename fails
  */
 export const write_dir_file_atomic = async (
 	dir: Pick<DirWrite, 'write' | 'rename'> & DirRemove,
@@ -119,7 +120,11 @@ export const write_dir_file_atomic = async (
 	options?: { mode?: number }
 ): Promise<void> => {
 	const slash = path.lastIndexOf('/') + 1;
-	const temp = `${path.slice(0, slash)}.${path.slice(slash)}.tmp.${generate_random_base64url(16)}`;
+	const name = path.slice(slash);
+	if (name === '' || name === '.' || name === '..') {
+		throw new Error(`write_dir_file_atomic writes a file, and \`${path}\` names a directory`);
+	}
+	const temp = `${path.slice(0, slash)}.${name}.tmp.${generate_random_base64url(16)}`;
 	let exists = false;
 	try {
 		exists = (await dir.write(temp, data, { create_new: true, mode: options?.mode })) === 'exists';

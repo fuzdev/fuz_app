@@ -1687,12 +1687,19 @@ export const task: Task = {
 a `DirPath`, a handle and a path beneath it that needn't exist yet, as gro's
 `open_path` returns (gro 0.245.0 or later, where `create_fs_paths` takes no
 options when nothing is removed). The root names the directory, so a missing
-`HOME` is its to report. Each directory the helper creates is `0700` from the
-start:
+`HOME` is its to report. Each directory the helper creates is `0700` before it
+has its name:
 
 ```typescript
-const state_dir = await create_fs_paths(fs).open_path(`${home}/.my_app`);
-await setup_bootstrap_token(state_dir);
+import { setup_bootstrap_token } from '@fuzdev/fuz_app/dev/setup.ts';
+import { env } from '@fuzdev/gro/env.ts';
+import { fs } from '@fuzdev/gro/fs.ts';
+import { create_fs_paths } from '@fuzdev/gro/fs_paths.ts';
+import { TaskError } from '@fuzdev/gro/task_error.ts';
+
+const home = env.get('HOME');
+if (!home) throw new TaskError('HOME is unset, so there is no ~/.my_app');
+await setup_bootstrap_token(await create_fs_paths(fs).open_path(`${home}/.my_app`));
 ```
 
 A handle refuses a path that leaves its directory, through a symlink too, so an
@@ -1716,7 +1723,8 @@ have given it; anything else the program needs is the root's to pass. A
 failure is reported as it happened, never retried another way.
 
 A URL that isn't Postgres runs neither program: `file://` (PGlite) resets by
-removing the `pglite_data_dir` the root opens (`null` for an app with none), and `memory://` has nothing
+running the `remove_pglite_data_dir` the root writes over gro's guarded
+`fs_paths.remove_path` (`null` for an app with none), and `memory://` has nothing
 to reset.
 
 The helpers report through a `SetupLogger` (`log` in their options,
