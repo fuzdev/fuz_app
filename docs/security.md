@@ -238,11 +238,10 @@ legitimate operator.
   refuses a token file whose link count is not one, at boot and on a request,
   as it refuses a symlink or a permissive mode. Only this read asks for it —
   a signing key hard-linked by a snapshot tool still loads
-- **A secret file another user owns is refused**: the TS spine's secure read
-  accepts only a file owned by the server's effective uid or root, read from
-  the same descriptor, so another user who can write in the token's directory
-  can't plant a token of their own there. The Rust spine's reader doesn't
-  check the owner yet
+- **A secret file another user owns is refused**: the secure read, on both
+  spines, accepts only a file owned by the server's effective uid or root,
+  read from the same descriptor, so another user who can write in the token's
+  directory can't plant a token of their own there
 - **A token that can't be burned refuses the bootstrap**: 500
   `token_file_undeletable`, with nothing created, the attempt charged to the
   limiter and audited, and the window left open — only a caller holding the

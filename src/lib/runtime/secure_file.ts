@@ -66,12 +66,13 @@ export const assert_secure_mode = (path: string, mode: number): void => {
  * there, at a mode the other checks accept. A root-owned file is accepted, as
  * ssh's `StrictModes` accepts one: root could change the file anyway.
  * Skipped where ownership isn't meaningful (Windows), as the mode check is.
+ * Twin of the Rust `fuz_sys::secure_file`'s `check_owner`, which also runs
+ * before the mode check.
  *
  * @param owner - the file's owner uid, from the same descriptor `fstat`
  * @param reader - the reading process's effective uid
  * @throws Error naming the path, both uids, and the `chown` fix
  */
-// TODO the Rust twin, `fuz_sys::secure_file::load_secure_file`, doesn't check the owner yet
 export const assert_secure_owner = (path: string, owner: number, reader: number): void => {
 	if (owner !== reader && owner !== 0) {
 		throw new Error(
