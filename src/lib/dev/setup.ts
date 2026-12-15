@@ -14,7 +14,6 @@
  */
 
 import { to_hex } from '@fuzdev/fuz_util/hex.ts';
-import { posix_normalize } from '@fuzdev/fuz_util/path.ts';
 
 import type { ProgramFactory, ProgramOutput } from '../runtime/deps.ts';
 import {
@@ -35,7 +34,6 @@ import {
 	to_dropdb_args,
 	to_postgres_password_env
 } from '../db/postgres_url.ts';
-import { generate_random_base64url } from '../crypto.ts';
 import { parse_dotenv } from '../env/dotenv.ts';
 import { update_env_content } from '../env/update_env_variable.ts';
 import {
@@ -393,46 +391,6 @@ export const setup_env_file = async (
 const BOOTSTRAP_TOKEN_NAME = 'secret_bootstrap_token';
 
 /**
- * Create each missing directory of `path` at mode `0o700`, which it has before
- * it gets its name: each is made under a random name beside it, set to `0o700`,
- * then renamed into place, since a directory handle's `mkdir` takes no mode.
- * Until then the temp directory has the umask's mode, so under a umask that
- * lets the group or others write, they could put an entry in it first.
- * An existing directory keeps its mode. Two runs racing to create the same
- * directory can replace each other's, leaving the loser's write to fail.
- *
- * @mutates filesystem - creates the missing directories
- */
-const make_private_dirs = async (
-	dir: Pick<DirRead, 'stat'> & DirWrite & DirRemove,
-	path: string
-): Promise<void> => {
-	const segments = posix_normalize(path)
-		.split('/')
-		.filter((segment) => segment !== '' && segment !== '.');
-	let parent = '';
-	for (const segment of segments) {
-		const at = join_dir_path(parent, segment);
-		if ((await dir.stat(at)) === null) {
-			const temp = join_dir_path(parent, `.${segment}.tmp.${generate_random_base64url(16)}`);
-			await dir.mkdir(temp);
-			try {
-				await dir.set_mode(temp, 0o700);
-				await dir.rename(temp, at);
-			} catch (error) {
-				try {
-					await dir.remove(temp, { missing_ok: true });
-				} catch {
-					// the first error is the one to report
-				}
-				throw error;
-			}
-		}
-		parent = at;
-	}
-};
-
-/**
  * Create a bootstrap token file if it doesn't exist.
  *
  * The token is a one-shot secret used to create the first admin account:
@@ -463,10 +421,11 @@ export const setup_bootstrap_token = async (
 	}
 
 	// An already-existing state dir keeps its mode; each directory made here is
-	// 0700 before it has its name. The token itself is always freshly created
-	// (the stat above skipped existing files), so its 0600 holds unconditionally;
-	// the server-side `read_secure_file` refuses anything laxer at read time.
-	await make_private_dirs(dir, state_dir.path);
+	// 0700 from the start, so no other user can write in it at any point. The
+	// token itself is always freshly created (the stat above skipped existing
+	// files), so its 0600 holds unconditionally; the server-side
+	// `read_secure_file` refuses anything laxer at read time.
+	await dir.mkdir(state_dir.path, { recursive: true, mode: 0o700 });
 	await write_dir_file_atomic(dir, token_file, generate_secret_hex() + '\n', { mode: 0o600 });
 	log.ok(`Created ${token_path} (one-shot, deleted after first use)`);
 	return { created: true, token_path };

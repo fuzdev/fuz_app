@@ -133,6 +133,7 @@ const cases: Record<string, (dir: Dir) => Promise<void>> = {
 			() => dir.set_mode('f', 0o4755),
 			() => dir.set_mode('f', '600' as unknown as number),
 			() => dir.write('g', '', { create_new: true, mode: 0o10000 }),
+			() => dir.mkdir('h', { mode: 0o10000 }),
 			() => dir.stat('f\0')
 		];
 		for (const op of ops) {
@@ -169,6 +170,24 @@ test('seeded files get their parents, and modes are recorded', async () => {
 	await dir.write('b', '', { create_new: true, mode: 0o600 });
 	await dir.rename('b', 'c');
 	assert.deepStrictEqual([...dir.mock_modes], [['c', 0o600]]);
+});
+
+test("mkdir records the mode of each directory it makes, not one that's there", async () => {
+	const dir = create_mock_dir({ 'a/f': '' });
+	await dir.mkdir('a/b/c', { recursive: true, mode: 0o700 });
+	await dir.mkdir('d', { mode: 0o4755 });
+	assert.deepStrictEqual([...dir.mock_modes].sort(), [
+		['a/b', 0o700],
+		['a/b/c', 0o700],
+		['d', 0o755]
+	]);
+	await using real = await fs.temp_dir('fuz_mock_dir_');
+	await real.mkdir('a');
+	await real.set_mode('a', 0o750);
+	await real.mkdir('a/b/c', { recursive: true, mode: 0o700 });
+	assert.strictEqual((await real.stat('a'))?.mode, 0o750);
+	assert.strictEqual((await real.stat('a/b'))?.mode, 0o700);
+	assert.strictEqual((await real.stat('a/b/c'))?.mode, 0o700);
 });
 
 test('a seeded path is a file or a directory, never both', () => {

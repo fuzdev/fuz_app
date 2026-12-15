@@ -45,8 +45,12 @@ export interface DirWrite {
 		data: string,
 		options: { create_new: true; mode?: number }
 	): Promise<'created' | 'exists'>;
-	/** Create a directory, with `recursive` its missing parents too. */
-	mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
+	/**
+	 * Create a directory, with `recursive` its missing parents too. `mode` is the
+	 * permission bits of each directory the call makes, from the start, before
+	 * the umask clears any; a directory already there keeps its own.
+	 */
+	mkdir(path: string, options?: { recursive?: boolean; mode?: number }): Promise<void>;
 	/** Set an entry's permission bits. */
 	set_mode(path: string, mode: number): Promise<void>;
 	/** Rename an entry, replacing a file at `to`. */

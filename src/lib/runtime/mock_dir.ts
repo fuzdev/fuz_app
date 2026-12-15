@@ -41,8 +41,8 @@ export interface MockDir extends DirRead, DirWrite, DirRemove {
 	readonly mock_files: Map<string, string>;
 	/**
 	 * Permission bits by path, as requested: no umask applies, where a real
-	 * handle's `write` mode has the umask's bits cleared. A file or directory
-	 * with no entry was given none.
+	 * handle's `write` and `mkdir` modes have the umask's bits cleared. A file
+	 * or directory with no entry was given none.
 	 */
 	readonly mock_modes: Map<string, number>;
 	/** Directories by path, the handle's own (`''`) always present. */
@@ -92,11 +92,15 @@ export const create_mock_dir = (
 			throw new TypeError(`modes are integers from 0 to 0o${max.toString(8)}`);
 		}
 	};
-	const add_dirs = (key: string): void => {
+	/** Add `key` and its missing parents, returning the directories it made. */
+	const add_dirs = (key: string): Array<string> => {
+		const made: Array<string> = [];
 		for (let at = key; at !== ''; at = parent_of(at)) {
 			if (mock_files.has(at)) throw new MockDirError('not_a_directory', key);
-			mock_dirs.add(at);
+			if (!mock_dirs.has(at)) made.push(at);
 		}
+		for (const at of made) mock_dirs.add(at);
+		return made;
 	};
 	const assert_parent = (key: string): void => {
 		const parent = parent_of(key);
@@ -148,17 +152,22 @@ export const create_mock_dir = (
 		},
 		mkdir: async (requested, options) => {
 			const key = to_key(requested);
+			const mode = options?.mode;
+			if (mode !== undefined) assert_mode(mode, 0o7777);
+			let made: Array<string>;
 			if (options?.recursive) {
 				if (mock_files.has(key)) throw new MockDirError('already_exists', requested);
-				add_dirs(key);
-				return;
+				made = add_dirs(key);
+			} else {
+				if (mock_files.has(key) || mock_dirs.has(key)) {
+					throw new MockDirError('already_exists', requested);
+				}
+				assert_walkable(key, requested);
+				assert_parent(key);
+				mock_dirs.add(key);
+				made = [key];
 			}
-			if (mock_files.has(key) || mock_dirs.has(key)) {
-				throw new MockDirError('already_exists', requested);
-			}
-			assert_walkable(key, requested);
-			assert_parent(key);
-			mock_dirs.add(key);
+			if (mode !== undefined) for (const at of made) mock_modes.set(at, mode & 0o777);
 		},
 		set_mode: async (requested, mode) => {
 			const key = to_key(requested);

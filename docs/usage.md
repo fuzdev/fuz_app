@@ -1685,10 +1685,10 @@ export const task: Task = {
 
 `setup_bootstrap_token` and `reset_bootstrap_token` take the state directory as
 a `DirPath`, a handle and a path beneath it that needn't exist yet, as gro's
-`open_path` returns (gro 0.245.0 or later, where `create_fs_paths` takes no
-options when nothing is removed). The root names the directory, so a missing
-`HOME` is its to report. Each directory the helper creates is `0700` before it
-has its name:
+`open_path` returns (gro 0.246.0 or later, whose `mkdir` takes a `mode`; an
+older gro ignores it, making the directories at the umask's mode). The root
+names the directory, so a missing `HOME` is its to report. Each directory the
+helper creates is `0700` from the start:
 
 ```typescript
 import { setup_bootstrap_token } from '@fuzdev/fuz_app/dev/setup.ts';

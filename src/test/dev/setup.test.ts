@@ -164,7 +164,7 @@ describe('setup_bootstrap_token', () => {
 		});
 	});
 
-	test('every directory it creates is 0700 before it has its name', async () => {
+	test('every directory it creates is 0700 from the start', async () => {
 		await with_temp_dir(async (dir) => {
 			await setup_bootstrap_token({ dir, path: 'a/b/' }, { log: silent_log });
 			for (const path of ['a', 'a/b']) {
@@ -172,18 +172,20 @@ describe('setup_bootstrap_token', () => {
 			}
 			assert.deepStrictEqual(await readdir(dir.path), ['a']);
 		});
-		// each is made under another name, never recursively at its own
+		// one mkdir makes them all with the mode, never a looser one then a set_mode
 		const dir = create_mock_dir();
-		const made: Array<string> = [];
-		const { mkdir } = dir;
+		const calls: Array<unknown> = [];
+		const { mkdir, set_mode } = dir;
 		dir.mkdir = (path, options) => {
-			made.push(path);
-			assert.notOk(options?.recursive);
+			calls.push([path, options]);
 			return mkdir(path, options);
 		};
+		dir.set_mode = (path, mode) => {
+			calls.push(['set_mode', path]);
+			return set_mode(path, mode);
+		};
 		await setup_bootstrap_token({ dir, path: 'a/b' }, { log: silent_log });
-		assert.strictEqual(made.length, 2);
-		for (const path of made) assert.match(path, /^(a\/)?\.[ab]\.tmp\.[\w-]{22}$/);
+		assert.deepStrictEqual(calls, [['a/b', { recursive: true, mode: 0o700 }]]);
 		assert.deepStrictEqual([...dir.mock_modes].sort(), [
 			['a', 0o700],
 			['a/b', 0o700],
@@ -247,9 +249,8 @@ describe('setup_bootstrap_token', () => {
 			path: '.app'
 		};
 		await setup_bootstrap_token(state_dir, { log: silent_log });
-		// the state directory first, made private under another name
-		assert.strictEqual(renamed.length, 2);
-		assert.strictEqual(renamed[1], '.app/secret_bootstrap_token');
+		// the state directory is made at its own name, so only the token renames
+		assert.deepStrictEqual(renamed, ['.app/secret_bootstrap_token']);
 	});
 });
 
