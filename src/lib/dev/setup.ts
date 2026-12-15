@@ -2,9 +2,10 @@
  * Dev workflow helpers for setup, reset, and database management.
  *
  * Composable functions that consumer projects use in their dev setup and
- * reset tasks. File and env access come through narrow `*Deps` interfaces
- * from `runtime/deps.ts`, which a `RuntimeDeps` from `create_node_runtime()`
- * satisfies. The Postgres client programs the database helpers run come
+ * reset tasks. Files come through directory handles (`runtime/dir.ts`) the task
+ * root opens, so a helper reaches the directories it was handed and no others;
+ * gro's `fs.project` and `fs_paths.open_path` make them. Nothing here reads the
+ * environment. The Postgres client programs the database helpers run come
  * through `PostgresProgramDeps`, each a factory the task root writes over its
  * spawn (with gro, `(env) => spawn.find('createdb', {pass_env: ['PG*'], env})`),
  * so the root decides which binary runs and which environment it sees.
@@ -14,14 +15,16 @@
 
 import { to_hex } from '@fuzdev/fuz_util/hex.ts';
 
-import type {
-	EnvDeps,
-	FsReadDeps,
-	FsRemoveDeps,
-	FsWriteDeps,
-	ProgramFactory,
-	ProgramOutput
-} from '../runtime/deps.ts';
+import type { ProgramFactory, ProgramOutput } from '../runtime/deps.ts';
+import {
+	join_dir_path,
+	to_dir_display_path,
+	write_dir_file_atomic,
+	type DirPath,
+	type DirRead,
+	type DirRemove,
+	type DirWrite
+} from '../runtime/dir.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
 import { is_pg_database_url } from '../db/create_db.ts';
 import {
@@ -31,9 +34,8 @@ import {
 	to_dropdb_args,
 	to_postgres_password_env
 } from '../db/postgres_url.ts';
-import { load_env_file, parse_dotenv } from '../env/dotenv.ts';
+import { parse_dotenv } from '../env/dotenv.ts';
 import { update_env_content } from '../env/update_env_variable.ts';
-import { write_file_atomic } from '../runtime/fs.ts';
 import {
 	query_account_by_username,
 	query_actors_by_account,
@@ -98,7 +100,7 @@ export interface SetupEnvResult {
 	created: boolean;
 	/** Whether any values were generated/replaced. */
 	updated: boolean;
-	/** The env file path. */
+	/** The env file, relative to the directory it was set up in. */
 	path: string;
 }
 
@@ -106,7 +108,7 @@ export interface SetupEnvResult {
 export interface SetupTokenResult {
 	/** Whether a new token was created (false if already existed). */
 	created: boolean;
-	/** The token file path. */
+	/** The token file's absolute path, for display. */
 	token_path: string;
 }
 
@@ -154,8 +156,6 @@ export interface SetupEnvOptions {
 
 /** Options for `setup_bootstrap_token`. */
 export interface SetupBootstrapTokenOptions {
-	/** State directory override. Defaults to `~/.{app_name}`, which needs `$HOME`. */
-	state_dir?: string;
 	log?: SetupLogger;
 }
 
@@ -166,12 +166,6 @@ export interface CreateDatabaseOptions {
 
 /** Options for `reset_database`. */
 export interface ResetDatabaseOptions {
-	/**
-	 * The PGlite data directory to remove for a `file://` URL. Named by the
-	 * caller, never derived from the URL, so a mistyped `DATABASE_URL` can't
-	 * aim a recursive remove; without it a `file://` reset is skipped.
-	 */
-	pglite_data_dir?: string;
 	log?: SetupLogger;
 }
 
@@ -196,6 +190,17 @@ export interface PostgresProgramDeps {
 	createdb: ProgramFactory;
 	/** Makes `dropdb`, or `null` when it isn't installed. */
 	dropdb: ProgramFactory;
+}
+
+/** Capabilities for `reset_database`. */
+export interface ResetDatabaseDeps extends PostgresProgramDeps {
+	/**
+	 * The PGlite data directory to remove for a `file://` URL, or `null` for an
+	 * app with none, whose `file://` reset is skipped. Opened by the task root,
+	 * never derived from the URL, so a mistyped `DATABASE_URL` can't aim a
+	 * recursive remove.
+	 */
+	pglite_data_dir: DirPath<Pick<DirRead, 'path' | 'stat'> & DirRemove> | null;
 }
 
 // === Pure utilities ===
@@ -269,28 +274,36 @@ export const generate_cookie_key = (): string => generate_secret_hex();
 // === File helpers ===
 
 /**
- * Read a single env var from a dotenv-style file.
+ * Read the named variables from a dotenv-style file, in one read, so every
+ * value comes from the same version of the file, and only the ones asked for
+ * come back.
  *
- * Delegates to `load_env_file` so the value is tokenized exactly like every
+ * Parses with `parse_dotenv`, so each value is tokenized exactly like every
  * other dotenv read — surrounding quotes, inline comments, and escapes are
- * handled, and a leading `export ` is tolerated. Returns `undefined` when the
- * file is absent or the variable is unset; a read error other than the file
- * not existing (permission denied, I/O failure) propagates rather than being
- * masked as "not found".
+ * handled, and a leading `export ` is tolerated. A name the file doesn't
+ * assign, or every name when the file is absent, is left out; a read error
+ * other than the file not existing (permission denied, I/O failure) propagates
+ * rather than being masked as "not found".
  *
- * @param deps - file read capability
- * @param env_path - path to the .env file
- * @param name - the variable name to read
- * @returns the value, or `undefined` if the file or variable doesn't exist
- * @throws Error if reading fails for any reason other than `ENOENT`
+ * @param dir - the directory holding the env file
+ * @param env_path - the env file, relative to `dir`
+ * @param names - the variables to read
+ * @returns each name the file assigns, with its value (`''` for `KEY=`)
+ * @throws Error if reading fails for any reason but the file not existing
  */
-export const read_env_var = async (
-	deps: Pick<FsReadDeps, 'read_text_file'>,
+export const read_env_vars = async <TName extends string>(
+	dir: Pick<DirRead, 'read_text_if_exists'>,
 	env_path: string,
-	name: string
-): Promise<string | undefined> => {
-	const env = await load_env_file(deps, env_path);
-	return env?.[name];
+	names: ReadonlyArray<TName>
+): Promise<Partial<Record<TName, string>>> => {
+	const content = await dir.read_text_if_exists(env_path);
+	if (content === null) return {};
+	const env = parse_dotenv(content);
+	const values: Partial<Record<TName, string>> = {};
+	for (const name of names) {
+		if (Object.hasOwn(env, name)) values[name] = env[name];
+	}
+	return values;
 };
 
 // === Setup helpers ===
@@ -322,15 +335,18 @@ const fill_empty_env_values = async (
  * Idempotent — safe to re-run. Values are written through `update_env_content`,
  * the one env-file writer.
  *
- * @param deps - file read and write capabilities
- * @param env_path - path for the env file (e.g. `.env.development`)
- * @param example_path - path to the example template
+ * @param dir - the directory holding both files, usually the project's; a path
+ * that leaves it, a symlink's target included, is refused by the handle
+ * @param env_path - the env file, relative to `dir` (e.g. `.env.development`)
+ * @param example_path - the example template, relative to `dir`
  * @param options - extra replacements, logger
  * @returns result indicating whether the file was created or updated
  * @mutates filesystem - writes `env_path` atomically at mode `0o600` (creating from `example_path` if missing)
  */
 export const setup_env_file = async (
-	deps: FsReadDeps & FsWriteDeps,
+	dir: Pick<DirRead, 'read_text' | 'read_text_if_exists'> &
+		Pick<DirWrite, 'write' | 'rename'> &
+		DirRemove,
 	env_path: string,
 	example_path: string,
 	options?: SetupEnvOptions
@@ -343,10 +359,10 @@ export const setup_env_file = async (
 		...options?.replacements
 	};
 
-	const stat = await deps.stat(env_path);
-	if (stat?.is_file) {
+	const existing = await dir.read_text_if_exists(env_path);
+	if (existing !== null) {
 		// file exists — backfill any empty values
-		const filled = await fill_empty_env_values(await deps.read_text_file(env_path), replacements);
+		const filled = await fill_empty_env_values(existing, replacements);
 		for (const key of filled.generated) log.ok(`Generated ${key} in existing ${env_path}`);
 		const changed = filled.generated.length > 0;
 
@@ -354,7 +370,7 @@ export const setup_env_file = async (
 			// Atomic replace at 0600 — the backfill just wrote secrets into the
 			// file, so publishing a fresh owner-only inode also repairs a
 			// hand-made permissive .env in the same step the old chmod covered.
-			await write_file_atomic(deps, env_path, filled.content, { mode: 0o600 });
+			await write_dir_file_atomic(dir, env_path, filled.content, { mode: 0o600 });
 		} else {
 			log.skip(`${env_path} already configured`);
 		}
@@ -363,24 +379,46 @@ export const setup_env_file = async (
 	}
 
 	// create from example
-	const filled = await fill_empty_env_values(await deps.read_text_file(example_path), replacements);
-	await write_file_atomic(deps, env_path, filled.content, { mode: 0o600 });
+	const filled = await fill_empty_env_values(await dir.read_text(example_path), replacements);
+	await write_dir_file_atomic(dir, env_path, filled.content, { mode: 0o600 });
 	log.ok(`Created ${env_path} with generated secrets`);
 	return { created: true, updated: true, path: env_path };
 };
 
+/** The bootstrap token's file name in its state directory. */
+const BOOTSTRAP_TOKEN_NAME = 'secret_bootstrap_token';
+
 /**
- * The bootstrap token's state directory: `state_dir` when given, else
- * `~/.{app_name}`, or `null` when neither is available.
+ * Create each missing directory of `path` at mode `0o700`, never exposing one
+ * at a laxer mode: each is made under a random name beside it, set to `0o700`,
+ * then renamed into place, since a directory handle's `mkdir` takes no mode.
+ * An existing directory keeps its mode.
+ *
+ * @mutates filesystem - creates the missing directories
  */
-const to_token_state_dir = (
-	deps: EnvDeps,
-	app_name: string,
-	state_dir: string | undefined
-): string | null => {
-	if (state_dir !== undefined) return state_dir;
-	const home = deps.env_get('HOME');
-	return home ? `${home}/.${app_name}` : null;
+const make_private_dirs = async (
+	dir: Pick<DirRead, 'stat'> & DirWrite & DirRemove,
+	path: string
+): Promise<void> => {
+	const segments = path.split('/').filter((segment) => segment !== '' && segment !== '.');
+	let at = '';
+	for (const segment of segments) {
+		at = join_dir_path(at, segment);
+		if ((await dir.stat(at)) !== null) continue;
+		const temp = `${at.slice(0, at.length - segment.length)}.${segment}.tmp.${to_hex(crypto.getRandomValues(new Uint8Array(16)))}`;
+		await dir.mkdir(temp);
+		try {
+			await dir.set_mode(temp, 0o700);
+			await dir.rename(temp, at);
+		} catch (error) {
+			try {
+				await dir.remove(temp, { missing_ok: true });
+			} catch {
+				// the first error is the one to report
+			}
+			throw error;
+		}
+	}
 };
 
 /**
@@ -388,43 +426,35 @@ const to_token_state_dir = (
  *
  * The token is a one-shot secret used to create the first admin account:
  * 32 random bytes as 64 lowercase hex characters plus one LF, the file
- * `openssl rand -hex 32` writes. Stored at `{state_dir}/secret_bootstrap_token`,
- * `state_dir` defaulting to `~/.{app_name}`; skipped only when no `state_dir`
- * is given and `$HOME` is unset.
+ * `openssl rand -hex 32` writes. Stored as `secret_bootstrap_token` in the
+ * state directory, which the task root names, like `~/.{app_name}`.
  *
- * @param deps - file and env capabilities
- * @param app_name - application name (used for default state directory)
- * @param options - state_dir override, logger
+ * @param state_dir - the state directory, created when missing; at a gro task
+ * root, `await fs_paths.open_path(path)`
+ * @param options - logger
  * @returns result indicating whether a token was created
  * @mutates filesystem - creates the state directory (`0o700`) and writes the token file atomically at `0o600`
  */
 export const setup_bootstrap_token = async (
-	deps: FsReadDeps & FsWriteDeps & EnvDeps,
-	app_name: string,
+	state_dir: DirPath<DirRead & DirWrite & DirRemove>,
 	options?: SetupBootstrapTokenOptions
 ): Promise<SetupTokenResult> => {
 	const log = options?.log ?? default_setup_logger;
+	const { dir } = state_dir;
+	const token_path = to_dir_display_path(state_dir, BOOTSTRAP_TOKEN_NAME);
+	const token_file = join_dir_path(state_dir.path, BOOTSTRAP_TOKEN_NAME);
 
-	const state_dir = to_token_state_dir(deps, app_name, options?.state_dir);
-	if (state_dir === null) {
-		log.skip('$HOME not set and no state_dir given, skipping bootstrap token');
-		return { created: false, token_path: '' };
-	}
-	const token_path = `${state_dir}/secret_bootstrap_token`;
-
-	const stat = await deps.stat(token_path);
-	if (stat?.is_file) {
+	if ((await dir.stat(token_file))?.kind === 'file') {
 		log.skip(`${token_path} already exists`);
 		return { created: false, token_path };
 	}
 
-	// Modes apply at creation — an already-existing state dir keeps its mode.
-	// The token itself is always freshly created here (the stat above skipped
-	// existing files), so its 0600 holds unconditionally; the server-side
-	// `read_secure_file` refuses anything laxer at read time.
-	await deps.mkdir(state_dir, { recursive: true, mode: 0o700 });
-	const token = generate_secret_hex();
-	await write_file_atomic(deps, token_path, token + '\n', { mode: 0o600 });
+	// An already-existing state dir keeps its mode; each directory made here is
+	// 0700 before anyone can reach it. The token itself is always freshly created
+	// (the stat above skipped existing files), so its 0600 holds unconditionally;
+	// the server-side `read_secure_file` refuses anything laxer at read time.
+	await make_private_dirs(dir, state_dir.path);
+	await write_dir_file_atomic(dir, token_file, generate_secret_hex() + '\n', { mode: 0o600 });
 	log.ok(`Created ${token_path} (one-shot, deleted after first use)`);
 	return { created: true, token_path };
 };
@@ -433,33 +463,24 @@ export const setup_bootstrap_token = async (
  * Remove an existing bootstrap token and create a new one, in the state
  * directory `setup_bootstrap_token` uses.
  *
- * @param deps - file, env, and remove capabilities
- * @param app_name - application name
- * @param options - state_dir override, logger
+ * @param state_dir - the state directory
+ * @param options - logger
  * @returns result from creating the new token
  * @mutates filesystem - removes the existing token file (if any) then writes a fresh one
  */
 export const reset_bootstrap_token = async (
-	deps: FsReadDeps & FsWriteDeps & FsRemoveDeps & EnvDeps,
-	app_name: string,
+	state_dir: DirPath<DirRead & DirWrite & DirRemove>,
 	options?: SetupBootstrapTokenOptions
 ): Promise<SetupTokenResult> => {
 	const log = options?.log ?? default_setup_logger;
+	const token_file = join_dir_path(state_dir.path, BOOTSTRAP_TOKEN_NAME);
 
-	const state_dir = to_token_state_dir(deps, app_name, options?.state_dir);
-	if (state_dir === null) {
-		log.skip('$HOME not set and no state_dir given, skipping bootstrap token');
-		return { created: false, token_path: '' };
-	}
-	const token_path = `${state_dir}/secret_bootstrap_token`;
-
-	const stat = await deps.stat(token_path);
-	if (stat?.is_file) {
-		await deps.remove(token_path);
-		log.ok(`Removed existing ${token_path}`);
+	if ((await state_dir.dir.stat(token_file))?.kind === 'file') {
+		await state_dir.dir.remove(token_file);
+		log.ok(`Removed existing ${to_dir_display_path(state_dir, BOOTSTRAP_TOKEN_NAME)}`);
 	}
 
-	return setup_bootstrap_token(deps, app_name, { state_dir, log });
+	return setup_bootstrap_token(state_dir, { log });
 };
 
 // === Database helpers ===
@@ -546,18 +567,21 @@ export const create_database = async (
  * the server it names, through the programs `deps.dropdb` and `deps.createdb`
  * make (see `PostgresProgramDeps`; argv from `to_dropdb_args` /
  * `to_createdb_args`). For PGlite (`file://`): removes
- * `options.pglite_data_dir` when given. For an in-memory (`memory://`), empty,
+ * `deps.pglite_data_dir` when there is one. For an in-memory (`memory://`), empty,
  * or missing URL: skips. An unsupported URL is an error, never dropped.
  *
- * @param deps - the Postgres program factories and file capabilities
+ * The PGlite removal is recursive and guarded by nothing but the handle: the
+ * root opens exactly the data directory, never a path derived from input.
+ *
+ * @param deps - the Postgres program factories and the PGlite data directory
  * @param database_url - the `DATABASE_URL` value
- * @param options - `pglite_data_dir`, logger
+ * @param options - logger
  * @returns result describing what happened
  * @mutates external database - drops and recreates the PostgreSQL database on the server `database_url` names
- * @mutates filesystem - removes `options.pglite_data_dir` recursively for `file://` URLs
+ * @mutates filesystem - removes `deps.pglite_data_dir` recursively for `file://` URLs
  */
 export const reset_database = async (
-	deps: PostgresProgramDeps & Pick<FsReadDeps, 'stat'> & FsRemoveDeps,
+	deps: ResetDatabaseDeps,
 	database_url: string,
 	options?: ResetDatabaseOptions
 ): Promise<ResetDbResult> => {
@@ -582,14 +606,11 @@ export const reset_database = async (
 	}
 
 	if (db_type === 'pglite') {
-		const pglite_dir = options?.pglite_data_dir;
-		if (pglite_dir) {
-			const stat = await deps.stat(pglite_dir);
-			if (stat?.is_directory) {
-				await deps.remove(pglite_dir, { recursive: true });
-				log.ok(`Removed pglite directory: ${pglite_dir}`);
-				return { reset: true, skipped: false, db_type };
-			}
+		const data_dir = deps.pglite_data_dir;
+		if (data_dir && (await data_dir.dir.stat(data_dir.path))?.kind === 'directory') {
+			await data_dir.dir.remove(data_dir.path, { recursive: true });
+			log.ok(`Removed pglite directory: ${to_dir_display_path(data_dir)}`);
+			return { reset: true, skipped: false, db_type };
 		}
 		log.skip('No pglite directory to remove');
 		return { reset: false, skipped: true, db_type };

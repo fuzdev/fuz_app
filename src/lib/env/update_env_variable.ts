@@ -9,8 +9,12 @@
  * @module
  */
 
-import type { FsReadDeps, FsRemoveDeps, FsWriteDeps } from '../runtime/deps.ts';
-import { write_file_atomic } from '../runtime/fs.ts';
+import {
+	write_dir_file_atomic,
+	type DirRead,
+	type DirRemove,
+	type DirWrite
+} from '../runtime/dir.ts';
 
 /**
  * Set `key` to `value` in dotenv `content`, returning the new content.
@@ -79,22 +83,23 @@ export const update_env_content = (content: string, key: string, value: string):
  * A read-modify-write: a concurrent writer's update can be lost (the last
  * replace wins), though the file is never left half-written.
  *
- * @param deps - file read and write capabilities; pass `remove` too for best-effort temp cleanup on a failed write
- * @param env_path - path to the env file
+ * @param dir - the directory holding the env file
+ * @param env_path - the env file, relative to `dir`
  * @param key - the environment variable name (e.g., `'SOME_CONFIGURATION_KEY'`)
  * @param value - the new value for the environment variable
  * @mutates filesystem - atomically replaces `env_path` at mode `0o600`
  * @throws Error if the read or the write fails
  */
 export const update_env_variable = async (
-	deps: FsReadDeps & FsWriteDeps & Partial<FsRemoveDeps>,
+	dir: Pick<DirRead, 'read_text_if_exists'> & Pick<DirWrite, 'write' | 'rename'> & DirRemove,
 	env_path: string,
 	key: string,
 	value: string
 ): Promise<void> => {
-	const stat = await deps.stat(env_path);
-	const content = stat ? await deps.read_text_file(env_path) : '';
-	await write_file_atomic(deps, env_path, update_env_content(content, key, value), { mode: 0o600 });
+	const content = (await dir.read_text_if_exists(env_path)) ?? '';
+	await write_dir_file_atomic(dir, env_path, update_env_content(content, key, value), {
+		mode: 0o600
+	});
 };
 
 // Keep this tokenization aligned with `parse_dotenv` in `env/dotenv.ts`:

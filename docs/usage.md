@@ -1650,7 +1650,9 @@ the spine reads neither. The nginx rules and an example block are
 
 `dev/setup.ts` holds the helpers a project's dev setup and reset tasks
 compose: the env file, the bootstrap token, the database, a seeded dev
-account. File and env access come from a `RuntimeDeps`. The Postgres client
+account. Files come through directory handles the task root opens, so a helper
+reaches only the directories it was handed: `DirRead`, `DirWrite`, and
+`DirRemove` (`runtime/dir.ts`), which a gro `FsDir` satisfies. The Postgres client
 programs come through `PostgresProgramDeps`, each a `ProgramFactory`
 (`runtime/deps.ts`): a function the task root writes over its spawn that makes
 the program with extra environment, or returns `null` when it isn't
@@ -1660,25 +1662,43 @@ see; the helper adds only the URL's password. A gro `SpawnProgram` satisfies
 
 ```typescript
 // src/tasks/dev_setup.task.ts
-import { create_database, read_env_var, setup_env_file } from '@fuzdev/fuz_app/dev/setup.ts';
-import { create_node_runtime } from '@fuzdev/fuz_app/runtime/node.ts';
+import { create_database, read_env_vars, setup_env_file } from '@fuzdev/fuz_app/dev/setup.ts';
+import { fs } from '@fuzdev/gro/fs.ts';
 import { spawn } from '@fuzdev/gro/spawn.ts';
 import type { Task } from '@fuzdev/gro/task.ts';
 
 export const task: Task = {
 	summary: 'first-time setup: .env.development and the database',
 	run: async () => {
-		const runtime = create_node_runtime([]);
-		await setup_env_file(runtime, '.env.development', '.env.development.example');
-		const database_url = await read_env_var(runtime, '.env.development', 'DATABASE_URL');
+		await setup_env_file(fs.project, '.env.development', '.env.development.example');
+		const { DATABASE_URL } = await read_env_vars(fs.project, '.env.development', [
+			'DATABASE_URL'
+		]);
 		await create_database(
 			// `null` when it isn't installed, which `create_database` reports
 			{ createdb: (env) => spawn.find('createdb', { pass_env: ['PG*'], env }) },
-			database_url ?? ''
+			DATABASE_URL ?? ''
 		);
 	}
 };
 ```
+
+`setup_bootstrap_token` and `reset_bootstrap_token` take the state directory as
+a `DirPath`, a handle and a path beneath it that needn't exist yet, as gro's
+`open_path` returns (gro 0.245.0 or later, where `create_fs_paths` takes no
+options when nothing is removed). The root names the directory, so a missing
+`HOME` is its to report. Each directory the helper creates is `0700` from the
+start:
+
+```typescript
+const state_dir = await create_fs_paths(fs).open_path(`${home}/.my_app`);
+await setup_bootstrap_token(state_dir);
+```
+
+A handle refuses a path that leaves its directory, through a symlink too, so an
+`.env.development` linked to a file outside the project fails the setup.
+`create_mock_dir` (`runtime/mock_dir.ts`) is an in-memory handle for a project's
+own tests.
 
 The database helpers connect where the app connects: to the server
 `DATABASE_URL` names. Each program runs with
@@ -1696,7 +1716,7 @@ have given it; anything else the program needs is the root's to pass. A
 failure is reported as it happened, never retried another way.
 
 A URL that isn't Postgres runs neither program: `file://` (PGlite) resets by
-removing the `pglite_data_dir` the caller names, and `memory://` has nothing
+removing the `pglite_data_dir` the root opens (`null` for an app with none), and `memory://` has nothing
 to reset.
 
 The helpers report through a `SetupLogger` (`log` in their options,

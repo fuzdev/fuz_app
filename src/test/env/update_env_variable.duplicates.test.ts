@@ -1,7 +1,7 @@
 import { test, describe, assert } from 'vitest';
 
 import { update_env_variable } from '#lib/env/update_env_variable.ts';
-import { create_env_file_runtime } from './env_file_runtime.ts';
+import { create_mock_dir } from '#lib/runtime/mock_dir.ts';
 
 const duplicate_cases: Array<
 	[label: string, initial: string, key: string, value: string, expected: string]
@@ -87,10 +87,10 @@ const duplicate_cases: Array<
 
 describe('update_env_variable - duplicate keys (LAST wins behavior)', () => {
 	test.each(duplicate_cases)('%s', async (_label, initial, key, value, expected) => {
-		const fs = create_env_file_runtime({ '/test/.env': initial });
+		const dir = create_mock_dir({ '.env': initial });
 
-		await update_env_variable(fs, '/test/.env', key, value);
+		await update_env_variable(dir, '.env', key, value);
 
-		assert.strictEqual(fs.mock_fs.get('/test/.env'), expected);
+		assert.strictEqual(dir.mock_files.get('.env'), expected);
 	});
 });

@@ -2,7 +2,7 @@ import { test, describe, assert } from 'vitest';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
 import { update_env_variable } from '#lib/env/update_env_variable.ts';
-import { create_env_file_runtime } from './env_file_runtime.ts';
+import { create_mock_dir } from '#lib/runtime/mock_dir.ts';
 
 // null initial means no file exists (triggers ENOENT → create)
 const basic_cases: Array<
@@ -91,50 +91,50 @@ const formatting_cases: Array<
 
 describe('update_env_variable - basic functionality', () => {
 	test.each(basic_cases)('%s', async (_label, initial, key, value, expected) => {
-		const fs = create_env_file_runtime(initial !== null ? { '/test/.env': initial } : {});
+		const dir = create_mock_dir(initial !== null ? { '.env': initial } : {});
 
-		await update_env_variable(fs, '/test/.env', key, value);
+		await update_env_variable(dir, '.env', key, value);
 
-		assert.strictEqual(fs.mock_fs.get('/test/.env'), expected);
+		assert.strictEqual(dir.mock_files.get('.env'), expected);
 	});
 });
 
 describe('update_env_variable - formatting preservation', () => {
 	test.each(formatting_cases)('%s', async (_label, initial, key, value, expected) => {
-		const fs = create_env_file_runtime({ '/test/.env': initial });
+		const dir = create_mock_dir({ '.env': initial });
 
-		await update_env_variable(fs, '/test/.env', key, value);
+		await update_env_variable(dir, '.env', key, value);
 
-		assert.strictEqual(fs.mock_fs.get('/test/.env'), expected);
+		assert.strictEqual(dir.mock_files.get('.env'), expected);
 	});
 });
 
 describe('update_env_variable - error handling', () => {
 	test('propagates read file error', async () => {
 		const error_message = 'Permission denied';
-		const fs = create_env_file_runtime({ '/test/.env': 'API_KEY=old\n' });
-		fs.read_text_file = async (): Promise<string> => {
+		const dir = create_mock_dir({ '.env': 'API_KEY=old\n' });
+		dir.read_text_if_exists = async (): Promise<string> => {
 			throw new Error(error_message);
 		};
 
 		const error = await assert_rejects(() =>
-			update_env_variable(fs, '/test/.env', 'API_KEY', 'new_value')
+			update_env_variable(dir, '.env', 'API_KEY', 'new_value')
 		);
 		assert.include(error.message, error_message);
-		assert.strictEqual(fs.mock_fs.get('/test/.env'), 'API_KEY=old\n');
+		assert.strictEqual(dir.mock_files.get('.env'), 'API_KEY=old\n');
 	});
 
 	test('propagates write file error and leaves the file as it was', async () => {
 		const error_message = 'Disk full';
-		const fs = create_env_file_runtime({ '/test/.env': 'API_KEY=old\n' });
-		fs.write_text_file = async (): Promise<void> => {
+		const dir = create_mock_dir({ '.env': 'API_KEY=old\n' });
+		dir.write = async () => {
 			throw new Error(error_message);
 		};
 
 		const error = await assert_rejects(() =>
-			update_env_variable(fs, '/test/.env', 'API_KEY', 'new_value')
+			update_env_variable(dir, '.env', 'API_KEY', 'new_value')
 		);
 		assert.include(error.message, error_message);
-		assert.strictEqual(fs.mock_fs.get('/test/.env'), 'API_KEY=old\n');
+		assert.strictEqual(dir.mock_files.get('.env'), 'API_KEY=old\n');
 	});
 });

@@ -1,0 +1,130 @@
+/**
+ * Tests for runtime/mock_dir.ts — the same cases over the mock and a real gro
+ * handle, so the mock can't come to answer differently.
+ *
+ * @module
+ */
+
+import { assert, describe, test } from 'vitest';
+import { fs } from '@fuzdev/gro/fs.ts';
+
+import type { DirRead, DirRemove, DirWrite } from '#lib/runtime/dir.ts';
+import { create_mock_dir } from '#lib/runtime/mock_dir.ts';
+
+type Dir = DirRead & DirWrite & DirRemove;
+
+/** The `kind` an op rejected with, or `null` when it resolved. */
+const kind_of = async (op: Promise<unknown>): Promise<unknown> => {
+	try {
+		await op;
+		return null;
+	} catch (error) {
+		return (error as { kind?: unknown }).kind;
+	}
+};
+
+const CREATE = { create_new: true } as const;
+
+const cases: Record<string, (dir: Dir) => Promise<void>> = {
+	'write creates once, in a directory that exists': async (dir) => {
+		assert.strictEqual(await dir.write('a', 'one', CREATE), 'created');
+		assert.strictEqual(await dir.write('./a', 'two', CREATE), 'exists');
+		assert.strictEqual(await dir.read_text('a'), 'one');
+		assert.strictEqual(await kind_of(dir.write('missing/a', '', CREATE)), 'not_found');
+	},
+	'reads and stats answer for a file, a directory, and nothing': async (dir) => {
+		await dir.mkdir('d');
+		await dir.write('d/a', 'text', CREATE);
+		assert.strictEqual((await dir.stat(''))?.kind, 'directory');
+		assert.strictEqual((await dir.stat('d'))?.kind, 'directory');
+		assert.strictEqual((await dir.stat('d/a'))?.kind, 'file');
+		assert.strictEqual(await dir.stat('b'), null);
+		assert.strictEqual(await dir.read_text_if_exists('d/a'), 'text');
+		assert.strictEqual(await dir.read_text_if_exists('b'), null);
+		assert.strictEqual(await kind_of(dir.read_text('b')), 'not_found');
+		assert.strictEqual(await kind_of(dir.read_text_if_exists('d')), 'is_a_directory');
+	},
+	mkdir: async (dir) => {
+		assert.strictEqual(await kind_of(dir.mkdir('x/y')), 'not_found');
+		await dir.mkdir('x/y', { recursive: true });
+		await dir.mkdir('x/y', { recursive: true });
+		assert.strictEqual((await dir.stat('x/y'))?.kind, 'directory');
+		assert.strictEqual(await kind_of(dir.mkdir('x')), 'already_exists');
+		assert.strictEqual(await kind_of(dir.set_mode('nope', 0o700)), 'not_found');
+	},
+	'rename replaces a file': async (dir) => {
+		await dir.write('a', 'new', CREATE);
+		await dir.write('b', 'old', CREATE);
+		await dir.rename('a', 'b');
+		assert.strictEqual(await dir.read_text('b'), 'new');
+		assert.strictEqual(await dir.stat('a'), null);
+		assert.strictEqual(await kind_of(dir.rename('a', 'b')), 'not_found');
+	},
+	remove: async (dir) => {
+		await dir.mkdir('d/e', { recursive: true });
+		await dir.write('d/a', '', CREATE);
+		assert.strictEqual(await kind_of(dir.remove('d')), 'not_empty');
+		await dir.remove('d', { recursive: true });
+		assert.strictEqual(await dir.stat('d'), null);
+		assert.strictEqual(await kind_of(dir.remove('d')), 'not_found');
+		await dir.remove('d', { missing_ok: true });
+		assert.strictEqual(await kind_of(dir.remove('', { recursive: true })), 'io_error');
+	},
+	'a path through a file, or a file named as a directory': async (dir) => {
+		await dir.write('f', '', CREATE);
+		const ops = [
+			() => dir.stat('f/x'),
+			() => dir.read_text_if_exists('f/x'),
+			() => dir.remove('f/x', { missing_ok: true }),
+			() => dir.stat('f/'),
+			() => dir.read_text_if_exists('f/'),
+			() => dir.remove('f/')
+		];
+		for (const op of ops) assert.strictEqual(await kind_of(op()), 'not_a_directory');
+		assert.strictEqual(await kind_of(dir.write('d/', '', CREATE)), 'is_a_directory');
+		assert.strictEqual(await kind_of(dir.mkdir('f', { recursive: true })), 'already_exists');
+		assert.strictEqual(await kind_of(dir.rename('f', '')), 'io_error');
+	},
+	'a bad mode or a NUL byte is a TypeError': async (dir) => {
+		await dir.write('f', '', CREATE);
+		const ops = [
+			() => dir.set_mode('f', 0o4755),
+			() => dir.set_mode('f', '600' as unknown as number),
+			() => dir.write('g', '', { create_new: true, mode: 0o10000 }),
+			() => dir.stat('f\0')
+		];
+		for (const op of ops) {
+			let thrown: unknown = null;
+			try {
+				await op();
+			} catch (error) {
+				thrown = error;
+			}
+			assert.instanceOf(thrown, TypeError);
+		}
+	},
+	'a path that leaves the handle is refused': async (dir) => {
+		for (const path of ['../a', '/a', 'd/../../a']) {
+			assert.strictEqual(await kind_of(dir.stat(path)), 'outside_root', path);
+			assert.strictEqual(await kind_of(dir.write(path, '', CREATE)), 'outside_root', path);
+			assert.strictEqual(await kind_of(dir.remove(path)), 'outside_root', path);
+		}
+	}
+};
+
+describe.each(Object.entries(cases))('%s', (_name, run) => {
+	test('the mock', () => run(create_mock_dir()));
+	test('a gro handle', async () => {
+		await using dir = await fs.temp_dir('fuz_mock_dir_');
+		await run(dir);
+	});
+});
+
+test('seeded files get their parents, and modes are recorded', async () => {
+	const dir = create_mock_dir({ 'x/y/a': '1' }, '/r');
+	assert.strictEqual(dir.path, '/r');
+	assert.deepStrictEqual([...dir.mock_dirs].sort(), ['', 'x', 'x/y']);
+	await dir.write('b', '', { create_new: true, mode: 0o600 });
+	await dir.rename('b', 'c');
+	assert.deepStrictEqual([...dir.mock_modes], [['c', 0o600]]);
+});

@@ -7,14 +7,14 @@
 
 import { test, describe, assert } from 'vitest';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fs, type FsDir } from '@fuzdev/gro/fs.ts';
 
 import {
 	create_database,
 	generate_cookie_key,
-	read_env_var,
+	read_env_vars,
 	reset_database,
 	reset_bootstrap_token,
 	setup_bootstrap_token,
@@ -23,14 +23,14 @@ import {
 } from '#lib/dev/setup.ts';
 import { create_keyring } from '#lib/auth/keyring.ts';
 import { parse_dotenv } from '#lib/env/dotenv.ts';
-import { create_node_runtime } from '#lib/runtime/node.ts';
+import type { DirPath, DirRead, DirRemove, DirWrite } from '#lib/runtime/dir.ts';
 import {
 	create_mock_program,
 	create_mock_program_factory,
-	create_mock_runtime,
 	mock_program_exit,
 	type MockProgramFactory
 } from '#lib/runtime/mock.ts';
+import { create_mock_dir } from '#lib/runtime/mock_dir.ts';
 import type { ProgramOutput } from '#lib/runtime/deps.ts';
 
 const silent_log: SetupLogger = { ok: () => {}, skip: () => {}, warn: () => {}, error: () => {} };
@@ -47,21 +47,11 @@ const create_recording_log = (): SetupLogger & { lines: Array<string> } => {
 	};
 };
 
-/** Run `fn` against a fresh temp dir, removed afterwards. */
-const with_temp_dir = async (fn: (dir: string) => Promise<void>): Promise<void> => {
-	const dir = await mkdtemp(join(tmpdir(), 'fuz_setup_env_'));
-	try {
-		await fn(dir);
-	} finally {
-		await rm(dir, { recursive: true, force: true });
-	}
+/** Run `fn` with a gro handle on a fresh temp dir, removed afterwards. */
+const with_temp_dir = async (fn: (dir: FsDir) => Promise<void>): Promise<void> => {
+	await using dir = await fs.temp_dir('fuz_setup_');
+	await fn(dir);
 };
-
-/** A node runtime whose `HOME` is `home`, so the default state dir lands in a temp dir. */
-const create_home_runtime = (home: string) => ({
-	...create_node_runtime([]),
-	env_get: (name: string) => (name === 'HOME' ? home : undefined)
-});
 
 /** A value `String.replace` would splice and an unquoted write would truncate. */
 const TRICKY_DATABASE_URL = `postgres://app:p$'a$&s$\`s "q" #x@localhost:5432/app db`;
@@ -69,17 +59,17 @@ const TRICKY_DATABASE_URL = `postgres://app:p$'a$&s$\`s "q" #x@localhost:5432/ap
 describe('setup_env_file', () => {
 	test('creates from the example: generates the cookie key, writes replacements verbatim', async () => {
 		await with_temp_dir(async (dir) => {
-			const example = join(dir, '.env.example');
-			const env_path = join(dir, '.env');
+			const example = join(dir.path, '.env.example');
+			const env_path = join(dir.path, '.env');
 			await writeFile(
 				example,
 				'# app env\nNODE_ENV=development\nSECRET_FUZ_COOKIE_KEYS=\nDATABASE_URL=\nUNSET_KEY=\n'
 			);
-			const result = await setup_env_file(create_node_runtime(), env_path, example, {
+			const result = await setup_env_file(dir, '.env', '.env.example', {
 				replacements: { DATABASE_URL: async () => TRICKY_DATABASE_URL },
 				log: silent_log
 			});
-			assert.deepStrictEqual(result, { created: true, updated: true, path: env_path });
+			assert.deepStrictEqual(result, { created: true, updated: true, path: '.env' });
 
 			const content = await readFile(env_path, 'utf-8');
 			const env = parse_dotenv(content);
@@ -98,12 +88,11 @@ describe('setup_env_file', () => {
 
 	test('backfills only empty values in an existing file, then is a no-op', async () => {
 		await with_temp_dir(async (dir) => {
-			const env_path = join(dir, '.env');
+			const env_path = join(dir.path, '.env');
 			await writeFile(
 				env_path,
 				'SECRET_FUZ_COOKIE_KEYS=existing_key_that_is_at_least_32_chars\nDATABASE_URL= # fill me\n'
 			);
-			const runtime = create_node_runtime();
 			const options = {
 				replacements: {
 					DATABASE_URL: async () => TRICKY_DATABASE_URL,
@@ -111,8 +100,8 @@ describe('setup_env_file', () => {
 				},
 				log: silent_log
 			};
-			const first = await setup_env_file(runtime, env_path, join(dir, 'unused'), options);
-			assert.deepStrictEqual(first, { created: false, updated: true, path: env_path });
+			const first = await setup_env_file(dir, '.env', 'unused', options);
+			assert.deepStrictEqual(first, { created: false, updated: true, path: '.env' });
 			const content = await readFile(env_path, 'utf-8');
 			assert.deepStrictEqual(parse_dotenv(content), {
 				SECRET_FUZ_COOKIE_KEYS: 'existing_key_that_is_at_least_32_chars',
@@ -120,10 +109,35 @@ describe('setup_env_file', () => {
 			});
 			assert.ok(content.includes(' # fill me'), 'the inline comment is kept');
 
-			const second = await setup_env_file(runtime, env_path, join(dir, 'unused'), options);
-			assert.deepStrictEqual(second, { created: false, updated: false, path: env_path });
+			const second = await setup_env_file(dir, '.env', 'unused', options);
+			assert.deepStrictEqual(second, { created: false, updated: false, path: '.env' });
 			assert.strictEqual(await readFile(env_path, 'utf-8'), content);
 		});
+	});
+});
+
+describe('setup_env_file - the files it refuses', () => {
+	test('an env file that links out of the directory, its target untouched', async () => {
+		await with_temp_dir(async (dir) => {
+			const outside = join(dir.path, 'outside');
+			await writeFile(outside, 'SECRET_FUZ_COOKIE_KEYS=\n');
+			await mkdir(join(dir.path, 'project'));
+			await symlink(outside, join(dir.path, 'project/.env'));
+			await assert_rejects(
+				() => setup_env_file(dir.dir('project'), '.env', 'unused', { log: silent_log }),
+				/outside_root/
+			);
+			assert.strictEqual(await readFile(outside, 'utf-8'), 'SECRET_FUZ_COOKIE_KEYS=\n');
+		});
+	});
+
+	test('neither the env file nor its example exists', async () => {
+		const dir = create_mock_dir();
+		await assert_rejects(
+			() => setup_env_file(dir, '.env', '.env.example', { log: silent_log }),
+			/not_found/
+		);
+		assert.strictEqual(dir.mock_files.size, 0);
 	});
 });
 
@@ -136,12 +150,10 @@ describe('generate_cookie_key', () => {
 });
 
 describe('setup_bootstrap_token', () => {
-	test('writes 32 random bytes as 64 lowercase hex + LF at mode 0600 under ~/.{app_name}', async () => {
+	test('writes 32 random bytes as 64 lowercase hex + LF at mode 0600 in a new 0700 directory', async () => {
 		await with_temp_dir(async (dir) => {
-			const result = await setup_bootstrap_token(create_home_runtime(dir), 'app', {
-				log: silent_log
-			});
-			const state_dir = join(dir, '.app');
+			const result = await setup_bootstrap_token({ dir, path: 'home/.app' }, { log: silent_log });
+			const state_dir = join(dir.path, 'home/.app');
 			const token_path = join(state_dir, 'secret_bootstrap_token');
 			assert.deepStrictEqual(result, { created: true, token_path });
 			assert.match(await readFile(token_path, 'utf-8'), /^[0-9a-f]{64}\n$/);
@@ -152,59 +164,65 @@ describe('setup_bootstrap_token', () => {
 		});
 	});
 
-	test('keeps an existing token; reset mints a fresh one', async () => {
+	test('every directory it creates is 0700 from the start, under any umask', async () => {
 		await with_temp_dir(async (dir) => {
-			const runtime = create_home_runtime(dir);
-			const options = { log: silent_log };
-			const state_dir = join(dir, '.app');
-			const token_path = join(state_dir, 'secret_bootstrap_token');
-			await setup_bootstrap_token(runtime, 'app', options);
+			await setup_bootstrap_token({ dir, path: 'a/b/' }, { log: silent_log });
+			for (const path of ['a', 'a/b']) {
+				assert.strictEqual((await stat(join(dir.path, path))).mode & 0o777, 0o700, path);
+			}
+			assert.deepStrictEqual(await readdir(dir.path), ['a']);
+		});
+		// each is made under another name, never recursively at its own
+		const dir = create_mock_dir();
+		const made: Array<string> = [];
+		const { mkdir } = dir;
+		dir.mkdir = (path, options) => {
+			made.push(path);
+			assert.notOk(options?.recursive);
+			return mkdir(path, options);
+		};
+		await setup_bootstrap_token({ dir, path: 'a/b' }, { log: silent_log });
+		assert.strictEqual(made.length, 2);
+		for (const path of made) assert.match(path, /^(a\/)?\.[ab]\.tmp\.[0-9a-f]{32}$/);
+		assert.deepStrictEqual([...dir.mock_modes].sort(), [
+			['a', 0o700],
+			['a/b', 0o700],
+			['a/b/secret_bootstrap_token', 0o600]
+		]);
+	});
+
+	test("the handle's own directory works, and an existing one keeps its mode", async () => {
+		await with_temp_dir(async (dir) => {
+			await dir.mkdir('state');
+			await dir.set_mode('state', 0o750);
+			const state_dir = { dir: dir.dir('state'), path: '' };
+			const result = await setup_bootstrap_token(state_dir, { log: silent_log });
+			assert.deepStrictEqual(result, {
+				created: true,
+				token_path: join(dir.path, 'state/secret_bootstrap_token')
+			});
+			assert.strictEqual((await stat(join(dir.path, 'state'))).mode & 0o777, 0o750);
+		});
+	});
+
+	test('keeps an existing token; reset mints a fresh one; the log names the real path', async () => {
+		await with_temp_dir(async (dir) => {
+			const log = create_recording_log();
+			const state_dir = { dir, path: '.app' };
+			const token_path = join(dir.path, '.app/secret_bootstrap_token');
+			await setup_bootstrap_token(state_dir, { log });
 			const first = await readFile(token_path, 'utf-8');
 
-			const kept = await setup_bootstrap_token(runtime, 'app', options);
+			const kept = await setup_bootstrap_token(state_dir, { log });
 			assert.deepStrictEqual(kept, { created: false, token_path });
 			assert.strictEqual(await readFile(token_path, 'utf-8'), first);
 
-			const reset = await reset_bootstrap_token(runtime, 'app', options);
+			const reset = await reset_bootstrap_token(state_dir, { log });
 			assert.deepStrictEqual(reset, { created: true, token_path });
 			const second = await readFile(token_path, 'utf-8');
 			assert.match(second, /^[0-9a-f]{64}\n$/);
 			assert.notStrictEqual(second, first);
-			assert.deepStrictEqual(await readdir(state_dir), ['secret_bootstrap_token']);
-		});
-	});
-
-	test('renames the token into place', async () => {
-		await with_temp_dir(async (dir) => {
-			const runtime = create_home_runtime(dir);
-			const renamed: Array<string> = [];
-			const result = await setup_bootstrap_token(
-				{
-					...runtime,
-					rename: async (old_path, new_path) => {
-						renamed.push(new_path);
-						await runtime.rename(old_path, new_path);
-					}
-				},
-				'app',
-				{ log: silent_log }
-			);
-			assert.deepStrictEqual(renamed, [result.token_path]);
-		});
-	});
-
-	test('a `state_dir` works with HOME unset, and the log names the real path', async () => {
-		await with_temp_dir(async (dir) => {
-			const state_dir = join(dir, 'state');
-			const token_path = join(state_dir, 'secret_bootstrap_token');
-			const runtime = { ...create_node_runtime([]), env_get: () => undefined };
-			const log = create_recording_log();
-			const created = await setup_bootstrap_token(runtime, 'app', { state_dir, log });
-			assert.deepStrictEqual(created, { created: true, token_path });
-			const kept = await setup_bootstrap_token(runtime, 'app', { state_dir, log });
-			assert.deepStrictEqual(kept, { created: false, token_path });
-			const reset = await reset_bootstrap_token(runtime, 'app', { state_dir, log });
-			assert.deepStrictEqual(reset, { created: true, token_path });
+			assert.deepStrictEqual(await readdir(join(dir.path, '.app')), ['secret_bootstrap_token']);
 			assert.deepStrictEqual(log.lines, [
 				`[ok] Created ${token_path} (one-shot, deleted after first use)`,
 				`[skip] ${token_path} already exists`,
@@ -214,100 +232,73 @@ describe('setup_bootstrap_token', () => {
 		});
 	});
 
-	test('skips with HOME unset and no `state_dir`', async () => {
-		const runtime = create_mock_runtime();
-		const log = create_recording_log();
-		assert.deepStrictEqual(await setup_bootstrap_token(runtime, 'app', { log }), {
-			created: false,
-			token_path: ''
-		});
-		assert.deepStrictEqual(await reset_bootstrap_token(runtime, 'app', { log }), {
-			created: false,
-			token_path: ''
-		});
-		assert.strictEqual(runtime.mock_fs.size, 0);
-		assert.strictEqual(runtime.mock_dirs.size, 0);
-		assert.strictEqual(log.lines.length, 2);
-	});
-
-	test('a `state_dir` override replaces the HOME default', async () => {
-		await with_temp_dir(async (dir) => {
-			const state_dir = join(dir, 'state');
-			const result = await setup_bootstrap_token(create_home_runtime(dir), 'app', {
-				state_dir,
-				log: silent_log
-			});
-			assert.deepStrictEqual(result, {
-				created: true,
-				token_path: join(state_dir, 'secret_bootstrap_token')
-			});
-			assert.deepStrictEqual(await readdir(dir), ['state']);
-		});
+	test('renames the token into place', async () => {
+		const dir = create_mock_dir();
+		const renamed: Array<string> = [];
+		const { rename } = dir;
+		const state_dir: DirPath<DirRead & DirWrite & DirRemove> = {
+			dir: {
+				...dir,
+				rename: async (from, to) => {
+					renamed.push(to);
+					await rename(from, to);
+				}
+			},
+			path: '.app'
+		};
+		await setup_bootstrap_token(state_dir, { log: silent_log });
+		// the state directory first, made private under another name
+		assert.strictEqual(renamed.length, 2);
+		assert.strictEqual(renamed[1], '.app/secret_bootstrap_token');
 	});
 });
 
-describe('read_env_var', () => {
-	test('reads a present variable', async () => {
-		const deps = {
-			read_text_file: (_path: string) =>
-				Promise.resolve('FOO=bar\nDATABASE_URL=postgres://host:5432/db')
+describe('read_env_vars', () => {
+	const read = (content: string, names: Array<string>) =>
+		read_env_vars(create_mock_dir({ '.env': content }), '.env', names);
+
+	test('returns only the names asked for, from one read', async () => {
+		const dir = create_mock_dir({
+			'.env': 'FOO=bar\nSECRET=s\nDATABASE_URL=postgres://host:5432/db'
+		});
+		let reads = 0;
+		const { read_text_if_exists } = dir;
+		dir.read_text_if_exists = (path) => {
+			reads++;
+			return read_text_if_exists(path);
 		};
-		assert.strictEqual(
-			await read_env_var(deps, '/.env', 'DATABASE_URL'),
-			'postgres://host:5432/db'
+		assert.deepStrictEqual(await read_env_vars(dir, '.env', ['DATABASE_URL', 'FOO', 'NOPE']), {
+			DATABASE_URL: 'postgres://host:5432/db',
+			FOO: 'bar'
+		});
+		assert.strictEqual(reads, 1);
+	});
+
+	test('tokenizes like the shared parser: quotes, `export `, inline comments', async () => {
+		assert.deepStrictEqual(
+			await read('FOO="quoted value"\nexport DB=postgres://host/db # primary', ['FOO', 'DB']),
+			{ FOO: 'quoted value', DB: 'postgres://host/db' }
 		);
 	});
 
-	test('strips surrounding quotes via the shared parser', async () => {
-		const deps = { read_text_file: (_path: string) => Promise.resolve('FOO="quoted value"') };
-		assert.strictEqual(await read_env_var(deps, '/.env', 'FOO'), 'quoted value');
+	test('an explicitly empty value is an empty string, not absent', async () => {
+		assert.deepStrictEqual(await read('FOO=', ['FOO']), { FOO: '' });
 	});
 
-	test('returns undefined for a missing variable', async () => {
-		const deps = { read_text_file: (_path: string) => Promise.resolve('FOO=bar') };
-		assert.strictEqual(await read_env_var(deps, '/.env', 'NOPE'), undefined);
+	test('a name only on the prototype is never read', async () => {
+		assert.deepStrictEqual(await read('FOO=bar', ['constructor', 'toString']), {});
 	});
 
-	test('inherits `export ` tolerance and inline-comment stripping from the shared parser', async () => {
-		const deps = {
-			read_text_file: (_path: string) =>
-				Promise.resolve('export DATABASE_URL=postgres://host/db # primary')
-		};
-		assert.strictEqual(await read_env_var(deps, '/.env', 'DATABASE_URL'), 'postgres://host/db');
-	});
-
-	test('returns an empty string for an explicitly empty value', async () => {
-		// `KEY=` is set-but-empty (distinct from absent → undefined); the old
-		// single-var regex returned undefined here, the shared parser returns ''.
-		const deps = { read_text_file: (_path: string) => Promise.resolve('FOO=') };
-		assert.strictEqual(await read_env_var(deps, '/.env', 'FOO'), '');
-	});
-
-	test('returns undefined when the file is absent', async () => {
-		const err: any = new Error('not found');
-		err.code = 'ENOENT';
-		const deps = {
-			// eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
-			read_text_file: (_path: string): Promise<string> => Promise.reject(err)
-		};
-		assert.strictEqual(await read_env_var(deps, '/missing', 'FOO'), undefined);
+	test('an absent file reads as no values', async () => {
+		assert.deepStrictEqual(await read_env_vars(create_mock_dir(), '.env', ['FOO']), {});
 	});
 
 	test('propagates a read error other than the file not existing', async () => {
-		const err: any = new Error('permission denied');
-		err.code = 'EACCES';
-		const deps = {
-			// eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
-			read_text_file: (_path: string): Promise<string> => Promise.reject(err)
+		const dir = {
+			read_text_if_exists: (): Promise<string | null> =>
+				Promise.reject(new Error('permission denied'))
 		};
-		let thrown: unknown;
-		try {
-			await read_env_var(deps, '/denied', 'FOO');
-		} catch (e) {
-			thrown = e;
-		}
-		assert.instanceOf(thrown, Error);
-		assert.match(thrown.message, /permission denied/);
+		await assert_rejects(() => read_env_vars(dir, '.env', ['FOO']), /permission denied/);
 	});
 });
 
@@ -537,9 +528,16 @@ describe('create_database', () => {
 });
 
 describe('reset_database', () => {
-	const fs_unused = {
-		stat: () => Promise.reject(new Error('stat must not be called')),
-		remove: () => Promise.reject(new Error('remove must not be called'))
+	/** A PGlite directory no reset of another kind of database may touch. */
+	const unused = {
+		pglite_data_dir: {
+			dir: {
+				path: '/unused',
+				stat: () => Promise.reject(new Error('stat must not be called')),
+				remove: () => Promise.reject(new Error('remove must not be called'))
+			},
+			path: 'pglite'
+		}
 	};
 
 	test('drops and recreates on the server the URL names, its password in the environment', async () => {
@@ -547,7 +545,7 @@ describe('reset_database', () => {
 		const dropdb = factory_of();
 		const log = create_recording_log();
 		const result = await reset_database(
-			{ ...fs_unused, createdb, dropdb },
+			{ ...unused, createdb, dropdb },
 			'postgres://role:secret@db.local:5433/app',
 			{ log }
 		);
@@ -566,7 +564,7 @@ describe('reset_database', () => {
 	test('a database named postgres is dropped and created through template1', async () => {
 		const createdb = factory_of();
 		const dropdb = factory_of();
-		await reset_database({ ...fs_unused, createdb, dropdb }, 'postgres://h/postgres', {
+		await reset_database({ ...unused, createdb, dropdb }, 'postgres://h/postgres', {
 			log: silent_log
 		});
 		assert.strictEqual(calls_of(dropdb)[0]![2], '--maintenance-db=postgres://h/template1');
@@ -580,7 +578,7 @@ describe('reset_database', () => {
 		);
 		const log = create_recording_log();
 		const result = await reset_database(
-			{ ...fs_unused, createdb, dropdb },
+			{ ...unused, createdb, dropdb },
 			'postgres://localhost/app',
 			{ log }
 		);
@@ -594,7 +592,7 @@ describe('reset_database', () => {
 	test('a failed or timed-out create is not a reset', async () => {
 		for (const output of [mock_program_exit(1, 'boom'), TIMED_OUT, SIGNALED]) {
 			const result = await reset_database(
-				{ ...fs_unused, createdb: factory_of(() => output), dropdb: factory_of() },
+				{ ...unused, createdb: factory_of(() => output), dropdb: factory_of() },
 				'postgres://localhost/app',
 				{ log: silent_log }
 			);
@@ -612,7 +610,7 @@ describe('reset_database', () => {
 			const log = create_recording_log();
 			const result = await reset_database(
 				{
-					...fs_unused,
+					...unused,
 					createdb: create_mock_program_factory(has_createdb ? program : null),
 					dropdb: create_mock_program_factory(has_dropdb ? program : null)
 				},
@@ -628,25 +626,25 @@ describe('reset_database', () => {
 	});
 
 	test('a file:// URL removes only the named PGlite directory', async () => {
-		const runtime = create_mock_runtime();
-		runtime.mock_dirs.add('/data/pglite');
-		runtime.mock_fs.set('/data/pglite/PG_VERSION', '17');
+		const dir = create_mock_dir({ 'pglite/PG_VERSION': '17', kept: '' }, '/data');
 		const programs = { createdb: factory_of(), dropdb: factory_of() };
-		const result = await reset_database(
-			{ stat: runtime.stat, remove: runtime.remove, ...programs },
-			'file:///data/pglite',
-			{ pglite_data_dir: '/data/pglite', log: silent_log }
-		);
+		const log = create_recording_log();
+		const deps = { ...programs, pglite_data_dir: { dir, path: 'pglite' } };
+		const result = await reset_database(deps, 'file:///data/pglite', { log });
 		assert.deepStrictEqual(result, { reset: true, skipped: false, db_type: 'pglite' });
-		assert.strictEqual(runtime.mock_fs.size, 0);
+		assert.deepStrictEqual([...dir.mock_files.keys()], ['kept']);
 		assert.deepStrictEqual([...programs.createdb.envs, ...programs.dropdb.envs], []);
+		assert.deepStrictEqual(log.lines, ['[ok] Removed pglite directory: /data/pglite']);
 
-		const without_dir = await reset_database(
-			{ stat: runtime.stat, remove: runtime.remove, ...programs },
-			'file:///data/pglite',
-			{ log: silent_log }
-		);
-		assert.deepStrictEqual(without_dir, { reset: false, skipped: true, db_type: 'pglite' });
+		// already gone, and an app that names none
+		for (const pglite_data_dir of [deps.pglite_data_dir, null]) {
+			assert.deepStrictEqual(
+				await reset_database({ ...programs, pglite_data_dir }, 'file:///data/pglite', {
+					log: silent_log
+				}),
+				{ reset: false, skipped: true, db_type: 'pglite' }
+			);
+		}
 	});
 
 	test('memory, empty, and unsupported URLs make and run nothing', async () => {
@@ -657,7 +655,7 @@ describe('reset_database', () => {
 			['mysql://localhost/app', { reset: false, skipped: false, db_type: 'none' }]
 		] as const) {
 			const programs = { createdb: factory_of(), dropdb: factory_of() };
-			const result = await reset_database({ ...fs_unused, ...programs }, url, {
+			const result = await reset_database({ ...unused, ...programs }, url, {
 				log: silent_log
 			});
 			assert.deepStrictEqual(result, expected, url);
@@ -667,7 +665,7 @@ describe('reset_database', () => {
 
 	test('a Postgres URL naming no database runs nothing', async () => {
 		const programs = { createdb: factory_of(), dropdb: factory_of() };
-		const result = await reset_database({ ...fs_unused, ...programs }, 'postgres://localhost', {
+		const result = await reset_database({ ...unused, ...programs }, 'postgres://localhost', {
 			log: silent_log
 		});
 		assert.deepStrictEqual(result, { reset: false, skipped: false, db_type: 'postgres' });
