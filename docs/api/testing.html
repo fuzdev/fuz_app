@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/qzjbwbTS.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/6sp0h1_q.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.DOlmVIps.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.DIIhRRaK.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.BXQQ8Gef.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.DVsqzy-a.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/C2e8YK1Q.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BO6mWsIp.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Cs8us9i6.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/CyOwVK3q.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.r7LZ_LDj.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/6eKD74GG.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.3O4ZjXYU.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CxuY1yZB.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/D7P638yv.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -704,7 +704,9 @@ validate the role against a closed registry at create.<!--]--><!--]--><!----></p
 it (200), an account without it gets the IDOR-mask 404.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[4--><strong><!--[--><!--[2-->unknown role rejected at create (security-correctness)<!--]--><!--]--><!----></strong><!--]--><!--[2--> — granting a
 role outside the registry is <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->invalid_params<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> / <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_grant_unknown_role<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->,
 not a silent inert row.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[4--><strong><!--[--><!--[2-->editor-level role grant admits edit<!--]--><!--]--><!----></strong><!--]--><!--[2--> — a holder of an <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->editor<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->-level
-role grant can <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_update<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> the cell's content.<!--]--><!--]--><!----></li><!--]--><!--]--><!----></ul><!--]--><!--]--><!--[8--><p><!--[--><!--[2-->The holder is seeded via <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->extra_accounts<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> under <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/testing/cross_backend/cell_grant_role.ts#CELL_ROLE_HOLDER_USERNAME"><!--[0--><!--[-1-->CELL_ROLE_HOLDER_USERNAME<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->
+role grant can <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_update<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> the cell's content.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[4--><strong><!--[--><!--[2-->editor-level role grant can't delete<!--]--><!--]--><!----></strong><!--]--><!--[2--> — <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_delete<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> needs manage, so
+the holder's delete gets the IDOR-mask 404, the cell stays live, and its
+owner can still delete it.<!--]--><!--]--><!----></li><!--]--><!--]--><!----></ul><!--]--><!--]--><!--[8--><p><!--[--><!--[2-->The holder is seeded via <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->extra_accounts<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> under <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/testing/cross_backend/cell_grant_role.ts#CELL_ROLE_HOLDER_USERNAME"><!--[0--><!--[-1-->CELL_ROLE_HOLDER_USERNAME<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->
 holding the suite's <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->role<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> — <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/testing/cross_backend/cell_grant_role.ts#CELL_EDITOR_ROLE"><!--[0--><!--[-1-->CELL_EDITOR_ROLE<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> by default, which has no
 grant path, so it can't be offered and the bootstrap-cradle seed is the only
 path. Both legs configure that seed and register <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/testing/cross_backend/cell_grant_role.ts#CELL_EDITOR_ROLE"><!--[0--><!--[-1-->CELL_EDITOR_ROLE<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> in their
@@ -3721,16 +3723,16 @@ close-on-revoke).<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div
 			
 			<script>
 				{
-					__sveltekit_19b5d9q = {
+					__sveltekit_17wckxf = {
 						base: "",
-						version: "81d959750771e61f503def3fcdff37788a26bffc"
+						version: "4fdd02f4ce6e8aec901570b290e0e9d915cbb934"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.qFpG7AgQ.js").then(async (kit) => {
-						kit.init(__sveltekit_19b5d9q);
-						const app = await import("/_app/immutable/entry/app.DOlmVIps.js");
+						kit.init(__sveltekit_17wckxf);
+						const app = await import("/_app/immutable/entry/app.BXQQ8Gef.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],

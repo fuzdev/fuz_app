@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/qzjbwbTS.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/6sp0h1_q.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.DOlmVIps.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.DIIhRRaK.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.BXQQ8Gef.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.DVsqzy-a.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/C2e8YK1Q.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BO6mWsIp.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Cs8us9i6.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/CyOwVK3q.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.r7LZ_LDj.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/6eKD74GG.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.3O4ZjXYU.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CxuY1yZB.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/D7P638yv.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -452,10 +452,13 @@ client-side helpers; the wire stays generic.<!--]--><!--]--><!----></p><!--]--><
 non-admin callers supplying <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->path<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> get <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cell_action_specs.ts#ERROR_CELL_PATH_ADMIN_ONLY"><!--[0--><!--[-1-->ERROR_CELL_PATH_ADMIN_ONLY<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_get<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> is <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->optional<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> auth at the spec level. Per-row authorization
 via <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->can_view_cell(auth, cell)<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->. Misses + unauthorized reads both 404,
 so private-cell existence doesn't leak through the wire. Bundled
-relations are filtered to viewable targets (strict target-visibility).<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_update<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> / <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_delete<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> are authenticated at the spec level
-with per-row <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cell_authorize.ts#can_edit_cell"><!--[0--><!--[-1-->can_edit_cell<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> enforcement. <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->path<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> writes on update
-are admin-only; <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->visibility<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> writes require the manage tier
-(<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cell_authorize.ts#can_manage_cell"><!--[0--><!--[-1-->can_manage_cell<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->).<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_policy_set<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> is the one writer of a root's contribution <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->policy<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> past
+relations are filtered to viewable targets (strict target-visibility).<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_update<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> is authenticated at the spec level with per-row
+<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cell_authorize.ts#can_edit_cell"><!--[0--><!--[-1-->can_edit_cell<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> enforcement. <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->path<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> writes are admin-only;
+<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->visibility<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> writes require the manage tier (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cell_authorize.ts#can_manage_cell"><!--[0--><!--[-1-->can_manage_cell<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->).<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_delete<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> is authenticated at the spec level with per-row
+<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cell_authorize.ts#can_manage_cell"><!--[0--><!--[-1-->can_manage_cell<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> enforcement (admin / owner): an editor-grant holder
+edits a cell but can't delete it. A delete can't be undone, ends every
+grant's access and the owner's, and on a scope's cell tears the scope
+down.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_policy_set<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> is the one writer of a root's contribution <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->policy<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> past
 its create — manage-tier, root-only, and validated by the mounted
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->authorize_contribution<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> (the authorizer that interprets the policy is what
 accepts one; none mounted refuses every non-null policy). <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_update<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
@@ -543,8 +546,8 @@ an <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->editor<!--]--><!-
 while the cell's <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->review_state<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> admits an editor (unreviewed, <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->'admitted'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
 or <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->'pending'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->). NULL <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->created_by<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> is admin-only (system-origin
 defense-in-depth).<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cell_authorize.ts#can_manage_cell"><!--[0--><!--[-1-->can_manage_cell<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> — admin / owner only. Not delegable, not a grant
-level. Gates the manage tier: <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->visibility<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> writes and all grant
-management (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_grant_create<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> / <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->_list<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> / <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->_revoke<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->).<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cell_authorize.ts#root_reviewer"><!--[0--><!--[-1-->root_reviewer<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> — whether <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->auth<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> reviews the contributions under a
+level. Gates the manage tier: <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_delete<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->visibility<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> writes, and all
+grant management (<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell_grant_create<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> / <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->_list<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> / <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->_revoke<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->).<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cell_authorize.ts#root_reviewer"><!--[0--><!--[-1-->root_reviewer<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> — whether <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->auth<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> reviews the contributions under a
 root: <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->'manager'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cell_authorize.ts#can_manage_cell"><!--[0--><!--[-1-->can_manage_cell<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> on the root) or <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->'moderator'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> (an
 active grant of a <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->scope_authority: 'moderator'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> role scoped to the live
 root). A moderator reviews but never manages.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cell_authorize.ts#can_steward_cell"><!--[0--><!--[-1-->can_steward_cell<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> — a reviewer of the governing root (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/cell_authorize.ts#root_reviewer"><!--[0--><!--[-1-->root_reviewer<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->)
@@ -1289,16 +1292,16 @@ the reads that answer it as anonymous and the server status read.<!--]--><!--]--
 			
 			<script>
 				{
-					__sveltekit_19b5d9q = {
+					__sveltekit_17wckxf = {
 						base: "",
-						version: "81d959750771e61f503def3fcdff37788a26bffc"
+						version: "4fdd02f4ce6e8aec901570b290e0e9d915cbb934"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.qFpG7AgQ.js").then(async (kit) => {
-						kit.init(__sveltekit_19b5d9q);
-						const app = await import("/_app/immutable/entry/app.DOlmVIps.js");
+						kit.init(__sveltekit_17wckxf);
+						const app = await import("/_app/immutable/entry/app.BXQQ8Gef.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],
