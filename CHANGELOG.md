@@ -1,5 +1,26 @@
 # @fuzdev/fuz_app
 
+## 0.207.0
+
+### Minor Changes
+
+- break: `cell_delete` needs manage, a global admin or the cell's owner, instead of edit, so an `editor` grant edits a cell but can no longer delete it ([0547801](https://github.com/fuzdev/fuz_app/commit/0547801))
+  
+  - a delete can't be undone, ends the owner's access and every grant's, skips review, and on a scope's cell tears the scope down, revoking every role grant there; none of that is an editor's to decide
+  - an editor's delete answers the masking 404 `cell_not_found`, as a stranger's does, and the cell stays live
+  - `CellDeleteInput.cell_id` declares `id_access` `manage`, so the action manifest changes; the Rust spine's `cell_delete` makes the same check and declares the same kind
+  - `cell_get`'s `can_edit` no longer implies a delete: a UI offering one should read `can_grant`, which is the manage tier
+- break: the secure read refuses a file owned by anyone but the reader's effective uid or root, so another user who can write in a secret's directory can't plant a bootstrap token of their own ([9194113](https://github.com/fuzdev/fuz_app/commit/9194113))
+  
+  - `load_secure_file_node` checks the owner from the same descriptor `fstat` as its other checks, skipped on Windows as the mode check is; the new `assert_secure_owner` names the fix (`chown`)
+  - a server running as root now refuses a token owned by another user, such as one a non-root `dev:setup` wrote; chown it to root or run the server as its owner
+  - `MockRuntime` has `mock_fs_owners`, a file with no entry owned by `MOCK_READER_UID`, which the mock's secure read checks
+  - the Rust spine's `load_secure_file` makes the same check, before the mode, as this one does
+- feat: `setup_bootstrap_token` makes each missing directory of the state directory at `0700` from the start, with one `mkdir`, in place of a temp directory set to `0700` and renamed, so no other user can write in it at any point ([b04679a](https://github.com/fuzdev/fuz_app/commit/b04679a))
+  
+  - `DirWrite.mkdir` takes a `mode`, the permission bits of each directory it makes, as gro's `FsDir.mkdir` does from 0.246.0. A gro handle from an older gro ignores the mode, so pass one from 0.246.0 or later
+  - `create_mock_dir`'s `mkdir` records the mode of each directory it makes in `mock_modes`
+
 ## 0.206.0
 
 ### Minor Changes
