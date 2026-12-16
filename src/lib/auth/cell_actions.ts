@@ -17,10 +17,14 @@
  *   via `can_view_cell(auth, cell)`. Misses + unauthorized reads both 404,
  *   so private-cell existence doesn't leak through the wire. Bundled
  *   relations are filtered to viewable targets (strict target-visibility).
- * - `cell_update` / `cell_delete` are authenticated at the spec level
- *   with per-row `can_edit_cell` enforcement. `path` writes on update
- *   are admin-only; `visibility` writes require the manage tier
- *   (`can_manage_cell`).
+ * - `cell_update` is authenticated at the spec level with per-row
+ *   `can_edit_cell` enforcement. `path` writes are admin-only;
+ *   `visibility` writes require the manage tier (`can_manage_cell`).
+ * - `cell_delete` is authenticated at the spec level with per-row
+ *   `can_manage_cell` enforcement (admin / owner): an editor-grant holder
+ *   edits a cell but can't delete it. A delete can't be undone, ends every
+ *   grant's access and the owner's, and on a scope's cell tears the scope
+ *   down.
  * - `cell_policy_set` is the one writer of a root's contribution `policy` past
  *   its create — manage-tier, root-only, and validated by the mounted
  *   `authorize_contribution` (the authorizer that interprets the policy is what
@@ -205,6 +209,7 @@ import {
 	emit_cell_audit,
 	reject_kind_in_data,
 	require_editable_cell,
+	require_manageable_cell,
 	require_viewable_cell,
 	validate_cell_data,
 	type CellDataValidator
@@ -732,7 +737,7 @@ export const create_cell_actions = (
 		const auth = ctx.auth;
 		// Fetch first so we can audit `kind` + `path` after the soft-delete
 		// flips `deleted_at`.
-		const existing = await require_editable_cell(ctx, auth, input.cell_id);
+		const existing = await require_manageable_cell(ctx, auth, input.cell_id);
 		// The cell may be a scope (`create_cell_scope_kind`): take its scope
 		// lock exclusive before the row, so a grant, an assign or an accept at
 		// it either commits first or waits and reads it deleted. After the gate,

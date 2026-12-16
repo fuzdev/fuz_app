@@ -2,8 +2,9 @@
  * Focused authz-matrix coverage for the generic cell verbs:
  *
  * - owner / admin / stranger / viewer-grant / editor-grant on
- *   `cell_get` / `cell_update` / `cell_delete` (manage tier =
- *   admin / owner; edit tier = admin / owner / editor-grant).
+ *   `cell_get` / `cell_update` / `cell_delete`. `cell_update` is the edit
+ *   tier (admin / owner / editor-grant), `cell_delete` the manage tier
+ *   (admin / owner): an editor-grant holder can edit a cell but not delete it.
  * - public cells readable by unauthenticated callers; private cells
  *   404 (IDOR mask) for non-admitted callers.
  * - `visibility` writes are manage-tier only — an editor-grant
@@ -213,7 +214,7 @@ describe_db('cell_actions authz', (get_db) => {
 			assert.strictEqual(upd.status, 404);
 		});
 
-		test('editor-grant can get, update, and delete', async () => {
+		test('editor-grant can get and update but not delete', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'owner_e' });
 			const editor = await app.create_account({ username: 'editor' });
@@ -239,13 +240,28 @@ describe_db('cell_actions authz', (get_db) => {
 			);
 			assert.ok(upd.ok, JSON.stringify(upd));
 
+			// Deleting is the manage tier: an editor gets the stranger's mask, and
+			// the cell stays live.
 			const del = await call(
 				app,
 				cell_delete_action_spec,
 				{ cell_id: id },
 				editor.create_session_headers()
 			);
-			assert.ok(del.ok, JSON.stringify(del));
+			assert.ok(!del.ok, JSON.stringify(del));
+			assert.strictEqual(del.status, 404);
+			assert.strictEqual(error_reason(del), ERROR_CELL_NOT_FOUND);
+			const still = await call(app, cell_get_action_spec, { id }, owner.create_session_headers());
+			assert.ok(still.ok, JSON.stringify(still));
+
+			const owner_del = await call(
+				app,
+				cell_delete_action_spec,
+				{ cell_id: id },
+				owner.create_session_headers()
+			);
+			assert.ok(owner_del.ok, JSON.stringify(owner_del));
+			assert.strictEqual(owner_del.result.deleted, true);
 		});
 	});
 
@@ -445,20 +461,33 @@ describe_db('cell_actions authz', (get_db) => {
 			assert.deepStrictEqual(mask(unviewable), mask(missing));
 		});
 
-		test('cell_delete: unviewable private cell ≡ nonexistent id', async () => {
+		test('cell_delete: unviewable ≡ edit-but-not-manage ≡ nonexistent id', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'owner_mask_del' });
 			const stranger = await app.create_account({ username: 'stranger_mask_del' });
+			const editor = await app.create_account({ username: 'editor_mask_del' });
 			const { id } = await create_cell(app, {
 				kind: 'note',
 				data: {},
 				headers: owner.create_session_headers()
 			});
+			const g = await grant_actor(app, owner, id, 'editor', editor.actor.id);
+			assert.ok(g.ok, JSON.stringify(g));
+
 			const unviewable = await call(
 				app,
 				cell_delete_action_spec,
 				{ cell_id: id },
 				stranger.create_session_headers()
+			);
+			// An editor can see and edit the cell but not delete it. The refusal
+			// keeps the tier's one shape, the not-found mask, as `cell_grant_create`
+			// does for an editor.
+			const edit_not_manage = await call(
+				app,
+				cell_delete_action_spec,
+				{ cell_id: id },
+				editor.create_session_headers()
 			);
 			const missing = await call(
 				app,
@@ -467,6 +496,7 @@ describe_db('cell_actions authz', (get_db) => {
 				stranger.create_session_headers()
 			);
 			assert.strictEqual(unviewable.status, 404);
+			assert.deepStrictEqual(mask(unviewable), mask(edit_not_manage));
 			assert.deepStrictEqual(mask(unviewable), mask(missing));
 		});
 	});

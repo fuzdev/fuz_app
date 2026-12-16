@@ -1614,11 +1614,13 @@ revoke (fail closed): while a kind's resolver is broken, revoking a grant of an
 actor with pending scoped offers fails, though `account_delete` still works (it
 supersedes every offer without a re-check). For a cell-backed kind
 (`create_cell_scope_kind`, whose `ScopeKindMeta.cell_kind` names the cell
-kind), the `cell_delete` action is the scope's teardown, for every consumer: it
-takes the cell's scope lock exclusive before its row (`query_cell_delete` alone
-takes none), so a grant, assign or accept racing the delete either commits
-first or waits and reads the cell gone, then revokes every active grant at the
-cell and supersedes every pending offer there, reason `scope_destroyed`
+kind), the `cell_delete` action is the scope's teardown, for every consumer.
+It needs manage (a global admin or the cell's owner), so an `editor` grant on
+the cell can't end the scope's grants. It takes the cell's scope lock exclusive
+before its row (`query_cell_delete` alone takes none), so a grant, assign or
+accept racing the delete either commits first or waits and reads the cell gone.
+It then revokes every active grant at the cell and supersedes every pending
+offer there, reason `scope_destroyed`
 (`query_role_grant_revoke_for_scope`), writing a `role_grant_revoke` row per
 grant and a `role_grant_offer_supersede` row per offer
 (`emit_scope_teardown_audits`). The revokees are not notified and no
@@ -1689,14 +1691,16 @@ resource-scoped lookup where existence itself is privileged returns the
 **same `not_found` shape** for "no such row" and "exists but the caller
 can't view it" — never a `forbidden` that would confirm the id. The cell
 surface applies it uniformly: `cell_get` / `cell_clone` (failing
-`can_view_cell`) and `cell_update` / `cell_delete` (failing `can_edit_cell`,
-whose editor arm requires review admission as the read does) answer
+`can_view_cell`), `cell_update` (failing `can_edit_cell`, whose editor arm
+requires review admission as the read does) and `cell_delete` (failing
+`can_manage_cell`, so an editor who can read the cell gets it too) answer
 `ERROR_CELL_NOT_FOUND`, identical to a genuine miss. The uniform property is
 the **wire shape**, not one shared predicate: a caller cannot enumerate
 private cells, offers, or another actor's grants by id. Both spines hold the
 masks (the cell and conformance cross suites), and
 `cell_actions.authz.db.test.ts` pins the cell mask byte-identical across an
-unviewable cell, a view-but-not-edit cell, and a genuine miss.
+unviewable cell, a view-but-not-edit cell (`cell_update`), an
+edit-but-not-manage cell (`cell_delete`), and a genuine miss.
 
 **Every id field an action takes declares how its access is checked.** A
 field carrying an id — a uuid, a hash, an API token id, or a string named
@@ -1746,10 +1750,37 @@ empty slot (404 `cell_item`), even when moved onto a taken position.
 Occupancy alone stays visible to an editor: deleting a hidden edge answers
 `deleted: true`, and a hidden occupant refuses `cell_item_position_taken`.
 
+**Who reaches a cell.** Access is one of four levels, each including the ones
+before it: none, view, edit, manage. A caller gets the highest level any row
+below gives it. No row takes a level away, so another grant never lowers what a
+caller can do.
+
+| Caller                                       | Level  | While                                 |
+| -------------------------------------------- | ------ | ------------------------------------- |
+| A global `admin`                             | manage | always                                |
+| The cell's owner, the actor in `created_by`  | manage | always                                |
+| Anyone, signed in or not, on a `public` cell | view   | unreviewed or `admitted`              |
+| The holder of a `viewer` grant               | view   | unreviewed or `admitted`              |
+| The holder of an `editor` grant              | view   | not `rejected`                        |
+| The holder of an `editor` grant              | edit   | not `rejected`, and the cell is owned |
+
+- **Edit** is the cell's content, its fields and items. **Manage** adds
+  deleting it, its visibility, its grants and its audit timeline.
+- **A grant names an actor or a role.** One naming an actor admits that actor
+  alone. One naming a role admits every actor holding an active grant of the
+  role: at the scope the cell grant names, or at any scope when it names none.
+- **A system cell** (`created_by` null) has no owner. Only a global `admin` edits
+  it; an `editor` grant on one gives view.
+- **An `admin` grant at a scope is not a global `admin`.** No grant path writes
+  one.
+- **A request with no acting actor** reaches what an anonymous one does.
+
 **Review gates reads.** A cell's effective audience is its visibility or
 grants **and** its review admission (unreviewed or `admitted`), so a
-pending or rejected contribution reaches its author and admins alone, even
-after its author makes it public. A reviewer of the governing root (its
+pending or rejected contribution stays out of its audience even after its
+author makes it public: a pending one reaches its author, admins and the
+holders of an `editor` grant on it, a rejected one its author and admins alone.
+A reviewer of the governing root (its
 manager, or a moderator of it) reads it through a separate steward arm
 (`can_steward_cell`) at the review surfaces only — never clone, a create under it, the relation reads, or the
 grant paths — so reviewing a contribution never lets the reviewer copy it

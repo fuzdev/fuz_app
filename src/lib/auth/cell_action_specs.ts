@@ -608,7 +608,7 @@ export type CellUpdateOutput = Infer<typeof CellUpdateOutput>;
 // -- cell_delete ------------------------------------------------------------
 
 export const CellDeleteInput = object({
-	cell_id: meta(Uuid, { id_access: { kind: 'edit' }, description: 'Cell to soft-delete.' }),
+	cell_id: meta(Uuid, { id_access: { kind: 'manage' }, description: 'Cell to soft-delete.' }),
 	acting: ActingActor
 });
 export type CellDeleteInput = Infer<typeof CellDeleteInput>;
@@ -986,7 +986,8 @@ export const cell_delete_action_spec = {
 	input: CellDeleteInput,
 	output: CellDeleteOutput,
 	async: true,
-	description: 'Soft-delete a cell. Per-row `can_edit_cell` (admin / owner / editor-grant).',
+	description:
+		'Soft-delete a cell. Per-row `can_manage_cell` (admin / owner); an editor-grant holder is refused with the 404 mask. On a scope cell the delete tears the scope down.',
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 

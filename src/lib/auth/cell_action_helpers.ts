@@ -139,8 +139,9 @@ export const require_viewable_cell = (
  * Load a cell and gate the caller on `can_edit_cell`, 404-masking a miss and a
  * denial alike.
  *
- * The write tier: `cell_update` / `cell_delete`, the source a field write
- * writes, and the parent every item mutation writes.
+ * The write tier: `cell_update`, the source a field write writes, and the
+ * parent every item mutation writes. `cell_delete` is the manage tier
+ * (`require_manageable_cell`).
  *
  * @param deps - query deps
  * @param auth - the caller
@@ -158,11 +159,12 @@ export const require_editable_cell = (
  * Load a cell and gate the caller on `can_manage_cell`, 404-masking a miss and
  * a denial alike.
  *
- * The manage tier: `cell_audit_list`, `cell_grant_create`, `cell_grant_list`.
- * Manage is admin-or-owner and not a grant level, so no grant is read. A
- * viewer or an editor gets the same mask a stranger does: an audit timeline
- * and a share list say who touched the cell, which is more sensitive than the
- * content.
+ * The manage tier: `cell_delete`, `cell_audit_list`, `cell_grant_create`,
+ * `cell_grant_list`. Manage is admin-or-owner and not a grant level, so no
+ * grant is read. A viewer or an editor gets the same mask a stranger does,
+ * though either may read the cell: the 404 keeps one refusal shape across the
+ * tier, so a manage verb's answer never differs by what grant the caller
+ * holds.
  *
  * @param deps - query deps
  * @param auth - the caller

@@ -11,7 +11,8 @@
  * other cell's delete — a kind no scope kind names, a cell with no kind, a
  * kind whose `exists` is hand-written with no `cell_kind` — revokes nothing,
  * and a delete is not recursive, so a scope cell beneath the deleted one
- * keeps its grants.
+ * keeps its grants. Deleting needs manage, so an `editor` grant on a scope
+ * cell tears nothing down.
  *
  * Twin of the Rust `fuz_cell_actions` `tests/cell_delete_scope_teardown.rs`.
  *
@@ -25,6 +26,7 @@ import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
 import { create_cell_scope_kind } from '#lib/auth/grant_scope.ts';
 import { GRANT_PATH_ADMIN } from '#lib/auth/grant_path_schema.ts';
 import { cell_delete_action_spec, ERROR_CELL_NOT_FOUND } from '#lib/auth/cell_action_specs.ts';
+import { cell_grant_create_action_spec } from '#lib/auth/cell_grant_action_specs.ts';
 import { query_role_grant_offer_create } from '#lib/auth/role_grant_offer_queries.ts';
 import { query_cell_create, query_cell_live_of_kind } from '#lib/db/cell_queries.ts';
 import { create_test_role_grant_direct } from '#lib/testing/db_entities.ts';
@@ -329,6 +331,44 @@ describe_db('cell_delete tears down a cell-backed scope', (get_db) => {
 			assert.strictEqual(await grant_revocation(db, grant), null, 'the grant stays');
 			assert.ok(!(await offer_superseded(db, offer)), 'the offer stays');
 			assert.deepStrictEqual(await audit_rows_after(db, seq), []);
+		} finally {
+			await app.cleanup();
+		}
+	});
+
+	test("an editor grant on an owned scope cell can't delete it, so nothing is torn down", async () => {
+		const db = get_db();
+		const { app, owner, del, cell } = await setup();
+		try {
+			const editor = await app.create_account({ username: 'editor_teardown' });
+			const member = await app.create_account({ username: 'editor_teardown_member' });
+			const recipient = await app.create_account({ username: 'editor_teardown_recipient' });
+			const space = await cell(SCOPE_KIND);
+			const g = await call(
+				app,
+				cell_grant_create_action_spec,
+				{
+					cell_id: space,
+					level: 'editor',
+					principal: { kind: 'actor', actor_id: editor.actor.id }
+				},
+				owner.create_session_headers()
+			);
+			assert.ok(g.ok, JSON.stringify(g));
+			const grant = await seed_grant(db, member.actor.id, space);
+			const offer = await seed_offer(db, owner.actor.id, recipient.account.id, space);
+			const seq = await audit_seq(db);
+			const res = await del(space, editor.create_session_headers());
+			assert.ok(!res.ok, JSON.stringify(res));
+			assert.strictEqual(res.status, 404);
+			assert.strictEqual(error_reason(res), ERROR_CELL_NOT_FOUND);
+			assert.strictEqual(await grant_revocation(db, grant), null, 'the grant stays');
+			assert.ok(!(await offer_superseded(db, offer)), 'the offer stays');
+			assert.deepStrictEqual(await audit_rows_after(db, seq), []);
+			// the owner still can
+			const by_owner = await del(space);
+			assert.ok(by_owner.ok, JSON.stringify(by_owner));
+			assert.ok(await grant_revocation(db, grant), 'the owner tears it down');
 		} finally {
 			await app.cleanup();
 		}

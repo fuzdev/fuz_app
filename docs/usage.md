@@ -1544,7 +1544,9 @@ pending or rejected contribution),
 unauthorized read both answer `cell_not_found`, and relation reads filter
 targets by visibility, so hidden children can't be enumerated through edges.
 `path` writes are admin-only and visibility writes need the manage tier — both
-answer `403`, not the masking `404`.
+answer `403`, not the masking `404`. `cell_delete` needs the manage tier too,
+and refuses with the masking `404`: an `editor` grant edits a cell but never
+deletes it.
 
 ## Fact store
 

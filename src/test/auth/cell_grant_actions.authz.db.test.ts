@@ -299,8 +299,7 @@ describe_db('cell_grant_actions authz', (get_db) => {
 					cell_item_insert_action_spec,
 					{ parent_id: id, child_id: other.id, position: 'a0' as CellItemPosition },
 					h
-				),
-				await call(app, cell_delete_action_spec, { cell_id: id }, h)
+				)
 			];
 			for (const r of results) {
 				assert.ok(!r.ok, JSON.stringify(r));

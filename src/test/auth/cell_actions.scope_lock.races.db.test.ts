@@ -5,7 +5,7 @@
  *
  * A cell may be a scope (`create_cell_scope_kind`), so `cell_delete` takes
  * the cell's scope lock exclusive (`query_scope_lock_exclusive`) before its
- * row, after its edit gate. `role_grant_assign` takes it shared before it
+ * row, after its manage gate. `role_grant_assign` takes it shared before it
  * reads the scope, so the two are ordered:
  *
  * - **A delete held uncommitted** — an assign at the cell waits on it, then

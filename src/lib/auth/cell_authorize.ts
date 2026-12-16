@@ -22,8 +22,8 @@
  *   or `'pending'`). NULL `created_by` is admin-only (system-origin
  *   defense-in-depth).
  * - `can_manage_cell` — admin / owner only. Not delegable, not a grant
- *   level. Gates the manage tier: `visibility` writes and all grant
- *   management (`cell_grant_create` / `_list` / `_revoke`).
+ *   level. Gates the manage tier: `cell_delete`, `visibility` writes, and all
+ *   grant management (`cell_grant_create` / `_list` / `_revoke`).
  * - `root_reviewer` — whether `auth` reviews the contributions under a
  *   root: `'manager'` (`can_manage_cell` on the root) or `'moderator'` (an
  *   active grant of a `scope_authority: 'moderator'` role scoped to the live
@@ -235,10 +235,10 @@ export const can_edit_cell = (
 /**
  * Manage authorization for a cell — `admin || owner`.
  *
- * The implicit tier above editor: gates `visibility` writes and all grant
- * management (`cell_grant_create` / `_list` / `_revoke`). NOT delegable and
- * NOT a grant level — an editor-grant holder is never a manager. Grants are
- * not consulted.
+ * The implicit tier above editor: gates `cell_delete`, `visibility` writes,
+ * and all grant management (`cell_grant_create` / `_list` / `_revoke`). NOT
+ * delegable and NOT a grant level — an editor-grant holder is never a
+ * manager. Grants are not consulted.
  *
  * NULL `created_by` (system origin) has no owner, so manage falls to
  * admin only — the explicit NULL guard lives in `is_owner`.

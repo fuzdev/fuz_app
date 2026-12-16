@@ -17,6 +17,9 @@ import '../assert_dev_env.ts';
  *   not a silent inert row.
  * - **editor-level role grant admits edit** — a holder of an `editor`-level
  *   role grant can `cell_update` the cell's content.
+ * - **editor-level role grant can't delete** — `cell_delete` needs manage, so
+ *   the holder's delete gets the IDOR-mask 404, the cell stays live, and its
+ *   owner can still delete it.
  *
  * The holder is seeded via `extra_accounts` under `CELL_ROLE_HOLDER_USERNAME`
  * holding the suite's `role` — `CELL_EDITOR_ROLE` by default, which has no
@@ -41,6 +44,7 @@ import { describe, assert } from 'vitest';
 
 import {
 	CellCreateOutput,
+	CellDeleteOutput,
 	CellGetOutput,
 	CellListOutput,
 	CellUpdateOutput
@@ -313,6 +317,57 @@ export const describe_cell_grant_role_cross_tests = (
 					holder.actor.id,
 					'edit attributed to the holder'
 				);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_relations']),
+			"editor-level role grant can't delete the cell",
+			async () => {
+				const fixture = await setup_test();
+				const t = fixture.transport;
+				const owner = await fixture.create_account({ username: 'cell_role_delete_owner' });
+				const owner_h = owner.create_session_headers();
+				const holder = fixture.extra_accounts[CELL_ROLE_HOLDER_USERNAME];
+				assert.ok(holder, `fixture must seed the ${CELL_ROLE_HOLDER_USERNAME} extra account`);
+
+				const created = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_create', { kind: 'note', data: {} }, owner_h),
+					CellCreateOutput
+				);
+				const cell_id = created.cell.id;
+				expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_grant_create',
+						{ cell_id, level: 'editor', principal: { kind: 'role', role } },
+						owner_h
+					),
+					CellGrantCreateOutput
+				);
+
+				// Deleting is the manage tier (admin or owner), which no grant gives.
+				const denied = await cross_rpc_call(
+					t,
+					rpc_path,
+					'cell_delete',
+					{ cell_id },
+					holder.create_session_headers()
+				);
+				assert.ok(!denied.ok, 'an editor must not delete the cell');
+				assert.strictEqual(denied.status, 404);
+				assert.strictEqual(error_reason(denied), 'cell_not_found');
+				expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_get', { id: cell_id }, owner_h),
+					CellGetOutput
+				);
+
+				const deleted = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_delete', { cell_id }, owner_h),
+					CellDeleteOutput
+				);
+				assert.strictEqual(deleted.deleted, true, 'the owner still deletes it');
 			}
 		);
 	});
