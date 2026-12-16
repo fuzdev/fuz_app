@@ -10,6 +10,14 @@
  * - `root_reviewer`: over every pair of held grants, the higher of the two.
  * - `can_steward_cell`: over every pair of held grants, either one.
  *
+ * Beside them, one check across two forms rather than against a form's own
+ * singles: `root_reviewer` answers `'manager'` exactly when `can_manage_cell`
+ * holds on the root, over every root and reviewer caller, since a root's
+ * manager is "a global admin or its owner" (`docs/security.md` § Authorization,
+ * "A moderator reviews, never manages"). A mistake planted in both at once
+ * passes it; the stated cases of `cell_authorize.scoped_admin.test.ts` hold the
+ * scoped `admin` grant to neither.
+ *
  * Every pair runs in both orders, since a fault that lets the first grant
  * decide shows in one order only. A pair "of none and one" is checked too:
  * a grant never takes away what the caller had without it. Each pair check
@@ -568,5 +576,34 @@ describe('the in-memory cell predicates against their own singles', () => {
 		}
 		assert_no_pair_failures(failures, checked);
 		assert_pair_witnessed('can_steward_cell', 'held pair', witnesses);
+	});
+
+	test('root_reviewer: manager exactly when can_manage_cell holds on the root', () => {
+		const failures: Array<PairFailure> = [];
+		let checked = 0;
+		const seen = { manager: 0, other: 0 };
+		for (const root of PAIR_ROOTS) {
+			for (const caller of [...REVIEW_SINGLE_CALLERS, ...REVIEW_PAIR_CALLERS]) {
+				checked++;
+				const manages = can_manage_cell(built_context(caller), built_root(root));
+				seen[manages ? 'manager' : 'other']++;
+				const is_manager = reviewer_of(caller, root) === 'manager';
+				const direction = pair_compare_bool(is_manager, manages);
+				if (direction === null) continue;
+				failures.push({
+					form: 'root_reviewer',
+					check: 'manager is can_manage_cell',
+					direction,
+					case: `${pair_caller_label(caller)} ${pair_root_label(root)}`,
+					got: is_manager ? 'manager' : 'not manager',
+					want: manages ? 'manager' : 'not manager',
+					grants: caller.held.length,
+					caller
+				});
+			}
+		}
+		assert_no_pair_failures(failures, checked);
+		// both answers met, so a readout answering alike everywhere fails here
+		assert.ok(seen.manager > 0 && seen.other > 0, 'the domain meets managers and others');
 	});
 });

@@ -12,6 +12,11 @@
  * full row and its grants. A tombstoned cell rides along to pin the liveness
  * clause. Twin of the Rust `fuz_cell` `cell_view_sql` suite.
  *
+ * Beside the comparison, one absolute check, since a comparison with
+ * `can_view_cell` (which reads a loaded live row) can't make it: no listing
+ * form returns a deleted cell to anyone, whatever grants it kept — a delete
+ * leaves its grant rows, and no read takes a deleted row.
+ *
  * @module
  */
 
@@ -22,7 +27,8 @@ import {
 	query_cell_create,
 	query_cell_delete,
 	query_cell_list,
-	query_cell_load_many
+	query_cell_load_many,
+	query_cell_load_many_within
 } from '#lib/db/cell_queries.ts';
 import {
 	query_cell_grant_create,
@@ -368,6 +374,122 @@ describe_db('can_view_cell_sql', (get_db) => {
 			];
 			for (const [list, ids] of lists) {
 				assert.deepEqual(sorted(ids), expected, `${label}: ${list}`);
+			}
+		}
+	});
+
+	test('no listing form returns a deleted cell, whatever grants it kept', async () => {
+		const deps = { db: get_db() };
+		const owner = await seed_actor(deps, 'view_sql_tomb_owner');
+		const holder = await seed_actor(deps, 'view_sql_tomb_holder');
+		const admin = await seed_actor(deps, 'view_sql_tomb_admin');
+		const hub = async () =>
+			(await query_cell_create(deps, { data: {}, visibility: 'public', created_by: null })).id;
+		const source = await hub();
+		const target = await hub();
+		const parent = await hub();
+		const child = await hub();
+		const create = async (
+			visibility: CellVisibility,
+			created_by: Uuid | null,
+			grants: Array<['viewer' | 'editor', CellGrantPrincipalQueryInput]>
+		): Promise<Uuid> => {
+			const { id } = await query_cell_create(deps, { data: {}, visibility, created_by });
+			for (const [level, principal] of grants) {
+				await query_cell_grant_create(deps, { cell_id: id, level, principal, granted_by: owner });
+			}
+			return id;
+		};
+		const holder_grant: ['viewer', CellGrantPrincipalQueryInput] = [
+			'viewer',
+			{ kind: 'actor', actor_id: holder }
+		];
+		const role_grant: ['editor', CellGrantPrincipalQueryInput] = [
+			'editor',
+			{ kind: 'role', role: MEMBER_ROLE, scope_id: null }
+		];
+		// every arm that would admit each one if it were live
+		const deleted = [
+			await create('public', owner, []),
+			await create('private', owner, [holder_grant]),
+			await create('private', owner, [role_grant]),
+			await create('private', holder, []),
+			await create('private', null, [holder_grant, role_grant])
+		];
+		// the control: live, granted to the holder, so every form returns it to them
+		const live = await create('private', owner, [holder_grant]);
+		const all = [...deleted, live];
+		for (const [i, cell] of all.entries()) {
+			const key = String(i).padStart(3, '0');
+			await query_cell_field_set(deps, { source_id: source, name: `f${key}`, target_id: cell });
+			await query_cell_field_set(deps, { source_id: cell, name: 'link', target_id: target });
+			await query_cell_item_insert(deps, {
+				parent_id: parent,
+				position: `p${key}`,
+				child_id: cell
+			});
+			await query_cell_item_insert(deps, { parent_id: cell, position: 'a0', child_id: child });
+		}
+		for (const id of deleted) assert.ok(await query_cell_delete(deps, id));
+		assert.strictEqual(
+			(await query_cell_grant_list_for_cells(deps, deleted)).length,
+			4,
+			'the deleted cells kept their grants'
+		);
+
+		const callers: Array<readonly [string, RequestContext | null]> = [
+			['anonymous', null],
+			['holder', ctx(holder, [MEMBER_ROLE])],
+			['owner', ctx(owner, [MEMBER_ROLE])],
+			['admin', ctx(admin, ['admin'])]
+		];
+		for (const [label, auth] of callers) {
+			const viewer = cell_viewer_from_auth(auth);
+			const within = await query_cell_load_many_within(deps, viewer, all, 1_000_000);
+			assert.ok(within, `${label}: the load refused a set within its bound`);
+			const forms: Array<[string, Array<Uuid>]> = [
+				[
+					'query_cell_list',
+					(await query_cell_list(deps, { viewer, moderator_roles: [], limit: 1000 })).map(
+						(c) => c.id
+					)
+				],
+				[
+					'query_cell_list shared_with',
+					(
+						await query_cell_list(deps, {
+							viewer,
+							moderator_roles: [],
+							limit: 1000,
+							shared_with_caller_only: true
+						})
+					).map((c) => c.id)
+				],
+				['query_cell_load_many_within', within.map((c) => c.id)],
+				[
+					'forward fields',
+					(await query_cell_field_list_for_source(deps, viewer, source)).map((f) => f.target_id)
+				],
+				[
+					'reverse fields',
+					(await query_cell_field_list_for_target(deps, viewer, target)).map((f) => f.source_id)
+				],
+				[
+					'forward items',
+					(await query_cell_item_list_for_parent(deps, viewer, parent)).map((i) => i.child_id)
+				],
+				[
+					'reverse items',
+					(await query_cell_item_list_for_child(deps, viewer, child)).map((i) => i.parent_id)
+				]
+			];
+			for (const [form, ids] of forms) {
+				assert.deepEqual(
+					ids.filter((id) => deleted.includes(id)),
+					[],
+					`${label}: ${form} returned a deleted cell`
+				);
+				if (label === 'holder') assert.include(ids, live, `${label}: ${form} control`);
 			}
 		}
 	});

@@ -526,6 +526,33 @@ everywhere (one reading the wrong column of a returned row, a viewer binding
 that drops the role grants); a readout wrong on only some cases is not
 caught by either.
 
+Two checks there read across forms rather than against a form's own
+singles: `root_reviewer` answers `'manager'` exactly when `can_manage_cell`
+holds on the root, and `query_cell_grants_for_caller_in_cells` returns a lone
+grant on another actor's private, admitted or unreviewed cell exactly when
+`query_cell_list` lists it.
+
+## Cell stated cases
+
+What neither the pair check nor a comparison of two forms can see — a mistake
+made the same way on every case, or planted in every form at once — is held
+by plain tests whose expectations are written out from `docs/security.md`
+§ Authorization:
+
+- `cell_role_scope_cases.ts` — role-scope matching as a table of stated cases
+  (held at a scope or globally, a cell grant at a scope or any, each level),
+  importing nothing from `src/lib/`; run against the in-memory predicates by
+  `auth/cell_authorize.role_scope.test.ts` and against the SQL forms by
+  `db/cell_view_sql.role_scope.db.test.ts` (each `query_cell_list` shape,
+  `load_many_within`, a relation list standing for the rest, grants-for-caller).
+- `auth/cell_authorize.system_cell.test.ts` (an `editor` grant on a system
+  cell gives view, never edit), `auth/cell_authorize.scoped_admin.test.ts` (a
+  scoped `admin` row reviews no root), `db/cell_view_sql.db.test.ts` (no
+  listing form returns a deleted cell), `db/cell_queries.shared_with.db.test.ts`
+  (`shared_with: 'me'` never lists an owned cell) and
+  `db/cell_proposal_queries.list.db.test.ts` (a role without scope authority
+  at a root lists no one else's proposal).
+
 ## Cross-impl benchmark
 
 `npm run benchmark:cross-impl` (`src/benchmarks/cross_impl.bench.ts`) spawns

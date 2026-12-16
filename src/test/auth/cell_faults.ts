@@ -138,6 +138,10 @@ const single = ({ file, find, replace, ...rest }: SingleFaultSpec): CellFault =>
 const PAIRS_MEM = 'auth/cell_authorize.pairs.test.ts';
 /** The pair check of the SQL forms, a named killer. */
 const PAIRS_SQL = 'db/cell_view_sql.pairs.db.test.ts';
+/** The stated role-scope cases in the in-memory predicates, a named killer. */
+const SCOPE_MEM = 'auth/cell_authorize.role_scope.test.ts';
+/** The stated role-scope cases in the SQL forms, a named killer. */
+const SCOPE_SQL = 'db/cell_view_sql.role_scope.db.test.ts';
 
 /** The single faults, each one edit in one form. */
 export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
@@ -361,7 +365,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: AZ,
 		find: `if (cell.created_by === null) return false; // explicit: NULL = admin-only`,
-		replace: ``
+		replace: ``,
+		killed_by: ['auth/cell_authorize.system_cell.test.ts']
 	}),
 	single({
 		name: 'system_guard_before_admin',
@@ -614,7 +619,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: AZ,
 		find: `if (can_manage_cell(auth, root)) return 'manager';`,
-		replace: `if (can_manage_cell(auth, root) || auth.role_grants.some((p) => p.role === ROLE_ADMIN && p.scope_id === root.id)) return 'manager';`
+		replace: `if (can_manage_cell(auth, root) || auth.role_grants.some((p) => p.role === ROLE_ADMIN && p.scope_id === root.id)) return 'manager';`,
+		killed_by: ['auth/cell_authorize.scoped_admin.test.ts', PAIRS_MEM]
 	}),
 	single({
 		name: 'steward_root_match_dropped',
@@ -1020,7 +1026,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: CQ,
 		find: `\t   AND c.created_by IS DISTINCT FROM $7\n`,
-		replace: ``
+		replace: ``,
+		killed_by: ['db/cell_queries.shared_with.db.test.ts']
 	}),
 	single({
 		name: 'sql_shared_with_actor_guard_dropped',
@@ -1036,7 +1043,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: CQ,
 		find: `${LIST_FILTERS}\n\t   AND $7::uuid IS NOT NULL`,
-		replace: `${LIST_FILTERS_LIVE_DROPPED}\n\t   AND $7::uuid IS NOT NULL`
+		replace: `${LIST_FILTERS_LIVE_DROPPED}\n\t   AND $7::uuid IS NOT NULL`,
+		killed_by: ['db/cell_view_sql.db.test.ts']
 	}),
 	single({
 		name: 'sql_shared_with_audience_gate_dropped',
@@ -1199,7 +1207,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: PQ,
 		find: `WHERE m.role = ANY($10::text[]) AND m.scope_id = r.id`,
-		replace: `WHERE $10::text[] IS NOT NULL AND m.scope_id = r.id`
+		replace: `WHERE $10::text[] IS NOT NULL AND m.scope_id = r.id`,
+		killed_by: ['db/cell_proposal_queries.list.db.test.ts']
 	}),
 	// --- sql: query_cell_grants_for_caller_in_cells
 	single({
@@ -1208,7 +1217,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: GQ,
 		find: `\t\t         AND (g.scope_id IS NULL OR g.scope_id IS NOT DISTINCT FROM p.scope_id)\n`,
-		replace: ``
+		replace: ``,
+		killed_by: [SCOPE_SQL, PAIRS_SQL]
 	}),
 	single({
 		name: 'sql_gfc_scope_inverted',
@@ -1216,7 +1226,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'either',
 		file: GQ,
 		find: `g.scope_id IS NOT DISTINCT FROM p.scope_id`,
-		replace: `g.scope_id IS DISTINCT FROM p.scope_id`
+		replace: `g.scope_id IS DISTINCT FROM p.scope_id`,
+		killed_by: [SCOPE_SQL, PAIRS_SQL]
 	}),
 	single({
 		name: 'sql_gfc_null_cell_scope_only_global',
@@ -1224,7 +1235,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_little',
 		file: GQ,
 		find: `(g.scope_id IS NULL OR g.scope_id IS NOT DISTINCT FROM p.scope_id)`,
-		replace: `(g.scope_id IS NOT DISTINCT FROM p.scope_id)`
+		replace: `(g.scope_id IS NOT DISTINCT FROM p.scope_id)`,
+		killed_by: [SCOPE_SQL, PAIRS_SQL]
 	}),
 	single({
 		name: 'sql_gfc_null_held_scope_matches_any',
@@ -1232,7 +1244,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: GQ,
 		find: `g.scope_id IS NOT DISTINCT FROM p.scope_id`,
-		replace: `(p.scope_id IS NULL OR g.scope_id = p.scope_id)`
+		replace: `(p.scope_id IS NULL OR g.scope_id = p.scope_id)`,
+		killed_by: [SCOPE_SQL, PAIRS_SQL]
 	}),
 	single({
 		name: 'sql_gfc_role_compare_dropped',
@@ -1240,7 +1253,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: GQ,
 		find: `WHERE g.role = p.role`,
-		replace: `WHERE g.role IS NOT NULL`
+		replace: `WHERE g.role IS NOT NULL`,
+		killed_by: [SCOPE_SQL, PAIRS_SQL]
 	}),
 	single({
 		name: 'sql_gfc_role_arm_dropped',
@@ -1336,12 +1350,14 @@ const SHARED_FAULT_SPECS: ReadonlyArray<SharedFaultSpec> = [
 	{
 		name: 'shared_scope_compare_dropped',
 		direction: 'too_much',
-		shares: ['scope_compare_dropped', 'sql_scope_compare_dropped', 'sql_gfc_scope_dropped']
+		shares: ['scope_compare_dropped', 'sql_scope_compare_dropped', 'sql_gfc_scope_dropped'],
+		killed_by: [SCOPE_MEM, SCOPE_SQL]
 	},
 	{
 		name: 'shared_scope_compare_inverted',
 		direction: 'either',
-		shares: ['scope_compare_inverted', 'sql_scope_compare_inverted', 'sql_gfc_scope_inverted']
+		shares: ['scope_compare_inverted', 'sql_scope_compare_inverted', 'sql_gfc_scope_inverted'],
+		killed_by: [SCOPE_MEM, SCOPE_SQL]
 	},
 	{
 		name: 'shared_null_cell_scope_only_global',
@@ -1350,7 +1366,8 @@ const SHARED_FAULT_SPECS: ReadonlyArray<SharedFaultSpec> = [
 			'null_cell_scope_only_global_holder',
 			'sql_null_cell_scope_only_global',
 			'sql_gfc_null_cell_scope_only_global'
-		]
+		],
+		killed_by: [SCOPE_MEM, SCOPE_SQL]
 	},
 	{
 		name: 'shared_null_held_scope_matches_any',
@@ -1359,7 +1376,8 @@ const SHARED_FAULT_SPECS: ReadonlyArray<SharedFaultSpec> = [
 			'null_held_scope_matches_any',
 			'sql_null_held_scope_matches_any',
 			'sql_gfc_null_held_scope_matches_any'
-		]
+		],
+		killed_by: [SCOPE_MEM, SCOPE_SQL]
 	},
 	{
 		name: 'shared_role_compare_dropped',

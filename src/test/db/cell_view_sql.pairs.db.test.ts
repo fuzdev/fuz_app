@@ -12,7 +12,13 @@
  *   list embeds the same `can_view_cell_sql` text, aliased, so one stands for
  *   them all.
  * - `query_cell_grants_for_caller_in_cells`: the grants returned for a pair
- *   are the union of those returned for each single.
+ *   are the union of those returned for each single. And, across two forms,
+ *   over the singles: on another actor's private cell, unreviewed or
+ *   admitted, for a caller without the global `admin` grant, it returns the
+ *   cell's lone grant exactly when `query_cell_list` lists the cell, since
+ *   there the grant is the only arm that can admit, at either level. A
+ *   mistake planted in both at once passes it; the stated cases of
+ *   `cell_view_sql.role_scope.db.test.ts` hold the shared rule.
  * - The reviewer domain: `query_cell_list`'s steward arm over contributions
  *   under a real root, and `query_cell_proposal_list`, each over every pair of
  *   held role grants.
@@ -538,7 +544,17 @@ interface AccessFormRun {
 	readonly check: () => void;
 }
 
-const bind_access_form = <T>(form: AccessForm<T>): AccessFormRun => {
+/** An access form run with its recorded answers readable, for a check across two forms. */
+interface BoundAccessForm<T> extends AccessFormRun {
+	/** The form's answer on a cell shape for a caller and a list of at most one grant. */
+	readonly single_answer: (
+		cell: PairCell,
+		caller: PairCaller,
+		grants: ReadonlyArray<PairGrant>
+	) => T;
+}
+
+const bind_access_form = <T>(form: AccessForm<T>): BoundAccessForm<T> => {
 	const answers: Map<PairCell, Record<AccessHalf, AccessAnswers<T>>> = new Map();
 	// a form that throws stops recording and fails its own test, not the others'
 	let failed: { error: unknown } | null = null;
@@ -561,6 +577,17 @@ const bind_access_form = <T>(form: AccessForm<T>): AccessFormRun => {
 				by_list.set(list, by_cell.get(cell_id) ?? form.empty);
 			}
 		},
+		single_answer: (cell, caller, grants) => {
+			if (failed) throw failed.error;
+			// the held half seeds every list of at most one grant, for every caller
+			const got = answers.get(cell)?.held.get(caller)?.get(grants);
+			if (got === undefined) {
+				assert.fail(
+					`${form.name}: no answer for ${pair_caller_label(caller)} ${pair_cell_label(cell)} ${pair_grants_label(grants)}`
+				);
+			}
+			return got;
+		},
 		check: () => {
 			if (failed) throw failed.error;
 			const failures: Array<PairFailure> = [];
@@ -578,18 +605,40 @@ const bind_access_form = <T>(form: AccessForm<T>): AccessFormRun => {
 	};
 };
 
+const LIST_FORM = bind_access_form(
+	view_form('query_cell_list', async (db, viewer) =>
+		(
+			await query_cell_list({ db }, { viewer, moderator_roles: MODERATOR_ROLES, limit: UNBOUNDED })
+		).map((r) => r.id)
+	)
+);
+
+const GRANTS_FOR_CALLER_FORM = bind_access_form<ReadonlySet<string>>({
+	name: 'query_cell_grants_for_caller_in_cells',
+	// the labels of the grants returned, by the seeded cell holding them
+	run: async (db, viewer, seed) => {
+		const by_cell: Map<string, Set<string>> = new Map();
+		for (const { id } of await query_cell_grants_for_caller_in_cells(
+			{ db },
+			seed.cell_ids,
+			viewer
+		)) {
+			const cell_id = seed.grant_cell_by_id.get(id);
+			const label = seed.grant_label_by_id.get(id);
+			assert.ok(cell_id && label, `a returned grant no seed wrote: ${id}`);
+			by_cell.set(cell_id, (by_cell.get(cell_id) ?? new Set()).add(label));
+		}
+		return by_cell;
+	},
+	empty: new Set(),
+	join: pair_union,
+	compare: pair_compare_sets,
+	label: pair_set_label
+});
+
 /** The SQL access forms, each answering one caller over a seed. */
 const ACCESS_FORMS: ReadonlyArray<AccessFormRun> = [
-	bind_access_form(
-		view_form('query_cell_list', async (db, viewer) =>
-			(
-				await query_cell_list(
-					{ db },
-					{ viewer, moderator_roles: MODERATOR_ROLES, limit: UNBOUNDED }
-				)
-			).map((r) => r.id)
-		)
-	),
+	LIST_FORM,
 	bind_access_form(
 		view_form('query_cell_list shared_with', async (db, viewer) =>
 			(
@@ -617,29 +666,32 @@ const ACCESS_FORMS: ReadonlyArray<AccessFormRun> = [
 			(await query_cell_item_list_for_parent({ db }, viewer, seed.hub)).map((r) => r.child_id)
 		)
 	),
-	bind_access_form<ReadonlySet<string>>({
-		name: 'query_cell_grants_for_caller_in_cells',
-		// the labels of the grants returned, by the seeded cell holding them
-		run: async (db, viewer, seed) => {
-			const by_cell: Map<string, Set<string>> = new Map();
-			for (const { id } of await query_cell_grants_for_caller_in_cells(
-				{ db },
-				seed.cell_ids,
-				viewer
-			)) {
-				const cell_id = seed.grant_cell_by_id.get(id);
-				const label = seed.grant_label_by_id.get(id);
-				assert.ok(cell_id && label, `a returned grant no seed wrote: ${id}`);
-				by_cell.set(cell_id, (by_cell.get(cell_id) ?? new Set()).add(label));
-			}
-			return by_cell;
-		},
-		empty: new Set(),
-		join: pair_union,
-		compare: pair_compare_sets,
-		label: pair_set_label
-	})
+	GRANTS_FOR_CALLER_FORM
 ];
+
+/**
+ * The single-grant cases the cross-form check reads: another actor's private
+ * cell, unreviewed or admitted, where a grant of either level is the only arm
+ * that can admit; a caller without the global `admin` grant, whose bypass
+ * lists every cell; and each grant alone.
+ */
+const cross_form_cases = (): Array<[PairCell, PairCaller, ReadonlyArray<PairGrant>]> =>
+	PAIR_CELLS.filter(
+		(cell) =>
+			cell.created_by === 'O' &&
+			cell.visibility === 'private' &&
+			(cell.review === null || cell.review === 'admitted')
+	).flatMap((cell) =>
+		ACCESS_SINGLE_CALLERS.filter(
+			(caller) => !caller.held.some((h) => h.role === 'admin' && h.scope === null)
+		).flatMap((caller) =>
+			PAIR_GRANTS.map((g): [PairCell, PairCaller, ReadonlyArray<PairGrant>] => [
+				cell,
+				caller,
+				single_list(g)
+			])
+		)
+	);
 
 /** Seeds every unit of every cell shape once, and records every access form's answers on it. */
 const record_access_forms = async (): Promise<void> => {
@@ -981,6 +1033,48 @@ describe('the SQL cell forms against their own singles', () => {
 
 	test('query_cell_grants_for_caller_in_cells', () => {
 		form_named(ACCESS_FORMS, 'query_cell_grants_for_caller_in_cells').check();
+	});
+
+	test('query_cell_grants_for_caller_in_cells returns a lone grant exactly when query_cell_list lists its cell', () => {
+		const failures: Array<PairFailure> = [];
+		let checked = 0;
+		const seen = { listed: 0, unlisted: 0 };
+		const scoped = { listed: 0, unlisted: 0 };
+		for (const [cell, caller, grants] of cross_form_cases()) {
+			checked++;
+			const listed = LIST_FORM.single_answer(cell, caller, grants);
+			seen[listed ? 'listed' : 'unlisted']++;
+			// a role grant at a scope, on a caller holding its role: where a scope compare decides
+			const [g] = grants;
+			if (
+				g !== undefined &&
+				g.role !== null &&
+				g.scope !== null &&
+				caller.held.some((h) => h.role === g.role)
+			) {
+				scoped[listed ? 'listed' : 'unlisted']++;
+			}
+			const want: ReadonlySet<string> = new Set(listed ? grants.map(pair_grant_label) : []);
+			const got = GRANTS_FOR_CALLER_FORM.single_answer(cell, caller, grants);
+			const direction = pair_compare_sets(got, want);
+			if (direction === null) continue;
+			failures.push({
+				form: 'query_cell_grants_for_caller_in_cells',
+				check: 'against query_cell_list',
+				direction,
+				case: `${pair_caller_label(caller)} ${pair_cell_label(cell)} ${pair_grants_label(grants)}`,
+				got: pair_set_label(got),
+				want: pair_set_label(want),
+				grants: grants.length + caller.held.length,
+				caller
+			});
+		}
+		assert_no_pair_failures(failures, checked);
+		assert.ok(seen.listed > 0 && seen.unlisted > 0, 'the cases meet listed and unlisted cells');
+		assert.ok(
+			scoped.listed > 0 && scoped.unlisted > 0,
+			'the cases meet a scoped role grant both matching and missing the held scope'
+		);
 	});
 
 	test('query_cell_list, the steward arm', () => {
