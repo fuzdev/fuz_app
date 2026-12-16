@@ -76,10 +76,12 @@ export interface CellFault {
 	/** For a `shared` fault, the single faults it plants together. */
 	readonly shares?: ReadonlyArray<string>;
 	/**
-	 * The test files that must kill the fault, relative to `src/test/`, once
-	 * checks are named per fault. A fault then counts as caught only when one
-	 * of these fails; another file failing doesn't count. Unset on every fault
-	 * today: the runner records whatever kills each one.
+	 * The test files that must kill the fault, relative to `src/test/`: a
+	 * fault counts as caught by a named check only when one of these fails,
+	 * and another file failing doesn't count. Set on the faults a named check
+	 * is known to kill. The runner records whatever kills each fault, and flags
+	 * one these files don't kill, or kill only the other way from `direction`.
+	 * Any one of the listed files killing it satisfies the list.
 	 */
 	readonly killed_by?: ReadonlyArray<string>;
 }
@@ -124,12 +126,18 @@ interface SingleFaultSpec {
 	readonly find: string;
 	readonly replace: string;
 	readonly equivalent?: string;
+	readonly killed_by?: ReadonlyArray<string>;
 }
 
 const single = ({ file, find, replace, ...rest }: SingleFaultSpec): CellFault => ({
 	...rest,
 	edits: [{ file, find, replace }]
 });
+
+/** The pair check of the in-memory predicates, a named killer. */
+const PAIRS_MEM = 'auth/cell_authorize.pairs.test.ts';
+/** The pair check of the SQL forms, a named killer. */
+const PAIRS_SQL = 'db/cell_view_sql.pairs.db.test.ts';
 
 /** The single faults, each one edit in one form. */
 export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
@@ -148,7 +156,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_little',
 		file: AZ,
 		find: `if (required_level === 'editor' && g.level !== 'editor') continue;`,
-		replace: `if (required_level === 'editor' && g.level !== 'editor') return false;`
+		replace: `if (required_level === 'editor' && g.level !== 'editor') return false;`,
+		killed_by: [PAIRS_MEM]
 	}),
 	single({
 		name: 'level_filter_dropped',
@@ -164,7 +173,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_little',
 		file: AZ,
 		find: `if (matched) return true;\n\t}`,
-		replace: `return matched;\n\t}`
+		replace: `return matched;\n\t}`,
+		killed_by: [PAIRS_MEM]
 	}),
 	single({
 		name: 'last_grant_wins',
@@ -278,7 +288,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: AZ,
 		find: `if (grant_admits(auth, grants, 'editor')) return true;\n\treturn false;\n};`,
-		replace: `if (grants !== null && grants.some((g) => g.level === 'editor') && grant_admits(auth, grants, 'viewer')) return true;\n\treturn false;\n};`
+		replace: `if (grants !== null && grants.some((g) => g.level === 'editor') && grant_admits(auth, grants, 'viewer')) return true;\n\treturn false;\n};`,
+		killed_by: [PAIRS_MEM]
 	}),
 	single({
 		name: 'view_pending_level_from_other_grant',
@@ -594,7 +605,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_little',
 		file: AZ,
 		find: `has_any_scoped_role(auth, roles.moderator_roles, root.id)`,
-		replace: `has_any_scoped_role({ ...auth, role_grants: auth.role_grants.slice(-1) }, roles.moderator_roles, root.id)`
+		replace: `has_any_scoped_role({ ...auth, role_grants: auth.role_grants.slice(-1) }, roles.moderator_roles, root.id)`,
+		killed_by: [PAIRS_MEM]
 	}),
 	single({
 		name: 'rr_scoped_admin_manager',
@@ -796,7 +808,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: VS,
 		find: `WHERE g.cell_id = \${c_alias}.id AND g.level = 'editor'\n\t         AND \${cell_grant_admits_caller_sql('g', actor_id)}`,
-		replace: `WHERE g.cell_id = \${c_alias}.id AND EXISTS (SELECT 1 FROM cell_grant g2 WHERE g2.cell_id = \${c_alias}.id AND g2.level = 'editor')\n\t         AND \${cell_grant_admits_caller_sql('g', actor_id)}`
+		replace: `WHERE g.cell_id = \${c_alias}.id AND EXISTS (SELECT 1 FROM cell_grant g2 WHERE g2.cell_id = \${c_alias}.id AND g2.level = 'editor')\n\t         AND \${cell_grant_admits_caller_sql('g', actor_id)}`,
+		killed_by: [PAIRS_SQL]
 	}),
 	single({
 		name: 'sql_editor_arm_any_level',
@@ -1055,7 +1068,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: CQ,
 		find: `WHERE g.level = 'editor' AND \${cell_grant_admits_caller_sql('g', '$7')}`,
-		replace: `WHERE EXISTS (SELECT 1 FROM cell_grant g2 WHERE g2.cell_id = g.cell_id AND g2.level = 'editor') AND \${cell_grant_admits_caller_sql('g', '$7')}`
+		replace: `WHERE EXISTS (SELECT 1 FROM cell_grant g2 WHERE g2.cell_id = g.cell_id AND g2.level = 'editor') AND \${cell_grant_admits_caller_sql('g', '$7')}`,
+		killed_by: [PAIRS_SQL]
 	}),
 	// --- sql: the deep-clone load and the relation lists, each embedding the view predicate
 	single({
@@ -1250,7 +1264,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: GQ,
 		find: GFC_UNNEST,
-		replace: `FROM unnest($3::text[]) AS r(role), unnest($4::uuid[]) AS s(scope_id), LATERAL (SELECT r.role, s.scope_id) AS p`
+		replace: `FROM unnest($3::text[]) AS r(role), unnest($4::uuid[]) AS s(scope_id), LATERAL (SELECT r.role, s.scope_id) AS p`,
+		killed_by: [PAIRS_SQL]
 	}),
 	single({
 		name: 'sql_gfc_limit_1',
@@ -1258,7 +1273,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_little',
 		file: GQ,
 		find: GFC_UNNEST,
-		replace: `FROM (SELECT * FROM unnest($3::text[], $4::uuid[]) AS u(role, scope_id) LIMIT 1) AS p`
+		replace: `FROM (SELECT * FROM unnest($3::text[], $4::uuid[]) AS u(role, scope_id) LIMIT 1) AS p`,
+		killed_by: [PAIRS_SQL]
 	}),
 	single({
 		name: 'sql_gfc_last_only',
@@ -1266,7 +1282,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_little',
 		file: GQ,
 		find: GFC_UNNEST,
-		replace: `FROM (SELECT role, scope_id FROM unnest($3::text[], $4::uuid[]) WITH ORDINALITY AS u(role, scope_id, n) ORDER BY n DESC LIMIT 1) AS p`
+		replace: `FROM (SELECT role, scope_id FROM unnest($3::text[], $4::uuid[]) WITH ORDINALITY AS u(role, scope_id, n) ORDER BY n DESC LIMIT 1) AS p`,
+		killed_by: [PAIRS_SQL]
 	}),
 
 	// --- wire: what a response says the caller may do or see
@@ -1308,6 +1325,7 @@ interface SharedFaultSpec {
 	readonly name: string;
 	readonly direction: CellFaultDirection;
 	readonly shares: ReadonlyArray<string>;
+	readonly killed_by?: ReadonlyArray<string>;
 }
 
 /**
@@ -1355,7 +1373,8 @@ const SHARED_FAULT_SPECS: ReadonlyArray<SharedFaultSpec> = [
 			'role_scope_cross_paired',
 			'sql_role_scope_cross_paired',
 			'sql_gfc_unnest_cross_product'
-		]
+		],
+		killed_by: [PAIRS_MEM, PAIRS_SQL]
 	},
 	{
 		name: 'shared_first_held_role_only',
@@ -1489,6 +1508,7 @@ export const CELL_FAULTS_SHARED: ReadonlyArray<CellFault> = SHARED_FAULT_SPECS.m
 	form: 'shared',
 	direction: spec.direction,
 	shares: spec.shares,
+	...(spec.killed_by && { killed_by: spec.killed_by }),
 	edits: spec.shares.flatMap((name) => {
 		const fault = singles_by_name.get(name);
 		if (!fault) throw new Error(`shared fault ${spec.name}: no single fault named ${name}`);

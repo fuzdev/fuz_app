@@ -31,7 +31,11 @@
  *
  * Writes `<dir>/report.json` (or `report_shard_<i>_<n>.json`) and prints a
  * summary: each fault killed or survived, and by which test files, with each
- * failed test's first failure line in the report.
+ * failed test's first failure line in the report. A fault with `killed_by` is
+ * flagged as a named killer mismatch when it survives, when only other files
+ * kill it, or when its named killers' pair-check failures (whose first line
+ * names each direction) go only the other way from the fault's `direction`.
+ * The flag changes no status.
  *
  * Usage: `npm run test:faults -- [names...] [--form=mem|sql|wire|shared]
  * [--shard=<i>/<n>] [--cross] [--dir=<path>]`. Shards take every n-th fault
@@ -147,6 +151,8 @@ interface FaultResult {
 	readonly failed: ReadonlyArray<FailedTest>;
 	/** Load errors, a missing report, or a test count off the baseline's. */
 	readonly errors: ReadonlyArray<string>;
+	/** How the run departs from the fault's `killed_by`, `null` when it doesn't (`named_killer_mismatch`). */
+	readonly named_killer: string | null;
 	readonly ms: number;
 }
 
@@ -394,6 +400,7 @@ const run_fault = async (
 	if (broken) errors.push(`the edit broke a statement: ${broken.test}: ${broken.message}`);
 	const status: FaultStatus =
 		errors.length > 0 ? 'error' : failed.length > 0 ? 'killed' : 'survived';
+	const named_killer = named_killer_mismatch(fault, status, failed);
 	return {
 		name: fault.name,
 		form: fault.form,
@@ -404,8 +411,58 @@ const run_fault = async (
 		killers: killers_of(failed),
 		failed,
 		errors,
+		named_killer,
 		ms
 	};
+};
+
+/**
+ * The first line of a pair check's failure (`assert_no_pair_failures` in
+ * `../cell_pairs.ts`): `<n> of <m> cases depart from the form's own singles
+ * (<form> <check> <direction> <count>; …); the smallest:`. A change to that
+ * line changes this.
+ */
+const PAIR_SUMMARY = /depart from the form's own singles \((.*)\); the smallest/;
+const PAIR_SUMMARY_DIRECTION = /\b(too_much|too_little|either|tier) \d+$/;
+
+/** The directions a pair check's failure line names, `tier` aside, which says none. */
+const pair_failure_directions = (message: string): Array<string> => {
+	const summary = PAIR_SUMMARY.exec(message)?.[1];
+	if (summary === undefined) return [];
+	const directions: Array<string> = [];
+	for (const entry of summary.split('; ')) {
+		const direction = PAIR_SUMMARY_DIRECTION.exec(entry)?.[1];
+		if (direction !== undefined && direction !== 'tier') directions.push(direction);
+	}
+	return directions;
+};
+
+/**
+ * How a run departs from the fault's `killed_by`: it survived, or only other
+ * files killed it, or its named killers' failures (where a pair check's line
+ * says) went only the other way from the fault's `direction`. `null` for a
+ * fault naming no killer, an errored run (its errors say why), or a run that
+ * fits. The direction is the pair's against its singles, so a fault that
+ * shifts only the singles shows the other way: read a flag, don't trust it
+ * blindly.
+ */
+const named_killer_mismatch = (
+	fault: CellFault,
+	status: FaultStatus,
+	failed: ReadonlyArray<FailedTest>
+): string | null => {
+	const named = fault.killed_by;
+	if (!named || named.length === 0 || status === 'error') return null;
+	if (status === 'survived') return `survived, though killed_by names ${named.join(', ')}`;
+	const by_named = failed.filter((f) => named.includes(f.file));
+	if (by_named.length === 0) {
+		const others = [...new Set(failed.map((f) => f.file))].join(', ');
+		return `killed only by ${others}, not by killed_by's ${named.join(', ')}`;
+	}
+	const directions = new Set(by_named.flatMap((f) => pair_failure_directions(f.message)));
+	if (directions.size === 0 || fault.direction === 'either') return null;
+	if (directions.has(fault.direction) || directions.has('either')) return null;
+	return `its named killers failed ${[...directions].join(', ')}, the fault says ${fault.direction}`;
 };
 
 const format_result = (r: FaultResult): string => {
@@ -414,7 +471,8 @@ const format_result = (r: FaultResult): string => {
 		.map(([file, n]) => `${file} (${n})`)
 		.join(', ');
 	const errors = r.errors.length > 0 ? ` errors: ${r.errors.join('; ')}` : '';
-	return `${r.name} [${r.form}, ${r.direction}] ${label} ${Math.round(r.ms / 1000)}s${killers ? ` by ${killers}` : ''}${errors}`;
+	const named = r.named_killer ? ` named killer mismatch: ${r.named_killer}` : '';
+	return `${r.name} [${r.form}, ${r.direction}] ${label} ${Math.round(r.ms / 1000)}s${killers ? ` by ${killers}` : ''}${errors}${named}`;
 };
 
 const main = async (): Promise<number> => {
@@ -486,6 +544,11 @@ const main = async (): Promise<number> => {
 		if (errored.length > 0) {
 			console.log(`error: ${errored.length}`);
 			for (const r of errored) console.log(`  ${format_result(r)}`);
+		}
+		const mismatched = results.filter((r) => r.named_killer !== null);
+		if (mismatched.length > 0) {
+			console.log(`named killer mismatch: ${mismatched.length}`);
+			for (const r of mismatched) console.log(`  ${r.name}: ${r.named_killer}`);
 		}
 		const equivalent_killed = by_status('killed', true);
 		if (equivalent_killed.length > 0) {

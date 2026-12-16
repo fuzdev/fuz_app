@@ -87,7 +87,9 @@ driver directly: `db/create_db.db.test.ts` (the PGlite and pglet adapters and
 `DOMAIN` case (pglet has no domains, and the shared PGlite instance can be the
 suite's own `db` when the default is PGlite), and `db/schema_ready.db.test.ts`
 and `cross_backend/spine_expected_schema.db.test.ts` (committed column-map
-fixtures, where one engine is the reference by design).
+fixtures, where one engine is the reference by design). `db/cell_view_sql.pairs.db.test.ts`
+pins pglet-wasm with `create_pglet_wasm_factory` (the pair check is of the SQL
+text, and it forks many small databases from one base).
 
 **Running an unreleased pglet.** Every pglet-wasm leg imports `@fuzdev/pglet-wasm`
 from `node_modules` — there is no path override. To run a local build, assemble
@@ -482,7 +484,47 @@ fault it killed. Its TSDoc has the shape and the rules.
   which test files kill it. `--cross` adds the single-backend spine suites on
   a TS spine spawned from the copy, for the cell suites with no in-process leg.
   Filter by fault name, `--form=`, or `--shard=i/n`; the options are in
-  `auth/cell_faults_run.ts`.
+  `auth/cell_faults_run.ts`. A fault's `killed_by` names the files that must
+  kill it (any one of them), and the run flags one they don't kill, or kill
+  only the other way from its `direction` — a pair check's direction is
+  against its singles, so read a flag rather than trust it.
+
+## Cell pair check (`cell_pairs.ts`)
+
+Each in-memory and SQL form of the cell rules held to its own single-grant
+answers, with no model of the rules (the wire projections — `can_edit` /
+`can_grant`, `decided_by` — aren't covered): over every pair of cell grants
+with at most one held role grant, and every pair of held role grants with at most one cell grant, a
+form's answer is the better of its two singles' (the OR of the access tiers,
+the higher reviewer, either for a yes/no, the union of returned grants), and
+manage implies edit implies view. It kills the faults that show only on two
+grants together (the first grant deciding, one grant's level read with
+another's principal, a `LIMIT 1` over the held grants, a role paired with
+another grant's scope); a form wrong the same way on every case passes it.
+
+- `cell_pairs.ts` — the domain (symbols for the caller's actor, another actor,
+  two scopes and two roots), the labels, the joins and the failure report
+  (the smallest few cases, with form and direction). It imports nothing from
+  `src/lib/`.
+- `auth/cell_authorize.pairs.test.ts` — the in-memory predicates, every pair
+  in both orders.
+- `db/cell_view_sql.pairs.db.test.ts` — the SQL forms, each cell or root shape
+  on fresh forks of one pglet-wasm base (the driver pinned, not
+  `describe_db`'s four), seeded in bulk; the cell-grant pairs split across
+  several small databases per shape, since a query's cost grows with the
+  cells it scans times the grants each probes, and every other pair inserted
+  second grant first. One `beforeAll` seeds each fork once and records every
+  form's answers; each test checks one form. One relation list stands for all
+  of them: each embeds the same `can_view_cell_sql`.
+
+Each adapter reads its case's label back off the fixture it built (the fields
+the forms read), and each pair check must meet a pair whose two singles
+differ (`assert_pair_witnessed`; for held pairs, one without the global
+`admin` grant, whose bypass binds apart from the role grants). The read back
+catches a fixture built wrong, and the floor a readout that answers alike
+everywhere (one reading the wrong column of a returned row, a viewer binding
+that drops the role grants); a readout wrong on only some cases is not
+caught by either.
 
 ## Cross-impl benchmark
 
