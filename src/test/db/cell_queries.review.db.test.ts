@@ -13,11 +13,9 @@
  * one of the registry's `moderator_roles` among the viewer's role grants,
  * scoped to the root — is admitted alike, and the arm agrees with
  * `can_steward_cell` cell for cell over the same grants, whatever their scope.
- * Revoked and expired grants never reach the SQL arm: `cell_viewer_from_auth`
- * drops them, as the predicate does, so those rows hold the two filters to
- * each other (the request loader's own filter is the action tests'). Twin of
- * the Rust
- * `fuz_cell/tests/cell_review_reads.rs`.
+ * Neither filters revoked or expired grants: the request loader does, which the
+ * action tests cover, and a context grant carrying an ended stamp matches in
+ * both. Twin of the Rust `fuz_cell/tests/cell_review_reads.rs`.
  *
  * @module
  */

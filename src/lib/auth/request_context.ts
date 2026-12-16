@@ -87,8 +87,9 @@ import { read_json_body } from '../http/json_text.ts';
  * no `role` / `keeper` auth) — those handlers don't trigger actor
  * resolution. `role_grants` is empty in that case. Role grant checks
  * (`has_scoped_role`, `has_any_scoped_role`) are
- * null-tolerant on `RequestContext | null`; they additionally treat
- * `actor: null` as "no role_grants" so callers don't have to narrow.
+ * null-tolerant on `RequestContext | null`. They read `role_grants` alone and
+ * never look at `actor`, so an account-grain context answers no only because
+ * it is built with none.
  *
  * Multi-actor invariant: when populated, `actor.account_id === account.id`.
  * `resolve_acting_actor` picks the actor from the account's own active

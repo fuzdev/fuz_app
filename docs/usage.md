@@ -1118,8 +1118,9 @@ its input carries a sensitive value or its URL exceeds `max_get_url_length`,
 which go as `POST`. A read's params ride in the URL, which proxies and server
 logs record, so tag a credential-like read input `meta(…, {sensitivity:
 'secret'})`, or `'personal'` for personal data such as a search term about
-people, to keep it in a `POST` body. Pass `path` to override the default
-`/api/rpc`, `http_headers` for extra headers.
+people, and this client sends it in a `POST` body. The tag binds this client
+alone: the server still answers a `GET` from any other. Pass `path` to override
+the default `/api/rpc`, `http_headers` for extra headers.
 
 Pass `ws` for a WebSocket lane: you build the client, and every
 `request_response` method routes to it, with HTTP as the fallback while it is

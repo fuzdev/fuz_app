@@ -483,6 +483,12 @@ anyway:
   anonymous `401` with the bootstrap flag, byte for byte, never the account's
   email, its verification state, or the acting actor's role grants.
 
+On the RPC endpoint it is the other way: a method that answers anonymous callers
+refuses a narrowed token that doesn't list it (403 `token_scope_required`), where
+the same request with no credential is answered. That protects nothing the holder
+couldn't reach by dropping the header; it tells them the token is the reason,
+rather than answering as if they had sent none.
+
 One opt-in route answers a narrowed token as it answers any authenticated
 credential: the server status read (`GET /api/server/status`, from
 `create_server_status_route_spec`) declares no `required_scope`, so the token
@@ -1645,6 +1651,14 @@ sole remaining _active_ admin; the count locks the rows it counted, so two
 removals racing for the last two admins serialize and the second is refused
 (§Row Locks).
 
+**A purge leaves the account's cells.** It deletes the account, its actors, their
+credentials and grants. A cell they made stays with a null `created_by`, so it
+reads as a system cell (§Authorization, "Who reaches a cell"): still public if it
+was, still open to its grantees for viewing, editable and deletable by a global
+`admin` alone, and still stamped with the purged actor's id in `updated_by` if
+they were its last editor. No verb erases a cell's content: `cell_delete` is soft,
+so a deleted cell's row stays too.
+
 **An undelete restores the account, never a credential.** `account_undelete`
 (admin-only) clears the tombstones of the account and its actors; the sessions
 and API tokens the delete revoked stay revoked, and the owner logs in fresh.
@@ -1785,6 +1799,13 @@ manager, or a moderator of it) reads it through a separate steward arm
 (`can_steward_cell`) at the review surfaces only — never clone, a create under it, the relation reads, or the
 grant paths — so reviewing a contribution never lets the reviewer copy it
 out or build under it.
+
+**Deleting a root leaves its contributions.** `cell_delete` takes one cell, and the
+view rule never asks whether a contribution's root is live. Under a deleted root
+a contribution keeps its visibility, its grants and its owner, so a public one is
+still listed and read. Nothing more can be created there, and with no live root it
+has no reviewer: its owner or a global `admin` can delete it, and nobody can
+reject it.
 
 **A clone is bounded.** `cell_clone` spends the budget a create does and
 writes many rows, so it refuses (400 `cell_clone_too_large`) a source with

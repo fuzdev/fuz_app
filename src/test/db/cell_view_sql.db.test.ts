@@ -257,7 +257,7 @@ describe_db('can_view_cell_sql', (get_db) => {
 
 	test('scoped principals admit the same cells in SQL and in memory', async () => {
 		// Scoped role grants on both sides, a scoped (non-global) admin grant, an
-		// editor-level grant, a multi-role caller, and an empty-string marker.
+		// editor-level grant, and a multi-role caller.
 		const deps = { db: get_db() };
 		const owner = await seed_actor(deps, 'view_sql_scoped_owner');
 		const grantee = await seed_actor(deps, 'view_sql_scoped_grantee');
