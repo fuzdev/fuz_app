@@ -463,6 +463,27 @@ The TS binary + the reusable test-server core/adapters it's built on live in
 `src/lib/testing/cross_backend/` — see `src/lib/testing/CLAUDE.md`
 §"Building a TS test-server binary".
 
+## Cell fault list (`auth/cell_faults*.ts`)
+
+`auth/cell_faults.ts` is a list of planted mistakes in the shipped forms of the
+cell rules: the in-memory predicates (`mem`), the SQL forms and the viewer
+binding (`sql`), the response projections (`wire`), and `shared` faults that
+plant one rule's mistake in every form stating it at once. It is what says a
+check works: a cell test retires only once the checks replacing it kill every
+fault it killed. Its TSDoc has the shape and the rules.
+
+- **The find-once check**, `auth/cell_faults.test.ts`, runs in `gro check`:
+  every edit's `find` occurs exactly once in its file, so a change to a cell
+  form that a fault plants into fails here until the fault is updated.
+- **The run**, `npm run test:faults`, is on demand and never in CI — after a
+  cell rule changes, and before a cell test retires. It refreshes a copy of the
+  repo outside the working tree, runs a baseline that must be green, then
+  plants each fault and runs the cell suites (`CELL_FAULT_SUITES`), recording
+  which test files kill it. `--cross` adds the single-backend spine suites on
+  a TS spine spawned from the copy, for the cell suites with no in-process leg.
+  Filter by fault name, `--form=`, or `--shard=i/n`; the options are in
+  `auth/cell_faults_run.ts`.
+
 ## Cross-impl benchmark
 
 `npm run benchmark:cross-impl` (`src/benchmarks/cross_impl.bench.ts`) spawns

@@ -220,8 +220,9 @@ export const query_cell_grant_list_for_cells = async (
  * @param deps - query deps
  * @param cell_ids - cells to fetch grants for
  * @param viewer - the caller, as `cell_list` bound its visibility predicate; its admin flag is not consulted
- * @returns matching grants (may include grants the caller doesn't match; caller's
- * list handler must filter when returning to the API)
+ * @returns the grants on `cell_ids` that admit the caller, by cell then oldest
+ * first; `cell_list` returns them as-is in `cell_grants`, filtering nothing, so a
+ * grant matched here that doesn't admit the caller reaches the wire
  * @throws {Error} when the viewer's role-grant arrays aren't parallel
  */
 export const query_cell_grants_for_caller_in_cells = async (

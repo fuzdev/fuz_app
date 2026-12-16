@@ -23,6 +23,7 @@
     "test:cross:ts-differential": "FUZ_TEST_CROSS_BACKEND=1 vitest run --project cross_backend_ts_differential",
     "test:cross:swap": "FUZ_TEST_CROSS_BACKEND=1 vitest run --project cross_backend_swap",
     "test:cross:both-live": "FUZ_TEST_CROSS_BACKEND=1 vitest run --project cross_backend_both_live",
+    "test:faults": "node --conditions=development src/test/auth/cell_faults_run.ts",
     "benchmark:cross-impl": "gro run src/benchmarks/cross_impl.bench.ts",
     "preview": "vite preview",
     "deploy": "gro deploy"

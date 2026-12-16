@@ -1,0 +1,1500 @@
+/**
+ * The cell-authorization fault list: single planted mistakes in the shipped
+ * forms of the cell rules, each one a way a form could be wrong.
+ *
+ * The list is what says a check works. A check that kills none of these
+ * faults proves nothing about the rules, and a test may retire only once the
+ * checks that replace it kill every fault it killed, run against the old
+ * suites first. `cell_faults_run.ts` plants each fault in a copy of the repo
+ * and records which test files fail; `cell_faults.test.ts`, in the default
+ * gate, holds every edit to its source text so the list can't rot unseen.
+ *
+ * Forms:
+ *
+ * - `mem` — the in-memory predicates: `auth/cell_authorize.ts` and the pure
+ *   review rules in `db/cell_review.ts`.
+ * - `sql` — the SQL forms and what binds them: `db/cell_view_sql.ts`, the
+ *   list and steward SQL in `db/cell_queries.ts`, the proposal list,
+ *   `query_cell_grants_for_caller_in_cells`, the SQL review rules, and
+ *   `cell_viewer_from_auth` (the binding, though it lives beside the
+ *   predicates).
+ * - `wire` — the handler code that turns a decision into a response field:
+ *   the `can_edit` / `can_grant` projection in `auth/cell_actions.ts` and the
+ *   `decided_by` and decision-list masks in `auth/cell_proposal_actions.ts`.
+ *   No other form states these, so they never take part in a shared fault.
+ * - `shared` — one mistake planted in every form that shares the rule at
+ *   once, the mistake each form's own suite can't see by comparing it to a
+ *   sibling. `shares` names the single faults it plants together; they span
+ *   `mem` and `sql`.
+ *
+ * `direction` is what the fault does to an answer: grants `too_much`, grants
+ * `too_little`, or `either` (inverted, so some answers go each way). An
+ * `equivalent` fault is expected to change no answer, with the reason written
+ * before it runs: one that a test kills means the reasoning was wrong.
+ *
+ * Edits are applied in order, each to the file as the edits before it left
+ * it, and each `find` must occur exactly once there.
+ *
+ * The SQL actor-guard faults (`sql_viewer_grant_actor_guard_dropped`,
+ * `sql_editor_arm_actor_guard_dropped`, `sql_steward_actor_guard_dropped`,
+ * `sql_shared_with_actor_guard_dropped`) change no HTTP answer: every
+ * actor-null `RequestContext` carries no role grants
+ * (`apply_authorization_phase`), and an anonymous caller binds
+ * `CELL_VIEWER_ANONYMOUS`. They stay non-equivalent because the exported
+ * queries take a `CellViewer` the caller builds, where an actor-less viewer
+ * holding roles does change the answer; killing them needs a library-API
+ * test with such a viewer, and a ruling on which answer is right, since
+ * `grant_admits` admits it and the SQL refuses it.
+ *
+ * @module
+ */
+
+/** Which form of the cell rules a fault plants into. */
+export type CellFaultForm = 'mem' | 'sql' | 'wire' | 'shared';
+
+/** What a fault does to an answer. */
+export type CellFaultDirection = 'too_much' | 'too_little' | 'either';
+
+/** One text replacement in a file under `src/lib/`. */
+export interface CellFaultEdit {
+	/** The file, relative to `src/lib/`. */
+	readonly file: string;
+	/** The text replaced, which must occur exactly once. */
+	readonly find: string;
+	readonly replace: string;
+}
+
+/** A planted mistake. */
+export interface CellFault {
+	/** Unique across the list. */
+	readonly name: string;
+	readonly form: CellFaultForm;
+	readonly direction: CellFaultDirection;
+	readonly edits: ReadonlyArray<CellFaultEdit>;
+	/** Why the edit changes no answer, when it is expected not to. */
+	readonly equivalent?: string;
+	/** For a `shared` fault, the single faults it plants together. */
+	readonly shares?: ReadonlyArray<string>;
+	/**
+	 * The test files that must kill the fault, relative to `src/test/`, once
+	 * checks are named per fault. A fault then counts as caught only when one
+	 * of these fails; another file failing doesn't count. Unset on every fault
+	 * today: the runner records whatever kills each one.
+	 */
+	readonly killed_by?: ReadonlyArray<string>;
+}
+
+const AZ = 'auth/cell_authorize.ts';
+const RV = 'db/cell_review.ts';
+const VS = 'db/cell_view_sql.ts';
+const CQ = 'db/cell_queries.ts';
+const GQ = 'db/cell_grant_queries.ts';
+const PQ = 'db/cell_proposal_queries.ts';
+const IQ = 'db/cell_item_queries.ts';
+const FQ = 'db/cell_field_queries.ts';
+const CA = 'auth/cell_actions.ts';
+const PA = 'auth/cell_proposal_actions.ts';
+
+const ADMIN_GLOBAL = 'has_scoped_role(auth, ROLE_ADMIN, null)';
+const VIEW_CTE =
+	'SELECT role, scope_id FROM unnest(${roles}::text[], ${scope_ids}::uuid[]) AS p(role, scope_id)';
+const GFC_UNNEST = 'FROM unnest($3::text[], $4::uuid[]) AS p(role, scope_id)';
+/** The filter clauses both `query_cell_list` shapes open with, the tombstone clause first. */
+const LIST_FILTERS =
+	'WHERE ($1::bool OR c.deleted_at IS NULL)\n' +
+	'\t   AND ($2::text IS NULL OR c.kind = $2::text)\n' +
+	'\t   AND ($13::cell_visibility IS NULL OR c.visibility = $13::cell_visibility)\n' +
+	'\t   AND ($3::text IS NULL OR c.refs @> ARRAY[$3]::text[])\n' +
+	'\t   AND ($4::uuid IS NULL OR c.created_by = $4)\n' +
+	'\t   AND ($5::text IS NULL OR starts_with(c.path, $5))\n' +
+	'\t   AND ($12::uuid[] IS NULL OR c.id = ANY($12))\n' +
+	'\t   AND ($14::uuid IS NULL OR c.root_id = $14)\n' +
+	'\t   AND ($15::text IS NULL OR c.review_state = $15::text)';
+/** `LIST_FILTERS` with the tombstone clause dropped, its parameter still typed. */
+const LIST_FILTERS_LIVE_DROPPED = LIST_FILTERS.replace(
+	'WHERE ($1::bool OR c.deleted_at IS NULL)',
+	'WHERE ($1::bool IS NOT NULL)'
+);
+
+interface SingleFaultSpec {
+	readonly name: string;
+	readonly form: 'mem' | 'sql' | 'wire';
+	readonly direction: CellFaultDirection;
+	readonly file: string;
+	readonly find: string;
+	readonly replace: string;
+	readonly equivalent?: string;
+}
+
+const single = ({ file, find, replace, ...rest }: SingleFaultSpec): CellFault => ({
+	...rest,
+	edits: [{ file, find, replace }]
+});
+
+/** The single faults, each one edit in one form. */
+export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
+	// --- mem: grant_admits
+	single({
+		name: 'actor_continue_to_return_false',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (auth.actor !== null && g.actor_id === auth.actor.id) return true;\n\t\t\tcontinue;`,
+		replace: `if (auth.actor !== null && g.actor_id === auth.actor.id) return true;\n\t\t\treturn false;`
+	}),
+	single({
+		name: 'level_skip_to_return_false',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (required_level === 'editor' && g.level !== 'editor') continue;`,
+		replace: `if (required_level === 'editor' && g.level !== 'editor') return false;`
+	}),
+	single({
+		name: 'level_filter_dropped',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (required_level === 'editor' && g.level !== 'editor') continue;`,
+		replace: ``
+	}),
+	single({
+		name: 'role_miss_returns_false',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (matched) return true;\n\t}`,
+		replace: `return matched;\n\t}`
+	}),
+	single({
+		name: 'last_grant_wins',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (grants === null) return false;\n\tfor (const g of grants) {`,
+		replace: `if (grants === null) return false;\n\tfor (const g of grants.slice(-1)) {`
+	}),
+	single({
+		name: 'first_held_role_only',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `const matched = auth.role_grants.some(`,
+		replace: `const matched = auth.role_grants.slice(0, 1).some(`
+	}),
+	single({
+		name: 'last_held_role_only',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `const matched = auth.role_grants.some(`,
+		replace: `const matched = auth.role_grants.slice(-1).some(`
+	}),
+	single({
+		name: 'scope_compare_dropped',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `(p) => p.role === g.role && (g.scope_id === null || p.scope_id === g.scope_id)`,
+		replace: `(p) => p.role === g.role`
+	}),
+	single({
+		name: 'scope_compare_inverted',
+		form: 'mem',
+		direction: 'either',
+		file: AZ,
+		find: `p.scope_id === g.scope_id)`,
+		replace: `p.scope_id !== g.scope_id)`
+	}),
+	single({
+		name: 'null_cell_scope_only_global_holder',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `(g.scope_id === null || p.scope_id === g.scope_id)`,
+		replace: `((g.scope_id === null && p.scope_id === null) || p.scope_id === g.scope_id)`
+	}),
+	single({
+		name: 'null_held_scope_matches_any',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `(g.scope_id === null || p.scope_id === g.scope_id)`,
+		replace: `(g.scope_id === null || p.scope_id === null || p.scope_id === g.scope_id)`
+	}),
+	single({
+		name: 'role_compare_dropped',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `(p) => p.role === g.role && (g.scope_id`,
+		replace: `(p) => (g.scope_id`
+	}),
+	single({
+		name: 'role_scope_cross_paired',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `const matched = auth.role_grants.some(\n\t\t\t(p) => p.role === g.role && (g.scope_id === null || p.scope_id === g.scope_id)\n\t\t);`,
+		replace: `const matched =\n\t\t\tauth.role_grants.some((p) => p.role === g.role) &&\n\t\t\t(g.scope_id === null || auth.role_grants.some((p) => p.scope_id === g.scope_id));`
+	}),
+	single({
+		name: 'role_arm_dropped',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (matched) return true;`,
+		replace: ``
+	}),
+	single({
+		name: 'actor_compare_dropped',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (auth.actor !== null && g.actor_id === auth.actor.id) return true;`,
+		replace: `if (auth.actor !== null) return true;`
+	}),
+	single({
+		name: 'actor_arm_dropped',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (auth.actor !== null && g.actor_id === auth.actor.id) return true;\n\t\t\tcontinue;`,
+		replace: `continue;`
+	}),
+	single({
+		name: 'actor_null_guard_dropped',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (auth.actor !== null && g.actor_id === auth.actor.id) return true;`,
+		replace: `if (g.actor_id === auth.actor?.id) return true;`,
+		equivalent: '`g.actor_id` is non-null on this branch, and `undefined` never equals it'
+	}),
+	// --- mem: the tiers
+	single({
+		name: 'edit_level_from_other_grant',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (grant_admits(auth, grants, 'editor')) return true;\n\treturn false;\n};`,
+		replace: `if (grants !== null && grants.some((g) => g.level === 'editor') && grant_admits(auth, grants, 'viewer')) return true;\n\treturn false;\n};`
+	}),
+	single({
+		name: 'view_pending_level_from_other_grant',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `return auth !== null && grant_admits(auth, grants, 'editor');`,
+		replace: `return auth !== null && grants !== null && grants.some((g) => g.level === 'editor') && grant_admits(auth, grants, 'viewer');`
+	}),
+	single({
+		name: 'view_scoped_admin_counts',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (auth && ${ADMIN_GLOBAL}) return true;`,
+		replace: `if (auth && auth.role_grants.some((p) => p.role === ROLE_ADMIN)) return true;`
+	}),
+	single({
+		name: 'edit_scoped_admin_counts',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (!auth) return false;\n\tif (${ADMIN_GLOBAL}) return true;\n\tif (cell.created_by === null)`,
+		replace: `if (!auth) return false;\n\tif (auth.role_grants.some((p) => p.role === ROLE_ADMIN)) return true;\n\tif (cell.created_by === null)`
+	}),
+	single({
+		name: 'manage_scoped_admin_counts',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (${ADMIN_GLOBAL}) return true;\n\treturn is_owner(auth, cell);`,
+		replace: `if (auth.role_grants.some((p) => p.role === ROLE_ADMIN)) return true;\n\treturn is_owner(auth, cell);`
+	}),
+	single({
+		name: 'view_admin_first_held_only',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (auth && ${ADMIN_GLOBAL}) return true;`,
+		replace: `if (auth && auth.role_grants[0]?.role === ROLE_ADMIN && auth.role_grants[0]?.scope_id === null) return true;`
+	}),
+	single({
+		name: 'view_admin_dropped',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (auth && ${ADMIN_GLOBAL}) return true;`,
+		replace: ``
+	}),
+	single({
+		name: 'edit_admin_dropped',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (!auth) return false;\n\tif (${ADMIN_GLOBAL}) return true;\n\tif (cell.created_by === null)`,
+		replace: `if (!auth) return false;\n\tif (cell.created_by === null)`
+	}),
+	single({
+		name: 'manage_admin_dropped',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (${ADMIN_GLOBAL}) return true;\n\treturn is_owner(auth, cell);`,
+		replace: `return is_owner(auth, cell);`
+	}),
+	single({
+		name: 'system_guard_dropped',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (cell.created_by === null) return false; // explicit: NULL = admin-only`,
+		replace: ``
+	}),
+	single({
+		name: 'system_guard_before_admin',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (${ADMIN_GLOBAL}) return true;\n\tif (cell.created_by === null) return false; // explicit: NULL = admin-only`,
+		replace: `if (cell.created_by === null) return false;\n\tif (${ADMIN_GLOBAL}) return true;`
+	}),
+	single({
+		name: 'owner_null_guard_dropped',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `auth.actor !== null && cell.created_by !== null && cell.created_by === auth.actor.id`,
+		replace: `auth.actor !== null && cell.created_by === auth.actor.id`,
+		equivalent: 'an actor id is never null, so a null `created_by` never equals it'
+	}),
+	single({
+		name: 'owner_actor_guard_loosened',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `auth.actor !== null && cell.created_by !== null && cell.created_by === auth.actor.id`,
+		replace: `cell.created_by !== null && cell.created_by === auth.actor?.id`,
+		equivalent: '`undefined` never equals a uuid'
+	}),
+	single({
+		name: 'owner_compare_dropped',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `cell.created_by !== null && cell.created_by === auth.actor.id`,
+		replace: `cell.created_by !== null`
+	}),
+	single({
+		name: 'view_owner_dropped',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (auth && is_owner(auth, cell)) return true;`,
+		replace: ``
+	}),
+	single({
+		name: 'edit_owner_dropped',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (is_owner(auth, cell)) return true;\n\t// the grant arm`,
+		replace: `// the grant arm`
+	}),
+	single({
+		name: 'manage_owner_dropped',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `return is_owner(auth, cell);\n};`,
+		replace: `return false;\n};`
+	}),
+	single({
+		name: 'edit_review_gate_dropped',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (!cell_review_admits_editor(cell.review_state)) return false;`,
+		replace: ``
+	}),
+	single({
+		name: 'edit_grant_arm_dropped',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (grant_admits(auth, grants, 'editor')) return true;\n\treturn false;\n};`,
+		replace: `return false;\n};`
+	}),
+	single({
+		name: 'edit_level_widened_to_viewer',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (grant_admits(auth, grants, 'editor')) return true;\n\treturn false;\n};`,
+		replace: `if (grant_admits(auth, grants, 'viewer')) return true;\n\treturn false;\n};`
+	}),
+	single({
+		name: 'view_public_outside_review_gate',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (cell_review_admits_audience(cell.review_state)) {\n\t\tif (cell.visibility === 'public') return true;`,
+		replace: `if (cell.visibility === 'public') return true;\n\tif (cell_review_admits_audience(cell.review_state)) {`
+	}),
+	single({
+		name: 'view_audience_gate_dropped',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (cell_review_admits_audience(cell.review_state)) {`,
+		replace: `if (cell.review_state !== '-') {`
+	}),
+	single({
+		name: 'view_public_dropped',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (cell.visibility === 'public') return true;`,
+		replace: ``
+	}),
+	single({
+		name: 'view_editor_pending_arm_dropped',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `return auth !== null && grant_admits(auth, grants, 'editor');`,
+		replace: `return false;`
+	}),
+	single({
+		name: 'view_editor_review_gate_dropped',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (cell_review_admits_editor(cell.review_state)) {`,
+		replace: `{`
+	}),
+	single({
+		name: 'view_viewer_grant_gives_nothing',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (auth && grant_admits(auth, grants, 'viewer')) return true;`,
+		replace: `if (auth && grant_admits(auth, grants, 'editor')) return true;`
+	}),
+	// --- mem: the review rules
+	single({
+		name: 'review_editor_admits_rejected',
+		form: 'mem',
+		direction: 'too_much',
+		file: RV,
+		find: `review_state === CELL_REVIEW_ADMITTED ||\n\treview_state === CELL_REVIEW_PENDING;`,
+		replace: `review_state === CELL_REVIEW_ADMITTED ||\n\treview_state === CELL_REVIEW_PENDING || review_state === CELL_REVIEW_REJECTED;`
+	}),
+	single({
+		name: 'review_editor_drops_pending',
+		form: 'mem',
+		direction: 'too_little',
+		file: RV,
+		find: `review_state === CELL_REVIEW_ADMITTED ||\n\treview_state === CELL_REVIEW_PENDING;`,
+		replace: `review_state === CELL_REVIEW_ADMITTED;`
+	}),
+	single({
+		name: 'review_audience_admits_pending',
+		form: 'mem',
+		direction: 'too_much',
+		file: RV,
+		find: `review_state === null || review_state === CELL_REVIEW_ADMITTED;`,
+		replace: `review_state === null || review_state === CELL_REVIEW_ADMITTED || review_state === CELL_REVIEW_PENDING;`
+	}),
+	single({
+		name: 'review_audience_drops_admitted',
+		form: 'mem',
+		direction: 'too_little',
+		file: RV,
+		find: `review_state === null || review_state === CELL_REVIEW_ADMITTED;`,
+		replace: `review_state === null;`
+	}),
+	single({
+		name: 'steward_admits_admitted',
+		form: 'mem',
+		direction: 'too_much',
+		file: RV,
+		find: `review_state === CELL_REVIEW_PENDING || review_state === CELL_REVIEW_REJECTED;`,
+		replace: `review_state === CELL_REVIEW_PENDING || review_state === CELL_REVIEW_REJECTED || review_state === CELL_REVIEW_ADMITTED;`
+	}),
+	single({
+		name: 'steward_drops_rejected',
+		form: 'mem',
+		direction: 'too_little',
+		file: RV,
+		find: `review_state === CELL_REVIEW_PENDING || review_state === CELL_REVIEW_REJECTED;`,
+		replace: `review_state === CELL_REVIEW_PENDING;`
+	}),
+	// --- mem: root_reviewer and can_steward_cell
+	single({
+		name: 'rr_global_moderator_counts',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `has_any_scoped_role(auth, roles.moderator_roles, root.id)`,
+		replace: `(has_any_scoped_role(auth, roles.moderator_roles, root.id) || has_any_scoped_role(auth, roles.moderator_roles, null))`
+	}),
+	single({
+		name: 'rr_moderator_is_manager',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `return 'moderator';`,
+		replace: `return 'manager';`
+	}),
+	single({
+		name: 'rr_moderator_arm_dropped',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `return 'moderator';`,
+		replace: `return null;`
+	}),
+	single({
+		name: 'rr_manager_arm_dropped',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (can_manage_cell(auth, root)) return 'manager';`,
+		replace: ``
+	}),
+	single({
+		name: 'rr_owner_manager_dropped',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `if (can_manage_cell(auth, root)) return 'manager';`,
+		replace: `if (${ADMIN_GLOBAL}) return 'manager';`
+	}),
+	single({
+		name: 'rr_moderator_tombstone_dropped',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (root.deleted_at === null && has_any_scoped_role(`,
+		replace: `if (has_any_scoped_role(`
+	}),
+	single({
+		name: 'rr_moderator_first_held_only',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `has_any_scoped_role(auth, roles.moderator_roles, root.id)`,
+		replace: `has_any_scoped_role({ ...auth, role_grants: auth.role_grants.slice(0, 1) }, roles.moderator_roles, root.id)`
+	}),
+	single({
+		name: 'rr_moderator_last_held_only',
+		form: 'mem',
+		direction: 'too_little',
+		file: AZ,
+		find: `has_any_scoped_role(auth, roles.moderator_roles, root.id)`,
+		replace: `has_any_scoped_role({ ...auth, role_grants: auth.role_grants.slice(-1) }, roles.moderator_roles, root.id)`
+	}),
+	single({
+		name: 'rr_scoped_admin_manager',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (can_manage_cell(auth, root)) return 'manager';`,
+		replace: `if (can_manage_cell(auth, root) || auth.role_grants.some((p) => p.role === ROLE_ADMIN && p.scope_id === root.id)) return 'manager';`
+	}),
+	single({
+		name: 'steward_root_match_dropped',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `cell.root_id === root.id &&\n\tcell_review_is_stewardable`,
+		replace: `cell_review_is_stewardable`
+	}),
+	single({
+		name: 'steward_tombstone_dropped',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `root.deleted_at === null &&\n\troot_reviewer(`,
+		replace: `root_reviewer(`
+	}),
+	single({
+		name: 'steward_reviewer_check_dropped',
+		form: 'mem',
+		direction: 'too_much',
+		file: AZ,
+		find: `root.deleted_at === null &&\n\troot_reviewer(auth, root, roles) !== null;`,
+		replace: `root.deleted_at === null;`
+	}),
+
+	// --- sql: the grant-admits predicate and its CTE
+	single({
+		name: 'sql_scope_compare_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `\n\t           AND (\${g_alias}.scope_id IS NULL OR p.scope_id IS NOT DISTINCT FROM \${g_alias}.scope_id)`,
+		replace: ``
+	}),
+	single({
+		name: 'sql_scope_compare_inverted',
+		form: 'sql',
+		direction: 'either',
+		file: VS,
+		find: `p.scope_id IS NOT DISTINCT FROM \${g_alias}.scope_id`,
+		replace: `p.scope_id IS DISTINCT FROM \${g_alias}.scope_id`
+	}),
+	single({
+		name: 'sql_null_cell_scope_only_global',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `AND (\${g_alias}.scope_id IS NULL OR p.scope_id IS NOT DISTINCT FROM \${g_alias}.scope_id)`,
+		replace: `AND (p.scope_id IS NOT DISTINCT FROM \${g_alias}.scope_id)`
+	}),
+	single({
+		name: 'sql_distinct_to_equals',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `p.scope_id IS NOT DISTINCT FROM \${g_alias}.scope_id`,
+		replace: `p.scope_id = \${g_alias}.scope_id`,
+		equivalent:
+			'a NULL grant scope is taken by the first disjunct, and a NULL held scope against a non-NULL grant scope is false either way'
+	}),
+	single({
+		name: 'sql_null_held_scope_matches_any',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `p.scope_id IS NOT DISTINCT FROM \${g_alias}.scope_id`,
+		replace: `(p.scope_id IS NULL OR p.scope_id = \${g_alias}.scope_id)`
+	}),
+	single({
+		name: 'sql_role_compare_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `WHERE p.role = \${g_alias}.role`,
+		replace: `WHERE TRUE`
+	}),
+	single({
+		name: 'sql_role_scope_cross_paired',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `AND EXISTS (\n\t         SELECT 1 FROM caller_role_grants p\n\t         WHERE p.role = \${g_alias}.role\n\t           AND (\${g_alias}.scope_id IS NULL OR p.scope_id IS NOT DISTINCT FROM \${g_alias}.scope_id)\n\t       )`,
+		replace: `AND EXISTS (SELECT 1 FROM caller_role_grants p WHERE p.role = \${g_alias}.role)\n\t       AND (\${g_alias}.scope_id IS NULL OR EXISTS (SELECT 1 FROM caller_role_grants p WHERE p.scope_id = \${g_alias}.scope_id))`
+	}),
+	single({
+		name: 'sql_role_arm_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `\${g_alias}.role IS NOT NULL\n\t       AND EXISTS`,
+		replace: `FALSE\n\t       AND EXISTS`
+	}),
+	single({
+		name: 'sql_cte_unnest_cross_product',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: VIEW_CTE,
+		replace: `SELECT role, scope_id FROM unnest(\${roles}::text[]) AS r(role), unnest(\${scope_ids}::uuid[]) AS s(scope_id)`
+	}),
+	single({
+		name: 'sql_cte_limit_1',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: VIEW_CTE,
+		replace: `${VIEW_CTE} LIMIT 1`
+	}),
+	single({
+		name: 'sql_cte_last_only',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: VIEW_CTE,
+		replace: VIEW_CTE.replace(
+			'AS p(role, scope_id)',
+			'WITH ORDINALITY AS p(role, scope_id, n) ORDER BY n DESC LIMIT 1'
+		)
+	}),
+	single({
+		name: 'sql_actor_null_guard_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `(\${actor_id}::uuid IS NOT NULL AND \${g_alias}.actor_id = \${actor_id})`,
+		replace: `(\${g_alias}.actor_id = \${actor_id})`,
+		equivalent: '`NULL = x` is NULL, not true'
+	}),
+	single({
+		name: 'sql_actor_arm_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `(\${actor_id}::uuid IS NOT NULL AND \${g_alias}.actor_id = \${actor_id})`,
+		replace: `FALSE`
+	}),
+	// --- sql: the view predicate
+	single({
+		name: 'sql_admin_arm_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `\${is_admin}::bool\n\t     OR`,
+		replace: `(\${is_admin}::bool AND FALSE)\n\t     OR`
+	}),
+	single({
+		name: 'sql_owner_arm_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `OR (\${actor_id}::uuid IS NOT NULL AND \${c_alias}.created_by = \${actor_id})`,
+		replace: `OR FALSE`
+	}),
+	single({
+		name: 'sql_owner_actor_guard_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `OR (\${actor_id}::uuid IS NOT NULL AND \${c_alias}.created_by = \${actor_id})`,
+		replace: `OR (\${c_alias}.created_by = \${actor_id})`,
+		equivalent: '`NULL = x` is NULL, not true'
+	}),
+	single({
+		name: 'sql_public_arm_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `\${c_alias}.visibility = 'public'\n\t       OR`,
+		replace: `FALSE\n\t       OR`
+	}),
+	single({
+		name: 'sql_public_outside_review_gate',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `OR (\${cell_review_admits_audience_sql(c_alias)} AND (\n\t       \${c_alias}.visibility = 'public'\n\t       OR`,
+		replace: `OR \${c_alias}.visibility = 'public'\n\t     OR (\${cell_review_admits_audience_sql(c_alias)} AND (\n\t       FALSE\n\t       OR`
+	}),
+	single({
+		name: 'sql_viewer_grant_arm_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `WHERE g.cell_id = \${c_alias}.id AND \${cell_grant_admits_caller_sql('g', actor_id)}`,
+		replace: `WHERE FALSE`
+	}),
+	single({
+		name: 'sql_editor_level_from_other_grant',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `WHERE g.cell_id = \${c_alias}.id AND g.level = 'editor'\n\t         AND \${cell_grant_admits_caller_sql('g', actor_id)}`,
+		replace: `WHERE g.cell_id = \${c_alias}.id AND EXISTS (SELECT 1 FROM cell_grant g2 WHERE g2.cell_id = \${c_alias}.id AND g2.level = 'editor')\n\t         AND \${cell_grant_admits_caller_sql('g', actor_id)}`
+	}),
+	single({
+		name: 'sql_editor_arm_any_level',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `WHERE g.cell_id = \${c_alias}.id AND g.level = 'editor'\n\t         AND`,
+		replace: `WHERE g.cell_id = \${c_alias}.id\n\t         AND`
+	}),
+	single({
+		name: 'sql_editor_arm_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `OR (\${cell_review_admits_editor_sql(c_alias)} AND \${actor_id}::uuid IS NOT NULL AND EXISTS (`,
+		replace: `OR (FALSE AND \${actor_id}::uuid IS NOT NULL AND EXISTS (`
+	}),
+	single({
+		name: 'sql_viewer_grant_actor_guard_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `OR (\${actor_id}::uuid IS NOT NULL AND EXISTS (`,
+		replace: `OR (TRUE AND EXISTS (`
+	}),
+	single({
+		name: 'sql_editor_arm_actor_guard_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `AND \${actor_id}::uuid IS NOT NULL AND EXISTS (`,
+		replace: `AND TRUE AND EXISTS (`
+	}),
+	// --- sql: the review rules
+	single({
+		name: 'sql_editor_admits_rejected',
+		form: 'sql',
+		direction: 'too_much',
+		file: RV,
+		find: `IN ('\${CELL_REVIEW_ADMITTED}', '\${CELL_REVIEW_PENDING}'))\``,
+		replace: `IN ('\${CELL_REVIEW_ADMITTED}', '\${CELL_REVIEW_PENDING}', '\${CELL_REVIEW_REJECTED}'))\``
+	}),
+	single({
+		name: 'sql_editor_drops_pending',
+		form: 'sql',
+		direction: 'too_little',
+		file: RV,
+		find: `IN ('\${CELL_REVIEW_ADMITTED}', '\${CELL_REVIEW_PENDING}'))\``,
+		replace: `IN ('\${CELL_REVIEW_ADMITTED}'))\``
+	}),
+	single({
+		name: 'sql_audience_admits_pending',
+		form: 'sql',
+		direction: 'too_much',
+		file: RV,
+		find: `\${alias}.review_state = '\${CELL_REVIEW_ADMITTED}')\`;`,
+		replace: `\${alias}.review_state IN ('\${CELL_REVIEW_ADMITTED}', '\${CELL_REVIEW_PENDING}'))\`;`
+	}),
+	single({
+		name: 'sql_audience_drops_admitted',
+		form: 'sql',
+		direction: 'too_little',
+		file: RV,
+		find: `\${alias}.review_state IS NULL OR \${alias}.review_state = '\${CELL_REVIEW_ADMITTED}')\`;`,
+		replace: `\${alias}.review_state IS NULL)\`;`
+	}),
+	single({
+		name: 'sql_steward_admits_admitted',
+		form: 'sql',
+		direction: 'too_much',
+		file: RV,
+		find: `\`\${alias}.review_state IN ('\${CELL_REVIEW_PENDING}', '\${CELL_REVIEW_REJECTED}')\`;`,
+		replace: `\`\${alias}.review_state IN ('\${CELL_REVIEW_PENDING}', '\${CELL_REVIEW_REJECTED}', '\${CELL_REVIEW_ADMITTED}')\`;`
+	}),
+	single({
+		name: 'sql_steward_drops_rejected',
+		form: 'sql',
+		direction: 'too_little',
+		file: RV,
+		find: `\`\${alias}.review_state IN ('\${CELL_REVIEW_PENDING}', '\${CELL_REVIEW_REJECTED}')\`;`,
+		replace: `\`\${alias}.review_state IN ('\${CELL_REVIEW_PENDING}')\`;`
+	}),
+	// --- sql: the viewer binding
+	single({
+		name: 'sql_viewer_scoped_admin',
+		form: 'sql',
+		direction: 'too_much',
+		file: AZ,
+		find: `is_admin: ${ADMIN_GLOBAL},`,
+		replace: `is_admin: auth.role_grants.some((p) => p.role === ROLE_ADMIN),`
+	}),
+	single({
+		name: 'sql_viewer_admin_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: AZ,
+		find: `is_admin: ${ADMIN_GLOBAL},`,
+		replace: `is_admin: false,`
+	}),
+	single({
+		name: 'sql_viewer_actor_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: AZ,
+		find: `actor_id: auth.actor?.id ?? null,`,
+		replace: `actor_id: null,`
+	}),
+	single({
+		name: 'sql_viewer_role_grants_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: AZ,
+		find: `role_grant_roles: auth.role_grants.map((p) => p.role),\n\t\trole_grant_scope_ids: auth.role_grants.map((p) => p.scope_id)`,
+		replace: `role_grant_roles: [],\n\t\trole_grant_scope_ids: []`
+	}),
+	single({
+		name: 'sql_viewer_scopes_reversed',
+		form: 'sql',
+		direction: 'either',
+		file: AZ,
+		find: `role_grant_scope_ids: auth.role_grants.map((p) => p.scope_id)`,
+		replace: `role_grant_scope_ids: auth.role_grants.map((p) => p.scope_id).reverse()`
+	}),
+	single({
+		name: 'sql_viewer_anonymous_admin',
+		form: 'sql',
+		direction: 'too_much',
+		file: AZ,
+		find: `if (!auth) return CELL_VIEWER_ANONYMOUS;`,
+		replace: `if (!auth) return { ...CELL_VIEWER_ANONYMOUS, is_admin: true };`
+	}),
+	// --- sql: query_cell_list
+	single({
+		name: 'sql_list_tombstone_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: `${LIST_FILTERS}\n\t   AND (\n\t     \${can_view_cell_sql`,
+		replace: `${LIST_FILTERS_LIVE_DROPPED}\n\t   AND (\n\t     \${can_view_cell_sql`
+	}),
+	single({
+		name: 'sql_steward_arm_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: CQ,
+		find: `OR ($7::uuid IS NOT NULL AND c.root_id IS NOT NULL AND`,
+		replace: `OR (FALSE AND c.root_id IS NOT NULL AND`
+	}),
+	single({
+		name: 'sql_steward_actor_guard_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: `OR ($7::uuid IS NOT NULL AND c.root_id IS NOT NULL AND`,
+		replace: `OR (c.root_id IS NOT NULL AND`
+	}),
+	single({
+		name: 'sql_steward_root_match_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: `WHERE r.id = c.root_id AND r.deleted_at IS NULL`,
+		replace: `WHERE r.deleted_at IS NULL`
+	}),
+	single({
+		name: 'sql_steward_root_tombstone_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: `WHERE r.id = c.root_id AND r.deleted_at IS NULL`,
+		replace: `WHERE r.id = c.root_id`
+	}),
+	single({
+		name: 'sql_steward_global_moderator',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: `AND m.scope_id = r.id`,
+		replace: `AND (m.scope_id = r.id OR m.scope_id IS NULL)`
+	}),
+	single({
+		name: 'sql_steward_any_role',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: `WHERE m.role = ANY($16::text[]) AND m.scope_id = r.id`,
+		replace: `WHERE $16::text[] IS NOT NULL AND m.scope_id = r.id`
+	}),
+	single({
+		name: 'sql_steward_owner_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: CQ,
+		find: `AND (r.created_by = $7 OR EXISTS (`,
+		replace: `AND (FALSE OR EXISTS (`
+	}),
+	single({
+		name: 'sql_steward_moderator_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: CQ,
+		find: `AND (r.created_by = $7 OR EXISTS (`,
+		replace: `AND (r.created_by = $7 OR FALSE AND EXISTS (`
+	}),
+	single({
+		name: 'sql_shared_with_owner_guard_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: `\t   AND c.created_by IS DISTINCT FROM $7\n`,
+		replace: ``
+	}),
+	single({
+		name: 'sql_shared_with_actor_guard_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: `\t   AND $7::uuid IS NOT NULL\n\t   AND c.created_by IS DISTINCT FROM $7\n`,
+		replace: `\t   AND c.created_by IS DISTINCT FROM $7\n`
+	}),
+	single({
+		name: 'sql_shared_with_tombstone_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: `${LIST_FILTERS}\n\t   AND $7::uuid IS NOT NULL`,
+		replace: `${LIST_FILTERS_LIVE_DROPPED}\n\t   AND $7::uuid IS NOT NULL`
+	}),
+	single({
+		name: 'sql_shared_with_audience_gate_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: `(\${cell_review_admits_audience_sql('c')} AND c.id IN (`,
+		replace: `(TRUE AND c.id IN (`
+	}),
+	single({
+		name: 'sql_shared_with_editor_arm_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: CQ,
+		find: `OR (\${cell_review_admits_editor_sql('c')} AND c.id IN (`,
+		replace: `OR (FALSE AND c.id IN (`
+	}),
+	single({
+		name: 'sql_shared_with_editor_level_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: `WHERE g.level = 'editor' AND \${cell_grant_admits_caller_sql('g', '$7')}`,
+		replace: `WHERE \${cell_grant_admits_caller_sql('g', '$7')}`
+	}),
+	single({
+		name: 'sql_shared_with_editor_level_from_other_grant',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: `WHERE g.level = 'editor' AND \${cell_grant_admits_caller_sql('g', '$7')}`,
+		replace: `WHERE EXISTS (SELECT 1 FROM cell_grant g2 WHERE g2.cell_id = g.cell_id AND g2.level = 'editor') AND \${cell_grant_admits_caller_sql('g', '$7')}`
+	}),
+	// --- sql: the deep-clone load and the relation lists, each embedding the view predicate
+	single({
+		name: 'sql_load_within_view_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: `WHERE c.deleted_at IS NULL AND \${can_view_cell_sql('c', { is_admin: '$3', actor_id: '$4' })}`,
+		replace: `WHERE c.deleted_at IS NULL AND (\${can_view_cell_sql('c', { is_admin: '$3', actor_id: '$4' })} OR TRUE)`
+	}),
+	single({
+		name: 'sql_load_within_tombstone_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: `WHERE c.deleted_at IS NULL AND \${can_view_cell_sql('c', { is_admin: '$3', actor_id: '$4' })}`,
+		replace: `WHERE \${can_view_cell_sql('c', { is_admin: '$3', actor_id: '$4' })}`
+	}),
+	single({
+		name: 'sql_item_move_view_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: IQ,
+		find: `\t       AND \${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })}\n\t\t   )`,
+		replace: `\t       AND (\${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })} OR TRUE)\n\t\t   )`
+	}),
+	single({
+		name: 'sql_item_children_view_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: IQ,
+		find: `AND \${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })}\n\t\t   AND ($3::text IS NULL OR i.position > $3)`,
+		replace: `AND (\${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })} OR TRUE)\n\t\t   AND ($3::text IS NULL OR i.position > $3)`
+	}),
+	single({
+		name: 'sql_item_parents_view_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: IQ,
+		find: `AND \${can_view_cell_sql('p', { is_admin: '$3', actor_id: '$4' })}`,
+		replace: `AND (\${can_view_cell_sql('p', { is_admin: '$3', actor_id: '$4' })} OR TRUE)`
+	}),
+	single({
+		name: 'sql_field_targets_view_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: FQ,
+		find: `AND \${can_view_cell_sql('t', { is_admin: '$4', actor_id: '$5' })}`,
+		replace: `AND (\${can_view_cell_sql('t', { is_admin: '$4', actor_id: '$5' })} OR TRUE)`
+	}),
+	single({
+		name: 'sql_field_sources_view_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: FQ,
+		find: `AND \${can_view_cell_sql('s', { is_admin: '$3', actor_id: '$4' })}`,
+		replace: `AND (\${can_view_cell_sql('s', { is_admin: '$3', actor_id: '$4' })} OR TRUE)`
+	}),
+	// --- sql: query_cell_proposal_list
+	single({
+		name: 'sql_proposal_admin_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: PQ,
+		find: `AND ($5::bool OR p.created_by = $4::uuid OR EXISTS (`,
+		replace: `AND (($5::bool AND FALSE) OR p.created_by = $4::uuid OR EXISTS (`
+	}),
+	single({
+		name: 'sql_proposal_author_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: PQ,
+		find: `AND ($5::bool OR p.created_by = $4::uuid OR EXISTS (`,
+		replace: `AND ($5::bool OR EXISTS (`
+	}),
+	single({
+		name: 'sql_proposal_root_tombstone_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: PQ,
+		find: `WHERE r.id = p.root_id AND r.deleted_at IS NULL`,
+		replace: `WHERE r.id = p.root_id`
+	}),
+	single({
+		name: 'sql_proposal_root_match_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: PQ,
+		find: `WHERE r.id = p.root_id AND r.deleted_at IS NULL`,
+		replace: `WHERE r.deleted_at IS NULL`
+	}),
+	single({
+		name: 'sql_proposal_cell_tombstone_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: PQ,
+		find: `JOIN cell c ON c.id = p.cell_id AND c.deleted_at IS NULL`,
+		replace: `JOIN cell c ON c.id = p.cell_id`
+	}),
+	single({
+		name: 'sql_proposal_root_owner_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: PQ,
+		find: `AND (r.created_by = $4::uuid OR EXISTS (`,
+		replace: `AND (FALSE OR EXISTS (`
+	}),
+	single({
+		name: 'sql_proposal_moderator_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: PQ,
+		find: `AND (r.created_by = $4::uuid OR EXISTS (`,
+		replace: `AND (r.created_by = $4::uuid OR FALSE AND EXISTS (`
+	}),
+	single({
+		name: 'sql_proposal_global_moderator',
+		form: 'sql',
+		direction: 'too_much',
+		file: PQ,
+		find: `AND m.scope_id = r.id`,
+		replace: `AND (m.scope_id = r.id OR m.scope_id IS NULL)`
+	}),
+	single({
+		name: 'sql_proposal_any_role',
+		form: 'sql',
+		direction: 'too_much',
+		file: PQ,
+		find: `WHERE m.role = ANY($10::text[]) AND m.scope_id = r.id`,
+		replace: `WHERE $10::text[] IS NOT NULL AND m.scope_id = r.id`
+	}),
+	// --- sql: query_cell_grants_for_caller_in_cells
+	single({
+		name: 'sql_gfc_scope_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: GQ,
+		find: `\t\t         AND (g.scope_id IS NULL OR g.scope_id IS NOT DISTINCT FROM p.scope_id)\n`,
+		replace: ``
+	}),
+	single({
+		name: 'sql_gfc_scope_inverted',
+		form: 'sql',
+		direction: 'either',
+		file: GQ,
+		find: `g.scope_id IS NOT DISTINCT FROM p.scope_id`,
+		replace: `g.scope_id IS DISTINCT FROM p.scope_id`
+	}),
+	single({
+		name: 'sql_gfc_null_cell_scope_only_global',
+		form: 'sql',
+		direction: 'too_little',
+		file: GQ,
+		find: `(g.scope_id IS NULL OR g.scope_id IS NOT DISTINCT FROM p.scope_id)`,
+		replace: `(g.scope_id IS NOT DISTINCT FROM p.scope_id)`
+	}),
+	single({
+		name: 'sql_gfc_null_held_scope_matches_any',
+		form: 'sql',
+		direction: 'too_much',
+		file: GQ,
+		find: `g.scope_id IS NOT DISTINCT FROM p.scope_id`,
+		replace: `(p.scope_id IS NULL OR g.scope_id = p.scope_id)`
+	}),
+	single({
+		name: 'sql_gfc_role_compare_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: GQ,
+		find: `WHERE g.role = p.role`,
+		replace: `WHERE g.role IS NOT NULL`
+	}),
+	single({
+		name: 'sql_gfc_role_arm_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: GQ,
+		find: `OR EXISTS (\n\t\t       SELECT 1\n\t\t       ${GFC_UNNEST}`,
+		replace: `OR FALSE AND EXISTS (\n\t\t       SELECT 1\n\t\t       ${GFC_UNNEST}`
+	}),
+	single({
+		name: 'sql_gfc_actor_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: GQ,
+		find: `g.actor_id = $2\n`,
+		replace: `(g.actor_id = $2 AND FALSE)\n`
+	}),
+	single({
+		name: 'sql_gfc_unnest_cross_product',
+		form: 'sql',
+		direction: 'too_much',
+		file: GQ,
+		find: GFC_UNNEST,
+		replace: `FROM unnest($3::text[]) AS r(role), unnest($4::uuid[]) AS s(scope_id), LATERAL (SELECT r.role, s.scope_id) AS p`
+	}),
+	single({
+		name: 'sql_gfc_limit_1',
+		form: 'sql',
+		direction: 'too_little',
+		file: GQ,
+		find: GFC_UNNEST,
+		replace: `FROM (SELECT * FROM unnest($3::text[], $4::uuid[]) AS u(role, scope_id) LIMIT 1) AS p`
+	}),
+	single({
+		name: 'sql_gfc_last_only',
+		form: 'sql',
+		direction: 'too_little',
+		file: GQ,
+		find: GFC_UNNEST,
+		replace: `FROM (SELECT role, scope_id FROM unnest($3::text[], $4::uuid[]) WITH ORDINALITY AS u(role, scope_id, n) ORDER BY n DESC LIMIT 1) AS p`
+	}),
+
+	// --- wire: what a response says the caller may do or see
+	single({
+		name: 'wire_can_grant_from_edit',
+		form: 'wire',
+		direction: 'too_much',
+		file: CA,
+		find: `const can_grant = can_manage_cell(auth, row);`,
+		replace: `const can_grant = can_edit_cell(auth, row, grants);`
+	}),
+	single({
+		name: 'wire_can_edit_from_view',
+		form: 'wire',
+		direction: 'too_much',
+		file: CA,
+		find: `const can_edit = can_edit_cell(auth, row, grants);`,
+		replace: `const can_edit = can_view_cell(auth, row, grants);`
+	}),
+	single({
+		name: 'wire_decided_by_shown_to_all',
+		form: 'wire',
+		direction: 'too_much',
+		file: PA,
+		find: `const show_decided_by = is_reviewer || is_admin;`,
+		replace: `const show_decided_by = true;`
+	}),
+	single({
+		name: 'wire_review_list_reads_all',
+		form: 'wire',
+		direction: 'too_much',
+		file: PA,
+		find: `const reads_all = is_reviewer || can_manage_cell(auth, cell);`,
+		replace: `const reads_all = true;`
+	})
+];
+
+interface SharedFaultSpec {
+	readonly name: string;
+	readonly direction: CellFaultDirection;
+	readonly shares: ReadonlyArray<string>;
+}
+
+/**
+ * The rules more than one form states, each planted in all of them at once.
+ * Names are `shared_` and the rule.
+ */
+const SHARED_FAULT_SPECS: ReadonlyArray<SharedFaultSpec> = [
+	{
+		name: 'shared_scope_compare_dropped',
+		direction: 'too_much',
+		shares: ['scope_compare_dropped', 'sql_scope_compare_dropped', 'sql_gfc_scope_dropped']
+	},
+	{
+		name: 'shared_scope_compare_inverted',
+		direction: 'either',
+		shares: ['scope_compare_inverted', 'sql_scope_compare_inverted', 'sql_gfc_scope_inverted']
+	},
+	{
+		name: 'shared_null_cell_scope_only_global',
+		direction: 'too_little',
+		shares: [
+			'null_cell_scope_only_global_holder',
+			'sql_null_cell_scope_only_global',
+			'sql_gfc_null_cell_scope_only_global'
+		]
+	},
+	{
+		name: 'shared_null_held_scope_matches_any',
+		direction: 'too_much',
+		shares: [
+			'null_held_scope_matches_any',
+			'sql_null_held_scope_matches_any',
+			'sql_gfc_null_held_scope_matches_any'
+		]
+	},
+	{
+		name: 'shared_role_compare_dropped',
+		direction: 'too_much',
+		shares: ['role_compare_dropped', 'sql_role_compare_dropped', 'sql_gfc_role_compare_dropped']
+	},
+	{
+		name: 'shared_role_scope_cross_paired',
+		direction: 'too_much',
+		shares: [
+			'role_scope_cross_paired',
+			'sql_role_scope_cross_paired',
+			'sql_gfc_unnest_cross_product'
+		]
+	},
+	{
+		name: 'shared_first_held_role_only',
+		direction: 'too_little',
+		shares: [
+			'first_held_role_only',
+			'rr_moderator_first_held_only',
+			'sql_cte_limit_1',
+			'sql_gfc_limit_1'
+		]
+	},
+	{
+		name: 'shared_last_held_role_only',
+		direction: 'too_little',
+		shares: [
+			'last_held_role_only',
+			'rr_moderator_last_held_only',
+			'sql_cte_last_only',
+			'sql_gfc_last_only'
+		]
+	},
+	{
+		name: 'shared_role_arm_dropped',
+		direction: 'too_little',
+		shares: ['role_arm_dropped', 'sql_role_arm_dropped', 'sql_gfc_role_arm_dropped']
+	},
+	{
+		name: 'shared_actor_arm_dropped',
+		direction: 'too_little',
+		shares: ['actor_arm_dropped', 'sql_actor_arm_dropped', 'sql_gfc_actor_dropped']
+	},
+	{
+		name: 'shared_scoped_admin_counts',
+		direction: 'too_much',
+		shares: [
+			'view_scoped_admin_counts',
+			'edit_scoped_admin_counts',
+			'manage_scoped_admin_counts',
+			'sql_viewer_scoped_admin'
+		]
+	},
+	{
+		name: 'shared_editor_level_from_other_grant',
+		direction: 'too_much',
+		shares: [
+			'edit_level_from_other_grant',
+			'view_pending_level_from_other_grant',
+			'sql_editor_level_from_other_grant',
+			'sql_shared_with_editor_level_from_other_grant'
+		]
+	},
+	{
+		name: 'shared_public_outside_review_gate',
+		direction: 'too_much',
+		shares: ['view_public_outside_review_gate', 'sql_public_outside_review_gate']
+	},
+	{
+		name: 'shared_editor_admits_rejected',
+		direction: 'too_much',
+		shares: ['review_editor_admits_rejected', 'sql_editor_admits_rejected']
+	},
+	{
+		name: 'shared_editor_drops_pending',
+		direction: 'too_little',
+		shares: ['review_editor_drops_pending', 'sql_editor_drops_pending']
+	},
+	{
+		name: 'shared_audience_admits_pending',
+		direction: 'too_much',
+		shares: ['review_audience_admits_pending', 'sql_audience_admits_pending']
+	},
+	{
+		name: 'shared_audience_drops_admitted',
+		direction: 'too_little',
+		shares: ['review_audience_drops_admitted', 'sql_audience_drops_admitted']
+	},
+	{
+		name: 'shared_steward_admits_admitted',
+		direction: 'too_much',
+		shares: ['steward_admits_admitted', 'sql_steward_admits_admitted']
+	},
+	{
+		name: 'shared_steward_drops_rejected',
+		direction: 'too_little',
+		shares: ['steward_drops_rejected', 'sql_steward_drops_rejected']
+	},
+	{
+		name: 'shared_global_moderator_counts',
+		direction: 'too_much',
+		shares: [
+			'rr_global_moderator_counts',
+			'sql_steward_global_moderator',
+			'sql_proposal_global_moderator'
+		]
+	},
+	{
+		name: 'shared_moderator_dropped',
+		direction: 'too_little',
+		shares: [
+			'rr_moderator_arm_dropped',
+			'sql_steward_moderator_dropped',
+			'sql_proposal_moderator_dropped'
+		]
+	},
+	{
+		name: 'shared_root_tombstone_dropped',
+		direction: 'too_much',
+		shares: [
+			'rr_moderator_tombstone_dropped',
+			'steward_tombstone_dropped',
+			'sql_steward_root_tombstone_dropped',
+			'sql_proposal_root_tombstone_dropped'
+		]
+	},
+	{
+		name: 'shared_root_owner_dropped',
+		direction: 'too_little',
+		shares: [
+			'rr_owner_manager_dropped',
+			'sql_steward_owner_dropped',
+			'sql_proposal_root_owner_dropped'
+		]
+	}
+];
+
+const singles_by_name = new Map(CELL_FAULTS_SINGLE.map((f) => [f.name, f]));
+
+/** The shared faults: each a rule's single faults, planted together. */
+export const CELL_FAULTS_SHARED: ReadonlyArray<CellFault> = SHARED_FAULT_SPECS.map((spec) => ({
+	name: spec.name,
+	form: 'shared',
+	direction: spec.direction,
+	shares: spec.shares,
+	edits: spec.shares.flatMap((name) => {
+		const fault = singles_by_name.get(name);
+		if (!fault) throw new Error(`shared fault ${spec.name}: no single fault named ${name}`);
+		return fault.edits;
+	})
+}));
+
+/** Every fault, the singles then the shared. */
+export const CELL_FAULTS: ReadonlyArray<CellFault> = [...CELL_FAULTS_SINGLE, ...CELL_FAULTS_SHARED];
