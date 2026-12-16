@@ -12,18 +12,42 @@ import '../assert_dev_env.ts';
  * under its override's kind.
  *
  * Per method, an `IdSeeder` seeds two worlds, A and B, through the backend's
- * public verbs, then the runner calls as A's owner (a fresh transport each
- * call, headers excluded from every comparison):
+ * public verbs, then the runner calls as A's owner, a fresh transport each
+ * call. Answers compare as `IdSeededAnswer`: status, body (the `result` or
+ * the `error`), every header by value but `VOLATILE_HEADER_NAMES`, and every
+ * `Set-Cookie` line — a header that tells a real row from a missing one is
+ * what the mask must hide too.
  *
  * 1. for each masked field, in path order: **foreign** — A's params with that
  *    field taken from B's (`[b]` for an array path), and **nil** — A's params
- *    with that field nil (`[nil]`); `foreign` must equal `nil` as `{status,
- *    body}`, body the `result` or the `error`, compared exactly;
- * 2. **control** — A's params unchanged, once per arm, after every foreign
- *    and nil call (it may delete, leave or revoke), which must differ from
- *    every `nil` of its arm: each `nil` differs from it in one field, so one
- *    control proves every field's plant. A method has one arm unless its
- *    input takes exactly one of its masked fields (`IdSeeder.params`).
+ *    with that field nil (`[nil]`), both as the same caller holding the same
+ *    grants; `foreign` must equal `nil`. For a **leveled** field (a `view`,
+ *    `edit` or `manage` field the seeder's `levels` covers) the foreign call
+ *    is the caller exactly one level below the field's kind on B's row
+ *    (`ID_LEVEL_BOUNDARIES`): a stranger below `view`, `view` below `edit`,
+ *    `edit` below `manage`, each given by the field's `IdLevelRaise` before
+ *    the call;
+ * 2. **at** — for each leveled `view` or `edit` field, after every foreign
+ *    and nil call (it may write): the field's raise to the level itself, then
+ *    the foreign params again, which must differ from that field's `nil`;
+ * 3. **control** — A's params unchanged, once per arm, after every other
+ *    call (it may delete, leave or revoke), which must differ from every
+ *    `nil` of its arm that no at call proved (`to_control_nils`: an
+ *    unleveled field, or a leveled one whose at call answered as its nil):
+ *    each `nil` differs from it in one field, so one control proves every
+ *    such field's plant. For a leveled `manage` field the control is the
+ *    call at the level, the owner on its own row.
+ *    A method has one arm unless its input takes exactly one of its masked
+ *    fields (`IdSeeder.params`).
+ *
+ * A leveled field whose boundary deviates — below answering unlike nil, or
+ * at answering as nil — is listed in the seeder's `level_deviations` with its
+ * side and reason, checked both ways (`check_id_level_deviations`): an
+ * unlisted deviation fails, and so does a listed one that stops deviating
+ * or that no call reached (an `unseeded` field aside). The coverage check
+ * refuses an `at` deviation on a `manage` field: the call at the level is
+ * then the owner's own control, and one answering as nil is a world that
+ * plants nothing.
  *
  * No call may answer a 5xx. The nil of a field is by its detected format: the
  * nil uuid, a hash with its 64 hex digits zeroed, an API token id with its
@@ -38,7 +62,11 @@ import '../assert_dev_env.ts';
  * its own for the methods it adds, and a seeder at an inherited key replaces
  * the spine's only with `replaces_inherited` saying why. The coverage check
  * (`check_id_seeding_coverage`) holds every masked method of the mounted RPC
- * surface to a seeder or an `id_seeding_skips` reason.
+ * surface to a seeder or an `id_seeding_skips` reason, and every `view`,
+ * `edit` or `manage` field a seeder covers to a `levels` entry or an
+ * `unleveled` reason. The spine's cell seeders raise with `cell_grant_level`
+ * (`cell_grant_create`, made by B's owner or the account that may grant);
+ * a consumer's cell-backed field can take it too.
  *
  * Registered by `describe_spine_cross_suites` from its `id_seeders` and
  * `id_seeding_skips` options, after the id-access census.
@@ -47,6 +75,7 @@ import '../assert_dev_env.ts';
  */
 
 import { assert, describe, test } from 'vitest';
+import { deep_equal } from '@fuzdev/fuz_util/deep_equal.ts';
 
 import type { RequestResponseActionSpec } from '../../actions/action_spec.ts';
 import { is_protocol_action_method } from '../../actions/action_codegen.ts';
@@ -59,7 +88,13 @@ import {
 } from '../../id_access.ts';
 import { ROLE_ADMIN, ROLE_KEEPER } from '../../auth/role_schema.ts';
 import { API_TOKEN_ID_PREFIX } from '../../auth/api_token.ts';
-import { rpc_call, type RpcCallResult } from '../rpc_helpers.ts';
+import {
+	parse_rpc_call_result,
+	rpc_call,
+	rpc_call_raw,
+	type RpcCallRawResult
+} from '../rpc_helpers.ts';
+import { VOLATILE_HEADER_NAMES } from './differential_normalize.ts';
 import type { TestAccount } from '../test_app.ts';
 import type { BackendCapabilities } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
@@ -68,12 +103,20 @@ import { SPINE_PARTICIPANT_ROLE, SPINE_SCOPE_KIND } from './spine_surface_consta
 import { create_spine_space_scope } from './test_scope.ts';
 import { has_reason, RATE_LIMIT_CENSUS_SKIPPED_PREFIX } from './rate_limit_census.ts';
 
+/** A principal a world seeder made: its account, its actor and its session. */
+export type IdSeededPrincipal = Pick<TestAccount, 'account' | 'actor' | 'create_session_headers'>;
+
 /** A world an `IdWorldSeeder` built: who owns it, and the handles its params read. */
 export interface IdSeededWorld {
 	/** The principal who owns or belongs to everything the world holds; the runner calls as it. */
-	readonly owner: Pick<TestAccount, 'account' | 'actor' | 'create_session_headers'>;
+	readonly owner: IdSeededPrincipal;
 	/** Free-form handles the params builder reads (row ids, tokens). */
 	readonly rows: Readonly<Record<string, string>>;
+	/**
+	 * The world's other principals by name, for an `IdLevelRaise` whose row
+	 * the owner can't share (a contribution its author owns).
+	 */
+	readonly accounts?: Readonly<Record<string, IdSeededPrincipal>>;
 }
 
 /** What a world seeder gets beside the fixture. */
@@ -100,6 +143,35 @@ export type IdSeederParams = Record<string, unknown>;
 const to_arms = (params: IdSeederParams | ReadonlyArray<IdSeederParams>): Array<IdSeederParams> =>
 	Array.isArray(params) ? [...params] : [params as IdSeederParams];
 
+/** A level the runner gives a caller on a row: what a `view` or an `edit` field asks. */
+export type IdLevel = 'view' | 'edit';
+
+/**
+ * Give `caller` exactly `level` on the row `world`'s value of one field names
+ * (and whatever that row points at which the call reads), through the
+ * backend's public verbs. Called on world B, the caller A's owner; called
+ * again with a higher level, it raises the same grant.
+ *
+ * The runner trusts the raise: it never reads back what was granted, and the
+ * check at the level asks only that the call answer unlike nil, not that it
+ * was admitted. Grants accumulate across a method's fields in path order, so
+ * a raise that also grants another row (`also_view`) can lift a later
+ * field's below call over its level.
+ */
+export type IdLevelRaise = (
+	fixture: TestFixture,
+	context: IdSeedingContext,
+	world: IdSeededWorld,
+	caller: IdSeededPrincipal,
+	level: IdLevel
+) => Promise<void>;
+
+/** A field whose level boundary deviates, and which side: `below` answers unlike nil, `at` like it. */
+export interface IdLevelDeviation {
+	readonly side: 'below' | 'at';
+	readonly reason: string;
+}
+
 /** How to seed a method's worlds and name their rows. */
 export interface IdSeeder {
 	/** Builds one world; a family of methods shares one. */
@@ -125,7 +197,49 @@ export interface IdSeeder {
 	readonly unseeded?: Readonly<Record<string, string>>;
 	/** Why this seeder replaces the spine's at the same key; required at an inherited key, refused elsewhere. */
 	readonly replaces_inherited?: string;
+	/**
+	 * Field path → how to give the caller a level on world B's row there, for
+	 * each masked field whose kind is `view`, `edit` or `manage`: the level
+	 * boundary runs from it (`ID_LEVEL_BOUNDARIES`).
+	 */
+	readonly levels?: Readonly<Record<string, IdLevelRaise>>;
+	/** Field path → why a `view`, `edit` or `manage` field has no `levels` entry. */
+	readonly unleveled?: Readonly<Record<string, string>>;
+	/** Field path → a leveled field's boundary that deviates, with its reason; checked both ways. */
+	readonly level_deviations?: Readonly<Record<string, IdLevelDeviation>>;
 }
+
+/**
+ * The callers either side of a field's level: the one exactly a level below
+ * (a `'stranger'` holding nothing, below `view`) and the one at it (the
+ * `'owner'` on its own row, at `manage`).
+ */
+export interface IdLevelBoundary {
+	readonly below: IdLevel | 'stranger';
+	readonly at: IdLevel | 'owner';
+}
+
+/**
+ * The level boundary of each leveled kind: the caller one level below the
+ * field's kind, and the caller at it. Below `view` is a stranger; at
+ * `manage` is the owner calling on its own row, the control call.
+ */
+export const ID_LEVEL_BOUNDARIES: Readonly<Record<'view' | 'edit' | 'manage', IdLevelBoundary>> = {
+	view: { below: 'stranger', at: 'view' },
+	edit: { below: 'view', at: 'edit' },
+	manage: { below: 'edit', at: 'owner' }
+};
+
+/**
+ * The level boundary of a masked field's effective token, `null` for a kind
+ * with none (`own`, `member`, `self_or_admin`, and `bound` whatever its target).
+ *
+ * @param token - the field's effective token
+ */
+export const to_id_level_boundary = (token: string): IdLevelBoundary | null =>
+	Object.hasOwn(ID_LEVEL_BOUNDARIES, token)
+		? ID_LEVEL_BOUNDARIES[token as keyof typeof ID_LEVEL_BOUNDARIES]
+		: null;
 
 /** The spec fields the runner reads. */
 export type IdSeedingSpec = Pick<RequestResponseActionSpec, 'method' | 'input' | 'auth'>;
@@ -263,6 +377,14 @@ export const check_id_seeding_coverage = (
 		for (const [path, reason] of Object.entries(seeder.unseeded ?? {})) {
 			if (!has_reason(reason)) problems.push(`unseeded without a reason: ${method}.${path}`);
 		}
+		for (const [path, reason] of Object.entries(seeder.unleveled ?? {})) {
+			if (!has_reason(reason)) problems.push(`unleveled without a reason: ${method}.${path}`);
+		}
+		for (const [path, deviation] of Object.entries(seeder.level_deviations ?? {})) {
+			if (!has_reason(deviation.reason)) {
+				problems.push(`level deviation without a reason: ${method}.${path}`);
+			}
+		}
 	}
 
 	// method lines
@@ -297,6 +419,47 @@ export const check_id_seeding_coverage = (
 			if (!masked_paths.has(path)) {
 				problems.push(
 					`stale unseeded entry: ${method}.${path} — ${method} has no masked id field ${path}`
+				);
+			}
+		}
+		const leveled_paths = new Set(
+			masked.filter((f) => to_id_level_boundary(f.token) !== null).map((f) => f.path)
+		);
+		for (const [table, entries] of [
+			['levels', seeder.levels],
+			['unleveled', seeder.unleveled],
+			['level_deviations', seeder.level_deviations]
+		] as const) {
+			for (const path of Object.keys(entries ?? {})) {
+				if (!leveled_paths.has(path)) {
+					problems.push(
+						`stale ${table} entry: ${method}.${path} — ${method} has no masked view, edit or manage field ${path}`
+					);
+				}
+			}
+		}
+		for (const field of masked) {
+			if (!leveled_paths.has(field.path)) continue;
+			const leveled = Object.hasOwn(seeder.levels ?? {}, field.path);
+			const unleveled = Object.hasOwn(seeder.unleveled ?? {}, field.path);
+			if (leveled && unleveled) {
+				problems.push(`levels beside unleveled: ${method}.${field.path}`);
+			} else if (!leveled && !unleveled) {
+				problems.push(
+					`no level boundary: ${method}.${field.path} (${field.token}) — give the seeder's levels entry, or unleveled with its reason`
+				);
+			}
+			if (!leveled && Object.hasOwn(seeder.level_deviations ?? {}, field.path)) {
+				problems.push(
+					`level deviation on an unleveled field: ${method}.${field.path} — only a leveled field's boundary runs`
+				);
+			}
+			if (
+				kind_of(field.token) === 'manage' &&
+				seeder.level_deviations?.[field.path]?.side === 'at'
+			) {
+				problems.push(
+					`level deviation at manage: ${method}.${field.path} — the owner's own control is the call at manage; one answering as nil is a world that plants nothing`
 				);
 			}
 		}
@@ -461,18 +624,135 @@ export const to_nil_id = (detected: IdAccessDetection, value: unknown): unknown 
 
 // -- the runner -------------------------------------------------------------
 
-/** `{status, body}` of an answer — body the `result` or the `error`. */
-interface SeededAnswer {
+/**
+ * One answer as the runner compares it: the status, the body (the `result`
+ * or the `error`), every header but `VOLATILE_HEADER_NAMES` and `set-cookie`
+ * by value, and every `Set-Cookie` line in order. A header that tells a real
+ * row from a missing one is what the mask has to hide too.
+ */
+export interface IdSeededAnswer {
 	readonly status: number;
 	readonly body: unknown;
+	readonly headers: Readonly<Record<string, string>>;
+	readonly set_cookies: ReadonlyArray<string>;
 }
 
-const to_answer = (res: RpcCallResult): SeededAnswer => ({
-	status: res.status,
-	body: res.ok ? res.result : res.error
-});
+/**
+ * The compared form of a raw RPC answer — see `IdSeededAnswer`.
+ *
+ * @param raw - the unparsed answer
+ * @param method - the method called, for a malformed envelope's error
+ */
+export const to_id_seeded_answer = (raw: RpcCallRawResult, method: string): IdSeededAnswer => {
+	const res = parse_rpc_call_result(raw, method);
+	const headers: Record<string, string> = {};
+	for (const name of Object.keys(raw.headers).sort()) {
+		if (name === 'set-cookie' || VOLATILE_HEADER_NAMES.includes(name)) continue;
+		headers[name] = raw.headers[name]!;
+	}
+	return {
+		status: res.status,
+		body: res.ok ? res.result : res.error,
+		headers,
+		set_cookies: [...raw.set_cookies]
+	};
+};
 
-const show = (answer: SeededAnswer): string => JSON.stringify(answer);
+/** What one leveled field's boundary did: whether each side deviated. */
+export interface IdLevelObservation {
+	readonly path: string;
+	/** The caller one level below answered unlike nil. */
+	readonly below_deviates: boolean;
+	/** The caller at the level answered as nil. */
+	readonly at_deviates: boolean;
+}
+
+/**
+ * The level deviations' two-way check: a deviation the seeder doesn't list
+ * fails, and so does a listed one that no longer deviates, deviates on the
+ * other side, or names a field no call reached — unless the seeder's
+ * `unseeded` says why that field went uncalled.
+ *
+ * @param method - the method, for the lines
+ * @param observed - what each leveled field's boundary did
+ * @param declared - the seeder's `level_deviations`
+ * @param unseeded - the seeder's `unseeded`, the fields its params may leave out
+ * @returns one line per offense, `[]` when the two agree
+ */
+export const check_id_level_deviations = (
+	method: string,
+	observed: ReadonlyArray<IdLevelObservation>,
+	declared: Readonly<Record<string, IdLevelDeviation>>,
+	unseeded: Readonly<Record<string, string>> = {}
+): Array<string> => {
+	const problems: Array<string> = [];
+	for (const { path, below_deviates, at_deviates } of observed) {
+		const listed = Object.hasOwn(declared, path) ? declared[path]!.side : null;
+		if (below_deviates && listed !== 'below') {
+			problems.push(
+				`level deviation not listed: ${method}.${path} (below) — the caller one level below answers unlike nil: a mask leak, or a level_deviations entry with its reason`
+			);
+		}
+		if (at_deviates && listed !== 'at') {
+			problems.push(
+				`level deviation not listed: ${method}.${path} (at) — the caller at the level answers as nil: the handler asks more than the field declares, or a level_deviations entry with its reason`
+			);
+		}
+		if (listed !== null && !(listed === 'below' ? below_deviates : at_deviates)) {
+			problems.push(
+				`stale level deviation: ${method}.${path} (${listed}) — it no longer deviates there; drop or move its level_deviations entry`
+			);
+		}
+	}
+	const called = new Set(observed.map((o) => o.path));
+	for (const path of Object.keys(declared)) {
+		if (!called.has(path) && !Object.hasOwn(unseeded, path)) {
+			problems.push(
+				`level deviation never called: ${method}.${path} — no call reached the field, so nothing checked it deviates`
+			);
+		}
+	}
+	return problems;
+};
+
+/** A field's nil answer, and the arm its calls took. */
+export interface IdArmNil {
+	readonly path: string;
+	readonly arm: number;
+	readonly nil: IdSeededAnswer;
+}
+
+/** A leveled field's nil, with what its call at the level answered (`null` before it runs, or at `manage`). */
+export interface IdLeveledNil extends IdArmNil {
+	readonly at: IdSeededAnswer | null;
+}
+
+/**
+ * The nils an arm's control must answer unlike — the fields whose plant no
+ * other call proved: every unleveled field of the arm, and every leveled
+ * one whose call at the level answered as its nil (a listed `at`
+ * deviation, or a failure about to be reported), since that call then
+ * proved nothing. A leveled field whose call at the level answered otherwise
+ * is proved by it; one at `manage` (`at` still `null`) has the control as
+ * that call, which the deviation check compares.
+ *
+ * @param arm - the arm whose control runs
+ * @param unleveled - the unleveled fields' nils, every arm's
+ * @param leveled - the leveled fields' nils and calls at the level, every arm's
+ * @returns the arm's fields and nils, unleveled first, each in path order
+ */
+export const to_control_nils = (
+	arm: number,
+	unleveled: ReadonlyArray<IdArmNil>,
+	leveled: ReadonlyArray<IdLeveledNil>
+): Array<{ path: string; nil: IdSeededAnswer }> => [
+	...unleveled.filter((f) => f.arm === arm).map(({ path, nil }) => ({ path, nil })),
+	...leveled
+		.filter((f) => f.arm === arm && f.at !== null && deep_equal(f.at, f.nil))
+		.map(({ path, nil }) => ({ path, nil }))
+];
+
+const show = (answer: IdSeededAnswer | null): string => JSON.stringify(answer);
 
 /** Refuse a world whose owner holds a global `admin` or `keeper` role, read as the keeper. */
 const assert_owner_not_admin = async (
@@ -507,6 +787,16 @@ const assert_owner_not_admin = async (
 	);
 };
 
+/** A leveled field's calls: the below and nil calls, and the call at its level. */
+interface LeveledCall extends IdLeveledNil {
+	readonly boundary: IdLevelBoundary;
+	/** A's params with the field taken from B's. */
+	readonly params: IdSeederParams;
+	readonly below: IdSeededAnswer;
+	/** The call at the level; the arm's control at `manage`. */
+	at: IdSeededAnswer | null;
+}
+
 /** The describe holding the coverage check and one test per seeded method. */
 export const ID_SEEDING_TITLE = 'id seeding';
 
@@ -538,28 +828,28 @@ export const register_id_seeding_tests = (options: IdSeedingTestOptions): void =
 		});
 		for (const { spec, seeder, masked } of to_id_seeding_plan(specs, options)) {
 			const { method } = spec;
-			const call = (fixture: TestFixture, world: IdSeededWorld, params: unknown) =>
-				rpc_call({
+			const call = (fixture: TestFixture, caller: IdSeededPrincipal, params: unknown) =>
+				rpc_call_raw({
 					app: fixture.fresh_transport(),
 					path: rpc_path,
 					method,
 					params,
-					headers: world.owner.create_session_headers()
-				}).then(to_answer);
+					headers: caller.create_session_headers()
+				}).then((raw) => to_id_seeded_answer(raw, method));
 
 			if (masked.length === 0) {
 				test(`${method}: the owner's control call answers`, async () => {
 					const fixture = await setup_test();
 					const a = await seeder.world(fixture, context);
 					for (const params of to_arms(seeder.params(a))) {
-						const control = await call(fixture, a, params);
+						const control = await call(fixture, a.owner, params);
 						assert.ok(control.status < 500, `${method}: control answered ${show(control)}`);
 					}
 				});
 				continue;
 			}
 
-			test(`${method}: a foreign id answers as nil, the owner's own does not`, async () => {
+			test(`${method}: an id out of the caller's reach answers as nil, one in reach does not`, async () => {
 				const fixture = await setup_test();
 				const a = await seeder.world(fixture, context);
 				const b = await seeder.world(fixture, context);
@@ -573,8 +863,14 @@ export const register_id_seeding_tests = (options: IdSeedingTestOptions): void =
 					arms_b.length,
 					`${method}: the two worlds' params have different arms`
 				);
-				// per arm, the nil answers its control must differ from
-				const nils: Array<Array<{ path: string; answer: SeededAnswer }>> = arms_a.map(() => []);
+				// A's owner calls throughout; a leveled field's level is a grant B's world gives it
+				const raise = async (path: string, level: IdLevel): Promise<void> => {
+					await seeder.levels![path]!(fixture, context, b, a.owner, level);
+				};
+				// the unleveled fields' nils, which the controls must answer unlike
+				const unleveled: Array<IdArmNil> = [];
+				// the leveled fields, in path order
+				const leveled: Array<LeveledCall> = [];
 				for (const field of masked) {
 					const array = field.path.endsWith('[]');
 					const one = (v: unknown): unknown => (array ? (Array.isArray(v) ? v[0] : undefined) : v);
@@ -604,40 +900,106 @@ export const register_id_seeding_tests = (options: IdSeedingTestOptions): void =
 						`${method}.${field.path}: its nil is the owner's own value — give the seeder's nil`
 					);
 					const wrap = (v: unknown): unknown => (array ? [v] : v);
-					const foreign = await call(
+					const boundary = Object.hasOwn(seeder.levels ?? {}, field.path)
+						? to_id_level_boundary(field.token)
+						: null;
+					// one level below B's row: a stranger, or the grant below the field's kind
+					if (boundary !== null && boundary.below !== 'stranger') {
+						await raise(field.path, boundary.below);
+					}
+					const foreign_params = with_id_field(params_a, field.path, wrap(value_b));
+					const foreign = await call(fixture, a.owner, foreign_params);
+					// the nil as the same caller, holding the same grants
+					const nil_answer = await call(
 						fixture,
-						a,
-						with_id_field(params_a, field.path, wrap(value_b))
+						a.owner,
+						with_id_field(params_a, field.path, wrap(nil))
 					);
-					const nil_answer = await call(fixture, a, with_id_field(params_a, field.path, wrap(nil)));
 					assert.ok(
 						nil_answer.status < 500,
 						`${method}.${field.path}: a nil id answered ${show(nil_answer)}`
 					);
-					assert.deepStrictEqual(
-						foreign,
-						nil_answer,
-						`${method}.${field.path} (${field.token}): a foreign id answers differently from nil — ` +
-							`a mask bug or contract drift\n  foreign: ${show(foreign)}\n  nil:     ${show(nil_answer)}`
+					assert.ok(
+						foreign.status < 500,
+						`${method}.${field.path}: a foreign id answered ${show(foreign)}`
 					);
-					nils[arm]!.push({ path: field.path, answer: nil_answer });
+					if (boundary === null) {
+						assert.deepStrictEqual(
+							foreign,
+							nil_answer,
+							`${method}.${field.path} (${field.token}): a foreign id answers differently from nil — ` +
+								`a mask bug or contract drift\n  foreign: ${show(foreign)}\n  nil:     ${show(nil_answer)}`
+						);
+						unleveled.push({ path: field.path, arm, nil: nil_answer });
+					} else {
+						leveled.push({
+							path: field.path,
+							boundary,
+							arm,
+							params: foreign_params,
+							below: foreign,
+							nil: nil_answer,
+							at: null
+						});
+					}
 				}
 				assert.ok(
-					nils.some((arm) => arm.length > 0),
+					unleveled.length > 0 || leveled.length > 0,
 					`${method}: no masked field was named — the params name none of ${masked.map((f) => f.path).join(', ')}`
 				);
+				// the at calls, after every below call, since one may write
+				for (const entry of leveled) {
+					if (entry.boundary.at === 'owner') continue;
+					await raise(entry.path, entry.boundary.at);
+					entry.at = await call(fixture, a.owner, entry.params);
+					assert.ok(
+						entry.at.status < 500,
+						`${method}.${entry.path}: the call at its level answered ${show(entry.at)}`
+					);
+				}
+				// the controls last, as A's owner: one may delete, leave or revoke
 				for (const [i, params] of arms_a.entries()) {
-					const control = await call(fixture, a, params);
+					const control = await call(fixture, a.owner, params);
 					assert.ok(control.status < 500, `${method}: control answered ${show(control)}`);
-					for (const { path, answer } of nils[i]!) {
+					for (const { path, nil } of to_control_nils(i, unleveled, leveled)) {
 						assert.notDeepEqual(
 							control,
-							answer,
+							nil,
 							`${method}.${path}: the owner's own row answers as nil — the world doesn't plant ` +
 								`what the params name\n  control: ${show(control)}`
 						);
 					}
+					// at `manage` the caller at the level is the owner
+					for (const entry of leveled) {
+						if (entry.boundary.at === 'owner' && entry.arm === i) entry.at = control;
+					}
 				}
+				const shown: Array<string> = [];
+				const observed = leveled.map((entry): IdLevelObservation => {
+					const below_deviates = !deep_equal(entry.below, entry.nil);
+					const at_deviates = deep_equal(entry.at, entry.nil);
+					if (
+						below_deviates ||
+						at_deviates ||
+						Object.hasOwn(seeder.level_deviations ?? {}, entry.path)
+					) {
+						shown.push(
+							`${entry.path} (below: ${entry.boundary.below}, at: ${entry.boundary.at})` +
+								`\n    below: ${show(entry.below)}\n    nil:   ${show(entry.nil)}\n    at:    ${show(entry.at)}`
+						);
+					}
+					return { path: entry.path, below_deviates, at_deviates };
+				});
+				const problems = check_id_level_deviations(
+					method,
+					observed,
+					seeder.level_deviations ?? {},
+					seeder.unseeded ?? {}
+				);
+				assert.ok(
+					problems.length === 0,
+					`level boundary failed:\n  ${problems.join('\n  ')}\n  ${shown.join('\n  ')}`
+				);
 			});
 		}
 	});
@@ -823,7 +1185,8 @@ const actor_search_world: IdWorldSeeder = async (fixture, context) => {
  * on review; the author's contribution is admitted by the owner, then edited
  * by the author — staged, the edit needing review — so `rows.proposal_id` is
  * the author's open proposal on it, `rows.cell_id` the contribution and
- * `rows.root_id` the root. `as_author` makes the author the world's owner
+ * `rows.root_id` the root, and `accounts.author` the author, who alone
+ * grants on the contribution. `as_author` makes the author the world's owner
  * (the caller), for `cell_proposal_withdraw`; else the root owner, the
  * proposal's reviewer. Needs a backend mounting the test contribution
  * authorizer (`cell_gated_create`): with none no write is ever staged.
@@ -856,21 +1219,85 @@ const create_proposal_world =
 		});
 		return {
 			owner: as_author ? author : root_owner,
-			rows: { proposal_id: proposal.id, cell_id: cell.id, root_id: root.id }
+			rows: { proposal_id: proposal.id, cell_id: cell.id, root_id: root.id },
+			accounts: { author }
 		};
 	};
+
+const PROPOSAL_LIST_DEVIATION =
+	"the list is the caller's own proposals and those under roots it reviews: a viewer of the cell or root who is neither lists none, as for a nil id";
 
 const CELL_LIST_REF_UNSEEDED =
 	'a fact ref needs a fact the owner holds, put through _testing_put_fact, so only a backend serving facts (fact_serving) seeds one';
 
-const cell = (params: (rows: Readonly<Record<string, string>>) => Record<string, unknown>) =>
-	({ world: cell_world, params: (w: IdSeededWorld) => params(w.rows) }) satisfies IdSeeder;
+/** Options for `cell_grant_level`. */
+export interface CellGrantLevelOptions {
+	/** The `accounts` key of the principal who grants; default the world's owner. */
+	readonly by?: string;
+	/**
+	 * `rows` keys of the cells the call reads beside the field's own, granted
+	 * `viewer` at every level: a relation's far end, which a relation read
+	 * drops when the caller can't view it.
+	 */
+	readonly also_view?: ReadonlyArray<string>;
+}
+
+/**
+ * The `IdLevelRaise` of a field naming a cell: a `cell_grant_create` on the
+ * cell at `rows[row]`, `viewer` for `view` and `editor` for `edit` (an upsert,
+ * so a second call raises the first grant), to the caller's actor, made by the
+ * world's owner or `options.by`.
+ *
+ * @param row - the `rows` key of the cell the field names (or, for a filter, the cell it finds)
+ * @param options - who grants, and the cells read beside it
+ */
+export const cell_grant_level =
+	(row: string, options: CellGrantLevelOptions = {}): IdLevelRaise =>
+	async (fixture, context, world, caller, level) => {
+		const { by, also_view = [] } = options;
+		const granter = by === undefined ? world.owner : world.accounts?.[by];
+		assert.ok(granter, `id seeding: the world has no account ${by} to grant on ${row}`);
+		const grant = async (key: string, cell_level: 'viewer' | 'editor'): Promise<void> => {
+			const cell_id = world.rows[key];
+			assert.ok(cell_id !== undefined, `id seeding: the world has no row ${key} to grant on`);
+			await id_seed_call(fixture, context, granter, 'cell_grant_create', {
+				cell_id,
+				level: cell_level,
+				principal: { kind: 'actor', actor_id: caller.actor.id }
+			});
+		};
+		await grant(row, level === 'view' ? 'viewer' : 'editor');
+		for (const key of also_view) await grant(key, 'viewer');
+	};
+
+/** The cell world's root, the cell most of its fields name. */
+const ROOT = cell_grant_level('root_id');
+/** The cell world's child. */
+const CHILD = cell_grant_level('child_id');
+/** The root, its child viewable too: a relation list off the root drops an edge it can't see the far end of. */
+const ROOT_AND_LINK = cell_grant_level('root_id', { also_view: ['child_id'] });
+/** The child, the root viewable too: the far end of an edge into the child. */
+const CHILD_AND_LINK = cell_grant_level('child_id', { also_view: ['root_id'] });
+/** The proposal world's contribution, which only its author grants on. */
+const CONTRIBUTION = cell_grant_level('cell_id', { by: 'author' });
+
+/** A seeder over `cell_world`, each leveled field's raise in `levels`. */
+const cell = (
+	params: (rows: Readonly<Record<string, string>>) => Record<string, unknown>,
+	levels: Readonly<Record<string, IdLevelRaise>>,
+	extra: Partial<IdSeeder> = {}
+): IdSeeder => ({ world: cell_world, params: (w) => params(w.rows), levels, ...extra });
 
 /**
  * The spine's seeders, inherited by every `describe_spine_cross_suites` call:
  * sessions, tokens, the account, offers, cells, cell relations and grants,
  * and `actor_search`, each over a world of fresh accounts built through the
  * standard verbs. A backend replaces one only with `replaces_inherited`.
+ *
+ * Every cell field is leveled through `cell_grant_level`: B's owner (or, on a
+ * contribution, its author) grants A's owner on the cell the field names, or
+ * for a filter the cell it finds, plus a `viewer` grant on what a relation
+ * read off it needs to see.
  *
  * The `actor_search` world grants `SPINE_PARTICIPANT_ROLE` in a `space` scope,
  * so a backend mounting `actor_search` without that role replaces or skips it.
@@ -906,16 +1333,18 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 		admin_owner:
 			"the default offer predicate admits only a global admin as grantor; retract is keyed to the grantor's actor alone, with no admin reach"
 	},
-	cell_create: cell((r) => ({
-		data: { seeded: 'created' },
-		kind: SEEDED_CHILD_KIND,
-		parent_id: r.root_id
-	})),
-	cell_get: cell((r) => ({ id: r.root_id })),
-	cell_update: cell((r) => ({ cell_id: r.root_id, data: { seeded: 'updated' } })),
-	cell_delete: cell((r) => ({ cell_id: r.root_id })),
+	cell_create: cell(
+		(r) => ({ data: { seeded: 'created' }, kind: SEEDED_CHILD_KIND, parent_id: r.root_id }),
+		{ parent_id: ROOT }
+	),
+	cell_get: cell((r) => ({ id: r.root_id }), { id: ROOT }),
+	cell_update: cell((r) => ({ cell_id: r.root_id, data: { seeded: 'updated' } }), {
+		cell_id: ROOT
+	}),
+	cell_delete: cell((r) => ({ cell_id: r.root_id }), { cell_id: ROOT }),
 	// one filter per arm: `cell_list` ANDs its filters, so a foreign id beside
-	// the owner's others would answer empty whatever the mask did
+	// the owner's others would answer empty whatever the mask did; a filter's
+	// level is a grant on the cell it finds (`root_id` finds the child, not the root)
 	cell_list: {
 		world: cell_world,
 		params: (w) => [
@@ -924,46 +1353,92 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 			{ root_id: w.rows.child_root_id },
 			...(w.rows.fact_ref === undefined ? [] : [{ ref: w.rows.fact_ref }])
 		],
-		unseeded: { ref: CELL_LIST_REF_UNSEEDED }
+		unseeded: { ref: CELL_LIST_REF_UNSEEDED },
+		levels: { 'ids[]': CHILD, created_by: ROOT, root_id: CHILD, ref: CHILD }
 	},
-	cell_clone: cell((r) => ({ source_id: r.root_id })),
-	cell_review: cell((r) => ({ cell_id: r.child_id, verdict: 'reject', expected_revision: 0 })),
-	cell_review_list: cell((r) => ({ cell_id: r.child_id })),
+	cell_clone: cell((r) => ({ source_id: r.root_id }), { source_id: ROOT }),
+	cell_review: cell((r) => ({ cell_id: r.child_id, verdict: 'reject', expected_revision: 0 }), {
+		cell_id: CHILD
+	}),
+	cell_review_list: cell((r) => ({ cell_id: r.child_id }), { cell_id: CHILD }),
 	// one filter per arm, as `cell_list`: a foreign id beside the owner's other
 	// filter would answer empty whatever the mask did
 	cell_proposal_list: {
 		world: create_proposal_world(false),
-		params: (w) => [{ cell_id: w.rows.cell_id }, { root_id: w.rows.root_id }]
+		params: (w) => [{ cell_id: w.rows.cell_id }, { root_id: w.rows.root_id }],
+		// the root is public, so the stranger below already views it: only the
+		// side at the level bites on `root_id`
+		levels: { cell_id: CONTRIBUTION, root_id: cell_grant_level('root_id') },
+		level_deviations: {
+			cell_id: { side: 'at', reason: PROPOSAL_LIST_DEVIATION },
+			root_id: { side: 'at', reason: PROPOSAL_LIST_DEVIATION }
+		}
 	},
 	cell_proposal_review: {
 		world: create_proposal_world(false),
-		params: (w) => ({ proposal_id: w.rows.proposal_id, verdict: 'reject', expected_revision: 0 })
+		params: (w) => ({ proposal_id: w.rows.proposal_id, verdict: 'reject', expected_revision: 0 }),
+		levels: { proposal_id: CONTRIBUTION },
+		level_deviations: {
+			proposal_id: {
+				side: 'at',
+				reason:
+					"a proposal is seen by its author and its root's reviewers alone: a viewer of its cell who is neither gets the 404 mask, as for a nil id"
+			}
+		}
 	},
 	cell_proposal_withdraw: {
 		world: create_proposal_world(true),
 		params: (w) => ({ proposal_id: w.rows.proposal_id })
 	},
-	cell_policy_set: cell((r) => ({ cell_id: r.root_id, policy: null })),
-	cell_grant_create: cell((r) => ({
-		cell_id: r.root_id,
-		level: 'editor',
-		principal: { kind: 'actor', actor_id: r.grantee_actor_id }
-	})),
-	cell_grant_revoke: cell((r) => ({ grant_id: r.grant_id })),
-	cell_grant_list: cell((r) => ({ cell_id: r.root_id })),
-	cell_audit_list: cell((r) => ({ cell_id: r.root_id })),
-	cell_field_set: cell((r) => ({ source_id: r.root_id, name: 'other', target_id: r.child_id })),
-	cell_field_delete: cell((r) => ({ source_id: r.root_id, name: 'link' })),
+	cell_policy_set: cell(
+		(r) => ({ cell_id: r.root_id, policy: null }),
+		{ cell_id: ROOT },
+		{
+			level_deviations: {
+				cell_id: {
+					side: 'below',
+					reason:
+						'the policy write masks at view, not manage: an editor is told 403 cell_policy_manage_only where the other manage verbs answer the 404 mask'
+				}
+			}
+		}
+	),
+	cell_grant_create: cell(
+		(r) => ({
+			cell_id: r.root_id,
+			level: 'editor',
+			principal: { kind: 'actor', actor_id: r.grantee_actor_id }
+		}),
+		{ cell_id: ROOT }
+	),
+	// the grant is on the root
+	cell_grant_revoke: cell((r) => ({ grant_id: r.grant_id }), { grant_id: ROOT }),
+	cell_grant_list: cell((r) => ({ cell_id: r.root_id }), { cell_id: ROOT }),
+	cell_audit_list: cell((r) => ({ cell_id: r.root_id }), { cell_id: ROOT }),
+	cell_field_set: cell((r) => ({ source_id: r.root_id, name: 'other', target_id: r.child_id }), {
+		source_id: ROOT,
+		target_id: CHILD
+	}),
+	cell_field_delete: cell((r) => ({ source_id: r.root_id, name: 'link' }), { source_id: ROOT }),
 	cell_field_list: {
 		world: cell_world,
-		params: (w) => [{ source_id: w.rows.root_id }, { target_id: w.rows.child_id }]
+		params: (w) => [{ source_id: w.rows.root_id }, { target_id: w.rows.child_id }],
+		levels: { source_id: ROOT_AND_LINK, target_id: CHILD_AND_LINK }
 	},
-	cell_item_insert: cell((r) => ({ parent_id: r.root_id, child_id: r.child_id, position: 'a1' })),
-	cell_item_move: cell((r) => ({ parent_id: r.root_id, position: 'a0', new_position: 'a2' })),
-	cell_item_delete: cell((r) => ({ parent_id: r.root_id, position: 'a0' })),
+	cell_item_insert: cell((r) => ({ parent_id: r.root_id, child_id: r.child_id, position: 'a1' }), {
+		parent_id: ROOT,
+		child_id: CHILD
+	}),
+	// an edit of the parent alone: the child its slot holds stays hidden, so a
+	// verb asking more of it than the slot's occupancy fails at the level
+	cell_item_move: cell((r) => ({ parent_id: r.root_id, position: 'a0', new_position: 'a2' }), {
+		parent_id: ROOT
+	}),
+	cell_item_delete: cell((r) => ({ parent_id: r.root_id, position: 'a0' }), { parent_id: ROOT }),
 	cell_item_list: {
 		world: cell_world,
-		params: (w) => [{ parent_id: w.rows.root_id }, { child_id: w.rows.child_id }]
+		params: (w) => [{ parent_id: w.rows.root_id }, { child_id: w.rows.child_id }],
+		levels: { parent_id: ROOT_AND_LINK, child_id: CHILD_AND_LINK }
 	},
 	actor_search: {
 		world: actor_search_world,

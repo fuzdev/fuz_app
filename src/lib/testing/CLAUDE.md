@@ -1539,23 +1539,43 @@ here never reaches it.
   which answers the result or fails naming the method), then
   as world A's owner sends each masked field foreign (B's value, `[b]` for
   an array path) and nil (`to_nil_id` by detected format, or the seeder's
-  `nil`), asserting `{status, body}` equal and below 500, then A's params
-  unchanged once per arm (`params` may return one params per arm, for an
-  input taking exactly one of its masked fields), asserting each differs
-  from every nil of its arm. The owner may hold no global `admin` or
-  `keeper` (read over `admin_account_list`) unless `admin_owner` says why;
-  `unseeded` names a masked field the params may leave out, with its reason
-  (one they do name is tested all the same); an
-  own seeder at an inherited key needs `replaces_inherited`. A seeder on a
-  method with no masked field runs its control call alone. `SPINE_ID_SEEDERS`
-  covers the spine's masked RPC methods (sessions, tokens, the account,
-  offers, cells and their relations and grants, `actor_search`); its
-  `actor_search` world grants the spine's participant role, so a backend
+  `nil`), as the same caller holding the same grants, asserting the two
+  answers equal and below 500 — status, body, every header by value but the
+  differential's `VOLATILE_HEADER_NAMES`, and every `Set-Cookie` line
+  (`IdSeededAnswer`, `to_id_seeded_answer`). A `view`, `edit` or `manage` field
+  is held at its level boundary (`ID_LEVEL_BOUNDARIES`): its seeder's `levels`
+  entry (an `IdLevelRaise`; for a cell, `cell_grant_level`, a
+  `cell_grant_create` by B's owner or a named `IdSeededWorld.accounts` entry)
+  gives A's owner exactly one level below on B's row before the foreign call — a
+  stranger below `view`, `view` below `edit`, `edit` below `manage` — and, after
+  every foreign and nil call, the level itself before one more call, which must
+  answer unlike that nil (at `manage` the owner's control on its own row is that
+  call). Every such field has a `levels` entry or an `unleveled` reason, and a
+  boundary that deviates is listed in `level_deviations` with its side (`below`
+  answering unlike nil, `at` answering as nil) and reason, checked both ways
+  (`check_id_level_deviations`: an unlisted deviation, a listed one that stops,
+  and a listed one no call reached all fail); an `at` deviation at `manage` is
+  refused, since a control answering as nil is a world that plants nothing. Then
+  A's params unchanged once per arm (`params` may return one params per arm, for
+  an input taking exactly one of its masked fields), asserting each differs from
+  every nil of its arm no call at the level proved (`to_control_nils`: an
+  unleveled field's, and a leveled one's whose call at the level answered as
+  it). The owner may hold no global `admin` or `keeper` (read over
+  `admin_account_list`) unless `admin_owner` says why; `unseeded` names a masked
+  field the params may leave out, with its reason (one they do name is tested
+  all the same); an own seeder at an inherited key needs `replaces_inherited`. A
+  seeder on a method with no masked field runs its control call alone.
+  `SPINE_ID_SEEDERS` covers the spine's masked RPC methods (sessions, tokens,
+  the account, offers, cells and their relations and grants, `actor_search`);
+  its `actor_search` world grants the spine's participant role, so a backend
   mounting `actor_search` without it replaces or skips that seeder, and a
-  replacement's world names its scope at `rows.scope_id`, where the reach
-  suite then takes its scopes from (the fixed ids otherwise). A filter-style
-  input whose masked fields jointly narrow a result puts each in its own arm
-  (`cell_list`), or a foreign id answers empty whatever the mask does.
+  replacement's world names its scope at `rows.scope_id`, where the reach suite
+  then takes its scopes from (the fixed ids otherwise). A filter-style input
+  whose masked fields jointly narrow a result puts each in its own arm
+  (`cell_list`), or a foreign id answers empty whatever the mask does; its level
+  is a grant on the row the filter finds. The spine's `level_deviations` are
+  `cell_policy_set` (below), `cell_proposal_review` and `cell_proposal_list`'s
+  two filters (at), each reason on its entry.
 - **`overrides`** — `SuiteOverrides`: per suite a `Partial` of its options, or a function of the derived options returning one (`SuiteOverride`), shallow-merged over the derived ones — a role list, an `xfail`, `ws: undefined` to drop optional socket cases. Every option a suite requires must survive the merge non-empty, or the call throws naming suite and key. The unexcludable suites take only what `check_unexcludable_override` allows, so an option added later is refused until classified.
 - **Inputs the handle doesn't carry.** The declared surface is a required
   option. Paths and roles that name the reference spines' mounts (the

@@ -758,7 +758,9 @@ export interface SpineCrossSuitesOptions {
 	 * its mounted RPC surface with a masked id field the spine's seeders
 	 * (`SPINE_ID_SEEDERS`, inherited) don't cover; `{}` when it adds none. A
 	 * seeder at an inherited key replaces the spine's only with
-	 * `replaces_inherited` saying why (`id_seeding.ts`).
+	 * `replaces_inherited` saying why, and holds each `view`, `edit` or
+	 * `manage` field at its level boundary (`levels`) or says why not
+	 * (`unleveled`) (`id_seeding.ts`).
 	 */
 	readonly id_seeders: Readonly<Record<string, IdSeeder>>;
 	/**

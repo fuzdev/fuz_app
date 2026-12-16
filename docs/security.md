@@ -1745,16 +1745,44 @@ options) checks the handler keeps each masked declaration (`view`, `edit`,
 `manage`, `member`, `own`, `self_or_admin`, and `bound` to one of those). Per
 method it seeds two worlds through the public verbs and, as the first world's
 owner, sends each masked field once naming the second world's row and once
-naming the nil id: the two `{status, body}` answers must match exactly,
-headers aside. A last call naming the owner's own rows must answer
-otherwise, which proves the worlds planted what the params name. A world's
-owner holds no global admin or keeper role unless the seeder says why. Every
-masked method of the mounted RPC surface has a seeder (the spine's are
-inherited) or a skip with its reason. `admin`, `target`, `public` and
-`possession` fields stay declared, not tested; WS-only verbs are not on the
-RPC surface it runs over. A name alone doesn't make a field an id
-(`path`, `slug`, forge's `ref`), and ids inside free-form `data` are covered
-by neither.
+naming the nil id: the two answers must match exactly — status, body, every
+response header but the framing ones (`connection`, `content-length`, `date`,
+`keep-alive`, `transfer-encoding`), and every `Set-Cookie` line — so a header
+can't tell a real row from a missing one either.
+
+A `view`, `edit` or `manage` field is held at its **level boundary**: the
+second world grants the caller through the public verbs (a cell's through
+`cell_grant_create`) exactly one level below the field's kind on the row it
+names — nothing below `view`, a `viewer` grant below `edit`, an `editor`
+grant below `manage` — and that call must answer as the nil id, sent by the
+same caller holding the same grants. Then, after every such call, since it
+may write, the caller at the level — a `viewer` grant for `view`, an
+`editor` grant for `edit`, the owner on its own row for `manage` — must
+answer otherwise. So a verb that lets a viewer edit, or an editor manage,
+fails here even though a stranger is refused. The levels are actor grants on
+the row the field names; what a role grant, the steward arm (a root's
+moderator on a pending contribution), a grantee revoking its own grant, or a
+visibility write admits is not this check's. A field that deviates is listed
+on its seeder with the side and the reason, and the list is checked both
+ways: an unlisted deviation fails, and so does a listed one that stops
+deviating or that no call reached. The spine's are `cell_policy_set` (an
+editor is told 403 `cell_policy_manage_only` where the other manage verbs
+answer the 404 mask), `cell_proposal_review` (a proposal is its author's and
+its root's reviewers' alone, so a viewer of its cell gets the 404 mask) and
+`cell_proposal_list`'s `cell_id` and `root_id` (it lists the caller's own
+proposals and those under roots it reviews, so a viewer lists none).
+
+A last call naming the owner's own rows must answer otherwise for each field
+no call at its level proved — an unleveled field, or one whose call at the
+level answered as its nil — which shows the worlds planted what the params
+name. A world's owner holds no global admin or keeper role unless the seeder
+says why. Every masked method of the mounted RPC surface has a seeder (the
+spine's are inherited) or a skip with its reason, and every `view`, `edit` or
+`manage` field a seeder covers has a way to grant its levels or a reason it
+has none. `admin`, `target`, `public` and `possession` fields stay declared,
+not tested; WS-only verbs are not on the RPC surface it runs over. A name
+alone doesn't make a field an id (`path`, `slug`, forge's `ref`), and ids
+inside free-form `data` are covered by neither.
 
 **Slot verbs answer by slot, not by child.** An editor of a parent owns its
 item and field lists, not the children they name. `cell_item_move` reaches

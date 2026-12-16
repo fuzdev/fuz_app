@@ -1,7 +1,8 @@
 /**
  * The seeded-foreign runner's pure half (`id_seeding.ts`): which fields are
- * masked, the coverage lines, the params paths and nils, and the spine's own
- * seeders held to the spine's RPC registries. The calls themselves run
+ * masked, the coverage lines, the level boundaries and the two-way check of
+ * their deviations, the compared answer, the params paths and nils, and the
+ * spine's own seeders held to the spine's RPC registries. The calls themselves run
  * cross-process under `describe_spine_cross_suites`.
  *
  * @module
@@ -14,7 +15,12 @@ import { array, object, string, type AnySchema } from '@fuzdev/fuz_schema/schema
 import type { IdAccess } from '#lib/id_access.ts';
 import { ActingActor, Uuid } from '#lib/primitive_schemas.ts';
 import {
+	check_id_level_deviations,
 	check_id_seeding_coverage,
+	ID_LEVEL_BOUNDARIES,
+	to_id_level_boundary,
+	to_control_nils,
+	to_id_seeded_answer,
 	find_masked_id_fields,
 	get_id_field,
 	NIL_UUID,
@@ -154,10 +160,37 @@ describe('the spine', () => {
 			if (s.admin_owner !== undefined) assert.ok(s.admin_owner.trim(), method);
 		}
 	});
+
+	test('every view, edit and manage field it seeds is leveled, none unleveled', () => {
+		for (const { spec: s, seeder: sd, masked } of to_id_seeding_plan(spine_rpc_specs, {
+			seeders: {},
+			skips: {},
+			overrides: DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES
+		})) {
+			assert.strictEqual(sd.unleveled, undefined, s.method);
+			for (const field of masked) {
+				if (to_id_level_boundary(field.token) === null) continue;
+				assert.ok(Object.hasOwn(sd.levels ?? {}, field.path), `${s.method}.${field.path}`);
+			}
+		}
+	});
+
+	test('its level deviations are the known ones', () => {
+		const deviations = Object.entries(SPINE_ID_SEEDERS).flatMap(([method, s]) =>
+			Object.entries(s.level_deviations ?? {}).map(([path, d]) => `${method}.${path} ${d.side}`)
+		);
+		assert.deepStrictEqual(deviations.sort(), [
+			'cell_policy_set.cell_id below',
+			'cell_proposal_list.cell_id at',
+			'cell_proposal_list.root_id at',
+			'cell_proposal_review.proposal_id at'
+		]);
+	});
 });
 
 describe('coverage lines', () => {
-	const masked = spec('masked', { cell_id: declare({ kind: 'view' }) });
+	// a kind with no level boundary, so its lines are the coverage check's alone
+	const masked = spec('masked', { cell_id: declare({ kind: 'own', grain: 'actor' }) });
 	const plain = spec('plain', { who: declare({ kind: 'target' }) });
 
 	test('a masked method needs a seeder or a skip', () => {
@@ -266,6 +299,89 @@ describe('coverage lines', () => {
 		);
 	});
 
+	test('a view, edit or manage field needs a level boundary, or a reason it has none', () => {
+		const leveled = spec('leveled', {
+			a: declare({ kind: 'view' }),
+			b: declare({ kind: 'edit' }),
+			c: declare({ kind: 'manage' }),
+			d: declare({ kind: 'own', grain: 'actor' })
+		});
+		const raise = () => Promise.resolve();
+		assert.deepStrictEqual(coverage([leveled], { seeders: { leveled: seeder() } }), [
+			"no level boundary: leveled.a (view) — give the seeder's levels entry, or unleveled with its reason",
+			"no level boundary: leveled.b (edit) — give the seeder's levels entry, or unleveled with its reason",
+			"no level boundary: leveled.c (manage) — give the seeder's levels entry, or unleveled with its reason"
+		]);
+		assert.deepStrictEqual(
+			coverage([leveled], {
+				seeders: {
+					leveled: seeder({ levels: { a: raise, b: raise }, unleveled: { c: 'no edit level' } })
+				}
+			}),
+			[]
+		);
+		// an inherited seeder is held the same
+		assert.strictEqual(coverage([leveled], { inherited_seeders: { leveled: seeder() } }).length, 3);
+	});
+
+	test('level table lines', () => {
+		const leveled = spec('leveled', {
+			a: declare({ kind: 'view' }),
+			d: declare({ kind: 'own', grain: 'actor' })
+		});
+		const raise = () => Promise.resolve();
+		assert.deepStrictEqual(
+			coverage([leveled], {
+				seeders: {
+					leveled: seeder({
+						levels: { a: raise, d: raise },
+						unleveled: { a: ' ' },
+						level_deviations: { a: { side: 'at', reason: '' }, x: { side: 'below', reason: 'r' } }
+					})
+				}
+			}),
+			[
+				'unleveled without a reason: leveled.a',
+				'level deviation without a reason: leveled.a',
+				'stale levels entry: leveled.d — leveled has no masked view, edit or manage field d',
+				'stale level_deviations entry: leveled.x — leveled has no masked view, edit or manage field x',
+				'levels beside unleveled: leveled.a'
+			]
+		);
+		assert.deepStrictEqual(
+			coverage([leveled], {
+				seeders: {
+					leveled: seeder({
+						unleveled: { a: 'why' },
+						level_deviations: { a: { side: 'at', reason: 'r' } }
+					})
+				}
+			}),
+			["level deviation on an unleveled field: leveled.a — only a leveled field's boundary runs"]
+		);
+	});
+
+	test('an at deviation is refused at manage, where the call at the level is the control', () => {
+		const managed = spec('managed', {
+			a: declare({ kind: 'manage' }),
+			b: declare({ kind: 'view' })
+		});
+		const raise = () => Promise.resolve();
+		const with_side = (side: 'below' | 'at') =>
+			coverage([managed], {
+				seeders: {
+					managed: seeder({
+						levels: { a: raise, b: raise },
+						level_deviations: { a: { side, reason: 'r' }, b: { side: 'at', reason: 'r' } }
+					})
+				}
+			});
+		assert.deepStrictEqual(with_side('at'), [
+			"level deviation at manage: managed.a — the owner's own control is the call at manage; one answering as nil is a world that plants nothing"
+		]);
+		assert.deepStrictEqual(with_side('below'), []);
+	});
+
 	test('a protocol or testing method is out of scope', () => {
 		assert.deepStrictEqual(coverage([spec('_testing_x', { id: declare({ kind: 'view' }) })]), []);
 	});
@@ -312,5 +428,206 @@ describe('to_nil_id', () => {
 		assert.strictEqual(to_nil_id('hash', `blake3:${hash}`), `blake3:${'0'.repeat(64)}`);
 		assert.strictEqual(to_nil_id('token', 'tok_abcDEF123_-x'), 'tok_000000000000');
 		assert.strictEqual(to_nil_id('name', 'room'), undefined);
+	});
+});
+
+describe('level boundaries', () => {
+	test('one level below and at each leveled kind', () => {
+		assert.deepStrictEqual(to_id_level_boundary('view'), { below: 'stranger', at: 'view' });
+		assert.deepStrictEqual(to_id_level_boundary('edit'), { below: 'view', at: 'edit' });
+		assert.deepStrictEqual(to_id_level_boundary('manage'), { below: 'edit', at: 'owner' });
+		assert.deepStrictEqual(Object.keys(ID_LEVEL_BOUNDARIES), ['view', 'edit', 'manage']);
+	});
+
+	test('the other masked kinds have none, bound included', () => {
+		for (const token of ['own:actor', 'member', 'self_or_admin', 'bound:cell_id', 'target']) {
+			assert.strictEqual(to_id_level_boundary(token), null, token);
+		}
+	});
+});
+
+describe('check_id_level_deviations', () => {
+	const below = { side: 'below', reason: 'r' } as const;
+	const at = { side: 'at', reason: 'r' } as const;
+
+	test('no deviation and none listed passes', () => {
+		assert.deepStrictEqual(
+			check_id_level_deviations(
+				'm',
+				[{ path: 'a', below_deviates: false, at_deviates: false }],
+				{}
+			),
+			[]
+		);
+	});
+
+	test('a listed deviation that holds passes', () => {
+		assert.deepStrictEqual(
+			check_id_level_deviations(
+				'm',
+				[
+					{ path: 'a', below_deviates: true, at_deviates: false },
+					{ path: 'b', below_deviates: false, at_deviates: true }
+				],
+				{ a: below, b: at }
+			),
+			[]
+		);
+	});
+
+	test('an unlisted deviation fails, either side', () => {
+		const lines = check_id_level_deviations(
+			'm',
+			[{ path: 'a', below_deviates: true, at_deviates: true }],
+			{}
+		);
+		assert.strictEqual(lines.length, 2);
+		assert.ok(lines[0]!.startsWith('level deviation not listed: m.a (below)'), lines[0]);
+		assert.ok(lines[1]!.startsWith('level deviation not listed: m.a (at)'), lines[1]);
+	});
+
+	test('a listed deviation that stopped deviating fails as stale', () => {
+		assert.deepStrictEqual(
+			check_id_level_deviations('m', [{ path: 'a', below_deviates: false, at_deviates: false }], {
+				a: below
+			}),
+			[
+				'stale level deviation: m.a (below) — it no longer deviates there; drop or move its level_deviations entry'
+			]
+		);
+	});
+
+	test('a listed deviation on a field no call reached fails, unless unseeded', () => {
+		assert.deepStrictEqual(check_id_level_deviations('m', [], { a: below }), [
+			'level deviation never called: m.a — no call reached the field, so nothing checked it deviates'
+		]);
+		assert.deepStrictEqual(check_id_level_deviations('m', [], { a: below }, { a: 'why' }), []);
+	});
+
+	test('a deviation on the other side than listed fails both ways', () => {
+		const lines = check_id_level_deviations(
+			'm',
+			[{ path: 'a', below_deviates: false, at_deviates: true }],
+			{
+				a: below
+			}
+		);
+		assert.strictEqual(lines.length, 2);
+		assert.ok(lines[0]!.startsWith('level deviation not listed: m.a (at)'), lines[0]);
+		assert.ok(lines[1]!.startsWith('stale level deviation: m.a (below)'), lines[1]);
+	});
+});
+
+describe('to_id_seeded_answer', () => {
+	const raw = (headers: Record<string, string>, set_cookies: Array<string> = []) => ({
+		status: 404,
+		headers,
+		set_cookies,
+		body: {
+			jsonrpc: '2.0',
+			id: 'test',
+			error: { code: -32003, message: 'm', data: { reason: 'r' } }
+		}
+	});
+
+	test('the body is the error or the result, and headers compare by value', () => {
+		const answer = to_id_seeded_answer(
+			raw({ 'content-type': 'application/json', 'x-a': '1' }),
+			'm'
+		);
+		assert.deepStrictEqual(answer, {
+			status: 404,
+			body: { code: -32003, message: 'm', data: { reason: 'r' } },
+			headers: { 'content-type': 'application/json', 'x-a': '1' },
+			set_cookies: []
+		});
+		assert.notDeepEqual(
+			to_id_seeded_answer(raw({ 'content-type': 'application/json', 'x-a': '2' }), 'm'),
+			answer
+		);
+		const ok = to_id_seeded_answer(
+			{
+				status: 200,
+				headers: {},
+				set_cookies: [],
+				body: { jsonrpc: '2.0', id: 'test', result: { x: 1 } }
+			},
+			'm'
+		);
+		assert.deepStrictEqual(ok.body, { x: 1 });
+	});
+
+	test('the volatile headers are left out, and every Set-Cookie line kept', () => {
+		const answer = to_id_seeded_answer(
+			raw(
+				{
+					connection: 'keep-alive',
+					'content-length': '90',
+					date: 'Wed, 16 Dec 2026 00:00:00 GMT',
+					'keep-alive': 'timeout=5',
+					'transfer-encoding': 'chunked',
+					'set-cookie': 'b=2',
+					'content-type': 'application/json'
+				},
+				['a=1', 'b=2']
+			),
+			'm'
+		);
+		assert.deepStrictEqual(answer.headers, { 'content-type': 'application/json' });
+		assert.deepStrictEqual(answer.set_cookies, ['a=1', 'b=2']);
+	});
+});
+
+describe('to_control_nils', () => {
+	const answer = (status: number, reason: string) => ({
+		status,
+		body: { data: { reason } },
+		headers: {},
+		set_cookies: []
+	});
+	const nil = answer(404, 'not_found');
+	const admitted = answer(200, 'ok');
+
+	test("an arm's unleveled nils, and no other arm's", () => {
+		assert.deepStrictEqual(
+			to_control_nils(
+				0,
+				[
+					{ path: 'a', arm: 0, nil },
+					{ path: 'b', arm: 1, nil }
+				],
+				[]
+			),
+			[{ path: 'a', nil }]
+		);
+	});
+
+	test('a leveled nil the call at the level answered unlike is proved, and left out', () => {
+		assert.deepStrictEqual(to_control_nils(0, [], [{ path: 'v', arm: 0, nil, at: admitted }]), []);
+	});
+
+	test("a leveled nil the call at the level answered as is the control's to prove", () => {
+		assert.deepStrictEqual(
+			to_control_nils(0, [], [{ path: 'v', arm: 0, nil, at: answer(404, 'not_found') }]),
+			[{ path: 'v', nil }]
+		);
+	});
+
+	test('a manage field, its call at the level the control itself, is left to the deviation check', () => {
+		assert.deepStrictEqual(to_control_nils(0, [], [{ path: 'm', arm: 0, nil, at: null }]), []);
+	});
+
+	test('unleveled first, then leveled, each in the order given', () => {
+		assert.deepStrictEqual(
+			to_control_nils(
+				0,
+				[{ path: 'u', arm: 0, nil }],
+				[
+					{ path: 'x', arm: 0, nil, at: nil },
+					{ path: 'y', arm: 1, nil, at: nil }
+				]
+			).map((n) => n.path),
+			['u', 'x']
+		);
 	});
 });
