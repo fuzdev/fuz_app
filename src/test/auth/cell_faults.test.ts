@@ -2,6 +2,7 @@
  * Holds the cell fault list (`cell_faults.ts`) to today's source, so an edit
  * to a shipped form can't leave a fault planting nothing: every `find`
  * occurs exactly once in its file, as the fault's earlier edits left it.
+ * Each check reports every problem it finds at once.
  * Running the faults is `cell_faults_run.ts`, on demand.
  *
  * @module
@@ -19,77 +20,127 @@ const read_lib_file = (file: string): string => readFileSync(new URL(file, LIB_D
 
 const count_occurrences = (text: string, find: string): number => text.split(find).length - 1;
 
+/** Fails once with every problem found, so one run shows them all. */
+const assert_none = (problems: ReadonlyArray<string>, heading: string, hint?: string): void => {
+	if (problems.length === 0) return;
+	const lines = [`${heading} (${problems.length}):`, ...problems.map((p) => `  ${p}`)];
+	if (hint) lines.push(hint);
+	assert.fail(lines.join('\n'));
+};
+
+/** The find's first line the text no longer holds, else its first line: the line that moved. */
+const first_line = (text: string, source?: string): string => {
+	const lines = text.split('\n');
+	return JSON.stringify(
+		(source === undefined ? undefined : lines.find((l) => l !== '' && !source.includes(l))) ??
+			lines[0]
+	);
+};
+
 describe('the cell fault list', () => {
 	test('names are unique', () => {
 		const seen: Set<string> = new Set();
+		const problems: Array<string> = [];
 		for (const fault of CELL_FAULTS) {
-			assert.ok(!seen.has(fault.name), `duplicate fault name ${fault.name}`);
+			if (seen.has(fault.name)) problems.push(`duplicate fault name ${fault.name}`);
 			seen.add(fault.name);
 		}
+		assert_none(problems, 'duplicate fault names');
 	});
 
 	test('every fault has an edit, and every edit changes its text', () => {
+		const problems: Array<string> = [];
 		for (const fault of CELL_FAULTS) {
-			assert.ok(fault.edits.length > 0, `${fault.name} has no edits`);
+			if (fault.edits.length === 0) problems.push(`${fault.name}: no edits`);
 			for (const edit of fault.edits) {
-				assert.ok(edit.find.length > 0, `${fault.name}: an empty find`);
-				assert.notStrictEqual(edit.replace, edit.find, `${fault.name}: replace equals find`);
+				if (edit.find.length === 0) problems.push(`${fault.name}: an empty find`);
+				if (edit.replace === edit.find) problems.push(`${fault.name}: replace equals find`);
 			}
 		}
+		assert_none(problems, 'faults whose edits change nothing');
 	});
 
 	test('every find occurs exactly once, applied in order', () => {
+		const problems: Array<string> = [];
 		for (const fault of CELL_FAULTS) {
 			const texts: Map<string, string> = new Map();
+			// a later edit to a file whose find failed would read text it didn't leave
+			const broken: Set<string> = new Set();
 			for (const edit of fault.edits) {
+				if (broken.has(edit.file)) continue;
 				const text = texts.get(edit.file) ?? read_lib_file(edit.file);
 				const count = count_occurrences(text, edit.find);
-				assert.strictEqual(
-					count,
-					1,
-					`${fault.name}: its find occurs ${count} times in ${edit.file}:\n${edit.find}`
-				);
+				if (count !== 1) {
+					const state = count === 0 ? 'gone' : 'ambiguous';
+					problems.push(
+						`${fault.name}: ${edit.file}, found ${count} times (${state}): ${first_line(edit.find, text)}`
+					);
+					broken.add(edit.file);
+					continue;
+				}
 				texts.set(
 					edit.file,
 					text.replace(edit.find, () => edit.replace)
 				);
 			}
 		}
+		assert_none(
+			problems,
+			'stale finds in the cell fault list',
+			"Update each edit in src/test/auth/cell_faults.ts to today's source, then check the " +
+				'faults still plant: npm run test:faults -- <names>'
+		);
 	});
 
 	test('every named killer is a test file', () => {
+		const problems: Array<string> = [];
 		for (const fault of CELL_FAULTS) {
 			for (const file of fault.killed_by ?? []) {
-				assert.ok(file.endsWith('.test.ts'), `${fault.name}: ${file} is not a test file`);
-				assert.ok(existsSync(new URL(file, TEST_DIR)), `${fault.name}: no test file ${file}`);
+				if (!file.endsWith('.test.ts')) problems.push(`${fault.name}: ${file} is not a test file`);
+				else if (!existsSync(new URL(file, TEST_DIR))) {
+					problems.push(`${fault.name}: no test file ${file}`);
+				}
 			}
 		}
+		assert_none(problems, 'named killers that are not test files');
 	});
 
 	test('a single fault is one edit in one form', () => {
+		const problems: Array<string> = [];
 		for (const fault of CELL_FAULTS_SINGLE) {
-			assert.notStrictEqual(fault.form, 'shared', fault.name);
-			assert.strictEqual(fault.edits.length, 1, fault.name);
-			assert.strictEqual(fault.shares, undefined, fault.name);
+			if (fault.form === 'shared') problems.push(`${fault.name}: a single fault in form shared`);
+			if (fault.edits.length !== 1) problems.push(`${fault.name}: ${fault.edits.length} edits`);
+			if (fault.shares !== undefined) problems.push(`${fault.name}: a single fault with shares`);
 		}
+		assert_none(problems, 'malformed single faults');
 	});
 
 	test('a shared fault plants its rule in both forms, in the same direction', () => {
 		const singles = new Map(CELL_FAULTS_SINGLE.map((f) => [f.name, f]));
+		const problems: Array<string> = [];
 		for (const fault of CELL_FAULTS_SHARED) {
-			assert.strictEqual(fault.form, 'shared', fault.name);
-			assert.ok(fault.name.startsWith('shared_'), fault.name);
-			assert.ok(fault.shares, fault.name);
+			if (fault.form !== 'shared') problems.push(`${fault.name}: form ${fault.form}`);
+			if (!fault.name.startsWith('shared_')) problems.push(`${fault.name}: no shared_ prefix`);
+			if (!fault.shares) {
+				problems.push(`${fault.name}: no shares`);
+				continue;
+			}
 			const forms: Set<string> = new Set();
 			for (const name of fault.shares) {
 				const member = singles.get(name);
-				assert.ok(member, `${fault.name}: no single fault ${name}`);
-				assert.strictEqual(member.direction, fault.direction, `${fault.name}: ${name}'s direction`);
-				assert.strictEqual(member.equivalent, undefined, `${fault.name}: ${name} is equivalent`);
-				assert.notStrictEqual(member.form, 'wire', `${fault.name}: ${name} is a wire fault`);
+				if (!member) {
+					problems.push(`${fault.name}: no single fault ${name}`);
+					continue;
+				}
+				if (member.direction !== fault.direction) {
+					problems.push(`${fault.name}: ${name}'s direction is ${member.direction}`);
+				}
+				if (member.equivalent !== undefined) problems.push(`${fault.name}: ${name} is equivalent`);
+				if (member.form === 'wire') problems.push(`${fault.name}: ${name} is a wire fault`);
 				forms.add(member.form);
 			}
-			assert.ok(forms.has('mem') && forms.has('sql'), `${fault.name} spans one form`);
+			if (!(forms.has('mem') && forms.has('sql'))) problems.push(`${fault.name} spans one form`);
 		}
+		assert_none(problems, 'malformed shared faults');
 	});
 });

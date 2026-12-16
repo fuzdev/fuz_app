@@ -33,7 +33,9 @@
  * before it runs: one that a test kills means the reasoning was wrong.
  *
  * Edits are applied in order, each to the file as the edits before it left
- * it, and each `find` must occur exactly once there.
+ * it, and each `find` must occur exactly once there. A `find` is the line it
+ * changes, through its end, plus only what tells that line apart: an edit
+ * near it doesn't break the fault, and one extending the line does.
  *
  * The SQL actor-guard faults (`sql_viewer_grant_actor_guard_dropped`,
  * `sql_editor_arm_actor_guard_dropped`, `sql_steward_actor_guard_dropped`,
@@ -101,22 +103,21 @@ const ADMIN_GLOBAL = 'has_scoped_role(auth, ROLE_ADMIN, null)';
 const VIEW_CTE =
 	'SELECT role, scope_id FROM unnest(${roles}::text[], ${scope_ids}::uuid[]) AS p(role, scope_id)';
 const GFC_UNNEST = 'FROM unnest($3::text[], $4::uuid[]) AS p(role, scope_id)';
-/** The filter clauses both `query_cell_list` shapes open with, the tombstone clause first. */
-const LIST_FILTERS =
-	'WHERE ($1::bool OR c.deleted_at IS NULL)\n' +
-	'\t   AND ($2::text IS NULL OR c.kind = $2::text)\n' +
-	'\t   AND ($13::cell_visibility IS NULL OR c.visibility = $13::cell_visibility)\n' +
-	'\t   AND ($3::text IS NULL OR c.refs @> ARRAY[$3]::text[])\n' +
-	'\t   AND ($4::uuid IS NULL OR c.created_by = $4)\n' +
-	'\t   AND ($5::text IS NULL OR starts_with(c.path, $5))\n' +
-	'\t   AND ($12::uuid[] IS NULL OR c.id = ANY($12))\n' +
-	'\t   AND ($14::uuid IS NULL OR c.root_id = $14)\n' +
-	'\t   AND ($15::text IS NULL OR c.review_state = $15::text)';
-/** `LIST_FILTERS` with the tombstone clause dropped, its parameter still typed. */
-const LIST_FILTERS_LIVE_DROPPED = LIST_FILTERS.replace(
-	'WHERE ($1::bool OR c.deleted_at IS NULL)',
-	'WHERE ($1::bool IS NOT NULL)'
-);
+/**
+ * The head of a `query_cell_list` SQL shape, down to its tombstone clause: the
+ * two shapes open alike, so the builder's name is what tells them apart.
+ */
+const list_head = (builder: string): string =>
+	`const ${builder} = (order_column: string, order_direction: string): string =>\n` +
+	'\t`${CALLER_ROLE_GRANTS_CTE}\n' +
+	"\t SELECT ${cell_row_projection('c')} FROM cell c\n" +
+	'\t WHERE ($1::bool OR c.deleted_at IS NULL)';
+/** `list_head` with the tombstone clause dropped, its parameter still typed. */
+const list_head_live_dropped = (builder: string): string =>
+	list_head(builder).replace(
+		'WHERE ($1::bool OR c.deleted_at IS NULL)',
+		'WHERE ($1::bool IS NOT NULL)'
+	);
 
 interface SingleFaultSpec {
 	readonly name: string;
@@ -176,8 +177,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'mem',
 		direction: 'too_little',
 		file: AZ,
-		find: `if (matched) return true;\n\t}`,
-		replace: `return matched;\n\t}`,
+		find: `if (matched) return true;`,
+		replace: `return matched;`,
 		killed_by: [PAIRS_MEM]
 	}),
 	single({
@@ -273,8 +274,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'mem',
 		direction: 'too_little',
 		file: AZ,
-		find: `if (auth.actor !== null && g.actor_id === auth.actor.id) return true;\n\t\t\tcontinue;`,
-		replace: `continue;`
+		find: `\t\t\tif (auth.actor !== null && g.actor_id === auth.actor.id) return true;\n`,
+		replace: ``
 	}),
 	single({
 		name: 'actor_null_guard_dropped',
@@ -291,8 +292,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'mem',
 		direction: 'too_much',
 		file: AZ,
-		find: `if (grant_admits(auth, grants, 'editor')) return true;\n\treturn false;\n};`,
-		replace: `if (grants !== null && grants.some((g) => g.level === 'editor') && grant_admits(auth, grants, 'viewer')) return true;\n\treturn false;\n};`,
+		find: `if (grant_admits(auth, grants, 'editor')) return true;`,
+		replace: `if (grants !== null && grants.some((g) => g.level === 'editor') && grant_admits(auth, grants, 'viewer')) return true;`,
 		killed_by: [PAIRS_MEM]
 	}),
 	single({
@@ -415,16 +416,16 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'mem',
 		direction: 'too_little',
 		file: AZ,
-		find: `if (is_owner(auth, cell)) return true;\n\t// the grant arm`,
-		replace: `// the grant arm`
+		find: `\tif (is_owner(auth, cell)) return true;\n`,
+		replace: ``
 	}),
 	single({
 		name: 'manage_owner_dropped',
 		form: 'mem',
 		direction: 'too_little',
 		file: AZ,
-		find: `return is_owner(auth, cell);\n};`,
-		replace: `return false;\n};`
+		find: `return is_owner(auth, cell);`,
+		replace: `return false;`
 	}),
 	single({
 		name: 'edit_review_gate_dropped',
@@ -439,16 +440,16 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'mem',
 		direction: 'too_little',
 		file: AZ,
-		find: `if (grant_admits(auth, grants, 'editor')) return true;\n\treturn false;\n};`,
-		replace: `return false;\n};`
+		find: `\tif (grant_admits(auth, grants, 'editor')) return true;\n`,
+		replace: ``
 	}),
 	single({
 		name: 'edit_level_widened_to_viewer',
 		form: 'mem',
 		direction: 'too_much',
 		file: AZ,
-		find: `if (grant_admits(auth, grants, 'editor')) return true;\n\treturn false;\n};`,
-		replace: `if (grant_admits(auth, grants, 'viewer')) return true;\n\treturn false;\n};`
+		find: `if (grant_admits(auth, grants, 'editor')) return true;`,
+		replace: `if (grant_admits(auth, grants, 'viewer')) return true;`
 	}),
 	single({
 		name: 'view_public_outside_review_gate',
@@ -504,8 +505,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'mem',
 		direction: 'too_much',
 		file: RV,
-		find: `review_state === CELL_REVIEW_ADMITTED ||\n\treview_state === CELL_REVIEW_PENDING;`,
-		replace: `review_state === CELL_REVIEW_ADMITTED ||\n\treview_state === CELL_REVIEW_PENDING || review_state === CELL_REVIEW_REJECTED;`
+		find: `CELL_REVIEW_ADMITTED ||\n\treview_state === CELL_REVIEW_PENDING;`,
+		replace: `CELL_REVIEW_ADMITTED ||\n\treview_state === CELL_REVIEW_PENDING || review_state === CELL_REVIEW_REJECTED;`
 	}),
 	single({
 		name: 'review_editor_drops_pending',
@@ -627,8 +628,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'mem',
 		direction: 'too_much',
 		file: AZ,
-		find: `cell.root_id === root.id &&\n\tcell_review_is_stewardable`,
-		replace: `cell_review_is_stewardable`
+		find: `\tcell.root_id === root.id &&\n`,
+		replace: ``
 	}),
 	single({
 		name: 'steward_tombstone_dropped',
@@ -711,8 +712,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'sql',
 		direction: 'too_little',
 		file: VS,
-		find: `\${g_alias}.role IS NOT NULL\n\t       AND EXISTS`,
-		replace: `FALSE\n\t       AND EXISTS`
+		find: `\${g_alias}.role IS NOT NULL\n`,
+		replace: `FALSE\n`
 	}),
 	single({
 		name: 'sql_cte_unnest_cross_product',
@@ -764,8 +765,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'sql',
 		direction: 'too_little',
 		file: VS,
-		find: `\${is_admin}::bool\n\t     OR`,
-		replace: `(\${is_admin}::bool AND FALSE)\n\t     OR`
+		find: `\${is_admin}::bool\n`,
+		replace: `(\${is_admin}::bool AND FALSE)\n`
 	}),
 	single({
 		name: 'sql_owner_arm_dropped',
@@ -789,8 +790,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'sql',
 		direction: 'too_little',
 		file: VS,
-		find: `\${c_alias}.visibility = 'public'\n\t       OR`,
-		replace: `FALSE\n\t       OR`
+		find: `\${c_alias}.visibility = 'public'\n`,
+		replace: `FALSE\n`
 	}),
 	single({
 		name: 'sql_public_outside_review_gate',
@@ -813,8 +814,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'sql',
 		direction: 'too_much',
 		file: VS,
-		find: `WHERE g.cell_id = \${c_alias}.id AND g.level = 'editor'\n\t         AND \${cell_grant_admits_caller_sql('g', actor_id)}`,
-		replace: `WHERE g.cell_id = \${c_alias}.id AND EXISTS (SELECT 1 FROM cell_grant g2 WHERE g2.cell_id = \${c_alias}.id AND g2.level = 'editor')\n\t         AND \${cell_grant_admits_caller_sql('g', actor_id)}`,
+		find: `WHERE g.cell_id = \${c_alias}.id AND g.level = 'editor'\n`,
+		replace: `WHERE g.cell_id = \${c_alias}.id AND EXISTS (SELECT 1 FROM cell_grant g2 WHERE g2.cell_id = \${c_alias}.id AND g2.level = 'editor')\n`,
 		killed_by: [PAIRS_SQL]
 	}),
 	single({
@@ -822,8 +823,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'sql',
 		direction: 'too_much',
 		file: VS,
-		find: `WHERE g.cell_id = \${c_alias}.id AND g.level = 'editor'\n\t         AND`,
-		replace: `WHERE g.cell_id = \${c_alias}.id\n\t         AND`
+		find: `WHERE g.cell_id = \${c_alias}.id AND g.level = 'editor'\n`,
+		replace: `WHERE g.cell_id = \${c_alias}.id\n`
 	}),
 	single({
 		name: 'sql_editor_arm_dropped',
@@ -953,8 +954,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'sql',
 		direction: 'too_much',
 		file: CQ,
-		find: `${LIST_FILTERS}\n\t   AND (\n\t     \${can_view_cell_sql`,
-		replace: `${LIST_FILTERS_LIVE_DROPPED}\n\t   AND (\n\t     \${can_view_cell_sql`
+		find: list_head('build_general_sql'),
+		replace: list_head_live_dropped('build_general_sql')
 	}),
 	single({
 		name: 'sql_steward_arm_dropped',
@@ -1042,8 +1043,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'sql',
 		direction: 'too_much',
 		file: CQ,
-		find: `${LIST_FILTERS}\n\t   AND $7::uuid IS NOT NULL`,
-		replace: `${LIST_FILTERS_LIVE_DROPPED}\n\t   AND $7::uuid IS NOT NULL`,
+		find: list_head('build_shared_with_sql'),
+		replace: list_head_live_dropped('build_shared_with_sql'),
 		killed_by: ['db/cell_view_sql.db.test.ts']
 	}),
 	single({
