@@ -5,13 +5,13 @@
  *
  * On demand, not in CI: the answer changes when a cell rule changes or a test
  * retires, and a full pass runs the suites once per fault. The working tree
- * is never written. The copy lives under the run directory (`--dir=<path>`,
- * else `FUZ_FAULTS_DIR`, else `~/.cache/fuz_app_cell_faults`) and is
+ * is never written. The copies live under the run directory (`--dir=<path>`,
+ * else `FUZ_FAULTS_DIR`, else `~/.cache/fuz_app_cell_faults`) and are
  * refreshed from the working tree at the start of every run: `src/`, the
- * config files, and `node_modules` as a symlink. The copy drops the find-once
+ * config files, and `node_modules` as a symlink. A copy drops the find-once
  * check (`cell_faults.test.ts`), which every planted fault fails. Each fault's
- * edits are applied to the copy and its files restored afterward, on error
- * too. A lockfile per copy refuses a second run on the same one.
+ * edits are applied to a copy and its files restored afterward, on error too.
+ * A lockfile in the run directory refuses a second run on the same copies.
  *
  * A run first runs the suites with no fault planted and refuses to go on
  * unless they pass, since a fault is killed only by a test that passed
@@ -21,28 +21,35 @@
  * statement (`BROKEN_SQL`) — a fault that breaks loading, registration or
  * the SQL itself kills nothing a check names; `survived` otherwise.
  *
- * `--cross` also runs, after the in-process suites, the single-backend spine
- * suites (`spine_suites.cross.test.ts`) under the `cross_backend_ts_node`
- * project: a TS spine binary spawned from the copy's own source, so it serves
- * the planted fault. It reaches the cell suites with no in-process leg
- * (`CELL_FAULT_SUITES` names them). The project listens on fixed ports, so a
- * `--cross` run is unsharded and can't run beside another `cross_backend_ts_node`
- * run.
+ * `--cross` also runs the cell selection of the single-backend spine suites
+ * (`spine_suites.cross.test.ts` under `FUZ_TEST_SPINE_SUITES=cell`, which
+ * `../cross_backend/spine_suite_selection.ts` derives from the suite registry)
+ * under the `cross_backend_ts_node` project: a TS spine binary spawned from a
+ * copy's own source, so it serves the planted fault. It reaches the cell
+ * suites with no in-process leg (`CELL_FAULT_SUITES` names them). The other
+ * spine suites reach cells only as setup (scope cells, mount probes, envelope
+ * walks), which the cell suites also cover, so a kill there would change no
+ * fault's status, only its killers.
  *
- * Writes `<dir>/report.json` (or `report_shard_<i>_<n>.json`) and prints a
- * summary: each fault killed or survived, and by which test files, with each
- * failed test's first failure line in the report. A fault with `killed_by` is
- * flagged as a named killer mismatch when it survives, when only other files
- * kill it, or when its named killers' pair-check failures (whose first line
- * names each direction) go only the other way from the fault's `direction`.
- * The flag changes no status.
+ * The in-process suites run in `--jobs=<n>` copies at once (default 1), each
+ * taking the next fault off one queue: the `db` project runs its files one at
+ * a time, so one copy leaves most cores idle. The cross pass listens on the
+ * project's fixed ports, so it runs in one copy of its own, beside the
+ * in-process copies, over every fault in turn, and can't run beside another
+ * `cross_backend_ts_node` run. A fault's result waits for both its passes and
+ * holds their failures together.
+ *
+ * Writes `<dir>/report.json` and prints a summary: each fault killed or
+ * survived, and by which test files, with each failed test's first failure
+ * line in the report. A fault with `killed_by` is flagged as a named killer
+ * mismatch when it survives, when only other files kill it, or when its named
+ * killers' pair-check failures (whose first line names each direction) go
+ * only the other way from the fault's `direction`. The flag changes no status.
  *
  * Usage: `npm run test:faults -- [names...] [--form=mem|sql|wire|shared]
- * [--shard=<i>/<n>] [--cross] [--dir=<path>]`. Shards take every n-th fault
- * from the i-th (0-based) and copy the repo separately, so they can run at
- * once.
+ * [--jobs=<n>] [--cross] [--dir=<path>]`.
  *
- * The spawned vitest's `TMPDIR` is a directory beside the copy, emptied after
+ * Each spawned vitest's `TMPDIR` is a directory beside its copy, emptied after
  * each run (vitest leaves a directory behind per run). `GIT_DIR` points at the
  * working tree's `.git`, which `vite.config.ts` reads, with
  * `GIT_OPTIONAL_LOCKS=0` so that read takes no lock in it.
@@ -60,10 +67,11 @@ import {
 	symlinkSync,
 	writeFileSync
 } from 'node:fs';
-import { homedir } from 'node:os';
+import { availableParallelism, homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { SPINE_SUITES_ENV } from '../cross_backend/spine_suite_selection.ts';
 import { CELL_FAULTS, type CellFault, type CellFaultForm } from './cell_faults.ts';
 
 /**
@@ -91,8 +99,8 @@ export const CELL_FAULT_SUITES: ReadonlyArray<string> = [
 ];
 
 /**
- * What `--cross` runs: every shipped single-backend suite, the cell ones
- * among them, over a TS spine on Node spawned from the copy.
+ * What `--cross` runs: the cell selection of the spine suites (see the
+ * module doc), over a TS spine on Node spawned from the copy.
  */
 export const CELL_FAULT_CROSS_SUITES: ReadonlyArray<string> = [
 	'--project',
@@ -149,17 +157,20 @@ interface FaultResult {
 	/** Test files with a failing test, and how many failed in each. */
 	readonly killers: Record<string, number>;
 	readonly failed: ReadonlyArray<FailedTest>;
-	/** Load errors, a missing report, or a test count off the baseline's. */
+	/** Load errors, a missing report, or a test count off the baseline's, each naming its pass. */
 	readonly errors: ReadonlyArray<string>;
 	/** How the run departs from the fault's `killed_by`, `null` when it doesn't (`named_killer_mismatch`). */
 	readonly named_killer: string | null;
+	/** The passes' run time, summed. */
 	readonly ms: number;
+	/** Each pass's run time, by its label. */
+	readonly pass_ms: Record<string, number>;
 }
 
 interface RunArgs {
 	readonly names: ReadonlyArray<string>;
 	readonly form: CellFaultForm | null;
-	readonly shard: { readonly index: number; readonly count: number } | null;
+	readonly jobs: number;
 	readonly cross: boolean;
 	readonly dir: string;
 }
@@ -169,7 +180,7 @@ const FORMS: ReadonlyArray<CellFaultForm> = ['mem', 'sql', 'wire', 'shared'];
 const parse_args = (argv: ReadonlyArray<string>): RunArgs => {
 	const names: Array<string> = [];
 	let form: CellFaultForm | null = null;
-	let shard: RunArgs['shard'] = null;
+	let jobs = 1;
 	let cross = false;
 	let dir = process.env.FUZ_FAULTS_DIR || join(homedir(), '.cache', 'fuz_app_cell_faults');
 	for (const arg of argv) {
@@ -178,13 +189,11 @@ const parse_args = (argv: ReadonlyArray<string>): RunArgs => {
 			const known = FORMS.find((f) => f === value);
 			if (!known) throw new Error(`--form must be one of ${FORMS.join(', ')}, got ${value}`);
 			form = known;
-		} else if (arg.startsWith('--shard=')) {
-			const match = /^(\d+)\/(\d+)$/.exec(arg.slice('--shard='.length));
-			if (!match) throw new Error(`--shard must be <i>/<n>, got ${arg}`);
-			const index = Number(match[1]);
-			const count = Number(match[2]);
-			if (count < 1 || index >= count) throw new Error(`--shard out of range: ${arg}`);
-			shard = { index, count };
+		} else if (arg.startsWith('--jobs=')) {
+			const value = arg.slice('--jobs='.length);
+			if (!/^[1-9]\d*$/.test(value))
+				throw new Error(`--jobs must be a positive integer, got ${value}`);
+			jobs = Number(value);
 		} else if (arg === '--cross') {
 			cross = true;
 		} else if (arg.startsWith('--dir=')) {
@@ -195,24 +204,22 @@ const parse_args = (argv: ReadonlyArray<string>): RunArgs => {
 			names.push(arg);
 		}
 	}
-	if (cross && shard) throw new Error('--cross runs on fixed ports, so it takes no --shard');
-	return { names, form, shard, cross, dir };
+	return { names, form, jobs, cross, dir };
 };
 
 const select_faults = (args: RunArgs): Array<CellFault> => {
 	const known = new Set(CELL_FAULTS.map((f) => f.name));
 	const unknown = args.names.filter((n) => !known.has(n));
 	if (unknown.length > 0) throw new Error(`no fault named ${unknown.join(', ')}`);
-	const shard = args.shard;
 	return CELL_FAULTS.filter(
 		(f) =>
 			(args.names.length === 0 || args.names.includes(f.name)) &&
 			(!args.form || f.form === args.form)
-	).filter((_, i) => !shard || i % shard.count === shard.index);
+	);
 };
 
 /**
- * Takes the copy's lockfile, or throws when a live run holds it. A lockfile
+ * Takes the run directory's lockfile, or throws when a live run holds it. A lockfile
  * whose process is gone is taken over.
  */
 const acquire_lock = (lock_file: string): void => {
@@ -258,15 +265,42 @@ const IN_PROCESS: SuiteSet = { label: 'in-process', args: CELL_FAULT_SUITES, env
 const CROSS: SuiteSet = {
 	label: 'cross',
 	args: CELL_FAULT_CROSS_SUITES,
-	env: { FUZ_TEST_CROSS_BACKEND: '1' }
+	env: { FUZ_TEST_CROSS_BACKEND: '1', [SPINE_SUITES_ENV]: 'cell' }
 };
 
-const run_suites = async (
+/** A suite set run in a copy of its own, with that copy's scratch paths. */
+interface Lane {
+	/** Names the copy and its paths: `repo_<name>`, `tmp_<name>`, `vitest_<name>.json`. */
+	readonly name: string;
+	readonly set: SuiteSet;
+	readonly copy_dir: string;
+	readonly tmp_dir: string;
+	readonly report_file: string;
+	/** Vitest options beside the suite set's arguments. */
+	readonly vitest_options: ReadonlyArray<string>;
+}
+
+/**
+ * A lane under `dir`. Every lane's vitest keeps its module cache in the run
+ * directory (`vitest_cache`), since a copy's `node_modules` is the working
+ * tree's.
+ */
+const create_lane = (
+	dir: string,
+	name: string,
 	set: SuiteSet,
-	copy_dir: string,
-	tmp_dir: string,
-	report_file: string
-): Promise<SuiteRun> => {
+	vitest_options: ReadonlyArray<string> = []
+): Lane => ({
+	name,
+	set,
+	copy_dir: join(dir, `repo_${name}`),
+	tmp_dir: join(dir, `tmp_${name}`),
+	report_file: join(dir, `vitest_${name}.json`),
+	vitest_options: [`--fsModuleCachePath=${join(dir, 'vitest_cache')}`, ...vitest_options]
+});
+
+const run_suites = async (lane: Lane): Promise<SuiteRun> => {
+	const { set, copy_dir, tmp_dir, report_file, vitest_options } = lane;
 	const start = performance.now();
 	rmSync(report_file, { force: true });
 	rmSync(tmp_dir, { recursive: true, force: true });
@@ -274,7 +308,7 @@ const run_suites = async (
 	await new Promise<void>((resolve) => {
 		const child = spawn(
 			join(copy_dir, 'node_modules/.bin/vitest'),
-			['run', ...set.args, '--reporter=json', `--outputFile=${report_file}`],
+			['run', ...set.args, ...vitest_options, '--reporter=json', `--outputFile=${report_file}`],
 			{
 				cwd: copy_dir,
 				stdio: 'ignore',
@@ -346,20 +380,38 @@ const killers_of = (failed: ReadonlyArray<FailedTest>): Record<string, number> =
 	return killers;
 };
 
-/** A suite set's baseline: how many tests it ran with no fault planted. */
-interface Baseline {
-	readonly set: SuiteSet;
-	readonly tests: number;
+/**
+ * Runs a lane with no fault planted, and returns how many tests ran, or the
+ * reasons it isn't green: a failure, a load error, or no report.
+ */
+const run_baseline = async (lane: Lane): Promise<{ tests: number; problems: Array<string> }> => {
+	const run = await run_suites(lane);
+	console.log(
+		`baseline (${lane.set.label}, ${lane.name}): ${run.passed} passed, ${run.failed.length} failed, ` +
+			`${run.file_errors.length} file errors, ${Math.round(run.ms / 1000)}s`
+	);
+	const problems: Array<string> = [
+		...(run.no_report ? ['no report'] : []),
+		...run.failed.map((f) => `${f.test}: ${f.message}`),
+		...run.file_errors
+	];
+	return { tests: run.passed, problems };
+};
+
+/** One lane's run of a fault: its failures and errors. */
+interface FaultPass {
+	readonly label: string;
+	readonly failed: ReadonlyArray<FailedTest>;
+	readonly errors: ReadonlyArray<string>;
+	readonly ms: number;
 }
 
-/** Applies `fault` to the copy, runs each suite set, and restores every file it touched. */
-const run_fault = async (
+/** Applies `fault` to the lane's copy, runs its suites, and restores every file it touched. */
+const run_fault_pass = async (
 	fault: CellFault,
-	baselines: ReadonlyArray<Baseline>,
-	copy_dir: string,
-	tmp_dir: string,
-	report_file: string
-): Promise<FaultResult> => {
+	lane: Lane,
+	baseline_tests: number
+): Promise<FaultPass> => {
 	const originals: Map<string, string> = new Map();
 	const failed: Array<FailedTest> = [];
 	const errors: Array<string> = [];
@@ -367,7 +419,7 @@ const run_fault = async (
 	try {
 		const texts: Map<string, string> = new Map();
 		for (const edit of fault.edits) {
-			const path = join(copy_dir, 'src/lib', edit.file);
+			const path = join(lane.copy_dir, 'src/lib', edit.file);
 			if (!originals.has(path)) originals.set(path, readFileSync(path, 'utf8'));
 			const text = texts.get(path) ?? originals.get(path)!;
 			const count = text.split(edit.find).length - 1;
@@ -378,24 +430,29 @@ const run_fault = async (
 			);
 		}
 		for (const [path, text] of texts) writeFileSync(path, text);
-		for (const { set, tests } of baselines) {
-			const run = await run_suites(set, copy_dir, tmp_dir, report_file);
-			ms += run.ms;
-			failed.push(...run.failed);
-			errors.push(...run.file_errors);
-			if (run.no_report) {
-				errors.push(`${set.label}: no report`);
-			} else if (run.passed + run.failed.length !== tests) {
-				errors.push(
-					`${set.label}: ${run.passed + run.failed.length} tests ran, the baseline ran ${tests}`
-				);
-			}
+		const run = await run_suites(lane);
+		ms = run.ms;
+		failed.push(...run.failed);
+		errors.push(...run.file_errors);
+		if (run.no_report) {
+			errors.push(`${lane.set.label}: no report`);
+		} else if (run.passed + run.failed.length !== baseline_tests) {
+			errors.push(
+				`${lane.set.label}: ${run.passed + run.failed.length} tests ran, the baseline ran ${baseline_tests}`
+			);
 		}
 	} catch (error) {
-		errors.push(String(error));
+		errors.push(`${lane.set.label}: ${String(error)}`);
 	} finally {
 		for (const [path, text] of originals) writeFileSync(path, text);
 	}
+	return { label: lane.set.label, failed, errors, ms };
+};
+
+/** A fault's result from its passes, in-process first. */
+const to_fault_result = (fault: CellFault, passes: ReadonlyArray<FaultPass>): FaultResult => {
+	const failed = passes.flatMap((p) => p.failed);
+	const errors = passes.flatMap((p) => p.errors);
 	const broken = failed.find((f) => BROKEN_SQL.test(f.message));
 	if (broken) errors.push(`the edit broke a statement: ${broken.test}: ${broken.message}`);
 	const status: FaultStatus =
@@ -412,7 +469,8 @@ const run_fault = async (
 		failed,
 		errors,
 		named_killer,
-		ms
+		ms: passes.reduce((sum, p) => sum + p.ms, 0),
+		pass_ms: Object.fromEntries(passes.map((p) => [p.label, p.ms]))
 	};
 };
 
@@ -475,6 +533,20 @@ const format_result = (r: FaultResult): string => {
 	return `${r.name} [${r.form}, ${r.direction}] ${label} ${Math.round(r.ms / 1000)}s${killers ? ` by ${killers}` : ''}${errors}${named}`;
 };
 
+/**
+ * Waits for every promise to settle, so no lane's vitest (or the spine it
+ * spawned) outlives the run, then rethrows the first rejection.
+ */
+const settle_all = async <T>(promises: ReadonlyArray<Promise<T>>): Promise<Array<T>> => {
+	const settled = await Promise.allSettled(promises);
+	const values: Array<T> = [];
+	for (const s of settled) {
+		if (s.status === 'rejected') throw s.reason;
+		values.push(s.value);
+	}
+	return values;
+};
+
 const main = async (): Promise<number> => {
 	const args = parse_args(process.argv.slice(2));
 	const faults = select_faults(args);
@@ -482,70 +554,131 @@ const main = async (): Promise<number> => {
 		console.error('no fault selected');
 		return 2;
 	}
-	const suffix = args.shard ? `_shard_${args.shard.index}_${args.shard.count}` : '';
-	const copy_dir = join(args.dir, `repo${suffix}`);
-	const tmp_dir = join(args.dir, `tmp${suffix}`);
-	const lock_file = join(args.dir, `lock${suffix}`);
-	const vitest_report = join(args.dir, `vitest${suffix}.json`);
-	const out_file = join(args.dir, `report${suffix}.json`);
+	const lock_file = join(args.dir, 'lock');
+	const out_file = join(args.dir, 'report.json');
+	const jobs = Math.min(args.jobs, faults.length);
+	// the cores shared out among the in-process copies and the cross pass
+	const max_workers = Math.max(
+		1,
+		Math.floor(availableParallelism() / (jobs + (args.cross ? 1 : 0)))
+	);
+	const in_process_lanes = Array.from({ length: jobs }, (_, i) =>
+		create_lane(args.dir, String(i), IN_PROCESS, [`--maxWorkers=${max_workers}`])
+	);
+	const cross_lane = args.cross ? create_lane(args.dir, 'cross', CROSS) : null;
+	const lanes = cross_lane ? [...in_process_lanes, cross_lane] : in_process_lanes;
 
 	mkdirSync(args.dir, { recursive: true });
 	acquire_lock(lock_file);
 	try {
-		console.log(`copying the repo to ${copy_dir}`);
-		refresh_copy(copy_dir);
-
-		const sets = args.cross ? [IN_PROCESS, CROSS] : [IN_PROCESS];
-		const baselines: Array<Baseline> = [];
-		for (const set of sets) {
-			const run = await run_suites(set, copy_dir, tmp_dir, vitest_report);
-			console.log(
-				`baseline (${set.label}): ${run.passed} passed, ${run.failed.length} failed, ` +
-					`${run.file_errors.length} file errors, ${Math.round(run.ms / 1000)}s`
-			);
-			if (run.no_report || run.failed.length > 0 || run.file_errors.length > 0) {
-				for (const f of run.failed) console.error(`  ${f.test}: ${f.message}`);
-				for (const line of run.file_errors) console.error(`  ${line}`);
-				console.error('the baseline is not green; refusing to plant faults');
-				return 1;
-			}
-			baselines.push({ set, tests: run.passed });
+		for (const lane of lanes) {
+			console.log(`copying the repo to ${lane.copy_dir}`);
+			refresh_copy(lane.copy_dir);
 		}
 
-		const results: Array<FaultResult> = [];
-		const start = performance.now();
-		for (const [i, fault] of faults.entries()) {
-			const result = await run_fault(fault, baselines, copy_dir, tmp_dir, vitest_report);
-			results.push(result);
-			console.log(`${i + 1}/${faults.length} ${format_result(result)}`);
+		const baselines = await settle_all(lanes.map(run_baseline));
+		const not_green = baselines.flatMap((b, i) => b.problems.map((p) => `${lanes[i]!.name}: ${p}`));
+		const in_process_tests = new Set(
+			baselines.slice(0, in_process_lanes.length).map((b) => b.tests)
+		);
+		if (in_process_tests.size > 1) {
+			not_green.push(
+				`the in-process copies ran different test counts: ${[...in_process_tests].join(', ')}`
+			);
+		}
+		if (not_green.length > 0) {
+			for (const line of not_green) console.error(`  ${line}`);
+			console.error('the baseline is not green; refusing to plant faults');
+			return 1;
+		}
+		const in_process_baseline = baselines[0]!.tests;
+		const cross_baseline = cross_lane ? baselines.at(-1)!.tests : null;
+
+		// each fault's passes, in-process first; a fault is done when it has all of them
+		const passes: Array<{ in_process?: FaultPass; cross?: FaultPass }> = faults.map(() => ({}));
+		const results: Array<FaultResult | undefined> = faults.map(() => undefined);
+		let done = 0;
+		const write_report = (): void => {
 			writeFileSync(
 				out_file,
 				JSON.stringify(
 					{
-						baselines: baselines.map((b) => ({ label: b.set.label, tests: b.tests })),
-						suites: sets.flatMap((s) => s.args),
-						results
+						baselines: [
+							{ label: IN_PROCESS.label, tests: in_process_baseline },
+							...(cross_baseline === null ? [] : [{ label: CROSS.label, tests: cross_baseline }])
+						],
+						suites: [IN_PROCESS, ...(cross_lane ? [CROSS] : [])].map((set) => ({
+							label: set.label,
+							args: set.args,
+							env: set.env
+						})),
+						results: results.filter((r) => r !== undefined)
 					},
 					null,
 					'\t'
 				)
 			);
-		}
+		};
+		const settle = (i: number): void => {
+			const fault = faults[i]!;
+			const { in_process, cross } = passes[i]!;
+			if (!in_process || (cross_lane && !cross)) return;
+			const result = to_fault_result(fault, cross ? [in_process, cross] : [in_process]);
+			results[i] = result;
+			done++;
+			console.log(`${done}/${faults.length} ${format_result(result)}`);
+			write_report();
+		};
+
+		const start = performance.now();
+		// a lane that throws stops every lane taking a new fault, and the run
+		// waits for the vitests still running before it rethrows
+		let stopping = false;
+		const until_stopped = async (lane_run: () => Promise<void>): Promise<void> => {
+			try {
+				await lane_run();
+			} catch (error) {
+				stopping = true;
+				throw error;
+			}
+		};
+		let next = 0;
+		const run_in_process_lane = async (lane: Lane): Promise<void> => {
+			while (!stopping && next < faults.length) {
+				const i = next++;
+				passes[i]!.in_process = await run_fault_pass(faults[i]!, lane, in_process_baseline);
+				settle(i);
+			}
+		};
+		const run_cross_lane = async (lane: Lane, tests: number): Promise<void> => {
+			for (const [i, fault] of faults.entries()) {
+				if (stopping) return;
+				passes[i]!.cross = await run_fault_pass(fault, lane, tests);
+				settle(i);
+			}
+		};
+		await settle_all([
+			...in_process_lanes.map((lane) => until_stopped(() => run_in_process_lane(lane))),
+			...(cross_lane && cross_baseline !== null
+				? [until_stopped(() => run_cross_lane(cross_lane, cross_baseline))]
+				: [])
+		]);
+		const results_done = results.filter((r) => r !== undefined);
 		const total_s = Math.round((performance.now() - start) / 1000);
 
 		const by_status = (status: FaultStatus, equivalent: boolean) =>
-			results.filter((r) => r.status === status && (r.equivalent !== null) === equivalent);
-		console.log(`\n${results.length} faults in ${total_s}s, report: ${out_file}`);
+			results_done.filter((r) => r.status === status && (r.equivalent !== null) === equivalent);
+		console.log(`\n${results_done.length} faults in ${total_s}s, report: ${out_file}`);
 		console.log(`killed: ${by_status('killed', false).length}`);
 		const survived = by_status('survived', false);
 		console.log(`survived: ${survived.length}`);
 		for (const r of survived) console.log(`  ${r.name} [${r.form}, ${r.direction}]`);
-		const errored = results.filter((r) => r.status === 'error');
+		const errored = results_done.filter((r) => r.status === 'error');
 		if (errored.length > 0) {
 			console.log(`error: ${errored.length}`);
 			for (const r of errored) console.log(`  ${format_result(r)}`);
 		}
-		const mismatched = results.filter((r) => r.named_killer !== null);
+		const mismatched = results_done.filter((r) => r.named_killer !== null);
 		if (mismatched.length > 0) {
 			console.log(`named killer mismatch: ${mismatched.length}`);
 			for (const r of mismatched) console.log(`  ${r.name}: ${r.named_killer}`);

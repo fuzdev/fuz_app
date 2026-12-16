@@ -47,6 +47,10 @@
  * them running. That takes a wedged event loop, since a live one runs the
  * `SIGTERM` teardown.
  *
+ * Refuses to start when `FUZ_TEST_SPINE_SUITES` is set: every invocation
+ * inherits this process's env, so a shell exporting it would narrow
+ * `spine_suites.cross.test.ts` in every project with no sign in the summary.
+ *
  * Run: `node --conditions=development src/test/cross_backend/run_cross.ts`
  * (or `npm run test:cross`).
  *
@@ -77,6 +81,7 @@ import {
 	RUST_SPINE_STUB_CRATE,
 	to_rust_spine_pglet_server
 } from './global_setup_helpers.ts';
+import { SPINE_SUITES_ENV } from './spine_suite_selection.ts';
 
 /** The summary's name for the `db` project run with `FUZ_TEST_POSTGRES_URL`. */
 const DB_POSTGRES_STEP = 'db_postgres';
@@ -122,6 +127,14 @@ interface VitestJsonReport {
 			readonly status: string;
 		}>;
 	}>;
+}
+
+if (process.env[SPINE_SUITES_ENV] !== undefined) {
+	console.error(
+		`run_cross: ${SPINE_SUITES_ENV} is set ('${process.env[SPINE_SUITES_ENV]}'), which selects ` +
+			'a subset of the spine suites in every project; unset it to run the whole matrix'
+	);
+	process.exit(2);
 }
 
 const vitest_bin = join(

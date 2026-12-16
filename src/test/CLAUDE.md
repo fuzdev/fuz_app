@@ -234,7 +234,11 @@ nothing excluded, and each backend's gated skips declared in
 backend name (`handle.config.name`) rather than read off the capabilities —
 Bun lacks `ws_handshake_pipelining`, and nothing else is skipped. A suite
 added to `SUITE_NAMES` runs on every backend with no file of its own, and
-none runs twice. Every single-backend
+none runs twice. `FUZ_TEST_SPINE_SUITES` narrows the file to a named subset
+of the registry (`spine_suite_selection.ts`; `cell` is the cell fault run's):
+an unknown value throws, a narrowed run reports a passing `spine suites
+narrowed to '<name>'` test, and `npm run test:cross` refuses to start with
+the variable set. Every single-backend
 cross file with a gated case ends with `check_declared_skips`
 (`#lib/testing/cross_backend/declared_skips.ts`), declaring the skips that file
 owes; the security and timing projects call it once per backend. Beside it sit the spine-specific extras: the conformance runner over the
@@ -481,13 +485,18 @@ fault it killed. Its TSDoc has the shape and the rules.
   cell rule changes, and before a cell test retires. It refreshes a copy of the
   repo outside the working tree, runs a baseline that must be green, then
   plants each fault and runs the cell suites (`CELL_FAULT_SUITES`), recording
-  which test files kill it. `--cross` adds the single-backend spine suites on
-  a TS spine spawned from the copy, for the cell suites with no in-process leg.
-  Filter by fault name, `--form=`, or `--shard=i/n`; the options are in
-  `auth/cell_faults_run.ts`. A fault's `killed_by` names the files that must
-  kill it (any one of them), and the run flags one they don't kill, or kill
-  only the other way from its `direction` — a pair check's direction is
-  against its singles, so read a flag rather than trust it.
+  which test files kill it. `--cross` adds the spine suites' cell selection
+  (`FUZ_TEST_SPINE_SUITES=cell`, `cross_backend/spine_suite_selection.ts`:
+  the `cell_*` suites, `fact_serving` and the id seeding cases, derived from
+  the suite registry) on a TS spine spawned from a copy, for the cell suites
+  with no in-process leg. `--jobs=<n>` runs the in-process suites in n copies
+  at once; the cross pass, on the project's fixed ports, runs in one copy of
+  its own beside them, and each fault's result holds both passes. Filter by
+  fault name or `--form=`; the options are in `auth/cell_faults_run.ts`. A
+  fault's `killed_by` names the files that must kill it (any one of them),
+  and the run flags one they don't kill, or kill only the other way from its
+  `direction` — a pair check's direction is against its singles, so read a
+  flag rather than trust it.
 
 ## Cell pair check (`cell_pairs.ts`)
 
