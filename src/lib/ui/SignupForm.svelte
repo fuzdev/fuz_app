@@ -92,7 +92,7 @@
 		/>
 	</label>
 	{#if form_state.show('username') && username && !username_valid}
-		<p class="color_c_50 font_size_sm mt_0 mb_xs">
+		<p class="negative_60 font_size_sm mt_0 mb_xs">
 			{texts.username_rule({ min: USERNAME_LENGTH_MIN, max: USERNAME_LENGTH_MAX })}
 		</p>
 	{/if}
@@ -120,7 +120,7 @@
 			/>
 		</label>
 		{#if form_state.show('password') && password && password.length < PASSWORD_LENGTH_MIN}
-			<p class="color_c_50 font_size_sm mt_0 mb_xs">
+			<p class="negative_60 font_size_sm mt_0 mb_xs">
 				{texts.password_too_short({ min: PASSWORD_LENGTH_MIN })}
 			</p>
 		{/if}
@@ -136,7 +136,7 @@
 			/>
 		</label>
 		{#if form_state.show('password_confirm') && password && password_confirm && !passwords_match}
-			<p class="color_c_50 font_size_sm mt_0 mb_xs">{texts.passwords_do_not_match()}</p>
+			<p class="negative_60 font_size_sm mt_0 mb_xs">{texts.passwords_do_not_match()}</p>
 		{/if}
 	</fieldset>
 	<div class="row gap_sm">
@@ -149,7 +149,7 @@
 		</PendingButton>
 	</div>
 	{#if auth_state.verify_error}
-		<p class="color_c_50 font_size_sm mt_xs mb_0">
+		<p class="negative_60 font_size_sm mt_xs mb_0">
 			{format_auth_error(auth_state.verify_error, texts)}
 		</p>
 	{/if}

@@ -100,7 +100,7 @@
 	{#if role_grant_offers.list_history.loading}
 		<p class="text_50">{texts.loading_offer_history()}</p>
 	{:else if role_grant_offers.list_history.error}
-		<p class="color_c_50">
+		<p class="negative_60">
 			{format_request_error(role_grant_offers.list_history.error, texts)}
 		</p>
 	{:else}

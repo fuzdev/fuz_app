@@ -158,6 +158,6 @@
 	</div>
 
 	{#if error_message}
-		<p class="color_c_50 font_size_sm mt_xs mb_0">{error_message}</p>
+		<p class="negative_60 font_size_sm mt_xs mb_0">{error_message}</p>
 	{/if}
 </form>

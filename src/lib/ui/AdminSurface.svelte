@@ -41,7 +41,7 @@
 	<p class="text_50">{texts.admin_surface_intro()}</p>
 
 	{#if surface.error}
-		<p class="color_c_50">{format_request_error(surface.error, texts)}</p>
+		<p class="negative_60">{format_request_error(surface.error, texts)}</p>
 		<button type="button" onclick={() => void load()}>{texts.admin_retry()}</button>
 	{:else if surface.data}
 		<SurfaceExplorer surface={surface.data} />

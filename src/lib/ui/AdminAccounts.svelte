@@ -72,7 +72,7 @@
 	{#if admin_accounts.list.loading}
 		<p class="text_50">{texts.admin_loading_accounts()}</p>
 	{:else if admin_accounts.list.error}
-		<p class="color_c_50">{format_request_error(admin_accounts.list.error, texts)}</p>
+		<p class="negative_60">{format_request_error(admin_accounts.list.error, texts)}</p>
 	{:else}
 		<Datatable
 			{columns}
@@ -136,7 +136,7 @@
 									pending={admin_accounts.revoke.loading(role_grant.id)}
 								/>
 								{#if revoke_error}
-									<span class="color_c_50 font_size_sm">
+									<span class="negative_60 font_size_sm">
 										{format_request_error(revoke_error, texts)}
 									</span>
 								{/if}
@@ -168,7 +168,7 @@
 								pending={admin_accounts.retract.loading(offer.id)}
 							/>
 							{#if retract_error}
-								<span class="color_c_50 font_size_sm">
+								<span class="negative_60 font_size_sm">
 									{format_request_error(retract_error, texts)}
 								</span>
 							{/if}
@@ -202,7 +202,7 @@
 								{/snippet}
 							</ConfirmButton>
 							{#if grant_error}
-								<span class="color_c_50 font_size_sm">
+								<span class="negative_60 font_size_sm">
 									{format_request_error(grant_error, texts)}
 								</span>
 							{/if}
@@ -228,7 +228,7 @@
 							{texts.admin_reactivate()}
 						</button>
 						{#if undelete_error}
-							<span class="color_c_50 font_size_sm">
+							<span class="negative_60 font_size_sm">
 								{format_request_error(undelete_error, texts)}
 							</span>
 						{/if}
@@ -255,7 +255,7 @@
 							{/snippet}
 						</ConfirmButton>
 						{#if delete_error}
-							<span class="color_c_50 font_size_sm">
+							<span class="negative_60 font_size_sm">
 								{format_request_error(delete_error, texts)}
 							</span>
 						{/if}
@@ -271,7 +271,7 @@
 								: texts.admin_clear_lockout()}
 						</button>
 						{#if lockout_clear_error}
-							<span class="color_c_50 font_size_sm">
+							<span class="negative_60 font_size_sm">
 								{format_request_error(lockout_clear_error, texts)}
 							</span>
 						{/if}

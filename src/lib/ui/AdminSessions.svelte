@@ -53,7 +53,7 @@
 	{#if admin_sessions.pages.list.loading}
 		<p class="text_50">{texts.loading_sessions()}</p>
 	{:else if admin_sessions.pages.list.error}
-		<p class="color_c_50">{format_request_error(admin_sessions.pages.list.error, texts)}</p>
+		<p class="negative_60">{format_request_error(admin_sessions.pages.list.error, texts)}</p>
 	{:else}
 		<Datatable {columns} rows={admin_sessions.pages.items} row_key={(row) => row.id} height="400px">
 			{#snippet cell(column, row)}
@@ -78,7 +78,7 @@
 						pending={admin_sessions.revoke_sessions.loading(row.account_id)}
 					/>
 					{#if revoke_sessions_error}
-						<span class="color_c_50 font_size_sm">
+						<span class="negative_60 font_size_sm">
 							{format_request_error(revoke_sessions_error, texts)}
 						</span>
 					{/if}
@@ -90,7 +90,7 @@
 						pending={admin_sessions.revoke_tokens.loading(row.account_id)}
 					/>
 					{#if revoke_tokens_error}
-						<span class="color_c_50 font_size_sm">
+						<span class="negative_60 font_size_sm">
 							{format_request_error(revoke_tokens_error, texts)}
 						</span>
 					{/if}
@@ -110,7 +110,7 @@
 			</PendingButton>
 		{/if}
 		{#if admin_sessions.pages.more.error}
-			<p class="color_c_50">{format_request_error(admin_sessions.pages.more.error, texts)}</p>
+			<p class="negative_60">{format_request_error(admin_sessions.pages.more.error, texts)}</p>
 		{/if}
 	{/if}
 </section>

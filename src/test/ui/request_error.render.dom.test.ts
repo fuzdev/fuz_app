@@ -134,7 +134,7 @@ describe('a failed list reads as worded text', () => {
 			auth_state_context.set(auth_state);
 		});
 		assert_worded(target, FORBIDDEN_WORDED);
-		const shown = Array.from(target.querySelectorAll('p.color_c_50')).map((p) => p.textContent);
+		const shown = Array.from(target.querySelectorAll('p.negative_60')).map((p) => p.textContent);
 		assert.ok(shown.length >= 7, `every panel shows its failure, got ${shown.length}`);
 		for (const text of shown) assert.strictEqual(text.trim(), FORBIDDEN_WORDED);
 	});

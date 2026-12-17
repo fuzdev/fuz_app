@@ -130,7 +130,7 @@
 		{#if accounts.list.loading}
 			<p class="text_50">{texts.admin_loading()}</p>
 		{:else if accounts.list.error}
-			<p class="color_c_50">{format_request_error(accounts.list.error, texts)}</p>
+			<p class="negative_60">{format_request_error(accounts.list.error, texts)}</p>
 		{:else}
 			<div class="baseline-row gap_xs">
 				<strong class="font_size_lg">{accounts.account_count}</strong>
@@ -178,7 +178,7 @@
 		{#if sessions.pages.list.loading}
 			<p class="text_50">{texts.admin_loading()}</p>
 		{:else if sessions.pages.list.error}
-			<p class="color_c_50">{format_request_error(sessions.pages.list.error, texts)}</p>
+			<p class="negative_60">{format_request_error(sessions.pages.list.error, texts)}</p>
 		{:else}
 			<div class="baseline-row gap_xs">
 				<strong class="font_size_lg">
@@ -223,7 +223,7 @@
 		{#if invites.pages.list.loading}
 			<p class="text_50">{texts.admin_loading()}</p>
 		{:else if invites.pages.list.error}
-			<p class="color_c_50">{format_request_error(invites.pages.list.error, texts)}</p>
+			<p class="negative_60">{format_request_error(invites.pages.list.error, texts)}</p>
 		{:else}
 			{#if app_settings.settings}
 				<div class="baseline-row gap_sm">
@@ -280,7 +280,7 @@
 		{#if audit_log.list.loading}
 			<p class="text_50">{texts.admin_loading()}</p>
 		{:else if audit_log.list.error}
-			<p class="color_c_50">{format_request_error(audit_log.list.error, texts)}</p>
+			<p class="negative_60">{format_request_error(audit_log.list.error, texts)}</p>
 		{:else if recent_events.length === 0}
 			<p class="text_50">{texts.admin_no_events()}</p>
 		{:else}
@@ -310,10 +310,10 @@
 		{#if security_list_pending}
 			<p class="text_50">{texts.admin_loading()}</p>
 		{:else if security_log.list.error}
-			<p class="color_c_50">{format_request_error(security_log.list.error, texts)}</p>
+			<p class="negative_60">{format_request_error(security_log.list.error, texts)}</p>
 		{:else}
 			<div class="baseline-row gap_xs">
-				<strong class="font_size_lg" class:color_c_50={failed_logins_in_window.count > 0}>
+				<strong class="font_size_lg" class:negative_60={failed_logins_in_window.count > 0}>
 					{failed_logins_in_window.label}
 				</strong>
 				<span class="text_50">
@@ -337,7 +337,7 @@
 		{#if role_grant_history_pending}
 			<p class="text_50">{texts.admin_loading()}</p>
 		{:else if security_log.role_grant_history.error}
-			<p class="color_c_50">
+			<p class="negative_60">
 				{format_request_error(security_log.role_grant_history.error, texts)}
 			</p>
 		{:else}
@@ -379,7 +379,7 @@
 		{#if app_settings.list.loading}
 			<p class="text_50">{texts.admin_loading()}</p>
 		{:else if app_settings.list.error}
-			<p class="color_c_50">{format_request_error(app_settings.list.error, texts)}</p>
+			<p class="negative_60">{format_request_error(app_settings.list.error, texts)}</p>
 		{:else}
 			{#if app_settings.settings}
 				<div class="baseline-row gap_sm">

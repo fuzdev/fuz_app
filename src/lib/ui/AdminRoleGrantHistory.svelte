@@ -47,7 +47,7 @@
 	{#if audit_log.role_grant_history.loading}
 		<p class="text_50">{texts.admin_loading_role_grant_history()}</p>
 	{:else if audit_log.role_grant_history.error}
-		<p class="color_c_50">{format_request_error(audit_log.role_grant_history.error, texts)}</p>
+		<p class="negative_60">{format_request_error(audit_log.role_grant_history.error, texts)}</p>
 	{:else}
 		<Datatable
 			{columns}

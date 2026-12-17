@@ -53,8 +53,8 @@
 		</label>
 	{/if}
 	{#if app_settings.list.error}
-		<p class="color_c_50">{format_request_error(app_settings.list.error, texts)}</p>
+		<p class="negative_60">{format_request_error(app_settings.list.error, texts)}</p>
 	{:else if app_settings.update.error}
-		<p class="color_c_50">{format_request_error(app_settings.update.error, texts)}</p>
+		<p class="negative_60">{format_request_error(app_settings.update.error, texts)}</p>
 	{/if}
 </div>

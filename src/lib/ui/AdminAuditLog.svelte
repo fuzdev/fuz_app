@@ -110,7 +110,7 @@
 		{/if}
 		<span role="status" style:font-size="var(--font_size_sm)">
 			{#if audit_log.stream_status === 'closed'}
-				<span class="color_c_50">{texts.admin_stream_closed()}</span>
+				<span class="negative_60">{texts.admin_stream_closed()}</span>
 			{:else if streaming}
 				<span class="text_50">
 					{audit_log.stream_status === 'open'
@@ -126,13 +126,13 @@
 
 	<div role="status">
 		{#if audit_log.gap_fill.error}
-			<p class="color_c_50">
+			<p class="negative_60">
 				{texts.admin_gap_fill_error({
 					error: format_request_error(audit_log.gap_fill.error, texts)
 				})}
 			</p>
 		{:else if audit_log.gap_truncated}
-			<p class="color_c_50">
+			<p class="negative_60">
 				{texts.admin_gap_truncated()}
 			</p>
 		{/if}
@@ -141,7 +141,7 @@
 	{#if audit_log.list.loading}
 		<p class="text_50">{texts.admin_loading_audit_log()}</p>
 	{:else if audit_log.list.error}
-		<p class="color_c_50">{format_request_error(audit_log.list.error, texts)}</p>
+		<p class="negative_60">{format_request_error(audit_log.list.error, texts)}</p>
 	{:else}
 		<Datatable {columns} rows={audit_log.events} row_key={(row) => row.id} height="500px">
 			{#snippet cell(column, row)}

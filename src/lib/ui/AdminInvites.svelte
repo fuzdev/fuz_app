@@ -120,7 +120,7 @@
 	</form>
 
 	{#if invites_error}
-		<p class="color_c_50">{format_request_error(invites_error, texts)}</p>
+		<p class="negative_60">{format_request_error(invites_error, texts)}</p>
 	{/if}
 
 	{#if admin_invites.pages.list.loading}
@@ -159,7 +159,7 @@
 							pending={admin_invites.remove.loading(row.id)}
 						/>
 						{#if remove_error}
-							<span class="color_c_50 font_size_sm">
+							<span class="negative_60 font_size_sm">
 								{format_request_error(remove_error, texts)}
 							</span>
 						{/if}
@@ -182,7 +182,7 @@
 			</PendingButton>
 		{/if}
 		{#if admin_invites.pages.more.error}
-			<p class="color_c_50">{format_request_error(admin_invites.pages.more.error, texts)}</p>
+			<p class="negative_60">{format_request_error(admin_invites.pages.more.error, texts)}</p>
 		{/if}
 	{/if}
 </section>

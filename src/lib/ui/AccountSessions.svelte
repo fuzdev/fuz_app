@@ -70,11 +70,11 @@
 	{#if account_sessions.list.loading}
 		<p class="text_50">{texts.loading_sessions()}</p>
 	{:else if account_sessions.list.error}
-		<p class="color_c_50">{format_request_error(account_sessions.list.error, texts)}</p>
+		<p class="negative_60">{format_request_error(account_sessions.list.error, texts)}</p>
 	{:else}
 		{@const revoke_all_error = account_sessions.revoke_all.error}
 		{#if revoke_all_error}
-			<p class="color_c_50">{format_request_error(revoke_all_error, texts)}</p>
+			<p class="negative_60">{format_request_error(revoke_all_error, texts)}</p>
 		{/if}
 		{#if account_sessions.active_count > 1}
 			<div class="mb_md">
@@ -119,7 +119,7 @@
 							{revoking ? texts.revoking() : texts.revoke()}
 						</button>
 						{#if revoke_error}
-							<span class="color_c_50 font_size_sm">
+							<span class="negative_60 font_size_sm">
 								{format_request_error(revoke_error, texts)}
 							</span>
 						{/if}

@@ -71,7 +71,7 @@
 	<h2>{texts.pending_offers()}</h2>
 
 	{#if role_grant_offers.list.error}
-		<p class="color_c_50">{format_request_error(role_grant_offers.list.error, texts)}</p>
+		<p class="negative_60">{format_request_error(role_grant_offers.list.error, texts)}</p>
 	{/if}
 
 	{#if role_grant_offers.incoming.length === 0}
@@ -164,7 +164,7 @@
 					</div>
 
 					{#if row_error}
-						<p class="color_c_50">{format_request_error(row_error, texts, row_error_reasons)}</p>
+						<p class="negative_60">{format_request_error(row_error, texts, row_error_reasons)}</p>
 					{/if}
 				</li>
 			{/each}
