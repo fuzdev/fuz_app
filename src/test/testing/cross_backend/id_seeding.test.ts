@@ -20,6 +20,7 @@ import {
 	ID_LEVEL_BOUNDARIES,
 	to_id_level_boundary,
 	to_control_nils,
+	to_id_answer_refusal,
 	to_id_seeded_answer,
 	find_masked_id_fields,
 	get_id_field,
@@ -28,6 +29,7 @@ import {
 	to_id_seeding_plan,
 	to_nil_id,
 	with_id_field,
+	type IdLevelDeviation,
 	type IdSeeder,
 	type IdSeedingCoverageOptions,
 	type IdSeedingSpec
@@ -177,10 +179,12 @@ describe('the spine', () => {
 
 	test('its level deviations are the known ones', () => {
 		const deviations = Object.entries(SPINE_ID_SEEDERS).flatMap(([method, s]) =>
-			Object.entries(s.level_deviations ?? {}).map(([path, d]) => `${method}.${path} ${d.side}`)
+			Object.entries(s.level_deviations ?? {}).map(
+				([path, d]) => `${method}.${path} ${d.side}${d.side === 'below' ? ` ${d.refusal}` : ''}`
+			)
 		);
 		assert.deepStrictEqual(deviations.sort(), [
-			'cell_policy_set.cell_id below',
+			'cell_policy_set.cell_id below cell_policy_manage_only',
 			'cell_proposal_list.cell_id at',
 			'cell_proposal_list.root_id at',
 			'cell_proposal_review.proposal_id at'
@@ -336,7 +340,10 @@ describe('coverage lines', () => {
 					leveled: seeder({
 						levels: { a: raise, d: raise },
 						unleveled: { a: ' ' },
-						level_deviations: { a: { side: 'at', reason: '' }, x: { side: 'below', reason: 'r' } }
+						level_deviations: {
+							a: { side: 'at', reason: '' },
+							x: { side: 'below', refusal: 'refused', reason: 'r' }
+						}
 					})
 				}
 			}),
@@ -372,7 +379,13 @@ describe('coverage lines', () => {
 				seeders: {
 					managed: seeder({
 						levels: { a: raise, b: raise },
-						level_deviations: { a: { side, reason: 'r' }, b: { side: 'at', reason: 'r' } }
+						level_deviations: {
+							a:
+								side === 'below'
+									? { side, refusal: 'refused', reason: 'r' }
+									: { side, reason: 'r' },
+							b: { side: 'at', reason: 'r' }
+						}
 					})
 				}
 			});
@@ -380,6 +393,34 @@ describe('coverage lines', () => {
 			"level deviation at manage: managed.a — the owner's own control is the call at manage; one answering as nil is a world that plants nothing"
 		]);
 		assert.deepStrictEqual(with_side('below'), []);
+	});
+
+	test('a below deviation names its refusal, an at deviation none, and no other side is known', () => {
+		const leveled = spec('leveled', { a: declare({ kind: 'edit' }) });
+		const raise = () => Promise.resolve();
+		const with_deviation = (deviation: unknown) =>
+			coverage([leveled], {
+				seeders: {
+					leveled: seeder({
+						levels: { a: raise },
+						level_deviations: { a: deviation as IdLevelDeviation }
+					})
+				}
+			});
+		assert.deepStrictEqual(with_deviation({ side: 'below', reason: 'r' }), [
+			"below deviation without a refusal: leveled.a — name the error code (data.reason) the caller one level below is refused with, so an admission can't pass as a deviation"
+		]);
+		assert.deepStrictEqual(with_deviation({ side: 'below', refusal: ' ', reason: 'r' }), [
+			"below deviation without a refusal: leveled.a — name the error code (data.reason) the caller one level below is refused with, so an admission can't pass as a deviation"
+		]);
+		assert.deepStrictEqual(with_deviation({ side: 'at', refusal: 'refused', reason: 'r' }), [
+			'refusal on an at deviation: leveled.a — only a below deviation is a refusal; the call at the level answers as nil'
+		]);
+		assert.deepStrictEqual(with_deviation({ side: 'above', reason: 'r' }), [
+			'level deviation with an unknown side: leveled.a'
+		]);
+		assert.deepStrictEqual(with_deviation({ side: 'below', refusal: 'refused', reason: 'r' }), []);
+		assert.deepStrictEqual(with_deviation({ side: 'at', reason: 'r' }), []);
 	});
 
 	test('a protocol or testing method is out of scope', () => {
@@ -447,14 +488,22 @@ describe('level boundaries', () => {
 });
 
 describe('check_id_level_deviations', () => {
-	const below = { side: 'below', reason: 'r' } as const;
+	const below = { side: 'below', refusal: 'refused', reason: 'r' } as const;
 	const at = { side: 'at', reason: 'r' } as const;
 
 	test('no deviation and none listed passes', () => {
 		assert.deepStrictEqual(
 			check_id_level_deviations(
 				'm',
-				[{ path: 'a', below_deviates: false, at_deviates: false }],
+				[
+					{
+						path: 'a',
+						below_deviates: false,
+						below_status: 404,
+						below_refusal: null,
+						at_deviates: false
+					}
+				],
 				{}
 			),
 			[]
@@ -466,8 +515,20 @@ describe('check_id_level_deviations', () => {
 			check_id_level_deviations(
 				'm',
 				[
-					{ path: 'a', below_deviates: true, at_deviates: false },
-					{ path: 'b', below_deviates: false, at_deviates: true }
+					{
+						path: 'a',
+						below_deviates: true,
+						below_status: 403,
+						below_refusal: 'refused',
+						at_deviates: false
+					},
+					{
+						path: 'b',
+						below_deviates: false,
+						below_status: 404,
+						below_refusal: null,
+						at_deviates: true
+					}
 				],
 				{ a: below, b: at }
 			),
@@ -478,7 +539,15 @@ describe('check_id_level_deviations', () => {
 	test('an unlisted deviation fails, either side', () => {
 		const lines = check_id_level_deviations(
 			'm',
-			[{ path: 'a', below_deviates: true, at_deviates: true }],
+			[
+				{
+					path: 'a',
+					below_deviates: true,
+					below_status: 403,
+					below_refusal: 'refused',
+					at_deviates: true
+				}
+			],
 			{}
 		);
 		assert.strictEqual(lines.length, 2);
@@ -488,9 +557,21 @@ describe('check_id_level_deviations', () => {
 
 	test('a listed deviation that stopped deviating fails as stale', () => {
 		assert.deepStrictEqual(
-			check_id_level_deviations('m', [{ path: 'a', below_deviates: false, at_deviates: false }], {
-				a: below
-			}),
+			check_id_level_deviations(
+				'm',
+				[
+					{
+						path: 'a',
+						below_deviates: false,
+						below_status: 404,
+						below_refusal: null,
+						at_deviates: false
+					}
+				],
+				{
+					a: below
+				}
+			),
 			[
 				'stale level deviation: m.a (below) — it no longer deviates there; drop or move its level_deviations entry'
 			]
@@ -504,10 +585,37 @@ describe('check_id_level_deviations', () => {
 		assert.deepStrictEqual(check_id_level_deviations('m', [], { a: below }, { a: 'why' }), []);
 	});
 
+	test('a listed below deviation must be its named refusal, never an admission', () => {
+		const observe = (below_status: number, below_refusal: string | null) =>
+			check_id_level_deviations(
+				'm',
+				[{ path: 'a', below_deviates: true, below_status, below_refusal, at_deviates: false }],
+				{ a: below }
+			);
+		assert.deepStrictEqual(observe(403, 'refused'), []);
+		assert.deepStrictEqual(observe(200, null), [
+			'below deviation not its refusal: m.a — the caller one level below must be refused with refused, and was not refused: an admission is a mask leak, never a deviation'
+		]);
+		assert.deepStrictEqual(observe(403, 'other_code'), [
+			'below deviation not its refusal: m.a — the caller one level below must be refused with refused, and was refused with other_code'
+		]);
+		assert.deepStrictEqual(observe(403, null), [
+			'below deviation not its refusal: m.a — the caller one level below must be refused with refused, and was refused (status 403) naming no data.reason'
+		]);
+	});
+
 	test('a deviation on the other side than listed fails both ways', () => {
 		const lines = check_id_level_deviations(
 			'm',
-			[{ path: 'a', below_deviates: false, at_deviates: true }],
+			[
+				{
+					path: 'a',
+					below_deviates: false,
+					below_status: 404,
+					below_refusal: null,
+					at_deviates: true
+				}
+			],
 			{
 				a: below
 			}
@@ -575,6 +683,41 @@ describe('to_id_seeded_answer', () => {
 		);
 		assert.deepStrictEqual(answer.headers, { 'content-type': 'application/json' });
 		assert.deepStrictEqual(answer.set_cookies, ['a=1', 'b=2']);
+	});
+});
+
+describe('to_id_answer_refusal', () => {
+	const answer = (status: number, body: unknown) => ({
+		status,
+		body,
+		headers: {},
+		set_cookies: []
+	});
+
+	test("a 4xx's data.reason is its refusal", () => {
+		assert.strictEqual(
+			to_id_answer_refusal(answer(403, { code: -32003, message: 'm', data: { reason: 'nope' } })),
+			'nope'
+		);
+		assert.strictEqual(
+			to_id_answer_refusal(answer(404, { code: -32004, message: 'm', data: { reason: 'gone' } })),
+			'gone'
+		);
+	});
+
+	test('an admission, a 5xx, or a 4xx naming no code is no refusal', () => {
+		// a result that happens to carry a reason is still an admission
+		assert.strictEqual(to_id_answer_refusal(answer(200, { data: { reason: 'nope' } })), null);
+		assert.strictEqual(
+			to_id_answer_refusal(answer(500, { code: -32603, message: 'm', data: { reason: 'x' } })),
+			null
+		);
+		assert.strictEqual(to_id_answer_refusal(answer(403, { code: -32003, message: 'm' })), null);
+		assert.strictEqual(
+			to_id_answer_refusal(answer(403, { code: -32003, message: 'm', data: { reason: 1 } })),
+			null
+		);
+		assert.strictEqual(to_id_answer_refusal(answer(403, null)), null);
 	});
 });
 

@@ -18,19 +18,26 @@ import '../assert_dev_env.ts';
  * `Set-Cookie` line — a header that tells a real row from a missing one is
  * what the mask must hide too.
  *
- * 1. for each masked field, in path order: **foreign** — A's params with that
+ * 1. **stranger** — for each **leveled** field (a `view`, `edit` or `manage`
+ *    field the seeder's `levels` covers), in path order and before any other
+ *    call or raise: the foreign and nil calls below, as A's owner holding
+ *    nothing on B's row, which must answer alike, as an unleveled field's
+ *    do. Every leveled field takes it, since raises accumulate: by its own
+ *    below call a `view` field's caller may hold what an earlier field's
+ *    raise granted (`also_view`, or a grant on the same row);
+ * 2. for each masked field, in path order: **foreign** — A's params with that
  *    field taken from B's (`[b]` for an array path), and **nil** — A's params
  *    with that field nil (`[nil]`), both as the same caller holding the same
- *    grants; `foreign` must equal `nil`. For a **leveled** field (a `view`,
+ *    grants; `foreign` must equal `nil`. For a leveled field (a `view`,
  *    `edit` or `manage` field the seeder's `levels` covers) the foreign call
  *    is the caller exactly one level below the field's kind on B's row
  *    (`ID_LEVEL_BOUNDARIES`): a stranger below `view`, `view` below `edit`,
  *    `edit` below `manage`, each given by the field's `IdLevelRaise` before
  *    the call;
- * 2. **at** — for each leveled `view` or `edit` field, after every foreign
+ * 3. **at** — for each leveled `view` or `edit` field, after every foreign
  *    and nil call (it may write): the field's raise to the level itself, then
  *    the foreign params again, which must differ from that field's `nil`;
- * 3. **control** — A's params unchanged, once per arm, after every other
+ * 4. **control** — A's params unchanged, once per arm, after every other
  *    call (it may delete, leave or revoke), which must differ from every
  *    `nil` of its arm that no at call proved (`to_control_nils`: an
  *    unleveled field, or a leveled one whose at call answered as its nil):
@@ -44,10 +51,13 @@ import '../assert_dev_env.ts';
  * at answering as nil — is listed in the seeder's `level_deviations` with its
  * side and reason, checked both ways (`check_id_level_deviations`): an
  * unlisted deviation fails, and so does a listed one that stops deviating
- * or that no call reached (an `unseeded` field aside). The coverage check
- * refuses an `at` deviation on a `manage` field: the call at the level is
- * then the owner's own control, and one answering as nil is a world that
- * plants nothing.
+ * or that no call reached (an `unseeded` field aside). A `below` deviation
+ * names its `refusal`, and its below call must be that refusal — a 4xx whose
+ * `data.reason` is the code (`to_id_answer_refusal`) — so an admission never
+ * passes as a deviation. The coverage check refuses a `below` deviation
+ * without a refusal, a `refusal` on an `at` one, and an `at` deviation on a
+ * `manage` field: the call at the level is then the owner's own control, and
+ * one answering as nil is a world that plants nothing.
  *
  * No call may answer a 5xx. The nil of a field is by its detected format: the
  * nil uuid, a hash with its 64 hex digits zeroed, an API token id with its
@@ -87,6 +97,7 @@ import {
 	type IdAccessOverride
 } from '../../id_access.ts';
 import { ROLE_ADMIN, ROLE_KEEPER } from '../../auth/role_schema.ts';
+import { ERROR_CELL_POLICY_MANAGE_ONLY } from '../../auth/cell_action_specs.ts';
 import { API_TOKEN_ID_PREFIX } from '../../auth/api_token.ts';
 import {
 	parse_rpc_call_result,
@@ -152,11 +163,17 @@ export type IdLevel = 'view' | 'edit';
  * backend's public verbs. Called on world B, the caller A's owner; called
  * again with a higher level, it raises the same grant.
  *
- * The runner trusts the raise: it never reads back what was granted, and the
- * check at the level asks only that the call answer unlike nil, not that it
- * was admitted. Grants accumulate across a method's fields in path order, so
- * a raise that also grants another row (`also_view`) can lift a later
- * field's below call over its level.
+ * The runner never reads back what was granted, and the check at the level
+ * asks only that the call answer unlike nil, not that it was admitted. What
+ * bounds a wrong raise is the calls either side: one that grants too much
+ * below makes the below call deviate, which fails unless listed, and a
+ * listed below deviation must be its named refusal; one that grants too
+ * little at the level makes the at call answer as nil. A raise granting too
+ * little below goes unseen, but the outsider's side never rests on it:
+ * every leveled field is first called as a stranger, before any raise. Grants
+ * accumulate across a method's fields in path order, so a raise that also
+ * grants another row (`also_view`) can lift a later field's below call over
+ * its level.
  */
 export type IdLevelRaise = (
 	fixture: TestFixture,
@@ -166,11 +183,16 @@ export type IdLevelRaise = (
 	level: IdLevel
 ) => Promise<void>;
 
-/** A field whose level boundary deviates, and which side: `below` answers unlike nil, `at` like it. */
-export interface IdLevelDeviation {
-	readonly side: 'below' | 'at';
-	readonly reason: string;
-}
+/**
+ * A field whose level boundary deviates, and which side: `below` answers
+ * unlike nil, `at` like it. A `below` deviation names its `refusal`, the
+ * error code (`data.reason`) the caller one level below is refused with, so
+ * an admission can't pass as one; an `at` deviation names none, its call
+ * answering as nil.
+ */
+export type IdLevelDeviation =
+	| { readonly side: 'below'; readonly refusal: string; readonly reason: string }
+	| { readonly side: 'at'; readonly reason: string };
 
 /** How to seed a method's worlds and name their rows. */
 export interface IdSeeder {
@@ -383,6 +405,19 @@ export const check_id_seeding_coverage = (
 		for (const [path, deviation] of Object.entries(seeder.level_deviations ?? {})) {
 			if (!has_reason(deviation.reason)) {
 				problems.push(`level deviation without a reason: ${method}.${path}`);
+			}
+			const refusal: unknown = (deviation as { refusal?: unknown }).refusal;
+			const side: unknown = deviation.side;
+			if (side !== 'below' && side !== 'at') {
+				problems.push(`level deviation with an unknown side: ${method}.${path}`);
+			} else if (side === 'below' && !has_reason(refusal)) {
+				problems.push(
+					`below deviation without a refusal: ${method}.${path} — name the error code (data.reason) the caller one level below is refused with, so an admission can't pass as a deviation`
+				);
+			} else if (side === 'at' && refusal !== undefined) {
+				problems.push(
+					`refusal on an at deviation: ${method}.${path} — only a below deviation is a refusal; the call at the level answers as nil`
+				);
 			}
 		}
 	}
@@ -658,11 +693,32 @@ export const to_id_seeded_answer = (raw: RpcCallRawResult, method: string): IdSe
 	};
 };
 
+/**
+ * The refusal an answer carries: its error code (`data.reason`, where every
+ * JSON-RPC error puts it) when its status is a 4xx, else `null` — an
+ * admission, a 5xx, or a 4xx naming no code.
+ *
+ * @param answer - the compared answer
+ */
+export const to_id_answer_refusal = (answer: IdSeededAnswer): string | null => {
+	if (answer.status < 400 || answer.status >= 500) return null;
+	const { body } = answer;
+	if (body === null || typeof body !== 'object') return null;
+	const data = (body as { data?: unknown }).data;
+	if (data === null || typeof data !== 'object') return null;
+	const reason = (data as { reason?: unknown }).reason;
+	return typeof reason === 'string' ? reason : null;
+};
+
 /** What one leveled field's boundary did: whether each side deviated. */
 export interface IdLevelObservation {
 	readonly path: string;
 	/** The caller one level below answered unlike nil. */
 	readonly below_deviates: boolean;
+	/** The status the caller one level below got. */
+	readonly below_status: number;
+	/** The refusal the caller one level below got (`to_id_answer_refusal`), `null` when none. */
+	readonly below_refusal: string | null;
 	/** The caller at the level answered as nil. */
 	readonly at_deviates: boolean;
 }
@@ -671,7 +727,9 @@ export interface IdLevelObservation {
  * The level deviations' two-way check: a deviation the seeder doesn't list
  * fails, and so does a listed one that no longer deviates, deviates on the
  * other side, or names a field no call reached — unless the seeder's
- * `unseeded` says why that field went uncalled.
+ * `unseeded` says why that field went uncalled. A listed `below` deviation
+ * that holds must be the refusal it names: a 4xx whose code is its
+ * `refusal`, never an admission.
  *
  * @param method - the method, for the lines
  * @param observed - what each leveled field's boundary did
@@ -686,8 +744,19 @@ export const check_id_level_deviations = (
 	unseeded: Readonly<Record<string, string>> = {}
 ): Array<string> => {
 	const problems: Array<string> = [];
-	for (const { path, below_deviates, at_deviates } of observed) {
-		const listed = Object.hasOwn(declared, path) ? declared[path]!.side : null;
+	for (const { path, below_deviates, below_status, below_refusal, at_deviates } of observed) {
+		const deviation = Object.hasOwn(declared, path) ? declared[path]! : null;
+		const listed = deviation?.side ?? null;
+		if (deviation?.side === 'below' && below_deviates && below_refusal !== deviation.refusal) {
+			problems.push(
+				`below deviation not its refusal: ${method}.${path} — the caller one level below must be refused with ${deviation.refusal}, ` +
+					(below_refusal !== null
+						? `and was refused with ${below_refusal}`
+						: below_status < 400
+							? 'and was not refused: an admission is a mask leak, never a deviation'
+							: `and was refused (status ${below_status}) naming no data.reason`)
+			);
+		}
 		if (below_deviates && listed !== 'below') {
 			problems.push(
 				`level deviation not listed: ${method}.${path} (below) — the caller one level below answers unlike nil: a mask leak, or a level_deviations entry with its reason`
@@ -787,6 +856,18 @@ const assert_owner_not_admin = async (
 	);
 };
 
+/** A named masked field, its arm and its two params, planned before any call. */
+interface PlannedField {
+	readonly field: IdMaskedField;
+	readonly arm: number;
+	/** A's params with the field taken from B's. */
+	readonly foreign_params: IdSeederParams;
+	/** A's params with the field nil. */
+	readonly nil_params: IdSeederParams;
+	/** `null` for an unleveled field. */
+	readonly boundary: IdLevelBoundary | null;
+}
+
 /** A leveled field's calls: the below and nil calls, and the call at its level. */
 interface LeveledCall extends IdLeveledNil {
 	readonly boundary: IdLevelBoundary;
@@ -867,10 +948,8 @@ export const register_id_seeding_tests = (options: IdSeedingTestOptions): void =
 				const raise = async (path: string, level: IdLevel): Promise<void> => {
 					await seeder.levels![path]!(fixture, context, b, a.owner, level);
 				};
-				// the unleveled fields' nils, which the controls must answer unlike
-				const unleveled: Array<IdArmNil> = [];
-				// the leveled fields, in path order
-				const leveled: Array<LeveledCall> = [];
+				// each named field's arm and params, before any call
+				const planned: Array<PlannedField> = [];
 				for (const field of masked) {
 					const array = field.path.endsWith('[]');
 					const one = (v: unknown): unknown => (array ? (Array.isArray(v) ? v[0] : undefined) : v);
@@ -900,53 +979,81 @@ export const register_id_seeding_tests = (options: IdSeedingTestOptions): void =
 						`${method}.${field.path}: its nil is the owner's own value — give the seeder's nil`
 					);
 					const wrap = (v: unknown): unknown => (array ? [v] : v);
-					const boundary = Object.hasOwn(seeder.levels ?? {}, field.path)
-						? to_id_level_boundary(field.token)
-						: null;
+					planned.push({
+						field,
+						arm,
+						foreign_params: with_id_field(params_a, field.path, wrap(value_b)),
+						nil_params: with_id_field(params_a, field.path, wrap(nil)),
+						boundary: Object.hasOwn(seeder.levels ?? {}, field.path)
+							? to_id_level_boundary(field.token)
+							: null
+					});
+				}
+				assert.ok(
+					planned.length > 0,
+					`${method}: no masked field was named — the params name none of ${masked.map((f) => f.path).join(', ')}`
+				);
+				// a foreign id and the nil, as the same caller holding the same grants: equal, below 500
+				const call_pair = async (
+					entry: PlannedField
+				): Promise<{ foreign: IdSeededAnswer; nil: IdSeededAnswer }> => {
+					const foreign = await call(fixture, a.owner, entry.foreign_params);
+					const nil = await call(fixture, a.owner, entry.nil_params);
+					assert.ok(
+						nil.status < 500,
+						`${method}.${entry.field.path}: a nil id answered ${show(nil)}`
+					);
+					assert.ok(
+						foreign.status < 500,
+						`${method}.${entry.field.path}: a foreign id answered ${show(foreign)}`
+					);
+					return { foreign, nil };
+				};
+				// the strangers first, before any raise or other call (one may write):
+				// a leveled field's below caller may hold a grant (its own level's, or
+				// one an earlier field's raise gave), so the stranger's side of every
+				// leveled field is held here, as an unleveled field's is
+				for (const entry of planned) {
+					if (entry.boundary === null) continue;
+					const { foreign, nil } = await call_pair(entry);
+					assert.deepStrictEqual(
+						foreign,
+						nil,
+						`${method}.${entry.field.path} (${entry.field.token}): a foreign id answers a stranger differently from nil — ` +
+							`a mask bug or contract drift\n  foreign: ${show(foreign)}\n  nil:     ${show(nil)}`
+					);
+				}
+				// the unleveled fields' nils, which the controls must answer unlike
+				const unleveled: Array<IdArmNil> = [];
+				// the leveled fields, in path order
+				const leveled: Array<LeveledCall> = [];
+				for (const entry of planned) {
+					const { field, arm, boundary } = entry;
 					// one level below B's row: a stranger, or the grant below the field's kind
 					if (boundary !== null && boundary.below !== 'stranger') {
 						await raise(field.path, boundary.below);
 					}
-					const foreign_params = with_id_field(params_a, field.path, wrap(value_b));
-					const foreign = await call(fixture, a.owner, foreign_params);
-					// the nil as the same caller, holding the same grants
-					const nil_answer = await call(
-						fixture,
-						a.owner,
-						with_id_field(params_a, field.path, wrap(nil))
-					);
-					assert.ok(
-						nil_answer.status < 500,
-						`${method}.${field.path}: a nil id answered ${show(nil_answer)}`
-					);
-					assert.ok(
-						foreign.status < 500,
-						`${method}.${field.path}: a foreign id answered ${show(foreign)}`
-					);
+					const { foreign, nil } = await call_pair(entry);
 					if (boundary === null) {
 						assert.deepStrictEqual(
 							foreign,
-							nil_answer,
+							nil,
 							`${method}.${field.path} (${field.token}): a foreign id answers differently from nil — ` +
-								`a mask bug or contract drift\n  foreign: ${show(foreign)}\n  nil:     ${show(nil_answer)}`
+								`a mask bug or contract drift\n  foreign: ${show(foreign)}\n  nil:     ${show(nil)}`
 						);
-						unleveled.push({ path: field.path, arm, nil: nil_answer });
+						unleveled.push({ path: field.path, arm, nil });
 					} else {
 						leveled.push({
 							path: field.path,
 							boundary,
 							arm,
-							params: foreign_params,
+							params: entry.foreign_params,
 							below: foreign,
-							nil: nil_answer,
+							nil,
 							at: null
 						});
 					}
 				}
-				assert.ok(
-					unleveled.length > 0 || leveled.length > 0,
-					`${method}: no masked field was named — the params name none of ${masked.map((f) => f.path).join(', ')}`
-				);
 				// the at calls, after every below call, since one may write
 				for (const entry of leveled) {
 					if (entry.boundary.at === 'owner') continue;
@@ -988,7 +1095,13 @@ export const register_id_seeding_tests = (options: IdSeedingTestOptions): void =
 								`\n    below: ${show(entry.below)}\n    nil:   ${show(entry.nil)}\n    at:    ${show(entry.at)}`
 						);
 					}
-					return { path: entry.path, below_deviates, at_deviates };
+					return {
+						path: entry.path,
+						below_deviates,
+						below_status: entry.below.status,
+						below_refusal: to_id_answer_refusal(entry.below),
+						at_deviates
+					};
 				});
 				const problems = check_id_level_deviations(
 					method,
@@ -1397,6 +1510,7 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 			level_deviations: {
 				cell_id: {
 					side: 'below',
+					refusal: ERROR_CELL_POLICY_MANAGE_ONLY,
 					reason:
 						'the policy write masks at view, not manage: an editor is told 403 cell_policy_manage_only where the other manage verbs answer the 404 mask'
 				}

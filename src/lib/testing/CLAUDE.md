@@ -1543,7 +1543,12 @@ here never reaches it.
   answers equal and below 500 — status, body, every header by value but the
   differential's `VOLATILE_HEADER_NAMES`, and every `Set-Cookie` line
   (`IdSeededAnswer`, `to_id_seeded_answer`). A `view`, `edit` or `manage` field
-  is held at its level boundary (`ID_LEVEL_BOUNDARIES`): its seeder's `levels`
+  is held at its level boundary (`ID_LEVEL_BOUNDARIES`). First, before any
+  raise or other call, every leveled field sends its foreign and nil params as
+  A's owner holding nothing on B's row, which must answer alike, as an
+  unleveled field's do — `view` fields too, since raises accumulate in path
+  order and an earlier field's raise can reach a later `view` field's row.
+  Then its seeder's `levels`
   entry (an `IdLevelRaise`; for a cell, `cell_grant_level`, a
   `cell_grant_create` by B's owner or a named `IdSeededWorld.accounts` entry)
   gives A's owner exactly one level below on B's row before the foreign call — a
@@ -1554,8 +1559,12 @@ here never reaches it.
   boundary that deviates is listed in `level_deviations` with its side (`below`
   answering unlike nil, `at` answering as nil) and reason, checked both ways
   (`check_id_level_deviations`: an unlisted deviation, a listed one that stops,
-  and a listed one no call reached all fail); an `at` deviation at `manage` is
-  refused, since a control answering as nil is a world that plants nothing. Then
+  and a listed one no call reached all fail). A `below` deviation names its
+  `refusal`, the code its below call must be refused with — a 4xx whose
+  `data.reason` it is (`to_id_answer_refusal`) — so an admission never passes
+  as one; the coverage check refuses a `below` deviation without a `refusal`,
+  a `refusal` on an `at` one, and an `at` deviation at `manage`, since a
+  control answering as nil is a world that plants nothing. Then
   A's params unchanged once per arm (`params` may return one params per arm, for
   an input taking exactly one of its masked fields), asserting each differs from
   every nil of its arm no call at the level proved (`to_control_nils`: an
@@ -1574,8 +1583,9 @@ here never reaches it.
   whose masked fields jointly narrow a result puts each in its own arm
   (`cell_list`), or a foreign id answers empty whatever the mask does; its level
   is a grant on the row the filter finds. The spine's `level_deviations` are
-  `cell_policy_set` (below), `cell_proposal_review` and `cell_proposal_list`'s
-  two filters (at), each reason on its entry.
+  `cell_policy_set` (below, refused `cell_policy_manage_only`),
+  `cell_proposal_review` and `cell_proposal_list`'s two filters (at), each
+  reason on its entry.
 - **`overrides`** — `SuiteOverrides`: per suite a `Partial` of its options, or a function of the derived options returning one (`SuiteOverride`), shallow-merged over the derived ones — a role list, an `xfail`, `ws: undefined` to drop optional socket cases. Every option a suite requires must survive the merge non-empty, or the call throws naming suite and key. The unexcludable suites take only what `check_unexcludable_override` allows, so an option added later is refused until classified.
 - **Inputs the handle doesn't carry.** The declared surface is a required
   option. Paths and roles that name the reference spines' mounts (the
