@@ -50,8 +50,15 @@
  * [--jobs=<n>] [--cross] [--dir=<path>]`.
  *
  * Each spawned vitest's `TMPDIR` is a directory beside its copy, emptied after
- * each run (vitest leaves a directory behind per run). `GIT_DIR` points at the
- * working tree's `.git`, which `vite.config.ts` reads, with
+ * each run (vitest leaves a directory behind per run). Each copy runs under
+ * `vite.config.lane.ts`, written beside its `vite.config.ts`, which sets
+ * vite's `cacheDir` to a directory of the lane's own in the run directory:
+ * the default, `node_modules/.vite`, resolves through the copy's symlink to
+ * the working tree's, where lanes starting at once delete and rebuild each
+ * other's dependency cache. Each run's output goes to `vitest_<name>.log` in
+ * the run directory, and a run that gave no report names its last lines.
+ * `GIT_DIR` points at the working tree's `.git`, which `vite.config.ts`
+ * reads, with
  * `GIT_OPTIONAL_LOCKS=0` so that read takes no lock in it.
  *
  * @module
@@ -59,9 +66,11 @@
 
 import { spawn } from 'node:child_process';
 import {
+	closeSync,
 	cpSync,
 	existsSync,
 	mkdirSync,
+	openSync,
 	readFileSync,
 	rmSync,
 	symlinkSync,
@@ -141,7 +150,8 @@ interface SuiteRun {
 	readonly failed: ReadonlyArray<FailedTest>;
 	/** Files that failed with no test failing: a load error. */
 	readonly file_errors: ReadonlyArray<string>;
-	readonly no_report: boolean;
+	/** When the run wrote no report, the last lines of its log; `null` when it did. */
+	readonly no_report: string | null;
 	readonly ms: number;
 }
 
@@ -270,20 +280,27 @@ const CROSS: SuiteSet = {
 
 /** A suite set run in a copy of its own, with that copy's scratch paths. */
 interface Lane {
-	/** Names the copy and its paths: `repo_<name>`, `tmp_<name>`, `vitest_<name>.json`. */
+	/**
+	 * Names the copy and its paths: `repo_<name>`, `tmp_<name>`,
+	 * `vite_cache_<name>`, `vitest_<name>.json`, `vitest_<name>.log`.
+	 */
 	readonly name: string;
 	readonly set: SuiteSet;
 	readonly copy_dir: string;
 	readonly tmp_dir: string;
 	readonly report_file: string;
+	/** Where the lane's vitest writes its output. */
+	readonly log_file: string;
+	/** The lane's vite `cacheDir`, so lanes never share one. */
+	readonly vite_cache_dir: string;
 	/** Vitest options beside the suite set's arguments. */
 	readonly vitest_options: ReadonlyArray<string>;
 }
 
 /**
  * A lane under `dir`. Every lane's vitest keeps its module cache in the run
- * directory (`vitest_cache`), since a copy's `node_modules` is the working
- * tree's.
+ * directory (`vitest_cache`), and its vite cache in one of its own
+ * (`vite_cache_<name>`), since a copy's `node_modules` is the working tree's.
  */
 const create_lane = (
 	dir: string,
@@ -296,22 +313,62 @@ const create_lane = (
 	copy_dir: join(dir, `repo_${name}`),
 	tmp_dir: join(dir, `tmp_${name}`),
 	report_file: join(dir, `vitest_${name}.json`),
+	log_file: join(dir, `vitest_${name}.log`),
+	vite_cache_dir: join(dir, `vite_cache_${name}`),
 	vitest_options: [`--fsModuleCachePath=${join(dir, 'vitest_cache')}`, ...vitest_options]
 });
 
+/** The config a lane's vitest loads: the copy's own, with the lane's vite cache. */
+const LANE_CONFIG = 'vite.config.lane.ts';
+
+/** Writes the copy's `LANE_CONFIG`, pointing vite's `cacheDir` at the lane's own. */
+const write_lane_config = (lane: Lane): void => {
+	writeFileSync(
+		join(lane.copy_dir, LANE_CONFIG),
+		// resolves a function or async config before merging, so a change to
+		// `vite.config.ts`'s export can't silently drop the projects
+		`import { defineConfig, mergeConfig } from 'vite';\nimport config from './vite.config.ts';\n\n` +
+			`export default defineConfig(async (env) =>\n\tmergeConfig(await (typeof config === 'function' ? config(env) : config), { cacheDir: ${JSON.stringify(lane.vite_cache_dir)} })\n);\n`
+	);
+};
+
+/** How many of a log's last non-blank lines a missing report names. */
+const LOG_TAIL_LINES = 8;
+
+/** The last non-blank lines of `file`, joined, or a note that it is empty or unreadable. */
+const read_log_tail = (file: string): string => {
+	try {
+		const lines = readFileSync(file, 'utf8')
+			.split('\n')
+			.filter((l) => l.trim() !== '');
+		return lines.length > 0 ? lines.slice(-LOG_TAIL_LINES).join('\n') : `(empty log at ${file})`;
+	} catch {
+		return `(no log at ${file})`;
+	}
+};
+
 const run_suites = async (lane: Lane): Promise<SuiteRun> => {
-	const { set, copy_dir, tmp_dir, report_file, vitest_options } = lane;
+	const { set, copy_dir, tmp_dir, report_file, log_file, vitest_options } = lane;
 	const start = performance.now();
 	rmSync(report_file, { force: true });
 	rmSync(tmp_dir, { recursive: true, force: true });
 	mkdirSync(tmp_dir, { recursive: true });
+	write_lane_config(lane);
+	const log_fd = openSync(log_file, 'w');
 	await new Promise<void>((resolve) => {
 		const child = spawn(
 			join(copy_dir, 'node_modules/.bin/vitest'),
-			['run', ...set.args, ...vitest_options, '--reporter=json', `--outputFile=${report_file}`],
+			[
+				'run',
+				...set.args,
+				`--config=${LANE_CONFIG}`,
+				...vitest_options,
+				'--reporter=json',
+				`--outputFile=${report_file}`
+			],
 			{
 				cwd: copy_dir,
-				stdio: 'ignore',
+				stdio: ['ignore', log_fd, log_fd],
 				env: {
 					...process.env,
 					...set.env,
@@ -326,13 +383,20 @@ const run_suites = async (lane: Lane): Promise<SuiteRun> => {
 		child.on('close', () => resolve());
 		child.on('error', () => resolve());
 	});
+	closeSync(log_fd);
 	rmSync(tmp_dir, { recursive: true, force: true });
 	const ms = Math.round(performance.now() - start);
 	let report: VitestJsonReport;
 	try {
 		report = JSON.parse(readFileSync(report_file, 'utf8'));
 	} catch {
-		return { passed: 0, failed: [], file_errors: [], no_report: true, ms };
+		return {
+			passed: 0,
+			failed: [],
+			file_errors: [],
+			no_report: read_log_tail(log_file),
+			ms
+		};
 	}
 	let passed = 0;
 	const failed: Array<FailedTest> = [];
@@ -352,7 +416,7 @@ const run_suites = async (lane: Lane): Promise<SuiteRun> => {
 			file_errors.push(`${rel}: ${(file.message ?? '').split('\n')[0]}`);
 		}
 	}
-	return { passed, failed, file_errors, no_report: false, ms };
+	return { passed, failed, file_errors, no_report: null, ms };
 };
 
 /** The slice of vitest's JSON reporter output the runner reads. */
@@ -391,7 +455,7 @@ const run_baseline = async (lane: Lane): Promise<{ tests: number; problems: Arra
 			`${run.file_errors.length} file errors, ${Math.round(run.ms / 1000)}s`
 	);
 	const problems: Array<string> = [
-		...(run.no_report ? ['no report'] : []),
+		...(run.no_report !== null ? [`no report; the log ends:\n${run.no_report}`] : []),
 		...run.failed.map((f) => `${f.test}: ${f.message}`),
 		...run.file_errors
 	];
@@ -434,8 +498,8 @@ const run_fault_pass = async (
 		ms = run.ms;
 		failed.push(...run.failed);
 		errors.push(...run.file_errors);
-		if (run.no_report) {
-			errors.push(`${lane.set.label}: no report`);
+		if (run.no_report !== null) {
+			errors.push(`${lane.set.label}: no report; the log ends:\n${run.no_report}`);
 		} else if (run.passed + run.failed.length !== baseline_tests) {
 			errors.push(
 				`${lane.set.label}: ${run.passed + run.failed.length} tests ran, the baseline ran ${baseline_tests}`
