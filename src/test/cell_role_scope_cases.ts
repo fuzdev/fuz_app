@@ -85,3 +85,6 @@ export const SCOPE_CASES: ReadonlyArray<ScopeCase> = s.parse_or_throw(
 	ScopeCaseTable,
 	JSON.parse(readFileSync(SCOPE_CASES_URL, 'utf8'))
 ).cases;
+
+// a loop over no case passes every test that reads the table
+if (SCOPE_CASES.length === 0) throw new Error(`no stated case in ${SCOPE_CASES_URL.pathname}`);

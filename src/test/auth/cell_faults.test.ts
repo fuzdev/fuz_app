@@ -8,10 +8,18 @@
  * @module
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, test, assert } from 'vitest';
 
-import { CELL_FAULTS, CELL_FAULTS_SHARED, CELL_FAULTS_SINGLE } from './cell_faults.ts';
+import {
+	CELL_FAULT_CROSS_SUITES,
+	CELL_FAULT_SUITES,
+	CELL_FAULTS,
+	CELL_FAULTS_OUTCOME_URL,
+	CELL_FAULTS_SHARED,
+	CELL_FAULTS_SINGLE,
+	type CellFaultOutcome
+} from './cell_faults.ts';
 
 const LIB_DIR = new URL('../../lib/', import.meta.url);
 const TEST_DIR = new URL('../', import.meta.url);
@@ -19,6 +27,14 @@ const TEST_DIR = new URL('../', import.meta.url);
 const read_lib_file = (file: string): string => readFileSync(new URL(file, LIB_DIR), 'utf8');
 
 const count_occurrences = (text: string, find: string): number => text.split(find).length - 1;
+
+/** Every test file under `src/test/`, relative to the repo, as a vitest filter reads it. */
+const TEST_FILES: ReadonlyArray<string> = readdirSync(TEST_DIR, {
+	recursive: true,
+	encoding: 'utf8'
+})
+	.filter((f) => f.endsWith('.test.ts'))
+	.map((f) => `src/test/${f}`);
 
 /** Fails once with every problem found, so one run shows them all. */
 const assert_none = (problems: ReadonlyArray<string>, heading: string, hint?: string): void => {
@@ -142,5 +158,46 @@ describe('the cell fault list', () => {
 			if (!(forms.has('mem') && forms.has('sql'))) problems.push(`${fault.name} spans one form`);
 		}
 		assert_none(problems, 'malformed shared faults');
+	});
+
+	test('every suite filter the run passes matches a test file', () => {
+		const problems = [...CELL_FAULT_SUITES, ...CELL_FAULT_CROSS_SUITES]
+			.filter((filter) => !TEST_FILES.some((f) => f.includes(filter)))
+			.map((filter) => `${filter} matches no test file, so the run drops it silently`);
+		assert_none(problems, 'stale suite filters in cell_faults.ts');
+	});
+
+	test('every named killer is a file the run selects', () => {
+		const problems: Array<string> = [];
+		for (const fault of CELL_FAULTS) {
+			for (const file of fault.killed_by ?? []) {
+				const path = `src/test/${file}`;
+				const selected = [...CELL_FAULT_SUITES, ...CELL_FAULT_CROSS_SUITES].some((filter) =>
+					path.includes(filter)
+				);
+				if (!selected) problems.push(`${fault.name}: no pass runs ${file}`);
+			}
+		}
+		assert_none(problems, 'named killers the run never runs');
+	});
+
+	test('the outcome file records every listed fault, and no other', () => {
+		assert.ok(
+			existsSync(CELL_FAULTS_OUTCOME_URL),
+			'no outcome file: record one with npm run test:faults -- --cross --write'
+		);
+		const outcome: CellFaultOutcome = JSON.parse(readFileSync(CELL_FAULTS_OUTCOME_URL, 'utf8'));
+		const listed = new Set(CELL_FAULTS.map((f) => f.name));
+		const recorded = new Set(Object.keys(outcome.faults));
+		const problems = [
+			...[...listed].filter((n) => !recorded.has(n)).map((n) => `${n}: listed, not recorded`),
+			...[...recorded].filter((n) => !listed.has(n)).map((n) => `${n}: recorded, no longer listed`)
+		];
+		assert_none(
+			problems,
+			'the outcome file is out of step with the list',
+			'Run the faults named with --cross --write (an unfiltered run drops the unlisted ones): ' +
+				'npm run test:faults -- <names> --cross --write'
+		);
 	});
 });

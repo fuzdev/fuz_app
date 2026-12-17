@@ -495,9 +495,20 @@ fault it killed. Its TSDoc has the shape and the rules.
   its own beside them, and each fault's result holds both passes. Filter by
   fault name or `--form=`; the options are in `auth/cell_faults_run.ts`. A
   fault's `killed_by` names the files that must kill it (any one of them),
-  and the run flags one they don't kill, or kill only the other way from its
-  `direction` — a pair check's direction is against its singles, so read a
-  flag rather than trust it.
+  and the run fails one they don't kill, or kill only the other way from its
+  `direction` — a pair check's direction is against its singles, so read
+  such a failure rather than trust it. A planted edit that breaks a statement
+  or throws in JS is an `error`, not a kill.
+- **The outcome**, `auth/cell_faults.expected.json`: each fault's killer
+  files per pass and each baseline's size, recorded by
+  `npm run test:faults -- --cross --write` (a filtered run records its
+  faults alone). Every run diffs its faults against it, and a baseline
+  smaller than the recorded one refuses the run. The run exits `1` on a
+  non-equivalent survivor, an error, a named killer mismatch, an equivalent
+  fault killed, or a departure from the outcome. It is what retiring a test
+  reads. The find-once check also holds each suite filter to a test file,
+  each `killed_by` to a file the run selects, and the outcome to the list's
+  names, so a new fault fails `gro check` until a run records it.
 
 ## Cell pair check (`cell_pairs.ts`)
 

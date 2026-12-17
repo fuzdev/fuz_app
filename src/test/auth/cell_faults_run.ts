@@ -5,7 +5,7 @@
  *
  * On demand, not in CI: the answer changes when a cell rule changes or a test
  * retires, and a full pass runs the suites once per fault. The working tree
- * is never written. The copies live under the run directory (`--dir=<path>`,
+ * is never written but for the outcome file `--write` records. The copies live under the run directory (`--dir=<path>`,
  * else `FUZ_FAULTS_DIR`, else `~/.cache/fuz_app_cell_faults`) and are
  * refreshed from the working tree at the start of every run: `src/`, the
  * config files, and `node_modules` as a symlink. A copy drops the find-once
@@ -14,12 +14,14 @@
  * A lockfile in the run directory refuses a second run on the same copies.
  *
  * A run first runs the suites with no fault planted and refuses to go on
- * unless they pass, since a fault is killed only by a test that passed
- * without it. A fault is `killed` when a test fails; `error` when a file
- * failed to load, the run gave no report, the suites ran a different number
- * of tests than the baseline did, or a failure says the database refused a
- * statement (`BROKEN_SQL`) — a fault that breaks loading, registration or
- * the SQL itself kills nothing a check names; `survived` otherwise.
+ * unless they pass and ran a test, since a fault is killed only by a test that
+ * passed without it; its skips are printed by file. A fault is `killed` when a
+ * test fails; `error` when a file failed to load, the run gave no report, the
+ * suites ran a different number of tests than the baseline did, a failure
+ * says the database refused a statement (`BROKEN_SQL`), or a failure is the
+ * planted edit throwing in JS (`BROKEN_JS`) — a fault that breaks loading,
+ * registration, the SQL or the code itself kills nothing a check names;
+ * `survived` otherwise.
  *
  * `--cross` also runs the cell selection of the single-backend spine suites
  * (`spine_suites.cross.test.ts` under `FUZ_TEST_SPINE_SUITES=cell`, which
@@ -41,13 +43,22 @@
  *
  * Writes `<dir>/report.json` and prints a summary: each fault killed or
  * survived, and by which test files, with each failed test's first failure
- * line in the report. A fault with `killed_by` is flagged as a named killer
- * mismatch when it survives, when only other files kill it, or when its named
- * killers' pair-check failures (whose first line names each direction) go
- * only the other way from the fault's `direction`. The flag changes no status.
+ * line in the report. A fault with `killed_by` is a named killer mismatch when
+ * it survives, when only other files kill it, or when its named killers'
+ * pair-check failures (whose first line names each direction) go only the
+ * other way from the fault's `direction`.
+ *
+ * Each fault's killer files, per pass, are diffed against the committed
+ * outcome (`CELL_FAULTS_OUTCOME_URL`, the cross pass only under `--cross`),
+ * and a baseline smaller than the one recorded there refuses the run.
+ * `--write` (with `--cross`) records the run's outcome in it instead: the
+ * faults run, over their entries, and on an unfiltered run the faults no
+ * longer listed dropped. The run exits `1` on a non-equivalent survivor, an
+ * error, a named killer mismatch, an equivalent fault killed, or (without
+ * `--write`) a departure from the outcome; `0` when none.
  *
  * Usage: `npm run test:faults -- [names...] [--form=mem|sql|wire|shared]
- * [--jobs=<n>] [--cross] [--dir=<path>]`.
+ * [--jobs=<n>] [--cross] [--write] [--dir=<path>]`.
  *
  * Each spawned vitest's `TMPDIR` is a directory beside its copy, emptied after
  * each run (vitest leaves a directory behind per run). Each copy runs under
@@ -81,41 +92,17 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { SPINE_SUITES_ENV } from '../cross_backend/spine_suite_selection.ts';
-import { CELL_FAULTS, type CellFault, type CellFaultForm } from './cell_faults.ts';
-
-/**
- * The suites a fault is run against: every in-process suite that reaches a
- * cell rule.
- *
- * Left out of the default pass, since they run only cross-process: the shipped
- * `describe_cell_grant_steward_cross_tests`,
- * `describe_cell_moderator_cross_tests`, `describe_cell_proposal_cross_tests`,
- * `describe_cell_review_cross_tests`, `describe_cell_ref_admission_cross_tests`
- * (fuz_app's in-process ref admission cases are its own) and
- * `describe_fact_serving_cross_tests`, which `--cross` runs
- * (`CELL_FAULT_CROSS_SUITES`); and every backend but the TS spine on Node, the
- * Rust spine among them, which has its own forms.
- */
-export const CELL_FAULT_SUITES: ReadonlyArray<string> = [
-	'src/test/auth/cell',
-	'src/test/db/cell',
-	'src/test/cross_backend/conformance_participation.db.test.ts',
-	'src/test/cross_backend/conformance_off_surface.db.test.ts',
-	'src/test/cross_backend/conformance_cell_cases.test.ts',
-	'src/test/server/serve_fact_route.db.test.ts',
-	'src/test/testing/cross_backend/id_seeding.test.ts',
-	'src/test/testing/cross_backend/test_cell_gated_create_authorize.test.ts'
-];
-
-/**
- * What `--cross` runs: the cell selection of the spine suites (see the
- * module doc), over a TS spine on Node spawned from the copy.
- */
-export const CELL_FAULT_CROSS_SUITES: ReadonlyArray<string> = [
-	'--project',
-	'cross_backend_ts_node',
-	'src/test/cross_backend/spine_suites.cross.test.ts'
-];
+import {
+	CELL_FAULT_CROSS_PROJECT,
+	CELL_FAULT_CROSS_SUITES,
+	CELL_FAULT_SUITES,
+	CELL_FAULTS,
+	CELL_FAULTS_OUTCOME_URL,
+	type CellFault,
+	type CellFaultForm,
+	type CellFaultOutcome,
+	type CellFaultOutcomeEntry
+} from './cell_faults.ts';
 
 /** What the run copies from the working tree, besides `node_modules`. */
 const COPIED_ENTRIES = ['src', 'static', 'package.json', 'tsconfig.json', 'vite.config.ts'];
@@ -132,6 +119,17 @@ const FIND_ONCE_CHECK = 'src/test/auth/cell_faults.test.ts';
 const BROKEN_SQL =
 	/cannot infer a pglet type|could not determine data type of parameter|syntax error at (?:or near|end of input)|operator does not exist:|(?:relation|column|function|table|type)\b[^:]*? does not exist|"code":-32603|"status":500\b/;
 
+/**
+ * A failure message saying the planted edit threw in JS — a renamed helper, a
+ * read of `undefined` — rather than answering wrong: it kills nothing a check
+ * names. The first line of a failure, as vitest prints a thrown error, read
+ * as the edit's only when the throw's first frame is in an edited file: a
+ * test reading a field of an answer the fault took away throws too, and that
+ * is a kill.
+ */
+const BROKEN_JS =
+	/^(?:TypeError|ReferenceError|SyntaxError): |\bis not a function\b|\bis not defined\b|Cannot read properties of (?:undefined|null)/;
+
 /** A vitest run that takes longer is stopped and counted as an error. */
 const VITEST_TIMEOUT_MS = 20 * 60_000;
 
@@ -143,10 +141,17 @@ interface FailedTest {
 	readonly file: string;
 	/** The first line of the first failure message. */
 	readonly message: string;
+	/**
+	 * The file under `src/lib/` of the failure's first stack frame in the copy's
+	 * `src/`, `null` when that frame is a test's or there is none.
+	 */
+	readonly thrown_in: string | null;
 }
 
 interface SuiteRun {
 	readonly passed: number;
+	/** Tests skipped, todo or pending, by file relative to `src/test/`. */
+	readonly skipped: Readonly<Record<string, number>>;
 	readonly failed: ReadonlyArray<FailedTest>;
 	/** Files that failed with no test failing: a load error. */
 	readonly file_errors: ReadonlyArray<string>;
@@ -166,6 +171,8 @@ interface FaultResult {
 	readonly status: FaultStatus;
 	/** Test files with a failing test, and how many failed in each. */
 	readonly killers: Record<string, number>;
+	/** The killer files of each pass, sorted, as the outcome file records them. */
+	readonly outcome: CellFaultOutcomeEntry;
 	readonly failed: ReadonlyArray<FailedTest>;
 	/** Load errors, a missing report, or a test count off the baseline's, each naming its pass. */
 	readonly errors: ReadonlyArray<string>;
@@ -183,6 +190,8 @@ interface RunArgs {
 	readonly jobs: number;
 	readonly cross: boolean;
 	readonly dir: string;
+	/** Record this run's outcome in `CELL_FAULTS_OUTCOME_URL` (needs `--cross`). */
+	readonly write: boolean;
 }
 
 const FORMS: ReadonlyArray<CellFaultForm> = ['mem', 'sql', 'wire', 'shared'];
@@ -192,6 +201,7 @@ const parse_args = (argv: ReadonlyArray<string>): RunArgs => {
 	let form: CellFaultForm | null = null;
 	let jobs = 1;
 	let cross = false;
+	let write = false;
 	let dir = process.env.FUZ_FAULTS_DIR || join(homedir(), '.cache', 'fuz_app_cell_faults');
 	for (const arg of argv) {
 		if (arg.startsWith('--form=')) {
@@ -206,6 +216,8 @@ const parse_args = (argv: ReadonlyArray<string>): RunArgs => {
 			jobs = Number(value);
 		} else if (arg === '--cross') {
 			cross = true;
+		} else if (arg === '--write') {
+			write = true;
 		} else if (arg.startsWith('--dir=')) {
 			dir = arg.slice('--dir='.length);
 		} else if (arg.startsWith('--')) {
@@ -214,7 +226,8 @@ const parse_args = (argv: ReadonlyArray<string>): RunArgs => {
 			names.push(arg);
 		}
 	}
-	return { names, form, jobs, cross, dir };
+	if (write && !cross) throw new Error('--write records both passes, so it needs --cross');
+	return { names, form, jobs, cross, dir, write };
 };
 
 const select_faults = (args: RunArgs): Array<CellFault> => {
@@ -274,7 +287,7 @@ const IN_PROCESS: SuiteSet = { label: 'in-process', args: CELL_FAULT_SUITES, env
 
 const CROSS: SuiteSet = {
 	label: 'cross',
-	args: CELL_FAULT_CROSS_SUITES,
+	args: ['--project', CELL_FAULT_CROSS_PROJECT, ...CELL_FAULT_CROSS_SUITES],
 	env: { FUZ_TEST_CROSS_BACKEND: '1', [SPINE_SUITES_ENV]: 'cell' }
 };
 
@@ -392,6 +405,7 @@ const run_suites = async (lane: Lane): Promise<SuiteRun> => {
 	} catch {
 		return {
 			passed: 0,
+			skipped: {},
 			failed: [],
 			file_errors: [],
 			no_report: read_log_tail(log_file),
@@ -399,6 +413,7 @@ const run_suites = async (lane: Lane): Promise<SuiteRun> => {
 		};
 	}
 	let passed = 0;
+	const skipped: Record<string, number> = {};
 	const failed: Array<FailedTest> = [];
 	const file_errors: Array<string> = [];
 	for (const file of report.testResults) {
@@ -406,9 +421,16 @@ const run_suites = async (lane: Lane): Promise<SuiteRun> => {
 		let file_failed = false;
 		for (const a of file.assertionResults) {
 			if (a.status === 'passed') passed++;
+			else if (a.status !== 'failed') skipped[rel] = (skipped[rel] ?? 0) + 1;
 			if (a.status === 'failed') {
-				const message = (a.failureMessages?.[0] ?? '').split('\n')[0] ?? '';
-				failed.push({ test: `${rel} > ${a.fullName}`, file: rel, message });
+				const failure = a.failureMessages?.[0] ?? '';
+				const message = failure.split('\n')[0] ?? '';
+				failed.push({
+					test: `${rel} > ${a.fullName}`,
+					file: rel,
+					message,
+					thrown_in: to_thrown_in(failure)
+				});
 				file_failed = true;
 			}
 		}
@@ -416,7 +438,7 @@ const run_suites = async (lane: Lane): Promise<SuiteRun> => {
 			file_errors.push(`${rel}: ${(file.message ?? '').split('\n')[0]}`);
 		}
 	}
-	return { passed, failed, file_errors, no_report: null, ms };
+	return { passed, skipped, failed, file_errors, no_report: null, ms };
 };
 
 /** The slice of vitest's JSON reporter output the runner reads. */
@@ -433,6 +455,15 @@ interface VitestJsonReport {
 	}>;
 }
 
+/** The first stack frame under a copy's `src/`: `lib` or `test`, and the path below it. */
+const FIRST_SRC_FRAME = /\/src\/(lib|test)\/([^\s:()]+):\d+/;
+
+/** `thrown_in` of a failure message (`FailedTest`). */
+const to_thrown_in = (failure: string): string | null => {
+	const frame = FIRST_SRC_FRAME.exec(failure);
+	return frame?.[1] === 'lib' ? frame[2]! : null;
+};
+
 const to_test_relative = (path: string): string => {
 	const i = path.indexOf('/src/test/');
 	return i === -1 ? path : path.slice(i + '/src/test/'.length);
@@ -446,16 +477,21 @@ const killers_of = (failed: ReadonlyArray<FailedTest>): Record<string, number> =
 
 /**
  * Runs a lane with no fault planted, and returns how many tests ran, or the
- * reasons it isn't green: a failure, a load error, or no report.
+ * reasons it isn't green: a failure, a load error, no report, or no test run.
+ * Its skips are printed by file, since a skipped killer kills nothing.
  */
 const run_baseline = async (lane: Lane): Promise<{ tests: number; problems: Array<string> }> => {
 	const run = await run_suites(lane);
+	const skipped = Object.entries(run.skipped);
+	const skipped_count = skipped.reduce((sum, [, n]) => sum + n, 0);
 	console.log(
 		`baseline (${lane.set.label}, ${lane.name}): ${run.passed} passed, ${run.failed.length} failed, ` +
-			`${run.file_errors.length} file errors, ${Math.round(run.ms / 1000)}s`
+			`${skipped_count} skipped, ${run.file_errors.length} file errors, ${Math.round(run.ms / 1000)}s`
 	);
+	for (const [file, n] of skipped) console.log(`  skipped ${n} in ${file}`);
 	const problems: Array<string> = [
 		...(run.no_report !== null ? [`no report; the log ends:\n${run.no_report}`] : []),
+		...(run.no_report === null && run.passed === 0 ? ['no test passed'] : []),
 		...run.failed.map((f) => `${f.test}: ${f.message}`),
 		...run.file_errors
 	];
@@ -513,12 +549,21 @@ const run_fault_pass = async (
 	return { label: lane.set.label, failed, errors, ms };
 };
 
+/** A pass's killer files, sorted; none for a pass that didn't run. */
+const killer_files = (pass: FaultPass | undefined): Array<string> =>
+	[...new Set((pass?.failed ?? []).map((f) => f.file))].sort();
+
 /** A fault's result from its passes, in-process first. */
 const to_fault_result = (fault: CellFault, passes: ReadonlyArray<FaultPass>): FaultResult => {
 	const failed = passes.flatMap((p) => p.failed);
 	const errors = passes.flatMap((p) => p.errors);
 	const broken = failed.find((f) => BROKEN_SQL.test(f.message));
 	if (broken) errors.push(`the edit broke a statement: ${broken.test}: ${broken.message}`);
+	const edited = new Set(fault.edits.map((e) => e.file));
+	const threw = failed.find(
+		(f) => BROKEN_JS.test(f.message) && f.thrown_in !== null && edited.has(f.thrown_in)
+	);
+	if (threw) errors.push(`the edit threw: ${threw.test}: ${threw.message}`);
 	const status: FaultStatus =
 		errors.length > 0 ? 'error' : failed.length > 0 ? 'killed' : 'survived';
 	const named_killer = named_killer_mismatch(fault, status, failed);
@@ -530,6 +575,10 @@ const to_fault_result = (fault: CellFault, passes: ReadonlyArray<FaultPass>): Fa
 		shares: fault.shares ?? null,
 		status,
 		killers: killers_of(failed),
+		outcome: {
+			in_process: killer_files(passes[0]),
+			cross: killer_files(passes[1])
+		},
 		failed,
 		errors,
 		named_killer,
@@ -585,6 +634,68 @@ const named_killer_mismatch = (
 	if (directions.size === 0 || fault.direction === 'either') return null;
 	if (directions.has(fault.direction) || directions.has('either')) return null;
 	return `its named killers failed ${[...directions].join(', ')}, the fault says ${fault.direction}`;
+};
+
+/** The recorded outcome, or `null` when none is committed yet. */
+const read_outcome = (): CellFaultOutcome | null =>
+	existsSync(CELL_FAULTS_OUTCOME_URL)
+		? (JSON.parse(readFileSync(CELL_FAULTS_OUTCOME_URL, 'utf8')) as CellFaultOutcome)
+		: null;
+
+/** What `actual` lost and gained against `recorded`, or `null` when they match. */
+const diff_files = (
+	label: string,
+	recorded: ReadonlyArray<string>,
+	actual: ReadonlyArray<string>
+): string | null => {
+	const lost = recorded.filter((f) => !actual.includes(f));
+	const gained = actual.filter((f) => !recorded.includes(f));
+	if (lost.length === 0 && gained.length === 0) return null;
+	const parts = [
+		...(lost.length > 0 ? [`lost ${lost.join(', ')}`] : []),
+		...(gained.length > 0 ? [`gained ${gained.join(', ')}`] : [])
+	];
+	return `${label} killers ${parts.join('; ')}`;
+};
+
+/**
+ * How a result departs from the recorded outcome, or `null` when it matches:
+ * its killer files per pass, the cross pass only when it ran.
+ */
+const outcome_departure = (
+	r: FaultResult,
+	recorded: CellFaultOutcome | null,
+	cross: boolean
+): string | null => {
+	const entry = recorded?.faults[r.name];
+	if (!entry) return 'not in the outcome file';
+	const departures = [
+		diff_files('in-process', entry.in_process, r.outcome.in_process),
+		...(cross ? [diff_files('cross', entry.cross, r.outcome.cross)] : [])
+	].filter((d) => d !== null);
+	return departures.length > 0 ? departures.join('; ') : null;
+};
+
+/**
+ * The outcome file with `results` recorded over `recorded`, in the list's
+ * order; with `prune`, a fault no longer listed is dropped.
+ */
+const merge_outcome = (
+	recorded: CellFaultOutcome | null,
+	baselines: CellFaultOutcome['baselines'],
+	results: ReadonlyArray<FaultResult>,
+	prune: boolean
+): CellFaultOutcome => {
+	const merged: Record<string, CellFaultOutcomeEntry> = { ...recorded?.faults };
+	for (const r of results) merged[r.name] = r.outcome;
+	const listed = CELL_FAULTS.map((f) => f.name);
+	const order = [...listed, ...Object.keys(merged).filter((n) => !listed.includes(n))];
+	const faults: Record<string, CellFaultOutcomeEntry> = {};
+	for (const name of order) {
+		const entry = merged[name];
+		if (entry && (!prune || listed.includes(name))) faults[name] = entry;
+	}
+	return { baselines, faults };
 };
 
 const format_result = (r: FaultResult): string => {
@@ -650,13 +761,31 @@ const main = async (): Promise<number> => {
 				`the in-process copies ran different test counts: ${[...in_process_tests].join(', ')}`
 			);
 		}
+		const in_process_baseline = baselines[0]!.tests;
+		const cross_baseline = cross_lane ? baselines.at(-1)!.tests : null;
+		const recorded = read_outcome();
+		if (recorded) {
+			// a floor: a selection that shrank kills fewer faults, unnoticed
+			if (in_process_baseline < recorded.baselines.in_process) {
+				not_green.push(
+					`the in-process baseline ran ${in_process_baseline} tests, the outcome file records ${recorded.baselines.in_process}`
+				);
+			}
+			if (cross_baseline !== null && cross_baseline < recorded.baselines.cross) {
+				not_green.push(
+					`the cross baseline ran ${cross_baseline} tests, the outcome file records ${recorded.baselines.cross}`
+				);
+			}
+		} else if (!args.write) {
+			console.log(
+				`no outcome file at ${fileURLToPath(CELL_FAULTS_OUTCOME_URL)}; record one with --write`
+			);
+		}
 		if (not_green.length > 0) {
 			for (const line of not_green) console.error(`  ${line}`);
 			console.error('the baseline is not green; refusing to plant faults');
 			return 1;
 		}
-		const in_process_baseline = baselines[0]!.tests;
-		const cross_baseline = cross_lane ? baselines.at(-1)!.tests : null;
 
 		// each fault's passes, in-process first; a fault is done when it has all of them
 		const passes: Array<{ in_process?: FaultPass; cross?: FaultPass }> = faults.map(() => ({}));
@@ -752,7 +881,34 @@ const main = async (): Promise<number> => {
 			console.log(`equivalent but killed (the reasoning was wrong): ${equivalent_killed.length}`);
 			for (const r of equivalent_killed) console.log(`  ${format_result(r)}`);
 		}
-		return 0;
+		const departed = results_done
+			.filter((r) => r.status !== 'error')
+			.map((r) => ({ name: r.name, departure: outcome_departure(r, recorded, args.cross) }))
+			.filter((d) => d.departure !== null);
+		if (departed.length > 0) {
+			console.log(
+				`${args.write ? 'recorded, departing' : 'departing'} from the outcome file: ${departed.length}`
+			);
+			for (const d of departed) console.log(`  ${d.name}: ${d.departure}`);
+		}
+		if (args.write) {
+			const outcome = merge_outcome(
+				recorded,
+				{ in_process: in_process_baseline, cross: cross_baseline ?? 0 },
+				results_done.filter((r) => r.status !== 'error'),
+				args.names.length === 0 && args.form === null
+			);
+			writeFileSync(CELL_FAULTS_OUTCOME_URL, JSON.stringify(outcome, null, '\t') + '\n');
+			console.log(`wrote ${fileURLToPath(CELL_FAULTS_OUTCOME_URL)}`);
+		}
+		// every finding fails the run, a departure only when it isn't being recorded
+		const failing =
+			survived.length +
+			errored.length +
+			mismatched.length +
+			equivalent_killed.length +
+			(args.write ? 0 : departed.length);
+		return failing > 0 ? 1 : 0;
 	} finally {
 		rmSync(lock_file, { force: true });
 	}

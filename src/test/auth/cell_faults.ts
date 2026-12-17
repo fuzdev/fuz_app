@@ -6,8 +6,9 @@
  * faults proves nothing about the rules, and a test may retire only once the
  * checks that replace it kill every fault it killed, run against the old
  * suites first. `cell_faults_run.ts` plants each fault in a copy of the repo
- * and records which test files fail; `cell_faults.test.ts`, in the default
- * gate, holds every edit to its source text so the list can't rot unseen.
+ * and records which test files fail, against the committed outcome
+ * (`CELL_FAULTS_OUTCOME_URL`); `cell_faults.test.ts`, in the default gate,
+ * holds every edit to its source text so the list can't rot unseen.
  *
  * Forms:
  *
@@ -26,8 +27,8 @@
  *   grant revoke's self check and `still_admitted`, and the visibility
  *   write's manage check. No other form states these, so they never take
  *   part in a shared fault.
- * - `shared` — one mistake planted in every form that shares the rule at
- *   once, the mistake each form's own suite can't see by comparing it to a
+ * - `shared` — one mistake planted in every TS form that shares the rule
+ *   at once (the Rust twins are never planted), the mistake each form's own suite can't see by comparing it to a
  *   sibling. `shares` names the single faults it plants together; they span
  *   `mem` and `sql`.
  *
@@ -82,7 +83,7 @@ export interface CellFault {
 	 * The test files that must kill the fault, relative to `src/test/`: a
 	 * fault counts as caught by a named check only when one of these fails,
 	 * and another file failing doesn't count. Set on the faults a named check
-	 * is known to kill. The runner records whatever kills each fault, and flags
+	 * is known to kill. The runner records whatever kills each fault, and fails
 	 * one these files don't kill, or kill only the other way from `direction`.
 	 * Any one of the listed files killing it satisfies the list.
 	 */
@@ -1680,3 +1681,67 @@ export const CELL_FAULTS_SHARED: ReadonlyArray<CellFault> = SHARED_FAULT_SPECS.m
 
 /** Every fault, the singles then the shared. */
 export const CELL_FAULTS: ReadonlyArray<CellFault> = [...CELL_FAULTS_SINGLE, ...CELL_FAULTS_SHARED];
+
+/**
+ * The suites a fault is run against: every in-process suite that reaches a
+ * cell rule.
+ *
+ * Each entry is a vitest file filter, a path relative to the repo that a
+ * test file's path contains; `cell_faults.test.ts` holds each to some file.
+ *
+ * Left out of the default pass, since they run only cross-process: the shipped
+ * `describe_cell_grant_steward_cross_tests`,
+ * `describe_cell_moderator_cross_tests`, `describe_cell_proposal_cross_tests`,
+ * `describe_cell_review_cross_tests`, `describe_cell_ref_admission_cross_tests`
+ * (fuz_app's in-process ref admission cases are its own) and
+ * `describe_fact_serving_cross_tests`, which `--cross` runs
+ * (`CELL_FAULT_CROSS_SUITES`); and every backend but the TS spine on Node, the
+ * Rust spine among them, which has its own forms.
+ */
+export const CELL_FAULT_SUITES: ReadonlyArray<string> = [
+	'src/test/auth/cell',
+	'src/test/db/cell',
+	'src/test/cross_backend/conformance_participation.db.test.ts',
+	'src/test/cross_backend/conformance_off_surface.db.test.ts',
+	'src/test/cross_backend/conformance_cell_cases.test.ts',
+	'src/test/server/serve_fact_route.db.test.ts',
+	'src/test/testing/cross_backend/id_seeding.test.ts',
+	'src/test/testing/cross_backend/test_cell_gated_create_authorize.test.ts'
+];
+
+/**
+ * What `--cross` runs: the cell selection of the spine suites
+ * (`cell_faults_run.ts`'s module doc), over a TS spine on Node spawned from
+ * the copy, in the `CELL_FAULT_CROSS_PROJECT` vitest project.
+ */
+export const CELL_FAULT_CROSS_SUITES: ReadonlyArray<string> = [
+	'src/test/cross_backend/spine_suites.cross.test.ts'
+];
+
+/** The vitest project `CELL_FAULT_CROSS_SUITES` run in. */
+export const CELL_FAULT_CROSS_PROJECT = 'cross_backend_ts_node';
+
+/**
+ * The committed outcome of the last full run: each fault's killer files, per
+ * pass, and the baselines' sizes. `npm run test:faults -- --cross --write`
+ * records it; every run diffs its faults against it and fails on a
+ * difference, and `cell_faults.test.ts` holds it to the list's names. It is
+ * what retiring a test reads: the files that kill each fault today.
+ */
+export const CELL_FAULTS_OUTCOME_URL = new URL('./cell_faults.expected.json', import.meta.url);
+
+/** A fault's recorded killer files, relative to `src/test/`, sorted. */
+export interface CellFaultOutcomeEntry {
+	readonly in_process: ReadonlyArray<string>;
+	readonly cross: ReadonlyArray<string>;
+}
+
+/** The outcome file. */
+export interface CellFaultOutcome {
+	/**
+	 * The tests each baseline ran: a run whose baseline runs fewer fails, a
+	 * floor against a selection that shrank unnoticed.
+	 */
+	readonly baselines: { readonly in_process: number; readonly cross: number };
+	readonly faults: Readonly<Record<string, CellFaultOutcomeEntry>>;
+}

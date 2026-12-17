@@ -1,0 +1,1814 @@
+{
+	"baselines": {
+		"in_process": 857,
+		"cross": 181
+	},
+	"faults": {
+		"actor_continue_to_return_false": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"level_skip_to_return_false": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"level_filter_dropped": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"role_miss_returns_false": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts"
+			],
+			"cross": []
+		},
+		"last_grant_wins": {
+			"in_process": [
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"first_held_role_only": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": []
+		},
+		"last_held_role_only": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": []
+		},
+		"scope_compare_dropped": {
+			"in_process": [
+				"auth/cell_authorize.role_scope.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": []
+		},
+		"scope_compare_inverted": {
+			"in_process": [
+				"auth/cell_authorize.role_scope.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": []
+		},
+		"null_cell_scope_only_global_holder": {
+			"in_process": [
+				"auth/cell_authorize.role_scope.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": []
+		},
+		"null_held_scope_matches_any": {
+			"in_process": [
+				"auth/cell_authorize.role_scope.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": []
+		},
+		"role_compare_dropped": {
+			"in_process": [
+				"auth/cell_authorize.role_scope.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": []
+		},
+		"role_scope_cross_paired": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": []
+		},
+		"role_arm_dropped": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_authorize.system_cell.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_grant_role_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"actor_compare_dropped": {
+			"in_process": [
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"actor_arm_dropped": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_actions.policy.db.test.ts",
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.system_cell.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_relation_visibility.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"actor_null_guard_dropped": {
+			"in_process": [],
+			"cross": []
+		},
+		"edit_level_from_other_grant": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts"
+			],
+			"cross": []
+		},
+		"view_pending_level_from_other_grant": {
+			"in_process": [
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.pairs.test.ts"
+			],
+			"cross": []
+		},
+		"view_scoped_admin_counts": {
+			"in_process": [
+				"auth/cell_actions.global_admin.db.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": []
+		},
+		"edit_scoped_admin_counts": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts"
+			],
+			"cross": []
+		},
+		"manage_scoped_admin_counts": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts"
+			],
+			"cross": []
+		},
+		"view_admin_first_held_only": {
+			"in_process": [
+				"auth/cell_actions.global_admin.db.test.ts",
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_crud_parity.db.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts"
+			],
+			"cross": []
+		},
+		"view_admin_dropped": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_actions.global_admin.db.test.ts",
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts",
+				"auth/cell_crud_parity.db.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"edit_admin_dropped": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts",
+				"auth/cell_authorize.system_cell.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"manage_admin_dropped": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_audit.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts",
+				"auth/cell_authorize.system_cell.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"system_guard_dropped": {
+			"in_process": [
+				"auth/cell_authorize.system_cell.test.ts",
+				"auth/cell_rules_parity.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"system_guard_before_admin": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts",
+				"auth/cell_authorize.system_cell.test.ts",
+				"auth/cell_rules_parity.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"owner_null_guard_dropped": {
+			"in_process": [],
+			"cross": []
+		},
+		"owner_actor_guard_loosened": {
+			"in_process": [],
+			"cross": []
+		},
+		"owner_compare_dropped": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_actions.clone.db.test.ts",
+				"auth/cell_actions.global_admin.db.test.ts",
+				"auth/cell_actions.policy.db.test.ts",
+				"auth/cell_actions.review.db.test.ts",
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_actions.scope_teardown.db.test.ts",
+				"auth/cell_audit.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts",
+				"auth/cell_create_authorize.db.test.ts",
+				"auth/cell_crud_parity.db.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_grant_role_parity.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_ref_admission.db.test.ts",
+				"auth/cell_relation_visibility.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"server/serve_fact_route.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"view_owner_dropped": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_actions.clone.db.test.ts",
+				"auth/cell_actions.hooks.db.test.ts",
+				"auth/cell_actions.policy.db.test.ts",
+				"auth/cell_actions.review.db.test.ts",
+				"auth/cell_audit.db.test.ts",
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_create_authorize.db.test.ts",
+				"auth/cell_crud_parity.db.test.ts",
+				"auth/cell_grant_role_parity.db.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_relation_reverse.db.test.ts",
+				"auth/cell_relation_visibility.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"server/serve_fact_route.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"edit_owner_dropped": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_actions.clone.db.test.ts",
+				"auth/cell_actions.hooks.db.test.ts",
+				"auth/cell_actions.review.db.test.ts",
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_audit.db.test.ts",
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_create_authorize.db.test.ts",
+				"auth/cell_crud_parity.db.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_ref_admission.db.test.ts",
+				"auth/cell_relation_reverse.db.test.ts",
+				"auth/cell_relation_visibility.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"manage_owner_dropped": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_actions.hooks.db.test.ts",
+				"auth/cell_actions.list.db.test.ts",
+				"auth/cell_actions.policy.db.test.ts",
+				"auth/cell_actions.review.db.test.ts",
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_actions.scope_teardown.db.test.ts",
+				"auth/cell_audit.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_create_authorize.db.test.ts",
+				"auth/cell_crud_parity.db.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_grant_role_parity.db.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_ref_admission.db.test.ts",
+				"auth/cell_relation_reverse.db.test.ts",
+				"auth/cell_relation_visibility.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"server/serve_fact_route.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"edit_review_gate_dropped": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"edit_grant_arm_dropped": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_actions.policy.db.test.ts",
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_authorize.system_cell.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_grant_role_parity.db.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"edit_level_widened_to_viewer": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.role_scope.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"view_public_outside_review_gate": {
+			"in_process": [
+				"auth/cell_authorize.review.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"server/serve_fact_route.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"view_audience_gate_dropped": {
+			"in_process": [
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"server/serve_fact_route.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"view_public_dropped": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_actions.clone.db.test.ts",
+				"auth/cell_actions.global_admin.db.test.ts",
+				"auth/cell_actions.policy.db.test.ts",
+				"auth/cell_actions.review.db.test.ts",
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_crud_parity.db.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_ref_admission.db.test.ts",
+				"auth/cell_relation_reverse.db.test.ts",
+				"auth/cell_relation_visibility.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"server/serve_fact_route.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"view_editor_pending_arm_dropped": {
+			"in_process": [
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_authorize.system_cell.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": []
+		},
+		"view_editor_review_gate_dropped": {
+			"in_process": [
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"view_viewer_grant_gives_nothing": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_grant_role_parity.db.test.ts",
+				"auth/cell_relation_visibility.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"review_editor_admits_rejected": {
+			"in_process": [
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"review_editor_drops_pending": {
+			"in_process": [
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_authorize.system_cell.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": []
+		},
+		"review_audience_admits_pending": {
+			"in_process": [
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"server/serve_fact_route.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"review_audience_drops_admitted": {
+			"in_process": [
+				"auth/cell_actions.review.db.test.ts",
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"steward_admits_admitted": {
+			"in_process": [
+				"auth/cell_actions.review.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"steward_drops_rejected": {
+			"in_process": [
+				"auth/cell_actions.review.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"rr_global_moderator_counts": {
+			"in_process": [
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": []
+		},
+		"rr_moderator_is_manager": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_moderator.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"rr_moderator_arm_dropped": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"rr_manager_arm_dropped": {
+			"in_process": [
+				"auth/cell_actions.review.db.test.ts",
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_audit.db.test.ts",
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"server/serve_fact_route.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"rr_owner_manager_dropped": {
+			"in_process": [
+				"auth/cell_actions.review.db.test.ts",
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_audit.db.test.ts",
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"server/serve_fact_route.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"rr_moderator_tombstone_dropped": {
+			"in_process": [
+				"auth/cell_authorize.review.test.ts"
+			],
+			"cross": []
+		},
+		"rr_moderator_first_held_only": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"rr_moderator_last_held_only": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts"
+			],
+			"cross": []
+		},
+		"rr_scoped_admin_manager": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts"
+			],
+			"cross": []
+		},
+		"steward_root_match_dropped": {
+			"in_process": [
+				"auth/cell_authorize.review.test.ts"
+			],
+			"cross": []
+		},
+		"steward_tombstone_dropped": {
+			"in_process": [
+				"auth/cell_authorize.review.test.ts"
+			],
+			"cross": []
+		},
+		"steward_reviewer_check_dropped": {
+			"in_process": [
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"server/serve_fact_route.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_scope_compare_dropped": {
+			"in_process": [
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_scope_compare_inverted": {
+			"in_process": [
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_null_cell_scope_only_global": {
+			"in_process": [
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_distinct_to_equals": {
+			"in_process": [],
+			"cross": []
+		},
+		"sql_null_held_scope_matches_any": {
+			"in_process": [
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_role_compare_dropped": {
+			"in_process": [
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_role_scope_cross_paired": {
+			"in_process": [
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_role_arm_dropped": {
+			"in_process": [
+				"auth/cell_grant_role_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_cte_unnest_cross_product": {
+			"in_process": [
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_cte_limit_1": {
+			"in_process": [
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_cte_last_only": {
+			"in_process": [
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_actor_null_guard_dropped": {
+			"in_process": [],
+			"cross": []
+		},
+		"sql_actor_arm_dropped": {
+			"in_process": [
+				"auth/cell_actions.list.db.test.ts",
+				"auth/cell_relation_reverse.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_admin_arm_dropped": {
+			"in_process": [
+				"auth/cell_actions.global_admin.db.test.ts",
+				"auth/cell_actions.list.db.test.ts",
+				"auth/cell_crud_parity.db.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_relation_visibility.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_field_queries.db.test.ts",
+				"db/cell_item_queries.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_owner_arm_dropped": {
+			"in_process": [
+				"auth/cell_actions.list.db.test.ts",
+				"auth/cell_audit.db.test.ts",
+				"auth/cell_crud_parity.db.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_relation_reverse.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.load_within.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_owner_actor_guard_dropped": {
+			"in_process": [],
+			"cross": []
+		},
+		"sql_public_arm_dropped": {
+			"in_process": [
+				"auth/cell_actions.clone.db.test.ts",
+				"auth/cell_actions.global_admin.db.test.ts",
+				"auth/cell_actions.list.db.test.ts",
+				"auth/cell_crud_parity.db.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_ref_admission.db.test.ts",
+				"auth/cell_relation_reverse.db.test.ts",
+				"auth/cell_relation_visibility.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_public_outside_review_gate": {
+			"in_process": [
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_viewer_grant_arm_dropped": {
+			"in_process": [
+				"auth/cell_relation_reverse.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_editor_level_from_other_grant": {
+			"in_process": [
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_editor_arm_any_level": {
+			"in_process": [
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_editor_arm_dropped": {
+			"in_process": [
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_viewer_grant_actor_guard_dropped": {
+			"in_process": [],
+			"cross": []
+		},
+		"sql_editor_arm_actor_guard_dropped": {
+			"in_process": [],
+			"cross": []
+		},
+		"sql_editor_admits_rejected": {
+			"in_process": [
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_editor_drops_pending": {
+			"in_process": [
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_audience_admits_pending": {
+			"in_process": [
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_audience_drops_admitted": {
+			"in_process": [
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_steward_admits_admitted": {
+			"in_process": [
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_steward_drops_rejected": {
+			"in_process": [
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_viewer_scoped_admin": {
+			"in_process": [
+				"auth/cell_actions.global_admin.db.test.ts",
+				"db/cell_proposal_queries.list.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_viewer_admin_dropped": {
+			"in_process": [
+				"auth/cell_actions.global_admin.db.test.ts",
+				"auth/cell_actions.list.db.test.ts",
+				"auth/cell_crud_parity.db.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_viewer_actor_dropped": {
+			"in_process": [
+				"auth/cell_actions.list.db.test.ts",
+				"auth/cell_audit.db.test.ts",
+				"auth/cell_crud_parity.db.test.ts",
+				"auth/cell_grant_role_parity.db.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_relation_reverse.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.load_within.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_queries.shared_with.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_viewer_role_grants_dropped": {
+			"in_process": [
+				"auth/cell_grant_role_parity.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_proposal_queries.list.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_viewer_scopes_reversed": {
+			"in_process": [
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_viewer_anonymous_admin": {
+			"in_process": [
+				"auth/cell_actions.list.db.test.ts",
+				"auth/cell_crud_parity.db.test.ts",
+				"auth/cell_relation_reverse.db.test.ts",
+				"auth/cell_relation_visibility.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_viewer_unrestricted_filters": {
+			"in_process": [
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_relation_visibility.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_field_queries.db.test.ts",
+				"db/cell_item_queries.db.test.ts",
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_field_targets_tombstone_dropped": {
+			"in_process": [
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_field_sources_tombstone_dropped": {
+			"in_process": [
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_item_children_tombstone_dropped": {
+			"in_process": [
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_item_parents_tombstone_dropped": {
+			"in_process": [
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_list_tombstone_dropped": {
+			"in_process": [
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_steward_arm_dropped": {
+			"in_process": [
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_steward_actor_guard_dropped": {
+			"in_process": [],
+			"cross": []
+		},
+		"sql_steward_root_match_dropped": {
+			"in_process": [
+				"auth/cell_moderator.db.test.ts",
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_steward_root_tombstone_dropped": {
+			"in_process": [
+				"auth/cell_moderator.db.test.ts",
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_steward_global_moderator": {
+			"in_process": [
+				"auth/cell_moderator.db.test.ts",
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_steward_any_role": {
+			"in_process": [
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_steward_owner_dropped": {
+			"in_process": [
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_steward_moderator_dropped": {
+			"in_process": [
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_shared_with_owner_guard_dropped": {
+			"in_process": [
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.shared_with.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_shared_with_actor_guard_dropped": {
+			"in_process": [],
+			"cross": []
+		},
+		"sql_shared_with_tombstone_dropped": {
+			"in_process": [
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_shared_with_audience_gate_dropped": {
+			"in_process": [
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_shared_with_editor_arm_dropped": {
+			"in_process": [
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_shared_with_editor_level_dropped": {
+			"in_process": [
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_shared_with_editor_level_from_other_grant": {
+			"in_process": [
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_load_within_view_dropped": {
+			"in_process": [
+				"db/cell_queries.load_within.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_load_within_tombstone_dropped": {
+			"in_process": [
+				"db/cell_queries.load_within.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_item_move_view_dropped": {
+			"in_process": [
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_item_queries.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_item_children_view_dropped": {
+			"in_process": [
+				"auth/cell_actions.clone.db.test.ts",
+				"auth/cell_relation_visibility.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_item_parents_view_dropped": {
+			"in_process": [
+				"auth/cell_relation_reverse.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_field_targets_view_dropped": {
+			"in_process": [
+				"auth/cell_actions.clone.db.test.ts",
+				"auth/cell_relation_visibility.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_field_sources_view_dropped": {
+			"in_process": [
+				"auth/cell_relation_reverse.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_proposal_admin_dropped": {
+			"in_process": [
+				"auth/cell_proposal_actions.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_proposal_author_dropped": {
+			"in_process": [
+				"auth/cell_proposal_actions.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_proposal_root_tombstone_dropped": {
+			"in_process": [
+				"auth/cell_moderator.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_proposal_root_match_dropped": {
+			"in_process": [
+				"auth/cell_moderator.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_proposal_cell_tombstone_dropped": {
+			"in_process": [
+				"auth/cell_proposal_actions.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_proposal_root_owner_dropped": {
+			"in_process": [
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_proposal_moderator_dropped": {
+			"in_process": [
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_proposal_queries.list.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_proposal_global_moderator": {
+			"in_process": [
+				"auth/cell_moderator.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_proposal_any_role": {
+			"in_process": [
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_proposal_queries.list.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_gfc_scope_dropped": {
+			"in_process": [
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_gfc_scope_inverted": {
+			"in_process": [
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_gfc_null_cell_scope_only_global": {
+			"in_process": [
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_gfc_null_held_scope_matches_any": {
+			"in_process": [
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_gfc_role_compare_dropped": {
+			"in_process": [
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_gfc_role_arm_dropped": {
+			"in_process": [
+				"db/cell_grant_queries.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_gfc_actor_dropped": {
+			"in_process": [
+				"auth/cell_actions.list.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"sql_gfc_unnest_cross_product": {
+			"in_process": [
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_gfc_limit_1": {
+			"in_process": [
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": []
+		},
+		"sql_gfc_last_only": {
+			"in_process": [
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": []
+		},
+		"wire_can_grant_from_edit": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts"
+			],
+			"cross": []
+		},
+		"wire_can_edit_from_view": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"wire_decided_by_shown_to_all": {
+			"in_process": [
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"wire_review_list_reads_all": {
+			"in_process": [
+				"auth/cell_proposal_actions.db.test.ts"
+			],
+			"cross": []
+		},
+		"wire_clone_admits_steward": {
+			"in_process": [
+				"auth/cell_rules_parity.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"wire_create_parent_admits_steward": {
+			"in_process": [
+				"auth/cell_rules_parity.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"wire_get_steward_arm_dropped": {
+			"in_process": [
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"wire_bundle_admits_pending_end": {
+			"in_process": [
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.view_load.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"wire_revoke_any_grantee": {
+			"in_process": [
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"wire_still_admitted_counts_steward": {
+			"in_process": [
+				"auth/cell_rules_parity.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"wire_visibility_guard_dropped": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"shared_scope_compare_dropped": {
+			"in_process": [
+				"auth/cell_authorize.role_scope.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"shared_scope_compare_inverted": {
+			"in_process": [
+				"auth/cell_authorize.role_scope.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"shared_null_cell_scope_only_global": {
+			"in_process": [
+				"auth/cell_authorize.role_scope.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"shared_null_held_scope_matches_any": {
+			"in_process": [
+				"auth/cell_authorize.role_scope.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"shared_role_compare_dropped": {
+			"in_process": [
+				"auth/cell_authorize.role_scope.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"shared_role_scope_cross_paired": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": []
+		},
+		"shared_first_held_role_only": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"shared_last_held_role_only": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"shared_role_arm_dropped": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_authorize.system_cell.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_grant_role_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_grant_queries.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"shared_actor_arm_dropped": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts",
+				"auth/cell_actions.list.db.test.ts",
+				"auth/cell_actions.policy.db.test.ts",
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.system_cell.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_item_actions.hidden_slots.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_relation_reverse.db.test.ts",
+				"auth/cell_relation_visibility.db.test.ts",
+				"auth/cell_relations_parity.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"shared_scoped_admin_counts": {
+			"in_process": [
+				"auth/cell_actions.global_admin.db.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts",
+				"db/cell_proposal_queries.list.db.test.ts",
+				"db/cell_view_sql.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": []
+		},
+		"shared_editor_level_from_other_grant": {
+			"in_process": [
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.pairs.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": []
+		},
+		"shared_public_outside_review_gate": {
+			"in_process": [
+				"auth/cell_authorize.review.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"server/serve_fact_route.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"shared_editor_admits_rejected": {
+			"in_process": [
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"shared_editor_drops_pending": {
+			"in_process": [
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_authorize.system_cell.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": []
+		},
+		"shared_audience_admits_pending": {
+			"in_process": [
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts",
+				"server/serve_fact_route.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"shared_audience_drops_admitted": {
+			"in_process": [
+				"auth/cell_actions.review.db.test.ts",
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.role_scope.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts",
+				"db/cell_view_sql.role_scope.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"shared_steward_admits_admitted": {
+			"in_process": [
+				"auth/cell_actions.review.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"shared_steward_drops_rejected": {
+			"in_process": [
+				"auth/cell_actions.review.db.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"shared_global_moderator_counts": {
+			"in_process": [
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": []
+		},
+		"shared_moderator_dropped": {
+			"in_process": [
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_authorize.scoped_admin.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_rules_parity.db.test.ts",
+				"db/cell_proposal_queries.list.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"db/cell_view_sql.pairs.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		},
+		"shared_root_tombstone_dropped": {
+			"in_process": [
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"db/cell_queries.review.db.test.ts"
+			],
+			"cross": []
+		},
+		"shared_root_owner_dropped": {
+			"in_process": [
+				"auth/cell_actions.review.db.test.ts",
+				"auth/cell_actions.revision.db.test.ts",
+				"auth/cell_audit.db.test.ts",
+				"auth/cell_authorize.pairs.test.ts",
+				"auth/cell_authorize.review.test.ts",
+				"auth/cell_grant_actions.authz.db.test.ts",
+				"auth/cell_moderator.db.test.ts",
+				"auth/cell_proposal_actions.db.test.ts",
+				"db/cell_queries.review.db.test.ts",
+				"server/serve_fact_route.db.test.ts"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts"
+			]
+		}
+	}
+}

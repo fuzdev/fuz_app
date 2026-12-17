@@ -40,6 +40,10 @@ const UNTWINNED_JSON: ReadonlyMap<string, string> = new Map([
 		"the column map of this checkout's own auth bootstrap (`schema_ready.db.test.ts`, regenerated with `UPDATE_SCHEMA_READY=1`), no table the Rust spine reads"
 	],
 	[
+		'test/auth/cell_faults.expected.json',
+		'the cell fault run records what kills each TS fault in this checkout (`npm run test:faults -- --cross --write`), no table the Rust spine reads'
+	],
+	[
 		'test/fixtures/surface/',
 		"surface entries captured from this checkout's own schemas, compared by the tests that read them, no table the Rust spine reads"
 	]
