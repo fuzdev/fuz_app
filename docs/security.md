@@ -1811,8 +1811,14 @@ caller can do.
 - **A grant names an actor or a role.** One naming an actor admits that actor
   alone. One naming a role admits every actor holding an active grant of the
   role: at the scope the cell grant names, or at any scope when it names none.
+  A global grant of the role (one at no scope) matches only a cell grant
+  naming no scope, so holding a role globally doesn't reach a cell shared with
+  the role at a scope.
 - **A system cell** (`created_by` null) has no owner. Only a global `admin` edits
   it; an `editor` grant on one gives view.
+- **A deleted cell reaches nobody**, its owner and a global `admin` included:
+  `cell_get` answers 404 `cell_not_found`, and no listing returns it.
+  `cell_delete` is soft, so its row and its grants stay.
 - **An `admin` grant at a scope is not a global `admin`.** No grant path writes
   one.
 - **Role grants need an acting actor.** A request with no acting actor (an
@@ -1823,6 +1829,12 @@ caller can do.
   admits no other state (`RequestContext`, and `CellViewer` in SQL), so no
   handler or query can be handed an actor-less caller holding roles.
 - **A request with no acting actor** reaches what an anonymous one does.
+- **`shared_with: 'me'` lists what a grant lets the caller view and it
+  doesn't own.** `cell_list` leaves out every cell the caller owns, even one
+  carrying a grant of a role it holds. Each listed cell comes with the grants
+  on it that name the caller (`cell_grants`): one naming its actor, or one of
+  a role it holds, naming a scope it holds the role at or naming none,
+  whatever the grant's level or the cell's review state.
 
 **Review gates reads.** A cell's effective audience is its visibility or
 grants **and** its review admission (unreviewed or `admitted`), so a

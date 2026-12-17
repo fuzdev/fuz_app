@@ -263,8 +263,8 @@ export interface BackendCapabilities {
 	 * test policy (the TS spine `full_spine_mount` + the Rust
 	 * `testing_spine_stub`); consumers and the in-process default app don't
 	 * mount it. A `ReferencePolicyCapability`: a consumer never declares it.
-	 * It also gates the proposal-list case of
-	 * `describe_cell_rules_cross_tests`, which stages a proposal through it.
+	 * It also gates the proposal-list, steward and far-end cases of
+	 * `describe_cell_rules_cross_tests`.
 	 * The same binaries mount the steward-revoke test policy
 	 * (`test_cell_grant_steward_revoke_authorize`) beside it, so the flag also
 	 * gates `describe_cell_grant_steward_cross_tests` (with `cell_relations`).

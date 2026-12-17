@@ -10,10 +10,8 @@
  *   when it says view. The cell is another actor's, so a grant that gives view
  *   also puts it in the caller's `shared_with: 'me'` list.
  * - `query_cell_grants_for_caller_in_cells`: the case's grant exactly when it
- *   names the caller, whatever its level or the cell's review marker. The
- *   statement doesn't speak to this read; the expectation is the function's
- *   own contract (its TSDoc): every grant naming the caller, unfiltered by
- *   level or marker.
+ *   names the caller, whatever its level or the cell's review marker: the
+ *   statement's `shared_with: 'me'` line, every grant naming the caller.
  *
  * @module
  */

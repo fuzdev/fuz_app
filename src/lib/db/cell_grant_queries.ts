@@ -212,17 +212,17 @@ export const query_cell_grant_list_for_cells = async (
 };
 
 /**
- * Load grants that admit the caller (by actor or role-scoped role_grants) across
- * multiple cells. Used to enrich `cell_list` responses with context about what
- * granted access. Returns grants for the given cells that match the caller's
- * identity or role_grant set.
+ * Load grants that name the caller (by actor or role-scoped role_grants) across
+ * multiple cells, whatever their level or the cell's review state, so a
+ * `viewer` grant on a pending cell is returned though it admits nothing. Used
+ * to enrich `cell_list` responses with context about what granted access.
  *
  * @param deps - query deps
  * @param cell_ids - cells to fetch grants for
  * @param viewer - the caller, as `cell_list` bound its visibility predicate; its admin flag is not consulted
- * @returns the grants on `cell_ids` that admit the caller, by cell then oldest
+ * @returns the grants on `cell_ids` that name the caller, by cell then oldest
  * first; `cell_list` returns them as-is in `cell_grants`, filtering nothing, so a
- * grant matched here that doesn't admit the caller reaches the wire
+ * grant matched here that doesn't name the caller reaches the wire
  */
 export const query_cell_grants_for_caller_in_cells = async (
 	deps: QueryDeps,
