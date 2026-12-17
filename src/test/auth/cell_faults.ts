@@ -39,14 +39,11 @@
  *
  * The SQL actor-guard faults (`sql_viewer_grant_actor_guard_dropped`,
  * `sql_editor_arm_actor_guard_dropped`, `sql_steward_actor_guard_dropped`,
- * `sql_shared_with_actor_guard_dropped`) change no HTTP answer: every
- * actor-null `RequestContext` carries no role grants
- * (`apply_authorization_phase`), and an anonymous caller binds
- * `CELL_VIEWER_ANONYMOUS`. They stay non-equivalent because the exported
- * queries take a `CellViewer` the caller builds, where an actor-less viewer
- * holding roles does change the answer; killing them needs a library-API
- * test with such a viewer, and a ruling on which answer is right, since
- * `grant_admits` admits it and the SQL refuses it.
+ * `sql_shared_with_actor_guard_dropped`) are equivalent by construction:
+ * role grants need an acting actor, so `CellViewer` (and `RequestContext`)
+ * admit no actor-less caller holding roles, and with no actor bound the
+ * guarded arms have no role grant to match (each fault's reason names what
+ * else its arm reads).
  *
  * @module
  */
@@ -91,6 +88,21 @@ export interface CellFault {
 const AZ = 'auth/cell_authorize.ts';
 const RV = 'db/cell_review.ts';
 const VS = 'db/cell_view_sql.ts';
+
+/**
+ * Why the SQL actor-guard faults change no answer: each guard's arm reads
+ * the caller's role grants, and only an acting actor holds any.
+ */
+const EQUIVALENT_ACTOR_GUARD =
+	'role grants need an acting actor: a `CellViewer` binds role grants only in its `actor` arm, so a viewer binding no actor holds none for the guarded arm to match';
+
+/** Why `sql_steward_actor_guard_dropped` changes no answer: both of the steward arm's root tests need an actor. */
+const EQUIVALENT_STEWARD_ACTOR_GUARD =
+	'with no actor bound, `r.created_by = $7` is NULL, and role grants need an acting actor, so the moderator test finds no grant in `caller_role_grants`';
+
+/** Why `sql_shared_with_actor_guard_dropped` changes no answer: its grant arms carry the inner guard. */
+const EQUIVALENT_SHARED_WITH_ACTOR_GUARD =
+	'role grants need an acting actor, so with no actor bound the role-shaped grant arm finds none, and the actor-shaped arm keeps its own `IS NOT NULL` guard (`cell_grant_admits_caller_sql`), so no grant admits';
 const CQ = 'db/cell_queries.ts';
 const GQ = 'db/cell_grant_queries.ts';
 const PQ = 'db/cell_proposal_queries.ts';
@@ -840,7 +852,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: VS,
 		find: `OR (\${actor_id}::uuid IS NOT NULL AND EXISTS (`,
-		replace: `OR (TRUE AND EXISTS (`
+		replace: `OR (TRUE AND EXISTS (`,
+		equivalent: EQUIVALENT_ACTOR_GUARD
 	}),
 	single({
 		name: 'sql_editor_arm_actor_guard_dropped',
@@ -848,7 +861,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: VS,
 		find: `AND \${actor_id}::uuid IS NOT NULL AND EXISTS (`,
-		replace: `AND TRUE AND EXISTS (`
+		replace: `AND TRUE AND EXISTS (`,
+		equivalent: EQUIVALENT_ACTOR_GUARD
 	}),
 	// --- sql: the review rules
 	single({
@@ -920,33 +934,41 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		name: 'sql_viewer_actor_dropped',
 		form: 'sql',
 		direction: 'too_little',
-		file: AZ,
-		find: `actor_id: auth.actor?.id ?? null,`,
-		replace: `actor_id: null,`
+		file: VS,
+		find: `viewer.actor_id,`,
+		replace: `null,`
 	}),
 	single({
 		name: 'sql_viewer_role_grants_dropped',
 		form: 'sql',
 		direction: 'too_little',
 		file: AZ,
-		find: `role_grant_roles: auth.role_grants.map((p) => p.role),\n\t\trole_grant_scope_ids: auth.role_grants.map((p) => p.scope_id)`,
-		replace: `role_grant_roles: [],\n\t\trole_grant_scope_ids: []`
+		find: `role_grants: auth.role_grants\n`,
+		replace: `role_grants: []\n`
 	}),
 	single({
 		name: 'sql_viewer_scopes_reversed',
 		form: 'sql',
 		direction: 'either',
-		file: AZ,
-		find: `role_grant_scope_ids: auth.role_grants.map((p) => p.scope_id)`,
-		replace: `role_grant_scope_ids: auth.role_grants.map((p) => p.scope_id).reverse()`
+		file: VS,
+		find: `viewer.role_grants.map((g) => g.scope_id)\n`,
+		replace: `viewer.role_grants.map((g) => g.scope_id).reverse()\n`
 	}),
 	single({
 		name: 'sql_viewer_anonymous_admin',
 		form: 'sql',
 		direction: 'too_much',
 		file: AZ,
-		find: `if (!auth) return CELL_VIEWER_ANONYMOUS;`,
-		replace: `if (!auth) return { ...CELL_VIEWER_ANONYMOUS, is_admin: true };`
+		find: `if (auth === null || auth.actor === null) return CELL_VIEWER_ANONYMOUS;`,
+		replace: `if (auth === null || auth.actor === null) return { kind: 'unrestricted' };`
+	}),
+	single({
+		name: 'sql_viewer_unrestricted_filters',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `return [true, null, [], []];`,
+		replace: `return [false, null, [], []];`
 	}),
 	// --- sql: query_cell_list
 	single({
@@ -1008,7 +1030,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: CQ,
 		find: `OR ($7::uuid IS NOT NULL AND c.root_id IS NOT NULL AND`,
-		replace: `OR (c.root_id IS NOT NULL AND`
+		replace: `OR (c.root_id IS NOT NULL AND`,
+		equivalent: EQUIVALENT_STEWARD_ACTOR_GUARD
 	}),
 	single({
 		name: 'sql_steward_root_match_dropped',
@@ -1073,7 +1096,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: CQ,
 		find: `\t   AND $7::uuid IS NOT NULL\n\t   AND c.created_by IS DISTINCT FROM $7\n`,
-		replace: `\t   AND c.created_by IS DISTINCT FROM $7\n`
+		replace: `\t   AND c.created_by IS DISTINCT FROM $7\n`,
+		equivalent: EQUIVALENT_SHARED_WITH_ACTOR_GUARD
 	}),
 	single({
 		name: 'sql_shared_with_tombstone_dropped',

@@ -722,16 +722,20 @@ export const query_cell_list_by_kind = async (
  * form:
  *
  * ```
- * (viewer.is_admin
- *  OR (viewer.actor_id IS NOT NULL AND created_by = viewer.actor_id)
+ * (is_admin
+ *  OR (actor_id IS NOT NULL AND created_by = actor_id)
  *  OR (<review_state admits an audience> AND (
  *       cell.visibility = 'public'
- *       OR (viewer.actor_id IS NOT NULL AND <grant admits caller>)))
- *  OR (<review_state admits an editor> AND viewer.actor_id IS NOT NULL
+ *       OR (actor_id IS NOT NULL AND <grant admits caller>)))
+ *  OR (<review_state admits an editor> AND actor_id IS NOT NULL
  *      AND <editor grant admits caller>)
- *  OR (viewer.actor_id IS NOT NULL AND <pending or rejected contribution>
+ *  OR (actor_id IS NOT NULL AND <pending or rejected contribution>
  *      AND <viewer owns or moderates its live governing root>))
  * ```
+ *
+ * where `is_admin` and `actor_id` are the viewer's bind values
+ * (`cell_viewer_params`): an `unrestricted` viewer binds `is_admin`, an
+ * `anonymous` one no actor.
  *
  * The review rules are `cell_review_admits_audience_sql`,
  * `cell_review_admits_editor_sql` and `cell_review_is_stewardable_sql`
@@ -743,7 +747,8 @@ export const query_cell_list_by_kind = async (
  *
  * The grants branch closes parity with `can_view_cell`: a SQL `EXISTS`
  * over `cell_grant`, parameterized by the caller's `actor_id` and the
- * parallel `(role[], scope_id[])` projection of `auth.role_grants`. The
+ * parallel `(role[], scope_id[])` arrays `cell_viewer_params` unzips from
+ * the viewer's role grants. The
  * caller's role_grants are materialized once via a `caller_role_grants`
  * CTE so the role-grant `unnest` isn't re-scanned per outer row. Empty
  * role_grant arrays are fine: the CTE yields zero rows, the inner EXISTS
@@ -790,8 +795,8 @@ export const query_cell_list = async (
 	// the function and pglite/PG 16 supports it.
 	//
 	// Two SQL shapes share the same 16-param positional layout, the viewer at
-	// `$6`–`$9` (`cell_viewer_params`, which refuses non-parallel role-grant
-	// arrays — `unnest` would null-pad them into any-scope grants):
+	// `$6`–`$9` (`cell_viewer_params`, whose role-grant arrays are unzipped
+	// from pairs, so `unnest` never null-pads one into an any-scope grant):
 	//
 	// - `shared_with_caller_only: false` — cell-driven scan with the
 	//   visibility predicate (admin / public / owner / grant-admits).
@@ -974,7 +979,7 @@ export interface CellListParams {
 	/**
 	 * When `true`, narrow to cells admitting the caller via a
 	 * `cell_grant` row AND that the caller does not own. Authenticated
-	 * only (`viewer.actor_id` must be set). Combine with `kind` /
+	 * only (the viewer must be an `actor`). Combine with `kind` /
 	 * `path_prefix` etc. to scope further.
 	 */
 	shared_with_caller_only?: boolean;

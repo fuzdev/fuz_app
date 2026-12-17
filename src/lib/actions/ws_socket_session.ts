@@ -127,7 +127,7 @@ import { UnreachableError } from '@fuzdev/fuz_util/error.ts';
 import { parse } from '@fuzdev/fuz_schema/schema.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 
-import type { RequestContext } from '../auth/request_context.ts';
+import type { RequestActorContext, RequestContext } from '../auth/request_context.ts';
 import type { RoleName } from '../auth/role_schema.ts';
 import {
 	recheck_admission,
@@ -435,8 +435,12 @@ export interface WsSocketUpgrade {
 	 * identity.
 	 */
 	resolved: ResolvedAuth;
-	/** The request context the upgrade's authorization phase built, on the credential's account. */
-	upgrade_context: RequestContext;
+	/**
+	 * The request context the upgrade's authorization phase built, on the
+	 * credential's account — the actor arm, since the upgrade's auth requires
+	 * an acting actor.
+	 */
+	upgrade_context: RequestActorContext;
 }
 
 /**

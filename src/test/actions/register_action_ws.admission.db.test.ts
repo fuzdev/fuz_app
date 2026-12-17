@@ -59,6 +59,7 @@ import {
 	query_account_soft_delete,
 	query_actor_by_id,
 	query_actor_soft_delete,
+	query_active_actors_by_account,
 	query_create_account_with_actor
 } from '#lib/auth/account_queries.ts';
 import { generate_api_token } from '#lib/auth/api_token.ts';
@@ -71,6 +72,7 @@ import {
 	build_request_context,
 	create_request_context_middleware,
 	REQUEST_CONTEXT_KEY,
+	type RequestActorContext,
 	type RequestContext
 } from '#lib/auth/request_context.ts';
 import {
@@ -167,11 +169,23 @@ const create_session = async (
 	return { session_token, token_hash };
 };
 
-/** The account-grain context the authorization phase builds on the account's row. */
+/** The account-grain context, which the upgrade's auth never builds: its gate requires an actor. */
 const account_context = async (db: Db, account_id: string): Promise<RequestContext> => {
 	const account = await query_account_by_id({ db }, account_id);
 	assert.ok(account, 'the account is live');
 	return { account, actor: null, role_grants: [] };
+};
+
+/**
+ * The actor-bound context the upgrade's authorization phase builds on the
+ * account's row and its one actor (`create_account_with_actor` makes one).
+ */
+const actor_context = async (db: Db, account_id: string): Promise<RequestActorContext> => {
+	const account = await query_account_by_id({ db }, account_id);
+	assert.ok(account, 'the account is live');
+	const [actor] = await query_active_actors_by_account({ db }, account_id);
+	assert.ok(actor, 'the account has an active actor');
+	return build_request_context({ db }, account, actor);
 };
 
 /** A fake Hono `Context` over a plain variable bag — only `get` / `set`. */
@@ -185,7 +199,7 @@ const create_context = (vars: Record<string, unknown> = {}): Context =>
 
 /**
  * The Hono context the upgrade sees after the production auth middleware ran,
- * with the account-grain `RequestContext` the upgrade's authorization phase
+ * with the actor-bound `RequestContext` the upgrade's authorization phase
  * builds. No `TEST_CONTEXT_PRESET_KEY` — admission and dispatch both run live.
  *
  * A session credential is resolved by the real
@@ -217,7 +231,7 @@ const create_upgrade_context = async (
 			api_token_id: credential.api_token_id
 		});
 	}
-	vars[REQUEST_CONTEXT_KEY] = await account_context(db, account_id);
+	vars[REQUEST_CONTEXT_KEY] = await actor_context(db, account_id);
 	return c;
 };
 
@@ -601,7 +615,7 @@ describe_db(
 				const account_id = await create_account(db);
 				const endpoint = create_endpoint(db);
 				const c = create_context({
-					[REQUEST_CONTEXT_KEY]: await account_context(db, account_id)
+					[REQUEST_CONTEXT_KEY]: await actor_context(db, account_id)
 				});
 
 				await assert_rejects(() => endpoint.create_events(c), /no resolved credential/);
@@ -616,9 +630,22 @@ describe_db(
 				const endpoint = create_endpoint(db);
 				// the credential resolves to one account, the request context names another
 				const c = await create_upgrade_context(db, other_account_id, session);
-				c.set(REQUEST_CONTEXT_KEY as never, (await account_context(db, account_id)) as never);
+				c.set(REQUEST_CONTEXT_KEY, await actor_context(db, account_id));
 
 				await assert_rejects(() => endpoint.create_events(c), /name different accounts/);
+				assert.strictEqual(endpoint.registry.pending_connection_count(), 0);
+			});
+
+			test('an account-grain request context throws before the socket exists', async () => {
+				const db = get_db();
+				const account_id = await create_account(db);
+				const session = await create_session(db, account_id);
+				const endpoint = create_endpoint(db);
+				// the upgrade's gate requires an actor, so no authorization phase builds this
+				const c = await create_upgrade_context(db, account_id, session);
+				c.set(REQUEST_CONTEXT_KEY, await account_context(db, account_id));
+
+				await assert_rejects(() => endpoint.create_events(c), /no acting actor/);
 				assert.strictEqual(endpoint.registry.pending_connection_count(), 0);
 			});
 		});

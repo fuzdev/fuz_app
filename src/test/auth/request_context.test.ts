@@ -125,8 +125,7 @@ describe('has_scoped_role — global grants', () => {
 	});
 
 	test('returns false with empty role_grants', () => {
-		const ctx = create_test_context([]);
-		ctx.role_grants = [];
+		const ctx = { ...create_test_context([]), role_grants: [] };
 		assert.strictEqual(has_scoped_role(ctx, 'admin', null), false);
 	});
 
@@ -382,15 +381,18 @@ describe('has_scoped_role — TOCTOU snapshot behavior', () => {
 		const ctx = create_test_context([{ role: 'admin' }]);
 		assert.strictEqual(has_scoped_role(ctx, 'admin', null), true);
 
-		// external mutation: clear role_grants (simulating DB revoke happening after middleware)
-		// the snapshot model means this mutation requires explicit refresh_role_grants() call
+		// a DB revoke after the middleware changes nothing here: the snapshot
+		// moves only through an explicit refresh_role_grants() call
 		const snapshot_role_grants = ctx.role_grants;
 		assert.strictEqual(has_scoped_role(ctx, 'admin', null), true);
-		// only explicit mutation changes the result
-		ctx.role_grants = [];
-		assert.strictEqual(has_scoped_role(ctx, 'admin', null), false);
-		// restore to demonstrate the snapshot was independent
-		ctx.role_grants = snapshot_role_grants;
+		// only a new context with other grants changes the result
+		const cleared = { ...ctx, role_grants: [] };
+		assert.strictEqual(has_scoped_role(cleared, 'admin', null), false);
+		// the original's snapshot was independent of the copy
+		assert.strictEqual(
+			has_scoped_role({ ...cleared, role_grants: snapshot_role_grants }, 'admin', null),
+			true
+		);
 		assert.strictEqual(has_scoped_role(ctx, 'admin', null), true);
 	});
 });

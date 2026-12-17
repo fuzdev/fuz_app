@@ -81,30 +81,40 @@ import { mark_role_snapshot_refusal } from '../http/role_snapshot_refusal.ts';
 import { read_json_body } from '../http/json_text.ts';
 
 /**
- * The resolved identity context for an authenticated request.
+ * The resolved identity context for an authenticated request — account-only
+ * (`RequestAccountContext`) or actor-bound (`RequestActorContext`), told
+ * apart by `actor`.
  *
- * `actor` is null on account-grain routes (no `acting` field on input,
- * no `role` / `keeper` auth) — those handlers don't trigger actor
- * resolution. `role_grants` is empty in that case. Role grant checks
- * (`has_scoped_role`, `has_any_scoped_role`) are
- * null-tolerant on `RequestContext | null`. They read `role_grants` alone and
- * never look at `actor`, so an account-grain context answers no only because
- * it is built with none.
+ * Role grants need an acting actor: only the actor arm carries any, so an
+ * account-grain context holding a role grant is a type error rather than a
+ * state every builder must remember to avoid. Role grant checks
+ * (`has_scoped_role`, `has_any_scoped_role`) are null-tolerant on
+ * `RequestContext | null` and read `role_grants` alone; an account-grain
+ * context answers no because its type admits none.
  *
  * Multi-actor invariant: when populated, `actor.account_id === account.id`.
  * `resolve_acting_actor` picks the actor from the account's own active
  * actors, and the dispatcher's authorization phase rejects with
  * `actor_not_on_account` before reaching the handler.
  */
-export interface RequestContext {
+export type RequestContext = RequestAccountContext | RequestActorContext;
+
+/**
+ * The account-only arm of `RequestContext`: an account-grain route (no
+ * `acting` field on input, no `role` / `keeper` auth), whose handler doesn't
+ * trigger actor resolution, so a multi-actor account can use it without
+ * picking a persona. It holds no role grants.
+ */
+export interface RequestAccountContext {
 	/**
 	 * The account the credential resolved, as its identity pair — never the
 	 * password hash or the audit columns, on every transport. A handler that
 	 * answers more of the account reads it (`query_account_summary`).
 	 */
-	account: AccountRow;
-	actor: Actor | null;
-	role_grants: Array<RoleGrant>;
+	readonly account: AccountRow;
+	readonly actor: null;
+	/** Always empty: role grants need an acting actor. */
+	readonly role_grants: readonly [];
 }
 
 /** Hono context variable name for the request context. */
@@ -143,17 +153,22 @@ export const require_request_context = (c: Context): RequestContext => {
 };
 
 /**
- * Request context narrowed to a resolved acting actor.
+ * The actor-bound arm of `RequestContext`: the acting actor and its active
+ * role grants, the snapshot the authorization phase loaded
+ * (`build_request_context`).
  *
- * Used by handlers bound through `rpc_action` against an actor-implying
- * spec (`auth.actor === 'required'`) — the binder's conditional return
- * type tightens `ctx.auth` to this shape because the dispatcher's
+ * Handlers bound through `rpc_action` against an actor-implying spec
+ * (`auth.actor === 'required'`) see this arm alone — the binder's
+ * conditional return type tightens `ctx.auth` to it because the dispatcher's
  * authorization phase always resolves an actor before the handler runs.
  * The biconditional `actor !== 'none' ⟺ input declares acting?: ActingActor`
  * is enforced at registry time.
  */
-export interface RequestActorContext extends RequestContext {
-	actor: Actor;
+export interface RequestActorContext {
+	/** The account the credential resolved (`RequestAccountContext.account`). */
+	readonly account: AccountRow;
+	readonly actor: Actor;
+	readonly role_grants: Array<RoleGrant>;
 }
 
 /**
@@ -616,24 +631,18 @@ export const require_credential_types = (
  * (grant or revoke) during the connection lifetime. Call periodically
  * or after receiving a revocation signal.
  *
- * Returns a new `RequestContext` with updated role_grants — the original
- * context is not mutated, making concurrent calls safe. Throws when
- * `ctx.actor` is null; account-grain contexts have no role_grants to refresh.
+ * Returns a new `RequestActorContext` with updated role_grants — the
+ * original context is not mutated, making concurrent calls safe. Takes the
+ * actor arm only: an account-grain context has no role grants to refresh.
  *
- * @param ctx - the request context to refresh
+ * @param ctx - the actor-bound request context to refresh
  * @param deps - query dependencies
- * @returns a new `RequestContext` with fresh role_grants
- * @throws Error when called on an account-grain context (`actor: null`)
+ * @returns a new `RequestActorContext` with fresh role_grants
  */
 export const refresh_role_grants = async (
-	ctx: RequestContext,
+	ctx: RequestActorContext,
 	deps: QueryDeps
-): Promise<RequestContext> => {
-	if (!ctx.actor) {
-		throw new Error(
-			'refresh_role_grants: account-grain context has no actor / role_grants to refresh'
-		);
-	}
+): Promise<RequestActorContext> => {
 	const role_grants = await query_role_grant_find_active_for_actor(deps, ctx.actor.id);
 	return { ...ctx, role_grants };
 };

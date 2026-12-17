@@ -17,44 +17,47 @@ import type { Uuid } from '../primitive_schemas.ts';
 import { cell_review_admits_audience_sql, cell_review_admits_editor_sql } from './cell_review.ts';
 
 /**
- * The caller a view predicate binds — what `can_view_cell` reads off the
- * request context.
- *
- * `role_grant_roles` and `role_grant_scope_ids` are parallel, one entry per
- * active role grant (`null` = a global grant): `unnest` pads the shorter with
- * NULLs, and a NULL scope reads as a global grant, so `cell_viewer_params`
- * refuses a mismatch.
+ * One of a viewer's active role grants, as the view predicate reads it: the
+ * role and the scope it is held at (`null` = a global grant).
  */
-export interface CellViewer {
-	/** The acting actor; `null` for an anonymous or account-grain caller. */
-	readonly actor_id: Uuid | null;
-	/** Whether the caller holds the global admin role — the arm that admits every cell. */
-	readonly is_admin: boolean;
-	/** The roles of the caller's active role grants, parallel to `role_grant_scope_ids`. */
-	readonly role_grant_roles: ReadonlyArray<string>;
-	/** The scopes of the caller's active role grants, parallel to `role_grant_roles`. */
-	readonly role_grant_scope_ids: ReadonlyArray<Uuid | null>;
+export interface CellViewerRoleGrant {
+	readonly role: string;
+	readonly scope_id: Uuid | null;
 }
 
+/**
+ * The caller a view predicate binds — what `can_view_cell` reads off the
+ * request context, as one of three arms on `kind`:
+ *
+ * - `anonymous` — no acting actor: admitted by the public arm alone. An
+ *   account-grain caller is anonymous here too, since it acts as no actor
+ *   and holds no role grants (`cell_viewer_from_auth`).
+ * - `actor` — an acting actor with its active role grants. Role grants need
+ *   an acting actor, so only this arm carries any.
+ * - `unrestricted` — a server-side read that filters nothing
+ *   (`CELL_VIEWER_UNRESTRICTED`), spelled out rather than posing as an admin.
+ */
+export type CellViewer =
+	| { readonly kind: 'anonymous' }
+	| {
+			readonly kind: 'actor';
+			/** The acting actor — the owner arm and the actor-shaped grant arm. */
+			readonly actor_id: Uuid;
+			/** Whether the actor holds the global admin role — the arm that admits every cell. */
+			readonly is_admin: boolean;
+			/** The actor's active role grants — the role-shaped grant arm and the steward arms. */
+			readonly role_grants: ReadonlyArray<CellViewerRoleGrant>;
+	  }
+	| { readonly kind: 'unrestricted' };
+
 /** An anonymous caller — admitted by the public arm alone. */
-export const CELL_VIEWER_ANONYMOUS: CellViewer = {
-	actor_id: null,
-	is_admin: false,
-	role_grant_roles: [],
-	role_grant_scope_ids: []
-};
+export const CELL_VIEWER_ANONYMOUS: CellViewer = { kind: 'anonymous' };
 
 /**
- * A server-side read that filters nothing — the admin arm admits every cell.
- * For a caller that applies its own view check afterwards (the `cell_get`
- * bundle) or acts for the server itself.
+ * A server-side read that filters nothing. For a caller that applies its own
+ * view check afterwards (the `cell_get` bundle) or acts for the server itself.
  */
-export const CELL_VIEWER_UNRESTRICTED: CellViewer = {
-	actor_id: null,
-	is_admin: true,
-	role_grant_roles: [],
-	role_grant_scope_ids: []
-};
+export const CELL_VIEWER_UNRESTRICTED: CellViewer = { kind: 'unrestricted' };
 
 /** Where a query binds the `CellViewer` facts `can_view_cell_sql` reads — each a `$N` placeholder. */
 export interface CellViewerSqlParams {
@@ -66,28 +69,39 @@ export interface CellViewerSqlParams {
 
 /**
  * The viewer's bind values, in the order `[is_admin, actor_id, roles,
- * scope_ids]`.
+ * scope_ids]` — the arm unzipped into the four parameters the SQL reads.
+ *
+ * The role grants travel as pairs and are unzipped here into the parallel
+ * arrays `caller_role_grants_cte` unnests, so the arrays are parallel by
+ * construction. `unrestricted` binds the admin flag with no actor, the one
+ * arm of `can_view_cell_sql` that admits every cell; `anonymous` binds no
+ * actor, no admin flag and no role grants.
  *
  * @param viewer - the caller
  * @returns the four bind values
- * @throws {Error} when the role-grant arrays aren't parallel
  */
 export const cell_viewer_params = (
 	viewer: CellViewer
-): [boolean, Uuid | null, ReadonlyArray<string>, ReadonlyArray<Uuid | null>] => {
-	if (viewer.role_grant_roles.length !== viewer.role_grant_scope_ids.length) {
-		throw new Error(
-			`CellViewer: role_grant_roles (len=${viewer.role_grant_roles.length}) and ` +
-				`role_grant_scope_ids (len=${viewer.role_grant_scope_ids.length}) must be parallel arrays`
-		);
+): [boolean, Uuid | null, Array<string>, Array<Uuid | null>] => {
+	switch (viewer.kind) {
+		case 'anonymous':
+			return [false, null, [], []];
+		case 'unrestricted':
+			return [true, null, [], []];
+		case 'actor':
+			return [
+				viewer.is_admin,
+				viewer.actor_id,
+				viewer.role_grants.map((g) => g.role),
+				viewer.role_grants.map((g) => g.scope_id)
+			];
 	}
-	return [viewer.is_admin, viewer.actor_id, viewer.role_grant_roles, viewer.role_grant_scope_ids];
 };
 
 /**
  * The `caller_role_grants` CTE body (no `WITH`): the caller's
  * `(role, scope_id)` pairs, unnested once per query from the parallel arrays
- * at placeholders `roles` and `scope_ids`, so the grant arms and the steward
+ * `cell_viewer_params` binds at placeholders `roles` and `scope_ids`, so the grant arms and the steward
  * arm's moderator check read one set of pairs rather than each re-scanning
  * `unnest`.
  *

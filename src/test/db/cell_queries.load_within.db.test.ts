@@ -22,12 +22,15 @@ import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { describe_db } from '../cell_db_fixture.ts';
 
-const seed_viewer = async (deps: QueryDeps, username: string): Promise<CellViewer> => ({
+const seed_viewer = async (
+	deps: QueryDeps,
+	username: string
+): Promise<Extract<CellViewer, { kind: 'actor' }>> => ({
+	kind: 'actor',
 	actor_id: (await query_create_account_with_actor(deps, { username, password_hash: 'x' })).actor
 		.id,
 	is_admin: false,
-	role_grant_roles: [],
-	role_grant_scope_ids: []
+	role_grants: []
 });
 
 describe_db('query_cell_load_many_within', (get_db) => {

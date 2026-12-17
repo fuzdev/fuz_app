@@ -24,7 +24,7 @@ import { query_api_token_live_account } from './api_token_queries.ts';
 import {
 	has_any_scoped_role,
 	refresh_role_grants,
-	type RequestContext
+	type RequestActorContext
 } from './request_context.ts';
 import { query_session_get_valid } from './session_queries.ts';
 import { token_scope_full, type TokenScope } from './token_scope.ts';
@@ -221,8 +221,12 @@ export type AdmissionRecheck =
 export interface RecheckAdmissionInput {
 	/** The credential the request authenticated with (`get_resolved_auth`). */
 	resolved: ResolvedAuth;
-	/** The request context the upgrade's gates ran against — its acting actor is re-read. */
-	request_context: RequestContext;
+	/**
+	 * The request context the connection's gates ran against — actor-bound,
+	 * since every long-lived connection's gate requires an acting actor; its
+	 * actor is re-read.
+	 */
+	request_context: RequestActorContext;
 	/**
 	 * The roles the connection's gate required, any-of; `[]` for an ungated
 	 * connection. A global grant of any of them admits, as the gate did.
@@ -238,8 +242,8 @@ export interface RecheckAdmissionInput {
  * In order, stopping at the first refusal:
  *
  * 1. **The credential** (`revalidate_resolved_auth`) → `'credential_revoked'`.
- * 2. **The acting actor** the gates resolved, when there is one: it must still
- *    be an active actor of the account → `'actor_inactive'`. A soft-deleted
+ * 2. **The acting actor** the gates resolved: it must still be an active
+ *    actor of the account → `'actor_inactive'`. A soft-deleted
  *    actor keeps its account's credentials and its own grant rows, so neither
  *    other re-read would refuse it.
  * 3. **The role**, when `required_roles` is non-empty: the acting actor's
@@ -263,10 +267,8 @@ export const recheck_admission = async (
 	const { resolved, request_context, required_roles } = input;
 	if (!(await revalidate_resolved_auth(deps, resolved))) return 'credential_revoked';
 	const acting_actor = request_context.actor;
-	if (acting_actor) {
-		const active = await query_active_actors_by_account(deps, resolved.account.id);
-		if (!active.some((a) => a.id === acting_actor.id)) return 'actor_inactive';
-	}
+	const active = await query_active_actors_by_account(deps, resolved.account.id);
+	if (!active.some((a) => a.id === acting_actor.id)) return 'actor_inactive';
 	if (required_roles.length > 0) {
 		const refreshed = await refresh_role_grants(request_context, deps);
 		if (!has_any_scoped_role(refreshed, required_roles, null)) return 'role_revoked';

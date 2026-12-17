@@ -132,10 +132,12 @@ const roles = create_role_registry(
 
 const to_context = (caller: PairCaller): RequestContext | null => {
 	if (caller.kind === 'anonymous') return null;
+	const account = create_test_account({ id: '0d000000-0000-4000-8000-00000000000d' });
+	if (caller.kind === 'account') return { account, actor: null, role_grants: [] };
 	const actor_id = SYM_ID.A;
 	return {
-		account: create_test_account({ id: '0d000000-0000-4000-8000-00000000000d' }),
-		actor: caller.kind === 'actor' ? create_test_actor({ id: actor_id }) : null,
+		account,
+		actor: create_test_actor({ id: actor_id }),
 		role_grants: caller.held.map((h, i) =>
 			create_test_role_grant({
 				id: `01000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
@@ -150,11 +152,11 @@ const to_context = (caller: PairCaller): RequestContext | null => {
 
 const read_context = (ctx: RequestContext | null): string => {
 	if (ctx === null) return 'anonymous';
+	if (ctx.actor === null) return pair_caller_label({ kind: 'account', held: [] });
 	const held: Array<PairHeld> = ctx.role_grants.map((g) => ({
 		role: g.role,
 		scope: read_sym(g.scope_id)
 	}));
-	if (ctx.actor === null) return pair_caller_label({ kind: 'account', held });
 	return id_sym(ctx.actor.id) === 'A'
 		? pair_caller_label({ kind: 'actor', held })
 		: `actor(${id_sym(ctx.actor.id)})`;

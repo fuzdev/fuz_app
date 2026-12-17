@@ -597,6 +597,14 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 					`register_action_ws: the credential and the request context name different accounts for the upgrade on ${path}`
 				);
 			}
+			// The upgrade's auth requires an actor, so the authorization phase
+			// built the actor arm; an account-only context here is a
+			// misconfiguration, refused like the two above.
+			if (upgrade_context.actor === null) {
+				throw new Error(
+					`register_action_ws: no acting actor in the request context for the upgrade on ${path}`
+				);
+			}
 			// Test escape hatch — captured once at upgrade. perform_action
 			// honors it per-message so harnesses with pre-baked
 			// `RequestContext` skip the live authorization phase. It skips the

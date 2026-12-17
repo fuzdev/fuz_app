@@ -21,7 +21,6 @@
  */
 
 import { assert, test } from 'vitest';
-import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
 import {
 	query_cell_create,
@@ -33,7 +32,6 @@ import {
 import {
 	query_cell_grant_create,
 	query_cell_grant_list_for_cells,
-	query_cell_grants_for_caller_in_cells,
 	type CellGrantPrincipalQueryInput,
 	type CellGrantRow
 } from '#lib/db/cell_grant_queries.ts';
@@ -47,7 +45,7 @@ import {
 	query_cell_item_list_for_child,
 	query_cell_item_list_for_parent
 } from '#lib/db/cell_item_queries.ts';
-import { CELL_VIEWER_ANONYMOUS, type CellViewer } from '#lib/db/cell_view_sql.ts';
+import { CELL_VIEWER_ANONYMOUS } from '#lib/db/cell_view_sql.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import { can_view_cell, cell_viewer_from_auth } from '#lib/auth/cell_authorize.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
@@ -166,7 +164,11 @@ describe_db('can_view_cell_sql', (get_db) => {
 			grants_by_cell.set(g.cell_id, list);
 		}
 
-		const account_grain: RequestContext = { ...ctx(stranger), actor: null };
+		const account_grain: RequestContext = {
+			account: ctx(stranger).account,
+			actor: null,
+			role_grants: []
+		};
 		const callers: Array<readonly [string, RequestContext | null]> = [
 			['anonymous', null],
 			['owner', ctx(owner)],
@@ -492,28 +494,5 @@ describe_db('can_view_cell_sql', (get_db) => {
 				if (label === 'holder') assert.include(ids, live, `${label}: ${form} control`);
 			}
 		}
-	});
-
-	test('a viewer whose role-grant arrays are not parallel is refused', async () => {
-		// `unnest` null-pads the shorter array, and a NULL scope reads as a
-		// global grant — so the list read and the grant enrichment both refuse
-		// the viewer before any SQL runs.
-		const deps = { db: get_db() };
-		const holder = await seed_actor(deps, 'view_sql_unparallel');
-		const viewer: CellViewer = {
-			actor_id: holder,
-			is_admin: false,
-			role_grant_roles: [MEMBER_ROLE, 'other'],
-			role_grant_scope_ids: [null]
-		};
-		const cell = await query_cell_create(deps, { data: {}, created_by: holder });
-		const list_error = await assert_rejects(() =>
-			query_cell_list(deps, { viewer, moderator_roles: [] })
-		);
-		assert.include(list_error.message, 'must be parallel arrays');
-		const grants_error = await assert_rejects(() =>
-			query_cell_grants_for_caller_in_cells(deps, [cell.id], viewer)
-		);
-		assert.include(grants_error.message, 'must be parallel arrays');
 	});
 });

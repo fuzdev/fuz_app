@@ -1132,9 +1132,9 @@ export const create_cell_actions = (
 			});
 		}
 		// The caller the SQL view predicate binds — the facts `can_view_cell`
-		// reads, its active role grants projected into parallel arrays for the
-		// `cell_grant` role-shaped EXISTS (NULL `scope_id`s pass through as
-		// global-scope role_grants).
+		// reads, with the acting actor's active role grants for the
+		// `cell_grant` role-shaped EXISTS (a NULL `scope_id` is a global
+		// grant); an account-grain caller binds as anonymous.
 		const viewer = cell_viewer_from_auth(auth);
 		const rows = await query_cell_list(ctx, {
 			ids: input.ids,
@@ -1156,7 +1156,7 @@ export const create_cell_actions = (
 			offset: input.offset
 		});
 		let cell_grants: Record<string, Array<GrantJson>> | undefined;
-		if (input.shared_with === 'me' && rows.length > 0 && viewer.actor_id !== null) {
+		if (input.shared_with === 'me' && rows.length > 0 && viewer.kind === 'actor') {
 			const grant_rows = await query_cell_grants_for_caller_in_cells(
 				ctx,
 				rows.map((r) => r.id),

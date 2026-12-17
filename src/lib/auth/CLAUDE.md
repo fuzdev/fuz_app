@@ -180,7 +180,7 @@ bearer auth) and the `transform_middleware` paragraph. The modules:
 
 - `auth/middleware.ts` — `create_auth_middleware_specs(deps, options)`, the stack `create_app_server` mounts at `AUTH_MIDDLEWARE_PATH` (the origin check at `'*'`), and the assembly asserts above.
 - `auth/session_middleware.ts` — the session leg's cookie read and the clear of a present, invalid cookie. A route sets or clears the cookie only on its success result (`route_ok(value, {set_cookie})` with `sign_session_cookie` / `format_session_clear_cookie`); nothing writes a cookie on the context but the middleware's clear.
-- `auth/request_context.ts` — `RequestContext`, `resolve_acting_actor`, `apply_authorization_phase`, the predicates (`has_scoped_role`, `has_any_scoped_role` — builtin-role checks read the **global** grant, `scope_id` null), the guards (`require_auth`, `require_role`, `require_credential_types`, `require_token_scope`), `get_public_account` (what a `reads_credential` route may read — `null` for a scope-narrowed token), `RequestContextForAuth`, the narrowing a route's `route.auth` and an action's `ctx.auth` share, and the pre-commit role snapshot reconfirm (`confirm_role_grants_active`) with its refusal, `role_revoked_refusal` (403 `role_revoked`, what a handler's own re-read throws too; ../../../docs/security.md §Authorization).
+- `auth/request_context.ts` — `RequestContext` (a union: the account-only `RequestAccountContext`, which holds no role grants, or the actor-bound `RequestActorContext`), `resolve_acting_actor`, `apply_authorization_phase`, the predicates (`has_scoped_role`, `has_any_scoped_role` — builtin-role checks read the **global** grant, `scope_id` null), the guards (`require_auth`, `require_role`, `require_credential_types`, `require_token_scope`), `get_public_account` (what a `reads_credential` route may read — `null` for a scope-narrowed token), `RequestContextForAuth`, the narrowing a route's `route.auth` and an action's `ctx.auth` share, and the pre-commit role snapshot reconfirm (`confirm_role_grants_active`) with its refusal, `role_revoked_refusal` (403 `role_revoked`, what a handler's own re-read throws too; ../../../docs/security.md §Authorization).
 - `auth/role_snapshot_refused.ts` — `create_role_snapshot_refusal_recorder`, the `role_snapshot_refused` audit row a role snapshot refusal leaves (one failure row on the pool).
 - `auth/resolved_auth.ts` — `ResolvedAuth`, the resolved credential as one union on `credential_type`, carrying the account row the leg read — `AccountRow`, `{id, username}`, so no handler holds the hash (the authorization phase builds on it rather than reading again). `revalidate_resolved_auth` is the no-touch re-read a long-lived connection (WS, the audit stream) runs between registering pending and admitting.
 - `auth/credential_deadline.ts` — when a resolved credential stops authenticating, which an open WebSocket or audit stream closes at (expiry writes nothing a revocation listener hears). Survives host suspend and `setTimeout`'s ceiling; rules in its TSDoc.
@@ -291,7 +291,8 @@ input declares `acting?: ActingActor` or the auth requires role_grants,
 the authorization phase resolves the acting actor and builds an actor-bound
 `RequestContext`; a malformed selector reads as omitted (it only ever picks
 among actors the account owns, and validation rejects it a step later).
-Account-grain routes run with `RequestContext.actor: null`, so a multi-actor
+Account-grain routes run with `RequestContext.actor: null` and no role
+grants (role grants need an acting actor, so the type admits none), so a multi-actor
 account can log out without picking a persona.
 
 `apply_authorization_phase` is pure data — it returns `AuthorizationResult`

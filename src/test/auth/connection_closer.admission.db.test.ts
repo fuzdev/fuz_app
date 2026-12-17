@@ -56,8 +56,8 @@ import { noop_notification_sender } from '#lib/actions/notification_sender.ts';
 import type { ConnectionRegistry } from '#lib/actions/connection_registry.ts';
 import { create_account_route_specs } from '#lib/auth/account_routes.ts';
 import { create_audit_log_route_specs } from '#lib/auth/audit_log_routes.ts';
-import { query_account_by_id } from '#lib/auth/account_queries.ts';
-import { REQUEST_CONTEXT_KEY } from '#lib/auth/request_context.ts';
+import { query_account_by_id, query_active_actors_by_account } from '#lib/auth/account_queries.ts';
+import { build_request_context, REQUEST_CONTEXT_KEY } from '#lib/auth/request_context.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { create_standard_rpc_actions } from '#lib/auth/standard_rpc_actions.ts';
 import type { Db } from '#lib/db/db.ts';
@@ -160,7 +160,10 @@ const create_ws_endpoint = (
 								api_token_id: credential.api_token_id
 							})
 			};
-			vars[REQUEST_CONTEXT_KEY] = { account, actor: null, role_grants: [] };
+			// the upgrade's auth resolves the acting actor: an actor-less context never reaches it
+			const [actor] = await query_active_actors_by_account({ db: h.gated.db }, account_id);
+			assert.ok(actor);
+			vars[REQUEST_CONTEXT_KEY] = await build_request_context({ db: h.gated.db }, account, actor);
 			const c = { get: (key: string) => vars[key] } as unknown as Context;
 			const events = await stub.get_create_events()(c);
 			const fake = create_fake_ws();

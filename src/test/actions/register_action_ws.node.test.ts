@@ -41,7 +41,7 @@ import {
 	TEST_CONTEXT_PRESET_KEY
 } from '#lib/hono_context.ts';
 import { create_test_resolved_auth } from '#lib/testing/resolved_auth.ts';
-import { create_test_account } from '#lib/testing/entities.ts';
+import { create_test_account, create_test_actor } from '#lib/testing/entities.ts';
 import { create_stub_db } from '#lib/testing/stubs.ts';
 import {
 	raw_http_exchange,
@@ -131,7 +131,7 @@ const start_server = async (
 		);
 		c.set(REQUEST_CONTEXT_KEY, {
 			account: create_test_account({ id: ACCOUNT_ID }),
-			actor: null,
+			actor: create_test_actor({ account_id: ACCOUNT_ID }),
 			role_grants: []
 		});
 		c.set('auth_session_id', 'raw_session');

@@ -223,7 +223,6 @@ export const query_cell_grant_list_for_cells = async (
  * @returns the grants on `cell_ids` that admit the caller, by cell then oldest
  * first; `cell_list` returns them as-is in `cell_grants`, filtering nothing, so a
  * grant matched here that doesn't admit the caller reaches the wire
- * @throws {Error} when the viewer's role-grant arrays aren't parallel
  */
 export const query_cell_grants_for_caller_in_cells = async (
 	deps: QueryDeps,

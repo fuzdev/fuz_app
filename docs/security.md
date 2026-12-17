@@ -1815,6 +1815,13 @@ caller can do.
   it; an `editor` grant on one gives view.
 - **An `admin` grant at a scope is not a global `admin`.** No grant path writes
   one.
+- **Role grants need an acting actor.** A request with no acting actor (an
+  account-grain route, or an optional-actor read sent without `acting`) holds
+  no role grants, so every arm that reads a role — a role-shaped cell grant,
+  the global `admin` bypass, and a moderator's review and steward arms —
+  admits only a request that resolved an actor. The request context's type
+  admits no other state (`RequestContext`, and `CellViewer` in SQL), so no
+  handler or query can be handed an actor-less caller holding roles.
 - **A request with no acting actor** reaches what an anonymous one does.
 
 **Review gates reads.** A cell's effective audience is its visibility or

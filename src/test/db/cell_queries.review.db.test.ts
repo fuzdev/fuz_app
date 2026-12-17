@@ -30,7 +30,11 @@ import {
 	type CellListParams
 } from '#lib/db/cell_queries.ts';
 import { query_cell_grant_create } from '#lib/db/cell_grant_queries.ts';
-import { CELL_VIEWER_UNRESTRICTED, type CellViewer } from '#lib/db/cell_view_sql.ts';
+import {
+	CELL_VIEWER_ANONYMOUS,
+	CELL_VIEWER_UNRESTRICTED,
+	type CellViewer
+} from '#lib/db/cell_view_sql.ts';
 import {
 	cell_review_admits_audience,
 	cell_review_admits_editor,
@@ -152,12 +156,15 @@ describe_db('query_cell_list review_state gating', (get_db) => {
 			all.push(await seed_cells(deps, owner, holder, review_state));
 		}
 
-		const as_actor = (actor: Uuid | null, roles: Array<string> = []): CellViewer => ({
-			actor_id: actor,
-			is_admin: false,
-			role_grant_roles: roles,
-			role_grant_scope_ids: roles.map(() => null)
-		});
+		const as_actor = (actor: Uuid | null, roles: Array<string> = []): CellViewer =>
+			actor === null
+				? CELL_VIEWER_ANONYMOUS
+				: {
+						kind: 'actor',
+						actor_id: actor,
+						is_admin: false,
+						role_grants: roles.map((role) => ({ role, scope_id: null }))
+					};
 		const viewer = (actor: Uuid | null): ListParams => ({ viewer: as_actor(actor) });
 		const as_role_holder: ListParams = { viewer: as_actor(role_holder, [ROLE]) };
 		const anon = await list_ids(deps, viewer(null));
@@ -270,7 +277,7 @@ describe_db('query_cell_list review_state gating', (get_db) => {
 		);
 
 		const viewer = (actor: Uuid): ListParams => ({
-			viewer: { actor_id: actor, is_admin: false, role_grant_roles: [], role_grant_scope_ids: [] },
+			viewer: { kind: 'actor', actor_id: actor, is_admin: false, role_grants: [] },
 			root_id: root
 		});
 		const root_owners = await list_ids(deps, viewer(root_owner));

@@ -175,16 +175,19 @@ export const can_view_cell = (
  * the acting actor, the global `admin` grant, and the role grants
  * `grant_admits` matches against — the context's, active-filtered at load.
  *
+ * An account-grain context binds as anonymous: it acts as no actor and holds
+ * no role grants, so for cells it is admitted exactly as anonymous is.
+ *
  * @param auth - request context, or `null` for unauthenticated callers
  * @returns the viewer
  */
 export const cell_viewer_from_auth = (auth: RequestContext | null): CellViewer => {
-	if (!auth) return CELL_VIEWER_ANONYMOUS;
+	if (auth === null || auth.actor === null) return CELL_VIEWER_ANONYMOUS;
 	return {
-		actor_id: auth.actor?.id ?? null,
+		kind: 'actor',
+		actor_id: auth.actor.id,
 		is_admin: has_scoped_role(auth, ROLE_ADMIN, null),
-		role_grant_roles: auth.role_grants.map((p) => p.role),
-		role_grant_scope_ids: auth.role_grants.map((p) => p.scope_id)
+		role_grants: auth.role_grants
 	};
 };
 

@@ -39,11 +39,14 @@ export interface PairHeld {
 	readonly scope: PairSym | null;
 }
 
-/** Only an `actor` caller is `A` and holds role grants, as every request context the spine builds. */
-export interface PairCaller {
-	readonly kind: 'anonymous' | 'account' | 'actor';
-	readonly held: ReadonlyArray<PairHeld>;
-}
+/**
+ * Only an `actor` caller is `A` and holds role grants: role grants need an
+ * acting actor, so an anonymous or account caller holding one is
+ * unrepresentable (`RequestContext`, `CellViewer`) and no case of the domain.
+ */
+export type PairCaller =
+	| { readonly kind: 'anonymous' | 'account'; readonly held: readonly [] }
+	| { readonly kind: 'actor'; readonly held: ReadonlyArray<PairHeld> };
 
 export interface PairCell {
 	/** `null` is a system cell. */
@@ -99,8 +102,8 @@ export const PAIR_REVIEW_HELD: ReadonlyArray<PairHeld> = held_options(
 
 /**
  * The callers with at most one held grant: anonymous, an account (which
- * never holds grants: an account-grain context carries none), and the actor
- * holding none or one of `held`.
+ * holds no grants: role grants need an acting actor), and the actor holding
+ * none or one of `held`.
  */
 export const pair_single_callers = (held: ReadonlyArray<PairHeld>): Array<PairCaller> => [
 	{ kind: 'anonymous', held: [] },
@@ -179,9 +182,7 @@ export const pair_held_label = (h: PairHeld): string => `${h.role}@${h.scope ?? 
 export const pair_caller_label = (c: PairCaller): string =>
 	c.kind === 'actor'
 		? `A${c.held.length > 0 ? `[${c.held.map(pair_held_label).join(',')}]` : ''}`
-		: c.held.length > 0
-			? `${c.kind}[${c.held.map(pair_held_label).join(',')}]`
-			: c.kind;
+		: c.kind;
 
 export const pair_cell_label = (c: PairCell): string =>
 	`${c.created_by ?? 'sys'}.${c.visibility === 'public' ? 'pub' : 'prv'}.${c.review ?? 'unrev'}`;
