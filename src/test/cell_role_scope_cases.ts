@@ -8,13 +8,14 @@
  * one table (`cross_backend/conformance_twin_tables.ts` holds the copies
  * equal). This module reads and parses it.
  *
- * The pair check (`cell_pairs.ts`) holds each form to its own singles, so a
- * form wrong the same way on every case passes it, and a mistake planted in
- * every form at once passes a comparison of one form with another. These
- * cases are the expectations neither can supply. One table runs against every
+ * The pair check (`cell_pairs.ts`) holds each form to the model
+ * (`cell_model.ts`), so a mistake the model shares with the forms passes it,
+ * and a mistake planted in every form at once passes a comparison of one form
+ * with another. These cases are the expectations neither can supply, written
+ * out by hand rather than computed. One table runs against every
  * form stating the rule: the in-memory predicates
  * (`auth/cell_authorize.role_scope.test.ts`) and the SQL forms
- * (`db/cell_view_sql.role_scope.db.test.ts`).
+ * (`db/cell_access_sql.role_scope.db.test.ts`).
  *
  * The rules, from `docs/security.md` § Authorization, "Who reaches a cell":
  *

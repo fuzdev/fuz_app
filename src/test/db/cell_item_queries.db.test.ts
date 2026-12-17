@@ -21,7 +21,7 @@ import {
 	query_cell_item_move
 } from '#lib/db/cell_item_queries.ts';
 import { query_cell_create, query_cell_delete } from '#lib/db/cell_queries.ts';
-import { CELL_VIEWER_ANONYMOUS, CELL_VIEWER_UNRESTRICTED } from '#lib/db/cell_view_sql.ts';
+import { CELL_VIEWER_ANONYMOUS, CELL_VIEWER_UNRESTRICTED } from '#lib/db/cell_access_sql.ts';
 
 import { describe_db } from '../cell_db_fixture.ts';
 

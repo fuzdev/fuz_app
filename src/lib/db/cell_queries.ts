@@ -39,9 +39,10 @@ import {
 	can_view_cell_sql,
 	caller_role_grants_cte,
 	cell_grant_admits_caller_sql,
+	root_reviewer_sql,
 	cell_viewer_params,
 	type CellViewer
-} from './cell_view_sql.ts';
+} from './cell_access_sql.ts';
 
 import type { CellData } from '../auth/cell_data_schema.ts';
 import type { CellPolicy, CellVisibility } from '../auth/cell_action_specs.ts';
@@ -836,10 +837,9 @@ const CALLER_ROLE_GRANTS_CTE = `WITH ${caller_role_grants_cte('$8', '$9')}`;
 /**
  * General `cell_list` SQL: cell-driven scan, full visibility predicate — the
  * `can_view_cell` arms (`can_view_cell_sql`), then the steward arm
- * (`can_steward_cell`: the caller owns or moderates the live governing root of
- * a pending or rejected contribution — a moderator holding one of the `$16`
- * roles at the root's id in `caller_role_grants`; a global admin is already in
- * through `$6`).
+ * (`can_steward_cell`: the caller reviews the live governing root of a pending
+ * or rejected contribution, `root_reviewer_sql` with the `$16` moderator
+ * roles; a global admin is already in through `$6`).
  */
 const build_general_sql = (order_column: string, order_direction: string): string =>
 	`${CALLER_ROLE_GRANTS_CTE}
@@ -859,10 +859,7 @@ const build_general_sql = (order_column: string, order_direction: string): strin
 	       AND EXISTS (
 	         SELECT 1 FROM cell r
 	         WHERE r.id = c.root_id AND r.deleted_at IS NULL
-	           AND (r.created_by = $7 OR EXISTS (
-	             SELECT 1 FROM caller_role_grants m
-	             WHERE m.role = ANY($16::text[]) AND m.scope_id = r.id
-	           ))
+	           AND ${root_reviewer_sql('r', { is_admin: '$6', actor_id: '$7' }, '$16')} IS NOT NULL
 	       ))
 	   )
 	 ORDER BY c.${order_column} ${order_direction} NULLS LAST, c.id ${order_direction}

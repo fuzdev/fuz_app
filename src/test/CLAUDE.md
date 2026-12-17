@@ -87,7 +87,7 @@ driver directly: `db/create_db.db.test.ts` (the PGlite and pglet adapters and
 `DOMAIN` case (pglet has no domains, and the shared PGlite instance can be the
 suite's own `db` when the default is PGlite), and `db/schema_ready.db.test.ts`
 and `cross_backend/spine_expected_schema.db.test.ts` (committed column-map
-fixtures, where one engine is the reference by design). `db/cell_view_sql.pairs.db.test.ts`
+fixtures, where one engine is the reference by design). `db/cell_access_sql.pairs.db.test.ts`
 pins pglet-wasm with `create_pglet_wasm_factory` (the pair check is of the SQL
 text, and it forks many small databases from one base).
 
@@ -496,8 +496,8 @@ fault it killed. Its TSDoc has the shape and the rules.
   fault name or `--form=`; the options are in `auth/cell_faults_run.ts`. A
   fault's `killed_by` names the files that must kill it (any one of them),
   and the run fails one they don't kill, or kill only the other way from its
-  `direction` — a pair check's direction is against its singles, so read
-  such a failure rather than trust it. A planted edit that breaks a statement
+  `direction` (a pair check's failure line names the direction of the form's
+  answer against the model's). A planted edit that breaks a statement
   or throws in JS is an `error`, not a kill.
 - **The outcome**, `auth/cell_faults.expected.json`: each fault's killer
   files per pass and each baseline's size, recorded by
@@ -512,51 +512,66 @@ fault it killed. Its TSDoc has the shape and the rules.
 
 ## Cell pair check (`cell_pairs.ts`)
 
-Each in-memory and SQL form of the cell rules held to its own single-grant
-answers, with no model of the rules (the wire projections — `can_edit` /
-`can_grant`, `decided_by` — aren't covered): over every pair of cell grants
-with at most one held role grant, and every pair of held role grants with at most one cell grant, a
-form's answer is the better of its two singles' (the OR of the access tiers,
-the higher reviewer, either for a yes/no, the union of returned grants), and
-manage implies edit implies view. It kills the faults that show only on two
-grants together (the first grant deciding, one grant's level read with
-another's principal, a `LIMIT 1` over the held grants, a role paired with
-another grant's scope); a form wrong the same way on every case passes it.
+Each in-memory and SQL form of the cell rules held to a model of them (the
+wire projections — `can_edit` / `can_grant`, `decided_by` — aren't covered),
+over every case with at most two grants: two cell grants with at most one
+held role grant, or two held role grants with at most one cell grant. A
+fault that shows only on two grants together (the first grant deciding, one
+grant's level read with another's principal, a `LIMIT 1` over the held grants,
+a role paired with another grant's scope) departs from the model there.
 
+- `cell_model.ts` — the model: one rule per row of `docs/security.md`'s "Who
+  reaches a cell", each a level, what it ranges over (nothing, one held role
+  grant, or one cell grant with the held grant naming it) and its conditions.
+  The answer is the best rule that matches, and a rule matches only when one
+  witness meets every condition. Which grants name the caller, `shared_with:
+  'me'`, a root's reviewer, the steward rule and the proposal list are short
+  rules of their own. Two of them follow today's code rather than the
+  statement, which says a deleted root has no reviewer: a root's manager
+  reviews it whether or not it is live, and a global admin lists the
+  proposals under a deleted root.
 - `cell_pairs.ts` — the domain (symbols for the caller's actor, another actor,
-  two scopes and two roots), the labels, the joins and the failure report
-  (the smallest few cases, with form and direction). It imports nothing from
-  `src/lib/`.
+  two scopes and two roots), the labels, the comparisons and the failure
+  report (the smallest few cases, with form and direction).
 - `auth/cell_authorize.pairs.test.ts` — the in-memory predicates, every pair
-  in both orders.
-- `db/cell_view_sql.pairs.db.test.ts` — the SQL forms, each cell or root shape
-  on fresh forks of one pglet-wasm base (the driver pinned, not
-  `describe_db`'s four), seeded in bulk; the cell-grant pairs split across
-  several small databases per shape, since a query's cost grows with the
-  cells it scans times the grants each probes, and every other pair inserted
-  second grant first. One `beforeAll` seeds each fork once and records every
-  form's answers; each test checks one form. One relation list stands for all
-  of them: each embeds the same `can_view_cell_sql`.
+  in both orders; manage implies edit implies view.
+- `db/cell_access_sql.pairs.db.test.ts` — the SQL forms: `cell_access_sql`,
+  `root_reviewer_sql`, each `query_cell_list` shape and its steward arm,
+  `query_cell_load_many_within`, a relation list standing for the rest (each
+  embeds the same `can_view_cell_sql`), grants-for-caller and the proposal
+  list. Each cell or root shape runs on fresh forks of one pglet-wasm base
+  (the driver pinned, not `describe_db`'s four), seeded in bulk; the
+  cell-grant pairs split across several small databases per shape, since a
+  query's cost grows with the cells it scans times the grants each probes, and
+  every other pair inserted second grant first. One `beforeAll` seeds each fork
+  once and records every form's answers; each test checks one form.
+
+The model, the domain and `cell_role_scope_cases.ts` import nothing from
+`src/lib/`, held by `cell_model.imports.test.ts`: an expectation computed by
+the code under test agrees with it by construction. Past a short rule per
+row, or with a condition no row of the statement has, the model would be
+another implementation with the same blind spots; a rule the statement lacks
+goes into `docs/security.md` first. The two as-built rules above are the
+exception: each records code that departs from the statement, until the code
+is brought back to it.
 
 Each adapter reads its case's label back off the fixture it built (the fields
 the forms read), and each pair check must meet a pair whose two singles
-differ (`assert_pair_witnessed`; for held pairs, one without the global
-`admin` grant, whose bypass binds apart from the role grants). The read back
-catches a fixture built wrong, and the floor a readout that answers alike
-everywhere (one reading the wrong column of a returned row, a viewer binding
-that drops the role grants); a readout wrong on only some cases is not
-caught by either.
+differ in the form's own answers (`assert_pair_witnessed`; for held pairs, one
+without the global `admin` grant, whose bypass binds apart from the role
+grants). The read back catches a fixture built wrong, and the floor a readout
+that answers alike everywhere.
 
-Two checks there read across forms rather than against a form's own
-singles: `root_reviewer` answers `'manager'` exactly when `can_manage_cell`
-holds on the root, and `query_cell_grants_for_caller_in_cells` returns a lone
-grant on another actor's private, admitted or unreviewed cell exactly when
-`query_cell_list` lists it.
+Two checks there read across forms: `root_reviewer` answers `'manager'`
+exactly when `can_manage_cell` holds on the root, and
+`query_cell_grants_for_caller_in_cells` returns a lone grant on another
+actor's private, admitted or unreviewed cell exactly when `query_cell_list`
+lists it.
 
 ## Cell stated cases
 
 What neither the pair check nor a comparison of two forms can see — a mistake
-made the same way on every case, or planted in every form at once — is held
+the model shares with the forms, or one planted in every form at once — is held
 by plain tests whose expectations are written out from `docs/security.md`
 § Authorization:
 
@@ -567,13 +582,14 @@ by plain tests whose expectations are written out from `docs/security.md`
   its own in-memory and SQL forms. `cell_role_scope_cases.ts` reads and parses
   it, importing nothing from `src/lib/`; the cases run against the in-memory
   predicates in `auth/cell_authorize.role_scope.test.ts` and against the SQL
-  forms in `db/cell_view_sql.role_scope.db.test.ts` (each `query_cell_list`
+  forms in `db/cell_access_sql.role_scope.db.test.ts` (each `query_cell_list`
   shape, `load_many_within`, a relation list standing for the rest,
-  grants-for-caller). Each reader takes its own columns: `names_caller` only
-  the grants-for-caller check reads, `edit` only the in-memory one.
+  grants-for-caller, `cell_access_sql`). Each reader takes its own columns:
+  `names_caller` only the grants-for-caller check reads, `edit` the in-memory
+  check and `cell_access_sql`.
 - `auth/cell_authorize.system_cell.test.ts` (an `editor` grant on a system
   cell gives view, never edit), `auth/cell_authorize.scoped_admin.test.ts` (a
-  scoped `admin` row reviews no root), `db/cell_view_sql.db.test.ts` (no
+  scoped `admin` row reviews no root), `db/cell_access_sql.db.test.ts` (no
   listing form returns a deleted cell), `db/cell_queries.shared_with.db.test.ts`
   (`shared_with: 'me'` never lists an owned cell) and
   `db/cell_proposal_queries.list.db.test.ts` (a role without scope authority

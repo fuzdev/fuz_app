@@ -16,7 +16,12 @@ import type { QueryDeps } from './query_deps.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 import { assert_row } from './assert_row.ts';
 import { columns_sql, iso8601_timestamp_expr, qualify_columns } from './sql_columns.ts';
-import { caller_role_grants_cte, cell_viewer_params, type CellViewer } from './cell_view_sql.ts';
+import {
+	caller_role_grants_cte,
+	cell_viewer_params,
+	root_reviewer_sql,
+	type CellViewer
+} from './cell_access_sql.ts';
 
 /** `cell_proposal.state` — open, or how it ended. */
 export type CellProposalStateValue = 'open' | 'applied' | 'rejected' | 'withdrawn';
@@ -240,7 +245,7 @@ export interface CellProposalListQueryOptions {
 
 /**
  * List the proposals a caller may see — its own (`created_by`), every one
- * under a live root it reviews (`root_reviewer`: it owns the root's
+ * under a live root it reviews (`root_reviewer_sql`: it owns the root's
  * `created_by`, or holds one of `moderator_roles` scoped to the root — a
  * global grant never matches), or, for a global admin, all — on a live cell,
  * oldest first (the review queue's order, `idx_cell_proposal_open_root` for
@@ -268,10 +273,7 @@ export const query_cell_proposal_list = async (
 		   AND ($5::bool OR p.created_by = $4::uuid OR EXISTS (
 		     SELECT 1 FROM cell r
 		     WHERE r.id = p.root_id AND r.deleted_at IS NULL
-		       AND (r.created_by = $4::uuid OR EXISTS (
-		         SELECT 1 FROM caller_role_grants m
-		         WHERE m.role = ANY($10::text[]) AND m.scope_id = r.id
-		       ))
+		       AND ${root_reviewer_sql('r', { is_admin: '$5', actor_id: '$4' }, '$10')} IS NOT NULL
 		   ))
 		 ORDER BY p.created_at ASC, p.id ASC
 		 LIMIT $6 OFFSET $7`,

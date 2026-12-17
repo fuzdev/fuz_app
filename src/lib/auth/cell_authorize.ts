@@ -57,7 +57,7 @@ import { has_any_scoped_role, has_scoped_role, type RequestContext } from './req
 import { ROLE_ADMIN, type RoleRegistry } from './role_schema.ts';
 
 import type { CellRow, CellViewRow } from '../db/cell_queries.ts';
-import { CELL_VIEWER_ANONYMOUS, type CellViewer } from '../db/cell_view_sql.ts';
+import { CELL_VIEWER_ANONYMOUS, type CellViewer } from '../db/cell_access_sql.ts';
 import type { CellGrantRow } from '../db/cell_grant_queries.ts';
 import {
 	cell_review_admits_audience,
@@ -170,7 +170,7 @@ export const can_view_cell = (
 };
 
 /**
- * The `CellViewer` a SQL view filter (`db/cell_view_sql.ts`) binds for
+ * The `CellViewer` a SQL view filter (`db/cell_access_sql.ts`) binds for
  * `auth` — the facts `can_view_cell` reads, so the two admit the same cells:
  * the acting actor, the global `admin` grant, and the role grants
  * `grant_admits` matches against — the context's, active-filtered at load.

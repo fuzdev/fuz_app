@@ -16,7 +16,7 @@ import {
 	query_cell_load_many_within
 } from '#lib/db/cell_queries.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
-import type { CellViewer } from '#lib/db/cell_view_sql.ts';
+import type { CellViewer } from '#lib/db/cell_access_sql.ts';
 import type { QueryDeps } from '#lib/db/query_deps.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 

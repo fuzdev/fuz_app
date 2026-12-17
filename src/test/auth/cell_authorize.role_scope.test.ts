@@ -3,7 +3,7 @@
  * of `../cell_role_scope_cases.ts`: `can_view_cell` and `can_edit_cell` answer each
  * case's view and edit as written there, and `can_manage_cell` refuses every
  * one, since a grant never gives manage. The SQL forms run the same table in
- * `../db/cell_view_sql.role_scope.db.test.ts`.
+ * `../db/cell_access_sql.role_scope.db.test.ts`.
  *
  * @module
  */

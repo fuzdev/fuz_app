@@ -197,7 +197,7 @@ import {
 	cell_viewer_from_auth
 } from './cell_authorize.ts';
 import { filter_visible_target_ids } from './cell_relation_visibility.ts';
-import { CELL_VIEWER_UNRESTRICTED } from '../db/cell_view_sql.ts';
+import { CELL_VIEWER_UNRESTRICTED } from '../db/cell_access_sql.ts';
 import {
 	cell_review_authority,
 	cell_steward_admits,

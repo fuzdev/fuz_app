@@ -1,15 +1,15 @@
 /**
  * The pair check's domain for the cell-authorization forms: callers, cells,
  * cell grants, roots and contributions as small closed sets of symbols, their
- * labels, and the join each form is held to.
+ * labels, the comparisons, and the failure report.
  *
- * A form is held to **its own** single-grant answers, with no model of the
- * rules: what two cell grants give is the better of what each gives alone, and
- * so is what two held role grants give. A fault that lets one grant decide for
- * both, reads one grant's level with another's principal, stops at the first
- * or last held grant, or pairs one held grant's role with another's scope
- * shows only on a pair. A form wrong the same way on every case — a scope
- * compare dropped everywhere — passes this check; plain tests hold that.
+ * Every form is held to the model (`cell_model.ts`) over the cases with at
+ * most two grants: two cell grants with at most one held role grant, or two
+ * held role grants with at most one cell grant. A fault that lets one grant
+ * decide for both, reads one grant's level with another's principal, stops at
+ * the first or last held grant, or pairs one held grant's role with another's
+ * scope shows only on a pair. A mistake the model shares with a form passes;
+ * the stated cases hold that.
  *
  * Everything here is data and pure functions. It imports nothing from
  * `src/lib/`: the expectation side shares no code with the forms under test,
@@ -217,7 +217,7 @@ export const pair_held_halves = (
 	return [c1, c2];
 };
 
-// --- answers and their joins
+// --- answers and their comparisons
 
 /** The access tiers a form answers, as three booleans. */
 export interface PairAccess {
@@ -229,21 +229,12 @@ export interface PairAccess {
 export const pair_access_label = (a: PairAccess): string =>
 	`${a.view ? 'v' : '-'}${a.edit ? 'e' : '-'}${a.manage ? 'm' : '-'}`;
 
-export const pair_access_join = (a: PairAccess, b: PairAccess): PairAccess => ({
-	view: a.view || b.view,
-	edit: a.edit || b.edit,
-	manage: a.manage || b.manage
-});
-
 /** What a review form answers: no authority, a moderator, or the root's manager. */
 export type PairReviewer = 'none' | 'moderator' | 'manager';
 
 const REVIEWER_RANK: Record<PairReviewer, number> = { none: 0, moderator: 1, manager: 2 };
 
-export const pair_reviewer_join = (a: PairReviewer, b: PairReviewer): PairReviewer =>
-	REVIEWER_RANK[a] >= REVIEWER_RANK[b] ? a : b;
-
-/** How a pair's answer departs from the join of its singles. */
+/** How a form's answer departs from the model's. */
 export type PairDirection = 'too_much' | 'too_little' | 'either';
 
 const direction_of = (more: boolean, less: boolean): PairDirection | null =>
@@ -273,9 +264,6 @@ export const pair_compare_sets = (
 		[...want].some((x) => !got.has(x))
 	);
 
-export const pair_union = (a: ReadonlySet<string>, b: ReadonlySet<string>): Set<string> =>
-	new Set([...a, ...b]);
-
 export const pair_set_label = (s: ReadonlySet<string>): string => `{${[...s].sort().join(',')}}`;
 
 /** Which tier a form grants without the one below it, or `null` when manage ⇒ edit ⇒ view holds. */
@@ -296,9 +284,9 @@ export const pair_held_witness_eligible = (a: PairCaller, b: PairCaller): boolea
 	![...a.held, ...b.held].some((h) => h.role === 'admin' && h.scope === null);
 
 /**
- * Fails when a check met no pair whose two singles differ: there the join is
- * the answer either single gives, so a form, or an adapter reading its
- * answers, that answers alike on every case would pass vacuously.
+ * Fails when a check met no pair whose two singles differ in the form's own
+ * answers: a form, or an adapter reading its answers, that answers alike on
+ * every case would then meet no pair where the second grant changes anything.
  *
  * @param form - the form checked
  * @param check - the check: `grant pair`, `held pair`
@@ -308,14 +296,14 @@ export const pair_held_witness_eligible = (a: PairCaller, b: PairCaller): boolea
 export const assert_pair_witnessed = (form: string, check: string, witnesses: number): void => {
 	assert.ok(
 		witnesses > 0,
-		`${form} ${check}: no pair's singles differ, so the join was never exercised`
+		`${form} ${check}: no pair's singles differ, so no pair told its grants apart`
 	);
 };
 
-/** One case where a form departs from its own singles. */
+/** One case where a form departs from the model. */
 export interface PairFailure {
 	readonly form: string;
-	/** The check: `grant pair`, `held pair`, `tier order`. */
+	/** The check: `single`, `grant pair`, `held pair`, `tier order`. */
 	readonly check: string;
 	readonly direction: PairDirection | 'tier';
 	/** The case: caller, cell or root, grants. */
@@ -362,6 +350,6 @@ export const assert_no_pair_failures = (
 		(f) => `  ${f.form} ${f.check} ${f.direction}: ${f.case} got ${f.got}, want ${f.want}`
 	);
 	assert.fail(
-		`${failures.length} of ${checked} cases depart from the form's own singles (${summary}); the smallest:\n${lines.join('\n')}`
+		`${failures.length} of ${checked} cases depart from the model (${summary}); the smallest:\n${lines.join('\n')}`
 	);
 };

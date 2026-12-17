@@ -9,7 +9,7 @@
  *
  * Reads filter both endpoints by `cell.deleted_at IS NULL` so relations
  * dangling off a soft-deleted cell don't surface to the live graph, and the
- * list reads apply the view predicate (`db/cell_view_sql.ts`) to the far end
+ * list reads apply the view predicate (`db/cell_access_sql.ts`) to the far end
  * before `LIMIT` — a page is up to `limit` edges whose far end the caller can
  * view.
  *
@@ -29,7 +29,7 @@ import {
 	caller_role_grants_cte,
 	cell_viewer_params,
 	type CellViewer
-} from './cell_view_sql.ts';
+} from './cell_access_sql.ts';
 
 /** Row shape returned by `cell_field` SELECTs. */
 export interface CellFieldRow {

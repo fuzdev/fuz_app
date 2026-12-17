@@ -14,8 +14,9 @@
  *
  * - `mem` — the in-memory predicates: `auth/cell_authorize.ts` and the pure
  *   review rules in `db/cell_review.ts`.
- * - `sql` — the SQL forms and what binds them: `db/cell_view_sql.ts`, the
- *   list and steward SQL in `db/cell_queries.ts`, the proposal list,
+ * - `sql` — the SQL forms and what binds them: `db/cell_access_sql.ts` (the
+ *   view predicate, the level and the reviewer of a root), the list and
+ *   steward SQL in `db/cell_queries.ts`, the proposal list,
  *   `query_cell_grants_for_caller_in_cells`, the SQL review rules, and
  *   `cell_viewer_from_auth` (the binding, though it lives beside the
  *   predicates).
@@ -92,7 +93,7 @@ export interface CellFault {
 
 const AZ = 'auth/cell_authorize.ts';
 const RV = 'db/cell_review.ts';
-const VS = 'db/cell_view_sql.ts';
+const VS = 'db/cell_access_sql.ts';
 
 /**
  * Why the SQL actor-guard faults change no answer: each guard's arm reads
@@ -101,9 +102,9 @@ const VS = 'db/cell_view_sql.ts';
 const EQUIVALENT_ACTOR_GUARD =
 	'role grants need an acting actor: a `CellViewer` binds role grants only in its `actor` arm, so a viewer binding no actor holds none for the guarded arm to match';
 
-/** Why `sql_steward_actor_guard_dropped` changes no answer: both of the steward arm's root tests need an actor. */
+/** Why `sql_steward_actor_guard_dropped` changes no answer: with no actor, the reviewer answers only the admin flag the view arm already admits. */
 const EQUIVALENT_STEWARD_ACTOR_GUARD =
-	'with no actor bound, `r.created_by = $7` is NULL, and role grants need an acting actor, so the moderator test finds no grant in `caller_role_grants`';
+	'with no actor bound, `root_reviewer_sql` guards its owner test, its admin flag is bound only by the unrestricted viewer, which the view arm admits already, and role grants need an acting actor, so its moderator test finds no grant in `caller_role_grants`';
 
 /** Why `sql_shared_with_actor_guard_dropped` changes no answer: its grant arms carry the inner guard. */
 const EQUIVALENT_SHARED_WITH_ACTOR_GUARD =
@@ -121,7 +122,6 @@ const RVIS = 'auth/cell_relation_visibility.ts';
 const ADMIN_GLOBAL = 'has_scoped_role(auth, ROLE_ADMIN, null)';
 const VIEW_CTE =
 	'SELECT role, scope_id FROM unnest(${roles}::text[], ${scope_ids}::uuid[]) AS p(role, scope_id)';
-const GFC_UNNEST = 'FROM unnest($3::text[], $4::uuid[]) AS p(role, scope_id)';
 /**
  * The head of a `query_cell_list` SQL shape, down to its tombstone clause: the
  * two shapes open alike, so the builder's name is what tells them apart.
@@ -157,13 +157,13 @@ const single = ({ file, find, replace, ...rest }: SingleFaultSpec): CellFault =>
 /** The pair check of the in-memory predicates, a named killer. */
 const PAIRS_MEM = 'auth/cell_authorize.pairs.test.ts';
 /** The pair check of the SQL forms, a named killer. */
-const PAIRS_SQL = 'db/cell_view_sql.pairs.db.test.ts';
+const PAIRS_SQL = 'db/cell_access_sql.pairs.db.test.ts';
 /** The stated role-scope cases in the in-memory predicates, a named killer. */
 const SCOPE_MEM = 'auth/cell_authorize.role_scope.test.ts';
 /** The cell-rules parity suite's in-process legs, a named killer. */
 const RULES_PARITY = 'auth/cell_rules_parity.db.test.ts';
 /** The stated role-scope cases in the SQL forms, a named killer. */
-const SCOPE_SQL = 'db/cell_view_sql.role_scope.db.test.ts';
+const SCOPE_SQL = 'db/cell_access_sql.role_scope.db.test.ts';
 
 /** The single faults, each one edit in one form. */
 export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
@@ -778,7 +778,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_little',
 		file: VS,
 		find: `(\${actor_id}::uuid IS NOT NULL AND \${g_alias}.actor_id = \${actor_id})`,
-		replace: `FALSE`
+		replace: `(\${actor_id}::uuid IS NOT NULL AND FALSE)`
 	}),
 	// --- sql: the view predicate
 	single({
@@ -872,6 +872,95 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		find: `AND \${actor_id}::uuid IS NOT NULL AND EXISTS (`,
 		replace: `AND TRUE AND EXISTS (`,
 		equivalent: EQUIVALENT_ACTOR_GUARD
+	}),
+	// --- sql: the level, `cell_access_sql`
+	single({
+		name: 'sql_access_admin_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `WHEN \${is_admin}::bool THEN 'manage'`,
+		replace: `WHEN FALSE THEN 'manage'`
+	}),
+	single({
+		name: 'sql_access_owner_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `WHEN \${actor_id}::uuid IS NOT NULL AND \${c_alias}.created_by = \${actor_id} THEN 'manage'`,
+		replace: `WHEN FALSE THEN 'manage'`
+	}),
+	single({
+		name: 'sql_access_owner_edits_only',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `WHEN \${actor_id}::uuid IS NOT NULL AND \${c_alias}.created_by = \${actor_id} THEN 'manage'`,
+		replace: `WHEN \${actor_id}::uuid IS NOT NULL AND \${c_alias}.created_by = \${actor_id} THEN 'edit'`
+	}),
+	single({
+		name: 'sql_access_editor_manages',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `\t       ) THEN 'edit'`,
+		replace: `\t       ) THEN 'manage'`
+	}),
+	single({
+		name: 'sql_access_edit_owned_guard_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `WHEN \${c_alias}.created_by IS NOT NULL\n`,
+		replace: `WHEN TRUE\n`
+	}),
+	single({
+		name: 'sql_access_edit_review_gate_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `\t       AND \${cell_review_admits_editor_sql(c_alias)}\n\t       AND EXISTS (\n`,
+		replace: `\t       AND EXISTS (\n`
+	}),
+	single({
+		name: 'sql_access_edit_any_level',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `WHERE e.cell_id = \${c_alias}.id AND e.level = 'editor'`,
+		replace: `WHERE e.cell_id = \${c_alias}.id`
+	}),
+	single({
+		name: 'sql_access_edit_level_from_other_grant',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `WHERE e.cell_id = \${c_alias}.id AND e.level = 'editor'`,
+		replace: `WHERE e.cell_id = \${c_alias}.id AND EXISTS (SELECT 1 FROM cell_grant e2 WHERE e2.cell_id = e.cell_id AND e2.level = 'editor')`
+	}),
+	single({
+		name: 'sql_access_edit_arm_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `\t       ) THEN 'edit'`,
+		replace: `\t       ) AND FALSE THEN 'edit'`
+	}),
+	single({
+		name: 'sql_access_view_arm_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `WHEN \${can_view_cell_sql(c_alias, params)} THEN 'view'`,
+		replace: `WHEN FALSE THEN 'view'`
+	}),
+	single({
+		name: 'sql_access_view_before_edit',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `\t     WHEN \${c_alias}.created_by IS NOT NULL\n\t       AND \${cell_review_admits_editor_sql(c_alias)}\n\t       AND EXISTS (\n\t         SELECT 1 FROM cell_grant e\n\t         WHERE e.cell_id = \${c_alias}.id AND e.level = 'editor'\n\t           AND \${cell_grant_admits_caller_sql('e', actor_id)}\n\t       ) THEN 'edit'\n\t     WHEN \${can_view_cell_sql(c_alias, params)} THEN 'view'\n`,
+		replace: `\t     WHEN \${can_view_cell_sql(c_alias, params)} THEN 'view'\n\t     WHEN \${c_alias}.created_by IS NOT NULL\n\t       AND \${cell_review_admits_editor_sql(c_alias)}\n\t       AND EXISTS (\n\t         SELECT 1 FROM cell_grant e\n\t         WHERE e.cell_id = \${c_alias}.id AND e.level = 'editor'\n\t           AND \${cell_grant_admits_caller_sql('e', actor_id)}\n\t       ) THEN 'edit'\n`
 	}),
 	// --- sql: the review rules
 	single({
@@ -987,7 +1076,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: FQ,
 		find: `\t\t   AND t.deleted_at IS NULL\n`,
 		replace: ``,
-		killed_by: ['db/cell_view_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
+		killed_by: ['db/cell_access_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
 		name: 'sql_field_sources_tombstone_dropped',
@@ -996,7 +1085,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: FQ,
 		find: `\t\t   AND s.deleted_at IS NULL\n`,
 		replace: ``,
-		killed_by: ['db/cell_view_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
+		killed_by: ['db/cell_access_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
 		name: 'sql_item_children_tombstone_dropped',
@@ -1005,7 +1094,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: IQ,
 		find: `WHERE i.parent_id = $1\n\t\t   AND c.deleted_at IS NULL\n`,
 		replace: `WHERE i.parent_id = $1\n`,
-		killed_by: ['db/cell_view_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
+		killed_by: ['db/cell_access_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
 		name: 'sql_item_parents_tombstone_dropped',
@@ -1014,7 +1103,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: IQ,
 		find: `\t\t   AND p.deleted_at IS NULL\n`,
 		replace: ``,
-		killed_by: ['db/cell_view_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
+		killed_by: ['db/cell_access_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
 		name: 'sql_list_tombstone_dropped',
@@ -1023,7 +1112,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: CQ,
 		find: list_head('build_general_sql'),
 		replace: list_head_live_dropped('build_general_sql'),
-		killed_by: ['db/cell_view_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
+		killed_by: ['db/cell_access_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
 		name: 'sql_steward_arm_dropped',
@@ -1059,36 +1148,20 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		replace: `WHERE r.id = c.root_id`
 	}),
 	single({
-		name: 'sql_steward_global_moderator',
-		form: 'sql',
-		direction: 'too_much',
-		file: CQ,
-		find: `AND m.scope_id = r.id`,
-		replace: `AND (m.scope_id = r.id OR m.scope_id IS NULL)`
-	}),
-	single({
-		name: 'sql_steward_any_role',
-		form: 'sql',
-		direction: 'too_much',
-		file: CQ,
-		find: `WHERE m.role = ANY($16::text[]) AND m.scope_id = r.id`,
-		replace: `WHERE $16::text[] IS NOT NULL AND m.scope_id = r.id`
-	}),
-	single({
-		name: 'sql_steward_owner_dropped',
+		name: 'sql_steward_reviewer_dropped',
 		form: 'sql',
 		direction: 'too_little',
 		file: CQ,
-		find: `AND (r.created_by = $7 OR EXISTS (`,
-		replace: `AND (FALSE OR EXISTS (`
+		find: `AND \${root_reviewer_sql('r', { is_admin: '$6', actor_id: '$7' }, '$16')} IS NOT NULL`,
+		replace: `AND (\${root_reviewer_sql('r', { is_admin: '$6', actor_id: '$7' }, '$16')} IS NOT NULL AND FALSE)`
 	}),
 	single({
-		name: 'sql_steward_moderator_dropped',
+		name: 'sql_steward_reviewer_ignored',
 		form: 'sql',
-		direction: 'too_little',
+		direction: 'too_much',
 		file: CQ,
-		find: `AND (r.created_by = $7 OR EXISTS (`,
-		replace: `AND (r.created_by = $7 OR FALSE AND EXISTS (`
+		find: `AND \${root_reviewer_sql('r', { is_admin: '$6', actor_id: '$7' }, '$16')} IS NOT NULL`,
+		replace: `AND (\${root_reviewer_sql('r', { is_admin: '$6', actor_id: '$7' }, '$16')} IS NOT NULL OR TRUE)`
 	}),
 	single({
 		name: 'sql_shared_with_owner_guard_dropped',
@@ -1115,7 +1188,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: CQ,
 		find: list_head('build_shared_with_sql'),
 		replace: list_head_live_dropped('build_shared_with_sql'),
-		killed_by: ['db/cell_view_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
+		killed_by: ['db/cell_access_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
 		name: 'sql_shared_with_audience_gate_dropped',
@@ -1252,126 +1325,87 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		replace: `JOIN cell c ON c.id = p.cell_id`
 	}),
 	single({
-		name: 'sql_proposal_root_owner_dropped',
+		name: 'sql_proposal_reviewer_dropped',
 		form: 'sql',
 		direction: 'too_little',
 		file: PQ,
-		find: `AND (r.created_by = $4::uuid OR EXISTS (`,
-		replace: `AND (FALSE OR EXISTS (`
+		find: `AND \${root_reviewer_sql('r', { is_admin: '$5', actor_id: '$4' }, '$10')} IS NOT NULL`,
+		replace: `AND (\${root_reviewer_sql('r', { is_admin: '$5', actor_id: '$4' }, '$10')} IS NOT NULL AND FALSE)`
 	}),
+	// --- sql: the reviewer of a root, which the steward arm and the proposal list embed
 	single({
-		name: 'sql_proposal_moderator_dropped',
+		name: 'sql_reviewer_admin_dropped',
 		form: 'sql',
 		direction: 'too_little',
-		file: PQ,
-		find: `AND (r.created_by = $4::uuid OR EXISTS (`,
-		replace: `AND (r.created_by = $4::uuid OR FALSE AND EXISTS (`
+		file: VS,
+		find: `WHEN \${is_admin}::bool OR (\${actor_id}::uuid IS NOT NULL AND \${r_alias}.created_by = \${actor_id}) THEN 'manager'`,
+		replace: `WHEN (\${actor_id}::uuid IS NOT NULL AND \${r_alias}.created_by = \${actor_id}) THEN 'manager'`
 	}),
 	single({
-		name: 'sql_proposal_global_moderator',
+		name: 'sql_reviewer_owner_dropped',
 		form: 'sql',
-		direction: 'too_much',
-		file: PQ,
-		find: `AND m.scope_id = r.id`,
-		replace: `AND (m.scope_id = r.id OR m.scope_id IS NULL)`
+		direction: 'too_little',
+		file: VS,
+		find: `WHEN \${is_admin}::bool OR (\${actor_id}::uuid IS NOT NULL AND \${r_alias}.created_by = \${actor_id}) THEN 'manager'`,
+		replace: `WHEN \${is_admin}::bool THEN 'manager'`
 	}),
 	single({
-		name: 'sql_proposal_any_role',
+		name: 'sql_reviewer_moderator_dropped',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `WHEN \${r_alias}.deleted_at IS NULL AND EXISTS (`,
+		replace: `WHEN FALSE AND EXISTS (`
+	}),
+	single({
+		name: 'sql_reviewer_moderator_tombstone_dropped',
 		form: 'sql',
 		direction: 'too_much',
-		file: PQ,
-		find: `WHERE m.role = ANY($10::text[]) AND m.scope_id = r.id`,
-		replace: `WHERE $10::text[] IS NOT NULL AND m.scope_id = r.id`,
+		file: VS,
+		find: `WHEN \${r_alias}.deleted_at IS NULL AND EXISTS (`,
+		replace: `WHEN EXISTS (`
+	}),
+	single({
+		name: 'sql_reviewer_global_moderator',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `AND m.scope_id = \${r_alias}.id`,
+		replace: `AND (m.scope_id = \${r_alias}.id OR m.scope_id IS NULL)`
+	}),
+	single({
+		name: 'sql_reviewer_any_scope',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `AND m.scope_id = \${r_alias}.id`,
+		replace: `AND m.scope_id IS NOT NULL`
+	}),
+	single({
+		name: 'sql_reviewer_any_role',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `WHERE m.role = ANY(\${moderator_roles}::text[])`,
+		replace: `WHERE \${moderator_roles}::text[] IS NOT NULL`,
 		killed_by: ['db/cell_proposal_queries.list.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
+	}),
+	single({
+		name: 'sql_reviewer_arms_swapped',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `\t     WHEN \${is_admin}::bool OR (\${actor_id}::uuid IS NOT NULL AND \${r_alias}.created_by = \${actor_id}) THEN 'manager'\n\t     WHEN \${r_alias}.deleted_at IS NULL AND EXISTS (\n\t       SELECT 1 FROM caller_role_grants m\n\t       WHERE m.role = ANY(\${moderator_roles}::text[]) AND m.scope_id = \${r_alias}.id\n\t     ) THEN 'moderator'\n`,
+		replace: `\t     WHEN \${r_alias}.deleted_at IS NULL AND EXISTS (\n\t       SELECT 1 FROM caller_role_grants m\n\t       WHERE m.role = ANY(\${moderator_roles}::text[]) AND m.scope_id = \${r_alias}.id\n\t     ) THEN 'moderator'\n\t     WHEN \${is_admin}::bool OR (\${actor_id}::uuid IS NOT NULL AND \${r_alias}.created_by = \${actor_id}) THEN 'manager'\n`
 	}),
 	// --- sql: query_cell_grants_for_caller_in_cells
 	single({
-		name: 'sql_gfc_scope_dropped',
-		form: 'sql',
-		direction: 'too_much',
-		file: GQ,
-		find: `\t\t         AND (g.scope_id IS NULL OR g.scope_id IS NOT DISTINCT FROM p.scope_id)\n`,
-		replace: ``,
-		killed_by: [SCOPE_SQL, PAIRS_SQL]
-	}),
-	single({
-		name: 'sql_gfc_scope_inverted',
-		form: 'sql',
-		direction: 'either',
-		file: GQ,
-		find: `g.scope_id IS NOT DISTINCT FROM p.scope_id`,
-		replace: `g.scope_id IS DISTINCT FROM p.scope_id`,
-		killed_by: [SCOPE_SQL, PAIRS_SQL]
-	}),
-	single({
-		name: 'sql_gfc_null_cell_scope_only_global',
+		name: 'sql_gfc_actor_only',
 		form: 'sql',
 		direction: 'too_little',
 		file: GQ,
-		find: `(g.scope_id IS NULL OR g.scope_id IS NOT DISTINCT FROM p.scope_id)`,
-		replace: `(g.scope_id IS NOT DISTINCT FROM p.scope_id)`,
-		killed_by: [SCOPE_SQL, PAIRS_SQL]
-	}),
-	single({
-		name: 'sql_gfc_null_held_scope_matches_any',
-		form: 'sql',
-		direction: 'too_much',
-		file: GQ,
-		find: `g.scope_id IS NOT DISTINCT FROM p.scope_id`,
-		replace: `(p.scope_id IS NULL OR g.scope_id = p.scope_id)`,
-		killed_by: [SCOPE_SQL, PAIRS_SQL]
-	}),
-	single({
-		name: 'sql_gfc_role_compare_dropped',
-		form: 'sql',
-		direction: 'too_much',
-		file: GQ,
-		find: `WHERE g.role = p.role`,
-		replace: `WHERE g.role IS NOT NULL`,
-		killed_by: [SCOPE_SQL, PAIRS_SQL]
-	}),
-	single({
-		name: 'sql_gfc_role_arm_dropped',
-		form: 'sql',
-		direction: 'too_little',
-		file: GQ,
-		find: `OR EXISTS (\n\t\t       SELECT 1\n\t\t       ${GFC_UNNEST}`,
-		replace: `OR FALSE AND EXISTS (\n\t\t       SELECT 1\n\t\t       ${GFC_UNNEST}`
-	}),
-	single({
-		name: 'sql_gfc_actor_dropped',
-		form: 'sql',
-		direction: 'too_little',
-		file: GQ,
-		find: `g.actor_id = $2\n`,
-		replace: `(g.actor_id = $2 AND FALSE)\n`
-	}),
-	single({
-		name: 'sql_gfc_unnest_cross_product',
-		form: 'sql',
-		direction: 'too_much',
-		file: GQ,
-		find: GFC_UNNEST,
-		replace: `FROM unnest($3::text[]) AS r(role), unnest($4::uuid[]) AS s(scope_id), LATERAL (SELECT r.role, s.scope_id) AS p`,
-		killed_by: [PAIRS_SQL]
-	}),
-	single({
-		name: 'sql_gfc_limit_1',
-		form: 'sql',
-		direction: 'too_little',
-		file: GQ,
-		find: GFC_UNNEST,
-		replace: `FROM (SELECT * FROM unnest($3::text[], $4::uuid[]) AS u(role, scope_id) LIMIT 1) AS p`,
-		killed_by: [PAIRS_SQL]
-	}),
-	single({
-		name: 'sql_gfc_last_only',
-		form: 'sql',
-		direction: 'too_little',
-		file: GQ,
-		find: GFC_UNNEST,
-		replace: `FROM (SELECT role, scope_id FROM unnest($3::text[], $4::uuid[]) WITH ORDINALITY AS u(role, scope_id, n) ORDER BY n DESC LIMIT 1) AS p`,
-		killed_by: [PAIRS_SQL]
+		find: `AND \${cell_grant_admits_caller_sql('g', '$2')}`,
+		replace: `AND \${cell_grant_admits_caller_sql('g', '$2')} AND g.actor_id IS NOT NULL`
 	}),
 
 	// --- wire: what a response says the caller may do or see
@@ -1495,79 +1529,57 @@ const SHARED_FAULT_SPECS: ReadonlyArray<SharedFaultSpec> = [
 	{
 		name: 'shared_scope_compare_dropped',
 		direction: 'too_much',
-		shares: ['scope_compare_dropped', 'sql_scope_compare_dropped', 'sql_gfc_scope_dropped'],
+		shares: ['scope_compare_dropped', 'sql_scope_compare_dropped'],
 		killed_by: [SCOPE_MEM, SCOPE_SQL]
 	},
 	{
 		name: 'shared_scope_compare_inverted',
 		direction: 'either',
-		shares: ['scope_compare_inverted', 'sql_scope_compare_inverted', 'sql_gfc_scope_inverted'],
+		shares: ['scope_compare_inverted', 'sql_scope_compare_inverted'],
 		killed_by: [SCOPE_MEM, SCOPE_SQL]
 	},
 	{
 		name: 'shared_null_cell_scope_only_global',
 		direction: 'too_little',
-		shares: [
-			'null_cell_scope_only_global_holder',
-			'sql_null_cell_scope_only_global',
-			'sql_gfc_null_cell_scope_only_global'
-		],
+		shares: ['null_cell_scope_only_global_holder', 'sql_null_cell_scope_only_global'],
 		killed_by: [SCOPE_MEM, SCOPE_SQL]
 	},
 	{
 		name: 'shared_null_held_scope_matches_any',
 		direction: 'too_much',
-		shares: [
-			'null_held_scope_matches_any',
-			'sql_null_held_scope_matches_any',
-			'sql_gfc_null_held_scope_matches_any'
-		],
+		shares: ['null_held_scope_matches_any', 'sql_null_held_scope_matches_any'],
 		killed_by: [SCOPE_MEM, SCOPE_SQL]
 	},
 	{
 		name: 'shared_role_compare_dropped',
 		direction: 'too_much',
-		shares: ['role_compare_dropped', 'sql_role_compare_dropped', 'sql_gfc_role_compare_dropped']
+		shares: ['role_compare_dropped', 'sql_role_compare_dropped']
 	},
 	{
 		name: 'shared_role_scope_cross_paired',
 		direction: 'too_much',
-		shares: [
-			'role_scope_cross_paired',
-			'sql_role_scope_cross_paired',
-			'sql_gfc_unnest_cross_product'
-		],
+		shares: ['role_scope_cross_paired', 'sql_role_scope_cross_paired'],
 		killed_by: [PAIRS_MEM, PAIRS_SQL]
 	},
 	{
 		name: 'shared_first_held_role_only',
 		direction: 'too_little',
-		shares: [
-			'first_held_role_only',
-			'rr_moderator_first_held_only',
-			'sql_cte_limit_1',
-			'sql_gfc_limit_1'
-		]
+		shares: ['first_held_role_only', 'rr_moderator_first_held_only', 'sql_cte_limit_1']
 	},
 	{
 		name: 'shared_last_held_role_only',
 		direction: 'too_little',
-		shares: [
-			'last_held_role_only',
-			'rr_moderator_last_held_only',
-			'sql_cte_last_only',
-			'sql_gfc_last_only'
-		]
+		shares: ['last_held_role_only', 'rr_moderator_last_held_only', 'sql_cte_last_only']
 	},
 	{
 		name: 'shared_role_arm_dropped',
 		direction: 'too_little',
-		shares: ['role_arm_dropped', 'sql_role_arm_dropped', 'sql_gfc_role_arm_dropped']
+		shares: ['role_arm_dropped', 'sql_role_arm_dropped']
 	},
 	{
 		name: 'shared_actor_arm_dropped',
 		direction: 'too_little',
-		shares: ['actor_arm_dropped', 'sql_actor_arm_dropped', 'sql_gfc_actor_dropped']
+		shares: ['actor_arm_dropped', 'sql_actor_arm_dropped']
 	},
 	{
 		name: 'shared_scoped_admin_counts',
@@ -1586,7 +1598,8 @@ const SHARED_FAULT_SPECS: ReadonlyArray<SharedFaultSpec> = [
 			'edit_level_from_other_grant',
 			'view_pending_level_from_other_grant',
 			'sql_editor_level_from_other_grant',
-			'sql_shared_with_editor_level_from_other_grant'
+			'sql_shared_with_editor_level_from_other_grant',
+			'sql_access_edit_level_from_other_grant'
 		]
 	},
 	{
@@ -1627,20 +1640,12 @@ const SHARED_FAULT_SPECS: ReadonlyArray<SharedFaultSpec> = [
 	{
 		name: 'shared_global_moderator_counts',
 		direction: 'too_much',
-		shares: [
-			'rr_global_moderator_counts',
-			'sql_steward_global_moderator',
-			'sql_proposal_global_moderator'
-		]
+		shares: ['rr_global_moderator_counts', 'sql_reviewer_global_moderator']
 	},
 	{
 		name: 'shared_moderator_dropped',
 		direction: 'too_little',
-		shares: [
-			'rr_moderator_arm_dropped',
-			'sql_steward_moderator_dropped',
-			'sql_proposal_moderator_dropped'
-		]
+		shares: ['rr_moderator_arm_dropped', 'sql_reviewer_moderator_dropped']
 	},
 	{
 		name: 'shared_root_tombstone_dropped',
@@ -1649,17 +1654,29 @@ const SHARED_FAULT_SPECS: ReadonlyArray<SharedFaultSpec> = [
 			'rr_moderator_tombstone_dropped',
 			'steward_tombstone_dropped',
 			'sql_steward_root_tombstone_dropped',
-			'sql_proposal_root_tombstone_dropped'
+			'sql_proposal_root_tombstone_dropped',
+			'sql_reviewer_moderator_tombstone_dropped'
 		]
 	},
 	{
 		name: 'shared_root_owner_dropped',
 		direction: 'too_little',
-		shares: [
-			'rr_owner_manager_dropped',
-			'sql_steward_owner_dropped',
-			'sql_proposal_root_owner_dropped'
-		]
+		shares: ['rr_owner_manager_dropped', 'sql_reviewer_owner_dropped']
+	},
+	{
+		name: 'shared_system_guard_dropped',
+		direction: 'too_much',
+		shares: ['system_guard_dropped', 'sql_access_edit_owned_guard_dropped']
+	},
+	{
+		name: 'shared_edit_review_gate_dropped',
+		direction: 'too_much',
+		shares: ['edit_review_gate_dropped', 'sql_access_edit_review_gate_dropped']
+	},
+	{
+		name: 'shared_edit_level_widened',
+		direction: 'too_much',
+		shares: ['edit_level_widened_to_viewer', 'sql_access_edit_any_level']
 	}
 ];
 

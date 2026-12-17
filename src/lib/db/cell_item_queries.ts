@@ -10,7 +10,7 @@
  *
  * Reads filter both endpoints by `cell.deleted_at IS NULL` so items
  * dangling off a soft-deleted cell don't surface, and the list reads apply
- * the view predicate (`db/cell_view_sql.ts`) to the far end before `LIMIT` —
+ * the view predicate (`db/cell_access_sql.ts`) to the far end before `LIMIT` —
  * a page is up to `limit` edges whose far end the caller can view.
  *
  * `query_cell_item_insert` returns the inserted row OR throws the
@@ -31,7 +31,7 @@ import {
 	caller_role_grants_cte,
 	cell_viewer_params,
 	type CellViewer
-} from './cell_view_sql.ts';
+} from './cell_access_sql.ts';
 
 /** Row shape returned by `cell_item` SELECTs. */
 export interface CellItemRow {

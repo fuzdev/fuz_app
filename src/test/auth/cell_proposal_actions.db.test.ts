@@ -68,7 +68,7 @@ import type {
 import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
 import { query_cell_proposal_get } from '#lib/db/cell_proposal_queries.ts';
 import { query_cell_field_list_for_source } from '#lib/db/cell_field_queries.ts';
-import { CELL_VIEWER_UNRESTRICTED } from '#lib/db/cell_view_sql.ts';
+import { CELL_VIEWER_UNRESTRICTED } from '#lib/db/cell_access_sql.ts';
 import { NON_DELETABLE_TABLES } from '#lib/http/db_routes.ts';
 import { JSONRPC_ERROR_CODES, to_thrown_jsonrpc_error } from '#lib/http/jsonrpc_errors.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';

@@ -19,7 +19,7 @@ import {
 	query_cell_field_list_for_target
 } from '#lib/db/cell_field_queries.ts';
 import { query_cell_create } from '#lib/db/cell_queries.ts';
-import { CELL_VIEWER_UNRESTRICTED } from '#lib/db/cell_view_sql.ts';
+import { CELL_VIEWER_UNRESTRICTED } from '#lib/db/cell_access_sql.ts';
 
 import { describe_db } from '../cell_db_fixture.ts';
 

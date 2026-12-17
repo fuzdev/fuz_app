@@ -27,7 +27,12 @@ import type { Uuid } from '../primitive_schemas.ts';
 import type { CellGrantLevel } from '../auth/cell_grant_action_specs.ts';
 import { assert_row } from './assert_row.ts';
 import { columns_sql, iso8601_timestamp_expr, qualify_columns } from './sql_columns.ts';
-import { cell_viewer_params, type CellViewer } from './cell_view_sql.ts';
+import {
+	caller_role_grants_cte,
+	cell_grant_admits_caller_sql,
+	cell_viewer_params,
+	type CellViewer
+} from './cell_access_sql.ts';
 
 /** Row shape returned by `cell_grant` SELECTs. */
 export interface CellGrantRow {
@@ -212,8 +217,9 @@ export const query_cell_grant_list_for_cells = async (
 };
 
 /**
- * Load grants that name the caller (by actor or role-scoped role_grants) across
- * multiple cells, whatever their level or the cell's review state, so a
+ * Load grants that name the caller across multiple cells — the grants
+ * `cell_grant_admits_caller_sql` admits, the predicate the view rule's grant
+ * arms read — whatever their level or the cell's review state, so a
  * `viewer` grant on a pending cell is returned though it admits nothing. Used
  * to enrich `cell_list` responses with context about what granted access.
  *
@@ -234,17 +240,10 @@ export const query_cell_grants_for_caller_in_cells = async (
 	}
 	const [, actor_id, role_grant_roles, role_grant_scope_ids] = cell_viewer_params(viewer);
 	return deps.db.query<CellGrantRow>(
-		`SELECT ${qualify_columns(CELL_GRANT_COLUMNS, 'g', cell_grant_expr('g'))} FROM cell_grant g
+		`WITH ${caller_role_grants_cte('$3', '$4')}
+		 SELECT ${qualify_columns(CELL_GRANT_COLUMNS, 'g', cell_grant_expr('g'))} FROM cell_grant g
 		 WHERE g.cell_id = ANY($1::uuid[])
-		   AND (
-		     g.actor_id = $2
-		     OR EXISTS (
-		       SELECT 1
-		       FROM unnest($3::text[], $4::uuid[]) AS p(role, scope_id)
-		       WHERE g.role = p.role
-		         AND (g.scope_id IS NULL OR g.scope_id IS NOT DISTINCT FROM p.scope_id)
-		     )
-		   )
+		   AND ${cell_grant_admits_caller_sql('g', '$2')}
 		 ORDER BY g.cell_id, g.created_at ASC, g.id ASC`,
 		[cell_ids, actor_id, role_grant_roles, role_grant_scope_ids]
 	);

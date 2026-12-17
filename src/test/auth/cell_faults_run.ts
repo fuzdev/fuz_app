@@ -589,11 +589,10 @@ const to_fault_result = (fault: CellFault, passes: ReadonlyArray<FaultPass>): Fa
 
 /**
  * The first line of a pair check's failure (`assert_no_pair_failures` in
- * `../cell_pairs.ts`): `<n> of <m> cases depart from the form's own singles
- * (<form> <check> <direction> <count>; …); the smallest:`. A change to that
- * line changes this.
+ * `../cell_pairs.ts`): `<n> of <m> cases depart from the model (<form> <check>
+ * <direction> <count>; …); the smallest:`. A change to that line changes this.
  */
-const PAIR_SUMMARY = /depart from the form's own singles \((.*)\); the smallest/;
+const PAIR_SUMMARY = /depart from the model \((.*)\); the smallest/;
 const PAIR_SUMMARY_DIRECTION = /\b(too_much|too_little|either|tier) \d+$/;
 
 /** The directions a pair check's failure line names, `tier` aside, which says none. */
@@ -613,9 +612,7 @@ const pair_failure_directions = (message: string): Array<string> => {
  * files killed it, or its named killers' failures (where a pair check's line
  * says) went only the other way from the fault's `direction`. `null` for a
  * fault naming no killer, an errored run (its errors say why), or a run that
- * fits. The direction is the pair's against its singles, so a fault that
- * shifts only the singles shows the other way: read a flag, don't trust it
- * blindly.
+ * fits. The direction is the form's answer against the model's.
  */
 const named_killer_mismatch = (
 	fault: CellFault,

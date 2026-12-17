@@ -12,6 +12,9 @@
  * - `query_cell_grants_for_caller_in_cells`: the case's grant exactly when it
  *   names the caller, whatever its level or the cell's review marker: the
  *   statement's `shared_with: 'me'` line, every grant naming the caller.
+ * - `cell_access_sql`: `'edit'` when the case says edit, else `'view'` when it
+ *   says view, else `'none'`; never `'manage'`, since the cell is another
+ *   actor's and no case holds the global `admin` grant.
  *
  * @module
  */
@@ -34,7 +37,12 @@ import {
 	query_cell_item_insert,
 	query_cell_item_list_for_parent
 } from '#lib/db/cell_item_queries.ts';
-import type { CellViewer } from '#lib/db/cell_view_sql.ts';
+import {
+	caller_role_grants_cte,
+	cell_access_sql,
+	cell_viewer_params,
+	type CellViewer
+} from '#lib/db/cell_access_sql.ts';
 import type { QueryDeps } from '#lib/db/query_deps.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
@@ -213,5 +221,22 @@ describe_db('role-scope matching, the SQL forms', (get_db) => {
 			},
 			(c) => c.names_caller
 		);
+	});
+	test('cell_access_sql answers the level the case gives, never manage', async () => {
+		const deps = { db: get_db() };
+		const seeded = await seed(deps);
+		const wrong: Array<string> = [];
+		for (const s of seeded.cases) {
+			const rows = await deps.db.query<{ access: string }>(
+				`WITH ${caller_role_grants_cte('$3', '$4')}
+				 SELECT ${cell_access_sql('c', { is_admin: '$1', actor_id: '$2' })} AS access
+				 FROM cell c WHERE c.id = $5`,
+				[...cell_viewer_params(s.viewer), s.cell_id]
+			);
+			assert.strictEqual(rows.length, 1, `${s.c.name}: the level read missed the cell`);
+			const want = s.c.edit ? 'edit' : s.c.view ? 'view' : 'none';
+			if (rows[0]!.access !== want) wrong.push(`${s.c.name}: got ${rows[0]!.access}, want ${want}`);
+		}
+		assert.deepEqual(wrong, [], 'cases the level answers otherwise than stated');
 	});
 });

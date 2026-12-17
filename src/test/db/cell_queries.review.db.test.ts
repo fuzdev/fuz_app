@@ -34,7 +34,7 @@ import {
 	CELL_VIEWER_ANONYMOUS,
 	CELL_VIEWER_UNRESTRICTED,
 	type CellViewer
-} from '#lib/db/cell_view_sql.ts';
+} from '#lib/db/cell_access_sql.ts';
 import {
 	cell_review_admits_audience,
 	cell_review_admits_editor,

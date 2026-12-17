@@ -1,29 +1,27 @@
 /**
- * The pair check of the in-memory cell predicates: each form held to its own
- * single-grant answers (`../cell_pairs.ts`).
+ * The pair check of the in-memory cell predicates: each form held to the model
+ * of the cell rules (`../cell_model.ts`) over the pair domain
+ * (`../cell_pairs.ts`).
  *
  * - `can_view_cell`, `can_edit_cell` and `can_manage_cell`, as one answer of
- *   three tiers: over every pair of cell grants with at most one held role
- *   grant, and every pair of held role grants with at most one cell grant,
- *   each tier is the OR of the two singles'; and on every case manage implies
- *   edit implies view.
- * - `root_reviewer`: over every pair of held grants, the higher of the two.
- * - `can_steward_cell`: over every pair of held grants, either one.
+ *   three tiers, against the model's level: over every caller with at most one
+ *   held role grant and every list of at most two cell grants, and every
+ *   caller holding two role grants with at most one cell grant; and on every
+ *   case manage implies edit implies view.
+ * - `root_reviewer`, against the model's reviewer, over every root and every
+ *   caller with at most two held grants.
+ * - `can_steward_cell`, against the model's steward rule, over every root,
+ *   contribution and such caller.
  *
- * Beside them, one check across two forms rather than against a form's own
- * singles: `root_reviewer` answers `'manager'` exactly when `can_manage_cell`
- * holds on the root, over every root and reviewer caller, since a root's
- * manager is "a global admin or its owner" (`docs/security.md` § Authorization,
- * "A moderator reviews, never manages"). A mistake planted in both at once
- * passes it; the stated cases of `cell_authorize.scoped_admin.test.ts` hold the
- * scoped `admin` grant to neither.
+ * Beside them, one check across two forms: `root_reviewer` answers
+ * `'manager'` exactly when `can_manage_cell` holds on the root, since a root's
+ * manager is "a global admin or its owner" (`docs/security.md` §
+ * Authorization, "A moderator reviews, never manages").
  *
  * Every pair runs in both orders, since a fault that lets the first grant
- * decide shows in one order only. A pair "of none and one" is checked too:
- * a grant never takes away what the caller had without it. Each pair check
- * must also meet a pair whose two singles differ (`assert_pair_witnessed`):
- * where they agree the join is either answer, so a form, or a readout of its
- * answers, that answers alike everywhere would pass without it.
+ * decide shows in one order only. Each pair check must also meet a pair whose
+ * two singles differ in the form's own answers (`assert_pair_witnessed`), so a
+ * readout of its answers that answers alike everywhere fails there too.
  *
  * @module
  */
@@ -54,7 +52,6 @@ import {
 	assert_no_pair_failures,
 	assert_pair_witnessed,
 	pair_held_witness_eligible,
-	pair_access_join,
 	pair_access_label,
 	pair_caller_label,
 	pair_cell_label,
@@ -67,7 +64,6 @@ import {
 	pair_grants_label,
 	pair_held_halves,
 	pair_held_pair_callers,
-	pair_reviewer_join,
 	pair_root_label,
 	pair_single_callers,
 	pair_tier_violation,
@@ -91,6 +87,12 @@ import {
 	type PairRoot,
 	type PairSym
 } from '../cell_pairs.ts';
+import {
+	model_access,
+	model_access_includes,
+	model_root_reviewer,
+	model_stewards
+} from '../cell_model.ts';
 
 // --- the adapters: a case into the predicates' types, and its label read back
 
@@ -321,8 +323,8 @@ const ACCESS_SINGLE_CALLERS = pair_single_callers(PAIR_ACCESS_HELD);
 const ACCESS_PAIR_CALLERS = pair_held_pair_callers(PAIR_ACCESS_HELD);
 const REVIEW_SINGLE_CALLERS = pair_single_callers(PAIR_REVIEW_HELD);
 const REVIEW_PAIR_CALLERS = pair_held_pair_callers(PAIR_REVIEW_HELD);
+const REVIEW_CALLERS = [...REVIEW_SINGLE_CALLERS, ...REVIEW_PAIR_CALLERS];
 const GRANT_PAIRS = pair_grant_pairs(true);
-const BARE_ACTOR: PairCaller = { kind: 'actor', held: [] };
 
 const access_case = (
 	caller: PairCaller,
@@ -332,16 +334,30 @@ const access_case = (
 
 const FORM_ACCESS = 'can_view_cell/can_edit_cell/can_manage_cell';
 
-/** Records a failure when `got` departs from `want`, the join of the singles. */
+/** The model's level as the three tiers the predicates answer. */
+const model_tiers = (
+	caller: PairCaller,
+	cell: PairCell,
+	grants: ReadonlyArray<PairGrant>
+): PairAccess => {
+	const level = model_access(caller, cell, grants);
+	return {
+		view: model_access_includes(level, 'view'),
+		edit: model_access_includes(level, 'edit'),
+		manage: model_access_includes(level, 'manage')
+	};
+};
+
+/** Records a failure when the predicates depart from the model on a case. */
 const check_access = (
 	failures: Array<PairFailure>,
 	check: string,
 	caller: PairCaller,
 	cell: PairCell,
-	grants: ReadonlyArray<PairGrant>,
-	got: PairAccess,
-	want: PairAccess
+	grants: ReadonlyArray<PairGrant>
 ): void => {
+	const got = access_of(caller, cell, grants);
+	const want = model_tiers(caller, cell, grants);
 	const direction = pair_compare_access(got, want);
 	if (direction === null) return;
 	failures.push({
@@ -356,42 +372,24 @@ const check_access = (
 	});
 };
 
-describe('the in-memory cell predicates against their own singles', () => {
-	test('access: two cell grants give the better of each alone', () => {
+describe('the in-memory cell predicates against the model', () => {
+	test('access: every caller of at most one held grant, every list of at most two cell grants', () => {
 		const failures: Array<PairFailure> = [];
 		let checked = 0;
 		let witnesses = 0;
 		for (const caller of ACCESS_SINGLE_CALLERS) {
 			for (const cell of PAIR_CELLS) {
-				const none = access_of(caller, cell, []);
-				for (const g of PAIR_GRANTS) {
+				for (const grants of PAIR_GRANT_LISTS_AT_MOST_ONE) {
 					checked++;
-					const got = access_of(caller, cell, [g]);
-					check_access(
-						failures,
-						'none and one grant',
-						caller,
-						cell,
-						[g],
-						got,
-						pair_access_join(none, got)
-					);
+					check_access(failures, 'single', caller, cell, grants);
 				}
 				for (const [a, b] of GRANT_PAIRS) {
 					checked++;
-					const access_a = access_of(caller, cell, [a]);
-					const access_b = access_of(caller, cell, [b]);
-					if (pair_compare_access(access_a, access_b) !== null) witnesses++;
-					const want = pair_access_join(access_a, access_b);
-					check_access(
-						failures,
-						'grant pair',
-						caller,
-						cell,
-						[a, b],
-						access_of(caller, cell, [a, b]),
-						want
-					);
+					const singles_differ =
+						pair_compare_access(access_of(caller, cell, [a]), access_of(caller, cell, [b])) !==
+						null;
+					if (singles_differ) witnesses++;
+					check_access(failures, 'grant pair', caller, cell, [a, b]);
 				}
 			}
 		}
@@ -399,48 +397,23 @@ describe('the in-memory cell predicates against their own singles', () => {
 		assert_pair_witnessed(FORM_ACCESS, 'grant pair', witnesses);
 	});
 
-	test('access: two held role grants give the better of each alone', () => {
+	test('access: every caller holding two role grants, every list of at most one cell grant', () => {
 		const failures: Array<PairFailure> = [];
 		let checked = 0;
 		let witnesses = 0;
 		for (const cell of PAIR_CELLS) {
 			for (const grants of PAIR_GRANT_LISTS_AT_MOST_ONE) {
-				const bare = access_of(BARE_ACTOR, cell, grants);
-				for (const caller of ACCESS_SINGLE_CALLERS) {
-					if (caller.held.length !== 1) continue;
-					checked++;
-					const got = access_of(caller, cell, grants);
-					check_access(
-						failures,
-						'none and one held',
-						caller,
-						cell,
-						grants,
-						got,
-						pair_access_join(bare, got)
-					);
-				}
 				for (const caller of ACCESS_PAIR_CALLERS) {
 					checked++;
 					const [c1, c2] = pair_held_halves(caller, ACCESS_SINGLE_CALLERS);
-					const access_1 = access_of(c1, cell, grants);
-					const access_2 = access_of(c2, cell, grants);
 					if (
-						pair_compare_access(access_1, access_2) !== null &&
+						pair_compare_access(access_of(c1, cell, grants), access_of(c2, cell, grants)) !==
+							null &&
 						pair_held_witness_eligible(c1, c2)
 					) {
 						witnesses++;
 					}
-					const want = pair_access_join(access_1, access_2);
-					check_access(
-						failures,
-						'held pair',
-						caller,
-						cell,
-						grants,
-						access_of(caller, cell, grants),
-						want
-					);
+					check_access(failures, 'held pair', caller, cell, grants);
 				}
 			}
 		}
@@ -479,100 +452,74 @@ describe('the in-memory cell predicates against their own singles', () => {
 		assert_no_pair_failures(failures, checked);
 	});
 
-	test('root_reviewer: two held role grants give the higher of each alone', () => {
+	test('root_reviewer: every root, every caller of at most two held grants', () => {
 		const failures: Array<PairFailure> = [];
 		let checked = 0;
 		let witnesses = 0;
-		const check = (
-			check_name: string,
-			caller: PairCaller,
-			root: PairRoot,
-			want: PairReviewer
-		): void => {
-			checked++;
-			const got = reviewer_of(caller, root);
-			const direction = pair_compare_reviewer(got, want);
-			if (direction === null) return;
-			failures.push({
-				form: 'root_reviewer',
-				check: check_name,
-				direction,
-				case: `${pair_caller_label(caller)} ${pair_root_label(root)}`,
-				got,
-				want,
-				grants: caller.held.length,
-				caller
-			});
-		};
 		for (const root of PAIR_ROOTS) {
-			const bare = reviewer_of(BARE_ACTOR, root);
-			for (const caller of REVIEW_SINGLE_CALLERS) {
-				if (caller.held.length !== 1) continue;
-				check(
-					'none and one held',
-					caller,
-					root,
-					pair_reviewer_join(bare, reviewer_of(caller, root))
-				);
-			}
-			for (const caller of REVIEW_PAIR_CALLERS) {
-				const [c1, c2] = pair_held_halves(caller, REVIEW_SINGLE_CALLERS);
-				const reviewer_1 = reviewer_of(c1, root);
-				const reviewer_2 = reviewer_of(c2, root);
-				if (reviewer_1 !== reviewer_2 && pair_held_witness_eligible(c1, c2)) witnesses++;
-				check('held pair', caller, root, pair_reviewer_join(reviewer_1, reviewer_2));
+			for (const caller of REVIEW_CALLERS) {
+				checked++;
+				if (caller.held.length === 2) {
+					const [c1, c2] = pair_held_halves(caller, REVIEW_SINGLE_CALLERS);
+					if (
+						reviewer_of(c1, root) !== reviewer_of(c2, root) &&
+						pair_held_witness_eligible(c1, c2)
+					) {
+						witnesses++;
+					}
+				}
+				const got = reviewer_of(caller, root);
+				const want = model_root_reviewer(caller, root, 'R');
+				const direction = pair_compare_reviewer(got, want);
+				if (direction === null) continue;
+				failures.push({
+					form: 'root_reviewer',
+					check: caller.held.length === 2 ? 'held pair' : 'single',
+					direction,
+					case: `${pair_caller_label(caller)} ${pair_root_label(root)}`,
+					got,
+					want,
+					grants: caller.held.length,
+					caller
+				});
 			}
 		}
 		assert_no_pair_failures(failures, checked);
 		assert_pair_witnessed('root_reviewer', 'held pair', witnesses);
 	});
 
-	test('can_steward_cell: two held role grants give either alone', () => {
+	test('can_steward_cell: every root and contribution, every caller of at most two held grants', () => {
 		const failures: Array<PairFailure> = [];
 		let checked = 0;
 		let witnesses = 0;
-		const check = (
-			check_name: string,
-			caller: PairCaller,
-			root: PairRoot,
-			contribution: PairContribution,
-			want: boolean
-		): void => {
-			checked++;
-			const got = steward_of(caller, root, contribution);
-			const direction = pair_compare_bool(got, want);
-			if (direction === null) return;
-			failures.push({
-				form: 'can_steward_cell',
-				check: check_name,
-				direction,
-				case: `${pair_caller_label(caller)} ${pair_root_label(root)} ${pair_contribution_label(contribution)}`,
-				got: String(got),
-				want: String(want),
-				grants: caller.held.length,
-				caller
-			});
-		};
 		for (const root of PAIR_ROOTS) {
 			for (const contribution of PAIR_CONTRIBUTIONS) {
-				const bare = steward_of(BARE_ACTOR, root, contribution);
-				for (const caller of REVIEW_SINGLE_CALLERS) {
-					if (caller.held.length !== 1) continue;
-					check(
-						'none and one held',
-						caller,
-						root,
-						contribution,
-						bare || steward_of(caller, root, contribution)
-					);
-				}
-				for (const caller of REVIEW_PAIR_CALLERS) {
-					const [c1, c2] = pair_held_halves(caller, REVIEW_SINGLE_CALLERS);
-					const steward_1 = steward_of(c1, root, contribution);
-					const steward_2 = steward_of(c2, root, contribution);
-					if (steward_1 !== steward_2 && pair_held_witness_eligible(c1, c2)) witnesses++;
-					const want = steward_1 || steward_2;
-					check('held pair', caller, root, contribution, want);
+				for (const caller of REVIEW_CALLERS) {
+					checked++;
+					if (caller.held.length === 2) {
+						const [c1, c2] = pair_held_halves(caller, REVIEW_SINGLE_CALLERS);
+						if (
+							steward_of(c1, root, contribution) !== steward_of(c2, root, contribution) &&
+							pair_held_witness_eligible(c1, c2)
+						) {
+							witnesses++;
+						}
+					}
+					const got = steward_of(caller, root, contribution);
+					// the predicate is handed `R` as the root, so it governs only what is under `R`
+					const want = model_stewards(caller, contribution, { R: root });
+					const direction = pair_compare_bool(got, want);
+					if (direction === null) continue;
+					failures.push({
+						form: 'can_steward_cell',
+						check: caller.held.length === 2 ? 'held pair' : 'single',
+						direction,
+						case: `${pair_caller_label(caller)} ${pair_root_label(root)} ${pair_contribution_label(contribution)}`,
+						got: String(got),
+						want: String(want),
+						grants: caller.held.length,
+						caller
+					});
 				}
 			}
 		}
@@ -585,7 +532,7 @@ describe('the in-memory cell predicates against their own singles', () => {
 		let checked = 0;
 		const seen = { manager: 0, other: 0 };
 		for (const root of PAIR_ROOTS) {
-			for (const caller of [...REVIEW_SINGLE_CALLERS, ...REVIEW_PAIR_CALLERS]) {
+			for (const caller of REVIEW_CALLERS) {
 				checked++;
 				const manages = can_manage_cell(built_context(caller), built_root(root));
 				seen[manages ? 'manager' : 'other']++;

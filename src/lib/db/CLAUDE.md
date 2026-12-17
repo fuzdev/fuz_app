@@ -194,9 +194,13 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `CELL_REVIEW_*` literals, `cell_review_is_decidable`, and
   `cell_review_outcome` (the default fold of a target's decisions: the latest
   verdict decides). Twin of the Rust `fuz_cell::cell_review`.
-- **`cell_view_sql.ts`** — `can_view_cell` in SQL: `can_view_cell_sql`
-  (admin ‖ owner ‖ review-admitted public or grant), the
-  `caller_role_grants_cte` its role-shaped grant arm reads, and `CellViewer`
+- **`cell_access_sql.ts`** — the cell rules in SQL: `can_view_cell_sql`
+  (admin ‖ owner ‖ review-admitted public or grant), `cell_access_sql` (the
+  caller's `CellAccess` on a cell — `'none'`, `'view'`, `'edit'` or
+  `'manage'` — highest arm first, its view arm `can_view_cell_sql` itself),
+  `root_reviewer_sql` (`'manager'`, `'moderator'` or NULL for a root, which
+  `query_cell_list`'s steward arm and the proposal list embed), the
+  `caller_role_grants_cte` their role-shaped arms read, and `CellViewer`
   (the caller it binds, on `kind`: `anonymous`, an `actor` with its role
   grants — only an acting actor holds any — or `unrestricted`, which filters
   nothing; `auth/cell_authorize.ts`'s `cell_viewer_from_auth` builds one, an
@@ -208,7 +212,8 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `_get`, `_delete` (returns deleted row), `_list_for_cell`,
   `_list_for_cells` (bulk, for the relation-read filter), and
   `query_cell_grants_for_caller_in_cells` (caller-matched enrichment for
-  `shared_with: 'me'`, taking the same `CellViewer` the list bound).
+  `shared_with: 'me'`, taking the same `CellViewer` the list bound, and
+  matching by `cell_grant_admits_caller_sql`).
 - **`cell_field_queries.ts`** — named relations
   (`(source_id, name) → target_id`): `query_cell_field_set` (UPSERT), `_delete`,
   `_list_for_source` (`{limit, name_after}`), `_list_for_target`. Reads JOIN

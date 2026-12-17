@@ -45,7 +45,7 @@ import {
 	query_cell_item_list_for_child,
 	query_cell_item_list_for_parent
 } from '#lib/db/cell_item_queries.ts';
-import { CELL_VIEWER_ANONYMOUS } from '#lib/db/cell_view_sql.ts';
+import { CELL_VIEWER_ANONYMOUS } from '#lib/db/cell_access_sql.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import { can_view_cell, cell_viewer_from_auth } from '#lib/auth/cell_authorize.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
