@@ -10,6 +10,8 @@ import { CREDENTIAL_CONFORMANCE_URL } from '#lib/testing/cross_backend/credentia
 import { REQUEST_HEADER_CONFORMANCE_URL } from '#lib/testing/cross_backend/request_header_conformance.ts';
 import { REQUEST_TARGET_CONFORMANCE_URL } from '#lib/testing/cross_backend/request_target_conformance.ts';
 
+import { SCOPE_CASES_URL } from '../cell_role_scope_cases.ts';
+
 /** A table with a Rust twin: the TS copy, and the Rust copy relative to the Cargo workspace. */
 export interface TwinTable {
 	readonly name: string;
@@ -19,8 +21,8 @@ export interface TwinTable {
 
 /**
  * Every table with a Rust twin, compared byte for byte against the Rust
- * checkout. A JSON table beside the cross-backend modules joins here or names
- * its exemption in the census.
+ * checkout. A JSON table beside the cross-backend modules or under `src/test/`
+ * joins here or names its exemption in the census.
  */
 export const TWIN_TABLES: ReadonlyArray<TwinTable> = [
 	{
@@ -42,6 +44,11 @@ export const TWIN_TABLES: ReadonlyArray<TwinTable> = [
 		name: 'x_accel_corpus.json',
 		ts_url: new URL('../server/x_accel_corpus.json', import.meta.url),
 		rust_path: 'crates/fuz_fact_serving/tests/fixtures/x_accel_corpus.json'
+	},
+	{
+		name: 'cell_role_scope_cases.json',
+		ts_url: SCOPE_CASES_URL,
+		rust_path: 'crates/fuz_cell/src/cell_role_scope_cases.json'
 	},
 	{
 		name: 'db_invariants.sql',

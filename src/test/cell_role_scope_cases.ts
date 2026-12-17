@@ -3,6 +3,11 @@
  * one role grant, one role-shaped cell grant on a private cell another actor
  * owns, and what the statement says the caller gets, written out by hand.
  *
+ * The cases live in `cell_role_scope_cases.json`, a byte-identical copy of the
+ * Rust `fuz_cell` crate's `src/cell_role_scope_cases.json`, so both spines run
+ * one table (`cross_backend/conformance_twin_tables.ts` holds the copies
+ * equal). This module reads and parses it.
+ *
  * The pair check (`cell_pairs.ts`) holds each form to its own singles, so a
  * form wrong the same way on every case passes it, and a mistake planted in
  * every form at once passes a comparison of one form with another. These
@@ -30,232 +35,53 @@
  * @module
  */
 
-/** A scope symbol: two distinct scopes. */
-export type ScopeCaseSym = 'S' | 'T';
+import { readFileSync } from 'node:fs';
+import * as s from '@fuzdev/fuz_schema/schema.ts';
+
+/** A scope symbol: two distinct scopes, each reader mapping them to ids of its own. */
+export const ScopeCaseSym = s.literals(['S', 'T']);
+export type ScopeCaseSym = s.Infer<typeof ScopeCaseSym>;
 
 /** The role grant the caller holds: a role at a scope, or globally (`null`). */
-export interface ScopeCaseHeld {
-	readonly role: string;
-	readonly scope: ScopeCaseSym | null;
-}
+export const ScopeCaseHeld = s.object({
+	role: s.string,
+	scope: s.nullable(ScopeCaseSym)
+});
+export type ScopeCaseHeld = s.Infer<typeof ScopeCaseHeld>;
 
 /** The role-shaped cell grant: a role at a scope, or at any scope (`null`). */
-export interface ScopeCaseGrant {
-	readonly level: 'viewer' | 'editor';
-	readonly role: string;
-	readonly scope: ScopeCaseSym | null;
-}
+export const ScopeCaseGrant = s.object({
+	level: s.literals(['viewer', 'editor']),
+	role: s.string,
+	scope: s.nullable(ScopeCaseSym)
+});
+export type ScopeCaseGrant = s.Infer<typeof ScopeCaseGrant>;
 
 /** One stated case and what the caller gets. */
-export interface ScopeCase {
-	readonly name: string;
-	readonly held: ScopeCaseHeld;
-	readonly grant: ScopeCaseGrant;
+export const ScopeCase = s.object({
+	name: s.string,
+	held: ScopeCaseHeld,
+	grant: ScopeCaseGrant,
 	/** The cell's review marker: unreviewed, or a contribution's. */
-	readonly review: null | 'admitted' | 'pending' | 'rejected';
+	review: s.nullable(s.literals(['admitted', 'pending', 'rejected'])),
 	/** Whether the grant names the caller: its role, at the held scope or any. */
-	readonly names_caller: boolean;
-	readonly view: boolean;
-	readonly edit: boolean;
-}
+	names_caller: s.boolean,
+	view: s.boolean,
+	edit: s.boolean
+});
+export type ScopeCase = s.Infer<typeof ScopeCase>;
 
-/** The role the caller holds. */
-export const SCOPE_CASE_ROLE = 'member';
+/** The table file: what it holds, and its cases. */
+export const ScopeCaseTable = s.object({
+	about: s.string,
+	cases: s.array(ScopeCase)
+});
+export type ScopeCaseTable = s.Infer<typeof ScopeCaseTable>;
 
-/** A role the caller doesn't hold. */
-export const SCOPE_CASE_OTHER_ROLE = 'other';
+/** The table, the TS copy of the twin. */
+export const SCOPE_CASES_URL = new URL('./cell_role_scope_cases.json', import.meta.url);
 
-const R = SCOPE_CASE_ROLE;
-const OTHER = SCOPE_CASE_OTHER_ROLE;
-
-export const SCOPE_CASES: ReadonlyArray<ScopeCase> = [
-	// held at S, grant at S: admits
-	{
-		name: 'held at S, viewer grant at S: view',
-		held: { role: R, scope: 'S' },
-		grant: { level: 'viewer', role: R, scope: 'S' },
-		review: null,
-		names_caller: true,
-		view: true,
-		edit: false
-	},
-	{
-		name: 'held at S, editor grant at S: view and edit',
-		held: { role: R, scope: 'S' },
-		grant: { level: 'editor', role: R, scope: 'S' },
-		review: null,
-		names_caller: true,
-		view: true,
-		edit: true
-	},
-	// held at S, grant at T: doesn't
-	{
-		name: 'held at S, viewer grant at T: nothing',
-		held: { role: R, scope: 'S' },
-		grant: { level: 'viewer', role: R, scope: 'T' },
-		review: null,
-		names_caller: false,
-		view: false,
-		edit: false
-	},
-	{
-		name: 'held at S, editor grant at T: nothing',
-		held: { role: R, scope: 'S' },
-		grant: { level: 'editor', role: R, scope: 'T' },
-		review: null,
-		names_caller: false,
-		view: false,
-		edit: false
-	},
-	// held at S, grant at any scope: admits
-	{
-		name: 'held at S, viewer grant at any scope: view',
-		held: { role: R, scope: 'S' },
-		grant: { level: 'viewer', role: R, scope: null },
-		review: null,
-		names_caller: true,
-		view: true,
-		edit: false
-	},
-	{
-		name: 'held at S, editor grant at any scope: view and edit',
-		held: { role: R, scope: 'S' },
-		grant: { level: 'editor', role: R, scope: null },
-		review: null,
-		names_caller: true,
-		view: true,
-		edit: true
-	},
-	// held globally, grant at S: doesn't
-	{
-		name: 'held globally, viewer grant at S: nothing',
-		held: { role: R, scope: null },
-		grant: { level: 'viewer', role: R, scope: 'S' },
-		review: null,
-		names_caller: false,
-		view: false,
-		edit: false
-	},
-	{
-		name: 'held globally, editor grant at S: nothing',
-		held: { role: R, scope: null },
-		grant: { level: 'editor', role: R, scope: 'S' },
-		review: null,
-		names_caller: false,
-		view: false,
-		edit: false
-	},
-	// held globally, grant at any scope: admits
-	{
-		name: 'held globally, viewer grant at any scope: view',
-		held: { role: R, scope: null },
-		grant: { level: 'viewer', role: R, scope: null },
-		review: null,
-		names_caller: true,
-		view: true,
-		edit: false
-	},
-	{
-		name: 'held globally, editor grant at any scope: view and edit',
-		held: { role: R, scope: null },
-		grant: { level: 'editor', role: R, scope: null },
-		review: null,
-		names_caller: true,
-		view: true,
-		edit: true
-	},
-	// held at S, a grant of another role: doesn't
-	{
-		name: 'held at S, viewer grant of another role at S: nothing',
-		held: { role: R, scope: 'S' },
-		grant: { level: 'viewer', role: OTHER, scope: 'S' },
-		review: null,
-		names_caller: false,
-		view: false,
-		edit: false
-	},
-	{
-		name: 'held at S, editor grant of another role at S: nothing',
-		held: { role: R, scope: 'S' },
-		grant: { level: 'editor', role: OTHER, scope: 'S' },
-		review: null,
-		names_caller: false,
-		view: false,
-		edit: false
-	},
-	{
-		name: 'held globally, editor grant of another role at any scope: nothing',
-		held: { role: R, scope: null },
-		grant: { level: 'editor', role: OTHER, scope: null },
-		review: null,
-		names_caller: false,
-		view: false,
-		edit: false
-	},
-	{
-		name: 'held at S, viewer grant of another role at any scope: nothing',
-		held: { role: R, scope: 'S' },
-		grant: { level: 'viewer', role: OTHER, scope: null },
-		review: null,
-		names_caller: false,
-		view: false,
-		edit: false
-	},
-	// an admitted contribution: as unreviewed
-	{
-		name: 'admitted, held at S, viewer grant at S: view',
-		held: { role: R, scope: 'S' },
-		grant: { level: 'viewer', role: R, scope: 'S' },
-		review: 'admitted',
-		names_caller: true,
-		view: true,
-		edit: false
-	},
-	// a rejected contribution: no grant reaches it
-	{
-		name: 'rejected, held at S, editor grant at S: nothing',
-		held: { role: R, scope: 'S' },
-		grant: { level: 'editor', role: R, scope: 'S' },
-		review: 'rejected',
-		names_caller: true,
-		view: false,
-		edit: false
-	},
-	// a pending contribution: the levels differ
-	{
-		name: 'pending, held at S, viewer grant at S: nothing',
-		held: { role: R, scope: 'S' },
-		grant: { level: 'viewer', role: R, scope: 'S' },
-		review: 'pending',
-		names_caller: true,
-		view: false,
-		edit: false
-	},
-	{
-		name: 'pending, held at S, editor grant at S: view and edit',
-		held: { role: R, scope: 'S' },
-		grant: { level: 'editor', role: R, scope: 'S' },
-		review: 'pending',
-		names_caller: true,
-		view: true,
-		edit: true
-	},
-	{
-		name: 'pending, held at S, editor grant at T: nothing',
-		held: { role: R, scope: 'S' },
-		grant: { level: 'editor', role: R, scope: 'T' },
-		review: 'pending',
-		names_caller: false,
-		view: false,
-		edit: false
-	},
-	{
-		name: 'pending, held globally, editor grant at any scope: view and edit',
-		held: { role: R, scope: null },
-		grant: { level: 'editor', role: R, scope: null },
-		review: 'pending',
-		names_caller: true,
-		view: true,
-		edit: true
-	}
-];
+export const SCOPE_CASES: ReadonlyArray<ScopeCase> = s.parse_or_throw(
+	ScopeCaseTable,
+	JSON.parse(readFileSync(SCOPE_CASES_URL, 'utf8'))
+).cases;

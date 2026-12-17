@@ -298,7 +298,7 @@ probe that ran before bootstrap:
 | `reset_isolation.cross.test.ts` | `_testing_reset` empties the cell and fact tables between two tests |
 | `bootstrap_token.cross.test.ts` | the result of `bootstrap_token_probe.ts`, which a global setup runs before bootstrap: every refused spelling of the token file, each with its whole body and the file left byte-identical; the burn — with the token's directory unwritable the right token answers 500 `token_file_undeletable`, the file intact and `/status` still open, then the keeper bootstrap succeeds and the file is gone. The probe throws when run as root, which would delete the file anyway |
 | `builtin_roles.cross.test.ts` | Node only, as above |
-| `conformance_table_copies.cross.test.ts` | `cross_backend_rust_spine_stub` only (`STUB_ONLY_CROSS_TESTS` in `cross_backend_projects.ts`), on any engine: each twin table, the X-Accel corpus and `db_invariants.sql` byte-equal to the copy in the Rust checkout the stub was built from (`TWIN_TABLES` in `conformance_twin_tables.ts`). The census holding every JSON table beside the cross-backend modules to a twin or a named exemption needs no checkout, so it is the unit test `conformance_table_census.test.ts` |
+| `conformance_table_copies.cross.test.ts` | `cross_backend_rust_spine_stub` only (`STUB_ONLY_CROSS_TESTS` in `cross_backend_projects.ts`), on any engine: each twin table, the X-Accel corpus, the cell role-scope cases and `db_invariants.sql` byte-equal to the copy in the Rust checkout the stub was built from (`TWIN_TABLES` in `conformance_twin_tables.ts`). The census holding every JSON table beside the cross-backend modules or under `src/test/` to a twin or a named exemption needs no checkout, so it is the unit test `conformance_table_census.test.ts` |
 | `shutdown_in_flight.cross.test.ts` | the TS spine projects only (`TS_ONLY_CROSS_TESTS` in `cross_backend_projects.ts`): a spine of its own on the project's runtime (its `shutdown` row in `CROSS_PROJECT_RESOURCES`), SIGTERMed while a request's body is half sent — the request is answered once the rest lands, and the spine exits `0` |
 
 The conformance case files, each a `ConformanceCase` array:
@@ -548,12 +548,17 @@ made the same way on every case, or planted in every form at once — is held
 by plain tests whose expectations are written out from `docs/security.md`
 § Authorization:
 
-- `cell_role_scope_cases.ts` — role-scope matching as a table of stated cases
-  (held at a scope or globally, a cell grant at a scope or any, each level),
-  importing nothing from `src/lib/`; run against the in-memory predicates by
-  `auth/cell_authorize.role_scope.test.ts` and against the SQL forms by
-  `db/cell_view_sql.role_scope.db.test.ts` (each `query_cell_list` shape,
-  `load_many_within`, a relation list standing for the rest, grants-for-caller).
+- `cell_role_scope_cases.json` — role-scope matching as a table of stated
+  cases (held at a scope or globally, a cell grant at a scope or any, each
+  level, each review marker), a twin table: the Rust `fuz_cell` crate holds a
+  byte-identical copy (`src/cell_role_scope_cases.json`) and runs it against
+  its own in-memory and SQL forms. `cell_role_scope_cases.ts` reads and parses
+  it, importing nothing from `src/lib/`; the cases run against the in-memory
+  predicates in `auth/cell_authorize.role_scope.test.ts` and against the SQL
+  forms in `db/cell_view_sql.role_scope.db.test.ts` (each `query_cell_list`
+  shape, `load_many_within`, a relation list standing for the rest,
+  grants-for-caller). Each reader takes its own columns: `names_caller` only
+  the grants-for-caller check reads, `edit` only the in-memory one.
 - `auth/cell_authorize.system_cell.test.ts` (an `editor` grant on a system
   cell gives view, never edit), `auth/cell_authorize.scoped_admin.test.ts` (a
   scoped `admin` row reviews no root), `db/cell_view_sql.db.test.ts` (no

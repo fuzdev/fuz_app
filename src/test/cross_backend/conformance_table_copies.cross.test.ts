@@ -3,7 +3,8 @@
  * read them, and in the Rust spine's crates, which embed their copy with
  * `include_str!` for their own unit tests. This holds each pair
  * byte-identical, so a row added on one side fails here until it reaches the
- * other. The X-Accel validator corpus is held the same way. The database
+ * other. The X-Accel validator corpus and the stated cell role-scope cases
+ * (`../cell_role_scope_cases.json`) are held the same way. The database
  * invariant statement rides along: `db_invariants.sql` is
  * generated here (`db_invariants.gen.sql.ts`) and embedded by the Rust
  * spine's `_testing_db_invariants`, so an invariant added here fails until
@@ -18,8 +19,9 @@
  * `cross_backend_rust_spine_stub` project, whose setup builds from that
  * checkout on any database engine — and fails, rather than skips, when the
  * checkout or a copy is missing. The census holding every JSON table beside
- * the cross-backend modules to a twin entry or a named exemption needs no
- * checkout, so it runs as a unit test (`conformance_table_census.test.ts`).
+ * the cross-backend modules or under `src/test/` to a twin entry or a named
+ * exemption needs no checkout, so it runs as a unit test
+ * (`conformance_table_census.test.ts`).
  *
  * @module
  */
