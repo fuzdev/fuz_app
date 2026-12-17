@@ -1,6 +1,7 @@
 /**
  * The role-shaped suites on the builtin roles, as a backend whose registry
  * holds no app roles runs them: `cell_grant_role` granting to `ROLE_KEEPER`,
+ * `cell_rules`' owner-guard case granting it too,
  * `role_grant_offer_lifecycle` and `role_grant_participation` offering and
  * conferring `ROLE_ADMIN` (the scoped-assign and scope-teardown cases skip
  * — a builtin is global-only, a skip the suite declares itself) — and the socket-opening suites with their accounts holding
@@ -20,6 +21,7 @@ import {
 	CELL_ROLE_HOLDER_USERNAME,
 	describe_cell_grant_role_cross_tests
 } from '#lib/testing/cross_backend/cell_grant_role.ts';
+import { describe_cell_rules_cross_tests } from '#lib/testing/cross_backend/cell_rules.ts';
 import { check_declared_skips } from '#lib/testing/cross_backend/declared_skips.ts';
 import { inject_backend_handle } from '#lib/testing/cross_backend/provided_context.ts';
 import { describe_role_grant_offer_lifecycle_cross_tests } from '#lib/testing/cross_backend/role_grant_offer_lifecycle.ts';
@@ -34,6 +36,17 @@ const { capabilities, rpc_path, base_url, ws_path } = handle.config;
 
 describe('builtin roles: cell_grant_role on keeper', () => {
 	describe_cell_grant_role_cross_tests({
+		setup_test: default_cross_process_setup(handle, {
+			extra_accounts: [{ username: CELL_ROLE_HOLDER_USERNAME, roles: [ROLE_KEEPER] }]
+		}),
+		capabilities,
+		rpc_path,
+		role: ROLE_KEEPER
+	});
+});
+
+describe('builtin roles: cell_rules on keeper', () => {
+	describe_cell_rules_cross_tests({
 		setup_test: default_cross_process_setup(handle, {
 			extra_accounts: [{ username: CELL_ROLE_HOLDER_USERNAME, roles: [ROLE_KEEPER] }]
 		}),

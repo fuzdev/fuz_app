@@ -126,7 +126,10 @@ export interface BackendCapabilities {
 	 * the dedicated `describe_cell_relations_cross_tests` suite — grant
 	 * lifecycle, field / item bidirectional relations, clone shallow + deep,
 	 * manage-tier audit gating, and the now-reachable
-	 * `cell_visibility_manage_only` 403 (editor-grant principal). Like
+	 * `cell_visibility_manage_only` 403 (editor-grant principal) — and the
+	 * verb-level rules of `describe_cell_rules_cross_tests` (with `cell_crud`
+	 * for the deleted-cell case, `account_lifecycle` for the system-cell
+	 * one). Like
 	 * `cell_crud`, these stay off the standard declared surface; a backend
 	 * mounting only plain CRUD declares `cell_crud: true, cell_relations: false`.
 	 */
@@ -135,7 +138,9 @@ export interface BackendCapabilities {
 	 * The account-lifecycle admin verbs (`account_delete` soft-delete,
 	 * `account_undelete` reactivation, `account_purge` keeper hard-delete)
 	 * are live-mounted on the backend's RPC path. Gates the dedicated
-	 * `describe_account_lifecycle_cross_tests` suite.
+	 * `describe_account_lifecycle_cross_tests` suite, and with
+	 * `cell_relations` the system-cell case of `describe_cell_rules_cross_tests`
+	 * (a purged owner's cell).
 	 *
 	 * Unlike cells / fact-serving / ws / sse, these verbs **are** on the
 	 * standard declared surface — they live in `create_admin_actions`, so
@@ -258,6 +263,8 @@ export interface BackendCapabilities {
 	 * test policy (the TS spine `full_spine_mount` + the Rust
 	 * `testing_spine_stub`); consumers and the in-process default app don't
 	 * mount it. A `ReferencePolicyCapability`: a consumer never declares it.
+	 * It also gates the proposal-list case of
+	 * `describe_cell_rules_cross_tests`, which stages a proposal through it.
 	 * The same binaries mount the steward-revoke test policy
 	 * (`test_cell_grant_steward_revoke_authorize`) beside it, so the flag also
 	 * gates `describe_cell_grant_steward_cross_tests` (with `cell_relations`).

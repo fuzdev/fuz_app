@@ -194,6 +194,7 @@ import { describe_cell_review_cross_tests } from './cell_review.ts';
 import { describe_cell_proposal_cross_tests } from './cell_proposal.ts';
 import { describe_cell_ref_admission_cross_tests } from './cell_ref_admission.ts';
 import { describe_cell_relations_cross_tests } from './cell_relations.ts';
+import { describe_cell_rules_cross_tests, type CellRulesCrossTestOptions } from './cell_rules.ts';
 import {
 	describe_cookie_attributes_cross_tests,
 	type CookieAttributesCrossTestOptions
@@ -387,6 +388,7 @@ export const SUITE_NAMES = [
 	'cell_ref_admission',
 	'cell_relations',
 	'cell_review',
+	'cell_rules',
 	'cookie_attributes',
 	'credential_conformance',
 	'credential_conformance_wire',
@@ -539,6 +541,7 @@ export interface SuiteOptionsMap {
 	cell_proposal: RpcPathCapabilityGatedCrossSuiteOptions;
 	cell_ref_admission: RpcPathCapabilityGatedCrossSuiteOptions;
 	cell_relations: RpcPathCapabilityGatedCrossSuiteOptions;
+	cell_rules: CellRulesCrossTestOptions;
 	cookie_attributes: CookieAttributesCrossTestOptions;
 	credential_conformance: CredentialConformanceCrossTestOptions;
 	credential_conformance_wire: CredentialConformanceWireCrossTestOptions;
@@ -642,7 +645,8 @@ export const to_cross_suite_options = (
  */
 export interface SpineSuiteRoles {
 	/**
-	 * The role `cell_grant_role`'s grants name, seeded on its holder at reset.
+	 * The role `cell_grant_role`'s grants and `cell_rules`' owner-guard case
+	 * name, seeded on each suite's holder at reset.
 	 * Default `SPINE_CELL_EDITOR_ROLE`. `ROLE_KEEPER` serves a backend with only
 	 * the builtin roles; `ROLE_ADMIN` can't (an admin reaches every cell).
 	 */
@@ -1105,6 +1109,21 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 	cell_relations: {
 		derive: (c) => rpc_gated(c),
 		describe: describe_cell_relations_cross_tests,
+		transcript: 'http',
+		required: { setup_test: true, capabilities: true }
+	},
+	cell_rules: {
+		// the owner-guard case's holder, seeded as `cell_grant_role` seeds it
+		derive: (c) => {
+			const role = c.options.suite_roles?.cell_grant ?? CELL_EDITOR_ROLE;
+			return {
+				...rpc_gated(c, {
+					extra_accounts: [{ username: CELL_ROLE_HOLDER_USERNAME, roles: [role] }]
+				}),
+				role
+			};
+		},
+		describe: describe_cell_rules_cross_tests,
 		transcript: 'http',
 		required: { setup_test: true, capabilities: true }
 	},

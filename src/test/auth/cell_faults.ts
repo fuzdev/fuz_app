@@ -367,7 +367,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: AZ,
 		find: `if (cell.created_by === null) return false; // explicit: NULL = admin-only`,
 		replace: ``,
-		killed_by: ['auth/cell_authorize.system_cell.test.ts']
+		killed_by: ['auth/cell_authorize.system_cell.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
 		name: 'system_guard_before_admin',
@@ -950,12 +950,49 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 	}),
 	// --- sql: query_cell_list
 	single({
+		name: 'sql_field_targets_tombstone_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: FQ,
+		find: `\t\t   AND t.deleted_at IS NULL\n`,
+		replace: ``,
+		killed_by: ['db/cell_view_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
+	}),
+	single({
+		name: 'sql_field_sources_tombstone_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: FQ,
+		find: `\t\t   AND s.deleted_at IS NULL\n`,
+		replace: ``,
+		killed_by: ['db/cell_view_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
+	}),
+	single({
+		name: 'sql_item_children_tombstone_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: IQ,
+		find: `WHERE i.parent_id = $1\n\t\t   AND c.deleted_at IS NULL\n`,
+		replace: `WHERE i.parent_id = $1\n`,
+		killed_by: ['db/cell_view_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
+	}),
+	single({
+		name: 'sql_item_parents_tombstone_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: IQ,
+		find: `\t\t   AND p.deleted_at IS NULL\n`,
+		replace: ``,
+		killed_by: ['db/cell_view_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
+	}),
+	single({
 		name: 'sql_list_tombstone_dropped',
 		form: 'sql',
 		direction: 'too_much',
 		file: CQ,
 		find: list_head('build_general_sql'),
-		replace: list_head_live_dropped('build_general_sql')
+		replace: list_head_live_dropped('build_general_sql'),
+		killed_by: ['db/cell_view_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
 		name: 'sql_steward_arm_dropped',
@@ -1028,7 +1065,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: CQ,
 		find: `\t   AND c.created_by IS DISTINCT FROM $7\n`,
 		replace: ``,
-		killed_by: ['db/cell_queries.shared_with.db.test.ts']
+		killed_by: ['db/cell_queries.shared_with.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
 		name: 'sql_shared_with_actor_guard_dropped',
@@ -1045,7 +1082,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: CQ,
 		find: list_head('build_shared_with_sql'),
 		replace: list_head_live_dropped('build_shared_with_sql'),
-		killed_by: ['db/cell_view_sql.db.test.ts']
+		killed_by: ['db/cell_view_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
 		name: 'sql_shared_with_audience_gate_dropped',
@@ -1209,7 +1246,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: PQ,
 		find: `WHERE m.role = ANY($10::text[]) AND m.scope_id = r.id`,
 		replace: `WHERE $10::text[] IS NOT NULL AND m.scope_id = r.id`,
-		killed_by: ['db/cell_proposal_queries.list.db.test.ts']
+		killed_by: ['db/cell_proposal_queries.list.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	// --- sql: query_cell_grants_for_caller_in_cells
 	single({

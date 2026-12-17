@@ -247,7 +247,7 @@ reset-isolation pair, the bootstrap-token probe, and — under
 `cross_backend_ts_node` alone (`NODE_ONLY_CROSS_TESTS` in
 `cross_backend_projects.ts`), since the option paths are the harness's —
 `builtin_roles.cross.test.ts`, the role-shaped suites on the builtin roles a
-backend with no app roles uses (`cell_grant_role` on `keeper`, the conferral
+backend with no app roles uses (`cell_grant_role` and `cell_rules` on `keeper`, the conferral
 suites on `admin`) and the socket-opening suites with their accounts holding
 `admin` (`ws_account_roles`).
 
@@ -268,6 +268,7 @@ runs cross-process only:
 | `cell_grant_role` | `auth/cell_grant_role_parity.db.test.ts` |
 | `cell_ref_admission` | standalone cases, not the shared suite: `auth/cell_ref_admission{,.fact_less}.db.test.ts` |
 | `cell_relations` | `auth/cell_relations_parity.db.test.ts` |
+| `cell_rules` | `auth/cell_rules_parity.db.test.ts` (two legs: no contribution authorizer, and the test authorizer with `cell_gated_create` declared, so the proposal case runs in-process) |
 | `credential_conformance` | `auth/credential_headers.conformance.test.ts` (TS unit leg) |
 | `identity_parity` | `cross_backend/identity_parity.db.test.ts` |
 | `origin` | `auth/origin_parity.db.test.ts` |
@@ -565,7 +566,8 @@ by plain tests whose expectations are written out from `docs/security.md`
   listing form returns a deleted cell), `db/cell_queries.shared_with.db.test.ts`
   (`shared_with: 'me'` never lists an owned cell) and
   `db/cell_proposal_queries.list.db.test.ts` (a role without scope authority
-  at a root lists no one else's proposal).
+  at a root lists no one else's proposal). All but the scoped-admin rule are
+  held over the wire on every spine by the shared `cell_rules` suite.
 
 ## Cross-impl benchmark
 

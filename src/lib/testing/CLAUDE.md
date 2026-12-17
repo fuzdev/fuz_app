@@ -1430,7 +1430,7 @@ here never reaches it.
   `NON_ADMIN_KEEPER_ACCOUNT` for `standard_auth`'s keeper ≠ admin probe, the
   multi-actor keepers of `fact_serving` and `transport_composition`, the
   offer grantor of `role_grant_offer_enumeration`, the `cell_editor` holder of
-  `cell_grant_role`. Suites are registered without a wrapping `describe`, so
+  `cell_grant_role` and `cell_rules`. Suites are registered without a wrapping `describe`, so
   test names match a standalone call.
 - **`ws_required_roles`** — the roles the backend's WS upgrade on `ws_path`
   requires (an admin-gated `/api/ws`: `[ROLE_ADMIN]`). The suites that open
@@ -1769,6 +1769,7 @@ without.
 | `cell_ref_admission` | possession-gated fact refs: one refusal for stored and unstored hashes, holders by upload, clones per row, the admin bypass, the ref grammar | `fact_serving` (grant, item, clone cases also `cell_relations`) |
 | `cell_relations` | grant / field / item / clone / audit verbs, the relation-read visibility filter (a child the reader can't view is absent, never an edge), a clone dropping children its cloner can't view, a clone past the byte bound refused (`cell_clone_too_large`) | `cell_relations` |
 | `cell_review` | the `cell_review` verdicts and their refusals bound to a revision (`cell_review_stale`), the decision record (`cell_review_list`, `decided_by` for reviewers only), a non-admin root owner's takedown of a narrowed admitted post, the review read gate on every read path, the steward arm, `cell_clone` running the authorizer per cell | `cell_gated_create` (fact cases also `fact_serving`) |
+| `cell_rules` | the verb-level cell rules on public verbs: no listing form returns a deleted cell (general, by `ids`, `shared_with`, both directions of the field and item lists, `cell_get`; owner, grantee and admin), `shared_with: 'me'` leaving out a cell its role holder owns and granted its own role, a system cell made by `account_purge` edited by a global admin alone (an editor grant views it), the proposal list needing a moderator role at the root (a scoped `participant` lists none); the scoped-admin rule stays in-process, as no public verb makes one | `cell_relations` (the deleted-cell case also `cell_crud`, the system-cell case also `account_lifecycle`; the proposal case `cell_gated_create`) |
 | `cookie_attributes` | the session `Set-Cookie`: `HttpOnly; Secure; SameSite=Strict; Path=/` + `Max-Age` on login, none on a failed login, `Max-Age=0` with the same flags on logout | — |
 | `credential_conformance` | every row of `credential_conformance.json` through `_testing_credential_read`: how the backend reads the session cookie, the bearer and the daemon token out of a request's header lines, and the lines it refuses as no header lines | `_testing_credential_read` |
 | `credential_conformance_wire` | raw socket: each row's header lines sent as an RPC `POST` and as a WebSocket upgrade — which credential authenticated (the account `account_verify` answers) and the exact clearing `Set-Cookie`, or none; the clear's scope, its order ahead of a login's new cookie, and a minted cookie authenticating as sent | `ws` (the upgrade leg; with `ws_account_actions` an accepted upgrade also answers `account_verify` on the socket, naming the credential) |
