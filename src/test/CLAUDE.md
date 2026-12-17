@@ -268,7 +268,7 @@ runs cross-process only:
 | `cell_grant_role` | `auth/cell_grant_role_parity.db.test.ts` |
 | `cell_ref_admission` | standalone cases, not the shared suite: `auth/cell_ref_admission{,.fact_less}.db.test.ts` |
 | `cell_relations` | `auth/cell_relations_parity.db.test.ts` |
-| `cell_rules` | `auth/cell_rules_parity.db.test.ts` (two legs: no contribution authorizer, and the test authorizer with `cell_gated_create` declared, so the proposal case runs in-process) |
+| `cell_rules` | `auth/cell_rules_parity.db.test.ts` (two legs: no contribution authorizer, and the test authorizer with `cell_gated_create` declared, so the proposal, steward and far-end cases run in-process; neither serves facts, so the steward case on `cell_list`'s `ref` runs cross-process only) |
 | `credential_conformance` | `auth/credential_headers.conformance.test.ts` (TS unit leg) |
 | `identity_parity` | `cross_backend/identity_parity.db.test.ts` |
 | `origin` | `auth/origin_parity.db.test.ts` |

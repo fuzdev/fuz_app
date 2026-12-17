@@ -18,10 +18,14 @@
  *   `query_cell_grants_for_caller_in_cells`, the SQL review rules, and
  *   `cell_viewer_from_auth` (the binding, though it lives beside the
  *   predicates).
- * - `wire` — the handler code that turns a decision into a response field:
- *   the `can_edit` / `can_grant` projection in `auth/cell_actions.ts` and the
- *   `decided_by` and decision-list masks in `auth/cell_proposal_actions.ts`.
- *   No other form states these, so they never take part in a shared fault.
+ * - `wire` — the handler code that turns a decision into a response field or
+ *   picks the rule a verb asks: the `can_edit` / `can_grant` projection in
+ *   `auth/cell_actions.ts`, the `decided_by` and decision-list masks in
+ *   `auth/cell_proposal_actions.ts`, which verbs read through the steward
+ *   arm, the bundle's far-end filter (`auth/cell_relation_visibility.ts`), the
+ *   grant revoke's self check and `still_admitted`, and the visibility
+ *   write's manage check. No other form states these, so they never take
+ *   part in a shared fault.
  * - `shared` — one mistake planted in every form that shares the rule at
  *   once, the mistake each form's own suite can't see by comparing it to a
  *   sibling. `shares` names the single faults it plants together; they span
@@ -110,6 +114,8 @@ const IQ = 'db/cell_item_queries.ts';
 const FQ = 'db/cell_field_queries.ts';
 const CA = 'auth/cell_actions.ts';
 const PA = 'auth/cell_proposal_actions.ts';
+const GA = 'auth/cell_grant_actions.ts';
+const RVIS = 'auth/cell_relation_visibility.ts';
 
 const ADMIN_GLOBAL = 'has_scoped_role(auth, ROLE_ADMIN, null)';
 const VIEW_CTE =
@@ -153,6 +159,8 @@ const PAIRS_MEM = 'auth/cell_authorize.pairs.test.ts';
 const PAIRS_SQL = 'db/cell_view_sql.pairs.db.test.ts';
 /** The stated role-scope cases in the in-memory predicates, a named killer. */
 const SCOPE_MEM = 'auth/cell_authorize.role_scope.test.ts';
+/** The cell-rules parity suite's in-process legs, a named killer. */
+const RULES_PARITY = 'auth/cell_rules_parity.db.test.ts';
 /** The stated role-scope cases in the SQL forms, a named killer. */
 const SCOPE_SQL = 'db/cell_view_sql.role_scope.db.test.ts';
 
@@ -1164,7 +1172,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: IQ,
 		find: `\t       AND \${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })}\n\t\t   )`,
-		replace: `\t       AND (\${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })} OR TRUE)\n\t\t   )`
+		replace: `\t       AND (\${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })} OR TRUE)\n\t\t   )`,
+		killed_by: [RULES_PARITY]
 	}),
 	single({
 		name: 'sql_item_children_view_dropped',
@@ -1172,7 +1181,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: IQ,
 		find: `AND \${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })}\n\t\t   AND ($3::text IS NULL OR i.position > $3)`,
-		replace: `AND (\${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })} OR TRUE)\n\t\t   AND ($3::text IS NULL OR i.position > $3)`
+		replace: `AND (\${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })} OR TRUE)\n\t\t   AND ($3::text IS NULL OR i.position > $3)`,
+		killed_by: [RULES_PARITY]
 	}),
 	single({
 		name: 'sql_item_parents_view_dropped',
@@ -1188,7 +1198,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		direction: 'too_much',
 		file: FQ,
 		find: `AND \${can_view_cell_sql('t', { is_admin: '$4', actor_id: '$5' })}`,
-		replace: `AND (\${can_view_cell_sql('t', { is_admin: '$4', actor_id: '$5' })} OR TRUE)`
+		replace: `AND (\${can_view_cell_sql('t', { is_admin: '$4', actor_id: '$5' })} OR TRUE)`,
+		killed_by: [RULES_PARITY]
 	}),
 	single({
 		name: 'sql_field_sources_view_dropped',
@@ -1394,6 +1405,77 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: PA,
 		find: `const reads_all = is_reviewer || can_manage_cell(auth, cell);`,
 		replace: `const reads_all = true;`
+	}),
+	// --- wire: the steward arm's reach, the far ends of edges, grant revoke, visibility
+	single({
+		name: 'wire_clone_admits_steward',
+		form: 'wire',
+		direction: 'too_much',
+		file: CA,
+		find: `const source = await require_viewable_cell(ctx, auth, input.source_id);`,
+		replace:
+			`const source = await query_cell_get(ctx, input.source_id);\n` +
+			`\t\tif (!source) throw cell_not_found_error();\n` +
+			`\t\tawait admit_viewable_or_stewarded_cell(ctx, auth, source, await query_cell_grant_list_for_cell(ctx, source.id), roles);`,
+		killed_by: [RULES_PARITY]
+	}),
+	single({
+		name: 'wire_create_parent_admits_steward',
+		form: 'wire',
+		direction: 'too_much',
+		file: CA,
+		find: `const parent = await require_viewable_cell(ctx, auth, parent_id);`,
+		replace:
+			`const parent = await query_cell_get(ctx, parent_id);\n` +
+			`\t\t\tif (!parent) throw cell_not_found_error();\n` +
+			`\t\t\tawait admit_viewable_or_stewarded_cell(ctx, auth, parent, await query_cell_grant_list_for_cell(ctx, parent.id), roles);`,
+		killed_by: [RULES_PARITY]
+	}),
+	single({
+		name: 'wire_get_steward_arm_dropped',
+		form: 'wire',
+		direction: 'too_little',
+		file: CA,
+		find: `await admit_viewable_or_stewarded_cell(ctx, auth, row, grants, roles);`,
+		replace: `if (!can_view_cell(auth, row, grants)) throw cell_not_found_error();`,
+		killed_by: [RULES_PARITY]
+	}),
+	single({
+		name: 'wire_bundle_admits_pending_end',
+		form: 'wire',
+		direction: 'too_much',
+		file: RVIS,
+		find: `if (can_view_cell(auth, cell, grants)) visible.add(cell.id);`,
+		replace: `if (can_view_cell(auth, cell, grants) || (auth !== null && cell.review_state === 'pending')) visible.add(cell.id);`,
+		killed_by: [RULES_PARITY]
+	}),
+	single({
+		name: 'wire_revoke_any_grantee',
+		form: 'wire',
+		direction: 'too_much',
+		file: GA,
+		find: `const is_self_actor_grant = grant.actor_id !== null && grant.actor_id === auth.actor.id;`,
+		replace: `const is_self_actor_grant = grant.actor_id !== null && can_view_cell(auth, cell, await query_cell_grant_list_for_cell(ctx, cell.id));`,
+		killed_by: [RULES_PARITY]
+	}),
+	single({
+		name: 'wire_still_admitted_counts_steward',
+		form: 'wire',
+		direction: 'too_much',
+		file: GA,
+		// one edit, so the steward check comes in by a dynamic import
+		find: `const still_admitted = can_view_cell(auth, cell, remaining);`,
+		replace: `const still_admitted = can_view_cell(auth, cell, remaining) || (await (await import('./cell_steward.ts')).cell_steward_admits(ctx, auth, cell, roles));`,
+		killed_by: [RULES_PARITY]
+	}),
+	single({
+		name: 'wire_visibility_guard_dropped',
+		form: 'wire',
+		direction: 'too_much',
+		file: CA,
+		find: `input.visibility !== existing.visibility &&\n\t\t\t!can_manage_cell(auth, existing)`,
+		replace: `input.visibility !== existing.visibility &&\n\t\t\tfalse`,
+		killed_by: ['auth/cell_relations_parity.db.test.ts']
 	})
 ];
 

@@ -10,7 +10,12 @@
  *   declaring `cell_gated_create`, so the proposal case runs in-process too.
  *
  * The plain cases run in both: one leg can't hold them without an authorizer
- * and the proposal case with one, and the reference spines run them with it.
+ * and the gated ones with one, and the reference spines run them with it. The
+ * gated leg is the in-process killer of the steward and far-end cases, which
+ * otherwise run only cross-process. Neither leg serves facts (the parity mount
+ * has no fact route or `_testing_put_fact`), so both declare `fact_serving`
+ * off, and the steward case on `cell_list`'s `ref` filter runs cross-process
+ * only.
  *
  * @module
  */
@@ -34,13 +39,13 @@ const holder = [{ username: CELL_ROLE_HOLDER_USERNAME, roles: [CELL_EDITOR_ROLE]
 describe('no contribution authorizer', () => {
 	describe_cell_rules_cross_tests({
 		setup_test: create_cell_parity_setup(holder),
-		capabilities: in_process_capabilities
+		capabilities: { ...in_process_capabilities, fact_serving: false }
 	});
 });
 
 describe('the test contribution authorizer', () => {
 	describe_cell_rules_cross_tests({
 		setup_test: create_cell_parity_setup(holder, cell_gated_parity_rpc_endpoints),
-		capabilities: { ...in_process_capabilities, cell_gated_create: true }
+		capabilities: { ...in_process_capabilities, cell_gated_create: true, fact_serving: false }
 	});
 });

@@ -539,7 +539,13 @@ export const describe_cell_relations_cross_tests = (
 					editor_h
 				);
 				assert.ok(!vis.ok, 'editor flipped visibility');
+				assert.strictEqual(vis.status, 403, `the visibility write: ${JSON.stringify(vis)}`);
 				assert.strictEqual(error_reason(vis), 'cell_visibility_manage_only');
+				const kept = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_get', { id: cell.id }, owner_h),
+					CellGetOutput
+				);
+				assert.strictEqual(kept.cell.visibility, 'private', 'the refused write changed nothing');
 			}
 		);
 
