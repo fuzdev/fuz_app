@@ -27,10 +27,14 @@ table, so the namespace runs after `fuz_auth` (`create_app_backend` already
 runs `fuz_auth` ahead of every `migration_namespaces` entry; a standalone
 runner orders it first).
 
-**`fuz_cell` is pre-stable**: a single `full_cell_schema` entry, rewritten in
-place when its shape changes, and consumers drop and re-bootstrap across the
-change. When it takes on long-lived consumer data it joins the frozen set, and
-the cliff will be called out in that release's notes.
+**`fuz_cell` is frozen too, since it holds long-lived consumer data**: every
+change appends, as above. Its one entry so far, `full_cell_schema`, was
+rewritten in place while the namespace was pre-stable, so a database that ran
+an earlier body can differ from the current one, and the runner can't tell:
+the name is recorded as applied and no body is hashed. `db/schema_ready.ts`
+reports a table or column the code expects and the database lacks; it sees no
+index, constraint, `CHECK`, or enum value. Bring such a database to the
+current body by hand, once, before an appended entry builds on it.
 
 Every entry, frozen or not, is twinned by an identically named migration on
 the Rust spine — the `_testing_migration_tracker` parity gate compares the

@@ -1926,6 +1926,16 @@ item's child, weighed before any is loaded. Only edges the caller may
 view are counted, so a refusal doesn't reveal that some are hidden. Nothing
 bounds the total one account stores.
 
+**Review doesn't follow a contribution's children.** A create asks view of its
+parent, and an author views their own contribution whatever its review state.
+The contribution authorizer is handed the parent's kind and the root's policy,
+never the parent's review state. So where a root reviews one kind and not the
+kind beneath it, the author of a pending or rejected contribution can create
+children under it that are born admitted and read by their own visibility:
+rejecting the parent doesn't reach them, and a reviewer takes each down as
+any admitted contribution. An app whose policy reviews a kind reviews or
+closes the kinds that sit under it; nothing in the spine does.
+
 **Review binds to what was reviewed.** An admitted contribution's content
 can't change behind its admission: a content write by its author (or an
 editor) that the contribution authorizer gates is staged as a

@@ -347,10 +347,11 @@ AUTH_MIGRATION_NS (built-in, fuz_auth)
   → FACT_MIGRATION_NS (fuz_facts — fact_holder FKs actor.id)
 ```
 
-### Pre-stable migration policy
+### Migration policy
 
-Scoped to `fuz_cell`: a single `full_cell_schema` entry, so when it needs to
-change shape, **rewrite the original in place** rather than appending a
-follow-up — consumers re-bootstrap dev DBs on upgrade. `fuz_facts` and
-`fuz_auth` are the opposite — frozen and append-only, since consumers hold
-deployed databases on them. See ../../../docs/migrations.md §Schema stability.
+`fuz_auth`, `fuz_facts` and `fuz_cell` are frozen and append-only, since
+consumers hold deployed databases on them: a change is a new appended entry
+with idempotent DDL, never an edit. `fuz_cell`'s one entry so far,
+`full_cell_schema`, was rewritten in place before it joined them, so a
+database that ran an earlier body is reconciled by hand first. See
+../../../docs/migrations.md §Schema stability.
