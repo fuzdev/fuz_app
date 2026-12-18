@@ -80,7 +80,7 @@ import {
 	type ItemJson
 } from './cell_item_action_specs.ts';
 import { ERROR_CELL_NOT_FOUND } from './cell_action_specs.ts';
-import { cell_viewer_from_auth } from './cell_authorize.ts';
+import { cell_viewer_from_auth } from '../db/cell_access_sql.ts';
 import {
 	emit_cell_audit,
 	require_editable_cell,

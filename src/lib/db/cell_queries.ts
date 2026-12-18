@@ -32,24 +32,25 @@ import {
 	CELL_REVIEW_PENDING,
 	CELL_REVIEW_REJECTED,
 	cell_review_admits_audience_sql,
-	cell_review_admits_editor_sql,
-	cell_review_is_stewardable_sql
+	cell_review_admits_editor_sql
 } from './cell_review.ts';
 import {
 	can_view_cell_sql,
 	caller_role_grants_cte,
 	cell_access_sql,
 	cell_grant_admits_caller_sql,
+	cell_steward_sql,
+	cell_viewer_from_auth,
 	root_reviewer_sql,
 	cell_viewer_params,
 	type CellAccess,
-	type CellCallerViewer,
 	type CellViewer,
 	type CellViewerSqlParams,
 	type RootReviewer
 } from './cell_access_sql.ts';
 
 import type { CellData } from '../auth/cell_data_schema.ts';
+import type { RequestContext } from '../auth/request_context.ts';
 import type { CellPolicy, CellVisibility } from '../auth/cell_action_specs.ts';
 
 /**
@@ -244,50 +245,67 @@ export const query_cell_get = async (
 	return row ?? null;
 };
 
-/**
- * The steward arm over the cell alias `c_alias`: the caller reviews the live
- * governing root (`root_reviewer_sql`, with the moderator roles at
- * `moderator_roles`) of a pending or rejected contribution. Never part of the
- * level, since a steward may lack view: `query_cell_list` ORs it beside the
- * view predicate and `query_cell_for_viewer` answers it beside the level, one
- * text for both, so the list and the gates can't disagree on it. Needs the
- * `caller_role_grants_cte` in scope.
- */
-const cell_steward_sql = (
-	c_alias: string,
-	params: CellViewerSqlParams,
-	moderator_roles: string
-): string =>
-	`(${params.actor_id}::uuid IS NOT NULL AND ${c_alias}.root_id IS NOT NULL AND ${cell_review_is_stewardable_sql(c_alias)}
-	       AND EXISTS (
-	         SELECT 1 FROM cell r
-	         WHERE r.id = ${c_alias}.root_id AND r.deleted_at IS NULL
-	           AND ${root_reviewer_sql('r', params, moderator_roles)} IS NOT NULL
-	       ))`;
+/** Where the one read binds the caller, after the cell id at `$1`. */
+const FOR_VIEWER_PARAMS: CellViewerSqlParams = { is_admin: '$2', actor_id: '$3' };
 
 /**
- * Fetch a live cell by id with the caller's standing on it, in one statement
- * — the one read every cell gate decides on:
+ * The one read's statement: a live cell by id with the caller's level, and
+ * with `review` the reviewer and steward answers too, the moderator roles at
+ * `$6`. One text for both reads, so the level can't differ between them.
+ */
+const cell_for_viewer_sql = (review: boolean): string =>
+	`WITH ${caller_role_grants_cte('$4', '$5')}
+		 SELECT ${cell_row_projection('c')},
+		   ${cell_access_sql('c', FOR_VIEWER_PARAMS)} AS access${
+					review
+						? `,
+		   ${root_reviewer_sql('c', FOR_VIEWER_PARAMS, '$6')} AS reviewer,
+		   ${cell_steward_sql('c', FOR_VIEWER_PARAMS, '$6')} AS steward`
+						: ''
+				}
+		 FROM cell c
+		 WHERE c.id = $1 AND c.deleted_at IS NULL`;
+
+const CELL_FOR_VIEWER_SQL = cell_for_viewer_sql(false);
+const CELL_FOR_VIEWER_WITH_REVIEW_SQL = cell_for_viewer_sql(true);
+
+/**
+ * Runs the one read for `auth`, the review columns only when
+ * `moderator_roles` is given: a read for the level alone computes no reviewer
+ * and no steward.
+ */
+const read_cell_for_viewer = (
+	deps: QueryDeps,
+	auth: RequestContext | null,
+	id: Uuid,
+	moderator_roles: ReadonlyArray<string> | null
+): Promise<
+	| (CellRow & {
+			access: CellAccess;
+			// the steward arm is NULL where a marker it compares is NULL (an unreviewed cell)
+			reviewer?: RootReviewer | null;
+			steward?: boolean | null;
+	  })
+	| undefined
+> => {
+	const params = [id, ...cell_viewer_params(cell_viewer_from_auth(auth))];
+	return moderator_roles === null
+		? deps.db.query_one(CELL_FOR_VIEWER_SQL, params)
+		: deps.db.query_one(CELL_FOR_VIEWER_WITH_REVIEW_SQL, [...params, moderator_roles]);
+};
+
+/**
+ * Fetch a live cell by id with the caller's `CellAccess` on it
+ * (`cell_access_sql`), in one statement — the one read every cell gate
+ * decides on. `query_cell_for_viewer_with_review` adds the review answers.
  *
- * - `access` — the caller's `CellAccess` (`cell_access_sql`).
- * - `reviewer` — how the caller reviews the contributions under the cell,
- *   computed as if any cell were a root (`root_reviewer_sql`), `null` when it
- *   doesn't: meaningful only for a root, since a contribution's owner reads
- *   `'manager'` on it.
- * - `steward` — whether the steward arm admits the caller: a reviewer of the
- *   cell's live governing root reading a pending or rejected contribution.
- *   Never part of `access`, since a steward may lack view; only the surfaces
- *   `auth/cell_steward.ts` names consult it.
- *
- * `reviewer` and `steward` need the registry's moderator roles: pass `null`
- * to read the level alone, and the answer carries neither, so a caller can't
- * read a steward it never asked for.
- *
- * A missing id, a soft-deleted one and one the caller can't view each cost
- * this one query; the caller masks the last as the first. The viewer is never
- * unrestricted: a gate decides for a caller, and an unrestricted viewer would
- * read as the manager of everything, so the type refuses one and the call
- * throws on one that got past it.
+ * `null` for a missing or soft-deleted id; a cell the caller can't view
+ * answers its row at `'none'`, and the caller masks it as the miss, so each
+ * costs this one query. The caller is a request context, never a bare
+ * viewer (`cell_viewer_from_auth`), so a gate can't read as the unrestricted
+ * viewer, which would be the manager of everything. A caller other than the
+ * requester (a proposal's author, a context read afresh) passes its own
+ * context.
  *
  * Under a row lock, read the level with this as a second statement after the
  * lock, never as a column of the locking `SELECT`: at READ COMMITTED a lock
@@ -296,21 +314,44 @@ const cell_steward_sql = (
  * the wait would still admit.
  *
  * @param deps - query deps
- * @param viewer - the caller, anonymous or an acting actor
+ * @param auth - the caller's request context, or `null` for an unauthenticated one
  * @param id - cell id
- * @param moderator_roles - the registry's `RoleRegistry.moderator_roles`, or `null` for the level alone
- * @returns the row and the caller's standing on it, or `null` when no live cell has the id
- * @throws Error when `viewer` is the unrestricted viewer
+ * @returns the row and the caller's level on it, or `null` when no live cell has the id
  */
-export function query_cell_for_viewer(
+export const query_cell_for_viewer = async (
 	deps: QueryDeps,
-	viewer: CellCallerViewer,
-	id: Uuid,
-	moderator_roles: null
-): Promise<{ cell: CellRow; access: CellAccess } | null>;
-export function query_cell_for_viewer(
+	auth: RequestContext | null,
+	id: Uuid
+): Promise<{ cell: CellRow; access: CellAccess } | null> => {
+	const row = await read_cell_for_viewer(deps, auth, id, null);
+	if (!row) return null;
+	const { access, ...cell } = row;
+	return { cell, access };
+};
+
+/**
+ * `query_cell_for_viewer` with the caller's review standing on the cell, in
+ * the same one statement:
+ *
+ * - `reviewer` — how the caller reviews the contributions under the cell,
+ *   computed as if any cell were a root (`root_reviewer_sql`), `null` when it
+ *   doesn't: meaningful only for a root, since a contribution's owner reads
+ *   `'manager'` on it.
+ * - `steward` — whether the steward arm admits the caller
+ *   (`cell_steward_sql`): a reviewer of the cell's live governing root reading
+ *   a pending or rejected contribution. Never part of `access`, since a
+ *   steward may lack view; only the surfaces `auth/cell_steward.ts` names
+ *   consult it.
+ *
+ * @param deps - query deps
+ * @param auth - the caller's request context, or `null` for an unauthenticated one
+ * @param id - cell id
+ * @param moderator_roles - the registry's `RoleRegistry.moderator_roles`
+ * @returns the row and the caller's standing on it, or `null` when no live cell has the id
+ */
+export const query_cell_for_viewer_with_review = async (
 	deps: QueryDeps,
-	viewer: CellCallerViewer,
+	auth: RequestContext | null,
 	id: Uuid,
 	moderator_roles: ReadonlyArray<string>
 ): Promise<{
@@ -318,41 +359,44 @@ export function query_cell_for_viewer(
 	access: CellAccess;
 	reviewer: RootReviewer | null;
 	steward: boolean;
-} | null>;
-export async function query_cell_for_viewer(
-	deps: QueryDeps,
-	viewer: CellCallerViewer,
-	id: Uuid,
-	moderator_roles: ReadonlyArray<string> | null
-): Promise<{
-	cell: CellRow;
-	access: CellAccess;
-	reviewer?: RootReviewer | null;
-	steward?: boolean;
-} | null> {
-	if ((viewer as CellViewer).kind === 'unrestricted') {
-		throw new Error('query_cell_for_viewer never reads for the unrestricted viewer');
-	}
-	const params = { is_admin: '$2', actor_id: '$3' };
-	const row = await deps.db.query_one<
-		// the steward arm is NULL where a marker it compares is NULL (an unreviewed cell)
-		CellRow & { access: CellAccess; reviewer: RootReviewer | null; steward: boolean | null }
-	>(
-		`WITH ${caller_role_grants_cte('$4', '$5')}
-		 SELECT ${cell_row_projection('c')},
-		   ${cell_access_sql('c', params)} AS access,
-		   ${root_reviewer_sql('c', params, '$6')} AS reviewer,
-		   ${cell_steward_sql('c', params, '$6')} AS steward
-		 FROM cell c
-		 WHERE c.id = $1 AND c.deleted_at IS NULL`,
-		[id, ...cell_viewer_params(viewer), moderator_roles ?? []]
-	);
+} | null> => {
+	const row = await read_cell_for_viewer(deps, auth, id, moderator_roles);
 	if (!row) return null;
 	const { access, reviewer, steward, ...cell } = row;
-	return moderator_roles === null
-		? { cell, access }
-		: { cell, access, reviewer, steward: steward === true };
-}
+	return { cell, access, reviewer: reviewer ?? null, steward: steward === true };
+};
+
+/**
+ * The subset of `ids` the caller may view, in one query through the view
+ * rule's one SQL form (`can_view_cell_sql`), reading no payload: what a
+ * relation read filters its far ends by, so an editor of a public parent
+ * can't enumerate private children by id, nor a public cell leak the
+ * existence of private linked cells.
+ *
+ * Soft-deleted cells and ids with no cell are absent (not viewable). The
+ * steward arm doesn't apply: a bundle's far end is no review queue
+ * (`auth/cell_steward.ts`).
+ *
+ * @param deps - query deps
+ * @param auth - the caller's request context, or `null` for an unauthenticated one
+ * @param ids - candidate cell ids (duplicates are harmless)
+ * @returns the ids the caller may view
+ */
+export const query_cell_visible_ids = async (
+	deps: QueryDeps,
+	auth: RequestContext | null,
+	ids: ReadonlyArray<Uuid>
+): Promise<Set<Uuid>> => {
+	if (ids.length === 0) return new Set();
+	const rows = await deps.db.query<{ id: Uuid }>(
+		`WITH ${caller_role_grants_cte('$4', '$5')}
+		 SELECT c.id FROM cell c
+		 WHERE c.id = ANY($1::uuid[]) AND c.deleted_at IS NULL
+		   AND ${can_view_cell_sql('c', { is_admin: '$2', actor_id: '$3' })}`,
+		[[...new Set(ids)], ...cell_viewer_params(cell_viewer_from_auth(auth))]
+	);
+	return new Set(rows.map((r) => r.id));
+};
 
 /**
  * Whether a live (not soft-deleted) cell of `kind` has this id — what a

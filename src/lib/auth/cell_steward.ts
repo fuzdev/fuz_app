@@ -2,8 +2,9 @@
  * The steward read arm and the review authority.
  *
  * **The steward arm** is SQL, one text for the list and the one read
- * (`db/cell_queries.ts`): the caller reviews the live governing root of a
- * pending or rejected contribution. `query_cell_for_viewer` answers it as
+ * (`cell_steward_sql`, `db/cell_access_sql.ts`): the caller reviews the live
+ * governing root of a pending or rejected contribution.
+ * `query_cell_for_viewer_with_review` answers it as
  * `steward`, beside the caller's level and never part of it, since a steward
  * may lack view; a site consults it only once the level is `'none'`.
  *
@@ -31,7 +32,7 @@
  * **Where it must not** — every other read keeps the view rule alone:
  * `cell_clone` (a steward copying a contribution out from under its
  * review), the parent check on `cell_create` (a steward contributing under
- * a pending post), the relation endpoint gates, `filter_visible_target_ids`
+ * a pending post), the relation endpoint gates, `query_cell_visible_ids`
  * (the `cell_get` bundle), the field / item lists' SQL view filter
  * (`db/cell_access_sql.ts`) and `cell_item_move`'s slot filter, `cell_list`'s
  * `shared_with` semi-join (a grant footprint, not a review queue),
@@ -44,7 +45,7 @@
 
 import type { QueryDeps } from '../db/query_deps.ts';
 import type { Uuid } from '../primitive_schemas.ts';
-import { query_cell_for_viewer, type CellRow } from '../db/cell_queries.ts';
+import { query_cell_for_viewer_with_review, type CellRow } from '../db/cell_queries.ts';
 import type { RootReviewer } from '../db/cell_access_sql.ts';
 import {
 	role_revoked_refusal,
@@ -52,7 +53,6 @@ import {
 	type RequestContext
 } from './request_context.ts';
 import type { RoleRegistry } from './role_schema.ts';
-import { cell_viewer_from_auth } from './cell_authorize.ts';
 import { query_account_lock_live_parties } from './account_queries.ts';
 import { query_scope_lock_shared } from './role_grant_queries.ts';
 import { query_actor_authority_context } from './role_grant_offer_queries.ts';
@@ -72,8 +72,9 @@ export interface CellReviewAuthority {
 /**
  * The one root-authority check of the review verbs: whether, and how, `auth`
  * reviews contributions under `cell`'s governing root — `root_reviewer_sql` on
- * the live root, read with it in one query (`query_cell_for_viewer`). Any contribution under it, whatever its
- * `review_state` or `visibility`: `cell_review` and the proposal verbs gate
+ * the live root, read with it in one query
+ * (`query_cell_for_viewer_with_review`). Any contribution under it, whatever
+ * its `review_state` or `visibility`: `cell_review` and the proposal verbs gate
  * on this, never on the read predicates, so a reviewer reaches a takedown of
  * an admitted contribution narrowed to private.
  *
@@ -90,9 +91,9 @@ export const cell_review_authority = async (
 	roles: RoleRegistry
 ): Promise<CellReviewAuthority> => {
 	if (cell.root_id === null) return { root: null, reviewer: null };
-	const read = await query_cell_for_viewer(
+	const read = await query_cell_for_viewer_with_review(
 		deps,
-		cell_viewer_from_auth(auth),
+		auth,
 		cell.root_id,
 		roles.moderator_roles
 	);
@@ -108,7 +109,7 @@ export const cell_review_authority = async (
  * then the caller's account row `FOR SHARE` (`query_account_lock_live_parties`),
  * then the root and the caller's authority read afresh
  * (`query_actor_authority_context`) and the root's reviewer judged again for
- * that context (`query_cell_for_viewer`).
+ * that context (`query_cell_for_viewer_with_review`).
  *
  * The admission read the request's role snapshot and the root before any
  * lock, so a removal committing while the verb runs would otherwise let its
@@ -155,9 +156,9 @@ export const reconfirm_review_authority = async (
 		? await query_actor_authority_context(deps, auth.actor.id)
 		: null;
 	if (!current) throw role_revoked_refusal(auth, []);
-	const read = await query_cell_for_viewer(
+	const read = await query_cell_for_viewer_with_review(
 		deps,
-		cell_viewer_from_auth(current),
+		current,
 		root_id,
 		roles.moderator_roles
 	);

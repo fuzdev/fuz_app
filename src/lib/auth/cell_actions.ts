@@ -151,7 +151,8 @@ import {
 } from './cell_action_specs.ts';
 import {
 	query_cell_create,
-	query_cell_for_viewer,
+	query_cell_for_viewer_with_review,
+	query_cell_visible_ids,
 	query_cell_get,
 	query_cell_get_by_path,
 	query_cell_update,
@@ -182,9 +183,11 @@ import {
 	query_cell_item_insert,
 	query_cell_item_list_for_parent
 } from '../db/cell_item_queries.ts';
-import { cell_viewer_from_auth } from './cell_authorize.ts';
-import { filter_visible_target_ids } from './cell_relation_visibility.ts';
-import { CELL_VIEWER_UNRESTRICTED, type CellAccess } from '../db/cell_access_sql.ts';
+import {
+	CELL_VIEWER_UNRESTRICTED,
+	cell_viewer_from_auth,
+	type CellAccess
+} from '../db/cell_access_sql.ts';
 import { cell_review_authority, reconfirm_review_authority } from './cell_steward.ts';
 import { query_actor_on_account } from './account_queries.ts';
 import {
@@ -324,9 +327,10 @@ const cell_mutation_metadata = (row: CellRow, proposal_id?: Uuid): CellAuditMeta
 });
 
 /**
- * Whether a caller reads a cell it was read for (`query_cell_for_viewer`, with
- * the moderator roles): its view, or, where it has none, the steward arm — a
- * reviewer of the governing root reading a pending or rejected contribution.
+ * Whether a caller reads a cell it was read for
+ * (`query_cell_for_viewer_with_review`): its view, or, where it has none, the
+ * steward arm — a reviewer of the governing root reading a pending or
+ * rejected contribution.
  *
  * The read a reviewer reads through: `cell_get`, `cell_review`'s mask for a
  * caller without review authority, and what the review verbs' outputs show.
@@ -549,7 +553,7 @@ export const create_cell_actions = (
 		const read =
 			id === undefined
 				? null
-				: await query_cell_for_viewer(ctx, cell_viewer_from_auth(auth), id, roles.moderator_roles);
+				: await query_cell_for_viewer_with_review(ctx, auth, id, roles.moderator_roles);
 		if (!read || !cell_read_admits(read)) throw cell_not_found_error();
 		const row = read.cell;
 		// The two bundle fetches share only `row.id`. Each fetches one over the
@@ -576,7 +580,7 @@ export const create_cell_actions = (
 		// the caller can't view, so a viewer of this cell can't enumerate
 		// private linked cells by id. One batched filter over both relation
 		// id-sets. `*_truncated` still reflects the raw relation size.
-		const visible_targets = await filter_visible_target_ids(ctx, auth, [
+		const visible_targets = await query_cell_visible_ids(ctx, auth, [
 			...fields_bundled.map((f) => f.target_id),
 			...items_bundled.map((i) => i.child_id)
 		]);
@@ -749,8 +753,12 @@ export const create_cell_actions = (
 		ctx: ActionActorContext
 	): Promise<CellReviewOutput> => {
 		const auth = ctx.auth;
-		const viewer = cell_viewer_from_auth(auth);
-		const read = await query_cell_for_viewer(ctx, viewer, input.cell_id, roles.moderator_roles);
+		const read = await query_cell_for_viewer_with_review(
+			ctx,
+			auth,
+			input.cell_id,
+			roles.moderator_roles
+		);
 		if (!read) throw cell_not_found_error();
 		const existing = read.cell;
 		// The one root-authority check of the review verbs: a reviewer of the
@@ -834,7 +842,12 @@ export const create_cell_actions = (
 		// after the verdict. A takedown leaves the cell rejected, which the
 		// steward rule then reads (as any rejected contribution), so the root's
 		// reviewer gets it back; an admit of a private one returns none
-		const after = await query_cell_for_viewer(ctx, viewer, updated.id, roles.moderator_roles);
+		const after = await query_cell_for_viewer_with_review(
+			ctx,
+			auth,
+			updated.id,
+			roles.moderator_roles
+		);
 		return after && cell_read_admits(after) ? { cell: to_cell_json(updated) } : {};
 	};
 

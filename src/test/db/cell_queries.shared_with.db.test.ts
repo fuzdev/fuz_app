@@ -11,7 +11,7 @@
 import { assert, test } from 'vitest';
 
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
-import { cell_viewer_from_auth } from '#lib/auth/cell_authorize.ts';
+import { cell_viewer_from_auth } from '#lib/db/cell_access_sql.ts';
 import type { RequestContext } from '#lib/auth/request_context.ts';
 import { query_cell_create, query_cell_list } from '#lib/db/cell_queries.ts';
 import { query_cell_grant_create } from '#lib/db/cell_grant_queries.ts';

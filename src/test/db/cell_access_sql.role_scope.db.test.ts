@@ -21,7 +21,6 @@
 import { assert, test } from 'vitest';
 
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
-import { cell_viewer_from_auth } from '#lib/auth/cell_authorize.ts';
 import type { RequestContext } from '#lib/auth/request_context.ts';
 import {
 	query_cell_create,
@@ -39,6 +38,7 @@ import {
 import {
 	caller_role_grants_cte,
 	cell_access_sql,
+	cell_viewer_from_auth,
 	cell_viewer_params,
 	type CellViewer
 } from '#lib/db/cell_access_sql.ts';

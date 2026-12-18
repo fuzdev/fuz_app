@@ -1,5 +1,5 @@
 /**
- * `filter_visible_target_ids`, the `cell_get` bundle's far-end filter: one
+ * `query_cell_visible_ids`, the `cell_get` bundle's far-end filter: one
  * query through the view rule's SQL form. It drops tombstones and unknown ids,
  * and admits exactly what the one read (`query_cell_for_viewer`) admits to
  * view, held to expectations written out from `docs/security.md`
@@ -14,12 +14,11 @@ import { assert, test } from 'vitest';
 import {
 	query_cell_create,
 	query_cell_delete,
-	query_cell_for_viewer
+	query_cell_for_viewer,
+	query_cell_visible_ids
 } from '#lib/db/cell_queries.ts';
 import { query_cell_grant_create } from '#lib/db/cell_grant_queries.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
-import { cell_viewer_from_auth } from '#lib/auth/cell_authorize.ts';
-import { filter_visible_target_ids } from '#lib/auth/cell_relation_visibility.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
 import type { RequestActorContext } from '#lib/auth/request_context.ts';
 import type { CellVisibility } from '#lib/auth/cell_action_specs.ts';
@@ -40,7 +39,7 @@ const ctx = (actor_id: Uuid): RequestActorContext => {
 	return { ...base, actor: { ...base.actor, id: actor_id } };
 };
 
-describe_db('filter_visible_target_ids', (get_db) => {
+describe_db('query_cell_visible_ids', (get_db) => {
 	test('drops tombstones and unknown ids; duplicates are harmless', async () => {
 		const deps = { db: get_db() };
 		const owner = await seed_actor(deps, 'far_owner');
@@ -59,9 +58,9 @@ describe_db('filter_visible_target_ids', (get_db) => {
 		});
 		await query_cell_delete(deps, dead.id);
 		const unknown = '00000000-0000-4000-8000-000000000000' as Uuid;
-		assert.deepEqual(await filter_visible_target_ids(deps, ctx(owner), []), new Set());
+		assert.deepEqual(await query_cell_visible_ids(deps, ctx(owner), []), new Set());
 		assert.deepEqual(
-			await filter_visible_target_ids(deps, ctx(owner), [live.id, live.id, dead.id, unknown]),
+			await query_cell_visible_ids(deps, ctx(owner), [live.id, live.id, dead.id, unknown]),
 			new Set([live.id])
 		);
 	});
@@ -103,12 +102,12 @@ describe_db('filter_visible_target_ids', (get_db) => {
 			['stranger', ctx(stranger)]
 		] as const;
 		for (const [label, auth] of callers) {
-			const visible = await filter_visible_target_ids(deps, auth, ids);
+			const visible = await query_cell_visible_ids(deps, auth, ids);
 			for (const c of cells) {
 				const stated =
 					label === 'owner' || (c.audience && (c.public || (label === 'holder' && c.granted)));
 				assert.strictEqual(visible.has(c.id), stated, `${label} ${c.id}: stated`);
-				const read = await query_cell_for_viewer(deps, cell_viewer_from_auth(auth), c.id, null);
+				const read = await query_cell_for_viewer(deps, auth, c.id);
 				assert.strictEqual(visible.has(c.id), read!.access !== 'none', `${label} ${c.id}: read`);
 			}
 		}

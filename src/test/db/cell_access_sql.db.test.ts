@@ -49,9 +49,8 @@ import {
 	query_cell_item_list_for_child,
 	query_cell_item_list_for_parent
 } from '#lib/db/cell_item_queries.ts';
-import { CELL_VIEWER_ANONYMOUS } from '#lib/db/cell_access_sql.ts';
+import { CELL_VIEWER_ANONYMOUS, cell_viewer_from_auth } from '#lib/db/cell_access_sql.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
-import { cell_viewer_from_auth } from '#lib/auth/cell_authorize.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
 import type { RequestContext } from '#lib/auth/request_context.ts';
 import type { CellVisibility } from '#lib/auth/cell_action_specs.ts';
@@ -69,10 +68,9 @@ const viewable_ids = async (
 	auth: RequestContext | null,
 	ids: ReadonlyArray<Uuid>
 ): Promise<Array<Uuid>> => {
-	const viewer = cell_viewer_from_auth(auth);
 	const viewable: Array<Uuid> = [];
 	for (const id of ids) {
-		const read = await query_cell_for_viewer(deps, viewer, id, null);
+		const read = await query_cell_for_viewer(deps, auth, id);
 		if (read && read.access !== 'none') viewable.push(id);
 	}
 	return viewable;

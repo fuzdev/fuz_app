@@ -1,5 +1,6 @@
 /**
- * `query_cell_for_viewer`, the one read every cell gate decides on, held to
+ * `query_cell_for_viewer` and `query_cell_for_viewer_with_review`, the one
+ * read every cell gate decides on, held to
  * `docs/security.md` § Authorization ("Who reaches a cell") by expectations
  * written out from it: the level by review marker and caller, a system cell, a
  * scoped `admin` row, a root's reviewer and the steward arm.
@@ -7,28 +8,23 @@
  * The pair check (`cell_access_sql.pairs.db.test.ts`) holds the same read to
  * the model; these are the cases the model could share a mistake on, and the
  * read's own shape: a missing and a deleted id answer `null`, a hidden one its
- * row at `'none'`, and without the moderator roles it answers no reviewer and
- * no steward.
+ * row at `'none'`, and the level-only read answers no reviewer and no steward,
+ * neither beside the cell nor in it.
  *
  * @module
  */
 
 import { assert, describe, test } from 'vitest';
-import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
 import {
 	query_cell_create,
 	query_cell_delete,
-	query_cell_for_viewer
+	query_cell_for_viewer,
+	query_cell_for_viewer_with_review
 } from '#lib/db/cell_queries.ts';
 import { query_cell_grant_create } from '#lib/db/cell_grant_queries.ts';
-import {
-	CELL_VIEWER_ANONYMOUS,
-	CELL_VIEWER_UNRESTRICTED,
-	type CellAccess
-} from '#lib/db/cell_access_sql.ts';
+import type { CellAccess } from '#lib/db/cell_access_sql.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
-import { cell_viewer_from_auth } from '#lib/auth/cell_authorize.ts';
 import { create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
 import { create_cell_scope_kind } from '#lib/auth/grant_scope.ts';
@@ -108,7 +104,7 @@ const access_of = async (
 	auth: RequestContext | null,
 	id: Uuid
 ): Promise<CellAccess> => {
-	const read = await query_cell_for_viewer(deps, cell_viewer_from_auth(auth), id, null);
+	const read = await query_cell_for_viewer(deps, auth, id);
 	assert.ok(read, 'a live cell is read');
 	return read.access;
 };
@@ -119,12 +115,7 @@ const review_of = async (
 	auth: RequestContext | null,
 	id: Uuid
 ): Promise<{ reviewer: string | null; steward: boolean } | null> => {
-	const read = await query_cell_for_viewer(
-		deps,
-		cell_viewer_from_auth(auth),
-		id,
-		roles.moderator_roles
-	);
+	const read = await query_cell_for_viewer_with_review(deps, auth, id, roles.moderator_roles);
 	return read && { reviewer: read.reviewer, steward: read.steward };
 };
 
@@ -136,13 +127,14 @@ describe_db('query_cell_for_viewer', (get_db) => {
 		const hidden = await create(deps, owner);
 		const deleted = await create(deps, owner, { visibility: 'public' });
 		assert.ok(await query_cell_delete(deps, deleted, { deleted_by: owner }));
-		const viewer = cell_viewer_from_auth(ctx(stranger));
+		const viewer = ctx(stranger);
 		const missing = '0f000000-0000-4000-8000-00000000000f' as Uuid;
-		assert.isNull(await query_cell_for_viewer(deps, viewer, missing, null), 'missing');
-		assert.isNull(await query_cell_for_viewer(deps, viewer, deleted, null), 'deleted');
-		const owner_view = cell_viewer_from_auth(ctx(owner));
-		assert.isNull(await query_cell_for_viewer(deps, owner_view, deleted, null), "owner's deleted");
-		const read = await query_cell_for_viewer(deps, viewer, hidden, null);
+		assert.isNull(await query_cell_for_viewer(deps, viewer, missing), 'missing');
+		assert.isNull(await query_cell_for_viewer(deps, viewer, deleted), 'deleted');
+		const owner_view = ctx(owner);
+		assert.isNull(await query_cell_for_viewer(deps, owner_view, deleted), "owner's deleted");
+		assert.isNull(await review_of(deps, owner_view, deleted), "owner's deleted, with review");
+		const read = await query_cell_for_viewer(deps, viewer, hidden);
 		assert.ok(read);
 		assert.strictEqual(read.cell.id, hidden);
 		assert.strictEqual(read.access, 'none');
@@ -286,15 +278,11 @@ describe_db('query_cell_for_viewer', (get_db) => {
 				assert.isNull(await reviewer(ctx(moderator, [held])), label);
 			}
 			// a registry with no moderator role, and a read that asks for the level alone
-			const read = await query_cell_for_viewer(deps, cell_viewer_from_auth(moderating), root, []);
+			const read = await query_cell_for_viewer_with_review(deps, moderating, root, []);
 			assert.isNull(read!.reviewer, 'no moderator roles');
-			const level_only = await query_cell_for_viewer(
-				deps,
-				cell_viewer_from_auth(ctx(root_owner)),
-				root,
-				null
-			);
+			const level_only = await query_cell_for_viewer(deps, ctx(root_owner), root);
 			assert.deepEqual(level_only && Object.keys(level_only).sort(), ['access', 'cell']);
+			assert.notProperty(level_only!.cell, 'reviewer', 'no reviewer in the cell');
 			assert.strictEqual(level_only!.access, 'manage', 'the level alone');
 			// a deleted root is read by no one
 			assert.ok(await query_cell_delete(deps, root, { deleted_by: root_owner }));
@@ -353,13 +341,9 @@ describe_db('query_cell_for_viewer', (get_db) => {
 					`grant holder views ${m}`
 				);
 				// and only with the moderator roles asked for
-				const level_only = await query_cell_for_viewer(
-					deps,
-					cell_viewer_from_auth(ctx(root_owner)),
-					post,
-					null
-				);
+				const level_only = await query_cell_for_viewer(deps, ctx(root_owner), post);
 				assert.notProperty(level_only, 'steward', `level only ${m}`);
+				assert.notProperty(level_only!.cell, 'steward', `level only, in the cell ${m}`);
 			}
 			// a root itself is no contribution
 			assert.isFalse((await review_of(deps, ctx(root_owner), root))!.steward, 'a root');
@@ -371,19 +355,26 @@ describe_db('query_cell_for_viewer', (get_db) => {
 		});
 	});
 
-	test('the viewer is never unrestricted', async () => {
+	test('an unauthenticated caller and an account-grain one read as anonymous', async () => {
 		const deps = { db: get_db() };
-		const id = await create(deps, null, { visibility: 'public' });
-		assert.strictEqual(
-			(await query_cell_for_viewer(deps, CELL_VIEWER_ANONYMOUS, id, null))!.access,
-			'view'
-		);
-		// the type refuses it, and a call past the type throws: bound, it would
-		// read as the manager of everything
-		await assert_rejects(
-			// @ts-expect-error a gate never reads for the unrestricted viewer
-			() => query_cell_for_viewer(deps, CELL_VIEWER_UNRESTRICTED, id, null),
-			/never reads for the unrestricted viewer/
-		);
+		const public_id = await create(deps, null, { visibility: 'public' });
+		const private_id = await create(deps, null);
+		const { account } = ctx(await seed_actor(deps, 'ag_x'));
+		const account_grain: RequestContext = { account, actor: null, role_grants: [] };
+		for (const [label, auth] of [
+			['unauthenticated', null],
+			['account-grain', account_grain]
+		] as const) {
+			assert.strictEqual(
+				(await query_cell_for_viewer(deps, auth, public_id))!.access,
+				'view',
+				label
+			);
+			assert.strictEqual(
+				(await query_cell_for_viewer(deps, auth, private_id))!.access,
+				'none',
+				label
+			);
+		}
 	});
 });

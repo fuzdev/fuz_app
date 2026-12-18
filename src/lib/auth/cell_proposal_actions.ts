@@ -25,7 +25,7 @@
  * (409 `cell_proposal_author_forbidden`) — and ends it `applied`, rejected
  * ends it `rejected`, pending leaves it open for the next reviewer. The
  * output carries the cell only when the caller can view it or the steward
- * arm admits it (`query_cell_for_viewer`): a verdict that
+ * arm admits it (`query_cell_for_viewer_with_review`): a verdict that
  * leaves a narrowed-private contribution admitted returns no cell. Twin of
  * the Rust `fuz_cell_actions` proposal handlers.
  *
@@ -37,12 +37,12 @@ import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 import {
-	query_cell_for_viewer,
+	query_cell_for_viewer_with_review,
 	query_cell_get,
 	query_cell_lock_for_write,
 	type CellRow
 } from '../db/cell_queries.ts';
-import type { RootReviewer } from '../db/cell_access_sql.ts';
+import { cell_viewer_from_auth, type RootReviewer } from '../db/cell_access_sql.ts';
 import {
 	CELL_PROPOSAL_OPEN,
 	query_cell_proposal_end,
@@ -61,7 +61,6 @@ import { CELL_REVIEW_ADMITTED, CELL_REVIEW_REJECTED } from '../db/cell_review.ts
 import type { ActionFactoryDeps } from './deps.ts';
 import { has_scoped_role, type RequestActorContext } from './request_context.ts';
 import { ROLE_ADMIN, type RoleRegistry } from './role_schema.ts';
-import { cell_viewer_from_auth } from './cell_authorize.ts';
 import { cell_review_authority, reconfirm_review_authority } from './cell_steward.ts';
 import { query_actor_on_account } from './account_queries.ts';
 import {
@@ -334,9 +333,9 @@ export const create_cell_proposal_actions = (
 		} satisfies CellProposalReviewAuditMetadata);
 		// the output shows the cell only to a caller who views or stewards it:
 		// review authority reaches cells its holder can't read
-		const after = await query_cell_for_viewer(
+		const after = await query_cell_for_viewer_with_review(
 			ctx,
-			cell_viewer_from_auth(auth),
+			auth,
 			after_cell.id,
 			roles.moderator_roles
 		);
@@ -352,9 +351,9 @@ export const create_cell_proposal_actions = (
 		ctx: ActionActorContext
 	): Promise<CellReviewListOutput> => {
 		const auth = ctx.auth;
-		const read = await query_cell_for_viewer(
+		const read = await query_cell_for_viewer_with_review(
 			ctx,
-			cell_viewer_from_auth(auth),
+			auth,
 			input.cell_id,
 			roles.moderator_roles
 		);

@@ -207,7 +207,8 @@ fact refs derived from `data` (string values that are exactly a fact hash).
 Cell-to-cell relationships live in two sibling tables — `cell_field` (named) and `cell_item` (ordered) —
 and resource-side ACL in `cell_grant`. Authorization is SQL
 (`db/cell_access_sql.ts`): a gate reads the cell and the caller's level on it
-(`none`, `view`, `edit` or `manage`) in one statement, `query_cell_for_viewer`,
+(`none`, `view`, `edit` or `manage`) in one statement, `query_cell_for_viewer`
+on the request context,
 and the lists filter by the same view predicate, with strict
 relation-read visibility filtering and `404`-masking. The RPC surface is a
 set of generic verbs. See usage.md §"Cell data layer".

@@ -1,27 +1,34 @@
 /**
  * The cell rules in SQL: the view predicate a query applies to a cell row
  * before `LIMIT`, so a page holds only rows the caller may view, the caller's
- * level on a cell, and who reviews a root.
+ * level on a cell, who reviews a root, and the steward arm.
  *
  * `can_view_cell_sql` is the one SQL form of the view rule: `query_cell_list`
- * embeds it (adding the steward arm beside it), and the relation lists apply
- * it to the cell at the other end of each edge. `cell_access_sql` answers the
- * caller's `CellAccess` on a cell, its view arm that same predicate, and
- * `root_reviewer_sql` who reviews a root, which the steward arm and the
- * proposal list embed. `query_cell_for_viewer` (`db/cell_queries.ts`) is the
- * one read every cell gate decides on: a cell with the caller's level, review
- * and steward arm on it. Each binds the caller through a `CellViewer`
- * (`auth/cell_authorize.ts`'s `cell_viewer_from_auth` builds one from a request
- * context), and the role-shaped arms read the `caller_role_grants` CTE
+ * embeds it (adding the steward arm, `cell_steward_sql`, beside it), and the
+ * relation lists apply it to the cell at the other end of each edge.
+ * `cell_access_sql` answers the caller's `CellAccess` on a cell, its view arm
+ * that same predicate, and `root_reviewer_sql` who reviews a root, which the
+ * steward arm and the proposal list embed. `query_cell_for_viewer`
+ * (`db/cell_queries.ts`) is the one read every cell gate decides on: a cell
+ * with the caller's level on it, and with `query_cell_for_viewer_with_review`
+ * its review and steward arm too. Each binds the caller through a
+ * `CellViewer`, which `cell_viewer_from_auth` builds from a request context,
+ * and the role-shaped arms read the `caller_role_grants` CTE
  * `caller_role_grants_cte` defines. The view fragments twin the Rust
- * `fuz_cell::cell_view_sql`; the level and reviewer fragments have no Rust
- * twin yet.
+ * `fuz_cell::cell_view_sql`; the level, reviewer and steward fragments have
+ * no Rust twin yet.
  *
  * @module
  */
 
 import type { Uuid } from '../primitive_schemas.ts';
-import { cell_review_admits_audience_sql, cell_review_admits_editor_sql } from './cell_review.ts';
+import {
+	cell_review_admits_audience_sql,
+	cell_review_admits_editor_sql,
+	cell_review_is_stewardable_sql
+} from './cell_review.ts';
+import { has_scoped_role, type RequestContext } from '../auth/request_context.ts';
+import { ROLE_ADMIN } from '../auth/role_schema.ts';
 
 /**
  * One of a viewer's active role grants, as the view predicate reads it: the
@@ -57,13 +64,6 @@ export type CellViewer =
 	  }
 	| { readonly kind: 'unrestricted' };
 
-/**
- * A caller's viewer: every `CellViewer` but the unrestricted one. A gate reads
- * with this (`query_cell_for_viewer`), so a server-side read can't pose as a
- * caller.
- */
-export type CellCallerViewer = Exclude<CellViewer, { kind: 'unrestricted' }>;
-
 /** An anonymous caller — admitted by the public arm alone. */
 export const CELL_VIEWER_ANONYMOUS: Extract<CellViewer, { kind: 'anonymous' }> = {
 	kind: 'anonymous'
@@ -74,6 +74,33 @@ export const CELL_VIEWER_ANONYMOUS: Extract<CellViewer, { kind: 'anonymous' }> =
  * view check afterwards (the `cell_get` bundle) or acts for the server itself.
  */
 export const CELL_VIEWER_UNRESTRICTED: CellViewer = { kind: 'unrestricted' };
+
+/**
+ * The `CellViewer` the SQL cell rules bind for `auth`: the acting actor, the
+ * global `admin` grant, and the role grants a role-shaped cell grant is
+ * matched against — the context's, active-filtered at load
+ * (`query_role_grant_find_active_for_actor`), so expiry is not judged again; a
+ * mutation's pre-commit reconfirm (`confirm_role_grants_active`) refuses one
+ * revoked before its commit or expired before its transaction began.
+ *
+ * The admin bypass is the **global** `admin` grant
+ * (`has_scoped_role(auth, ROLE_ADMIN, null)`), never a scoped one. An
+ * account-grain context binds as anonymous: it acts as no actor and holds no
+ * role grants, so for cells it is admitted exactly as anonymous is. Never the
+ * unrestricted viewer.
+ *
+ * @param auth - request context, or `null` for unauthenticated callers
+ * @returns the viewer
+ */
+export const cell_viewer_from_auth = (auth: RequestContext | null): CellViewer => {
+	if (auth === null || auth.actor === null) return CELL_VIEWER_ANONYMOUS;
+	return {
+		kind: 'actor',
+		actor_id: auth.actor.id,
+		is_admin: has_scoped_role(auth, ROLE_ADMIN, null),
+		role_grants: auth.role_grants
+	};
+};
 
 /**
  * Where a query binds the `CellViewer` facts the fragments read
@@ -272,3 +299,29 @@ export const root_reviewer_sql = (
 	     ) THEN 'moderator'
 	   END)`;
 };
+
+/**
+ * The steward arm over the cell alias `c_alias`: the caller reviews the live
+ * governing root (`root_reviewer_sql`, with the moderator roles at
+ * `moderator_roles`) of a pending or rejected contribution. Never part of the
+ * level, since a steward may lack view: `query_cell_list` ORs it beside the
+ * view predicate and `query_cell_for_viewer_with_review` answers it beside the
+ * level, one text for both, so the list and the gates can't disagree on it.
+ * Needs the `caller_role_grants_cte` in scope.
+ *
+ * @param c_alias - the `cell` alias in the enclosing query
+ * @param params - where the query binds the caller
+ * @param moderator_roles - the placeholder of `RoleRegistry.moderator_roles` (`text[]`)
+ * @returns the SQL predicate (parenthesized)
+ */
+export const cell_steward_sql = (
+	c_alias: string,
+	params: CellViewerSqlParams,
+	moderator_roles: string
+): string =>
+	`(${params.actor_id}::uuid IS NOT NULL AND ${c_alias}.root_id IS NOT NULL AND ${cell_review_is_stewardable_sql(c_alias)}
+	       AND EXISTS (
+	         SELECT 1 FROM cell r
+	         WHERE r.id = ${c_alias}.root_id AND r.deleted_at IS NULL
+	           AND ${root_reviewer_sql('r', params, moderator_roles)} IS NOT NULL
+	       ))`;

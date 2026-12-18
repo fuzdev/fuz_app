@@ -217,7 +217,8 @@ export type RequestContextForAuth<TAuth extends Pick<RouteAuth, 'account' | 'act
  * lets the helper drop into public
  * (`{account: 'none', actor: 'none'}`) and account-grain
  * (`{account: 'required', actor: 'none'}`) handlers without a manual
- * narrow. See `cell_authorize` for the resource-side analog.
+ * narrow. The cell rules read both alike too: `cell_viewer_from_auth`
+ * (`db/cell_access_sql.ts`) binds each as anonymous.
  *
  * `has_scoped_role(ctx, ROLE_ADMIN, null)` is the admin check everywhere admin
  * confers authority (builtin roles are global-only, see `is_builtin_role`).

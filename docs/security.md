@@ -1843,7 +1843,7 @@ author makes it public: a pending one reaches its author, admins and the
 holders of an `editor` grant on it, a rejected one its author and admins alone.
 A reviewer of the governing root (its
 manager, or a moderator of it) reads it through a separate steward arm
-(`steward`, read beside the level by `query_cell_for_viewer`) at the review surfaces only — never clone, a create under it, the relation reads, or the
+(`steward`, read beside the level by `query_cell_for_viewer_with_review`) at the review surfaces only — never clone, a create under it, the relation reads, or the
 grant paths — so reviewing a contribution never lets the reviewer copy it
 out or build under it.
 
@@ -1988,7 +1988,7 @@ as they were. `cell_review` and `cell_proposal_review` judge again before they
 write (`reconfirm_review_authority`): the root's scope lock shared, first and
 holding no row, then the caller's account row `FOR SHARE`, then the caller's
 current authority (`query_actor_authority_context`) and the root read afresh
-and the reviewer judged again (`query_cell_for_viewer` on the root). A teardown takes the scope lock exclusive,
+and the reviewer judged again (`query_cell_for_viewer_with_review` on the root). A teardown takes the scope lock exclusive,
 and a delete, a purge or a revoke takes the account row, so one in flight is
 waited for and then read, and one still to come waits for the review to
 commit. Unlike the reconfirm, the re-read reads the database for a preset

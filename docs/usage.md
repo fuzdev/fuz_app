@@ -1547,9 +1547,10 @@ cell, highest first: `manage` (admin or owner, not delegable), `edit` (an
 cell; an `editor` grant on a system cell gives view), else `none`; beside it the steward rule (a
 reviewer of the governing root — its manager or a moderator — reading a
 pending or rejected contribution). A gate reads the cell and the level in one
-statement, `query_cell_for_viewer(deps, viewer, id, moderator_roles)`, with
-the viewer from `cell_viewer_from_auth`; the list queries filter by the same
-view predicate. Reads are IDOR-masking: a miss and an
+statement, `query_cell_for_viewer(deps, auth, id)` on the request context
+(`query_cell_for_viewer_with_review(deps, auth, id, moderator_roles)` adds the
+reviewer and steward answers); the list queries filter by the same view
+predicate, with a `CellViewer` from `cell_viewer_from_auth`. Reads are IDOR-masking: a miss and an
 unauthorized read both answer `cell_not_found`, and relation reads filter
 targets by visibility, so hidden children can't be enumerated through edges.
 `path` writes are admin-only and visibility writes need the manage tier — both

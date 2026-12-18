@@ -11,8 +11,8 @@
  * the `shared_with` semi-join has no steward arm. A moderator of the root —
  * one of the registry's `moderator_roles` among the viewer's role grants,
  * scoped to the root — is admitted alike, and the list agrees with the one
- * read (`query_cell_for_viewer`'s level and steward arm) cell for cell over the
- * same grants, whatever their scope. Neither filters revoked or expired grants:
+ * read (`query_cell_for_viewer_with_review`'s level and steward arm) cell for
+ * cell over the same grants, whatever their scope. Neither filters revoked or expired grants:
  * the request loader does, which the action tests cover, and a context grant
  * carrying an ended stamp matches in both. Twin of the Rust `fuz_cell/tests/cell_review_reads.rs`.
  *
@@ -24,7 +24,7 @@ import { assert, test } from 'vitest';
 import {
 	query_cell_create,
 	query_cell_delete,
-	query_cell_for_viewer,
+	query_cell_for_viewer_with_review,
 	query_cell_get,
 	query_cell_list,
 	type CellListParams
@@ -33,10 +33,10 @@ import { query_cell_grant_create } from '#lib/db/cell_grant_queries.ts';
 import {
 	CELL_VIEWER_ANONYMOUS,
 	CELL_VIEWER_UNRESTRICTED,
+	cell_viewer_from_auth,
 	type CellViewer
 } from '#lib/db/cell_access_sql.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
-import { cell_viewer_from_auth } from '#lib/auth/cell_authorize.ts';
 import { create_role_registry } from '#lib/auth/role_schema.ts';
 import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
 import { create_cell_scope_kind } from '#lib/auth/grant_scope.ts';
@@ -390,12 +390,7 @@ describe_db('query_cell_list review_state gating', (get_db) => {
 			});
 			const admitted = new Set<Uuid>();
 			for (const id of cells) {
-				const read = await query_cell_for_viewer(
-					deps,
-					cell_viewer_from_auth(auth),
-					id,
-					roles.moderator_roles
-				);
+				const read = await query_cell_for_viewer_with_review(deps, auth, id, roles.moderator_roles);
 				if (read && (read.access !== 'none' || read.steward)) admitted.add(id);
 			}
 			assert.deepStrictEqual(listed, admitted, `${label}: the list agrees with the one read`);

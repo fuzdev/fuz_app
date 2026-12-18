@@ -23,7 +23,7 @@
  * (`ON DELETE SET NULL`): NULL = system origin (well-known cells,
  * daemon/agent cells), and the owner the edit and manage predicates read.
  * The non-admin authz path treats NULL `created_by` as admin-only via an
- * explicit equality check (`auth/cell_authorize.ts`). `updated_by` and
+ * explicit equality check (`db/cell_access_sql.ts`). `updated_by` and
  * `cell_grant.granted_by` are provenance stamps with no FK, as `fuz_auth`'s
  * are (`drop_provenance_stamp_foreign_keys`): nothing authorizes on them, so
  * they keep the id they were written with after a purge, and neither a

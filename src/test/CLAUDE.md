@@ -544,8 +544,10 @@ a role paired with another grant's scope) departs from the model there.
   two scopes and two roots), the labels, the comparisons and the failure
   report (the smallest few cases, with form and direction).
 - `db/cell_access_sql.pairs.db.test.ts` — the SQL forms: `cell_access_sql`,
-  `root_reviewer_sql`, `query_cell_for_viewer` (its level, its reviewer of a
-  root, and its steward arm), each `query_cell_list` shape and its steward arm,
+  `root_reviewer_sql`, `query_cell_for_viewer` (its level) and
+  `query_cell_for_viewer_with_review` (its reviewer of a root, and its steward
+  arm), the one read on a request context built back from each case's viewer
+  (`cell_viewer_context.ts`, which asserts it binds the same viewer), each `query_cell_list` shape and its steward arm,
   `query_cell_load_many_within`, a relation list standing for the rest (each
   embeds the same `can_view_cell_sql`), grants-for-caller and the proposal
   list. Each cell or root shape runs on fresh forks of one pglet-wasm base
@@ -571,7 +573,7 @@ without the global `admin` grant, whose bypass binds apart from the role
 grants). The read back catches a fixture built wrong, and the floor a readout
 that answers alike everywhere.
 
-Two checks there read across forms: `query_cell_for_viewer`'s reviewer of a
+Two checks there read across forms: `query_cell_for_viewer_with_review`'s reviewer of a
 root is `'manager'` exactly when its level on the root is `manage`, and
 `query_cell_grants_for_caller_in_cells` returns a lone grant on another
 actor's private, admitted or unreviewed cell exactly when `query_cell_list`
@@ -596,7 +598,8 @@ by plain tests whose expectations are written out from `docs/security.md`
   `names_caller` only the grants-for-caller check reads, `edit` only
   `cell_access_sql`.
 - `db/cell_queries.for_viewer.db.test.ts` (the one read: a missing, deleted
-  and hidden id; the level by review marker and caller; an `editor` grant on
+  and hidden id; an unauthenticated and an account-grain caller read as
+  anonymous; the level by review marker and caller; an `editor` grant on
   a system cell gives view, never edit; a scoped `admin` row is no admin and
   reviews no root; a root's reviewers and the steward arm),
   `db/cell_access_sql.db.test.ts` (no

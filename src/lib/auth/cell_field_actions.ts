@@ -64,7 +64,7 @@ import {
 	type FieldJson,
 	ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET
 } from './cell_field_action_specs.ts';
-import { cell_viewer_from_auth } from './cell_authorize.ts';
+import { cell_viewer_from_auth } from '../db/cell_access_sql.ts';
 import {
 	emit_cell_audit,
 	require_editable_cell,

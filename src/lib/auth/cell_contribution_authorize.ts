@@ -28,7 +28,6 @@ import {
 import type { CellReviewDecisionRow } from '../db/cell_review_decision_queries.ts';
 import { has_scoped_role, type RequestActorContext } from './request_context.ts';
 import { ROLE_ADMIN } from './role_schema.ts';
-import { cell_viewer_from_auth } from './cell_authorize.ts';
 import type { CellPolicy } from './cell_action_specs.ts';
 import type { CellData } from './cell_data_schema.ts';
 
@@ -214,10 +213,7 @@ export const cell_edit_needs_review = async (
 	if (has_scoped_role(auth, ROLE_ADMIN, null)) return false;
 	if (authorize_contribution === undefined) return false;
 	// a reviewed cell is a contribution, so it has a root; none is a missing one
-	const read =
-		cell.root_id === null
-			? null
-			: await query_cell_for_viewer(ctx, cell_viewer_from_auth(auth), cell.root_id, null);
+	const read = cell.root_id === null ? null : await query_cell_for_viewer(ctx, auth, cell.root_id);
 	if (!read) return true;
 	const root = read.cell;
 	if (read.access === 'manage') return false;

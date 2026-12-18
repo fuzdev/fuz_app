@@ -72,7 +72,6 @@ import {
 } from './cell_grant_action_specs.ts';
 import { emit_cell_audit, require_manageable_cell } from './cell_action_helpers.ts';
 import { query_account_lock_live_parties } from './account_queries.ts';
-import { cell_viewer_from_auth } from './cell_authorize.ts';
 import { query_cell_for_viewer, type CellRow } from '../db/cell_queries.ts';
 import { cell_review_admits_audience } from '../db/cell_review.ts';
 import {
@@ -378,8 +377,7 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 		if (!grant) {
 			throw jsonrpc_errors.not_found('cell grant', { reason: ERROR_CELL_GRANT_NOT_FOUND });
 		}
-		const viewer = cell_viewer_from_auth(auth);
-		const read = await query_cell_for_viewer(ctx, viewer, grant.cell_id, null);
+		const read = await query_cell_for_viewer(ctx, auth, grant.cell_id);
 		if (!read) {
 			// Grant exists but its cell is gone (soft-deleted out from under
 			// it). Treat as a grant miss for the IDOR mask.
@@ -421,7 +419,7 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 		// delete. Always true for a manager's revoke; a self-revoker or a
 		// steward may have admitted through nothing else, so the recompute is
 		// uniform shape — the view rule decides, never the steward arm.
-		const after = await query_cell_for_viewer(ctx, viewer, cell.id, null);
+		const after = await query_cell_for_viewer(ctx, auth, cell.id);
 		const still_admitted = after !== null && after.access !== 'none';
 		const audit_metadata: CellGrantRevokeAuditMetadata = {
 			cell_id: deleted.cell_id,

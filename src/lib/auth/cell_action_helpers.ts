@@ -26,7 +26,6 @@ import type { AuditLogInput } from './audit_log_schema.ts';
 import type { AuditEmitter } from './audit_emitter.ts';
 import { ERROR_CELL_KIND_IN_DATA, ERROR_CELL_NOT_FOUND } from './cell_action_specs.ts';
 import type { CellData } from './cell_data_schema.ts';
-import { cell_viewer_from_auth } from './cell_authorize.ts';
 import type { RequestActorContext, RequestContext } from './request_context.ts';
 
 /**
@@ -100,7 +99,7 @@ const require_cell_access = async (
 	cell_id: Uuid,
 	admits: (access: CellAccess) => boolean
 ): Promise<{ cell: CellRow; access: CellAccess }> => {
-	const read = await query_cell_for_viewer(deps, cell_viewer_from_auth(auth), cell_id, null);
+	const read = await query_cell_for_viewer(deps, auth, cell_id);
 	if (!read || !admits(read.access)) throw cell_not_found_error();
 	return { cell: read.cell, access: read.access };
 };

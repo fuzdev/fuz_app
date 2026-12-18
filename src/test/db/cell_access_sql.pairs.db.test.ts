@@ -16,11 +16,11 @@
  *   without the global `admin` grant, grants-for-caller returns the cell's lone
  *   grant exactly when `query_cell_list` lists the cell.
  * - The reviewer domain, over every caller with at most two held role grants:
- *   `root_reviewer_sql` on each root shape, `query_cell_for_viewer` on the root
- *   (its reviewer, a deleted root read by no one, and across its two answers:
+ *   `root_reviewer_sql` on each root shape, `query_cell_for_viewer_with_review`
+ *   on the root (its reviewer, a deleted root read by no one, and across its two answers:
  *   the root's manager exactly when its level is manage, since a root's
  *   manager is "a global admin or its owner", `docs/security.md` §
- *   Authorization), `query_cell_list` and `query_cell_for_viewer` over
+ *   Authorization), `query_cell_list` and `query_cell_for_viewer_with_review` over
  *   contributions under a real root (the steward arm beside the view
  *   predicate, one text in both), and `query_cell_proposal_list`.
  *
@@ -41,7 +41,10 @@
  * whose two singles differ in the form's own answers (`assert_pair_witnessed`;
  * for held pairs, one without the global `admin` grant, which binds as a flag
  * apart from the role grants). The read back catches a seed built wrong, and
- * the floor a readout that answers alike everywhere.
+ * the floor a readout that answers alike everywhere. The one read takes a
+ * request context, built back from the case's viewer
+ * (`../cell_viewer_context.ts`), which asserts the context binds that same
+ * viewer.
  *
  * @module
  */
@@ -50,7 +53,6 @@ import { describe, test, assert, beforeAll } from 'vitest';
 
 import { AUTH_MIGRATION_NS } from '#lib/auth/migrations.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
-import { cell_viewer_from_auth } from '#lib/auth/cell_authorize.ts';
 import type { RequestContext } from '#lib/auth/request_context.ts';
 import { CELL_MIGRATION_NS } from '#lib/db/cell_ddl.ts';
 import { FACT_MIGRATION_NS } from '#lib/db/fact_ddl.ts';
@@ -58,6 +60,7 @@ import type { Db } from '#lib/db/db.ts';
 import { run_migrations } from '#lib/db/migrate.ts';
 import {
 	query_cell_for_viewer,
+	query_cell_for_viewer_with_review,
 	query_cell_list,
 	query_cell_load_many_within
 } from '#lib/db/cell_queries.ts';
@@ -67,9 +70,9 @@ import { query_cell_proposal_list } from '#lib/db/cell_proposal_queries.ts';
 import {
 	caller_role_grants_cte,
 	cell_access_sql,
+	cell_viewer_from_auth,
 	cell_viewer_params,
 	root_reviewer_sql,
-	type CellCallerViewer,
 	type CellViewer
 } from '#lib/db/cell_access_sql.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
@@ -130,6 +133,7 @@ import {
 	type ModelAccess,
 	type ModelRootSym
 } from '../cell_model.ts';
+import { cell_viewer_context } from '../cell_viewer_context.ts';
 
 const CALLER_USERNAME = 'pair_caller';
 const OTHER_USERNAME = 'pair_other';
@@ -675,19 +679,13 @@ const ACCESS_LEVEL_FORM = bind_access_form<ModelAccess>({
 	label: String
 });
 
-/** A case's viewer as the one read takes it: never the unrestricted one. */
-const gate_viewer = (viewer: CellViewer): CellCallerViewer => {
-	assert.notStrictEqual(viewer.kind, 'unrestricted', 'a case bound the unrestricted viewer');
-	return viewer as CellCallerViewer;
-};
-
 /** `query_cell_for_viewer`'s level, one read a seeded cell: what every gate decides on. */
 const ONE_READ_FORM = bind_access_form<ModelAccess>({
 	name: 'query_cell_for_viewer',
 	run: async (db, viewer, seed) => {
 		const by_cell: Map<string, ModelAccess> = new Map();
 		for (const id of seed.cell_ids) {
-			const read = await query_cell_for_viewer({ db }, gate_viewer(viewer), id, null);
+			const read = await query_cell_for_viewer({ db }, cell_viewer_context(viewer), id);
 			assert.ok(read, 'the one read missed a cell');
 			by_cell.set(id, read.access);
 		}
@@ -1046,11 +1044,11 @@ const REVIEW_FORMS: ReadonlyArray<ReviewFormRun> = [
 		// the root read as a gate reads it; the read's reviewer is its manager
 		// exactly when its level is manage, since a root's manager is "a global
 		// admin or its owner" (`docs/security.md` § Authorization)
-		name: 'query_cell_for_viewer reviewer',
+		name: 'query_cell_for_viewer_with_review reviewer',
 		run: async (db, viewer, seed) => {
-			const read = await query_cell_for_viewer(
+			const read = await query_cell_for_viewer_with_review(
 				{ db },
-				gate_viewer(viewer),
+				cell_viewer_context(viewer),
 				seed.root_id,
 				MODERATOR_ROLES
 			);
@@ -1068,12 +1066,17 @@ const REVIEW_FORMS: ReadonlyArray<ReviewFormRun> = [
 		label: (a) => a
 	}),
 	bind_review_form<ReadonlySet<string>>({
-		name: 'query_cell_for_viewer steward',
+		name: 'query_cell_for_viewer_with_review steward',
 		// each contribution read as `cell_get` reads it: its view, or the steward arm
 		run: async (db, viewer, seed) => {
 			const seen: Set<string> = new Set();
 			for (const id of seed.contribution_ids) {
-				const read = await query_cell_for_viewer({ db }, gate_viewer(viewer), id, MODERATOR_ROLES);
+				const read = await query_cell_for_viewer_with_review(
+					{ db },
+					cell_viewer_context(viewer),
+					id,
+					MODERATOR_ROLES
+				);
 				const contribution = seed.contribution_by_id.get(id);
 				assert.ok(read && contribution, `the one read missed a contribution: ${id}`);
 				if (read.access !== 'none' || read.steward) {
@@ -1253,12 +1256,12 @@ describe('the SQL cell forms against the model', () => {
 		form_named(REVIEW_FORMS, 'root_reviewer_sql').check();
 	});
 
-	test('query_cell_for_viewer, the reviewer of a root', () => {
-		form_named(REVIEW_FORMS, 'query_cell_for_viewer reviewer').check();
+	test('query_cell_for_viewer_with_review, the reviewer of a root', () => {
+		form_named(REVIEW_FORMS, 'query_cell_for_viewer_with_review reviewer').check();
 	});
 
-	test('query_cell_for_viewer, the steward arm', () => {
-		form_named(REVIEW_FORMS, 'query_cell_for_viewer steward').check();
+	test('query_cell_for_viewer_with_review, the steward arm', () => {
+		form_named(REVIEW_FORMS, 'query_cell_for_viewer_with_review steward').check();
 	});
 
 	test('query_cell_list, the steward arm', () => {

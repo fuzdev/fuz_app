@@ -49,8 +49,7 @@ import {
 } from '../db/cell_item_queries.ts';
 import type { RequestActorContext } from './request_context.ts';
 import { query_actor_authority_context } from './role_grant_offer_queries.ts';
-import { cell_viewer_from_auth } from './cell_authorize.ts';
-import type { CellAccess } from '../db/cell_access_sql.ts';
+import { cell_viewer_from_auth, type CellAccess } from '../db/cell_access_sql.ts';
 import {
 	cell_not_found_error,
 	reject_kind_in_data,
@@ -125,7 +124,7 @@ export const prepare_cell_content_write = async (
 ): Promise<CellContentWritePlan> => {
 	const cell = await query_cell_lock_for_write(ctx, cell_id);
 	if (!cell) throw cell_not_found_error();
-	const read = await query_cell_for_viewer(ctx, cell_viewer_from_auth(auth), cell.id, null);
+	const read = await query_cell_for_viewer(ctx, auth, cell.id);
 	if (!read || !access_edits(read.access)) throw cell_not_found_error();
 	const staged = await cell_edit_needs_review(
 		ctx,
@@ -282,8 +281,7 @@ export const require_cell_proposal_author_edits = async (
 	cell: CellRow
 ): Promise<RequestActorContext> => {
 	const author = await query_actor_authority_context(ctx, proposal.created_by);
-	const read =
-		author && (await query_cell_for_viewer(ctx, cell_viewer_from_auth(author), cell.id, null));
+	const read = author && (await query_cell_for_viewer(ctx, author, cell.id));
 	if (!author || !read || !access_edits(read.access)) {
 		throw jsonrpc_errors.conflict("the proposal's author can no longer edit the cell", {
 			reason: ERROR_CELL_PROPOSAL_AUTHOR_FORBIDDEN
