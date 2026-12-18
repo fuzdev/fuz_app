@@ -84,6 +84,13 @@
  *   other's moderator grants at once, both writes made before either
  *   reconfirm: the reconfirms meet in opposite orders, Postgres ends one
  *   (`40P01`), answered 503, and the other commits.
+ * - **A content write across a revoke of the grant that admits it** — an
+ *   editor's `cell_update` waits at the cell's row, held as another content
+ *   write holds it, while the owner's `cell_grant_revoke` commits: the write
+ *   reads its level in a statement after the lock, which sees the revoke, and
+ *   is refused 404 `cell_not_found` with nothing written. A level read as a
+ *   column of the locking `SELECT` keeps that statement's first snapshot and
+ *   would admit the write.
  *
  * - **A review across a change to its reviewer's authority** — a `cell_review`
  *   and a `cell_proposal_review`, by the root's owner and by a moderator,
@@ -137,6 +144,7 @@ import { DEFAULT_MAX_SESSIONS, DEFAULT_MAX_TOKENS } from '#lib/auth/account_rout
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { ACCOUNT_PURGE_ADVISORY_LOCK_KEY } from '#lib/auth/account_queries.ts';
 import { ERROR_CANNOT_DELETE_LAST_ADMIN } from '#lib/auth/admin_action_specs.ts';
+import { ERROR_CELL_NOT_FOUND } from '#lib/auth/cell_action_specs.ts';
 import {
 	ERROR_CANNOT_REVOKE_LAST_ADMIN,
 	ERROR_ROLE_GRANT_OFFER_TERMINAL
@@ -1838,6 +1846,63 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 			assert.ok(answer.ok, JSON.stringify(answer));
 			return (answer.result as { cell: { id: string; review_state: string | null } }).cell;
 		};
+
+		// -- a content write across a revoke of the grant that admits it -------
+
+		test("an editor's write waiting on the cell's row across a revoke of its grant is refused, nothing written", async () => {
+			const f = await setup_test();
+			const owner = await f.create_account({ username: 'pin_edit_owner' });
+			const editor = await f.create_account({ username: 'pin_edit_editor' });
+			const owner_headers = owner.create_session_headers();
+			const cell = cell_of(
+				await rpc(f, 'cell_create', { kind: 'note', data: { label: 'v0' } }, owner_headers)
+			);
+			const granted = await rpc(
+				f,
+				'cell_grant_create',
+				{
+					cell_id: cell.id,
+					level: 'editor',
+					principal: { kind: 'actor', actor_id: editor.actor.id }
+				},
+				owner_headers
+			);
+			assert.ok(granted.ok, JSON.stringify(granted));
+			const grant_id = (granted.result as { grant: { id: string } }).grant.id;
+			const before = await read<{ revision: number }>(`SELECT revision FROM cell WHERE id = $1`, [
+				cell.id
+			]);
+
+			// the row held, as another content write holds it; the editor's write
+			// passes its edit gate and waits at the lock, and the owner's revoke
+			// commits during the wait, so the level read after the lock is the
+			// first to see it gone
+			const answer = await against_held(
+				async (tx) => {
+					await tx.query(`SELECT id FROM cell WHERE id = $1 FOR NO KEY UPDATE`, [cell.id]);
+				},
+				() =>
+					rpc(
+						f,
+						'cell_update',
+						{ cell_id: cell.id, data: { label: 'v1' } },
+						editor.create_session_headers()
+					),
+				async () => {
+					const revoked = await rpc(f, 'cell_grant_revoke', { grant_id }, owner_headers);
+					assert.ok(revoked.ok, `the revoke: ${JSON.stringify(revoked)}`);
+				}
+			);
+			assert.ok(!answer.ok, `the write waited and met the revoke: ${JSON.stringify(answer)}`);
+			assert.strictEqual(answer.status, 404, JSON.stringify(answer));
+			assert.strictEqual(error_reason(answer), ERROR_CELL_NOT_FOUND);
+			const after = await read<{ data: { label?: string }; revision: number }>(
+				`SELECT data, revision FROM cell WHERE id = $1`,
+				[cell.id]
+			);
+			assert.strictEqual(after.data.label, 'v0', 'nothing written');
+			assert.strictEqual(after.revision, before.revision, 'the revision unmoved');
+		});
 		/**
 		 * A gated root, a participant author, and a post under it, pending: a
 		 * `space` the admin made with `moderator` holding the moderator grant at

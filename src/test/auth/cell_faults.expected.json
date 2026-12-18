@@ -51,10 +51,10 @@
 			"auth/cell_relation_visibility.db.test.ts": 8,
 			"auth/cell_relation_visibility.filter.db.test.ts": 4,
 			"auth/cell_relations_parity.db.test.ts": 24,
-			"auth/cell_rules_parity.db.test.ts": 31
+			"auth/cell_rules_parity.db.test.ts": 36
 		},
 		"cross": {
-			"cross_backend/spine_suites.cross.test.ts": 181
+			"cross_backend/spine_suites.cross.test.ts": 182
 		}
 	},
 	"faults": {
@@ -2660,6 +2660,7 @@
 		},
 		"sql_for_viewer_steward_null_admits": {
 			"in_process": [
+				"auth/cell_rules_parity.db.test.ts > no contribution authorizer cell rules (parity) a root's owner reads another's private contribution under it, unreviewed or admitted, as a missing cell",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the steward arm",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a root and its reviewers the steward arm: a reviewer of the live root, on a pending or rejected contribution",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) a root and its reviewers the steward arm: a reviewer of the live root, on a pending or rejected contribution",

@@ -212,6 +212,13 @@ export interface CellRulesCrossTestOptions extends RpcPathCapabilityGatedCrossSu
  *   refused 404 `cell_grant_not_found` and both still read the cell; the
  *   editor's revoke of its own answers `still_admitted: false` and it reads
  *   the cell no more, while on a public cell a self-revoke answers `true`.
+ * - **a root's owner doesn't steward a contribution no review holds** — a
+ *   private contribution under a public root, by another account, answers
+ *   the root's owner 404 `cell_not_found` until a grant admits it: without a
+ *   contribution authorizer it is unreviewed (`review_state` null, where the
+ *   steward arm's SQL is NULL rather than false), with an authorizer that
+ *   admits it at once (the test authorizer, under the root's policy) it is
+ *   admitted.
  * - **a steward stays where stewards read** (with `cell_gated_create`) — a
  *   moderator of a `space` root, on a pending private post under it that it
  *   can't otherwise view, is answered as a nil id (status, body, headers but
@@ -790,6 +797,55 @@ export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptio
 				const open_grant = await grant_to(open.id, viewer, 'viewer');
 				const kept = expect_output(await revoke(open_grant, viewer_h), CellGrantRevokeOutput);
 				assert.strictEqual(kept.still_admitted, true, 'a public cell still admits the revoker');
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_relations']),
+			"a root's owner reads another's private contribution under it, unreviewed or admitted, as a missing cell",
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'rules_unreviewed_owner' });
+				const author = await fixture.create_account({ username: 'rules_unreviewed_author' });
+				const owner_h = owner.create_session_headers();
+				const author_h = author.create_session_headers();
+
+				// without a contribution authorizer a contribution is never
+				// reviewed (`review_state` null), and a root takes no policy; with
+				// the test authorizer the root's policy admits it at once
+				const gated = capabilities.cell_gated_create;
+				const root = await create(fixture, owner_h, {
+					kind: 'note',
+					visibility: 'public',
+					...(gated && { policy: { note: { review_required: false } } })
+				});
+				const contribution = await create(fixture, author_h, {
+					kind: 'note',
+					parent_id: root.id
+				});
+				assert.strictEqual(contribution.root_id, root.id, 'the contribution is under the root');
+				assert.strictEqual(contribution.visibility, 'private', 'the contribution is private');
+				// null where no authorizer is mounted, admitted where one admits at
+				// once (a consumer's, or the test authorizer under this root's
+				// policy): never pending or rejected, the states the steward arm reads
+				assert.include<string | null>(
+					gated ? ['admitted'] : [null, 'admitted'],
+					contribution.review_state,
+					'no review the steward arm reads'
+				);
+
+				// the root's owner reviews under it, but the steward arm reads only a
+				// pending or rejected contribution, and nothing else admits it
+				const hidden = await call(fixture, 'cell_get', { id: contribution.id }, owner_h);
+				assert.strictEqual(hidden.status, 404, `the root's owner: ${JSON.stringify(hidden)}`);
+				assert.strictEqual(error_reason(hidden), ERROR_CELL_NOT_FOUND, "the root's owner");
+
+				// the control: a grant admits the owner, so the cell is there to read
+				await grant_actor(fixture, author_h, contribution.id, owner.actor.id, 'viewer');
+				expect_output(
+					await call(fixture, 'cell_get', { id: contribution.id }, owner_h),
+					CellGetOutput
+				);
 			}
 		);
 

@@ -519,7 +519,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: CQ,
 		find: '\t\t: { cell, access, reviewer, steward: steward === true };',
 		replace: '\t\t: { cell, access, reviewer, steward: steward !== false };',
-		killed_by: [FOR_VIEWER]
+		killed_by: [FOR_VIEWER, RULES_PARITY]
 	}),
 	// --- sql: the review rules
 	single({
