@@ -46,7 +46,7 @@ import '../assert_dev_env.ts';
  * - **clone** — shallow copies item / field *edges* (shared `child_id` /
  *   `target_id`); deep clones each viewable child into a fresh cell at the
  *   same position. Both null `path` and stamp the caller as owner.
- * - **`shared_with: 'me'`** — the grant-driven `cell_list` branch: a grantee
+ * - **`shared_with: 'me'`** — the grant-footprint `cell_list` filter: a grantee
  *   lists exactly the cells that admit them via `cell_grant`, their own cells
  *   excluded, with the `cell_grants` enrichment keyed by cell id. Plus the two
  *   guards — null-auth is `cell_list_shared_with_requires_auth`, and any value
@@ -420,7 +420,7 @@ export const describe_cell_relations_cross_tests = (
 				await create_cell(t, rpc_path, viewer_h, { kind: 'note', data: {} });
 				// The grant-admit control: owner-owned but NOT granted to the viewer.
 				// Without it the semi-join is untested — the shared-with SQL's two
-				// conjuncts (created_by IS DISTINCT FROM caller AND id IN grant-set)
+				// conjuncts (created_by IS DISTINCT FROM caller AND a grant admits)
 				// would select the same set, so dropping the grant clause changes
 				// nothing. This ungranted cell is exactly what dropping it would leak.
 				await create_cell(t, rpc_path, owner_h, { kind: 'note', data: {} });
@@ -477,7 +477,7 @@ export const describe_cell_relations_cross_tests = (
 				const fixture = await setup_test();
 				// TS rejects at the schema (`literal('me')`), Rust in the handler
 				// guard — both must land on -32602, so a caller can't widen the
-				// grant-driven branch to another actor on either spine.
+				// grant footprint to another actor on either spine.
 				const bad = await cross_rpc_call(
 					fixture.fresh_transport(),
 					rpc_path,

@@ -27,18 +27,12 @@ import type { Uuid } from '../primitive_schemas.ts';
 import { is_fact_hash, type FactHash } from '@fuzdev/fuz_util/hash_schemas.ts';
 import { assert_row } from './assert_row.ts';
 import { iso8601_timestamp_expr, qualify_columns } from './sql_columns.ts';
-import {
-	CELL_REVIEW_ADMITTED,
-	CELL_REVIEW_PENDING,
-	CELL_REVIEW_REJECTED,
-	cell_review_admits_audience_sql,
-	cell_review_admits_editor_sql
-} from './cell_review.ts';
+import { CELL_REVIEW_ADMITTED, CELL_REVIEW_PENDING, CELL_REVIEW_REJECTED } from './cell_review.ts';
 import {
 	can_view_cell_sql,
 	caller_role_grants_cte,
 	cell_access_sql,
-	cell_grant_admits_caller_sql,
+	cell_shared_with_caller_sql,
 	cell_steward_sql,
 	cell_viewer_from_auth,
 	root_reviewer_sql,
@@ -249,50 +243,48 @@ export const query_cell_get = async (
 const FOR_VIEWER_PARAMS: CellViewerSqlParams = { is_admin: '$2', actor_id: '$3' };
 
 /**
- * The one read's statement: a live cell by id with the caller's level, and
- * with `review` the reviewer and steward answers too, the moderator roles at
- * `$6`. One text for both reads, so the level can't differ between them.
+ * The one read's role-grants CTE and select list through the caller's level
+ * (`access`). Both statements open with it, so the level can't differ
+ * between them.
  */
-const cell_for_viewer_sql = (review: boolean): string =>
-	`WITH ${caller_role_grants_cte('$4', '$5')}
+const CELL_FOR_VIEWER_HEAD = `WITH ${caller_role_grants_cte('$4', '$5')}
 		 SELECT ${cell_row_projection('c')},
-		   ${cell_access_sql('c', FOR_VIEWER_PARAMS)} AS access${
-					review
-						? `,
-		   ${root_reviewer_sql('c', FOR_VIEWER_PARAMS, '$6')} AS reviewer,
-		   ${cell_steward_sql('c', FOR_VIEWER_PARAMS, '$6')} AS steward`
-						: ''
-				}
+		   ${cell_access_sql('c', FOR_VIEWER_PARAMS)} AS access`;
+
+/** The one read's source and filter, shared by both statements. */
+const CELL_FOR_VIEWER_TAIL = `
 		 FROM cell c
 		 WHERE c.id = $1 AND c.deleted_at IS NULL`;
 
-const CELL_FOR_VIEWER_SQL = cell_for_viewer_sql(false);
-const CELL_FOR_VIEWER_WITH_REVIEW_SQL = cell_for_viewer_sql(true);
+/** `query_cell_for_viewer`'s statement: the row and the caller's level. */
+const CELL_FOR_VIEWER_SQL = CELL_FOR_VIEWER_HEAD + CELL_FOR_VIEWER_TAIL;
 
 /**
- * Runs the one read for `auth`, the review columns only when
- * `moderator_roles` is given: a read for the level alone computes no reviewer
- * and no steward.
+ * `query_cell_for_viewer_with_review`'s statement: `CELL_FOR_VIEWER_SQL` adding
+ * the reviewer and steward answers, the moderator roles at `$6`.
  */
-const read_cell_for_viewer = (
-	deps: QueryDeps,
-	auth: RequestContext | null,
-	id: Uuid,
-	moderator_roles: ReadonlyArray<string> | null
-): Promise<
-	| (CellRow & {
-			access: CellAccess;
-			// the steward arm is NULL where a marker it compares is NULL (an unreviewed cell)
-			reviewer?: RootReviewer | null;
-			steward?: boolean | null;
-	  })
-	| undefined
-> => {
-	const params = [id, ...cell_viewer_params(cell_viewer_from_auth(auth))];
-	return moderator_roles === null
-		? deps.db.query_one(CELL_FOR_VIEWER_SQL, params)
-		: deps.db.query_one(CELL_FOR_VIEWER_WITH_REVIEW_SQL, [...params, moderator_roles]);
+const CELL_FOR_VIEWER_WITH_REVIEW_SQL = `${CELL_FOR_VIEWER_HEAD},
+		   ${root_reviewer_sql('c', FOR_VIEWER_PARAMS, '$6')} AS reviewer,
+		   ${cell_steward_sql('c', FOR_VIEWER_PARAMS, '$6')} AS steward${CELL_FOR_VIEWER_TAIL}`;
+
+/** The row `CELL_FOR_VIEWER_SQL` answers. */
+type CellForViewerRow = CellRow & { access: CellAccess };
+
+/** The row `CELL_FOR_VIEWER_WITH_REVIEW_SQL` answers. */
+type CellForViewerWithReviewRow = CellForViewerRow & {
+	reviewer: RootReviewer | null;
+	// the steward arm is NULL where a marker it compares is NULL (an unreviewed cell)
+	steward: boolean | null;
 };
+
+/** The one read's bind values for `auth` and the cell `id`, `$1` through `$5`. */
+const cell_for_viewer_params = (
+	auth: RequestContext | null,
+	id: Uuid
+): [Uuid, ...ReturnType<typeof cell_viewer_params>] => [
+	id,
+	...cell_viewer_params(cell_viewer_from_auth(auth))
+];
 
 /**
  * Fetch a live cell by id with the caller's `CellAccess` on it
@@ -323,7 +315,8 @@ export const query_cell_for_viewer = async (
 	auth: RequestContext | null,
 	id: Uuid
 ): Promise<{ cell: CellRow; access: CellAccess } | null> => {
-	const row = await read_cell_for_viewer(deps, auth, id, null);
+	const params = cell_for_viewer_params(auth, id);
+	const row = await deps.db.query_one<CellForViewerRow>(CELL_FOR_VIEWER_SQL, params);
 	if (!row) return null;
 	const { access, ...cell } = row;
 	return { cell, access };
@@ -360,10 +353,14 @@ export const query_cell_for_viewer_with_review = async (
 	reviewer: RootReviewer | null;
 	steward: boolean;
 } | null> => {
-	const row = await read_cell_for_viewer(deps, auth, id, moderator_roles);
+	const params = [...cell_for_viewer_params(auth, id), moderator_roles];
+	const row = await deps.db.query_one<CellForViewerWithReviewRow>(
+		CELL_FOR_VIEWER_WITH_REVIEW_SQL,
+		params
+	);
 	if (!row) return null;
 	const { access, reviewer, steward, ...cell } = row;
-	return { cell, access, reviewer: reviewer ?? null, steward: steward === true };
+	return { cell, access, reviewer, steward: steward === true };
 };
 
 /**
@@ -874,21 +871,13 @@ export const query_cell_list_by_kind = async (
  * grants.
  *
  * `shared_with_caller_only: true` (`shared_with: 'me'` at the wire layer)
- * takes a **different SQL shape**: instead of layering an extra
- * conjunction on the cell-driven scan, it semi-joins through
- * `cell_grant`, letting the planner drive from the (typically tiny)
- * admitted-grant set via `idx_cell_grant_actor` /
- * `idx_cell_grant_role_scope` rather than scanning every cell row. For a
- * sharee with N grants over a table of M cells, the cost drops from
- * O(M) to O(N + matched-cells). Owner-is-implicit (a cell's owner never
- * appears as a grant principal) means the grants branch is itself
- * owner-excluding, but the explicit `created_by IS DISTINCT FROM caller`
- * guards against any future deviation. The shared_with branch does NOT
- * bypass for admin: an admin asking "what's shared with me" wants their
- * own grant footprint, not every cell. A grant admits there as in
- * `can_view_cell_sql` — any level while the cell's review_state admits an audience,
- * an `editor` grant on a pending contribution too — and the steward arm
- * doesn't apply: a grant footprint is not a review queue.
+ * swaps the visibility predicate for `cell_shared_with_caller_sql`: cells
+ * another actor owns that a grant admits the caller to, a grant admitting as
+ * in `can_view_cell_sql` — any level while the cell's review_state admits an
+ * audience, an `editor` grant on a pending contribution too. It does NOT
+ * bypass for admin: an admin asking "what's shared with me" wants their own
+ * grant footprint, not every cell. The steward arm doesn't apply either: a
+ * grant footprint is not a review queue. Both shapes scan `cell`.
  *
  * Soft-deleted rows are excluded by default; opt-in via `include_deleted`.
  *
@@ -916,12 +905,10 @@ export const query_cell_list = async (
 	// `$6`–`$9` (`cell_viewer_params`, whose role-grant arrays are unzipped
 	// from pairs, so `unnest` never null-pads one into an any-scope grant):
 	//
-	// - `shared_with_caller_only: false` — cell-driven scan with the
-	//   visibility predicate (admin / public / owner / grant-admits).
-	// - `shared_with_caller_only: true` — grant-driven semi-join: the
-	//   planner walks `cell_grant` first via partial indexes
-	//   (`idx_cell_grant_actor`, `idx_cell_grant_role_scope`) and probes
-	//   `cell` by id, instead of scanning every row in `cell`.
+	// - `shared_with_caller_only: false` — the visibility predicate
+	//   (admin / public / owner / grant-admits) and the steward arm.
+	// - `shared_with_caller_only: true` — the caller's grant footprint
+	//   (`cell_shared_with_caller_sql`).
 	const sql = shared_with_caller_only
 		? build_shared_with_sql(order_column, order_direction)
 		: build_general_sql(order_column, order_direction);
@@ -976,17 +963,10 @@ const build_general_sql = (order_column: string, order_direction: string): strin
 	 LIMIT $10 OFFSET $11`;
 
 /**
- * Shared-with-me `cell_list` SQL: grant-driven semi-join. The `IN
- * (SELECT g.cell_id ...)` form lets the planner walk `cell_grant`
- * first via the partial indexes on `actor_id` / `(role, scope_id)`,
- * then probe `cell` by primary key. For a sharee with a few grants
- * over a large `cell` table this is dramatically faster than the
- * cell-driven `EXISTS` form.
- *
- * `$7::uuid IS NOT NULL` is asserted by the handler (anonymous callers
- * are rejected at the action layer), but we re-encode it as
- * `created_by IS DISTINCT FROM $7` so a NULL caller actor (defense in
- * depth) doesn't accidentally admit cells with NULL `created_by`.
+ * Shared-with-me `cell_list` SQL: the general shape's filters, with the
+ * caller's grant footprint (`cell_shared_with_caller_sql`, the caller at
+ * `$7`) in place of the visibility predicate. The handler refuses an
+ * anonymous caller first; the fragment refuses a NULL actor again.
  *
  * `$6` (admin bypass) is intentionally not consulted: an admin asking
  * "what's shared with me" wants their grant footprint, not every cell.
@@ -1003,18 +983,7 @@ const build_shared_with_sql = (order_column: string, order_direction: string): s
 	   AND ($12::uuid[] IS NULL OR c.id = ANY($12))
 	   AND ($14::uuid IS NULL OR c.root_id = $14)
 	   AND ($15::text IS NULL OR c.review_state = $15::text)
-	   AND $7::uuid IS NOT NULL
-	   AND c.created_by IS DISTINCT FROM $7
-	   AND (
-	     (${cell_review_admits_audience_sql('c')} AND c.id IN (
-	       SELECT g.cell_id FROM cell_grant g
-	       WHERE ${cell_grant_admits_caller_sql('g', '$7')}
-	     ))
-	     OR (${cell_review_admits_editor_sql('c')} AND c.id IN (
-	       SELECT g.cell_id FROM cell_grant g
-	       WHERE g.level = 'editor' AND ${cell_grant_admits_caller_sql('g', '$7')}
-	     ))
-	   )
+	   AND ${cell_shared_with_caller_sql('c', '$7')}
 	   -- $6 (viewer.is_admin) intentionally not consulted: an admin
 	   -- asking "what's shared with me" wants their grant footprint, not
 	   -- every cell. Cast-only reference keeps the param's type known to

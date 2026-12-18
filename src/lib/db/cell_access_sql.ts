@@ -8,15 +8,16 @@
  * relation lists apply it to the cell at the other end of each edge.
  * `cell_access_sql` answers the caller's `CellAccess` on a cell, its view arm
  * that same predicate, and `root_reviewer_sql` who reviews a root, which the
- * steward arm and the proposal list embed. `query_cell_for_viewer`
- * (`db/cell_queries.ts`) is the one read every cell gate decides on: a cell
- * with the caller's level on it, and with `query_cell_for_viewer_with_review`
- * its review and steward arm too. Each binds the caller through a
- * `CellViewer`, which `cell_viewer_from_auth` builds from a request context,
- * and the role-shaped arms read the `caller_role_grants` CTE
- * `caller_role_grants_cte` defines. The view fragments twin the Rust
- * `fuz_cell::cell_view_sql`; the level, reviewer and steward fragments have
- * no Rust twin yet.
+ * steward arm and the proposal list embed. `cell_shared_with_caller_sql` is
+ * the `shared_with: 'me'` list's rule, the caller's grant footprint.
+ * `query_cell_for_viewer` (`db/cell_queries.ts`) is the one read every cell
+ * gate decides on: a cell with the caller's level on it, and with
+ * `query_cell_for_viewer_with_review` its review and steward arm too. Each
+ * binds the caller through a `CellViewer`, which `cell_viewer_from_auth`
+ * builds from a request context, and the role-shaped arms read the
+ * `caller_role_grants` CTE `caller_role_grants_cte` defines. The view fragments twin the Rust
+ * `fuz_cell::cell_view_sql`; the level, reviewer, steward and shared-with
+ * fragments have no Rust twin yet.
  *
  * @module
  */
@@ -325,3 +326,38 @@ export const cell_steward_sql = (
 	         WHERE r.id = ${c_alias}.root_id AND r.deleted_at IS NULL
 	           AND ${root_reviewer_sql('r', params, moderator_roles)} IS NOT NULL
 	       ))`;
+
+/**
+ * The `shared_with: 'me'` rule over the cell alias `c_alias`: a cell another
+ * actor owns that a `cell_grant` admits the caller at placeholder `actor_id`
+ * to — a grant of any level while the cell's `review_state` admits an
+ * audience, an `editor` grant while it admits an editor (a pending
+ * contribution too), as in `can_view_cell_sql`. The caller's grant
+ * footprint, so no admin bypass, no public arm and no steward arm.
+ *
+ * One `EXISTS` with the review rule read off the grant that admits: the
+ * planner pulls it up to a semi-join on every supported Postgres, where an
+ * `IN` per review arm under an `OR` stays a hashed subplan and falls to a
+ * per-row scan once the grant set outgrows hash memory. Every plan still
+ * scans `cell`; no form starts from the caller's grants, since the role arm
+ * of `cell_grant_admits_caller_sql` reads every role-shaped grant.
+ *
+ * The caller is never the owner. `IS DISTINCT FROM`, not `<>`, so a system
+ * cell (NULL `created_by`) a grant admits the caller to still lists. Needs
+ * the `caller_role_grants_cte` in scope; liveness is the query's own clause.
+ *
+ * @param c_alias - the `cell` alias in the enclosing query
+ * @param actor_id - the placeholder of the caller's actor (`uuid`)
+ * @returns the SQL predicate (parenthesized)
+ */
+export const cell_shared_with_caller_sql = (c_alias: string, actor_id: string): string => `(
+	     ${actor_id}::uuid IS NOT NULL
+	     AND ${c_alias}.created_by IS DISTINCT FROM ${actor_id}
+	     AND EXISTS (
+	       SELECT 1 FROM cell_grant g
+	       WHERE g.cell_id = ${c_alias}.id
+	         AND ${cell_grant_admits_caller_sql('g', actor_id)}
+	         AND (${cell_review_admits_audience_sql(c_alias)}
+	           OR (g.level = 'editor' AND ${cell_review_admits_editor_sql(c_alias)}))
+	     )
+	   )`;

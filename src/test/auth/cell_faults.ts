@@ -13,9 +13,9 @@
  * Forms:
  *
  * - `sql` — the SQL forms and what binds them: `db/cell_access_sql.ts` (the
- *   view predicate, the level, the reviewer of a root, the steward arm, and
- *   `cell_viewer_from_auth`, the binding), the list and one-read SQL in
- *   `db/cell_queries.ts` (`query_cell_for_viewer` and
+ *   view predicate, the level, the reviewer of a root, the steward arm, the
+ *   `shared_with: 'me'` rule, and `cell_viewer_from_auth`, the binding),
+ *   the list and one-read SQL in `db/cell_queries.ts` (`query_cell_for_viewer` and
  *   `query_cell_for_viewer_with_review`), the proposal list,
  *   `query_cell_grants_for_caller_in_cells`, and the SQL review rules.
  * - `wire` — the handler code that turns a decision into a response field or
@@ -507,8 +507,9 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'sql',
 		direction: 'too_much',
 		file: CQ,
-		find: '\tconst row = await read_cell_for_viewer(deps, auth, id, null);',
-		replace: '\tconst row = await read_cell_for_viewer(deps, auth, id, []);',
+		find: '\tconst row = await deps.db.query_one<CellForViewerRow>(CELL_FOR_VIEWER_SQL, params);',
+		replace:
+			'\tconst row = await deps.db.query_one<CellForViewerRow>(CELL_FOR_VIEWER_WITH_REVIEW_SQL, [...params, []]);',
 		killed_by: [FOR_VIEWER]
 	}),
 	single({
@@ -516,8 +517,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'sql',
 		direction: 'too_much',
 		file: CQ,
-		find: '\treturn { cell, access, reviewer: reviewer ?? null, steward: steward === true };',
-		replace: '\treturn { cell, access, reviewer: reviewer ?? null, steward: steward !== false };',
+		find: '\treturn { cell, access, reviewer, steward: steward === true };',
+		replace: '\treturn { cell, access, reviewer, steward: steward !== false };',
 		killed_by: [FOR_VIEWER, RULES_PARITY]
 	}),
 	// --- sql: the review rules
@@ -726,8 +727,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		name: 'sql_shared_with_owner_guard_dropped',
 		form: 'sql',
 		direction: 'too_much',
-		file: CQ,
-		find: `\t   AND c.created_by IS DISTINCT FROM $7\n`,
+		file: VS,
+		find: `\t     AND \${c_alias}.created_by IS DISTINCT FROM \${actor_id}\n`,
 		replace: ``,
 		killed_by: ['db/cell_queries.shared_with.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
@@ -735,9 +736,9 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		name: 'sql_shared_with_actor_guard_dropped',
 		form: 'sql',
 		direction: 'too_much',
-		file: CQ,
-		find: `\t   AND $7::uuid IS NOT NULL\n\t   AND c.created_by IS DISTINCT FROM $7\n`,
-		replace: `\t   AND c.created_by IS DISTINCT FROM $7\n`,
+		file: VS,
+		find: `\t     \${actor_id}::uuid IS NOT NULL\n\t     AND \${c_alias}.created_by IS DISTINCT FROM \${actor_id}\n`,
+		replace: `\t     TRUE\n\t     AND \${c_alias}.created_by IS DISTINCT FROM \${actor_id}\n`,
 		equivalent: EQUIVALENT_SHARED_WITH_ACTOR_GUARD
 	}),
 	single({
@@ -753,33 +754,33 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		name: 'sql_shared_with_audience_gate_dropped',
 		form: 'sql',
 		direction: 'too_much',
-		file: CQ,
-		find: `(\${cell_review_admits_audience_sql('c')} AND c.id IN (`,
-		replace: `(TRUE AND c.id IN (`
+		file: VS,
+		find: `\t         AND (\${cell_review_admits_audience_sql(c_alias)}\n`,
+		replace: `\t         AND (TRUE\n`
 	}),
 	single({
 		name: 'sql_shared_with_editor_arm_dropped',
 		form: 'sql',
 		direction: 'too_little',
-		file: CQ,
-		find: `OR (\${cell_review_admits_editor_sql('c')} AND c.id IN (`,
-		replace: `OR (FALSE AND c.id IN (`
+		file: VS,
+		find: `OR (g.level = 'editor' AND \${cell_review_admits_editor_sql(c_alias)}))\n`,
+		replace: `OR (g.level = 'editor' AND FALSE))\n`
 	}),
 	single({
 		name: 'sql_shared_with_editor_level_dropped',
 		form: 'sql',
 		direction: 'too_much',
-		file: CQ,
-		find: `WHERE g.level = 'editor' AND \${cell_grant_admits_caller_sql('g', '$7')}`,
-		replace: `WHERE \${cell_grant_admits_caller_sql('g', '$7')}`
+		file: VS,
+		find: `OR (g.level = 'editor' AND \${cell_review_admits_editor_sql(c_alias)}))\n`,
+		replace: `OR (\${cell_review_admits_editor_sql(c_alias)}))\n`
 	}),
 	single({
 		name: 'sql_shared_with_editor_level_from_other_grant',
 		form: 'sql',
 		direction: 'too_much',
-		file: CQ,
-		find: `WHERE g.level = 'editor' AND \${cell_grant_admits_caller_sql('g', '$7')}`,
-		replace: `WHERE EXISTS (SELECT 1 FROM cell_grant g2 WHERE g2.cell_id = g.cell_id AND g2.level = 'editor') AND \${cell_grant_admits_caller_sql('g', '$7')}`,
+		file: VS,
+		find: `OR (g.level = 'editor' AND \${cell_review_admits_editor_sql(c_alias)}))\n`,
+		replace: `OR (EXISTS (SELECT 1 FROM cell_grant g2 WHERE g2.cell_id = g.cell_id AND g2.level = 'editor') AND \${cell_review_admits_editor_sql(c_alias)}))\n`,
 		killed_by: [PAIRS_SQL]
 	}),
 	// --- sql: the deep-clone load and the relation lists, each embedding the view predicate

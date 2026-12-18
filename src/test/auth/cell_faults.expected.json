@@ -28,7 +28,6 @@
 			"db/cell_queries.visible_ids.db.test.ts": 4,
 			"cross_backend/conformance_off_surface.db.test.ts": 90,
 			"cross_backend/conformance_participation.db.test.ts": 45,
-			"server/serve_fact_route.db.test.ts": 38,
 			"auth/cell_actions.authz.db.test.ts": 28,
 			"auth/cell_actions.clone.db.test.ts": 30,
 			"auth/cell_actions.global_admin.db.test.ts": 6,
@@ -51,7 +50,8 @@
 			"auth/cell_relation_reverse.db.test.ts": 16,
 			"auth/cell_relation_visibility.db.test.ts": 8,
 			"auth/cell_relations_parity.db.test.ts": 24,
-			"auth/cell_rules_parity.db.test.ts": 36
+			"auth/cell_rules_parity.db.test.ts": 36,
+			"server/serve_fact_route.db.test.ts": 38
 		},
 		"cross": {
 			"cross_backend/spine_suites.cross.test.ts": 182

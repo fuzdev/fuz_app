@@ -212,7 +212,9 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `root_reviewer_sql` (`'manager'`, `'moderator'` or NULL for a root, which
   the steward arm and the proposal list embed), `cell_steward_sql` (the
   steward arm: a reviewer of a pending or rejected contribution's live root,
-  never part of the level), the `caller_role_grants_cte` their role-shaped
+  never part of the level), `cell_shared_with_caller_sql` (the
+  `shared_with: 'me'` list's rule: another actor's cell a grant admits the
+  caller to, by the review rules), the `caller_role_grants_cte` their role-shaped
   arms read, and `CellViewer` (the caller it binds, on `kind`: `anonymous`,
   an `actor` with its role grants — only an acting actor holds any — or
   `unrestricted`, which filters nothing and only the lists take;
