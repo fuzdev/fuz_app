@@ -38,7 +38,9 @@
  * `shared_with` semi-join (a grant footprint, not a review queue),
  * `cell_grant_revoke`'s `still_admitted` recompute, and the cell gates
  * (`auth/cell_action_helpers.ts`). Widening one of these is a decision, not a
- * sweep. Twin of the Rust `fuz_cell::cell_steward`.
+ * sweep. Twin of the Rust `fuz_cell::cell_access_sql::cell_steward_sql` (these
+ * lists) and `fuz_cell_actions`' `cell_review_authority` and
+ * `reconfirm_review_authority`.
  *
  * @module
  */
