@@ -151,8 +151,13 @@ _expectation_ (it adds its own tables), so adoption is three small pieces:
    assert.deepEqual(live, committed);
    ```
 
-   Regenerate after an intentional schema change with `UPDATE_SCHEMA_READY=1`,
-   then `gro format` (the helper writes raw `JSON.stringify`).
+   Regenerate after an intentional schema change with `UPDATE_SCHEMA_READY=1`.
+   The helper writes `JSON.stringify` with tab indentation, and `gro format`
+   formats no JSON, so the file stays as written. The regen writes into the
+   project from inside a test, which the gro binary's `gro test` refuses, its
+   Vitest writing only its own tool directories in the kernel box, so run it
+   with `--allow-run-write=vitest:src/lib/server` or on the project's Node gro:
+   `UPDATE_SCHEMA_READY=1 npm test`.
 
 Column-presence is **engine-portable** (DDL-deterministic), so a fixture
 generated against PGlite at gen-time compares exactly against a live Postgres at
@@ -1657,8 +1662,8 @@ the spine reads neither. The nginx rules and an example block are
 `dev/setup.ts` holds the helpers a project's dev setup and reset tasks
 compose: the env file, the bootstrap token, the database, a seeded dev
 account. Files come through directory handles the task root opens, so a helper
-reaches only the directories it was handed: `DirRead`, `DirWrite`, and
-`DirRemove` (`runtime/dir.ts`), which a gro `FsDir` satisfies. The Postgres client
+working through them reaches only the directories it was handed: `DirRead`,
+`DirWrite`, and `DirRemove` (`runtime/dir.ts`), which a gro `FsDir` satisfies. The Postgres client
 programs come through `PostgresProgramDeps`, each a `ProgramFactory`
 (`runtime/deps.ts`): a function the task root writes over its spawn that makes
 the program with extra environment, or returns `null` when it isn't
@@ -1731,7 +1736,16 @@ failure is reported as it happened, never retried another way.
 A URL that isn't Postgres runs neither program: `file://` (PGlite) resets by
 running the `remove_pglite_data_dir` the root writes over gro's guarded
 `fs_paths.remove_path` (`null` for an app with none), and `memory://` has nothing
-to reset.
+to reset. `remove_path` is on the `FsRemovablePaths` that
+`create_fs_paths(fs, {cwd: cwd(), home: env.get('HOME')})` builds, `cwd` from
+`@fuzdev/gro/cwd.ts`; the `create_fs_paths(fs)` above removes nothing.
+
+A project task runs on the project's Node gro unless `gro.policy.json` lists it,
+so leave these setup tasks unlisted. A listed task runs on the gro binary in a
+kernel box, where the project's top-level dot-entries, `.env.development` among
+them, are read-only, the only network is the run's own loopback, so `createdb`
+reaches no server on the host, and a state directory under `$HOME` is read and
+written only where grant flags name it.
 
 The helpers report through a `SetupLogger` (`log` in their options,
 `default_setup_logger` when omitted): bracketed `ok`, `skip`, `warn` and

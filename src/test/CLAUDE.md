@@ -44,7 +44,11 @@ fuz_app's own suites reach a database two ways:
 Postgres-only tests — lock and ordering behavior the in-memory drivers can't
 show (one connection, every transaction serialized), among others — are built
 on a fixture's `pg_factory` (`create_db_fixture.ts`) and run only with
-`FUZ_TEST_POSTGRES_URL` (CI sets it; a local `gro check` without it skips them);
+`FUZ_TEST_POSTGRES_URL`, on a runner that reaches the server (CI sets it; a
+local `gro check` without it skips them). The gro binary runs `gro check` and
+`gro test` in a kernel box whose only network is its own loopback, so there
+the variable un-skips the `pg` leg and every connection fails: leave it unset
+for those, and set it for `npm test`, which runs the project's Node gro;
 each module doc names its Postgres-only half. A change to a row lock, a
 locking read or a `RETURNING` order runs them locally first, and
 `npm run test:cross:parity`, whose `lock_pins.cross.test.ts` holds the same

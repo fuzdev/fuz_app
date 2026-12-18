@@ -114,7 +114,8 @@ jobs:
           [ "$(bun --version)" = "$CROSS_BUN_VERSION" ]
       - run: npm ci
       - run: npx svelte-kit sync
-      # `npm run` puts `node_modules/.bin` on PATH: the Node leg spawns `gro run`.
+      # `npm run` puts `node_modules/.bin` on PATH, where `vitest` is. The Node leg
+      # spawns `node --conditions=development`.
       - run: npm run test:cross:ts
       # every conformance case sent to the spine on Node and on Bun, the answers compared
       - run: npm run test:cross:ts-differential

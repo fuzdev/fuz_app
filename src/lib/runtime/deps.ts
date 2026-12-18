@@ -205,8 +205,9 @@ export interface FsRemoveDeps {
  * after a timeout or an abort (with the code or signal it then ended by, the
  * other `null`).
  *
- * The shape of `SpawnResult` in `@fuzdev/gro/spawn.ts`, declared here so a
- * gro program handle satisfies `Program` without fuz_app depending on gro.
+ * A subset of `SpawnResult` in `@fuzdev/gro/spawn.ts` (which also carries
+ * `signal_number`), declared here so a gro program handle satisfies `Program`
+ * without fuz_app depending on gro.
  */
 export type ProgramResult =
 	| { readonly kind: 'exited'; readonly code: number }

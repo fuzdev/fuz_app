@@ -8,7 +8,9 @@
  * Out-of-process for every impl by construction (that's the whole point of a
  * cross-impl bench); the correctness suites keep the fast in-process path.
  *
- * Run: `gro run src/benchmarks/cross_impl.bench.ts` (or `npm run benchmark:cross-impl`).
+ * Run: `npm run benchmark:cross-impl`, which runs `gro run` on the project's Node gro.
+ * The gro binary's own `gro run` loads no `node:` import and doesn't match the
+ * `development` condition the testing modules assert, so this file doesn't load there.
  *
  * **DB-layer caveat.** The TS binaries run in-process pglet (`memory://`)
  * while the Rust spine runs over the wire, on a `pglet_server` of its own —

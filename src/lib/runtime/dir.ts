@@ -3,7 +3,8 @@
  * handle its composition root opened.
  *
  * Every path an op takes is relative to the handle, which refuses one that
- * leaves it, so a helper reaches the directory it was given and nothing else.
+ * leaves it, so a helper working through the handle reaches the directory it
+ * was given and nothing else.
  *
  * Gro's `FsDir` (`@fuzdev/gro/fs.ts`) satisfies all three interfaces, and the
  * `FsOpenedPath` that `fs_paths.open_path` returns satisfies `DirPath`. They're
