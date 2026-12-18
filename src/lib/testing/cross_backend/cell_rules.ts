@@ -116,7 +116,10 @@ const REVIEW_AUTHORITY =
  * that answers otherwise. Every other `view` field of a cell verb names the
  * pending contribution and must answer as a nil id; the field set is derived
  * from the specs (`find_masked_id_fields`), so a new one is held without an
- * entry.
+ * entry. The levels are read from the specs too, which `docs/security.md`'s
+ * cell verb table holds both ways
+ * (`src/test/auth/cell_action_specs.verb_table.test.ts`), so a field moved off
+ * `view` drops out of these rows only with the table's row changed.
  */
 const CELL_STEWARD_FIELDS: Readonly<Record<string, CellStewardField>> = {
 	'cell_get.id': { admitted: STEWARD_ARM_READ },

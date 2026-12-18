@@ -896,7 +896,12 @@ export interface IdSeedingTestOptions extends IdSeedingCoverageOptions {
 
 /**
  * Register the coverage test and one seeded-foreign test per seeded method —
- * see the module doc.
+ * see the module doc. Each field's level comes from the specs under test (or
+ * the mounting's census overrides), so a spec that changes a declaration moves
+ * the boundary held here with it; for
+ * the spine's cell verbs, `docs/security.md`'s cell verb table holds the specs
+ * (`src/test/auth/cell_action_specs.verb_table.test.ts`), and a consumer's own
+ * verbs are held to their statement by nothing but review.
  *
  * @param options - the mounted specs, the tables, setup and RPC path
  */

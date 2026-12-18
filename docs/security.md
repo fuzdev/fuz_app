@@ -1765,9 +1765,10 @@ moderator on a pending contribution), a grantee revoking its own grant, or a
 visibility write admits is not this check's. A field that deviates is listed
 on its seeder with the side and the reason, and the list is checked both
 ways: an unlisted deviation fails, and so does a listed one that stops
-deviating or that no call reached. The spine's are `cell_policy_set` (an
-editor is told 403 `cell_policy_manage_only` where the other manage verbs
-answer the 404 mask), `cell_proposal_review` (a proposal is its author's and
+deviating or that no call reached. The spine's are `cell_policy_set` (it
+masks at view, not manage: a viewer or an editor is told 403
+`cell_policy_manage_only` where the other manage verbs answer the 404 mask),
+`cell_proposal_review` (a proposal is its author's and
 its root's reviewers' alone, so a viewer of its cell gets the 404 mask) and
 `cell_proposal_list`'s `cell_id` and `root_id` (it lists the caller's own
 proposals and those under roots it reviews, so a viewer lists none).
@@ -1806,8 +1807,6 @@ caller can do.
 | The holder of an `editor` grant              | view   | not `rejected`                        |
 | The holder of an `editor` grant              | edit   | not `rejected`, and the cell is owned |
 
-- **Edit** is the cell's content, its fields and items. **Manage** adds
-  deleting it, its visibility, its grants and its audit timeline.
 - **A grant names an actor or a role.** One naming an actor admits that actor
   alone. One naming a role admits every actor holding an active grant of the
   role: at the scope the cell grant names, or at any scope when it names none.
@@ -1835,6 +1834,72 @@ caller can do.
   on it that name the caller (`cell_grants`): one naming its actor, or one of
   a role it holds, naming a scope it holds the role at or naming none,
   whatever the grant's level or the cell's review state.
+
+**What each cell verb needs of each id.** `Needs` is the `id_access` kind the
+field declares on its spec: a level, which the handler asks of the caller on
+the row the id names unless `Then` says otherwise, or a kind that isn't a
+level (`target` names whom the call acts on, `own:actor` asks that the row be
+the acting actor's). `Then` is what else the handler asks of the caller, not
+every check it makes. `src/test/auth/cell_action_specs.verb_table.test.ts`
+holds the table to the specs both ways: an id field with no row fails, and so
+do a row naming no id field and a row whose `Needs` differs from the
+declaration. The action manifest's parity gates hold the Rust spine's
+declarations to the same specs, and the id seeding runner holds each handler
+to its masked declaration, a listed deviation aside (above).
+
+| Verb                     | Field                | Needs       | Then                                                                                                                                                                                    |
+| ------------------------ | -------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cell_create`            | `parent_id`          | `view`      | then the contribution authorizer, where one is mounted                                                                                                                                  |
+| `cell_get`               | `id`                 | `view`      | or the steward arm: a reviewer of its root reads a pending or rejected contribution                                                                                                     |
+| `cell_update`            | `cell_id`            | `edit`      | manage to change its `visibility`                                                                                                                                                       |
+| `cell_delete`            | `cell_id`            | `manage`    |                                                                                                                                                                                         |
+| `cell_list`              | `created_by`         | `view`      | a filter: a cell the caller can't read is left out, not refused                                                                                                                         |
+| `cell_list`              | `ids[]`              | `view`      | a filter, as above                                                                                                                                                                      |
+| `cell_list`              | `ref`                | `view`      | a filter, as above                                                                                                                                                                      |
+| `cell_list`              | `root_id`            | `view`      | a filter, as above                                                                                                                                                                      |
+| `cell_clone`             | `source_id`          | `view`      | the steward arm doesn't reach it; then the contribution authorizer, as on a root `cell_create`, for each cell it writes                                                                 |
+| `cell_review`            | `cell_id`            | `view`      | review of its root, which reaches it without view, whatever its marker; a caller who reads it but doesn't review gets 403 `cell_review_forbidden`, one who doesn't read it the 404 mask |
+| `cell_policy_set`        | `cell_id`            | `manage`    | a viewer or an editor gets 403 `cell_policy_manage_only`, not the 404 mask                                                                                                              |
+| `cell_proposal_list`     | `cell_id`            | `view`      | a filter: the caller's own proposals and those under roots it reviews, so a viewer lists none                                                                                           |
+| `cell_proposal_list`     | `root_id`            | `view`      | a filter, as above                                                                                                                                                                      |
+| `cell_proposal_withdraw` | `proposal_id`        | `own:actor` | anyone but its author, a reviewer included, gets the 404 mask                                                                                                                           |
+| `cell_proposal_review`   | `proposal_id`        | `view`      | view isn't asked: review of its root; its author, unless a reviewer, gets 403 `cell_review_forbidden`, anyone else the 404 mask, a viewer of its cell included                          |
+| `cell_review_list`       | `cell_id`            | `view`      | or the steward arm, or review of its root; every decision to the cell's managers and its root's reviewers, otherwise those on the caller's own proposals                                |
+| `cell_grant_create`      | `cell_id`            | `manage`    | then `authorize_grant_create`, where the app mounts it (403 `cell_grant_not_authorized`); a pending or rejected cell takes no grant (403 `cell_grant_unadmitted`)                       |
+| `cell_grant_create`      | `principal.actor_id` | `target`    | the grantee                                                                                                                                                                             |
+| `cell_grant_create`      | `principal.scope_id` | `target`    | the scope of a role-shaped grant                                                                                                                                                        |
+| `cell_grant_revoke`      | `grant_id`           | `manage`    | of the grant's cell, or the grantee of an actor-shaped grant, or, where the app mounts `authorize_grant_revoke`, the steward of a role grant's scope; anyone else gets the 404 mask     |
+| `cell_grant_list`        | `cell_id`            | `manage`    |                                                                                                                                                                                         |
+| `cell_field_set`         | `source_id`          | `edit`      |                                                                                                                                                                                         |
+| `cell_field_set`         | `target_id`          | `view`      |                                                                                                                                                                                         |
+| `cell_field_delete`      | `source_id`          | `edit`      |                                                                                                                                                                                         |
+| `cell_field_list`        | `source_id`          | `view`      |                                                                                                                                                                                         |
+| `cell_field_list`        | `target_id`          | `view`      |                                                                                                                                                                                         |
+| `cell_item_insert`       | `child_id`           | `view`      |                                                                                                                                                                                         |
+| `cell_item_insert`       | `parent_id`          | `edit`      |                                                                                                                                                                                         |
+| `cell_item_move`         | `parent_id`          | `edit`      | a slot holding a child the caller can't view answers as empty                                                                                                                           |
+| `cell_item_delete`       | `parent_id`          | `edit`      |                                                                                                                                                                                         |
+| `cell_item_list`         | `child_id`           | `view`      |                                                                                                                                                                                         |
+| `cell_item_list`         | `parent_id`          | `view`      |                                                                                                                                                                                         |
+| `cell_audit_list`        | `cell_id`            | `manage`    |                                                                                                                                                                                         |
+
+What no id field carries:
+
+- **A cell's visibility is manage's.** `cell_update` asks edit of `cell_id`,
+  and a `visibility` that changes the cell's asks manage: an editor gets 403
+  `cell_visibility_manage_only`. Resending the current value passes.
+- **A cell's `path` is a global `admin`'s to write**, on `cell_create` and
+  `cell_update` alike (403 `cell_path_admin_only`, checked on `cell_update`
+  before the cell is read). `cell_get` by `path` asks view, as by `id`. A
+  `path` is not an id, so it has no row.
+- **A create asks view of the parent it names, then the contribution
+  authorizer** where the app mounts one: it is handed the governing root's
+  contribution policy (none on a root creation), and its refusal is 403
+  `cell_create_forbidden`. It is asked of a root creation too, and of each
+  cell `cell_clone` writes. With none mounted, creation is open.
+- **An edit of an admitted contribution** passes the edit level, then its
+  content write is staged for review where the contribution authorizer asks
+  for it ("Review binds to what was reviewed", below).
 
 **Review gates reads.** A cell's effective audience is its visibility or
 grants **and** its review admission (unreviewed or `admitted`), so a
