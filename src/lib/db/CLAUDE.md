@@ -209,9 +209,10 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `caller_role_grants_cte` their role-shaped arms read, and `CellViewer`
   (the caller it binds, on `kind`: `anonymous`, an `actor` with its role
   grants — only an acting actor holds any — or `unrestricted`, which filters
-  nothing, which `query_cell_for_viewer` refuses by type;
-  `auth/cell_authorize.ts`'s `cell_viewer_from_auth` builds one, an
-  account-grain caller as `anonymous`). `query_cell_list`
+  nothing; `CellCallerViewer` is every kind but that one, which
+  `query_cell_for_viewer` takes; `auth/cell_authorize.ts`'s
+  `cell_viewer_from_auth` builds one, an account-grain caller as
+  `anonymous`). `query_cell_list`
   embeds it beside its steward arm, and the relation lists apply it to the
   far end before `LIMIT`. Twin of the Rust `fuz_cell::cell_view_sql`.
 - **`cell_grant_queries.ts`** — resource-side ACL: `query_cell_grant_create`

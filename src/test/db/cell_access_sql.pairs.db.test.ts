@@ -69,6 +69,7 @@ import {
 	cell_access_sql,
 	cell_viewer_params,
 	root_reviewer_sql,
+	type CellCallerViewer,
 	type CellViewer
 } from '#lib/db/cell_access_sql.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
@@ -675,9 +676,9 @@ const ACCESS_LEVEL_FORM = bind_access_form<ModelAccess>({
 });
 
 /** A case's viewer as the one read takes it: never the unrestricted one. */
-const gate_viewer = (viewer: CellViewer): Exclude<CellViewer, { kind: 'unrestricted' }> => {
+const gate_viewer = (viewer: CellViewer): CellCallerViewer => {
 	assert.notStrictEqual(viewer.kind, 'unrestricted', 'a case bound the unrestricted viewer');
-	return viewer as Exclude<CellViewer, { kind: 'unrestricted' }>;
+	return viewer as CellCallerViewer;
 };
 
 /** `query_cell_for_viewer`'s level, one read a seeded cell: what every gate decides on. */

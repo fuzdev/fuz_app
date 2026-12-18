@@ -11,7 +11,7 @@ break: the cell rules run in SQL only; the in-memory predicates are removed
 - removed from `db/cell_queries.ts`: `query_cell_view_load_many`, `CELL_VIEW_COLUMNS` and `CellViewRow`
 - removed from `db/cell_grant_queries.ts`: `query_cell_grant_list_for_cells`
 - `require_viewable_cell`, `require_editable_cell` and `require_manageable_cell` return `{cell, access}` rather than the row: destructure `{cell}` where the row was used
-- `cell_viewer_from_auth` returns `Exclude<CellViewer, {kind: 'unrestricted'}>`, the viewer `query_cell_for_viewer` takes
+- `cell_viewer_from_auth` returns `CellCallerViewer`, the viewer `query_cell_for_viewer` takes
 - every cell verb, the cell fact route and the relation reads answer as before
 
 feat: `query_cell_for_viewer(deps, viewer, id, moderator_roles)` in `db/cell_queries.ts`
@@ -19,3 +19,4 @@ feat: `query_cell_for_viewer(deps, viewer, id, moderator_roles)` in `db/cell_que
 - one statement reads a live cell and the caller's `CellAccess` on it, `reviewer` (the caller's role as a reviewer of the cell when it is a root) and `steward` (the steward arm: a reviewer of the cell's live root reading a pending or rejected contribution); `null` for a missing or deleted cell, `access: 'none'` for a hidden one
 - `moderator_roles` null reads the level alone: the answer is `{cell, access}`, with no `reviewer` or `steward` (an overload types it)
 - the viewer type refuses the `unrestricted` arm, and a call that gets past the type throws; a gate under a row lock runs it as its own statement after the lock, since under READ COMMITTED a statement that waited on the lock keeps its first snapshot of every other table
+- `CellCallerViewer` in `db/cell_access_sql.ts`: every `CellViewer` but the unrestricted one, the viewer a gate reads with

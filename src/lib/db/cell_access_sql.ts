@@ -57,6 +57,13 @@ export type CellViewer =
 	  }
 	| { readonly kind: 'unrestricted' };
 
+/**
+ * A caller's viewer: every `CellViewer` but the unrestricted one. A gate reads
+ * with this (`query_cell_for_viewer`), so a server-side read can't pose as a
+ * caller.
+ */
+export type CellCallerViewer = Exclude<CellViewer, { kind: 'unrestricted' }>;
+
 /** An anonymous caller — admitted by the public arm alone. */
 export const CELL_VIEWER_ANONYMOUS: Extract<CellViewer, { kind: 'anonymous' }> = {
 	kind: 'anonymous'

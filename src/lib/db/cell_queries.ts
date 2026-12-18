@@ -43,6 +43,7 @@ import {
 	root_reviewer_sql,
 	cell_viewer_params,
 	type CellAccess,
+	type CellCallerViewer,
 	type CellViewer,
 	type CellViewerSqlParams,
 	type RootReviewer
@@ -242,9 +243,6 @@ export const query_cell_get = async (
 	);
 	return row ?? null;
 };
-
-/** A caller's viewer: `query_cell_for_viewer` never reads for the unrestricted one. */
-type CellCallerViewer = Exclude<CellViewer, { kind: 'unrestricted' }>;
 
 /**
  * The steward arm over the cell alias `c_alias`: the caller reviews the live

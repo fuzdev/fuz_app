@@ -16,7 +16,7 @@
 import { has_scoped_role, type RequestContext } from './request_context.ts';
 import { ROLE_ADMIN } from './role_schema.ts';
 
-import { CELL_VIEWER_ANONYMOUS, type CellViewer } from '../db/cell_access_sql.ts';
+import { CELL_VIEWER_ANONYMOUS, type CellCallerViewer } from '../db/cell_access_sql.ts';
 
 /**
  * The `CellViewer` the SQL cell rules (`db/cell_access_sql.ts`) bind for
@@ -34,9 +34,7 @@ import { CELL_VIEWER_ANONYMOUS, type CellViewer } from '../db/cell_access_sql.ts
  * @param auth - request context, or `null` for unauthenticated callers
  * @returns the viewer
  */
-export const cell_viewer_from_auth = (
-	auth: RequestContext | null
-): Exclude<CellViewer, { kind: 'unrestricted' }> => {
+export const cell_viewer_from_auth = (auth: RequestContext | null): CellCallerViewer => {
 	if (auth === null || auth.actor === null) return CELL_VIEWER_ANONYMOUS;
 	return {
 		kind: 'actor',
