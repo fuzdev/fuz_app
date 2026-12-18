@@ -15,9 +15,10 @@
  * `query_cell_for_viewer_with_review` its review and steward arm too. Each
  * binds the caller through a `CellViewer`, which `cell_viewer_from_auth`
  * builds from a request context, and the role-shaped arms read the
- * `caller_role_grants` CTE `caller_role_grants_cte` defines. The view fragments twin the Rust
- * `fuz_cell::cell_view_sql`; the level, reviewer, steward and shared-with
- * fragments have no Rust twin yet.
+ * `caller_role_grants` CTE `caller_role_grants_cte` defines. Twin of the
+ * Rust `fuz_cell::cell_access_sql`: each fragment's text is held to the Rust
+ * render through the rendered file `src/test/db/cell_access_fragments.sql`,
+ * which the Rust crate keeps a byte copy of.
  *
  * @module
  */
@@ -265,7 +266,7 @@ export const cell_access_sql = (c_alias: string, params: CellViewerSqlParams): s
  * How a caller reviews the contributions under a root — what `root_reviewer_sql`
  * answers. A `'manager'` manages the root (a global admin or its owner); a
  * `'moderator'` holds review authority alone, never the manage tier. Twin of
- * the Rust `fuz_cell::cell_authz::RootReviewer`.
+ * the Rust `fuz_cell::cell_access_sql::RootReviewer`.
  */
 export type RootReviewer = 'manager' | 'moderator';
 

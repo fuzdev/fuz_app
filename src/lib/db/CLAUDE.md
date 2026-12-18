@@ -222,7 +222,8 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   account-grain caller as `anonymous`, and the one read builds its own, so
   it can't read as `unrestricted`). `query_cell_list`
   embeds it beside its steward arm, and the relation lists apply it to the
-  far end before `LIMIT`. Twin of the Rust `fuz_cell::cell_view_sql`.
+  far end before `LIMIT`. Twin of the Rust `fuz_cell::cell_access_sql`,
+  held to it by the rendered `src/test/db/cell_access_fragments.sql`.
 - **`cell_grant_queries.ts`** — resource-side ACL: `query_cell_grant_create`
   (UPSERT on the partial unique index, actor- vs role-shaped principal),
   `_get`, `_delete` (returns deleted row), `_list_for_cell`, and

@@ -15,7 +15,7 @@
  * relation lists, and checks, for every caller kind, that each list and
  * `query_cell_list` return exactly the cells the one read admits the caller
  * to view. A tombstoned cell rides along to pin the liveness clause. Twin of
- * the Rust `fuz_cell` `cell_view_sql` suite.
+ * the Rust `fuz_cell` `cell_access_sql` suite.
  *
  * Beside the comparison, one absolute check, since a comparison with the one
  * read (which reads a live row) can't make it: no listing

@@ -54,5 +54,10 @@ export const TWIN_TABLES: ReadonlyArray<TwinTable> = [
 		name: 'db_invariants.sql',
 		ts_url: new URL('../../lib/testing/db_invariants.sql', import.meta.url),
 		rust_path: 'crates/fuz_testing/src/db_invariants.sql'
+	},
+	{
+		name: 'cell_access_fragments.sql',
+		ts_url: new URL('../db/cell_access_fragments.sql', import.meta.url),
+		rust_path: 'crates/fuz_cell/src/cell_access_fragments.sql'
 	}
 ];
