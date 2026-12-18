@@ -53,20 +53,26 @@ cd ~/dev/{consumer} && gro check --build --no-gen   # check consumer
 
 Consumers use `--no-gen` because gen is a fuz_app-local concern.
 
-### Symlink Recipe for Cross-Repo Iteration
+### Testing an Unreleased Change in a Consumer
 
-Symlink **the fuz_app package root** into the consumer — never its source or
-`dist/`, which break the `exports` map's `./dist/*` resolution:
+A consumer resolves `@fuzdev/fuz_app` from its own `node_modules/`, so a
+source edit here is invisible to it until the built output is put there:
 
 ```bash
-ln -s ~/dev/fuz_app ~/dev/{consumer}/node_modules/@fuzdev/fuz_app
-cd ~/dev/fuz_app && npm link @fuzdev/fuz_util   # one copy of the shared dep
+cd ~/dev/fuz_app && gro build
+rm -rf ~/dev/{consumer}/node_modules/@fuzdev/fuz_app
+mkdir ~/dev/{consumer}/node_modules/@fuzdev/fuz_app
+cp package.json ~/dev/{consumer}/node_modules/@fuzdev/fuz_app/
+cp -r dist ~/dev/{consumer}/node_modules/@fuzdev/fuz_app/
 ```
 
-Without the second link, fuz_app's nested `fuz_util` (or `hono`) is a second
-copy and typecheck reports `Type 'Logger' is not assignable to type 'Logger'`;
-tests are the signal until the layout converges. The triple-link pattern is
-visionesdelcaribe.org's CLAUDE.md §"Cross-repo work via local npm link".
+Copy into a real directory, never symlink the repo: tsc follows a symlink to
+fuz_app's own `node_modules/`, and the second copy of `fuz_util`, `hono`, or
+`svelte` there surfaces as `Type 'Logger' is not assignable to type 'Logger'`
+noise that hides real breaks. With only `package.json` and `dist/`, peers
+resolve from the consumer, as npm installs them. Re-copy after each rebuild;
+`npm install` in the consumer restores the published version. A failing
+demo-site prerender in `gro build` still leaves a fresh library `dist/`.
 
 ## Library Modules
 

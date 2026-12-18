@@ -14,9 +14,9 @@ import './assert_dev_env.ts';
  * cross-backend tests):
  *
  * ```ts
- * const snapshot_a = await query_schema_snapshot(db_after_deno_bootstrap);
+ * const snapshot_a = await query_schema_snapshot(db_after_ts_bootstrap);
  * const snapshot_b = await query_schema_snapshot(db_after_rust_bootstrap);
- * assert_schema_snapshots_equal(snapshot_a, snapshot_b, {a: 'deno', b: 'rust'});
+ * assert_schema_snapshots_equal(snapshot_a, snapshot_b, {a: 'ts', b: 'rust'});
  * ```
  *
  * Non-coverage — drift the gate does **not** detect:
@@ -372,12 +372,12 @@ export const format_schema_diffs = (
  *
  * ```ts
  * await drop_recreate_db('zzz_test');
- * await spawn_backend(deno_config);
- * const snapshot_deno = await query_schema_snapshot(db, {});
+ * await spawn_backend(ts_config);
+ * const snapshot_ts = await query_schema_snapshot(db, {});
  * await drop_recreate_db('zzz_test');
  * await spawn_backend(rust_config);
  * const snapshot_rust = await query_schema_snapshot(db, {});
- * assert_schema_snapshots_equal(snapshot_deno, snapshot_rust, {a: 'deno', b: 'rust'});
+ * assert_schema_snapshots_equal(snapshot_ts, snapshot_rust, {a: 'ts', b: 'rust'});
  * ```
  */
 export const assert_schema_snapshots_equal = (

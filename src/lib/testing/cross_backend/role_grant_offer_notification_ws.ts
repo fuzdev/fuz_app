@@ -27,7 +27,7 @@ import '../assert_dev_env.ts';
  * against any backend that mounts the standard RPC actions and a WS endpoint
  * their notifications reach: fuz_app's own spine self-tests
  * (`testing_spine_server` + the Rust `testing_spine_stub`) and downstream
- * twin-impl consumers (the fuz_forge Deno/Hono + Rust `fuz_forge_server`
+ * twin-impl consumers (the fuz_forge TS/Hono + Rust `fuz_forge_server`
  * backends) alike.
  *
  * Each case is a *targeted* server-initiated notification (vs the broadcast in
