@@ -1403,8 +1403,8 @@ derived from `data` (string values that are exactly a fact hash). Cell-to-cell
 relationships live in two sibling tables: `cell_field` (named, one target per name — the
 JSON-object shape) and `cell_item` (ordered, fractional-indexed, multiset —
 the JSON-array shape). Resource-side access control lives in `cell_grant`.
-Content carries no enforced schema; views interpret a cell by the shape of
-its `data`.
+Content carries no enforced schema; a consumer may validate `data` by `kind`
+with a `CellDataValidator`.
 
 Cells are **opt-in** — they are not part of `create_standard_rpc_actions`.
 A consumer that wants them registers the migration namespace and mounts the
