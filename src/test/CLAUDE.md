@@ -536,10 +536,7 @@ a role paired with another grant's scope) departs from the model there.
   The answer is the best rule that matches, and a rule matches only when one
   witness meets every condition. Which grants name the caller, `shared_with:
   'me'`, a root's reviewer, the steward rule and the proposal list are short
-  rules of their own. Two of them follow today's code rather than the
-  statement, which says a deleted root has no reviewer: a root's manager
-  reviews it whether or not it is live, and a global admin lists the
-  proposals under a deleted root.
+  rules of their own.
 - `cell_pairs.ts` — the domain (symbols for the caller's actor, another actor,
   two scopes and two roots), the labels, the comparisons and the failure
   report (the smallest few cases, with form and direction).
@@ -562,9 +559,7 @@ The model, the domain and `cell_role_scope_cases.ts` import nothing from
 the code under test agrees with it by construction. Past a short rule per
 row, or with a condition no row of the statement has, the model would be
 another implementation with the same blind spots; a rule the statement lacks
-goes into `docs/security.md` first. The two as-built rules above are the
-exception: each records code that departs from the statement, until the code
-is brought back to it.
+goes into `docs/security.md` first.
 
 Each adapter reads its case's label back off the fixture it built (the fields
 the forms read), and each pair check must meet a pair whose two singles
@@ -604,10 +599,13 @@ by plain tests whose expectations are written out from `docs/security.md`
   reviews no root; a root's reviewers and the steward arm),
   `db/cell_access_sql.db.test.ts` (no
   listing form returns a deleted cell), `db/cell_queries.shared_with.db.test.ts`
-  (`shared_with: 'me'` never lists an owned cell) and
+  (`shared_with: 'me'` never lists an owned cell),
   `db/cell_proposal_queries.list.db.test.ts` (a role without scope authority
-  at a root lists no one else's proposal). All but the scoped-admin rule are
-  held over the wire on every spine by the shared `cell_rules` suite.
+  at a root lists no one else's proposal; a deleted root's owner and admins
+  list none of its proposals) and `db/cell_access_sql.reviewer.db.test.ts`
+  (`root_reviewer_sql` read directly: a live root's manager and scoped
+  moderators, and no reviewer of a deleted root). All but the scoped-admin rule
+  are held over the wire on every spine by the shared `cell_rules` suite.
 
 ## Cross-impl benchmark
 

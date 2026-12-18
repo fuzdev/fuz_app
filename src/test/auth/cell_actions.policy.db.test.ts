@@ -8,8 +8,8 @@
  *   without `validate_policy`, and the validator's own refusal otherwise;
  *   clearing needs no authorizer.
  * - **The policy is the manager's.** `cell_policy_set` 404-masks a caller who
- *   can't view the cell, answers an editor-grant holder `403
- *   cell_policy_manage_only`, and refuses a contribution
+ *   doesn't manage the cell, an editor-grant holder as a stranger, and
+ *   refuses a contribution
  *   `cell_policy_root_only` (as `cell_create` refuses a policy beside a
  *   `parent_id`).
  * - **The authorizer reads the column.** An editor rewriting the root's
@@ -33,7 +33,6 @@ import {
 	cell_update_action_spec,
 	ERROR_CELL_NOT_FOUND,
 	ERROR_CELL_POLICY_INVALID,
-	ERROR_CELL_POLICY_MANAGE_ONLY,
 	ERROR_CELL_POLICY_ROOT_ONLY,
 	ERROR_CELL_POLICY_UNSUPPORTED,
 	type CellPolicy
@@ -177,7 +176,7 @@ describe_db('cell root policy', (get_db) => {
 				editor_h
 			);
 			assert.ok(!refused.ok);
-			assert.strictEqual(error_reason(refused), ERROR_CELL_POLICY_MANAGE_ONLY);
+			assert.strictEqual(error_reason(refused), ERROR_CELL_NOT_FOUND);
 			const edited = await call(
 				app,
 				cell_update_action_spec,

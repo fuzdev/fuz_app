@@ -153,11 +153,11 @@ export const require_editable_cell = (
  * 404-masking a miss and a denial alike, in one query
  * (`query_cell_for_viewer`).
  *
- * The manage tier: `cell_delete`, `cell_audit_list`, `cell_grant_create`,
- * `cell_grant_list`. Manage is admin-or-owner and not a grant level. A viewer
- * or an editor gets the same mask a stranger does, though either may read the
- * cell: the 404 keeps one refusal shape across the tier, so a manage verb's
- * answer never differs by what grant the caller holds.
+ * The manage tier: `cell_delete`, `cell_audit_list`, `cell_policy_set`,
+ * `cell_grant_create`, `cell_grant_list`. Manage is admin-or-owner and not a
+ * grant level. A viewer or an editor gets the same mask a stranger does,
+ * though either may read the cell: the 404 keeps one refusal shape across the
+ * tier, so a manage verb's answer never differs by what grant the caller holds.
  *
  * @param deps - query deps
  * @param auth - the caller

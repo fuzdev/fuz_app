@@ -317,14 +317,6 @@ export const ERROR_CELL_POLICY_ROOT_ONLY = 'cell_policy_root_only' as const;
 export const ERROR_CELL_POLICY_UNSUPPORTED = 'cell_policy_unsupported' as const;
 
 /**
- * Error reason — a `cell_policy_set` caller can view the root but can't manage
- * it (not admin, not the owner — an editor grant included). A **403**
- * `forbidden`; a caller who can't view the root gets the 404 mask first (twin
- * of the Rust `ERROR_CELL_POLICY_MANAGE_ONLY`).
- */
-export const ERROR_CELL_POLICY_MANAGE_ONLY = 'cell_policy_manage_only' as const;
-
-/**
  * Error reason — the conventional refusal a `CellContributionAuthorize.validate_policy`
  * throws for a policy it can't interpret. The spine never answers it itself
  * (twin of the Rust `ERROR_CELL_POLICY_INVALID`).
@@ -792,11 +784,12 @@ const CellReviewListLimit = pipe(
 
 /**
  * Input for `cell_proposal_list` — the proposals the caller may see: its own
- * (by acting actor), every one under a root it manages or moderates, or, for
- * a global admin, all; never one on a deleted cell. Oldest first (the review queue's
- * order), paged by `limit` / `offset` as `cell_list` is. Offset pages over the
- * `open` queue shift as proposals end between calls: a page can skip or repeat
- * a proposal, so a reviewer re-reads from the start after deciding.
+ * (by acting actor), and every one under a live root it manages or moderates
+ * (a global admin manages every live root); never one on a deleted cell.
+ * Oldest first (the review queue's order), paged by `limit` / `offset` as
+ * `cell_list` is. Offset pages over the `open` queue shift as proposals end
+ * between calls: a page can skip or repeat a proposal, so a reviewer re-reads
+ * from the start after deciding.
  */
 export const CellProposalListInput = with_default_fn(
 	object({
@@ -914,12 +907,11 @@ export type CellReviewListOutput = Infer<typeof CellReviewListOutput>;
 
 /**
  * Input for `cell_policy_set` — replace a root's contribution policy, or clear
- * it with `null`. Manage-tier on the root: 404 when the caller can't view it,
- * 403 `ERROR_CELL_POLICY_MANAGE_ONLY` when they can but don't manage it (an
- * editor grant included), 400 `ERROR_CELL_POLICY_ROOT_ONLY` on a cell with a
- * parent, then the mounted authorizer's validation of a non-null policy
- * (`ERROR_CELL_POLICY_UNSUPPORTED` when none can). `cell_id` declares
- * `manage`, answered view-then-manage (403 past the view mask).
+ * it with `null`. Manage-tier on the root: 404 when the caller doesn't manage
+ * it (an editor grant included, as the other manage verbs answer), 400
+ * `ERROR_CELL_POLICY_ROOT_ONLY` on a cell with a parent, then the mounted
+ * authorizer's validation of a non-null policy
+ * (`ERROR_CELL_POLICY_UNSUPPORTED` when none can).
  */
 export const CellPolicySetInput = object({
 	cell_id: meta(Uuid, { id_access: { kind: 'manage' }, description: 'Root whose policy to set.' }),
@@ -1044,7 +1036,7 @@ export const cell_proposal_list_action_spec = {
 	async: true,
 	rate_limit: 'account',
 	description:
-		'List the proposals the caller may see — its own, and every one under a root it manages or moderates (a global admin: all) — oldest first; `state` defaults to `open`. Narrow by `cell_id` or `root_id` (the review queue).'
+		'List the proposals the caller may see — its own, and every one under a live root it manages or moderates (a global admin: every live root) — oldest first; `state` defaults to `open`. Narrow by `cell_id` or `root_id` (the review queue).'
 } satisfies RequestResponseActionSpec;
 
 export const cell_proposal_withdraw_action_spec = {
@@ -1100,7 +1092,7 @@ export const cell_policy_set_action_spec = {
 	async: true,
 	rate_limit: 'account',
 	description:
-		"Set or clear a root's contribution policy. Manage-tier on the root (admin / owner) — an editor grant edits `data` but never the policy that decides who may contribute. 404 on a root the caller can't view, 403 `cell_policy_manage_only` for a viewer who doesn't manage it, 400 `cell_policy_root_only` on a cell with a parent; a non-null policy must pass the mounted contribution authorizer's validation (400 `cell_policy_unsupported` when none can). Audited as `cell_policy_set` with the new and the previous policy."
+		"Set or clear a root's contribution policy. Manage-tier on the root (admin / owner) — an editor grant edits `data` but never the policy that decides who may contribute. 404 on a root the caller doesn't manage, 400 `cell_policy_root_only` on a cell with a parent; a non-null policy must pass the mounted contribution authorizer's validation (400 `cell_policy_unsupported` when none can). Audited as `cell_policy_set` with the new and the previous policy."
 } satisfies RequestResponseActionSpec;
 
 /**

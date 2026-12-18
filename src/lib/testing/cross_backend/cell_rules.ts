@@ -210,6 +210,10 @@ export interface CellRulesCrossTestOptions extends RpcPathCapabilityGatedCrossSu
  *   scoped to a `space` root lists none of another author's open proposals
  *   under it, by root, by cell or unfiltered, while a holder of
  *   `SPINE_MODERATOR_ROLE` there lists it each way.
+ * - **a deleted root has no reviewer** (with `capabilities.cell_gated_create`)
+ *   — a global admin and a moderator of a `space` root list an author's open
+ *   proposal under it, by root, by cell and unfiltered, until the root is
+ *   deleted, and then list none, while its author still lists it.
  * - **a grantee revokes its own grant and no other's** — of an `editor` and a
  *   `viewer` grantee of one private cell, each revoking the other's grant is
  *   refused 404 `cell_grant_not_found` and both still read the cell; the
@@ -255,9 +259,9 @@ export interface CellRulesCrossTestOptions extends RpcPathCapabilityGatedCrossSu
  * `describe_cell_grant_role_cross_tests` does; `describe_spine_cross_suites`
  * passes both suites `suite_roles.cell_grant`. Gated on
  * `capabilities.cell_relations` (the deleted-cell case also `cell_crud`, the
- * system-cell case also `account_lifecycle`), and the proposal, steward and
- * far-end cases on `capabilities.cell_gated_create`, which only the reference
- * spines declare.
+ * system-cell case also `account_lifecycle`), and the proposal, deleted-root,
+ * steward and far-end cases on `capabilities.cell_gated_create`, which only the
+ * reference spines declare.
  *
  * `cell_clone`'s child load (`query_cell_load_many_within`) is not a listing
  * form here: the item list filters its ids first, so its deleted-cell clause
@@ -743,6 +747,86 @@ export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptio
 					const filter = JSON.stringify(params);
 					assert.deepStrictEqual(await listed(moderator_h), [proposal_id], `moderator ${filter}`);
 					assert.deepStrictEqual(await listed(participant_h), [], `participant ${filter}`);
+				}
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_gated_create']),
+			'a deleted root has no reviewer: an admin and its moderator list none of its proposals',
+			async () => {
+				const fixture = await setup_test();
+				const admin_h = fixture.create_session_headers();
+				const root = await create_space(fixture);
+				const author = await fixture.create_account({
+					username: 'rules_deleted_root_author',
+					roles: [PARTICIPATION_ROLE]
+				});
+				const author_h = author.create_session_headers();
+				const post = await create(fixture, author_h, {
+					kind: 'post',
+					data: { label: 'v0' },
+					parent_id: root.id,
+					visibility: 'public'
+				});
+				expect_output(
+					await call(
+						fixture,
+						'cell_review',
+						{ cell_id: post.id, verdict: 'admit', expected_revision: 0 },
+						admin_h
+					),
+					CellReviewOutput
+				);
+				const staged = expect_output(
+					await call(fixture, 'cell_update', { cell_id: post.id, data: { label: 'v1' } }, author_h),
+					CellUpdateOutput
+				);
+				assert.ok(staged.proposal, 'the edit is staged');
+				const proposal_id = staged.proposal.id;
+				const moderator = await fixture.create_account({
+					username: 'rules_deleted_root_moderator'
+				});
+				await assign_at_root(fixture, moderator.account.id, SPINE_MODERATOR_ROLE, root.id);
+				const moderator_h = moderator.create_session_headers();
+
+				const filters = [{ root_id: root.id }, { cell_id: post.id }, {}];
+				const listed = async (params: Record<string, unknown>, h: Headers) =>
+					expect_output(
+						await call(fixture, 'cell_proposal_list', params, h),
+						CellProposalListOutput
+					).proposals.map((p) => p.id);
+				for (const params of filters) {
+					const filter = JSON.stringify(params);
+					assert.deepStrictEqual(
+						await listed(params, admin_h),
+						[proposal_id],
+						`live: admin ${filter}`
+					);
+					assert.deepStrictEqual(
+						await listed(params, moderator_h),
+						[proposal_id],
+						`live: moderator ${filter}`
+					);
+				}
+
+				expect_output(
+					await call(fixture, 'cell_delete', { cell_id: root.id }, admin_h),
+					CellDeleteOutput
+				);
+				for (const params of filters) {
+					const filter = JSON.stringify(params);
+					assert.deepStrictEqual(await listed(params, admin_h), [], `deleted: admin ${filter}`);
+					assert.deepStrictEqual(
+						await listed(params, moderator_h),
+						[],
+						`deleted: moderator ${filter}`
+					);
+					assert.deepStrictEqual(
+						await listed(params, author_h),
+						[proposal_id],
+						`deleted: the author ${filter}`
+					);
 				}
 			}
 		);

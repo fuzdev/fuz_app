@@ -1765,13 +1765,11 @@ moderator on a pending contribution), a grantee revoking its own grant, or a
 visibility write admits is not this check's. A field that deviates is listed
 on its seeder with the side and the reason, and the list is checked both
 ways: an unlisted deviation fails, and so does a listed one that stops
-deviating or that no call reached. The spine's are `cell_policy_set` (it
-masks at view, not manage: a viewer or an editor is told 403
-`cell_policy_manage_only` where the other manage verbs answer the 404 mask),
-`cell_proposal_review` (a proposal is its author's and
-its root's reviewers' alone, so a viewer of its cell gets the 404 mask) and
-`cell_proposal_list`'s `cell_id` and `root_id` (it lists the caller's own
-proposals and those under roots it reviews, so a viewer lists none).
+deviating or that no call reached. The spine's are `cell_proposal_review` (a
+proposal is its author's and its root's reviewers' alone, so a viewer of its
+cell gets the 404 mask) and `cell_proposal_list`'s `cell_id` and `root_id` (it
+lists the caller's own proposals and those under roots it reviews, so a viewer
+lists none).
 
 A last call naming the owner's own rows must answer otherwise for each field
 no call at its level proved — an unleveled field, or one whose call at the
@@ -1859,7 +1857,7 @@ to its masked declaration, a listed deviation aside (above).
 | `cell_list`              | `root_id`            | `view`      | a filter, as above                                                                                                                                                                      |
 | `cell_clone`             | `source_id`          | `view`      | the steward arm doesn't reach it; then the contribution authorizer, as on a root `cell_create`, for each cell it writes                                                                 |
 | `cell_review`            | `cell_id`            | `view`      | review of its root, which reaches it without view, whatever its marker; a caller who reads it but doesn't review gets 403 `cell_review_forbidden`, one who doesn't read it the 404 mask |
-| `cell_policy_set`        | `cell_id`            | `manage`    | a viewer or an editor gets 403 `cell_policy_manage_only`, not the 404 mask                                                                                                              |
+| `cell_policy_set`        | `cell_id`            | `manage`    |                                                                                                                                                                                         |
 | `cell_proposal_list`     | `cell_id`            | `view`      | a filter: the caller's own proposals and those under roots it reviews, so a viewer lists none                                                                                           |
 | `cell_proposal_list`     | `root_id`            | `view`      | a filter, as above                                                                                                                                                                      |
 | `cell_proposal_withdraw` | `proposal_id`        | `own:actor` | anyone but its author, a reviewer included, gets the 404 mask                                                                                                                           |
@@ -1916,8 +1914,8 @@ out or build under it.
 view rule never asks whether a contribution's root is live. Under a deleted root
 a contribution keeps its visibility, its grants and its owner, so a public one is
 still listed and read. Nothing more can be created there, and with no live root it
-has no reviewer: its owner or a global `admin` can delete it, and nobody can
-reject it.
+has no reviewer: its owner or a global `admin` can delete it, nobody can
+reject it, and a proposal on it lists only to the proposal's author.
 
 **A clone is bounded.** `cell_clone` spends the budget a create does and
 writes many rows, so it refuses (400 `cell_clone_too_large`) a source with
@@ -1973,8 +1971,9 @@ leaves `cell.updated_by` alone (a proposal's apply stamps its author).
 
 **A root's contribution policy is manage-tier.** It lives in the root's
 `policy` column, never in `data` (an editor grant can rewrite `data`).
-`cell_policy_set` is its one writer past creation: the 404 mask, then 403
-`cell_policy_manage_only`, 400 `cell_policy_root_only`, and
+`cell_policy_set` is its one writer past creation: the manage mask (404 to
+anyone who doesn't manage the root, as the other manage verbs answer), 400
+`cell_policy_root_only`, and
 `cell_policy_unsupported` when no contribution authorizer is mounted to interpret
 it — a policy nothing enforces would look like a rule. A clone is born
 without a policy.

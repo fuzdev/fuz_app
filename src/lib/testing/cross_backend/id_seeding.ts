@@ -97,7 +97,6 @@ import {
 	type IdAccessOverride
 } from '../../id_access.ts';
 import { ROLE_ADMIN, ROLE_KEEPER } from '../../auth/role_schema.ts';
-import { ERROR_CELL_POLICY_MANAGE_ONLY } from '../../auth/cell_action_specs.ts';
 import { API_TOKEN_ID_PREFIX } from '../../auth/api_token.ts';
 import {
 	parse_rpc_call_result,
@@ -1508,20 +1507,7 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 		world: create_proposal_world(true),
 		params: (w) => ({ proposal_id: w.rows.proposal_id })
 	},
-	cell_policy_set: cell(
-		(r) => ({ cell_id: r.root_id, policy: null }),
-		{ cell_id: ROOT },
-		{
-			level_deviations: {
-				cell_id: {
-					side: 'below',
-					refusal: ERROR_CELL_POLICY_MANAGE_ONLY,
-					reason:
-						'the policy write masks at view, not manage: an editor is told 403 cell_policy_manage_only where the other manage verbs answer the 404 mask'
-				}
-			}
-		}
-	),
+	cell_policy_set: cell((r) => ({ cell_id: r.root_id, policy: null }), { cell_id: ROOT }),
 	cell_grant_create: cell(
 		(r) => ({
 			cell_id: r.root_id,

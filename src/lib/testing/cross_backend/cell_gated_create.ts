@@ -40,8 +40,8 @@ import '../assert_dev_env.ts';
  *   it writes as a parentless create, so a non-admin clone of a viewable
  *   `space` root → **403** `cell_create_forbidden`; admin → succeeds.
  * - **the root policy is the manager's** — `cell_policy_set` writes it (the new
- *   and the previous policy audited), answers an editor-grant holder **403**
- *   `cell_policy_manage_only` and a non-viewer the 404 mask, refuses a
+ *   and the previous policy audited), answers an editor-grant holder and a
+ *   non-viewer alike with the 404 mask, refuses a
  *   contribution `cell_policy_root_only` (as `cell_create` refuses a policy
  *   beside a `parent_id`), and passes each policy through the authorizer's
  *   validation (`cell_policy_invalid`); an editor rewriting the root's
@@ -606,7 +606,8 @@ export const describe_cell_gated_create_cross_tests = (
 						editor_headers
 					);
 					assert.ok(!refused.ok, 'an editor must not set the policy');
-					assert.strictEqual(error_reason(refused), 'cell_policy_manage_only');
+					assert.strictEqual(refused.status, 404);
+					assert.strictEqual(error_reason(refused), 'cell_not_found');
 
 					// The editor may rewrite `data` — a `data.policy` is just content.
 					const edited = expect_output(

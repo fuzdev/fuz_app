@@ -184,7 +184,6 @@ describe('the spine', () => {
 			)
 		);
 		assert.deepStrictEqual(deviations.sort(), [
-			'cell_policy_set.cell_id below cell_policy_manage_only',
 			'cell_proposal_list.cell_id at',
 			'cell_proposal_list.root_id at',
 			'cell_proposal_review.proposal_id at'

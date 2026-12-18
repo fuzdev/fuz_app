@@ -120,7 +120,6 @@ import {
 	ERROR_CELL_NOT_A_CONTRIBUTION,
 	ERROR_CELL_NOT_PENDING,
 	ERROR_CELL_REVIEW_STALE,
-	ERROR_CELL_POLICY_MANAGE_ONLY,
 	ERROR_CELL_POLICY_ROOT_ONLY,
 	ERROR_CELL_POLICY_UNSUPPORTED,
 	ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH,
@@ -853,9 +852,9 @@ export const create_cell_actions = (
 
 	/**
 	 * `cell_policy_set` — replace (or clear) a root's contribution policy,
-	 * manage-tier on the root. Order: the 404 mask (a caller who can't view the
-	 * cell), the manage check (403 `cell_policy_manage_only` — an editor grant
-	 * edits `data` but never the policy that decides who may contribute),
+	 * manage-tier on the root. Order: the manage mask (404 to a caller who
+	 * doesn't manage the cell, as the other manage verbs answer — an editor
+	 * grant edits `data` but never the policy that decides who may contribute),
 	 * root-only (400 `cell_policy_root_only`), then a non-null policy's
 	 * validation through the mounted authorizer. Audited with the policy written
 	 * and the one it replaced.
@@ -865,13 +864,8 @@ export const create_cell_actions = (
 		ctx: ActionActorContext
 	): Promise<CellPolicySetOutput> => {
 		const auth = ctx.auth;
-		const { cell: existing, access } = await require_viewable_cell(ctx, auth, input.cell_id);
-		if (access !== 'manage') {
-			throw jsonrpc_errors.forbidden('cell.policy is manage-tier only', {
-				reason: ERROR_CELL_POLICY_MANAGE_ONLY
-			});
-		}
-		if (existing.parent_id !== null) throw cell_policy_root_only_error();
+		const { cell: root } = await require_manageable_cell(ctx, auth, input.cell_id);
+		if (root.parent_id !== null) throw cell_policy_root_only_error();
 		if (input.policy !== null) validate_policy_write(input.policy);
 		const result = await query_cell_set_policy(ctx, input.cell_id, input.policy, {
 			updated_by: auth.actor.id
@@ -882,7 +876,7 @@ export const create_cell_actions = (
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_policy_set', {
 			cell_id: updated.id,
 			policy: updated.policy,
-			// read under the UPDATE's row lock, not from `existing`, which a set
+			// read under the UPDATE's row lock, not from `root`, which a set
 			// racing past the gates may already have overwritten
 			previous_policy: result.previous_policy
 		} satisfies CellPolicySetAuditMetadata);

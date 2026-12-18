@@ -244,12 +244,12 @@ export interface CellProposalListQueryOptions {
 }
 
 /**
- * List the proposals a caller may see — its own (`created_by`), every one
- * under a live root it reviews (`root_reviewer_sql`: it owns the root's
- * `created_by`, or holds one of `moderator_roles` scoped to the root — a
- * global grant never matches), or, for a global admin, all — on a live cell,
- * oldest first (the review queue's order, `idx_cell_proposal_open_root` for
- * the open queue).
+ * List the proposals a caller may see — its own (`created_by`), or every one
+ * under a root it reviews (`root_reviewer_sql`: a global admin, the root's
+ * owner, or a holder of one of `moderator_roles` scoped to the root — a
+ * global grant never matches; a deleted root has no reviewers) — on a live
+ * cell, oldest first (the review queue's order, `idx_cell_proposal_open_root`
+ * for the open queue).
  *
  * @param deps - query deps
  * @param options - filters, the caller, and the page
@@ -270,9 +270,9 @@ export const query_cell_proposal_list = async (
 		 WHERE p.state = $1
 		   AND ($2::uuid IS NULL OR p.cell_id = $2::uuid)
 		   AND ($3::uuid IS NULL OR p.root_id = $3::uuid)
-		   AND ($5::bool OR p.created_by = $4::uuid OR EXISTS (
+		   AND (p.created_by = $4::uuid OR EXISTS (
 		     SELECT 1 FROM cell r
-		     WHERE r.id = p.root_id AND r.deleted_at IS NULL
+		     WHERE r.id = p.root_id
 		       AND ${root_reviewer_sql('r', { is_admin: '$5', actor_id: '$4' }, '$10')} IS NOT NULL
 		   ))
 		 ORDER BY p.created_at ASC, p.id ASC

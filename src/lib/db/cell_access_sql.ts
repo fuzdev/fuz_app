@@ -272,13 +272,12 @@ export type RootReviewer = 'manager' | 'moderator';
 
 /**
  * Who reviews the contributions under the root alias `r_alias`, as a SQL text
- * expression: `'manager'` for the global admin flag or the root's owner,
- * `'moderator'` while the root is live and the caller holds a role of
- * `moderator_roles` scoped to the root's id (read from `caller_role_grants`; a
- * global grant of the role reviews no root), else NULL. A deleted root's
- * owner and admins are still its `'manager'`; every reader asks for a live
- * root itself. An unrestricted viewer (`CELL_VIEWER_UNRESTRICTED`) reads as
- * `'manager'`.
+ * expression: NULL on a deleted root, which has no reviewers; on a live one
+ * `'manager'` for the global admin flag or the root's owner, `'moderator'`
+ * while the caller holds a role of `moderator_roles` scoped to the root's id
+ * (read from `caller_role_grants`; a global grant of the role reviews no
+ * root), else NULL. An unrestricted viewer (`CELL_VIEWER_UNRESTRICTED`) reads
+ * as `'manager'` on a live root.
  *
  * Needs the `caller_role_grants_cte` in scope.
  *
@@ -294,8 +293,9 @@ export const root_reviewer_sql = (
 ): string => {
 	const { is_admin, actor_id } = params;
 	return `(CASE
+	     WHEN ${r_alias}.deleted_at IS NOT NULL THEN NULL
 	     WHEN ${is_admin}::bool OR (${actor_id}::uuid IS NOT NULL AND ${r_alias}.created_by = ${actor_id}) THEN 'manager'
-	     WHEN ${r_alias}.deleted_at IS NULL AND EXISTS (
+	     WHEN EXISTS (
 	       SELECT 1 FROM caller_role_grants m
 	       WHERE m.role = ANY(${moderator_roles}::text[]) AND m.scope_id = ${r_alias}.id
 	     ) THEN 'moderator'
@@ -324,7 +324,7 @@ export const cell_steward_sql = (
 	`(${params.actor_id}::uuid IS NOT NULL AND ${c_alias}.root_id IS NOT NULL AND ${cell_review_is_stewardable_sql(c_alias)}
 	       AND EXISTS (
 	         SELECT 1 FROM cell r
-	         WHERE r.id = ${c_alias}.root_id AND r.deleted_at IS NULL
+	         WHERE r.id = ${c_alias}.root_id
 	           AND ${root_reviewer_sql('r', params, moderator_roles)} IS NOT NULL
 	       ))`;
 

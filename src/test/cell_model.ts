@@ -2,11 +2,7 @@
  * The model of the cell rules the pair checks hold every form to: one rule per
  * row of `docs/security.md` § Authorization, "Who reaches a cell", over the
  * pair domain's symbols (`cell_pairs.ts`), and short rules for a root's
- * reviewer, the steward read and the proposal list. Two of those follow
- * today's code rather than the statement, which says a deleted root has no
- * reviewer: a root's manager reviews it whether or not it is live
- * (`model_root_reviewer`), and a global admin lists the proposals under a
- * deleted root (`model_lists_proposal`).
+ * reviewer, the steward read and the proposal list.
  *
  * A rule is a level, what it ranges over, and its conditions. The answer is
  * the best level of the rules that match, and a rule matches when **one**
@@ -181,28 +177,23 @@ export type ModelRoots = Partial<Record<ModelRootSym, PairRoot>>;
 const SYSTEM_CELL: PairCell = { created_by: null, visibility: 'private', review: null };
 
 /**
- * Who reviews the contributions under the root `at`: its manager (a global
- * admin or its owner) or, while it is live, a holder of the moderator role
- * scoped to it.
- *
- * The manager arm follows today's code, not `docs/security.md`: the statement
- * says a deleted root has no reviewer, but `root_reviewer_sql` still answers
- * `'manager'` there (the one read, `query_cell_for_viewer`, reads no deleted
- * root at all). When the reviewer rule
- * asks for a live root, this arm does too.
+ * Who reviews the contributions under the root `at`: nobody once it is
+ * deleted; while it is live, its manager (a global admin or its owner) or a
+ * holder of the moderator role scoped to it.
  */
 export const model_root_reviewer = (
 	caller: PairCaller,
 	root: PairRoot,
 	at: ModelRootSym
 ): PairReviewer => {
+	if (!root.live) return 'none';
 	const as_cell: PairCell = { ...SYSTEM_CELL, created_by: root.created_by };
 	if (model_access(caller, as_cell, []) === 'manage') return 'manager';
 	const moderates = caller.held.some((h) => h.role === PAIR_MODERATOR_ROLE && h.scope === at);
-	return root.live && moderates ? 'moderator' : 'none';
+	return moderates ? 'moderator' : 'none';
 };
 
-/** A reviewer of a contribution's live governing root reads it while it is pending or rejected. */
+/** A reviewer of a contribution's governing root reads it while it is pending or rejected. */
 export const model_stewards = (
 	caller: PairCaller,
 	contribution: PairContribution,
@@ -213,7 +204,6 @@ export const model_stewards = (
 	return (
 		at !== null &&
 		root !== undefined &&
-		root.live &&
 		(contribution.review === 'pending' || contribution.review === 'rejected') &&
 		model_root_reviewer(caller, root, at) !== 'none'
 	);
@@ -227,14 +217,9 @@ export const model_contribution_cell = (c: PairContribution): PairCell => ({
 });
 
 /**
- * The proposal list shows a proposal on a live cell under the root `at` to a
- * global admin, its author, and a reviewer of the root while it is live.
- *
- * The admin arm follows today's code, not `docs/security.md`: a global admin
- * lists the proposals under a deleted root too, which the statement's "a
- * deleted root has no reviewer" doesn't allow. Making the reviewer rule ask
- * for a live root doesn't change it: this is the list's own admin arm, outside
- * the reviewer fragment.
+ * The proposal list shows a proposal on a live cell under the root `at` to its
+ * author and to a reviewer of the root, a global admin included; a deleted
+ * root has no reviewer.
  */
 export const model_lists_proposal = (
 	caller: PairCaller,
@@ -242,6 +227,4 @@ export const model_lists_proposal = (
 	root: PairRoot,
 	at: ModelRootSym
 ): boolean =>
-	model_access(caller, SYSTEM_CELL, []) === 'manage' ||
-	(caller.kind === 'actor' && author === 'A') ||
-	(root.live && model_root_reviewer(caller, root, at) !== 'none');
+	(caller.kind === 'actor' && author === 'A') || model_root_reviewer(caller, root, at) !== 'none';

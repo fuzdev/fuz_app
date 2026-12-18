@@ -115,8 +115,11 @@ import {
 	type CellFaultOutcomeEntry
 } from './cell_faults.ts';
 
-/** What the run copies from the working tree, besides `node_modules`. */
-const COPIED_ENTRIES = ['src', 'static', 'package.json', 'tsconfig.json', 'vite.config.ts'];
+/**
+ * What the run copies from the working tree, besides `node_modules`: `docs`
+ * for the cell verb table's test, which reads `docs/security.md`.
+ */
+const COPIED_ENTRIES = ['src', 'docs', 'static', 'package.json', 'tsconfig.json', 'vite.config.ts'];
 
 /** The find-once check, removed from the copy: `CELL_FAULT_SUITES` matches it. */
 const FIND_ONCE_CHECK = 'src/test/auth/cell_faults.test.ts';

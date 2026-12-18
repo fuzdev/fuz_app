@@ -24,7 +24,7 @@ import {
 	cell_review_action_spec,
 	cell_review_list_action_spec,
 	cell_update_action_spec,
-	ERROR_CELL_POLICY_MANAGE_ONLY,
+	ERROR_CELL_NOT_FOUND,
 	ERROR_CELL_REVIEW_FORBIDDEN,
 	ERROR_CELL_REVIEW_OWN_CONTRIBUTION,
 	type CellJson
@@ -570,9 +570,9 @@ describe_db('cell moderator', (get_db) => {
 
 			assert_refused(
 				await call(app, cell_policy_set_action_spec, { cell_id: root.id, policy: null }, headers),
-				403,
-				ERROR_CELL_POLICY_MANAGE_ONLY,
-				'policy set'
+				404,
+				ERROR_CELL_NOT_FOUND,
+				'policy set: the manage mask'
 			);
 			const grant = await call(
 				app,

@@ -10,9 +10,8 @@
  * And a deleted root has no reviewer (`docs/security.md` § Authorization,
  * "Deleting a root leaves its contributions"): once the root is soft-deleted,
  * its owner neither lists the proposals under it nor reads its pending
- * contributions through the steward arm of `query_cell_list`. A global admin
- * still lists them, through the list's own admin arm: that is the code as
- * built, not the statement.
+ * contributions through the steward arm of `query_cell_list`, and a global
+ * admin lists none of them either.
  *
  * @module
  */
@@ -145,9 +144,11 @@ describe_db('query_cell_proposal_list', (get_db) => {
 				})
 			).map((c) => c.id);
 		const owner = as_actor(root_owner);
+		const admin = as_actor(await seed_actor(deps, 'deleted_root_admin'), [ROLE_ADMIN]);
 
 		// the controls, while the root is live
 		assert.deepEqual(await proposals(owner), [proposal.id], 'the live root’s owner lists it');
+		assert.deepEqual(await proposals(admin), [proposal.id], 'an admin lists it under a live root');
 		assert.deepEqual(await queue(owner), [pending.id], 'the live root’s owner stewards it');
 
 		assert.ok(await query_cell_delete(deps, root.id, { deleted_by: root_owner }));
@@ -161,10 +162,6 @@ describe_db('query_cell_proposal_list', (get_db) => {
 		);
 		// the author still lists its own
 		assert.deepEqual(await proposals(as_actor(author)), [proposal.id]);
-
-		// as built, not as `docs/security.md` states: a global admin still lists the
-		// proposals under a deleted root, through the list's own admin arm
-		const admin = await seed_actor(deps, 'deleted_root_admin');
-		assert.deepEqual(await proposals(as_actor(admin, [ROLE_ADMIN])), [proposal.id]);
+		assert.deepEqual(await proposals(admin), [], 'the deleted root’s admin lists nothing');
 	});
 });

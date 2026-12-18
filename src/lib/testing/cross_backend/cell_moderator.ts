@@ -24,7 +24,6 @@ import {
 	CellReviewOutput,
 	CellUpdateOutput,
 	ERROR_CELL_NOT_FOUND,
-	ERROR_CELL_POLICY_MANAGE_ONLY,
 	ERROR_CELL_REVIEW_FORBIDDEN,
 	ERROR_CELL_REVIEW_OWN_CONTRIBUTION,
 	type CellJson
@@ -54,10 +53,9 @@ import {
 
 /**
  * What a manage-tier verb (`cell_grant_create`, a visibility write,
- * `cell_delete`, `cell_audit_list`) answers a caller who can't manage the
- * cell: the 404 mask, the same to a moderator who reads the cell as to a
- * stranger. `cell_policy_set` is the exception, answering 403
- * `cell_policy_manage_only`.
+ * `cell_delete`, `cell_audit_list`, `cell_policy_set`) answers a caller who
+ * can't manage the cell: the 404 mask, the same to a moderator who reads the
+ * cell as to a stranger.
  */
 const MANAGE_MASK = { status: 404, reason: ERROR_CELL_NOT_FOUND } as const;
 
@@ -78,11 +76,10 @@ const MANAGE_MASK = { status: 404, reason: ERROR_CELL_NOT_FOUND } as const;
  * - **lists both review queues of its root only** — `cell_list`'s pending
  *   queue and `cell_proposal_list`, a pending post and a proposal under
  *   another space left out; a stranger lists none.
- * - **holds no manage power** — `cell_policy_set` on the root (403
- *   `cell_policy_manage_only`); a cell grant, a visibility write, a
+ * - **holds no manage power** — a cell grant, a visibility write, a
  *   `cell_delete` and `cell_audit_list` each answer the 404
  *   `cell_not_found` mask, as to a stranger, on a pending post it reads
- *   too, and so does a `cell_delete` of its root.
+ *   too, and so do `cell_policy_set` and `cell_delete` on its root.
  * - **decides nothing its own account authored** — 403
  *   `cell_review_own_contribution` on its own pending post, on its own
  *   proposal, and on another author's proposal on its post; the root
@@ -384,18 +381,6 @@ export const describe_cell_moderator_cross_tests = (
 				const post = await pending_post(fixture, author, root.id);
 				const visible = await admitted_post(fixture, author, root.id);
 
-				assert_refused(
-					await call(
-						fixture,
-						'cell_policy_set',
-						{ cell_id: root.id, policy: null },
-						moderator.create_session_headers()
-					),
-					403,
-					ERROR_CELL_POLICY_MANAGE_ONLY,
-					'policy set on the root'
-				);
-
 				// each manage verb masks the cell from the moderator — as from a
 				// stranger on the visible post, and on the pending one it reads
 				const manage_calls = (cell_id: string): Array<[string, Record<string, unknown>]> => [
@@ -428,16 +413,17 @@ export const describe_cell_moderator_cross_tests = (
 						`${method} on a pending post it reads`
 					);
 				}
-				assert.deepStrictEqual(
-					await outcome(
-						fixture,
-						'cell_delete',
-						{ cell_id: root.id },
-						moderator.create_session_headers()
-					),
-					MANAGE_MASK,
-					'cell_delete of its root'
-				);
+				const root_calls: Array<[string, Record<string, unknown>]> = [
+					['cell_policy_set', { cell_id: root.id, policy: null }],
+					['cell_delete', { cell_id: root.id }]
+				];
+				for (const [method, params] of root_calls) {
+					assert.deepStrictEqual(
+						await outcome(fixture, method, params, moderator.create_session_headers()),
+						MANAGE_MASK,
+						`${method} of its root`
+					);
+				}
 			}
 		);
 
