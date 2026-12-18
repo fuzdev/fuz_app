@@ -168,7 +168,7 @@ export const cell_field_set_action_spec = {
 	output: CellFieldSetOutput,
 	async: true,
 	description:
-		'Set a named relation `(source.name) → target`. UPSERT on `(source_id, name)`: re-pointing replaces in place. Caller must be able to edit `source` and view `target`; both gate via `can_edit_cell` / `can_view_cell`.',
+		'Set a named relation `(source.name) → target`. UPSERT on `(source_id, name)`: re-pointing replaces in place. Caller must be able to edit `source` and view `target`.',
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
@@ -197,7 +197,7 @@ export const cell_field_list_action_spec = {
 	async: true,
 	rate_limit: 'ip',
 	description:
-		'List forward fields (pass `source_id`) or reverse upfields (pass `target_id`). Forward listing filters targets to those the caller may view (strict target-visibility). Reverse listing has 2-layer authz: gate on `can_view_cell(target)` first (404 otherwise), then filter rows by per-source `can_view_cell`. Per-IP rate-limited — symmetric with `cell_get` to bound public-surface id-walking.'
+		'List forward fields (pass `source_id`) or reverse upfields (pass `target_id`). Forward listing filters targets to those the caller may view (strict target-visibility). Reverse listing has 2-layer authz: gate on view of the target first (404 otherwise), then filter rows by view of each source. Per-IP rate-limited — symmetric with `cell_get` to bound public-surface id-walking.'
 } satisfies RequestResponseActionSpec;
 
 /** All cell_field action specs — composed into `all_cell_action_specs`. */

@@ -30,6 +30,7 @@ import { jsonrpc_errors, to_thrown_jsonrpc_error } from '../http/jsonrpc_errors.
 import { pg_error_code } from '../db/pg_error.ts';
 import {
 	query_cell_bump_revision,
+	query_cell_for_viewer,
 	query_cell_lock_for_write,
 	query_cell_update,
 	type CellRow
@@ -46,10 +47,10 @@ import {
 	query_cell_item_insert,
 	query_cell_item_move
 } from '../db/cell_item_queries.ts';
-import { query_cell_grant_list_for_cell } from '../db/cell_grant_queries.ts';
 import type { RequestActorContext } from './request_context.ts';
 import { query_actor_authority_context } from './role_grant_offer_queries.ts';
-import { can_edit_cell, cell_viewer_from_auth } from './cell_authorize.ts';
+import { cell_viewer_from_auth } from './cell_authorize.ts';
+import type { CellAccess } from '../db/cell_access_sql.ts';
 import {
 	cell_not_found_error,
 	reject_kind_in_data,
@@ -98,10 +99,13 @@ export interface CellContentWritePlan {
  * row is read under `FOR NO KEY UPDATE` (`query_cell_lock_for_write`), so a
  * `cell_review` decision can't move the marker between this decision and
  * the write; the decision is `cell_edit_needs_review` on that row. The
- * handler's edit gate ran on an unlocked read, so it runs again here on the
- * locked row (`can_edit_cell`, the cell's grants read under the lock): a
- * review or grant change that landed between the two refuses as the gate
- * does, the 404 mask — and a delete that raced it is the same 404.
+ * handler's edit gate ran before the lock, so it runs again here: the level
+ * is a second statement after the lock (`query_cell_for_viewer`), never a
+ * column of the locking `SELECT`, whose grant subqueries would keep the
+ * snapshot from before a wait, so a grant revoked during the wait would still
+ * admit. A review or grant change that landed between the gate and the lock
+ * refuses as the gate does, the 404 mask — and a delete that raced it is the
+ * same 404.
  *
  * @param ctx - the request context (`ctx.db` is the request transaction)
  * @param authorize_contribution - the mounted authorizer, if any
@@ -121,8 +125,8 @@ export const prepare_cell_content_write = async (
 ): Promise<CellContentWritePlan> => {
 	const cell = await query_cell_lock_for_write(ctx, cell_id);
 	if (!cell) throw cell_not_found_error();
-	const grants = await query_cell_grant_list_for_cell(ctx, cell.id);
-	if (!can_edit_cell(auth, cell, grants)) throw cell_not_found_error();
+	const read = await query_cell_for_viewer(ctx, cell_viewer_from_auth(auth), cell.id, null);
+	if (!read || !access_edits(read.access)) throw cell_not_found_error();
 	const staged = await cell_edit_needs_review(
 		ctx,
 		authorize_contribution,
@@ -253,10 +257,15 @@ const parse_op_input = <T>(
 	return result.value as T;
 };
 
+/** Whether a level reaches edit. */
+const access_edits = (access: CellAccess): boolean => access === 'edit' || access === 'manage';
+
 /**
  * Require that a proposal's author can still write the cell it proposes to:
- * a live author (`query_actor_authority_context`) whom `can_edit_cell` admits on
- * the locked row with the cell's current grants. Else 409
+ * a live author (`query_actor_authority_context`) whose level on the cell,
+ * read after the row lock as a second statement (`query_cell_for_viewer`),
+ * reaches edit. The author isn't the caller: the viewer is built from the
+ * author's context, read afresh. Else 409
  * `cell_proposal_author_forbidden` — the edit authority the author staged
  * under is gone (a revoked editor grant, a deleted account), so its writes
  * don't land; the proposal stays open, and a reject still decides it.
@@ -273,8 +282,9 @@ export const require_cell_proposal_author_edits = async (
 	cell: CellRow
 ): Promise<RequestActorContext> => {
 	const author = await query_actor_authority_context(ctx, proposal.created_by);
-	const grants = author ? await query_cell_grant_list_for_cell(ctx, cell.id) : null;
-	if (!author || !can_edit_cell(author, cell, grants)) {
+	const read =
+		author && (await query_cell_for_viewer(ctx, cell_viewer_from_auth(author), cell.id, null));
+	if (!author || !read || !access_edits(read.access)) {
 		throw jsonrpc_errors.conflict("the proposal's author can no longer edit the cell", {
 			reason: ERROR_CELL_PROPOSAL_AUTHOR_FORBIDDEN
 		});

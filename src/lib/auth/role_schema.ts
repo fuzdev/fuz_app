@@ -258,7 +258,7 @@ export interface RoleRegistry {
 	/**
 	 * The roles declaring `scope_authority: 'moderator'`, in registry order —
 	 * the roles whose active grant at a root makes its holder a moderator of
-	 * the cells under it (`root_reviewer` in `auth/cell_authorize.ts`, and the
+	 * the cells under it (`root_reviewer_sql` in `db/cell_access_sql.ts`, and the
 	 * review queues' SQL arm). Twin of the Rust `RoleRegistry::moderator_roles`.
 	 */
 	moderator_roles: ReadonlyArray<string>;

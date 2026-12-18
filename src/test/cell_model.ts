@@ -186,8 +186,9 @@ const SYSTEM_CELL: PairCell = { created_by: null, visibility: 'private', review:
  * scoped to it.
  *
  * The manager arm follows today's code, not `docs/security.md`: the statement
- * says a deleted root has no reviewer, but `root_reviewer` and
- * `root_reviewer_sql` still answer `'manager'` there. When the reviewer rule
+ * says a deleted root has no reviewer, but `root_reviewer_sql` still answers
+ * `'manager'` there (the one read, `query_cell_for_viewer`, reads no deleted
+ * root at all). When the reviewer rule
  * asks for a live root, this arm does too.
  */
 export const model_root_reviewer = (

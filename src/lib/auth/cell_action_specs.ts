@@ -87,7 +87,7 @@ import { CellData } from './cell_data_schema.ts';
  *   owner (`created_by`) / `cell_grant`-admitted callers.
  *
  * Stored as a top-level PG enum column (`cell.visibility`) — NOT inside
- * `cell.data`, which is content metadata only. `can_view_cell` reads
+ * `cell.data`, which is content metadata only. The view rule reads
  * the column directly.
  */
 export const CellVisibility = literals(['private', 'public']);
@@ -132,7 +132,7 @@ export const ERROR_CELL_PATH_TAKEN = 'cell_path_taken' as const;
 
 /**
  * Error reason — caller tried to write `cell.visibility` without the
- * manage tier (`can_manage_cell` = admin / owner). Editor-grant holders
+ * manage tier (admin / owner). Editor-grant holders
  * may edit `data` but cannot flip a cell's visibility — that is a
  * manage-tier-only operation.
  */
@@ -177,7 +177,7 @@ export const ERROR_CELL_CREATE_FORBIDDEN = 'cell_create_forbidden' as const;
 export const ERROR_CELL_REVIEW_FORBIDDEN = 'cell_review_forbidden' as const;
 
 /**
- * Error reason — a moderator of the governing root (`root_reviewer` answers
+ * Error reason — a moderator of the governing root (`root_reviewer_sql` answers
  * `'moderator'`) deciding a contribution or proposal one of their own account's
  * actors authored. A **403** `forbidden`, on `cell_review` (the contribution's
  * `created_by`) and `cell_proposal_review` (the proposal's `created_by`, or
@@ -291,7 +291,7 @@ export const ERROR_CELL_PROPOSAL_OPS_LIMIT = 'cell_proposal_ops_limit' as const;
 
 /**
  * Error reason — an admit found the proposal's author no longer able to
- * write the cell: the author's actor or account is deleted, or `can_edit_cell`
+ * write the cell: the author's actor or account is deleted, or the edit rule
  * no longer admits it on the locked row (an editor grant revoked since it
  * staged). A **409** `conflict`; nothing applies, the proposal stays open, and
  * a reject still decides it (twin of the Rust
@@ -540,7 +540,7 @@ export type CellCreateOutput = Infer<typeof CellCreateOutput>;
  * accepted, `id` takes precedence). Neither is `invalid_params` with
  * `ERROR_CELL_GET_REQUIRES_ID_OR_PATH`, from the handler (the schema leaves
  * both optional). The handler responds with 404 when no
- * row matches OR when `can_view_cell` rejects the caller — same code so
+ * row matches OR when the view rule rejects the caller — same code so
  * private-cell existence doesn't leak.
  */
 export const CellGetInput = meta(
@@ -582,7 +582,7 @@ export type CellGetOutput = Infer<typeof CellGetOutput>;
  * `path` writes are admin-only (handler-enforced); non-admin callers
  * supplying `path` get `ERROR_CELL_PATH_ADMIN_ONLY` even if no other field
  * is changing. `visibility` writes require the manage tier
- * (`can_manage_cell` = admin / owner) — editor-grant holders editing
+ * (admin / owner) — editor-grant holders editing
  * `data` cannot flip visibility (`ERROR_CELL_VISIBILITY_MANAGE_ONLY`).
  */
 export const CellUpdateInput = object({
@@ -701,7 +701,7 @@ export type CellListOutput = Infer<typeof CellListOutput>;
 // -- cell_clone -------------------------------------------------------------
 
 /**
- * Input for `cell_clone`. Source must be view-admitted by `can_view_cell`
+ * Input for `cell_clone`. Source must be viewable by the caller
  * (404 otherwise — IDOR mask). The clone is owned by the caller; `path`
  * is always nulled (admin-only paths can't auto-clone). Provenance lives
  * only in the `cell_clone` audit row's `source_id` — no provenance
@@ -731,7 +731,7 @@ export type CellCloneOutput = Infer<typeof CellCloneOutput>;
  * create review: on a `'pending'` one (`admit` or `reject`), or a `reject` on
  * an `'admitted'` one (the takedown), for the revision the reviewer read
  * (`expected_revision`). Gated on review authority over the **governing
- * root** (`root_reviewer`: admin, root owner, or a moderator of the root), not
+ * root** (`root_reviewer_sql`: admin, root owner, or a moderator of the root), not
  * the contribution (which the author manages, and could otherwise
  * self-admit). Records a `cell_review_decision`
  * row and writes the outcome the cell's decisions add up to
@@ -960,7 +960,7 @@ export const cell_get_action_spec = {
 	async: true,
 	rate_limit: 'ip',
 	description:
-		'Fetch a cell by id or path. Per-row authz via `can_view_cell`; unauthed callers get only `cell.visibility === "public"` cells. 404 on miss or unauthorized — no existence leak. Bundled relations are filtered to viewable targets. Per-IP rate-limited as the defense-in-depth complement to `cell_list`: an id-walker that learns ids from a side channel can pivot from the enumeration entry point to per-row reads.'
+		'Fetch a cell by id or path. Per-row view check; unauthed callers get only `cell.visibility === "public"` cells. 404 on miss or unauthorized — no existence leak. Bundled relations are filtered to viewable targets. Per-IP rate-limited as the defense-in-depth complement to `cell_list`: an id-walker that learns ids from a side channel can pivot from the enumeration entry point to per-row reads.'
 } satisfies RequestResponseActionSpec;
 
 export const cell_update_action_spec = {
@@ -973,7 +973,7 @@ export const cell_update_action_spec = {
 	output: CellUpdateOutput,
 	async: true,
 	description:
-		"Update a cell. Per-row `can_edit_cell` (admin / owner / editor-grant). `visibility` writes require the manage tier (admin / owner). `path` writes are admin-only. Stamps `updated_by`. A `data` or `path` write moves `revision`. On an admitted contribution whose edit the contribution authorizer gates (review required, or refused), the `data` is staged in the caller's open `cell_proposal` instead and the output carries it, the cell's content untouched; a `visibility` in the same patch applies at once.",
+		"Update a cell. Per-row edit check (admin / owner / editor-grant). `visibility` writes require the manage tier (admin / owner). `path` writes are admin-only. Stamps `updated_by`. A `data` or `path` write moves `revision`. On an admitted contribution whose edit the contribution authorizer gates (review required, or refused), the `data` is staged in the caller's open `cell_proposal` instead and the output carries it, the cell's content untouched; a `visibility` in the same patch applies at once.",
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
@@ -987,7 +987,7 @@ export const cell_delete_action_spec = {
 	output: CellDeleteOutput,
 	async: true,
 	description:
-		'Soft-delete a cell. Per-row `can_manage_cell` (admin / owner); an editor-grant holder is refused with the 404 mask. On a scope cell the delete tears the scope down.',
+		'Soft-delete a cell. Per-row manage check (admin / owner); an editor-grant holder is refused with the 404 mask. On a scope cell the delete tears the scope down.',
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
@@ -1030,7 +1030,7 @@ export const cell_review_action_spec = {
 	async: true,
 	rate_limit: 'account',
 	description:
-		"Review a gated contribution (`admit` or `reject` a pending one, `reject` an admitted one — the takedown) at the revision reviewed (`expected_revision`), with an optional `reason`. Gated on review authority over the governing root (admin, root owner, or a moderator of the root), not the contribution — so the author cannot self-admit. Records a decision and writes the outcome the cell's decisions add up to as `review_state`; never touches visibility. 404 on a target the caller neither views nor stewards (a root reviewer reads a pending or rejected contribution), 403 `cell_review_forbidden` for a viewable target whose caller is not a root reviewer, 403 `cell_review_own_contribution` for a moderator whose account authored the contribution, 400 `cell_not_pending` for a verdict the target does not allow, 409 `cell_review_stale` when the contribution has moved past `expected_revision`. The output carries `cell` only to a caller who reads it (`can_view_cell` or the steward arm)."
+		"Review a gated contribution (`admit` or `reject` a pending one, `reject` an admitted one — the takedown) at the revision reviewed (`expected_revision`), with an optional `reason`. Gated on review authority over the governing root (admin, root owner, or a moderator of the root), not the contribution — so the author cannot self-admit. Records a decision and writes the outcome the cell's decisions add up to as `review_state`; never touches visibility. 404 on a target the caller neither views nor stewards (a root reviewer reads a pending or rejected contribution), 403 `cell_review_forbidden` for a viewable target whose caller is not a root reviewer, 403 `cell_review_own_contribution` for a moderator whose account authored the contribution, 400 `cell_not_pending` for a verdict the target does not allow, 409 `cell_review_stale` when the contribution has moved past `expected_revision`. The output carries `cell` only to a caller who reads it (view, or the steward arm)."
 } satisfies RequestResponseActionSpec;
 
 export const cell_proposal_list_action_spec = {

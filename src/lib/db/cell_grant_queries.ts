@@ -174,8 +174,7 @@ export const query_cell_grant_delete = async (
 /**
  * List all grants on a cell, oldest first.
  *
- * Used by `cell_grant_list` (RPC) and by handlers that need grants
- * alongside the cell row for the authorize predicate.
+ * Used by `cell_grant_list` (RPC).
  *
  * @param deps - query deps
  * @param cell_id - cell id
@@ -191,30 +190,6 @@ export const query_cell_grant_list_for_cell = async (
 		 ORDER BY cell_grant.created_at ASC, cell_grant.id ASC`,
 		[cell_id]
 	);
-
-/**
- * List all grants across a set of cells, ordered by cell then creation.
- * Used by the strict relation-read filter to test `can_view_cell` per
- * target in memory — the caller groups the flat result by `cell_id`.
- * Returns **every** grant on each cell (not caller-filtered), because
- * `can_view_cell` needs the full grant list to decide admission.
- *
- * @param deps - query deps
- * @param cell_ids - cells to fetch grants for (duplicates are harmless)
- * @returns matching grant rows (group by `cell_id` caller-side)
- */
-export const query_cell_grant_list_for_cells = async (
-	deps: QueryDeps,
-	cell_ids: ReadonlyArray<Uuid>
-): Promise<Array<CellGrantRow>> => {
-	if (cell_ids.length === 0) return [];
-	return deps.db.query<CellGrantRow>(
-		`SELECT ${columns_sql(CELL_GRANT_COLUMNS, cell_grant_expr(''))} FROM cell_grant
-		 WHERE cell_id = ANY($1::uuid[])
-		 ORDER BY cell_grant.cell_id, cell_grant.created_at ASC, cell_grant.id ASC`,
-		[cell_ids]
-	);
-};
 
 /**
  * Load grants that name the caller across multiple cells — the grants

@@ -1,5 +1,6 @@
 /**
- * The `cell.review_state` read rules, in pure and SQL form side by side.
+ * The `cell.review_state` read rules, in SQL, and the review lifecycle's
+ * decisions.
  *
  * `review_state` is `null` or one of the three markers below (the
  * `cell_review_state_known` CHECK): the contribution authorizer's verdict and
@@ -12,28 +13,27 @@
  * **Audience admission** — `cell_review_admits_audience` and
  * `cell_review_admits_audience_sql`: unreviewed (`null`) or `'admitted'`.
  * A cell's effective audience is its visibility (or grants) **and** its
- * admission, so the public arm and the viewer-level grant arm of
- * `can_view_cell` require it, as do the matching arms of `query_cell_list`
- * (general and `shared_with` shapes). The owner and global-admin arms don't:
- * an author keeps reading and editing their own pending or rejected
- * contribution, and an admin reads everything.
+ * admission, so the public arm and the viewer-level grant arm of the view
+ * rule (`db/cell_access_sql.ts`) require it, as does `query_cell_list`'s
+ * `shared_with` shape. The owner and global-admin arms don't: an author keeps
+ * reading and editing their own pending or rejected contribution, and an
+ * admin reads everything. The pure form is what `cell_grant_create` refuses a
+ * grant on: a contribution with no audience gets none.
  *
- * **Editor admission** — `cell_review_admits_editor` and
- * `cell_review_admits_editor_sql`: unreviewed, `'admitted'` or
- * `'pending'` — every marker but `'rejected'`. An `editor` grant admits its
- * holder to edit (`can_edit_cell`) and to read (`can_view_cell`, the SQL
- * view predicate) while the cell's marker is one of these, so an editor
+ * **Editor admission** — `cell_review_admits_editor_sql`: unreviewed,
+ * `'admitted'` or `'pending'` — every marker but `'rejected'`. An `editor`
+ * grant admits its holder to edit (`cell_access_sql`) and to read (the view
+ * rule) while the cell's marker is one of these, so an editor
  * works on a gated contribution before it is decided; a rejected one is the
  * author's and the admins' alone.
  *
- * **Stewardship** — `cell_review_is_stewardable` and
- * `cell_review_is_stewardable_sql`: exactly `'pending'` or `'rejected'`, the
- * states in which a reviewer of the governing root reads a contribution its
- * audience can't (`can_steward_cell`).
+ * **Stewardship** — `cell_review_is_stewardable_sql`: exactly `'pending'` or
+ * `'rejected'`, the states in which a reviewer of the governing root reads a
+ * contribution its audience can't (the steward arm, `db/cell_queries.ts`).
  *
- * The pure and SQL forms are written once each here, next to each other, over
- * the same literal constants; every predicate and query composes them rather
- * than restating the rule. Twin of the Rust `fuz_cell::cell_review`.
+ * Each rule is written once here, over the same literal constants; every
+ * query composes them rather than restating the rule. Twin of the Rust
+ * `fuz_cell::cell_review`.
  *
  * @module
  */
@@ -70,19 +70,8 @@ export const cell_review_admits_audience_sql = (alias: string): string =>
 
 /**
  * Whether a cell's `review_state` marker admits an `editor` grant's holder —
- * unreviewed, `'admitted'` or `'pending'`; `'rejected'` does not.
- *
- * @param review_state - the cell's `review_state` column
- * @returns whether the editor-grant arms of `can_edit_cell` and `can_view_cell` may admit the cell
- */
-export const cell_review_admits_editor = (review_state: string | null): boolean =>
-	review_state === null ||
-	review_state === CELL_REVIEW_ADMITTED ||
-	review_state === CELL_REVIEW_PENDING;
-
-/**
- * SQL form of `cell_review_admits_editor` over the cell alias `alias` (a
- * parenthesized boolean expression).
+ * unreviewed, `'admitted'` or `'pending'`; `'rejected'` does not — over the
+ * cell alias `alias` (a parenthesized boolean expression).
  *
  * @param alias - the `cell` table alias in the enclosing query
  * @returns the SQL predicate
@@ -92,16 +81,7 @@ export const cell_review_admits_editor_sql = (alias: string): string =>
 
 /**
  * Whether a cell's `review_state` marker is one its governing root's reviewer
- * stewards — exactly `'pending'` or `'rejected'`.
- *
- * @param review_state - the cell's `review_state` column
- * @returns whether the steward read arm may admit the cell
- */
-export const cell_review_is_stewardable = (review_state: string | null): boolean =>
-	review_state === CELL_REVIEW_PENDING || review_state === CELL_REVIEW_REJECTED;
-
-/**
- * SQL form of `cell_review_is_stewardable` over the cell alias `alias`.
+ * stewards — exactly `'pending'` or `'rejected'` — over the cell alias `alias`.
  *
  * @param alias - the `cell` table alias in the enclosing query
  * @returns the SQL predicate

@@ -8,7 +8,9 @@
  * it to the cell at the other end of each edge. `cell_access_sql` answers the
  * caller's `CellAccess` on a cell, its view arm that same predicate, and
  * `root_reviewer_sql` who reviews a root, which the steward arm and the
- * proposal list embed. Each binds the caller through a `CellViewer`
+ * proposal list embed. `query_cell_for_viewer` (`db/cell_queries.ts`) is the
+ * one read every cell gate decides on: a cell with the caller's level, review
+ * and steward arm on it. Each binds the caller through a `CellViewer`
  * (`auth/cell_authorize.ts`'s `cell_viewer_from_auth` builds one from a request
  * context), and the role-shaped arms read the `caller_role_grants` CTE
  * `caller_role_grants_cte` defines. The view fragments twin the Rust
@@ -31,8 +33,8 @@ export interface CellViewerRoleGrant {
 }
 
 /**
- * The caller a view predicate binds — what `can_view_cell` reads off the
- * request context, as one of three arms on `kind`:
+ * The caller a cell rule binds — what the rules read off the request context,
+ * as one of three arms on `kind`:
  *
  * - `anonymous` — no acting actor: admitted by the public arm alone. An
  *   account-grain caller is anonymous here too, since it acts as no actor
@@ -56,7 +58,9 @@ export type CellViewer =
 	| { readonly kind: 'unrestricted' };
 
 /** An anonymous caller — admitted by the public arm alone. */
-export const CELL_VIEWER_ANONYMOUS: CellViewer = { kind: 'anonymous' };
+export const CELL_VIEWER_ANONYMOUS: Extract<CellViewer, { kind: 'anonymous' }> = {
+	kind: 'anonymous'
+};
 
 /**
  * A server-side read that filters nothing. For a caller that applies its own
@@ -128,7 +132,6 @@ export const caller_role_grants_cte = (roles: string, scope_ids: string): string
  * actor-shaped grant matches the actor at placeholder `actor_id`; a
  * role-shaped grant matches a `(role, scope_id)` pair in the
  * `caller_role_grants` CTE (a NULL grant `scope_id` matches any scope).
- * Mirrors `grant_admits` in `auth/cell_authorize.ts`.
  *
  * @param g_alias - the `cell_grant` alias in the enclosing query
  * @param actor_id - the placeholder of the caller's actor (`uuid`)
@@ -147,14 +150,14 @@ export const cell_grant_admits_caller_sql = (g_alias: string, actor_id: string):
 	   )`;
 
 /**
- * `can_view_cell` over the cell alias `c_alias`: admin, the owner, or — while
+ * The view rule over the cell alias `c_alias`: admin, the owner, or — while
  * the cell's `review_state` admits an audience — `public` or a `cell_grant` of
  * any level admitting the caller, or — while it admits an editor (a pending
  * contribution too) — an `editor` grant admitting the caller.
  *
  * Reads the caller at `params`; the grant arms need the
  * `caller_role_grants_cte` in scope. Liveness (`deleted_at IS NULL`) is the
- * query's own clause, as `can_view_cell` reads a loaded live row.
+ * query's own clause.
  *
  * @param c_alias - the `cell` alias in the enclosing query
  * @param params - where the query binds the caller
@@ -199,8 +202,7 @@ export type CellAccess = 'none' | 'view' | 'edit' | 'manage';
  *   can't disagree.
  * - `'none'` otherwise.
  *
- * Answers as `can_manage_cell`, `can_edit_cell` and `can_view_cell` do. An
- * unrestricted viewer (`CELL_VIEWER_UNRESTRICTED`) reads as `'manage'`. Needs
+ * An unrestricted viewer (`CELL_VIEWER_UNRESTRICTED`) reads as `'manage'`. Needs
  * the `caller_role_grants_cte` in scope; liveness is the query's own clause.
  *
  * @param c_alias - the `cell` alias in the enclosing query
@@ -225,14 +227,21 @@ export const cell_access_sql = (c_alias: string, params: CellViewerSqlParams): s
 };
 
 /**
+ * How a caller reviews the contributions under a root — what `root_reviewer_sql`
+ * answers. A `'manager'` manages the root (a global admin or its owner); a
+ * `'moderator'` holds review authority alone, never the manage tier. Twin of
+ * the Rust `fuz_cell::cell_authz::RootReviewer`.
+ */
+export type RootReviewer = 'manager' | 'moderator';
+
+/**
  * Who reviews the contributions under the root alias `r_alias`, as a SQL text
  * expression: `'manager'` for the global admin flag or the root's owner,
  * `'moderator'` while the root is live and the caller holds a role of
  * `moderator_roles` scoped to the root's id (read from `caller_role_grants`; a
- * global grant of the role reviews no root), else NULL. Answers as
- * `root_reviewer` does, so a deleted root's owner and admins are still its
- * `'manager'`; the steward arm and the proposal list ask for a live root
- * themselves. An unrestricted viewer (`CELL_VIEWER_UNRESTRICTED`) reads as
+ * global grant of the role reviews no root), else NULL. A deleted root's
+ * owner and admins are still its `'manager'`; every reader asks for a live
+ * root itself. An unrestricted viewer (`CELL_VIEWER_UNRESTRICTED`) reads as
  * `'manager'`.
  *
  * Needs the `caller_role_grants_cte` in scope.

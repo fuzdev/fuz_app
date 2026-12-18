@@ -1,8 +1,8 @@
 /**
  * `cell_audit_list` handler — per-cell audit timeline read.
  *
- * Authz is **manage-tier** (`can_manage_cell` = admin / owner), NOT
- * `can_view_cell`. The timeline surfaces the `actor_id` of every account
+ * Authz is **manage-tier** (admin / owner), NOT
+ * the view rule. The timeline surfaces the `actor_id` of every account
  * that touched the cell (including via `cell_field` / `cell_item` / clone
  * edges where the cell is the target / child / source); exposing that to
  * mere viewers — or, for a public cell, to any authenticated caller —
@@ -83,7 +83,7 @@ export const create_cell_audit_actions = (options: CellActionsOptions): Array<Rp
 		// any authed caller on a public cell — must NOT read it. Non-managers
 		// get the same 404 as a non-viewer on `cell_get` (IDOR mask). Grants
 		// aren't consulted (manage tier is owner/admin only).
-		const cell = await require_manageable_cell(ctx, auth, input.cell_id);
+		const { cell } = await require_manageable_cell(ctx, auth, input.cell_id);
 		const rows = await query_audit_log_list_by_cell(ctx, cell.id, {
 			limit: input.limit ?? CELL_AUDIT_LIST_LIMIT_DEFAULT,
 			seq_before: input.seq_before

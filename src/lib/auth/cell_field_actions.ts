@@ -13,10 +13,10 @@
  *   `deleted: true`, since the field list is the source editor's.
  * - `cell_field_list` — bidirectional, a page of up to `limit` fields
  *   whose other end the caller may view (filtered in SQL, before the
- *   limit). Forward (pass `source_id`) is gated on `can_view_cell(source)`
+ *   limit). Forward (pass `source_id`) is gated on view of the source
  *   and pages the fields whose target is viewable (strict
  *   target-visibility). Reverse (pass `target_id`) has 2-layer authz: gate
- *   on `can_view_cell(target)` first, then page the fields whose source is
+ *   on view of the target first, then page the fields whose source is
  *   viewable.
  *
  * IDOR-mask 404s on cell-miss / cell-unviewable, mirroring the existence-
@@ -201,11 +201,11 @@ export const create_cell_field_actions = (deps: CellFieldActionDeps): Array<RpcA
 		}
 		// an omitted limit is the default page, either direction
 		const limit = input.limit ?? CELL_RELATION_LIST_LIMIT_DEFAULT;
-		// Forward listing: gate on can_view_cell(source), then page the fields
+		// Forward listing: gate on view of the source, then page the fields
 		// whose target the caller may view (strict target-visibility, in SQL
 		// before the limit).
 		if (input.source_id !== undefined) {
-			const source = await require_viewable_cell(ctx, auth, input.source_id);
+			const { cell: source } = await require_viewable_cell(ctx, auth, input.source_id);
 			const rows = await query_cell_field_list_for_source(
 				ctx,
 				cell_viewer_from_auth(auth),
@@ -214,10 +214,10 @@ export const create_cell_field_actions = (deps: CellFieldActionDeps): Array<RpcA
 			);
 			return { fields: rows.map(to_field_json) };
 		}
-		// Reverse listing: 2-layer authz. First, can_view_cell(target).
+		// Reverse listing: 2-layer authz. First, view of the target.
 		// Without this, the count of returned rows leaks "at least N
 		// viewable cells link to this private target."
-		const target = await require_viewable_cell(ctx, auth, input.target_id!);
+		const { cell: target } = await require_viewable_cell(ctx, auth, input.target_id!);
 		// Then page the fields whose source the caller may view — filtered in
 		// SQL before the limit, so hidden sources never crowd out visible ones,
 		// and bounded so a heavily inbound-linked target can't force an

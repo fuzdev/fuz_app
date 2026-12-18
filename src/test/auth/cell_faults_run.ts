@@ -1,7 +1,7 @@
 /**
  * `npm run test:faults` — plants each fault of the cell fault list
  * (`cell_faults.ts`) in a copy of the repo, runs the cell suites against it,
- * and records which test files kill it.
+ * and records which tests kill it.
  *
  * On demand, not in CI: the answer changes when a cell rule changes or a test
  * retires, and a full pass runs the suites once per fault. The working tree
@@ -48,17 +48,28 @@
  * pair-check failures (whose first line names each direction) go only the
  * other way from the fault's `direction`.
  *
- * Each fault's killer files, per pass, are diffed against the committed
+ * Each fault's killer tests, per pass, are diffed against the committed
  * outcome (`CELL_FAULTS_OUTCOME_URL`, the cross pass only under `--cross`),
- * and a baseline smaller than the one recorded there refuses the run.
+ * and a baseline running fewer tests of a file than recorded there refuses
+ * the run, unless `--retiring=<file,...>` names every such file and each named
+ * file is gone from the tree: the tests of a retired file are printed, not
+ * refused, and the departures show what each fault's kills moved to.
  * `--write` (with `--cross`) records the run's outcome in it instead: the
  * faults run, over their entries, and on an unfiltered run the faults no
  * longer listed dropped. The run exits `1` on a non-equivalent survivor, an
  * error, a named killer mismatch, an equivalent fault killed, or (without
  * `--write`) a departure from the outcome; `0` when none.
  *
- * Usage: `npm run test:faults -- [names...] [--form=mem|sql|wire|shared]
- * [--jobs=<n>] [--cross] [--write] [--dir=<path>]`.
+ * Usage: `npm run test:faults -- [names...] [--form=sql|wire|shared]
+ * [--jobs=<n>] [--cross] [--write] [--retiring=<file,...>] [--dir=<path>]`.
+ *
+ * Each spawned vitest runs without the variables that add or pick a
+ * database driver leg (`DRIVER_ENV`: `FUZ_TEST_POSTGRES_URL`,
+ * `PGLET_SERVER_BIN`, `FUZ_TEST_DB_DEFAULT`), since each leg's tests would
+ * be killers of their own: the outcome is one driver matrix, pglite and
+ * pglet-wasm, whatever the shell sets. So there is no Postgres fault pass;
+ * an equivalence that rests on Postgres semantics is held on the in-memory
+ * engines only.
  *
  * Each spawned vitest's `TMPDIR` is a directory beside its copy, emptied after
  * each run (vitest leaves a directory behind per run). Each copy runs under
@@ -135,6 +146,9 @@ const VITEST_TIMEOUT_MS = 20 * 60_000;
 
 const REPO_DIR = fileURLToPath(new URL('../../..', import.meta.url));
 
+/** The working tree's `src/test/`, where `--retiring` checks a named file is gone. */
+const TEST_DIR_URL = new URL('../', import.meta.url);
+
 interface FailedTest {
 	/** `<file> > <full name>`, the file relative to `src/test/`. */
 	readonly test: string;
@@ -150,6 +164,8 @@ interface FailedTest {
 
 interface SuiteRun {
 	readonly passed: number;
+	/** Tests passed, by file relative to `src/test/`. */
+	readonly passed_by_file: Readonly<Record<string, number>>;
 	/** Tests skipped, todo or pending, by file relative to `src/test/`. */
 	readonly skipped: Readonly<Record<string, number>>;
 	readonly failed: ReadonlyArray<FailedTest>;
@@ -171,7 +187,7 @@ interface FaultResult {
 	readonly status: FaultStatus;
 	/** Test files with a failing test, and how many failed in each. */
 	readonly killers: Record<string, number>;
-	/** The killer files of each pass, sorted, as the outcome file records them. */
+	/** The killer tests of each pass, sorted, as the outcome file records them. */
 	readonly outcome: CellFaultOutcomeEntry;
 	readonly failed: ReadonlyArray<FailedTest>;
 	/** Load errors, a missing report, or a test count off the baseline's, each naming its pass. */
@@ -192,9 +208,15 @@ interface RunArgs {
 	readonly dir: string;
 	/** Record this run's outcome in `CELL_FAULTS_OUTCOME_URL` (needs `--cross`). */
 	readonly write: boolean;
+	/**
+	 * The test files being retired (relative to `src/test/`): their lost tests
+	 * are printed, not refused, so long as each is gone from the tree and every
+	 * file the baselines lost tests of is named.
+	 */
+	readonly retiring: ReadonlyArray<string>;
 }
 
-const FORMS: ReadonlyArray<CellFaultForm> = ['mem', 'sql', 'wire', 'shared'];
+const FORMS: ReadonlyArray<CellFaultForm> = ['sql', 'wire', 'shared'];
 
 const parse_args = (argv: ReadonlyArray<string>): RunArgs => {
 	const names: Array<string> = [];
@@ -202,6 +224,7 @@ const parse_args = (argv: ReadonlyArray<string>): RunArgs => {
 	let jobs = 1;
 	let cross = false;
 	let write = false;
+	let retiring: Array<string> = [];
 	let dir = process.env.FUZ_FAULTS_DIR || join(homedir(), '.cache', 'fuz_app_cell_faults');
 	for (const arg of argv) {
 		if (arg.startsWith('--form=')) {
@@ -218,6 +241,12 @@ const parse_args = (argv: ReadonlyArray<string>): RunArgs => {
 			cross = true;
 		} else if (arg === '--write') {
 			write = true;
+		} else if (arg.startsWith('--retiring=')) {
+			retiring = arg
+				.slice('--retiring='.length)
+				.split(',')
+				.filter((f) => f !== '');
+			if (retiring.length === 0) throw new Error('--retiring names the retired test files');
 		} else if (arg.startsWith('--dir=')) {
 			dir = arg.slice('--dir='.length);
 		} else if (arg.startsWith('--')) {
@@ -227,7 +256,7 @@ const parse_args = (argv: ReadonlyArray<string>): RunArgs => {
 		}
 	}
 	if (write && !cross) throw new Error('--write records both passes, so it needs --cross');
-	return { names, form, jobs, cross, dir, write };
+	return { names, form, jobs, cross, dir, write, retiring };
 };
 
 const select_faults = (args: RunArgs): Array<CellFault> => {
@@ -275,6 +304,21 @@ const refresh_copy = (copy_dir: string): void => {
 	const node_modules = join(copy_dir, 'node_modules');
 	if (!existsSync(node_modules)) symlinkSync(join(REPO_DIR, 'node_modules'), node_modules, 'dir');
 };
+
+/**
+ * The variables that add a database driver leg to the `db` project (or pick
+ * its default), each a leg whose tests would be killers of their own: the
+ * outcome records killer tests, so every run spawns its suites without them
+ * and records one driver matrix whatever the shell sets.
+ */
+const DRIVER_ENV: ReadonlyArray<string> = [
+	'FUZ_TEST_POSTGRES_URL',
+	'PGLET_SERVER_BIN',
+	'FUZ_TEST_DB_DEFAULT'
+];
+
+const without_driver_env = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+	Object.fromEntries(Object.entries(env).filter(([k]) => !DRIVER_ENV.includes(k)));
 
 interface SuiteSet {
 	readonly label: string;
@@ -383,7 +427,7 @@ const run_suites = async (lane: Lane): Promise<SuiteRun> => {
 				cwd: copy_dir,
 				stdio: ['ignore', log_fd, log_fd],
 				env: {
-					...process.env,
+					...without_driver_env(process.env),
 					...set.env,
 					TMPDIR: tmp_dir,
 					GIT_DIR: join(REPO_DIR, '.git'),
@@ -405,6 +449,7 @@ const run_suites = async (lane: Lane): Promise<SuiteRun> => {
 	} catch {
 		return {
 			passed: 0,
+			passed_by_file: {},
 			skipped: {},
 			failed: [],
 			file_errors: [],
@@ -413,6 +458,7 @@ const run_suites = async (lane: Lane): Promise<SuiteRun> => {
 		};
 	}
 	let passed = 0;
+	const passed_by_file: Record<string, number> = {};
 	const skipped: Record<string, number> = {};
 	const failed: Array<FailedTest> = [];
 	const file_errors: Array<string> = [];
@@ -420,8 +466,10 @@ const run_suites = async (lane: Lane): Promise<SuiteRun> => {
 		const rel = to_test_relative(file.name);
 		let file_failed = false;
 		for (const a of file.assertionResults) {
-			if (a.status === 'passed') passed++;
-			else if (a.status !== 'failed') skipped[rel] = (skipped[rel] ?? 0) + 1;
+			if (a.status === 'passed') {
+				passed++;
+				passed_by_file[rel] = (passed_by_file[rel] ?? 0) + 1;
+			} else if (a.status !== 'failed') skipped[rel] = (skipped[rel] ?? 0) + 1;
 			if (a.status === 'failed') {
 				const failure = a.failureMessages?.[0] ?? '';
 				const message = failure.split('\n')[0] ?? '';
@@ -438,7 +486,7 @@ const run_suites = async (lane: Lane): Promise<SuiteRun> => {
 			file_errors.push(`${rel}: ${(file.message ?? '').split('\n')[0]}`);
 		}
 	}
-	return { passed, skipped, failed, file_errors, no_report: null, ms };
+	return { passed, passed_by_file, skipped, failed, file_errors, no_report: null, ms };
 };
 
 /** The slice of vitest's JSON reporter output the runner reads. */
@@ -476,11 +524,18 @@ const killers_of = (failed: ReadonlyArray<FailedTest>): Record<string, number> =
 };
 
 /**
- * Runs a lane with no fault planted, and returns how many tests ran, or the
- * reasons it isn't green: a failure, a load error, no report, or no test run.
- * Its skips are printed by file, since a skipped killer kills nothing.
+ * Runs a lane with no fault planted, and returns how many tests ran, in all
+ * and by file, or the reasons it isn't green: a failure, a load error, no
+ * report, or no test run. Its skips are printed by file, since a skipped
+ * killer kills nothing.
  */
-const run_baseline = async (lane: Lane): Promise<{ tests: number; problems: Array<string> }> => {
+const run_baseline = async (
+	lane: Lane
+): Promise<{
+	tests: number;
+	by_file: Readonly<Record<string, number>>;
+	problems: Array<string>;
+}> => {
 	const run = await run_suites(lane);
 	const skipped = Object.entries(run.skipped);
 	const skipped_count = skipped.reduce((sum, [, n]) => sum + n, 0);
@@ -495,8 +550,21 @@ const run_baseline = async (lane: Lane): Promise<{ tests: number; problems: Arra
 		...run.failed.map((f) => `${f.test}: ${f.message}`),
 		...run.file_errors
 	];
-	return { tests: run.passed, problems };
+	return { tests: run.passed, by_file: run.passed_by_file, problems };
 };
+
+/** The files `by_file` runs fewer tests of than `recorded` does, each with its counts. */
+const shrunk_files = (
+	label: string,
+	recorded: Readonly<Record<string, number>>,
+	by_file: Readonly<Record<string, number>>
+): Array<{ file: string; line: string }> =>
+	Object.entries(recorded)
+		.filter(([file, n]) => (by_file[file] ?? 0) < n)
+		.map(([file, n]) => ({
+			file,
+			line: `the ${label} baseline ran ${by_file[file] ?? 0} tests of ${file}, the outcome file records ${n}`
+		}));
 
 /** One lane's run of a fault: its failures and errors. */
 interface FaultPass {
@@ -549,9 +617,9 @@ const run_fault_pass = async (
 	return { label: lane.set.label, failed, errors, ms };
 };
 
-/** A pass's killer files, sorted; none for a pass that didn't run. */
-const killer_files = (pass: FaultPass | undefined): Array<string> =>
-	[...new Set((pass?.failed ?? []).map((f) => f.file))].sort();
+/** A pass's killer tests (`<file> > <full name>`), sorted; none for a pass that didn't run. */
+const killer_tests = (pass: FaultPass | undefined): Array<string> =>
+	[...new Set((pass?.failed ?? []).map((f) => f.test))].sort();
 
 /** A fault's result from its passes, in-process first. */
 const to_fault_result = (fault: CellFault, passes: ReadonlyArray<FaultPass>): FaultResult => {
@@ -576,8 +644,8 @@ const to_fault_result = (fault: CellFault, passes: ReadonlyArray<FaultPass>): Fa
 		status,
 		killers: killers_of(failed),
 		outcome: {
-			in_process: killer_files(passes[0]),
-			cross: killer_files(passes[1])
+			in_process: killer_tests(passes[0]),
+			cross: killer_tests(passes[1])
 		},
 		failed,
 		errors,
@@ -639,14 +707,14 @@ const read_outcome = (): CellFaultOutcome | null =>
 		? (JSON.parse(readFileSync(CELL_FAULTS_OUTCOME_URL, 'utf8')) as CellFaultOutcome)
 		: null;
 
-/** What `actual` lost and gained against `recorded`, or `null` when they match. */
-const diff_files = (
+/** What `actual` lost and gained against `recorded`, by test, or `null` when they match. */
+const diff_killers = (
 	label: string,
 	recorded: ReadonlyArray<string>,
-	actual: ReadonlyArray<string>
+	actual_killers: ReadonlyArray<string>
 ): string | null => {
-	const lost = recorded.filter((f) => !actual.includes(f));
-	const gained = actual.filter((f) => !recorded.includes(f));
+	const lost = recorded.filter((f) => !actual_killers.includes(f));
+	const gained = actual_killers.filter((f) => !recorded.includes(f));
 	if (lost.length === 0 && gained.length === 0) return null;
 	const parts = [
 		...(lost.length > 0 ? [`lost ${lost.join(', ')}`] : []),
@@ -657,7 +725,7 @@ const diff_files = (
 
 /**
  * How a result departs from the recorded outcome, or `null` when it matches:
- * its killer files per pass, the cross pass only when it ran.
+ * its killer tests per pass, the cross pass only when it ran.
  */
 const outcome_departure = (
 	r: FaultResult,
@@ -667,8 +735,8 @@ const outcome_departure = (
 	const entry = recorded?.faults[r.name];
 	if (!entry) return 'not in the outcome file';
 	const departures = [
-		diff_files('in-process', entry.in_process, r.outcome.in_process),
-		...(cross ? [diff_files('cross', entry.cross, r.outcome.cross)] : [])
+		diff_killers('in-process', entry.in_process, r.outcome.in_process),
+		...(cross ? [diff_killers('cross', entry.cross, r.outcome.cross)] : [])
 	].filter((d) => d !== null);
 	return departures.length > 0 ? departures.join('; ') : null;
 };
@@ -763,15 +831,23 @@ const main = async (): Promise<number> => {
 		const recorded = read_outcome();
 		if (recorded) {
 			// a floor: a selection that shrank kills fewer faults, unnoticed
-			if (in_process_baseline < recorded.baselines.in_process) {
-				not_green.push(
-					`the in-process baseline ran ${in_process_baseline} tests, the outcome file records ${recorded.baselines.in_process}`
-				);
+			const shrank = [
+				...shrunk_files(IN_PROCESS.label, recorded.baselines.in_process, baselines[0]!.by_file),
+				...(cross_lane
+					? shrunk_files(CROSS.label, recorded.baselines.cross, baselines.at(-1)!.by_file)
+					: [])
+			];
+			const retiring = new Set(args.retiring);
+			for (const { file, line } of shrank) {
+				if (retiring.has(file)) console.log(`${line} (--retiring)`);
+				else not_green.push(line);
 			}
-			if (cross_baseline !== null && cross_baseline < recorded.baselines.cross) {
-				not_green.push(
-					`the cross baseline ran ${cross_baseline} tests, the outcome file records ${recorded.baselines.cross}`
-				);
+			for (const file of retiring) {
+				if (existsSync(new URL(file, TEST_DIR_URL))) {
+					not_green.push(`--retiring names ${file}, which is still in the tree`);
+				} else if (!shrank.some((s) => s.file === file)) {
+					not_green.push(`--retiring names ${file}, which the outcome file records no tests of`);
+				}
 			}
 		} else if (!args.write) {
 			console.log(
@@ -891,7 +967,7 @@ const main = async (): Promise<number> => {
 		if (args.write) {
 			const outcome = merge_outcome(
 				recorded,
-				{ in_process: in_process_baseline, cross: cross_baseline ?? 0 },
+				{ in_process: baselines[0]!.by_file, cross: cross_lane ? baselines.at(-1)!.by_file : {} },
 				results_done.filter((r) => r.status !== 'error'),
 				args.names.length === 0 && args.form === null
 			);

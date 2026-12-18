@@ -1,12 +1,13 @@
 /**
  * The cell verbs' shared gates and audit emit.
  *
- * Every gate loads the cell, reads its grants where the tier consults them,
- * applies the tier's predicate, and answers a miss and a denial with the same
+ * Every gate reads the cell with the caller's level on it in one query
+ * (`query_cell_for_viewer`), and answers a miss and a denial with the same
  * `cell_not_found` 404. A 403 on denial would confirm the row exists, so a
  * caller with no authority could walk ids and read a private cell's existence
  * off the difference; one wire shape for both is the IDOR mask. Each gate
- * returns the loaded row, so a handler that needs it doesn't re-read it.
+ * returns the loaded row and the level, so a handler that needs either
+ * doesn't re-read it.
  *
  * Twins of the Rust `fuz_cell_actions` helpers; `require_viewable_cell`
  * covers both of Rust's authenticated and `_optional_auth` read gates.
@@ -18,14 +19,14 @@ import type { ActionActorContext, ActionContext } from '../actions/action_types.
 import { dev_only, jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import { is_schema_validation_error, to_wire_issues } from '../schema_issues.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
-import { query_cell_get, type CellRow } from '../db/cell_queries.ts';
-import { query_cell_grant_list_for_cell, type CellGrantRow } from '../db/cell_grant_queries.ts';
+import { query_cell_for_viewer, type CellRow } from '../db/cell_queries.ts';
+import type { CellAccess } from '../db/cell_access_sql.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 import type { AuditLogInput } from './audit_log_schema.ts';
 import type { AuditEmitter } from './audit_emitter.ts';
 import { ERROR_CELL_KIND_IN_DATA, ERROR_CELL_NOT_FOUND } from './cell_action_specs.ts';
 import type { CellData } from './cell_data_schema.ts';
-import { can_edit_cell, can_manage_cell, can_view_cell } from './cell_authorize.ts';
+import { cell_viewer_from_auth } from './cell_authorize.ts';
 import type { RequestActorContext, RequestContext } from './request_context.ts';
 
 /**
@@ -92,32 +93,22 @@ export const validate_cell_data = (
 	}
 };
 
-/**
- * The `load → 404 → grants → predicate → 404` sequence the grant-consulting
- * tiers share. Grants are read from the loaded row's id, and only for an
- * authenticated caller: only the public arm of `can_view_cell` admits a
- * `null` caller, so a grant read would be waste.
- */
-const require_admitted_cell = async (
+/** A gate's answer: the loaded row and the caller's level on it. */
+const require_cell_access = async (
 	deps: QueryDeps,
 	auth: RequestContext | null,
 	cell_id: Uuid,
-	admits: (
-		auth: RequestContext | null,
-		cell: CellRow,
-		grants: ReadonlyArray<CellGrantRow> | null
-	) => boolean
-): Promise<CellRow> => {
-	const row = await query_cell_get(deps, cell_id);
-	if (!row) throw cell_not_found_error();
-	const grants = auth ? await query_cell_grant_list_for_cell(deps, row.id) : null;
-	if (!admits(auth, row, grants)) throw cell_not_found_error();
-	return row;
+	admits: (access: CellAccess) => boolean
+): Promise<{ cell: CellRow; access: CellAccess }> => {
+	const read = await query_cell_for_viewer(deps, cell_viewer_from_auth(auth), cell_id, null);
+	if (!read || !admits(read.access)) throw cell_not_found_error();
+	return { cell: read.cell, access: read.access };
 };
 
 /**
- * Load a cell and gate the caller on `can_view_cell`, 404-masking a miss and a
- * denial alike.
+ * Load a cell and gate the caller on view (`CellAccess` above `'none'`),
+ * 404-masking a miss and a denial alike, in one query
+ * (`query_cell_for_viewer`).
  *
  * The read tier: a create's parent, a clone's source, the far endpoint a write
  * links to (so a link is no existence oracle), and the endpoints of the
@@ -126,18 +117,20 @@ const require_admitted_cell = async (
  * @param deps - query deps
  * @param auth - the caller, or `null` when unauthenticated
  * @param cell_id - the cell to load
- * @returns the loaded row
+ * @returns the loaded row and the caller's level on it
  * @throws the `cell_not_found` 404 on a miss or a denial
  */
 export const require_viewable_cell = (
 	deps: QueryDeps,
 	auth: RequestContext | null,
 	cell_id: Uuid
-): Promise<CellRow> => require_admitted_cell(deps, auth, cell_id, can_view_cell);
+): Promise<{ cell: CellRow; access: CellAccess }> =>
+	require_cell_access(deps, auth, cell_id, (access) => access !== 'none');
 
 /**
- * Load a cell and gate the caller on `can_edit_cell`, 404-masking a miss and a
- * denial alike.
+ * Load a cell and gate the caller on edit (`CellAccess` `'edit'` or
+ * `'manage'`), 404-masking a miss and a denial alike, in one query
+ * (`query_cell_for_viewer`).
  *
  * The write tier: `cell_update`, the source a field write writes, and the
  * parent every item mutation writes. `cell_delete` is the manage tier
@@ -146,41 +139,39 @@ export const require_viewable_cell = (
  * @param deps - query deps
  * @param auth - the caller
  * @param cell_id - the cell to load
- * @returns the loaded row
+ * @returns the loaded row and the caller's level on it
  * @throws the `cell_not_found` 404 on a miss or a denial
  */
 export const require_editable_cell = (
 	deps: QueryDeps,
 	auth: RequestActorContext,
 	cell_id: Uuid
-): Promise<CellRow> => require_admitted_cell(deps, auth, cell_id, can_edit_cell);
+): Promise<{ cell: CellRow; access: CellAccess }> =>
+	require_cell_access(deps, auth, cell_id, (access) => access === 'edit' || access === 'manage');
 
 /**
- * Load a cell and gate the caller on `can_manage_cell`, 404-masking a miss and
- * a denial alike.
+ * Load a cell and gate the caller on manage (`CellAccess` `'manage'`),
+ * 404-masking a miss and a denial alike, in one query
+ * (`query_cell_for_viewer`).
  *
  * The manage tier: `cell_delete`, `cell_audit_list`, `cell_grant_create`,
- * `cell_grant_list`. Manage is admin-or-owner and not a grant level, so no
- * grant is read. A viewer or an editor gets the same mask a stranger does,
- * though either may read the cell: the 404 keeps one refusal shape across the
- * tier, so a manage verb's answer never differs by what grant the caller
- * holds.
+ * `cell_grant_list`. Manage is admin-or-owner and not a grant level. A viewer
+ * or an editor gets the same mask a stranger does, though either may read the
+ * cell: the 404 keeps one refusal shape across the tier, so a manage verb's
+ * answer never differs by what grant the caller holds.
  *
  * @param deps - query deps
  * @param auth - the caller
  * @param cell_id - the cell to load
- * @returns the loaded row
+ * @returns the loaded row and the caller's level on it
  * @throws the `cell_not_found` 404 on a miss or a denial
  */
-export const require_manageable_cell = async (
+export const require_manageable_cell = (
 	deps: QueryDeps,
 	auth: RequestActorContext,
 	cell_id: Uuid
-): Promise<CellRow> => {
-	const row = await query_cell_get(deps, cell_id);
-	if (!row || !can_manage_cell(auth, row)) throw cell_not_found_error();
-	return row;
-};
+): Promise<{ cell: CellRow; access: CellAccess }> =>
+	require_cell_access(deps, auth, cell_id, (access) => access === 'manage');
 
 /**
  * Emit a cell-domain audit event for the caller, with `actor_id`,

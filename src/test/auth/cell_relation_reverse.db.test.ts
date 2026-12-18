@@ -4,9 +4,9 @@
  *
  * The reverse direction enumerates the parents/sources that point at a
  * cell. Two authz layers must hold:
- *   1. gate on `can_view_cell(child/target)` — an unviewable anchor 404s,
+ *   1. gate on view of the child or target — an unviewable anchor 404s,
  *      so the row count can't leak "N viewable cells link here";
- *   2. per-row filter on `can_view_cell(parent/source)` — only edges from
+ *   2. per-row filter on view of each parent or source — only edges from
  *      cells the caller can independently view come back.
  *
  * @module

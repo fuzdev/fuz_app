@@ -14,14 +14,14 @@
  *   `created_by` from `auth.actor.id`. `path` writes are admin-only —
  *   non-admin callers supplying `path` get `ERROR_CELL_PATH_ADMIN_ONLY`.
  * - `cell_get` is `optional` auth at the spec level. Per-row authorization
- *   via `can_view_cell(auth, cell)`. Misses + unauthorized reads both 404,
+ *   on the one read (`query_cell_for_viewer`). Misses + unauthorized reads both 404,
  *   so private-cell existence doesn't leak through the wire. Bundled
  *   relations are filtered to viewable targets (strict target-visibility).
  * - `cell_update` is authenticated at the spec level with per-row
- *   `can_edit_cell` enforcement. `path` writes are admin-only;
- *   `visibility` writes require the manage tier (`can_manage_cell`).
+ *   edit enforcement (`require_editable_cell`). `path` writes are admin-only;
+ *   `visibility` writes require the manage tier.
  * - `cell_delete` is authenticated at the spec level with per-row
- *   `can_manage_cell` enforcement (admin / owner): an editor-grant holder
+ *   manage enforcement (admin / owner, `require_manageable_cell`): an editor-grant holder
  *   edits a cell but can't delete it. A delete can't be undone, ends every
  *   grant's access and the owner's, and on a scope's cell tears the scope
  *   down.
@@ -86,11 +86,7 @@ import {
 import { jsonrpc_errors, dev_only } from '../http/jsonrpc_errors.ts';
 import { is_schema_validation_error, to_wire_issues } from '../schema_issues.ts';
 import { is_pg_unique_violation } from '../db/pg_error.ts';
-import {
-	has_scoped_role,
-	type RequestActorContext,
-	type RequestContext
-} from './request_context.ts';
+import { has_scoped_role, type RequestActorContext } from './request_context.ts';
 import { ROLE_ADMIN, ROLE_GRANT_SCOPE_DESTROYED_REASON, type RoleRegistry } from './role_schema.ts';
 import {
 	query_role_grant_revoke_for_scope,
@@ -155,6 +151,7 @@ import {
 } from './cell_action_specs.ts';
 import {
 	query_cell_create,
+	query_cell_for_viewer,
 	query_cell_get,
 	query_cell_get_by_path,
 	query_cell_update,
@@ -176,12 +173,7 @@ import {
 	query_cell_review_decision_create,
 	query_cell_review_decisions_ending_with
 } from '../db/cell_review_decision_queries.ts';
-import {
-	query_cell_grant_list_for_cell,
-	query_cell_grants_for_caller_in_cells,
-	type CellGrantRow
-} from '../db/cell_grant_queries.ts';
-import type { QueryDeps } from '../db/query_deps.ts';
+import { query_cell_grants_for_caller_in_cells } from '../db/cell_grant_queries.ts';
 import {
 	query_cell_field_list_for_source,
 	query_cell_field_set
@@ -190,19 +182,10 @@ import {
 	query_cell_item_insert,
 	query_cell_item_list_for_parent
 } from '../db/cell_item_queries.ts';
-import {
-	can_view_cell,
-	can_edit_cell,
-	can_manage_cell,
-	cell_viewer_from_auth
-} from './cell_authorize.ts';
+import { cell_viewer_from_auth } from './cell_authorize.ts';
 import { filter_visible_target_ids } from './cell_relation_visibility.ts';
-import { CELL_VIEWER_UNRESTRICTED } from '../db/cell_access_sql.ts';
-import {
-	cell_review_authority,
-	cell_steward_admits,
-	reconfirm_review_authority
-} from './cell_steward.ts';
+import { CELL_VIEWER_UNRESTRICTED, type CellAccess } from '../db/cell_access_sql.ts';
+import { cell_review_authority, reconfirm_review_authority } from './cell_steward.ts';
 import { query_actor_on_account } from './account_queries.ts';
 import {
 	cell_not_found_error,
@@ -341,28 +324,18 @@ const cell_mutation_metadata = (row: CellRow, proposal_id?: Uuid): CellAuditMeta
 });
 
 /**
- * Gate a loaded cell on `can_view_cell` or, when that denies, the steward arm
- * (`cell_steward_admits` — a reviewer of the governing root reading a pending
- * or rejected contribution), 404-masking a denial.
+ * Whether a caller reads a cell it was read for (`query_cell_for_viewer`, with
+ * the moderator roles): its view, or, where it has none, the steward arm — a
+ * reviewer of the governing root reading a pending or rejected contribution.
  *
- * The read gate a reviewer reads through: `cell_get`, and `cell_review`'s
- * mask for a caller without review authority. It is **not** for `cell_clone`'s source, a
- * contribution's parent, the relation endpoint gates, or the grant paths —
- * those keep `can_view_cell` alone (`auth/cell_steward.ts` says why), so a
- * later sweep must not route them here. The steward check runs only after the
- * view check denies, so an admitted read costs no root load.
+ * The read a reviewer reads through: `cell_get`, `cell_review`'s mask for a
+ * caller without review authority, and what the review verbs' outputs show.
+ * It is **not** for `cell_clone`'s source, a contribution's parent, the
+ * relation endpoint gates, or the grant paths — those keep the view rule alone
+ * (`auth/cell_steward.ts` says why), so a later sweep must not route them here.
  */
-const admit_viewable_or_stewarded_cell = async (
-	deps: QueryDeps,
-	auth: RequestContext | null,
-	row: CellRow,
-	grants: ReadonlyArray<CellGrantRow> | null,
-	roles: RoleRegistry
-): Promise<void> => {
-	if (can_view_cell(auth, row, grants)) return;
-	if (await cell_steward_admits(deps, auth, row, roles)) return;
-	throw cell_not_found_error();
-};
+const cell_read_admits = (read: { access: CellAccess; steward: boolean }): boolean =>
+	read.access !== 'none' || read.steward;
 
 /**
  * Options for `create_cell_actions`, and for `create_cell_proposal_actions`
@@ -372,7 +345,7 @@ const admit_viewable_or_stewarded_cell = async (
  * over. `cell_delete` reads its scope kinds (`cell_kind_is_scope`): deleting a
  * cell of a kind a registered scope kind's scopes are
  * (`create_cell_scope_kind`) tears that scope down. `cell_get` and
- * `cell_review` read its `moderator_roles` (`root_reviewer`). Twin of the Rust
+ * `cell_review` read its `moderator_roles` (`root_reviewer_sql`). Twin of the Rust
  * `CellSpecSetOptions.roles`.
  */
 export interface CellActionsOptions {
@@ -478,7 +451,7 @@ export const create_cell_actions = (
 		let root_policy: CellPolicy | null = null;
 		let parent_kind: string | null = null;
 		if (parent_id !== null) {
-			const parent = await require_viewable_cell(ctx, auth, parent_id);
+			const { cell: parent } = await require_viewable_cell(ctx, auth, parent_id);
 			parent_kind = parent.kind;
 			root_id = parent.root_id ?? parent.id;
 			if (root_id === parent.id) {
@@ -564,21 +537,24 @@ export const create_cell_actions = (
 			});
 		}
 		const auth = ctx.auth;
-		const row =
-			input.id !== undefined
-				? await query_cell_get(ctx, input.id)
-				: await query_cell_get_by_path(ctx, input.path!);
-		if (!row) {
-			throw cell_not_found_error();
-		}
-		// Run the three post-cell fetches in parallel — they share only
-		// `row.id` and have no inter-dependency. Bundle fetches one over the
+		// a path resolves to its live cell's id, then reads as an id does
+		const id =
+			input.id !== undefined ? input.id : (await query_cell_get_by_path(ctx, input.path!))?.id;
+		// One read: the cell, the caller's level on it, and the steward arm. A
+		// miss and a cell the caller neither views nor stewards answer the same
+		// 404, so a private cell's existence doesn't leak; a reviewer of the
+		// governing root reads a pending or rejected contribution here, and
+		// `can_edit` / `can_grant` follow the level alone, so a steward reads
+		// `false` / `false`.
+		const read =
+			id === undefined
+				? null
+				: await query_cell_for_viewer(ctx, cell_viewer_from_auth(auth), id, roles.moderator_roles);
+		if (!read || !cell_read_admits(read)) throw cell_not_found_error();
+		const row = read.cell;
+		// The two bundle fetches share only `row.id`. Each fetches one over the
 		// cap so we can detect truncation without a separate count query.
-		// Skip the grant fetch for unauthenticated callers — no grant can
-		// admit a null auth, so the predicate either admits via the public
-		// arm or returns false either way.
-		const [grants, fields, items] = await Promise.all([
-			auth ? query_cell_grant_list_for_cell(ctx, row.id) : Promise.resolve(null),
+		const [fields, items] = await Promise.all([
 			query_cell_field_list_for_source(ctx, CELL_VIEWER_UNRESTRICTED, row.id, {
 				limit: CELL_RELATIONS_BUNDLE_LIMIT + 1
 			}),
@@ -586,18 +562,12 @@ export const create_cell_actions = (
 				limit: CELL_RELATIONS_BUNDLE_LIMIT + 1
 			})
 		]);
-		// 404 covers both "no such cell" and "exists but caller can't view"
-		// — same response code so private-cell existence doesn't leak. A
-		// reviewer of the governing root also reads a pending or rejected
-		// contribution here (the steward arm); `can_edit` / `can_grant` stay on
-		// the base predicates, so a steward reads `false` / `false`.
-		await admit_viewable_or_stewarded_cell(ctx, auth, row, grants, roles);
-		const can_edit = can_edit_cell(auth, row, grants);
+		const can_edit = read.access === 'edit' || read.access === 'manage';
 		// `can_grant` gates the share UI — managing grants is a manage-tier
-		// affordance (admin / owner), so it tracks `can_manage_cell` rather
-		// than the broader `can_edit` (editor-grant holders edit, but the
-		// share list is the manager's to curate).
-		const can_grant = can_manage_cell(auth, row);
+		// affordance (admin / owner), so it tracks `'manage'` rather than the
+		// broader `can_edit` (editor-grant holders edit, but the share list is
+		// the manager's to curate).
+		const can_grant = read.access === 'manage';
 		const fields_truncated = fields.length > CELL_RELATIONS_BUNDLE_LIMIT;
 		const fields_bundled = fields_truncated ? fields.slice(0, CELL_RELATIONS_BUNDLE_LIMIT) : fields;
 		const items_truncated = items.length > CELL_RELATIONS_BUNDLE_LIMIT;
@@ -636,7 +606,7 @@ export const create_cell_actions = (
 				reason: ERROR_CELL_PATH_ADMIN_ONLY
 			});
 		}
-		const existing = await require_editable_cell(ctx, auth, input.cell_id);
+		const { cell: existing, access } = await require_editable_cell(ctx, auth, input.cell_id);
 		// Visibility writes are manage-tier only (admin / owner). An
 		// editor-grant holder may edit `data` but cannot flip the cell's
 		// visibility — that would let a delegated editor expose a private
@@ -645,7 +615,7 @@ export const create_cell_actions = (
 		if (
 			input.visibility !== undefined &&
 			input.visibility !== existing.visibility &&
-			!can_manage_cell(auth, existing)
+			access !== 'manage'
 		) {
 			throw jsonrpc_errors.forbidden('cell.visibility is manage-tier only', {
 				reason: ERROR_CELL_VISIBILITY_MANAGE_ONLY
@@ -737,7 +707,7 @@ export const create_cell_actions = (
 		const auth = ctx.auth;
 		// Fetch first so we can audit `kind` + `path` after the soft-delete
 		// flips `deleted_at`.
-		const existing = await require_manageable_cell(ctx, auth, input.cell_id);
+		const { cell: existing } = await require_manageable_cell(ctx, auth, input.cell_id);
 		// The cell may be a scope (`create_cell_scope_kind`): take its scope
 		// lock exclusive before the row, so a grant, an assign or an accept at
 		// it either commits first or waits and reads it deleted. After the gate,
@@ -779,8 +749,10 @@ export const create_cell_actions = (
 		ctx: ActionActorContext
 	): Promise<CellReviewOutput> => {
 		const auth = ctx.auth;
-		const existing = await query_cell_get(ctx, input.cell_id);
-		if (!existing) throw cell_not_found_error();
+		const viewer = cell_viewer_from_auth(auth);
+		const read = await query_cell_for_viewer(ctx, viewer, input.cell_id, roles.moderator_roles);
+		if (!read) throw cell_not_found_error();
+		const existing = read.cell;
 		// The one root-authority check of the review verbs: a reviewer of the
 		// governing root (its manager or a moderator) reaches any contribution
 		// under it, whatever its marker or visibility (a takedown of an admitted
@@ -788,10 +760,7 @@ export const create_cell_actions = (
 		// the cell (view, or the steward arm), so a pending contribution doesn't
 		// leak existence.
 		const admitted = await cell_review_authority(ctx, auth, existing, roles);
-		if (admitted.reviewer === null) {
-			const grants = await query_cell_grant_list_for_cell(ctx, existing.id);
-			await admit_viewable_or_stewarded_cell(ctx, auth, existing, grants, roles);
-		}
+		if (admitted.reviewer === null && !cell_read_admits(read)) throw cell_not_found_error();
 		// Only a contribution (with a governing root) is reviewable.
 		if (existing.root_id === null) {
 			throw jsonrpc_errors.invalid_params(
@@ -865,10 +834,8 @@ export const create_cell_actions = (
 		// after the verdict. A takedown leaves the cell rejected, which the
 		// steward rule then reads (as any rejected contribution), so the root's
 		// reviewer gets it back; an admit of a private one returns none
-		const sees_cell =
-			can_view_cell(auth, updated, await query_cell_grant_list_for_cell(ctx, updated.id)) ||
-			(await cell_steward_admits(ctx, auth, updated, roles));
-		return sees_cell ? { cell: to_cell_json(updated) } : {};
+		const after = await query_cell_for_viewer(ctx, viewer, updated.id, roles.moderator_roles);
+		return after && cell_read_admits(after) ? { cell: to_cell_json(updated) } : {};
 	};
 
 	/**
@@ -885,8 +852,8 @@ export const create_cell_actions = (
 		ctx: ActionActorContext
 	): Promise<CellPolicySetOutput> => {
 		const auth = ctx.auth;
-		const existing = await require_viewable_cell(ctx, auth, input.cell_id);
-		if (!can_manage_cell(auth, existing)) {
+		const { cell: existing, access } = await require_viewable_cell(ctx, auth, input.cell_id);
+		if (access !== 'manage') {
 			throw jsonrpc_errors.forbidden('cell.policy is manage-tier only', {
 				reason: ERROR_CELL_POLICY_MANAGE_ONLY
 			});
@@ -1007,7 +974,7 @@ export const create_cell_actions = (
 		const auth = ctx.auth;
 		// 404 covers both miss and unauthorized read — same shape as cell_get
 		// so the existence of private cells doesn't leak through clones.
-		const source = await require_viewable_cell(ctx, auth, input.source_id);
+		const { cell: source } = await require_viewable_cell(ctx, auth, input.source_id);
 
 		// A patch is wire-supplied `data` — reject a stray `kind` (kind is the
 		// immutable top-level column; the clone inherits `source.kind`).
@@ -1016,7 +983,7 @@ export const create_cell_actions = (
 		const deep = input.deep === true;
 		// Strict target-visibility: only edges whose target the caller may view
 		// are read. `cell_field_set` and `cell_item_insert` gate the target on
-		// `can_view_cell`, so copying the rest would make clone a side door to
+		// view, so copying the rest would make clone a side door to
 		// owning edges into private cells. The bound is on those alone, one read
 		// past it: counting the raw edges would leak that some are hidden.
 		const viewer = cell_viewer_from_auth(auth);
@@ -1131,8 +1098,8 @@ export const create_cell_actions = (
 				reason: ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH
 			});
 		}
-		// The caller the SQL view predicate binds — the facts `can_view_cell`
-		// reads, with the acting actor's active role grants for the
+		// The caller the SQL view predicate binds — the acting actor, the
+		// global admin flag, and the actor's active role grants for the
 		// `cell_grant` role-shaped EXISTS (a NULL `scope_id` is a global
 		// grant); an account-grain caller binds as anonymous.
 		const viewer = cell_viewer_from_auth(auth);

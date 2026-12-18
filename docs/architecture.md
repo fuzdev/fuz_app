@@ -205,8 +205,10 @@ ownership (`created_by`/`updated_by`), `visibility`, an optional global
 creation authorizer gates on — a top-level column, not a `data` field), and
 fact refs derived from `data` (string values that are exactly a fact hash).
 Cell-to-cell relationships live in two sibling tables — `cell_field` (named) and `cell_item` (ordered) —
-and resource-side ACL in `cell_grant`. Authorization is pure predicates
-(`can_view_cell` / `can_edit_cell` / `can_manage_cell`) with strict
+and resource-side ACL in `cell_grant`. Authorization is SQL
+(`db/cell_access_sql.ts`): a gate reads the cell and the caller's level on it
+(`none`, `view`, `edit` or `manage`) in one statement, `query_cell_for_viewer`,
+and the lists filter by the same view predicate, with strict
 relation-read visibility filtering and `404`-masking. The RPC surface is a
 set of generic verbs. See usage.md §"Cell data layer".
 
@@ -220,7 +222,7 @@ fuz_app ships `PgFactStore` — whose puts name a holder, recorded on every put 
 plus two serving routes: the admin-only `GET /api/facts/:hash`
 (`create_serve_fact_route_spec`) and the per-reference
 `GET /api/cells/:cell_id/facts/:hash` (`create_serve_cell_fact_route_spec`),
-which authorizes through the referencing cell (`can_view_cell` AND the cell
+which authorizes through the referencing cell (the caller views it, or stewards it as a reviewer of its root, AND the cell
 references the hash). The cell verbs admit a new ref only for a fact the
 writer holds (security.md §"Fact Access Control"). See usage.md §"Fact
 store".

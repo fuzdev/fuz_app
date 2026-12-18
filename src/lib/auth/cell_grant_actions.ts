@@ -4,7 +4,7 @@
  * Three `request_response` actions bound to specs in
  * `auth/cell_grant_action_specs.ts`:
  *
- * Grant management is **manage-tier only** (`can_manage_cell` = admin /
+ * Grant management is **manage-tier only** (admin /
  * owner). Editor-grant holders may edit a cell's content + relations but
  * cannot manage its grants — delegating the share list would let an editor
  * widen access or mint peer editors and escape the manager's authority.
@@ -23,7 +23,7 @@
  * - `cell_grant_revoke` — admin / owner, plus self for actor-shaped grants
  *   ("leave shared cell"), plus — when `authorize_grant_revoke` is mounted —
  *   the steward of a scoped role-shaped grant's scope. Returns
- *   `still_admitted` computed by re-running `can_view_cell` against the
+ *   `still_admitted` computed by re-running the view rule against the
  *   remaining grants.
  * - `cell_grant_list` — admin / owner only. Viewers and editors alike get
  *   the IDOR-mask 404 (the share list is the manager's to curate).
@@ -72,8 +72,8 @@ import {
 } from './cell_grant_action_specs.ts';
 import { emit_cell_audit, require_manageable_cell } from './cell_action_helpers.ts';
 import { query_account_lock_live_parties } from './account_queries.ts';
-import { can_view_cell, can_manage_cell } from './cell_authorize.ts';
-import { query_cell_get, type CellRow } from '../db/cell_queries.ts';
+import { cell_viewer_from_auth } from './cell_authorize.ts';
+import { query_cell_for_viewer, type CellRow } from '../db/cell_queries.ts';
 import { cell_review_admits_audience } from '../db/cell_review.ts';
 import {
 	query_cell_grant_create,
@@ -300,10 +300,10 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 		// authority. A miss and a non-manager both get the IDOR-mask 404, so
 		// probing for cells via the share endpoint is no easier than via
 		// cell_get.
-		const cell = await require_manageable_cell(ctx, auth, input.cell_id);
+		const { cell } = await require_manageable_cell(ctx, auth, input.cell_id);
 		// A grant extends a cell's audience, and a contribution whose review
 		// doesn't admit one (pending or rejected) has none past its author and
-		// admins — `can_view_cell`'s grant arm wouldn't admit on it —
+		// admins — the view rule's grant arm wouldn't admit on it —
 		// so refuse the grant rather than mint a row that would wake up on
 		// admission. After the manage gate, so a non-manager keeps the 404 mask; no
 		// admin exemption.
@@ -378,13 +378,15 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 		if (!grant) {
 			throw jsonrpc_errors.not_found('cell grant', { reason: ERROR_CELL_GRANT_NOT_FOUND });
 		}
-		const cell = await query_cell_get(ctx, grant.cell_id);
-		if (!cell) {
+		const viewer = cell_viewer_from_auth(auth);
+		const read = await query_cell_for_viewer(ctx, viewer, grant.cell_id, null);
+		if (!read) {
 			// Grant exists but its cell is gone (soft-deleted out from under
 			// it). Treat as a grant miss for the IDOR mask.
 			throw jsonrpc_errors.not_found('cell grant', { reason: ERROR_CELL_GRANT_NOT_FOUND });
 		}
-		const is_manager = can_manage_cell(auth, cell);
+		const cell = read.cell;
+		const is_manager = read.access === 'manage';
 		// "Is the grant being revoked the caller's own actor-shaped grant?"
 		// Self-revoke is the leave-shared-cell affordance — open regardless of
 		// authority path. Owner-with-self-grant can't happen
@@ -415,12 +417,12 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 			// Same shape as cell_actions.ts — 404 covers the gap.
 			throw jsonrpc_errors.not_found('cell grant', { reason: ERROR_CELL_GRANT_NOT_FOUND });
 		}
-		// Recompute admit state against the remaining grants. Always true for
-		// a manager's revoke; a self-revoker or a steward may have admitted
-		// through nothing else, so the recompute is uniform shape — let
-		// `can_view_cell` decide.
-		const remaining = await query_cell_grant_list_for_cell(ctx, cell.id);
-		const still_admitted = can_view_cell(auth, cell, remaining);
+		// Recompute admit state against the remaining grants, read after the
+		// delete. Always true for a manager's revoke; a self-revoker or a
+		// steward may have admitted through nothing else, so the recompute is
+		// uniform shape — the view rule decides, never the steward arm.
+		const after = await query_cell_for_viewer(ctx, viewer, cell.id, null);
+		const still_admitted = after !== null && after.access !== 'none';
 		const audit_metadata: CellGrantRevokeAuditMetadata = {
 			cell_id: deleted.cell_id,
 			grant_id: deleted.id,
@@ -441,7 +443,7 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 		// Same authz gate as create — manage tier only (admin / owner). The
 		// share list is the manager's to curate; viewers and editors alike
 		// fall through to the IDOR-mask 404.
-		const cell = await require_manageable_cell(ctx, auth, input.cell_id);
+		const { cell } = await require_manageable_cell(ctx, auth, input.cell_id);
 		const grants = await query_cell_grant_list_for_cell(ctx, cell.id);
 		return { grants: grants.map(to_grant_json) };
 	};

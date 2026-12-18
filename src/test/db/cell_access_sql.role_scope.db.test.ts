@@ -1,7 +1,6 @@
 /**
  * Role-scope matching in the SQL forms, held to the stated cases of
- * `../cell_role_scope_cases.ts`, as `../auth/cell_authorize.role_scope.test.ts` holds the
- * in-memory predicates. Each case's caller is bound through
+ * `../cell_role_scope_cases.ts`. Each case's caller is bound through
  * `cell_viewer_from_auth`, and each form must answer as the case says:
  *
  * - `query_cell_list`, general and `shared_with_caller_only`,

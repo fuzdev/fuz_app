@@ -1524,7 +1524,7 @@ reads any rejected contribution.
 
 A root's reviewers are its manager (a global admin or its owner) and its
 moderators: actors holding an active grant of a `scope_authority:
-'moderator'` role scoped to the root (`root_reviewer`). A moderator decides
+'moderator'` role scoped to the root (`root_reviewer_sql`). A moderator decides
 and reads as a steward but manages nothing, and is refused (403
 `cell_review_own_contribution`) a decision on a contribution or proposal its
 account authored, or on another author's proposal to its contribution. The
@@ -1535,13 +1535,16 @@ list.
 
 ### Authorization model
 
-Access control is pure predicates over `(auth, cell, grants)` — no DB I/O —
-in tiers: `can_view_cell` (admin, owner, `public`, or a `viewer`+ grant, the
-last two only for an unreviewed or admitted cell), `can_steward_cell` (a
+Access control is SQL (`db/cell_access_sql.ts`), one level per caller and
+cell, highest first: `manage` (admin or owner, not delegable), `edit` (an
+`editor` grant on an owned cell whose review admits an editor), `view`
+(`public`, or a `viewer`+ grant, both only for an unreviewed or admitted
+cell; an `editor` grant on a system cell gives view), else `none`; beside it the steward rule (a
 reviewer of the governing root — its manager or a moderator — reading a
-pending or rejected contribution),
-`can_edit_cell` (owner, admin, or an `editor` grant), and `can_manage_cell`
-(admin or owner, not delegable). Reads are IDOR-masking: a miss and an
+pending or rejected contribution). A gate reads the cell and the level in one
+statement, `query_cell_for_viewer(deps, viewer, id, moderator_roles)`, with
+the viewer from `cell_viewer_from_auth`; the list queries filter by the same
+view predicate. Reads are IDOR-masking: a miss and an
 unauthorized read both answer `cell_not_found`, and relation reads filter
 targets by visibility, so hidden children can't be enumerated through edges.
 `path` writes are admin-only and visibility writes need the manage tier — both

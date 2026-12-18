@@ -262,7 +262,7 @@ export const cell_item_list_action_spec = {
 	async: true,
 	rate_limit: 'ip',
 	description:
-		'List forward items (pass `parent_id`) or reverse parents (pass `child_id`). Forward listing filters children to those the caller may view (strict target-visibility). Reverse listing has 2-layer authz: gate on `can_view_cell(child)` first (404 otherwise), then filter rows by per-parent `can_view_cell`. Per-IP rate-limited — symmetric with `cell_get` to bound public-surface id-walking.'
+		'List forward items (pass `parent_id`) or reverse parents (pass `child_id`). Forward listing filters children to those the caller may view (strict target-visibility). Reverse listing has 2-layer authz: gate on view of the child first (404 otherwise), then filter rows by view of each parent. Per-IP rate-limited — symmetric with `cell_get` to bound public-surface id-walking.'
 } satisfies RequestResponseActionSpec;
 
 /** All cell_item action specs — composed into `all_cell_action_specs`. */

@@ -4,8 +4,8 @@
  * Two routes:
  *
  * - `GET /api/cells/:cell_id/facts/:hash` — the per-reference read. A fact
- *   is viewable through a named cell iff `can_view_cell(caller, cell) AND
- *   cell.refs includes hash` — scoped to *that* reference, never unioned
+ *   is viewable through a named cell iff the caller views the cell (or stewards it)
+ *   AND `cell.refs` includes the hash — scoped to *that* reference, never unioned
  *   across the fact's other referrers. 404 masks an unviewable cell, a
  *   missing cell, and a missing cell→fact edge identically.
  * - `GET /api/facts/:hash` — the bare-hash read, **admin only**. Non-admin
@@ -432,7 +432,7 @@ describe_db('serve_fact_route', (get_db) => {
 		assert.deepEqual(new Uint8Array(await via_b.arrayBuffer()), shared);
 
 		// 2. The viewer CANNOT read A's private reference — naming A's cell
-		// fails `can_view_cell`. 404 mask: indistinguishable from "no such
+		// fails the view rule. 404 mask: indistinguishable from "no such
 		// cell→fact edge". A's privacy intent holds despite the shared row.
 		const via_a = await get_cell_fact(app, a_cell.id, hash, viewer.create_session_headers());
 		assert.strictEqual(via_a.status, 404);

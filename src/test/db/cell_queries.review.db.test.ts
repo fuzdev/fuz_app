@@ -1,21 +1,20 @@
 /**
- * How `cell.review_state` gates the `query_cell_list` read arms — the SQL twin
- * of `can_view_cell`'s review rule.
+ * How `cell.review_state` gates the `query_cell_list` read arms, written out
+ * from `docs/security.md` § Authorization.
  *
  * A cell's effective audience is its visibility or grants **and** its
  * review admission (unreviewed or `'admitted'`): the public and viewer
  * grant arms of the general predicate and the `shared_with` semi-join require
  * it, an `editor` grant admits a pending contribution too (editor admission),
- * and the owner and admin arms don't. The general predicate's steward arm (the
- * SQL twin of `can_steward_cell`) admits the owner of a live governing root to
+ * and the owner and admin arms don't. The general predicate's steward arm admits the owner of a live governing root to
  * the pending and rejected contributions under it — the review queue — and
  * the `shared_with` semi-join has no steward arm. A moderator of the root —
  * one of the registry's `moderator_roles` among the viewer's role grants,
- * scoped to the root — is admitted alike, and the arm agrees with
- * `can_steward_cell` cell for cell over the same grants, whatever their scope.
- * Neither filters revoked or expired grants: the request loader does, which the
- * action tests cover, and a context grant carrying an ended stamp matches in
- * both. Twin of the Rust `fuz_cell/tests/cell_review_reads.rs`.
+ * scoped to the root — is admitted alike, and the list agrees with the one
+ * read (`query_cell_for_viewer`'s level and steward arm) cell for cell over the
+ * same grants, whatever their scope. Neither filters revoked or expired grants:
+ * the request loader does, which the action tests cover, and a context grant
+ * carrying an ended stamp matches in both. Twin of the Rust `fuz_cell/tests/cell_review_reads.rs`.
  *
  * @module
  */
@@ -25,6 +24,7 @@ import { assert, test } from 'vitest';
 import {
 	query_cell_create,
 	query_cell_delete,
+	query_cell_for_viewer,
 	query_cell_get,
 	query_cell_list,
 	type CellListParams
@@ -35,17 +35,8 @@ import {
 	CELL_VIEWER_UNRESTRICTED,
 	type CellViewer
 } from '#lib/db/cell_access_sql.ts';
-import {
-	cell_review_admits_audience,
-	cell_review_admits_editor,
-	cell_review_is_stewardable
-} from '#lib/db/cell_review.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
-import {
-	can_steward_cell,
-	can_view_cell,
-	cell_viewer_from_auth
-} from '#lib/auth/cell_authorize.ts';
+import { cell_viewer_from_auth } from '#lib/auth/cell_authorize.ts';
 import { create_role_registry } from '#lib/auth/role_schema.ts';
 import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
 import { create_cell_scope_kind } from '#lib/auth/grant_scope.ts';
@@ -57,7 +48,6 @@ import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { describe_db } from '../cell_db_fixture.ts';
 
-/** Unreviewed, the three literals, and a marker no rule names. */
 /** Every marker the column admits (`cell_review_state_known`). */
 const REVIEW_STATES: Array<string | null> = [null, 'admitted', 'pending', 'rejected'];
 
@@ -183,8 +173,9 @@ describe_db('query_cell_list review_state gating', (get_db) => {
 		});
 
 		for (const cells of all) {
-			const admitted = cell_review_admits_audience(cells.review_state);
-			const editor_admitted = cell_review_admits_editor(cells.review_state);
+			// an audience: unreviewed or admitted; an editor: every marker but rejected
+			const admitted = cells.review_state === null || cells.review_state === 'admitted';
+			const editor_admitted = cells.review_state !== 'rejected';
 			const m = String(cells.review_state);
 			assert.strictEqual(holders.has(cells.actor_editor_id), editor_admitted, `actor editor ${m}`);
 			assert.strictEqual(
@@ -286,7 +277,7 @@ describe_db('query_cell_list review_state gating', (get_db) => {
 			// stewarded — it reads like any cell its author narrowed
 			assert.strictEqual(
 				root_owners.has(id),
-				cell_review_is_stewardable(review_state),
+				review_state === 'pending' || review_state === 'rejected',
 				`root owner ${String(review_state)}`
 			);
 		}
@@ -315,7 +306,7 @@ describe_db('query_cell_list review_state gating', (get_db) => {
 		assert.strictEqual((await list_ids(deps, viewer(author))).size, posts.length);
 	});
 
-	test('the steward arm admits a moderator of the root, as can_steward_cell does', async () => {
+	test('the steward arm admits a moderator of the root, as the one read does', async () => {
 		const deps = { db: get_db() };
 		const MODERATOR_ROLE = 'moderator';
 		const roles = create_role_registry(
@@ -399,13 +390,15 @@ describe_db('query_cell_list review_state gating', (get_db) => {
 			});
 			const admitted = new Set<Uuid>();
 			for (const id of cells) {
-				const row = (await query_cell_get(deps, id))!;
-				const root = (await query_cell_get(deps, row.root_id!))!;
-				if (can_view_cell(auth, row, []) || can_steward_cell(auth, row, root, roles)) {
-					admitted.add(id);
-				}
+				const read = await query_cell_for_viewer(
+					deps,
+					cell_viewer_from_auth(auth),
+					id,
+					roles.moderator_roles
+				);
+				if (read && (read.access !== 'none' || read.steward)) admitted.add(id);
 			}
-			assert.deepStrictEqual(listed, admitted, `${label}: the SQL arm agrees with the predicate`);
+			assert.deepStrictEqual(listed, admitted, `${label}: the list agrees with the one read`);
 			assert.strictEqual(listed.size, count, label);
 		}
 		const by_a = await list_ids(deps, {

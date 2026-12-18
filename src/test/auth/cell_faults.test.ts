@@ -108,6 +108,40 @@ describe('the cell fault list', () => {
 		);
 	});
 
+	test('every find runs through the end of its line, outside a comment', () => {
+		const problems: Array<string> = [];
+		for (const fault of CELL_FAULTS) {
+			const texts: Map<string, string> = new Map();
+			for (const edit of fault.edits) {
+				const text = texts.get(edit.file) ?? read_lib_file(edit.file);
+				const at = text.indexOf(edit.find);
+				// a stale find is the once check's to report
+				if (at === -1) continue;
+				const end = at + edit.find.length;
+				if (!edit.find.endsWith('\n') && end < text.length && text[end] !== '\n') {
+					const rest = text.slice(end, text.indexOf('\n', end));
+					problems.push(
+						`${fault.name}: ${edit.file}, the find stops short of ${JSON.stringify(rest)}`
+					);
+				}
+				const line_start = text.lastIndexOf('\n', at) + 1;
+				const line = text.slice(line_start, text.indexOf('\n', at)).trimStart();
+				if (/^(\/\/|\/\*|\*)/.test(line)) {
+					problems.push(`${fault.name}: ${edit.file}, the find starts in a comment`);
+				}
+				texts.set(
+					edit.file,
+					text.replace(edit.find, () => edit.replace)
+				);
+			}
+		}
+		assert_none(
+			problems,
+			'finds that stop mid-line or plant into a comment',
+			'A find is the line it changes, through its end: extend it, and its replace alike.'
+		);
+	});
+
 	test('every named killer is a test file', () => {
 		const problems: Array<string> = [];
 		for (const fault of CELL_FAULTS) {
@@ -131,7 +165,7 @@ describe('the cell fault list', () => {
 		assert_none(problems, 'malformed single faults');
 	});
 
-	test('a shared fault plants its rule in both forms, in the same direction', () => {
+	test('a shared fault plants its rule in more than one place, in the same direction', () => {
 		const singles = new Map(CELL_FAULTS_SINGLE.map((f) => [f.name, f]));
 		const problems: Array<string> = [];
 		for (const fault of CELL_FAULTS_SHARED) {
@@ -141,7 +175,6 @@ describe('the cell fault list', () => {
 				problems.push(`${fault.name}: no shares`);
 				continue;
 			}
-			const forms: Set<string> = new Set();
 			for (const name of fault.shares) {
 				const member = singles.get(name);
 				if (!member) {
@@ -153,9 +186,8 @@ describe('the cell fault list', () => {
 				}
 				if (member.equivalent !== undefined) problems.push(`${fault.name}: ${name} is equivalent`);
 				if (member.form === 'wire') problems.push(`${fault.name}: ${name} is a wire fault`);
-				forms.add(member.form);
 			}
-			if (!(forms.has('mem') && forms.has('sql'))) problems.push(`${fault.name} spans one form`);
+			if (fault.shares.length < 2) problems.push(`${fault.name} plants one single fault`);
 		}
 		assert_none(problems, 'malformed shared faults');
 	});

@@ -13,8 +13,7 @@
  * and a mistake planted in every form at once passes a comparison of one form
  * with another. These cases are the expectations neither can supply, written
  * out by hand rather than computed. One table runs against every
- * form stating the rule: the in-memory predicates
- * (`auth/cell_authorize.role_scope.test.ts`) and the SQL forms
+ * form stating the rule: the SQL forms
  * (`db/cell_access_sql.role_scope.db.test.ts`).
  *
  * The rules, from `docs/security.md` § Authorization, "Who reaches a cell":

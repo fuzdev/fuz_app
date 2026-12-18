@@ -1,19 +1,24 @@
 /**
- * `can_view_cell_sql` admits exactly what `can_view_cell` admits.
+ * Every listing form admits exactly what the one read admits.
+ *
+ * Every listing form embeds the one read's view text (`can_view_cell_sql`), so
+ * this holds each form's embedding (its binding, liveness clause, joins and
+ * limit placement), not the rule: a mistake in the shared text moves both
+ * sides alike. The pair check holds the rule to the model and the stated
+ * cases to `docs/security.md`.
  *
  * The relation lists and `query_cell_list` filter in SQL, before their limit;
- * the verb gates and the `cell_get` bundle run `can_view_cell` in memory. This
- * seeds a matrix — every review marker the column admits (unset,
+ * the verb gates decide on the one read (`query_cell_for_viewer`). This seeds a matrix — every review marker the column admits (unset,
  * admitted, pending, rejected) × visibility × grant (none, actor-shaped and
  * role-shaped, each at `viewer` and at `editor`) × owner (an actor, system)
  * — links each cell into all four
  * relation lists, and checks, for every caller kind, that each list and
- * `query_cell_list` return exactly the cells `can_view_cell` admits over the
- * full row and its grants. A tombstoned cell rides along to pin the liveness
- * clause. Twin of the Rust `fuz_cell` `cell_view_sql` suite.
+ * `query_cell_list` return exactly the cells the one read admits the caller
+ * to view. A tombstoned cell rides along to pin the liveness clause. Twin of
+ * the Rust `fuz_cell` `cell_view_sql` suite.
  *
- * Beside the comparison, one absolute check, since a comparison with
- * `can_view_cell` (which reads a loaded live row) can't make it: no listing
+ * Beside the comparison, one absolute check, since a comparison with the one
+ * read (which reads a live row) can't make it: no listing
  * form returns a deleted cell to anyone, whatever grants it kept — a delete
  * leaves its grant rows, and no read takes a deleted row.
  *
@@ -25,15 +30,14 @@ import { assert, test } from 'vitest';
 import {
 	query_cell_create,
 	query_cell_delete,
+	query_cell_for_viewer,
 	query_cell_list,
-	query_cell_load_many,
 	query_cell_load_many_within
 } from '#lib/db/cell_queries.ts';
 import {
 	query_cell_grant_create,
-	query_cell_grant_list_for_cells,
-	type CellGrantPrincipalQueryInput,
-	type CellGrantRow
+	query_cell_grant_list_for_cell,
+	type CellGrantPrincipalQueryInput
 } from '#lib/db/cell_grant_queries.ts';
 import {
 	query_cell_field_list_for_source,
@@ -47,7 +51,7 @@ import {
 } from '#lib/db/cell_item_queries.ts';
 import { CELL_VIEWER_ANONYMOUS } from '#lib/db/cell_access_sql.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
-import { can_view_cell, cell_viewer_from_auth } from '#lib/auth/cell_authorize.ts';
+import { cell_viewer_from_auth } from '#lib/auth/cell_authorize.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
 import type { RequestContext } from '#lib/auth/request_context.ts';
 import type { CellVisibility } from '#lib/auth/cell_action_specs.ts';
@@ -55,6 +59,24 @@ import type { QueryDeps } from '#lib/db/query_deps.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { describe_db } from '../cell_db_fixture.ts';
+
+/**
+ * The cells among `ids` the one read admits `auth` to view — the reference
+ * each listing form is held to, in `ids` order.
+ */
+const viewable_ids = async (
+	deps: QueryDeps,
+	auth: RequestContext | null,
+	ids: ReadonlyArray<Uuid>
+): Promise<Array<Uuid>> => {
+	const viewer = cell_viewer_from_auth(auth);
+	const viewable: Array<Uuid> = [];
+	for (const id of ids) {
+		const read = await query_cell_for_viewer(deps, viewer, id, null);
+		if (read && read.access !== 'none') viewable.push(id);
+	}
+	return viewable;
+};
 
 /** The role a role-shaped grant in the matrix names. */
 const MEMBER_ROLE = 'member';
@@ -88,8 +110,8 @@ const ctx = (
 	return { ...base, actor: { ...base.actor, id: actor_id } };
 };
 
-describe_db('can_view_cell_sql', (get_db) => {
-	test('the SQL view filter admits exactly what can_view_cell admits', async () => {
+describe_db('the listing forms', (get_db) => {
+	test('every listing form admits exactly what the one read admits', async () => {
 		const deps = { db: get_db() };
 		const owner = await seed_actor(deps, 'view_sql_owner');
 		const grantee = await seed_actor(deps, 'view_sql_grantee');
@@ -155,14 +177,7 @@ describe_db('can_view_cell_sql', (get_db) => {
 		}
 		await query_cell_delete(deps, tombstoned);
 
-		// What `can_view_cell` admits, over the rows and grants the verbs load.
-		const rows = await query_cell_load_many(deps, matrix);
-		const grants_by_cell = new Map<Uuid, Array<CellGrantRow>>();
-		for (const g of await query_cell_grant_list_for_cells(deps, matrix)) {
-			const list = grants_by_cell.get(g.cell_id) ?? [];
-			list.push(g);
-			grants_by_cell.set(g.cell_id, list);
-		}
+		const live_count = matrix.length - 1;
 
 		const account_grain: RequestContext = {
 			account: ctx(stranger).account,
@@ -181,15 +196,11 @@ describe_db('can_view_cell_sql', (get_db) => {
 		];
 		const sorted = (ids: Iterable<Uuid>): Array<Uuid> => [...ids].sort();
 		for (const [label, auth] of callers) {
-			const expected = sorted(
-				rows
-					.filter((row) => can_view_cell(auth, row, grants_by_cell.get(row.id) ?? []))
-					.map((row) => row.id)
-			);
+			const expected = sorted(await viewable_ids(deps, auth, matrix));
 			assert.ok(expected.length > 0, `${label}: the matrix admits something`);
 			assert.ok(!expected.includes(tombstoned), `${label}: a tombstone is never admitted`);
 			if (label !== 'admin') {
-				assert.ok(expected.length < rows.length, `${label}: the matrix refuses something`);
+				assert.ok(expected.length < live_count, `${label}: the matrix refuses something`);
 			}
 
 			const viewer = cell_viewer_from_auth(auth);
@@ -263,7 +274,7 @@ describe_db('can_view_cell_sql', (get_db) => {
 		);
 	});
 
-	test('scoped principals admit the same cells in SQL and in memory', async () => {
+	test('scoped principals: every listing form admits what the one read admits', async () => {
 		// Scoped role grants on both sides, a scoped (non-global) admin grant, an
 		// editor-level grant, and a multi-role caller.
 		const deps = { db: get_db() };
@@ -323,13 +334,6 @@ describe_db('can_view_cell_sql', (get_db) => {
 			});
 			await query_cell_item_insert(deps, { parent_id: cell, position: 'a0', child_id: child });
 		}
-		const rows = await query_cell_load_many(deps, matrix);
-		const grants_by_cell = new Map<Uuid, Array<CellGrantRow>>();
-		for (const g of await query_cell_grant_list_for_cells(deps, matrix)) {
-			const list = grants_by_cell.get(g.cell_id) ?? [];
-			list.push(g);
-			grants_by_cell.set(g.cell_id, list);
-		}
 		const callers: Array<readonly [string, RequestContext]> = [
 			['scoped admin', scoped([['admin', scope_a]])],
 			['member global', scoped([[MEMBER_ROLE, null]])],
@@ -347,14 +351,10 @@ describe_db('can_view_cell_sql', (get_db) => {
 		];
 		const sorted = (ids: Iterable<Uuid>): Array<Uuid> => [...ids].sort();
 		for (const [label, auth] of callers) {
-			const expected = sorted(
-				rows
-					.filter((row) => can_view_cell(auth, row, grants_by_cell.get(row.id) ?? []))
-					.map((row) => row.id)
-			);
+			const expected = sorted(await viewable_ids(deps, auth, matrix));
 			// a scoped admin grant is no admin: every matrix cell is private
 			assert.strictEqual(expected.length === 0, label === 'scoped admin', `${label}: admits`);
-			assert.ok(expected.length < rows.length, `${label}: refuses something`);
+			assert.ok(expected.length < matrix.length, `${label}: refuses something`);
 			const viewer = cell_viewer_from_auth(auth);
 			const lists: Array<[string, Array<Uuid>]> = [
 				[
@@ -433,11 +433,9 @@ describe_db('can_view_cell_sql', (get_db) => {
 			await query_cell_item_insert(deps, { parent_id: cell, position: 'a0', child_id: child });
 		}
 		for (const id of deleted) assert.ok(await query_cell_delete(deps, id));
-		assert.strictEqual(
-			(await query_cell_grant_list_for_cells(deps, deleted)).length,
-			4,
-			'the deleted cells kept their grants'
-		);
+		let kept = 0;
+		for (const id of deleted) kept += (await query_cell_grant_list_for_cell(deps, id)).length;
+		assert.strictEqual(kept, 4, 'the deleted cells kept their grants');
 
 		const callers: Array<readonly [string, RequestContext | null]> = [
 			['anonymous', null],

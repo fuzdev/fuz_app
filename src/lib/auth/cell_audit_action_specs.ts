@@ -4,9 +4,8 @@
  * Returns audit-log rows whose metadata names this cell on any of the
  * `(cell_id, source_id, parent_id, child_id, target_id, new_id)` keys
  * used by the cell-domain event types. The handler 404-masks for
- * callers who are not in the cell's manage tier (`can_manage_cell` =
- * admin / owner) — the timeline reveals who-touched-the-cell, so it is
- * gated above `can_view_cell`.
+ * callers who are not in the cell's manage tier (admin / owner) — the
+ * timeline reveals who-touched-the-cell, so it is gated above view.
  *
  * Read-only; no audit side effect. Returns one page, newest first: at most
  * `limit` events (default `CELL_AUDIT_LIST_LIMIT_DEFAULT`, at most

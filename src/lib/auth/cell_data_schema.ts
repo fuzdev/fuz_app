@@ -24,7 +24,7 @@
  * creation authorizer gates on, write-once at birth. A stray `kind` key
  * inside `data` is a fail-loud `ERROR_CELL_KIND_IN_DATA` at the create /
  * update / clone-patch boundary (single source of truth). Access control
- * (`cell.visibility`) is likewise a peer column, enforced by `can_view_cell`
+ * (`cell.visibility`) is likewise a peer column, enforced by the view rule
  * reading the column directly (no JSON dive).
  *
  * **An own `__proto__` key never reaches this schema.** The dispatcher

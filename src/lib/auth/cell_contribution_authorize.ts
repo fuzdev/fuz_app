@@ -19,7 +19,7 @@
 
 import type { ActionContext } from '../actions/action_types.ts';
 import type { Uuid } from '../primitive_schemas.ts';
-import { query_cell_get, type CellRow } from '../db/cell_queries.ts';
+import { query_cell_for_viewer, query_cell_get, type CellRow } from '../db/cell_queries.ts';
 import {
 	CELL_REVIEW_ADMITTED,
 	cell_review_outcome,
@@ -28,7 +28,7 @@ import {
 import type { CellReviewDecisionRow } from '../db/cell_review_decision_queries.ts';
 import { has_scoped_role, type RequestActorContext } from './request_context.ts';
 import { ROLE_ADMIN } from './role_schema.ts';
-import { can_manage_cell } from './cell_authorize.ts';
+import { cell_viewer_from_auth } from './cell_authorize.ts';
 import type { CellPolicy } from './cell_action_specs.ts';
 import type { CellData } from './cell_data_schema.ts';
 
@@ -75,7 +75,7 @@ export interface CellContributionAuthorizeInput {
  * the author's visibility, `false` → born `'admitted'`.
  *
  * On an edit of an admitted contribution the verdict decides review only —
- * edit authority stays `can_edit_cell`'s: `review_required: true` and
+ * edit authority stays the edit rule's: `review_required: true` and
  * `{allow: false}` (fail closed) stage the write in a proposal,
  * `review_required: false` writes it directly.
  */
@@ -188,10 +188,10 @@ export const resolve_cell_review_outcome = async (
  * 2. no authorizer mounted → `false` (the open create admits unreviewed);
  * 3. a missing or soft-deleted governing root → `true` (fail closed: there is
  *    no policy to ask);
- * 4. a manager of the governing root (`can_manage_cell(root)`) → `false`;
+ * 4. a manager of the governing root (its `CellAccess` is `'manage'`) → `false`;
  * 5. else the authorizer, `op: 'edit'`: `{allow: true, review_required}`
  *    → `review_required`, `{allow: false}` → `true` (fail closed — the
- *    verdict decides review only; edit authority is `can_edit_cell`'s).
+ *    verdict decides review only; edit authority is the edit rule's).
  *
  * The root and the parent are read in-tx, as a create reads them; the parent
  * is read whether live or not, for its write-once `kind`.
@@ -214,9 +214,13 @@ export const cell_edit_needs_review = async (
 	if (has_scoped_role(auth, ROLE_ADMIN, null)) return false;
 	if (authorize_contribution === undefined) return false;
 	// a reviewed cell is a contribution, so it has a root; none is a missing one
-	const root = cell.root_id === null ? null : await query_cell_get(ctx, cell.root_id);
-	if (!root) return true;
-	if (can_manage_cell(auth, root)) return false;
+	const read =
+		cell.root_id === null
+			? null
+			: await query_cell_for_viewer(ctx, cell_viewer_from_auth(auth), cell.root_id, null);
+	if (!read) return true;
+	const root = read.cell;
+	if (read.access === 'manage') return false;
 	let parent_kind: string | null = null;
 	if (cell.parent_id === root.id) {
 		parent_kind = root.kind;

@@ -1,19 +1,18 @@
 /**
- * The steward read arm and the review authority, with the governing-root load
- * both need.
+ * The steward read arm and the review authority.
  *
- * `can_steward_cell` (`auth/cell_authorize.ts`) is pure over
- * `(auth, cell, root, roles)`; `cell_steward_admits` is the composition every steward
- * site runs after `can_view_cell` denies: it loads the governing root (active
- * rows only, so a soft-deleted root stewards nothing) and applies the
- * predicate. It short-circuits with no query unless the caller is
- * authenticated and the cell is a pending or rejected contribution.
+ * **The steward arm** is SQL, one text for the list and the one read
+ * (`db/cell_queries.ts`): the caller reviews the live governing root of a
+ * pending or rejected contribution. `query_cell_for_viewer` answers it as
+ * `steward`, beside the caller's level and never part of it, since a steward
+ * may lack view; a site consults it only once the level is `'none'`.
  *
  * **Where the steward arm applies** — the reads a reviewer works from:
- * `cell_get`, `cell_review_list`, the cell-scoped fact route, and
- * `cell_list`'s general predicate (the SQL twin in `query_cell_list`).
+ * `cell_get`, `cell_review`'s mask and its output, `cell_proposal_review`'s
+ * output, `cell_review_list`, the cell-scoped fact route, and `cell_list`'s
+ * general predicate (`query_cell_list`).
  *
- * **Who reviews** is `root_reviewer` (`auth/cell_authorize.ts`): a manager
+ * **Who reviews** is `root_reviewer_sql` (`db/cell_access_sql.ts`): a manager
  * of the governing root (a global admin or its owner), or a moderator of it
  * (an active grant of a `scope_authority: 'moderator'` role scoped to the
  * root). A moderator reviews and reads as a steward but holds no manage
@@ -29,67 +28,41 @@
  * admitted contribution its author narrowed to private. The reads above keep
  * the steward rule (pending or rejected only).
  *
- * **Where it must not** — every other read keeps `can_view_cell` alone:
+ * **Where it must not** — every other read keeps the view rule alone:
  * `cell_clone` (a steward copying a contribution out from under its
  * review), the parent check on `cell_create` (a steward contributing under
  * a pending post), the relation endpoint gates, `filter_visible_target_ids`
  * (the `cell_get` bundle), the field / item lists' SQL view filter
  * (`db/cell_access_sql.ts`) and `cell_item_move`'s slot filter, `cell_list`'s
- * `shared_with` semi-join (a grant footprint, not a review queue), and
- * `cell_grant_revoke`'s `still_admitted` recompute. Widening one of these is a
- * decision, not a sweep. Twin of the Rust `fuz_cell::cell_steward`.
+ * `shared_with` semi-join (a grant footprint, not a review queue),
+ * `cell_grant_revoke`'s `still_admitted` recompute, and the cell gates
+ * (`auth/cell_action_helpers.ts`). Widening one of these is a decision, not a
+ * sweep. Twin of the Rust `fuz_cell::cell_steward`.
  *
  * @module
  */
 
 import type { QueryDeps } from '../db/query_deps.ts';
 import type { Uuid } from '../primitive_schemas.ts';
-import { query_cell_get, type CellRow } from '../db/cell_queries.ts';
-import { cell_review_is_stewardable } from '../db/cell_review.ts';
+import { query_cell_for_viewer, type CellRow } from '../db/cell_queries.ts';
+import type { RootReviewer } from '../db/cell_access_sql.ts';
 import {
 	role_revoked_refusal,
 	type RequestActorContext,
 	type RequestContext
 } from './request_context.ts';
 import type { RoleRegistry } from './role_schema.ts';
-import { can_steward_cell, root_reviewer, type RootReviewer } from './cell_authorize.ts';
+import { cell_viewer_from_auth } from './cell_authorize.ts';
 import { query_account_lock_live_parties } from './account_queries.ts';
 import { query_scope_lock_shared } from './role_grant_queries.ts';
 import { query_actor_authority_context } from './role_grant_offer_queries.ts';
-
-/**
- * Whether `auth` stewards `cell` — loads the governing root and applies
- * `can_steward_cell`.
- *
- * Resolves `false` without a query for an unauthenticated caller, a root, or a
- * cell whose review isn't `'pending'` / `'rejected'`; a missing or
- * soft-deleted root is `false` too.
- *
- * @param deps - query deps
- * @param auth - request context, or `null` for unauthenticated callers
- * @param cell - the cell the caller couldn't otherwise view
- * @param roles - the role registry, for its `moderator_roles`
- * @returns whether the steward arm admits the caller
- */
-export const cell_steward_admits = async (
-	deps: QueryDeps,
-	auth: RequestContext | null,
-	cell: CellRow,
-	roles: RoleRegistry
-): Promise<boolean> => {
-	if (auth === null || cell.root_id === null) return false;
-	if (!cell_review_is_stewardable(cell.review_state)) return false;
-	const root = await query_cell_get(deps, cell.root_id);
-	if (!root) return false;
-	return can_steward_cell(auth, cell, root, roles);
-};
 
 /** What `cell_review_authority` answers: the live governing root, and whether the caller reviews under it. */
 export interface CellReviewAuthority {
 	/** The cell's governing root when it is live; `null` for a root, or a soft-deleted or missing root. */
 	root: CellRow | null;
 	/**
-	 * How the caller reviews under `root` (`root_reviewer`): `'manager'` for a
+	 * How the caller reviews under `root` (`root_reviewer_sql`): `'manager'` for a
 	 * global admin or the root's owner, `'moderator'` for a moderator of the
 	 * root; `null` when the caller doesn't review there.
 	 */
@@ -98,8 +71,8 @@ export interface CellReviewAuthority {
 
 /**
  * The one root-authority check of the review verbs: whether, and how, `auth`
- * reviews contributions under `cell`'s governing root — `root_reviewer` on
- * the live root. Any contribution under it, whatever its
+ * reviews contributions under `cell`'s governing root — `root_reviewer_sql` on
+ * the live root, read with it in one query (`query_cell_for_viewer`). Any contribution under it, whatever its
  * `review_state` or `visibility`: `cell_review` and the proposal verbs gate
  * on this, never on the read predicates, so a reviewer reaches a takedown of
  * an admitted contribution narrowed to private.
@@ -117,8 +90,15 @@ export const cell_review_authority = async (
 	roles: RoleRegistry
 ): Promise<CellReviewAuthority> => {
 	if (cell.root_id === null) return { root: null, reviewer: null };
-	const root = await query_cell_get(deps, cell.root_id);
-	return { root, reviewer: root === null ? null : root_reviewer(auth, root, roles) };
+	const read = await query_cell_for_viewer(
+		deps,
+		cell_viewer_from_auth(auth),
+		cell.root_id,
+		roles.moderator_roles
+	);
+	return read === null
+		? { root: null, reviewer: null }
+		: { root: read.cell, reviewer: read.reviewer };
 };
 
 /**
@@ -127,7 +107,8 @@ export const cell_review_authority = async (
  * anything: the governing root's scope lock shared (`query_scope_lock_shared`),
  * then the caller's account row `FOR SHARE` (`query_account_lock_live_parties`),
  * then the root and the caller's authority read afresh
- * (`query_actor_authority_context`) and `root_reviewer` judged again.
+ * (`query_actor_authority_context`) and the root's reviewer judged again for
+ * that context (`query_cell_for_viewer`).
  *
  * The admission read the request's role snapshot and the root before any
  * lock, so a removal committing while the verb runs would otherwise let its
@@ -174,8 +155,14 @@ export const reconfirm_review_authority = async (
 		? await query_actor_authority_context(deps, auth.actor.id)
 		: null;
 	if (!current) throw role_revoked_refusal(auth, []);
-	const root = await query_cell_get(deps, root_id);
-	const reviewer = root && root_reviewer(current, root, roles);
+	const read = await query_cell_for_viewer(
+		deps,
+		cell_viewer_from_auth(current),
+		root_id,
+		roles.moderator_roles
+	);
+	const root = read?.cell;
+	const reviewer = read?.reviewer;
 	if (!root || !reviewer) {
 		const standing = new Set(current.role_grants.map((g) => g.id));
 		const ended = [...new Set(auth.role_grants.map((g) => g.id))]

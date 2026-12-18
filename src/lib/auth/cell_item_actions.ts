@@ -20,10 +20,10 @@
  *   children.
  * - `cell_item_list` — bidirectional, a page of up to `limit` items whose
  *   other end the caller may view (filtered in SQL, before the limit).
- *   Forward (pass `parent_id`) is gated on `can_view_cell(parent)` and
+ *   Forward (pass `parent_id`) is gated on view of the parent and
  *   pages the items whose child is viewable (strict target-visibility).
  *   Reverse (pass `child_id`) has 2-layer authz: gate on
- *   `can_view_cell(child)`, then page the items whose parent is viewable.
+ *   view of the child, then page the items whose parent is viewable.
  *
  * IDOR-mask 404s on cell-miss / cell-unviewable, mirroring the existence-
  * leak guards in `auth/cell_actions.ts`.
@@ -269,11 +269,11 @@ export const create_cell_item_actions = (deps: CellItemActionDeps): Array<RpcAct
 		}
 		// an omitted limit is the default page, either direction
 		const limit = input.limit ?? CELL_RELATION_LIST_LIMIT_DEFAULT;
-		// Forward listing: gate on can_view_cell(parent), then page the items
+		// Forward listing: gate on view of the parent, then page the items
 		// whose child the caller may view (strict target-visibility, in SQL
 		// before the limit).
 		if (input.parent_id !== undefined) {
-			const parent = await require_viewable_cell(ctx, auth, input.parent_id);
+			const { cell: parent } = await require_viewable_cell(ctx, auth, input.parent_id);
 			const rows = await query_cell_item_list_for_parent(
 				ctx,
 				cell_viewer_from_auth(auth),
@@ -282,8 +282,8 @@ export const create_cell_item_actions = (deps: CellItemActionDeps): Array<RpcAct
 			);
 			return { items: rows.map(to_item_json) };
 		}
-		// Reverse listing: 2-layer authz. First, can_view_cell(child).
-		const child = await require_viewable_cell(ctx, auth, input.child_id!);
+		// Reverse listing: 2-layer authz. First, view of the child.
+		const { cell: child } = await require_viewable_cell(ctx, auth, input.child_id!);
 		// Then page the items whose parent the caller may view — filtered in
 		// SQL before the limit, so hidden parents never crowd out visible ones,
 		// and bounded so a heavily inbound-linked child can't force an

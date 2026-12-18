@@ -1,12 +1,12 @@
 /**
  * The pair check of the SQL cell forms: each held to the model of the cell
- * rules (`../cell_model.ts`) over the pair domain (`../cell_pairs.ts`), as
- * `auth/cell_authorize.pairs.test.ts` holds the in-memory predicates.
+ * rules (`../cell_model.ts`) over the pair domain (`../cell_pairs.ts`).
  *
  * - The access forms, each over every caller with at most one held role grant
  *   and every list of at most two cell grants, and every caller holding two
  *   role grants with at most one cell grant: `cell_access_sql` (the level),
- *   `query_cell_list` (its general predicate), `query_cell_list` with
+ *   `query_cell_for_viewer`'s level (the one read every gate decides on, one
+ *   read a cell), `query_cell_list` (its general predicate), `query_cell_list` with
  *   `shared_with_caller_only`, `query_cell_load_many_within`, and
  *   `query_cell_item_list_for_parent` for the relation lists (every relation
  *   list embeds the same `can_view_cell_sql` text, aliased, so one stands for
@@ -16,9 +16,13 @@
  *   without the global `admin` grant, grants-for-caller returns the cell's lone
  *   grant exactly when `query_cell_list` lists the cell.
  * - The reviewer domain, over every caller with at most two held role grants:
- *   `root_reviewer_sql` on each root shape, `query_cell_list` over
- *   contributions under a real root (its steward arm beside the view
- *   predicate), and `query_cell_proposal_list`.
+ *   `root_reviewer_sql` on each root shape, `query_cell_for_viewer` on the root
+ *   (its reviewer, a deleted root read by no one, and across its two answers:
+ *   the root's manager exactly when its level is manage, since a root's
+ *   manager is "a global admin or its owner", `docs/security.md` §
+ *   Authorization), `query_cell_list` and `query_cell_for_viewer` over
+ *   contributions under a real root (the steward arm beside the view
+ *   predicate, one text in both), and `query_cell_proposal_list`.
  *
  * Every pair of held grants runs in both orders, since they bind as parallel
  * arrays whose order a query could favor. Each pair of cell grants is seeded
@@ -52,7 +56,11 @@ import { CELL_MIGRATION_NS } from '#lib/db/cell_ddl.ts';
 import { FACT_MIGRATION_NS } from '#lib/db/fact_ddl.ts';
 import type { Db } from '#lib/db/db.ts';
 import { run_migrations } from '#lib/db/migrate.ts';
-import { query_cell_list, query_cell_load_many_within } from '#lib/db/cell_queries.ts';
+import {
+	query_cell_for_viewer,
+	query_cell_list,
+	query_cell_load_many_within
+} from '#lib/db/cell_queries.ts';
 import { query_cell_grants_for_caller_in_cells } from '#lib/db/cell_grant_queries.ts';
 import { query_cell_item_list_for_parent } from '#lib/db/cell_item_queries.ts';
 import { query_cell_proposal_list } from '#lib/db/cell_proposal_queries.ts';
@@ -666,9 +674,34 @@ const ACCESS_LEVEL_FORM = bind_access_form<ModelAccess>({
 	label: String
 });
 
+/** A case's viewer as the one read takes it: never the unrestricted one. */
+const gate_viewer = (viewer: CellViewer): Exclude<CellViewer, { kind: 'unrestricted' }> => {
+	assert.notStrictEqual(viewer.kind, 'unrestricted', 'a case bound the unrestricted viewer');
+	return viewer as Exclude<CellViewer, { kind: 'unrestricted' }>;
+};
+
+/** `query_cell_for_viewer`'s level, one read a seeded cell: what every gate decides on. */
+const ONE_READ_FORM = bind_access_form<ModelAccess>({
+	name: 'query_cell_for_viewer',
+	run: async (db, viewer, seed) => {
+		const by_cell: Map<string, ModelAccess> = new Map();
+		for (const id of seed.cell_ids) {
+			const read = await query_cell_for_viewer({ db }, gate_viewer(viewer), id, null);
+			assert.ok(read, 'the one read missed a cell');
+			by_cell.set(id, read.access);
+		}
+		return by_cell;
+	},
+	empty: 'none',
+	model: model_access,
+	compare: compare_access_level,
+	label: String
+});
+
 /** The SQL access forms, each answering one caller over a seed. */
 const ACCESS_FORMS: ReadonlyArray<AccessFormRun> = [
 	ACCESS_LEVEL_FORM,
+	ONE_READ_FORM,
 	LIST_FORM,
 	bind_access_form(
 		view_form(
@@ -1008,6 +1041,57 @@ const REVIEW_FORMS: ReadonlyArray<ReviewFormRun> = [
 		compare: pair_compare_reviewer,
 		label: (a) => a
 	}),
+	bind_review_form<PairReviewer>({
+		// the root read as a gate reads it; the read's reviewer is its manager
+		// exactly when its level is manage, since a root's manager is "a global
+		// admin or its owner" (`docs/security.md` § Authorization)
+		name: 'query_cell_for_viewer reviewer',
+		run: async (db, viewer, seed) => {
+			const read = await query_cell_for_viewer(
+				{ db },
+				gate_viewer(viewer),
+				seed.root_id,
+				MODERATOR_ROLES
+			);
+			// a deleted root is read by no one
+			if (!read) return 'none';
+			assert.strictEqual(
+				read.reviewer === 'manager',
+				read.access === 'manage',
+				`the root's manager is its manage level (reviewer ${read.reviewer}, access ${read.access})`
+			);
+			return read.reviewer ?? 'none';
+		},
+		model: (caller, root) => (root.live ? model_root_reviewer(caller, root, 'R') : 'none'),
+		compare: pair_compare_reviewer,
+		label: (a) => a
+	}),
+	bind_review_form<ReadonlySet<string>>({
+		name: 'query_cell_for_viewer steward',
+		// each contribution read as `cell_get` reads it: its view, or the steward arm
+		run: async (db, viewer, seed) => {
+			const seen: Set<string> = new Set();
+			for (const id of seed.contribution_ids) {
+				const read = await query_cell_for_viewer({ db }, gate_viewer(viewer), id, MODERATOR_ROLES);
+				const contribution = seed.contribution_by_id.get(id);
+				assert.ok(read && contribution, `the one read missed a contribution: ${id}`);
+				if (read.access !== 'none' || read.steward) {
+					seen.add(pair_contribution_label(contribution));
+				}
+			}
+			return seen;
+		},
+		model: (caller, root) =>
+			new Set(
+				PAIR_CONTRIBUTIONS.filter(
+					(c) =>
+						model_access_includes(model_access(caller, model_contribution_cell(c), []), 'view') ||
+						model_stewards(caller, c, { R: root, X: X_ROOT })
+				).map(pair_contribution_label)
+			),
+		compare: pair_compare_sets,
+		label: set_more_label
+	}),
 	bind_review_form<ReadonlySet<string>>({
 		name: 'query_cell_list steward',
 		run: async (db, viewer, seed) => {
@@ -1098,6 +1182,10 @@ describe('the SQL cell forms against the model', () => {
 		form_named(ACCESS_FORMS, 'cell_access_sql').check();
 	});
 
+	test('query_cell_for_viewer, the level', () => {
+		form_named(ACCESS_FORMS, 'query_cell_for_viewer').check();
+	});
+
 	test('query_cell_list', () => {
 		form_named(ACCESS_FORMS, 'query_cell_list').check();
 	});
@@ -1162,6 +1250,14 @@ describe('the SQL cell forms against the model', () => {
 
 	test('root_reviewer_sql', () => {
 		form_named(REVIEW_FORMS, 'root_reviewer_sql').check();
+	});
+
+	test('query_cell_for_viewer, the reviewer of a root', () => {
+		form_named(REVIEW_FORMS, 'query_cell_for_viewer reviewer').check();
+	});
+
+	test('query_cell_for_viewer, the steward arm', () => {
+		form_named(REVIEW_FORMS, 'query_cell_for_viewer steward').check();
 	});
 
 	test('query_cell_list, the steward arm', () => {

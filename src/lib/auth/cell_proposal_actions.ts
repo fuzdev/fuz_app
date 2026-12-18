@@ -6,7 +6,7 @@
  * `auth/cell_proposal_staging.ts`.
  *
  * Who sees a proposal: its author (the acting actor that staged it), and a
- * reviewer of its governing root (`root_reviewer` — a global admin, the
+ * reviewer of its governing root (`root_reviewer_sql` — a global admin, the
  * root's owner, or a moderator of the root), the same authority `cell_review`
  * asks. Anyone else, and everyone once the cell is deleted, gets the 404 mask
  * (`cell_proposal_not_found`). Reviewing is the reviewers' alone (403
@@ -25,7 +25,7 @@
  * (409 `cell_proposal_author_forbidden`) — and ends it `applied`, rejected
  * ends it `rejected`, pending leaves it open for the next reviewer. The
  * output carries the cell only when the caller can view it or the steward
- * rule admits it (`can_view_cell`, `cell_steward_admits`): a verdict that
+ * arm admits it (`query_cell_for_viewer`): a verdict that
  * leaves a narrowed-private contribution admitted returns no cell. Twin of
  * the Rust `fuz_cell_actions` proposal handlers.
  *
@@ -36,7 +36,13 @@ import { rpc_action, type ActionActorContext, type RpcAction } from '../actions/
 import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
 import type { Uuid } from '../primitive_schemas.ts';
-import { query_cell_get, query_cell_lock_for_write, type CellRow } from '../db/cell_queries.ts';
+import {
+	query_cell_for_viewer,
+	query_cell_get,
+	query_cell_lock_for_write,
+	type CellRow
+} from '../db/cell_queries.ts';
+import type { RootReviewer } from '../db/cell_access_sql.ts';
 import {
 	CELL_PROPOSAL_OPEN,
 	query_cell_proposal_end,
@@ -52,21 +58,11 @@ import {
 	type CellReviewDecisionRow
 } from '../db/cell_review_decision_queries.ts';
 import { CELL_REVIEW_ADMITTED, CELL_REVIEW_REJECTED } from '../db/cell_review.ts';
-import { query_cell_grant_list_for_cell } from '../db/cell_grant_queries.ts';
 import type { ActionFactoryDeps } from './deps.ts';
 import { has_scoped_role, type RequestActorContext } from './request_context.ts';
 import { ROLE_ADMIN, type RoleRegistry } from './role_schema.ts';
-import {
-	can_manage_cell,
-	can_view_cell,
-	cell_viewer_from_auth,
-	type RootReviewer
-} from './cell_authorize.ts';
-import {
-	cell_review_authority,
-	cell_steward_admits,
-	reconfirm_review_authority
-} from './cell_steward.ts';
+import { cell_viewer_from_auth } from './cell_authorize.ts';
+import { cell_review_authority, reconfirm_review_authority } from './cell_steward.ts';
 import { query_actor_on_account } from './account_queries.ts';
 import {
 	cell_not_found_error,
@@ -338,9 +334,13 @@ export const create_cell_proposal_actions = (
 		} satisfies CellProposalReviewAuditMetadata);
 		// the output shows the cell only to a caller who views or stewards it:
 		// review authority reaches cells its holder can't read
-		const sees_cell =
-			can_view_cell(auth, after_cell, await query_cell_grant_list_for_cell(ctx, after_cell.id)) ||
-			(await cell_steward_admits(ctx, auth, after_cell, roles));
+		const after = await query_cell_for_viewer(
+			ctx,
+			cell_viewer_from_auth(auth),
+			after_cell.id,
+			roles.moderator_roles
+		);
+		const sees_cell = after !== null && (after.access !== 'none' || after.steward);
 		return {
 			proposal: to_cell_proposal_json(after_proposal),
 			...(sees_cell && { cell: to_cell_json(after_cell) })
@@ -352,21 +352,22 @@ export const create_cell_proposal_actions = (
 		ctx: ActionActorContext
 	): Promise<CellReviewListOutput> => {
 		const auth = ctx.auth;
-		const cell = await query_cell_get(ctx, input.cell_id);
-		if (!cell) throw cell_not_found_error();
-		const { reviewer } = await cell_review_authority(ctx, auth, cell, roles);
+		const read = await query_cell_for_viewer(
+			ctx,
+			cell_viewer_from_auth(auth),
+			input.cell_id,
+			roles.moderator_roles
+		);
+		if (!read) throw cell_not_found_error();
+		const { reviewer } = await cell_review_authority(ctx, auth, read.cell, roles);
 		const is_reviewer = reviewer !== null;
 		const is_admin = has_scoped_role(auth, ROLE_ADMIN, null);
-		if (!is_reviewer) {
-			const grants = await query_cell_grant_list_for_cell(ctx, cell.id);
-			const sees =
-				can_view_cell(auth, cell, grants) || (await cell_steward_admits(ctx, auth, cell, roles));
-			if (!sees) throw cell_not_found_error();
-		}
+		// view, or the steward arm, unless the caller reviews the root
+		if (!is_reviewer && read.access === 'none' && !read.steward) throw cell_not_found_error();
 		// the owner and the root's reviewers (managers and moderators) read every
 		// decision; anyone else the decisions on the proposals it authored
-		const reads_all = is_reviewer || can_manage_cell(auth, cell);
-		const rows = await query_cell_review_decision_list(ctx, cell.id, {
+		const reads_all = is_reviewer || read.access === 'manage';
+		const rows = await query_cell_review_decision_list(ctx, read.cell.id, {
 			proposal_author: reads_all ? null : auth.actor.id,
 			limit: input.limit ?? CELL_REVIEW_LIST_LIMIT_DEFAULT,
 			offset: input.offset

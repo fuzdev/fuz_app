@@ -473,20 +473,24 @@ The TS binary + the reusable test-server core/adapters it's built on live in
 ## Cell fault list (`auth/cell_faults*.ts`)
 
 `auth/cell_faults.ts` is a list of planted mistakes in the shipped forms of the
-cell rules: the in-memory predicates (`mem`), the SQL forms and the viewer
-binding (`sql`), the response projections (`wire`), and `shared` faults that
-plant one rule's mistake in every form stating it at once. It is what says a
+cell rules: the SQL forms and the viewer binding (`sql`), the response
+projections and the one review rule still run in memory (`wire`), and
+`shared` faults that plant one rule's mistake in every SQL text stating it at
+once. It is what says a
 check works: a cell test retires only once the checks replacing it kill every
 fault it killed. Its TSDoc has the shape and the rules.
 
 - **The find-once check**, `auth/cell_faults.test.ts`, runs in `gro check`:
-  every edit's `find` occurs exactly once in its file, so a change to a cell
-  form that a fault plants into fails here until the fault is updated.
+  every edit's `find` occurs exactly once in its file, runs through the end
+  of its line and starts outside a comment, so a change to a cell form that a
+  fault plants into fails here until the fault is updated.
 - **The run**, `npm run test:faults`, is on demand and never in CI — after a
   cell rule changes, and before a cell test retires. It refreshes a copy of the
   repo outside the working tree, runs a baseline that must be green, then
   plants each fault and runs the cell suites (`CELL_FAULT_SUITES`), recording
-  which test files kill it. `--cross` adds the spine suites' cell selection
+  which tests kill it; the suites run without the driver variables of
+  §Database Tests, so the outcome is one driver matrix whatever the shell
+  sets, and there is no Postgres fault pass. `--cross` adds the spine suites' cell selection
   (`FUZ_TEST_SPINE_SUITES=cell`, `cross_backend/spine_suite_selection.ts`:
   the `cell_*` suites, `fact_serving` and the id seeding cases, derived from
   the suite registry) on a TS spine spawned from a copy, for the cell suites
@@ -500,10 +504,12 @@ fault it killed. Its TSDoc has the shape and the rules.
   answer against the model's). A planted edit that breaks a statement
   or throws in JS is an `error`, not a kill.
 - **The outcome**, `auth/cell_faults.expected.json`: each fault's killer
-  files per pass and each baseline's size, recorded by
+  tests per pass (`<file> > <full name>`) and each baseline's tests by file, recorded by
   `npm run test:faults -- --cross --write` (a filtered run records its
   faults alone). Every run diffs its faults against it, and a baseline
-  smaller than the recorded one refuses the run. The run exits `1` on a
+  running fewer tests of a file than recorded refuses the run, unless
+  `--retiring=<file,...>` names every such file and each is gone from the
+  tree; a kill moving between tests of one file shows as a departure. The run exits `1` on a
   non-equivalent survivor, an error, a named killer mismatch, an equivalent
   fault killed, or a departure from the outcome. It is what retiring a test
   reads. The find-once check also holds each suite filter to a test file,
@@ -512,7 +518,7 @@ fault it killed. Its TSDoc has the shape and the rules.
 
 ## Cell pair check (`cell_pairs.ts`)
 
-Each in-memory and SQL form of the cell rules held to a model of them (the
+Each SQL form of the cell rules held to a model of them (the
 wire projections — `can_edit` / `can_grant`, `decided_by` — aren't covered),
 over every case with at most two grants: two cell grants with at most one
 held role grant, or two held role grants with at most one cell grant. A
@@ -533,10 +539,9 @@ a role paired with another grant's scope) departs from the model there.
 - `cell_pairs.ts` — the domain (symbols for the caller's actor, another actor,
   two scopes and two roots), the labels, the comparisons and the failure
   report (the smallest few cases, with form and direction).
-- `auth/cell_authorize.pairs.test.ts` — the in-memory predicates, every pair
-  in both orders; manage implies edit implies view.
 - `db/cell_access_sql.pairs.db.test.ts` — the SQL forms: `cell_access_sql`,
-  `root_reviewer_sql`, each `query_cell_list` shape and its steward arm,
+  `root_reviewer_sql`, `query_cell_for_viewer` (its level, its reviewer of a
+  root, and its steward arm), each `query_cell_list` shape and its steward arm,
   `query_cell_load_many_within`, a relation list standing for the rest (each
   embeds the same `can_view_cell_sql`), grants-for-caller and the proposal
   list. Each cell or root shape runs on fresh forks of one pglet-wasm base
@@ -562,8 +567,8 @@ without the global `admin` grant, whose bypass binds apart from the role
 grants). The read back catches a fixture built wrong, and the floor a readout
 that answers alike everywhere.
 
-Two checks there read across forms: `root_reviewer` answers `'manager'`
-exactly when `can_manage_cell` holds on the root, and
+Two checks there read across forms: `query_cell_for_viewer`'s reviewer of a
+root is `'manager'` exactly when its level on the root is `manage`, and
 `query_cell_grants_for_caller_in_cells` returns a lone grant on another
 actor's private, admitted or unreviewed cell exactly when `query_cell_list`
 lists it.
@@ -580,16 +585,17 @@ by plain tests whose expectations are written out from `docs/security.md`
   level, each review marker), a twin table: the Rust `fuz_cell` crate holds a
   byte-identical copy (`src/cell_role_scope_cases.json`) and runs it against
   its own in-memory and SQL forms. `cell_role_scope_cases.ts` reads and parses
-  it, importing nothing from `src/lib/`; the cases run against the in-memory
-  predicates in `auth/cell_authorize.role_scope.test.ts` and against the SQL
+  it, importing nothing from `src/lib/`; the cases run against the SQL
   forms in `db/cell_access_sql.role_scope.db.test.ts` (each `query_cell_list`
   shape, `load_many_within`, a relation list standing for the rest,
   grants-for-caller, `cell_access_sql`). Each reader takes its own columns:
-  `names_caller` only the grants-for-caller check reads, `edit` the in-memory
-  check and `cell_access_sql`.
-- `auth/cell_authorize.system_cell.test.ts` (an `editor` grant on a system
-  cell gives view, never edit), `auth/cell_authorize.scoped_admin.test.ts` (a
-  scoped `admin` row reviews no root), `db/cell_access_sql.db.test.ts` (no
+  `names_caller` only the grants-for-caller check reads, `edit` only
+  `cell_access_sql`.
+- `db/cell_queries.for_viewer.db.test.ts` (the one read: a missing, deleted
+  and hidden id; the level by review marker and caller; an `editor` grant on
+  a system cell gives view, never edit; a scoped `admin` row is no admin and
+  reviews no root; a root's reviewers and the steward arm),
+  `db/cell_access_sql.db.test.ts` (no
   listing form returns a deleted cell), `db/cell_queries.shared_with.db.test.ts`
   (`shared_with: 'me'` never lists an owned cell) and
   `db/cell_proposal_queries.list.db.test.ts` (a role without scope authority

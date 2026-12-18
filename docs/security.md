@@ -1704,10 +1704,10 @@ arms hold identically on the TS and Rust spines
 resource-scoped lookup where existence itself is privileged returns the
 **same `not_found` shape** for "no such row" and "exists but the caller
 can't view it" — never a `forbidden` that would confirm the id. The cell
-surface applies it uniformly: `cell_get` / `cell_clone` (failing
-`can_view_cell`), `cell_update` (failing `can_edit_cell`, whose editor arm
-requires review admission as the read does) and `cell_delete` (failing
-`can_manage_cell`, so an editor who can read the cell gets it too) answer
+surface applies it uniformly: `cell_get` / `cell_clone` (no `view`
+level), `cell_update` (no `edit` level, whose editor arm
+requires review admission as the read does) and `cell_delete` (no `manage`
+level, so an editor who can read the cell gets it too) answer
 `ERROR_CELL_NOT_FOUND`, identical to a genuine miss. The uniform property is
 the **wire shape**, not one shared predicate: a caller cannot enumerate
 private cells, offers, or another actor's grants by id. Both spines hold the
@@ -1843,7 +1843,7 @@ author makes it public: a pending one reaches its author, admins and the
 holders of an `editor` grant on it, a rejected one its author and admins alone.
 A reviewer of the governing root (its
 manager, or a moderator of it) reads it through a separate steward arm
-(`can_steward_cell`) at the review surfaces only — never clone, a create under it, the relation reads, or the
+(`steward`, read beside the level by `query_cell_for_viewer`) at the review surfaces only — never clone, a create under it, the relation reads, or the
 grant paths — so reviewing a contribution never lets the reviewer copy it
 out or build under it.
 
@@ -1890,7 +1890,7 @@ contribution it took down.
 **A moderator reviews, never manages.** A root's reviewers are its manager
 (a global admin or its owner) and its moderators: actors holding an active
 grant of a role with `scope_authority: 'moderator'` scoped to the root
-(`root_reviewer`). Only a scoped grant counts — a global grant row of such a
+(`root_reviewer_sql`). Only a scoped grant counts — a global grant row of such a
 role, which the grant verbs refuse but a lower writer could leave, confers
 authority over no root. A moderator decides, reads as a steward, lists both
 review queues and sees `decided_by`, but holds no manage power (policy,
@@ -1988,7 +1988,7 @@ as they were. `cell_review` and `cell_proposal_review` judge again before they
 write (`reconfirm_review_authority`): the root's scope lock shared, first and
 holding no row, then the caller's account row `FOR SHARE`, then the caller's
 current authority (`query_actor_authority_context`) and the root read afresh
-and `root_reviewer` judged again. A teardown takes the scope lock exclusive,
+and the reviewer judged again (`query_cell_for_viewer` on the root). A teardown takes the scope lock exclusive,
 and a delete, a purge or a revoke takes the account row, so one in flight is
 waited for and then read, and one still to come waits for the review to
 commit. Unlike the reconfirm, the re-read reads the database for a preset
@@ -2258,7 +2258,7 @@ referencing cell:
 GET /api/cells/:cell_id/facts/:hash
 ```
 
-The check is `can_view_cell(caller, cell) AND cell.refs includes hash` — scoped
+The check is "the caller views the cell, or reviews its live governing root and the cell is a pending or rejected contribution (the steward arm), AND `cell.refs` includes the hash" — scoped
 to _that one reference_, **never unioned across the fact's other referrers**.
 A caller who can view a cell that references the bytes reads them through that
 cell; a caller who cannot view a given cell cannot read the fact through it,
@@ -2267,7 +2267,7 @@ regardless of who else references the same bytes.
 **Dedup has zero authorization consequence.** If owner A references bytes
 from a **private** cell and owner B identical bytes from a **public** cell,
 they are one `fact` row, but a viewer reads them only _through B's cell_;
-naming A's cell fails `can_view_cell` and returns 404. Content-dedup is a pure
+naming A's cell fails the view check and returns 404. Content-dedup is a pure
 storage optimization and can never widen a fact's visibility — the
 cross-owner leak a bare-hash, union-of-referrers read model would create.
 
