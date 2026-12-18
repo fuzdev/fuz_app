@@ -113,9 +113,9 @@ the code.
 
 ## Cell layer
 
-The universal mutable content primitive: a single `cell` table whose `data`
-JSONB is interpreted by view shape, with normalized relation + ACL sibling
-tables. `cell.refs` carries the fact hashes derived from `data` on every write
+The mutable content primitive: a single `cell` table whose `data` JSONB
+carries no enforced schema (a consumer may validate it by `kind` with
+`validate_data`), with normalized relation + ACL sibling tables. `cell.refs` carries the fact hashes derived from `data` on every write
 (`derive_cell_refs`: string values that are exactly a fact hash) — what fact
 serving admits reads through, gated on write by possession
 (`auth/cell_ref_admission.ts`). `path` is the **global** namespace
@@ -347,11 +347,12 @@ AUTH_MIGRATION_NS (built-in, fuz_auth)
   → FACT_MIGRATION_NS (fuz_facts — fact_holder FKs actor.id)
 ```
 
-### Migration policy
+### Pre-stable migration policy
 
-`fuz_auth`, `fuz_facts` and `fuz_cell` are frozen and append-only, since
-consumers hold deployed databases on them: a change is a new appended entry
-with idempotent DDL, never an edit. `fuz_cell`'s one entry so far,
-`full_cell_schema`, was rewritten in place before it joined them, so a
-database that ran an earlier body is reconciled by hand first. See
-../../../docs/migrations.md §Schema stability.
+Scoped to `fuz_cell`: a single `full_cell_schema` entry, so when it needs to
+change shape, **rewrite the original in place** rather than appending a
+follow-up. A database that already ran it doesn't pick the change up (the
+runner sees the name as applied), so one that must keep its data is brought
+to the new body by hand, and the rest re-bootstrap. `fuz_facts` and
+`fuz_auth` are the opposite — frozen and append-only, since consumers hold
+deployed databases on them. See ../../../docs/migrations.md §Schema stability.
