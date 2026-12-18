@@ -17,15 +17,13 @@
  * cross-impl contract: the TS and Rust spines must record byte-identical
  * `(namespace, name, sequence)` so a consumer can swap backends over one DB.
  *
- * **Schema is not stabilized yet — append-only is NOT the rule.** While
- * fuz_app is pre-stable, migration bodies, names, and positions can change
- * freely between versions; consumers upgrading across a schema change are
- * expected to drop and re-bootstrap their dev/test databases (production
- * deployments are not yet a supported use case). Once the schema is
- * declared stable a hard append-only-after-publish rule will apply and the
- * cliff will be called out in that release's notes; until then, body edits
- * to a published migration slip past the runner (no content hashing) by
- * design — they're the recommended way to evolve the schema.
+ * **Schema stability is per namespace** (`docs/migrations.md` §Schema
+ * stability). `fuz_auth` and `fuz_facts` are frozen: append a new entry,
+ * never edit one that has shipped. `fuz_cell` is pre-stable: its single
+ * `full_cell_schema` entry is rewritten in place, and the runner can't
+ * tell, since it hashes no body. A database that must keep its data is
+ * brought to the new body by hand; others drop and re-bootstrap. A
+ * consumer's own namespaces choose for themselves.
  *
  * **Chain-level transactions**: All pending migrations in a namespace run in
  * a single transaction. Any failure rolls back every migration in that run —
@@ -85,8 +83,9 @@ export interface Migration {
  *
  * A consumer builds one as a plain literal under a name of its own; the spine's
  * namespaces (`reserved_migration_namespaces`) come from
- * `create_spine_migration_namespace`. Array index = position in the chain. Pre-stable: bodies, names, and
- * positions can change between versions (consumers re-bootstrap on upgrade).
+ * `create_spine_migration_namespace`. Array index = position in the chain. Whether a
+ * namespace's entries may change after they ship is its own rule
+ * (`docs/migrations.md` §Schema stability).
  */
 export interface MigrationNamespace {
 	namespace: string;
