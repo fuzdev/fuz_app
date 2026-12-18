@@ -1428,7 +1428,7 @@ const backend = await create_app_backend({
 ```
 
 `CELL_MIGRATION_NS` (namespace `fuz_cell`) creates `cell`, `cell_grant`,
-`cell_field`, and `cell_item`. It FKs into the `actor` table, which the
+`cell_field`, `cell_item`, `cell_proposal`, and `cell_review_decision`. It FKs into the `actor` table, which the
 builtin auth namespace, always run first, creates.
 
 ### Action surface
