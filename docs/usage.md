@@ -1544,7 +1544,7 @@ Access control is SQL (`db/cell_access_sql.ts`), one level per caller and
 cell, highest first: `manage` (admin or owner, not delegable), `edit` (an
 `editor` grant on an owned cell whose review admits an editor), `view`
 (`public`, or a `viewer`+ grant, both only for an unreviewed or admitted
-cell; an `editor` grant on a system cell gives view), else `none`; beside it the steward rule (a
+cell; an `editor` grant on a system cell not `rejected` gives view), else `none`; beside it the steward rule (a
 reviewer of the governing root — its manager or a moderator — reading a
 pending or rejected contribution). A gate reads the cell and the level in one
 statement, `query_cell_for_viewer(deps, auth, id)` on the request context

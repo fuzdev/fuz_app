@@ -855,7 +855,7 @@ export const query_cell_list_by_kind = async (
  * The review rules are `cell_review_admits_audience_sql`,
  * `cell_review_admits_editor_sql` and `cell_review_is_stewardable_sql`
  * (`db/cell_review.ts`). The last arm
- * is the steward arm (`cell_steward_sql`, `auth/cell_steward.ts`) — a root owner or a moderator
+ * is the steward arm (`cell_steward_sql`, `db/cell_access_sql.ts`) — a root owner or a moderator
  * of the root (one of `moderator_roles` among the viewer's role grants,
  * scoped to the root; a global grant never matches) reads the review queue
  * under it; a global admin is already admitted.

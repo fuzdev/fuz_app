@@ -725,7 +725,29 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: VS,
 		find: `\t     AND \${c_alias}.created_by IS DISTINCT FROM \${actor_id}\n`,
 		replace: ``,
-		killed_by: ['db/cell_queries.shared_with.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
+		killed_by: [
+			'db/cell_queries.shared_with.db.test.ts',
+			'auth/cell_rules_parity.db.test.ts',
+			PAIRS_SQL
+		]
+	}),
+	single({
+		name: 'sql_shared_with_owner_guard_distinct_to_ne',
+		form: 'sql',
+		direction: 'too_little',
+		file: VS,
+		find: `\t     AND \${c_alias}.created_by IS DISTINCT FROM \${actor_id}\n`,
+		replace: `\t     AND \${c_alias}.created_by <> \${actor_id}\n`,
+		killed_by: [PAIRS_SQL]
+	}),
+	single({
+		name: 'sql_shared_with_grant_join_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `\t       WHERE g.cell_id = \${c_alias}.id\n`,
+		replace: `\t       WHERE TRUE\n`,
+		killed_by: [PAIRS_SQL]
 	}),
 	single({
 		name: 'sql_shared_with_actor_guard_dropped',
@@ -1118,8 +1140,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'wire',
 		direction: 'too_much',
 		file: CA,
-		find: "input.visibility !== existing.visibility &&\n\t\t\taccess !== 'manage'",
-		replace: `input.visibility !== existing.visibility &&\n\t\t\tfalse`,
+		find: "input.visibility !== undefined && input.visibility !== cell.visibility && level !== 'manage';",
+		replace: `input.visibility !== undefined && input.visibility !== cell.visibility && false;`,
 		killed_by: ['auth/cell_relations_parity.db.test.ts']
 	}),
 	single({

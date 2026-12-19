@@ -94,17 +94,39 @@ export interface CellContentWritePlan {
 }
 
 /**
- * Lock a content write's target cell and decide where the write goes. The
- * row is read under `FOR NO KEY UPDATE` (`query_cell_lock_for_write`), so a
- * `cell_review` decision can't move the marker between this decision and
- * the write; the decision is `cell_edit_needs_review` on that row. The
- * handler's edit gate ran before the lock, so it runs again here: the level
- * is a second statement after the lock (`query_cell_for_viewer`), never a
- * column of the locking `SELECT`, whose grant subqueries would keep the
- * snapshot from before a wait, so a grant revoked during the wait would still
- * admit. A review or grant change that landed between the gate and the lock
- * refuses as the gate does, the 404 mask — and a delete that raced it is the
- * same 404.
+ * Lock a write's target cell and gate the caller on edit again. The row is
+ * read under `FOR NO KEY UPDATE` (`query_cell_lock_for_write`), so a
+ * `cell_review` decision can't move the marker between the write's decisions
+ * and the write. The handler's edit gate ran before the lock, so it runs again
+ * here: the level is a second statement after the lock
+ * (`query_cell_for_viewer`), never a column of the locking `SELECT`, whose
+ * grant subqueries would keep the snapshot from before a wait, so a grant
+ * revoked during the wait would still admit. A review or grant change that
+ * landed between the gate and the lock refuses as the gate does, the 404 mask
+ * — and a delete that raced it is the same 404.
+ *
+ * @param ctx - the request context (`ctx.db` is the request transaction)
+ * @param auth - the caller
+ * @param cell_id - the target cell
+ * @returns the locked row and the level read under the lock, which every later decision of the write reads
+ * @throws the `cell_not_found` 404 when the cell was deleted under the write, or the caller no longer edits it
+ * @mutates `cell` - row-locks the target until the transaction ends
+ */
+export const lock_editable_cell = async (
+	ctx: ActionContext,
+	auth: RequestActorContext,
+	cell_id: Uuid
+): Promise<{ cell: CellRow; access: CellAccess }> => {
+	const cell = await query_cell_lock_for_write(ctx, cell_id);
+	if (!cell) throw cell_not_found_error();
+	const read = await query_cell_for_viewer(ctx, auth, cell.id);
+	if (!read || !access_edits(read.access)) throw cell_not_found_error();
+	return { cell, access: read.access };
+};
+
+/**
+ * Lock a content write's target cell (`lock_editable_cell`) and decide where
+ * the write goes: `cell_edit_needs_review` on the locked row.
  *
  * @param ctx - the request context (`ctx.db` is the request transaction)
  * @param authorize_contribution - the mounted authorizer, if any
@@ -122,10 +144,7 @@ export const prepare_cell_content_write = async (
 	cell_id: Uuid,
 	data: CellData | null
 ): Promise<CellContentWritePlan> => {
-	const cell = await query_cell_lock_for_write(ctx, cell_id);
-	if (!cell) throw cell_not_found_error();
-	const read = await query_cell_for_viewer(ctx, auth, cell.id);
-	if (!read || !access_edits(read.access)) throw cell_not_found_error();
+	const { cell } = await lock_editable_cell(ctx, auth, cell_id);
 	const staged = await cell_edit_needs_review(
 		ctx,
 		authorize_contribution,

@@ -267,7 +267,7 @@ Modules:
 - `auth/cell_steward.ts` — `cell_review_authority`, the one root-authority check the review verbs share, and `reconfirm_review_authority`, their re-read of it under locks; its module doc names where the steward arm (the one read's `steward`) applies and where it must not.
 - `auth/cell_contribution_authorize.ts` — `CellContributionAuthorize` (the `authorize_contribution` seam: `authorize` on create and edit, `validate_policy`, the optional `review_outcome`), `cell_edit_needs_review`, `resolve_cell_review_outcome`.
 - `auth/cell_proposal_schema.ts` — the leaf wire schemas of the review record (`CellRevision`, `CellReviewVerdict`, `CellReviewReason`, `CellProposalJson`, `CellReviewDecisionJson`, `CELL_PROPOSAL_OPS_MAX`).
-- `auth/cell_proposal_staging.ts` — `prepare_cell_content_write` (lock, then stage-or-write), `stage_cell_proposal_op`, `bump_cell_revision`, and `apply_cell_proposal_ops`, the replay.
+- `auth/cell_proposal_staging.ts` — `lock_editable_cell` (lock, then the level read again), `prepare_cell_content_write` (that, then stage-or-write), `stage_cell_proposal_op`, `bump_cell_revision`, and `apply_cell_proposal_ops`, the replay.
 - `auth/cell_proposal_actions.ts` — `create_cell_proposal_actions(deps, {roles})`, the `cell_proposal_list / withdraw / review` and `cell_review_list` handlers.
 - `auth/cell_relation_list_limit.ts` and `query_cell_visible_ids` (`db/cell_queries.ts`) — strict relation-read visibility: every relation read drops edges whose far endpoint the caller can't view.
 - `auth/cell_actions.ts` — `create_cell_actions(deps, {roles})`, the CRUD, clone, review and policy handlers; `cell_delete` of a cell-backed scope tears it down.

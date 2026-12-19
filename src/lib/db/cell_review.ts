@@ -29,7 +29,7 @@
  *
  * **Stewardship** — `cell_review_is_stewardable_sql`: exactly `'pending'` or
  * `'rejected'`, the states in which a reviewer of the governing root reads a
- * contribution its audience can't (the steward arm, `db/cell_queries.ts`).
+ * contribution its audience can't (the steward arm, `cell_steward_sql` in `db/cell_access_sql.ts`).
  *
  * Each rule is written once here, over the same literal constants; every
  * query composes them rather than restating the rule. Twin of the Rust

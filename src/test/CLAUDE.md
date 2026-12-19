@@ -585,7 +585,7 @@ by plain tests whose expectations are written out from `docs/security.md`
   cases (held at a scope or globally, a cell grant at a scope or any, each
   level, each review marker), a twin table: the Rust `fuz_cell` crate holds a
   byte-identical copy (`src/cell_role_scope_cases.json`) and runs it against
-  its own in-memory and SQL forms. `cell_role_scope_cases.ts` reads and parses
+  its SQL forms. `cell_role_scope_cases.ts` reads and parses
   it, importing nothing from `src/lib/`; the cases run against the SQL
   forms in `db/cell_access_sql.role_scope.db.test.ts` (each `query_cell_list`
   shape, `load_many_within`, a relation list standing for the rest,

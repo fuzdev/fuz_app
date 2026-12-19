@@ -1948,8 +1948,9 @@ no quorum. Replay re-runs each op's checks — the data validator, and ref
 possession and the view checks as the author, whose write it is, after
 checking the author still edits the cell (409
 `cell_proposal_author_forbidden`: a revoked editor grant stops its staged
-writes too) — and fails whole. A content write re-checks the edit gate on
-the locked row, so a grant revoked between the gate and the write refuses.
+writes too) — and fails whole. A content write, and any `cell_update` patch,
+re-checks the edit gate on the locked row, so a grant revoked between the gate
+and the write refuses.
 A reviewer of the root decides any contribution under it whatever its
 visibility (one authority check, `cell_review_authority`), so a
 contribution narrowed to private after admission can still be taken down.

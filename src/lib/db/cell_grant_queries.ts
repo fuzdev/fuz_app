@@ -149,9 +149,8 @@ export const query_cell_grant_get = async (
  * caller whose decision read the level fences the delete to the row it
  * decided on, so a level change landing in between deletes nothing.
  *
- * Returning the row lets the caller audit the principal + level after the
- * delete and (for self-revoke) recompute `still_admitted` against the
- * remaining grants on the cell without a second fetch.
+ * Returning the row lets the caller audit the principal and level it
+ * deleted; `still_admitted` is the one read, run again after the delete.
  *
  * @param deps - query deps
  * @param grant_id - grant id

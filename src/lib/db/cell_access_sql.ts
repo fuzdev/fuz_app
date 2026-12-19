@@ -106,7 +106,8 @@ export const cell_viewer_from_auth = (auth: RequestContext | null): CellViewer =
 
 /**
  * Where a query binds the `CellViewer` facts the fragments read
- * (`can_view_cell_sql`, `cell_access_sql`, `root_reviewer_sql`) — each a `$N`
+ * (`can_view_cell_sql`, `cell_access_sql`, `root_reviewer_sql`,
+ * `cell_steward_sql`) — each a `$N`
  * placeholder.
  */
 export interface CellViewerSqlParams {

@@ -14,8 +14,7 @@
  * Everything here is data and pure functions. It imports nothing from
  * `src/lib/`: the expectation side shares no code with the forms under test,
  * and each test file's adapters turn a case into the form's types, then read
- * the case's label back off what they built. It covers the in-memory and SQL
- * forms, not the wire projections (`can_edit` / `can_grant`, `decided_by`).
+ * the case's label back off what they built. It covers the SQL forms, not the wire projections (`can_edit` / `can_grant`, `decided_by`).
  *
  * Symbols: `A` is the caller's actor, `O` another actor, `S` and `T` two
  * scopes, `R` the governing root and `X` another root.

@@ -212,11 +212,12 @@ import type {
 } from './cell_audit_metadata.ts';
 import type { CellData } from './cell_data_schema.ts';
 import {
+	cell_edit_needs_review,
 	resolve_cell_review_outcome,
 	type CellContributionAuthorize
 } from './cell_contribution_authorize.ts';
 import {
-	prepare_cell_content_write,
+	lock_editable_cell,
 	stage_cell_proposal_op,
 	to_cell_proposal_json
 } from './cell_proposal_staging.ts';
@@ -614,12 +615,11 @@ export const create_cell_actions = (
 		// editor-grant holder may edit `data` but cannot flip the cell's
 		// visibility — that would let a delegated editor expose a private
 		// cell or hide a public one. Gated on an actual change so a client
-		// round-tripping the unchanged value isn't rejected.
-		if (
-			input.visibility !== undefined &&
-			input.visibility !== existing.visibility &&
-			access !== 'manage'
-		) {
+		// round-tripping the unchanged value isn't rejected. Checked here so a
+		// refused caller takes no lock, and again under it below.
+		const visibility_refused = (cell: CellRow, level: CellAccess): boolean =>
+			input.visibility !== undefined && input.visibility !== cell.visibility && level !== 'manage';
+		if (visibility_refused(existing, access)) {
 			throw jsonrpc_errors.forbidden('cell.visibility is manage-tier only', {
 				reason: ERROR_CELL_VISIBILITY_MANAGE_ONLY
 			});
@@ -635,19 +635,31 @@ export const create_cell_actions = (
 			reject_kind_in_data(input.data);
 			validate_data_or_throw(existing.kind, input.data);
 		}
+		// Every patch locks the cell and reads the caller's level again under
+		// the lock, so a grant revoked while the write waited refuses it (the
+		// 404 mask) and the visibility check reads that level.
+		const locked = await lock_editable_cell(ctx, auth, input.cell_id);
+		if (visibility_refused(locked.cell, locked.access)) {
+			throw jsonrpc_errors.forbidden('cell.visibility is manage-tier only', {
+				reason: ERROR_CELL_VISIBILITY_MANAGE_ONLY
+			});
+		}
 		// A `data` or `path` write is a content write: it moves the revision —
 		// unless the cell is an admitted contribution whose write needs review,
 		// which stages it in the caller's open proposal instead. A
 		// visibility-only patch is neither.
 		const content_write = input.data !== undefined || path_provided;
 		if (content_write) {
-			const plan = await prepare_cell_content_write(
-				ctx,
-				authorize_contribution,
-				auth,
-				input.cell_id,
-				input.data ?? null
-			);
+			const plan = {
+				cell: locked.cell,
+				staged: await cell_edit_needs_review(
+					ctx,
+					authorize_contribution,
+					auth,
+					locked.cell,
+					input.data ?? locked.cell.data
+				)
+			};
 			if (input.data !== undefined) {
 				// Possession-gated ref admission against the locked row's refs: refs
 				// the cell carries stay, whoever introduced them, and a write that
@@ -696,7 +708,8 @@ export const create_cell_actions = (
 			throw err;
 		}
 		if (!updated) {
-			// Raced with a deleter between the visibility check and the UPDATE.
+			// The row is locked since `lock_editable_cell`, so no delete lands
+			// first; the 404 mask if one ever does.
 			throw cell_not_found_error();
 		}
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_update', cell_mutation_metadata(updated));
