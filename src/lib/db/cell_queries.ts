@@ -27,7 +27,6 @@ import type { Uuid } from '../primitive_schemas.ts';
 import { is_fact_hash, type FactHash } from '@fuzdev/fuz_util/hash_schemas.ts';
 import { assert_row } from './assert_row.ts';
 import { iso8601_timestamp_expr, qualify_columns } from './sql_columns.ts';
-import { CELL_REVIEW_ADMITTED, CELL_REVIEW_PENDING, CELL_REVIEW_REJECTED } from './cell_review.ts';
 import {
 	can_view_cell_sql,
 	caller_role_grants_cte,
@@ -137,12 +136,11 @@ export const cell_row_projection = (alias: string): string =>
  * Input for `query_cell_create`. `refs` is derived from `data`. `kind` is
  * the write-once capability axis (`cell.kind` column) — set here at INSERT
  * and absent from `CellUpdatePatch`, so it can never change post-create.
- * `parent_id` / `root_id` / `review_state` are the directory-tree + lifecycle
- * columns the handler derives (parent containment, governing root, the
- * contribution authorizer's verdict) — likewise write-once / control-gated,
- * never on `CellUpdatePatch`. A cell is born at `revision` `0`. `policy` is a
- * root's contribution policy (the table CHECK refuses one beside a
- * `parent_id`), changed later only by `query_cell_set_policy`.
+ * `parent_id` / `root_id` are the directory-tree columns the handler derives
+ * (parent containment, governing root) — likewise write-once, never on
+ * `CellUpdatePatch`. A cell is born at `revision` `0`. `review_state` and
+ * `policy` are written by no verb; a test seeds them here (the table CHECK
+ * refuses a `policy` beside a `parent_id`).
  */
 export interface CellCreateQueryInput {
 	data: Json;
@@ -296,8 +294,7 @@ const cell_for_viewer_params = (
  * costs this one query. The caller is a request context, never a bare
  * viewer (`cell_viewer_from_auth`), so a gate can't read as the unrestricted
  * viewer, which would be the manager of everything. A caller other than the
- * requester (a proposal's author, a context read afresh) passes its own
- * context.
+ * requester (a context read afresh) passes its own context.
  *
  * Under a row lock, read the level with this as a second statement after the
  * lock, never as a column of the locking `SELECT`: at READ COMMITTED a lock
@@ -333,7 +330,7 @@ export const query_cell_for_viewer = async (
  * - `steward` — whether the steward arm admits the caller
  *   (`cell_steward_sql`): a reviewer of the cell's live governing root reading
  *   a pending or rejected contribution. Never part of `access`, since a
- *   steward may lack view; only the surfaces `auth/cell_steward.ts` names
+ *   steward may lack view; only the surfaces `cell_steward_sql` names
  *   consult it.
  *
  * @param deps - query deps
@@ -372,7 +369,7 @@ export const query_cell_for_viewer_with_review = async (
  *
  * Soft-deleted cells and ids with no cell are absent (not viewable). The
  * steward arm doesn't apply: a bundle's far end is no review queue
- * (`auth/cell_steward.ts`).
+ * (`cell_steward_sql`).
  *
  * @param deps - query deps
  * @param auth - the caller's request context, or `null` for an unauthenticated one
@@ -533,14 +530,11 @@ export const query_cell_load_many_within = async (
 };
 
 /**
- * Lock a live cell's row for a content write, and read it under the lock —
- * what a content verb decides on (`review_state`, `revision`): a direct write
- * or a staged proposal (`auth/cell_proposal_staging.ts`). The lock is
- * `FOR NO KEY UPDATE`, the strength of the write's own `UPDATE`, so a
- * `cell_review` decision and a concurrent content write take turns, and the
- * relation rows the write inserts (whose foreign keys share-lock their
- * endpoints) never wait on it. The first lock the write takes on the cell
- * row; a proposal row comes after it.
+ * Lock a live cell's row for a content write, and read it under the lock.
+ * The lock is `FOR NO KEY UPDATE`, the strength of the write's own `UPDATE`,
+ * so two content writes to one cell take turns, and the relation rows the
+ * write inserts (whose foreign keys share-lock their endpoints) never wait on
+ * it. The first lock the write takes on the cell row.
  *
  * @param deps - query deps (in the write's transaction)
  * @param id - cell id
@@ -560,16 +554,6 @@ export const query_cell_lock_for_write = async (
 	return row ?? null;
 };
 
-/** Options for `query_cell_update`. */
-export interface CellUpdateQueryOptions {
-	/**
-	 * Whether a content patch (`data` or `path`) moves `revision`. Default
-	 * `true`; a proposal's apply passes `false` and moves it once for the
-	 * whole apply (`query_cell_bump_revision`).
-	 */
-	bump_revision?: boolean;
-}
-
 /**
  * Update a cell. Fields left `undefined` in the patch keep their existing
  * value; explicit `null` writes `NULL`. `refs` is re-derived from `data`
@@ -577,14 +561,13 @@ export interface CellUpdateQueryOptions {
  * on every successful update.
  *
  * A patch carrying `data` or `path` is a content write: `revision` moves on
- * by one in the same statement (unless `options.bump_revision` is `false`).
+ * by one in the same statement.
  * A patch of `visibility` (or `updated_by`) alone is not — it moves no
  * revision.
  *
  * @param deps - query deps
  * @param id - cell id
  * @param patch - subset of mutable fields
- * @param options - whether a content patch moves `revision`
  * @returns the updated row, or `null` when no row matched (already deleted or
  *   never existed)
  * @mutates `cell` - updates one row
@@ -592,8 +575,7 @@ export interface CellUpdateQueryOptions {
 export const query_cell_update = async (
 	deps: QueryDeps,
 	id: Uuid,
-	patch: CellUpdatePatch,
-	options?: CellUpdateQueryOptions
+	patch: CellUpdatePatch
 ): Promise<CellRow | null> => {
 	const data_provided = patch.data !== undefined;
 	const refs = data_provided ? derive_cell_refs(patch.data as Json) : null;
@@ -621,7 +603,7 @@ export const query_cell_update = async (
 			patch.updated_by ?? null,
 			visibility_provided,
 			patch.visibility ?? null,
-			(data_provided || path_provided) && options?.bump_revision !== false
+			data_provided || path_provided
 		]
 	);
 	return row ?? null;
@@ -630,32 +612,24 @@ export const query_cell_update = async (
 /**
  * Move a cell's `revision` on by one — a content write made through another
  * table (a field set or deleted on it, an item inserted, moved or deleted
- * under it), or a proposal's whole apply. With `options.updated_by` (an
- * apply, stamped with the proposal's author) `updated_by` and `updated_at`
- * are stamped in the same statement, whatever the apply's ops touched; a
- * direct relation write passes none and leaves them. The callers hold the
- * row lock already (`query_cell_lock_for_write`).
+ * under it). Leaves `updated_by` and `updated_at`: the cell's own columns
+ * didn't change. The callers hold the row lock already
+ * (`query_cell_lock_for_write`).
  *
  * @param deps - query deps
  * @param id - the cell whose content the write changed
- * @param options - `updated_by`, the actor to stamp (an apply's author)
  * @returns the row as written, or `null` when no live row matched
- * @mutates `cell` - moves `revision` on one row, and stamps it when asked
+ * @mutates `cell` - moves `revision` on one row
  */
 export const query_cell_bump_revision = async (
 	deps: QueryDeps,
-	id: Uuid,
-	options?: { updated_by: Uuid }
+	id: Uuid
 ): Promise<CellRow | null> => {
 	const row = await deps.db.query_one<CellRow>(
-		options
-			? `UPDATE cell SET revision = revision + 1, updated_by = $2, updated_at = NOW()
-			   WHERE id = $1 AND deleted_at IS NULL
-			   RETURNING ${cell_row_projection('cell')}`
-			: `UPDATE cell SET revision = revision + 1
-			   WHERE id = $1 AND deleted_at IS NULL
-			   RETURNING ${cell_row_projection('cell')}`,
-		options ? [id, options.updated_by] : [id]
+		`UPDATE cell SET revision = revision + 1
+		 WHERE id = $1 AND deleted_at IS NULL
+		 RETURNING ${cell_row_projection('cell')}`,
+		[id]
 	);
 	return row ?? null;
 };
@@ -693,113 +667,6 @@ export const query_cell_delete = async (
 		[id, options?.deleted_by ?? null]
 	);
 	return row !== undefined;
-};
-
-/**
- * Write a contribution's `review_state` marker — the outcome `cell_review`
- * computes from the cell's decisions (`cell_review_decision`). The `WHERE`
- * carries the allowed transitions — `'pending'` to either outcome, and
- * `'admitted'` to `'rejected'` (the reviewer's takedown) — and
- * `revision = expected_revision`, so the marker binds to the content the
- * decision was made on. The handler classifies under the row lock first
- * (`query_cell_lock_for_write`), so a miss here is a bug, not a race. A
- * rejected or unreviewed cell never moves.
- *
- * `visibility` is never touched — the marker alone hides a pending or
- * rejected contribution. `updated_at` is stamped; `updated_by` is not — the
- * marker isn't content, and the column is readable by whoever reads the
- * cell, so stamping it would name the reviewer to the author (who reads
- * decisions without `decided_by`).
- *
- * `review_state` is deliberately **not** writable through `query_cell_update`
- * (it's absent from `CellUpdatePatch`) — gating the transition on a dedicated
- * query (with the manage-tier authority check in the handler) is what stops an
- * author admitting their own pending cell.
- *
- * @param deps - query deps
- * @param id - cell id
- * @param review_state - the outcome to write (`'admitted'` | `'rejected'`)
- * @param options - `expected_revision`, the revision decided on
- * @returns the updated row, or `null` when no live row in an allowed from-state at `expected_revision` matched
- * @mutates `cell` - sets `review_state` on one row
- */
-export const query_cell_set_review_state = async (
-	deps: QueryDeps,
-	id: Uuid,
-	review_state: typeof CELL_REVIEW_ADMITTED | typeof CELL_REVIEW_REJECTED,
-	options: { expected_revision: number }
-): Promise<CellRow | null> => {
-	const row = await deps.db.query_one<CellRow>(
-		`UPDATE cell SET
-		   review_state = $2,
-		   updated_at = NOW()
-		 WHERE id = $1 AND deleted_at IS NULL
-		   AND revision = $3::int
-		   AND (review_state = '${CELL_REVIEW_PENDING}'
-		     OR ($2::text = '${CELL_REVIEW_REJECTED}' AND review_state = '${CELL_REVIEW_ADMITTED}'))
-		 RETURNING ${cell_row_projection('cell')}`,
-		[id, review_state, options.expected_revision]
-	);
-	return row ?? null;
-};
-
-/** What `query_cell_set_policy` answers: the updated root and the policy it replaced. */
-export interface CellSetPolicyResult {
-	cell: CellRow;
-	/** The root's `policy` as the `UPDATE` found it, under the row lock it writes with. */
-	previous_policy: CellPolicy | null;
-}
-
-/**
- * Replace a root's contribution `policy` (the `cell_policy_set` verb's write);
- * `null` clears it.
- *
- * The `WHERE` carries `parent_id IS NULL`, so only a root ever takes a policy
- * — the table CHECK's rule restated where the write is. `updated_at` /
- * `updated_by` are stamped.
- *
- * The replaced policy is read by the statement that writes, from a
- * `FOR UPDATE` subquery: a concurrent set waits on that row lock and then
- * reads the committed value, so the audit's `previous_policy` is the value
- * this write replaced, never one a racing set already overwrote.
- *
- * `policy` is deliberately **not** writable through `query_cell_update` (it's
- * absent from `CellUpdatePatch`): `data` writes gate on edit authority, which
- * an editor grant carries, and the policy decides who may contribute under the
- * root, so it changes only through this query behind the handler's
- * manage-tier check.
- *
- * @param deps - query deps
- * @param id - the root's id
- * @param policy - the new policy, or `null` to clear it
- * @param options - `updated_by` records the manager
- * @returns the updated row and the policy it replaced, or `null` when no active root
- *   matched (a raced delete)
- * @mutates `cell` - sets `policy` on one root
- */
-export const query_cell_set_policy = async (
-	deps: QueryDeps,
-	id: Uuid,
-	policy: CellPolicy | null,
-	options: { updated_by?: Uuid | null }
-): Promise<CellSetPolicyResult | null> => {
-	const row = await deps.db.query_one<CellRow & { previous_policy: CellPolicy | null }>(
-		`UPDATE cell SET
-		   policy = $2::jsonb,
-		   updated_by = $3,
-		   updated_at = NOW()
-		 FROM (
-		   SELECT p.id, p.policy AS previous_policy FROM cell p
-		   WHERE p.id = $1 AND p.deleted_at IS NULL AND p.parent_id IS NULL
-		   FOR UPDATE
-		 ) prev
-		 WHERE cell.id = prev.id
-		 RETURNING ${cell_row_projection('cell')}, prev.previous_policy`,
-		[id, policy === null ? null : JSON.stringify(policy), options.updated_by ?? null]
-	);
-	if (!row) return null;
-	const { previous_policy, ...cell } = row;
-	return { cell, previous_policy };
 };
 
 /**

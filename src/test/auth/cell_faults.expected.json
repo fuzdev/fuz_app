@@ -4471,83 +4471,6 @@
 				"cross_backend/spine_suites.cross.test.ts > review gates reads (parity) every relation list hides a pending end, and a rejected one from its grant holder"
 			]
 		},
-		"sql_proposal_admin_arm_outside_root": {
-			"in_process": [
-				"auth/cell_rules_parity.db.test.ts > the test contribution authorizer cell rules (parity) a deleted root has no reviewer: an admin and its moderator list none of its proposals",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_proposal_list",
-				"db/cell_proposal_queries.list.db.test.ts > query_cell_proposal_list (pglet-wasm) a deleted root’s owner reviews nothing under it: no proposal, no steward read",
-				"db/cell_proposal_queries.list.db.test.ts > query_cell_proposal_list (pglite) a deleted root’s owner reviews nothing under it: no proposal, no steward read"
-			],
-			"cross": [
-				"cross_backend/spine_suites.cross.test.ts > cell rules (parity) a deleted root has no reviewer: an admin and its moderator list none of its proposals"
-			]
-		},
-		"sql_proposal_author_dropped": {
-			"in_process": [
-				"auth/cell_proposal_actions.db.test.ts > cell proposals (pglet-wasm) review who sees a proposal: the author and the root manager; review is the manager’s",
-				"auth/cell_proposal_actions.db.test.ts > cell proposals (pglite) review who sees a proposal: the author and the root manager; review is the manager’s",
-				"auth/cell_rules_parity.db.test.ts > the test contribution authorizer cell rules (parity) a deleted root has no reviewer: an admin and its moderator list none of its proposals",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_proposal_list",
-				"db/cell_proposal_queries.list.db.test.ts > query_cell_proposal_list (pglet-wasm) a deleted root’s owner reviews nothing under it: no proposal, no steward read",
-				"db/cell_proposal_queries.list.db.test.ts > query_cell_proposal_list (pglite) a deleted root’s owner reviews nothing under it: no proposal, no steward read"
-			],
-			"cross": [
-				"cross_backend/spine_suites.cross.test.ts > cell proposals (parity) an op failing on replay rolls the review back → 409 cell_proposal_conflict, still open",
-				"cross_backend/spine_suites.cross.test.ts > cell proposals (parity) who sees a proposal: author and root owner list it; strangers are masked; review is the root owner’s",
-				"cross_backend/spine_suites.cross.test.ts > cell rules (parity) a deleted root has no reviewer: an admin and its moderator list none of its proposals"
-			]
-		},
-		"sql_proposal_root_match_dropped": {
-			"in_process": [
-				"auth/cell_moderator.db.test.ts > cell moderator (pglet-wasm) confers nothing past its grant another root, a global grant row, a revoked or expired grant",
-				"auth/cell_moderator.db.test.ts > cell moderator (pglet-wasm) reviews contributions under the root lists both review queues of the root",
-				"auth/cell_moderator.db.test.ts > cell moderator (pglite) confers nothing past its grant another root, a global grant row, a revoked or expired grant",
-				"auth/cell_moderator.db.test.ts > cell moderator (pglite) reviews contributions under the root lists both review queues of the root",
-				"auth/cell_rules_parity.db.test.ts > the test contribution authorizer cell rules (parity) a deleted root has no reviewer: an admin and its moderator list none of its proposals",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_proposal_list",
-				"db/cell_proposal_queries.list.db.test.ts > query_cell_proposal_list (pglet-wasm) a deleted root’s owner reviews nothing under it: no proposal, no steward read",
-				"db/cell_proposal_queries.list.db.test.ts > query_cell_proposal_list (pglite) a deleted root’s owner reviews nothing under it: no proposal, no steward read"
-			],
-			"cross": [
-				"cross_backend/spine_suites.cross.test.ts > cell moderator (parity) a moderator lists both review queues of its root, and no other space's",
-				"cross_backend/spine_suites.cross.test.ts > cell moderator (parity) another space's moderator gets a stranger's answers",
-				"cross_backend/spine_suites.cross.test.ts > cell rules (parity) a deleted root has no reviewer: an admin and its moderator list none of its proposals",
-				"cross_backend/spine_suites.cross.test.ts > id seeding cell_proposal_list: an id out of the caller's reach answers as nil, one in reach does not"
-			]
-		},
-		"sql_proposal_cell_tombstone_dropped": {
-			"in_process": [
-				"auth/cell_proposal_actions.db.test.ts > cell proposals (pglet-wasm) review who sees a proposal: the author and the root manager; review is the manager’s",
-				"auth/cell_proposal_actions.db.test.ts > cell proposals (pglite) review who sees a proposal: the author and the root manager; review is the manager’s"
-			],
-			"cross": []
-		},
-		"sql_proposal_reviewer_dropped": {
-			"in_process": [
-				"auth/cell_moderator.db.test.ts > cell moderator (pglet-wasm) reviews contributions under the root lists both review queues of the root",
-				"auth/cell_moderator.db.test.ts > cell moderator (pglite) reviews contributions under the root lists both review queues of the root",
-				"auth/cell_proposal_actions.db.test.ts > cell proposals (pglet-wasm) review who sees a proposal: the author and the root manager; review is the manager’s",
-				"auth/cell_proposal_actions.db.test.ts > cell proposals (pglite) review who sees a proposal: the author and the root manager; review is the manager’s",
-				"auth/cell_rules_parity.db.test.ts > the test contribution authorizer cell rules (parity) a deleted root has no reviewer: an admin and its moderator list none of its proposals",
-				"auth/cell_rules_parity.db.test.ts > the test contribution authorizer cell rules (parity) a moderator stewarding a pending contribution: cell_proposal_list.cell_id answers it unlike a nil id",
-				"auth/cell_rules_parity.db.test.ts > the test contribution authorizer cell rules (parity) a moderator stewarding a pending contribution: cell_proposal_list.root_id answers it unlike a nil id",
-				"auth/cell_rules_parity.db.test.ts > the test contribution authorizer cell rules (parity) listing a root's proposals needs a moderator role there, not any role",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_proposal_list",
-				"db/cell_proposal_queries.list.db.test.ts > query_cell_proposal_list (pglet-wasm) a deleted root’s owner reviews nothing under it: no proposal, no steward read",
-				"db/cell_proposal_queries.list.db.test.ts > query_cell_proposal_list (pglet-wasm) a role without scope authority, held at the root, lists no one else’s proposal",
-				"db/cell_proposal_queries.list.db.test.ts > query_cell_proposal_list (pglite) a deleted root’s owner reviews nothing under it: no proposal, no steward read",
-				"db/cell_proposal_queries.list.db.test.ts > query_cell_proposal_list (pglite) a role without scope authority, held at the root, lists no one else’s proposal"
-			],
-			"cross": [
-				"cross_backend/spine_suites.cross.test.ts > cell moderator (parity) a moderator lists both review queues of its root, and no other space's",
-				"cross_backend/spine_suites.cross.test.ts > cell proposals (parity) who sees a proposal: author and root owner list it; strangers are masked; review is the root owner’s",
-				"cross_backend/spine_suites.cross.test.ts > cell rules (parity) a deleted root has no reviewer: an admin and its moderator list none of its proposals",
-				"cross_backend/spine_suites.cross.test.ts > cell rules (parity) a moderator stewarding a pending contribution: cell_proposal_list.cell_id answers it unlike a nil id",
-				"cross_backend/spine_suites.cross.test.ts > cell rules (parity) a moderator stewarding a pending contribution: cell_proposal_list.root_id answers it unlike a nil id",
-				"cross_backend/spine_suites.cross.test.ts > cell rules (parity) listing a root's proposals needs a moderator role there, not any role",
-				"cross_backend/spine_suites.cross.test.ts > id seeding cell_proposal_list: an id out of the caller's reach answers as nil, one in reach does not"
-			]
-		},
 		"sql_reviewer_tombstone_dropped": {
 			"in_process": [
 				"auth/cell_moderator.db.test.ts > cell moderator (pglet-wasm) reviews contributions under the root lists both review queues of the root",
@@ -5235,26 +5158,6 @@
 				"cross_backend/spine_suites.cross.test.ts > cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing"
 			]
 		},
-		"wire_decided_by_shown_to_all": {
-			"in_process": [
-				"auth/cell_moderator.db.test.ts > cell moderator (pglet-wasm) reviews contributions under the root decides a proposal, and sees who decided",
-				"auth/cell_moderator.db.test.ts > cell moderator (pglite) reviews contributions under the root decides a proposal, and sees who decided",
-				"auth/cell_proposal_actions.db.test.ts > cell proposals (pglet-wasm) review cell_review_list: reviewers see who decided; owners and authors see the rest",
-				"auth/cell_proposal_actions.db.test.ts > cell proposals (pglite) review cell_review_list: reviewers see who decided; owners and authors see the rest"
-			],
-			"cross": [
-				"cross_backend/spine_suites.cross.test.ts > cell moderator (parity) a moderator decides a proposal and sees decided_by; the author sees none",
-				"cross_backend/spine_suites.cross.test.ts > cell proposals (parity) reject with a reason: the author reads it, not who decided; withdraw ends an open one",
-				"cross_backend/spine_suites.cross.test.ts > cell_review binds to a revision, and records its decisions (parity) cell_review_list: the reviewer sees who decided, the author doesn't; reasons trimmed"
-			]
-		},
-		"wire_review_list_reads_all": {
-			"in_process": [
-				"auth/cell_proposal_actions.db.test.ts > cell proposals (pglet-wasm) review cell_review_list: reviewers see who decided; owners and authors see the rest",
-				"auth/cell_proposal_actions.db.test.ts > cell proposals (pglite) review cell_review_list: reviewers see who decided; owners and authors see the rest"
-			],
-			"cross": []
-		},
 		"wire_clone_admits_steward": {
 			"in_process": [
 				"auth/cell_rules_parity.db.test.ts > the test contribution authorizer cell rules (parity) a moderator stewarding a pending contribution: cell_clone.source_id answers it as a nil id"
@@ -5370,19 +5273,6 @@
 			],
 			"cross": [
 				"cross_backend/spine_suites.cross.test.ts > cell relations parity editor-grant holder cannot flip visibility → cell_visibility_manage_only"
-			]
-		},
-		"wire_policy_set_gate_view": {
-			"in_process": [
-				"auth/cell_actions.policy.db.test.ts > cell root policy (pglet-wasm) the policy is the manager’s manage-tier, root-only, and read from the column",
-				"auth/cell_actions.policy.db.test.ts > cell root policy (pglite) the policy is the manager’s manage-tier, root-only, and read from the column",
-				"auth/cell_moderator.db.test.ts > cell moderator (pglet-wasm) confers nothing past its grant no manage power: policy, grants, delete, the audit timeline",
-				"auth/cell_moderator.db.test.ts > cell moderator (pglite) confers nothing past its grant no manage power: policy, grants, delete, the audit timeline"
-			],
-			"cross": [
-				"cross_backend/spine_suites.cross.test.ts > cell moderator (parity) a moderator holds no manage power: policy, grants, visibility, delete, audit",
-				"cross_backend/spine_suites.cross.test.ts > cell_gated_create authorizer parity (directory model) cell root policy parity an editor-grant holder can't change a root's policy, through the verb or through data",
-				"cross_backend/spine_suites.cross.test.ts > id seeding cell_policy_set: an id out of the caller's reach answers as nil, one in reach does not"
 			]
 		},
 		"shared_editor_level_from_other_grant": {

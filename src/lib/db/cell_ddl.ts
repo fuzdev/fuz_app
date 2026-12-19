@@ -83,8 +83,8 @@ END $$`;
  *
  * `kind` is the capability / identity axis — a nullable top-level column
  * (peer to `visibility` / `path`), **not** a field inside `data`. It is the
- * discriminator a contribution authorizer gates on (see
- * `auth/cell_contribution_authorize.ts` `CellContributionAuthorize`) and is
+ * discriminator a create authorizer gates on (see
+ * `auth/cell_create_authorize.ts` `CellCreateAuthorize`) and is
  * **write-once**: set at INSERT and carried on no update path, so a cell's kind is fixed at birth. Content stays
  * duck-typed in `data`; `kind` is a capability tag, not a content-type.
  *
@@ -94,24 +94,17 @@ END $$`;
  * parent.root_id ?? parent.id`, so a root has `NULL`). Both are set once at
  * create and immutable in v1 (carried on no update path). `review_state`
  * (nullable text — `pending` / `admitted` / `rejected`; `NULL` = unreviewed,
- * the `cell_review_state_known` CHECK) is the review marker, peer to
- * `visibility` (a control field with a non-author writer — see
- * `auth/cell_actions.ts`), never inside `data`.
+ * the `cell_review_state_known` CHECK) is the review marker the read rules
+ * consult, never inside `data`; no verb writes it, so a cell is born `NULL`.
  *
  * `revision` is the content version: `0` at birth, `+ 1` on every applied
  * content write (a `data` or `path` update, a field write on the cell, an
- * item write under it, a proposal's apply — one for the whole apply) and on
- * nothing else (`cell_revision_nonnegative`). A content write on an
- * `'admitted'` contribution that needs review never touches the row: it is
- * staged in a `cell_proposal` (below).
+ * item write under it) and on nothing else (`cell_revision_nonnegative`).
  *
- * `policy` (nullable JSONB) is a root's contribution policy — an object opaque
- * to the spine, read by the consumer's contribution authorizer (`NULL` = its floor
- * governs). The table CHECK holds it to roots (`parent_id IS NULL`) and to JSON
+ * `policy` (nullable JSONB) was a root's contribution policy; no verb reads or
+ * writes it. The table CHECK holds it to roots (`parent_id IS NULL`) and to JSON
  * objects (`policy @> '{}'` holds for an object and for nothing else — the
- * object test every driver runs, where `jsonb_typeof` is not on pglet). A
- * manage-tier control field: written at a root's create and by
- * `cell_policy_set`, never through `data`, which an editor grant can write.
+ * object test every driver runs, where `jsonb_typeof` is not on pglet).
  */
 const CELL_SCHEMA = `
 CREATE TABLE IF NOT EXISTS cell (
@@ -291,23 +284,8 @@ const CELL_ITEM_INDEXES: Array<string> = [
 ];
 
 /**
- * `cell_proposal` table — a content write staged for review. A content
- * write on an `'admitted'` contribution that needs review
- * (`cell_edit_needs_review`) lands here instead of on the cell: each one
- * appends `{op, input}` to the caller's open proposal for the cell (`ops`,
- * a JSON array, at most `CELL_PROPOSAL_OPS_MAX`), opening one when there is
- * none, and moves the proposal's own `revision` (`0` when opened). A
- * reviewer admits it (`cell_proposal_review` replays the ops on the live
- * cell, when it is still at `base_revision`), rejects it, or its author
- * withdraws it.
- *
- * `root_id` is the cell's governing root, copied at open, so the review
- * queue is one index scan. `created_by` is the acting actor that staged it,
- * a provenance stamp with no FK, like `cell_review_decision.decided_by`: a
- * purge of the author leaves its proposals and their decisions standing (an
- * admit then refuses `cell_proposal_author_forbidden`), and a purge takes no
- * lock on them, so it can't deadlock against a staging. `state` is `open`,
- * `applied`, `rejected` or `withdrawn`; only an `open` one moves.
+ * `cell_proposal` table — the record of content writes once staged for
+ * review. No verb reads or writes it; it goes with the review columns.
  *
  * The CHECKs: `ops` is a JSON array (`ops @> '[]'` holds for an array and for
  * nothing else — the array test every driver runs, where `jsonb_typeof` is
@@ -355,24 +333,11 @@ const CELL_PROPOSAL_INDEXES: Array<string> = [
 ];
 
 /**
- * `cell_review_decision` table — one reviewer's verdict, append-only
- * (no query updates a row). `proposal_id` `NULL` is a decision on the cell's
- * own create review (`cell_review`); otherwise on that proposal
- * (`cell_proposal_review`). `decided_revision` is what the verdict was
- * made on: the cell's `revision` for a create decision, the proposal's
- * `revision` for a proposal decision. The cached outcome is the cell's
- * `review_state` marker or the proposal's `state`, computed from the decisions
- * by `cell_review_outcome` (or the mounted authorizer's
- * `review_outcome`).
- *
- * `decided_by` is the deciding actor, a provenance stamp with no FK, like
- * `cell.updated_by`: a purge of the reviewer leaves the record standing.
+ * `cell_review_decision` table — the record of reviewers' verdicts. No verb
+ * reads or writes it; it goes with the review columns.
  *
  * The CHECKs: `decided_revision` is non-negative, and `reason` is at most
- * `CELL_REVIEW_REASON_LENGTH_MAX` (2000) characters. The wire bound counts
- * UTF-16 code units (`bounded_string`); `length` counts code points, never
- * more, so the CHECK is a backstop that no wire-valid reason meets — it
- * catches a write past the schema, not a reason the schema admits.
+ * 2000 characters.
  */
 const CELL_REVIEW_DECISION_SCHEMA = `
 CREATE TABLE IF NOT EXISTS cell_review_decision (
@@ -392,8 +357,8 @@ CREATE TABLE IF NOT EXISTS cell_review_decision (
 /**
  * `cell_review_decision` indexes.
  *
- * - `idx_cell_review_decision_cell`: a cell's decisions in order
- *   (`cell_review_list`, the outcome read), and the FK cascade.
+ * - `idx_cell_review_decision_cell`: a cell's decisions in order, and the FK
+ *   cascade.
  * - `idx_cell_review_decision_proposal`: a proposal's decisions, and the
  *   FK cascade.
  */

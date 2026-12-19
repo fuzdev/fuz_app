@@ -174,52 +174,6 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 		capability: 'cell_relations',
 		suite: 'describe_cell_relations_cross_tests'
 	},
-	// The review verdict (`pending → admitted | rejected`) and its record.
-	// Behavioral coverage needs a *pending* contribution, which only exists
-	// when the directory authorizer is mounted — so it rides the
-	// `cell_gated_create` capability (the reference-spine-only policy).
-	{
-		method: 'cell_review',
-		tier: 'off_surface',
-		capability: 'cell_gated_create',
-		suite: 'describe_cell_review_cross_tests'
-	},
-	{
-		method: 'cell_review_list',
-		tier: 'off_surface',
-		capability: 'cell_gated_create',
-		suite: 'describe_cell_review_cross_tests'
-	},
-	// Staged edits of an admitted contribution: a proposal exists only when
-	// the authorizer gates an edit, so these ride `cell_gated_create` too.
-	{
-		method: 'cell_proposal_list',
-		tier: 'off_surface',
-		capability: 'cell_gated_create',
-		suite: 'describe_cell_proposal_cross_tests'
-	},
-	{
-		method: 'cell_proposal_withdraw',
-		tier: 'off_surface',
-		capability: 'cell_gated_create',
-		suite: 'describe_cell_proposal_cross_tests'
-	},
-	{
-		method: 'cell_proposal_review',
-		tier: 'off_surface',
-		capability: 'cell_gated_create',
-		suite: 'describe_cell_proposal_cross_tests'
-	},
-	// A root's contribution policy. Its validation runs through the mounted
-	// create authorizer, so its behavioral coverage rides the same
-	// `cell_gated_create` capability as the authorizer itself.
-	{
-		method: 'cell_policy_set',
-		tier: 'off_surface',
-		capability: 'cell_gated_create',
-		suite: 'describe_cell_gated_create_cross_tests'
-	},
-
 	// --- Off-surface: opt-in actor resolvers (ungated) ---
 	// Not in `create_standard_rpc_actions`; always mounted on the spine, their
 	// coverage runs unconditionally (no capability flag). Each has

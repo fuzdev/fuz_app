@@ -183,11 +183,7 @@ describe('the spine', () => {
 				([path, d]) => `${method}.${path} ${d.side}${d.side === 'below' ? ` ${d.refusal}` : ''}`
 			)
 		);
-		assert.deepStrictEqual(deviations.sort(), [
-			'cell_proposal_list.cell_id at',
-			'cell_proposal_list.root_id at',
-			'cell_proposal_review.proposal_id at'
-		]);
+		assert.deepStrictEqual(deviations, []);
 	});
 });
 

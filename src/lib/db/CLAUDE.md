@@ -137,27 +137,20 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   root), immutable in v1 (`idx_cell_root` partial-active for subtree feeds).
   `cell.review_state text` (nullable — `pending` / `admitted` / `rejected`) is
   the review marker, peer to `visibility` (partial `idx_cell_review_pending` on
-  `root_id WHERE review_state = 'pending'` for the review queue), set by the
-  contribution authorizer's create verdict and the outcome of `cell_review`'s
-  decisions, never in `data`. `cell.revision integer` is the content version:
-  `+ 1` per applied content write (`data` / `path`, a field or item write on
-  the cell) and once per applied proposal; visibility, review, grant, policy
-  and soft-delete writes leave it.
-  `cell_proposal` holds a staged edit of an admitted contribution — its ops
-  (`jsonb`, each `{op, input}`), `base_revision`, an amendment `revision`, and
-  `state` (`open` / `applied` / `rejected` / `withdrawn`); at most one `open`
-  per cell and author (`idx_cell_proposal_open_unique`). `cell_review_decision`
-  is the append-only verdict record (`admit` / `reject`, a reason,
-  `decided_revision`, `proposal_id` null for the create review; `decided_by`
-  a provenance stamp with no FK). Both cascade with their cell and sit on the
-  db-admin delete floor.
-  `cell.policy jsonb` (nullable) is a root's contribution policy, opaque to the
-  spine — a table CHECK holds it to roots and to JSON objects (`policy @> '{}'`,
-  the object test pglet runs too). Nullable `created_by` FK to `actor` (NULL =
+  `root_id WHERE review_state = 'pending'`), read by the read rules and
+  written by no verb (a cell is born `NULL`), never in `data`.
+  `cell.revision integer` is the content version: `+ 1` per content write
+  (`data` / `path`, a field or item write on the cell); visibility, grant and
+  soft-delete writes leave it. `cell_proposal` and `cell_review_decision` are
+  the review record, read and written by no verb; both cascade with their
+  cell and sit on the db-admin delete floor. `cell.policy jsonb` (nullable),
+  once a root's contribution policy, is read and written by no verb — a
+  table CHECK holds it to roots and to JSON objects (`policy @> '{}'`, the
+  object test pglet runs too). Nullable `created_by` FK to `actor` (NULL =
   system origin); `updated_by` and `cell_grant.granted_by` are provenance stamps
   with no FK. GIN on `data` / `refs`; global partial-unique on `path`.
 - **`cell_queries.ts`** —
-  `query_cell_create / get / get_by_path / update / delete / set_review_state`,
+  `query_cell_create / get / get_by_path / update / delete`,
   `query_cell_lock_for_write` (the content writers' first lock), `query_cell_bump_revision`,
   `_list_by_kind`, `query_cell_for_viewer` (the one read every per-cell gate
   takes, on the caller's request context: the row with the caller's
@@ -180,37 +173,26 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   steward-arm text (`cell_steward_sql`).
   `query_cell_update` moves `revision` in its
   own statement when the patch writes `data` or `path`.
-  `query_cell_set_review_state` is the dedicated `cell_review` write
-  (`review_state` is absent from `CellUpdatePatch`, so an author can't admit
-  their own via `cell_update`); admission moves only a `pending` row and
-  rejection a `pending` or `admitted` one (the takedown), at the revision
-  reviewed — the `WHERE` carries the from-state and the revision. `query_cell_set_policy` is the dedicated
-  `cell_policy_set` write (`policy` is absent from `CellUpdatePatch`; its
-  `WHERE` matches roots only). `query_cell_delete` is a one-row soft delete
+  `review_state` and `policy` are absent from `CellUpdatePatch`.
+  `query_cell_delete` is a one-row soft delete
   that takes no scope lock and tears no scope down — the `cell_delete` action
   adds both for a cell-backed scope (`create_cell_scope_kind`, `src/lib/auth/CLAUDE.md`).
   `cell.refs` derived from `data` via the exported
   `derive_cell_refs` on create/update (exact whole-string hashes, sorted —
   byte-identical with the Rust `extract_refs`). `CellRow.grant_count` is a
   derived projection (correlated subquery on `idx_cell_grant_cell`).
-- **`cell_proposal_queries.ts`** / **`cell_review_decision_queries.ts`** —
-  the proposal row (open, lock, amend, end, the visibility-masked list) and
-  the decision record (create, the per-target read the outcome folds, the
-  paged list). Twins of the Rust `fuz_cell` proposal and decision queries.
 - **`cell_review.ts`** — the `cell.review_state` read rules as SQL texts
   (`cell_review_admits_audience_sql`: the allowlist unreviewed ‖
   `'admitted'`; `cell_review_admits_editor_sql`; `cell_review_is_stewardable_sql`),
   composed by `cell_access_sql.ts` and `query_cell_list`; the audience rule
   in memory too (`cell_review_admits_audience`, which `cell_grant_create`
-  refuses a grant by); the `CELL_REVIEW_*` literals, `cell_review_is_decidable`, and
-  `cell_review_outcome` (the default fold of a target's decisions: the latest
-  verdict decides). Twin of the Rust `fuz_cell::cell_review`.
+  refuses a grant by); the `CELL_REVIEW_*` literals. Twin of the Rust `fuz_cell::cell_review`.
 - **`cell_access_sql.ts`** — the cell rules in SQL: `can_view_cell_sql`
   (admin ‖ owner ‖ review-admitted public or grant), `cell_access_sql` (the
   caller's `CellAccess` on a cell — `'none'`, `'view'`, `'edit'` or
   `'manage'` — highest arm first, its view arm `can_view_cell_sql` itself),
   `root_reviewer_sql` (`'manager'`, `'moderator'` or NULL for a root, which
-  the steward arm and the proposal list embed), `cell_steward_sql` (the
+  the steward arm embeds), `cell_steward_sql` (the
   steward arm: a reviewer of a pending or rejected contribution's live root,
   never part of the level), `cell_shared_with_caller_sql` (the
   `shared_with: 'me'` list's rule: another actor's cell a grant admits the

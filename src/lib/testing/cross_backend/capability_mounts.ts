@@ -132,7 +132,7 @@ export const UNPROBED_CAPABILITIES: Readonly<Record<UnprobedCapability, string>>
 	peer_request:
 		'the server→client request direction (`peer/ping`, a protocol action), which no request a client sends can observe; the peer suite drives it',
 	cell_gated_create:
-		'a reference policy (the test cell contribution authorizer), not a mount: no consumer declares it, and no request tells it from a policy of their own; `cell_crud` probes the verbs',
+		'a reference policy (the test cell create authorizer), not a mount: no consumer declares it, and no request tells it from a policy of their own; `cell_crud` probes the verbs',
 	rooms:
 		'a reference policy (the test room authorizer), not a mount: no consumer declares it, and no request tells it from an authorizer of their own',
 	presence:

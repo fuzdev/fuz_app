@@ -30,15 +30,10 @@
  *
  * An insert, a move, and a delete that removes a row are content writes to
  * the parent (the cell whose item list changes): each moves the parent's
- * `revision` — or, on an admitted contribution whose write needs review, is
- * staged in the caller's open proposal instead
- * (`auth/cell_proposal_staging.ts`), so a gated author can't slip a new child
- * under their admitted post unreviewed. The parent row is locked first
- * either way.
+ * `revision`, under the parent's row lock (`lock_editable_cell`).
  *
  * Audit events `cell_item_insert` / `cell_item_move` / `cell_item_delete`
- * carry IDs only, plus `proposal_id` on a staged write — see
- * `auth/cell_item_audit_metadata.ts`.
+ * carry IDs only — see `auth/cell_item_audit_metadata.ts`.
  *
  * @module
  */
@@ -52,14 +47,6 @@ import {
 import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import { is_pg_unique_violation } from '../db/pg_error.ts';
 import type { ActionFactoryDeps } from './deps.ts';
-import type { Uuid } from '../primitive_schemas.ts';
-import type { CellContributionAuthorize } from './cell_contribution_authorize.ts';
-import {
-	bump_cell_revision,
-	prepare_cell_content_write,
-	stage_cell_proposal_op,
-	to_cell_proposal_json
-} from './cell_proposal_staging.ts';
 
 import {
 	cell_item_insert_action_spec,
@@ -82,7 +69,9 @@ import {
 import { ERROR_CELL_NOT_FOUND } from './cell_action_specs.ts';
 import { cell_viewer_from_auth } from '../db/cell_access_sql.ts';
 import {
+	bump_cell_revision,
 	emit_cell_audit,
+	lock_editable_cell,
 	require_editable_cell,
 	require_viewable_cell
 } from './cell_action_helpers.ts';
@@ -101,18 +90,6 @@ import type {
 	CellItemDeleteAuditMetadata
 } from './cell_item_audit_metadata.ts';
 
-/**
- * Dependencies for `create_cell_item_actions`. `authorize_contribution` is
- * the mounted contribution authorizer, asked whether an item write under an
- * admitted parent is staged for review (`cell_edit_needs_review`).
- * Required, `undefined` when none is mounted: a factory built without it
- * would write every edit of an admitted contribution directly, so leaving it
- * out is a type error rather than a quiet bypass of review.
- */
-export type CellItemActionDeps = ActionFactoryDeps & {
-	authorize_contribution: CellContributionAuthorize | undefined;
-};
-
 export const to_item_json = (row: CellItemRow): ItemJson => ({
 	parent_id: row.parent_id,
 	// `cell.position` is a DB-shape string; brand at the wire boundary so
@@ -130,11 +107,7 @@ const position_taken_error = (): ReturnType<typeof jsonrpc_errors.invalid_params
 	});
 
 /** Create the four `cell_item_*` RPC actions. */
-export const create_cell_item_actions = (deps: CellItemActionDeps): Array<RpcAction> => {
-	/** Lock the parent and decide where an item write goes. */
-	const plan_item_write = async (ctx: ActionActorContext, parent_id: Uuid) =>
-		prepare_cell_content_write(ctx, deps.authorize_contribution, ctx.auth, parent_id, null);
-
+export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcAction> => {
 	const insert_handler = async (
 		input: CellItemInsertInput,
 		ctx: ActionActorContext
@@ -143,20 +116,7 @@ export const create_cell_item_actions = (deps: CellItemActionDeps): Array<RpcAct
 		await require_editable_cell(ctx, auth, input.parent_id);
 		// Child must be view-admitted — otherwise insert leaks existence.
 		await require_viewable_cell(ctx, auth, input.child_id);
-		const plan = await plan_item_write(ctx, input.parent_id);
-		if (plan.staged) {
-			const proposal = await stage_cell_proposal_op(ctx, auth, plan.cell, {
-				op: 'cell_item_insert',
-				input: { position: input.position, child_id: input.child_id }
-			});
-			await emit_cell_audit(ctx, deps.audit, auth, 'cell_item_insert', {
-				parent_id: input.parent_id,
-				position: input.position,
-				child_id: input.child_id,
-				proposal_id: proposal.id
-			} satisfies CellItemInsertAuditMetadata);
-			return { proposal: to_cell_proposal_json(proposal) };
-		}
+		await lock_editable_cell(ctx, auth, input.parent_id);
 		let row: CellItemRow;
 		try {
 			row = await query_cell_item_insert(ctx, {
@@ -183,20 +143,7 @@ export const create_cell_item_actions = (deps: CellItemActionDeps): Array<RpcAct
 	): Promise<CellItemMoveOutput> => {
 		const auth = ctx.auth;
 		await require_editable_cell(ctx, auth, input.parent_id);
-		const plan = await plan_item_write(ctx, input.parent_id);
-		if (plan.staged) {
-			const proposal = await stage_cell_proposal_op(ctx, auth, plan.cell, {
-				op: 'cell_item_move',
-				input: { position: input.position, new_position: input.new_position }
-			});
-			await emit_cell_audit(ctx, deps.audit, auth, 'cell_item_move', {
-				parent_id: input.parent_id,
-				position_old: input.position,
-				position_new: input.new_position,
-				proposal_id: proposal.id
-			} satisfies CellItemMoveAuditMetadata);
-			return { proposal: to_cell_proposal_json(proposal) };
-		}
+		await lock_editable_cell(ctx, auth, input.parent_id);
 		let row: CellItemRow | null;
 		try {
 			row = await query_cell_item_move(
@@ -230,19 +177,7 @@ export const create_cell_item_actions = (deps: CellItemActionDeps): Array<RpcAct
 	): Promise<CellItemDeleteOutput> => {
 		const auth = ctx.auth;
 		await require_editable_cell(ctx, auth, input.parent_id);
-		const plan = await plan_item_write(ctx, input.parent_id);
-		if (plan.staged) {
-			const proposal = await stage_cell_proposal_op(ctx, auth, plan.cell, {
-				op: 'cell_item_delete',
-				input: { position: input.position }
-			});
-			await emit_cell_audit(ctx, deps.audit, auth, 'cell_item_delete', {
-				parent_id: input.parent_id,
-				position: input.position,
-				proposal_id: proposal.id
-			} satisfies CellItemDeleteAuditMetadata);
-			return { ok: true, deleted: false, proposal: to_cell_proposal_json(proposal) };
-		}
+		await lock_editable_cell(ctx, auth, input.parent_id);
 		const deleted = await query_cell_item_delete(ctx, input.parent_id, input.position);
 		if (deleted) {
 			await bump_cell_revision(ctx, input.parent_id);

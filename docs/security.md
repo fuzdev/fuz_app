@@ -1765,11 +1765,7 @@ moderator on a pending contribution), a grantee revoking its own grant, or a
 visibility write admits is not this check's. A field that deviates is listed
 on its seeder with the side and the reason, and the list is checked both
 ways: an unlisted deviation fails, and so does a listed one that stops
-deviating or that no call reached. The spine's are `cell_proposal_review` (a
-proposal is its author's and its root's reviewers' alone, so a viewer of its
-cell gets the 404 mask) and `cell_proposal_list`'s `cell_id` and `root_id` (it
-lists the caller's own proposals and those under roots it reviews, so a viewer
-lists none).
+deviating or that no call reached. The spine has none.
 
 A last call naming the owner's own rows must answer otherwise for each field
 no call at its level proved — an unleveled field, or one whose call at the
@@ -1821,7 +1817,7 @@ caller can do.
 - **Role grants need an acting actor.** A request with no acting actor (an
   account-grain route, or an optional-actor read sent without `acting`) holds
   no role grants, so every arm that reads a role — a role-shaped cell grant,
-  the global `admin` bypass, and a moderator's review and steward arms —
+  the global `admin` bypass, and a moderator's steward arm —
   admits only a request that resolved an actor. The request context's type
   admits no other state (`RequestContext`, and `CellViewer` in SQL), so no
   handler or query can be handed an actor-less caller holding roles.
@@ -1847,7 +1843,7 @@ to its masked declaration, a listed deviation aside (above).
 
 | Verb                     | Field                | Needs       | Then                                                                                                                                                                                    |
 | ------------------------ | -------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cell_create`            | `parent_id`          | `view`      | then the contribution authorizer, where one is mounted                                                                                                                                  |
+| `cell_create`            | `parent_id`          | `view`      | then the create authorizer, where one is mounted                                                                                                                                        |
 | `cell_get`               | `id`                 | `view`      | or the steward arm: a reviewer of its root reads a pending or rejected contribution                                                                                                     |
 | `cell_update`            | `cell_id`            | `edit`      | manage to change its `visibility`                                                                                                                                                       |
 | `cell_delete`            | `cell_id`            | `manage`    |                                                                                                                                                                                         |
@@ -1855,14 +1851,7 @@ to its masked declaration, a listed deviation aside (above).
 | `cell_list`              | `ids[]`              | `view`      | a filter, as above                                                                                                                                                                      |
 | `cell_list`              | `ref`                | `view`      | a filter, as above                                                                                                                                                                      |
 | `cell_list`              | `root_id`            | `view`      | a filter, as above                                                                                                                                                                      |
-| `cell_clone`             | `source_id`          | `view`      | the steward arm doesn't reach it; then the contribution authorizer, as on a root `cell_create`, for each cell it writes                                                                 |
-| `cell_review`            | `cell_id`            | `view`      | review of its root, which reaches it without view, whatever its marker; a caller who reads it but doesn't review gets 403 `cell_review_forbidden`, one who doesn't read it the 404 mask |
-| `cell_policy_set`        | `cell_id`            | `manage`    |                                                                                                                                                                                         |
-| `cell_proposal_list`     | `cell_id`            | `view`      | a filter: the caller's own proposals and those under roots it reviews, so a viewer lists none                                                                                           |
-| `cell_proposal_list`     | `root_id`            | `view`      | a filter, as above                                                                                                                                                                      |
-| `cell_proposal_withdraw` | `proposal_id`        | `own:actor` | anyone but its author, a reviewer included, gets the 404 mask                                                                                                                           |
-| `cell_proposal_review`   | `proposal_id`        | `view`      | view isn't asked: review of its root; its author, unless a reviewer, gets 403 `cell_review_forbidden`, anyone else the 404 mask, a viewer of its cell included                          |
-| `cell_review_list`       | `cell_id`            | `view`      | or the steward arm, or review of its root; every decision to the cell's managers and its root's reviewers, otherwise those on the caller's own proposals                                |
+| `cell_clone`             | `source_id`          | `view`      | the steward arm doesn't reach it; then the create authorizer, as on a root `cell_create`, for each cell it writes                                                                       |
 | `cell_grant_create`      | `cell_id`            | `manage`    | then `authorize_grant_create`, where the app mounts it (403 `cell_grant_not_authorized`); a pending or rejected cell takes no grant (403 `cell_grant_unadmitted`)                       |
 | `cell_grant_create`      | `principal.actor_id` | `target`    | the grantee                                                                                                                                                                             |
 | `cell_grant_create`      | `principal.scope_id` | `target`    | the scope of a role-shaped grant                                                                                                                                                        |
@@ -1890,23 +1879,23 @@ What no id field carries:
   `cell_update` alike (403 `cell_path_admin_only`, checked on `cell_update`
   before the cell is read). `cell_get` by `path` asks view, as by `id`. A
   `path` is not an id, so it has no row.
-- **A create asks view of the parent it names, then the contribution
-  authorizer** where the app mounts one: it is handed the governing root's
-  contribution policy (none on a root creation), and its refusal is 403
+- **A create asks view of the parent it names, then the create authorizer**
+  where the app mounts one: it is handed the new cell's kind and `data`, the
+  parent's id and kind, and the governing root's id, and its refusal is 403
   `cell_create_forbidden`. It is asked of a root creation too, and of each
-  cell `cell_clone` writes. With none mounted, creation is open.
-- **An edit of an admitted contribution** passes the edit level, then its
-  content write is staged for review where the contribution authorizer asks
-  for it ("Review binds to what was reviewed", below).
+  cell `cell_clone` writes. With none mounted, creation is open. An edit asks
+  no authorizer.
 
-**Review gates reads.** A cell's effective audience is its visibility or
-grants **and** its review admission (unreviewed or `admitted`), so a
-pending or rejected contribution stays out of its audience even after its
-author makes it public: a pending one reaches its author, admins and the
-holders of an `editor` grant on it, a rejected one its author and admins alone.
-A reviewer of the governing root (its
-manager, or a moderator of it) reads it through a separate steward arm
-(`steward`, read beside the level by `query_cell_for_viewer_with_review`) at the review surfaces only — never clone, a create under it, the relation reads, or the
+**Review gates reads.** No verb writes a cell's review marker: a cell is
+born unreviewed. Where one is set, a cell's effective audience is its
+visibility or grants **and** its review admission (unreviewed or `admitted`),
+so a pending or rejected contribution stays out of its audience even when
+public: a pending one reaches its author, admins and the holders of an
+`editor` grant on it, a rejected one its author and admins alone. A reviewer
+of the governing root (its manager, or a moderator of it: an active grant of
+a role with `scope_authority: 'moderator'` scoped to the root,
+`root_reviewer_sql`) reads it through a separate steward arm
+(`steward`, read beside the level by `query_cell_for_viewer_with_review`) at `cell_get`, `cell_list` and the cell fact route only — never clone, a create under it, the relation reads, or the
 grant paths — so reviewing a contribution never lets the reviewer copy it
 out or build under it.
 
@@ -1914,8 +1903,7 @@ out or build under it.
 view rule never asks whether a contribution's root is live. Under a deleted root
 a contribution keeps its visibility, its grants and its owner, so a public one is
 still listed and read. Nothing more can be created there, and with no live root it
-has no reviewer: its owner or a global `admin` can delete it, nobody can
-reject it, and a proposal on it lists only to the proposal's author.
+has no reviewer: its owner or a global `admin` can delete it.
 
 **A clone is bounded.** `cell_clone` spends the budget a create does and
 writes many rows, so it refuses (400 `cell_clone_too_large`) a source with
@@ -1926,68 +1914,9 @@ item's child, weighed before any is loaded. Only edges the caller may
 view are counted, so a refusal doesn't reveal that some are hidden. Nothing
 bounds the total one account stores.
 
-**Review doesn't follow a contribution's children.** A create asks view of its
-parent, and an author views their own contribution whatever its review state.
-The contribution authorizer is handed the parent's kind and the root's policy,
-never the parent's review state. So where a root reviews one kind and not the
-kind beneath it, the author of a pending or rejected contribution can create
-children under it that are born admitted and read by their own visibility:
-rejecting the parent doesn't reach them, and a reviewer takes each down as
-any admitted contribution. An app whose policy reviews a kind reviews or
-closes the kinds that sit under it; nothing in the spine does.
-
-**Review binds to what was reviewed.** An admitted contribution's content
-can't change behind its admission: a content write by its author (or an
-editor) that the contribution authorizer gates is staged as a
-`cell_proposal`, and reaches readers only when a reviewer admits that
-proposal at the revision they read. A verdict names `expected_revision`, so
-a reviewer never admits content they didn't see (409 on a moved cell or an
-amended proposal), and the outcome counts only the decisions made at the
-target's current revision, so a decision on content since replaced adds to
-no quorum. Replay re-runs each op's checks — the data validator, and ref
-possession and the view checks as the author, whose write it is, after
-checking the author still edits the cell (409
-`cell_proposal_author_forbidden`: a revoked editor grant stops its staged
-writes too) — and fails whole. A content write, and any `cell_update` patch,
-re-checks the edit gate on the locked row, so a grant revoked between the gate
-and the write refuses.
-A reviewer of the root decides any contribution under it whatever its
-visibility (one authority check, `cell_review_authority`), so a
-contribution narrowed to private after admission can still be taken down.
-The review verbs don't return a cell the caller can neither view nor
-steward: a verdict that leaves such a contribution admitted (a reject of a
-proposal on it, say) returns no cell. A takedown is the exception in effect,
-not in rule — it leaves the cell rejected, which the steward rule then reads,
-as it reads any rejected contribution, so the root's reviewer reads a
-contribution it took down.
-
-**A moderator reviews, never manages.** A root's reviewers are its manager
-(a global admin or its owner) and its moderators: actors holding an active
-grant of a role with `scope_authority: 'moderator'` scoped to the root
-(`root_reviewer_sql`). Only a scoped grant counts — a global grant row of such a
-role, which the grant verbs refuse but a lower writer could leave, confers
-authority over no root. A moderator decides, reads as a steward, lists both
-review queues and sees `decided_by`, but holds no manage power (policy,
-grants, visibility, delete, the audit timeline), its own edits are still
-reviewed, and it decides nothing its own account authored: a contribution,
-a proposal, or another author's proposal on its contribution answers 403
-`cell_review_own_contribution`. Accounts are compared, so a second actor is
-no way around it. A root's owner and admins keep deciding their own.
-
-**Reviewers are pseudonymous to whom they review.** Decisions are
-append-only and name their reviewer (`decided_by`) only to reviewers of the
-root and admins; `cell_audit_list` answers `actor_id: null` on `cell_review`
-and `cell_proposal_review` rows to anyone else; and a review-state write
-leaves `cell.updated_by` alone (a proposal's apply stamps its author).
-
-**A root's contribution policy is manage-tier.** It lives in the root's
-`policy` column, never in `data` (an editor grant can rewrite `data`).
-`cell_policy_set` is its one writer past creation: the manage mask (404 to
-anyone who doesn't manage the root, as the other manage verbs answer), 400
-`cell_policy_root_only`, and
-`cell_policy_unsupported` when no contribution authorizer is mounted to interpret
-it — a policy nothing enforces would look like a rule. A clone is born
-without a policy.
+**A content write re-checks its gate on the locked row.** A content write,
+and any `cell_update` patch, reads the caller's level again after it locks
+the cell's row, so a grant revoked between the gate and the write refuses.
 
 **Phase ordering hides route shape from callers who lack the authority to
 call.** Every dispatch surface (HTTP RPC, WS) runs **401 → authorization phase
@@ -2055,20 +1984,6 @@ before its transaction began (its `NOW()`). The client's `is_role_grant_active`
 and `has_global_role` judge a stamp against the browser's clock, for the UI
 only.
 
-**The review verbs re-read their caller's authority under locks.** The
-reconfirm holds grants, so it misses what ends authority without revoking
-one: a teardown of a root (`cell_delete`; a root owner's authority is no
-grant) and a delete or purge of the caller's account, which leaves its grants
-as they were. `cell_review` and `cell_proposal_review` judge again before they
-write (`reconfirm_review_authority`): the root's scope lock shared, first and
-holding no row, then the caller's account row `FOR SHARE`, then the caller's
-current authority (`query_actor_authority_context`) and the root read afresh
-and the reviewer judged again (`query_cell_for_viewer_with_review` on the root). A teardown takes the scope lock exclusive,
-and a delete, a purge or a revoke takes the account row, so one in flight is
-waited for and then read, and one still to come waits for the review to
-commit. Unlike the reconfirm, the re-read reads the database for a preset
-context too.
-
 **The refusal is 403 `role_revoked` and one audit row.** Either check
 refuses 403 `role_revoked` (the JSON-RPC `forbidden` with
 `data.reason: 'role_revoked'`; on REST the flat `{"error": "role_revoked"}`)
@@ -2078,7 +1993,7 @@ failure row is written on the pool: the acting actor and its account, the
 client IP, and `{surface, name, revoked_grant_ids}` — `surface` `action` with
 the method, or `route` with `<METHOD> <path pattern>`, and the snapshot's
 grants found no longer standing, in id order (empty when what ended was no
-grant: the caller's account or actor, or the root of an owner's review).
+grant: the caller's account or actor).
 Every non-`GET` route that resolves an acting actor declares the 403 in its
 derived errors. A handler's own re-read refuses the same way, through
 `role_revoked_refusal` (Rust `fuz_auth::refuse_role_snapshot`). **Twin
@@ -2091,10 +2006,7 @@ handler that catches one and answers otherwise records none; the Rust
 
 - **Waits.** A mutation by an actor holding grants waits at its commit for a
   revoke of any of them in flight, and such a revoke waits for the mutation's
-  commit. A review waits behind any writer of its caller's account row (a
-  login, a token mint, a revoke, a removal); a root's teardown waits for the
-  reviews in flight under it, and a reviewer's removal, or a revoke of one of
-  its grants, waits for its reviews in flight. On Postgres a wait past the
+  commit. On Postgres a wait past the
   pool's lock timeout answers 503 (§Database Unavailable).
 - **A deadlock answers 503, with no retry in the server.** A handler that
   already holds grant rows (a revoke, a scope teardown) can meet another such
@@ -2116,7 +2028,7 @@ handler that catches one and answers otherwise records none; the Rust
   row, but a `cell_grant_revoke` committing after that re-check (the revoke
   takes no lock the write holds) doesn't refuse the write.
 - **A removal of the caller's account or actor in flight**, which revokes no
-  grant, outside the review verbs — the handler's to meet, as any tombstone
+  grant — the handler's to meet, as any tombstone
   landing after the authorization phase is.
 - **A write outside a reconfirmed transaction**: a route, or a
   `side_effects: false` action, writing on the pool,
@@ -2301,7 +2213,7 @@ names a holder records a `fact_holder` row, a put of bytes already stored
 included). An unheld ref is refused `403` `cell_ref_not_held` with nothing
 written, read from holder rows alone, so the answer is the same for a stored
 hash and an unstored one. Admission runs last, after the `404` masks, the
-validator and the creation policy (`auth/cell_ref_admission.ts`).
+validator and the create authorizer (`auth/cell_ref_admission.ts`).
 
 - **New means not already carried.** An update checks only refs the cell
   doesn't already carry; a clone checks each row against its source's refs,
@@ -3042,10 +2954,7 @@ guard).
 - **A request's grants are locked last.** The pre-commit role snapshot
   reconfirm (`query_role_grant_lock_active`) takes the snapshot's grant rows
   `FOR SHARE`, in one id-ordered statement, after every lock its handler
-  took. The review verbs' re-read takes the root's scope lock shared (first,
-  holding no row), then the caller's account `FOR SHARE`, ahead of the cell,
-  proposal and decision rows the verb takes next and the grants the
-  reconfirm takes last (§Authorization).
+  took.
 
 ### Last-admin guard
 

@@ -23,13 +23,11 @@
  * leak guards in `auth/cell_actions.ts` / `auth/cell_grant_actions.ts`.
  *
  * A field set, and a field delete that removes a row, is a content write to
- * the source: it moves the source's `revision` — or, on an admitted
- * contribution whose write needs review, is staged in the caller's open
- * proposal instead (`auth/cell_proposal_staging.ts`), the source row locked
- * first either way.
+ * the source: it moves the source's `revision`, under the source's row lock
+ * (`lock_editable_cell`).
  *
- * Audit events `cell_field_set` / `cell_field_delete` carry IDs only, plus
- * `proposal_id` on a staged write — see `auth/cell_field_audit_metadata.ts`.
+ * Audit events `cell_field_set` / `cell_field_delete` carry IDs only — see
+ * `auth/cell_field_audit_metadata.ts`.
  *
  * @module
  */
@@ -42,13 +40,6 @@ import {
 } from '../actions/action_types.ts';
 import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import type { ActionFactoryDeps } from './deps.ts';
-import type { CellContributionAuthorize } from './cell_contribution_authorize.ts';
-import {
-	bump_cell_revision,
-	prepare_cell_content_write,
-	stage_cell_proposal_op,
-	to_cell_proposal_json
-} from './cell_proposal_staging.ts';
 
 import {
 	cell_field_set_action_spec,
@@ -66,7 +57,9 @@ import {
 } from './cell_field_action_specs.ts';
 import { cell_viewer_from_auth } from '../db/cell_access_sql.ts';
 import {
+	bump_cell_revision,
 	emit_cell_audit,
+	lock_editable_cell,
 	require_editable_cell,
 	require_viewable_cell
 } from './cell_action_helpers.ts';
@@ -83,18 +76,6 @@ import type {
 	CellFieldDeleteAuditMetadata
 } from './cell_field_audit_metadata.ts';
 
-/**
- * Dependencies for `create_cell_field_actions`. `authorize_contribution` is
- * the mounted contribution authorizer, asked whether a field write on an
- * admitted source is staged for review (`cell_edit_needs_review`).
- * Required, `undefined` when none is mounted: a factory built without it
- * would write every edit of an admitted contribution directly, so leaving it
- * out is a type error rather than a quiet bypass of review.
- */
-export type CellFieldActionDeps = ActionFactoryDeps & {
-	authorize_contribution: CellContributionAuthorize | undefined;
-};
-
 export const to_field_json = (row: CellFieldRow): FieldJson => ({
 	source_id: row.source_id,
 	// `cell_field.name` is a DB-shape string, written only through
@@ -105,7 +86,7 @@ export const to_field_json = (row: CellFieldRow): FieldJson => ({
 });
 
 /** Create the three `cell_field_*` RPC actions. */
-export const create_cell_field_actions = (deps: CellFieldActionDeps): Array<RpcAction> => {
+export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAction> => {
 	const set_handler = async (
 		input: CellFieldSetInput,
 		ctx: ActionActorContext
@@ -116,26 +97,7 @@ export const create_cell_field_actions = (deps: CellFieldActionDeps): Array<RpcA
 		// the existence of private cells by trying to point a field at them
 		// (and observe whether the call 404s vs. succeeds).
 		await require_viewable_cell(ctx, auth, input.target_id);
-		const plan = await prepare_cell_content_write(
-			ctx,
-			deps.authorize_contribution,
-			auth,
-			input.source_id,
-			null
-		);
-		if (plan.staged) {
-			const proposal = await stage_cell_proposal_op(ctx, auth, plan.cell, {
-				op: 'cell_field_set',
-				input: { name: input.name, target_id: input.target_id }
-			});
-			await emit_cell_audit(ctx, deps.audit, auth, 'cell_field_set', {
-				source_id: input.source_id,
-				name: input.name,
-				target_id: input.target_id,
-				proposal_id: proposal.id
-			} satisfies CellFieldSetAuditMetadata);
-			return { proposal: to_cell_proposal_json(proposal) };
-		}
+		await lock_editable_cell(ctx, auth, input.source_id);
 		const row = await query_cell_field_set(ctx, {
 			source_id: input.source_id,
 			name: input.name,
@@ -156,25 +118,7 @@ export const create_cell_field_actions = (deps: CellFieldActionDeps): Array<RpcA
 	): Promise<CellFieldDeleteOutput> => {
 		const auth = ctx.auth;
 		await require_editable_cell(ctx, auth, input.source_id);
-		const plan = await prepare_cell_content_write(
-			ctx,
-			deps.authorize_contribution,
-			auth,
-			input.source_id,
-			null
-		);
-		if (plan.staged) {
-			const proposal = await stage_cell_proposal_op(ctx, auth, plan.cell, {
-				op: 'cell_field_delete',
-				input: { name: input.name }
-			});
-			await emit_cell_audit(ctx, deps.audit, auth, 'cell_field_delete', {
-				source_id: input.source_id,
-				name: input.name,
-				proposal_id: proposal.id
-			} satisfies CellFieldDeleteAuditMetadata);
-			return { ok: true, deleted: false, proposal: to_cell_proposal_json(proposal) };
-		}
+		await lock_editable_cell(ctx, auth, input.source_id);
 		const deleted = await query_cell_field_delete(ctx, input.source_id, input.name);
 		if (deleted) {
 			await bump_cell_revision(ctx, input.source_id);

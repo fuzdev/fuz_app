@@ -8,7 +8,7 @@
  *   reference: `(view of the cell OR the steward arm) AND
  *   cell.refs includes hash`, the steward arm being a reviewer of the
  *   governing root (its manager, or a moderator of it) reading a pending or
- *   rejected contribution (`auth/cell_steward.ts`). This is the path non-admin callers use, and the only path for
+ *   rejected contribution (`cell_steward_sql`). This is the path non-admin callers use, and the only path for
  *   confidential content.
  * - `GET /api/facts/:hash` — the **bare-hash read**, restricted to admins.
  *
@@ -387,7 +387,7 @@ export const create_serve_cell_fact_route_spec = (
 			// edge stays unobservable to a non-viewer. A reviewer of the
 			// governing root (its manager or a moderator) also reads a pending
 			// or rejected contribution's facts (the steward arm,
-			// `auth/cell_steward.ts`).
+			// `cell_steward_sql`).
 			const req_ctx = await build_public_request_context(route);
 			const read = await query_cell_for_viewer_with_review(
 				{ db: route.db },

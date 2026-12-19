@@ -16,15 +16,14 @@
  *   view predicate, the level, the reviewer of a root, the steward arm, the
  *   `shared_with: 'me'` rule, and `cell_viewer_from_auth`, the binding),
  *   the list and one-read SQL in `db/cell_queries.ts` (`query_cell_for_viewer` and
- *   `query_cell_for_viewer_with_review`), the proposal list,
+ *   `query_cell_for_viewer_with_review`),
  *   `query_cell_grants_for_caller_in_cells`, and the SQL review rules.
  * - `wire` — the handler code that turns a decision into a response field or
  *   picks the rule a verb asks: the `can_edit` / `can_grant` projection in
- *   `auth/cell_actions.ts`, the `decided_by` and decision-list masks in
- *   `auth/cell_proposal_actions.ts`, which verbs read through the steward
- *   arm, the bundle's far-end filter (`query_cell_visible_ids`), the
- *   grant revoke's self check and `still_admitted`, the visibility write's
- *   manage check, the policy write's manage mask, and the one review rule
+ *   `auth/cell_actions.ts`, which verbs read through the steward arm, the
+ *   bundle's far-end filter (`query_cell_visible_ids`), the grant revoke's
+ *   self check and `still_admitted`, the visibility write's manage check, and
+ *   the one review rule
  *   still run in memory, the audience allowlist `cell_grant_create` refuses a
  *   grant by. No other form states
  *   these, so they never take part in a shared fault.
@@ -115,11 +114,9 @@ const EQUIVALENT_OWNER_ACTOR_GUARD =
 	'with no actor bound the owner test reads `created_by = NULL`, which is NULL, never true, for every cell, a system cell included';
 const CQ = 'db/cell_queries.ts';
 const GQ = 'db/cell_grant_queries.ts';
-const PQ = 'db/cell_proposal_queries.ts';
 const IQ = 'db/cell_item_queries.ts';
 const FQ = 'db/cell_field_queries.ts';
 const CA = 'auth/cell_actions.ts';
-const PA = 'auth/cell_proposal_actions.ts';
 const GA = 'auth/cell_grant_actions.ts';
 
 const ADMIN_GLOBAL = 'has_scoped_role(auth, ROLE_ADMIN, null)';
@@ -869,49 +866,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		find: `AND \${can_view_cell_sql('s', { is_admin: '$3', actor_id: '$4' })}`,
 		replace: `AND (\${can_view_cell_sql('s', { is_admin: '$3', actor_id: '$4' })} OR TRUE)`
 	}),
-	// --- sql: query_cell_proposal_list
-	single({
-		name: 'sql_proposal_admin_arm_outside_root',
-		form: 'sql',
-		direction: 'too_much',
-		file: PQ,
-		find: `AND (p.created_by = $4::uuid OR EXISTS (`,
-		replace: `AND ($5::bool OR p.created_by = $4::uuid OR EXISTS (`,
-		killed_by: ['db/cell_proposal_queries.list.db.test.ts', RULES_PARITY]
-	}),
-	single({
-		name: 'sql_proposal_author_dropped',
-		form: 'sql',
-		direction: 'too_little',
-		file: PQ,
-		find: `AND (p.created_by = $4::uuid OR EXISTS (`,
-		replace: `AND (EXISTS (`
-	}),
-	single({
-		name: 'sql_proposal_root_match_dropped',
-		form: 'sql',
-		direction: 'too_much',
-		file: PQ,
-		find: `WHERE r.id = p.root_id`,
-		replace: `WHERE TRUE`
-	}),
-	single({
-		name: 'sql_proposal_cell_tombstone_dropped',
-		form: 'sql',
-		direction: 'too_much',
-		file: PQ,
-		find: `JOIN cell c ON c.id = p.cell_id AND c.deleted_at IS NULL`,
-		replace: `JOIN cell c ON c.id = p.cell_id`
-	}),
-	single({
-		name: 'sql_proposal_reviewer_dropped',
-		form: 'sql',
-		direction: 'too_little',
-		file: PQ,
-		find: `AND \${root_reviewer_sql('r', { is_admin: '$5', actor_id: '$4' }, '$10')} IS NOT NULL`,
-		replace: `AND (\${root_reviewer_sql('r', { is_admin: '$5', actor_id: '$4' }, '$10')} IS NOT NULL AND FALSE)`
-	}),
-	// --- sql: the reviewer of a root, which the steward arm and the proposal list embed
+	// --- sql: the reviewer of a root, which the steward arm embeds
 	single({
 		name: 'sql_reviewer_tombstone_dropped',
 		form: 'sql',
@@ -979,7 +934,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: VS,
 		find: `WHERE m.role = ANY(\${moderator_roles}::text[]) AND m.scope_id = \${r_alias}.id`,
 		replace: `WHERE \${moderator_roles}::text[] IS NOT NULL AND m.scope_id = \${r_alias}.id`,
-		killed_by: ['db/cell_proposal_queries.list.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
+		killed_by: ['auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
 		name: 'sql_reviewer_arms_swapped',
@@ -1059,22 +1014,6 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		find: "const can_edit = read.access === 'edit' || read.access === 'manage';",
 		replace: "const can_edit = read.access !== 'none';"
 	}),
-	single({
-		name: 'wire_decided_by_shown_to_all',
-		form: 'wire',
-		direction: 'too_much',
-		file: PA,
-		find: `const show_decided_by = is_reviewer || is_admin;`,
-		replace: `const show_decided_by = true;`
-	}),
-	single({
-		name: 'wire_review_list_reads_all',
-		form: 'wire',
-		direction: 'too_much',
-		file: PA,
-		find: "const reads_all = is_reviewer || read.access === 'manage';",
-		replace: `const reads_all = true;`
-	}),
 	// --- wire: the steward arm's reach, the far ends of edges, grant revoke, visibility
 	single({
 		name: 'wire_clone_admits_steward',
@@ -1152,15 +1091,6 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		find: "input.visibility !== undefined && input.visibility !== cell.visibility && level !== 'manage';",
 		replace: `input.visibility !== undefined && input.visibility !== cell.visibility && false;`,
 		killed_by: ['auth/cell_relations_parity.db.test.ts']
-	}),
-	single({
-		name: 'wire_policy_set_gate_view',
-		form: 'wire',
-		direction: 'too_much',
-		file: CA,
-		find: 'const { cell: root } = await require_manageable_cell(ctx, auth, input.cell_id);',
-		replace: 'const { cell: root } = await require_viewable_cell(ctx, auth, input.cell_id);',
-		killed_by: ['auth/cell_actions.policy.db.test.ts']
 	})
 ];
 
@@ -1215,8 +1145,7 @@ export const CELL_FAULTS: ReadonlyArray<CellFault> = [...CELL_FAULTS_SINGLE, ...
  *
  * Left out of the default pass, since they run only cross-process: the shipped
  * `describe_cell_grant_steward_cross_tests`,
- * `describe_cell_moderator_cross_tests`, `describe_cell_proposal_cross_tests`,
- * `describe_cell_review_cross_tests`, `describe_cell_ref_admission_cross_tests`
+ * `describe_cell_ref_admission_cross_tests`
  * (fuz_app's in-process ref admission cases are its own) and
  * `describe_fact_serving_cross_tests`, which `--cross` runs
  * (`CELL_FAULT_CROSS_SUITES`); and every backend but the TS spine on Node, the

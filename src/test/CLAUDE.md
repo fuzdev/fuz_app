@@ -272,7 +272,7 @@ runs cross-process only:
 | `cell_grant_role` | `auth/cell_grant_role_parity.db.test.ts` |
 | `cell_ref_admission` | standalone cases, not the shared suite: `auth/cell_ref_admission{,.fact_less}.db.test.ts` |
 | `cell_relations` | `auth/cell_relations_parity.db.test.ts` |
-| `cell_rules` | `auth/cell_rules_parity.db.test.ts` (two legs: no contribution authorizer, and the test authorizer with `cell_gated_create` declared, so the proposal, steward and far-end cases run in-process; neither serves facts, so the steward case on `cell_list`'s `ref` runs cross-process only; each leg ends with `check_declared_skips`, and the authorizer leg also fails a skip for want of `cell_gated_create`, which as a reference policy needs no declaration) |
+| `cell_rules` | `auth/cell_rules_parity.db.test.ts` (two legs: no create authorizer, and the test authorizer with `cell_gated_create` declared; each leg ends with `check_declared_skips`) |
 | `credential_conformance` | `auth/credential_headers.conformance.test.ts` (TS unit leg) |
 | `identity_parity` | `cross_backend/identity_parity.db.test.ts` |
 | `origin` | `auth/origin_parity.db.test.ts` |
@@ -535,8 +535,7 @@ a role paired with another grant's scope) departs from the model there.
   grant, or one cell grant with the held grant naming it) and its conditions.
   The answer is the best rule that matches, and a rule matches only when one
   witness meets every condition. Which grants name the caller, `shared_with:
-  'me'`, a root's reviewer, the steward rule and the proposal list are short
-  rules of their own.
+  'me'`, a root's reviewer and the steward rule are short rules of their own.
 - `cell_pairs.ts` — the domain (symbols for the caller's actor, another actor,
   two scopes and two roots), the labels, the comparisons and the failure
   report (the smallest few cases, with form and direction).
@@ -546,8 +545,7 @@ a role paired with another grant's scope) departs from the model there.
   arm), the one read on a request context built back from each case's viewer
   (`cell_viewer_context.ts`, which asserts it binds the same viewer), each `query_cell_list` shape and its steward arm,
   `query_cell_load_many_within`, a relation list standing for the rest (each
-  embeds the same `can_view_cell_sql`), grants-for-caller and the proposal
-  list. Each cell or root shape runs on fresh forks of one pglet-wasm base
+  embeds the same `can_view_cell_sql`) and grants-for-caller. Each cell or root shape runs on fresh forks of one pglet-wasm base
   (the driver pinned, not `describe_db`'s four), seeded in bulk; the
   cell-grant pairs split across several small databases per shape, since a
   query's cost grows with the cells it scans times the grants each probes, and
@@ -599,13 +597,12 @@ by plain tests whose expectations are written out from `docs/security.md`
   reviews no root; a root's reviewers and the steward arm),
   `db/cell_access_sql.db.test.ts` (no
   listing form returns a deleted cell), `db/cell_queries.shared_with.db.test.ts`
-  (`shared_with: 'me'` never lists an owned cell),
-  `db/cell_proposal_queries.list.db.test.ts` (a role without scope authority
-  at a root lists no one else's proposal; a deleted root's owner and admins
-  list none of its proposals) and `db/cell_access_sql.reviewer.db.test.ts`
+  (`shared_with: 'me'` never lists an owned cell) and
+  `db/cell_access_sql.reviewer.db.test.ts`
   (`root_reviewer_sql` read directly: a live root's manager and scoped
-  moderators, and no reviewer of a deleted root). All but the scoped-admin rule
-  are held over the wire on every spine by the shared `cell_rules` suite.
+  moderators, and no reviewer of a deleted root). The deleted-cell,
+  `shared_with` and system-cell rules are held over the wire on every spine by
+  the shared `cell_rules` suite.
 
 ## Cross-impl benchmark
 

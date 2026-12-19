@@ -8,7 +8,7 @@
  * relation lists apply it to the cell at the other end of each edge.
  * `cell_access_sql` answers the caller's `CellAccess` on a cell, its view arm
  * that same predicate, and `root_reviewer_sql` who reviews a root, which the
- * steward arm and the proposal list embed. `cell_shared_with_caller_sql` is
+ * steward arm embeds. `cell_shared_with_caller_sql` is
  * the `shared_with: 'me'` list's rule, the caller's grant footprint.
  * `query_cell_for_viewer` (`db/cell_queries.ts`) is the one read every cell
  * gate decides on: a cell with the caller's level on it, and with
@@ -311,6 +311,21 @@ export const root_reviewer_sql = (
  * view predicate and `query_cell_for_viewer_with_review` answers it beside the
  * level, one text for both, so the list and the gates can't disagree on it.
  * Needs the `caller_role_grants_cte` in scope.
+ *
+ * **Where it applies** — the reads a reviewer works from: `cell_get`, the
+ * cell-scoped fact route, and `cell_list`'s general predicate
+ * (`query_cell_list`); a site consults it only once the level is `'none'`.
+ *
+ * **Where it must not** — every other read keeps the view rule alone:
+ * `cell_clone` (a steward copying a contribution out from under its
+ * review), the parent check on `cell_create` (a steward contributing under
+ * a pending post), the relation endpoint gates, `query_cell_visible_ids`
+ * (the `cell_get` bundle), the field / item lists' SQL view filter and
+ * `cell_item_move`'s slot filter, `cell_list`'s `shared_with` semi-join (a
+ * grant footprint, not a review queue), `cell_grant_revoke`'s
+ * `still_admitted` recompute, and the cell gates
+ * (`auth/cell_action_helpers.ts`). Widening one of these is a decision, not a
+ * sweep. Twin of the Rust `fuz_cell::cell_access_sql::cell_steward_sql`.
  *
  * @param c_alias - the `cell` alias in the enclosing query
  * @param params - where the query binds the caller

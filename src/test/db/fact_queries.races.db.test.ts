@@ -5,7 +5,7 @@
  * transaction open while another runs, which the in-memory drivers' one
  * connection can't.
  *
- * The write is cell ref admission (`require_new_refs_held_by_actor`, its lock
+ * The write is cell ref admission (`require_new_refs_held`, its lock
  * on the fact row) then the cell insert, in one transaction, as the cell verbs
  * run them. Twin of the Rust `fuz_cell_actions` `cell_authz` sweep races.
  *
@@ -23,7 +23,9 @@ import {
 	query_create_account_with_actor,
 	query_purge_account
 } from '#lib/auth/account_queries.ts';
-import { require_new_refs_held_by_actor } from '#lib/auth/cell_ref_admission.ts';
+import { require_new_refs_held } from '#lib/auth/cell_ref_admission.ts';
+import { query_actor_authority_context } from '#lib/auth/role_grant_offer_queries.ts';
+import type { RequestActorContext } from '#lib/auth/request_context.ts';
 import { ERROR_CELL_REF_NOT_HELD } from '#lib/auth/cell_action_specs.ts';
 import { query_cell_create } from '#lib/db/cell_queries.ts';
 import { CELL_DROP_TABLES } from '#lib/db/cell_ddl.ts';
@@ -101,6 +103,13 @@ const seed_old_holding = async (
 	return { account_id: account.id, actor_id: actor.id, hash };
 };
 
+/** Alice's request context, read as a request would resolve it. */
+const alice_auth = async (db: Db, actor_id: Uuid): Promise<RequestActorContext> => {
+	const auth = await query_actor_authority_context({ db }, actor_id);
+	assert.ok(auth, 'alice is live');
+	return auth;
+};
+
 const describe_pg = create_describe_db(pg_factory, [
 	...CELL_DROP_TABLES,
 	...FACT_DROP_TABLES,
@@ -121,7 +130,7 @@ describe_pg('the orphan sweep across a cell write and a purge', (get_db) => {
 		const between = Promise.withResolvers<void>();
 		const swept = Promise.withResolvers<void>();
 		const write = db.transaction(async (tx) => {
-			await require_new_refs_held_by_actor({ db: tx }, alice.actor_id, null, data);
+			await require_new_refs_held({ db: tx }, await alice_auth(tx, alice.actor_id), null, data);
 			between.resolve();
 			await swept.promise;
 			cell_refs = (await query_cell_create({ db: tx }, { data, created_by: alice.actor_id })).refs;
@@ -160,7 +169,7 @@ describe_pg('the orphan sweep across a cell write and a purge', (get_db) => {
 			);
 			written = outcome(
 				db.transaction(async (tx) => {
-					await require_new_refs_held_by_actor({ db: tx }, alice.actor_id, null, data);
+					await require_new_refs_held({ db: tx }, await alice_auth(tx, alice.actor_id), null, data);
 					return query_cell_create({ db: tx }, { data, created_by: alice.actor_id });
 				}),
 				settled

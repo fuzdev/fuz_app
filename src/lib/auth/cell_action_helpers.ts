@@ -19,7 +19,12 @@ import type { ActionActorContext, ActionContext } from '../actions/action_types.
 import { dev_only, jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import { is_schema_validation_error, to_wire_issues } from '../schema_issues.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
-import { query_cell_for_viewer, type CellRow } from '../db/cell_queries.ts';
+import {
+	query_cell_bump_revision,
+	query_cell_for_viewer,
+	query_cell_lock_for_write,
+	type CellRow
+} from '../db/cell_queries.ts';
 import type { CellAccess } from '../db/cell_access_sql.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 import type { AuditLogInput } from './audit_log_schema.ts';
@@ -47,7 +52,7 @@ export type CellDataValidator = (kind: string | null, data: Readonly<CellData>) 
  * `cell.kind` column (write-once capability axis), so a copy inside the
  * loose `data` blob would be a second source of truth that silently
  * diverges on update. Fail-loud `invalid_params` at every wire-`data`
- * boundary (create / update / clone-patch / a staged update's apply).
+ * boundary (create / update / clone-patch).
  *
  * @param data - the wire `data`
  * @throws the `cell_kind_in_data` `invalid_params` when `data` carries `kind`
@@ -153,8 +158,8 @@ export const require_editable_cell = (
  * 404-masking a miss and a denial alike, in one query
  * (`query_cell_for_viewer`).
  *
- * The manage tier: `cell_delete`, `cell_audit_list`, `cell_policy_set`,
- * `cell_grant_create`, `cell_grant_list`. Manage is admin-or-owner and not a
+ * The manage tier: `cell_delete`, `cell_audit_list`, `cell_grant_create`,
+ * `cell_grant_list`. Manage is admin-or-owner and not a
  * grant level. A viewer or an editor gets the same mask a stranger does,
  * though either may read the cell: the 404 keeps one refusal shape across the
  * tier, so a manage verb's answer never differs by what grant the caller holds.
@@ -171,6 +176,54 @@ export const require_manageable_cell = (
 	cell_id: Uuid
 ): Promise<{ cell: CellRow; access: CellAccess }> =>
 	require_cell_access(deps, auth, cell_id, (access) => access === 'manage');
+
+/** Whether a level reaches edit. */
+const access_edits = (access: CellAccess): boolean => access === 'edit' || access === 'manage';
+
+/**
+ * Lock a write's target cell and gate the caller on edit again. The row is
+ * read under `FOR NO KEY UPDATE` (`query_cell_lock_for_write`), so two
+ * writes to one cell take turns between their decisions and their writes.
+ * The handler's edit gate ran before the lock, so it runs again here: the
+ * level is a second statement after the lock (`query_cell_for_viewer`), never
+ * a column of the locking `SELECT`, whose grant subqueries would keep the
+ * snapshot from before a wait, so a grant revoked during the wait would still
+ * admit. A grant change that landed between the gate and the lock refuses as
+ * the gate does, the 404 mask — and a delete that raced it is the same 404.
+ *
+ * @param ctx - the request context (`ctx.db` is the request transaction)
+ * @param auth - the caller
+ * @param cell_id - the target cell
+ * @returns the locked row and the level read under the lock, which every later decision of the write reads
+ * @throws the `cell_not_found` 404 when the cell was deleted under the write, or the caller no longer edits it
+ * @mutates `cell` - row-locks the target until the transaction ends
+ */
+export const lock_editable_cell = async (
+	ctx: ActionContext,
+	auth: RequestActorContext,
+	cell_id: Uuid
+): Promise<{ cell: CellRow; access: CellAccess }> => {
+	const cell = await query_cell_lock_for_write(ctx, cell_id);
+	if (!cell) throw cell_not_found_error();
+	const read = await query_cell_for_viewer(ctx, auth, cell.id);
+	if (!read || !access_edits(read.access)) throw cell_not_found_error();
+	return { cell, access: read.access };
+};
+
+/**
+ * Move a cell's `revision` after a direct content write through another
+ * table (a field or item write), under the row lock `lock_editable_cell`
+ * took.
+ *
+ * @param ctx - the request context
+ * @param cell_id - the cell written through
+ * @throws the `cell_not_found` 404 when no live row matched (unreachable under the lock)
+ * @mutates `cell` - moves `revision` on one row
+ */
+export const bump_cell_revision = async (ctx: ActionContext, cell_id: Uuid): Promise<void> => {
+	const row = await query_cell_bump_revision(ctx, cell_id);
+	if (!row) throw cell_not_found_error();
+};
 
 /**
  * Emit a cell-domain audit event for the caller, with `actor_id`,

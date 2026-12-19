@@ -62,7 +62,7 @@ import {
  * self-service; the off-surface `self_service_role_set` toggles it) — those
  * two for `describe_self_service_role_cross_tests` — and
  * `SPINE_MODERATOR_ROLE` (admin-grantable, scoped only, `scope_authority:
- * 'moderator'`; `describe_cell_moderator_cross_tests`). Threaded into the cell spec set's role-validity gate
+ * 'moderator'`). Threaded into the cell spec set's role-validity gate
  * **and** the auth grantability gates; the same membership is in the Rust
  * stub's `RoleRegistry` (which the cell spec set also reads). The `participant`
  * entry also gives the admin suite real app-role grant-path coverage

@@ -2,7 +2,7 @@
  * The model of the cell rules the pair checks hold every form to: one rule per
  * row of `docs/security.md` § Authorization, "Who reaches a cell", over the
  * pair domain's symbols (`cell_pairs.ts`), and short rules for a root's
- * reviewer, the steward read and the proposal list.
+ * reviewer and the steward read.
  *
  * A rule is a level, what it ranges over, and its conditions. The answer is
  * the best level of the rules that match, and a rule matches when **one**
@@ -166,7 +166,7 @@ export const model_shared_with = (
 	cell.created_by !== 'A' &&
 	ACCESS_RULES.some((rule) => rule.range === 'grant' && matches({ caller, cell, grants }, rule));
 
-// --- the reviewer, the steward rule, the proposal list
+// --- the reviewer, the steward rule
 
 export type ModelRootSym = 'R' | 'X';
 
@@ -215,16 +215,3 @@ export const model_contribution_cell = (c: PairContribution): PairCell => ({
 	visibility: c.visibility,
 	review: c.review
 });
-
-/**
- * The proposal list shows a proposal on a live cell under the root `at` to its
- * author and to a reviewer of the root, a global admin included; a deleted
- * root has no reviewer.
- */
-export const model_lists_proposal = (
-	caller: PairCaller,
-	author: 'A' | 'O',
-	root: PairRoot,
-	at: ModelRootSym
-): boolean =>
-	(caller.kind === 'actor' && author === 'A') || model_root_reviewer(caller, root, at) !== 'none';

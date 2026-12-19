@@ -21,8 +21,6 @@ import { CELL_COLUMNS } from '#lib/db/cell_queries.ts';
 import { CELL_GRANT_COLUMNS } from '#lib/db/cell_grant_queries.ts';
 import { CELL_FIELD_COLUMNS } from '#lib/db/cell_field_queries.ts';
 import { CELL_ITEM_COLUMNS } from '#lib/db/cell_item_queries.ts';
-import { CELL_PROPOSAL_COLUMNS } from '#lib/db/cell_proposal_queries.ts';
-import { CELL_REVIEW_DECISION_COLUMNS } from '#lib/db/cell_review_decision_queries.ts';
 import { FACT_COLUMNS } from '#lib/db/fact_queries.ts';
 import { FACT_HOLDER_COLUMNS } from '#lib/db/fact_holder_queries.ts';
 
@@ -41,8 +39,6 @@ export const column_projections: Record<string, ReadonlyArray<string>> = {
 	cell_grant: CELL_GRANT_COLUMNS,
 	cell_field: CELL_FIELD_COLUMNS,
 	cell_item: CELL_ITEM_COLUMNS,
-	cell_proposal: CELL_PROPOSAL_COLUMNS,
-	cell_review_decision: CELL_REVIEW_DECISION_COLUMNS,
 	fact: FACT_COLUMNS,
 	fact_holder: FACT_HOLDER_COLUMNS
 };
@@ -57,5 +53,8 @@ export const column_projection_exempt_tables: Record<string, string> = {
 	bootstrap_lock:
 		'single-row lock — read as the `bootstrapped` flag and flipped by conditional UPDATE',
 	fact_ref: 'edge table — read as `target_hash` lists, never as rows',
-	memo: 'reserved for MemoStore — no reads yet'
+	memo: 'reserved for MemoStore — no reads yet',
+	cell_proposal: 'the review record — no verb reads or writes it; dropped with the review columns',
+	cell_review_decision:
+		'the review record — no verb reads or writes it; dropped with the review columns'
 };

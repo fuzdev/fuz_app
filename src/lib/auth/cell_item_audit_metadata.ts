@@ -10,14 +10,12 @@
 import { loose_object, optional, string, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 
 import { Uuid } from '../primitive_schemas.ts';
-import { CellStagedProposalId } from './cell_audit_metadata.ts';
 
 /** Metadata envelope for `cell_item_insert`. */
 export const CellItemInsertAuditMetadata = loose_object({
 	parent_id: Uuid,
 	position: string,
-	child_id: Uuid,
-	proposal_id: CellStagedProposalId
+	child_id: Uuid
 });
 export type CellItemInsertAuditMetadata = Infer<typeof CellItemInsertAuditMetadata>;
 
@@ -29,8 +27,7 @@ export type CellItemInsertAuditMetadata = Infer<typeof CellItemInsertAuditMetada
 export const CellItemMoveAuditMetadata = loose_object({
 	parent_id: Uuid,
 	position_old: string,
-	position_new: string,
-	proposal_id: CellStagedProposalId
+	position_new: string
 });
 export type CellItemMoveAuditMetadata = Infer<typeof CellItemMoveAuditMetadata>;
 
@@ -41,7 +38,6 @@ export type CellItemMoveAuditMetadata = Infer<typeof CellItemMoveAuditMetadata>;
 export const CellItemDeleteAuditMetadata = loose_object({
 	parent_id: Uuid,
 	position: string,
-	child_id: optional(Uuid),
-	proposal_id: CellStagedProposalId
+	child_id: optional(Uuid)
 });
 export type CellItemDeleteAuditMetadata = Infer<typeof CellItemDeleteAuditMetadata>;

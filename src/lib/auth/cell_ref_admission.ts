@@ -68,9 +68,7 @@ export const CELL_REF_NOT_HELD_MESSAGE = 'cell data references a fact the caller
  * source deleted and swept mid-clone is left open.
  *
  * Runs as the last gate before the row is written: after the 404 masks, the
- * per-kind validator, and the create authorizer. A staged `cell_update` runs
- * it at staging (as the caller) and again at its apply
- * (`require_new_refs_held_by_actor`, as the proposal's author).
+ * per-kind validator, and the create authorizer.
  *
  * @param deps - query deps on the write's transaction
  * @param auth - the acting caller
@@ -91,24 +89,6 @@ export const require_new_refs_held = async (
 		data
 	);
 };
-
-/**
- * `require_new_refs_held` for a named actor, with no admin bypass — what a
- * proposal's apply runs against the proposal's author, whose holdings the
- * staged `data` must still be backed by when a reviewer admits it.
- *
- * @param deps - query deps on the write's transaction
- * @param actor_id - the actor whose holdings admit the new refs
- * @param base - the refs the write already carries, `null` for none
- * @param data - the `data` the write stores
- * @throws ThrownJsonrpcError 403 `forbidden` with reason `cell_ref_not_held` when a new ref is unheld
- */
-export const require_new_refs_held_by_actor = (
-	deps: QueryDeps,
-	actor_id: Uuid,
-	base: ReadonlyArray<string> | null,
-	data: Json
-): Promise<void> => admit_new_refs(deps, actor_id, base, data);
 
 /**
  * Lock the new refs' facts, then check `holder` holds each — or, for a `null`

@@ -8,7 +8,6 @@ break: the cell rules run in SQL only; the in-memory predicates are removed
 - `cell_viewer_from_auth` moves to `db/cell_access_sql.ts`, beside `CellViewer`
 - `auth/cell_relation_visibility.ts` is removed: `filter_visible_target_ids` is `query_cell_visible_ids` in `db/cell_queries.ts`, same arguments and answer
 - `RootReviewer` moves to `db/cell_access_sql.ts`
-- removed from `auth/cell_steward.ts`: `cell_steward_admits`; the one read's `steward` answers it
 - removed from `db/cell_review.ts`: `cell_review_admits_editor` and `cell_review_is_stewardable`; their SQL forms `cell_review_admits_editor_sql` and `cell_review_is_stewardable_sql` stay
 - removed from `db/cell_queries.ts`: `query_cell_view_load_many`, `CELL_VIEW_COLUMNS` and `CellViewRow`
 - removed from `db/cell_grant_queries.ts`: `query_cell_grant_list_for_cells`

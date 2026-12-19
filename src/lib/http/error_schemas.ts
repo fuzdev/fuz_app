@@ -83,9 +83,7 @@ export const ERROR_INSUFFICIENT_PERMISSIONS = 'insufficient_permissions' as cons
  * A role grant the request was authorized on was revoked or expired before
  * its transaction committed — the pre-commit reconfirm
  * (`confirm_role_grants_active`) found it no longer active, and the
- * request's writes rolled back; or a review verb's re-read of its authority
- * (`reconfirm_review_authority`) found the caller's account removed or its
- * review authority gone. Also what a long-lived connection's admission
+ * request's writes rolled back. Also what a long-lived connection's admission
  * re-read names a role it no longer holds (`recheck_admission`). The Rust
  * spine's `fuz_http::ROLE_REVOKED_REASON`.
  */

@@ -11,7 +11,6 @@
 import { loose_object, optional, string, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 
 import { Uuid } from '../primitive_schemas.ts';
-import { CellStagedProposalId } from './cell_audit_metadata.ts';
 
 /**
  * Metadata envelope for `cell_field_set`. Emitted on every successful
@@ -22,8 +21,7 @@ import { CellStagedProposalId } from './cell_audit_metadata.ts';
 export const CellFieldSetAuditMetadata = loose_object({
 	source_id: Uuid,
 	name: string,
-	target_id: Uuid,
-	proposal_id: CellStagedProposalId
+	target_id: Uuid
 });
 export type CellFieldSetAuditMetadata = Infer<typeof CellFieldSetAuditMetadata>;
 
@@ -34,7 +32,6 @@ export type CellFieldSetAuditMetadata = Infer<typeof CellFieldSetAuditMetadata>;
 export const CellFieldDeleteAuditMetadata = loose_object({
 	source_id: Uuid,
 	name: string,
-	target_id: optional(Uuid),
-	proposal_id: CellStagedProposalId
+	target_id: optional(Uuid)
 });
 export type CellFieldDeleteAuditMetadata = Infer<typeof CellFieldDeleteAuditMetadata>;

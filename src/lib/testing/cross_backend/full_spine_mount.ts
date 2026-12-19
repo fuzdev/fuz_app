@@ -244,17 +244,15 @@ const build_full_spine_actions = (
 		// Mount the directory-model `cell_gated_create` test policy (twin of the
 		// Rust stub's `TestCellGatedCreateAuthorize`) so the cross-backend
 		// authorizer-parity suite has a known gate: `kind: 'space'` roots are
-		// admin-only, contributions are gated by the root's `policy`, and plain
-		// parentless creates stay open (the other cell suites are unaffected).
-		// The handler hands the governing root's `policy` to the (pure)
-		// authorizer, whose `validate_policy` accepts or refuses each policy
-		// write. Beside it the steward-revoke test policy (twin of the Rust
+		// admin-only, the edges under a `space` or a `post` are gated by kind and
+		// the `participant` role, and plain parentless creates stay open (the
+		// other cell suites are unaffected). Beside it the steward-revoke test policy (twin of the Rust
 		// stub's `TestCellGrantStewardRevokeAuthorize`): a scoped `participant`
 		// grant stewards its scope, for the `cell_grant_steward` cross suite.
 		...create_all_cell_actions(
 			{
 				...deps,
-				authorize_contribution: test_cell_gated_create_authorize,
+				authorize_create: test_cell_gated_create_authorize,
 				authorize_grant_revoke: test_cell_grant_steward_revoke_authorize
 			},
 			{ roles: spine_roles }

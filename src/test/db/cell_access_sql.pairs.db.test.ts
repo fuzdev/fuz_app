@@ -22,7 +22,7 @@
  *   manager is "a global admin or its owner", `docs/security.md` §
  *   Authorization), `query_cell_list` and `query_cell_for_viewer_with_review` over
  *   contributions under a real root (the steward arm beside the view
- *   predicate, one text in both), and `query_cell_proposal_list`.
+ *   predicate, one text in both).
  *
  * Every pair of held grants runs in both orders, since they bind as parallel
  * arrays whose order a query could favor. Each pair of cell grants is seeded
@@ -66,7 +66,6 @@ import {
 } from '#lib/db/cell_queries.ts';
 import { query_cell_grants_for_caller_in_cells } from '#lib/db/cell_grant_queries.ts';
 import { query_cell_item_list_for_parent } from '#lib/db/cell_item_queries.ts';
-import { query_cell_proposal_list } from '#lib/db/cell_proposal_queries.ts';
 import {
 	caller_role_grants_cte,
 	cell_access_sql,
@@ -126,12 +125,10 @@ import {
 	model_access_includes,
 	model_contribution_cell,
 	model_grants_naming,
-	model_lists_proposal,
 	model_root_reviewer,
 	model_shared_with,
 	model_stewards,
-	type ModelAccess,
-	type ModelRootSym
+	type ModelAccess
 } from '../cell_model.ts';
 import { cell_viewer_context } from '../cell_viewer_context.ts';
 
@@ -783,24 +780,17 @@ const record_access_forms = async (): Promise<void> => {
 const REVIEW_SINGLE_CALLERS = pair_single_callers(PAIR_REVIEW_HELD);
 const REVIEW_PAIR_CALLERS = pair_held_pair_callers(PAIR_REVIEW_HELD);
 const REVIEW_CALLERS = [...REVIEW_SINGLE_CALLERS, ...REVIEW_PAIR_CALLERS];
-const PROPOSAL_AUTHORS: ReadonlyArray<PairActorSym> = ['A', 'O'];
 
 interface ReviewSeed {
 	readonly contribution_by_id: Map<string, PairContribution>;
 	readonly contribution_ids: Array<Uuid>;
-	/** Proposal label by proposal id. */
-	readonly proposal_label_by_id: Map<string, string>;
 	/** `R`'s id in this database. */
 	readonly root_id: Uuid;
 }
 
-const proposal_label = (c: PairContribution, author: PairActorSym): string =>
-	`${pair_contribution_label(c)} by ${author}`;
-
 /**
  * Seeds one root shape: `R` as the shape says, `X` a live root of `O`'s, a
- * contribution by `O` per contribution shape, and an open proposal on each
- * contribution under a root by each author; then reads them back.
+ * contribution by `O` per contribution shape; then reads them back.
  */
 const seed_review = async (db: Db, ids: SymIds, root: PairRoot): Promise<ReviewSeed> => {
 	await db.query(
@@ -825,30 +815,6 @@ const seed_review = async (db: Db, ids: SymIds, root: PairRoot): Promise<ReviewS
 			contributions.map((c) => (c.root === null ? null : ids[c.root]))
 		]
 	);
-	const proposals: Array<{ id: Uuid; cell_id: Uuid; root_id: Uuid; author: PairActorSym }> = [];
-	for (const [cell_id, c] of contribution_by_id) {
-		if (c.root === null) continue;
-		for (const author of PROPOSAL_AUTHORS) {
-			proposals.push({
-				id: crypto.randomUUID() as Uuid,
-				cell_id: cell_id as Uuid,
-				root_id: ids[c.root],
-				author
-			});
-		}
-	}
-	await db.query(
-		`INSERT INTO cell_proposal (id, cell_id, root_id, created_by, base_revision, ops, state)
-		 SELECT id, cell_id, root_id, created_by, 0, '[]'::jsonb, 'open'
-		 FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[]) AS t(id, cell_id, root_id, created_by)`,
-		[
-			proposals.map((p) => p.id),
-			proposals.map((p) => p.cell_id),
-			proposals.map((p) => p.root_id),
-			proposals.map((p) => ids[p.author])
-		]
-	);
-
 	// read every row back, and compare its label with the case's
 	const read = create_sym_reader(ids);
 	const roots = await db.query<{ created_by: Uuid | null; deleted_at: string | null }>(
@@ -896,30 +862,7 @@ const seed_review = async (db: Db, ids: SymIds, root: PairRoot): Promise<ReviewS
 			'a contribution read back as another case'
 		);
 	}
-	const proposal_rows = await db.query<{
-		id: Uuid;
-		cell_id: Uuid;
-		root_id: Uuid;
-		created_by: Uuid;
-		state: string;
-	}>(`SELECT id, cell_id, root_id, created_by, state FROM cell_proposal`);
-	assert.strictEqual(proposal_rows.length, proposals.length);
-	const proposal_label_by_id: Map<string, string> = new Map();
-	for (const p of proposal_rows) {
-		const c = contribution_by_id.get(p.cell_id);
-		const want = proposals.find((x) => x.id === p.id);
-		assert.ok(c && want, `a proposal no seed wrote: ${p.id}`);
-		assert.strictEqual(p.state, 'open', 'a proposal read back in another state');
-		assert.strictEqual(read(p.root_id), c.root, 'a proposal read back under another root');
-		const label = `${label_by_cell.get(p.cell_id)} by ${read(p.created_by)}`;
-		assert.strictEqual(
-			label,
-			proposal_label(c, want.author),
-			'a proposal read back as another case'
-		);
-		proposal_label_by_id.set(p.id, label);
-	}
-	return { contribution_by_id, contribution_ids, proposal_label_by_id, root_id: ids.R };
+	return { contribution_by_id, contribution_ids, root_id: ids.R };
 };
 
 /** `X`, the other root: a live root of `O`'s. */
@@ -1021,8 +964,6 @@ const bind_review_form = <T>(form: ReviewForm<T>): ReviewFormRun => {
 const set_more_label = (a: ReadonlySet<string>, other: ReadonlySet<string>): string =>
 	`${pair_set_label(new Set([...a].filter((x) => !other.has(x))))} more`;
 
-const root_of = (at: ModelRootSym, root: PairRoot): PairRoot => (at === 'R' ? root : X_ROOT);
-
 const REVIEW_FORMS: ReadonlyArray<ReviewFormRun> = [
 	bind_review_form<PairReviewer>({
 		name: 'root_reviewer_sql',
@@ -1119,34 +1060,6 @@ const REVIEW_FORMS: ReadonlyArray<ReviewFormRun> = [
 						model_access_includes(model_access(caller, model_contribution_cell(c), []), 'view') ||
 						model_stewards(caller, c, { R: root, X: X_ROOT })
 				).map(pair_contribution_label)
-			),
-		compare: pair_compare_sets,
-		label: set_more_label
-	}),
-	bind_review_form<ReadonlySet<string>>({
-		name: 'query_cell_proposal_list',
-		run: async (db, viewer, seed) => {
-			const rows = await query_cell_proposal_list(
-				{ db },
-				{ state: 'open', viewer, moderator_roles: MODERATOR_ROLES, limit: UNBOUNDED }
-			);
-			return new Set(
-				rows.map((r) => {
-					const label = seed.proposal_label_by_id.get(r.id);
-					assert.ok(label, `a listed proposal no seed wrote: ${r.id}`);
-					return label;
-				})
-			);
-		},
-		model: (caller, root) =>
-			new Set(
-				PAIR_CONTRIBUTIONS.flatMap((c) => {
-					const at = c.root;
-					if (at === null) return [];
-					return PROPOSAL_AUTHORS.filter((author) =>
-						model_lists_proposal(caller, author, root_of(at, root), at)
-					).map((author) => proposal_label(c, author));
-				})
 			),
 		compare: pair_compare_sets,
 		label: set_more_label
@@ -1266,9 +1179,5 @@ describe('the SQL cell forms against the model', () => {
 
 	test('query_cell_list, the steward arm', () => {
 		form_named(REVIEW_FORMS, 'query_cell_list steward').check();
-	});
-
-	test('query_cell_proposal_list', () => {
-		form_named(REVIEW_FORMS, 'query_cell_proposal_list').check();
 	});
 });

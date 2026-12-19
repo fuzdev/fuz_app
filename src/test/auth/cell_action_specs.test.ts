@@ -200,8 +200,6 @@ describe('cell inputs', () => {
 		cell_delete: { cell_id: ID },
 		cell_list: { limit: 1, offset: 0 },
 		cell_clone: { source_id: ID },
-		cell_review: { cell_id: ID, verdict: 'admit', expected_revision: 0, reason: 'ok' },
-		cell_policy_set: { cell_id: ID, policy: null },
 		cell_grant_create: { cell_id: ID, level: 'viewer', principal: { kind: 'actor', actor_id: ID } },
 		cell_grant_revoke: { grant_id: ID },
 		cell_grant_list: { cell_id: ID },
@@ -212,11 +210,7 @@ describe('cell inputs', () => {
 		cell_item_move: { parent_id: ID, position: 'a0', new_position: 'a1' },
 		cell_item_delete: { parent_id: ID, position: 'a0' },
 		cell_item_list: { parent_id: ID },
-		cell_audit_list: { cell_id: ID, seq_before: 1, limit: 1 },
-		cell_proposal_list: { cell_id: ID, state: 'open', limit: 1, offset: 0 },
-		cell_proposal_withdraw: { proposal_id: ID },
-		cell_proposal_review: { proposal_id: ID, verdict: 'reject', expected_revision: 0 },
-		cell_review_list: { cell_id: ID, limit: 1, offset: 0 }
+		cell_audit_list: { cell_id: ID, seq_before: 1, limit: 1 }
 	};
 
 	for (const spec of all_cell_action_specs) {

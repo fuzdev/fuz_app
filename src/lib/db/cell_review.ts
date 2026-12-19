@@ -1,14 +1,9 @@
 /**
- * The `cell.review_state` read rules, in SQL, and the review lifecycle's
- * decisions.
+ * The `cell.review_state` read rules, in SQL.
  *
  * `review_state` is `null` or one of the three markers below (the
- * `cell_review_state_known` CHECK): the contribution authorizer's verdict and
- * `cell_review` write nothing else, and `CellJson` refuses any other on the
- * wire. Each rule names the markers it admits. The marker is a cached
- * outcome: `cell_review` records a `cell_review_decision` row and
- * writes what `cell_review_outcome` (or the authorizer's
- * `review_outcome`) computes from the cell's decisions.
+ * `cell_review_state_known` CHECK), and `CellJson` refuses any other on the
+ * wire. No verb writes it; each rule names the markers it admits.
  *
  * **Audience admission** — `cell_review_admits_audience` and
  * `cell_review_admits_audience_sql`: unreviewed (`null`) or `'admitted'`.
@@ -88,48 +83,3 @@ export const cell_review_admits_editor_sql = (alias: string): string =>
  */
 export const cell_review_is_stewardable_sql = (alias: string): string =>
 	`${alias}.review_state IN ('${CELL_REVIEW_PENDING}', '${CELL_REVIEW_REJECTED}')`;
-
-/** A reviewer's verdict — the `cell_review_decision.verdict` values. */
-export type CellReviewVerdictValue = 'admit' | 'reject';
-
-/** A review outcome — a cell's marker, or what a proposal's decisions add up to. */
-export type CellReviewOutcomeValue =
-	typeof CELL_REVIEW_PENDING | typeof CELL_REVIEW_ADMITTED | typeof CELL_REVIEW_REJECTED;
-
-/**
- * Whether `cell_review` may decide a contribution marked `current` with
- * `verdict`: any verdict on a `'pending'` one, and a `'reject'` on an
- * `'admitted'` one (the reviewer's takedown). A rejected or unreviewed cell
- * is never decided, and nothing admitted is admitted again.
- *
- * @param current - the contribution's `review_state`
- * @param verdict - the verdict asked for
- * @returns whether the decision is allowed
- */
-export const cell_review_is_decidable = (
-	current: string | null,
-	verdict: CellReviewVerdictValue
-): boolean =>
-	current === CELL_REVIEW_PENDING || (verdict === 'reject' && current === CELL_REVIEW_ADMITTED);
-
-/**
- * The spine's default review outcome over a target's decisions, oldest
- * first: the latest verdict decides — `'admit'` → `'admitted'`, `'reject'` →
- * `'rejected'` — and no decision is `'pending'`. The target is a cell's own
- * create review (its marker) or a proposal (`'admitted'` applies it,
- * `'rejected'` rejects it, `'pending'` leaves it open).
- *
- * The seam a multi-step policy replaces: a mounted
- * `CellContributionAuthorize.review_outcome` answers instead (two admits
- * needed, say). Twin of the Rust `cell_review_outcome`.
- *
- * @param decisions - the target's decisions, oldest first
- * @returns the outcome
- */
-export const cell_review_outcome = (
-	decisions: ReadonlyArray<{ readonly verdict: string }>
-): CellReviewOutcomeValue => {
-	const latest = decisions.at(-1);
-	if (latest === undefined) return CELL_REVIEW_PENDING;
-	return latest.verdict === 'admit' ? CELL_REVIEW_ADMITTED : CELL_REVIEW_REJECTED;
-};

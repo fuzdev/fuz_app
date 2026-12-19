@@ -122,11 +122,6 @@ export interface IdSeededWorld {
 	readonly owner: IdSeededPrincipal;
 	/** Free-form handles the params builder reads (row ids, tokens). */
 	readonly rows: Readonly<Record<string, string>>;
-	/**
-	 * The world's other principals by name, for an `IdLevelRaise` whose row
-	 * the owner can't share (a contribution its author owns).
-	 */
-	readonly accounts?: Readonly<Record<string, IdSeededPrincipal>>;
 }
 
 /** What a world seeder gets beside the fixture. */
@@ -1214,7 +1209,7 @@ const offer_grantor_world: IdWorldSeeder = async (fixture, context) => {
 	return { owner, rows: { offer_id: offer.id } };
 };
 
-/** The child kind the cell world's root admits under a gated create authorizer. */
+/** The child kind the cell world seeds. */
 const SEEDED_CHILD_KIND = 'seeded';
 
 /**
@@ -1222,18 +1217,13 @@ const SEEDED_CHILD_KIND = 'seeded';
  * an item of the root and its `link` field, and a viewer grant on the root to
  * the keeper's actor. On a backend serving facts (`fact_serving`) the child's
  * `data` names a fact the owner holds, put through `_testing_put_fact`, so
- * `rows.fact_ref` is a ref `cell_list` filters by. On a backend mounting the
- * test create authorizer
- * (`cell_gated_create`) the root's policy admits the child's kind, which that
- * authorizer requires of every contribution; elsewhere the root has none.
+ * `rows.fact_ref` is a ref `cell_list` filters by. The root has no kind, so
+ * the test create authorizer (`cell_gated_create`) leaves the child open.
  */
 const cell_world: IdWorldSeeder = async (fixture, context) => {
 	const owner = await fixture.create_account();
 	const { cell: root } = await id_seed_call(fixture, context, owner, 'cell_create', {
-		data: { seeded: 'root' },
-		...(context.capabilities.cell_gated_create && {
-			policy: { [SEEDED_CHILD_KIND]: {} }
-		})
+		data: { seeded: 'root' }
 	});
 	const fact_ref = context.capabilities.fact_serving
 		? await cross_put_fact(fixture, context.rpc_path, {
@@ -1296,61 +1286,11 @@ const actor_search_world: IdWorldSeeder = async (fixture, context) => {
 	return { owner, rows: { scope_id, member_actor_id: member.actor.id } };
 };
 
-/**
- * A fresh root owner and a fresh author: the owner's root (a parentless
- * non-`space` kind) carries a policy gating the author's contribution kind
- * on review; the author's contribution is admitted by the owner, then edited
- * by the author — staged, the edit needing review — so `rows.proposal_id` is
- * the author's open proposal on it, `rows.cell_id` the contribution and
- * `rows.root_id` the root, and `accounts.author` the author, who alone
- * grants on the contribution. `as_author` makes the author the world's owner
- * (the caller), for `cell_proposal_withdraw`; else the root owner, the
- * proposal's reviewer. Needs a backend mounting the test contribution
- * authorizer (`cell_gated_create`): with none no write is ever staged.
- */
-const create_proposal_world =
-	(as_author: boolean): IdWorldSeeder =>
-	async (fixture, context) => {
-		const root_owner = await fixture.create_account();
-		const author = await fixture.create_account();
-		const { cell: root } = await id_seed_call(fixture, context, root_owner, 'cell_create', {
-			kind: 'seeded_root',
-			data: { seeded: 'proposal root' },
-			// public, so the author can contribute under it
-			visibility: 'public',
-			policy: { [SEEDED_CHILD_KIND]: { review_required: true } }
-		});
-		const { cell } = await id_seed_call(fixture, context, author, 'cell_create', {
-			data: { seeded: 'contribution' },
-			kind: SEEDED_CHILD_KIND,
-			parent_id: root.id
-		});
-		await id_seed_call(fixture, context, root_owner, 'cell_review', {
-			cell_id: cell.id,
-			verdict: 'admit',
-			expected_revision: 0
-		});
-		const { proposal } = await id_seed_call(fixture, context, author, 'cell_update', {
-			cell_id: cell.id,
-			data: { seeded: 'proposed' }
-		});
-		return {
-			owner: as_author ? author : root_owner,
-			rows: { proposal_id: proposal.id, cell_id: cell.id, root_id: root.id },
-			accounts: { author }
-		};
-	};
-
-const PROPOSAL_LIST_DEVIATION =
-	"the list is the caller's own proposals and those under roots it reviews: a viewer of the cell or root who is neither lists none, as for a nil id";
-
 const CELL_LIST_REF_UNSEEDED =
 	'a fact ref needs a fact the owner holds, put through _testing_put_fact, so only a backend serving facts (fact_serving) seeds one';
 
 /** Options for `cell_grant_level`. */
 export interface CellGrantLevelOptions {
-	/** The `accounts` key of the principal who grants; default the world's owner. */
-	readonly by?: string;
 	/**
 	 * `rows` keys of the cells the call reads beside the field's own, granted
 	 * `viewer` at every level: a relation's far end, which a relation read
@@ -1363,17 +1303,16 @@ export interface CellGrantLevelOptions {
  * The `IdLevelRaise` of a field naming a cell: a `cell_grant_create` on the
  * cell at `rows[row]`, `viewer` for `view` and `editor` for `edit` (an upsert,
  * so a second call raises the first grant), to the caller's actor, made by the
- * world's owner or `options.by`.
+ * world's owner.
  *
  * @param row - the `rows` key of the cell the field names (or, for a filter, the cell it finds)
- * @param options - who grants, and the cells read beside it
+ * @param options - the cells read beside it
  */
 export const cell_grant_level =
 	(row: string, options: CellGrantLevelOptions = {}): IdLevelRaise =>
 	async (fixture, context, world, caller, level) => {
-		const { by, also_view = [] } = options;
-		const granter = by === undefined ? world.owner : world.accounts?.[by];
-		assert.ok(granter, `id seeding: the world has no account ${by} to grant on ${row}`);
+		const { also_view = [] } = options;
+		const granter = world.owner;
 		const grant = async (key: string, cell_level: 'viewer' | 'editor'): Promise<void> => {
 			const cell_id = world.rows[key];
 			assert.ok(cell_id !== undefined, `id seeding: the world has no row ${key} to grant on`);
@@ -1395,8 +1334,6 @@ const CHILD = cell_grant_level('child_id');
 const ROOT_AND_LINK = cell_grant_level('root_id', { also_view: ['child_id'] });
 /** The child, the root viewable too: the far end of an edge into the child. */
 const CHILD_AND_LINK = cell_grant_level('child_id', { also_view: ['root_id'] });
-/** The proposal world's contribution, which only its author grants on. */
-const CONTRIBUTION = cell_grant_level('cell_id', { by: 'author' });
 
 /** A seeder over `cell_world`, each leveled field's raise in `levels`. */
 const cell = (
@@ -1411,8 +1348,7 @@ const cell = (
  * and `actor_search`, each over a world of fresh accounts built through the
  * standard verbs. A backend replaces one only with `replaces_inherited`.
  *
- * Every cell field is leveled through `cell_grant_level`: B's owner (or, on a
- * contribution, its author) grants A's owner on the cell the field names, or
+ * Every cell field is leveled through `cell_grant_level`: B's owner grants A's owner on the cell the field names, or
  * for a filter the cell it finds, plus a `viewer` grant on what a relation
  * read off it needs to see.
  *
@@ -1474,40 +1410,6 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 		levels: { 'ids[]': CHILD, created_by: ROOT, root_id: CHILD, ref: CHILD }
 	},
 	cell_clone: cell((r) => ({ source_id: r.root_id }), { source_id: ROOT }),
-	cell_review: cell((r) => ({ cell_id: r.child_id, verdict: 'reject', expected_revision: 0 }), {
-		cell_id: CHILD
-	}),
-	cell_review_list: cell((r) => ({ cell_id: r.child_id }), { cell_id: CHILD }),
-	// one filter per arm, as `cell_list`: a foreign id beside the owner's other
-	// filter would answer empty whatever the mask did
-	cell_proposal_list: {
-		world: create_proposal_world(false),
-		params: (w) => [{ cell_id: w.rows.cell_id }, { root_id: w.rows.root_id }],
-		// the root is public, so the stranger below already views it: only the
-		// side at the level bites on `root_id`
-		levels: { cell_id: CONTRIBUTION, root_id: cell_grant_level('root_id') },
-		level_deviations: {
-			cell_id: { side: 'at', reason: PROPOSAL_LIST_DEVIATION },
-			root_id: { side: 'at', reason: PROPOSAL_LIST_DEVIATION }
-		}
-	},
-	cell_proposal_review: {
-		world: create_proposal_world(false),
-		params: (w) => ({ proposal_id: w.rows.proposal_id, verdict: 'reject', expected_revision: 0 }),
-		levels: { proposal_id: CONTRIBUTION },
-		level_deviations: {
-			proposal_id: {
-				side: 'at',
-				reason:
-					"a proposal is seen by its author and its root's reviewers alone: a viewer of its cell who is neither gets the 404 mask, as for a nil id"
-			}
-		}
-	},
-	cell_proposal_withdraw: {
-		world: create_proposal_world(true),
-		params: (w) => ({ proposal_id: w.rows.proposal_id })
-	},
-	cell_policy_set: cell((r) => ({ cell_id: r.root_id, policy: null }), { cell_id: ROOT }),
 	cell_grant_create: cell(
 		(r) => ({
 			cell_id: r.root_id,

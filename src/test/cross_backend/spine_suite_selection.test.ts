@@ -25,7 +25,7 @@ describe('read_spine_suite_selection', () => {
 				`unexpected ${name} in the cell selection`
 			);
 		}
-		assert.ok(selected.has('cell_review'), "the steward and review-gate cases are cell_review's");
+		assert.ok(selected.has('cell_rules'), 'the verb-level cell rules are a cell suite');
 		assert.ok(selection.id_seeding);
 	});
 

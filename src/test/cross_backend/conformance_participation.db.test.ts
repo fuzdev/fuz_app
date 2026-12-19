@@ -77,7 +77,7 @@ const drained_setup_test = default_in_process_setup({
 			actions: [
 				...endpoint.actions,
 				...create_cell_actions(
-					{ ...ctx.deps, authorize_contribution: undefined },
+					{ ...ctx.deps, authorize_create: undefined },
 					{ roles: spine_roles }
 				),
 				create_testing_drain_effects_action(ctx.deps)

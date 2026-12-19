@@ -160,8 +160,7 @@ export interface BackendCapabilities {
 	 * `describe_fact_serving_cross_tests`' per-reference read model (cell-scoped
 	 * admit via a viewable cell, cross-owner-dedup-no-leak, 404-mask),
 	 * `describe_cell_ref_admission_cross_tests` (its grant, item, and clone
-	 * cases with `cell_relations`), and the fact cases of the
-	 * review suite. Like cells, the serve route stays off the standard
+	 * cases with `cell_relations`). Like cells, the serve route stays off the standard
 	 * declared surface. The admin bare-hash route is its own flag,
 	 * `fact_serving_admin_hash`. The suite's missing-disk-file case assumes the
 	 * backend serves external facts from disk: one with X-Accel delivery on
@@ -252,9 +251,10 @@ export interface BackendCapabilities {
 	 */
 	readonly ws_account_actions: boolean;
 	/**
-	 * A test `CellContributionAuthorize` policy is live-mounted on the backend's cell
-	 * layer — creating a `kind: 'gated'` cell requires the `participant` role
-	 * or admin; every other kind (and a typeless cell) is open. Gates
+	 * A test `CellCreateAuthorize` policy is live-mounted on the backend's cell
+	 * layer — a `space` root is admin-only, and under a `space` or a `post`
+	 * only the listed kinds are allowed, to the `participant` role or admin;
+	 * every other create is open. Gates
 	 * `describe_cell_gated_create_cross_tests`, the TS↔Rust cell-creation-
 	 * authorizer parity proof. The authorizer adds no method / column / wire
 	 * shape, so schema-snapshot + action-manifest parity are **blind** to an
@@ -263,8 +263,6 @@ export interface BackendCapabilities {
 	 * test policy (the TS spine `full_spine_mount` + the Rust
 	 * `testing_spine_stub`); consumers and the in-process default app don't
 	 * mount it. A `ReferencePolicyCapability`: a consumer never declares it.
-	 * It also gates the proposal-list, steward and far-end cases of
-	 * `describe_cell_rules_cross_tests`.
 	 * The same binaries mount the steward-revoke test policy
 	 * (`test_cell_grant_steward_revoke_authorize`) beside it, so the flag also
 	 * gates `describe_cell_grant_steward_cross_tests` (with `cell_relations`).
@@ -447,7 +445,7 @@ export type MountFlag = keyof Pick<
 /**
  * The reference policies: capability flags naming a test policy only
  * fuz_app's reference spines mount — `cell_gated_create` (the test cell
- * contribution authorizer), `rooms` (the test room authorizer), and
+ * create authorizer), `rooms` (the test room authorizer), and
  * `presence` (the test presence authorizer). Each is a test authorizer the
  * reference suites drive, which no request can tell from a consumer's own
  * authorizer over the same verbs, so no consumer declares one: see the module
@@ -477,7 +475,7 @@ export const is_reference_policy_capability = (flag: string): flag is ReferenceP
 export const REFERENCE_POLICY_SKIP_REASONS: Readonly<Record<ReferencePolicyCapability, string>> =
 	Object.freeze({
 		cell_gated_create:
-			"drives the test cell contribution authorizer, which only fuz_app's reference spines mount",
+			"drives the test cell create authorizer, which only fuz_app's reference spines mount",
 		rooms: "drives the test room authorizer, which only fuz_app's reference spines mount",
 		presence: "drives the test presence authorizer, which only fuz_app's reference spines mount"
 	});
@@ -621,7 +619,7 @@ export const in_process_capabilities: BackendCapabilities = Object.freeze({
 	ws_handshake_pipelining: false,
 	// Cross-process-only: the case reads a real socket's frames in wire order.
 	ws_account_actions: false,
-	// Cross-process-only: the test `CellContributionAuthorize` policy is mounted on the
+	// Cross-process-only: the test `CellCreateAuthorize` policy is mounted on the
 	// spine binaries' full mount + the Rust stub, not the in-process default app.
 	cell_gated_create: false,
 	// Cross-process-only: the gated endpoint is a spine-binary mount, and the

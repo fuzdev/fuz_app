@@ -4,8 +4,7 @@
  * The generic `request_response` actions bound to the specs in
  * `auth/cell_action_specs.ts`:
  *
- * - Mutations: `cell_create`, `cell_update`, `cell_delete`, `cell_clone`,
- *   `cell_review`, `cell_policy_set`.
+ * - Mutations: `cell_create`, `cell_update`, `cell_delete`, `cell_clone`.
  * - Reads: `cell_get`, `cell_list`.
  *
  * Authorization model:
@@ -25,32 +24,9 @@
  *   edits a cell but can't delete it. A delete can't be undone, ends every
  *   grant's access and the owner's, and on a scope's cell tears the scope
  *   down.
- * - `cell_policy_set` is the one writer of a root's contribution `policy` past
- *   its create — manage-tier, root-only, and validated by the mounted
- *   `authorize_contribution` (the authorizer that interprets the policy is what
- *   accepts one; none mounted refuses every non-null policy). `cell_update`
- *   never touches it.
- * - `cell_review` records a reviewer's verdict on a contribution's create
- *   review — a pending one admitted or rejected, an admitted one taken down —
- *   for the `expected_revision` reviewed (a content write landing first
- *   refuses it 409 `cell_review_stale`), and writes the outcome the cell's
- *   decisions add up to. Its authority is `cell_review_authority`: a reviewer
- *   of the governing root (its manager, or a moderator of it) reaches any
- *   contribution under it, and a moderator is refused one their own account
- *   authored (403 `cell_review_own_contribution`). That authority is judged
- *   again under the root's scope lock and the caller's account row before
- *   the review takes any row (`reconfirm_review_authority`): a teardown of
- *   the root or a removal of the caller in flight refuses it 403
- *   `role_revoked`. It never touches `visibility`.
- *
- * - **Content writes and review.** `cell_update` carrying `data` or `path`
- *   moves the cell's `revision`, as the field and item verbs do for the cell
- *   they write through. On an `'admitted'` contribution whose write needs
- *   review (`cell_edit_needs_review`) nothing is written to the cell: the
- *   write is staged in the caller's open proposal
- *   (`auth/cell_proposal_staging.ts`), the output carries it, and the audit
- *   row records its `proposal_id`. A `visibility` change in the same patch
- *   applies at once — it is the owner's control, not reviewed content.
+ * - **Content writes.** `cell_update` carrying `data` or `path` moves the
+ *   cell's `revision`, as the field and item verbs do for the cell they
+ *   write through, each under the cell's row lock (`lock_editable_cell`).
  * - `cell_list` is `optional` auth at the spec level. The SQL-side
  *   visibility predicate in `query_cell_list` admits null auth to
  *   public-only rows and authed callers to owned + public + grant-admitted
@@ -83,8 +59,7 @@ import {
 	type ActionContext,
 	type RpcAction
 } from '../actions/action_types.ts';
-import { jsonrpc_errors, dev_only } from '../http/jsonrpc_errors.ts';
-import { is_schema_validation_error, to_wire_issues } from '../schema_issues.ts';
+import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import { is_pg_unique_violation } from '../db/pg_error.ts';
 import { has_scoped_role, type RequestActorContext } from './request_context.ts';
 import { ROLE_ADMIN, ROLE_GRANT_SCOPE_DESTROYED_REASON, type RoleRegistry } from './role_schema.ts';
@@ -106,8 +81,6 @@ import {
 	cell_delete_action_spec,
 	cell_list_action_spec,
 	cell_clone_action_spec,
-	cell_review_action_spec,
-	cell_policy_set_action_spec,
 	ERROR_CELL_PATH_ADMIN_ONLY,
 	ERROR_CELL_PATH_TAKEN,
 	ERROR_CELL_VISIBILITY_MANAGE_ONLY,
@@ -115,23 +88,11 @@ import {
 	ERROR_CELL_KIND_EMPTY,
 	ERROR_CELL_CLONE_TOO_LARGE,
 	ERROR_CELL_CREATE_FORBIDDEN,
-	ERROR_CELL_REVIEW_FORBIDDEN,
-	ERROR_CELL_REVIEW_OWN_CONTRIBUTION,
-	ERROR_CELL_NOT_A_CONTRIBUTION,
-	ERROR_CELL_NOT_PENDING,
-	ERROR_CELL_REVIEW_STALE,
-	ERROR_CELL_POLICY_ROOT_ONLY,
-	ERROR_CELL_POLICY_UNSUPPORTED,
 	ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH,
 	ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH,
 	CELL_LIST_LIMIT_DEFAULT,
 	CELL_CLONE_DATA_BYTES_MAX,
 	CELL_RELATIONS_BUNDLE_LIMIT,
-	type CellReviewInput,
-	type CellReviewOutput,
-	type CellPolicy,
-	type CellPolicySetInput,
-	type CellPolicySetOutput,
 	type CellCreateInput,
 	type CellCreateOutput,
 	type CellGetInput,
@@ -156,23 +117,11 @@ import {
 	query_cell_get_by_path,
 	query_cell_update,
 	query_cell_delete,
-	query_cell_set_review_state,
-	query_cell_set_policy,
 	query_cell_list,
 	query_cell_data_bytes,
 	query_cell_load_many_within,
-	query_cell_lock_for_write,
 	type CellRow
 } from '../db/cell_queries.ts';
-import {
-	CELL_REVIEW_ADMITTED,
-	CELL_REVIEW_PENDING,
-	cell_review_is_decidable
-} from '../db/cell_review.ts';
-import {
-	query_cell_review_decision_create,
-	query_cell_review_decisions_ending_with
-} from '../db/cell_review_decision_queries.ts';
 import { query_cell_grants_for_caller_in_cells } from '../db/cell_grant_queries.ts';
 import {
 	query_cell_field_list_for_source,
@@ -187,12 +136,11 @@ import {
 	cell_viewer_from_auth,
 	type CellAccess
 } from '../db/cell_access_sql.ts';
-import { cell_review_authority, reconfirm_review_authority } from './cell_steward.ts';
-import { query_actor_on_account } from './account_queries.ts';
 import {
 	cell_not_found_error,
 	emit_cell_audit,
 	reject_kind_in_data,
+	lock_editable_cell,
 	require_editable_cell,
 	require_manageable_cell,
 	require_viewable_cell,
@@ -204,23 +152,9 @@ import { to_grant_json } from './cell_grant_actions.ts';
 import { to_field_json } from './cell_field_actions.ts';
 import { to_item_json } from './cell_item_actions.ts';
 import type { GrantJson } from './cell_grant_action_specs.ts';
-import type {
-	CellAuditMetadata,
-	CellCloneAuditMetadata,
-	CellReviewAuditMetadata,
-	CellPolicySetAuditMetadata
-} from './cell_audit_metadata.ts';
+import type { CellAuditMetadata, CellCloneAuditMetadata } from './cell_audit_metadata.ts';
 import type { CellData } from './cell_data_schema.ts';
-import {
-	cell_edit_needs_review,
-	resolve_cell_review_outcome,
-	type CellContributionAuthorize
-} from './cell_contribution_authorize.ts';
-import {
-	lock_editable_cell,
-	stage_cell_proposal_op,
-	to_cell_proposal_json
-} from './cell_proposal_staging.ts';
+import type { CellCreateAuthorize } from './cell_create_authorize.ts';
 
 /**
  * Dependencies for `create_cell_actions`.
@@ -239,17 +173,14 @@ import {
  * (`jsonrpc_errors.invalid_params` with a reason) to choose the reason. When
  * omitted, payloads pass through as-is.
  *
- * `authorize_contribution` is the contribution-gate hook (see
- * `CellContributionAuthorize`), asked on every create, on every content
- * write to an admitted contribution (whether it is staged for review), and,
- * through its `review_outcome`, after every review decision. Required,
- * `undefined` when none is mounted — then create is open, every edit is
- * direct, the latest verdict decides, and every non-null root policy write
- * is refused — so a mount that forgets it is a type error, not an open gate.
+ * `authorize_create` is the create-gate hook (see `CellCreateAuthorize`),
+ * asked on every create and every cell a clone writes. Required, `undefined`
+ * when none is mounted — then create is open — so a mount that forgets it is
+ * a type error, not an open gate.
  */
 export type CellActionDeps = ActionFactoryDeps & {
 	validate_data?: CellDataValidator;
-	authorize_contribution: CellContributionAuthorize | undefined;
+	authorize_create: CellCreateAuthorize | undefined;
 };
 
 /**
@@ -261,36 +192,6 @@ export type CellActionDeps = ActionFactoryDeps & {
 const path_taken_error = (): ReturnType<typeof jsonrpc_errors.conflict> =>
 	jsonrpc_errors.conflict('cell.path is already taken', { reason: ERROR_CELL_PATH_TAKEN });
 
-/** The refusal of a policy write nothing can interpret. */
-const cell_policy_unsupported_error = (): ReturnType<typeof jsonrpc_errors.invalid_params> =>
-	jsonrpc_errors.invalid_params('cell.policy needs a create authorizer that accepts it', {
-		reason: ERROR_CELL_POLICY_UNSUPPORTED
-	});
-
-/** The refusal of a policy write on a cell with a parent. */
-const cell_policy_root_only_error = (): ReturnType<typeof jsonrpc_errors.invalid_params> =>
-	jsonrpc_errors.invalid_params('cell.policy is set only on a root (a cell without a parent)', {
-		reason: ERROR_CELL_POLICY_ROOT_ONLY
-	});
-
-/** The `cell_review` refusal of a transition the contribution's state doesn't allow. */
-const cell_not_pending_error = (): ReturnType<typeof jsonrpc_errors.invalid_params> =>
-	jsonrpc_errors.invalid_params('cell is not pending review', {
-		reason: ERROR_CELL_NOT_PENDING
-	});
-
-/** The `cell_review` refusal of a decision made on a revision the cell has moved past. */
-const cell_review_stale_error = (): ReturnType<typeof jsonrpc_errors.conflict> =>
-	jsonrpc_errors.conflict('cell has changed since the revision reviewed', {
-		reason: ERROR_CELL_REVIEW_STALE
-	});
-
-/** The `cell_review` refusal of a moderator deciding their own account's contribution. */
-const cell_review_own_contribution_error = (): ReturnType<typeof jsonrpc_errors.forbidden> =>
-	jsonrpc_errors.forbidden('a moderator does not decide their own contribution', {
-		reason: ERROR_CELL_REVIEW_OWN_CONTRIBUTION
-	});
-
 export const to_cell_json = (row: CellRow): CellJson => ({
 	id: row.id,
 	path: row.path as CellPath | null,
@@ -300,7 +201,6 @@ export const to_cell_json = (row: CellRow): CellJson => ({
 	refs: row.refs,
 	parent_id: row.parent_id,
 	root_id: row.root_id,
-	// written only by the contribution verdict or `cell_review`
 	review_state: row.review_state as CellReviewState | null,
 	revision: row.revision,
 	policy: row.policy,
@@ -313,17 +213,15 @@ export const to_cell_json = (row: CellRow): CellJson => ({
 });
 
 /**
- * The `{cell_id, kind?, path?, proposal_id?}` envelope of the `cell_create` /
+ * The `{cell_id, kind?, path?}` envelope of the `cell_create` /
  * `cell_update` / `cell_delete` audit rows, `kind` and `path` omitted when
- * null and `proposal_id` present only on a `cell_update` staged for review.
- * Relation-graph mutations are tracked independently via per-row
+ * null. Relation-graph mutations are tracked independently via per-row
  * `cell_item_*` / `cell_field_*` events.
  */
-const cell_mutation_metadata = (row: CellRow, proposal_id?: Uuid): CellAuditMetadata => ({
+const cell_mutation_metadata = (row: CellRow): CellAuditMetadata => ({
 	cell_id: row.id,
 	...(row.kind !== null ? { kind: row.kind } : {}),
-	...(row.path !== null ? { path: row.path } : {}),
-	...(proposal_id !== undefined ? { proposal_id } : {})
+	...(row.path !== null ? { path: row.path } : {})
 });
 
 /**
@@ -332,24 +230,21 @@ const cell_mutation_metadata = (row: CellRow, proposal_id?: Uuid): CellAuditMeta
  * steward arm — a reviewer of the governing root reading a pending or
  * rejected contribution.
  *
- * The read a reviewer reads through: `cell_get`, `cell_review`'s mask for a
- * caller without review authority, and what the review verbs' outputs show.
- * It is **not** for `cell_clone`'s source, a contribution's parent, the
- * relation endpoint gates, or the grant paths — those keep the view rule alone
- * (`auth/cell_steward.ts` says why), so a later sweep must not route them here.
+ * The read a reviewer reads through: `cell_get`. It is **not** for
+ * `cell_clone`'s source, a contribution's parent, the relation endpoint gates, or the grant paths — those keep the view rule alone
+ * (`cell_steward_sql` says why), so a later sweep must not route them here.
  */
 const cell_read_admits = (read: { access: CellAccess; steward: boolean }): boolean =>
 	read.access !== 'none' || read.steward;
 
 /**
- * Options for `create_cell_actions`, and for `create_cell_proposal_actions`
- * and `create_cell_audit_actions`, which read the same registry.
+ * Options for `create_cell_actions`.
  *
  * `roles` is the mounting's role registry — the one its auth surface is built
  * over. `cell_delete` reads its scope kinds (`cell_kind_is_scope`): deleting a
  * cell of a kind a registered scope kind's scopes are
  * (`create_cell_scope_kind`) tears that scope down. `cell_get` and
- * `cell_review` read its `moderator_roles` (`root_reviewer_sql`). Twin of the Rust
+ * `cell_list` read its `moderator_roles` (`root_reviewer_sql`). Twin of the Rust
  * `CellSpecSetOptions.roles`.
  */
 export interface CellActionsOptions {
@@ -360,42 +255,19 @@ export interface CellActionsOptions {
  * Create the generic cell RPC actions.
  *
  * @param deps - `CellActionDeps`
- * @param options - the role registry: `cell_delete`'s scope kinds, the review
- *   verbs' moderator roles
- * @returns the cell CRUD, clone, review and policy actions
+ * @param options - the role registry: `cell_delete`'s scope kinds, the
+ *   reads' moderator roles
+ * @returns the cell CRUD and clone actions
  */
 export const create_cell_actions = (
 	deps: CellActionDeps,
 	options: CellActionsOptions
 ): Array<RpcAction> => {
-	const { validate_data, authorize_contribution } = deps;
+	const { validate_data, authorize_create } = deps;
 	const { roles } = options;
 
 	const validate_data_or_throw = (kind: string | null, data: CellData): void =>
 		validate_cell_data(validate_data, kind, data);
-
-	/**
-	 * Validate a non-null policy write through the mounted authorizer's
-	 * `validate_policy` — `ERROR_CELL_POLICY_UNSUPPORTED` when there is none
-	 * (no authorizer, or one without the member). A thrown
-	 * `SchemaError` becomes `invalid_params`, as `validate_data_or_throw` does.
-	 */
-	const validate_policy_write = (policy: CellPolicy): void => {
-		if (authorize_contribution?.validate_policy === undefined) {
-			throw cell_policy_unsupported_error();
-		}
-		try {
-			authorize_contribution.validate_policy(policy);
-		} catch (err) {
-			if (is_schema_validation_error(err)) {
-				throw jsonrpc_errors.invalid_params(
-					'cell.policy validation failed',
-					dev_only(() => ({ issues: to_wire_issues(err.issues) }))
-				);
-			}
-			throw err;
-		}
-	};
 
 	const create_handler = async (
 		input: CellCreateInput,
@@ -429,78 +301,41 @@ export const create_cell_actions = (
 		const kind = input.kind ?? null;
 		validate_data_or_throw(kind, input.data);
 		const parent_id = input.parent_id ?? null;
-		const policy = input.policy ?? null;
-		// A contribution policy is a root's alone, and the mounted authorizer —
-		// what interprets it — must accept it (none mounted refuses it). The
-		// authorizer does not gate it: a root's creator manages the root anyway.
-		if (policy !== null) {
-			if (parent_id !== null) throw cell_policy_root_only_error();
-			validate_policy_write(policy);
-		}
-		// Directory tree: resolve the governing `root_id` from the parent (and
-		// the root's `policy` for the authorizer). Runs whether or
-		// not an authorizer is mounted — `root_id` is written regardless, and an
-		// unviewable parent 404-masks the attempt (the same IDOR mask the read
-		// path uses; never reveals a hidden container). A root creation
-		// (`parent_id` null/absent) has `root_id = null`. The root is read
-		// **in-tx**, reusing the parent row when the parent *is* the root, else
-		// one read by `root_id` — so the authorizer stays pure + the read rides
-		// the handler's connection (no separate-handle deadlock on the
-		// single-connection in-memory drivers). A missing or soft-deleted root
-		// answers `cell_not_found` like a missing parent (soft delete doesn't
-		// cascade, so a live parent can sit under a tombstoned root): nothing is
-		// written pointing at the tombstone, and an authorizer never sees a root
-		// id it can't read.
+		// Directory tree: resolve the governing `root_id` from the parent. Runs
+		// whether or not an authorizer is mounted — `root_id` is written
+		// regardless, and an unviewable parent 404-masks the attempt (the same
+		// IDOR mask the read path uses; never reveals a hidden container). A root
+		// creation (`parent_id` null/absent) has `root_id = null`. When the parent
+		// is not the root, the root is read **in-tx** for its liveness: a missing
+		// or soft-deleted root answers `cell_not_found` like a missing parent
+		// (soft delete doesn't cascade, so a live parent can sit under a
+		// tombstoned root), so nothing is written pointing at the tombstone, and
+		// an authorizer never sees a root id it can't read.
 		let root_id: Uuid | null = null;
-		let root_policy: CellPolicy | null = null;
 		let parent_kind: string | null = null;
 		if (parent_id !== null) {
 			const { cell: parent } = await require_viewable_cell(ctx, auth, parent_id);
 			parent_kind = parent.kind;
 			root_id = parent.root_id ?? parent.id;
-			if (root_id === parent.id) {
-				root_policy = parent.policy;
-			} else {
+			if (root_id !== parent.id) {
 				const root = await query_cell_get(ctx, root_id);
 				if (!root) throw cell_not_found_error();
-				root_policy = root.policy;
 			}
 		}
-		// Parent-aware contribution authorizer (opt-in). Runs after shape
-		// validation and after the parent-resolve (a hidden parent already
-		// 404-masked). `{allow: false}` for a *viewable* parent / a root creation
-		// is a 403 `forbidden` (not the 404 mask); an `{allow: true}` verdict folds
-		// the review outcome. Without an authorizer, create is open:
-		// `review_state` stays null. The author's visibility holds either way — a
-		// pending marker alone hides the cell.
-		let review_state: string | null = null;
-		if (authorize_contribution) {
-			const verdict = await authorize_contribution.authorize(
+		// Parent-aware create authorizer (opt-in). Runs after shape validation
+		// and after the parent-resolve (a hidden parent already 404-masked).
+		// `{allow: false}` for a *viewable* parent / a root creation is a 403
+		// `forbidden` (not the 404 mask).
+		if (authorize_create) {
+			const verdict = await authorize_create.authorize(
 				auth,
-				{
-					op: 'create',
-					kind,
-					data: input.data,
-					parent_id,
-					parent_kind,
-					root_id,
-					root_policy
-				},
+				{ kind, data: input.data, parent_id, parent_kind, root_id },
 				ctx
 			);
 			if (!verdict.allow) {
 				throw jsonrpc_errors.forbidden('cell creation is not permitted here', {
 					reason: ERROR_CELL_CREATE_FORBIDDEN
 				});
-			}
-			// Review is a *contribution* concept — only stamp it for a create
-			// with a parent. A root / unparented create stays `review_state = null`
-			// at the author's visibility even under a mounted authorizer (there is
-			// no container to be reviewed under).
-			if (parent_id !== null) {
-				// Born pending (hidden past its author until `cell_review` admits
-				// it), or admitted at revision 0 and live at once.
-				review_state = verdict.review_required ? CELL_REVIEW_PENDING : CELL_REVIEW_ADMITTED;
 			}
 		}
 		// Possession-gated ref admission, the last gate before the write — every
@@ -520,8 +355,6 @@ export const create_cell_actions = (
 				path: input.path ?? null,
 				parent_id,
 				root_id,
-				review_state,
-				policy,
 				created_by: auth.actor.id
 			});
 		} catch (err) {
@@ -644,53 +477,12 @@ export const create_cell_actions = (
 				reason: ERROR_CELL_VISIBILITY_MANAGE_ONLY
 			});
 		}
-		// A `data` or `path` write is a content write: it moves the revision —
-		// unless the cell is an admitted contribution whose write needs review,
-		// which stages it in the caller's open proposal instead. A
-		// visibility-only patch is neither.
-		const content_write = input.data !== undefined || path_provided;
-		if (content_write) {
-			const plan = {
-				cell: locked.cell,
-				staged: await cell_edit_needs_review(
-					ctx,
-					authorize_contribution,
-					auth,
-					locked.cell,
-					input.data ?? locked.cell.data
-				)
-			};
-			if (input.data !== undefined) {
-				// Possession-gated ref admission against the locked row's refs: refs
-				// the cell carries stay, whoever introduced them, and a write that
-				// landed between the edit gate and the lock is the base. A write with
-				// no `data` writes no refs and reads no holders.
-				await require_new_refs_held(ctx, auth, plan.cell.refs, input.data as unknown as Json);
-			}
-			if (plan.staged && input.data !== undefined) {
-				// the owner's visibility control applies at once; the content waits
-				let live = plan.cell;
-				if (input.visibility !== undefined && input.visibility !== live.visibility) {
-					const flipped = await query_cell_update(ctx, input.cell_id, {
-						visibility: input.visibility,
-						updated_by: auth.actor.id
-					});
-					if (!flipped) throw cell_not_found_error();
-					live = flipped;
-				}
-				const proposal = await stage_cell_proposal_op(ctx, auth, live, {
-					op: 'cell_update',
-					input: { data: input.data }
-				});
-				await emit_cell_audit(
-					ctx,
-					deps.audit,
-					auth,
-					'cell_update',
-					cell_mutation_metadata(live, proposal.id)
-				);
-				return { cell: to_cell_json(live), proposal: to_cell_proposal_json(proposal) };
-			}
+		if (input.data !== undefined) {
+			// Possession-gated ref admission against the locked row's refs: refs
+			// the cell carries stay, whoever introduced them, and a write that
+			// landed between the edit gate and the lock is the base. A write with
+			// no `data` writes no refs and reads no holders.
+			await require_new_refs_held(ctx, auth, locked.cell.refs, input.data as unknown as Json);
 		}
 		let updated: CellRow | null;
 		try {
@@ -760,142 +552,6 @@ export const create_cell_actions = (
 		return { ok: true, deleted: true };
 	};
 
-	const review_handler = async (
-		input: CellReviewInput,
-		ctx: ActionActorContext
-	): Promise<CellReviewOutput> => {
-		const auth = ctx.auth;
-		const read = await query_cell_for_viewer_with_review(
-			ctx,
-			auth,
-			input.cell_id,
-			roles.moderator_roles
-		);
-		if (!read) throw cell_not_found_error();
-		const existing = read.cell;
-		// The one root-authority check of the review verbs: a reviewer of the
-		// governing root (its manager or a moderator) reaches any contribution
-		// under it, whatever its marker or visibility (a takedown of an admitted
-		// post narrowed to private). Anyone else is masked unless they can read
-		// the cell (view, or the steward arm), so a pending contribution doesn't
-		// leak existence.
-		const admitted = await cell_review_authority(ctx, auth, existing, roles);
-		if (admitted.reviewer === null && !cell_read_admits(read)) throw cell_not_found_error();
-		// Only a contribution (with a governing root) is reviewable.
-		if (existing.root_id === null) {
-			throw jsonrpc_errors.invalid_params(
-				'cell is not a contribution (no governing root to review under)',
-				{ reason: ERROR_CELL_NOT_A_CONTRIBUTION }
-			);
-		}
-		if (!admitted.root) throw cell_not_found_error();
-		// Authority is over the governing ROOT (admin / root owner / moderator),
-		// not the contribution — the author manages the contribution and could
-		// otherwise self-admit. A viewable-but-unauthorized caller (incl. the
-		// author) → 403.
-		if (admitted.reviewer === null) {
-			throw jsonrpc_errors.forbidden(
-				'cell_review requires review authority over the governing root',
-				{ reason: ERROR_CELL_REVIEW_FORBIDDEN }
-			);
-		}
-		// Judged again under the root's scope lock and the caller's account row,
-		// before any row of the review: a teardown of the root or a removal of
-		// the caller in flight is waited for and read (`reconfirm_review_authority`)
-		const { root, reviewer } = await reconfirm_review_authority(ctx, auth, existing.root_id, roles);
-		// a moderator decides no contribution their own account authored; before
-		// the row lock, so the lock order and the revision binding are untouched
-		if (
-			reviewer === 'moderator' &&
-			existing.created_by !== null &&
-			(await query_actor_on_account(ctx, existing.created_by, auth.account.id))
-		) {
-			throw cell_review_own_contribution_error();
-		}
-		// Classify under the row lock, so a content write or another decision
-		// either lands first (and is read here) or waits for this one.
-		const locked = await query_cell_lock_for_write(ctx, input.cell_id);
-		if (!locked) throw cell_not_found_error();
-		if (!cell_review_is_decidable(locked.review_state, input.verdict)) {
-			throw cell_not_pending_error();
-		}
-		if (locked.revision !== input.expected_revision) throw cell_review_stale_error();
-		const decision = await query_cell_review_decision_create(ctx, {
-			cell_id: locked.id,
-			proposal_id: null,
-			decided_by: auth.actor.id,
-			verdict: input.verdict,
-			reason: input.reason ?? null,
-			decided_revision: locked.revision
-		});
-		const outcome = await resolve_cell_review_outcome(ctx, authorize_contribution, {
-			target: 'create',
-			root_policy: root.policy,
-			decisions: await query_cell_review_decisions_ending_with(ctx, decision)
-		});
-		let updated = locked;
-		if (outcome !== CELL_REVIEW_PENDING && outcome !== locked.review_state) {
-			const written = await query_cell_set_review_state(ctx, locked.id, outcome, {
-				expected_revision: locked.revision
-			});
-			// classified under the lock above, so the transition matches
-			if (!written) throw cell_not_pending_error();
-			updated = written;
-		}
-		await emit_cell_audit(ctx, deps.audit, auth, 'cell_review', {
-			cell_id: updated.id,
-			root_id: existing.root_id,
-			verdict: input.verdict,
-			decision_id: decision.id,
-			revision: locked.revision,
-			review_state: (updated.review_state ?? CELL_REVIEW_PENDING) as CellReviewState
-		} satisfies CellReviewAuditMetadata);
-		// the output shows the cell only to a caller who views or stewards it
-		// after the verdict. A takedown leaves the cell rejected, which the
-		// steward rule then reads (as any rejected contribution), so the root's
-		// reviewer gets it back; an admit of a private one returns none
-		const after = await query_cell_for_viewer_with_review(
-			ctx,
-			auth,
-			updated.id,
-			roles.moderator_roles
-		);
-		return after && cell_read_admits(after) ? { cell: to_cell_json(updated) } : {};
-	};
-
-	/**
-	 * `cell_policy_set` — replace (or clear) a root's contribution policy,
-	 * manage-tier on the root. Order: the manage mask (404 to a caller who
-	 * doesn't manage the cell, as the other manage verbs answer — an editor
-	 * grant edits `data` but never the policy that decides who may contribute),
-	 * root-only (400 `cell_policy_root_only`), then a non-null policy's
-	 * validation through the mounted authorizer. Audited with the policy written
-	 * and the one it replaced.
-	 */
-	const policy_set_handler = async (
-		input: CellPolicySetInput,
-		ctx: ActionActorContext
-	): Promise<CellPolicySetOutput> => {
-		const auth = ctx.auth;
-		const { cell: root } = await require_manageable_cell(ctx, auth, input.cell_id);
-		if (root.parent_id !== null) throw cell_policy_root_only_error();
-		if (input.policy !== null) validate_policy_write(input.policy);
-		const result = await query_cell_set_policy(ctx, input.cell_id, input.policy, {
-			updated_by: auth.actor.id
-		});
-		// Raced with a deleter between the gates and the UPDATE.
-		if (!result) throw cell_not_found_error();
-		const updated = result.cell;
-		await emit_cell_audit(ctx, deps.audit, auth, 'cell_policy_set', {
-			cell_id: updated.id,
-			policy: updated.policy,
-			// read under the UPDATE's row lock, not from `root`, which a set
-			// racing past the gates may already have overwritten
-			previous_policy: result.previous_policy
-		} satisfies CellPolicySetAuditMetadata);
-		return { cell: to_cell_json(updated) };
-	};
-
 	/**
 	 * Insert one cloned cell row owned by the caller.
 	 *
@@ -909,10 +565,9 @@ export const create_cell_actions = (
 	 * server-stamped provenance fields.
 	 *
 	 * Each cloned row is a creation — a fresh, unparented cell of the
-	 * source's kind — so a mounted `authorize_contribution` gates it exactly as it
+	 * source's kind — so a mounted `authorize_create` gates it exactly as it
 	 * gates a parentless `cell_create`: `{allow: false}` is the same 403
-	 * `cell_create_forbidden`, and an allow stamps no review (a root has
-	 * no container to be reviewed under). So clone is no side door past the
+	 * `cell_create_forbidden`. So clone is no side door past the
 	 * creation policy: a caller denied a root `cell_create` of some kind can't
 	 * clone a viewable cell of that kind into one they own.
 	 *
@@ -934,19 +589,16 @@ export const create_cell_actions = (
 		// (e.g., remove a required field).
 		validate_data_or_throw(source.kind, merged_data);
 		// Creation-capability gate, after the shape check (the `cell_create`
-		// order). The clone is parentless, so no `parent_kind` / `root_id` /
-		// `root_policy`.
-		if (authorize_contribution) {
-			const verdict = await authorize_contribution.authorize(
+		// order). The clone is parentless, so no `parent_kind` / `root_id`.
+		if (authorize_create) {
+			const verdict = await authorize_create.authorize(
 				auth,
 				{
-					op: 'create',
 					kind: source.kind,
 					data: merged_data,
 					parent_id: null,
 					parent_kind: null,
-					root_id: null,
-					root_policy: null
+					root_id: null
 				},
 				ctx
 			);
@@ -968,8 +620,6 @@ export const create_cell_actions = (
 			kind: source.kind,
 			visibility: source.visibility,
 			path: null, // admin-only paths cannot auto-clone
-			// no `policy`: a clone is born without one, so cloning a root never
-			// copies its governance onto a cell the cloner owns
 			created_by: auth.actor.id
 		});
 	};
@@ -1163,8 +813,6 @@ export const create_cell_actions = (
 		rpc_action(cell_update_action_spec, update_handler),
 		rpc_action(cell_delete_action_spec, delete_handler),
 		rpc_action(cell_list_action_spec, list_handler),
-		rpc_action(cell_clone_action_spec, clone_handler),
-		rpc_action(cell_review_action_spec, review_handler),
-		rpc_action(cell_policy_set_action_spec, policy_set_handler)
+		rpc_action(cell_clone_action_spec, clone_handler)
 	];
 };

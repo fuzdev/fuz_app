@@ -309,12 +309,6 @@ const proto_cases: Array<ConformanceCase> = [
 		'keeper',
 		`{"source_id":"${NIL_UUID}","with_data_patch":{"__proto__":{"x":1}}}`
 	),
-	proto_case(
-		'with policy.__proto__',
-		'cell_policy_set',
-		'keeper',
-		`{"cell_id":"${NIL_UUID}","policy":{"__proto__":{}}}`
-	),
 	proto_case('with a top-level __proto__', 'cell_list', 'anonymous', '{"__proto__":{}}'),
 	proto_case('with a top-level __proto__', 'cell_list', 'anonymous', '{"__proto__":{}}', 'GET'),
 	proto_case('with a top-level __proto__', 'cell_list', 'keeper', '{"__proto__":{}}', 'GET')

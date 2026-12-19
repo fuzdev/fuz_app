@@ -25,9 +25,8 @@ export interface SpineSuiteSelection {
  * The named selections.
  *
  * - `cell` — what can observe a planted cell-rule fault (the cell fault run,
- *   `auth/cell_faults_run.ts`): every `cell_*` suite (`cell_review`'s
- *   review-gate and steward cases among them), `fact_serving` (its reads are
- *   cell-gated), and the id seeding cases. Other suites reach cells only as
+ *   `auth/cell_faults_run.ts`): every `cell_*` suite, `fact_serving` (its
+ *   reads are cell-gated), and the id seeding cases. Other suites reach cells only as
  *   setup — the scope cells of the role-shaped suites, the mount probes, the
  *   envelope walks over the cell verbs — which the cell suites also cover, so
  *   a kill there would change no fault's status, only its killers.

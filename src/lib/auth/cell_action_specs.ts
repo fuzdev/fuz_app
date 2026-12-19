@@ -39,14 +39,6 @@ import {
 import type {} from '../id_access.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 import {
-	CellProposalJson,
-	CellProposalState,
-	CellReviewDecisionJson,
-	CellReviewReason,
-	CellReviewVerdict,
-	CellRevision
-} from './cell_proposal_schema.ts';
-import {
 	all_cell_grant_action_specs,
 	cell_grant_create_action_spec,
 	cell_grant_revoke_action_spec,
@@ -158,35 +150,13 @@ export const ERROR_CELL_KIND_IN_DATA = 'cell_kind_in_data' as const;
 export const ERROR_CELL_KIND_EMPTY = 'cell_kind_empty' as const;
 
 /**
- * Error reason — the parent-aware `CellContributionAuthorize` denied the create for a
- * **viewable** parent (or a root creation): "you see it, you can't contribute
+ * Error reason — the parent-aware `CellCreateAuthorize` denied the create for a
+ * **viewable** parent (or a root creation): "you see it, you can't create
  * here." A **403** `forbidden`, distinct from the create-path **404** mask used
  * when the parent itself isn't viewable (twin of the Rust
  * `ERROR_CELL_CREATE_FORBIDDEN`).
  */
 export const ERROR_CELL_CREATE_FORBIDDEN = 'cell_create_forbidden' as const;
-
-/**
- * Error reason — `cell_review` caller can view the contribution but lacks
- * review authority over its governing root (not admin, not the root's owner,
- * not a moderator of the root). A **403** `forbidden`. The author can view
- * their own pending contribution, so they reach this gate — and are denied
- * here, which is the guard against reviewing one's own (twin of the Rust
- * `ERROR_CELL_REVIEW_FORBIDDEN`).
- */
-export const ERROR_CELL_REVIEW_FORBIDDEN = 'cell_review_forbidden' as const;
-
-/**
- * Error reason — a moderator of the governing root (`root_reviewer_sql` answers
- * `'moderator'`) deciding a contribution or proposal one of their own account's
- * actors authored. A **403** `forbidden`, on `cell_review` (the contribution's
- * `created_by`) and `cell_proposal_review` (the proposal's `created_by`, or
- * the contribution's — a moderator decides nothing changing their own post).
- * Accounts are compared, so a moderator's second actor is no way around it; a
- * NULL author is no one's. A manager (a global admin or the root's owner) is
- * not refused. Twin of the Rust `ERROR_CELL_REVIEW_OWN_CONTRIBUTION`.
- */
-export const ERROR_CELL_REVIEW_OWN_CONTRIBUTION = 'cell_review_own_contribution' as const;
 
 /**
  * Error reason — a non-admin write's `data` introduces a fact ref the acting
@@ -212,118 +182,6 @@ export const ERROR_CELL_REF_NOT_HELD = 'cell_ref_not_held' as const;
 export const ERROR_CELL_CLONE_TOO_LARGE = 'cell_clone_too_large' as const;
 
 /**
- * Error reason — `cell_review` target has no governing root (`root_id` is
- * null): it's a root or an unparented cell, not a gated contribution, so there
- * is nothing to review. A **400** `invalid_params` (twin of the Rust
- * `ERROR_CELL_NOT_A_CONTRIBUTION`).
- */
-export const ERROR_CELL_NOT_A_CONTRIBUTION = 'cell_not_a_contribution' as const;
-
-/**
- * Error reason — `cell_review` names a verdict the target's `review_state`
- * doesn't allow: an `admit` of a contribution that is not `'pending'`
- * (admitted or rejected already, or never reviewed), or a `reject` of one
- * that is neither `'pending'` nor `'admitted'` (rejected already, or never
- * reviewed). A **400** `invalid_params`, answered to a caller holding
- * review authority over the governing root (the 404 mask and the 403 come
- * first), ahead of `ERROR_CELL_REVIEW_STALE` (twin of the Rust
- * `ERROR_CELL_NOT_PENDING`).
- */
-export const ERROR_CELL_NOT_PENDING = 'cell_not_pending' as const;
-
-/**
- * Error reason — `cell_review` names a transition the target allows, but its
- * `revision` is not the `expected_revision` the decision was made on: the
- * content moved after the reviewer read it. A **409** `conflict`; the
- * reviewer re-reads and decides again (twin of the Rust
- * `ERROR_CELL_REVIEW_STALE`).
- */
-export const ERROR_CELL_REVIEW_STALE = 'cell_review_stale' as const;
-
-/**
- * Error reason — a proposal id names no proposal the caller may see (not its
- * author, not a reviewer of its root), or one on a deleted cell. A **404**
- * `not_found`, the proposal's IDOR mask (twin of the Rust
- * `ERROR_CELL_PROPOSAL_NOT_FOUND`).
- */
-export const ERROR_CELL_PROPOSAL_NOT_FOUND = 'cell_proposal_not_found' as const;
-
-/**
- * Error reason — `cell_proposal_review` or `cell_proposal_withdraw` names a
- * proposal already applied, rejected or withdrawn. A **409** `conflict`
- * (twin of the Rust `ERROR_CELL_PROPOSAL_NOT_OPEN`).
- */
-export const ERROR_CELL_PROPOSAL_NOT_OPEN = 'cell_proposal_not_open' as const;
-
-/**
- * Error reason — `cell_proposal_review` names an `expected_revision` the
- * proposal has been amended past since the reviewer read it. A **409**
- * `conflict`; the reviewer re-reads it (twin of the Rust
- * `ERROR_CELL_PROPOSAL_STALE`).
- */
-export const ERROR_CELL_PROPOSAL_STALE = 'cell_proposal_stale' as const;
-
-/**
- * Error reason — `cell_proposal_review` admitting a proposal whose cell has
- * moved past the proposal's `base_revision` (another write landed since it
- * opened). A **409** `conflict`; strict by design — the author withdraws and
- * proposes again over the current content (twin of the Rust
- * `ERROR_CELL_PROPOSAL_BASE_STALE`).
- */
-export const ERROR_CELL_PROPOSAL_BASE_STALE = 'cell_proposal_base_stale' as const;
-
-/**
- * Error reason — an op of an admitted proposal failed when replayed on the
- * live cell (its data refused, a ref its author no longer holds, a taken or
- * empty item slot, a vanished target). A **409** `conflict`; nothing is
- * applied, and `data.op_index` and `data.op_reason` name the op and its
- * refusal (twin of the Rust `ERROR_CELL_PROPOSAL_CONFLICT`).
- */
-export const ERROR_CELL_PROPOSAL_CONFLICT = 'cell_proposal_conflict' as const;
-
-/**
- * Error reason — a staged write found the caller's open proposal already
- * holding `CELL_PROPOSAL_OPS_MAX` ops. A **409** `conflict`; the author
- * withdraws it or waits for its review (twin of the Rust
- * `ERROR_CELL_PROPOSAL_OPS_LIMIT`).
- */
-export const ERROR_CELL_PROPOSAL_OPS_LIMIT = 'cell_proposal_ops_limit' as const;
-
-/**
- * Error reason — an admit found the proposal's author no longer able to
- * write the cell: the author's actor or account is deleted, or the edit rule
- * no longer admits it on the locked row (an editor grant revoked since it
- * staged). A **409** `conflict`; nothing applies, the proposal stays open, and
- * a reject still decides it (twin of the Rust
- * `ERROR_CELL_PROPOSAL_AUTHOR_FORBIDDEN`).
- */
-export const ERROR_CELL_PROPOSAL_AUTHOR_FORBIDDEN = 'cell_proposal_author_forbidden' as const;
-
-/**
- * Error reason — a policy write (a `cell_create` carrying `policy`, or
- * `cell_policy_set`) targeted a cell with a parent. Only a root carries a
- * contribution policy. A **400** `invalid_params` (twin of the Rust
- * `ERROR_CELL_POLICY_ROOT_ONLY`).
- */
-export const ERROR_CELL_POLICY_ROOT_ONLY = 'cell_policy_root_only' as const;
-
-/**
- * Error reason — a non-null policy write found nothing to interpret it: no
- * `authorize_contribution` is mounted, or the mounted one has no `validate_policy`.
- * The policy is opaque to the spine, so the write is refused rather than
- * stored inert. A **400** `invalid_params` (twin of the Rust
- * `ERROR_CELL_POLICY_UNSUPPORTED`).
- */
-export const ERROR_CELL_POLICY_UNSUPPORTED = 'cell_policy_unsupported' as const;
-
-/**
- * Error reason — the conventional refusal a `CellContributionAuthorize.validate_policy`
- * throws for a policy it can't interpret. The spine never answers it itself
- * (twin of the Rust `ERROR_CELL_POLICY_INVALID`).
- */
-export const ERROR_CELL_POLICY_INVALID = 'cell_policy_invalid' as const;
-
-/**
  * Error reason — null-auth `cell_list` caller passed a `created_by`
  * filter. The filter is a soft account-id enumeration vector ("does
  * account X have any public cells?"), so we require an authenticated
@@ -343,14 +201,11 @@ export const ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH =
 // -- Shared schemas ---------------------------------------------------------
 
 /**
- * A root's contribution policy — any JSON object. Opaque to the spine: the
- * consumer's contribution authorizer validates it (`CellContributionAuthorize.validate_policy`)
- * and interprets it (`CellContributionAuthorizeInput.root_policy`). Loose for that
- * reason — the keys are the consumer's. Twin of the Rust `CellPolicy`.
+ * A root's contribution policy as `CellJson` reads it — any JSON object,
+ * opaque to the spine. No verb writes one.
  */
 export const CellPolicy = meta(loose_object({}), {
-	description:
-		"A root's contribution policy — a JSON object the mounted contribution authorizer validates and interprets; the spine stores it without reading it."
+	description: "A root's contribution policy — a JSON object the spine stores without reading."
 });
 export type CellPolicy = Infer<typeof CellPolicy>;
 
@@ -419,12 +274,25 @@ export const CELL_CLONE_DATA_BYTES_MAX = 1024 * 1024;
 
 /**
  * A cell's `review_state` marker on the wire, when it has one: `'pending'`,
- * `'admitted'`, or `'rejected'` — the markers the contribution authorizer's
- * verdict and `cell_review` write, and the only ones the read rules in
+ * `'admitted'`, or `'rejected'` — the only markers the read rules in
  * `db/cell_review.ts` name.
  */
 export const CellReviewState = literals(['pending', 'admitted', 'rejected']);
 export type CellReviewState = Infer<typeof CellReviewState>;
+
+/**
+ * The largest `cell.revision` — the column is a PostgreSQL `integer`, so a
+ * wire revision past it names none (twin of the Rust `CELL_REVISION_MAX`,
+ * `i32::MAX`).
+ */
+export const CELL_REVISION_MAX = 2_147_483_647;
+
+/**
+ * A content revision on the wire — `cell.revision`, the content version: an
+ * integer from `0` to `CELL_REVISION_MAX`. Twin of the Rust `CellRevision`.
+ */
+export const CellRevision = pipe(number, safe_integer, min_value(0), max_value(CELL_REVISION_MAX));
+export type CellRevision = Infer<typeof CellRevision>;
 
 /**
  * Wire form for a cell row. `data` is the typed-but-permissive `CellData`
@@ -465,15 +333,15 @@ export const CellJson = object({
 	}),
 	review_state: meta(nullable(CellReviewState), {
 		description:
-			"Review-lifecycle marker for a gated contribution (`'pending'` / `'admitted'` / `'rejected'`); `null` = unreviewed. A control field with a non-author writer — peer to `visibility`, never inside `data` (set by the contribution authorizer's verdict, decided only by `cell_review`). An edit of an admitted contribution that needs review is staged in a proposal (`cell_proposal_review`) and leaves it as it is."
+			"Review-lifecycle marker (`'pending'` / `'admitted'` / `'rejected'`); `null` = unreviewed. No verb writes it; the read rule still honors a marker a row carries."
 	}),
 	revision: meta(CellRevision, {
 		description:
-			'Content version — `0` at birth, `+ 1` on every applied content write (a `data` or `path` update, a field write on the cell, an item write under it, a proposal applied); visibility, review, grant and policy writes leave it. `cell_review` decides against it (`expected_revision`).'
+			'Content version — `0` at birth, `+ 1` on every applied content write (a `data` or `path` update, a field write on the cell, an item write under it); visibility and grant writes leave it.'
 	}),
 	policy: meta(nullable(CellPolicy), {
 		description:
-			"A root's contribution policy, read by the contribution authorizer for every contribution under it; `null` = the authorizer's floor governs, and always `null` on a cell with a parent. A manage-tier control field — set at the root's `cell_create`, changed only by `cell_policy_set`, never inside `data`."
+			"A root's contribution policy, an opaque object; always `null` on a cell with a parent. No verb writes it."
 	}),
 	created_by: nullable(Uuid),
 	updated_by: nullable(Uuid),
@@ -512,11 +380,7 @@ export const CellCreateInput = object({
 	parent_id: meta(optional(nullable(Uuid)), {
 		id_access: { kind: 'view' },
 		description:
-			'Immediate container — the directory this cell is created in. Omit / null = a root (parentless). The handler resolves `root_id` from it and gates the create through the parent-aware authorizer; `root_id` / `review_state` are handler-derived, never wire input.'
-	}),
-	policy: meta(optional(nullable(CellPolicy)), {
-		description:
-			"The new root's contribution policy. Root-only (beside a `parent_id` it is refused `ERROR_CELL_POLICY_ROOT_ONLY`), and the mounted contribution authorizer must accept it (`ERROR_CELL_POLICY_UNSUPPORTED` when none can). Omit / null = no policy."
+			'Immediate container — the directory this cell is created in. Omit / null = a root (parentless). The handler resolves `root_id` from it and gates the create through the parent-aware authorizer; `root_id` is handler-derived, never wire input.'
 	}),
 	acting: ActingActor
 });
@@ -588,13 +452,7 @@ export const CellUpdateInput = object({
 });
 export type CellUpdateInput = Infer<typeof CellUpdateInput>;
 
-export const CellUpdateOutput = object({
-	cell: CellJson,
-	proposal: meta(optional(CellProposalJson), {
-		description:
-			'Present when the write was staged for review rather than applied: the open proposal it amended or opened. `cell` is then the live cell, its content and `revision` unchanged (a `visibility` change in the same patch applies at once).'
-	})
-});
+export const CellUpdateOutput = object({ cell: CellJson });
 export type CellUpdateOutput = Infer<typeof CellUpdateOutput>;
 
 // -- cell_delete ------------------------------------------------------------
@@ -664,11 +522,10 @@ export const CellListInput = with_default_fn(
 		root_id: meta(optional(Uuid), {
 			id_access: { kind: 'view' },
 			description:
-				'Scope to a directory subtree by governing root (`cell.root_id = ?`) — the feed + review-queue key.'
+				'Scope to a directory subtree by governing root (`cell.root_id = ?`) — the feed key.'
 		}),
 		review_state: meta(optional(CellReviewState), {
-			description:
-				"Filter by review lifecycle marker (`'pending'` drives the review queue). Another value is refused."
+			description: 'Filter by review lifecycle marker. Another value is refused.'
 		}),
 		shared_with: meta(optional(literal('me')), {
 			description:
@@ -716,215 +573,6 @@ export type CellCloneInput = Infer<typeof CellCloneInput>;
 export const CellCloneOutput = object({ cell: CellJson });
 export type CellCloneOutput = Infer<typeof CellCloneOutput>;
 
-// -- cell_review ------------------------------------------------------------
-
-/**
- * Input for `cell_review` — a reviewer's verdict on a gated contribution's own
- * create review: on a `'pending'` one (`admit` or `reject`), or a `reject` on
- * an `'admitted'` one (the takedown), for the revision the reviewer read
- * (`expected_revision`). Gated on review authority over the **governing
- * root** (`root_reviewer_sql`: admin, root owner, or a moderator of the root), not
- * the contribution (which the author manages, and could otherwise
- * self-admit). Records a `cell_review_decision`
- * row and writes the outcome the cell's decisions add up to
- * (`cell_review_outcome`, or the authorizer's `review_outcome`) as
- * `review_state`. 404 when the caller neither views the target nor stewards
- * it (a root reviewer reads a pending or rejected contribution through the
- * steward arm); 403 `cell_review_forbidden` when the caller reaches it but
- * isn't a root reviewer (the author lands here); 403
- * `cell_review_own_contribution` when a moderator's account authored it; 400
- * `cell_not_pending` when a root reviewer names a
- * verdict the contribution's state doesn't allow — admitting one that is not
- * pending, or rejecting one already rejected or never reviewed; 409
- * `cell_review_stale` when the verdict is allowed but the contribution's
- * `revision` has moved past `expected_revision`. `cell_id` declares `view`,
- * the access on the input; the review check is on the derived root.
- */
-export const CellReviewInput = object({
-	cell_id: meta(Uuid, { id_access: { kind: 'view' }, description: 'Contribution to review.' }),
-	verdict: meta(CellReviewVerdict, {
-		description:
-			'`admit` (admits the revision reviewed) or `reject` (holds it back, or takes it down).'
-	}),
-	expected_revision: meta(CellRevision, {
-		description:
-			"The contribution's `revision` the verdict was made on. A content write landing first refuses it (409 `cell_review_stale`)."
-	}),
-	reason: meta(optional(CellReviewReason), {
-		description:
-			'Why — recorded on the decision, read back by `cell_review_list`. Trimmed; empty is none.'
-	}),
-	acting: ActingActor
-});
-export type CellReviewInput = Infer<typeof CellReviewInput>;
-
-export const CellReviewOutput = object({
-	cell: meta(optional(CellJson), {
-		description:
-			'The cell after the verdict — present only when the caller can view it or the steward rule admits it (a takedown leaves the cell rejected, which the steward rule reads).'
-	})
-});
-export type CellReviewOutput = Infer<typeof CellReviewOutput>;
-
-// -- cell_proposal_list -----------------------------------------------------
-
-/** Default `limit` for `cell_proposal_list` and `cell_review_list`. */
-export const CELL_REVIEW_LIST_LIMIT_DEFAULT = 50;
-
-/** Hard cap on `limit` for `cell_proposal_list` and `cell_review_list`. */
-export const CELL_REVIEW_LIST_LIMIT_MAX = 200;
-
-/** A page size for the review reads. */
-const CellReviewListLimit = pipe(
-	number,
-	safe_integer,
-	min_value(1),
-	max_value(CELL_REVIEW_LIST_LIMIT_MAX)
-);
-
-/**
- * Input for `cell_proposal_list` — the proposals the caller may see: its own
- * (by acting actor), and every one under a live root it manages or moderates
- * (a global admin manages every live root); never one on a deleted cell.
- * Oldest first (the review queue's order), paged by `limit` / `offset` as
- * `cell_list` is. Offset pages over the `open` queue shift as proposals end
- * between calls: a page can skip or repeat a proposal, so a reviewer re-reads
- * from the start after deciding.
- */
-export const CellProposalListInput = with_default_fn(
-	object({
-		cell_id: meta(optional(Uuid), {
-			id_access: { kind: 'view' },
-			description: "Narrow to one cell's proposals."
-		}),
-		root_id: meta(optional(Uuid), {
-			id_access: { kind: 'view' },
-			description: 'Narrow to the proposals under one governing root — the review queue.'
-		}),
-		state: meta(optional(CellProposalState), { description: 'Default `open`.' }),
-		limit: meta(optional(CellReviewListLimit), {
-			description: `Default ${CELL_REVIEW_LIST_LIMIT_DEFAULT}, max ${CELL_REVIEW_LIST_LIMIT_MAX}.`
-		}),
-		offset: optional(pipe(number, safe_integer, min_value(0))),
-		acting: ActingActor
-	}),
-	() => ({})
-);
-export type CellProposalListInput = Infer<typeof CellProposalListInput>;
-
-export const CellProposalListOutput = object({ proposals: array(CellProposalJson) });
-export type CellProposalListOutput = Infer<typeof CellProposalListOutput>;
-
-// -- cell_proposal_withdraw -------------------------------------------------
-
-/**
- * Input for `cell_proposal_withdraw` — the author ends their own open
- * proposal (`withdrawn`). Anyone else's, or one on a deleted cell, is the
- * 404 mask; an ended one is 409 `cell_proposal_not_open`.
- */
-export const CellProposalWithdrawInput = object({
-	proposal_id: meta(Uuid, {
-		id_access: { kind: 'own', grain: 'actor' },
-		description: 'Proposal to withdraw.'
-	}),
-	acting: ActingActor
-});
-export type CellProposalWithdrawInput = Infer<typeof CellProposalWithdrawInput>;
-
-export const CellProposalWithdrawOutput = object({ proposal: CellProposalJson });
-export type CellProposalWithdrawOutput = Infer<typeof CellProposalWithdrawOutput>;
-
-// -- cell_proposal_review ---------------------------------------------------
-
-/**
- * Input for `cell_proposal_review` — a reviewer's verdict on an open
- * proposal, for the amendment the reviewer read (`expected_revision`). The
- * authority is `cell_review`'s: a reviewer of the proposal's governing root
- * (its manager, or a moderator of it). Order: 404 mask (a proposal the caller
- * can't see, or one on a deleted cell) → 403 `cell_review_forbidden` (its
- * author, not a reviewer) → 403 `cell_review_own_contribution` (a moderator
- * whose account authored the proposal or the contribution) → 409
- * `cell_proposal_not_open` → 409 `cell_proposal_stale` (amended since) → for
- * `admit`, 409 `cell_proposal_base_stale` (the cell moved since it opened) →
- * the decision. When the proposal's decisions add up to admitted
- * (`cell_review_outcome`, or the authorizer's `review_outcome`) its ops
- * replay on the cell in this transaction, each through its verb's
- * validation, and `revision` moves once; an op that fails rolls it all back,
- * 409 `cell_proposal_conflict`. Rejected ends it; pending leaves it open.
- */
-export const CellProposalReviewInput = object({
-	proposal_id: meta(Uuid, {
-		id_access: { kind: 'view' },
-		description: 'Proposal to review.'
-	}),
-	verdict: meta(CellReviewVerdict, { description: '`admit` (applies it) or `reject`.' }),
-	expected_revision: meta(CellRevision, {
-		description:
-			"The proposal's `revision` the verdict was made on. An amendment landing first refuses it (409 `cell_proposal_stale`)."
-	}),
-	reason: meta(optional(CellReviewReason), {
-		description: 'Why — recorded on the decision. Trimmed; empty is none.'
-	}),
-	acting: ActingActor
-});
-export type CellProposalReviewInput = Infer<typeof CellProposalReviewInput>;
-
-export const CellProposalReviewOutput = object({
-	proposal: CellProposalJson,
-	cell: meta(optional(CellJson), {
-		description:
-			'The cell after the verdict (the apply, if any) — present only when the caller can view it or the steward rule admits it.'
-	})
-});
-export type CellProposalReviewOutput = Infer<typeof CellProposalReviewOutput>;
-
-// -- cell_review_list -------------------------------------------------------
-
-/**
- * Input for `cell_review_list` — a cell's review decisions with their
- * reasons, newest first. The cell's owner and its root's reviewers (its
- * managers, a global admin among them, and its moderators) read them all; any other caller reads the decisions on
- * the proposals it authored. 404 on a cell the caller neither views nor
- * stewards. Paged by `limit` / `offset`.
- */
-export const CellReviewListInput = object({
-	cell_id: meta(Uuid, {
-		id_access: { kind: 'view' },
-		description: 'Cell whose decisions to list.'
-	}),
-	limit: meta(optional(CellReviewListLimit), {
-		description: `Default ${CELL_REVIEW_LIST_LIMIT_DEFAULT}, max ${CELL_REVIEW_LIST_LIMIT_MAX}.`
-	}),
-	offset: optional(pipe(number, safe_integer, min_value(0))),
-	acting: ActingActor
-});
-export type CellReviewListInput = Infer<typeof CellReviewListInput>;
-
-export const CellReviewListOutput = object({ decisions: array(CellReviewDecisionJson) });
-export type CellReviewListOutput = Infer<typeof CellReviewListOutput>;
-
-// -- cell_policy_set --------------------------------------------------------
-
-/**
- * Input for `cell_policy_set` — replace a root's contribution policy, or clear
- * it with `null`. Manage-tier on the root: 404 when the caller doesn't manage
- * it (an editor grant included, as the other manage verbs answer), 400
- * `ERROR_CELL_POLICY_ROOT_ONLY` on a cell with a parent, then the mounted
- * authorizer's validation of a non-null policy
- * (`ERROR_CELL_POLICY_UNSUPPORTED` when none can).
- */
-export const CellPolicySetInput = object({
-	cell_id: meta(Uuid, { id_access: { kind: 'manage' }, description: 'Root whose policy to set.' }),
-	policy: meta(nullable(CellPolicy), {
-		description: 'The new policy (a JSON object), or `null` to clear it.'
-	}),
-	acting: ActingActor
-});
-export type CellPolicySetInput = Infer<typeof CellPolicySetInput>;
-
-export const CellPolicySetOutput = object({ cell: CellJson });
-export type CellPolicySetOutput = Infer<typeof CellPolicySetOutput>;
-
 // -- Action specs -----------------------------------------------------------
 
 export const cell_create_action_spec = {
@@ -965,7 +613,7 @@ export const cell_update_action_spec = {
 	output: CellUpdateOutput,
 	async: true,
 	description:
-		"Update a cell. Per-row edit check (admin / owner / editor-grant). `visibility` writes require the manage tier (admin / owner). `path` writes are admin-only. Stamps `updated_by`. A `data` or `path` write moves `revision`. On an admitted contribution whose edit the contribution authorizer gates (review required, or refused), the `data` is staged in the caller's open `cell_proposal` instead and the output carries it, the cell's content untouched; a `visibility` in the same patch applies at once.",
+		'Update a cell. Per-row edit check (admin / owner / editor-grant). `visibility` writes require the manage tier (admin / owner). `path` writes are admin-only. Stamps `updated_by`. A `data` or `path` write moves `revision`.',
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
@@ -1011,90 +659,6 @@ export const cell_clone_action_spec = {
 		'Clone a cell (optionally deep). New owner is the caller; `path` is always nulled. Provenance recorded only in the `cell_clone` audit row. Every cell a clone writes passes the mounted creation authorizer as a parentless create (a denial is 403 `cell_create_forbidden`). Bounded, over what the caller may view: a source past the relation bundle limit, or a clone that would write `data` past its byte bound, is 400 `cell_clone_too_large`. Per-account rate-limited.'
 } satisfies RequestResponseActionSpec;
 
-export const cell_review_action_spec = {
-	method: 'cell_review',
-	kind: 'request_response',
-	initiator: 'frontend',
-	auth: { account: 'required', actor: 'required' },
-	side_effects: true,
-	input: CellReviewInput,
-	output: CellReviewOutput,
-	async: true,
-	rate_limit: 'account',
-	description:
-		"Review a gated contribution (`admit` or `reject` a pending one, `reject` an admitted one — the takedown) at the revision reviewed (`expected_revision`), with an optional `reason`. Gated on review authority over the governing root (admin, root owner, or a moderator of the root), not the contribution — so the author cannot self-admit. Records a decision and writes the outcome the cell's decisions add up to as `review_state`; never touches visibility. 404 on a target the caller neither views nor stewards (a root reviewer reads a pending or rejected contribution), 403 `cell_review_forbidden` for a viewable target whose caller is not a root reviewer, 403 `cell_review_own_contribution` for a moderator whose account authored the contribution, 400 `cell_not_pending` for a verdict the target does not allow, 409 `cell_review_stale` when the contribution has moved past `expected_revision`. The output carries `cell` only to a caller who reads it (view, or the steward arm)."
-} satisfies RequestResponseActionSpec;
-
-export const cell_proposal_list_action_spec = {
-	method: 'cell_proposal_list',
-	kind: 'request_response',
-	initiator: 'frontend',
-	auth: { account: 'required', actor: 'required' },
-	side_effects: false,
-	input: CellProposalListInput,
-	output: CellProposalListOutput,
-	async: true,
-	rate_limit: 'account',
-	description:
-		'List the proposals the caller may see — its own, and every one under a live root it manages or moderates (a global admin: every live root) — oldest first; `state` defaults to `open`. Narrow by `cell_id` or `root_id` (the review queue).'
-} satisfies RequestResponseActionSpec;
-
-export const cell_proposal_withdraw_action_spec = {
-	method: 'cell_proposal_withdraw',
-	kind: 'request_response',
-	initiator: 'frontend',
-	auth: { account: 'required', actor: 'required' },
-	side_effects: true,
-	input: CellProposalWithdrawInput,
-	output: CellProposalWithdrawOutput,
-	async: true,
-	rate_limit: 'mutation',
-	description:
-		"Withdraw the caller's own open proposal. 404 on a proposal not the caller's (or on a deleted cell), 409 `cell_proposal_not_open` on an ended one."
-} satisfies RequestResponseActionSpec;
-
-export const cell_proposal_review_action_spec = {
-	method: 'cell_proposal_review',
-	kind: 'request_response',
-	initiator: 'frontend',
-	auth: { account: 'required', actor: 'required' },
-	side_effects: true,
-	input: CellProposalReviewInput,
-	output: CellProposalReviewOutput,
-	async: true,
-	rate_limit: 'account',
-	description:
-		"Review an open proposal at the amendment read (`expected_revision`), with an optional `reason`; the governing root's reviewers only (its manager, or a moderator of it). Records a decision; when the proposal's decisions add up to admitted its ops replay on the cell in one transaction and `revision` moves once. 404 mask, 403 `cell_review_forbidden`, 403 `cell_review_own_contribution` (a moderator whose account authored the proposal or the contribution), 409 `cell_proposal_not_open`, 409 `cell_proposal_stale` (amended since), 409 `cell_proposal_base_stale` (the cell moved since it opened; admit only), 409 `cell_proposal_author_forbidden` (the author no longer edits the cell; admit only), 409 `cell_proposal_conflict` (an op failed on replay; `data.op_index`, `data.op_reason`). The output carries `cell` only to a caller who reads it."
-} satisfies RequestResponseActionSpec;
-
-export const cell_review_list_action_spec = {
-	method: 'cell_review_list',
-	kind: 'request_response',
-	initiator: 'frontend',
-	auth: { account: 'required', actor: 'required' },
-	side_effects: false,
-	input: CellReviewListInput,
-	output: CellReviewListOutput,
-	async: true,
-	rate_limit: 'account',
-	description:
-		"A cell's review decisions with their reasons, newest first: all of them to its owner and its root's reviewers (managers and moderators), a proposal author's own proposals' to anyone else. 404 on a cell the caller neither views nor stewards."
-} satisfies RequestResponseActionSpec;
-
-export const cell_policy_set_action_spec = {
-	method: 'cell_policy_set',
-	kind: 'request_response',
-	initiator: 'frontend',
-	auth: { account: 'required', actor: 'required' },
-	side_effects: true,
-	input: CellPolicySetInput,
-	output: CellPolicySetOutput,
-	async: true,
-	rate_limit: 'account',
-	description:
-		"Set or clear a root's contribution policy. Manage-tier on the root (admin / owner) — an editor grant edits `data` but never the policy that decides who may contribute. 404 on a root the caller doesn't manage, 400 `cell_policy_root_only` on a cell with a parent; a non-null policy must pass the mounted contribution authorizer's validation (400 `cell_policy_unsupported` when none can). Audited as `cell_policy_set` with the new and the previous policy."
-} satisfies RequestResponseActionSpec;
-
 /**
  * All cell-layer action specs — composed by app registries. Bundles the
  * generic verbs (this module) with the `cell_grant_*`, `cell_field_*`,
@@ -1108,12 +672,6 @@ export const all_cell_action_specs = [
 	cell_delete_action_spec,
 	cell_list_action_spec,
 	cell_clone_action_spec,
-	cell_review_action_spec,
-	cell_policy_set_action_spec,
-	cell_proposal_list_action_spec,
-	cell_proposal_withdraw_action_spec,
-	cell_proposal_review_action_spec,
-	cell_review_list_action_spec,
 	...all_cell_grant_action_specs,
 	...all_cell_field_action_specs,
 	...all_cell_item_action_specs,

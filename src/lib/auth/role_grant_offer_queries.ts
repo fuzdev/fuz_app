@@ -229,15 +229,11 @@ export interface OfferGrantorCheck {
 /**
  * An actor's current authority, built from the database: its actor and
  * account, both live, and the actor's active grants — the request context an
- * `OfferGrantorCheck` judges a pending offer's grantor against, and the one
- * the review verbs judge their own caller by again
- * (`reconfirm_review_authority`). `null` when the actor or its account is gone
+ * `OfferGrantorCheck` judges a pending offer's grantor against. `null` when the actor or its account is gone
  * or tombstoned (a removed actor confers nothing).
  *
  * Unlocked reads. A caller that needs them to hold until its commit runs them
- * under a lock on the actor's account row. The review
- * verbs run them after `query_account_lock_live_parties` has taken the
- * caller's row `FOR SHARE`, under their root's scope lock shared. The accept
+ * under a lock on the actor's account row. The accept
  * runs them after
  * `query_account_lock_for_offer_accept` has taken the grantor's account row
  * `FOR SHARE`, and a revoke after its `query_account_lock_for_revoke` of the
@@ -249,13 +245,11 @@ export interface OfferGrantorCheck {
  * teardown, which ends the grants at its scope under the scope lock
  * exclusive; an accept of an offer at that scope holds it shared, and the
  * teardown supersedes every offer at its scope. An expiry needs no lock: the
- * active filter reads the clock. A proposal apply reads its author's
- * authority with them under the cell's row lock alone
- * (`require_cell_proposal_author_edits`). Twin of the Rust
+ * active filter reads the clock. Twin of the Rust
  * `query_actor_authority_context`.
  *
  * @param deps - query dependencies
- * @param actor_id - the actor: an offer's grantor, a review verb's caller, or a proposal's author
+ * @param actor_id - the actor: an offer's grantor
  * @returns the actor's account, actor and active grants, or `null` when removed
  */
 export const query_actor_authority_context = async (

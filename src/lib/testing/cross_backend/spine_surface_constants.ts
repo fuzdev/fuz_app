@@ -275,9 +275,8 @@ export const SPINE_SELF_SERVICE_ROLE = 'volunteer';
 
 /**
  * Admin-grantable moderating role (`scope_authority: 'moderator'`) at
- * `SPINE_SCOPE_KIND`: a grant of it scoped to a `space` cell reviews the
- * contributions and proposals under that root, with no manage power
- * (`describe_cell_moderator_cross_tests`). Scoped only — a global grant or
+ * `SPINE_SCOPE_KIND`: a grant of it scoped to a `space` cell makes its holder
+ * a steward of that root in the read rules, with no manage power. Scoped only — a global grant or
  * offer of it is refused, and `admin_account_list.grantable_roles` leaves it
  * out. Must match the `moderator` entry in the Rust stub's `RoleRegistry` —
  * a cross-language test contract.

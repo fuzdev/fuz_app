@@ -1582,9 +1582,8 @@ here never reaches it.
   then takes its scopes from (the fixed ids otherwise). A filter-style input
   whose masked fields jointly narrow a result puts each in its own arm
   (`cell_list`), or a foreign id answers empty whatever the mask does; its level
-  is a grant on the row the filter finds. The spine's `level_deviations` are
-  `cell_proposal_review` and `cell_proposal_list`'s two filters (at), each
-  reason on its entry.
+  is a grant on the row the filter finds. The spine's seeders list no
+  `level_deviations`.
 - **`overrides`** — `SuiteOverrides`: per suite a `Partial` of its options, or a function of the derived options returning one (`SuiteOverride`), shallow-merged over the derived ones — a role list, an `xfail`, `ws: undefined` to drop optional socket cases. Every option a suite requires must survive the merge non-empty, or the call throws naming suite and key. The unexcludable suites take only what `check_unexcludable_override` allows, so an option added later is refused until classified.
 - **Inputs the handle doesn't carry.** The declared surface is a required
   option. Paths and roles that name the reference spines' mounts (the
@@ -1770,15 +1769,12 @@ without.
 | `body_size_smuggling` | raw socket: an oversized `POST` + a pipelined `GET` → at most one response; `Content-Length` beside `Transfer-Encoding` → close (Bun 1.4.4 is the tested floor) | — |
 | `capability_mounts` | each mount flag a request observes (`ws`, `sse`, `cell_crud`, `cell_relations`, `fact_serving`, `fact_serving_admin_hash`, `ready`, `account_status`, `ws_account_actions`, `ws_role_gated`) probed once and held to its declaration both ways — `true` answers as mounted, `false` as unmounted; each flag's probe again as an unmounted control (its surface moved under `CAPABILITY_MOUNTS_ABSENT`) read as unmounted on every backend; every other flag a skipped test naming why (`UNPROBED_CAPABILITIES`); can't be excluded or overridden; probes the paths the gated suites send to; cross-process only | every probed flag (the declaration) |
 | `cell_crud` | the CRUD lifecycle + authz matrix, each response parsed against its output schema, `cell_list` paging past hidden rows, mistyped `data` | `cell_crud` (clone cases also `cell_relations`) |
-| `cell_gated_create` | the parent-aware `CellContributionAuthorize` on creates: admin-only `space` root, contributions gated by the root's `policy[kind]`, 404 on a hidden parent vs 403 on a visible one, `cell_policy_set` | `cell_gated_create` |
+| `cell_gated_create` | the parent-aware `CellCreateAuthorize` on creates: admin-only `space` root, the gated edges under a `space` or a `post` (born unreviewed), 404 on a hidden parent vs 403 on a visible one, a deep contribution's governing root, a soft-deleted root refusing contributions | `cell_gated_create` |
 | `cell_grant_role` | role-shaped `cell_grant`: holder admitted, non-holder excluded, unregistered role refused, the `cell_list shared_with:'me'` role arm | `cell_relations` |
 | `cell_grant_steward` | a scoped `participant` grant's holder revokes a role grant bound to its scope, audited `steward: true`; any other holder gets the 404 mask | `cell_relations` + `cell_gated_create` |
-| `cell_moderator` | a `SPINE_MODERATOR_ROLE` grant at a `space` root, made through `role_grant_assign`: admit and reject, a proposal decided, both review queues (its root's only), `decided_by` named to it, no manage verb, 403 `cell_review_own_contribution` on its own post, its own proposal and another's proposal on its post, another space's moderator answered as a stranger, a revoked grant conferring nothing, a global grant or offer refused 400 `role_grant_scope_kind_not_applicable`, the space's delete revoking the grant, a pending post's fact served to it | `cell_gated_create` (the fact case also `fact_serving`) |
-| `cell_proposal` | an edit needing review staged in the author's open proposal (amended, the live cell untouched), direct edits by an admin, who sees a proposal (the 404 mask, the 403 to its author), admit replaying every op with one revision, the stale, base-stale and conflict refusals, reject with a reason, withdraw, the admit refused once the author loses its edit grant, a verdict on a narrowed post carrying no cell, and the owner's audit timeline naming no reviewer | `cell_gated_create` |
 | `cell_ref_admission` | possession-gated fact refs: one refusal for stored and unstored hashes, holders by upload, clones per row, the admin bypass, the ref grammar | `fact_serving` (grant, item, clone cases also `cell_relations`) |
 | `cell_relations` | grant / field / item / clone / audit verbs, the relation-read visibility filter (a child the reader can't view is absent, never an edge), a clone dropping children its cloner can't view, a clone past the byte bound refused (`cell_clone_too_large`) | `cell_relations` |
-| `cell_review` | the `cell_review` verdicts and their refusals bound to a revision (`cell_review_stale`), the decision record (`cell_review_list`, `decided_by` for reviewers only), a non-admin root owner's takedown of a narrowed admitted post, the review read gate on every read path, the steward arm, `cell_clone` running the authorizer per cell | `cell_gated_create` (fact cases also `fact_serving`) |
-| `cell_rules` | the verb-level cell rules on public verbs: no listing form returns a deleted cell (general, by `ids`, `shared_with`, both directions of the field and item lists, `cell_get`; owner, grantee and admin), `shared_with: 'me'` leaving out a cell its role holder owns and granted its own role, a system cell made by `account_purge` edited by a global admin alone (an editor grant views it), the proposal list needing a moderator role at the root (a scoped `participant` lists none), a deleted root reviewed by no one (neither an admin nor its moderator lists a proposal under it; its author still does), a grantee revoking its own grant and no other grantee's, a root's owner reading another's private contribution under it as missing when no review makes it a steward (unreviewed without an authorizer, admitted with one), a moderator stewarding a pending post answered as a nil id at every `view` field of the cell verbs (derived from `all_cell_action_specs`, params from `SPINE_ID_SEEDERS`) but where the steward arm or the review authority reaches (a table checked both ways), and the far end of an edge (the stewarded post absent from its parent's bundle and relation lists, its slot moving as an empty one, a revoke's `still_admitted` counting no stewarding); the scoped-admin rule stays in-process, as no public verb makes one | `cell_relations` (the deleted-cell case also `cell_crud`, the system-cell case also `account_lifecycle`; the proposal, deleted-root, steward and far-end cases `cell_gated_create`, the steward case on `cell_list`'s `ref` also `fact_serving`) |
+| `cell_rules` | the verb-level cell rules on public verbs: no listing form returns a deleted cell (general, by `ids`, `shared_with`, both directions of the field and item lists, `cell_get`; owner, grantee and admin), `shared_with: 'me'` leaving out a cell its role holder owns and granted its own role, a system cell made by `account_purge` edited by a global admin alone (an editor grant views it), a grantee revoking its own grant and no other grantee's, a root's owner reading another's private contribution under it as missing | `cell_relations` (the deleted-cell case also `cell_crud`, the system-cell case also `account_lifecycle`) |
 | `cookie_attributes` | the session `Set-Cookie`: `HttpOnly; Secure; SameSite=Strict; Path=/` + `Max-Age` on login, none on a failed login, `Max-Age=0` with the same flags on logout | — |
 | `credential_conformance` | every row of `credential_conformance.json` through `_testing_credential_read`: how the backend reads the session cookie, the bearer and the daemon token out of a request's header lines, and the lines it refuses as no header lines | `_testing_credential_read` |
 | `credential_conformance_wire` | raw socket: each row's header lines sent as an RPC `POST` and as a WebSocket upgrade — which credential authenticated (the account `account_verify` answers) and the exact clearing `Set-Cookie`, or none; the clear's scope, its order ahead of a login's new cookie, and a minted cookie authenticating as sent | `ws` (the upgrade leg; with `ws_account_actions` an accepted upgrade also answers `account_verify` on the socket, naming the credential) |
@@ -1873,7 +1869,7 @@ What the suites share:
   `create_holding_peer_ping_responder`** — holds a request in flight by
   withholding the `peer/ping` echo until released.
 - **Test policies** — `cross_backend/test_cell_gated_create_authorize.ts` (with
-  `TEST_SPACE_POLICY`), `cross_backend/test_cell_grant_steward_revoke_authorize.ts`
+  `GATED_EDGES`), `cross_backend/test_cell_grant_steward_revoke_authorize.ts`,
   `cross_backend/test_room_authorize.ts`, and
   `cross_backend/test_presence_authorize.ts` are the policies the reference
   spine binaries mount, each the twin of the Rust stub's, and
@@ -1885,8 +1881,7 @@ What the suites share:
   `<rest>`, so a suite lands an eviction, a leave, a move, or a close while a
   join, watch, or hold is in flight. A suite gated on
   `cell_gated_create`, `rooms`, or `presence` assumes them, which is why those flags are
-  cross-only; `cell_moderator` also assumes the spine's `SPINE_MODERATOR_ROLE`
-  at `SPINE_SCOPE_KIND`.
+  cross-only.
 - **Shared fixtures** — `cross_backend/credential_conformance.json` is the
   statement of how both spines read the three credential headers: read rows
   (`{name, lines, read, authenticates, clears_session_cookie}` — raw header

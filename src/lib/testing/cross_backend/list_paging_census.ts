@@ -77,8 +77,6 @@ export const SPINE_LIST_PAGING: Readonly<Record<string, ListPagingEntry>> = {
 		reason: 'a keyset on the item position (position_after)'
 	},
 	cell_list: { shape: 'offset', reason: 'limit and offset in a caller-chosen order' },
-	cell_proposal_list: { shape: 'offset', reason: 'limit and offset over a cell or root' },
-	cell_review_list: { shape: 'offset', reason: "limit and offset over a cell's decisions" },
 	invite_list: { shape: 'cursor' },
 	role_grant_offer_list: {
 		shape: 'unbounded',

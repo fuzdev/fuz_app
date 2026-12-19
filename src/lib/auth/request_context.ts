@@ -692,8 +692,7 @@ export const confirm_role_grants_active = async (
 
 /**
  * The refusal of a request whose authority went away before its commit — the
- * pre-commit reconfirm's (`confirm_role_grants_active`) and a per-site
- * re-read's (the review verbs' `reconfirm_review_authority`): 403
+ * pre-commit reconfirm's (`confirm_role_grants_active`): 403
  * `role_revoked`, branded so the dispatcher that catches it writes the one
  * `role_snapshot_refused` audit row (`mark_role_snapshot_refusal`). The one
  * place the refusal's shape is decided. Twin of the Rust
@@ -704,7 +703,7 @@ export const confirm_role_grants_active = async (
  * the Rust `refuse_role_snapshot` writes it where the refusal is built.
  *
  * @param ctx - the request context the request was authorized on
- * @param revoked_grant_ids - the grants of `ctx` found no longer standing, in id order; empty when the authority held no grant that ended — it went with the caller's account or actor, or with the root of an owner's review
+ * @param revoked_grant_ids - the grants of `ctx` found no longer standing, in id order; empty when the authority held no grant that ended — it went with the caller's account or actor
  * @returns the `forbidden` error to throw, `message` and `data.reason` both `role_revoked` — the message is the reason so the REST body the error flattens to is `{error: 'role_revoked'}` with no `message`, the Rust spine's body byte for byte
  */
 export const role_revoked_refusal = (

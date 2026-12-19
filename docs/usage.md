@@ -1428,7 +1428,8 @@ const backend = await create_app_backend({
 ```
 
 `CELL_MIGRATION_NS` (namespace `fuz_cell`) creates `cell`, `cell_grant`,
-`cell_field`, `cell_item`, `cell_proposal`, and `cell_review_decision`. It FKs into the `actor` table, which the
+`cell_field`, `cell_item`, and the review record's `cell_proposal` and
+`cell_review_decision`, which no verb reads or writes. It FKs into the `actor` table, which the
 builtin auth namespace, always run first, creates.
 
 ### Action surface
@@ -1441,7 +1442,7 @@ into an RPC endpoint's `actions`:
 import { create_all_cell_actions } from '@fuzdev/fuz_app/auth/all_cell_actions.ts';
 
 const cell_rpc_actions = create_all_cell_actions(
-	{ log, audit, validate_data, authorize_contribution: undefined },
+	{ log, audit, validate_data, authorize_create: undefined },
 	{ roles }
 );
 ```
@@ -1452,10 +1453,7 @@ const cell_rpc_actions = create_all_cell_actions(
 they expose. Compose those factories individually only for a deliberately
 partial surface.
 
-- Core — `cell_create`, `cell_get`, `cell_update`, `cell_delete`, `cell_list`, `cell_clone`,
-  `cell_review`, `cell_policy_set`
-- Review — `cell_proposal_list`, `cell_proposal_withdraw`, `cell_proposal_review`,
-  `cell_review_list`
+- Core — `cell_create`, `cell_get`, `cell_update`, `cell_delete`, `cell_list`, `cell_clone`
 - Grants — `cell_grant_create`, `cell_grant_revoke`, `cell_grant_list`
 - Fields — `cell_field_set`, `cell_field_delete`, `cell_field_list`
 - Items — `cell_item_insert`, `cell_item_move`, `cell_item_delete`, `cell_item_list`
@@ -1466,23 +1464,17 @@ For typed-client codegen, the matching specs are aggregated as
 
 A cell's `kind` is a top-level, write-once field (`null` for a typeless cell),
 not part of `data`. The app shapes the layer through hooks on the
-factories' deps, each a TSDoc'd type (`authorize_contribution` is required,
-`undefined` for none, so no mount leaves review off by omission):
+factories' deps, each a TSDoc'd type (`authorize_create` is required,
+`undefined` for none, so no mount leaves the gate off by omission):
 
 - `validate_data(kind, data)` — a per-kind **shape** check on every incoming
   `data`; it accepts or throws, never rewrites. Omitted, payloads pass
   unchecked.
-- `authorize_contribution` (`CellContributionAuthorize`) — a parent-aware
-  gate asked with `op: 'create'` on `cell_create`, for roots and
-  contributions alike (a contribution is born `pending` when the verdict asks
-  for review, `admitted` otherwise), and with `op: 'edit'` on a content write
-  to an admitted contribution — a verdict asking for review, or refusing,
-  stages the write as a proposal rather than applying it. Its
-  `validate_policy` accepts or refuses a root's contribution `policy`, and
-  its optional `review_outcome` decides what a target's decisions add up to
-  (the default: the latest verdict; a quorum rule counts distinct accounts,
-  not actors, at the current revision). `undefined`, create is open, nothing
-  is reviewed, and every policy write is refused.
+- `authorize_create` (`CellCreateAuthorize`) — a parent-aware gate asked on
+  `cell_create`, for roots and contributions alike, and for each cell
+  `cell_clone` writes: handed the new cell's kind and `data`, the parent's id
+  and kind, and the governing root's id, it allows or denies (403
+  `cell_create_forbidden`). `undefined`, create is open.
 - `authorize_grant_create` (`CellGrantCreateAuthorize`) — narrows a manager's
   sharing; it can't widen it.
 - `authorize_grant_revoke` (`CellGrantRevokeAuthorize`) — lets a scope's
@@ -1492,51 +1484,12 @@ factories' deps, each a TSDoc'd type (`authorize_contribution` is required,
 result), so role-shaped grants validate against the app's role vocabulary.
 `create_all_cell_actions` passes every hook on from its deps.
 
-### Review
+### Revision
 
-`cell.revision` is a cell's content version: `+ 1` per applied content write
-(`cell_update` with `data` or `path`, a field or item write on the cell).
-`cell_review` takes a `verdict` (`admit` / `reject`), the `expected_revision`
-the reviewer read (409 `cell_review_stale` when the cell moved) and an
-optional `reason`; admission never changes `visibility`. Every verdict is an
-append-only `cell_review_decision` row, read back by `cell_review_list` —
-`decided_by` shown only to a reviewer of the root or a global admin; the
-`cell_audit_list` timeline likewise answers `actor_id: null` on review rows
-to anyone else, and a review writes no `updated_by`.
-
-Once a contribution is admitted, a content write the authorizer gates is
-**staged**, not applied: it is appended to the caller's open
-`cell_proposal` (one per cell and author), and the verb answers
-`{proposal}` with the cell's content untouched — a `visibility` in the same
-`cell_update` patch applies at once (a staged delete answers
-`deleted: false`). The root's owner and global admins write directly.
-The editor gate runs again on the locked row, so an edit authority lost
+`cell.revision` is a cell's content version: `0` at birth, `+ 1` per content
+write (`cell_update` with `data` or `path`, a field or item write on the
+cell). The edit gate runs again on the locked row, so an edit authority lost
 between the check and the write refuses as the gate does.
-`cell_proposal_review` decides a proposal at its `expected_revision` (409
-`cell_proposal_stale` when the author amended it since); admitting replays
-its ops in one transaction on the cell as it was when the proposal opened
-(409 `cell_proposal_base_stale` otherwise), one revision bump, and a failing
-op rolls the whole apply back (409 `cell_proposal_conflict` with its
-`op_index`). The ops replay as their author, who must still edit the cell
-(409 `cell_proposal_author_forbidden` otherwise — a revoked editor grant, a
-deleted account; the proposal stays open and a reject still decides it).
-The outcome counts only the decisions at the target's current revision.
-The output of `cell_review` and `cell_proposal_review` carries the cell only
-when the caller can view it or the steward rule admits it: a verdict on an
-admitted contribution its author narrowed to private returns no cell. A
-takedown leaves the cell rejected, which the steward rule then reads, as it
-reads any rejected contribution.
-
-A root's reviewers are its manager (a global admin or its owner) and its
-moderators: actors holding an active grant of a `scope_authority:
-'moderator'` role scoped to the root (`root_reviewer_sql`). A moderator decides
-and reads as a steward but manages nothing, and is refused (403
-`cell_review_own_contribution`) a decision on a contribution or proposal its
-account authored, or on another author's proposal to its contribution. The
-author withdraws with
-`cell_proposal_withdraw`, and
-`cell_proposal_list` is the review queue (by `root_id`) and the author's own
-list.
 
 ### Authorization model
 

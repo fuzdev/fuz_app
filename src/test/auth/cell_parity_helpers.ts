@@ -29,7 +29,7 @@ import type { ExtraAccountSpec, SetupTest } from '#lib/testing/cross_backend/set
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { AuditFactory } from '#lib/server/app_backend.ts';
 import type { RpcEndpointSpec } from '#lib/http/surface.ts';
-import type { CellContributionAuthorize } from '#lib/auth/cell_contribution_authorize.ts';
+import type { CellCreateAuthorize } from '#lib/auth/cell_create_authorize.ts';
 import { test_cell_gated_create_authorize } from '#lib/testing/cross_backend/test_cell_gated_create_authorize.ts';
 
 /**
@@ -39,13 +39,13 @@ import { test_cell_gated_create_authorize } from '#lib/testing/cross_backend/tes
  * shared suite body can reach `audit_log_list` (the clone no-count-leak
  * check) and the drain barrier in-process exactly as it does cross-process.
  *
- * `authorize_contribution` is the cell layer's contribution authorizer: none
+ * `authorize_create` is the cell layer's create authorizer: none
  * by default, as a consumer's backend without one; the reference spines'
  * `test_cell_gated_create_authorize` for a leg declaring `cell_gated_create`
  * (`cell_gated_parity_rpc_endpoints`).
  */
 export const create_cell_parity_rpc_endpoints =
-	(authorize_contribution?: CellContributionAuthorize) =>
+	(authorize_create?: CellCreateAuthorize) =>
 	(ctx: AppServerContext): Array<RpcEndpointSpec> => [
 		{
 			path: SPINE_RPC_PATH,
@@ -57,7 +57,7 @@ export const create_cell_parity_rpc_endpoints =
 					login_account_rate_limiter: null,
 					roles: spine_roles
 				}),
-				...create_all_cell_actions({ ...ctx.deps, authorize_contribution }, { roles: spine_roles }),
+				...create_all_cell_actions({ ...ctx.deps, authorize_create }, { roles: spine_roles }),
 				// `_testing_drain_effects` so the shared suite can call the audit
 				// barrier in-process too — over the tracked emitter below
 				create_testing_drain_effects_action(ctx.deps)
@@ -65,11 +65,11 @@ export const create_cell_parity_rpc_endpoints =
 		}
 	];
 
-/** The cell parity mount with no contribution authorizer. */
+/** The cell parity mount with no create authorizer. */
 export const cell_parity_rpc_endpoints = create_cell_parity_rpc_endpoints();
 
 /**
- * The cell parity mount with the reference spines' test contribution
+ * The cell parity mount with the reference spines' test create
  * authorizer, for an in-process leg of the cases gated on `cell_gated_create`.
  */
 export const cell_gated_parity_rpc_endpoints = create_cell_parity_rpc_endpoints(

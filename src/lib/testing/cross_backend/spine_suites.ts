@@ -189,9 +189,6 @@ import {
 	type CellGrantRoleCrossTestOptions
 } from './cell_grant_role.ts';
 import { describe_cell_grant_steward_cross_tests } from './cell_grant_steward.ts';
-import { describe_cell_moderator_cross_tests } from './cell_moderator.ts';
-import { describe_cell_review_cross_tests } from './cell_review.ts';
-import { describe_cell_proposal_cross_tests } from './cell_proposal.ts';
 import { describe_cell_ref_admission_cross_tests } from './cell_ref_admission.ts';
 import { describe_cell_relations_cross_tests } from './cell_relations.ts';
 import { describe_cell_rules_cross_tests, type CellRulesCrossTestOptions } from './cell_rules.ts';
@@ -383,11 +380,8 @@ export const SUITE_NAMES = [
 	'cell_gated_create',
 	'cell_grant_role',
 	'cell_grant_steward',
-	'cell_moderator',
-	'cell_proposal',
 	'cell_ref_admission',
 	'cell_relations',
-	'cell_review',
 	'cell_rules',
 	'cookie_attributes',
 	'credential_conformance',
@@ -536,9 +530,6 @@ export interface SuiteOptionsMap {
 	cell_gated_create: RpcPathCapabilityGatedCrossSuiteOptions;
 	cell_grant_role: CellGrantRoleCrossTestOptions;
 	cell_grant_steward: RpcPathCapabilityGatedCrossSuiteOptions;
-	cell_moderator: RpcPathCapabilityGatedCrossSuiteOptions;
-	cell_review: RpcPathCapabilityGatedCrossSuiteOptions;
-	cell_proposal: RpcPathCapabilityGatedCrossSuiteOptions;
 	cell_ref_admission: RpcPathCapabilityGatedCrossSuiteOptions;
 	cell_relations: RpcPathCapabilityGatedCrossSuiteOptions;
 	cell_rules: CellRulesCrossTestOptions;
@@ -1079,24 +1070,6 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 	cell_grant_steward: {
 		derive: (c) => rpc_gated(c),
 		describe: describe_cell_grant_steward_cross_tests,
-		transcript: 'http',
-		required: { setup_test: true, capabilities: true }
-	},
-	cell_moderator: {
-		derive: (c) => rpc_gated(c),
-		describe: describe_cell_moderator_cross_tests,
-		transcript: 'http',
-		required: { setup_test: true, capabilities: true }
-	},
-	cell_review: {
-		derive: (c) => rpc_gated(c),
-		describe: describe_cell_review_cross_tests,
-		transcript: 'http',
-		required: { setup_test: true, capabilities: true }
-	},
-	cell_proposal: {
-		derive: (c) => rpc_gated(c),
-		describe: describe_cell_proposal_cross_tests,
 		transcript: 'http',
 		required: { setup_test: true, capabilities: true }
 	},
