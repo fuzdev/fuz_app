@@ -98,7 +98,8 @@ export type DescribeDb = (
  * Returns a `(name, fn, options?)` function that runs the test suite against
  * each factory. Each factory gets its own `describe` block with a shared
  * database instance, automatic `beforeEach` reset, and `afterAll` cleanup.
- * Skipped factories use `describe.skip`.
+ * Skipped factories use `describe.skip`. A factory's `tags` are the block's
+ * vitest tags, inherited by every test in it.
  *
  * When `truncate_tables` includes the auth namespace's `account`, the suite
  * resets the auth state whole: after the truncate, `reset_auth_singletons`
@@ -137,7 +138,7 @@ export const create_describe_db = (
 		const exclude = resolve_describe_db_exclusions(options, label);
 		for (const factory of factory_list) {
 			const describe_fn = factory.skip ? describe.skip : describe;
-			describe_fn(`${name} (${factory.name})`, () => {
+			describe_fn(`${name} (${factory.name})`, { tags: factory.tags }, () => {
 				let db: Db | undefined;
 				beforeAll(async () => {
 					db = await factory.create();

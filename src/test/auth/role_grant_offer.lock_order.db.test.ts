@@ -54,11 +54,10 @@ import {
 } from '#lib/auth/role_grant_queries.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 import type { Db } from '#lib/db/db.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
-import { pg_factory } from '../db_fixture.ts';
+import { create_describe_postgres_only } from '../db_fixture.ts';
 import { settled_flag, until_lock_waiters_or } from '../lock_race.ts';
 import {
 	offer_grantor_check_admit_all,
@@ -111,7 +110,7 @@ const against_held = async <T>(
 const ascending_ids = (n: number): Array<Uuid> =>
 	Array.from({ length: n }, () => crypto.randomUUID() as string as Uuid).sort();
 
-const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
+const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg(
 	'offer accepts and multi-row offer writes, against a held transaction',

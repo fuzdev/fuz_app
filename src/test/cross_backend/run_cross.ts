@@ -19,10 +19,13 @@
  * PostgreSQL databases of their own on that server, and beside the projects
  * runs the `db` project with the variable passed on (the `db_postgres` step),
  * so the PostgreSQL halves a plain `gro test` skips — the race, lock-order and
- * row-order files on `pg_factory`, the `FUZ_TEST_POSTGRES_URL` suites, and
- * every four-driver suite's `pg` leg — run with the matrix, each on databases
- * of its own. The whole project rather than a list of files: a
- * PostgreSQL-only file added later runs here with no list to keep. The Rust
+ * row-order suites of `create_describe_postgres_only`, the
+ * `FUZ_TEST_POSTGRES_URL` suites, and every four-driver suite's `pg` leg — run
+ * with the matrix, each on databases of its own. Selected by tag
+ * (`DB_POSTGRES_TAGS_FILTER`) rather than a list of files, so a PostgreSQL-only
+ * suite added later runs here with no list to keep, and the other legs `gro
+ * test` already ran are not run again; `db_tags.test.ts` fails a
+ * PostgreSQL-dependent file that carries no tag, which this step would skip. The Rust
  * spine's `#[ignore]` Postgres suites are the fuz workspace's own gate
  * (`cargo test -- --include-ignored`), not run here: they build every test
  * target of the spine crates in another profile than the stub's, and the
@@ -82,9 +85,13 @@ import {
 	to_rust_spine_pglet_server
 } from './global_setup_helpers.ts';
 import { SPINE_SUITES_ENV } from './spine_suite_selection.ts';
+import { POSTGRES_ONLY_TAG, to_driver_tag } from '../db_tags.ts';
 
 /** The summary's name for the `db` project run with `FUZ_TEST_POSTGRES_URL`. */
 const DB_POSTGRES_STEP = 'db_postgres';
+
+/** The `db_postgres` step's selection: the `pg` leg and every PostgreSQL-only suite. */
+const DB_POSTGRES_TAGS_FILTER = `${to_driver_tag('pg')} || ${POSTGRES_ONLY_TAG}`;
 
 /**
  * How long one step's invocation may run (ms) before it is stopped and
@@ -153,7 +160,8 @@ const run_project = (
 	name: string,
 	project: string,
 	report_path: string,
-	env: NodeJS.ProcessEnv
+	env: NodeJS.ProcessEnv,
+	args: ReadonlyArray<string>
 ): Promise<ProjectRun> =>
 	new Promise((resolve) => {
 		const started_at = performance.now();
@@ -166,7 +174,8 @@ const run_project = (
 				project,
 				'--reporter=default',
 				'--reporter=json',
-				`--outputFile.json=${report_path}`
+				`--outputFile.json=${report_path}`,
+				...args
 			],
 			{ env, stdio: ['ignore', 'pipe', 'pipe'] }
 		);
@@ -301,13 +310,28 @@ const not_run = CROSS_BACKEND_PROJECTS.map((project) => project.name).filter(
 );
 
 /** Each step: its summary name, the vitest project it runs, and its env. */
-const steps: ReadonlyArray<{ name: string; project: string; env: NodeJS.ProcessEnv }> = [
+const steps: ReadonlyArray<{
+	name: string;
+	project: string;
+	env: NodeJS.ProcessEnv;
+	args: ReadonlyArray<string>;
+}> = [
 	...CROSS_BACKEND_PROJECTS.filter((project) => !not_run.includes(project.name)).map((project) => ({
 		name: project.name,
 		project: project.name,
-		env
+		env,
+		args: []
 	})),
-	...(postgres_url ? [{ name: DB_POSTGRES_STEP, project: 'db', env: db_postgres_env }] : [])
+	...(postgres_url
+		? [
+				{
+					name: DB_POSTGRES_STEP,
+					project: 'db',
+					env: db_postgres_env,
+					args: ['--tags-filter', DB_POSTGRES_TAGS_FILTER]
+				}
+			]
+		: [])
 ];
 const names = steps.map((step) => step.name);
 console.log(
@@ -322,7 +346,13 @@ let runs: Array<ProjectRun>;
 try {
 	runs = await Promise.all(
 		steps.map((step) =>
-			run_project(step.name, step.project, join(report_dir, `${step.name}.json`), step.env)
+			run_project(
+				step.name,
+				step.project,
+				join(report_dir, `${step.name}.json`),
+				step.env,
+				step.args
+			)
 		)
 	);
 } finally {

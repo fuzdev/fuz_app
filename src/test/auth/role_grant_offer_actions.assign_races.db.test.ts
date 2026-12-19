@@ -50,11 +50,10 @@ import { ERROR_AUTHENTICATION_REQUIRED } from '#lib/http/error_schemas.ts';
 import { ERROR_ROLE_GRANT_OFFER_ACTOR_ACCOUNT_MISMATCH } from '#lib/auth/role_grant_offer_action_specs.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { DbInvariantExclusions } from '#lib/testing/db_invariant_queries.ts';
 
-import { describe_db, pg_factory } from '../db_fixture.ts';
+import { describe_db, create_describe_postgres_only } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
 import { race } from '../lock_race.ts';
 
@@ -293,7 +292,7 @@ describe_db(
 	}
 );
 
-const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
+const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg('role_grant_assign across a removal of its recipient', (get_db) => {
 	install_audit_drift_guard();

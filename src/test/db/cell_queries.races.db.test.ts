@@ -26,10 +26,9 @@ import { query_cell_grant_create } from '#lib/db/cell_grant_queries.ts';
 import { CELL_DROP_TABLES } from '#lib/db/cell_ddl.ts';
 import { FACT_DROP_TABLES } from '#lib/db/fact_ddl.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 import type { Db } from '#lib/db/db.ts';
 
-import { describe_db, pg_factory } from '../cell_db_fixture.ts';
+import { describe_db, create_describe_postgres_only } from '../cell_db_fixture.ts';
 import { settled_flag, until_lock_waiters, until_lock_waiters_or } from '../lock_race.ts';
 
 const account = async (db: Db, username: string) => {
@@ -62,7 +61,7 @@ describe_db('a cell write naming a purged actor', (get_db) => {
 	});
 });
 
-const describe_pg = create_describe_db(pg_factory, [
+const describe_pg = create_describe_postgres_only([
 	...CELL_DROP_TABLES,
 	...FACT_DROP_TABLES,
 	...auth_integration_truncate_tables

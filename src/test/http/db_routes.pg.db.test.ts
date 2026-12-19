@@ -20,10 +20,9 @@ import { Logger } from '@fuzdev/fuz_util/log.ts';
 import { create_db_route_specs } from '#lib/http/db_routes.ts';
 import type { RouteSpec } from '#lib/http/route_spec.ts';
 import { create_recording_audit_emitter } from '#lib/testing/audit_drift_guard.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 import type { Db } from '#lib/db/db.ts';
 
-import { pg_factory } from '../db_fixture.ts';
+import { create_describe_postgres_only } from '../db_fixture.ts';
 import { create_db_routes_test_app } from './db_routes_test_helpers.ts';
 
 const log = new Logger('test', { level: 'off' });
@@ -46,7 +45,7 @@ const count_rows = async (db: Db, table: string): Promise<number> => {
 	return parseInt(rows[0]!.count, 10);
 };
 
-const describe_pg = create_describe_db(pg_factory, []);
+const describe_pg = create_describe_postgres_only([]);
 
 describe_pg('db_routes row DELETE refusals on Postgres', (get_db) => {
 	beforeEach(async () => {

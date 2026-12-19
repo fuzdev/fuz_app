@@ -56,7 +56,6 @@ import { create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { ERROR_AUTHENTICATION_REQUIRED } from '#lib/http/error_schemas.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 import { query_count_active_accounts_with_global_role_locked } from '#lib/auth/role_grant_queries.ts';
 import {
 	query_revoke_role_grant,
@@ -67,7 +66,7 @@ import { InviteIssuerNotActiveError, query_create_invite } from '#lib/auth/invit
 import { ERROR_CANNOT_DELETE_LAST_ADMIN } from '#lib/auth/admin_action_specs.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 
-import { describe_db, pg_factory } from '../db_fixture.ts';
+import { describe_db, create_describe_postgres_only } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
 import {
 	assert_waits_on_held_commit,
@@ -292,7 +291,7 @@ describe_db('a create in flight across a delete', (get_db) => {
 	});
 });
 
-const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
+const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg('a create in flight across a delete: the locks serialize', (get_db) => {
 	install_audit_drift_guard();

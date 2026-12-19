@@ -278,7 +278,8 @@ backend runs over a `pglet_server` of its own, or under
 `FUZ_TEST_POSTGRES_URL` (a PostgreSQL server and a `CREATEDB` role, the one
 variable the `pg` test leg and the Rust spine's `fuz_testing` also read) a
 PostgreSQL database of its own — where `npm run test:cross` also runs the
-parity project, which runs only there, and the `db` project. Map:
+parity project, which runs only there, and the `db` project's PostgreSQL
+suites (`--tags-filter 'driver:pg || postgres-only'`). Map:
 ./src/test/CLAUDE.md §Cross-backend self-tests; building a binary:
 `src/lib/testing/CLAUDE.md` §"Building a TS test-server binary".
 

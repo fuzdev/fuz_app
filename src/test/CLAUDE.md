@@ -41,9 +41,29 @@ fuz_app's own suites reach a database two ways:
   `#lib/testing/app_server.ts`'s no-`db` fallback, and the `db_factories`
   defaults in `#lib/testing/sse_round_trip.ts` and `#lib/testing/rate_limiting.ts`.
 
+**Tags.** Each leg of the four-driver fixture is tagged `driver:<name>`
+(`driver:pglite`, `driver:pg`, `driver:pglet-server`, `driver:pglet-wasm`),
+and every Postgres-only suite `postgres-only`; `db_tags.ts` holds the names,
+and `vite.config.ts` declares them for every project (vitest refuses an
+undeclared tag). `--tags-filter` selects by them: `driver:pg || postgres-only`
+is everything that needs PostgreSQL, and `!postgres-only` leaves the four legs
+doing the same work (pglet's exit-proof bench passes it on every leg).
+
 Postgres-only tests — lock and ordering behavior the in-memory drivers can't
 show (one connection, every transaction serialized), among others — are built
-on a fixture's `pg_factory` (`create_db_fixture.ts`) and run only with
+with a fixture's `create_describe_postgres_only(truncate_tables)`
+(`create_db_fixture.ts`; `db_fixture.ts` and `cell_db_fixture.ts` export it),
+a `describe_db` over the pg leg alone whose suites carry `driver:pg` and
+`postgres-only`; a file may put them beside its four-driver `describe_db`
+suites, as the twin Rust file marks those tests `#[ignore = "postgres-only: …"]`.
+A suite gated on `FUZ_TEST_POSTGRES_URL` directly (`describe.skipIf(!url)`)
+passes `{tags: [POSTGRES_ONLY_TAG]}`, or the whole file carries vitest's
+module-tag comment for `postgres-only` (`db/db_pg.db.test.ts`).
+`db_tags.test.ts` fails a `*.db.test.ts` file that names the pg factory, pool
+or test-database builders, imports `pg` or reads the variable without one of
+these; a `skipIf` / `runIf` gated on a postgres or url condition without the
+tag in its call, outside a module-tagged file; and a non-test helper under
+`src/test/` that reaches PostgreSQL off its allowlist. They run only with
 `FUZ_TEST_POSTGRES_URL`, on a runner that reaches the server (CI sets it; a
 local `gro check` without it skips them). The gro binary runs `gro check` and
 `gro test` in a kernel box whose only network is its own loopback, so there
@@ -53,7 +73,7 @@ each module doc names its Postgres-only half. A change to a row lock, a
 locking read or a `RETURNING` order runs them locally first, and
 `npm run test:cross:parity`, whose `lock_pins.cross.test.ts` holds the same
 locks on both spines (below); `npm run test:cross` runs both (its
-`db_postgres` step).
+`db_postgres` step, `--tags-filter 'driver:pg || postgres-only'`).
 
 **Choosing drivers.** These env vars are read once per run — the first picks the
 default factory's driver, the other two add legs to the four-driver set:
@@ -412,8 +432,9 @@ can run at once. `npm run test:cross` does that —
 `cross_backend/run_cross.ts` rebuilds the Rust stub and its `pglet_server`
 once, runs each project in its own `vitest` invocation concurrently (with
 `FUZ_TESTING_NO_REBUILD=1`), and under `FUZ_TEST_POSTGRES_URL` runs every
-project on PostgreSQL and beside them the `db` project (the `db_postgres`
-step, so the Postgres-only tests of §Database Tests run with the matrix) —
+project on PostgreSQL and beside them the `db` project's PostgreSQL suites
+(the `db_postgres` step, so the Postgres-only tests and `pg` legs of
+§Database Tests run with the matrix, and the other legs are not run again) —
 without it, the PostgreSQL-only projects are reported "not run
 (postgres-only)" — prints each invocation's output as it finishes,
 then one summary of counts and failed tests. One `vitest` invocation over

@@ -192,7 +192,7 @@ export const describe_sse_route_tests = (options: SseRouteTestOptions): void => 
 
 	for (const factory of factories) {
 		const describe_fn = factory.skip ? describe.skip : describe;
-		describe_fn(`SSE validation (${factory.name})`, () => {
+		describe_fn(`SSE validation (${factory.name})`, { tags: factory.tags }, () => {
 			for (const route_config of options.routes) {
 				describe(`GET ${route_config.path}`, () => {
 					let test_app: TestApp;

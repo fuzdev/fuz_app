@@ -15,6 +15,7 @@ import {
 	make_cross_backend_project
 } from './src/lib/testing/cross_backend/make_cross_backend_project.ts';
 import { CROSS_BACKEND_PROJECTS } from './src/test/cross_backend/cross_backend_projects.ts';
+import { DB_TEST_TAGS } from './src/test/db_tags.ts';
 
 const max_threads = Math.max(1, Math.ceil(availableParallelism() / 2));
 
@@ -77,6 +78,10 @@ export default defineConfig({
 	],
 	optimizeDeps: { exclude: ['@fuzdev/blake3-wasm'] },
 	test: {
+		// `driver:<name>` on each four-driver leg and `postgres-only` on the suites that
+		// run only on PostgreSQL (`src/test/db_tags.ts`); declared once here, every
+		// project inherits them, and an undeclared tag fails its test file (`strictTags`)
+		tags: DB_TEST_TAGS,
 		projects: [
 			{
 				extends: true,

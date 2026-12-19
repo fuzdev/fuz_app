@@ -15,7 +15,7 @@
  *
  * Row-lock contention needs concurrent transactions on real `pg` connections
  * (the in-memory drivers run transactions serially), so the held case runs on
- * `pg_factory` only. The cross-spine pins are
+ * the pg leg only (`create_describe_postgres_only`). The cross-spine pins are
  * `src/test/cross_backend/lock_pins.cross.test.ts`.
  *
  * @module
@@ -27,13 +27,12 @@ import { create_test_app } from '#lib/testing/test_app.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { query_role_grant_lock_active } from '#lib/auth/role_grant_queries.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 import { rpc_call } from '#lib/testing/rpc_helpers.ts';
 import { ERROR_ROLE_REVOKED } from '#lib/http/error_schemas.ts';
 import type { Db } from '#lib/db/db.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
-import { describe_db, pg_factory } from '../db_fixture.ts';
+import { describe_db, create_describe_postgres_only } from '../db_fixture.ts';
 import { create_gated_db } from '../gated_db.ts';
 import { backend_pid, until_blocked_by } from '../lock_race.ts';
 import {
@@ -42,7 +41,7 @@ import {
 	session_cookie_name
 } from './role_grant_offer_test_helpers.ts';
 
-const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
+const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 /** The id of `actor_id`'s active global `admin` grant. */
 const admin_grant_of = async (db: Db, actor_id: Uuid): Promise<Uuid> => {

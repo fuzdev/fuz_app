@@ -33,6 +33,7 @@ import {
 	TEST_DATABASE_PREFIX
 } from '#lib/testing/db.ts';
 import { create_test_keyring } from '../auth/session_test_helpers.ts';
+import { POSTGRES_ONLY_TAG } from '../db_tags.ts';
 
 const REFUSED_LEVELS = ['repeatable read', 'serializable', 'read uncommitted'];
 
@@ -71,58 +72,62 @@ describe('ensure_read_committed', () => {
 
 const postgres_url = process.env[FUZ_TEST_POSTGRES_URL_ENV];
 
-describe.skipIf(!postgres_url)('create_app_backend over Postgres', () => {
-	test('a database not at read committed is refused before any migration runs', async () => {
-		const scratch_name = `${TEST_DATABASE_PREFIX}isolation_guard_${process.pid}`;
-		const scratch_url = with_database_name(postgres_url!, scratch_name);
+describe.skipIf(!postgres_url)(
+	'create_app_backend over Postgres',
+	{ tags: [POSTGRES_ONLY_TAG] },
+	() => {
+		test('a database not at read committed is refused before any migration runs', async () => {
+			const scratch_name = `${TEST_DATABASE_PREFIX}isolation_guard_${process.pid}`;
+			const scratch_url = with_database_name(postgres_url!, scratch_name);
 
-		const admin = await create_db(postgres_url!);
-		try {
-			await create_test_postgres_database(postgres_url!, scratch_name);
+			const admin = await create_db(postgres_url!);
 			try {
-				// the Postgres default passes
-				{
+				await create_test_postgres_database(postgres_url!, scratch_name);
+				try {
+					// the Postgres default passes
+					{
+						const probe = await create_db(scratch_url);
+						try {
+							await ensure_read_committed(probe.db);
+						} finally {
+							await probe.close();
+						}
+					}
+					// new connections see the database-level setting
+					await admin.db.query(
+						`ALTER DATABASE ${scratch_name} SET default_transaction_isolation = 'repeatable read'`
+					);
+
+					const err = await assert_rejects(async () => {
+						const backend = await create_app_backend({
+							database_url: scratch_url,
+							keyring: create_test_keyring('test-key-that-is-at-least-32-chars-long!!'),
+							password: stub_password_deps,
+							log: new Logger('test', { level: 'off' }),
+							audit_factory: default_audit_factory
+						});
+						// a boot that wrongly succeeds releases its pool before the drop
+						await backend.close();
+					});
+					assert.ok(err instanceof TransactionIsolationError, String(err));
+					assert.strictEqual(err.found, 'repeatable read');
+
 					const probe = await create_db(scratch_url);
 					try {
-						await ensure_read_committed(probe.db);
+						const [row] = await probe.db.query<{ found: string | null }>(
+							`SELECT to_regclass('public.schema_version')::text AS found`
+						);
+						assert.strictEqual(row?.found, null, 'refused before the chain ran');
 					} finally {
 						await probe.close();
 					}
-				}
-				// new connections see the database-level setting
-				await admin.db.query(
-					`ALTER DATABASE ${scratch_name} SET default_transaction_isolation = 'repeatable read'`
-				);
-
-				const err = await assert_rejects(async () => {
-					const backend = await create_app_backend({
-						database_url: scratch_url,
-						keyring: create_test_keyring('test-key-that-is-at-least-32-chars-long!!'),
-						password: stub_password_deps,
-						log: new Logger('test', { level: 'off' }),
-						audit_factory: default_audit_factory
-					});
-					// a boot that wrongly succeeds releases its pool before the drop
-					await backend.close();
-				});
-				assert.ok(err instanceof TransactionIsolationError, String(err));
-				assert.strictEqual(err.found, 'repeatable read');
-
-				const probe = await create_db(scratch_url);
-				try {
-					const [row] = await probe.db.query<{ found: string | null }>(
-						`SELECT to_regclass('public.schema_version')::text AS found`
-					);
-					assert.strictEqual(row?.found, null, 'refused before the chain ran');
 				} finally {
-					await probe.close();
+					await drop_test_postgres_database(postgres_url!, scratch_name);
 				}
 			} finally {
-				await drop_test_postgres_database(postgres_url!, scratch_name);
+				await admin.close();
 			}
-		} finally {
-			await admin.close();
-		}
-		// creating and dropping a database is slow beside a loaded cluster
-	}, 60_000);
-});
+			// creating and dropping a database is slow beside a loaded cluster
+		}, 60_000);
+	}
+);

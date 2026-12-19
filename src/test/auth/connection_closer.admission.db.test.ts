@@ -70,12 +70,11 @@ import { create_test_app, type TestAccount, type TestApp } from '#lib/testing/te
 import { create_test_request_headers } from '#lib/testing/test_origin.ts';
 import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 import { rpc_call } from '#lib/testing/rpc_helpers.ts';
 import { DEFAULT_TEST_PASSWORD } from '#lib/testing/test_credentials.ts';
 import { create_fake_ws, create_stub_upgrade, type FakeWs } from '#lib/testing/ws_round_trip.ts';
 
-import { pg_factory } from '../db_fixture.ts';
+import { create_describe_postgres_only } from '../db_fixture.ts';
 import { create_gated_db, is_audit_insert, type GatedDb } from '../gated_db.ts';
 import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
@@ -85,7 +84,7 @@ const RPC_PATH = '/api/rpc';
 const STREAM_PATH = '/api/admin/audit/stream';
 const REVOKED_CLOSE = { code: WS_CLOSE_SESSION_REVOKED, reason: WS_CLOSE_SESSION_REVOKED_REASON };
 
-const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
+const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 /** The credential a victim connection opens on. */
 type Credential = { session_hash: string } | { api_token_id: string };

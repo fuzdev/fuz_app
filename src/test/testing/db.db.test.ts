@@ -22,6 +22,7 @@ import {
 } from '#lib/testing/db.ts';
 import { create_db } from '#lib/db/create_db.ts';
 import { Db, no_nested_transaction } from '#lib/db/db.ts';
+import { POSTGRES_ONLY_TAG } from '../db_tags.ts';
 
 const noop_init = async (_db: Db): Promise<void> => {};
 
@@ -321,7 +322,7 @@ describe('create_pg_factory', () => {
 		create_pg_factory(noop_init, undefined, { suite: 'a'.repeat(24) });
 	});
 
-	describe.skipIf(!postgres_url)('against a live server', () => {
+	describe.skipIf(!postgres_url)('against a live server', { tags: [POSTGRES_ONLY_TAG] }, () => {
 		// the thread id beside the pid, so worker threads sharing a pid never collide
 		const prefix = `${TEST_DATABASE_PREFIX}pg_factory_${process.pid}_${threadId}_`;
 

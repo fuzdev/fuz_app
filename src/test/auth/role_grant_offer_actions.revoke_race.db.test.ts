@@ -8,7 +8,7 @@
  * revokes park inside the guard's count, then releases them together.
  * Row-lock contention needs concurrent transactions on real `pg` connections
  * (the in-memory drivers run transactions serially), so this runs against
- * `pg_factory` only and skips when `FUZ_TEST_POSTGRES_URL` is unset. Twin of the
+ * the pg leg only (`create_describe_postgres_only`) and skips when `FUZ_TEST_POSTGRES_URL` is unset. Twin of the
  * Rust `cross_revokes_of_the_last_two_admins_serialize` (`fuz_auth`).
  *
  * And a revoke of a tombstoned admin's grant across its undelete: the guard
@@ -38,11 +38,10 @@ import {
 	role_grant_revoke_action_spec
 } from '#lib/auth/role_grant_offer_action_specs.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
-import { pg_factory } from '../db_fixture.ts';
+import { create_describe_postgres_only } from '../db_fixture.ts';
 import { create_gated_db } from '../gated_db.ts';
 import { backend_pid, until_blocked_by, until_lock_waiters } from '../lock_race.ts';
 import {
@@ -51,7 +50,7 @@ import {
 	session_cookie_name
 } from './role_grant_offer_test_helpers.ts';
 
-const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
+const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 const admin_grant_of = async (db: Db, actor_id: Uuid): Promise<Uuid> => {
 	const row = await db.query_one<{ id: Uuid }>(

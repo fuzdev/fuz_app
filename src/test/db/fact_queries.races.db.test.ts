@@ -34,11 +34,10 @@ import { query_orphan_facts_delete, type FactReferenceColumn } from '#lib/db/fac
 import { PgFactStore } from '#lib/db/fact_store.ts';
 import { ThrownJsonrpcError } from '#lib/http/jsonrpc_errors.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 import type { Db } from '#lib/db/db.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
-import { pg_factory } from '../cell_db_fixture.ts';
+import { create_describe_postgres_only } from '../cell_db_fixture.ts';
 import { until_lock_waiters_or } from '../lock_race.ts';
 
 const HOUR_MS = 3_600_000;
@@ -110,7 +109,7 @@ const alice_auth = async (db: Db, actor_id: Uuid): Promise<RequestActorContext> 
 	return auth;
 };
 
-const describe_pg = create_describe_db(pg_factory, [
+const describe_pg = create_describe_postgres_only([
 	...CELL_DROP_TABLES,
 	...FACT_DROP_TABLES,
 	...auth_integration_truncate_tables

@@ -21,6 +21,8 @@
  * @module
  */
 
+// @module-tag postgres-only
+
 import { describe, assert, test, afterEach } from 'vitest';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';

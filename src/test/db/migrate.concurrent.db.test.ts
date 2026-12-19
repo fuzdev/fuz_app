@@ -14,12 +14,11 @@ import { assert, test } from 'vitest';
 
 import type { Db } from '#lib/db/db.ts';
 import { run_migrations, type Migration } from '#lib/db/migrate.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 
-import { pg_factory } from '../db_fixture.ts';
+import { create_describe_postgres_only } from '../db_fixture.ts';
 import { LOCK_WAIT_DEADLINE_MS, settled_flag } from '../lock_race.ts';
 
-const describe_pg = create_describe_db(pg_factory, []);
+const describe_pg = create_describe_postgres_only([]);
 
 const drop_namespace = async (db: Db, namespace: string, table: string): Promise<void> => {
 	await db.query(`DROP TABLE IF EXISTS ${table}`);

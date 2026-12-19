@@ -4,7 +4,7 @@
  * True `SELECT FOR UPDATE` / row-lock serialization requires two concurrent
  * transactions against a real `pg` pool — the in-memory drivers (pglet,
  * PGlite) run transactions serially, so the cross-tx interleavings that matter
- * here are only reachable with real connection-level concurrency. Runs against `pg_factory` only;
+ * here are only reachable with real connection-level concurrency. Runs against the pg leg only (`create_describe_postgres_only`);
  * skipped when `FUZ_TEST_POSTGRES_URL` is unset.
  *
  * @module
@@ -17,9 +17,8 @@ import { query_accept_offer, query_revoke_role_grant } from '#lib/auth/role_gran
 import { query_create_role_grant } from '#lib/auth/role_grant_queries.ts';
 import type { Db } from '#lib/db/db.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 
-import { pg_factory } from '../db_fixture.ts';
+import { create_describe_postgres_only } from '../db_fixture.ts';
 import { make_account, create_pending_offer } from './role_grant_offer_queries.fixtures.ts';
 import {
 	offer_grantor_check_admit_all,
@@ -54,7 +53,7 @@ const run_with_deadlock_retry = async <T>(
 	throw new Error('unreachable');
 };
 
-const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
+const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg('role_grant_offer_queries.concurrent', (get_db) => {
 	test('two concurrent accepts serialize — one inserts, one returns existing', async () => {

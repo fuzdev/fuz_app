@@ -162,6 +162,19 @@ was built (§Switching the default driver).
 using a factory directly closes each database it created with
 `factory.close(db)`.
 
+A factory's optional `tags` are vitest tags on every suite built on it, so a
+run can select or drop a driver's suites with `--tags-filter`. Declare each tag
+in the vitest config's `test.tags` (vitest refuses an undeclared one):
+
+```typescript
+const pg_factory = {
+	...create_pg_factory(init_schema, process.env[FUZ_TEST_POSTGRES_URL_ENV], { suite: 'my_app' }),
+	tags: ['driver:pg']
+};
+// vite.config.ts: test: {tags: [{name: 'driver:pg'}], …}
+// FUZ_TEST_POSTGRES_URL=… npx vitest run --tags-filter 'driver:pg'
+```
+
 The default driver refuses a jsonb string or key longer than roughly 4 KB in a
 column under a GIN index — `audit_log.metadata` and `cell.data` in fuz_app's
 own schema — a pglet limit; PGlite and PostgreSQL take such a value. A test

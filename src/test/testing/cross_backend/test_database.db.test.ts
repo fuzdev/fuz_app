@@ -19,6 +19,7 @@ import {
 	type TestDatabase
 } from '#lib/testing/cross_backend/test_database.ts';
 import { FUZ_TEST_POSTGRES_URL_ENV } from '#lib/testing/db.ts';
+import { POSTGRES_ONLY_TAG } from '../../db_tags.ts';
 
 const pglet_server_bin = process.env[PGLET_SERVER_BIN_ENV];
 const postgres_url = process.env[FUZ_TEST_POSTGRES_URL_ENV];
@@ -104,29 +105,34 @@ describe('open_test_database', () => {
 		await assert_rejects(() => list_tables(database.url));
 	});
 
-	test.skipIf(!postgres_url)('a PostgreSQL database of its own, dropped on close()', async () => {
-		const name = `test_database_probe_${process.pid}`;
-		const database = await open_test_database({
-			name,
-			postgres_url,
-			pglet_server_bin: () => assert.fail('a PostgreSQL run builds no pglet server')
-		});
-		assert.strictEqual(database.engine, 'postgres');
-		assert.strictEqual(new URL(database.url).pathname, `/${to_test_database_name(name)}`);
-		await exercise(database);
-		const { db, close } = await create_db(postgres_url!);
-		try {
-			const rows = await db.query('SELECT 1 FROM pg_database WHERE datname = $1', [
-				to_test_database_name(name)
-			]);
-			assert.strictEqual(rows.length, 0, 'dropped');
-		} finally {
-			await close();
+	test.skipIf(!postgres_url)(
+		'a PostgreSQL database of its own, dropped on close()',
+		{ tags: [POSTGRES_ONLY_TAG] },
+		async () => {
+			const name = `test_database_probe_${process.pid}`;
+			const database = await open_test_database({
+				name,
+				postgres_url,
+				pglet_server_bin: () => assert.fail('a PostgreSQL run builds no pglet server')
+			});
+			assert.strictEqual(database.engine, 'postgres');
+			assert.strictEqual(new URL(database.url).pathname, `/${to_test_database_name(name)}`);
+			await exercise(database);
+			const { db, close } = await create_db(postgres_url!);
+			try {
+				const rows = await db.query('SELECT 1 FROM pg_database WHERE datname = $1', [
+					to_test_database_name(name)
+				]);
+				assert.strictEqual(rows.length, 0, 'dropped');
+			} finally {
+				await close();
+			}
 		}
-	});
+	);
 
 	test.skipIf(!postgres_url)(
 		'a second open of a name another run holds fails before touching its database',
+		{ tags: [POSTGRES_ONLY_TAG] },
 		async () => {
 			const name = `test_database_lock_${process.pid}`;
 			const options = {

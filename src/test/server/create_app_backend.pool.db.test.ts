@@ -7,6 +7,8 @@
  * @module
  */
 
+// @module-tag postgres-only
+
 import { afterAll, beforeAll, describe, test, assert } from 'vitest';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 

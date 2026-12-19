@@ -6,7 +6,7 @@
  * admin waits for that commit, then counts one — so two removals racing for
  * the last two admins can't both pass. Row-lock serialization needs two
  * concurrent transactions on real `pg` connections (the in-memory drivers run
- * transactions serially), so this runs against `pg_factory` only and skips
+ * transactions serially), so this runs against the pg leg only (`create_describe_postgres_only`) and skips
  * when `FUZ_TEST_POSTGRES_URL` is unset. Twin of the Rust
  * `the_admin_count_locks_what_it_counted` (`fuz_auth`).
  *
@@ -23,13 +23,12 @@ import {
 } from '#lib/auth/role_grant_queries.ts';
 import { query_account_soft_delete } from '#lib/auth/account_queries.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 
-import { pg_factory } from '../db_fixture.ts';
+import { create_describe_postgres_only } from '../db_fixture.ts';
 import { backend_pid, until_blocked_by_or } from '../lock_race.ts';
 import { make_account } from './role_grant_offer_queries.fixtures.ts';
 
-const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
+const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg(
 	'query_count_active_accounts_with_global_role_locked',

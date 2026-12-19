@@ -46,10 +46,9 @@ import { query_create_actor } from '#lib/auth/account_queries.ts';
 import { create_test_role_grant_direct } from '#lib/testing/db_entities.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 
-import { describe_db, pg_factory } from '../db_fixture.ts';
+import { describe_db, create_describe_postgres_only } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
 import { race } from '../lock_race.ts';
 
@@ -191,7 +190,7 @@ describe_db('self_service_role_set authorized before its account is removed', (g
 	});
 });
 
-const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
+const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg('self_service_role_set across a removal: the account lock serializes', (get_db) => {
 	install_audit_drift_guard();

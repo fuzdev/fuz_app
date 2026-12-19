@@ -79,12 +79,11 @@ import {
 } from '#lib/auth/role_grant_offer_queries.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import { Db, no_nested_transaction } from '#lib/db/db.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 
-import { pg_factory } from '../db_fixture.ts';
+import { create_describe_postgres_only } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
 import { race, start_second } from '../lock_race.ts';
 import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts';
@@ -349,7 +348,7 @@ const pause_after = <T>(db: Db, match: (sql: string) => boolean, fn: (tx: Db) =>
 	return { reached: reached.promise, release: held.resolve, result };
 };
 
-const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
+const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg(
 	'a scope teardown held: a write authorized against the scope waits, then is refused',

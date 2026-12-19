@@ -12,7 +12,7 @@
  * one `role_snapshot_refused` audit row on the pool — as it records the same
  * refusal thrown by a handler's own re-read (`role_revoked_refusal`), once.
  * Row-lock contention needs concurrent transactions on real `pg` connections
- * (the in-memory drivers run transactions serially), so this runs against `pg_factory` only
+ * (the in-memory drivers run transactions serially), so this runs against the pg leg only (`create_describe_postgres_only`)
  * and skips when `FUZ_TEST_POSTGRES_URL` is unset. The RPC dispatcher's twin
  * pins are in `src/test/cross_backend/lock_pins.cross.test.ts`.
  *
@@ -26,7 +26,6 @@ import { boolean, object } from '@fuzdev/fuz_schema/schema.ts';
 import { create_test_app } from '#lib/testing/test_app.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 import { define_route } from '#lib/http/route_spec.ts';
 import { route_fail, route_ok } from '#lib/http/route_result.ts';
 import {
@@ -39,10 +38,10 @@ import { role_revoked_refusal } from '#lib/auth/request_context.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { Db } from '#lib/db/db.ts';
 
-import { pg_factory } from '../db_fixture.ts';
+import { create_describe_postgres_only } from '../db_fixture.ts';
 import { settled_flag, until_lock_waiters_or } from '../lock_race.ts';
 
-const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
+const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 const session_cookie_name = '__Host-test_session';
 const PROBE_PATH = '/api/role_snapshot_probe';

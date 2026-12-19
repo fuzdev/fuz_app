@@ -35,6 +35,7 @@ import './assert_dev_env.ts';
 
 import { threadId } from 'node:worker_threads';
 import type { PgletDb } from '@fuzdev/pglet-wasm';
+import type { TestOptions } from 'vitest';
 import { to_error_message } from '@fuzdev/fuz_util/error.ts';
 
 import type { Db } from '../db/db.ts';
@@ -59,6 +60,14 @@ export interface DbFactory {
 	close: (db: Db) => Promise<void>;
 	skip: boolean;
 	skip_reason?: string;
+	/**
+	 * Vitest tags every suite built on this factory carries — `create_describe_db`
+	 * passes them as the suite's describe options, so a run can select or drop one
+	 * driver's suites with `--tags-filter` (`driver:pg`, `!postgres-only`). Each
+	 * tag must be declared in the vitest config's `test.tags`: under `strictTags`,
+	 * the default, an undeclared one fails the test file at collection.
+	 */
+	tags?: TestOptions['tags'];
 }
 
 /**

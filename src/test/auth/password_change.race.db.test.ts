@@ -38,9 +38,8 @@ import { prefix_route_specs } from '#lib/http/route_spec.ts';
 import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
 import { ERROR_INVALID_CREDENTIALS } from '#lib/http/error_schemas.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
-import { create_describe_db } from '#lib/testing/describe_db.ts';
 
-import { pg_factory } from '../db_fixture.ts';
+import { create_describe_postgres_only } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
 import { backend_pid, settled_flag, until_blocked_by_or } from '../lock_race.ts';
 
@@ -74,7 +73,7 @@ const try_login = (app: TestApp['app'], password: string) =>
 		body: JSON.stringify({ username: 'keeper', password })
 	});
 
-const describe_pg = create_describe_db(pg_factory, auth_integration_truncate_tables);
+const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 /**
  * Run `winner` up to its commit, then `loser` until it waits, inside its own
