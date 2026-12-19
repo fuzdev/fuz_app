@@ -32,6 +32,12 @@
  * `cell_grant_revoke` answers `cell_grant_not_found` for a missing grant, a
  * grant whose cell is gone, and a caller with no authority to revoke it.
  *
+ * Both writes decide who may change the cell's grants on an unlocked read, so a
+ * caller without that authority takes no lock, then share-lock the cell's row before the grant row and read manage again
+ * under it (`lock_cell_for_grant_change`), so a content write that a revoke or
+ * a downgrade ends either commits before the change answers or reads the
+ * changed level.
+ *
  * Audit events `cell_grant_create` / `cell_grant_revoke` carry IDs only
  * (no display-name snapshots); see `auth/cell_grant_audit_metadata.ts`.
  *
@@ -67,13 +73,14 @@ import {
 	type CellGrantLevel,
 	type GrantJson
 } from './cell_grant_action_specs.ts';
-import { emit_cell_audit, require_manageable_cell } from './cell_action_helpers.ts';
-import { query_account_lock_live_parties } from './account_queries.ts';
 import {
-	query_cell_access_for_viewer,
-	query_cell_for_viewer,
-	type CellRow
-} from '../db/cell_queries.ts';
+	cell_not_found_error,
+	emit_cell_audit,
+	lock_cell_for_grant_change,
+	require_manageable_cell
+} from './cell_action_helpers.ts';
+import { query_account_lock_live_parties } from './account_queries.ts';
+import { query_cell_access_for_viewer, query_cell_for_viewer } from '../db/cell_queries.ts';
 import {
 	query_cell_grant_create,
 	query_cell_grant_get,
@@ -114,6 +121,9 @@ export interface CellGrantCreateAuthorizeInput {
  * audit row. A consumer narrows sharing with it (say, role-shaped grants only
  * to roles of the cell's own space); it can't widen it, as every caller it
  * sees already manages the cell. Omitted = no gate past the spine's.
+ *
+ * It runs holding the cell's row `FOR SHARE`, so a content write on the cell
+ * waits for it, and any lock it takes comes after that row.
  *
  * `ctx` is the request's: `cell_grant_create` has side effects, so `ctx.db` is
  * the request transaction, and a callback needing the database (a
@@ -243,12 +253,12 @@ const to_query_principal = (
  * the comparison is direct — `cell.created_by` is already an actor id.
  */
 const assert_principal_is_not_owner = (
-	cell: CellRow,
+	cell_created_by: Uuid | null,
 	principal: CellGrantPrincipalQueryInput
 ): void => {
 	if (principal.kind !== 'actor') return;
-	if (cell.created_by === null) return;
-	if (cell.created_by === principal.actor_id) {
+	if (cell_created_by === null) return;
+	if (cell_created_by === principal.actor_id) {
 		throw jsonrpc_errors.invalid_params('grant principal is the cell owner', {
 			reason: ERROR_CELL_GRANT_PRINCIPAL_IS_OWNER
 		});
@@ -263,7 +273,7 @@ const assert_principal_is_not_owner = (
 const steward_admits_revoke = async (
 	auth: RequestActorContext,
 	grant: CellGrantRow,
-	cell: CellRow,
+	cell_created_by: Uuid | null,
 	authorize: CellGrantRevokeAuthorize | undefined,
 	ctx: ActionContext
 ): Promise<boolean> => {
@@ -274,7 +284,7 @@ const steward_admits_revoke = async (
 		{
 			grant_id: grant.id,
 			cell_id: grant.cell_id,
-			cell_created_by: cell.created_by,
+			cell_created_by,
 			role: grant.role,
 			scope_id: grant.scope_id,
 			level: grant.level
@@ -299,7 +309,7 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 		// authority. A miss and a non-manager both get the IDOR-mask 404, so
 		// probing for cells via the share endpoint is no easier than via
 		// cell_get.
-		const { cell } = await require_manageable_cell(ctx, auth, input.cell_id);
+		await require_manageable_cell(ctx, auth, input.cell_id);
 		const principal = to_query_principal(input.principal);
 		// Role validity — only relevant for role-shaped principals; reject
 		// before insert so dead grant rows nothing can match are foreclosed.
@@ -322,6 +332,12 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 				throw jsonrpc_errors.not_found('actor');
 			}
 		}
+		// The cell's row share-locked, after the grantee's account row and
+		// before the grant row: a content write that read its level before this
+		// change commits first, and one that locks after reads the new level.
+		// Manage is read again under the lock, as the gate above answers.
+		const cell = await lock_cell_for_grant_change(ctx, auth, input.cell_id);
+		if (cell?.access !== 'manage') throw cell_not_found_error();
 		// The consumer's gate, asked only of a manager past the spine's gates;
 		// a refusal writes nothing.
 		if (authorize_grant_create) {
@@ -341,7 +357,7 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 				});
 			}
 		}
-		assert_principal_is_not_owner(cell, principal);
+		assert_principal_is_not_owner(cell.created_by, principal);
 		const row = await query_cell_grant_create(ctx, {
 			cell_id: cell.id,
 			level: input.level,
@@ -366,14 +382,16 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 		if (!grant) {
 			throw jsonrpc_errors.not_found('cell grant', { reason: ERROR_CELL_GRANT_NOT_FOUND });
 		}
+		// The decision first, on an unlocked read, so a refused caller takes no
+		// lock: share lockers don't queue behind a waiting write, so a stream of
+		// refused revokes holding the cell's row would starve its writes.
 		const read = await query_cell_for_viewer(ctx, auth, grant.cell_id);
 		if (!read) {
 			// Grant exists but its cell is gone (soft-deleted out from under
 			// it). Treat as a grant miss for the IDOR mask.
 			throw jsonrpc_errors.not_found('cell grant', { reason: ERROR_CELL_GRANT_NOT_FOUND });
 		}
-		const cell = read.cell;
-		const is_manager = read.access === 'manage';
+		const was_manager = read.access === 'manage';
 		// "Is the grant being revoked the caller's own actor-shaped grant?"
 		// Self-revoke is the leave-shared-cell affordance — open regardless of
 		// authority path. Owner-with-self-grant can't happen
@@ -382,13 +400,25 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 		// The steward of a scoped role grant's scope, asked only of a caller with
 		// neither of the above — so a manager or self-revoker never consults it.
 		const is_steward =
-			!is_manager &&
+			!was_manager &&
 			!is_self_actor_grant &&
-			(await steward_admits_revoke(auth, grant, cell, authorize_grant_revoke, ctx));
+			(await steward_admits_revoke(auth, grant, read.cell.created_by, authorize_grant_revoke, ctx));
 		// Grant management is manage-tier only (admin / owner); editor-grant
 		// holders cannot revoke grants (mirrors the create gate). The
 		// exceptions are self-revoke and a scope's steward. Non-qualifying
 		// callers get the IDOR mask.
+		if (!was_manager && !is_self_actor_grant && !is_steward) {
+			throw jsonrpc_errors.not_found('cell grant', { reason: ERROR_CELL_GRANT_NOT_FOUND });
+		}
+		// Then the cell's row share-locked before the grant row, so a content
+		// write that read its level through this grant commits before the
+		// revoke does, and one that locks after reads the grant gone; manage is
+		// read again under the lock.
+		const cell = await lock_cell_for_grant_change(ctx, auth, grant.cell_id);
+		if (!cell) {
+			throw jsonrpc_errors.not_found('cell grant', { reason: ERROR_CELL_GRANT_NOT_FOUND });
+		}
+		const is_manager = cell.access === 'manage';
 		if (!is_manager && !is_self_actor_grant && !is_steward) {
 			throw jsonrpc_errors.not_found('cell grant', { reason: ERROR_CELL_GRANT_NOT_FOUND });
 		}

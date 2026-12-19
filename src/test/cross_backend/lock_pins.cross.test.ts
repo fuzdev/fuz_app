@@ -83,14 +83,22 @@
  *   other's scoped grants at once, both writes made before either
  *   reconfirm: the reconfirms meet in opposite orders, Postgres ends one
  *   (`40P01`), answered 503, and the other commits.
- * - **A content write across a revoke of the grant that admits it** — an
- *   editor's `cell_update`, a content write or a patch with no content, waits
- *   at the cell's row, held as another content write holds it, while the
- *   owner's `cell_grant_revoke` commits: the patch reads its level in a
- *   statement after the lock, which sees the revoke, and is refused 404
- *   `cell_not_found` with nothing written. A level read as a
- *   column of the locking `SELECT` keeps that statement's first snapshot and
- *   would admit the write.
+ * - **A cell write and a grant change on the cell's row** — an editor's
+ *   `cell_update`, a content write or a patch with no content, waits at the
+ *   cell's row behind a revoke holding it `FOR SHARE`, as `cell_grant_revoke`
+ *   does, reads its level in a statement after the lock, which sees the
+ *   revoke, and is refused 404 `cell_not_found` with nothing written. A level
+ *   read as a column of the locking `SELECT` keeps that statement's first
+ *   snapshot and would admit the write. The other way round, a revoke and a
+ *   downgrade (`cell_grant_create` at a lower level) wait at the row behind a
+ *   content write holding it, so the write lands first and the change answers
+ *   after it, while a revoke the caller may not make answers 404
+ *   `cell_grant_not_found` without waiting: it decides on an unlocked read,
+ *   since a share locker doesn't queue behind a waiting write. And a scope
+ *   cell's `cell_delete` takes the row before its teardown's grants, so a
+ *   content write holding the row and then share-locking a role grant at
+ *   the scope, as the pre-commit reconfirm does, commits beside it rather
+ *   than deadlocking.
  *
  * Runs in `cross_backend_parity` alone, where both spines are on PostgreSQL
  * (`cross_backend_projects.ts` lists it there, which keeps it out of every
@@ -126,6 +134,7 @@ import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { ACCOUNT_PURGE_ADVISORY_LOCK_KEY } from '#lib/auth/account_queries.ts';
 import { ERROR_CANNOT_DELETE_LAST_ADMIN } from '#lib/auth/admin_action_specs.ts';
 import { ERROR_CELL_NOT_FOUND } from '#lib/auth/cell_action_specs.ts';
+import { ERROR_CELL_GRANT_NOT_FOUND } from '#lib/auth/cell_grant_action_specs.ts';
 import {
 	ERROR_CANNOT_REVOKE_LAST_ADMIN,
 	ERROR_ROLE_GRANT_OFFER_TERMINAL
@@ -1815,68 +1824,216 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 			return (answer.result as { cell: { id: string } }).cell;
 		};
 
-		// -- a content write across a revoke of the grant that admits it -------
+		// -- a cell write and a grant change on the cell's row -------------------
+
+		/** An owner, an editor holding an actor grant on the owner's note, and that grant. */
+		const shared_note = async (f: TestFixture, prefix: string) => {
+			const owner = await f.create_account({ username: `${prefix}_owner` });
+			const editor = await f.create_account({ username: `${prefix}_editor` });
+			const owner_headers = owner.create_session_headers();
+			const cell = cell_of(
+				await rpc(f, 'cell_create', { kind: 'note', data: { label: 'v0' } }, owner_headers)
+			);
+			const granted = await rpc(
+				f,
+				'cell_grant_create',
+				{
+					cell_id: cell.id,
+					level: 'editor',
+					principal: { kind: 'actor', actor_id: editor.actor.id }
+				},
+				owner_headers
+			);
+			assert.ok(granted.ok, JSON.stringify(granted));
+			const grant_id = (granted.result as { grant: { id: string } }).grant.id;
+			return { owner, editor, owner_headers, cell, grant_id };
+		};
+		const cell_state = (cell_id: string) =>
+			read<{ data: { label?: string }; revision: number; updated_at: string }>(
+				`SELECT data, revision, updated_at::text AS updated_at FROM cell WHERE id = $1`,
+				[cell_id]
+			);
+		const grant_level = async (grant_id: string): Promise<string | null> =>
+			(
+				await read<{ level: string } | undefined>(`SELECT level FROM cell_grant WHERE id = $1`, [
+					grant_id
+				])
+			)?.level ?? null;
+		// a content write past its level read, as `lock_editable_cell` leaves it
+		const HOLD_AS_WRITE = (cell_id: string) => async (tx: pg.Client) => {
+			await tx.query(`SELECT id FROM cell WHERE id = $1 FOR NO KEY UPDATE`, [cell_id]);
+		};
+		const WRITE_V1 = (cell_id: string) => async (tx: pg.Client) => {
+			await tx.query(
+				`UPDATE cell SET data = '{"label": "v1"}', revision = revision + 1 WHERE id = $1`,
+				[cell_id]
+			);
+		};
 
 		const EDITOR_PATCHES = [
 			{ what: 'write', prefix: 'pin_edit', patch: { data: { label: 'v1' } } },
 			{ what: 'patch with no content', prefix: 'pin_touch', patch: {} }
 		] as const;
 		for (const { what, prefix, patch } of EDITOR_PATCHES) {
-			test(`an editor's ${what} waiting on the cell's row across a revoke of its grant is refused, nothing written`, async () => {
+			test(`an editor's ${what} waiting on a revoke holding the cell's row is refused, nothing written`, async () => {
 				const f = await setup_test();
-				const owner = await f.create_account({ username: `${prefix}_owner` });
-				const editor = await f.create_account({ username: `${prefix}_editor` });
-				const owner_headers = owner.create_session_headers();
-				const cell = cell_of(
-					await rpc(f, 'cell_create', { kind: 'note', data: { label: 'v0' } }, owner_headers)
-				);
-				const granted = await rpc(
-					f,
-					'cell_grant_create',
-					{
-						cell_id: cell.id,
-						level: 'editor',
-						principal: { kind: 'actor', actor_id: editor.actor.id }
-					},
-					owner_headers
-				);
-				assert.ok(granted.ok, JSON.stringify(granted));
-				const grant_id = (granted.result as { grant: { id: string } }).grant.id;
-				const before = await read<{ revision: number; updated_at: string }>(
-					`SELECT revision, updated_at::text AS updated_at FROM cell WHERE id = $1`,
-					[cell.id]
-				);
-
-				// the row held, as another content write holds it; the editor's write
-				// passes its edit gate and waits at the lock, and the owner's revoke
-				// commits during the wait, so the level read after the lock is the
-				// first to see it gone
+				const { editor, cell, grant_id } = await shared_note(f, prefix);
+				const before = await cell_state(cell.id);
+				// the revoke, as `cell_grant_revoke` runs it: the row share-locked,
+				// then the grant deleted; the editor's patch passes its unlocked gate
+				// and waits at the row, and reads its level after the revoke commits
 				const answer = await against_held(
 					async (tx) => {
-						await tx.query(`SELECT id FROM cell WHERE id = $1 FOR NO KEY UPDATE`, [cell.id]);
+						await tx.query(`SELECT id FROM cell WHERE id = $1 FOR SHARE`, [cell.id]);
+						await tx.query(`DELETE FROM cell_grant WHERE id = $1`, [grant_id]);
 					},
 					() =>
-						rpc(f, 'cell_update', { cell_id: cell.id, ...patch }, editor.create_session_headers()),
-					async () => {
-						const revoked = await rpc(f, 'cell_grant_revoke', { grant_id }, owner_headers);
-						assert.ok(revoked.ok, `the revoke: ${JSON.stringify(revoked)}`);
-					}
+						rpc(f, 'cell_update', { cell_id: cell.id, ...patch }, editor.create_session_headers())
 				);
-				assert.ok(!answer.ok, `the write waited and met the revoke: ${JSON.stringify(answer)}`);
+				assert.ok(!answer.ok, `the patch waited and met the revoke: ${JSON.stringify(answer)}`);
 				assert.strictEqual(answer.status, 404, JSON.stringify(answer));
 				assert.strictEqual(error_reason(answer), ERROR_CELL_NOT_FOUND);
-				const after = await read<{
-					data: { label?: string };
-					revision: number;
-					updated_at: string;
-				}>(`SELECT data, revision, updated_at::text AS updated_at FROM cell WHERE id = $1`, [
-					cell.id
-				]);
+				const after = await cell_state(cell.id);
 				assert.strictEqual(after.data.label, 'v0', 'nothing written');
 				assert.strictEqual(after.revision, before.revision, 'the revision unmoved');
 				assert.strictEqual(after.updated_at, before.updated_at, 'the row untouched');
 			});
 		}
+
+		test(`a revoke waits on a content write holding the cell's row and answers after it`, async () => {
+			const f = await setup_test();
+			const { owner_headers, cell, grant_id } = await shared_note(f, 'pin_rv_wait');
+			const answer = await against_held(
+				HOLD_AS_WRITE(cell.id),
+				() => rpc(f, 'cell_grant_revoke', { grant_id }, owner_headers),
+				async (tx) => {
+					assert.strictEqual(
+						await grant_level(grant_id),
+						'editor',
+						'the revoke waits on the write rather than committing ahead of it'
+					);
+					await WRITE_V1(cell.id)(tx);
+				}
+			);
+			assert.ok(answer.ok, JSON.stringify(answer));
+			assert.deepStrictEqual(answer.result, { ok: true, still_admitted: true });
+			assert.strictEqual((await cell_state(cell.id)).data.label, 'v1', 'the write landed first');
+			assert.strictEqual(await grant_level(grant_id), null, 'the grant is gone');
+		});
+
+		test(`a refused revoke takes no lock on the cell's row`, async () => {
+			const f = await setup_test();
+			const { owner_headers, cell, grant_id } = await shared_note(f, 'pin_rv_refused');
+			const stranger = await f.create_account({ username: 'pin_rv_refused_viewer' });
+			// a viewer sees the cell, so the refusal runs the whole decision (no
+			// steward hook, no manage) rather than stopping at the unlocked read
+			const viewer_granted = await rpc(
+				f,
+				'cell_grant_create',
+				{
+					cell_id: cell.id,
+					level: 'viewer',
+					principal: { kind: 'actor', actor_id: stranger.actor.id }
+				},
+				owner_headers
+			);
+			assert.ok(viewer_granted.ok, JSON.stringify(viewer_granted));
+			// a refused caller decides on an unlocked read and answers while the
+			// row is held: share lockers don't queue behind a waiting write, so a
+			// refused revoke holding the row would hold off the cell's writes
+			const state = { settled: false };
+			const answer = await against_held(
+				HOLD_AS_WRITE(cell.id),
+				() =>
+					rpc(f, 'cell_grant_revoke', { grant_id }, stranger.create_session_headers()).finally(
+						() => {
+							state.settled = true;
+						}
+					),
+				async () => {
+					assert.ok(state.settled, 'the refusal answered while the row was held');
+				}
+			);
+			assert.strictEqual(answer.status, 404, JSON.stringify(answer));
+			assert.strictEqual(error_reason(answer), ERROR_CELL_GRANT_NOT_FOUND);
+			assert.strictEqual(await grant_level(grant_id), 'editor', 'the grant stands');
+		});
+
+		test(`a downgrade waits on a content write holding the cell's row and answers after it`, async () => {
+			const f = await setup_test();
+			const { editor, owner_headers, cell, grant_id } = await shared_note(f, 'pin_dg_wait');
+			const answer = await against_held(
+				HOLD_AS_WRITE(cell.id),
+				() =>
+					rpc(
+						f,
+						'cell_grant_create',
+						{
+							cell_id: cell.id,
+							level: 'viewer',
+							principal: { kind: 'actor', actor_id: editor.actor.id }
+						},
+						owner_headers
+					),
+				async (tx) => {
+					assert.strictEqual(
+						await grant_level(grant_id),
+						'editor',
+						'the downgrade waits on the write rather than committing ahead of it'
+					);
+					await WRITE_V1(cell.id)(tx);
+				}
+			);
+			assert.ok(answer.ok, JSON.stringify(answer));
+			assert.strictEqual((await cell_state(cell.id)).data.label, 'v1', 'the write landed first');
+			assert.strictEqual(await grant_level(grant_id), 'viewer', 'the downgrade landed after');
+		});
+
+		test(`a scope cell's delete takes the cell's row before its teardown's grants`, async () => {
+			const f = await setup_test();
+			const member = await f.create_account({ username: 'pin_scope_del_member' });
+			const space = cell_of(
+				await rpc(
+					f,
+					'cell_create',
+					{ kind: SPINE_SCOPE_KIND, data: {} },
+					f.create_session_headers()
+				)
+			);
+			const role_grant = (
+				await read<{ id: string }>(
+					`INSERT INTO role_grant (actor_id, role, scope_kind, scope_id)
+					 VALUES ($1, $2, $3, $4) RETURNING id`,
+					[member.actor.id, SPINE_PARTICIPANT_ROLE, SPINE_SCOPE_KIND, space.id]
+				)
+			).id;
+			// a member's content write: the row held, then its role grant
+			// share-locked by the pre-commit reconfirm while the delete waits; a
+			// delete holding the grant first would wait on the row, a deadlock
+			const answer = await against_held(
+				HOLD_AS_WRITE(space.id),
+				() => rpc(f, 'cell_delete', { cell_id: space.id }, f.create_session_headers()),
+				async (tx) => {
+					await tx.query(`SELECT id FROM role_grant WHERE id = $1 FOR SHARE`, [role_grant]);
+				}
+			);
+			assert.ok(answer.ok, JSON.stringify(answer));
+			assert.strictEqual(
+				await count(
+					`SELECT COUNT(*) AS n FROM role_grant WHERE id = $1 AND revoked_at IS NOT NULL`,
+					[role_grant]
+				),
+				1,
+				'the teardown revoked the grant'
+			);
+			assert.strictEqual(
+				await count(`SELECT COUNT(*) AS n FROM cell WHERE id = $1 AND deleted_at IS NOT NULL`, [
+					space.id
+				]),
+				1,
+				'the cell is deleted'
+			);
+		});
 	});
 };
 

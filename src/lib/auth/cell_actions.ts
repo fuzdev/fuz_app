@@ -116,6 +116,7 @@ import {
 	query_cell_get_by_path,
 	query_cell_update,
 	query_cell_delete,
+	query_cell_lock_for_write,
 	query_cell_list,
 	query_cell_data_bytes,
 	query_cell_load_many_within,
@@ -498,6 +499,14 @@ export const create_cell_actions = (
 		// it either commits first or waits and reads it deleted. After the gate,
 		// so a refused caller holds no lock; the read above locks no row.
 		await query_scope_lock_exclusive(ctx, input.cell_id);
+		// Then the cell's row, before the teardown's grant rows: a content write
+		// holds the row and then share-locks its role grants before its commit,
+		// so a teardown that took those grants first would wait on the row and
+		// deadlock with it.
+		if (!(await query_cell_lock_for_write(ctx, input.cell_id))) {
+			// Raced with another deleter.
+			throw cell_not_found_error();
+		}
 		// A cell of a registered scope kind's cell kind is a scope: its delete is
 		// the scope's teardown, every active grant at it revoked and every
 		// pending offer superseded, in this transaction (the lock above is
@@ -513,7 +522,8 @@ export const create_cell_actions = (
 				: null;
 		const deleted = await query_cell_delete(ctx, input.cell_id, { deleted_by: auth.actor.id });
 		if (!deleted) {
-			// Raced with another deleter.
+			// The row is locked above, so no other delete lands first; the 404
+			// mask if one ever does.
 			throw cell_not_found_error();
 		}
 		if (teardown) {

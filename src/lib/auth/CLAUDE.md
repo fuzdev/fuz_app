@@ -225,7 +225,13 @@ Rules a caller would miss:
   (`cell_update` with `data` or `path`, a field or item write on the cell)
   locks the cell's row and reads the caller's level again
   (`lock_editable_cell`), then moves `revision` by one. Lock order: the cell
-  row, then relation rows.
+  row, then relation rows. A grant change decides who may change the cell's
+  grants on an unlocked read, so a caller without that authority takes no
+  lock, then share-locks the same row before the
+  grant row (`lock_cell_for_grant_change`) and reads manage again under it,
+  so a revoke or a downgrade that answered is never followed by a write it
+  should have refused; `cell_delete` takes the row after its scope
+  lock and before a scope's teardown (§Row locks).
 
 Modules:
 
@@ -236,7 +242,7 @@ Modules:
 - `auth/cell_create_authorize.ts` — `CellCreateAuthorize` (the `authorize_create` seam, asked on every create and each cell a clone writes), its input and verdict.
 - `auth/cell_relation_list_limit.ts` and `query_cell_visible_ids` (`db/cell_queries.ts`) — strict relation-read visibility: every relation read drops edges whose far endpoint the caller can't view.
 - `auth/cell_actions.ts` — `create_cell_actions(deps, {roles})`, the CRUD and clone handlers; `cell_delete` of a cell-backed scope tears it down.
-- `auth/cell_action_helpers.ts` — the shared load-and-404-mask gates (`require_viewable_cell` / `_editable_` / `_manageable_`, each one `query_cell_for_viewer` returning `{cell, access}`), `lock_editable_cell` (lock, then the level read again alone, `query_cell_access_for_viewer`), `bump_cell_revision` and `emit_cell_audit`; twins of the Rust `fuz_cell_actions` helpers.
+- `auth/cell_action_helpers.ts` — the shared load-and-404-mask gates (`require_viewable_cell` / `_editable_` / `_manageable_`, each one `query_cell_for_viewer` returning `{cell, access}`), `lock_editable_cell` (lock, then the level read again alone, `query_cell_access_for_viewer`), `lock_cell_for_grant_change` (the grant verbs' share lock, then the level), `bump_cell_revision` and `emit_cell_audit`; twins of the Rust `fuz_cell_actions` helpers.
 - `auth/cell_ref_admission.ts` — `require_new_refs_held`: a write by anyone but a global admin introducing a fact ref its actor holds no `fact_holder` row for is 403 `forbidden`, reason `cell_ref_not_held`. Twin of the Rust `cell_ref_admission`.
 - `auth/cell_grant_actions.ts` / `cell_field_actions.ts` / `cell_item_actions.ts` / `cell_audit_actions.ts` — the relation, ACL and audit handlers.
 - `auth/all_cell_actions.ts` — `create_all_cell_actions(deps, {roles})`, the handler twin of `all_cell_action_specs`. Reach for it whenever a backend mounts the full cell layer, so an HTTP-RPC mount and a WS mount can't diverge.
@@ -285,8 +291,13 @@ One class order in every transaction — accounts, then offers, then grants and
 actors — and id order within a class, behind a scope's advisory lock where one
 is taken (`query_scope_lock_exclusive` for a teardown and for `cell_delete`,
 since a cell may be a scope; `query_scope_lock_shared` for the scoped writes,
-before any row, unless the transaction created the scope itself). Every writer of an account takes its
-row first (two mints of one account take turns there, so the caps hold) — a
+before any row, unless the transaction created the scope itself). A cell's
+row comes before what hangs off it: a cell write's `FOR NO KEY UPDATE`
+before its relation rows, a cell grant change's `FOR SHARE` after the
+grantee's account row and before the grant row, and `cell_delete`'s after
+its scope lock and before the teardown's offer and grant rows. Every writer
+of an account takes its row first (two mints of one account take turns
+there, so the caps hold) — a
 delete and a purge after their last-admin guard, which an admin target's row
 is locked within, then the guards again; a multi-row write locks its rows in
 one id-ordered statement before writing; the pre-commit role snapshot

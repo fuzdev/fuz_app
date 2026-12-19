@@ -1905,7 +1905,9 @@ bounds the total one account stores.
 
 **A content write re-checks its gate on the locked row.** A content write,
 and any `cell_update` patch, reads the caller's level again after it locks
-the cell's row, so a grant revoked between the gate and the write refuses.
+the cell's row, so a grant revoked between the gate and the write refuses. A
+grant revoke or downgrade locks the row too, so one that answered is never
+followed by a write it should have refused (§Row Locks).
 
 **Phase ordering hides route shape from callers who lack the authority to
 call.** Every dispatch surface (HTTP RPC, WS) runs **401 → authorization phase
@@ -2012,16 +2014,20 @@ handler that catches one and answers otherwise records none; the Rust
   admits on a consumer row, say. The reconfirm holds the snapshot's grants
   only; that state's writers and the callback order against each other by
   locks the consumer takes.
-- **Actor-shaped `cell_grant` rows**, which are not role grants and so not in
-  the snapshot: a content write re-checks its edit gate on the locked cell
-  row, but a `cell_grant_revoke` committing after that re-check (the revoke
-  takes no lock the write holds) doesn't refuse the write.
 - **A removal of the caller's account or actor in flight**, which revokes no
   grant — the handler's to meet, as any tombstone
-  landing after the authorization phase is.
+  landing after the authorization phase is. A cell write or a cell grant
+  change holds its cell's row and takes the caller's grants last, at the
+  reconfirm, while a purge of the caller deletes those grants and writes the
+  row of each cell its actor created (`created_by`), so the two can deadlock:
+  Postgres ends one (`40P01`), answered 503.
 - **A write outside a reconfirmed transaction**: a route, or a
   `side_effects: false` action, writing on the pool,
   a Rust consumer route that doesn't call `reconfirm_route_role_snapshot`.
+
+`cell_grant` rows are not role grants and not in the snapshot; a cell write
+and a cell grant change order on the cell's row instead (§Row Locks, "A
+cell's row before what hangs off it").
 
 **Cell grants can't be minted inert or widened by a hook.** A role-shaped
 `cell_grant` (`{role, scope_id?}`) for an unregistered role is refused
@@ -2938,6 +2944,21 @@ guard).
   already holds the offer rows, and a teardown takes the scope lock before
   them — and converges: a teardown in flight waits on those rows and then
   supersedes what the revoke left pending.
+- **A cell's row before what hangs off it.** A cell write (every
+  `cell_update`, a field or item write) takes the cell's row
+  `FOR NO KEY UPDATE` (`query_cell_lock_for_write`), then reads the caller's
+  level as its own statement, so a grant change that committed during the
+  wait refuses it. A cell grant change (`cell_grant_create`,
+  `cell_grant_revoke`) decides who may change the cell's grants on an unlocked
+  read, so a caller without that authority takes no lock (a share locker doesn't queue behind a waiting write, so refused
+  callers holding the row could starve its writes), then takes the row
+  `FOR SHARE` (`query_cell_lock_for_grant`), after the grantee's account row
+  on a create and before the grant row, and reads manage again under it: a
+  write that read its level first commits before the change answers, and two
+  grant changes share the row. `cell_delete` takes the scope lock exclusive,
+  then the row `FOR NO KEY UPDATE`, then a cell-backed scope's teardown, since a
+  cell write holds the row and then takes its role grants. The relation
+  rows (`cell_field`, `cell_item`) come after their cell's row.
 - **A request's grants are locked last.** The pre-commit role snapshot
   reconfirm (`query_role_grant_lock_active`) takes the snapshot's grant rows
   `FOR SHARE`, in one id-ordered statement, after every lock its handler

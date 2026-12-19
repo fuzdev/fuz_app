@@ -23,6 +23,7 @@ import {
 	query_cell_access_for_viewer,
 	query_cell_bump_revision,
 	query_cell_for_viewer,
+	query_cell_lock_for_grant,
 	query_cell_lock_for_write,
 	type CellRow
 } from '../db/cell_queries.ts';
@@ -189,10 +190,8 @@ export const require_manageable_cell = (
  * snapshot from before a wait, so a grant revoked during the wait would still
  * admit. A grant change that landed between the gate and the lock refuses as
  * the gate does, the 404 mask — and a delete that raced it is the same 404.
- *
- * A revoke landing after the level read still commits beside the write:
- * `cell_grant_revoke` takes no lock on the cell row, so the lock orders
- * content writes against each other, not against a grant change.
+ * A grant change locks the row too (`lock_cell_for_grant_change`), so one
+ * that starts after the level read waits for the write's commit.
  *
  * @param ctx - the request context (`ctx.db` is the request transaction)
  * @param auth - the caller
@@ -211,6 +210,40 @@ export const lock_editable_cell = async (
 	const access = await query_cell_access_for_viewer(ctx, auth, cell.id);
 	if (access === null || !cell_access_edits(access)) throw cell_not_found_error();
 	return { cell, access };
+};
+
+/**
+ * Lock a grant change's cell and read the caller's level on it. The row is
+ * share-locked (`query_cell_lock_for_grant`), which conflicts with a content
+ * write's lock (`lock_editable_cell`): a write that read its level before the
+ * change commits before the change does, and one that locks after reads the
+ * changed level, so a revoke or a downgrade that answered is never followed
+ * by a write it should have refused. The level is a second statement after
+ * the lock (`query_cell_access_for_viewer`), for the reason there.
+ *
+ * Call it after the verb decided on an unlocked read, so a refused caller
+ * takes no lock: a share locker doesn't queue behind a waiting write, so
+ * refused callers holding the row could starve the cell's writes.
+ *
+ * Lock order: the grantee's account row first (`cell_grant_create`), then
+ * this, then the grant row.
+ *
+ * @param ctx - the request context (`ctx.db` is the request transaction)
+ * @param auth - the caller
+ * @param cell_id - the cell whose grants change
+ * @returns the locked row's `id` and `created_by` with the caller's level read under the lock, or `null` when no live cell has the id
+ * @mutates `cell` - share-locks the cell's row until the transaction ends
+ */
+export const lock_cell_for_grant_change = async (
+	ctx: ActionContext,
+	auth: RequestActorContext,
+	cell_id: Uuid
+): Promise<{ id: Uuid; created_by: Uuid | null; access: CellAccess } | null> => {
+	const cell = await query_cell_lock_for_grant(ctx, cell_id);
+	if (!cell) return null;
+	const access = await query_cell_access_for_viewer(ctx, auth, cell.id);
+	if (access === null) return null;
+	return { id: cell.id, created_by: cell.created_by, access };
 };
 
 /**

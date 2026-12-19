@@ -492,11 +492,12 @@ export const query_cell_load_many_within = async (
 };
 
 /**
- * Lock a live cell's row for a content write, and read it under the lock.
+ * Lock a live cell's row for a content write or a `cell_delete`, and read it under the lock.
  * The lock is `FOR NO KEY UPDATE`, the strength of the write's own `UPDATE`,
  * so two content writes to one cell take turns, and the relation rows the
  * write inserts (whose foreign keys share-lock their endpoints) never wait on
- * it. The first lock the write takes on the cell row.
+ * it. The first lock a content write takes on the cell row; `cell_delete`
+ * takes it after its scope lock and before a scope's teardown.
  *
  * @param deps - query deps (in the write's transaction)
  * @param id - cell id
@@ -511,6 +512,34 @@ export const query_cell_lock_for_write = async (
 		`SELECT ${cell_row_projection('cell')} FROM cell
 		 WHERE id = $1 AND deleted_at IS NULL
 		 FOR NO KEY UPDATE`,
+		[id]
+	);
+	return row ?? null;
+};
+
+/**
+ * Lock a live cell's row for a grant change (`cell_grant_create`,
+ * `cell_grant_revoke`), and read the two columns the change decides on.
+ * The lock is `FOR SHARE`, the weakest that conflicts with a content write's
+ * `FOR NO KEY UPDATE` (`query_cell_lock_for_write`), so a grant change and a
+ * content write to one cell take turns: a write that read its level before the
+ * change commits first, and one that locks after it reads the changed level.
+ * Two grant changes share it. Read the caller's level as a second statement
+ * after it (`query_cell_access_for_viewer`).
+ *
+ * @param deps - query deps (in the grant change's transaction)
+ * @param id - cell id
+ * @returns the row's `id` and `created_by` as locked, or `null` when no live row matched
+ * @mutates `cell` - share-locks one row until the transaction ends
+ */
+export const query_cell_lock_for_grant = async (
+	deps: QueryDeps,
+	id: Uuid
+): Promise<Pick<CellRow, 'id' | 'created_by'> | null> => {
+	const row = await deps.db.query_one<Pick<CellRow, 'id' | 'created_by'>>(
+		`SELECT id, created_by FROM cell
+		 WHERE id = $1 AND deleted_at IS NULL
+		 FOR SHARE`,
 		[id]
 	);
 	return row ?? null;
@@ -603,10 +632,12 @@ export const query_cell_bump_revision = async (
  *
  * Takes no scope lock and tears no scope down. A caller deleting a cell that
  * may be a role-grant scope (`create_cell_scope_kind`) takes
- * `query_scope_lock_exclusive` first, holding no row, and ends the scope's
- * grants and offers (`query_role_grant_revoke_for_scope`), as the
- * `cell_delete` action does for a cell of a registered scope kind. Not
- * recursive: a descendant stays live.
+ * `query_scope_lock_exclusive` first, holding no row, then locks the cell's
+ * row (`query_cell_lock_for_write`), and only then ends the scope's grants and
+ * offers (`query_role_grant_revoke_for_scope`), as the `cell_delete` action
+ * does for a cell of a registered scope kind: a content write holds the row
+ * and takes its role grants last, so grants first and the row after would
+ * deadlock with it. Not recursive: a descendant stays live.
  *
  * @param deps - query deps
  * @param id - cell id
