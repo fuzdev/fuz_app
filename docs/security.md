@@ -1756,17 +1756,22 @@ grant below `manage` — and that call must answer as the nil id, sent by the
 same caller holding the same grants. Then, after every such call, since it
 may write, the caller at the level — a `viewer` grant for `view`, an
 `editor` grant for `edit`, the owner on its own row for `manage` — must
-answer otherwise. So a verb that lets a viewer edit, or an editor manage,
-fails here even though a stranger is refused. The levels are actor grants on
+answer otherwise, and not with a refusal. So a verb that lets a viewer edit,
+or an editor manage, fails here even though a stranger is refused, and so
+does one that refuses the caller at the level. Before any grant, every
+leveled field is also called as a stranger holding nothing on the row,
+which must answer as the nil id. The levels are actor grants on
 the row the field names; what a role grant, a grantee revoking its own grant,
 or a visibility write admits is not this check's. A field that deviates is listed
 on its seeder with the side and the reason, and the list is checked both
 ways: an unlisted deviation fails, and so does a listed one that stops
-deviating or that no call reached. The spine has none.
+deviating or that no call reached. A deviation below the level names the
+refusal its call must answer, so an admission never passes as one. The
+spine has none.
 
 A last call naming the owner's own rows must answer otherwise for each field
 no call at its level proved — an unleveled field, or one whose call at the
-level answered as its nil — which shows the worlds planted what the params
+level answered as its nil or was refused — which shows the worlds planted what the params
 name. A world's owner holds no global admin or keeper role unless the seeder
 says why. Every masked method of the mounted RPC surface has a seeder (the
 spine's are inherited) or a skip with its reason, and every `view`, `edit` or

@@ -190,6 +190,10 @@ export const require_manageable_cell = (
  * admit. A grant change that landed between the gate and the lock refuses as
  * the gate does, the 404 mask — and a delete that raced it is the same 404.
  *
+ * A revoke landing after the level read still commits beside the write:
+ * `cell_grant_revoke` takes no lock on the cell row, so the lock orders
+ * content writes against each other, not against a grant change.
+ *
  * @param ctx - the request context (`ctx.db` is the request transaction)
  * @param auth - the caller
  * @param cell_id - the target cell

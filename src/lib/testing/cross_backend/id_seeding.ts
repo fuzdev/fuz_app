@@ -40,7 +40,8 @@ import '../assert_dev_env.ts';
  * 4. **control** — A's params unchanged, once per arm, after every other
  *    call (it may delete, leave or revoke), which must differ from every
  *    `nil` of its arm that no at call proved (`to_control_nils`: an
- *    unleveled field, or a leveled one whose at call answered as its nil):
+ *    unleveled field, or a leveled one whose at call answered as its nil or
+ *    was refused):
  *    each `nil` differs from it in one field, so one control proves every
  *    such field's plant. For a leveled `manage` field the control is the
  *    call at the level, the owner on its own row.
@@ -48,7 +49,7 @@ import '../assert_dev_env.ts';
  *    fields (`IdSeeder.params`).
  *
  * A leveled field whose boundary deviates — below answering unlike nil, or
- * at answering as nil — is listed in the seeder's `level_deviations` with its
+ * at answering as nil or refused (any 4xx) — is listed in the seeder's `level_deviations` with its
  * side and reason, checked both ways (`check_id_level_deviations`): an
  * unlisted deviation fails, and so does a listed one that stops deviating
  * or that no call reached (an `unseeded` field aside). A `below` deviation
@@ -75,7 +76,7 @@ import '../assert_dev_env.ts';
  * surface to a seeder or an `id_seeding_skips` reason, and every `view`,
  * `edit` or `manage` field a seeder covers to a `levels` entry or an
  * `unleveled` reason. The spine's cell seeders raise with `cell_grant_level`
- * (`cell_grant_create`, made by B's owner or the account that may grant);
+ * (`cell_grant_create`, made by B's owner);
  * a consumer's cell-backed field can take it too.
  *
  * Registered by `describe_spine_cross_suites` from its `id_seeders` and
@@ -179,10 +180,10 @@ export type IdLevelRaise = (
 
 /**
  * A field whose level boundary deviates, and which side: `below` answers
- * unlike nil, `at` like it. A `below` deviation names its `refusal`, the
- * error code (`data.reason`) the caller one level below is refused with, so
- * an admission can't pass as one; an `at` deviation names none, its call
- * answering as nil.
+ * unlike nil, `at` like it or refused. A `below` deviation names its
+ * `refusal`, the error code (`data.reason`) the caller one level below is
+ * refused with, so an admission can't pass as one; an `at` deviation names
+ * none, its call answering as nil or with a 4xx refusal.
  */
 export type IdLevelDeviation =
 	| { readonly side: 'below'; readonly refusal: string; readonly reason: string }
@@ -713,7 +714,7 @@ export interface IdLevelObservation {
 	readonly below_status: number;
 	/** The refusal the caller one level below got (`to_id_answer_refusal`), `null` when none. */
 	readonly below_refusal: string | null;
-	/** The caller at the level answered as nil. */
+	/** The caller at the level answered as nil, or was refused (a 4xx). */
 	readonly at_deviates: boolean;
 }
 
@@ -758,7 +759,7 @@ export const check_id_level_deviations = (
 		}
 		if (at_deviates && listed !== 'at') {
 			problems.push(
-				`level deviation not listed: ${method}.${path} (at) — the caller at the level answers as nil: the handler asks more than the field declares, or a level_deviations entry with its reason`
+				`level deviation not listed: ${method}.${path} (at) — the caller at the level answers as nil or is refused: the handler asks more than the field declares, or a level_deviations entry with its reason`
 			);
 		}
 		if (listed !== null && !(listed === 'below' ? below_deviates : at_deviates)) {
@@ -791,10 +792,22 @@ export interface IdLeveledNil extends IdArmNil {
 }
 
 /**
+ * Whether a call at a field's level deviates: it answered as the field's nil,
+ * or was refused (a 4xx) all the same, so a handler asking more than the
+ * field declares fails even when its refusal differs from the nil's.
+ *
+ * @param at - what the call at the level answered
+ * @param nil - the field's nil answer
+ * @returns `true` when the call at the level proved no reach
+ */
+export const id_at_call_deviates = (at: IdSeededAnswer | null, nil: IdSeededAnswer): boolean =>
+	at !== null && (deep_equal(at, nil) || (at.status >= 400 && at.status < 500));
+
+/**
  * The nils an arm's control must answer unlike — the fields whose plant no
  * other call proved: every unleveled field of the arm, and every leveled
- * one whose call at the level answered as its nil (a listed `at`
- * deviation, or a failure about to be reported), since that call then
+ * one whose call at the level answered as its nil or was refused (a listed
+ * `at` deviation, or a failure about to be reported), since that call then
  * proved nothing. A leveled field whose call at the level answered otherwise
  * is proved by it; one at `manage` (`at` still `null`) has the control as
  * that call, which the deviation check compares.
@@ -811,7 +824,7 @@ export const to_control_nils = (
 ): Array<{ path: string; nil: IdSeededAnswer }> => [
 	...unleveled.filter((f) => f.arm === arm).map(({ path, nil }) => ({ path, nil })),
 	...leveled
-		.filter((f) => f.arm === arm && f.at !== null && deep_equal(f.at, f.nil))
+		.filter((f) => f.arm === arm && id_at_call_deviates(f.at, f.nil))
 		.map(({ path, nil }) => ({ path, nil }))
 ];
 
@@ -1083,7 +1096,7 @@ export const register_id_seeding_tests = (options: IdSeedingTestOptions): void =
 				const shown: Array<string> = [];
 				const observed = leveled.map((entry): IdLevelObservation => {
 					const below_deviates = !deep_equal(entry.below, entry.nil);
-					const at_deviates = deep_equal(entry.at, entry.nil);
+					const at_deviates = id_at_call_deviates(entry.at, entry.nil);
 					if (
 						below_deviates ||
 						at_deviates ||
@@ -1436,10 +1449,10 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 		parent_id: ROOT,
 		child_id: CHILD
 	}),
-	// an edit of the parent alone: the child its slot holds stays hidden, so a
-	// verb asking more of it than the slot's occupancy fails at the level
+	// the move reaches only the slots the forward list shows, so the caller at
+	// the level views the child its slot holds too
 	cell_item_move: cell((r) => ({ parent_id: r.root_id, position: 'a0', new_position: 'a2' }), {
-		parent_id: ROOT
+		parent_id: ROOT_AND_LINK
 	}),
 	cell_item_delete: cell((r) => ({ parent_id: r.root_id, position: 'a0' }), { parent_id: ROOT }),
 	cell_item_list: {

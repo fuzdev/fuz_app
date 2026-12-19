@@ -16,6 +16,7 @@ import type { IdAccess } from '#lib/id_access.ts';
 import { ActingActor, Uuid } from '#lib/primitive_schemas.ts';
 import {
 	check_id_level_deviations,
+	id_at_call_deviates,
 	check_id_seeding_coverage,
 	ID_LEVEL_BOUNDARIES,
 	to_id_level_boundary,
@@ -716,6 +717,33 @@ describe('to_id_answer_refusal', () => {
 	});
 });
 
+describe('id_at_call_deviates', () => {
+	const answer = (status: number, reason: string) => ({
+		status,
+		body: { data: { reason } },
+		headers: {},
+		set_cookies: []
+	});
+	const nil = answer(404, 'cell_not_found');
+
+	test('an answer as the nil deviates', () => {
+		assert.ok(id_at_call_deviates(answer(404, 'cell_not_found'), nil));
+	});
+
+	test('a refusal unlike the nil deviates too', () => {
+		assert.ok(id_at_call_deviates(answer(403, 'forbidden'), nil));
+		assert.ok(id_at_call_deviates(answer(404, 'cell_item_not_found'), nil));
+	});
+
+	test('an admission does not deviate', () => {
+		assert.ok(!id_at_call_deviates(answer(200, 'ok'), nil));
+	});
+
+	test('a call not yet made does not deviate', () => {
+		assert.ok(!id_at_call_deviates(null, nil));
+	});
+});
+
 describe('to_control_nils', () => {
 	const answer = (status: number, reason: string) => ({
 		status,
@@ -742,6 +770,13 @@ describe('to_control_nils', () => {
 
 	test('a leveled nil the call at the level answered unlike is proved, and left out', () => {
 		assert.deepStrictEqual(to_control_nils(0, [], [{ path: 'v', arm: 0, nil, at: admitted }]), []);
+	});
+
+	test("a leveled nil the call at the level was refused on otherwise is the control's to prove", () => {
+		assert.deepStrictEqual(
+			to_control_nils(0, [], [{ path: 'v', arm: 0, nil, at: answer(403, 'forbidden') }]),
+			[{ path: 'v', nil }]
+		);
 	});
 
 	test("a leveled nil the call at the level answered as is the control's to prove", () => {

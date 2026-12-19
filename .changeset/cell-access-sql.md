@@ -4,7 +4,7 @@
 
 break: `db/cell_view_sql.ts` is renamed `db/cell_access_sql.ts`; its exports keep their names
 
-- import `can_view_cell_sql`, `caller_role_grants_cte`, `cell_grant_admits_caller_sql`, `CellViewer`, `CellViewerSqlParams`, `CellViewerRoleGrant`, `cell_viewer_params`, `CELL_VIEWER_ANONYMOUS` and `CELL_VIEWER_UNRESTRICTED` from `@fuzdev/fuz_app/db/cell_access_sql.ts`
+- import `can_view_cell_sql`, `caller_role_grants_cte`, `cell_grant_admits_caller_sql`, `CellViewer`, `CellViewerSqlParams`, `cell_viewer_params`, `CELL_VIEWER_ANONYMOUS` and `CELL_VIEWER_UNRESTRICTED` from `@fuzdev/fuz_app/db/cell_access_sql.ts`
 
 feat: the caller's level on a cell, in SQL
 

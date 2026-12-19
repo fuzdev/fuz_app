@@ -1550,14 +1550,14 @@ here never reaches it.
   order and an earlier field's raise can reach a later `view` field's row.
   Then its seeder's `levels`
   entry (an `IdLevelRaise`; for a cell, `cell_grant_level`, a
-  `cell_grant_create` by B's owner or a named `IdSeededWorld.accounts` entry)
+  `cell_grant_create` by B's owner)
   gives A's owner exactly one level below on B's row before the foreign call — a
   stranger below `view`, `view` below `edit`, `edit` below `manage` — and, after
   every foreign and nil call, the level itself before one more call, which must
   answer unlike that nil (at `manage` the owner's control on its own row is that
   call). Every such field has a `levels` entry or an `unleveled` reason, and a
   boundary that deviates is listed in `level_deviations` with its side (`below`
-  answering unlike nil, `at` answering as nil) and reason, checked both ways
+  answering unlike nil, `at` answering as nil or refused with any 4xx) and reason, checked both ways
   (`check_id_level_deviations`: an unlisted deviation, a listed one that stops,
   and a listed one no call reached all fail). A `below` deviation names its
   `refusal`, the code its below call must be refused with — a 4xx whose

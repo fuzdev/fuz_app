@@ -44,7 +44,9 @@ export interface DbClient {
  * dropped and recreated included (`reset_public_schema` and a
  * re-migration). The refusal holds on that connection until it closes,
  * since the name stays cached; so does the `26000` a `DISCARD ALL` or
- * `DEALLOCATE` on the connection causes. A server migrates before it serves.
+ * `DEALLOCATE` on the connection causes, and a pooler in transaction mode,
+ * which hands each transaction another server connection. A server migrates
+ * before it serves.
  */
 export class PreparedSql {
 	readonly text: string;

@@ -28,7 +28,8 @@ import '../assert_dev_env.ts';
  *   parent is masked); under a **public** space → **403** (you see it, you
  *   can't contribute).
  * - **a deep contribution** — a comment under a post records the space as
- *   its governing root.
+ *   its governing root, and a stranger who views the public post is refused
+ *   the comment edge → **403** `cell_create_forbidden`.
  * - **a soft-deleted root refuses contributions** — soft delete doesn't
  *   cascade, so a live post can sit under a deleted space; a comment under it
  *   → **404** `cell_not_found`, the same shape as a missing parent (the
@@ -73,6 +74,7 @@ export const describe_cell_gated_create_cross_tests = (
 				);
 				assert.ok(!denied.ok, 'a non-admin must not create a space root');
 				assert.strictEqual(error_reason(denied), 'cell_create_forbidden');
+				assert.strictEqual(denied.status, 403);
 
 				const space = expect_output(
 					await cross_rpc_call(
@@ -117,6 +119,7 @@ export const describe_cell_gated_create_cross_tests = (
 				);
 				assert.ok(!forbidden.ok, 'a non-participant must not post in the space');
 				assert.strictEqual(error_reason(forbidden), 'cell_create_forbidden');
+				assert.strictEqual(forbidden.status, 403);
 
 				// A participant may post; the contribution carries the directory edges.
 				const participant = await fixture.create_account({
@@ -179,6 +182,7 @@ export const describe_cell_gated_create_cross_tests = (
 					participant.create_session_headers()
 				);
 				assert.strictEqual(error_reason(unlisted), 'cell_create_forbidden');
+				assert.strictEqual(unlisted.status, 403);
 			}
 		);
 
@@ -212,6 +216,7 @@ export const describe_cell_gated_create_cross_tests = (
 					'cell_not_found',
 					'a hidden parent 404-masks the attempt (never reveals it exists)'
 				);
+				assert.strictEqual(masked.status, 404);
 			}
 		);
 
@@ -236,14 +241,14 @@ export const describe_cell_gated_create_cross_tests = (
 				});
 
 				// A post lives directly under the space — the shallow case
-				// (`root_id === parent_id`). It is born private; its author views it,
-				// so it's a valid parent for the comment below.
+				// (`root_id === parent_id`). It is public, so a stranger views it
+				// and the comment edge's gate, not the view check, refuses one below.
 				const post = expect_output(
 					await cross_rpc_call(
 						fixture.transport,
 						rpc_path,
 						'cell_create',
-						{ kind: 'post', data: {}, parent_id: space.cell.id },
+						{ kind: 'post', data: {}, parent_id: space.cell.id, visibility: 'public' },
 						participant.create_session_headers()
 					),
 					CellCreateOutput
@@ -284,6 +289,8 @@ export const describe_cell_gated_create_cross_tests = (
 					stranger.create_session_headers()
 				);
 				assert.ok(!denied.ok, 'a stranger must not comment');
+				assert.strictEqual(denied.status, 403);
+				assert.strictEqual(error_reason(denied), 'cell_create_forbidden');
 			}
 		);
 
@@ -338,6 +345,7 @@ export const describe_cell_gated_create_cross_tests = (
 				);
 				assert.ok(!refused.ok, 'a contribution under a deleted root must be refused');
 				assert.strictEqual(error_reason(refused), 'cell_not_found');
+				assert.strictEqual(refused.status, 404);
 				// Byte-identical to the missing-parent refusal.
 				const missing_parent = await cross_rpc_call(
 					fixture.transport,

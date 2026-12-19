@@ -168,7 +168,7 @@ export interface RequestActorContext {
 	/** The account the credential resolved (`RequestAccountContext.account`). */
 	readonly account: AccountRow;
 	readonly actor: Actor;
-	readonly role_grants: Array<RoleGrant>;
+	readonly role_grants: ReadonlyArray<RoleGrant>;
 }
 
 /**
