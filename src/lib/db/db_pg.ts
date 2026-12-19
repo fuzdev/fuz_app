@@ -57,7 +57,8 @@ import {
 	no_nested_transaction,
 	to_transaction_callback_error,
 	TransactionCommitError,
-	type DbDriverResult
+	type DbDriverResult,
+	type PreparedSql
 } from './db.ts';
 import { DbCheckoutError } from './db_checkout_error.ts';
 
@@ -124,11 +125,11 @@ const refuse_session_timeout_params = (connection_string: string): void => {
 export interface DbCheckoutPool extends Pool {
 	/**
 	 * `pool.query` with the checkout bounded by `timeout_ms` in place of the
-	 * pool's own.
+	 * pool's own; a `PreparedSql` runs as its named statement.
 	 */
 	query_with_checkout_timeout: <T>(
 		timeout_ms: number,
-		text: string,
+		text: string | PreparedSql,
 		values?: Array<unknown>
 	) => Promise<{ rows: Array<T> }>;
 	/**
@@ -230,13 +231,16 @@ export const create_pg_pool = (
 
 		query_with_checkout_timeout = <T>(
 			timeout_ms: number,
-			text: string,
+			text: string | PreparedSql,
 			values?: Array<unknown>
 		): Promise<{ rows: Array<T> }> => {
 			const previous = this.options.connectionTimeoutMillis;
 			this.options.connectionTimeoutMillis = timeout_ms;
 			try {
-				const result: Promise<unknown> = this.query(text, values);
+				const result: Promise<unknown> =
+					typeof text === 'string'
+						? this.query(text, values)
+						: this.query(to_named_query(text, values));
 				return result as Promise<{ rows: Array<T> }>;
 			} finally {
 				this.options.connectionTimeoutMillis = previous;
@@ -248,6 +252,26 @@ export const create_pg_pool = (
 		options.log?.warn('database client lost its connection while idle:', to_error_message(err));
 	});
 	return pool;
+};
+
+/** A `PreparedSql` as node-pg's named query, which pg prepares once per connection. */
+const to_named_query = (
+	sql: PreparedSql,
+	values: Array<unknown> | undefined
+): { name: string; text: string; values?: Array<unknown> } => ({
+	name: sql.name,
+	text: sql.text,
+	values
+});
+
+/** Run a `PreparedSql` by name on a pool or a checked-out client. */
+const query_named = <T>(
+	target: Pick<Pool | PoolClient, 'query'>,
+	sql: PreparedSql,
+	values?: Array<unknown>
+): Promise<{ rows: Array<T> }> => {
+	const result: Promise<unknown> = target.query(to_named_query(sql, values));
+	return result as Promise<{ rows: Array<T> }>;
 };
 
 /**
@@ -322,7 +346,12 @@ const create_pg_transaction =
 		client.on('error', on_client_error);
 		try {
 			await client.query('BEGIN');
-			const tx_db = new Db({ client, transaction: no_nested_transaction });
+			const tx_db = new Db({
+				client,
+				transaction: no_nested_transaction,
+				query_prepared: <T>(sql: PreparedSql, values?: Array<unknown>) =>
+					query_named<T>(client, sql, values)
+			});
 			let result: T;
 			try {
 				result = await fn(tx_db);
@@ -378,13 +407,17 @@ export const create_pg_db = (pool: DbCheckoutPool): DbDriverResult => {
 		db: new Db({
 			client: pool,
 			transaction,
+			query_prepared: <T>(sql: PreparedSql, values?: Array<unknown>) =>
+				query_named<T>(pool, sql, values),
 			with_checkout_timeout: (timeout_ms) =>
 				new Db({
 					client: {
 						query: <T>(text: string, values?: Array<unknown>) =>
 							pool.query_with_checkout_timeout<T>(timeout_ms, text, values)
 					},
-					transaction
+					transaction,
+					query_prepared: <T>(sql: PreparedSql, values?: Array<unknown>) =>
+						pool.query_with_checkout_timeout<T>(timeout_ms, sql, values)
 				})
 		}),
 		close: () => pool.end()

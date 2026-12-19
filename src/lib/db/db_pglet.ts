@@ -76,7 +76,7 @@ const create_pglet_transaction =
 /**
  * Create a `Db` backed by a pglet instance.
  *
- Named `_driver` to stay clear of `@fuzdev/pglet-wasm`'s own `create_pglet_db`,
+ * Named `_driver` to stay clear of `@fuzdev/pglet-wasm`'s own `create_pglet_db`,
  * which creates the instance this wraps. Create it with `create_pglet_instance`
  * (or with `PGLET_COERCION`) so it reads values as the other drivers do.
  *

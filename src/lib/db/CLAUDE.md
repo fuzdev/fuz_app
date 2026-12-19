@@ -13,7 +13,9 @@ the code.
 ## Generic db infrastructure
 
 - `db.ts` — `Db` abstraction over pg, PGlite and pglet, `query` / `query_one` /
-  `transaction`, `no_nested_transaction` guard, and `TransactionCommitError`
+  `transaction`, `prepared_sql` (a fixed text the pg adapter runs as a named
+  statement, prepared once per connection; never one built per call, since
+  node-pg's cache never evicts), `no_nested_transaction` guard, and `TransactionCommitError`
   (realm-global brand, `is_transaction_commit_error`): every adapter throws one
   when the commit step itself fails — the `COMMIT` is refused or unanswered;
   a `COMMIT` answered `ROLLBACK` (a swallowed statement error) is a plain

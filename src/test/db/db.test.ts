@@ -10,7 +10,13 @@
 import { describe, assert, test } from 'vitest';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
-import { Db, no_nested_transaction, type DbClient } from '#lib/db/db.ts';
+import {
+	Db,
+	no_nested_transaction,
+	prepared_sql,
+	type DbClient,
+	type PreparedSql
+} from '#lib/db/db.ts';
 
 /** Create a mock DbClient that returns the given rows. */
 const create_mock_client = (
@@ -162,6 +168,48 @@ describe('Db', () => {
 				/rollback me/
 			);
 		});
+	});
+});
+
+describe('prepared_sql', () => {
+	test('without a query_prepared hook, the client runs the text', async () => {
+		const client = create_mock_client([{ n: 1 }]);
+		const db = new Db({ client, transaction: no_nested_transaction });
+		const sql = prepared_sql('SELECT $1::int AS n');
+
+		assert.deepStrictEqual(await db.query_one(sql, [1]), { n: 1 });
+		assert.deepStrictEqual(client.calls, [{ text: 'SELECT $1::int AS n', values: [1] }]);
+	});
+
+	test('with a query_prepared hook, the hook gets the statement and the client nothing', async () => {
+		const client = create_mock_client();
+		const prepared: Array<{ sql: PreparedSql; values?: Array<unknown> }> = [];
+		const db = new Db({
+			client,
+			transaction: no_nested_transaction,
+			query_prepared: async <T>(sql: PreparedSql, values?: Array<unknown>) => {
+				prepared.push({ sql, values });
+				return { rows: [{ n: 2 }] as Array<T> };
+			}
+		});
+		const sql = prepared_sql('SELECT 2 AS n');
+
+		assert.deepStrictEqual(await db.query(sql), [{ n: 2 }]);
+		assert.deepStrictEqual(await db.query('SELECT 3'), []);
+		assert.strictEqual(prepared.length, 1);
+		assert.strictEqual(prepared[0]!.sql, sql);
+		assert.deepStrictEqual(
+			client.calls.map((c) => c.text),
+			['SELECT 3'],
+			'a plain string still goes to the client'
+		);
+	});
+
+	test('the name is a hash of the text', () => {
+		const a = prepared_sql('SELECT 1');
+		assert.match(a.name, /^fuz_[0-9a-f]{32}$/);
+		assert.strictEqual(a.name, prepared_sql('SELECT 1').name, 'one text, one name');
+		assert.notStrictEqual(a.name, prepared_sql('SELECT 2').name);
 	});
 });
 

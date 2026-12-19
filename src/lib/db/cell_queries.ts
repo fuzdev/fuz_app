@@ -22,6 +22,7 @@
  */
 
 import type { QueryDeps } from './query_deps.ts';
+import { prepared_sql } from './db.ts';
 import type { Json } from '@fuzdev/fuz_util/json.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 import { is_fact_hash, type FactHash } from '@fuzdev/fuz_util/hash_schemas.ts';
@@ -242,13 +243,13 @@ const CELL_FOR_VIEWER_TAIL = `
 		 WHERE c.id = $1 AND c.deleted_at IS NULL`;
 
 /** `query_cell_for_viewer`'s statement: the row and the caller's level. */
-const CELL_FOR_VIEWER_SQL = `${CELL_FOR_VIEWER_CTE}
+const CELL_FOR_VIEWER_SQL = prepared_sql(`${CELL_FOR_VIEWER_CTE}
 		 SELECT ${cell_row_projection('c')},
-		   ${CELL_FOR_VIEWER_ACCESS}${CELL_FOR_VIEWER_TAIL}`;
+		   ${CELL_FOR_VIEWER_ACCESS}${CELL_FOR_VIEWER_TAIL}`);
 
 /** `query_cell_access_for_viewer`'s statement: the caller's level alone. */
-const CELL_ACCESS_FOR_VIEWER_SQL = `${CELL_FOR_VIEWER_CTE}
-		 SELECT ${CELL_FOR_VIEWER_ACCESS}${CELL_FOR_VIEWER_TAIL}`;
+const CELL_ACCESS_FOR_VIEWER_SQL = prepared_sql(`${CELL_FOR_VIEWER_CTE}
+		 SELECT ${CELL_FOR_VIEWER_ACCESS}${CELL_FOR_VIEWER_TAIL}`);
 
 /** The row `CELL_FOR_VIEWER_SQL` answers. */
 type CellForViewerRow = CellRow & { access: CellAccess };

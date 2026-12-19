@@ -34,7 +34,7 @@ import {
 	type DbSessionTimeouts
 } from '#lib/db/db_pg.ts';
 import { is_db_checkout_error } from '#lib/db/db_checkout_error.ts';
-import { is_transaction_commit_error } from '#lib/db/db.ts';
+import { is_transaction_commit_error, prepared_sql } from '#lib/db/db.ts';
 import { run_migrations } from '#lib/db/migrate.ts';
 import { is_pg_timeout, pg_error_code } from '#lib/db/pg_error.ts';
 import { with_database_name } from '#lib/db/postgres_url.ts';
@@ -234,6 +234,50 @@ describe.skipIf(!url)('create_pg_db — transactions', () => {
 		assert.include(warnings[0], 'lost its connection while idle');
 		const [next] = await db.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
 		assert.notStrictEqual(next!.pid, row!.pid, 'a fresh connection');
+	});
+});
+
+describe.skipIf(!url)('create_pg_db — prepared statements', () => {
+	/** The statements prepared on the connection that runs this. */
+	const PREPARED_NAMES = 'SELECT name FROM pg_prepared_statements ORDER BY name';
+
+	test('a PreparedSql runs as a named statement, prepared once on the connection', async () => {
+		// one client, so every statement here runs on the same connection
+		const pool = await create_one_client_pool(5_000);
+		pools.push(pool);
+		const { db } = create_pg_db(pool);
+		const sql = prepared_sql('SELECT $1::int + 1 AS n');
+
+		assert.deepStrictEqual(await db.query(PREPARED_NAMES), []);
+		assert.deepStrictEqual(await db.query_one(sql, [1]), { n: 2 });
+		assert.deepStrictEqual(await db.query_one(sql, [2]), { n: 3 }, 'run again by name');
+		assert.deepStrictEqual(await db.query(PREPARED_NAMES), [{ name: sql.name }]);
+
+		// a transaction and a longer checkout bound run it by name on the same connection
+		await db.transaction(async (tx_db) => {
+			assert.deepStrictEqual(await tx_db.query_one(sql, [3]), { n: 4 });
+		});
+		const audit_db = db.with_checkout_timeout(10_000);
+		assert.deepStrictEqual(await audit_db.query_one(sql, [4]), { n: 5 });
+		const other = prepared_sql('SELECT 7 AS n');
+		assert.deepStrictEqual(await audit_db.query_one(other), { n: 7 });
+		assert.deepStrictEqual(
+			await db.query(PREPARED_NAMES),
+			[{ name: sql.name }, { name: other.name }].sort((a, b) => (a.name < b.name ? -1 : 1))
+		);
+	});
+
+	test('a statement first prepared in a transaction stays prepared after it', async () => {
+		const pool = await create_one_client_pool(5_000);
+		pools.push(pool);
+		const { db } = create_pg_db(pool);
+		const sql = prepared_sql('SELECT 8 AS n');
+
+		await db.transaction(async (tx_db) => {
+			assert.deepStrictEqual(await tx_db.query_one(sql), { n: 8 });
+		});
+		assert.deepStrictEqual(await db.query(PREPARED_NAMES), [{ name: sql.name }]);
+		assert.deepStrictEqual(await db.query_one(sql), { n: 8 });
 	});
 });
 

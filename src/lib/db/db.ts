@@ -17,6 +17,7 @@
  */
 
 import { to_error_message } from '@fuzdev/fuz_util/error.ts';
+import { hash_blake3 } from '@fuzdev/fuz_util/hash_blake3.ts';
 
 /**
  * Minimal interface that pg, pglite and pglet satisfy.
@@ -24,6 +25,52 @@ import { to_error_message } from '@fuzdev/fuz_util/error.ts';
 export interface DbClient {
 	query: <T = unknown>(text: string, values?: Array<unknown>) => Promise<{ rows: Array<T> }>;
 }
+
+/**
+ * A fixed SQL text that a driver with prepared statements prepares once per
+ * connection: build it once, as a module constant, with `prepared_sql`.
+ *
+ * `Db.query` and `Db.query_one` take one beside a plain string. The pg adapter
+ * runs it as a named statement (`DbDeps.query_prepared`), so each pooled
+ * connection parses and plans it once, for a statement whose parse and plan
+ * cost more than its execution, as the cell gate's one read does. PGlite and
+ * pglet run its text. node-pg's statement cache is per connection and never
+ * evicts, so never build one from a text that varies per call. Twin of the
+ * Rust `fuz_db::query_opt_prepared`.
+ *
+ * A statement stays prepared through a schema change on its connection:
+ * PostgreSQL re-plans it, and refuses it (`0A000`, "cached plan must not
+ * change result type") once a column it returns changes type, a type
+ * dropped and recreated included (`reset_public_schema` and a
+ * re-migration). The refusal holds on that connection until it closes,
+ * since the name stays cached; so does the `26000` a `DISCARD ALL` or
+ * `DEALLOCATE` on the connection causes. A server migrates before it serves.
+ */
+export class PreparedSql {
+	readonly text: string;
+	#name: string | undefined;
+
+	constructor(text: string) {
+		this.text = text;
+	}
+
+	/**
+	 * The statement's name: a hash of its text, so two texts never share one,
+	 * even from two copies of fuz_app on one pool (node-pg refuses a name
+	 * prepared with another text). Hashed on first use.
+	 */
+	get name(): string {
+		return (this.#name ??= `fuz_${hash_blake3(this.text).slice(0, 32)}`);
+	}
+}
+
+/**
+ * Make a `PreparedSql` from a fixed SQL text.
+ *
+ * @param text - SQL text with `$1`, `$2`, ... parameter placeholders, fixed for the process
+ * @returns the statement, to keep as a module constant
+ */
+export const prepared_sql = (text: string): PreparedSql => new PreparedSql(text);
 
 /**
  * Configuration for constructing a `Db` with transaction support.
@@ -43,6 +90,12 @@ export interface DbDeps {
 	 * itself.
 	 */
 	with_checkout_timeout?: (timeout_ms: number) => Db;
+	/**
+	 * Run a `PreparedSql` as a named statement, prepared once on the connection
+	 * — supplied by the pg adapter (`create_pg_db`). Omitted where the driver
+	 * runs the text (PGlite, pglet), so `Db.query` passes `client` the text.
+	 */
+	query_prepared?: <T>(sql: PreparedSql, values?: Array<unknown>) => Promise<{ rows: Array<T> }>;
 }
 
 /**
@@ -187,11 +240,13 @@ export class Db {
 
 	readonly #transaction: <T>(fn: (tx_db: Db) => Promise<T>) => Promise<T>;
 	readonly #with_checkout_timeout: ((timeout_ms: number) => Db) | undefined;
+	readonly #query_prepared: DbDeps['query_prepared'];
 
 	constructor(options: DbDeps) {
 		this.client = options.client;
 		this.#transaction = options.transaction;
 		this.#with_checkout_timeout = options.with_checkout_timeout;
+		this.#query_prepared = options.query_prepared;
 	}
 
 	/**
@@ -223,23 +278,30 @@ export class Db {
 	/**
 	 * Execute a query and return all rows.
 	 *
-	 * @param text - SQL text with `$1`, `$2`, ... parameter placeholders
+	 * @param text - SQL text with `$1`, `$2`, ... parameter placeholders, or a
+	 *   `PreparedSql` the driver prepares once per connection
 	 * @param values - parameter values bound to the placeholders in `text`
 	 * @returns the result rows, typed as `T`
 	 */
-	async query<T>(text: string, values?: Array<unknown>): Promise<Array<T>> {
-		const result = await this.client.query<T>(text, values);
+	async query<T>(text: string | PreparedSql, values?: Array<unknown>): Promise<Array<T>> {
+		const result =
+			typeof text === 'string'
+				? await this.client.query<T>(text, values)
+				: this.#query_prepared
+					? await this.#query_prepared<T>(text, values)
+					: await this.client.query<T>(text.text, values);
 		return result.rows;
 	}
 
 	/**
 	 * Execute a query and return the first row, or `undefined` if no rows.
 	 *
-	 * @param text - SQL text with `$1`, `$2`, ... parameter placeholders
+	 * @param text - SQL text with `$1`, `$2`, ... parameter placeholders, or a
+	 *   `PreparedSql` the driver prepares once per connection
 	 * @param values - parameter values bound to the placeholders in `text`
 	 * @returns the first row, or `undefined` when the result set is empty
 	 */
-	async query_one<T>(text: string, values?: Array<unknown>): Promise<T | undefined> {
+	async query_one<T>(text: string | PreparedSql, values?: Array<unknown>): Promise<T | undefined> {
 		const rows = await this.query<T>(text, values);
 		return rows[0];
 	}

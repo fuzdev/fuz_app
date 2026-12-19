@@ -42,7 +42,7 @@ import type { Uuid } from '#lib/primitive_schemas.ts';
 import { stub_password_deps } from '#lib/testing/app_server.ts';
 import { ServiceUnavailableError } from '#lib/http/service_unavailable.ts';
 import { ARGON2_BUSY_MESSAGE } from '#lib/auth/password_argon2.ts';
-import type { Db } from '#lib/db/db.ts';
+import type { Db, PreparedSql } from '#lib/db/db.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
@@ -1499,10 +1499,11 @@ describe_db('invite + signup integration', (get_db) => {
 			vi.spyOn(db, 'transaction').mockImplementation((fn) =>
 				transaction(async (tx) => {
 					const query = tx.query.bind(tx);
-					vi.spyOn(tx, 'query').mockImplementation((sql: string, params?: Array<unknown>) =>
-						sql.startsWith('UPDATE invite SET claimed_by')
-							? Promise.resolve([])
-							: query(sql, params)
+					vi.spyOn(tx, 'query').mockImplementation(
+						(sql: string | PreparedSql, params?: Array<unknown>) =>
+							typeof sql === 'string' && sql.startsWith('UPDATE invite SET claimed_by')
+								? Promise.resolve([])
+								: query(sql, params)
 					);
 					return fn(tx);
 				})

@@ -109,7 +109,11 @@ the audit emitter's pool writes (`FUZ_DB_AUDIT_CHECKOUT_TIMEOUT_MS`, 30 s).
 PGlite and pglet have no pool; the bounds are inert there.
 
 `Db` provides `query()`, `query_one()`, and `transaction()`. Constructor takes
-only `DbDeps` (client + transaction callback). Driver adapters live in their own
+only `DbDeps` (client + transaction callback, plus the pg adapter's
+`with_checkout_timeout` and `query_prepared`). `query` and `query_one` take a `prepared_sql(text)` beside a
+plain string: the pg adapter runs it as a named statement, prepared once per
+connection, and PGlite and pglet run its text. Keep one as a module constant;
+node-pg's per-connection cache never evicts. Driver adapters live in their own
 modules: `create_pg_db(pool)` (over a `create_pg_pool` pool) in `db_pg.ts`, `create_pglite_db(pglite)` in
 `db_pglite.ts` and `create_pglet_db_driver(pglet)` in `db_pglet.ts` — each returns
 `{db, close}` with driver-appropriate transaction wiring. `create_db` dynamically

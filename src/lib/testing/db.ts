@@ -70,7 +70,10 @@ export interface DbFactory {
  * `create_pg_factory` need none: each `create()` hands out a fork or a new
  * database.) Drift-proof — it wipes every table, type, and sequence regardless of
  * namespace, so it needs no upkeep when the schema gains a table. The database
- * instance remains usable after reset.
+ * instance remains usable after reset, though a pg pool that already ran a
+ * `prepared_sql` statement returning a recreated type (the one cell read's
+ * `visibility`) is refused it after (`0A000`): reset before the pool's first
+ * read, or open a new pool.
  *
  * @mutates db - drops the `public` schema and recreates it; all rows in all
  *   tables are gone after this returns.
