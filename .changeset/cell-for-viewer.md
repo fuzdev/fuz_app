@@ -9,7 +9,7 @@ break: the cell rules run in SQL only; the in-memory predicates are removed
 - `auth/cell_relation_visibility.ts` is removed: `filter_visible_target_ids` is `query_cell_visible_ids` in `db/cell_queries.ts`, same arguments and answer
 - removed from `db/cell_queries.ts`: `query_cell_view_load_many`, `CELL_VIEW_COLUMNS` and `CellViewRow`
 - removed from `db/cell_grant_queries.ts`: `query_cell_grant_list_for_cells`
-- `require_viewable_cell`, `require_editable_cell` and `require_manageable_cell` return `{cell, access}` rather than the row: destructure `{cell}` where the row was used
+- `require_viewable_cell` and `require_manageable_cell` return `{cell, access}` rather than the row: destructure `{cell}` where the row was used
 - every cell verb, the cell fact route and the relation reads answer as before
 
 feat: the one read of a cell, on the caller's request context, in `db/cell_queries.ts`

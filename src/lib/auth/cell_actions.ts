@@ -17,7 +17,7 @@
  *   so private-cell existence doesn't leak through the wire. Bundled
  *   relations are filtered to viewable targets (strict target-visibility).
  * - `cell_update` is authenticated at the spec level with per-row
- *   edit enforcement (`require_editable_cell`). `path` writes are admin-only;
+ *   edit enforcement (`lock_editable_cell`). `path` writes are admin-only;
  *   `visibility` writes require the manage tier.
  * - `cell_delete` is authenticated at the spec level with per-row
  *   manage enforcement (admin / owner, `require_manageable_cell`): an editor-grant holder
@@ -134,15 +134,13 @@ import {
 import {
 	CELL_VIEWER_UNRESTRICTED,
 	cell_access_edits,
-	cell_viewer_from_auth,
-	type CellAccess
+	cell_viewer_from_auth
 } from '../db/cell_access_sql.ts';
 import {
 	cell_not_found_error,
 	emit_cell_audit,
 	reject_kind_in_data,
 	lock_editable_cell,
-	require_editable_cell,
 	require_manageable_cell,
 	require_viewable_cell,
 	validate_cell_data,
@@ -421,22 +419,24 @@ export const create_cell_actions = (
 				reason: ERROR_CELL_PATH_ADMIN_ONLY
 			});
 		}
-		const { cell: existing, access } = await require_editable_cell(ctx, auth, input.cell_id);
+		// Gate on edit, lock the cell, and read the caller's level again under
+		// the lock, so a grant revoked while the write waited refuses it (the
+		// 404 mask). Every check below reads the locked row and that level.
+		const { cell, access } = await lock_editable_cell(ctx, auth, input.cell_id);
 		// Visibility writes are manage-tier only (admin / owner). An
 		// editor-grant holder may edit `data` but cannot flip the cell's
 		// visibility — that would let a delegated editor expose a private
 		// cell or hide a public one. Gated on an actual change so a client
-		// round-tripping the unchanged value isn't rejected. Checked here so a
-		// refused caller takes no lock, and again under it below.
-		const visibility_refused = (cell: CellRow, level: CellAccess): boolean =>
-			input.visibility !== undefined && input.visibility !== cell.visibility && level !== 'manage';
-		if (visibility_refused(existing, access)) {
+		// round-tripping the unchanged value isn't rejected.
+		const visibility_refused =
+			input.visibility !== undefined && input.visibility !== cell.visibility && access !== 'manage';
+		if (visibility_refused) {
 			throw jsonrpc_errors.forbidden('cell.visibility is manage-tier only', {
 				reason: ERROR_CELL_VISIBILITY_MANAGE_ONLY
 			});
 		}
 		// Per-kind shape validation when `data` is supplied, against the
-		// existing cell's `kind`. Patch-only — we don't validate the existing
+		// cell's `kind`. Patch-only — we don't validate the existing
 		// row's data on update (validation is for incoming patches). `data`
 		// writes fully replace, so the patch IS the post-update state. A stray
 		// `kind` inside it is rejected (kind is the write-once top-level column —
@@ -444,23 +444,12 @@ export const create_cell_actions = (
 		// `CellUpdateInput`).
 		if (input.data !== undefined) {
 			reject_kind_in_data(input.data);
-			validate_data_or_throw(existing.kind, input.data);
-		}
-		// Every patch locks the cell and reads the caller's level again under
-		// the lock, so a grant revoked while the write waited refuses it (the
-		// 404 mask) and the visibility check reads that level.
-		const locked = await lock_editable_cell(ctx, auth, input.cell_id);
-		if (visibility_refused(locked.cell, locked.access)) {
-			throw jsonrpc_errors.forbidden('cell.visibility is manage-tier only', {
-				reason: ERROR_CELL_VISIBILITY_MANAGE_ONLY
-			});
-		}
-		if (input.data !== undefined) {
+			validate_data_or_throw(cell.kind, input.data);
 			// Possession-gated ref admission against the locked row's refs: refs
 			// the cell carries stay, whoever introduced them, and a write that
-			// landed between the edit gate and the lock is the base. A write with
-			// no `data` writes no refs and reads no holders.
-			await require_new_refs_held(ctx, auth, locked.cell.refs, input.data as unknown as Json);
+			// landed before the lock is the base. A write with no `data` writes no
+			// refs and reads no holders.
+			await require_new_refs_held(ctx, auth, cell.refs, input.data as unknown as Json);
 		}
 		let updated: CellRow | null;
 		try {

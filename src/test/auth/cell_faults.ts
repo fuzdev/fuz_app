@@ -21,9 +21,11 @@
  *   picks the rule a verb asks: `cell_access_edits` in
  *   `db/cell_access_sql.ts` (what the edit gates ask of a level), the
  *   `can_edit` / `can_grant` projection in `auth/cell_actions.ts`, the
- *   bundle's far-end filter (`query_cell_visible_ids`), the grant revoke's
- *   self check and `still_admitted`, and the visibility write's manage
- *   check. No other form states these, so they never take part in a shared
+ *   bundle's far-end filter (`query_cell_visible_ids`), a link write's
+ *   far-end view check (`require_link_end_viewable` in
+ *   `auth/cell_action_helpers.ts`), the grant revoke's self check and
+ *   `still_admitted`, and the visibility write's manage check. No other
+ *   form states these, so they never take part in a shared
  *   fault.
  * - `shared` — one mistake planted in every SQL text that states the rule at
  *   once (the Rust twins are never planted), the mistake a comparison of one
@@ -111,6 +113,7 @@ const IQ = 'db/cell_item_queries.ts';
 const FQ = 'db/cell_field_queries.ts';
 const CA = 'auth/cell_actions.ts';
 const GA = 'auth/cell_grant_actions.ts';
+const AH = 'auth/cell_action_helpers.ts';
 
 const ADMIN_GLOBAL = 'has_scoped_role(auth, ROLE_ADMIN, null)';
 const VIEW_CTE =
@@ -712,11 +715,19 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		killed_by: [RULES_PARITY]
 	}),
 	single({
+		name: 'wire_link_end_view_dropped',
+		form: 'wire',
+		direction: 'too_much',
+		file: AH,
+		find: "if (access === null || access === 'none') throw cell_not_found_error();",
+		replace: 'if (access === null) throw cell_not_found_error();'
+	}),
+	single({
 		name: 'wire_visibility_guard_dropped',
 		form: 'wire',
 		direction: 'too_much',
 		file: CA,
-		find: "input.visibility !== undefined && input.visibility !== cell.visibility && level !== 'manage';",
+		find: "input.visibility !== undefined && input.visibility !== cell.visibility && access !== 'manage';",
 		replace: `input.visibility !== undefined && input.visibility !== cell.visibility && false;`,
 		killed_by: ['auth/cell_relations_parity.db.test.ts']
 	})

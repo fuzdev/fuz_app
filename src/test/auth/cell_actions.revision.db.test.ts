@@ -1,15 +1,16 @@
 /**
  * `cell.revision` and the content writes: which writes move the revision,
- * what a create is born with, and the edit gate's locked re-check.
+ * what a create is born with, and the edit gate a content write runs.
  *
  * Every content write moves `revision` — `cell_update` with `data` or
  * `path`, a field set or delete on the cell, an item insert, move or delete
  * under it — and nothing else does (visibility, grant and soft delete writes
  * leave it; a create and a clone are born at `0`). A gated create keeps the
- * visibility asked for; an edit doesn't ask the authorizer. Under the cell's
- * row lock a content write reads the caller's level
- * again, so a grant gone since the gate refuses. Twin of the Rust
- * `fuz_cell_actions` revision tests.
+ * visibility asked for; an edit doesn't ask the authorizer. A content write
+ * gates on the caller's level before the cell's row lock and reads it again
+ * under the lock, so a grant gone refuses either way; the read under the lock
+ * needs a write waiting on a held row, which `lock_pins.cross.test.ts` pins.
+ * Twin of the Rust `fuz_cell_actions` revision tests.
  *
  * @module
  */
@@ -262,8 +263,8 @@ describe_db('cell revision', (get_db) => {
 		});
 	});
 
-	describe('the locked re-check', () => {
-		test('a content write re-checks the edit gate on the locked row', async () => {
+	describe('the edit gate', () => {
+		test('a content write refuses an editor whose grant is gone', async () => {
 			const { app, author, root } = await setup();
 			const post = await create(app, author, {
 				kind: POST,
@@ -293,7 +294,7 @@ describe_db('cell revision', (get_db) => {
 				);
 			const before = await lock();
 			assert.strictEqual(before.access, 'edit', 'the editor edits it');
-			// the grant goes after the handler's gate read it
+			// the grant goes between two writes
 			await get_db().query('DELETE FROM cell_grant WHERE id = $1', [granted.result.grant.id]);
 			try {
 				await lock();

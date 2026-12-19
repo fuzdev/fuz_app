@@ -99,6 +99,13 @@
  *   content write holding the row and then share-locking a role grant at
  *   the scope, as the pre-commit reconfirm does, commits beside it rather
  *   than deadlocking.
+ * - **A link write's far end after the lock** — an editor's `cell_field_set`
+ *   or `cell_item_insert` waits at its cell's row behind a write holding it
+ *   that also revokes the editor's view of the far end, reads the far end's
+ *   view after the lock, and is refused 404 `cell_not_found` with no edge row.
+ *   A view check before the lock would admit the link. And a content write the
+ *   edit gate refuses answers 404 while the row is held, taking no lock: one
+ *   that waited would wait only when the row exists.
  *
  * Runs in `cross_backend_parity` alone, where both spines are on PostgreSQL
  * (`cross_backend_projects.ts` lists it there, which keeps it out of every
@@ -1899,6 +1906,97 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 				assert.strictEqual(after.updated_at, before.updated_at, 'the row untouched');
 			});
 		}
+
+		const LINK_WRITES = [
+			{
+				what: 'field set',
+				method: 'cell_field_set',
+				params: (source_id: string, target_id: string) => ({ source_id, name: 'link', target_id }),
+				rows: `SELECT COUNT(*) AS n FROM cell_field WHERE source_id = $1`
+			},
+			{
+				what: 'item insert',
+				method: 'cell_item_insert',
+				params: (parent_id: string, child_id: string) => ({ parent_id, child_id, position: 'a1' }),
+				rows: `SELECT COUNT(*) AS n FROM cell_item WHERE parent_id = $1`
+			}
+		] as const;
+		for (const { what, method, params, rows } of LINK_WRITES) {
+			test(`a ${what} waiting on its cell's row reads its far end's view after the wait`, async () => {
+				const f = await setup_test();
+				const { editor, owner_headers, cell: source } = await shared_note(f, `pin_far_${method}`);
+				const target = cell_of(
+					await rpc(f, 'cell_create', { kind: 'note', data: { label: 't' } }, owner_headers)
+				);
+				const viewer_granted = await rpc(
+					f,
+					'cell_grant_create',
+					{
+						cell_id: target.id,
+						level: 'viewer',
+						principal: { kind: 'actor', actor_id: editor.actor.id }
+					},
+					owner_headers
+				);
+				assert.ok(viewer_granted.ok, JSON.stringify(viewer_granted));
+				const target_grant_id = (viewer_granted.result as { grant: { id: string } }).grant.id;
+				// a content write holds the written cell's row and revokes the
+				// editor's view of the far end; the link passes its unlocked gate on
+				// the cell, waits at the row, and reads the far end after the revoke
+				// commits
+				const answer = await against_held(
+					async (tx) => {
+						await HOLD_AS_WRITE(source.id)(tx);
+						await tx.query(`DELETE FROM cell_grant WHERE id = $1`, [target_grant_id]);
+					},
+					() => rpc(f, method, params(source.id, target.id), editor.create_session_headers())
+				);
+				assert.ok(!answer.ok, `the link waited and met the revoke: ${JSON.stringify(answer)}`);
+				assert.strictEqual(answer.status, 404, JSON.stringify(answer));
+				assert.strictEqual(error_reason(answer), ERROR_CELL_NOT_FOUND);
+				assert.strictEqual(await count(rows, [source.id]), 0, 'no edge row');
+			});
+		}
+
+		test(`a refused content write takes no lock on the cell's row`, async () => {
+			const f = await setup_test();
+			const { owner_headers, cell } = await shared_note(f, 'pin_write_refused');
+			const viewer = await f.create_account({ username: 'pin_write_refused_viewer' });
+			// a viewer sees the cell, so the refusal is the edit gate's, not a miss
+			const viewer_granted = await rpc(
+				f,
+				'cell_grant_create',
+				{
+					cell_id: cell.id,
+					level: 'viewer',
+					principal: { kind: 'actor', actor_id: viewer.actor.id }
+				},
+				owner_headers
+			);
+			assert.ok(viewer_granted.ok, JSON.stringify(viewer_granted));
+			// a refused write decides on an unlocked read and answers while the row
+			// is held: one that waited would wait only when the row exists, a
+			// timing oracle on a hidden cell
+			const state = { settled: false };
+			const answer = await against_held(
+				HOLD_AS_WRITE(cell.id),
+				() =>
+					rpc(
+						f,
+						'cell_update',
+						{ cell_id: cell.id, data: { label: 'v1' } },
+						viewer.create_session_headers()
+					).finally(() => {
+						state.settled = true;
+					}),
+				async () => {
+					assert.ok(state.settled, 'the refusal answered while the row was held');
+				}
+			);
+			assert.strictEqual(answer.status, 404, JSON.stringify(answer));
+			assert.strictEqual(error_reason(answer), ERROR_CELL_NOT_FOUND);
+			assert.strictEqual((await cell_state(cell.id)).data.label, 'v0', 'nothing written');
+		});
 
 		test(`a revoke waits on a content write holding the cell's row and answers after it`, async () => {
 			const f = await setup_test();

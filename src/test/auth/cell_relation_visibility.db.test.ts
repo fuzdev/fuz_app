@@ -239,4 +239,61 @@ describe_db('cell relation visibility', (get_db) => {
 			[shared_child]
 		);
 	});
+	test('an editor linking a far end it cannot view answers what a missing id does', async () => {
+		const app = await create_cell_test_app(get_db);
+		const owner = await app.create_account({ username: 'rel_owner_link' });
+		const editor = await app.create_account({ username: 'rel_editor_link' });
+		const owner_headers = owner.create_session_headers();
+		const { id: parent } = await create_cell(app, {
+			kind: 'collection',
+			data: {},
+			headers: owner_headers
+		});
+		const g = await call(
+			app,
+			cell_grant_create_action_spec,
+			{ cell_id: parent, level: 'editor', principal: { kind: 'actor', actor_id: editor.actor.id } },
+			owner_headers
+		);
+		assert.ok(g.ok, JSON.stringify(g));
+		// the owner's private cell exists, and the editor can't view it
+		const { id: hidden } = await create_cell(app, {
+			kind: 'note',
+			data: {},
+			headers: owner_headers
+		});
+		const missing = '00000000-0000-0000-0000-000000000000' as Uuid;
+		const headers = editor.create_session_headers();
+		const [position] = fractional_indices_between(null, null, 1);
+		const field_set = (target_id: Uuid) =>
+			call(
+				app,
+				cell_field_set_action_spec,
+				{ source_id: parent, name: 'link' as CellFieldName, target_id },
+				headers
+			);
+		const item_insert = (child_id: Uuid) =>
+			call(
+				app,
+				cell_item_insert_action_spec,
+				{ parent_id: parent, child_id, position: position! as CellItemPosition },
+				headers
+			);
+		for (const link of [field_set, item_insert]) {
+			const refused = await link(hidden);
+			const absent = await link(missing);
+			assert.ok(!refused.ok, JSON.stringify(refused));
+			assert.ok(!absent.ok, JSON.stringify(absent));
+			assert.strictEqual(refused.status, 404);
+			assert.deepStrictEqual(
+				{ status: refused.status, error: refused.error },
+				{ status: absent.status, error: absent.error }
+			);
+		}
+		// the owner views every far end, so an edge that landed would show
+		const got = await call(app, cell_get_action_spec, { id: parent }, owner_headers);
+		assert.ok(got.ok, JSON.stringify(got));
+		assert.deepStrictEqual(got.result.items, []);
+		assert.deepStrictEqual(got.result.fields, []);
+	});
 });

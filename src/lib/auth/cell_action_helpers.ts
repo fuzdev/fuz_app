@@ -116,9 +116,10 @@ const require_cell_access = async (
  * 404-masking a miss and a denial alike, in one query
  * (`query_cell_for_viewer`).
  *
- * The read tier: a create's parent, a clone's source, the far endpoint a write
- * links to (so a link is no existence oracle), and the endpoints of the
- * public relation lists, where `auth` may be `null`.
+ * The read tier: a create's parent, a clone's source, and the endpoints of
+ * the public relation lists, where `auth` may be `null`. The far end a write
+ * links to is checked under the write's lock instead
+ * (`require_link_end_viewable`).
  *
  * @param deps - query deps
  * @param auth - the caller, or `null` when unauthenticated
@@ -132,28 +133,6 @@ export const require_viewable_cell = (
 	cell_id: Uuid
 ): Promise<{ cell: CellRow; access: CellAccess }> =>
 	require_cell_access(deps, auth, cell_id, (access) => access !== 'none');
-
-/**
- * Load a cell and gate the caller on edit (`CellAccess` `'edit'` or
- * `'manage'`), 404-masking a miss and a denial alike, in one query
- * (`query_cell_for_viewer`).
- *
- * The write tier: `cell_update`, the source a field write writes, and the
- * parent every item mutation writes. `cell_delete` is the manage tier
- * (`require_manageable_cell`).
- *
- * @param deps - query deps
- * @param auth - the caller
- * @param cell_id - the cell to load
- * @returns the loaded row and the caller's level on it
- * @throws the `cell_not_found` 404 on a miss or a denial
- */
-export const require_editable_cell = (
-	deps: QueryDeps,
-	auth: RequestActorContext,
-	cell_id: Uuid
-): Promise<{ cell: CellRow; access: CellAccess }> =>
-	require_cell_access(deps, auth, cell_id, cell_access_edits);
 
 /**
  * Load a cell and gate the caller on manage (`CellAccess` `'manage'`),
@@ -180,24 +159,31 @@ export const require_manageable_cell = (
 	require_cell_access(deps, auth, cell_id, (access) => access === 'manage');
 
 /**
- * Lock a write's target cell and gate the caller on edit again. The row is
- * read under `FOR NO KEY UPDATE` (`query_cell_lock_for_write`), so two
- * writes to one cell take turns between their decisions and their writes.
- * The handler's edit gate ran before the lock, so it runs again here: the
- * level is a second statement after the lock (`query_cell_access_for_viewer`,
- * the level alone, since the lock already returned the row), never
- * a column of the locking `SELECT`, whose grant subqueries would keep the
- * snapshot from before a wait, so a grant revoked during the wait would still
- * admit. A grant change that landed between the gate and the lock refuses as
- * the gate does, the 404 mask — and a delete that raced it is the same 404.
- * A grant change locks the row too (`lock_cell_for_grant_change`), so one
- * that starts after the level read waits for the write's commit.
+ * Gate the caller on edit of a write's target cell, then lock it and gate
+ * again: what every content write (`cell_update`, a field or item write) runs
+ * before it decides anything else.
+ *
+ * First the caller's level on an unlocked read (`query_cell_access_for_viewer`,
+ * the level alone), refused as `cell_not_found` on a miss and on a level
+ * below edit, so a refused caller takes no lock. Then the row under
+ * `FOR NO KEY UPDATE` (`query_cell_lock_for_write`), so two writes to one cell
+ * take turns between their decisions and their writes. Then the level again, a
+ * second statement after the lock, never a column of the locking `SELECT`,
+ * whose grant subqueries would keep the snapshot from before a wait, so a
+ * grant revoked during the wait would still admit. A grant change that landed
+ * between the first read and the lock refuses as the first read does, the 404
+ * mask, and a delete that raced it is the same 404. A grant change locks the
+ * row too (`lock_cell_for_grant_change`), so one that starts after the level
+ * read waits for the write's commit.
+ *
+ * Every 404 here is the one a miss answers, so a caller who can't edit the
+ * cell can't tell a hidden cell from a missing one.
  *
  * @param ctx - the request context (`ctx.db` is the request transaction)
  * @param auth - the caller
  * @param cell_id - the target cell
  * @returns the locked row and the level read under the lock, which every later decision of the write reads
- * @throws the `cell_not_found` 404 when the cell was deleted under the write, or the caller no longer edits it
+ * @throws the `cell_not_found` 404 when no live cell has the id or the caller doesn't edit it, before or under the lock
  * @mutates `cell` - row-locks the target until the transaction ends
  */
 export const lock_editable_cell = async (
@@ -205,11 +191,43 @@ export const lock_editable_cell = async (
 	auth: RequestActorContext,
 	cell_id: Uuid
 ): Promise<{ cell: CellRow; access: CellAccess }> => {
+	const gate = await query_cell_access_for_viewer(ctx, auth, cell_id);
+	if (gate === null || !cell_access_edits(gate)) throw cell_not_found_error();
 	const cell = await query_cell_lock_for_write(ctx, cell_id);
 	if (!cell) throw cell_not_found_error();
 	const access = await query_cell_access_for_viewer(ctx, auth, cell.id);
 	if (access === null || !cell_access_edits(access)) throw cell_not_found_error();
 	return { cell, access };
+};
+
+/**
+ * Gate the caller on view of the far end a write links to (`cell_field_set`'s
+ * target, `cell_item_insert`'s child), after the write locked its own cell
+ * (`lock_editable_cell`). Without it a link would be an existence oracle: a
+ * caller could point a field at any id and read the answer off whether the
+ * write succeeded. A miss and a denial answer the same `cell_not_found` 404.
+ *
+ * The level alone (`query_cell_access_for_viewer`), read after the lock so a
+ * grant revoked, a cell made private, or a cell deleted while the write waited
+ * refuses the link. A residual remains: the far end isn't locked, so a change
+ * to it that commits between this read and the write's commit still lands
+ * after a link that answered. Closing it would take the far end's row
+ * `FOR SHARE` here, grant changes taking `FOR NO KEY UPDATE` rather than
+ * `FOR SHARE` so they conflict with it, and the two cells locked in id
+ * order, which would serialize every edit that links a popular target.
+ *
+ * @param ctx - the request context (`ctx.db` is the request transaction)
+ * @param auth - the caller
+ * @param cell_id - the far end of the link
+ * @throws the `cell_not_found` 404 when no live cell has the id or the caller can't view it
+ */
+export const require_link_end_viewable = async (
+	ctx: ActionContext,
+	auth: RequestActorContext,
+	cell_id: Uuid
+): Promise<void> => {
+	const access = await query_cell_access_for_viewer(ctx, auth, cell_id);
+	if (access === null || access === 'none') throw cell_not_found_error();
 };
 
 /**

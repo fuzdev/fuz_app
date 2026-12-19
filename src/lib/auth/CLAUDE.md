@@ -223,8 +223,12 @@ Rules a caller would miss:
   occupant still refuses `cell_item_position_taken`.
 - **A content write moves the revision under the row lock.** A content write
   (`cell_update` with `data` or `path`, a field or item write on the cell)
-  locks the cell's row and reads the caller's level again
-  (`lock_editable_cell`), then moves `revision` by one. Lock order: the cell
+  gates the caller on edit on an unlocked read, so a refused caller takes no
+  lock, then locks the cell's row and reads the caller's level again under it
+  (`lock_editable_cell`), then moves `revision` by one. Every later check of
+  the write reads that locked row and level, and a link's far end (a field's
+  target, an item's child) is checked for view after the lock
+  (`require_link_end_viewable`). Lock order: the cell
   row, then relation rows. A grant change decides who may change the cell's
   grants on an unlocked read, so a caller without that authority takes no
   lock, then share-locks the same row before the
@@ -238,11 +242,11 @@ Modules:
 - `auth/cell_data_schema.ts` — `CellData`, the base a per-kind schema spreads.
 - `auth/cell_action_specs.ts` — `CellJson`, the generic verb specs (`cell_create / get / update / delete / list / clone`), and `all_cell_action_specs`, which spreads the grant, field, item and audit registries in so codegen sees one cell namespace.
 - `auth/cell_grant_action_specs.ts` / `cell_field_action_specs.ts` / `cell_item_action_specs.ts` / `cell_audit_action_specs.ts` — the relation, ACL and audit-timeline specs.
-- The cell rules are SQL (`db/cell_access_sql.ts`; `cell_viewer_from_auth` there is the `CellViewer` a request binds). Every per-cell gate reads the cell and the caller's level in one statement on the request context, `query_cell_for_viewer`, and asks the level through `cell_access_edits` when it gates on edit; there is no in-memory form of the rules. Manage (global admin or the `created_by` actor) is not a grant level and not delegable; "admin" is always the **global** grant.
+- The cell rules are SQL (`db/cell_access_sql.ts`; `cell_viewer_from_auth` there is the `CellViewer` a request binds). Every per-cell gate reads the caller's level in one statement on the request context, `query_cell_for_viewer` (with the row) or `query_cell_access_for_viewer` (the level alone, what the edit gate and a link's far end read), and asks the level through `cell_access_edits` when it gates on edit; there is no in-memory form of the rules. Manage (global admin or the `created_by` actor) is not a grant level and not delegable; "admin" is always the **global** grant.
 - `auth/cell_create_authorize.ts` — `CellCreateAuthorize` (the `authorize_create` seam, asked on every create and each cell a clone writes), its input and verdict.
 - `auth/cell_relation_list_limit.ts` and `query_cell_visible_ids` (`db/cell_queries.ts`) — strict relation-read visibility: every relation read drops edges whose far endpoint the caller can't view.
 - `auth/cell_actions.ts` — `create_cell_actions(deps, {roles})`, the CRUD and clone handlers; `cell_delete` of a cell-backed scope tears it down.
-- `auth/cell_action_helpers.ts` — the shared load-and-404-mask gates (`require_viewable_cell` / `_editable_` / `_manageable_`, each one `query_cell_for_viewer` returning `{cell, access}`), `lock_editable_cell` (lock, then the level read again alone, `query_cell_access_for_viewer`), `lock_cell_for_grant_change` (the grant verbs' share lock, then the level), `bump_cell_revision` and `emit_cell_audit`; twins of the Rust `fuz_cell_actions` helpers.
+- `auth/cell_action_helpers.ts` — the shared load-and-404-mask gates (`require_viewable_cell` / `_manageable_`, each one `query_cell_for_viewer` returning `{cell, access}`), `lock_editable_cell` (every content write's edit gate: the level alone, `query_cell_access_for_viewer`, then the lock, then the level again), `require_link_end_viewable` (a link's far end, the level alone, after the lock), `lock_cell_for_grant_change` (the grant verbs' share lock, then the level), `bump_cell_revision` and `emit_cell_audit`; twins of the Rust `fuz_cell_actions` helpers.
 - `auth/cell_ref_admission.ts` — `require_new_refs_held`: a write by anyone but a global admin introducing a fact ref its actor holds no `fact_holder` row for is 403 `forbidden`, reason `cell_ref_not_held`. Twin of the Rust `cell_ref_admission`.
 - `auth/cell_grant_actions.ts` / `cell_field_actions.ts` / `cell_item_actions.ts` / `cell_audit_actions.ts` — the relation, ACL and audit handlers.
 - `auth/all_cell_actions.ts` — `create_all_cell_actions(deps, {roles})`, the handler twin of `all_cell_action_specs`. Reach for it whenever a backend mounts the full cell layer, so an HTTP-RPC mount and a WS mount can't diverge.

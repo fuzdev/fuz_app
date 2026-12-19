@@ -5,8 +5,9 @@
  * `auth/cell_field_action_specs.ts`:
  *
  * - `cell_field_set` — admin / owner / editor-grant on `source` may set;
- *   `target` must be view-admitted (so a caller can't link to a cell they
- *   couldn't otherwise see). Idempotent UPSERT on `(source_id, name)`.
+ *   `target` must be view-admitted, read under the source's row lock
+ *   (`require_link_end_viewable`), so a caller can't link to a cell they
+ *   couldn't otherwise see. Idempotent UPSERT on `(source_id, name)`.
  * - `cell_field_delete` — admin / owner / editor-grant on `source`.
  *   Idempotent: `deleted: false` when no row matched. Answers by name, not
  *   target: an edge to a target the caller can't view deletes as
@@ -60,7 +61,7 @@ import {
 	bump_cell_revision,
 	emit_cell_audit,
 	lock_editable_cell,
-	require_editable_cell,
+	require_link_end_viewable,
 	require_viewable_cell
 } from './cell_action_helpers.ts';
 import { CELL_RELATION_LIST_LIMIT_DEFAULT } from './cell_relation_list_limit.ts';
@@ -92,12 +93,11 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 		ctx: ActionActorContext
 	): Promise<CellFieldSetOutput> => {
 		const auth = ctx.auth;
-		await require_editable_cell(ctx, auth, input.source_id);
-		// Target must be view-admitted — otherwise a caller could probe for
-		// the existence of private cells by trying to point a field at them
-		// (and observe whether the call 404s vs. succeeds).
-		await require_viewable_cell(ctx, auth, input.target_id);
 		await lock_editable_cell(ctx, auth, input.source_id);
+		// Target must be view-admitted, read under the source's lock — otherwise
+		// a caller could probe for the existence of private cells by trying to
+		// point a field at them (and observe whether the call 404s vs. succeeds).
+		await require_link_end_viewable(ctx, auth, input.target_id);
 		const row = await query_cell_field_set(ctx, {
 			source_id: input.source_id,
 			name: input.name,
@@ -117,7 +117,6 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 		ctx: ActionActorContext
 	): Promise<CellFieldDeleteOutput> => {
 		const auth = ctx.auth;
-		await require_editable_cell(ctx, auth, input.source_id);
 		await lock_editable_cell(ctx, auth, input.source_id);
 		const deleted = await query_cell_field_delete(ctx, input.source_id, input.name);
 		if (deleted) {

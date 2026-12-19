@@ -1905,9 +1905,11 @@ bounds the total one account stores.
 
 **A content write re-checks its gate on the locked row.** A content write,
 and any `cell_update` patch, reads the caller's level again after it locks
-the cell's row, so a grant revoked between the gate and the write refuses. A
-grant revoke or downgrade locks the row too, so one that answered is never
-followed by a write it should have refused (§Row Locks).
+the cell's row, so a grant revoked between the gate and the write refuses,
+and decides everything else (`cell_update`'s visibility check, the per-kind
+`data` validation, a link's far end) after the lock. A grant revoke or
+downgrade locks the row too, so one that answered is never followed by a
+write it should have refused (§Row Locks).
 
 **Phase ordering hides route shape from callers who lack the authority to
 call.** Every dispatch surface (HTTP RPC, WS) runs **401 → authorization phase
@@ -2945,20 +2947,32 @@ guard).
   them — and converges: a teardown in flight waits on those rows and then
   supersedes what the revoke left pending.
 - **A cell's row before what hangs off it.** A cell write (every
-  `cell_update`, a field or item write) takes the cell's row
+  `cell_update`, a field or item write) gates the caller on edit on an
+  unlocked read, so a refused caller takes no lock (were it to wait on a row
+  another transaction holds, it would wait only when the row exists, a timing
+  oracle on a hidden cell's existence), then takes the cell's row
   `FOR NO KEY UPDATE` (`query_cell_lock_for_write`), then reads the caller's
-  level as its own statement, so a grant change that committed during the
-  wait refuses it. A cell grant change (`cell_grant_create`,
-  `cell_grant_revoke`) decides who may change the cell's grants on an unlocked
-  read, so a caller without that authority takes no lock (a share locker doesn't queue behind a waiting write, so refused
-  callers holding the row could starve its writes), then takes the row
-  `FOR SHARE` (`query_cell_lock_for_grant`), after the grantee's account row
-  on a create and before the grant row, and reads manage again under it: a
-  write that read its level first commits before the change answers, and two
-  grant changes share the row. `cell_delete` takes the scope lock exclusive,
-  then the row `FOR NO KEY UPDATE`, then a cell-backed scope's teardown, since a
-  cell write holds the row and then takes its role grants. The relation
-  rows (`cell_field`, `cell_item`) come after their cell's row.
+  level again as its own statement, so a grant change that committed during
+  the wait refuses it (`lock_editable_cell`). Every later check reads the
+  locked row and that level. A link write (`cell_field_set`,
+  `cell_item_insert`) reads the caller's view of the far end after the lock,
+  so a far end revoked, made private or deleted during the wait refuses the
+  link; the far end itself is not locked, so a change to it that commits
+  between that read and the link's commit lands after a link that answered.
+  Closing that window would take the far end's row `FOR SHARE`, grant changes
+  `FOR NO KEY UPDATE` so they conflict with it, and the two cells in id order,
+  serializing every edit that links a popular target. A cell grant change
+  (`cell_grant_create`, `cell_grant_revoke`) decides who may change the cell's
+  grants on an unlocked read, so a caller without that authority takes no lock
+  (a share locker doesn't queue behind a waiting write, so refused callers
+  holding the row could starve its writes), then takes the row `FOR SHARE`
+  (`query_cell_lock_for_grant`), after the grantee's account row on a create
+  and before the grant row, and reads manage again under it: a write that read
+  its level first commits before the change answers, and two grant changes
+  share the row. `cell_delete` takes the scope lock exclusive, then the row
+  `FOR NO KEY UPDATE`, then a cell-backed scope's teardown, since a cell write
+  holds the row and then takes its role grants. The relation rows
+  (`cell_field`, `cell_item`) come after their cell's row.
 - **A request's grants are locked last.** The pre-commit role snapshot
   reconfirm (`query_role_grant_lock_active`) takes the snapshot's grant rows
   `FOR SHARE`, in one id-ordered statement, after every lock its handler

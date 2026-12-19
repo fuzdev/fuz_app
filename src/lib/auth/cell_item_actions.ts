@@ -5,7 +5,8 @@
  * `auth/cell_item_action_specs.ts`:
  *
  * - `cell_item_insert` — admin / owner / editor-grant on `parent` may
- *   insert; `child` must be view-admitted. Returns
+ *   insert; `child` must be view-admitted, read under the parent's row lock
+ *   (`require_link_end_viewable`). Returns
  *   `cell_item_position_taken` on `(parent_id, position)` unique
  *   violation; client refreshes bracket and retries.
  * - `cell_item_move` — admin / owner / editor-grant on `parent`. Same
@@ -72,7 +73,7 @@ import {
 	bump_cell_revision,
 	emit_cell_audit,
 	lock_editable_cell,
-	require_editable_cell,
+	require_link_end_viewable,
 	require_viewable_cell
 } from './cell_action_helpers.ts';
 import { CELL_RELATION_LIST_LIMIT_DEFAULT } from './cell_relation_list_limit.ts';
@@ -113,10 +114,10 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 		ctx: ActionActorContext
 	): Promise<CellItemInsertOutput> => {
 		const auth = ctx.auth;
-		await require_editable_cell(ctx, auth, input.parent_id);
-		// Child must be view-admitted — otherwise insert leaks existence.
-		await require_viewable_cell(ctx, auth, input.child_id);
 		await lock_editable_cell(ctx, auth, input.parent_id);
+		// Child must be view-admitted, read under the parent's lock — otherwise
+		// insert leaks existence.
+		await require_link_end_viewable(ctx, auth, input.child_id);
 		let row: CellItemRow;
 		try {
 			row = await query_cell_item_insert(ctx, {
@@ -142,7 +143,6 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 		ctx: ActionActorContext
 	): Promise<CellItemMoveOutput> => {
 		const auth = ctx.auth;
-		await require_editable_cell(ctx, auth, input.parent_id);
 		await lock_editable_cell(ctx, auth, input.parent_id);
 		let row: CellItemRow | null;
 		try {
@@ -176,7 +176,6 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 		ctx: ActionActorContext
 	): Promise<CellItemDeleteOutput> => {
 		const auth = ctx.auth;
-		await require_editable_cell(ctx, auth, input.parent_id);
 		await lock_editable_cell(ctx, auth, input.parent_id);
 		const deleted = await query_cell_item_delete(ctx, input.parent_id, input.position);
 		if (deleted) {

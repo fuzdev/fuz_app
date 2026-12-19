@@ -1487,8 +1487,9 @@ result), so role-shaped grants validate against the app's role vocabulary.
 
 `cell.revision` is a cell's content version: `0` at birth, `+ 1` per content
 write (`cell_update` with `data` or `path`, a field or item write on the
-cell). The edit gate runs again on the locked row, so an edit authority lost
-between the check and the write refuses as the gate does.
+cell). The edit gate runs before the cell's row lock and again on the locked
+row, so an edit authority lost while the write waited refuses as the gate
+does.
 
 ### Authorization model
 
