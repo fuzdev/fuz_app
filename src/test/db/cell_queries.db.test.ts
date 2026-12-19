@@ -4,15 +4,22 @@
  * CRUD + list semantics are exercised end-to-end by the RPC parity suites
  * (`../auth/cell_crud_parity.db.test.ts` and siblings); the const is pinned to
  * the live schema by ./column_projections.db.test.ts. This file pins the
- * derived `grant_count` projection and the `id` tiebreak a page boundary
- * between rows on one timestamp rests on.
+ * derived `grant_count` projection, the `id` tiebreak a page boundary
+ * between rows on one timestamp rests on, and `query_cell_id_by_path`'s
+ * tombstone exclusion.
  *
  * @module
  */
 
 import { assert, test } from 'vitest';
 
-import { CELL_COLUMNS, query_cell_create, query_cell_list_by_kind } from '#lib/db/cell_queries.ts';
+import {
+	CELL_COLUMNS,
+	query_cell_create,
+	query_cell_delete,
+	query_cell_id_by_path,
+	query_cell_list_by_kind
+} from '#lib/db/cell_queries.ts';
 
 import { describe_db } from '../cell_db_fixture.ts';
 
@@ -46,5 +53,18 @@ describe_db('CellQueries', (get_db) => {
 			walked.push(...page.map((c) => c.id));
 		}
 		assert.deepEqual(walked, ids, 'each row once, in the unbounded order');
+	});
+
+	test('query_cell_id_by_path answers the live cell at a path, never a tombstone', async () => {
+		const deps = { db: get_db() };
+		const created = await query_cell_create(deps, { data: {}, path: 'docs/id_by_path' });
+		assert.strictEqual(await query_cell_id_by_path(deps, 'docs/id_by_path'), created.id);
+		assert.strictEqual(await query_cell_id_by_path(deps, 'docs/no_such_path'), null);
+		assert.ok(await query_cell_delete(deps, created.id));
+		assert.strictEqual(
+			await query_cell_id_by_path(deps, 'docs/id_by_path'),
+			null,
+			'a deleted cell answers no id'
+		);
 	});
 });

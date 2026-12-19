@@ -144,6 +144,7 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   with no FK. GIN on `data` / `refs`; global partial-unique on `path`.
 - **`cell_queries.ts`** —
   `query_cell_create / get / get_by_path / update / delete`,
+  `query_cell_id_by_path` (the id alone, what `cell_get` resolves a path to),
   `query_cell_lock_for_write` (the content writers' first lock, and
   `cell_delete`'s after its scope lock),
   `query_cell_lock_for_grant` (the grant verbs' share lock, which takes turns

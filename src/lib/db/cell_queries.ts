@@ -377,6 +377,29 @@ export const query_cell_live_of_kind = async (
 };
 
 /**
+ * The id of the live cell at `path`, reading nothing else: what `cell_get`
+ * resolves a path to before its gated read, so a path lookup doesn't load
+ * the row twice. Excludes soft-deleted rows, as `query_cell_get_by_path` does;
+ * the global partial unique index on `path WHERE deleted_at IS NULL`
+ * guarantees at most one result. Twin of the Rust
+ * `fuz_cell::cell_queries::query_cell_id_by_path`.
+ *
+ * @param deps - query deps
+ * @param path - the named lookup alias (e.g. `/map/main`)
+ * @returns the cell's id, or `null` when no live cell has the path
+ */
+export const query_cell_id_by_path = async (
+	deps: QueryDeps,
+	path: string
+): Promise<Uuid | null> => {
+	const row = await deps.db.query_one<{ id: Uuid }>(
+		`SELECT id FROM cell WHERE path = $1 AND deleted_at IS NULL`,
+		[path]
+	);
+	return row?.id ?? null;
+};
+
+/**
  * Fetch a cell by `path`. Excludes soft-deleted rows; the global partial
  * unique index on `path WHERE deleted_at IS NULL` guarantees at most one
  * result.

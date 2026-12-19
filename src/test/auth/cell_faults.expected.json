@@ -17,7 +17,7 @@
 			"db/cell_field_queries.db.test.ts": 4,
 			"db/cell_grant_queries.db.test.ts": 2,
 			"db/cell_item_queries.db.test.ts": 6,
-			"db/cell_queries.db.test.ts": 4,
+			"db/cell_queries.db.test.ts": 6,
 			"db/cell_queries.for_viewer.db.test.ts": 10,
 			"db/cell_queries.load_within.db.test.ts": 2,
 			"db/cell_queries.races.db.test.ts": 2,

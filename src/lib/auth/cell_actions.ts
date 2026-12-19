@@ -113,7 +113,7 @@ import {
 	query_cell_for_viewer,
 	query_cell_visible_ids,
 	query_cell_get,
-	query_cell_get_by_path,
+	query_cell_id_by_path,
 	query_cell_update,
 	query_cell_delete,
 	query_cell_lock_for_write,
@@ -357,12 +357,11 @@ export const create_cell_actions = (
 		}
 		const auth = ctx.auth;
 		// a path resolves to its live cell's id, then reads as an id does
-		const id =
-			input.id !== undefined ? input.id : (await query_cell_get_by_path(ctx, input.path!))?.id;
+		const id = input.id !== undefined ? input.id : await query_cell_id_by_path(ctx, input.path!);
 		// One read: the cell and the caller's level on it. A miss and a cell
 		// the caller can't view answer the same 404, so a private cell's
 		// existence doesn't leak.
-		const read = id === undefined ? null : await query_cell_for_viewer(ctx, auth, id);
+		const read = id === null ? null : await query_cell_for_viewer(ctx, auth, id);
 		if (!read || read.access === 'none') throw cell_not_found_error();
 		const row = read.cell;
 		// The two bundle fetches share only `row.id`. Each fetches one over the
