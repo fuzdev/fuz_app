@@ -30,7 +30,6 @@
 			"db/cell_queries.visible_ids.db.test.ts": 4,
 			"cross_backend/conformance_off_surface.db.test.ts": 90,
 			"cross_backend/conformance_participation.db.test.ts": 45,
-			"server/serve_fact_route.db.test.ts": 38,
 			"auth/cell_actions.authz.db.test.ts": 28,
 			"auth/cell_actions.clone.db.test.ts": 30,
 			"auth/cell_actions.global_admin.db.test.ts": 6,
@@ -53,7 +52,8 @@
 			"auth/cell_relation_reverse.db.test.ts": 16,
 			"auth/cell_relation_visibility.db.test.ts": 8,
 			"auth/cell_relations_parity.db.test.ts": 24,
-			"auth/cell_rules_parity.db.test.ts": 37
+			"auth/cell_rules_parity.db.test.ts": 37,
+			"server/serve_fact_route.db.test.ts": 38
 		},
 		"cross": {
 			"cross_backend/spine_suites.cross.test.ts": 183
@@ -4283,6 +4283,17 @@
 			],
 			"cross": [
 				"cross_backend/spine_suites.cross.test.ts > cell relations parity cell_list shared_with: 'me' lists grant-admitted cells, excludes owned, enriches cell_grants",
+				"cross_backend/spine_suites.cross.test.ts > cell_grant role-shaped parity cell_list shared_with:'me' admits through the role branch of the grant predicate"
+			]
+		},
+		"sql_shared_with_admits_caller_dropped": {
+			"in_process": [
+				"auth/cell_grant_role_parity.db.test.ts > cell_grant role-shaped parity cell_list shared_with:'me' admits through the role branch of the grant predicate",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_list with shared_with_caller_only",
+				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglet-wasm) shared_with: me lists the cell exactly when the case gives view",
+				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) shared_with: me lists the cell exactly when the case gives view"
+			],
+			"cross": [
 				"cross_backend/spine_suites.cross.test.ts > cell_grant role-shaped parity cell_list shared_with:'me' admits through the role branch of the grant predicate"
 			]
 		},

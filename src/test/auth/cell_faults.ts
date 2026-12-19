@@ -750,6 +750,15 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		killed_by: [PAIRS_SQL]
 	}),
 	single({
+		name: 'sql_shared_with_admits_caller_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: VS,
+		find: `\t       WHERE g.cell_id = \${c_alias}.id\n\t         AND \${cell_grant_admits_caller_sql('g', actor_id)}\n`,
+		replace: `\t       WHERE g.cell_id = \${c_alias}.id\n\t         AND (\${cell_grant_admits_caller_sql('g', actor_id)} OR TRUE)\n`,
+		killed_by: [PAIRS_SQL]
+	}),
+	single({
 		name: 'sql_shared_with_actor_guard_dropped',
 		form: 'sql',
 		direction: 'too_much',
