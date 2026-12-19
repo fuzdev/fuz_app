@@ -32,19 +32,16 @@ import {
 	caller_role_grants_cte,
 	cell_access_sql,
 	cell_shared_with_caller_sql,
-	cell_steward_sql,
 	cell_viewer_from_auth,
-	root_reviewer_sql,
 	cell_viewer_params,
 	type CellAccess,
 	type CellViewer,
-	type CellViewerSqlParams,
-	type RootReviewer
+	type CellViewerSqlParams
 } from './cell_access_sql.ts';
 
 import type { CellData } from '../auth/cell_data_schema.ts';
 import type { RequestContext } from '../auth/request_context.ts';
-import type { CellPolicy, CellVisibility } from '../auth/cell_action_specs.ts';
+import type { CellVisibility } from '../auth/cell_action_specs.ts';
 
 /**
  * Row shape returned by `cell` SELECTs. `data` is typed as `CellData` —
@@ -68,10 +65,8 @@ export interface CellRow {
 	refs: Array<FactHash> | null;
 	parent_id: Uuid | null;
 	root_id: Uuid | null;
-	review_state: string | null;
 	/** The content version — `0` at birth, `+ 1` per applied content write. */
 	revision: number;
-	policy: CellPolicy | null;
 	created_at: string;
 	updated_at: string | null;
 	deleted_at: string | null;
@@ -99,9 +94,7 @@ export const CELL_COLUMNS = [
 	'refs',
 	'parent_id',
 	'root_id',
-	'review_state',
 	'revision',
-	'policy',
 	'created_at',
 	'updated_at',
 	'deleted_at',
@@ -138,9 +131,7 @@ export const cell_row_projection = (alias: string): string =>
  * and absent from `CellUpdatePatch`, so it can never change post-create.
  * `parent_id` / `root_id` are the directory-tree columns the handler derives
  * (parent containment, governing root) — likewise write-once, never on
- * `CellUpdatePatch`. A cell is born at `revision` `0`. `review_state` and
- * `policy` are written by no verb; a test seeds them here (the table CHECK
- * refuses a `policy` beside a `parent_id`).
+ * `CellUpdatePatch`. A cell is born at `revision` `0`.
  */
 export interface CellCreateQueryInput {
 	data: Json;
@@ -149,8 +140,6 @@ export interface CellCreateQueryInput {
 	path?: string | null;
 	parent_id?: Uuid | null;
 	root_id?: Uuid | null;
-	review_state?: string | null;
-	policy?: CellPolicy | null;
 	created_by?: Uuid | null;
 }
 
@@ -194,8 +183,8 @@ export const query_cell_create = async (
 	const refs = derive_cell_refs(input.data);
 	const row = await deps.db.query_one<CellRow>(
 		`INSERT INTO cell
-		   (data, kind, visibility, path, refs, parent_id, root_id, review_state, policy, created_by)
-		 VALUES ($1::jsonb, $2, COALESCE($3::cell_visibility, 'private'::cell_visibility), $4, $5::text[], $6, $7, $8, $9::jsonb, $10)
+		   (data, kind, visibility, path, refs, parent_id, root_id, created_by)
+		 VALUES ($1::jsonb, $2, COALESCE($3::cell_visibility, 'private'::cell_visibility), $4, $5::text[], $6, $7, $8)
 		 RETURNING ${cell_row_projection('cell')}`,
 		[
 			JSON.stringify(input.data),
@@ -205,8 +194,6 @@ export const query_cell_create = async (
 			refs,
 			input.parent_id ?? null,
 			input.root_id ?? null,
-			input.review_state ?? null,
-			input.policy == null ? null : JSON.stringify(input.policy),
 			input.created_by ?? null
 		]
 	);
@@ -257,23 +244,8 @@ const CELL_FOR_VIEWER_TAIL = `
 /** `query_cell_for_viewer`'s statement: the row and the caller's level. */
 const CELL_FOR_VIEWER_SQL = CELL_FOR_VIEWER_HEAD + CELL_FOR_VIEWER_TAIL;
 
-/**
- * `query_cell_for_viewer_with_review`'s statement: `CELL_FOR_VIEWER_SQL` adding
- * the reviewer and steward answers, the moderator roles at `$6`.
- */
-const CELL_FOR_VIEWER_WITH_REVIEW_SQL = `${CELL_FOR_VIEWER_HEAD},
-		   ${root_reviewer_sql('c', FOR_VIEWER_PARAMS, '$6')} AS reviewer,
-		   ${cell_steward_sql('c', FOR_VIEWER_PARAMS, '$6')} AS steward${CELL_FOR_VIEWER_TAIL}`;
-
 /** The row `CELL_FOR_VIEWER_SQL` answers. */
 type CellForViewerRow = CellRow & { access: CellAccess };
-
-/** The row `CELL_FOR_VIEWER_WITH_REVIEW_SQL` answers. */
-type CellForViewerWithReviewRow = CellForViewerRow & {
-	reviewer: RootReviewer | null;
-	// the steward arm is NULL where a marker it compares is NULL (an unreviewed cell)
-	steward: boolean | null;
-};
 
 /** The one read's bind values for `auth` and the cell `id`, `$1` through `$5`. */
 const cell_for_viewer_params = (
@@ -287,7 +259,7 @@ const cell_for_viewer_params = (
 /**
  * Fetch a live cell by id with the caller's `CellAccess` on it
  * (`cell_access_sql`), in one statement — the one read every cell gate
- * decides on. `query_cell_for_viewer_with_review` adds the review answers.
+ * decides on.
  *
  * `null` for a missing or soft-deleted id; a cell the caller can't view
  * answers its row at `'none'`, and the caller masks it as the miss, so each
@@ -320,56 +292,13 @@ export const query_cell_for_viewer = async (
 };
 
 /**
- * `query_cell_for_viewer` with the caller's review standing on the cell, in
- * the same one statement:
- *
- * - `reviewer` — how the caller reviews the contributions under the cell,
- *   computed as if any cell were a root (`root_reviewer_sql`), `null` when it
- *   doesn't: meaningful only for a root, since a contribution's owner reads
- *   `'manager'` on it.
- * - `steward` — whether the steward arm admits the caller
- *   (`cell_steward_sql`): a reviewer of the cell's live governing root reading
- *   a pending or rejected contribution. Never part of `access`, since a
- *   steward may lack view; only the surfaces `cell_steward_sql` names
- *   consult it.
- *
- * @param deps - query deps
- * @param auth - the caller's request context, or `null` for an unauthenticated one
- * @param id - cell id
- * @param moderator_roles - the registry's `RoleRegistry.moderator_roles`
- * @returns the row and the caller's standing on it, or `null` when no live cell has the id
- */
-export const query_cell_for_viewer_with_review = async (
-	deps: QueryDeps,
-	auth: RequestContext | null,
-	id: Uuid,
-	moderator_roles: ReadonlyArray<string>
-): Promise<{
-	cell: CellRow;
-	access: CellAccess;
-	reviewer: RootReviewer | null;
-	steward: boolean;
-} | null> => {
-	const params = [...cell_for_viewer_params(auth, id), moderator_roles];
-	const row = await deps.db.query_one<CellForViewerWithReviewRow>(
-		CELL_FOR_VIEWER_WITH_REVIEW_SQL,
-		params
-	);
-	if (!row) return null;
-	const { access, reviewer, steward, ...cell } = row;
-	return { cell, access, reviewer, steward: steward === true };
-};
-
-/**
  * The subset of `ids` the caller may view, in one query through the view
  * rule's one SQL form (`can_view_cell_sql`), reading no payload: what a
  * relation read filters its far ends by, so an editor of a public parent
  * can't enumerate private children by id, nor a public cell leak the
  * existence of private linked cells.
  *
- * Soft-deleted cells and ids with no cell are absent (not viewable). The
- * steward arm doesn't apply: a bundle's far end is no review queue
- * (`cell_steward_sql`).
+ * Soft-deleted cells and ids with no cell are absent (not viewable).
  *
  * @param deps - query deps
  * @param auth - the caller's request context, or `null` for an unauthenticated one
@@ -701,31 +630,18 @@ export const query_cell_list_by_kind = async (
  * dimension — keep it simple) plus an optional viewer-aware visibility
  * predicate.
  *
- * The visibility predicate is the view rule or the steward arm:
+ * The visibility predicate is the view rule (`can_view_cell_sql`):
  *
  * ```
  * (is_admin
  *  OR (actor_id IS NOT NULL AND created_by = actor_id)
- *  OR (<review_state admits an audience> AND (
- *       cell.visibility = 'public'
- *       OR (actor_id IS NOT NULL AND <grant admits caller>)))
- *  OR (<review_state admits an editor> AND actor_id IS NOT NULL
- *      AND <editor grant admits caller>)
- *  OR (actor_id IS NOT NULL AND <pending or rejected contribution>
- *      AND <viewer owns or moderates its live governing root>))
+ *  OR cell.visibility = 'public'
+ *  OR (actor_id IS NOT NULL AND <grant admits caller>))
  * ```
  *
  * where `is_admin` and `actor_id` are the viewer's bind values
  * (`cell_viewer_params`): an `unrestricted` viewer binds `is_admin`, an
  * `anonymous` one no actor.
- *
- * The review rules are `cell_review_admits_audience_sql`,
- * `cell_review_admits_editor_sql` and `cell_review_is_stewardable_sql`
- * (`db/cell_review.ts`). The last arm
- * is the steward arm (`cell_steward_sql`, `db/cell_access_sql.ts`) — a root owner or a moderator
- * of the root (one of `moderator_roles` among the viewer's role grants,
- * scoped to the root; a global grant never matches) reads the review queue
- * under it; a global admin is already admitted.
  *
  * The grants branch is a SQL `EXISTS`
  * over `cell_grant`, parameterized by the caller's `actor_id` and the
@@ -739,12 +655,9 @@ export const query_cell_list_by_kind = async (
  *
  * `shared_with_caller_only: true` (`shared_with: 'me'` at the wire layer)
  * swaps the visibility predicate for `cell_shared_with_caller_sql`: cells
- * another actor owns that a grant admits the caller to, a grant admitting as
- * in `can_view_cell_sql` — any level while the cell's review_state admits an
- * audience, an `editor` grant on a pending contribution too. It does NOT
- * bypass for admin: an admin asking "what's shared with me" wants their own
- * grant footprint, not every cell. The steward arm doesn't apply either: a
- * grant footprint is not a review queue. Both shapes scan `cell`.
+ * another actor owns that a grant of any level admits the caller to. It does
+ * NOT bypass for admin: an admin asking "what's shared with me" wants their
+ * own grant footprint, not every cell. Both shapes scan `cell`.
  *
  * Soft-deleted rows are excluded by default; opt-in via `include_deleted`.
  *
@@ -768,12 +681,12 @@ export const query_cell_list = async (
 	// supplied wildcards (`%`, `_`, `\`) match literally — Postgres 11+ has
 	// the function and pglite/PG 16 supports it.
 	//
-	// Two SQL shapes share the same 16-param positional layout, the viewer at
+	// Two SQL shapes share the same 14-param positional layout, the viewer at
 	// `$6`–`$9` (`cell_viewer_params`, whose role-grant arrays are unzipped
 	// from pairs, so `unnest` never null-pads one into an any-scope grant):
 	//
 	// - `shared_with_caller_only: false` — the visibility predicate
-	//   (admin / public / owner / grant-admits) and the steward arm.
+	//   (admin / public / owner / grant-admits).
 	// - `shared_with_caller_only: true` — the caller's grant footprint
 	//   (`cell_shared_with_caller_sql`).
 	const sql = shared_with_caller_only
@@ -792,9 +705,7 @@ export const query_cell_list = async (
 		// an empty list names no cell (matches nothing), as on the Rust spine
 		params.ids ?? null,
 		params.visibility ?? null,
-		params.root_id ?? null,
-		params.review_state ?? null,
-		params.moderator_roles
+		params.root_id ?? null
 	]);
 };
 
@@ -806,9 +717,8 @@ export const query_cell_list = async (
 const CALLER_ROLE_GRANTS_CTE = `WITH ${caller_role_grants_cte('$8', '$9')}`;
 
 /**
- * General `cell_list` SQL: cell-driven scan, full visibility predicate — the
- * view rule (`can_view_cell_sql`), then the steward arm (`cell_steward_sql`,
- * with the `$16` moderator roles; a global admin is already in through `$6`).
+ * General `cell_list` SQL: cell-driven scan, the view rule
+ * (`can_view_cell_sql`) as the visibility predicate.
  */
 const build_general_sql = (order_column: string, order_direction: string): string =>
 	`${CALLER_ROLE_GRANTS_CTE}
@@ -821,11 +731,7 @@ const build_general_sql = (order_column: string, order_direction: string): strin
 	   AND ($5::text IS NULL OR starts_with(c.path, $5))
 	   AND ($12::uuid[] IS NULL OR c.id = ANY($12))
 	   AND ($14::uuid IS NULL OR c.root_id = $14)
-	   AND ($15::text IS NULL OR c.review_state = $15::text)
-	   AND (
-	     ${can_view_cell_sql('c', { is_admin: '$6', actor_id: '$7' })}
-	     OR ${cell_steward_sql('c', { is_admin: '$6', actor_id: '$7' }, '$16')}
-	   )
+	   AND ${can_view_cell_sql('c', { is_admin: '$6', actor_id: '$7' })}
 	 ORDER BY c.${order_column} ${order_direction} NULLS LAST, c.id ${order_direction}
 	 LIMIT $10 OFFSET $11`;
 
@@ -849,16 +755,12 @@ const build_shared_with_sql = (order_column: string, order_direction: string): s
 	   AND ($5::text IS NULL OR starts_with(c.path, $5))
 	   AND ($12::uuid[] IS NULL OR c.id = ANY($12))
 	   AND ($14::uuid IS NULL OR c.root_id = $14)
-	   AND ($15::text IS NULL OR c.review_state = $15::text)
 	   AND ${cell_shared_with_caller_sql('c', '$7')}
 	   -- $6 (viewer.is_admin) intentionally not consulted: an admin
 	   -- asking "what's shared with me" wants their grant footprint, not
 	   -- every cell. Cast-only reference keeps the param's type known to
-	   -- the planner so the shared 16-param positional layout stays valid.
-	   -- $16 (moderator_roles) likewise: the steward arm doesn't apply to a
-	   -- grant footprint.
+	   -- the planner so the shared 14-param positional layout stays valid.
 	   AND $6::bool IS NOT NULL
-	   AND $16::text[] IS NOT NULL
 	 ORDER BY c.${order_column} ${order_direction} NULLS LAST, c.id ${order_direction}
 	 LIMIT $10 OFFSET $11`;
 
@@ -886,16 +788,6 @@ export interface CellListParams {
 	/** Scope to a directory subtree by governing root (`cell.root_id = ?`, uses `idx_cell_root`). */
 	root_id?: Uuid;
 	/**
-	 * Filter by review lifecycle marker (`'pending'` drives the review queue via
-	 * `idx_cell_review_pending`).
-	 *
-	 * The visibility predicate still applies, so `{root_id, review_state:
-	 * 'pending'}` is the queue for the callers who review it — a global admin,
-	 * and the governing root's owner and moderators through the steward arm —
-	 * while each author sees only their own entries.
-	 */
-	review_state?: string;
-	/**
 	 * Batch-fetch by id. The visibility predicate still runs, so callers
 	 * passing ids they can't view simply get fewer rows back. Order of
 	 * the returned rows follows `order_by` / `order_direction`, not the
@@ -906,19 +798,12 @@ export interface CellListParams {
 	ids?: Array<Uuid>;
 	/**
 	 * The caller the visibility predicate binds — one value for the owner,
-	 * admin, grant and steward arms, so visibility and grant admission can't
+	 * admin and grant arms, so visibility and grant admission can't
 	 * be read for two different callers. `cell_viewer_from_auth` builds it
 	 * from a request context; `CELL_VIEWER_ANONYMOUS` admits public rows
 	 * alone, `CELL_VIEWER_UNRESTRICTED` every row.
 	 */
 	viewer: CellViewer;
-	/**
-	 * The registry's `RoleRegistry.moderator_roles` — the steward arm admits a
-	 * caller holding one of them scoped to the governing root (`root_reviewer_sql`'s
-	 * moderator arm), read from the viewer's role grants. Empty admits no
-	 * moderator.
-	 */
-	moderator_roles: ReadonlyArray<string>;
 	/**
 	 * When `true`, narrow to cells admitting the caller via a
 	 * `cell_grant` row AND that the caller does not own. Authenticated

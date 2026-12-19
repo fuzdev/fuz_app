@@ -3,7 +3,7 @@
  * `cell_create` and on the `cell_list` filter, and the verdicts and issues of
  * the spots with a form of their own: the grant principal's `tagged_union`, the item
  * position's pipe, and `cell_list`'s omitted input; the grant principal's
- * `RoleName` and `cell_list`'s closed review-state filter; and that every cell
+ * `RoleName`; and that every cell
  * input is strict and `cell_list`'s paging bounds hold.
  *
  * @module
@@ -57,22 +57,6 @@ describe('cell kind length cap', () => {
 		assert.ok(!is(CellListInput, { kind: 'a'.repeat(CELL_KIND_LENGTH_MAX + 1) }));
 		// the empty filter is admitted: it matches nothing
 		assert.ok(is(CellListInput, { kind: '' }));
-	});
-});
-
-describe('CellListInput review_state filter', () => {
-	test('takes a CellReviewState marker and refuses any other value', () => {
-		for (const review_state of ['pending', 'admitted', 'rejected']) {
-			assert.ok(is(CellListInput, { review_state }), review_state);
-		}
-		for (const review_state of ['', 'bogus', 'Pending', 'approved', null, 1]) {
-			const result = parse(CellListInput, { review_state });
-			assert.ok(!result.ok, String(review_state));
-			assert.deepStrictEqual(
-				result.issues.map((i) => i.path),
-				[['review_state']]
-			);
-		}
 	});
 });
 

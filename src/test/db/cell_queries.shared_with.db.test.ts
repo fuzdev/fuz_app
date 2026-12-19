@@ -55,7 +55,6 @@ describe_db('shared_with: me', (get_db) => {
 		const listed = (
 			await query_cell_list(deps, {
 				viewer: cell_viewer_from_auth(auth),
-				moderator_roles: [],
 				limit: 100,
 				shared_with_caller_only: true
 			})

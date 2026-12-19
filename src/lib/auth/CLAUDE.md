@@ -44,7 +44,7 @@ output.
 
 - `auth/account_schema.ts` — `Account` (the row less `password_hash`), `AccountRow` (`{id, username}`, the context account), `AccountWithPasswordHash` (the login lookup's row), `SessionAccount`, `Actor`, `RoleGrant`, `AuthSession`, `ApiToken` and their client-safe `*Json` shapes; `SessionId` (the blake3 session hash, branded); the grant predicates `is_role_grant_active` and `has_global_role` (the client-side bare-list form of `has_scoped_role(_, role, null)`).
 - `auth/name_schema.ts` — the one name grammar the auth vocabularies share (runs of lowercase letters joined by single underscores, capped at `NAME_LENGTH_MAX`) and `create_name_schema(label)`, so each domain keeps its own label in messages. Twin of the Rust `fuz_auth::is_valid_name`.
-- `auth/role_schema.ts` — `RoleName`, `RoleSpec` (with `revoked_with`, the role an admin's revoke of a global grant cascades from, and `scope_authority`, the authority a scoped grant confers over its cell scope — `'moderator'`; such a role is scoped-only, at cell-backed kinds, never self-service), the builtins (`ROLE_KEEPER`, `ROLE_ADMIN`, `is_builtin_role`), `create_role_registry`, and the lookups (`role_has_grant_path`, `list_roles_with_grant_path`, `list_roles_revoked_with`).
+- `auth/role_schema.ts` — `RoleName`, `RoleSpec` (with `revoked_with`, the role an admin's revoke of a global grant cascades from), the builtins (`ROLE_KEEPER`, `ROLE_ADMIN`, `is_builtin_role`), `create_role_registry`, and the lookups (`role_has_grant_path`, `list_roles_with_grant_path`, `list_roles_revoked_with`).
 - `auth/scope_kind_schema.ts`, `auth/credential_type_schema.ts`, `auth/grant_path_schema.ts` — the other open name registries (§Open-registry composition) and their builtins. A `scope_kind` is copied into the row and its audit metadata; the grammar keeps out the partial unique indexes' `'GLOBAL'` token. Each scope kind carries a required `exists` resolver, which the grant verbs run (`auth/grant_scope.ts`).
 - `auth/token_lifetime.ts` — `TokenLifetimeInput` (`eternal` or `ttl`), required on `account_token_create`: no default, so `expires_at IS NULL` always means deliberately eternal.
 - `auth/token_scope.ts` — per-credential authority narrowing on `api_token.scope`: `TokenScope` / `TokenScopeInput`, `parse_stored_token_scope` (fail-closed, byte-capped at mint and read as on the Rust spine), and the `<section>:<id>` capability vocabulary (`rpc:<method>`, `surface:<name>`). Not an open registry — ../../../docs/security.md §Token scoping says why.
@@ -193,7 +193,7 @@ The cell content primitive's wire schemas, RPC handlers, and authz live
 here; the schema and queries live in `db/` (`db/CLAUDE.md` §Cell layer). The
 handler semantics are `auth/cell_actions.ts`'s module TSDoc; the model for
 consumers is ../../../docs/usage.md §Cell data layer, and the security
-properties (review gates reads) are
+properties are
 ../../../docs/security.md §Authorization.
 
 Rules a caller would miss:
@@ -203,7 +203,7 @@ Rules a caller would miss:
   throws and never rewrites.
 - **`kind` is not in `data`** — it is the top-level, write-once `cell.kind`
   column; a stray `kind` in `data` is refused (`ERROR_CELL_KIND_IN_DATA`).
-  `parent_id` / `root_id` / `review_state` / `revision` are likewise
+  `parent_id` / `root_id` / `revision` are likewise
   top-level and never on the update patch.
 - **Consumer callbacks only read.** `authorize_create`,
   `authorize_grant_create`, `authorize_grant_revoke` (and the offer
@@ -226,18 +226,13 @@ Rules a caller would miss:
   locks the cell's row and reads the caller's level again
   (`lock_editable_cell`), then moves `revision` by one. Lock order: the cell
   row, then relation rows.
-- **Reads keep the steward arm.** `review_state` is written by no verb, but
-  the read rules still consult it: a reviewer of the governing root
-  (`root_reviewer_sql` — its manager, or a moderator holding an active grant
-  of a `scope_authority` role scoped to it) reads a pending or rejected
-  contribution where `cell_steward_sql` says.
 
 Modules:
 
 - `auth/cell_data_schema.ts` — `CellData`, the base a per-kind schema spreads.
-- `auth/cell_action_specs.ts` — `CellJson`, `CellPolicy`, the generic verb specs (`cell_create / get / update / delete / list / clone`), and `all_cell_action_specs`, which spreads the grant, field, item and audit registries in so codegen sees one cell namespace.
+- `auth/cell_action_specs.ts` — `CellJson`, the generic verb specs (`cell_create / get / update / delete / list / clone`), and `all_cell_action_specs`, which spreads the grant, field, item and audit registries in so codegen sees one cell namespace.
 - `auth/cell_grant_action_specs.ts` / `cell_field_action_specs.ts` / `cell_item_action_specs.ts` / `cell_audit_action_specs.ts` — the relation, ACL and audit-timeline specs.
-- The cell rules are SQL (`db/cell_access_sql.ts`; `cell_viewer_from_auth` there is the `CellViewer` a request binds). Every per-cell gate reads the cell and the caller's level in one statement on the request context, `query_cell_for_viewer` (`query_cell_for_viewer_with_review` where the reviewer or steward arm counts); there is no in-memory form of the rules. Manage (global admin or the `created_by` actor) is not a grant level and not delegable; "admin" is always the **global** grant.
+- The cell rules are SQL (`db/cell_access_sql.ts`; `cell_viewer_from_auth` there is the `CellViewer` a request binds). Every per-cell gate reads the cell and the caller's level in one statement on the request context, `query_cell_for_viewer`; there is no in-memory form of the rules. Manage (global admin or the `created_by` actor) is not a grant level and not delegable; "admin" is always the **global** grant.
 - `auth/cell_create_authorize.ts` — `CellCreateAuthorize` (the `authorize_create` seam, asked on every create and each cell a clone writes), its input and verdict.
 - `auth/cell_relation_list_limit.ts` and `query_cell_visible_ids` (`db/cell_queries.ts`) — strict relation-read visibility: every relation read drops edges whose far endpoint the caller can't view.
 - `auth/cell_actions.ts` — `create_cell_actions(deps, {roles})`, the CRUD and clone handlers; `cell_delete` of a cell-backed scope tears it down.
@@ -515,8 +510,8 @@ its module TSDoc, the threat model ../../../docs/security.md §Authorization
   them; the self-service mount takes the same `authorize` / `reauthorize`.
 - **Scope rules the spine holds, whatever `authorize` decides**
   (`auth/grant_scope.ts`): a scoped grant or offer names a kind its role lists
-  in `RoleSpec.applicable_scope_kinds` (a role listing none is global-only;
-  a role with a `scope_authority` is never global) — refused 400
+  in `RoleSpec.applicable_scope_kinds` (a role listing none is global-only)
+  — refused 400
   `role_grant_scope_kind_not_applicable` before the callback — and a scope
   its kind's `ScopeKindMeta.exists` admits, checked after `authorize` under
   the scope lock (404 `role_grant_scope_not_found`), so a refused caller

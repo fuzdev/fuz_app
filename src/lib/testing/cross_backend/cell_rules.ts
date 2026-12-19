@@ -81,10 +81,8 @@ export interface CellRulesCrossTestOptions extends RpcPathCapabilityGatedCrossSu
  *   editor's revoke of its own answers `still_admitted: false` and it reads
  *   the cell no more, while on a public cell a self-revoke answers `true`.
  * - **a root's owner doesn't read another's contribution under it** — a
- *   private contribution under a public root, by another account, is born
- *   unreviewed (`review_state` null, where the steward arm's SQL is NULL
- *   rather than false) and answers the root's owner 404 `cell_not_found`
- *   until a grant admits it.
+ *   private contribution under a public root, by another account, answers the
+ *   root's owner 404 `cell_not_found` until a grant admits it.
  *
  * The owner-guard case seeds `CELL_ROLE_HOLDER_USERNAME` holding `role`, as
  * `describe_cell_grant_role_cross_tests` does; `describe_spine_cross_suites`
@@ -441,8 +439,8 @@ export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptio
 			"a root's owner reads another's private contribution under it as a missing cell",
 			async () => {
 				const fixture = await setup_test();
-				const owner = await fixture.create_account({ username: 'rules_unreviewed_owner' });
-				const author = await fixture.create_account({ username: 'rules_unreviewed_author' });
+				const owner = await fixture.create_account({ username: 'rules_root_owner' });
+				const author = await fixture.create_account({ username: 'rules_root_author' });
 				const owner_h = owner.create_session_headers();
 				const author_h = author.create_session_headers();
 
@@ -453,7 +451,6 @@ export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptio
 				});
 				assert.strictEqual(contribution.root_id, root.id, 'the contribution is under the root');
 				assert.strictEqual(contribution.visibility, 'private', 'the contribution is private');
-				assert.strictEqual(contribution.review_state, null, 'born unreviewed');
 
 				// the root's owner manages the root, but nothing admits it to the
 				// contribution

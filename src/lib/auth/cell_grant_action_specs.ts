@@ -53,13 +53,6 @@ export const ERROR_CELL_GRANT_PRINCIPAL_IS_OWNER = 'cell_grant_principal_is_owne
 export const ERROR_CELL_GRANT_UNKNOWN_ROLE = 'cell_grant_unknown_role' as const;
 
 /**
- * Error reason — `cell_grant_create` on a cell whose `review_state` doesn't
- * admit an audience (pending or rejected). A grant would
- * extend an audience the cell doesn't have yet.
- */
-export const ERROR_CELL_GRANT_UNADMITTED = 'cell_grant_unadmitted' as const;
-
-/**
  * Error reason — the mounted `CellGrantCreateAuthorize` refused a manager's
  * `cell_grant_create`. A **403** `forbidden`, answered only to a caller who
  * manages the cell (everyone else gets the 404 mask before the hook runs).

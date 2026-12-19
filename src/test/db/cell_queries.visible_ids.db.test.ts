@@ -4,7 +4,7 @@
  * and admits exactly what the one read (`query_cell_for_viewer`) admits to
  * view, held to expectations written out from `docs/security.md`
  * § Authorization: the owner reads every cell; anyone else a public one, and a
- * viewer grant's holder a granted one, while its review admits an audience.
+ * viewer grant's holder a granted one.
  *
  * @module
  */
@@ -27,8 +27,6 @@ import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { describe_db } from '../cell_db_fixture.ts';
 
-/** Every marker the column admits (`cell_review_state_known`). */
-const REVIEW_STATES: Array<string | null> = [null, 'admitted', 'pending', 'rejected'];
 const VISIBILITIES: Array<CellVisibility> = ['public', 'private'];
 
 const seed_actor = async (deps: QueryDeps, username: string): Promise<Uuid> =>
@@ -47,7 +45,6 @@ describe_db('query_cell_visible_ids', (get_db) => {
 			data: {},
 			kind: 'post',
 			visibility: 'private',
-			review_state: 'pending',
 			created_by: owner
 		});
 		const dead = await query_cell_create(deps, {
@@ -70,28 +67,24 @@ describe_db('query_cell_visible_ids', (get_db) => {
 		const owner = await seed_actor(deps, 'far_view_owner');
 		const holder = await seed_actor(deps, 'far_view_holder');
 		const stranger = await seed_actor(deps, 'far_view_stranger');
-		const cells: Array<{ id: Uuid; public: boolean; granted: boolean; audience: boolean }> = [];
-		for (const review_state of REVIEW_STATES) {
-			for (const visibility of VISIBILITIES) {
-				for (const granted of [false, true]) {
-					const { id } = await query_cell_create(deps, {
-						data: {},
-						kind: 'post',
-						visibility,
-						review_state,
-						created_by: owner
+		const cells: Array<{ id: Uuid; public: boolean; granted: boolean }> = [];
+		for (const visibility of VISIBILITIES) {
+			for (const granted of [false, true]) {
+				const { id } = await query_cell_create(deps, {
+					data: {},
+					kind: 'post',
+					visibility,
+					created_by: owner
+				});
+				if (granted) {
+					await query_cell_grant_create(deps, {
+						cell_id: id,
+						level: 'viewer',
+						principal: { kind: 'actor', actor_id: holder },
+						granted_by: owner
 					});
-					if (granted) {
-						await query_cell_grant_create(deps, {
-							cell_id: id,
-							level: 'viewer',
-							principal: { kind: 'actor', actor_id: holder },
-							granted_by: owner
-						});
-					}
-					const audience = review_state === null || review_state === 'admitted';
-					cells.push({ id, public: visibility === 'public', granted, audience });
 				}
+				cells.push({ id, public: visibility === 'public', granted });
 			}
 		}
 		const ids = cells.map((c) => c.id);
@@ -104,8 +97,7 @@ describe_db('query_cell_visible_ids', (get_db) => {
 		for (const [label, auth] of callers) {
 			const visible = await query_cell_visible_ids(deps, auth, ids);
 			for (const c of cells) {
-				const stated =
-					label === 'owner' || (c.audience && (c.public || (label === 'holder' && c.granted)));
+				const stated = label === 'owner' || c.public || (label === 'holder' && c.granted);
 				assert.strictEqual(visible.has(c.id), stated, `${label} ${c.id}: stated`);
 				const read = await query_cell_for_viewer(deps, auth, c.id);
 				assert.strictEqual(visible.has(c.id), read!.access !== 'none', `${label} ${c.id}: read`);

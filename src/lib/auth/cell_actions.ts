@@ -106,12 +106,11 @@ import {
 	type CellCloneInput,
 	type CellCloneOutput,
 	type CellJson,
-	type CellReviewState,
 	type CellPath
 } from './cell_action_specs.ts';
 import {
 	query_cell_create,
-	query_cell_for_viewer_with_review,
+	query_cell_for_viewer,
 	query_cell_visible_ids,
 	query_cell_get,
 	query_cell_get_by_path,
@@ -201,9 +200,7 @@ export const to_cell_json = (row: CellRow): CellJson => ({
 	refs: row.refs,
 	parent_id: row.parent_id,
 	root_id: row.root_id,
-	review_state: row.review_state as CellReviewState | null,
 	revision: row.revision,
-	policy: row.policy,
 	created_by: row.created_by,
 	updated_by: row.updated_by,
 	created_at: row.created_at,
@@ -225,26 +222,12 @@ const cell_mutation_metadata = (row: CellRow): CellAuditMetadata => ({
 });
 
 /**
- * Whether a caller reads a cell it was read for
- * (`query_cell_for_viewer_with_review`): its view, or, where it has none, the
- * steward arm — a reviewer of the governing root reading a pending or
- * rejected contribution.
- *
- * The read a reviewer reads through: `cell_get`. It is **not** for
- * `cell_clone`'s source, a contribution's parent, the relation endpoint gates, or the grant paths — those keep the view rule alone
- * (`cell_steward_sql` says why), so a later sweep must not route them here.
- */
-const cell_read_admits = (read: { access: CellAccess; steward: boolean }): boolean =>
-	read.access !== 'none' || read.steward;
-
-/**
  * Options for `create_cell_actions`.
  *
  * `roles` is the mounting's role registry — the one its auth surface is built
  * over. `cell_delete` reads its scope kinds (`cell_kind_is_scope`): deleting a
  * cell of a kind a registered scope kind's scopes are
- * (`create_cell_scope_kind`) tears that scope down. `cell_get` and
- * `cell_list` read its `moderator_roles` (`root_reviewer_sql`). Twin of the Rust
+ * (`create_cell_scope_kind`) tears that scope down. Twin of the Rust
  * `CellSpecSetOptions.roles`.
  */
 export interface CellActionsOptions {
@@ -255,8 +238,7 @@ export interface CellActionsOptions {
  * Create the generic cell RPC actions.
  *
  * @param deps - `CellActionDeps`
- * @param options - the role registry: `cell_delete`'s scope kinds, the
- *   reads' moderator roles
+ * @param options - the role registry: `cell_delete`'s scope kinds
  * @returns the cell CRUD and clone actions
  */
 export const create_cell_actions = (
@@ -377,17 +359,11 @@ export const create_cell_actions = (
 		// a path resolves to its live cell's id, then reads as an id does
 		const id =
 			input.id !== undefined ? input.id : (await query_cell_get_by_path(ctx, input.path!))?.id;
-		// One read: the cell, the caller's level on it, and the steward arm. A
-		// miss and a cell the caller neither views nor stewards answer the same
-		// 404, so a private cell's existence doesn't leak; a reviewer of the
-		// governing root reads a pending or rejected contribution here, and
-		// `can_edit` / `can_grant` follow the level alone, so a steward reads
-		// `false` / `false`.
-		const read =
-			id === undefined
-				? null
-				: await query_cell_for_viewer_with_review(ctx, auth, id, roles.moderator_roles);
-		if (!read || !cell_read_admits(read)) throw cell_not_found_error();
+		// One read: the cell and the caller's level on it. A miss and a cell
+		// the caller can't view answer the same 404, so a private cell's
+		// existence doesn't leak.
+		const read = id === undefined ? null : await query_cell_for_viewer(ctx, auth, id);
+		if (!read || read.access === 'none') throw cell_not_found_error();
 		const row = read.cell;
 		// The two bundle fetches share only `row.id`. Each fetches one over the
 		// cap so we can detect truncation without a separate count query.
@@ -781,9 +757,7 @@ export const create_cell_actions = (
 			created_by: input.created_by,
 			path_prefix: input.path_prefix,
 			root_id: input.root_id,
-			review_state: input.review_state,
 			viewer,
-			moderator_roles: roles.moderator_roles,
 			shared_with_caller_only: input.shared_with === 'me',
 			order_by: input.order_by,
 			order_direction: input.order_direction,

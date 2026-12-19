@@ -13,24 +13,21 @@
  * Forms:
  *
  * - `sql` — the SQL forms and what binds them: `db/cell_access_sql.ts` (the
- *   view predicate, the level, the reviewer of a root, the steward arm, the
- *   `shared_with: 'me'` rule, and `cell_viewer_from_auth`, the binding),
- *   the list and one-read SQL in `db/cell_queries.ts` (`query_cell_for_viewer` and
- *   `query_cell_for_viewer_with_review`),
- *   `query_cell_grants_for_caller_in_cells`, and the SQL review rules.
+ *   view predicate, the level, the `shared_with: 'me'` rule, and
+ *   `cell_viewer_from_auth`, the binding), the list and one-read SQL in
+ *   `db/cell_queries.ts` (`query_cell_for_viewer`), and
+ *   `query_cell_grants_for_caller_in_cells`.
  * - `wire` — the handler code that turns a decision into a response field or
  *   picks the rule a verb asks: the `can_edit` / `can_grant` projection in
- *   `auth/cell_actions.ts`, which verbs read through the steward arm, the
- *   bundle's far-end filter (`query_cell_visible_ids`), the grant revoke's
- *   self check and `still_admitted`, the visibility write's manage check, and
- *   the one review rule
- *   still run in memory, the audience allowlist `cell_grant_create` refuses a
- *   grant by. No other form states
- *   these, so they never take part in a shared fault.
+ *   `auth/cell_actions.ts`, the bundle's far-end filter
+ *   (`query_cell_visible_ids`), the grant revoke's self check and
+ *   `still_admitted`, and the visibility write's manage check. No other form
+ *   states these, so they never take part in a shared fault.
  * - `shared` — one mistake planted in every SQL text that states the rule at
  *   once (the Rust twins are never planted), the mistake a comparison of one
  *   text with another can't see. `shares` names the single faults it plants
- *   together, at least two.
+ *   together, at least two. Every rule is stated in one SQL text at present,
+ *   so the list is empty.
  *
  * `direction` is what the fault does to an answer: grants `too_much`, grants
  * `too_little`, or `either` (inverted, so some answers go each way). An
@@ -44,8 +41,7 @@
  * that starts in a comment plants nothing, so `cell_faults.test.ts` refuses
  * one there, and one stopping short of its line's end.
  *
- * The SQL actor-guard faults (`sql_viewer_grant_actor_guard_dropped`,
- * `sql_editor_arm_actor_guard_dropped`, `sql_steward_actor_guard_dropped`,
+ * The SQL actor-guard faults (`sql_grant_arm_actor_guard_dropped`,
  * `sql_shared_with_actor_guard_dropped`) are equivalent by construction:
  * role grants need an acting actor, so `CellViewer` (and `RequestContext`)
  * admit no actor-less caller holding roles, and with no actor bound the
@@ -92,7 +88,6 @@ export interface CellFault {
 	readonly killed_by?: ReadonlyArray<string>;
 }
 
-const RV = 'db/cell_review.ts';
 const VS = 'db/cell_access_sql.ts';
 
 /**
@@ -101,10 +96,6 @@ const VS = 'db/cell_access_sql.ts';
  */
 const EQUIVALENT_ACTOR_GUARD =
 	'role grants need an acting actor: a `CellViewer` binds role grants only in its `actor` arm, so a viewer binding no actor holds none for the guarded arm to match';
-
-/** Why `sql_steward_actor_guard_dropped` changes no answer: with no actor, the reviewer answers only the admin flag the view arm already admits. */
-const EQUIVALENT_STEWARD_ACTOR_GUARD =
-	'with no actor bound, `root_reviewer_sql` guards its owner test, its admin flag is bound only by the unrestricted viewer, which the view arm admits already, and role grants need an acting actor, so its moderator test finds no grant in `caller_role_grants`; and `query_cell_for_viewer_with_review`, which answers the arm beside the level rather than ORed with the view arm, never binds the unrestricted viewer (it takes a request context)';
 
 /** Why `sql_shared_with_actor_guard_dropped` changes no answer: its grant arms carry the inner guard. */
 const EQUIVALENT_SHARED_WITH_ACTOR_GUARD =
@@ -160,8 +151,8 @@ const PAIRS_SQL = 'db/cell_access_sql.pairs.db.test.ts';
 const FOR_VIEWER = 'db/cell_queries.for_viewer.db.test.ts';
 /** The cell-rules parity suite's in-process legs, a named killer. */
 const RULES_PARITY = 'auth/cell_rules_parity.db.test.ts';
-/** The stated cases of a root's reviewer, a named killer. */
-const REVIEWER_SQL = 'db/cell_access_sql.reviewer.db.test.ts';
+/** The cell-relations parity suite's in-process leg, a named killer. */
+const RELATIONS_PARITY = 'auth/cell_relations_parity.db.test.ts';
 /** The stated role-scope cases in the SQL forms, a named killer. */
 const SCOPE_SQL = 'db/cell_access_sql.role_scope.db.test.ts';
 
@@ -318,62 +309,20 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		replace: `FALSE\n`
 	}),
 	single({
-		name: 'sql_public_outside_review_gate',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: `OR (\${cell_review_admits_audience_sql(c_alias)} AND (\n\t       \${c_alias}.visibility = 'public'\n\t       OR (\${actor_id}::uuid IS NOT NULL AND EXISTS (`,
-		replace: `OR \${c_alias}.visibility = 'public'\n\t     OR (\${cell_review_admits_audience_sql(c_alias)} AND (\n\t       FALSE\n\t       OR (\${actor_id}::uuid IS NOT NULL AND EXISTS (`
-	}),
-	single({
-		name: 'sql_viewer_grant_arm_dropped',
+		name: 'sql_grant_arm_dropped',
 		form: 'sql',
 		direction: 'too_little',
 		file: VS,
 		find: `WHERE g.cell_id = \${c_alias}.id AND \${cell_grant_admits_caller_sql('g', actor_id)}`,
-		replace: `WHERE FALSE`
+		replace: `WHERE FALSE AND \${cell_grant_admits_caller_sql('g', actor_id)}`
 	}),
 	single({
-		name: 'sql_editor_level_from_other_grant',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: `WHERE g.cell_id = \${c_alias}.id AND g.level = 'editor'\n`,
-		replace: `WHERE g.cell_id = \${c_alias}.id AND EXISTS (SELECT 1 FROM cell_grant g2 WHERE g2.cell_id = \${c_alias}.id AND g2.level = 'editor')\n`,
-		killed_by: [PAIRS_SQL]
-	}),
-	single({
-		name: 'sql_editor_arm_any_level',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: `WHERE g.cell_id = \${c_alias}.id AND g.level = 'editor'\n`,
-		replace: `WHERE g.cell_id = \${c_alias}.id\n`
-	}),
-	single({
-		name: 'sql_editor_arm_dropped',
-		form: 'sql',
-		direction: 'too_little',
-		file: VS,
-		find: `OR (\${cell_review_admits_editor_sql(c_alias)} AND \${actor_id}::uuid IS NOT NULL AND EXISTS (`,
-		replace: `OR (FALSE AND \${actor_id}::uuid IS NOT NULL AND EXISTS (`
-	}),
-	single({
-		name: 'sql_viewer_grant_actor_guard_dropped',
+		name: 'sql_grant_arm_actor_guard_dropped',
 		form: 'sql',
 		direction: 'too_much',
 		file: VS,
 		find: `OR (\${actor_id}::uuid IS NOT NULL AND EXISTS (`,
 		replace: `OR (TRUE AND EXISTS (`,
-		equivalent: EQUIVALENT_ACTOR_GUARD
-	}),
-	single({
-		name: 'sql_editor_arm_actor_guard_dropped',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: `AND \${actor_id}::uuid IS NOT NULL AND EXISTS (`,
-		replace: `AND TRUE AND EXISTS (`,
 		equivalent: EQUIVALENT_ACTOR_GUARD
 	}),
 	// --- sql: the level, `cell_access_sql`
@@ -418,14 +367,6 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		replace: `WHEN TRUE\n`
 	}),
 	single({
-		name: 'sql_access_edit_review_gate_dropped',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: `\t       AND \${cell_review_admits_editor_sql(c_alias)}\n\t       AND EXISTS (\n`,
-		replace: `\t       AND EXISTS (\n`
-	}),
-	single({
 		name: 'sql_access_edit_any_level',
 		form: 'sql',
 		direction: 'too_much',
@@ -462,8 +403,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'sql',
 		direction: 'too_little',
 		file: VS,
-		find: `\t     WHEN \${c_alias}.created_by IS NOT NULL\n\t       AND \${cell_review_admits_editor_sql(c_alias)}\n\t       AND EXISTS (\n\t         SELECT 1 FROM cell_grant e\n\t         WHERE e.cell_id = \${c_alias}.id AND e.level = 'editor'\n\t           AND \${cell_grant_admits_caller_sql('e', actor_id)}\n\t       ) THEN 'edit'\n\t     WHEN \${can_view_cell_sql(c_alias, params)} THEN 'view'\n`,
-		replace: `\t     WHEN \${can_view_cell_sql(c_alias, params)} THEN 'view'\n\t     WHEN \${c_alias}.created_by IS NOT NULL\n\t       AND \${cell_review_admits_editor_sql(c_alias)}\n\t       AND EXISTS (\n\t         SELECT 1 FROM cell_grant e\n\t         WHERE e.cell_id = \${c_alias}.id AND e.level = 'editor'\n\t           AND \${cell_grant_admits_caller_sql('e', actor_id)}\n\t       ) THEN 'edit'\n`
+		find: `\t     WHEN \${c_alias}.created_by IS NOT NULL\n\t       AND EXISTS (\n\t         SELECT 1 FROM cell_grant e\n\t         WHERE e.cell_id = \${c_alias}.id AND e.level = 'editor'\n\t           AND \${cell_grant_admits_caller_sql('e', actor_id)}\n\t       ) THEN 'edit'\n\t     WHEN \${can_view_cell_sql(c_alias, params)} THEN 'view'\n`,
+		replace: `\t     WHEN \${can_view_cell_sql(c_alias, params)} THEN 'view'\n\t     WHEN \${c_alias}.created_by IS NOT NULL\n\t       AND EXISTS (\n\t         SELECT 1 FROM cell_grant e\n\t         WHERE e.cell_id = \${c_alias}.id AND e.level = 'editor'\n\t           AND \${cell_grant_admits_caller_sql('e', actor_id)}\n\t       ) THEN 'edit'\n`
 	}),
 	single({
 		name: 'sql_access_admin_system_refused',
@@ -492,7 +433,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		replace:
 			"WHEN ${actor_id}::uuid IS NOT NULL AND ${c_alias}.created_by IS NOT NULL THEN 'manage'"
 	}),
-	// --- sql: the one read, `query_cell_for_viewer` and `query_cell_for_viewer_with_review`
+	// --- sql: the one read, `query_cell_for_viewer`
 	single({
 		name: 'sql_for_viewer_tombstone_dropped',
 		form: 'sql',
@@ -501,74 +442,6 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		find: '\t\t WHERE c.id = $1 AND c.deleted_at IS NULL`;',
 		replace: '\t\t WHERE c.id = $1`;',
 		killed_by: [FOR_VIEWER]
-	}),
-	single({
-		name: 'sql_for_viewer_level_only_reviews',
-		form: 'sql',
-		direction: 'too_much',
-		file: CQ,
-		find: '\tconst row = await deps.db.query_one<CellForViewerRow>(CELL_FOR_VIEWER_SQL, params);',
-		replace:
-			'\tconst row = await deps.db.query_one<CellForViewerRow>(CELL_FOR_VIEWER_WITH_REVIEW_SQL, [...params, []]);',
-		killed_by: [FOR_VIEWER]
-	}),
-	single({
-		name: 'sql_for_viewer_steward_null_admits',
-		form: 'sql',
-		direction: 'too_much',
-		file: CQ,
-		find: '\treturn { cell, access, reviewer, steward: steward === true };',
-		replace: '\treturn { cell, access, reviewer, steward: steward !== false };',
-		killed_by: [FOR_VIEWER, RULES_PARITY]
-	}),
-	// --- sql: the review rules
-	single({
-		name: 'sql_editor_admits_rejected',
-		form: 'sql',
-		direction: 'too_much',
-		file: RV,
-		find: `IN ('\${CELL_REVIEW_ADMITTED}', '\${CELL_REVIEW_PENDING}'))\`;`,
-		replace: `IN ('\${CELL_REVIEW_ADMITTED}', '\${CELL_REVIEW_PENDING}', '\${CELL_REVIEW_REJECTED}'))\`;`
-	}),
-	single({
-		name: 'sql_editor_drops_pending',
-		form: 'sql',
-		direction: 'too_little',
-		file: RV,
-		find: `IN ('\${CELL_REVIEW_ADMITTED}', '\${CELL_REVIEW_PENDING}'))\`;`,
-		replace: `IN ('\${CELL_REVIEW_ADMITTED}'))\`;`
-	}),
-	single({
-		name: 'sql_audience_admits_pending',
-		form: 'sql',
-		direction: 'too_much',
-		file: RV,
-		find: `\${alias}.review_state = '\${CELL_REVIEW_ADMITTED}')\`;`,
-		replace: `\${alias}.review_state IN ('\${CELL_REVIEW_ADMITTED}', '\${CELL_REVIEW_PENDING}'))\`;`
-	}),
-	single({
-		name: 'sql_audience_drops_admitted',
-		form: 'sql',
-		direction: 'too_little',
-		file: RV,
-		find: `\${alias}.review_state IS NULL OR \${alias}.review_state = '\${CELL_REVIEW_ADMITTED}')\`;`,
-		replace: `\${alias}.review_state IS NULL)\`;`
-	}),
-	single({
-		name: 'sql_steward_admits_admitted',
-		form: 'sql',
-		direction: 'too_much',
-		file: RV,
-		find: `\`\${alias}.review_state IN ('\${CELL_REVIEW_PENDING}', '\${CELL_REVIEW_REJECTED}')\`;`,
-		replace: `\`\${alias}.review_state IN ('\${CELL_REVIEW_PENDING}', '\${CELL_REVIEW_REJECTED}', '\${CELL_REVIEW_ADMITTED}')\`;`
-	}),
-	single({
-		name: 'sql_steward_drops_rejected',
-		form: 'sql',
-		direction: 'too_little',
-		file: RV,
-		find: `\`\${alias}.review_state IN ('\${CELL_REVIEW_PENDING}', '\${CELL_REVIEW_REJECTED}')\`;`,
-		replace: `\`\${alias}.review_state IN ('\${CELL_REVIEW_PENDING}')\`;`
 	}),
 	// --- sql: the viewer binding
 	single({
@@ -674,48 +547,6 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		killed_by: ['db/cell_access_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
-		name: 'sql_steward_arm_dropped',
-		form: 'sql',
-		direction: 'too_little',
-		file: VS,
-		find: '`(${params.actor_id}::uuid IS NOT NULL AND ${c_alias}.root_id IS NOT NULL AND ${cell_review_is_stewardable_sql(c_alias)}',
-		replace:
-			'`(FALSE AND ${c_alias}.root_id IS NOT NULL AND ${cell_review_is_stewardable_sql(c_alias)}'
-	}),
-	single({
-		name: 'sql_steward_actor_guard_dropped',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: '`(${params.actor_id}::uuid IS NOT NULL AND ${c_alias}.root_id IS NOT NULL AND ${cell_review_is_stewardable_sql(c_alias)}',
-		replace: '`(${c_alias}.root_id IS NOT NULL AND ${cell_review_is_stewardable_sql(c_alias)}',
-		equivalent: EQUIVALENT_STEWARD_ACTOR_GUARD
-	}),
-	single({
-		name: 'sql_steward_root_match_dropped',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: 'WHERE r.id = ${c_alias}.root_id',
-		replace: 'WHERE TRUE'
-	}),
-	single({
-		name: 'sql_steward_reviewer_dropped',
-		form: 'sql',
-		direction: 'too_little',
-		file: VS,
-		find: "AND ${root_reviewer_sql('r', params, moderator_roles)} IS NOT NULL",
-		replace: "AND (${root_reviewer_sql('r', params, moderator_roles)} IS NOT NULL AND FALSE)"
-	}),
-	single({
-		name: 'sql_steward_reviewer_ignored',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: "AND ${root_reviewer_sql('r', params, moderator_roles)} IS NOT NULL",
-		replace: "AND (${root_reviewer_sql('r', params, moderator_roles)} IS NOT NULL OR TRUE)"
-	}),
-	single({
 		name: 'sql_shared_with_owner_guard_dropped',
 		form: 'sql',
 		direction: 'too_much',
@@ -773,39 +604,6 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		replace: list_head_live_dropped('build_shared_with_sql'),
 		killed_by: ['db/cell_access_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
-	single({
-		name: 'sql_shared_with_audience_gate_dropped',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: `\t         AND (\${cell_review_admits_audience_sql(c_alias)}\n`,
-		replace: `\t         AND (TRUE\n`
-	}),
-	single({
-		name: 'sql_shared_with_editor_arm_dropped',
-		form: 'sql',
-		direction: 'too_little',
-		file: VS,
-		find: `OR (g.level = 'editor' AND \${cell_review_admits_editor_sql(c_alias)}))\n`,
-		replace: `OR (g.level = 'editor' AND FALSE))\n`
-	}),
-	single({
-		name: 'sql_shared_with_editor_level_dropped',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: `OR (g.level = 'editor' AND \${cell_review_admits_editor_sql(c_alias)}))\n`,
-		replace: `OR (\${cell_review_admits_editor_sql(c_alias)}))\n`
-	}),
-	single({
-		name: 'sql_shared_with_editor_level_from_other_grant',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: `OR (g.level = 'editor' AND \${cell_review_admits_editor_sql(c_alias)}))\n`,
-		replace: `OR (EXISTS (SELECT 1 FROM cell_grant g2 WHERE g2.cell_id = g.cell_id AND g2.level = 'editor') AND \${cell_review_admits_editor_sql(c_alias)}))\n`,
-		killed_by: [PAIRS_SQL]
-	}),
 	// --- sql: the deep-clone load and the relation lists, each embedding the view predicate
 	single({
 		name: 'sql_load_within_view_dropped',
@@ -830,7 +628,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: IQ,
 		find: `\t       AND \${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })}\n\t\t   )`,
 		replace: `\t       AND (\${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })} OR TRUE)\n\t\t   )`,
-		killed_by: [RULES_PARITY]
+		killed_by: [RELATIONS_PARITY]
 	}),
 	single({
 		name: 'sql_item_children_view_dropped',
@@ -839,7 +637,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: IQ,
 		find: `AND \${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })}\n\t\t   AND ($3::text IS NULL OR i.position > $3)`,
 		replace: `AND (\${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })} OR TRUE)\n\t\t   AND ($3::text IS NULL OR i.position > $3)`,
-		killed_by: [RULES_PARITY]
+		killed_by: [RELATIONS_PARITY]
 	}),
 	single({
 		name: 'sql_item_parents_view_dropped',
@@ -856,7 +654,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: FQ,
 		find: `AND \${can_view_cell_sql('t', { is_admin: '$4', actor_id: '$5' })}`,
 		replace: `AND (\${can_view_cell_sql('t', { is_admin: '$4', actor_id: '$5' })} OR TRUE)`,
-		killed_by: [RULES_PARITY]
+		killed_by: [RELATIONS_PARITY]
 	}),
 	single({
 		name: 'sql_field_sources_view_dropped',
@@ -865,110 +663,6 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: FQ,
 		find: `AND \${can_view_cell_sql('s', { is_admin: '$3', actor_id: '$4' })}`,
 		replace: `AND (\${can_view_cell_sql('s', { is_admin: '$3', actor_id: '$4' })} OR TRUE)`
-	}),
-	// --- sql: the reviewer of a root, which the steward arm embeds
-	single({
-		name: 'sql_reviewer_tombstone_dropped',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: `WHEN \${r_alias}.deleted_at IS NOT NULL THEN NULL`,
-		replace: `WHEN FALSE THEN NULL`,
-		killed_by: [REVIEWER_SQL]
-	}),
-	single({
-		name: 'sql_reviewer_tombstone_below_manager',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: `WHEN \${r_alias}.deleted_at IS NOT NULL THEN NULL\n\t     WHEN \${is_admin}::bool OR (\${actor_id}::uuid IS NOT NULL AND \${r_alias}.created_by = \${actor_id}) THEN 'manager'`,
-		replace: `WHEN \${is_admin}::bool OR (\${actor_id}::uuid IS NOT NULL AND \${r_alias}.created_by = \${actor_id}) THEN 'manager'\n\t     WHEN \${r_alias}.deleted_at IS NOT NULL THEN NULL`,
-		killed_by: [REVIEWER_SQL]
-	}),
-	single({
-		name: 'sql_reviewer_admin_dropped',
-		form: 'sql',
-		direction: 'too_little',
-		file: VS,
-		find: `WHEN \${is_admin}::bool OR (\${actor_id}::uuid IS NOT NULL AND \${r_alias}.created_by = \${actor_id}) THEN 'manager'`,
-		// the flag stays bound, typed, or a query reading it nowhere else can't infer its type
-		replace: `WHEN (\${is_admin}::bool AND FALSE) OR (\${actor_id}::uuid IS NOT NULL AND \${r_alias}.created_by = \${actor_id}) THEN 'manager'`,
-		killed_by: [REVIEWER_SQL]
-	}),
-	single({
-		name: 'sql_reviewer_owner_dropped',
-		form: 'sql',
-		direction: 'too_little',
-		file: VS,
-		find: `WHEN \${is_admin}::bool OR (\${actor_id}::uuid IS NOT NULL AND \${r_alias}.created_by = \${actor_id}) THEN 'manager'`,
-		replace: `WHEN \${is_admin}::bool OR (\${actor_id}::uuid IS NOT NULL AND FALSE) THEN 'manager'`
-	}),
-	single({
-		name: 'sql_reviewer_moderator_dropped',
-		form: 'sql',
-		direction: 'too_little',
-		file: VS,
-		find: `WHEN EXISTS (`,
-		replace: `WHEN FALSE AND EXISTS (`
-	}),
-	single({
-		name: 'sql_reviewer_global_moderator',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: `AND m.scope_id = \${r_alias}.id`,
-		replace: `AND (m.scope_id = \${r_alias}.id OR m.scope_id IS NULL)`
-	}),
-	single({
-		name: 'sql_reviewer_any_scope',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: `AND m.scope_id = \${r_alias}.id`,
-		replace: `AND m.scope_id IS NOT NULL`
-	}),
-	single({
-		name: 'sql_reviewer_any_role',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: `WHERE m.role = ANY(\${moderator_roles}::text[]) AND m.scope_id = \${r_alias}.id`,
-		replace: `WHERE \${moderator_roles}::text[] IS NOT NULL AND m.scope_id = \${r_alias}.id`,
-		killed_by: ['auth/cell_rules_parity.db.test.ts']
-	}),
-	single({
-		name: 'sql_reviewer_arms_swapped',
-		form: 'sql',
-		direction: 'too_little',
-		file: VS,
-		find: `\t     WHEN \${is_admin}::bool OR (\${actor_id}::uuid IS NOT NULL AND \${r_alias}.created_by = \${actor_id}) THEN 'manager'\n\t     WHEN EXISTS (\n\t       SELECT 1 FROM caller_role_grants m\n\t       WHERE m.role = ANY(\${moderator_roles}::text[]) AND m.scope_id = \${r_alias}.id\n\t     ) THEN 'moderator'\n`,
-		replace: `\t     WHEN EXISTS (\n\t       SELECT 1 FROM caller_role_grants m\n\t       WHERE m.role = ANY(\${moderator_roles}::text[]) AND m.scope_id = \${r_alias}.id\n\t     ) THEN 'moderator'\n\t     WHEN \${is_admin}::bool OR (\${actor_id}::uuid IS NOT NULL AND \${r_alias}.created_by = \${actor_id}) THEN 'manager'\n`
-	}),
-	single({
-		name: 'sql_reviewer_manager_dropped',
-		form: 'sql',
-		direction: 'too_little',
-		file: VS,
-		find: "WHEN ${is_admin}::bool OR (${actor_id}::uuid IS NOT NULL AND ${r_alias}.created_by = ${actor_id}) THEN 'manager'",
-		replace: "WHEN (${is_admin}::bool OR ${actor_id}::uuid IS NOT NULL) AND FALSE THEN 'manager'"
-	}),
-	single({
-		name: 'sql_reviewer_moderator_is_manager',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: ") THEN 'moderator'",
-		replace: ") THEN 'manager'"
-	}),
-	single({
-		name: 'sql_reviewer_scoped_admin_manager',
-		form: 'sql',
-		direction: 'too_much',
-		file: VS,
-		find: "WHEN ${is_admin}::bool OR (${actor_id}::uuid IS NOT NULL AND ${r_alias}.created_by = ${actor_id}) THEN 'manager'",
-		replace:
-			"WHEN ${is_admin}::bool OR (${actor_id}::uuid IS NOT NULL AND ${r_alias}.created_by = ${actor_id}) OR EXISTS (SELECT 1 FROM caller_role_grants a WHERE a.role = 'admin' AND a.scope_id = ${r_alias}.id) THEN 'manager'",
-		killed_by: [FOR_VIEWER]
 	}),
 	// --- sql: query_cell_grants_for_caller_in_cells
 	single({
@@ -980,23 +674,6 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		replace: `AND \${cell_grant_admits_caller_sql('g', '$2')} AND g.actor_id IS NOT NULL`
 	}),
 
-	// --- wire: the review rule `cell_grant_create` refuses a grant by, the one run in memory
-	single({
-		name: 'review_audience_admits_pending',
-		form: 'wire',
-		direction: 'too_much',
-		file: RV,
-		find: `review_state === null || review_state === CELL_REVIEW_ADMITTED;`,
-		replace: `review_state === null || review_state === CELL_REVIEW_ADMITTED || review_state === CELL_REVIEW_PENDING;`
-	}),
-	single({
-		name: 'review_audience_drops_admitted',
-		form: 'wire',
-		direction: 'too_little',
-		file: RV,
-		find: `review_state === null || review_state === CELL_REVIEW_ADMITTED;`,
-		replace: `review_state === null;`
-	}),
 	// --- wire: what a response says the caller may do or see
 	single({
 		name: 'wire_can_grant_from_edit',
@@ -1014,50 +691,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		find: "const can_edit = read.access === 'edit' || read.access === 'manage';",
 		replace: "const can_edit = read.access !== 'none';"
 	}),
-	// --- wire: the steward arm's reach, the far ends of edges, grant revoke, visibility
-	single({
-		name: 'wire_clone_admits_steward',
-		form: 'wire',
-		direction: 'too_much',
-		file: CA,
-		find: `const { cell: source } = await require_viewable_cell(ctx, auth, input.source_id);`,
-		replace:
-			`const source_read = await query_cell_for_viewer_with_review(ctx, auth, input.source_id, roles.moderator_roles);\n` +
-			`\t\tif (!source_read || !cell_read_admits(source_read)) throw cell_not_found_error();\n` +
-			`\t\tconst source = source_read.cell;`,
-		killed_by: [RULES_PARITY]
-	}),
-	single({
-		name: 'wire_create_parent_admits_steward',
-		form: 'wire',
-		direction: 'too_much',
-		file: CA,
-		find: `const { cell: parent } = await require_viewable_cell(ctx, auth, parent_id);`,
-		replace:
-			`const parent_read = await query_cell_for_viewer_with_review(ctx, auth, parent_id, roles.moderator_roles);\n` +
-			`\t\t\tif (!parent_read || !cell_read_admits(parent_read)) throw cell_not_found_error();\n` +
-			`\t\t\tconst parent = parent_read.cell;`,
-		killed_by: [RULES_PARITY]
-	}),
-	single({
-		name: 'wire_get_steward_arm_dropped',
-		form: 'wire',
-		direction: 'too_little',
-		file: CA,
-		find: `if (!read || !cell_read_admits(read)) throw cell_not_found_error();`,
-		replace: "if (!read || read.access === 'none') throw cell_not_found_error();",
-		killed_by: [RULES_PARITY]
-	}),
-	single({
-		name: 'wire_bundle_admits_pending_end',
-		form: 'wire',
-		direction: 'too_much',
-		file: CQ,
-		find: "AND ${can_view_cell_sql('c', { is_admin: '$2', actor_id: '$3' })}`,",
-		replace:
-			"AND (${can_view_cell_sql('c', { is_admin: '$2', actor_id: '$3' })} OR ($3::uuid IS NOT NULL AND c.review_state = 'pending'))`,",
-		killed_by: [RULES_PARITY]
-	}),
+	// --- wire: the far ends of edges, grant revoke, visibility
 	single({
 		name: 'wire_revoke_any_grantee',
 		form: 'wire',
@@ -1065,22 +699,6 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: GA,
 		find: `const is_self_actor_grant = grant.actor_id !== null && grant.actor_id === auth.actor.id;`,
 		replace: "const is_self_actor_grant = grant.actor_id !== null && read.access !== 'none';",
-		killed_by: [RULES_PARITY]
-	}),
-	single({
-		name: 'wire_still_admitted_counts_steward',
-		form: 'wire',
-		direction: 'too_much',
-		file: GA,
-		find:
-			`const after = await query_cell_for_viewer(ctx, auth, cell.id);\n` +
-			"\t\tconst still_admitted = after !== null && after.access !== 'none';",
-		// the module imports only the level read, so the fault reaches the
-		// review read through the module it is already loaded from
-		replace:
-			"const { query_cell_for_viewer_with_review } = await import('../db/cell_queries.ts');\n" +
-			`\t\tconst after = await query_cell_for_viewer_with_review(ctx, auth, cell.id, roles.moderator_roles);\n` +
-			"\t\tconst still_admitted = after !== null && (after.access !== 'none' || after.steward);",
 		killed_by: [RULES_PARITY]
 	}),
 	single({
@@ -1103,19 +721,10 @@ interface SharedFaultSpec {
 
 /**
  * The rules more than one form states, each planted in all of them at once.
- * Names are `shared_` and the rule.
+ * Names are `shared_` and the rule. None at present: every rule is stated in
+ * one SQL text.
  */
-const SHARED_FAULT_SPECS: ReadonlyArray<SharedFaultSpec> = [
-	{
-		name: 'shared_editor_level_from_other_grant',
-		direction: 'too_much',
-		shares: [
-			'sql_editor_level_from_other_grant',
-			'sql_shared_with_editor_level_from_other_grant',
-			'sql_access_edit_level_from_other_grant'
-		]
-	}
-];
+const SHARED_FAULT_SPECS: ReadonlyArray<SharedFaultSpec> = [];
 
 const singles_by_name = new Map(CELL_FAULTS_SINGLE.map((f) => [f.name, f]));
 

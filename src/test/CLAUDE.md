@@ -477,9 +477,9 @@ The TS binary + the reusable test-server core/adapters it's built on live in
 ## Cell fault list (`auth/cell_faults*.ts`)
 
 `auth/cell_faults.ts` is a list of planted mistakes in the shipped forms of the
-cell rules: the SQL forms and the viewer binding (`sql`), the response
-projections and the one review rule still run in memory (`wire`), and
-`shared` faults that plant one rule's mistake in every SQL text stating it at
+cell rules: the SQL forms and the viewer binding (`sql`), the handler code
+that turns a decision into a response field or picks the rule a verb asks
+(`wire`), and `shared` faults that plant one rule's mistake in every SQL text stating it at
 once. It is what says a
 check works: a cell test retires only once the checks replacing it kill every
 fault it killed. Its TSDoc has the shape and the rules.
@@ -534,18 +534,17 @@ a role paired with another grant's scope) departs from the model there.
   reaches a cell", each a level, what it ranges over (nothing, one held role
   grant, or one cell grant with the held grant naming it) and its conditions.
   The answer is the best rule that matches, and a rule matches only when one
-  witness meets every condition. Which grants name the caller, `shared_with:
-  'me'`, a root's reviewer and the steward rule are short rules of their own.
-- `cell_pairs.ts` — the domain (symbols for the caller's actor, another actor,
-  two scopes and two roots), the labels, the comparisons and the failure
+  witness meets every condition. Which grants name the caller and `shared_with:
+  'me'` are short rules of their own.
+- `cell_pairs.ts` — the domain (symbols for the caller's actor, another actor
+  and two scopes), the labels, the comparisons and the failure
   report (the smallest few cases, with form and direction).
 - `db/cell_access_sql.pairs.db.test.ts` — the SQL forms: `cell_access_sql`,
-  `root_reviewer_sql`, `query_cell_for_viewer` (its level) and
-  `query_cell_for_viewer_with_review` (its reviewer of a root, and its steward
-  arm), the one read on a request context built back from each case's viewer
-  (`cell_viewer_context.ts`, which asserts it binds the same viewer), each `query_cell_list` shape and its steward arm,
+  `query_cell_for_viewer` (its level), the one read on a request context built
+  back from each case's viewer (`cell_viewer_context.ts`, which asserts it
+  binds the same viewer), each `query_cell_list` shape,
   `query_cell_load_many_within`, a relation list standing for the rest (each
-  embeds the same `can_view_cell_sql`) and grants-for-caller. Each cell or root shape runs on fresh forks of one pglet-wasm base
+  embeds the same `can_view_cell_sql`) and grants-for-caller. Each cell shape runs on fresh forks of one pglet-wasm base
   (the driver pinned, not `describe_db`'s four), seeded in bulk; the
   cell-grant pairs split across several small databases per shape, since a
   query's cost grows with the cells it scans times the grants each probes, and
@@ -566,11 +565,9 @@ without the global `admin` grant, whose bypass binds apart from the role
 grants). The read back catches a fixture built wrong, and the floor a readout
 that answers alike everywhere.
 
-Two checks there read across forms: `query_cell_for_viewer_with_review`'s reviewer of a
-root is `'manager'` exactly when its level on the root is `manage`, and
-`query_cell_grants_for_caller_in_cells` returns a lone grant on another
-actor's private, admitted or unreviewed cell exactly when `query_cell_list`
-lists it.
+One check there reads across forms: `query_cell_grants_for_caller_in_cells`
+returns a lone grant on another actor's private cell exactly when
+`query_cell_list` lists it.
 
 ## Cell stated cases
 
@@ -581,7 +578,7 @@ by plain tests whose expectations are written out from `docs/security.md`
 
 - `cell_role_scope_cases.json` — role-scope matching as a table of stated
   cases (held at a scope or globally, a cell grant at a scope or any, each
-  level, each review marker), a twin table: the Rust `fuz_cell` crate holds a
+  level), a twin table: the Rust `fuz_cell` crate holds a
   byte-identical copy (`src/cell_role_scope_cases.json`) and runs it against
   its SQL forms. `cell_role_scope_cases.ts` reads and parses
   it, importing nothing from `src/lib/`; the cases run against the SQL
@@ -592,15 +589,11 @@ by plain tests whose expectations are written out from `docs/security.md`
   `cell_access_sql`.
 - `db/cell_queries.for_viewer.db.test.ts` (the one read: a missing, deleted
   and hidden id; an unauthenticated and an account-grain caller read as
-  anonymous; the level by review marker and caller; an `editor` grant on
-  a system cell gives view, never edit; a scoped `admin` row is no admin and
-  reviews no root; a root's reviewers and the steward arm),
+  anonymous; the level by visibility and caller; an `editor` grant on
+  a system cell gives view, never edit; a scoped `admin` row is no admin),
   `db/cell_access_sql.db.test.ts` (no
-  listing form returns a deleted cell), `db/cell_queries.shared_with.db.test.ts`
-  (`shared_with: 'me'` never lists an owned cell) and
-  `db/cell_access_sql.reviewer.db.test.ts`
-  (`root_reviewer_sql` read directly: a live root's manager and scoped
-  moderators, and no reviewer of a deleted root). The deleted-cell,
+  listing form returns a deleted cell) and `db/cell_queries.shared_with.db.test.ts`
+  (`shared_with: 'me'` never lists an owned cell). The deleted-cell,
   `shared_with` and system-cell rules are held over the wire on every spine by
   the shared `cell_rules` suite.
 

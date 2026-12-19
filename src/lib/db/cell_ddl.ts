@@ -34,9 +34,8 @@
  * `role_grant`, etc.
  *
  * **Single-migration shape**: `full_cell_schema` creates the canonical
- * cell + cell_grant + cell_field + cell_item + cell_proposal +
- * cell_review_decision layout in one shot from the live exported
- * constants.
+ * cell + cell_grant + cell_field + cell_item layout in one shot from the
+ * live exported constants.
  *
  * @module
  */
@@ -92,19 +91,11 @@ END $$`;
  * is the immediate container (nullable self-FK; `NULL` = a root), `root_id` is
  * the governing root denormalized for flat-subtree queries (`root_id =
  * parent.root_id ?? parent.id`, so a root has `NULL`). Both are set once at
- * create and immutable in v1 (carried on no update path). `review_state`
- * (nullable text — `pending` / `admitted` / `rejected`; `NULL` = unreviewed,
- * the `cell_review_state_known` CHECK) is the review marker the read rules
- * consult, never inside `data`; no verb writes it, so a cell is born `NULL`.
+ * create and immutable in v1 (carried on no update path).
  *
  * `revision` is the content version: `0` at birth, `+ 1` on every applied
  * content write (a `data` or `path` update, a field write on the cell, an
  * item write under it) and on nothing else (`cell_revision_nonnegative`).
- *
- * `policy` (nullable JSONB) was a root's contribution policy; no verb reads or
- * writes it. The table CHECK holds it to roots (`parent_id IS NULL`) and to JSON
- * objects (`policy @> '{}'` holds for an object and for nothing else — the
- * object test every driver runs, where `jsonb_typeof` is not on pglet).
  */
 const CELL_SCHEMA = `
 CREATE TABLE IF NOT EXISTS cell (
@@ -116,18 +107,12 @@ CREATE TABLE IF NOT EXISTS cell (
 	refs TEXT[],
 	parent_id UUID REFERENCES cell(id) ON DELETE SET NULL,
 	root_id UUID REFERENCES cell(id) ON DELETE SET NULL,
-	review_state TEXT,
 	revision INTEGER NOT NULL DEFAULT 0,
-	policy JSONB,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 	updated_at TIMESTAMPTZ,
 	deleted_at TIMESTAMPTZ,
 	created_by UUID REFERENCES actor(id) ON DELETE SET NULL,
 	updated_by UUID,
-	CHECK (policy IS NULL OR (parent_id IS NULL AND policy @> '{}'::jsonb)),
-	CONSTRAINT cell_review_state_known CHECK (
-		review_state IS NULL OR review_state IN ('pending', 'admitted', 'rejected')
-	),
 	CONSTRAINT cell_revision_nonnegative CHECK (revision >= 0)
 )`;
 
@@ -145,8 +130,6 @@ CREATE TABLE IF NOT EXISTS cell (
  * - `idx_cell_created_by`: "cells this actor created" queries.
  * - `idx_cell_root`: flat-subtree feed/scope queries by governing root
  *   (`cell.root_id = ?`). Active-only.
- * - `idx_cell_review_pending`: the review queue — pending
- *   contributions per governing root. Partial on `review_state = 'pending'`.
  *
  * Parent↔child membership and named relations live in sibling tables;
  * see `CELL_ITEM_INDEXES` / `CELL_FIELD_INDEXES` below.
@@ -166,9 +149,7 @@ const CELL_INDEXES: Array<string> = [
 	`CREATE INDEX IF NOT EXISTS idx_cell_created_by ON cell(created_by)
 		WHERE deleted_at IS NULL`,
 	`CREATE INDEX IF NOT EXISTS idx_cell_root ON cell(root_id)
-		WHERE deleted_at IS NULL`,
-	`CREATE INDEX IF NOT EXISTS idx_cell_review_pending ON cell(root_id)
-		WHERE review_state = 'pending'`
+		WHERE deleted_at IS NULL`
 ];
 
 /**
@@ -283,102 +264,8 @@ const CELL_ITEM_INDEXES: Array<string> = [
 	`CREATE INDEX IF NOT EXISTS idx_cell_item_child ON cell_item(child_id)`
 ];
 
-/**
- * `cell_proposal` table — the record of content writes once staged for
- * review. No verb reads or writes it; it goes with the review columns.
- *
- * The CHECKs: `ops` is a JSON array (`ops @> '[]'` holds for an array and for
- * nothing else — the array test every driver runs, where `jsonb_typeof` is
- * not on pglet), and both revisions are non-negative.
- */
-const CELL_PROPOSAL_SCHEMA = `
-CREATE TABLE IF NOT EXISTS cell_proposal (
-	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-	cell_id UUID NOT NULL REFERENCES cell(id) ON DELETE CASCADE,
-	root_id UUID NOT NULL,
-	created_by UUID NOT NULL,
-	base_revision INTEGER NOT NULL,
-	revision INTEGER NOT NULL DEFAULT 0,
-	ops JSONB NOT NULL,
-	state TEXT NOT NULL,
-	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-	updated_at TIMESTAMPTZ,
-	CONSTRAINT cell_proposal_state_known CHECK (
-		state IN ('open', 'applied', 'rejected', 'withdrawn')
-	),
-	CONSTRAINT cell_proposal_ops_array CHECK (ops @> '[]'::jsonb),
-	CONSTRAINT cell_proposal_base_revision_nonnegative CHECK (base_revision >= 0),
-	CONSTRAINT cell_proposal_revision_nonnegative CHECK (revision >= 0)
-)`;
-
-/**
- * `cell_proposal` indexes.
- *
- * - `idx_cell_proposal_open_unique`: one `open` proposal per `(cell_id,
- *   created_by)` — a second staged write amends it.
- * - `idx_cell_proposal_open_root`: the review queue — open proposals per
- *   governing root, oldest first.
- * - `idx_cell_proposal_cell`: a cell's proposals, and the FK cascade.
- * - `idx_cell_proposal_created_by`: an author's proposals.
- */
-const CELL_PROPOSAL_INDEXES: Array<string> = [
-	`CREATE UNIQUE INDEX IF NOT EXISTS idx_cell_proposal_open_unique
-		ON cell_proposal(cell_id, created_by)
-		WHERE state = 'open'`,
-	`CREATE INDEX IF NOT EXISTS idx_cell_proposal_open_root
-		ON cell_proposal(root_id, created_at)
-		WHERE state = 'open'`,
-	`CREATE INDEX IF NOT EXISTS idx_cell_proposal_cell ON cell_proposal(cell_id)`,
-	`CREATE INDEX IF NOT EXISTS idx_cell_proposal_created_by ON cell_proposal(created_by)`
-];
-
-/**
- * `cell_review_decision` table — the record of reviewers' verdicts. No verb
- * reads or writes it; it goes with the review columns.
- *
- * The CHECKs: `decided_revision` is non-negative, and `reason` is at most
- * 2000 characters.
- */
-const CELL_REVIEW_DECISION_SCHEMA = `
-CREATE TABLE IF NOT EXISTS cell_review_decision (
-	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-	cell_id UUID NOT NULL REFERENCES cell(id) ON DELETE CASCADE,
-	proposal_id UUID REFERENCES cell_proposal(id) ON DELETE CASCADE,
-	decided_by UUID NOT NULL,
-	verdict TEXT NOT NULL,
-	reason TEXT,
-	decided_revision INTEGER NOT NULL,
-	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-	CONSTRAINT cell_review_decision_verdict_known CHECK (verdict IN ('admit', 'reject')),
-	CONSTRAINT cell_review_decision_revision_nonnegative CHECK (decided_revision >= 0),
-	CONSTRAINT cell_review_decision_reason_length CHECK (reason IS NULL OR length(reason) <= 2000)
-)`;
-
-/**
- * `cell_review_decision` indexes.
- *
- * - `idx_cell_review_decision_cell`: a cell's decisions in order, and the FK
- *   cascade.
- * - `idx_cell_review_decision_proposal`: a proposal's decisions, and the
- *   FK cascade.
- */
-const CELL_REVIEW_DECISION_INDEXES: Array<string> = [
-	`CREATE INDEX IF NOT EXISTS idx_cell_review_decision_cell
-		ON cell_review_decision(cell_id, created_at)`,
-	`CREATE INDEX IF NOT EXISTS idx_cell_review_decision_proposal
-		ON cell_review_decision(proposal_id)
-		WHERE proposal_id IS NOT NULL`
-];
-
 /** Tables created by `CELL_MIGRATION_NS`, in drop order (children first). */
-export const CELL_DROP_TABLES = [
-	'cell_review_decision',
-	'cell_proposal',
-	'cell_field',
-	'cell_item',
-	'cell_grant',
-	'cell'
-] as const;
+export const CELL_DROP_TABLES = ['cell_field', 'cell_item', 'cell_grant', 'cell'] as const;
 
 /** Cell migrations. */
 const CELL_MIGRATIONS: Array<Migration> = [
@@ -400,14 +287,6 @@ const CELL_MIGRATIONS: Array<Migration> = [
 			}
 			await db.query(CELL_ITEM_SCHEMA);
 			for (const sql of CELL_ITEM_INDEXES) {
-				await db.query(sql);
-			}
-			await db.query(CELL_PROPOSAL_SCHEMA);
-			for (const sql of CELL_PROPOSAL_INDEXES) {
-				await db.query(sql);
-			}
-			await db.query(CELL_REVIEW_DECISION_SCHEMA);
-			for (const sql of CELL_REVIEW_DECISION_INDEXES) {
 				await db.query(sql);
 			}
 		}

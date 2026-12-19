@@ -6,8 +6,6 @@ import {
 	cell_access_sql,
 	cell_grant_admits_caller_sql,
 	cell_shared_with_caller_sql,
-	cell_steward_sql,
-	root_reviewer_sql,
 	type CellViewerSqlParams
 } from '#lib/db/cell_access_sql.ts';
 
@@ -25,14 +23,6 @@ const FRAGMENTS: ReadonlyArray<readonly [call: string, text: string]> = [
 	["cell_grant_admits_caller_sql('g', '$3')", cell_grant_admits_caller_sql('g', '$3')],
 	["can_view_cell_sql('c', {is_admin: '$2', actor_id: '$3'})", can_view_cell_sql('c', PARAMS)],
 	["cell_access_sql('c', {is_admin: '$2', actor_id: '$3'})", cell_access_sql('c', PARAMS)],
-	[
-		"root_reviewer_sql('c', {is_admin: '$2', actor_id: '$3'}, '$6')",
-		root_reviewer_sql('c', PARAMS, '$6')
-	],
-	[
-		"cell_steward_sql('c', {is_admin: '$2', actor_id: '$3'}, '$6')",
-		cell_steward_sql('c', PARAMS, '$6')
-	],
 	["cell_shared_with_caller_sql('c', '$7')", cell_shared_with_caller_sql('c', '$7')]
 ];
 

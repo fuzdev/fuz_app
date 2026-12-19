@@ -8,8 +8,7 @@
  * cases to `docs/security.md`.
  *
  * The relation lists and `query_cell_list` filter in SQL, before their limit;
- * the verb gates decide on the one read (`query_cell_for_viewer`). This seeds a matrix — every review marker the column admits (unset,
- * admitted, pending, rejected) × visibility × grant (none, actor-shaped and
+ * the verb gates decide on the one read (`query_cell_for_viewer`). This seeds a matrix — visibility × grant (none, actor-shaped and
  * role-shaped, each at `viewer` and at `editor`) × owner (an actor, system)
  * — links each cell into all four
  * relation lists, and checks, for every caller kind, that each list and
@@ -79,7 +78,6 @@ const viewable_ids = async (
 /** The role a role-shaped grant in the matrix names. */
 const MEMBER_ROLE = 'member';
 
-const REVIEW_STATES: Array<string | null> = [null, 'admitted', 'pending', 'rejected'];
 const VISIBILITIES: Array<CellVisibility> = ['public', 'private'];
 const GRANTS = [
 	['none', 'viewer'],
@@ -117,7 +115,7 @@ describe_db('the listing forms', (get_db) => {
 		const stranger = await seed_actor(deps, 'view_sql_stranger');
 		const admin = await seed_actor(deps, 'view_sql_admin');
 
-		// The hubs every matrix cell links to and from — public, unreviewed,
+		// The hubs every matrix cell links to and from — public,
 		// ownerless, so each caller passes the gate the verbs put on them.
 		const hub = async () =>
 			(await query_cell_create(deps, { data: {}, visibility: 'public', created_by: null })).id;
@@ -127,32 +125,29 @@ describe_db('the listing forms', (get_db) => {
 		const child = await hub();
 
 		const matrix: Array<Uuid> = [];
-		for (const review_state of REVIEW_STATES) {
-			for (const visibility of VISIBILITIES) {
-				for (const [grant, level] of GRANTS) {
-					for (const created_by of [owner, null]) {
-						const { id } = await query_cell_create(deps, {
-							data: {},
-							visibility,
-							review_state,
-							created_by
+		for (const visibility of VISIBILITIES) {
+			for (const [grant, level] of GRANTS) {
+				for (const created_by of [owner, null]) {
+					const { id } = await query_cell_create(deps, {
+						data: {},
+						visibility,
+						created_by
+					});
+					const principal: CellGrantPrincipalQueryInput | null =
+						grant === 'actor'
+							? { kind: 'actor', actor_id: grantee }
+							: grant === 'role'
+								? { kind: 'role', role: MEMBER_ROLE, scope_id: null }
+								: null;
+					if (principal) {
+						await query_cell_grant_create(deps, {
+							cell_id: id,
+							level,
+							principal,
+							granted_by: owner
 						});
-						const principal: CellGrantPrincipalQueryInput | null =
-							grant === 'actor'
-								? { kind: 'actor', actor_id: grantee }
-								: grant === 'role'
-									? { kind: 'role', role: MEMBER_ROLE, scope_id: null }
-									: null;
-						if (principal) {
-							await query_cell_grant_create(deps, {
-								cell_id: id,
-								level,
-								principal,
-								granted_by: owner
-							});
-						}
-						matrix.push(id);
 					}
+					matrix.push(id);
 				}
 			}
 		}
@@ -227,12 +222,10 @@ describe_db('the listing forms', (get_db) => {
 				`${label}: reverse items`
 			);
 
-			// `query_cell_list` embeds the same predicate; with no governing roots
-			// in the matrix its steward arm admits nothing more.
+			// `query_cell_list` embeds the same predicate.
 			const listed = await query_cell_list(deps, {
 				ids: matrix,
 				viewer,
-				moderator_roles: [],
 				limit: 1000
 			});
 			assert.deepEqual(sorted(listed.map((c) => c.id)), expected, `${label}: query_cell_list`);
@@ -290,12 +283,11 @@ describe_db('the listing forms', (get_db) => {
 			);
 			return { ...base, actor: { ...base.actor, id: actor_id } };
 		};
-		const create = async (review_state: string | null) =>
+		const create = async () =>
 			(
 				await query_cell_create(deps, {
 					data: {},
 					visibility: 'private',
-					review_state,
 					created_by: owner
 				})
 			).id;
@@ -313,13 +305,11 @@ describe_db('the listing forms', (get_db) => {
 			['editor', { kind: 'actor', actor_id: grantee }]
 		];
 		const matrix: Array<Uuid> = [];
-		for (const review_state of [null, 'admitted', 'pending']) {
-			matrix.push(await create(review_state));
-			for (const [level, principal] of principals) {
-				const id = await create(review_state);
-				await query_cell_grant_create(deps, { cell_id: id, level, principal, granted_by: owner });
-				matrix.push(id);
-			}
+		matrix.push(await create());
+		for (const [level, principal] of principals) {
+			const id = await create();
+			await query_cell_grant_create(deps, { cell_id: id, level, principal, granted_by: owner });
+			matrix.push(id);
 		}
 		for (const [i, cell] of matrix.entries()) {
 			const key = String(i).padStart(3, '0');
@@ -448,16 +438,13 @@ describe_db('the listing forms', (get_db) => {
 			const forms: Array<[string, Array<Uuid>]> = [
 				[
 					'query_cell_list',
-					(await query_cell_list(deps, { viewer, moderator_roles: [], limit: 1000 })).map(
-						(c) => c.id
-					)
+					(await query_cell_list(deps, { viewer, limit: 1000 })).map((c) => c.id)
 				],
 				[
 					'query_cell_list shared_with',
 					(
 						await query_cell_list(deps, {
 							viewer,
-							moderator_roles: [],
 							limit: 1000,
 							shared_with_caller_only: true
 						})

@@ -26,21 +26,20 @@
  *   naming a `shared_with` other than `'me'`, and an `order_by` /
  *   `order_direction` outside its enum is refused rather than defaulted.
  * - **closed input values** — a grant principal's `role` off the name
- *   grammar, and a `cell_list` `review_state` filter outside `CellReviewState`,
- *   are the reason-less 400 the schema step answers; an unregistered role on
+ *   grammar is the reason-less 400 the schema step answers; an unregistered role on
  *   the grammar reaches the handler, which masks a missing cell as 404; an
  *   anonymous caller is the 401 whatever the role, ahead of the input. An
  *   actor principal naming no actor on no cell is the cell's 404: the manage
  *   gate answers before the live-actor check.
- * - **prototype keys** — an own `__proto__` key in cell `data`, `policy`, or a
+ * - **prototype keys** — an own `__proto__` key in cell `data` or a
  *   clone patch, at any depth, or at the top of `cell_list`'s params, is the
  *   dispatcher's `params_proto_key` refusal (400), ahead of every schema.
  * - **integral spellings** — `limit` / `offset` read `5.0`, `1e1` and `-0` as
  *   the integers they spell and refuse a fraction, sent through `params_json`
  *   so the spelling survives.
  *
- * Refusals that need a cell in place — a taken item position, reviewing a
- * non-contribution, the IDOR masks — stay in the imperative cell suites.
+ * Refusals that need a cell in place — a taken item position, the IDOR
+ * masks — stay in the imperative cell suites.
  *
  * Each `note` cites the spec module that states its property.
  *
@@ -180,9 +179,6 @@ const schema_first_cases: Array<ConformanceCase> = [
 const grant_role_note =
 	'auth/cell_grant_action_specs.ts `CellGrantPrincipalInput` — a role-shaped principal’s `role` is a `RoleName`, so a string off the name grammar is the reason-less schema refusal, ahead of the manage-tier 404 mask; a name on the grammar reaches the handler';
 
-const review_state_filter_note =
-	'auth/cell_action_specs.ts `CellListInput` — the `review_state` filter is a `CellReviewState`, so another value is the reason-less schema refusal rather than a filter matching nothing';
-
 /** A role-shaped `cell_grant_create` on a cell that doesn't exist. */
 const grant_role_params = (role: string) => ({
 	cell_id: NIL_UUID,
@@ -243,26 +239,11 @@ const input_cases: Array<ConformanceCase> = [
 		},
 		expect: { status: 401, error_reason: ERROR_AUTHENTICATION_REQUIRED },
 		note: `${grant_role_note}; authentication answers before the input is decoded`
-	},
-	...(['bogus', 'Pending', '', null, 1] as const).map((review_state): ConformanceCase => {
-		const shown = typeof review_state === 'string' ? `'${review_state}'` : String(review_state);
-		return {
-			name: `keeper → cell_list {review_state: ${shown}} → 400`,
-			request: { method: 'cell_list', as: 'keeper', params: { review_state } },
-			expect: { status: 400, error_reason: null },
-			note: review_state_filter_note
-		};
-	}),
-	{
-		name: "keeper → cell_list {review_state: 'pending'} → 200",
-		request: { method: 'cell_list', as: 'keeper', params: { review_state: 'pending' } },
-		expect: { status: 200 },
-		note: review_state_filter_note
 	}
 ];
 
 const proto_note =
-	'actions/perform_action.ts step 5 — an own `__proto__` key anywhere in params is refused before the input schema, so cell `data` and `policy` never store one';
+	'actions/perform_action.ts step 5 — an own `__proto__` key anywhere in params is refused before the input schema, so cell `data` never stores one';
 
 /** A case whose params are `json`, parsed so an own `__proto__` stays a key. */
 const proto_case = (
@@ -290,12 +271,6 @@ const proto_cases: Array<ConformanceCase> = [
 		'cell_create',
 		'keeper',
 		'{"kind":"note","data":{"a":{"b":[{"__proto__":{}}]}}}'
-	),
-	proto_case(
-		'with policy.__proto__',
-		'cell_create',
-		'keeper',
-		'{"kind":"note","data":{},"policy":{"__proto__":{}}}'
 	),
 	proto_case(
 		'with data.__proto__',

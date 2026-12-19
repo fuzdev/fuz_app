@@ -1,7 +1,7 @@
 /**
- * The pair check's domain for the cell-authorization forms: callers, cells,
- * cell grants, roots and contributions as small closed sets of symbols, their
- * labels, the comparisons, and the failure report.
+ * The pair check's domain for the cell-authorization forms: callers, cells
+ * and cell grants as small closed sets of symbols, their labels, the
+ * comparisons, and the failure report.
  *
  * Every form is held to the model (`cell_model.ts`) over the cases with at
  * most two grants: two cell grants with at most one held role grant, or two
@@ -14,21 +14,19 @@
  * Everything here is data and pure functions. It imports nothing from
  * `src/lib/`: the expectation side shares no code with the forms under test,
  * and each test file's adapters turn a case into the form's types, then read
- * the case's label back off what they built. It covers the SQL forms, not the wire projections (`can_edit` / `can_grant`, `decided_by`).
+ * the case's label back off what they built. It covers the SQL forms, not the wire projections (`can_edit` / `can_grant`).
  *
- * Symbols: `A` is the caller's actor, `O` another actor, `S` and `T` two
- * scopes, `R` the governing root and `X` another root.
+ * Symbols: `A` is the caller's actor, `O` another actor, and `S` and `T` two
+ * scopes.
  *
  * @module
  */
 
 import { assert } from 'vitest';
 
-export type PairSym = 'A' | 'O' | 'S' | 'T' | 'R' | 'X';
+export type PairSym = 'A' | 'O' | 'S' | 'T';
 
 export type PairActorSym = 'A' | 'O';
-
-export type PairReview = null | 'admitted' | 'pending' | 'rejected';
 
 export type PairVisibility = 'public' | 'private';
 
@@ -51,7 +49,6 @@ export interface PairCell {
 	/** `null` is a system cell. */
 	readonly created_by: PairActorSym | null;
 	readonly visibility: PairVisibility;
-	readonly review: PairReview;
 }
 
 /** A cell grant: actor-shaped (`actor`) or role-shaped (`role` at `scope`, `null` for any scope). */
@@ -61,24 +58,6 @@ export interface PairGrant {
 	readonly role: string | null;
 	readonly scope: PairSym | null;
 }
-
-/** The governing root `R`. */
-export interface PairRoot {
-	readonly created_by: PairActorSym | null;
-	readonly live: boolean;
-}
-
-/** A contribution by `O`, under `R`, under `X`, or under no root. */
-export interface PairContribution {
-	readonly root: 'R' | 'X' | null;
-	readonly review: PairReview;
-	readonly visibility: PairVisibility;
-}
-
-/** The moderator role of the reviewer domain. */
-export const PAIR_MODERATOR_ROLE = 'moderator';
-
-export const PAIR_REVIEWS: ReadonlyArray<PairReview> = [null, 'admitted', 'pending', 'rejected'];
 
 const VISIBILITIES: ReadonlyArray<PairVisibility> = ['public', 'private'];
 
@@ -91,12 +70,6 @@ const held_options = (
 export const PAIR_ACCESS_HELD: ReadonlyArray<PairHeld> = held_options(
 	['member', 'other', 'admin'],
 	[null, 'S', 'T']
-);
-
-/** What a reviewer caller may hold: the moderator role, a plain one, and `admin`, each global, at `R`, or at `T`. */
-export const PAIR_REVIEW_HELD: ReadonlyArray<PairHeld> = held_options(
-	[PAIR_MODERATOR_ROLE, 'member', 'admin'],
-	[null, 'R', 'T']
 );
 
 /**
@@ -117,12 +90,9 @@ export const pair_held_pair_callers = (held: ReadonlyArray<PairHeld>): Array<Pai
 		held.filter((b) => b !== a).map((b): PairCaller => ({ kind: 'actor', held: [a, b] }))
 	);
 
-/** Every cell shape: created by the caller, another actor or the system, × visibility × review. */
+/** Every cell shape: created by the caller, another actor or the system, × visibility. */
 export const PAIR_CELLS: ReadonlyArray<PairCell> = (['A', 'O', null] as const).flatMap(
-	(created_by) =>
-		VISIBILITIES.flatMap((visibility) =>
-			PAIR_REVIEWS.map((review) => ({ created_by, visibility, review }))
-		)
+	(created_by) => VISIBILITIES.map((visibility) => ({ created_by, visibility }))
 );
 
 const PRINCIPALS: ReadonlyArray<Omit<PairGrant, 'level'>> = [
@@ -162,18 +132,6 @@ export const pair_grant_pairs = (ordered: boolean): Array<[PairGrant, PairGrant]
 	return out;
 };
 
-/** Every root shape: owned by the caller, another actor or the system, live or tombstoned. */
-export const PAIR_ROOTS: ReadonlyArray<PairRoot> = (['A', 'O', null] as const).flatMap(
-	(created_by) => [true, false].map((live) => ({ created_by, live }))
-);
-
-/** Every contribution shape: under `R`, `X` or no root, × review × visibility. */
-export const PAIR_CONTRIBUTIONS: ReadonlyArray<PairContribution> = (
-	['R', 'X', null] as const
-).flatMap((root) =>
-	PAIR_REVIEWS.flatMap((review) => VISIBILITIES.map((visibility) => ({ root, review, visibility })))
-);
-
 // --- labels
 
 export const pair_held_label = (h: PairHeld): string => `${h.role}@${h.scope ?? '*'}`;
@@ -184,19 +142,13 @@ export const pair_caller_label = (c: PairCaller): string =>
 		: c.kind;
 
 export const pair_cell_label = (c: PairCell): string =>
-	`${c.created_by ?? 'sys'}.${c.visibility === 'public' ? 'pub' : 'prv'}.${c.review ?? 'unrev'}`;
+	`${c.created_by ?? 'sys'}.${c.visibility === 'public' ? 'pub' : 'prv'}`;
 
 export const pair_grant_label = (g: PairGrant): string =>
 	`${g.level === 'viewer' ? 'V' : 'E'}:${g.actor ?? `${g.role}@${g.scope ?? '*'}`}`;
 
 export const pair_grants_label = (grants: ReadonlyArray<PairGrant>): string =>
 	`[${grants.map(pair_grant_label).join('+')}]`;
-
-export const pair_root_label = (r: PairRoot): string =>
-	`root(${r.created_by ?? 'sys'},${r.live ? 'live' : 'tomb'})`;
-
-export const pair_contribution_label = (c: PairContribution): string =>
-	`contrib(${c.root ?? 'noroot'},${c.review ?? 'unrev'},${c.visibility === 'public' ? 'pub' : 'prv'})`;
 
 /**
  * The single-held callers a held-pair caller joins, taken from `singles` so
@@ -228,11 +180,6 @@ export interface PairAccess {
 export const pair_access_label = (a: PairAccess): string =>
 	`${a.view ? 'v' : '-'}${a.edit ? 'e' : '-'}${a.manage ? 'm' : '-'}`;
 
-/** What a review form answers: no authority, a moderator, or the root's manager. */
-export type PairReviewer = 'none' | 'moderator' | 'manager';
-
-const REVIEWER_RANK: Record<PairReviewer, number> = { none: 0, moderator: 1, manager: 2 };
-
 /** How a form's answer departs from the model's. */
 export type PairDirection = 'too_much' | 'too_little' | 'either';
 
@@ -247,12 +194,6 @@ export const pair_compare_access = (got: PairAccess, want: PairAccess): PairDire
 		(got.view && !want.view) || (got.edit && !want.edit) || (got.manage && !want.manage),
 		(!got.view && want.view) || (!got.edit && want.edit) || (!got.manage && want.manage)
 	);
-
-export const pair_compare_reviewer = (
-	got: PairReviewer,
-	want: PairReviewer
-): PairDirection | null =>
-	direction_of(REVIEWER_RANK[got] > REVIEWER_RANK[want], REVIEWER_RANK[got] < REVIEWER_RANK[want]);
 
 export const pair_compare_sets = (
 	got: ReadonlySet<string>,
@@ -305,7 +246,7 @@ export interface PairFailure {
 	/** The check: `single`, `grant pair`, `held pair`, `tier order`. */
 	readonly check: string;
 	readonly direction: PairDirection | 'tier';
-	/** The case: caller, cell or root, grants. */
+	/** The case: caller, cell, grants. */
 	readonly case: string;
 	readonly got: string;
 	readonly want: string;

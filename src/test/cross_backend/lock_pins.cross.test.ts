@@ -80,7 +80,7 @@
  *   refuses 403 `role_revoked`, leaving nothing written and a failure audit
  *   row; a refusal of two grants names them in id order on both spines, an
  *   order the snapshot's load order is not. And two admins revoking each
- *   other's moderator grants at once, both writes made before either
+ *   other's scoped grants at once, both writes made before either
  *   reconfirm: the reconfirms meet in opposite orders, Postgres ends one
  *   (`40P01`), answered 503, and the other commits.
  * - **A content write across a revoke of the grant that admits it** — an
@@ -118,7 +118,7 @@ import {
 } from '#lib/testing/cross_backend/cross_rpc.ts';
 import {
 	SPINE_ACCOUNT_LOGIN_PATH,
-	SPINE_MODERATOR_ROLE,
+	SPINE_PARTICIPANT_ROLE,
 	SPINE_SCOPE_KIND
 } from '#lib/testing/cross_backend/spine_surface_constants.ts';
 import { DEFAULT_MAX_SESSIONS, DEFAULT_MAX_TOKENS } from '#lib/auth/account_route_schema.ts';
@@ -1707,11 +1707,11 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 			const f = await setup_test();
 			const admin = await f.create_account({ username: 'pin_rr_two_grants' });
 			// the admin grant loads first (earlier `created_at`) and sorts last
-			// (its id leads with `f`); the moderator grant the other way round, so
+			// (its id leads with `f`); the scoped grant the other way round, so
 			// the snapshot's load order and id order disagree
 			const with_lead = (lead: string): string => lead + crypto.randomUUID().slice(1);
 			const admin_grant = with_lead('f');
-			const moderator_grant = with_lead('0');
+			const scoped_grant = with_lead('0');
 			await write(
 				`INSERT INTO role_grant (id, actor_id, role, created_at)
 				 VALUES ($1, $2, $3, NOW() - INTERVAL '1 hour')`,
@@ -1720,13 +1720,13 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 			await write(
 				`INSERT INTO role_grant (id, actor_id, role, scope_kind, scope_id)
 				 VALUES ($1, $2, $3, $4, gen_random_uuid())`,
-				[moderator_grant, admin.actor.id, SPINE_MODERATOR_ROLE, SPINE_SCOPE_KIND]
+				[scoped_grant, admin.actor.id, SPINE_PARTICIPANT_ROLE, SPINE_SCOPE_KIND]
 			);
 			const recipient = await f.create_account({ username: 'pin_rr_two_recipient' });
 			const answer = await against_held(
 				async (tx) => {
 					await revoke_grant(admin.account.id, admin_grant, f.actor.id)(tx);
-					await revoke_grant(admin.account.id, moderator_grant, f.actor.id)(tx);
+					await revoke_grant(admin.account.id, scoped_grant, f.actor.id)(tx);
 				},
 				() =>
 					rpc(
@@ -1737,23 +1737,20 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 					)
 			);
 			assert_role_revoked(answer, 'the assign');
-			await assert_refusal_row(admin.account.id, 'role_grant_assign', [
-				moderator_grant,
-				admin_grant
-			]);
+			await assert_refusal_row(admin.account.id, 'role_grant_assign', [scoped_grant, admin_grant]);
 		});
 
 		test('two admins revoking each other’s grants at once: one commits, the other 503s, no hang', async () => {
 			const f = await setup_test();
 			const a = await f.create_account({ username: 'pin_mutual_a', roles: [ROLE_ADMIN] });
 			const b = await f.create_account({ username: 'pin_mutual_b', roles: [ROLE_ADMIN] });
-			// a moderator grant each — no last-admin guard orders their revokes
+			// a scoped grant each — no last-admin guard orders their revokes
 			const moderate = async (actor_id: string): Promise<string> =>
 				(
 					await read<{ id: string }>(
 						`INSERT INTO role_grant (actor_id, role, scope_kind, scope_id)
 						 VALUES ($1, $2, $3, gen_random_uuid()) RETURNING id`,
-						[actor_id, SPINE_MODERATOR_ROLE, SPINE_SCOPE_KIND]
+						[actor_id, SPINE_PARTICIPANT_ROLE, SPINE_SCOPE_KIND]
 					)
 				).id;
 			const grant_a = await moderate(a.actor.id);
@@ -1813,9 +1810,9 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 			);
 		});
 
-		const cell_of = (answer: RpcResult): { id: string; review_state: string | null } => {
+		const cell_of = (answer: RpcResult): { id: string } => {
 			assert.ok(answer.ok, JSON.stringify(answer));
-			return (answer.result as { cell: { id: string; review_state: string | null } }).cell;
+			return (answer.result as { cell: { id: string } }).cell;
 		};
 
 		// -- a content write across a revoke of the grant that admits it -------

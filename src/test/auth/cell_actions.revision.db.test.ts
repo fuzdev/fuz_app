@@ -1,16 +1,13 @@
 /**
  * `cell.revision` and the content writes: which writes move the revision,
- * what a create is born with, and edits of a cell carrying a review marker.
+ * what a create is born with, and the edit gate's locked re-check.
  *
  * Every content write moves `revision` — `cell_update` with `data` or
  * `path`, a field set or delete on the cell, an item insert, move or delete
  * under it — and nothing else does (visibility, grant and soft delete writes
  * leave it; a create and a clone are born at `0`). A gated create keeps the
- * visibility asked for and is born unreviewed; an edit doesn't ask the
- * authorizer. An edit of a cell whose marker is pending or rejected (set by
- * hand: no verb writes one) is direct, the marker unchanged. An `editor`
- * grant reads and edits a pending contribution; a `viewer` grant reads it
- * not. Under the cell's row lock a content write reads the caller's level
+ * visibility asked for; an edit doesn't ask the authorizer. Under the cell's
+ * row lock a content write reads the caller's level
  * again, so a grant gone since the gate refuses. Twin of the Rust
  * `fuz_cell_actions` revision tests.
  *
@@ -24,7 +21,6 @@ import {
 	cell_clone_action_spec,
 	cell_create_action_spec,
 	cell_delete_action_spec,
-	cell_get_action_spec,
 	cell_update_action_spec,
 	ERROR_CELL_NOT_FOUND,
 	type CellJson,
@@ -106,9 +102,8 @@ describe_db('cell revision', (get_db) => {
 	const row = async (id: Uuid) => {
 		const r = await get_db().query_one<{
 			revision: number;
-			review_state: string | null;
 			visibility: string;
-		}>('SELECT revision, review_state, visibility FROM cell WHERE id = $1', [id]);
+		}>('SELECT revision, visibility FROM cell WHERE id = $1', [id]);
 		assert.ok(r, 'the row');
 		return r;
 	};
@@ -245,11 +240,10 @@ describe_db('cell revision', (get_db) => {
 	});
 
 	describe('creates', () => {
-		test('a gated create keeps the visibility asked for, born unreviewed at revision 0', async () => {
+		test('a gated create keeps the visibility asked for, born at revision 0', async () => {
 			const { app, author, root, asked } = await setup();
 			for (const visibility of ['public', 'private'] as const) {
 				const post = await create(app, author, { kind: POST, visibility, parent_id: root.id });
-				assert.strictEqual(post.review_state, null, 'born unreviewed');
 				assert.strictEqual(post.visibility, visibility, `born ${visibility}`);
 				assert.strictEqual(post.revision, 0);
 				assert.strictEqual(asked.at(-1)?.parent_id, root.id, 'the authorizer was asked');
@@ -257,74 +251,14 @@ describe_db('cell revision', (get_db) => {
 		});
 	});
 
-	describe('edits of a cell carrying a review marker', () => {
-		test('a pending contribution is edited directly by its author, the marker unchanged', async () => {
+	describe('edits', () => {
+		test('a contribution is edited directly by its author, asking no authorizer', async () => {
 			const { app, author, root, asked } = await setup();
 			const post = await create(app, author, { kind: POST, parent_id: root.id });
-			await get_db().query(`UPDATE cell SET review_state = 'pending' WHERE id = $1`, [post.id]);
 			const before = asked.length;
 			const edited = await update(app, author, post.id, { data: { label: 'draft 2' } });
-			assert.strictEqual(edited.review_state, 'pending');
 			assert.strictEqual(edited.revision, 1);
 			assert.strictEqual(asked.length, before, 'an edit asks no authorizer');
-		});
-
-		test('a rejected contribution stays rejected on edit', async () => {
-			const { app, author, root } = await setup();
-			const post = await create(app, author, { kind: POST, parent_id: root.id });
-			await get_db().query(`UPDATE cell SET review_state = 'rejected' WHERE id = $1`, [post.id]);
-			const edited = await update(app, author, post.id, { data: { label: 'resubmitted?' } });
-			assert.strictEqual(edited.review_state, 'rejected');
-			assert.strictEqual(edited.revision, 1);
-		});
-
-		test('an editor grant reads and edits a pending contribution, a viewer grant reads it not', async () => {
-			const { app, author, root } = await setup();
-			// an unreviewed contribution takes grants; the marker is then set to
-			// pending by hand — no verb grants on a pending cell
-			const comment = await create(app, author, {
-				kind: POST,
-				visibility: 'private',
-				parent_id: root.id
-			});
-			const editor = await app.create_account({ username: 'rev_editor' });
-			const viewer = await app.create_account({ username: 'rev_viewer' });
-			for (const [who, level] of [
-				[editor, 'editor'],
-				[viewer, 'viewer']
-			] as const) {
-				const granted = await call(
-					app,
-					cell_grant_create_action_spec,
-					{ cell_id: comment.id, level, principal: { kind: 'actor', actor_id: who.actor.id } },
-					author.create_session_headers()
-				);
-				assert.ok(granted.ok, JSON.stringify(granted));
-			}
-			await get_db().query(`UPDATE cell SET review_state = 'pending' WHERE id = $1`, [comment.id]);
-
-			const editor_read = await call(
-				app,
-				cell_get_action_spec,
-				{ id: comment.id },
-				editor.create_session_headers()
-			);
-			assert.ok(editor_read.ok, 'the editor reads it');
-			assert.isTrue(editor_read.result.can_edit);
-			const editor_edit = await update(app, editor, comment.id, {
-				data: { label: 'by the editor' }
-			});
-			assert.strictEqual(editor_edit.review_state, 'pending');
-			assert.strictEqual(editor_edit.revision, 1);
-
-			const viewer_read = await call(
-				app,
-				cell_get_action_spec,
-				{ id: comment.id },
-				viewer.create_session_headers()
-			);
-			assert.ok(!viewer_read.ok, 'the viewer reads it not');
-			assert.strictEqual(viewer_read.status, 404);
 		});
 	});
 

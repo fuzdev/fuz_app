@@ -12,17 +12,9 @@
  *   list embeds the same `can_view_cell_sql` text, aliased, so one stands for
  *   them all), and `query_cell_grants_for_caller_in_cells` against the grants
  *   the model says name the caller. And, across two forms, over the singles:
- *   on another actor's private cell, unreviewed or admitted, for a caller
- *   without the global `admin` grant, grants-for-caller returns the cell's lone
- *   grant exactly when `query_cell_list` lists the cell.
- * - The reviewer domain, over every caller with at most two held role grants:
- *   `root_reviewer_sql` on each root shape, `query_cell_for_viewer_with_review`
- *   on the root (its reviewer, a deleted root read by no one, and across its two answers:
- *   the root's manager exactly when its level is manage, since a root's
- *   manager is "a global admin or its owner", `docs/security.md` §
- *   Authorization), `query_cell_list` and `query_cell_for_viewer_with_review` over
- *   contributions under a real root (the steward arm beside the view
- *   predicate, one text in both).
+ *   on another actor's private cell, for a caller without the global `admin`
+ *   grant, grants-for-caller returns the cell's lone grant exactly when
+ *   `query_cell_list` lists the cell.
  *
  * Every pair of held grants runs in both orders, since they bind as parallel
  * arrays whose order a query could favor. Each pair of cell grants is seeded
@@ -60,7 +52,6 @@ import type { Db } from '#lib/db/db.ts';
 import { run_migrations } from '#lib/db/migrate.ts';
 import {
 	query_cell_for_viewer,
-	query_cell_for_viewer_with_review,
 	query_cell_list,
 	query_cell_load_many_within
 } from '#lib/db/cell_queries.ts';
@@ -71,7 +62,6 @@ import {
 	cell_access_sql,
 	cell_viewer_from_auth,
 	cell_viewer_params,
-	root_reviewer_sql,
 	type CellViewer
 } from '#lib/db/cell_access_sql.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
@@ -89,45 +79,32 @@ import {
 	pair_caller_label,
 	pair_cell_label,
 	pair_compare_bool,
-	pair_compare_reviewer,
 	pair_compare_sets,
-	pair_contribution_label,
 	pair_grant_label,
 	pair_grant_pairs,
 	pair_grants_label,
 	pair_held_halves,
 	pair_held_pair_callers,
-	pair_root_label,
 	pair_set_label,
 	pair_single_callers,
 	PAIR_ACCESS_HELD,
 	PAIR_CELLS,
-	PAIR_CONTRIBUTIONS,
 	PAIR_GRANTS,
 	PAIR_GRANT_LISTS_AT_MOST_ONE,
-	PAIR_MODERATOR_ROLE,
-	PAIR_REVIEW_HELD,
-	PAIR_ROOTS,
 	type PairActorSym,
 	type PairCaller,
 	type PairDirection,
 	type PairCell,
-	type PairContribution,
 	type PairFailure,
 	type PairGrant,
 	type PairHeld,
-	type PairReviewer,
-	type PairRoot,
 	type PairSym
 } from '../cell_pairs.ts';
 import {
 	model_access,
 	model_access_includes,
-	model_contribution_cell,
 	model_grants_naming,
-	model_root_reviewer,
 	model_shared_with,
-	model_stewards,
 	type ModelAccess
 } from '../cell_model.ts';
 import { cell_viewer_context } from '../cell_viewer_context.ts';
@@ -144,8 +121,6 @@ const init_schema = async (db: Db): Promise<void> => {
 };
 
 const factory = create_pglet_wasm_factory(init_schema);
-
-const MODERATOR_ROLES: ReadonlyArray<string> = [PAIR_MODERATOR_ROLE];
 
 /** No bound a test's rows reach. */
 const UNBOUNDED = 1_000_000;
@@ -172,9 +147,7 @@ const with_fork = async <T>(fn: (db: Db, ids: SymIds) => Promise<T>): Promise<T>
 			A: actor_id(CALLER_USERNAME),
 			O: actor_id(OTHER_USERNAME),
 			S: '05000000-0000-4000-8000-000000000005' as Uuid,
-			T: '07000000-0000-4000-8000-000000000007' as Uuid,
-			R: '0e000000-0000-4000-8000-00000000000e' as Uuid,
-			X: '0f000000-0000-4000-8000-00000000000f' as Uuid
+			T: '07000000-0000-4000-8000-000000000007' as Uuid
 		};
 		return await fn(db, ids);
 	} finally {
@@ -314,9 +287,9 @@ const seed_access = async (
 	const cell_ids = [...cell_by_grants.values()];
 	const sym_id = (sym: PairSym | null): Uuid | null => (sym === null ? null : ids[sym]);
 	await db.query(
-		`INSERT INTO cell (id, data, visibility, review_state, created_by)
-		 SELECT id, '{}'::jsonb, $2::cell_visibility, $3::text, $4::uuid FROM unnest($1::uuid[]) AS t(id)`,
-		[cell_ids, cell.visibility, cell.review, sym_id(cell.created_by)]
+		`INSERT INTO cell (id, data, visibility, created_by)
+		 SELECT id, '{}'::jsonb, $2::cell_visibility, $3::uuid FROM unnest($1::uuid[]) AS t(id)`,
+		[cell_ids, cell.visibility, sym_id(cell.created_by)]
 	);
 	await db.query(
 		`INSERT INTO cell_grant (id, cell_id, level, actor_id, role, scope_id)
@@ -341,11 +314,10 @@ const seed_access = async (
 	const cells = await db.query<{
 		id: Uuid;
 		visibility: PairCell['visibility'];
-		review_state: PairCell['review'];
 		created_by: Uuid | null;
 		live: boolean;
 	}>(
-		`SELECT id, visibility, review_state, created_by, deleted_at IS NULL AS live FROM cell WHERE id = ANY($1::uuid[])`,
+		`SELECT id, visibility, created_by, deleted_at IS NULL AS live FROM cell WHERE id = ANY($1::uuid[])`,
 		[cell_ids]
 	);
 	const grants = await db.query<{
@@ -386,8 +358,7 @@ const seed_access = async (
 		const got = seeded_label(
 			{
 				created_by: read(c.created_by) as PairActorSym | null,
-				visibility: c.visibility,
-				review: c.review_state
+				visibility: c.visibility
 			},
 			grant_labels_by_cell.get(c.id) ?? []
 		);
@@ -627,9 +598,7 @@ const bind_access_form = <T>(form: AccessForm<T>): BoundAccessForm<T> => {
 
 const LIST_FORM = bind_access_form(
 	view_form('query_cell_list', async (db, viewer) =>
-		(
-			await query_cell_list({ db }, { viewer, moderator_roles: MODERATOR_ROLES, limit: UNBOUNDED })
-		).map((r) => r.id)
+		(await query_cell_list({ db }, { viewer, limit: UNBOUNDED })).map((r) => r.id)
 	)
 );
 
@@ -708,7 +677,6 @@ const ACCESS_FORMS: ReadonlyArray<AccessFormRun> = [
 						{ db },
 						{
 							viewer,
-							moderator_roles: MODERATOR_ROLES,
 							limit: UNBOUNDED,
 							shared_with_caller_only: true
 						}
@@ -734,26 +702,22 @@ const ACCESS_FORMS: ReadonlyArray<AccessFormRun> = [
 
 /**
  * The single-grant cases the cross-form check reads: another actor's private
- * cell, unreviewed or admitted, where a grant of either level is the only arm
+ * cell, where a grant of either level is the only arm
  * that can admit; a caller without the global `admin` grant, whose bypass
  * lists every cell; and each grant alone.
  */
 const cross_form_cases = (): Array<[PairCell, PairCaller, ReadonlyArray<PairGrant>]> =>
-	PAIR_CELLS.filter(
+	PAIR_CELLS.filter((cell) => cell.created_by === 'O' && cell.visibility === 'private').flatMap(
 		(cell) =>
-			cell.created_by === 'O' &&
-			cell.visibility === 'private' &&
-			(cell.review === null || cell.review === 'admitted')
-	).flatMap((cell) =>
-		ACCESS_SINGLE_CALLERS.filter(
-			(caller) => !caller.held.some((h) => h.role === 'admin' && h.scope === null)
-		).flatMap((caller) =>
-			PAIR_GRANTS.map((g): [PairCell, PairCaller, ReadonlyArray<PairGrant>] => [
-				cell,
-				caller,
-				single_list(g)
-			])
-		)
+			ACCESS_SINGLE_CALLERS.filter(
+				(caller) => !caller.held.some((h) => h.role === 'admin' && h.scope === null)
+			).flatMap((caller) =>
+				PAIR_GRANTS.map((g): [PairCell, PairCaller, ReadonlyArray<PairGrant>] => [
+					cell,
+					caller,
+					single_list(g)
+				])
+			)
 	);
 
 /** Seeds every unit of every cell shape once, and records every access form's answers on it. */
@@ -775,310 +739,7 @@ const record_access_forms = async (): Promise<void> => {
 	}
 };
 
-// --- the reviewer domain
-
-const REVIEW_SINGLE_CALLERS = pair_single_callers(PAIR_REVIEW_HELD);
-const REVIEW_PAIR_CALLERS = pair_held_pair_callers(PAIR_REVIEW_HELD);
-const REVIEW_CALLERS = [...REVIEW_SINGLE_CALLERS, ...REVIEW_PAIR_CALLERS];
-
-interface ReviewSeed {
-	readonly contribution_by_id: Map<string, PairContribution>;
-	readonly contribution_ids: Array<Uuid>;
-	/** `R`'s id in this database. */
-	readonly root_id: Uuid;
-}
-
-/**
- * Seeds one root shape: `R` as the shape says, `X` a live root of `O`'s, a
- * contribution by `O` per contribution shape; then reads them back.
- */
-const seed_review = async (db: Db, ids: SymIds, root: PairRoot): Promise<ReviewSeed> => {
-	await db.query(
-		`INSERT INTO cell (id, data, visibility, created_by, deleted_at)
-		 VALUES ($1, '{}'::jsonb, 'public', $2, CASE WHEN $3::bool THEN NULL ELSE NOW() END),
-		        ($4, '{}'::jsonb, 'public', $5, NULL)`,
-		[ids.R, root.created_by === null ? null : ids[root.created_by], root.live, ids.X, ids.O]
-	);
-	const contribution_by_id: Map<string, PairContribution> = new Map();
-	for (const c of PAIR_CONTRIBUTIONS) contribution_by_id.set(crypto.randomUUID(), c);
-	const contribution_ids = [...contribution_by_id.keys()] as Array<Uuid>;
-	const contributions = [...contribution_by_id.values()];
-	await db.query(
-		`INSERT INTO cell (id, data, visibility, review_state, created_by, root_id, parent_id)
-		 SELECT id, '{}'::jsonb, vis::cell_visibility, rs, $4::uuid, root, root
-		 FROM unnest($1::uuid[], $2::text[], $3::text[], $5::uuid[]) AS t(id, vis, rs, root)`,
-		[
-			contribution_ids,
-			contributions.map((c) => c.visibility),
-			contributions.map((c) => c.review),
-			ids.O,
-			contributions.map((c) => (c.root === null ? null : ids[c.root]))
-		]
-	);
-	// read every row back, and compare its label with the case's
-	const read = create_sym_reader(ids);
-	const roots = await db.query<{ created_by: Uuid | null; deleted_at: string | null }>(
-		`SELECT created_by, deleted_at FROM cell WHERE id = $1`,
-		[ids.R]
-	);
-	assert.strictEqual(roots.length, 1);
-	assert.strictEqual(
-		pair_root_label({
-			created_by: read(roots[0]!.created_by) as PairActorSym | null,
-			live: roots[0]!.deleted_at === null
-		}),
-		pair_root_label(root),
-		'the root read back as another case'
-	);
-	const cells = await db.query<{
-		id: Uuid;
-		visibility: PairContribution['visibility'];
-		review_state: PairContribution['review'];
-		created_by: Uuid | null;
-		root_id: Uuid | null;
-		parent_id: Uuid | null;
-		live: boolean;
-	}>(
-		`SELECT id, visibility, review_state, created_by, root_id, parent_id, deleted_at IS NULL AS live FROM cell WHERE id = ANY($1::uuid[])`,
-		[contribution_ids]
-	);
-	assert.strictEqual(cells.length, contribution_ids.length);
-	const read_contribution = (row: (typeof cells)[number]): string =>
-		read(row.created_by) === 'O' && row.parent_id === row.root_id && row.live
-			? pair_contribution_label({
-					root: read(row.root_id) as PairContribution['root'],
-					review: row.review_state,
-					visibility: row.visibility
-				})
-			: `contrib(by ${read(row.created_by)})`;
-	const label_by_cell: Map<string, string> = new Map();
-	for (const row of cells) {
-		const seeded = contribution_by_id.get(row.id);
-		assert.ok(seeded, `a contribution no seed wrote: ${row.id}`);
-		label_by_cell.set(row.id, read_contribution(row));
-		assert.strictEqual(
-			label_by_cell.get(row.id),
-			pair_contribution_label(seeded),
-			'a contribution read back as another case'
-		);
-	}
-	return { contribution_by_id, contribution_ids, root_id: ids.R };
-};
-
-/** `X`, the other root: a live root of `O`'s. */
-const X_ROOT: PairRoot = { created_by: 'O', live: true };
-
-/** A review form bound to the store of its answers, as `AccessFormRun`. */
-interface ReviewFormRun {
-	readonly name: string;
-	readonly record: (
-		db: Db,
-		viewer: CellViewer,
-		seed: ReviewSeed,
-		root: PairRoot,
-		caller: PairCaller
-	) => Promise<void>;
-	readonly check: () => void;
-}
-
-/** A form over the reviewer domain: its answer for one caller on a root shape, and the model's. */
-interface ReviewForm<T> {
-	readonly name: string;
-	readonly run: (db: Db, viewer: CellViewer, seed: ReviewSeed) => Promise<T>;
-	readonly model: (caller: PairCaller, root: PairRoot) => T;
-	readonly compare: (got: T, want: T) => PairDirection | null;
-	readonly label: (a: T, want: T) => string;
-}
-
-/**
- * Binds a review form: `check` holds every caller of at most two held grants
- * on every root shape to the model, and counts the held pairs whose singles
- * differ in the form's own answers.
- */
-const bind_review_form = <T>(form: ReviewForm<T>): ReviewFormRun => {
-	const answers: Map<PairRoot, Map<PairCaller, T>> = new Map();
-	// a form that throws stops recording and fails its own test, not the others'
-	let failed: { error: unknown } | null = null;
-	return {
-		name: form.name,
-		record: async (db, viewer, seed, root, caller) => {
-			if (failed) return;
-			let answer: T;
-			try {
-				answer = await form.run(db, viewer, seed);
-			} catch (error) {
-				failed = { error };
-				return;
-			}
-			let by_caller = answers.get(root);
-			if (!by_caller) answers.set(root, (by_caller = new Map()));
-			by_caller.set(caller, answer);
-		},
-		check: () => {
-			if (failed) throw failed.error;
-			const failures: Array<PairFailure> = [];
-			let witnesses = 0;
-			let checked = 0;
-			for (const root of PAIR_ROOTS) {
-				const by_caller = answers.get(root);
-				assert.ok(by_caller, `no answers recorded for ${pair_root_label(root)}`);
-				const answer = (caller: PairCaller): T => {
-					const got = by_caller.get(caller);
-					assert.ok(got !== undefined, `no answer for ${pair_caller_label(caller)}`);
-					return got;
-				};
-				for (const caller of REVIEW_CALLERS) {
-					checked++;
-					if (caller.held.length === 2) {
-						const [c1, c2] = pair_held_halves(caller, REVIEW_SINGLE_CALLERS);
-						if (
-							form.compare(answer(c1), answer(c2)) !== null &&
-							pair_held_witness_eligible(c1, c2)
-						) {
-							witnesses++;
-						}
-					}
-					const got = answer(caller);
-					const want = form.model(caller, root);
-					const direction = form.compare(got, want);
-					if (direction === null) continue;
-					failures.push({
-						form: form.name,
-						check: caller.held.length === 2 ? 'held pair' : 'single',
-						direction,
-						case: `${pair_caller_label(caller)} ${pair_root_label(root)}`,
-						got: form.label(got, want),
-						want: form.label(want, got),
-						grants: caller.held.length,
-						caller
-					});
-				}
-			}
-			assert_no_pair_failures(failures, checked);
-			assert_pair_witnessed(form.name, 'held pair', witnesses);
-		}
-	};
-};
-
-/** A set answer's label: what it has that the other doesn't. */
-const set_more_label = (a: ReadonlySet<string>, other: ReadonlySet<string>): string =>
-	`${pair_set_label(new Set([...a].filter((x) => !other.has(x))))} more`;
-
-const REVIEW_FORMS: ReadonlyArray<ReviewFormRun> = [
-	bind_review_form<PairReviewer>({
-		name: 'root_reviewer_sql',
-		run: async (db, viewer, seed) => {
-			const rows = await db.query<{ reviewer: PairReviewer | null }>(
-				`WITH ${caller_role_grants_cte('$3', '$4')}
-				 SELECT ${root_reviewer_sql('r', { is_admin: '$1', actor_id: '$2' }, '$5')} AS reviewer
-				 FROM cell r WHERE r.id = $6`,
-				[...cell_viewer_params(viewer), MODERATOR_ROLES, seed.root_id]
-			);
-			assert.strictEqual(rows.length, 1, 'the reviewer read missed the root');
-			return rows[0]!.reviewer ?? 'none';
-		},
-		model: (caller, root) => model_root_reviewer(caller, root, 'R'),
-		compare: pair_compare_reviewer,
-		label: (a) => a
-	}),
-	bind_review_form<PairReviewer>({
-		// the root read as a gate reads it; the read's reviewer is its manager
-		// exactly when its level is manage, since a root's manager is "a global
-		// admin or its owner" (`docs/security.md` § Authorization)
-		name: 'query_cell_for_viewer_with_review reviewer',
-		run: async (db, viewer, seed) => {
-			const read = await query_cell_for_viewer_with_review(
-				{ db },
-				cell_viewer_context(viewer),
-				seed.root_id,
-				MODERATOR_ROLES
-			);
-			// a deleted root is read by no one
-			if (!read) return 'none';
-			assert.strictEqual(
-				read.reviewer === 'manager',
-				read.access === 'manage',
-				`the root's manager is its manage level (reviewer ${read.reviewer}, access ${read.access})`
-			);
-			return read.reviewer ?? 'none';
-		},
-		model: (caller, root) => (root.live ? model_root_reviewer(caller, root, 'R') : 'none'),
-		compare: pair_compare_reviewer,
-		label: (a) => a
-	}),
-	bind_review_form<ReadonlySet<string>>({
-		name: 'query_cell_for_viewer_with_review steward',
-		// each contribution read as `cell_get` reads it: its view, or the steward arm
-		run: async (db, viewer, seed) => {
-			const seen: Set<string> = new Set();
-			for (const id of seed.contribution_ids) {
-				const read = await query_cell_for_viewer_with_review(
-					{ db },
-					cell_viewer_context(viewer),
-					id,
-					MODERATOR_ROLES
-				);
-				const contribution = seed.contribution_by_id.get(id);
-				assert.ok(read && contribution, `the one read missed a contribution: ${id}`);
-				if (read.access !== 'none' || read.steward) {
-					seen.add(pair_contribution_label(contribution));
-				}
-			}
-			return seen;
-		},
-		model: (caller, root) =>
-			new Set(
-				PAIR_CONTRIBUTIONS.filter(
-					(c) =>
-						model_access_includes(model_access(caller, model_contribution_cell(c), []), 'view') ||
-						model_stewards(caller, c, { R: root, X: X_ROOT })
-				).map(pair_contribution_label)
-			),
-		compare: pair_compare_sets,
-		label: set_more_label
-	}),
-	bind_review_form<ReadonlySet<string>>({
-		name: 'query_cell_list steward',
-		run: async (db, viewer, seed) => {
-			const rows = await query_cell_list(
-				{ db },
-				{ viewer, moderator_roles: MODERATOR_ROLES, ids: seed.contribution_ids, limit: UNBOUNDED }
-			);
-			return new Set(
-				rows.map((r) => {
-					const contribution = seed.contribution_by_id.get(r.id);
-					assert.ok(contribution, `a listed cell no seed wrote: ${r.id}`);
-					return pair_contribution_label(contribution);
-				})
-			);
-		},
-		// the view predicate, then the steward arm beside it
-		model: (caller, root) =>
-			new Set(
-				PAIR_CONTRIBUTIONS.filter(
-					(c) =>
-						model_access_includes(model_access(caller, model_contribution_cell(c), []), 'view') ||
-						model_stewards(caller, c, { R: root, X: X_ROOT })
-				).map(pair_contribution_label)
-			),
-		compare: pair_compare_sets,
-		label: set_more_label
-	})
-];
-
-/** Seeds every root shape once, and records every review form's answers on it. */
-const record_review_forms = async (): Promise<void> => {
-	for (const root of PAIR_ROOTS) {
-		await with_fork(async (db, ids) => {
-			const seed = await seed_review(db, ids, root);
-			for (const caller of REVIEW_CALLERS) {
-				const viewer = to_viewer(caller, ids);
-				for (const form of REVIEW_FORMS) await form.record(db, viewer, seed, root, caller);
-			}
-		});
-	}
-};
-
+/** The form of `forms` named `name`. */
 const form_named = <F extends { readonly name: string }>(
 	forms: ReadonlyArray<F>,
 	name: string
@@ -1092,7 +753,6 @@ describe('the SQL cell forms against the model', () => {
 	// one pass over the seeds answers every form; each test then checks one
 	beforeAll(async () => {
 		await record_access_forms();
-		await record_review_forms();
 	}, RECORD_TIMEOUT_MS);
 
 	test('cell_access_sql', () => {
@@ -1163,21 +823,5 @@ describe('the SQL cell forms against the model', () => {
 			scoped.listed > 0 && scoped.unlisted > 0,
 			'the cases meet a scoped role grant both matching and missing the held scope'
 		);
-	});
-
-	test('root_reviewer_sql', () => {
-		form_named(REVIEW_FORMS, 'root_reviewer_sql').check();
-	});
-
-	test('query_cell_for_viewer_with_review, the reviewer of a root', () => {
-		form_named(REVIEW_FORMS, 'query_cell_for_viewer_with_review reviewer').check();
-	});
-
-	test('query_cell_for_viewer_with_review, the steward arm', () => {
-		form_named(REVIEW_FORMS, 'query_cell_for_viewer_with_review steward').check();
-	});
-
-	test('query_cell_list, the steward arm', () => {
-		form_named(REVIEW_FORMS, 'query_cell_list steward').check();
 	});
 });

@@ -1607,9 +1607,8 @@ Keeper's `grant_paths` is `['bootstrap']` (no `'admin'`), so it cannot be
 granted via web.
 
 **Scope rules**: a scoped grant or offer must name a scope kind its role lists
-in `RoleSpec.applicable_scope_kinds` (and a role with a
-`RoleSpec.scope_authority` is granted at such a kind only, never globally) and
-a scope that kind's `exists` resolver admits. The spine checks both on
+in `RoleSpec.applicable_scope_kinds` and a scope that kind's `exists`
+resolver admits. The spine checks both on
 offer-create and `role_grant_assign`
 whatever a consumer `authorize` decides — the kind before the callback, the
 scope after it under the scope lock, so a caller the callback refuses never
@@ -1705,8 +1704,7 @@ resource-scoped lookup where existence itself is privileged returns the
 **same `not_found` shape** for "no such row" and "exists but the caller
 can't view it" — never a `forbidden` that would confirm the id. The cell
 surface applies it uniformly: `cell_get` / `cell_clone` (no `view`
-level), `cell_update` (no `edit` level, whose editor arm
-requires review admission as the read does) and `cell_delete` (no `manage`
+level), `cell_update` (no `edit` level) and `cell_delete` (no `manage`
 level, so an editor who can read the cell gets it too) answer
 `ERROR_CELL_NOT_FOUND`, identical to a genuine miss. The uniform property is
 the **wire shape**, not one shared predicate: a caller cannot enumerate
@@ -1760,9 +1758,8 @@ may write, the caller at the level — a `viewer` grant for `view`, an
 `editor` grant for `edit`, the owner on its own row for `manage` — must
 answer otherwise. So a verb that lets a viewer edit, or an editor manage,
 fails here even though a stranger is refused. The levels are actor grants on
-the row the field names; what a role grant, the steward arm (a root's
-moderator on a pending contribution), a grantee revoking its own grant, or a
-visibility write admits is not this check's. A field that deviates is listed
+the row the field names; what a role grant, a grantee revoking its own grant,
+or a visibility write admits is not this check's. A field that deviates is listed
 on its seeder with the side and the reason, and the list is checked both
 ways: an unlisted deviation fails, and so does a listed one that stops
 deviating or that no call reached. The spine has none.
@@ -1792,14 +1789,14 @@ before it: none, view, edit, manage. A caller gets the highest level any row
 below gives it. No row takes a level away, so another grant never lowers what a
 caller can do.
 
-| Caller                                       | Level  | While                                 |
-| -------------------------------------------- | ------ | ------------------------------------- |
-| A global `admin`                             | manage | always                                |
-| The cell's owner, the actor in `created_by`  | manage | always                                |
-| Anyone, signed in or not, on a `public` cell | view   | unreviewed or `admitted`              |
-| The holder of a `viewer` grant               | view   | unreviewed or `admitted`              |
-| The holder of an `editor` grant              | view   | not `rejected`                        |
-| The holder of an `editor` grant              | edit   | not `rejected`, and the cell is owned |
+| Caller                                       | Level  | While              |
+| -------------------------------------------- | ------ | ------------------ |
+| A global `admin`                             | manage | always             |
+| The cell's owner, the actor in `created_by`  | manage | always             |
+| Anyone, signed in or not, on a `public` cell | view   | always             |
+| The holder of a `viewer` grant               | view   | always             |
+| The holder of an `editor` grant              | view   | always             |
+| The holder of an `editor` grant              | edit   | the cell is owned  |
 
 - **A grant names an actor or a role.** One naming an actor admits that actor
   alone. One naming a role admits every actor holding an active grant of the
@@ -1816,9 +1813,9 @@ caller can do.
   one.
 - **Role grants need an acting actor.** A request with no acting actor (an
   account-grain route, or an optional-actor read sent without `acting`) holds
-  no role grants, so every arm that reads a role — a role-shaped cell grant,
-  the global `admin` bypass, and a moderator's steward arm —
-  admits only a request that resolved an actor. The request context's type
+  no role grants, so every arm that reads a role — a role-shaped cell grant
+  and the global `admin` bypass — admits only a request that resolved an
+  actor. The request context's type
   admits no other state (`RequestContext`, and `CellViewer` in SQL), so no
   handler or query can be handed an actor-less caller holding roles.
 - **A request with no acting actor** reaches what an anonymous one does.
@@ -1827,7 +1824,7 @@ caller can do.
   carrying a grant of a role it holds. Each listed cell comes with the grants
   on it that name the caller (`cell_grants`): one naming its actor, or one of
   a role it holds, naming a scope it holds the role at or naming none,
-  whatever the grant's level or the cell's review state.
+  whatever the grant's level.
 
 **What each cell verb needs of each id.** `Needs` is the `id_access` kind the
 field declares on its spec: a level, which the handler asks of the caller on
@@ -1844,15 +1841,15 @@ to its masked declaration, a listed deviation aside (above).
 | Verb                     | Field                | Needs       | Then                                                                                                                                                                                    |
 | ------------------------ | -------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `cell_create`            | `parent_id`          | `view`      | then the create authorizer, where one is mounted                                                                                                                                        |
-| `cell_get`               | `id`                 | `view`      | or the steward arm: a reviewer of its root reads a pending or rejected contribution                                                                                                     |
+| `cell_get`               | `id`                 | `view`      |                                                                                                                                                                                         |
 | `cell_update`            | `cell_id`            | `edit`      | manage to change its `visibility`                                                                                                                                                       |
 | `cell_delete`            | `cell_id`            | `manage`    |                                                                                                                                                                                         |
 | `cell_list`              | `created_by`         | `view`      | a filter: a cell the caller can't read is left out, not refused                                                                                                                         |
 | `cell_list`              | `ids[]`              | `view`      | a filter, as above                                                                                                                                                                      |
 | `cell_list`              | `ref`                | `view`      | a filter, as above                                                                                                                                                                      |
 | `cell_list`              | `root_id`            | `view`      | a filter, as above                                                                                                                                                                      |
-| `cell_clone`             | `source_id`          | `view`      | the steward arm doesn't reach it; then the create authorizer, as on a root `cell_create`, for each cell it writes                                                                       |
-| `cell_grant_create`      | `cell_id`            | `manage`    | then `authorize_grant_create`, where the app mounts it (403 `cell_grant_not_authorized`); a pending or rejected cell takes no grant (403 `cell_grant_unadmitted`)                       |
+| `cell_clone`             | `source_id`          | `view`      | then the create authorizer, as on a root `cell_create`, for each cell it writes                                                                                                         |
+| `cell_grant_create`      | `cell_id`            | `manage`    | then `authorize_grant_create`, where the app mounts it (403 `cell_grant_not_authorized`)                                                                                                |
 | `cell_grant_create`      | `principal.actor_id` | `target`    | the grantee                                                                                                                                                                             |
 | `cell_grant_create`      | `principal.scope_id` | `target`    | the scope of a role-shaped grant                                                                                                                                                        |
 | `cell_grant_revoke`      | `grant_id`           | `manage`    | of the grant's cell, or the grantee of an actor-shaped grant, or, where the app mounts `authorize_grant_revoke`, the steward of a role grant's scope; anyone else gets the 404 mask     |
@@ -1886,24 +1883,11 @@ What no id field carries:
   cell `cell_clone` writes. With none mounted, creation is open. An edit asks
   no authorizer.
 
-**Review gates reads.** No verb writes a cell's review marker: a cell is
-born unreviewed. Where one is set, a cell's effective audience is its
-visibility or grants **and** its review admission (unreviewed or `admitted`),
-so a pending or rejected contribution stays out of its audience even when
-public: a pending one reaches its author, admins and the holders of an
-`editor` grant on it, a rejected one its author and admins alone. A reviewer
-of the governing root (its manager, or a moderator of it: an active grant of
-a role with `scope_authority: 'moderator'` scoped to the root,
-`root_reviewer_sql`) reads it through a separate steward arm
-(`steward`, read beside the level by `query_cell_for_viewer_with_review`) at `cell_get`, `cell_list` and the cell fact route only — never clone, a create under it, the relation reads, or the
-grant paths — so reviewing a contribution never lets the reviewer copy it
-out or build under it.
-
 **Deleting a root leaves its contributions.** `cell_delete` takes one cell, and the
 view rule never asks whether a contribution's root is live. Under a deleted root
 a contribution keeps its visibility, its grants and its owner, so a public one is
-still listed and read. Nothing more can be created there, and with no live root it
-has no reviewer: its owner or a global `admin` can delete it.
+still listed and read. Nothing more can be created there; its owner or a global `admin` can delete
+it.
 
 **A clone is bounded.** `cell_clone` spends the budget a create does and
 writes many rows, so it refuses (400 `cell_clone_too_large`) a source with
@@ -2039,10 +2023,8 @@ handler that catches one and answers otherwise records none; the Rust
 (`invalid_params` / `cell_grant_unknown_role`), an actor-shaped grant to the
 cell's own owner is refused (`cell_grant_principal_is_owner`), one to an
 actor that is missing or deleted is refused as `not_found` (`actor not
-found`, the same answer for both, so no grant waits to wake on an undelete),
-and a grant on a contribution whose review doesn't admit an audience is
-refused (`forbidden` / `cell_grant_unadmitted`, no admin exemption) — each
-after the manage-tier authorization, so a non-manager still gets the 404
+found`, the same answer for both, so no grant waits to wake on an undelete) —
+each after the manage-tier authorization, so a non-manager still gets the 404
 mask, not a role-registry or actor probe. A consumer's
 `authorize_grant_create` hook can narrow who a manager may share with, never
 widen it; `authorize_grant_revoke` is
@@ -2245,7 +2227,7 @@ referencing cell:
 GET /api/cells/:cell_id/facts/:hash
 ```
 
-The check is "the caller views the cell, or reviews its live governing root and the cell is a pending or rejected contribution (the steward arm), AND `cell.refs` includes the hash" — scoped
+The check is "the caller views the cell AND `cell.refs` includes the hash" — scoped
 to _that one reference_, **never unioned across the fact's other referrers**.
 A caller who can view a cell that references the bytes reads them through that
 cell; a caller who cannot view a given cell cannot read the fact through it,

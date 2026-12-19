@@ -5,11 +5,8 @@
  *
  * - `GET /api/cells/:cell_id/facts/:hash` — the **per-reference read**.
  *   The request names the referencing cell. Authz is scoped to that one
- *   reference: `(view of the cell OR the steward arm) AND
- *   cell.refs includes hash`, the steward arm being a reviewer of the
- *   governing root (its manager, or a moderator of it) reading a pending or
- *   rejected contribution (`cell_steward_sql`). This is the path non-admin callers use, and the only path for
- *   confidential content.
+ *   reference: `view of the cell AND cell.refs includes hash`. This is the
+ *   path non-admin callers use, and the only path for confidential content.
  * - `GET /api/facts/:hash` — the **bare-hash read**, restricted to admins.
  *
  * Embedded facts stream from the `fact.bytes` PG column; external facts
@@ -74,8 +71,7 @@
  * (`get_public_account`, over what the `/api/*` auth middleware set) by
  * resolving the caller's single actor and loading their role_grants.
  * Unauthed callers pass through with `req_ctx: null` and are admitted only by
- * a `cell.visibility === 'public'` cell whose `review_state` admits an audience (unreviewed or
- * `'admitted'`). Multi-actor accounts fall through with `req_ctx: null`
+ * a `cell.visibility === 'public'` cell. Multi-actor accounts fall through with `req_ctx: null`
  * — there's no `acting?` slot on a pure-public route, so multi-actor
  * callers are treated as anonymous. A scope-narrowed API token is treated as
  * anonymous too, not refused (`get_public_account`): a narrowed token
@@ -145,14 +141,14 @@ import {
 	has_scoped_role,
 	type RequestContext
 } from '../auth/request_context.ts';
-import { ROLE_ADMIN, type RoleRegistry } from '../auth/role_schema.ts';
+import { ROLE_ADMIN } from '../auth/role_schema.ts';
 import { query_active_actors_by_account } from '../auth/account_queries.ts';
 import { define_route, type RouteContext, type RouteSpec } from '../http/route_spec.ts';
 import { route_fail, route_raw, type RouteFailOf, type RouteRaw } from '../http/route_result.ts';
 import { REST_INTERNAL_ERROR } from '../http/error_schemas.ts';
 import { query_get_fact, query_get_fact_meta } from '../db/fact_queries.ts';
 import { to_uint8 } from '../db/fact_store.ts';
-import { query_cell_for_viewer_with_review } from '../db/cell_queries.ts';
+import { query_cell_for_viewer } from '../db/cell_queries.ts';
 import { file_fact_url_addresses, parse_file_fact_url } from '../db/file_fact_url.ts';
 import type { XAccelConfig } from './x_accel.ts';
 import { FACT_CACHE_CONTROL, FACT_SECURITY_HEADERS } from './fact_security_headers.ts';
@@ -185,17 +181,6 @@ export interface CreateServeFactRouteSpecOptions {
 	 */
 	x_accel?: XAccelConfig;
 	log: Logger;
-}
-
-/**
- * Options for `create_serve_cell_fact_route_spec` — the serving options, and
- * the role registry its steward arm reads (a moderator
- * of the governing root reads a pending or rejected contribution's facts).
- * The bare-hash route is admin-only and takes none.
- */
-export interface CreateServeCellFactRouteSpecOptions extends CreateServeFactRouteSpecOptions {
-	/** The mounting's role registry, the one its cell actions take. Twin of the Rust `FactServingRouteState.roles`. */
-	roles: RoleRegistry;
 }
 
 /** Serving config threaded into the shared byte-serving helper. */
@@ -348,9 +333,9 @@ const build_public_request_context = async (
  * Build the cell-scoped `GET /api/cells/:cell_id/facts/:hash` `RouteSpec`
  * — the per-reference read.
  *
- * Reads the named cell with the caller's standing on it
- * (`query_cell_for_viewer_with_review`, 404 if missing / soft-deleted), requires view — or
- * the steward arm, over `options.roles` — and then `cell.refs` to include the hash
+ * Reads the named cell with the caller's level on it
+ * (`query_cell_for_viewer`, 404 if missing / soft-deleted), requires view,
+ * and then `cell.refs` to include the hash
  * (else 404, masked), then serves the bytes. The view check runs first, so a
  * caller that can't view the cell learns nothing about its refs. Authz is
  * scoped to this one `(cell, hash)` edge — never unioned across the fact's
@@ -361,9 +346,9 @@ const build_public_request_context = async (
  * visibility per-reference.
  */
 export const create_serve_cell_fact_route_spec = (
-	options: CreateServeCellFactRouteSpecOptions
+	options: CreateServeFactRouteSpecOptions
 ): RouteSpec => {
-	const { facts_dir, x_accel, log, roles } = options;
+	const { facts_dir, x_accel, log } = options;
 	const config: ServeFactConfig = { facts_dir, x_accel, log };
 	return define_route({
 		method: 'GET',
@@ -371,7 +356,7 @@ export const create_serve_cell_fact_route_spec = (
 		auth: { account: 'none', actor: 'none' },
 		reads_credential: true,
 		description:
-			'Serve content-addressed fact bytes through a named referencing cell. 404 unless the cell admits the caller to view it (or the steward arm: a reviewer of the governing root, its manager or a moderator, reading a pending or rejected contribution) AND references the hash (per-reference, never union-of-referrers).',
+			'Serve content-addressed fact bytes through a named referencing cell. 404 unless the cell admits the caller to view it AND references the hash (per-reference, never union-of-referrers).',
 		params: cell_fact_params_schema,
 		input: literal(null),
 		// The body is a binary stream; no JSON output schema applies.
@@ -379,23 +364,15 @@ export const create_serve_cell_fact_route_spec = (
 		handler: async (route) => {
 			const { cell_id, hash } = route.params;
 
-			// Resolve the named cell with the caller's standing on it, in one
+			// Resolve the named cell with the caller's level on it, in one
 			// read. Per-reference view check — scoped to *this* cell only. It
 			// runs before the edge check, so a cell the caller can't view does
 			// the same work, and answers the same 404 as a missing or
 			// soft-deleted one, whether or not it references the hash — the
-			// edge stays unobservable to a non-viewer. A reviewer of the
-			// governing root (its manager or a moderator) also reads a pending
-			// or rejected contribution's facts (the steward arm,
-			// `cell_steward_sql`).
+			// edge stays unobservable to a non-viewer.
 			const req_ctx = await build_public_request_context(route);
-			const read = await query_cell_for_viewer_with_review(
-				{ db: route.db },
-				req_ctx,
-				cell_id,
-				roles.moderator_roles
-			);
-			if (!read || (read.access === 'none' && !read.steward)) {
+			const read = await query_cell_for_viewer({ db: route.db }, req_ctx, cell_id);
+			if (!read || read.access === 'none') {
 				// 404 (not 403) so an unviewable cell→fact edge doesn't leak.
 				return route_raw({ status: 404 });
 			}

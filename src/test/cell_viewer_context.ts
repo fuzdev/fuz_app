@@ -1,8 +1,7 @@
 /**
  * A request context built from a `CellViewer`, for the checks that walk
  * viewers but call a read that takes a request context (the one read,
- * `query_cell_for_viewer` and `query_cell_for_viewer_with_review`, and
- * `query_cell_visible_ids`).
+ * `query_cell_for_viewer`, and `query_cell_visible_ids`).
  *
  * @module
  */

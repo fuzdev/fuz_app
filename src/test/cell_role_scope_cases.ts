@@ -22,9 +22,8 @@
  *   at the scope the cell grant names, or at any scope when it names none."
  * - A global holder holds the role at no scope, so it doesn't match a cell
  *   grant naming one.
- * - A `viewer` grant gives view while the cell is unreviewed or `admitted`; an
- *   `editor` grant gives view while it is not `rejected`, and edit while it is
- *   not `rejected` and the cell is owned.
+ * - A `viewer` grant gives view; an `editor` grant gives view, and edit while
+ *   the cell is owned.
  *
  * The cell is private and owned by another actor, so the grant is the only arm
  * that can admit: no public arm, no owner arm, no admin.
@@ -62,8 +61,6 @@ export const ScopeCase = s.object({
 	name: s.string,
 	held: ScopeCaseHeld,
 	grant: ScopeCaseGrant,
-	/** The cell's review marker: unreviewed, or a contribution's. */
-	review: s.nullable(s.literals(['admitted', 'pending', 'rejected'])),
 	/** Whether the grant names the caller: its role, at the held scope or any. */
 	names_caller: s.boolean,
 	view: s.boolean,

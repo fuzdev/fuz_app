@@ -1,18 +1,15 @@
 /**
  * The cell rules in SQL: the view predicate a query applies to a cell row
- * before `LIMIT`, so a page holds only rows the caller may view, the caller's
- * level on a cell, who reviews a root, and the steward arm.
+ * before `LIMIT`, so a page holds only rows the caller may view, and the
+ * caller's level on a cell.
  *
  * `can_view_cell_sql` is the one SQL form of the view rule: `query_cell_list`
- * embeds it (adding the steward arm, `cell_steward_sql`, beside it), and the
- * relation lists apply it to the cell at the other end of each edge.
- * `cell_access_sql` answers the caller's `CellAccess` on a cell, its view arm
- * that same predicate, and `root_reviewer_sql` who reviews a root, which the
- * steward arm embeds. `cell_shared_with_caller_sql` is
+ * embeds it, and the relation lists apply it to the cell at the other end of
+ * each edge. `cell_access_sql` answers the caller's `CellAccess` on a cell,
+ * its view arm that same predicate. `cell_shared_with_caller_sql` is
  * the `shared_with: 'me'` list's rule, the caller's grant footprint.
  * `query_cell_for_viewer` (`db/cell_queries.ts`) is the one read every cell
- * gate decides on: a cell with the caller's level on it, and with
- * `query_cell_for_viewer_with_review` its review and steward arm too. Each
+ * gate decides on: a cell with the caller's level on it. Each
  * binds the caller through a `CellViewer`, which `cell_viewer_from_auth`
  * builds from a request context, and the role-shaped arms read the
  * `caller_role_grants` CTE `caller_role_grants_cte` defines. Twin of the
@@ -24,11 +21,6 @@
  */
 
 import type { Uuid } from '../primitive_schemas.ts';
-import {
-	cell_review_admits_audience_sql,
-	cell_review_admits_editor_sql,
-	cell_review_is_stewardable_sql
-} from './cell_review.ts';
 import { has_scoped_role, type RequestContext } from '../auth/request_context.ts';
 import { ROLE_ADMIN } from '../auth/role_schema.ts';
 
@@ -61,7 +53,7 @@ export type CellViewer =
 			readonly actor_id: Uuid;
 			/** Whether the actor holds the global admin role — the arm that admits every cell. */
 			readonly is_admin: boolean;
-			/** The actor's active role grants — the role-shaped grant arm and the steward arms. */
+			/** The actor's active role grants — the role-shaped grant arm. */
 			readonly role_grants: ReadonlyArray<CellViewerRoleGrant>;
 	  }
 	| { readonly kind: 'unrestricted' };
@@ -106,9 +98,7 @@ export const cell_viewer_from_auth = (auth: RequestContext | null): CellViewer =
 
 /**
  * Where a query binds the `CellViewer` facts the fragments read
- * (`can_view_cell_sql`, `cell_access_sql`, `root_reviewer_sql`,
- * `cell_steward_sql`) — each a `$N`
- * placeholder.
+ * (`can_view_cell_sql`, `cell_access_sql`) — each a `$N` placeholder.
  */
 export interface CellViewerSqlParams {
 	/** The global-admin flag (`bool`). */
@@ -151,9 +141,8 @@ export const cell_viewer_params = (
 /**
  * The `caller_role_grants` CTE body (no `WITH`): the caller's
  * `(role, scope_id)` pairs, unnested once per query from the parallel arrays
- * `cell_viewer_params` binds at placeholders `roles` and `scope_ids`, so the grant arms and the steward
- * arm's moderator check read one set of pairs rather than each re-scanning
- * `unnest`.
+ * `cell_viewer_params` binds at placeholders `roles` and `scope_ids`, so the
+ * grant arms read one set of pairs rather than each re-scanning `unnest`.
  *
  * @param roles - the placeholder of the roles array (`text[]`)
  * @param scope_ids - the placeholder of the scope-id array (`uuid[]`)
@@ -187,10 +176,8 @@ export const cell_grant_admits_caller_sql = (g_alias: string, actor_id: string):
 	   )`;
 
 /**
- * The view rule over the cell alias `c_alias`: admin, the owner, or — while
- * the cell's `review_state` admits an audience — `public` or a `cell_grant` of
- * any level admitting the caller, or — while it admits an editor (a pending
- * contribution too) — an `editor` grant admitting the caller.
+ * The view rule over the cell alias `c_alias`: admin, the owner, `public`, or
+ * a `cell_grant` of any level admitting the caller.
  *
  * Reads the caller at `params`; the grant arms need the
  * `caller_role_grants_cte` in scope. Liveness (`deleted_at IS NULL`) is the
@@ -205,17 +192,10 @@ export const can_view_cell_sql = (c_alias: string, params: CellViewerSqlParams):
 	return `(
 	     ${is_admin}::bool
 	     OR (${actor_id}::uuid IS NOT NULL AND ${c_alias}.created_by = ${actor_id})
-	     OR (${cell_review_admits_audience_sql(c_alias)} AND (
-	       ${c_alias}.visibility = 'public'
-	       OR (${actor_id}::uuid IS NOT NULL AND EXISTS (
-	         SELECT 1 FROM cell_grant g
-	         WHERE g.cell_id = ${c_alias}.id AND ${cell_grant_admits_caller_sql('g', actor_id)}
-	       ))
-	     ))
-	     OR (${cell_review_admits_editor_sql(c_alias)} AND ${actor_id}::uuid IS NOT NULL AND EXISTS (
+	     OR ${c_alias}.visibility = 'public'
+	     OR (${actor_id}::uuid IS NOT NULL AND EXISTS (
 	       SELECT 1 FROM cell_grant g
-	       WHERE g.cell_id = ${c_alias}.id AND g.level = 'editor'
-	         AND ${cell_grant_admits_caller_sql('g', actor_id)}
+	       WHERE g.cell_id = ${c_alias}.id AND ${cell_grant_admits_caller_sql('g', actor_id)}
 	     ))
 	   )`;
 };
@@ -233,8 +213,7 @@ export type CellAccess = 'none' | 'view' | 'edit' | 'manage';
  *
  * - `'manage'` — the global admin flag, or the owner (`created_by` is the
  *   acting actor). A system cell (`created_by` NULL) has no owner.
- * - `'edit'` — the cell is owned, its `review_state` admits an editor
- *   (`cell_review_admits_editor_sql`), and an `editor` grant admits the caller.
+ * - `'edit'` — the cell is owned and an `editor` grant admits the caller.
  * - `'view'` — `can_view_cell_sql` itself, so the level and the list filter
  *   can't disagree.
  * - `'none'` otherwise.
@@ -252,7 +231,6 @@ export const cell_access_sql = (c_alias: string, params: CellViewerSqlParams): s
 	     WHEN ${is_admin}::bool THEN 'manage'
 	     WHEN ${actor_id}::uuid IS NOT NULL AND ${c_alias}.created_by = ${actor_id} THEN 'manage'
 	     WHEN ${c_alias}.created_by IS NOT NULL
-	       AND ${cell_review_admits_editor_sql(c_alias)}
 	       AND EXISTS (
 	         SELECT 1 FROM cell_grant e
 	         WHERE e.cell_id = ${c_alias}.id AND e.level = 'editor'
@@ -264,97 +242,13 @@ export const cell_access_sql = (c_alias: string, params: CellViewerSqlParams): s
 };
 
 /**
- * How a caller reviews the contributions under a root — what `root_reviewer_sql`
- * answers. A `'manager'` manages the root (a global admin or its owner); a
- * `'moderator'` holds review authority alone, never the manage tier. Twin of
- * the Rust `fuz_cell::cell_access_sql::RootReviewer`.
- */
-export type RootReviewer = 'manager' | 'moderator';
-
-/**
- * Who reviews the contributions under the root alias `r_alias`, as a SQL text
- * expression: NULL on a deleted root, which has no reviewers; on a live one
- * `'manager'` for the global admin flag or the root's owner, `'moderator'`
- * while the caller holds a role of `moderator_roles` scoped to the root's id
- * (read from `caller_role_grants`; a global grant of the role reviews no
- * root), else NULL. An unrestricted viewer (`CELL_VIEWER_UNRESTRICTED`) reads
- * as `'manager'` on a live root.
- *
- * Needs the `caller_role_grants_cte` in scope.
- *
- * @param r_alias - the root's `cell` alias in the enclosing query
- * @param params - where the query binds the caller
- * @param moderator_roles - the placeholder of `RoleRegistry.moderator_roles` (`text[]`)
- * @returns the SQL expression (parenthesized), of type `text`
- */
-export const root_reviewer_sql = (
-	r_alias: string,
-	params: CellViewerSqlParams,
-	moderator_roles: string
-): string => {
-	const { is_admin, actor_id } = params;
-	return `(CASE
-	     WHEN ${r_alias}.deleted_at IS NOT NULL THEN NULL
-	     WHEN ${is_admin}::bool OR (${actor_id}::uuid IS NOT NULL AND ${r_alias}.created_by = ${actor_id}) THEN 'manager'
-	     WHEN EXISTS (
-	       SELECT 1 FROM caller_role_grants m
-	       WHERE m.role = ANY(${moderator_roles}::text[]) AND m.scope_id = ${r_alias}.id
-	     ) THEN 'moderator'
-	   END)`;
-};
-
-/**
- * The steward arm over the cell alias `c_alias`: the caller reviews the live
- * governing root (`root_reviewer_sql`, with the moderator roles at
- * `moderator_roles`) of a pending or rejected contribution. Never part of the
- * level, since a steward may lack view: `query_cell_list` ORs it beside the
- * view predicate and `query_cell_for_viewer_with_review` answers it beside the
- * level, one text for both, so the list and the gates can't disagree on it.
- * Needs the `caller_role_grants_cte` in scope.
- *
- * **Where it applies** — the reads a reviewer works from: `cell_get`, the
- * cell-scoped fact route, and `cell_list`'s general predicate
- * (`query_cell_list`); a site consults it only once the level is `'none'`.
- *
- * **Where it must not** — every other read keeps the view rule alone:
- * `cell_clone` (a steward copying a contribution out from under its
- * review), the parent check on `cell_create` (a steward contributing under
- * a pending post), the relation endpoint gates, `query_cell_visible_ids`
- * (the `cell_get` bundle), the field / item lists' SQL view filter and
- * `cell_item_move`'s slot filter, `cell_list`'s `shared_with` semi-join (a
- * grant footprint, not a review queue), `cell_grant_revoke`'s
- * `still_admitted` recompute, and the cell gates
- * (`auth/cell_action_helpers.ts`). Widening one of these is a decision, not a
- * sweep. Twin of the Rust `fuz_cell::cell_access_sql::cell_steward_sql`.
- *
- * @param c_alias - the `cell` alias in the enclosing query
- * @param params - where the query binds the caller
- * @param moderator_roles - the placeholder of `RoleRegistry.moderator_roles` (`text[]`)
- * @returns the SQL predicate (parenthesized)
- */
-export const cell_steward_sql = (
-	c_alias: string,
-	params: CellViewerSqlParams,
-	moderator_roles: string
-): string =>
-	`(${params.actor_id}::uuid IS NOT NULL AND ${c_alias}.root_id IS NOT NULL AND ${cell_review_is_stewardable_sql(c_alias)}
-	       AND EXISTS (
-	         SELECT 1 FROM cell r
-	         WHERE r.id = ${c_alias}.root_id
-	           AND ${root_reviewer_sql('r', params, moderator_roles)} IS NOT NULL
-	       ))`;
-
-/**
  * The `shared_with: 'me'` rule over the cell alias `c_alias`: a cell another
  * actor owns that a `cell_grant` admits the caller at placeholder `actor_id`
- * to — a grant of any level while the cell's `review_state` admits an
- * audience, an `editor` grant while it admits an editor (a pending
- * contribution too), as in `can_view_cell_sql`. The caller's grant
- * footprint, so no admin bypass, no public arm and no steward arm.
+ * to, by a grant of any level, as in `can_view_cell_sql`. The caller's grant
+ * footprint, so no admin bypass and no public arm.
  *
- * One `EXISTS` with the review rule read off the grant that admits: the
- * planner pulls it up to a semi-join on every supported Postgres, where an
- * `IN` per review arm under an `OR` stays a hashed subplan and falls to a
+ * One `EXISTS`: the planner pulls it up to a semi-join on every supported
+ * Postgres, where an `IN` under an `OR` stays a hashed subplan and falls to a
  * per-row scan once the grant set outgrows hash memory. Every plan still
  * scans `cell`; no form starts from the caller's grants, since the role arm
  * of `cell_grant_admits_caller_sql` reads every role-shaped grant.
@@ -374,7 +268,5 @@ export const cell_shared_with_caller_sql = (c_alias: string, actor_id: string): 
 	       SELECT 1 FROM cell_grant g
 	       WHERE g.cell_id = ${c_alias}.id
 	         AND ${cell_grant_admits_caller_sql('g', actor_id)}
-	         AND (${cell_review_admits_audience_sql(c_alias)}
-	           OR (g.level = 'editor' AND ${cell_review_admits_editor_sql(c_alias)}))
 	     )
 	   )`;

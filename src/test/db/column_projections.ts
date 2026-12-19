@@ -53,8 +53,5 @@ export const column_projection_exempt_tables: Record<string, string> = {
 	bootstrap_lock:
 		'single-row lock — read as the `bootstrapped` flag and flipped by conditional UPDATE',
 	fact_ref: 'edge table — read as `target_hash` lists, never as rows',
-	memo: 'reserved for MemoStore — no reads yet',
-	cell_proposal: 'the review record — no verb reads or writes it; dropped with the review columns',
-	cell_review_decision:
-		'the review record — no verb reads or writes it; dropped with the review columns'
+	memo: 'reserved for MemoStore — no reads yet'
 };

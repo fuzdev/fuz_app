@@ -24,8 +24,8 @@ export type AllCellActionDeps = CellActionDeps & {
  * Options for `create_all_cell_actions`.
  *
  * `roles` flows to the CRUD factory — `cell_delete` tears down a cell that is
- * a registered cell-backed scope (`cell_kind_is_scope`), and the reads read
- * its `moderator_roles` — and to the `cell_grant_*` sub-factory, which
+ * a registered cell-backed scope (`cell_kind_is_scope`) — and to the
+ * `cell_grant_*` sub-factory, which
  * role-validates actor-shaped grants against it, so callers thread their app's role schema (the same one
  * `create_standard_rpc_actions` takes).
  */

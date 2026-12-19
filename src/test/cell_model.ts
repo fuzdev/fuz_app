@@ -1,8 +1,7 @@
 /**
  * The model of the cell rules the pair checks hold every form to: one rule per
  * row of `docs/security.md` § Authorization, "Who reaches a cell", over the
- * pair domain's symbols (`cell_pairs.ts`), and short rules for a root's
- * reviewer and the steward read.
+ * pair domain's symbols (`cell_pairs.ts`).
  *
  * A rule is a level, what it ranges over, and its conditions. The answer is
  * the best level of the rules that match, and a rule matches when **one**
@@ -18,16 +17,7 @@
  * @module
  */
 
-import {
-	PAIR_MODERATOR_ROLE,
-	type PairCaller,
-	type PairCell,
-	type PairContribution,
-	type PairGrant,
-	type PairHeld,
-	type PairReviewer,
-	type PairRoot
-} from './cell_pairs.ts';
+import type { PairCaller, PairCell, PairGrant, PairHeld } from './cell_pairs.ts';
 
 /** A caller's level on a cell, each including the ones before it. */
 export type ModelAccess = 'none' | 'view' | 'edit' | 'manage';
@@ -86,9 +76,6 @@ const held_global_admin: Condition = (_c, w) =>
 const owns_cell: Condition = (c) => c.caller.kind === 'actor' && c.cell.created_by === 'A';
 const cell_owned: Condition = (c) => c.cell.created_by !== null;
 const cell_public: Condition = (c) => c.cell.visibility === 'public';
-/** Unreviewed or `admitted`. */
-const audience_admitted: Condition = (c) => c.cell.review === null || c.cell.review === 'admitted';
-const not_rejected: Condition = (c) => c.cell.review !== 'rejected';
 
 const grant_level =
 	(level: PairGrant['level']): Condition =>
@@ -111,24 +98,24 @@ const grant_names_caller: Condition = (c, w) => {
 const ACCESS_RULES: ReadonlyArray<Rule> = [
 	{ row: 'a global admin', level: 'manage', range: 'held', when: [held_global_admin] },
 	{ row: 'the owner', level: 'manage', range: 'nothing', when: [owns_cell] },
-	{ row: 'a public cell', level: 'view', range: 'nothing', when: [cell_public, audience_admitted] },
+	{ row: 'a public cell', level: 'view', range: 'nothing', when: [cell_public] },
 	{
 		row: 'a viewer grant',
 		level: 'view',
 		range: 'grant',
-		when: [grant_level('viewer'), grant_names_caller, audience_admitted]
+		when: [grant_level('viewer'), grant_names_caller]
 	},
 	{
 		row: 'an editor grant, view',
 		level: 'view',
 		range: 'grant',
-		when: [grant_level('editor'), grant_names_caller, not_rejected]
+		when: [grant_level('editor'), grant_names_caller]
 	},
 	{
 		row: 'an editor grant, edit',
 		level: 'edit',
 		range: 'grant',
-		when: [grant_level('editor'), grant_names_caller, not_rejected, cell_owned]
+		when: [grant_level('editor'), grant_names_caller, cell_owned]
 	}
 ];
 
@@ -143,7 +130,7 @@ export const model_access = (
 		'none'
 	);
 
-/** The grants on a cell that name the caller, whatever their level or the cell's review state. */
+/** The grants on a cell that name the caller, whatever their level. */
 export const model_grants_naming = (
 	caller: PairCaller,
 	cell: PairCell,
@@ -165,53 +152,3 @@ export const model_shared_with = (
 ): boolean =>
 	cell.created_by !== 'A' &&
 	ACCESS_RULES.some((rule) => rule.range === 'grant' && matches({ caller, cell, grants }, rule));
-
-// --- the reviewer, the steward rule
-
-export type ModelRootSym = 'R' | 'X';
-
-/** The roots a form was given, by symbol: a root missing governs nothing. */
-export type ModelRoots = Partial<Record<ModelRootSym, PairRoot>>;
-
-/** Only a global admin manages a system cell. */
-const SYSTEM_CELL: PairCell = { created_by: null, visibility: 'private', review: null };
-
-/**
- * Who reviews the contributions under the root `at`: nobody once it is
- * deleted; while it is live, its manager (a global admin or its owner) or a
- * holder of the moderator role scoped to it.
- */
-export const model_root_reviewer = (
-	caller: PairCaller,
-	root: PairRoot,
-	at: ModelRootSym
-): PairReviewer => {
-	if (!root.live) return 'none';
-	const as_cell: PairCell = { ...SYSTEM_CELL, created_by: root.created_by };
-	if (model_access(caller, as_cell, []) === 'manage') return 'manager';
-	const moderates = caller.held.some((h) => h.role === PAIR_MODERATOR_ROLE && h.scope === at);
-	return moderates ? 'moderator' : 'none';
-};
-
-/** A reviewer of a contribution's governing root reads it while it is pending or rejected. */
-export const model_stewards = (
-	caller: PairCaller,
-	contribution: PairContribution,
-	roots: ModelRoots
-): boolean => {
-	const at = contribution.root;
-	const root = at === null ? undefined : roots[at];
-	return (
-		at !== null &&
-		root !== undefined &&
-		(contribution.review === 'pending' || contribution.review === 'rejected') &&
-		model_root_reviewer(caller, root, at) !== 'none'
-	);
-};
-
-/** A contribution as a cell: by `O`, with no grants. */
-export const model_contribution_cell = (c: PairContribution): PairCell => ({
-	created_by: 'O',
-	visibility: c.visibility,
-	review: c.review
-});

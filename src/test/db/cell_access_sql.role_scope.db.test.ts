@@ -9,7 +9,7 @@
  *   when it says view. The cell is another actor's, so a grant that gives view
  *   also puts it in the caller's `shared_with: 'me'` list.
  * - `query_cell_grants_for_caller_in_cells`: the case's grant exactly when it
- *   names the caller, whatever its level or the cell's review marker: the
+ *   names the caller, whatever its level: the
  *   statement's `shared_with: 'me'` line, every grant naming the caller.
  * - `cell_access_sql`: `'edit'` when the case says edit, else `'view'` when it
  *   says view, else `'none'`; never `'manage'`, since the cell is another
@@ -91,7 +91,6 @@ const seed = async (deps: QueryDeps): Promise<Seed> => {
 		const cell = await query_cell_create(deps, {
 			data: {},
 			visibility: 'private',
-			review_state: c.review,
 			created_by: owner.id
 		});
 		const grant = await query_cell_grant_create(deps, {
@@ -148,7 +147,6 @@ describe_db('role-scope matching, the SQL forms', (get_db) => {
 				(
 					await query_cell_list(deps, {
 						viewer: s.viewer,
-						moderator_roles: [],
 						ids: [s.cell_id],
 						limit: UNBOUNDED
 					})
@@ -166,7 +164,6 @@ describe_db('role-scope matching, the SQL forms', (get_db) => {
 				(
 					await query_cell_list(deps, {
 						viewer: s.viewer,
-						moderator_roles: [],
 						ids: [s.cell_id],
 						limit: UNBOUNDED,
 						shared_with_caller_only: true

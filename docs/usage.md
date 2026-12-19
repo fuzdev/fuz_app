@@ -1428,8 +1428,7 @@ const backend = await create_app_backend({
 ```
 
 `CELL_MIGRATION_NS` (namespace `fuz_cell`) creates `cell`, `cell_grant`,
-`cell_field`, `cell_item`, and the review record's `cell_proposal` and
-`cell_review_decision`, which no verb reads or writes. It FKs into the `actor` table, which the
+`cell_field` and `cell_item`. It FKs into the `actor` table, which the
 builtin auth namespace, always run first, creates.
 
 ### Action surface
@@ -1495,14 +1494,10 @@ between the check and the write refuses as the gate does.
 
 Access control is SQL (`db/cell_access_sql.ts`), one level per caller and
 cell, highest first: `manage` (admin or owner, not delegable), `edit` (an
-`editor` grant on an owned cell whose review admits an editor), `view`
-(`public`, or a `viewer`+ grant, both only for an unreviewed or admitted
-cell; an `editor` grant on a system cell not `rejected` gives view), else `none`; beside it the steward rule (a
-reviewer of the governing root — its manager or a moderator — reading a
-pending or rejected contribution). A gate reads the cell and the level in one
-statement, `query_cell_for_viewer(deps, auth, id)` on the request context
-(`query_cell_for_viewer_with_review(deps, auth, id, moderator_roles)` adds the
-reviewer and steward answers); the list queries filter by the same view
+`editor` grant on an owned cell), `view` (`public`, or a `viewer`+ grant; an
+`editor` grant on a system cell gives view), else `none`. A gate reads the
+cell and the level in one statement, `query_cell_for_viewer(deps, auth, id)`
+on the request context; the list queries filter by the same view
 predicate, with a `CellViewer` from `cell_viewer_from_auth`. Reads are IDOR-masking: a miss and an
 unauthorized read both answer `cell_not_found`, and relation reads filter
 targets by visibility, so hidden children can't be enumerated through edges.
@@ -1596,15 +1591,12 @@ const serve_options = {
 		: undefined,
 	log
 };
-// `roles` is the registry the cell actions take, so a moderator reads here too
-create_serve_cell_fact_route_spec({ ...serve_options, roles }); // GET /api/cells/:cell_id/facts/:hash
+create_serve_cell_fact_route_spec(serve_options); // GET /api/cells/:cell_id/facts/:hash
 create_serve_fact_route_spec(serve_options); // GET /api/facts/:hash — admin only
 ```
 
 `GET /api/cells/:cell_id/facts/:hash` admits the caller only when the named
-cell references the hash and the caller can view the cell, or reviews its
-governing root and the cell is a pending or rejected contribution (the
-steward arm); every refusal is the same `404`; the bare-hash route is admin-only. Embedded facts stream from
+cell references the hash and the caller can view the cell; every refusal is the same `404`; the bare-hash route is admin-only. Embedded facts stream from
 Postgres; external facts answer an `X-Accel-Redirect` in production (nginx
 serves the bytes) or stream from disk in dev and tests. The fact directory
 and the redirect prefix are the app's own env vars (extend `BaseServerEnv`);

@@ -20,8 +20,8 @@ import '../assert_dev_env.ts';
  * - **root-create admin-only** — a non-admin `space` root → **403**
  *   `cell_create_forbidden`; admin → succeeds.
  * - **a contribution gated by its edge** — under a public space, an
- *   unauthorized stranger → **403**; a `participant` → succeeds, born
- *   unreviewed at the author's visibility; a kind the edge doesn't list →
+ *   unauthorized stranger → **403**; a `participant` → succeeds, at the
+ *   author's visibility; a kind the edge doesn't list →
  *   **403**.
  * - **404 on a hidden parent vs 403 on a visible one** — a contribution under a
  *   **private** space the caller can't view → **404** `cell_not_found` (the
@@ -87,11 +87,6 @@ export const describe_cell_gated_create_cross_tests = (
 				assert.strictEqual(space.cell.kind, SPACE_CELL_KIND, 'admin creates the space root');
 				assert.strictEqual(space.cell.parent_id, null, 'a root is parentless');
 				assert.strictEqual(space.cell.root_id, null, 'a root has no governing root');
-				assert.strictEqual(
-					space.cell.review_state,
-					null,
-					'a root carries no review marker even under a mounted authorizer (review is a contribution concept)'
-				);
 			}
 		);
 
@@ -145,7 +140,7 @@ export const describe_cell_gated_create_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_gated_create']),
-			'an allowed contribution is born unreviewed at its visibility; an unlisted kind under a space is denied',
+			'an allowed contribution is born at its visibility; an unlisted kind under a space is denied',
 			async () => {
 				const fixture = await setup_test();
 				const space = expect_output(
@@ -173,7 +168,6 @@ export const describe_cell_gated_create_cross_tests = (
 						),
 						CellCreateOutput
 					);
-					assert.strictEqual(created.cell.review_state, null, `${kind}: born unreviewed`);
 					assert.strictEqual(created.cell.visibility, 'public', `${kind}: the author's visibility`);
 				}
 				// `comment` is an edge under a post, not under a space
@@ -280,7 +274,6 @@ export const describe_cell_gated_create_cross_tests = (
 					space.cell.id,
 					'the governing root resolves to the space (deep read through the post), not the post'
 				);
-				assert.strictEqual(comment.cell.review_state, null, 'born unreviewed');
 				// a non-participant viewer of the post is refused the edge
 				const stranger = await fixture.create_account({ username: 'deep_stranger' });
 				const denied = await cross_rpc_call(

@@ -193,9 +193,7 @@ export const query_cell_grant_list_for_cell = async (
 /**
  * Load grants that name the caller across multiple cells — the grants
  * `cell_grant_admits_caller_sql` admits, the predicate the view rule's grant
- * arms read — whatever their level or the cell's review state, so a
- * `viewer` grant on a pending cell is returned though it admits nothing. Used
- * to enrich `cell_list` responses with context about what granted access.
+ * arms read — whatever their level. Used to enrich `cell_list` responses with context about what granted access.
  *
  * @param deps - query deps
  * @param cell_ids - cells to fetch grants for

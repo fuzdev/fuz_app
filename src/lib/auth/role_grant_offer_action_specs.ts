@@ -88,7 +88,7 @@ export const ERROR_ROLE_GRANT_BUILTIN_SCOPED = 'role_grant_builtin_scoped' as co
  * Error reason — a grant input names a scope kind its role doesn't apply at:
  * one no registry declares, or one the role's
  * `RoleSpec.applicable_scope_kinds` doesn't list (any kind, for a global-only
- * role), or the global scope for a role with a `RoleSpec.scope_authority`. An
+ * role). An
  * `invalid_params` (400), refused before any read by `role_grant_offer_create`
  * and `role_grant_assign` (`grant_scope_kind_applies`); a pending offer that
  * no longer passes refuses at accept as its grantor no longer authorizing it.

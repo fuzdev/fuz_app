@@ -135,18 +135,9 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   (nullable self-FKs to `cell.id`) are the **directory tree** — immediate
   container + governing root (`root_id = parent.root_id ?? parent.id`, null for a
   root), immutable in v1 (`idx_cell_root` partial-active for subtree feeds).
-  `cell.review_state text` (nullable — `pending` / `admitted` / `rejected`) is
-  the review marker, peer to `visibility` (partial `idx_cell_review_pending` on
-  `root_id WHERE review_state = 'pending'`), read by the read rules and
-  written by no verb (a cell is born `NULL`), never in `data`.
   `cell.revision integer` is the content version: `+ 1` per content write
   (`data` / `path`, a field or item write on the cell); visibility, grant and
-  soft-delete writes leave it. `cell_proposal` and `cell_review_decision` are
-  the review record, read and written by no verb; both cascade with their
-  cell and sit on the db-admin delete floor. `cell.policy jsonb` (nullable),
-  once a root's contribution policy, is read and written by no verb — a
-  table CHECK holds it to roots and to JSON objects (`policy @> '{}'`, the
-  object test pglet runs too). Nullable `created_by` FK to `actor` (NULL =
+  soft-delete writes leave it. Nullable `created_by` FK to `actor` (NULL =
   system origin); `updated_by` and `cell_grant.granted_by` are provenance stamps
   with no FK. GIN on `data` / `refs`; global partial-unique on `path`.
 - **`cell_queries.ts`** —
@@ -157,23 +148,17 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `CellAccess` from one statement; null for a missing or deleted cell,
   `access: 'none'` for a hidden one; under a row lock it runs as its own
   statement after the lock, since a READ COMMITTED subquery keeps the
-  snapshot of the statement that waited), `query_cell_for_viewer_with_review`
-  (the same statement adding the caller's reviewer role when the cell is a
-  root and the steward arm, given the moderator roles),
+  snapshot of the statement that waited),
   `query_cell_visible_ids` (which of some ids the caller may view, the
   `cell_get` bundle's far-end filter),
   the generic `query_cell_list` (filter + SQL-side view predicate
-  `can_view_cell_sql`, review admission included, bound
-  through one `viewer: CellViewer`; the `kind` filter narrows by the `cell.kind`
-  column, the `ref` filter by `cell.refs`, plus `root_id` / `review_state`
-  filters for the per-root feed and review queue), `query_cell_load_many` (bulk id load of
+  `can_view_cell_sql`, bound through one `viewer: CellViewer`; the `kind`
+  filter narrows by the `cell.kind` column, the `ref` filter by `cell.refs`,
+  plus a `root_id` filter for the per-root feed), `query_cell_load_many` (bulk id load of
   full rows, no visibility filter), `query_cell_load_many_within` (full rows the viewer sees,
   refused past a byte bound — the deep-clone walk; `query_cell_data_bytes` weighs a value not yet stored).
-  `query_cell_list` and `query_cell_for_viewer_with_review` share one
-  steward-arm text (`cell_steward_sql`).
   `query_cell_update` moves `revision` in its
   own statement when the patch writes `data` or `path`.
-  `review_state` and `policy` are absent from `CellUpdatePatch`.
   `query_cell_delete` is a one-row soft delete
   that takes no scope lock and tears no scope down — the `cell_delete` action
   adds both for a cell-backed scope (`create_cell_scope_kind`, `src/lib/auth/CLAUDE.md`).
@@ -181,29 +166,19 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `derive_cell_refs` on create/update (exact whole-string hashes, sorted —
   byte-identical with the Rust `extract_refs`). `CellRow.grant_count` is a
   derived projection (correlated subquery on `idx_cell_grant_cell`).
-- **`cell_review.ts`** — the `cell.review_state` read rules as SQL texts
-  (`cell_review_admits_audience_sql`: the allowlist unreviewed ‖
-  `'admitted'`; `cell_review_admits_editor_sql`; `cell_review_is_stewardable_sql`),
-  composed by `cell_access_sql.ts` and `query_cell_list`; the audience rule
-  in memory too (`cell_review_admits_audience`, which `cell_grant_create`
-  refuses a grant by); the `CELL_REVIEW_*` literals. Twin of the Rust `fuz_cell::cell_review`.
 - **`cell_access_sql.ts`** — the cell rules in SQL: `can_view_cell_sql`
-  (admin ‖ owner ‖ review-admitted public or grant), `cell_access_sql` (the
+  (admin ‖ owner ‖ public ‖ grant), `cell_access_sql` (the
   caller's `CellAccess` on a cell — `'none'`, `'view'`, `'edit'` or
   `'manage'` — highest arm first, its view arm `can_view_cell_sql` itself),
-  `root_reviewer_sql` (`'manager'`, `'moderator'` or NULL for a root, which
-  the steward arm embeds), `cell_steward_sql` (the
-  steward arm: a reviewer of a pending or rejected contribution's live root,
-  never part of the level), `cell_shared_with_caller_sql` (the
-  `shared_with: 'me'` list's rule: another actor's cell a grant admits the
-  caller to, by the review rules), the `caller_role_grants_cte` their role-shaped
+  `cell_shared_with_caller_sql` (the `shared_with: 'me'` list's rule: another
+  actor's cell a grant admits the caller to), the `caller_role_grants_cte` their role-shaped
   arms read, and `CellViewer` (the caller it binds, on `kind`: `anonymous`,
   an `actor` with its role grants — only an acting actor holds any — or
   `unrestricted`, which filters nothing and only the lists take;
   `cell_viewer_from_auth` builds one from a request context, an
   account-grain caller as `anonymous`, and the one read builds its own, so
   it can't read as `unrestricted`). `query_cell_list`
-  embeds it beside its steward arm, and the relation lists apply it to the
+  embeds it, and the relation lists apply it to the
   far end before `LIMIT`. Twin of the Rust `fuz_cell::cell_access_sql`,
   held to it by the rendered `src/test/db/cell_access_fragments.sql`.
 - **`cell_grant_queries.ts`** — resource-side ACL: `query_cell_grant_create`

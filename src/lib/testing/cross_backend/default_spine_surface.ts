@@ -44,7 +44,6 @@ import {
 	SPINE_ACCOUNT_PATH_PREFIX,
 	SPINE_CELL_EDITOR_ROLE,
 	SPINE_EXPECTED_SCHEMA_URL,
-	SPINE_MODERATOR_ROLE,
 	SPINE_PARTICIPANT_LEAD_ROLE,
 	SPINE_PARTICIPANT_ROLE,
 	SPINE_RPC_PATH,
@@ -60,9 +59,7 @@ import {
  * admin-grantable role), `SPINE_PARTICIPANT_LEAD_ROLE` (admin-grantable,
  * revoked with `participant`), `SPINE_SELF_SERVICE_ROLE` (admin and
  * self-service; the off-surface `self_service_role_set` toggles it) — those
- * two for `describe_self_service_role_cross_tests` — and
- * `SPINE_MODERATOR_ROLE` (admin-grantable, scoped only, `scope_authority:
- * 'moderator'`). Threaded into the cell spec set's role-validity gate
+ * two for `describe_self_service_role_cross_tests`. Threaded into the cell spec set's role-validity gate
  * **and** the auth grantability gates; the same membership is in the Rust
  * stub's `RoleRegistry` (which the cell spec set also reads). The `participant`
  * entry also gives the admin suite real app-role grant-path coverage
@@ -86,13 +83,7 @@ export const spine_roles: RoleRegistry = create_role_registry(
 		},
 		// global-only (no scope kinds): the participation table's
 		// `role_grant_scope_kind_not_applicable` row for a registered kind
-		{ name: SPINE_SELF_SERVICE_ROLE, grant_paths: [GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE] },
-		{
-			name: SPINE_MODERATOR_ROLE,
-			grant_paths: [GRANT_PATH_ADMIN],
-			applicable_scope_kinds: [SPINE_SCOPE_KIND],
-			scope_authority: 'moderator'
-		}
+		{ name: SPINE_SELF_SERVICE_ROLE, grant_paths: [GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE] }
 	],
 	{
 		scope_kinds: create_scope_kind_registry({

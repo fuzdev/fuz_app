@@ -13,7 +13,6 @@ import {
 	brand,
 	integer,
 	literal,
-	loose_object,
 	max_length,
 	max_value,
 	min_value,
@@ -201,15 +200,6 @@ export const ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH =
 // -- Shared schemas ---------------------------------------------------------
 
 /**
- * A root's contribution policy as `CellJson` reads it — any JSON object,
- * opaque to the spine. No verb writes one.
- */
-export const CellPolicy = meta(loose_object({}), {
-	description: "A root's contribution policy — a JSON object the spine stores without reading."
-});
-export type CellPolicy = Infer<typeof CellPolicy>;
-
-/**
  * Wire form for `cell.path`.
  *
  * At the spec level we only enforce that the value is a non-empty string
@@ -273,14 +263,6 @@ export const CELL_RELATIONS_BUNDLE_LIMIT = 500;
 export const CELL_CLONE_DATA_BYTES_MAX = 1024 * 1024;
 
 /**
- * A cell's `review_state` marker on the wire, when it has one: `'pending'`,
- * `'admitted'`, or `'rejected'` — the only markers the read rules in
- * `db/cell_review.ts` name.
- */
-export const CellReviewState = literals(['pending', 'admitted', 'rejected']);
-export type CellReviewState = Infer<typeof CellReviewState>;
-
-/**
  * The largest `cell.revision` — the column is a PostgreSQL `integer`, so a
  * wire revision past it names none (twin of the Rust `CELL_REVISION_MAX`,
  * `i32::MAX`).
@@ -320,7 +302,7 @@ export const CellJson = object({
 	}),
 	visibility: meta(CellVisibility, {
 		description:
-			"Access-control tag. `'public'` admits everyone (including unauthenticated visitors); `'private'` (default) admits admin / owner / `cell_grant`-admitted callers. Past admin and owner, either admits only while `review_state` is `null` or `'admitted'` (an `editor` grant also while `'pending'`). Top-level column, not inside `data`."
+			"Access-control tag. `'public'` admits everyone (including unauthenticated visitors); `'private'` (default) admits admin / owner / `cell_grant`-admitted callers. Top-level column, not inside `data`."
 	}),
 	refs: nullable(array(FactHashSchema)),
 	parent_id: meta(nullable(Uuid), {
@@ -331,17 +313,9 @@ export const CellJson = object({
 		description:
 			'Governing root of the directory subtree, denormalized for flat-subtree queries (`root_id = parent.root_id ?? parent.id`). `null` for a root. Set once at create, immutable in v1.'
 	}),
-	review_state: meta(nullable(CellReviewState), {
-		description:
-			"Review-lifecycle marker (`'pending'` / `'admitted'` / `'rejected'`); `null` = unreviewed. No verb writes it; the read rule still honors a marker a row carries."
-	}),
 	revision: meta(CellRevision, {
 		description:
 			'Content version — `0` at birth, `+ 1` on every applied content write (a `data` or `path` update, a field write on the cell, an item write under it); visibility and grant writes leave it.'
-	}),
-	policy: meta(nullable(CellPolicy), {
-		description:
-			"A root's contribution policy, an opaque object; always `null` on a cell with a parent. No verb writes it."
 	}),
 	created_by: nullable(Uuid),
 	updated_by: nullable(Uuid),
@@ -523,9 +497,6 @@ export const CellListInput = with_default_fn(
 			id_access: { kind: 'view' },
 			description:
 				'Scope to a directory subtree by governing root (`cell.root_id = ?`) — the feed key.'
-		}),
-		review_state: meta(optional(CellReviewState), {
-			description: 'Filter by review lifecycle marker. Another value is refused.'
 		}),
 		shared_with: meta(optional(literal('me')), {
 			description:

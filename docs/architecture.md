@@ -223,8 +223,8 @@ fuz_app ships `PgFactStore` — whose puts name a holder, recorded on every put 
 plus two serving routes: the admin-only `GET /api/facts/:hash`
 (`create_serve_fact_route_spec`) and the per-reference
 `GET /api/cells/:cell_id/facts/:hash` (`create_serve_cell_fact_route_spec`),
-which authorizes through the referencing cell (the caller views it, or stewards it as a reviewer of its root, AND the cell
-references the hash). The cell verbs admit a new ref only for a fact the
+which authorizes through the referencing cell (the caller views it AND the
+cell references the hash). The cell verbs admit a new ref only for a fact the
 writer holds (security.md §"Fact Access Control"). See usage.md §"Fact
 store".
 
