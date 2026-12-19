@@ -7,7 +7,8 @@
  * The pair check (`cell_access_sql.pairs.db.test.ts`) holds the same read to
  * the model; these are the cases the model could share a mistake on, and the
  * read's own shape: a missing and a deleted id answer `null`, a hidden one its
- * row at `'none'`, and the read answers the cell and the level alone.
+ * row at `'none'`, and the read answers the cell and the level alone; the
+ * level-only read (`query_cell_access_for_viewer`) answers those cases alike.
  *
  * @module
  */
@@ -15,6 +16,7 @@
 import { assert, test } from 'vitest';
 
 import {
+	query_cell_access_for_viewer,
 	query_cell_create,
 	query_cell_delete,
 	query_cell_for_viewer
@@ -73,7 +75,10 @@ const grant = async (
 	});
 };
 
-/** The caller's level on `id`, asserting the read finds the row. */
+/**
+ * The caller's level on `id`, asserting the read finds the row and the
+ * level-only read (`query_cell_access_for_viewer`) answers the same level.
+ */
 const access_of = async (
 	deps: QueryDeps,
 	auth: RequestContext | null,
@@ -81,6 +86,8 @@ const access_of = async (
 ): Promise<CellAccess> => {
 	const read = await query_cell_for_viewer(deps, auth, id);
 	assert.ok(read, 'a live cell is read');
+	const level_only = await query_cell_access_for_viewer(deps, auth, id);
+	assert.strictEqual(level_only, read.access, "the level-only read's level");
 	return read.access;
 };
 
@@ -103,6 +110,15 @@ describe_db('query_cell_for_viewer', (get_db) => {
 		assert.deepEqual(Object.keys(read).sort(), ['access', 'cell'], 'the cell and the level alone');
 		assert.strictEqual(read.cell.id, hidden);
 		assert.strictEqual(read.access, 'none');
+		// the level-only read answers the same: null for a miss, the level otherwise
+		assert.isNull(await query_cell_access_for_viewer(deps, viewer, missing), 'missing, level');
+		assert.isNull(await query_cell_access_for_viewer(deps, viewer, deleted), 'deleted, level');
+		assert.isNull(
+			await query_cell_access_for_viewer(deps, owner_view, deleted),
+			"owner's deleted, level"
+		);
+		assert.strictEqual(await query_cell_access_for_viewer(deps, viewer, hidden), 'none');
+		assert.strictEqual(await query_cell_access_for_viewer(deps, owner_view, hidden), 'manage');
 	});
 
 	test('the level by visibility and caller', async () => {

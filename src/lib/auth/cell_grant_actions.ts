@@ -69,7 +69,11 @@ import {
 } from './cell_grant_action_specs.ts';
 import { emit_cell_audit, require_manageable_cell } from './cell_action_helpers.ts';
 import { query_account_lock_live_parties } from './account_queries.ts';
-import { query_cell_for_viewer, type CellRow } from '../db/cell_queries.ts';
+import {
+	query_cell_access_for_viewer,
+	query_cell_for_viewer,
+	type CellRow
+} from '../db/cell_queries.ts';
 import {
 	query_cell_grant_create,
 	query_cell_grant_get,
@@ -404,8 +408,8 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 		// delete. Always true for a manager's revoke; a self-revoker may have
 		// been admitted through nothing else, so the recompute is uniform
 		// shape — the view rule decides.
-		const after = await query_cell_for_viewer(ctx, auth, cell.id);
-		const still_admitted = after !== null && after.access !== 'none';
+		const after = await query_cell_access_for_viewer(ctx, auth, cell.id);
+		const still_admitted = after !== null && after !== 'none';
 		const audit_metadata: CellGrantRevokeAuditMetadata = {
 			cell_id: deleted.cell_id,
 			grant_id: deleted.id,

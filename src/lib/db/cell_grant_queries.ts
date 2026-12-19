@@ -150,7 +150,8 @@ export const query_cell_grant_get = async (
  * decided on, so a level change landing in between deletes nothing.
  *
  * Returning the row lets the caller audit the principal and level it
- * deleted; `still_admitted` is the one read, run again after the delete.
+ * deleted; `still_admitted` is the caller's level, read again after the
+ * delete (`query_cell_access_for_viewer`).
  *
  * @param deps - query deps
  * @param grant_id - grant id

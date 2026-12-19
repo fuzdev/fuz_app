@@ -208,6 +208,16 @@ export const can_view_cell_sql = (c_alias: string, params: CellViewerSqlParams):
 export type CellAccess = 'none' | 'view' | 'edit' | 'manage';
 
 /**
+ * Whether a level reaches edit (`'edit'` or `'manage'`): what the write gates
+ * and `cell_get`'s `can_edit` ask of a `CellAccess`.
+ *
+ * @param access - the caller's level
+ * @returns whether the caller edits the cell
+ */
+export const cell_access_edits = (access: CellAccess): boolean =>
+	access === 'edit' || access === 'manage';
+
+/**
  * The caller's `CellAccess` on the cell alias `c_alias`, as a SQL text
  * expression, highest arm first:
  *

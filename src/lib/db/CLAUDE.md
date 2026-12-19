@@ -149,6 +149,8 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `access: 'none'` for a hidden one; under a row lock it runs as its own
   statement after the lock, since a READ COMMITTED subquery keeps the
   snapshot of the statement that waited),
+  `query_cell_access_for_viewer` (that statement projecting the level alone:
+  the read after the lock, and the grant revoke's `still_admitted`),
   `query_cell_visible_ids` (which of some ids the caller may view, the
   `cell_get` bundle's far-end filter),
   the generic `query_cell_list` (filter + SQL-side view predicate

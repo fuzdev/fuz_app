@@ -18,11 +18,13 @@
  *   `db/cell_queries.ts` (`query_cell_for_viewer`), and
  *   `query_cell_grants_for_caller_in_cells`.
  * - `wire` — the handler code that turns a decision into a response field or
- *   picks the rule a verb asks: the `can_edit` / `can_grant` projection in
- *   `auth/cell_actions.ts`, the bundle's far-end filter
- *   (`query_cell_visible_ids`), the grant revoke's self check and
- *   `still_admitted`, and the visibility write's manage check. No other form
- *   states these, so they never take part in a shared fault.
+ *   picks the rule a verb asks: `cell_access_edits` in
+ *   `db/cell_access_sql.ts` (what the edit gates ask of a level), the
+ *   `can_edit` / `can_grant` projection in `auth/cell_actions.ts`, the
+ *   bundle's far-end filter (`query_cell_visible_ids`), the grant revoke's
+ *   self check and `still_admitted`, and the visibility write's manage
+ *   check. No other form states these, so they never take part in a shared
+ *   fault.
  * - `shared` — one mistake planted in every SQL text that states the rule at
  *   once (the Rust twins are never planted), the mistake a comparison of one
  *   text with another can't see. `shares` names the single faults it plants
@@ -684,11 +686,19 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		replace: "const can_grant = read.access === 'manage' || read.access === 'edit';"
 	}),
 	single({
+		name: 'wire_access_edits_from_view',
+		form: 'wire',
+		direction: 'too_much',
+		file: VS,
+		find: "\taccess === 'edit' || access === 'manage';",
+		replace: "\taccess !== 'none';"
+	}),
+	single({
 		name: 'wire_can_edit_from_view',
 		form: 'wire',
 		direction: 'too_much',
 		file: CA,
-		find: "const can_edit = read.access === 'edit' || read.access === 'manage';",
+		find: 'const can_edit = cell_access_edits(read.access);',
 		replace: "const can_edit = read.access !== 'none';"
 	}),
 	// --- wire: the far ends of edges, grant revoke, visibility

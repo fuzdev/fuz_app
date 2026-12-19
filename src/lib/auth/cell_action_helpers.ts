@@ -20,12 +20,13 @@ import { dev_only, jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import { is_schema_validation_error, to_wire_issues } from '../schema_issues.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
 import {
+	query_cell_access_for_viewer,
 	query_cell_bump_revision,
 	query_cell_for_viewer,
 	query_cell_lock_for_write,
 	type CellRow
 } from '../db/cell_queries.ts';
-import type { CellAccess } from '../db/cell_access_sql.ts';
+import { cell_access_edits, type CellAccess } from '../db/cell_access_sql.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 import type { AuditLogInput } from './audit_log_schema.ts';
 import type { AuditEmitter } from './audit_emitter.ts';
@@ -151,7 +152,7 @@ export const require_editable_cell = (
 	auth: RequestActorContext,
 	cell_id: Uuid
 ): Promise<{ cell: CellRow; access: CellAccess }> =>
-	require_cell_access(deps, auth, cell_id, (access) => access === 'edit' || access === 'manage');
+	require_cell_access(deps, auth, cell_id, cell_access_edits);
 
 /**
  * Load a cell and gate the caller on manage (`CellAccess` `'manage'`),
@@ -177,15 +178,13 @@ export const require_manageable_cell = (
 ): Promise<{ cell: CellRow; access: CellAccess }> =>
 	require_cell_access(deps, auth, cell_id, (access) => access === 'manage');
 
-/** Whether a level reaches edit. */
-const access_edits = (access: CellAccess): boolean => access === 'edit' || access === 'manage';
-
 /**
  * Lock a write's target cell and gate the caller on edit again. The row is
  * read under `FOR NO KEY UPDATE` (`query_cell_lock_for_write`), so two
  * writes to one cell take turns between their decisions and their writes.
  * The handler's edit gate ran before the lock, so it runs again here: the
- * level is a second statement after the lock (`query_cell_for_viewer`), never
+ * level is a second statement after the lock (`query_cell_access_for_viewer`,
+ * the level alone, since the lock already returned the row), never
  * a column of the locking `SELECT`, whose grant subqueries would keep the
  * snapshot from before a wait, so a grant revoked during the wait would still
  * admit. A grant change that landed between the gate and the lock refuses as
@@ -205,9 +204,9 @@ export const lock_editable_cell = async (
 ): Promise<{ cell: CellRow; access: CellAccess }> => {
 	const cell = await query_cell_lock_for_write(ctx, cell_id);
 	if (!cell) throw cell_not_found_error();
-	const read = await query_cell_for_viewer(ctx, auth, cell.id);
-	if (!read || !access_edits(read.access)) throw cell_not_found_error();
-	return { cell, access: read.access };
+	const access = await query_cell_access_for_viewer(ctx, auth, cell.id);
+	if (access === null || !cell_access_edits(access)) throw cell_not_found_error();
+	return { cell, access };
 };
 
 /**

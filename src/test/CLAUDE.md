@@ -540,8 +540,8 @@ a role paired with another grant's scope) departs from the model there.
   and two scopes), the labels, the comparisons and the failure
   report (the smallest few cases, with form and direction).
 - `db/cell_access_sql.pairs.db.test.ts` — the SQL forms: `cell_access_sql`,
-  `query_cell_for_viewer` (its level), the one read on a request context built
-  back from each case's viewer (`cell_viewer_context.ts`, which asserts it
+  `query_cell_for_viewer` (its level) and `query_cell_access_for_viewer` (the
+  level alone), each on a request context built back from each case's viewer (`cell_viewer_context.ts`, which asserts it
   binds the same viewer), each `query_cell_list` shape,
   `query_cell_load_many_within`, a relation list standing for the rest (each
   embeds the same `can_view_cell_sql`) and grants-for-caller. Each cell shape runs on fresh forks of one pglet-wasm base

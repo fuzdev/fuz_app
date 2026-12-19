@@ -132,6 +132,7 @@ import {
 } from '../db/cell_item_queries.ts';
 import {
 	CELL_VIEWER_UNRESTRICTED,
+	cell_access_edits,
 	cell_viewer_from_auth,
 	type CellAccess
 } from '../db/cell_access_sql.ts';
@@ -375,7 +376,7 @@ export const create_cell_actions = (
 				limit: CELL_RELATIONS_BUNDLE_LIMIT + 1
 			})
 		]);
-		const can_edit = read.access === 'edit' || read.access === 'manage';
+		const can_edit = cell_access_edits(read.access);
 		// `can_grant` gates the share UI — managing grants is a manage-tier
 		// affordance (admin / owner), so it tracks `'manage'` rather than the
 		// broader `can_edit` (editor-grant holders edit, but the share list is

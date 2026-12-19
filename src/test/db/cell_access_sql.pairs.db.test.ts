@@ -6,7 +6,8 @@
  *   and every list of at most two cell grants, and every caller holding two
  *   role grants with at most one cell grant: `cell_access_sql` (the level),
  *   `query_cell_for_viewer`'s level (the one read every gate decides on, one
- *   read a cell), `query_cell_list` (its general predicate), `query_cell_list` with
+ *   read a cell), `query_cell_access_for_viewer` (that statement's level
+ *   alone, the read after a row lock), `query_cell_list` (its general predicate), `query_cell_list` with
  *   `shared_with_caller_only`, `query_cell_load_many_within`, and
  *   `query_cell_item_list_for_parent` for the relation lists (every relation
  *   list embeds the same `can_view_cell_sql` text, aliased, so one stands for
@@ -51,6 +52,7 @@ import { FACT_MIGRATION_NS } from '#lib/db/fact_ddl.ts';
 import type { Db } from '#lib/db/db.ts';
 import { run_migrations } from '#lib/db/migrate.ts';
 import {
+	query_cell_access_for_viewer,
 	query_cell_for_viewer,
 	query_cell_list,
 	query_cell_load_many_within
@@ -663,10 +665,32 @@ const ONE_READ_FORM = bind_access_form<ModelAccess>({
 	label: String
 });
 
+/**
+ * `query_cell_access_for_viewer`, one read a seeded cell: the one read's
+ * statement projecting the level alone, what a gate reads after a row lock.
+ */
+const LEVEL_ONLY_FORM = bind_access_form<ModelAccess>({
+	name: 'query_cell_access_for_viewer',
+	run: async (db, viewer, seed) => {
+		const by_cell: Map<string, ModelAccess> = new Map();
+		for (const id of seed.cell_ids) {
+			const access = await query_cell_access_for_viewer({ db }, cell_viewer_context(viewer), id);
+			assert.ok(access, 'the level-only read missed a cell');
+			by_cell.set(id, access);
+		}
+		return by_cell;
+	},
+	empty: 'none',
+	model: model_access,
+	compare: compare_access_level,
+	label: String
+});
+
 /** The SQL access forms, each answering one caller over a seed. */
 const ACCESS_FORMS: ReadonlyArray<AccessFormRun> = [
 	ACCESS_LEVEL_FORM,
 	ONE_READ_FORM,
+	LEVEL_ONLY_FORM,
 	LIST_FORM,
 	bind_access_form(
 		view_form(
@@ -761,6 +785,10 @@ describe('the SQL cell forms against the model', () => {
 
 	test('query_cell_for_viewer, the level', () => {
 		form_named(ACCESS_FORMS, 'query_cell_for_viewer').check();
+	});
+
+	test('query_cell_access_for_viewer, the level alone', () => {
+		form_named(ACCESS_FORMS, 'query_cell_access_for_viewer').check();
 	});
 
 	test('query_cell_list', () => {

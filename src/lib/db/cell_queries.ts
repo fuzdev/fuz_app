@@ -227,22 +227,28 @@ export const query_cell_get = async (
 /** Where the one read binds the caller, after the cell id at `$1`. */
 const FOR_VIEWER_PARAMS: CellViewerSqlParams = { is_admin: '$2', actor_id: '$3' };
 
-/**
- * The one read's role-grants CTE and select list through the caller's level
- * (`access`). Both statements open with it, so the level can't differ
- * between them.
- */
-const CELL_FOR_VIEWER_HEAD = `WITH ${caller_role_grants_cte('$4', '$5')}
-		 SELECT ${cell_row_projection('c')},
-		   ${cell_access_sql('c', FOR_VIEWER_PARAMS)} AS access`;
+/** The one read's role-grants CTE, which both of its statements open with. */
+const CELL_FOR_VIEWER_CTE = `WITH ${caller_role_grants_cte('$4', '$5')}`;
 
-/** The one read's source and filter, shared by both statements. */
+/** The caller's level (`access`), the column both statements select. */
+const CELL_FOR_VIEWER_ACCESS = `${cell_access_sql('c', FOR_VIEWER_PARAMS)} AS access`;
+
+/**
+ * The one read's source and filter, shared by both statements, so the level
+ * and the live-row rule can't differ between them.
+ */
 const CELL_FOR_VIEWER_TAIL = `
 		 FROM cell c
 		 WHERE c.id = $1 AND c.deleted_at IS NULL`;
 
 /** `query_cell_for_viewer`'s statement: the row and the caller's level. */
-const CELL_FOR_VIEWER_SQL = CELL_FOR_VIEWER_HEAD + CELL_FOR_VIEWER_TAIL;
+const CELL_FOR_VIEWER_SQL = `${CELL_FOR_VIEWER_CTE}
+		 SELECT ${cell_row_projection('c')},
+		   ${CELL_FOR_VIEWER_ACCESS}${CELL_FOR_VIEWER_TAIL}`;
+
+/** `query_cell_access_for_viewer`'s statement: the caller's level alone. */
+const CELL_ACCESS_FOR_VIEWER_SQL = `${CELL_FOR_VIEWER_CTE}
+		 SELECT ${CELL_FOR_VIEWER_ACCESS}${CELL_FOR_VIEWER_TAIL}`;
 
 /** The row `CELL_FOR_VIEWER_SQL` answers. */
 type CellForViewerRow = CellRow & { access: CellAccess };
@@ -289,6 +295,32 @@ export const query_cell_for_viewer = async (
 	if (!row) return null;
 	const { access, ...cell } = row;
 	return { cell, access };
+};
+
+/**
+ * The caller's `CellAccess` on a live cell, without the row:
+ * `query_cell_for_viewer`'s statement projecting the level alone, for a
+ * decision that already holds the row or needs none of it (the level read
+ * again after a row lock, the grant revoke's `still_admitted`), so it doesn't
+ * fetch `data`, which can reach the cell's size limit.
+ *
+ * `null` for a missing or soft-deleted id, `'none'` for a cell the caller
+ * can't view, as `query_cell_for_viewer` answers. The rule about a row lock
+ * there holds here: run this as its own statement after the lock.
+ *
+ * @param deps - query deps
+ * @param auth - the caller's request context, or `null` for an unauthenticated one
+ * @param id - cell id
+ * @returns the caller's level on the cell, or `null` when no live cell has the id
+ */
+export const query_cell_access_for_viewer = async (
+	deps: QueryDeps,
+	auth: RequestContext | null,
+	id: Uuid
+): Promise<CellAccess | null> => {
+	const params = cell_for_viewer_params(auth, id);
+	const row = await deps.db.query_one<{ access: CellAccess }>(CELL_ACCESS_FOR_VIEWER_SQL, params);
+	return row ? row.access : null;
 };
 
 /**

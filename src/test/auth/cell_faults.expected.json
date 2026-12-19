@@ -11,7 +11,7 @@
 			"testing/cross_backend/id_seeding.test.ts": 43,
 			"testing/cross_backend/test_cell_gated_create_authorize.test.ts": 3,
 			"db/cell_access_sql.db.test.ts": 8,
-			"db/cell_access_sql.pairs.db.test.ts": 8,
+			"db/cell_access_sql.pairs.db.test.ts": 9,
 			"db/cell_access_sql.role_scope.db.test.ts": 12,
 			"db/cell_field_queries.db.test.ts": 4,
 			"db/cell_grant_queries.db.test.ts": 2,
@@ -25,6 +25,7 @@
 			"db/cell_queries.visible_ids.db.test.ts": 4,
 			"cross_backend/conformance_off_surface.db.test.ts": 76,
 			"cross_backend/conformance_participation.db.test.ts": 45,
+			"server/serve_fact_route.db.test.ts": 36,
 			"auth/cell_actions.authz.db.test.ts": 28,
 			"auth/cell_actions.clone.db.test.ts": 30,
 			"auth/cell_actions.global_admin.db.test.ts": 6,
@@ -43,8 +44,7 @@
 			"auth/cell_relation_reverse.db.test.ts": 16,
 			"auth/cell_relation_visibility.db.test.ts": 8,
 			"auth/cell_relations_parity.db.test.ts": 24,
-			"auth/cell_rules_parity.db.test.ts": 12,
-			"server/serve_fact_route.db.test.ts": 36
+			"auth/cell_rules_parity.db.test.ts": 12
 		},
 		"cross": {
 			"cross_backend/spine_suites.cross.test.ts": 107
@@ -54,6 +54,7 @@
 		"sql_scope_compare_dropped": {
 			"in_process": [
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells returns a lone grant exactly when query_cell_list lists its cell",
@@ -79,6 +80,7 @@
 		"sql_scope_compare_inverted": {
 			"in_process": [
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
@@ -103,6 +105,7 @@
 		"sql_null_cell_scope_only_global": {
 			"in_process": [
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
@@ -131,6 +134,7 @@
 		"sql_null_held_scope_matches_any": {
 			"in_process": [
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
@@ -157,6 +161,7 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglet-wasm) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
@@ -181,6 +186,7 @@
 		"sql_role_scope_cross_paired": {
 			"in_process": [
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
@@ -202,6 +208,7 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglet-wasm) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells returns a lone grant exactly when query_cell_list lists its cell",
@@ -238,6 +245,7 @@
 		"sql_cte_unnest_cross_product": {
 			"in_process": [
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
@@ -252,6 +260,7 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglet-wasm) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
@@ -266,6 +275,7 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglet-wasm) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
@@ -324,6 +334,7 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) no listing form returns a deleted cell, whatever grants it kept",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
@@ -544,6 +555,7 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) every listing form admits exactly what the one read admits",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) the view filter runs before the limit",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_list",
@@ -623,6 +635,7 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) no listing form returns a deleted cell, whatever grants it kept",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells returns a lone grant exactly when query_cell_list lists its cell",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
@@ -685,6 +698,7 @@
 				"auth/cell_rules_parity.db.test.ts > no create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
 				"auth/cell_rules_parity.db.test.ts > the test create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a scoped admin row is no admin: no bypass",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a system cell: an editor grant gives view, never edit; a global admin manages it",
@@ -872,8 +886,11 @@
 				"auth/cell_rules_parity.db.test.ts > the test create authorizer cell rules (parity) no listing form returns a deleted cell, whatever grants it kept: owner, grantee, admin",
 				"auth/cell_rules_parity.db.test.ts > the test create authorizer cell rules (parity) shared_with: 'me' leaves out a cell the caller owns that grants its own role",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
+				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a missing and a deleted id read null; a hidden one its row at none",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) the level by visibility and caller",
+				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) a missing and a deleted id read null; a hidden one its row at none",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) the level by visibility and caller"
 			],
 			"cross": [
@@ -1056,8 +1073,11 @@
 				"auth/cell_rules_parity.db.test.ts > the test create authorizer cell rules (parity) no listing form returns a deleted cell, whatever grants it kept: owner, grantee, admin",
 				"auth/cell_rules_parity.db.test.ts > the test create authorizer cell rules (parity) shared_with: 'me' leaves out a cell the caller owns that grants its own role",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
+				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a missing and a deleted id read null; a hidden one its row at none",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) the level by visibility and caller",
+				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) a missing and a deleted id read null; a hidden one its row at none",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) the level by visibility and caller"
 			],
 			"cross": [
@@ -1129,6 +1149,7 @@
 				"auth/cell_rules_parity.db.test.ts > no create authorizer cell rules (parity) a grantee revokes its own grant, and no other grantee's on the same cell",
 				"auth/cell_rules_parity.db.test.ts > the test create authorizer cell rules (parity) a grantee revokes its own grant, and no other grantee's on the same cell",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglet-wasm) cell_access_sql answers the level the case gives, never manage",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) cell_access_sql answers the level the case gives, never manage",
@@ -1154,6 +1175,7 @@
 				"auth/cell_rules_parity.db.test.ts > no create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
 				"auth/cell_rules_parity.db.test.ts > the test create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a system cell: an editor grant gives view, never edit; a global admin manages it",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) a system cell: an editor grant gives view, never edit; a global admin manages it"
@@ -1169,6 +1191,7 @@
 				"auth/cell_actions.authz.db.test.ts > cell_actions authz (pglite) 404-over-403 mask is byte-identical to a genuine miss cell_update: unviewable ≡ view-but-not-edit ≡ nonexistent id",
 				"auth/cell_actions.authz.db.test.ts > cell_actions authz (pglite) grant tiers viewer-grant can get but not update",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglet-wasm) cell_access_sql answers the level the case gives, never manage",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) cell_access_sql answers the level the case gives, never manage",
@@ -1187,6 +1210,7 @@
 		"sql_access_edit_level_from_other_grant": {
 			"in_process": [
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level"
 			],
 			"cross": []
@@ -1214,6 +1238,7 @@
 				"auth/cell_rules_parity.db.test.ts > no create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
 				"auth/cell_rules_parity.db.test.ts > the test create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglet-wasm) cell_access_sql answers the level the case gives, never manage",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) cell_access_sql answers the level the case gives, never manage",
@@ -1324,6 +1349,7 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) every listing form admits exactly what the one read admits",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglet-wasm) cell_access_sql answers the level the case gives, never manage",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) cell_access_sql answers the level the case gives, never manage",
@@ -1406,6 +1432,7 @@
 				"auth/cell_rules_parity.db.test.ts > no create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
 				"auth/cell_rules_parity.db.test.ts > the test create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglet-wasm) cell_access_sql answers the level the case gives, never manage",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) cell_access_sql answers the level the case gives, never manage",
@@ -1434,6 +1461,7 @@
 				"auth/cell_rules_parity.db.test.ts > no create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
 				"auth/cell_rules_parity.db.test.ts > the test create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a scoped admin row is no admin: no bypass",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a system cell: an editor grant gives view, never edit; a global admin manages it",
@@ -1522,6 +1550,7 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) every listing form admits exactly what the one read admits",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglet-wasm) cell_access_sql answers the level the case gives, never manage",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) cell_access_sql answers the level the case gives, never manage",
@@ -1607,6 +1636,7 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglet-wasm) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells returns a lone grant exactly when query_cell_list lists its cell",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
@@ -1645,6 +1675,7 @@
 				"auth/cell_rules_parity.db.test.ts > no create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
 				"auth/cell_rules_parity.db.test.ts > the test create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_list",
@@ -1859,6 +1890,7 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) no listing form returns a deleted cell, whatever grants it kept",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells returns a lone grant exactly when query_cell_list lists its cell",
@@ -1876,8 +1908,10 @@
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) query_cell_list lists the cell exactly when the case gives view",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) query_cell_load_many_within loads the cell exactly when the case gives view",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) shared_with: me lists the cell exactly when the case gives view",
+				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a missing and a deleted id read null; a hidden one its row at none",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a system cell: an editor grant gives view, never edit; a global admin manages it",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) the level by visibility and caller",
+				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) a missing and a deleted id read null; a hidden one its row at none",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) a system cell: an editor grant gives view, never edit; a global admin manages it",
 				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) the level by visibility and caller",
 				"db/cell_queries.load_within.db.test.ts > query_cell_load_many_within (pglet-wasm) weighs each slot the viewer sees, up to and including the bound",
@@ -1972,6 +2006,7 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglet-wasm) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells returns a lone grant exactly when query_cell_list lists its cell",
@@ -2006,6 +2041,7 @@
 		"sql_viewer_scopes_reversed": {
 			"in_process": [
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
@@ -2042,6 +2078,7 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) every listing form admits exactly what the one read admits",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) the view filter runs before the limit",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells returns a lone grant exactly when query_cell_list lists its cell",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
@@ -2346,6 +2383,27 @@
 				"auth/cell_actions.authz.db.test.ts > cell_actions authz (pglite) grant tiers editor-grant can get and update but not delete"
 			],
 			"cross": []
+		},
+		"wire_access_edits_from_view": {
+			"in_process": [
+				"auth/cell_actions.authz.db.test.ts > cell_actions authz (pglet-wasm) 404-over-403 mask is byte-identical to a genuine miss cell_update: unviewable ≡ view-but-not-edit ≡ nonexistent id",
+				"auth/cell_actions.authz.db.test.ts > cell_actions authz (pglet-wasm) grant tiers viewer-grant can get but not update",
+				"auth/cell_actions.authz.db.test.ts > cell_actions authz (pglet-wasm) public visibility + anonymous reads anonymous can get a public cell but 404s on a private cell",
+				"auth/cell_actions.authz.db.test.ts > cell_actions authz (pglite) 404-over-403 mask is byte-identical to a genuine miss cell_update: unviewable ≡ view-but-not-edit ≡ nonexistent id",
+				"auth/cell_actions.authz.db.test.ts > cell_actions authz (pglite) grant tiers viewer-grant can get but not update",
+				"auth/cell_actions.authz.db.test.ts > cell_actions authz (pglite) public visibility + anonymous reads anonymous can get a public cell but 404s on a private cell",
+				"auth/cell_rules_parity.db.test.ts > no create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
+				"auth/cell_rules_parity.db.test.ts > the test create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts > cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
+				"cross_backend/spine_suites.cross.test.ts > id seeding cell_field_delete: an id out of the caller's reach answers as nil, one in reach does not",
+				"cross_backend/spine_suites.cross.test.ts > id seeding cell_field_set: an id out of the caller's reach answers as nil, one in reach does not",
+				"cross_backend/spine_suites.cross.test.ts > id seeding cell_item_delete: an id out of the caller's reach answers as nil, one in reach does not",
+				"cross_backend/spine_suites.cross.test.ts > id seeding cell_item_insert: an id out of the caller's reach answers as nil, one in reach does not",
+				"cross_backend/spine_suites.cross.test.ts > id seeding cell_item_move: an id out of the caller's reach answers as nil, one in reach does not",
+				"cross_backend/spine_suites.cross.test.ts > id seeding cell_update: an id out of the caller's reach answers as nil, one in reach does not"
+			]
 		},
 		"wire_can_edit_from_view": {
 			"in_process": [
