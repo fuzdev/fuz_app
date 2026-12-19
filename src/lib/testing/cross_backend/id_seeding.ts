@@ -33,7 +33,8 @@ import '../assert_dev_env.ts';
  *    is the caller exactly one level below the field's kind on B's row
  *    (`ID_LEVEL_BOUNDARIES`): a stranger below `view`, `view` below `edit`,
  *    `edit` below `manage`, each given by the field's `IdLevelRaise` before
- *    the call;
+ *    the call. A stranger's foreign and nil calls before any raise has run
+ *    are step 1's, not made again;
  * 3. **at** — for each leveled `view` or `edit` field, after every foreign
  *    and nil call (it may write): the field's raise to the level itself, then
  *    the foreign params again, which must differ from that field's `nil`;
@@ -956,8 +957,12 @@ export const register_id_seeding_tests = (options: IdSeedingTestOptions): void =
 					arms_b.length,
 					`${method}: the two worlds' params have different arms`
 				);
+				// whether a raise has run: until one has, the stranger pass's answers
+				// stand for a stranger's below call
+				let raised = false;
 				// A's owner calls throughout; a leveled field's level is a grant B's world gives it
 				const raise = async (path: string, level: IdLevel): Promise<void> => {
+					raised = true;
 					await seeder.levels![path]!(fixture, context, b, a.owner, level);
 				};
 				// each named field's arm and params, before any call
@@ -1025,9 +1030,14 @@ export const register_id_seeding_tests = (options: IdSeedingTestOptions): void =
 				// a leveled field's below caller may hold a grant (its own level's, or
 				// one an earlier field's raise gave), so the stranger's side of every
 				// leveled field is held here, as an unleveled field's is
+				const stranger_answers: Map<
+					PlannedField,
+					{ foreign: IdSeededAnswer; nil: IdSeededAnswer }
+				> = new Map();
 				for (const entry of planned) {
 					if (entry.boundary === null) continue;
 					const { foreign, nil } = await call_pair(entry);
+					stranger_answers.set(entry, { foreign, nil });
 					assert.deepStrictEqual(
 						foreign,
 						nil,
@@ -1045,7 +1055,13 @@ export const register_id_seeding_tests = (options: IdSeedingTestOptions): void =
 					if (boundary !== null && boundary.below !== 'stranger') {
 						await raise(field.path, boundary.below);
 					}
-					const { foreign, nil } = await call_pair(entry);
+					// a stranger's below call is the stranger pass's, until a raise
+					// could have given the caller a grant; the only calls between are an
+					// unleveled field's, refusals (foreign ≡ nil, nil unlike the control)
+					// that write nothing
+					const stranger = boundary?.below === 'stranger' && !raised;
+					const { foreign, nil } =
+						(stranger ? stranger_answers.get(entry) : undefined) ?? (await call_pair(entry));
 					if (boundary === null) {
 						assert.deepStrictEqual(
 							foreign,

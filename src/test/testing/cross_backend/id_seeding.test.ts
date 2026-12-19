@@ -3,12 +3,13 @@
  * masked, the coverage lines, the level boundaries and the two-way check of
  * their deviations, the compared answer, the params paths and nils, and the
  * spine's own seeders held to the spine's RPC registries. The calls themselves run
- * cross-process under `describe_spine_cross_suites`.
+ * cross-process under `describe_spine_cross_suites`; here only their count, over a
+ * fake transport.
  *
  * @module
  */
 
-import { assert, describe, test } from 'vitest';
+import { afterAll, assert, describe, test } from 'vitest';
 import { meta } from '@fuzdev/fuz_schema/meta.ts';
 import { array, object, string, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 
@@ -26,15 +27,20 @@ import {
 	find_masked_id_fields,
 	get_id_field,
 	NIL_UUID,
+	register_id_seeding_tests,
 	SPINE_ID_SEEDERS,
 	to_id_seeding_plan,
 	to_nil_id,
 	with_id_field,
+	type IdLevel,
 	type IdLevelDeviation,
+	type IdSeededWorld,
 	type IdSeeder,
 	type IdSeedingCoverageOptions,
 	type IdSeedingSpec
 } from '#lib/testing/cross_backend/id_seeding.ts';
+import type { BackendCapabilities } from '#lib/testing/cross_backend/capabilities.ts';
+import type { TestFixture } from '#lib/testing/cross_backend/setup.ts';
 import { DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES } from '#lib/testing/cross_backend/id_access_census.ts';
 import { all_standard_action_specs } from '#lib/auth/standard_action_specs.ts';
 import { all_cell_action_specs } from '#lib/auth/cell_action_specs.ts';
@@ -802,5 +808,110 @@ describe('to_control_nils', () => {
 			).map((n) => n.path),
 			['u', 'x']
 		);
+	});
+});
+
+describe('the seeded run reuses the stranger pass', () => {
+	// A fake backend over two worlds: a field naming its own world's row, or
+	// world B's row once the caller holds the field's level there, admits;
+	// anything else, the nil included, is the one 404.
+	const LEVEL_RANK: Record<IdLevel, number> = { view: 1, edit: 2 };
+	const NEEDS: Record<string, IdLevel> = { edit_id: 'edit', view_id: 'view' };
+	const counts: Map<string, number> = new Map();
+	let worlds: Array<IdSeededWorld> = [];
+	let held: Map<string, IdLevel> = new Map();
+	const admits = (params: Record<string, unknown>): boolean => {
+		const [a, b] = worlds;
+		return Object.entries(NEEDS).every(([path, needs]) => {
+			if (!Object.hasOwn(params, path)) return true;
+			const value = params[path];
+			if (value === a!.rows[path]) return true;
+			const level = held.get(path);
+			return (
+				value === b!.rows[path] && level !== undefined && LEVEL_RANK[level] >= LEVEL_RANK[needs]
+			);
+		});
+	};
+	const transport = async (_url: string, init: RequestInit): Promise<Response> => {
+		const { id, method, params } = JSON.parse(init.body as string);
+		counts.set(method, (counts.get(method) ?? 0) + 1);
+		const body = admits(params)
+			? { jsonrpc: '2.0', id, result: { ok: true } }
+			: {
+					jsonrpc: '2.0',
+					id,
+					error: { code: -32004, message: 'not found', data: { reason: 'row_not_found' } }
+				};
+		return new Response(JSON.stringify(body), {
+			status: 'error' in body ? 404 : 200,
+			headers: { 'content-type': 'application/json' }
+		});
+	};
+	const fixture = { fresh_transport: () => transport } as unknown as TestFixture;
+	let world_count = 0;
+	const fake_seeder = (paths: Array<string>): IdSeeder => ({
+		world: async () => {
+			world_count++;
+			const world: IdSeededWorld = {
+				owner: {
+					account: { id: `account_${world_count}` },
+					create_session_headers: () => ({})
+				} as unknown as IdSeededWorld['owner'],
+				rows: Object.fromEntries(paths.map((p) => [p, crypto.randomUUID()]))
+			};
+			worlds.push(world);
+			return world;
+		},
+		params: (world) => Object.fromEntries(paths.map((p) => [p, world.rows[p]])),
+		admin_owner: 'a fake backend has no admin listing',
+		levels: Object.fromEntries(
+			paths.map((p) => [
+				p,
+				async (
+					_fixture: TestFixture,
+					_context: unknown,
+					_world: unknown,
+					_caller: unknown,
+					level: IdLevel
+				) => {
+					held.set(p, level);
+				}
+			])
+		)
+	});
+	const seeders = {
+		fake_view: fake_seeder(['view_id']),
+		fake_edit_view: fake_seeder(['edit_id', 'view_id'])
+	};
+	register_id_seeding_tests({
+		specs: [
+			spec('fake_view', { view_id: declare({ kind: 'view' }) }),
+			spec('fake_edit_view', {
+				edit_id: declare({ kind: 'edit' }),
+				view_id: declare({ kind: 'view' })
+			})
+		],
+		seeders,
+		skips: {},
+		overrides: {},
+		inherited_seeders: {},
+		setup_test: async () => {
+			worlds = [];
+			held = new Map();
+			return fixture;
+		},
+		rpc_path: '/api/rpc',
+		capabilities: {} as BackendCapabilities
+	});
+
+	// the counts are read after every registered test ran, whichever ran
+	afterAll(() => {
+		// a view field alone: its below call is the stranger pass's, two calls
+		// fewer — the stranger pass (2), the call at view (1), the control (1)
+		if (counts.has('fake_view')) assert.strictEqual(counts.get('fake_view'), 4);
+		// a view field after an edit field calls again, a raise having run: the
+		// stranger pass (2 + 2), edit's below after its raise (2), view's below
+		// again (2), the calls at each level (2), the control (1)
+		if (counts.has('fake_edit_view')) assert.strictEqual(counts.get('fake_edit_view'), 11);
 	});
 });

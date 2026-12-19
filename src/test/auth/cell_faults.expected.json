@@ -9,7 +9,7 @@
 			"auth/cell_action_specs.test.ts": 31,
 			"auth/cell_action_specs.verb_table.test.ts": 3,
 			"auth/cell_relation_list_limit.test.ts": 4,
-			"testing/cross_backend/id_seeding.test.ts": 43,
+			"testing/cross_backend/id_seeding.test.ts": 51,
 			"testing/cross_backend/test_cell_gated_create_authorize.test.ts": 3,
 			"db/cell_access_sql.db.test.ts": 8,
 			"db/cell_access_sql.pairs.db.test.ts": 9,
