@@ -913,7 +913,8 @@ const main = async (): Promise<number> => {
 		};
 		let next = 0;
 		const run_in_process_lane = async (lane: Lane): Promise<void> => {
-			while (!stopping && next < faults.length) {
+			while (next < faults.length) {
+				if (stopping) return;
 				const i = next++;
 				passes[i]!.in_process = await run_fault_pass(faults[i]!, lane, in_process_baseline);
 				settle(i);

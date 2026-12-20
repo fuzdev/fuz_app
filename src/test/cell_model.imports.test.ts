@@ -55,7 +55,7 @@ const walk_lib_imports = (root: string): Array<string> => {
 				(local !== null && !relative(LIB_DIR, local).startsWith('..'));
 			if (into_lib) {
 				found.push([...here, specifier].join(' → '));
-			} else if (local !== null && /\.ts$/.test(local)) {
+			} else if (local !== null && local.endsWith('.ts')) {
 				assert.ok(existsSync(local), `${relative(SRC_DIR, file)} imports a missing ${specifier}`);
 				visit(local, here);
 			}

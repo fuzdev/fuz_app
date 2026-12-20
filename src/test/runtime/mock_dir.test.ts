@@ -176,11 +176,14 @@ test("mkdir records the mode of each directory it makes, not one that's there", 
 	const dir = create_mock_dir({ 'a/f': '' });
 	await dir.mkdir('a/b/c', { recursive: true, mode: 0o700 });
 	await dir.mkdir('d', { mode: 0o4755 });
-	assert.deepStrictEqual([...dir.mock_modes].sort(), [
-		['a/b', 0o700],
-		['a/b/c', 0o700],
-		['d', 0o755]
-	]);
+	assert.deepStrictEqual(
+		[...dir.mock_modes].sort(([a], [b]) => a.localeCompare(b)),
+		[
+			['a/b', 0o700],
+			['a/b/c', 0o700],
+			['d', 0o755]
+		]
+	);
 	await using real = await fs.temp_dir('fuz_mock_dir_');
 	await real.mkdir('a');
 	await real.set_mode('a', 0o750);

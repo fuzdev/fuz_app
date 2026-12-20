@@ -186,11 +186,14 @@ describe('setup_bootstrap_token', () => {
 		};
 		await setup_bootstrap_token({ dir, path: 'a/b' }, { log: silent_log });
 		assert.deepStrictEqual(calls, [['a/b', { recursive: true, mode: 0o700 }]]);
-		assert.deepStrictEqual([...dir.mock_modes].sort(), [
-			['a', 0o700],
-			['a/b', 0o700],
-			['a/b/secret_bootstrap_token', 0o600]
-		]);
+		assert.deepStrictEqual(
+			[...dir.mock_modes].sort(([a], [b]) => a.localeCompare(b)),
+			[
+				['a', 0o700],
+				['a/b', 0o700],
+				['a/b/secret_bootstrap_token', 0o600]
+			]
+		);
 	});
 
 	test("the handle's own directory works, and an existing one keeps its mode", async () => {

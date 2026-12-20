@@ -52,12 +52,17 @@ const POSTGRES_DEPENDENCE =
 	/\b(?:pg_factory|create_pg_factory|create_pg_pool|create_pg_db|create_test_postgres_database|drop_test_postgres_database|FUZ_TEST_POSTGRES_URL\w*)\b|\bfrom\s+['"]pg['"]/;
 
 /**
+ * The name of vitest's module-tag comment, joined from parts so this file's own
+ * text never declares a tag — vitest reads the comment anywhere in a test file.
+ */
+const MODULE_TAG_NAME = ['@module', 'tag'].join('-');
+
+/**
  * vitest's module-tag comment for `postgres-only`, in either form vitest reads
- * (`//` or a doc-comment `*` line). Built from parts so this file's own text
- * never declares it — vitest reads the comment anywhere in a test file.
+ * (`//` or a doc-comment `*` line).
  */
 const MODULE_TAG = new RegExp(
-	`(?://|\\*)\\s*@${'module'}-tag\\s+${POSTGRES_ONLY_TAG}(?![\\w\\-/])`
+	`(?://|\\*)\\s*${MODULE_TAG_NAME}\\s+${POSTGRES_ONLY_TAG}(?![\\w\\-/])`
 );
 
 /** The in-code markers: the helper's call, or the tag constant as an option. */
@@ -298,7 +303,7 @@ test('only the allowlisted helpers under src/test reach PostgreSQL', () => {
 });
 
 const READ_URL = 'const url = process.env[FUZ_TEST_POSTGRES_URL_ENV];\n';
-const MODULE_TAG_LINE = `// @${'module'}-tag ${POSTGRES_ONLY_TAG}\n`;
+const MODULE_TAG_LINE = `// ${MODULE_TAG_NAME} ${POSTGRES_ONLY_TAG}\n`;
 
 test('the file rule refuses an untagged PostgreSQL-dependent file and admits each marker', () => {
 	assert.deepEqual(
@@ -315,10 +320,13 @@ test('the file rule refuses an untagged PostgreSQL-dependent file and admits eac
 			{ path: 'module_tag', text: MODULE_TAG_LINE + READ_URL },
 			{
 				path: 'module_tag_doc',
-				text: `/**\n * @${'module'}-tag ${POSTGRES_ONLY_TAG}\n */\n` + READ_URL
+				text: `/**\n * ${MODULE_TAG_NAME} ${POSTGRES_ONLY_TAG}\n */\n` + READ_URL
 			},
-			{ path: 'module_tag_other', text: `// @${'module'}-tag other\n` + READ_URL },
-			{ path: 'module_tag_longer', text: `// @${'module'}-tag ${POSTGRES_ONLY_TAG}-x\n` + READ_URL }
+			{ path: 'module_tag_other', text: `// ${MODULE_TAG_NAME} other\n` + READ_URL },
+			{
+				path: 'module_tag_longer',
+				text: `// ${MODULE_TAG_NAME} ${POSTGRES_ONLY_TAG}-x\n` + READ_URL
+			}
 		]),
 		['untagged', 'pg_import', 'test_database', 'module_tag_other', 'module_tag_longer']
 	);
