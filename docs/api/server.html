@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/qzjbwbTS.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/6sp0h1_q.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.BXQQ8Gef.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.DVsqzy-a.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.BCmjEubo.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.Cszs9EE0.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/C2e8YK1Q.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BO6mWsIp.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Cs8us9i6.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/6eKD74GG.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.3O4ZjXYU.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/DzQ9t0E_.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.CoYN1u-Y.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CxuY1yZB.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/D7P638yv.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -39,12 +39,12 @@
 		<link href="/_app/immutable/chunks/zXQBg9mH.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/DNQzEt4g.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/8Ezm2U4e.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/Cr1ysVUX.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/7h82TU7v.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/CTvJRlG9.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/C9TCNgWI.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Ca6ZD5hg.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/C3d4UcKD.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/C_E_4fZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CUqKietG.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/7.CczQEF3a.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/7.wVFU3Wbd.js" rel="modulepreload">
 		<!--12qhfyh--><!----><!--4fa0a9--><!--[-1--><!--]--><!----><!--1p7q6x9--><!--[0--><style media="(max-width: 800px)">
 			@layer fuz_ui.app_shell_base, fuz_ui.app_shell_narrow;
 			@layer fuz_ui.app_shell_narrow {
@@ -140,11 +140,8 @@ renders. The X-Accel validator (<!--]--><!--[3--><!--[0--><!--[--><!--[2--><!--[
 without them.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->The Rust twin is <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fuz_fact_serving::fact_security_headers<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->; both pin the same
 literals.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--></li><li><h3><!--[0--><a class="module-link chip " href="/docs/api/server/serve_fact_route.ts"><!--[-1-->server/serve_fact_route.ts<!--]--></a><!--]--><!----></h3> <!--[-1--><!--]--><!----> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Content-addressed fact serving — cell-scoped, per-reference reads.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Two routes serve fact bytes from the PG-backed fact store:<!--]--><!--]--><!----></p><!--]--><!--[9--><!--[-1--><ul><!--[--><!--[10--><li><!--[--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->GET /api/cells/:cell_id/facts/:hash<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> — the <!--]--><!--[4--><strong><!--[--><!--[2-->per-reference read<!--]--><!--]--><!----></strong><!--]--><!--[2-->.
 The request names the referencing cell. Authz is scoped to that one
-reference: `(can_view_cell(caller, cell) OR the steward arm) AND
-cell.refs includes hash`, the steward arm being a reviewer of the
-governing root (its manager, or a moderator of it) reading a pending or
-rejected contribution (<!--]--><!--[3--><!--[0--><!--[--><!--[2--><!--[0--><a class="module-link chip " href="/docs/api/auth/cell_steward.ts"><!--[0--><!--[-1-->auth/cell_steward.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->). This is the path non-admin callers use, and the only path for
-confidential content.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->GET /api/facts/:hash<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> — the <!--]--><!--[4--><strong><!--[--><!--[2-->bare-hash read<!--]--><!--]--><!----></strong><!--]--><!--[2-->, restricted to admins.<!--]--><!--]--><!----></li><!--]--><!--]--><!----></ul><!--]--><!--]--><!--[8--><p><!--[--><!--[2-->Embedded facts stream from the <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fact.bytes<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> PG column; external facts
+reference: <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->view of the cell AND cell.refs includes hash<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->. This is the
+path non-admin callers use, and the only path for confidential content.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->GET /api/facts/:hash<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> — the <!--]--><!--[4--><strong><!--[--><!--[2-->bare-hash read<!--]--><!--]--><!----></strong><!--]--><!--[2-->, restricted to admins.<!--]--><!--]--><!----></li><!--]--><!--]--><!----></ul><!--]--><!--]--><!--[8--><p><!--[--><!--[2-->Embedded facts stream from the <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fact.bytes<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> PG column; external facts
 (filesystem-backed <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->file:&lt;shard>/&lt;rest><!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> URLs) either return an
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->X-Accel-Redirect<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> header pointing into nginx's internal facts location
 (production) or stream from disk (dev / tests). The runtime mode is
@@ -162,7 +159,7 @@ bytes from a public cell. The fix is to scope authz to the
 can view that references the hash*. Dedup becomes a pure storage
 optimization with zero authz consequence — whether two owners' bytes
 share a <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->fact<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> row is invisible to the read check.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->The cell-scoped route resolves the named cell, requires
-<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->can_view_cell(caller, cell)<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, and requires <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell.refs<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> to include the
+view of the cell, and requires <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell.refs<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> to include the
 hash. B publishing identical bytes from B's public cell makes them
 readable *via B's cell* — it never touches A's private reference.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->The edge is only as safe as what may create it. A cell's <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->refs<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> derive
 from its <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->data<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, and any account that can write a cell writes its <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->data<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> —
@@ -192,8 +189,7 @@ so the handler builds the <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a
 (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/request_context.ts#get_public_account"><!--[0--><!--[-1-->get_public_account<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->, over what the <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->/api/*<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> auth middleware set) by
 resolving the caller's single actor and loading their role_grants.
 Unauthed callers pass through with <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->req_ctx: null<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> and are admitted only by
-a <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell.visibility === 'public'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> cell whose <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->review_state<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> admits an audience (unreviewed or
-<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->'admitted'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->). Multi-actor accounts fall through with <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->req_ctx: null<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
+a <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->cell.visibility === 'public'<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> cell. Multi-actor accounts fall through with <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->req_ctx: null<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
 — there's no <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->acting?<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> slot on a pure-public route, so multi-actor
 callers are treated as anonymous. A scope-narrowed API token is treated as
 anonymous too, not refused (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/request_context.ts#get_public_account"><!--[0--><!--[-1-->get_public_account<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->): a narrowed token
@@ -334,16 +330,16 @@ the same fixture corpus.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!---
 			
 			<script>
 				{
-					__sveltekit_17wckxf = {
+					__sveltekit_1ctvjp8 = {
 						base: "",
-						version: "4fdd02f4ce6e8aec901570b290e0e9d915cbb934"
+						version: "f575e7f73a723213c6f23f1743bd910056402d7b"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.qFpG7AgQ.js").then(async (kit) => {
-						kit.init(__sveltekit_17wckxf);
-						const app = await import("/_app/immutable/entry/app.BXQQ8Gef.js");
+						kit.init(__sveltekit_1ctvjp8);
+						const app = await import("/_app/immutable/entry/app.BCmjEubo.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],
