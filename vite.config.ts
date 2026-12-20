@@ -78,9 +78,10 @@ export default defineConfig({
 	],
 	optimizeDeps: { exclude: ['@fuzdev/blake3-wasm'] },
 	test: {
-		// `driver:<name>` on each four-driver leg and `postgres-only` on the suites that
-		// run only on PostgreSQL (`src/test/db_tags.ts`); declared once here, every
-		// project inherits them, and an undeclared tag fails its test file (`strictTags`)
+		// `driver:<name>` on each four-driver leg, `postgres-only` on the suites that run
+		// only on PostgreSQL and `pglet-gap` on the tests that skip themselves on pglet
+		// (`src/test/db_tags.ts`); declared once here, every project inherits them, and an
+		// undeclared tag fails its test file (`strictTags`)
 		tags: DB_TEST_TAGS,
 		projects: [
 			{

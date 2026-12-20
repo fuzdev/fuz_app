@@ -54,6 +54,7 @@ import {
 } from '#lib/testing/connection_closer_helpers.ts';
 
 import { describe_db } from '../db_fixture.ts';
+import { PGLET_GAP_TAG } from '../db_tags.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 
 const log = new Logger('cleanup-test', { level: 'off' });
@@ -547,25 +548,29 @@ describe_db('auth_cleanup', (get_db) => {
 		]);
 	});
 
-	test('a backlog past one pass is bounded by the batch cap and finished by the next pass', async (ctx) => {
-		const db = get_db();
-		const [version] = await db.query<{ version: string }>(`SELECT version() AS version`);
-		if (version!.version.includes('(pglet)')) {
-			ctx.skip(
-				"pglet runs the batch delete's uncorrelated `IN (SELECT … LIMIT)` sub-plan once per outer row, so a backlog this size is quadratic there"
-			);
-		}
-		const per_pass = AUDIT_RETENTION_BATCH_SIZE * AUDIT_RETENTION_MAX_BATCHES_PER_PASS;
-		const backlog = per_pass + 7;
-		await insert_aged_audit_rows(db, 'failure', '100 days', backlog);
-		await insert_aged_audit_rows(db, 'success', '400 days', 3);
-		const retention = default_audit_retention;
+	test(
+		'a backlog past one pass is bounded by the batch cap and finished by the next pass',
+		{ tags: [PGLET_GAP_TAG] },
+		async (ctx) => {
+			const db = get_db();
+			const [version] = await db.query<{ version: string }>(`SELECT version() AS version`);
+			if (version!.version.includes('(pglet)')) {
+				ctx.skip(
+					"pglet runs the batch delete's uncorrelated `IN (SELECT … LIMIT)` sub-plan once per outer row, so a backlog this size is quadratic there"
+				);
+			}
+			const per_pass = AUDIT_RETENTION_BATCH_SIZE * AUDIT_RETENTION_MAX_BATCHES_PER_PASS;
+			const backlog = per_pass + 7;
+			await insert_aged_audit_rows(db, 'failure', '100 days', backlog);
+			await insert_aged_audit_rows(db, 'success', '400 days', 3);
+			const retention = default_audit_retention;
 
-		// the failure backlog stops at the cap; successes still get their batches
-		assert.strictEqual(await cleanup_expired_audit_log({ db }, retention), per_pass + 3);
-		assert.strictEqual(await count_aged_audit_rows(db), 7, 'the rest waits for the next pass');
-		assert.strictEqual(await cleanup_expired_audit_log({ db }, retention), 7);
-		assert.strictEqual(await count_aged_audit_rows(db), 0);
-		assert.strictEqual(await cleanup_expired_audit_log({ db }, retention), 0);
-	});
+			// the failure backlog stops at the cap; successes still get their batches
+			assert.strictEqual(await cleanup_expired_audit_log({ db }, retention), per_pass + 3);
+			assert.strictEqual(await count_aged_audit_rows(db), 7, 'the rest waits for the next pass');
+			assert.strictEqual(await cleanup_expired_audit_log({ db }, retention), 7);
+			assert.strictEqual(await count_aged_audit_rows(db), 0);
+			assert.strictEqual(await cleanup_expired_audit_log({ db }, retention), 0);
+		}
+	);
 });

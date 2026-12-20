@@ -29,6 +29,7 @@ import {
 } from '#lib/testing/db_entities.ts';
 
 import { describe_db } from '../db_fixture.ts';
+import { PGLET_GAP_TAG } from '../db_tags.ts';
 
 /** Per-test convenience: returns just the ids the assertions care about. */
 const create_test_account = async (
@@ -112,33 +113,37 @@ describe_db('AuthSessionQueries', (get_db) => {
 		assert.strictEqual(Number(row.lifetime_s), AUTH_SESSION_LIFETIME_MS / 1000);
 	});
 
-	test('the lifetime is elapsed time, whatever the session time zone and its DST shifts', async (ctx) => {
-		const db = get_db();
-		const [version] = await db.query<{ version: string }>(`SELECT version() AS version`);
-		if (version!.version.includes('(pglet)')) {
-			ctx.skip('pglet has no time zone but UTC, where a day is always 24 hours');
-		}
-		const { account_id } = await create_test_account(db, 'alice');
-		const token_hash = hash_session_token(generate_session_token());
-		const [row] = await db.transaction(async (tx) => {
-			const [today] = await tx.query<{ doy: number }>(
-				`SELECT EXTRACT(DOY FROM NOW() AT TIME ZONE 'UTC')::int AS doy`
-			);
-			// a POSIX zone that springs forward two weeks out and falls back half a
-			// year on: a change inside the lifetime, whatever today is
-			const start = ((today!.doy + 14) % 365) + 1;
-			const end = ((today!.doy + 194) % 365) + 1;
-			await tx.query(`SET LOCAL TimeZone = '<-05>5<-04>,J${start},J${end}'`);
-			await query_create_session({ db: tx }, token_hash, account_id);
-			return tx.query<{ lifetime_s: string | number }>(
-				`SELECT EXTRACT(EPOCH FROM expires_at - created_at) AS lifetime_s
+	test(
+		'the lifetime is elapsed time, whatever the session time zone and its DST shifts',
+		{ tags: [PGLET_GAP_TAG] },
+		async (ctx) => {
+			const db = get_db();
+			const [version] = await db.query<{ version: string }>(`SELECT version() AS version`);
+			if (version!.version.includes('(pglet)')) {
+				ctx.skip('pglet has no time zone but UTC, where a day is always 24 hours');
+			}
+			const { account_id } = await create_test_account(db, 'alice');
+			const token_hash = hash_session_token(generate_session_token());
+			const [row] = await db.transaction(async (tx) => {
+				const [today] = await tx.query<{ doy: number }>(
+					`SELECT EXTRACT(DOY FROM NOW() AT TIME ZONE 'UTC')::int AS doy`
+				);
+				// a POSIX zone that springs forward two weeks out and falls back half a
+				// year on: a change inside the lifetime, whatever today is
+				const start = ((today!.doy + 14) % 365) + 1;
+				const end = ((today!.doy + 194) % 365) + 1;
+				await tx.query(`SET LOCAL TimeZone = '<-05>5<-04>,J${start},J${end}'`);
+				await query_create_session({ db: tx }, token_hash, account_id);
+				return tx.query<{ lifetime_s: string | number }>(
+					`SELECT EXTRACT(EPOCH FROM expires_at - created_at) AS lifetime_s
 				 FROM auth_session WHERE id = $1`,
-				[token_hash]
-			);
-		});
-		assert.ok(row);
-		assert.strictEqual(Number(row.lifetime_s), AUTH_SESSION_LIFETIME_MS / 1000);
-	});
+					[token_hash]
+				);
+			});
+			assert.ok(row);
+			assert.strictEqual(Number(row.lifetime_s), AUTH_SESSION_LIFETIME_MS / 1000);
+		}
+	);
 
 	test('create and get_valid returns the session', async () => {
 		const db = get_db();

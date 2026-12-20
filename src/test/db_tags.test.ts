@@ -1,11 +1,14 @@
 /**
  * Text gate: what depends on PostgreSQL under `src/test/` carries the
- * `postgres-only` tag (`db_tags.ts`).
+ * `postgres-only` tag, and what skips itself on pglet the `pglet-gap` tag
+ * (`db_tags.ts`).
  *
  * `npm run test:cross`'s `db_postgres` step runs the `db` project with
  * `--tags-filter 'driver:pg || postgres-only'`, so a PostgreSQL-dependent suite
  * left untagged would be skipped there and never run on PostgreSQL at all.
- * Three rules, each over code with comments stripped:
+ * A test that skips itself at runtime on pglet runs on fewer legs than its
+ * siblings, so a run comparing legs (pglet's exit-proof bench) drops it by its
+ * `pglet-gap` tag. Four rules, each over code with comments stripped:
  *
  * - **Files.** A `*.db.test.ts` file depends on PostgreSQL when it names the pg
  *   factory or pool builders or the test-database helpers, imports `pg`, or
@@ -20,6 +23,13 @@
  * - **Helpers.** A module under `src/test/` that is not a test file may reach
  *   PostgreSQL only from `HELPER_ALLOWLIST`: a new helper that does would hand
  *   untagged tests a database the tag filter can't see.
+ * - **Runtime pglet skips.** In a `*.db.test.ts` file, a runtime skip
+ *   (`ctx.skip(…)`, any context name) whose test reads a pglet check before it
+ *   — the test containing the skip (`test(` / `it(`, modifiers included), from
+ *   past its name up to the skip, names `pglet` — passes
+ *   `tags: [PGLET_GAP_TAG]` in that test's options. A runtime skip no test
+ *   contains (a hook, a module helper) in a file with a pglet check is refused
+ *   too, since no test's options can carry the tag for it.
  *
  * The four-driver fixture's own `pg` leg is tagged `driver:pg` by
  * `create_db_fixture.ts`, not here.
@@ -32,7 +42,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assert, test } from 'vitest';
 
-import { POSTGRES_ONLY_TAG } from './db_tags.ts';
+import { PGLET_GAP_TAG, POSTGRES_ONLY_TAG } from './db_tags.ts';
 
 /** Absolute path to `src/test`. */
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
@@ -142,6 +152,79 @@ const untagged_postgres_gates = (files: Array<SourceFile>): Array<string> => {
 	return out;
 };
 
+/** A runtime skip through a test's context; group 1 names the receiver. */
+const RUNTIME_SKIP = /\b(\w+)\.skip\s*\(/g;
+
+/** The receivers of a `.skip(` that is a declaration, not a runtime skip. */
+const DECLARED_SKIP_RECEIVERS = new Set(['describe', 'test', 'it', 'suite']);
+
+/**
+ * A test's opening; group 1 holds its modifiers (`.skipIf`, `.each`, …). The
+ * lookbehind drops a method call (a regex's `.test(`), and no space before the
+ * parenthesis keeps prose in a string from matching.
+ */
+const TEST_OPENING = /(?<![.\w$])(?:test|it)((?:\.\w+)*)\(/g;
+
+/** Modifiers that take their own argument list before the test's. */
+const MODIFIER_CALL = /\.(?:skipIf|runIf|each|for)\b/;
+
+/** A pglet check in a test's text. */
+const PGLET_CHECK = /pglet/i;
+
+/** The pglet-gap tag as a test's option. */
+const PGLET_GAP_OPTION = /\btags:\s*\[[^\]]*\bPGLET_GAP_TAG\b/;
+
+/** The index just past the string literal starting at or after `from`, or `from` when none starts there. */
+const skip_string = (code: string, from: number): number => {
+	const start = code.slice(from).search(/\S/);
+	if (start === -1) return from;
+	const open = from + start;
+	const quote = code[open];
+	if (quote !== "'" && quote !== '"' && quote !== '`') return from;
+	let i = open + 1;
+	while (i < code.length && code[i] !== quote) i += code[i] === '\\' ? 2 : 1;
+	return i + 1;
+};
+
+/**
+ * The runtime skips on a pglet check whose test doesn't pass the `pglet-gap`
+ * tag, as `path:line` of the skip. A skip belongs to the innermost test opening
+ * whose argument list contains it; the pglet mention is looked for from past
+ * the test's name up to the skip, and the options from the test's arguments up
+ * to its function (`=>` or `function`). A skip no test contains, in a file
+ * with a pglet check, is reported as `path:line (outside any test)`.
+ */
+const untagged_pglet_skips = (files: Array<SourceFile>): Array<string> => {
+	const out: Array<string> = [];
+	for (const { path, text } of files) {
+		const code = strip_comments(text);
+		const openings = Array.from(code.matchAll(TEST_OPENING), (m) => {
+			let args = m.index + m[0].length;
+			if (MODIFIER_CALL.test(m[1] ?? '')) {
+				const after = skip_parens(code, args);
+				args = code[after] === '(' ? after + 1 : after;
+			}
+			return { start: m.index, args, end: skip_parens(code, args) };
+		});
+		const file_checks_pglet = PGLET_CHECK.test(code);
+		for (const m of code.matchAll(RUNTIME_SKIP)) {
+			if (DECLARED_SKIP_RECEIVERS.has(m[1]!)) continue;
+			const line = code.slice(0, m.index).split('\n').length;
+			const opening = openings.findLast((o) => o.start < m.index && m.index < o.end);
+			if (!opening) {
+				if (file_checks_pglet) out.push(`${path}:${line} (outside any test)`);
+				continue;
+			}
+			if (!PGLET_CHECK.test(code.slice(skip_string(code, opening.args), m.index))) continue;
+			const rest = code.slice(opening.args);
+			const body = rest.search(/=>|\bfunction\b/);
+			if (PGLET_GAP_OPTION.test(body === -1 ? rest : rest.slice(0, body))) continue;
+			out.push(`${path}:${line}`);
+		}
+	}
+	return out;
+};
+
 /** The non-test modules outside `HELPER_ALLOWLIST` that reach PostgreSQL. */
 const postgres_helpers_off_allowlist = (files: Array<SourceFile>): Array<string> =>
 	files
@@ -173,6 +256,23 @@ test('every PostgreSQL-dependent db test file carries the postgres-only tag', ()
 		files.filter(({ text }) => POSTGRES_DEPENDENCE.test(strip_comments(text))).length,
 		0,
 		'no PostgreSQL-dependent file found: the dependence pattern has drifted'
+	);
+});
+
+test('every test that skips itself on pglet carries the pglet-gap tag', () => {
+	const files = read_files((path) => path.endsWith('.db.test.ts'));
+	assert.deepEqual(
+		untagged_pglet_skips(files),
+		[],
+		`pass { tags: [PGLET_GAP_TAG] } ('${PGLET_GAP_TAG}') in the options of each test that skips itself on pglet`
+	);
+	// the rule finds the skips it is meant to find: untagged, the tagged tests fail it
+	assert.isAbove(
+		untagged_pglet_skips(
+			files.map(({ path, text }) => ({ path, text: text.replaceAll('PGLET_GAP_TAG', 'UNTAGGED') }))
+		).length,
+		0,
+		'no pglet skip found: the pglet check or the opening pattern has drifted'
 	);
 });
 
@@ -266,5 +366,97 @@ test('the helper rule refuses a helper off the allowlist', () => {
 			{ path: 'gated_db.ts', text: '// FUZ_TEST_POSTGRES_URL is not read here\n' }
 		]),
 		['lock_race.ts', 'auth/my_helper.ts']
+	);
+});
+
+test('the pglet-skip rule refuses an untagged pglet skip and places it by line', () => {
+	const check = "\t\tif (version.includes('(pglet)')) {\n";
+	const tagged =
+		"test('a', { tags: [PGLET_GAP_TAG] }, async (ctx) => {\n" +
+		check +
+		"\t\t\tctx.skip('x');\n\t\t}\n});\n";
+	assert.deepEqual(
+		untagged_pglet_skips([
+			{
+				path: 'untagged',
+				text:
+					'/**\n * a doc comment\n */\n' +
+					"test('b', async (ctx) => {\n" +
+					check +
+					"\t\t\tctx.skip('pglet has no time zone');\n\t\t}\n});\n"
+			},
+			{
+				path: 'beside_tagged',
+				text:
+					tagged +
+					"test('c', async (context) => {\n" +
+					check +
+					'\t\t\tcontext.skip();\n\t\t}\n});\n'
+			},
+			{ path: 'tagged', text: tagged },
+			{
+				path: 'multiline_options',
+				text:
+					"test(\n\t'd',\n\t{ tags: [PGLET_GAP_TAG] },\n\tasync (ctx) => {\n" +
+					check +
+					'\t\t\tctx.skip();\n\t\t}\n\t}\n);\n'
+			},
+			{
+				path: 'modifier',
+				text:
+					"test.skipIf(!bin)('e', async (ctx) => {\n" + check + '\t\t\tctx.skip();\n\t\t}\n});\n'
+			},
+			{
+				path: 'other_tag',
+				text:
+					"test('f', { tags: [POSTGRES_ONLY_TAG] }, async (ctx) => {\n" +
+					check +
+					'\t\t\tctx.skip();\n\t\t}\n});\n'
+			},
+			{
+				path: 'not_pglet',
+				text: "test('g', async (ctx) => {\n\t\tif (!ready) ctx.skip();\n});\n"
+			},
+			{
+				path: 'branch_only',
+				text: "test('h', async () => {\n" + check + '\t\t\treturn;\n\t\t}\n});\n'
+			},
+			{
+				path: 'declared',
+				text: "test.skip('pglet i', async () => {});\ndescribe.skip('pglet', () => {});\n"
+			},
+			{
+				path: 'regex_test',
+				text:
+					"test('j', async (ctx) => {\n\t\tconst version = await read_version();\n" +
+					'\t\tif (/\\(pglet\\)/.test(version)) ctx.skip();\n});\n'
+			},
+			{
+				path: 'named_pglet',
+				text: "test('pglet-server answers', async (ctx) => {\n\t\tif (!ready) ctx.skip();\n});\n"
+			},
+			{
+				path: 'before_each',
+				text:
+					'beforeEach(async (ctx) => {\n' +
+					check +
+					"\t\t\tctx.skip();\n\t\t}\n});\ntest('k', () => {});\n"
+			},
+			{
+				path: 'helper',
+				text:
+					"const skip_on_pglet = (ctx, version) => {\n\tif (version.includes('(pglet)')) ctx.skip();\n};\n" +
+					"test('l', async (ctx) => {\n\t\tskip_on_pglet(ctx, await read_version());\n});\n"
+			}
+		]),
+		[
+			'untagged:6',
+			'beside_tagged:8',
+			'modifier:3',
+			'other_tag:3',
+			'regex_test:3',
+			'before_each:3 (outside any test)',
+			'helper:2 (outside any test)'
+		]
 	);
 });

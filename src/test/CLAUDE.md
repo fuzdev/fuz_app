@@ -43,11 +43,15 @@ fuz_app's own suites reach a database two ways:
 
 **Tags.** Each leg of the four-driver fixture is tagged `driver:<name>`
 (`driver:pglite`, `driver:pg`, `driver:pglet-server`, `driver:pglet-wasm`),
-and every Postgres-only suite `postgres-only`; `db_tags.ts` holds the names,
-and `vite.config.ts` declares them for every project (vitest refuses an
-undeclared tag). `--tags-filter` selects by them: `driver:pg || postgres-only`
-is everything that needs PostgreSQL, and `!postgres-only` leaves the four legs
-doing the same work (pglet's exit-proof bench passes it on every leg).
+every Postgres-only suite `postgres-only`, and every test that skips itself
+at runtime on pglet (a `SELECT version()` check and `ctx.skip`) `pglet-gap`,
+through its test options; `db_tags.ts` holds the names, and `vite.config.ts`
+declares them for every project (vitest refuses an undeclared tag).
+`--tags-filter` selects by them: `driver:pg || postgres-only` is everything
+that needs PostgreSQL, and `!postgres-only && !pglet-gap` leaves the four legs
+doing the same work (pglet's exit-proof bench passes it on every leg). A
+`pglet-gap` test still runs on the other legs of an unfiltered run;
+`db_tags.test.ts` fails a pglet skip whose test doesn't carry the tag.
 
 Postgres-only tests — lock and ordering behavior the in-memory drivers can't
 show (one connection, every transaction serialized), among others — are built
