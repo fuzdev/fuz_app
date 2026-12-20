@@ -259,8 +259,8 @@ audit row held to a closed world (`reject_unknown_audit_metadata_keys`), one
 override (`standard_auth`'s uncovered-error set, the same on every spine),
 nothing excluded, and each backend's gated skips declared in
 `expected_capability_skips` and `expected_skips` (`DECLARED_SKIPS`), keyed by
-backend name (`handle.config.name`) rather than read off the capabilities —
-Bun lacks `ws_handshake_pipelining`, and nothing else is skipped. A suite
+backend name (`handle.config.name`) rather than read off the capabilities;
+no backend declares one. A suite
 added to `SUITE_NAMES` runs on every backend with no file of its own, and
 none runs twice. `FUZ_TEST_SPINE_SUITES` narrows the file to a named subset
 of the registry (`spine_suite_selection.ts`; `cell` is the cell fault run's):

@@ -87,23 +87,15 @@ const ts_spine_capabilities: BackendCapabilities = to_reference_spine_capabiliti
 
 /**
  * What the **Bun** spine binary declares — the Node binary's with
- * `ws_handshake_pipelining: false`, `ws_refusal_body: true` (`Bun.serve`
- * sends a refused upgrade's response as built) and no
- * `ws_upgrade_runtime_refusals` (the host gate answers an empty `Host`).
- *
- * `Bun.serve` answers `400` to an upgrade request that carries WebSocket
- * frames in the same TCP write when the handler upgrades after an await that
- * yields to the event loop — a timer, I/O; the spine's does, behind the auth
- * middleware's database reads — so the WS suite's frames-with-the-handshake
- * case has nothing to drive there (observed on Bun 1.4.3; an upgrade made
- * synchronously in `fetch`, or after an await that settles in the same
- * microtask run, takes the frames).
+ * `ws_refusal_body: true` (`Bun.serve` sends a refused upgrade's response as
+ * built) and `runtime_refusals: ['repeated_host']`: from Bun 1.5.0, the tested
+ * floor, its parser answers a second `Host` line with a bodiless `400`, and the
+ * host gate still answers an empty `Host`.
  */
 const ts_spine_bun_declared_capabilities: ConsumerCapabilities = Object.freeze({
 	...ts_spine_declared_capabilities,
-	ws_handshake_pipelining: false,
 	ws_refusal_body: true,
-	ws_upgrade_runtime_refusals: Object.freeze([])
+	runtime_refusals: Object.freeze(['repeated_host'] as const)
 });
 
 /** Capabilities for the Bun spine binary, as `ts_spine_capabilities` are the Node one's. */

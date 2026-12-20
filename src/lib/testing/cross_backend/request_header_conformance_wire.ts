@@ -25,10 +25,12 @@ import '../assert_dev_env.ts';
  *   status (and its code where the runtime sends a refusal's body,
  *   `capabilities.ws_refusal_body`), a 401 for no credential, or a `101` whose
  *   socket answers `account_verify` as the credential named
- *   (`capabilities.ws_account_actions`; without it the `101` alone). A row
- *   naming an `upgrade_runtime_refusal` the backend declares
- *   (`capabilities.ws_upgrade_runtime_refusals`) instead expects that
- *   runtime's answer: a 400 before the app runs, never a `101`.
+ *   (`capabilities.ws_account_actions`; without it the `101` alone).
+ *
+ * A row naming one of the `runtime_refusals` the backend declares
+ * (`capabilities.runtime_refusals`) instead expects the runtime's own answer, a
+ * bodiless 400 before the app runs: `repeated_host` on every send, `empty_host`
+ * on the upgrade alone.
  *
  * The leg adds a `Host` naming the server to a row with no `Host` line, and
  * `Content-Type: application/json` to the `POST`s of a row with no
@@ -64,7 +66,12 @@ import {
 	type RawHttpResponse
 } from '../transports/raw_http.ts';
 import { connect_raw_ws } from '../transports/ws_raw_client.ts';
-import { requires, test_if, type BackendCapabilities } from './capabilities.ts';
+import {
+	requires,
+	test_if,
+	type BackendCapabilities,
+	type RuntimeRefusal
+} from './capabilities.ts';
 import {
 	CREDENTIAL_SESSION_ACCOUNT_USERNAME,
 	credential_of_verify_response,
@@ -106,7 +113,7 @@ export interface RequestHeaderConformanceWireCrossTestOptions {
 	/**
 	 * `ws` gates the upgrade leg, `ws_account_actions` its `account_verify`
 	 * frame on each accepted socket, `ws_refusal_body` whether a refused
-	 * upgrade's code is read, `ws_upgrade_runtime_refusals` the rows that
+	 * upgrade's code is read, `runtime_refusals` the rows that
 	 * expect the runtime's own refusal, and `host_gate` the rows the host gate
 	 * refuses.
 	 */
@@ -137,7 +144,7 @@ const REFUSAL_STATUS: Readonly<Record<string, number>> = {
 	[ERROR_UNSUPPORTED_CONTENT_TYPE]: 415
 };
 
-/** The status `@hono/node-server` answers an upgrade it can't build a URL for, before the app runs. */
+/** The status a runtime answers a `RuntimeRefusal` with, before the app runs. */
 const RUNTIME_REFUSAL_STATUS = 400;
 
 /** One wire row with its placeholders filled. */
@@ -226,6 +233,29 @@ export const describe_request_header_conformance_wire_cross_tests = (
 		return got === code ? [] : [`expected the code ${code}, got ${String(got)}`];
 	};
 
+	/** The refusal the backend's runtime declares for this send of `check`, if any. */
+	const find_runtime_refusal = (
+		check: WireCheck,
+		send: 'post' | 'upgrade'
+	): RuntimeRefusal | undefined =>
+		check.row.runtime_refusals?.find(
+			(refusal) =>
+				(send === 'upgrade' || refusal !== 'empty_host') &&
+				capabilities.runtime_refusals.includes(refusal)
+		);
+
+	/** A response against the runtime's own bodiless refusal. */
+	const check_runtime_refusal = (
+		response: RawHttpResponse,
+		refusal: RuntimeRefusal
+	): Array<string> =>
+		response.status === RUNTIME_REFUSAL_STATUS && response.body === ''
+			? []
+			: [
+					`expected the runtime's bodiless ${RUNTIME_REFUSAL_STATUS} (${refusal}, declared by ` +
+						`runtime_refusals), got ${response.status} (${response.body.slice(0, 80)})`
+				];
+
 	/** Send one row as an RPC `POST`. */
 	const check_post = async (
 		check: WireCheck,
@@ -238,6 +268,8 @@ export const describe_request_header_conformance_wire_cross_tests = (
 			header_lines: post_lines(check)
 		});
 		if (!response) return [`no whole response (${received.slice(0, 80)})`];
+		const runtime = find_runtime_refusal(check, 'post');
+		if (runtime !== undefined) return check_runtime_refusal(response, runtime);
 		if ('refused' in check.post) return check_refusal(response, check.post.refused, false);
 		const credential = credential_of_verify_response(response, accounts, rpc_path, SUITE);
 		return credential === check.post.authenticates
@@ -266,6 +298,10 @@ export const describe_request_header_conformance_wire_cross_tests = (
 		);
 		const response = raw_http_parse_response(received);
 		if (!response) return [`login: no whole response (${received.slice(0, 80)})`];
+		const runtime = find_runtime_refusal(check, 'post');
+		if (runtime !== undefined) {
+			return check_runtime_refusal(response, runtime).map((f) => `login: ${f}`);
+		}
 		if ('refused' in check.post) {
 			return check_refusal(response, check.post.refused, false).map((f) => `login: ${f}`);
 		}
@@ -279,14 +315,10 @@ export const describe_request_header_conformance_wire_cross_tests = (
 		check: WireCheck,
 		accounts: CredentialWireAccounts
 	): Promise<Array<string>> => {
-		const runtime = check.row.upgrade_runtime_refusal;
+		const runtime = find_runtime_refusal(check, 'upgrade');
 		const expected = check.upgrade;
 		const host_line = check.has_host ? null : host;
-		if (
-			(runtime !== undefined && capabilities.ws_upgrade_runtime_refusals.includes(runtime)) ||
-			'refused' in expected ||
-			expected.authenticates === null
-		) {
+		if (runtime !== undefined || 'refused' in expected || expected.authenticates === null) {
 			const { received, response } = await send_raw_upgrade({
 				base_url,
 				ws_path,
@@ -294,14 +326,7 @@ export const describe_request_header_conformance_wire_cross_tests = (
 				header_lines: check.lines
 			});
 			if (!response) return [`no whole response (${received.slice(0, 80)})`];
-			if (runtime !== undefined && capabilities.ws_upgrade_runtime_refusals.includes(runtime)) {
-				return response.status === RUNTIME_REFUSAL_STATUS && response.body === ''
-					? []
-					: [
-							`expected the runtime's bodiless ${RUNTIME_REFUSAL_STATUS} (${runtime}, declared by ` +
-								`ws_upgrade_runtime_refusals), got ${response.status} (${response.body.slice(0, 80)})`
-						];
-			}
+			if (runtime !== undefined) return check_runtime_refusal(response, runtime);
 			if ('refused' in expected) {
 				return check_refusal(response, expected.refused, !capabilities.ws_refusal_body);
 			}

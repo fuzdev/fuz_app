@@ -12,7 +12,7 @@
  *   these before the application sees them, so this branch is defense in
  *   depth where they do and the refusal where they do not: Node's refuses
  *   them all; Bun hands over a repeated equal header as one combined value
- *   (`50, 50`) and refuses the rest (observed on Node 24.14.1, Bun 1.4.3).
+ *   (`50, 50`) and refuses the rest (observed on Node 24.14.1, Bun 1.5.0).
  *   The Rust spine's parser (hyper) refuses a malformed value and differing
  *   repeats, and accepts an equal repeat as the one value.
  * - A request whose `Content-Length` exceeds the cap is refused with `413`
@@ -22,7 +22,7 @@
  *   whose parser hands over any length below 2^64 and refuses a longer one
  *   with its own `400`. `Bun.serve` hands none over: with its default options
  *   it answers a length past 128 MiB with its own `413`, and one of 2^63 - 1
- *   or more with its own `400` (observed on Node 24.14.1, Bun 1.4.3).
+ *   or more with its own `400` (observed on Node 24.14.1, Bun 1.5.0).
  * - Both refusals answer on the header alone — without touching
  *   `c.req.raw.body` — and carry `Connection: close`, as every refusal here
  *   does.
@@ -52,7 +52,7 @@
  *   holds the connection for a drain window and then closes or, the body
  *   untouched and arriving within the window, reads it off and serves the
  *   next request.
- * - **Bun** closes at once, the body unread, honouring the header. Bun 1.4.4
+ * - **Bun** closes at once, the body unread, honouring the header. Bun 1.5.0
  *   is the tested floor (CI's pin); the close needs 1.4.3 — an older Bun kept
  *   the connection after the `413` and served the next request (correctly
  *   framed) — so run Bun at the floor or later.

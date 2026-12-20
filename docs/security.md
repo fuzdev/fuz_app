@@ -1467,12 +1467,12 @@ the cap, also with `Connection: close`: the rest of it is still on the socket,
 and without the close `@hono/node-server` holds the connection to drain it.
 
 **Runtime floors.** The `Connection: close` is what makes the runtime close at
-once. **Bun 1.4.4 is the tested floor** (CI's pin, where the test server's
+once. **Bun 1.5.0 is the tested floor** (CI's pin, where the test server's
 clean shutdown is verified); the close after the 413 needs 1.4.3 — an older
 Bun kept the connection and served the next request — so run Bun deployments,
 and the Bun leg of the cross-backend suites, at the floor or later. The parser
 behavior the defense-in-depth checks were measured against is Node 24.14.1
-and Bun 1.4.3; the Rust spine's `Transfer-Encoding` + `Content-Length`
+and Bun 1.5.0; the Rust spine's `Transfer-Encoding` + `Content-Length`
 handling needs hyper 1.11.1 or later. The per-runtime matrix — which parser
 refuses which malformed length, what each runtime does after the 413 — is
 `http/body_limit.ts`'s TSDoc.

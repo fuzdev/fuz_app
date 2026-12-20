@@ -139,7 +139,7 @@ export const UNPROBED_CAPABILITIES: Readonly<Record<UnprobedCapability, string>>
 		'a reference policy (the test presence authorizer), not a mount: no consumer declares it, and no request tells it from an authorizer of their own',
 	ws_handshake_pipelining: "a trait of the backend's HTTP runtime, not a mount",
 	ws_refusal_body: "a trait of the backend's HTTP runtime, not a mount",
-	ws_upgrade_runtime_refusals:
+	runtime_refusals:
 		"a trait of the backend's HTTP runtime, not a mount; the request header wire leg fails a declaration the runtime doesn't honor",
 	runtime_resolves_dot_segments:
 		"a trait of the backend's HTTP runtime, not a mount; the request target wire leg fails a declaration the runtime doesn't honor",

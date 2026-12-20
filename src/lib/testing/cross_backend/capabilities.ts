@@ -77,14 +77,15 @@ import {
 } from './spine_surface_constants.ts';
 
 /**
- * The upgrade refusals a runtime makes before the app runs, which
- * `BackendCapabilities.ws_upgrade_runtime_refusals` declares: `empty_host`, an
- * upgrade whose first `Host` line is empty.
+ * The refusals a runtime makes before the app runs, which
+ * `BackendCapabilities.runtime_refusals` declares: `empty_host`, a WebSocket
+ * upgrade whose first `Host` line is empty; `repeated_host`, any request with
+ * more than one `Host` line.
  */
-export const WS_UPGRADE_RUNTIME_REFUSALS = ['empty_host'] as const;
+export const RUNTIME_REFUSALS = ['empty_host', 'repeated_host'] as const;
 
-/** One of `WS_UPGRADE_RUNTIME_REFUSALS`. */
-export type WsUpgradeRuntimeRefusal = (typeof WS_UPGRADE_RUNTIME_REFUSALS)[number];
+/** One of `RUNTIME_REFUSALS`. */
+export type RuntimeRefusal = (typeof RUNTIME_REFUSALS)[number];
 
 /**
  * Optional behaviors a backend may support. Each flag's TSDoc names the
@@ -225,11 +226,10 @@ export interface BackendCapabilities {
 	 * those frames are in the backend's hands before it can have admitted
 	 * anything.
 	 *
-	 * `true` for Node (`ws`) and the Rust spine (hyper hands the
-	 * leftover bytes to the upgraded stream); `false` for a Bun backend that
-	 * upgrades after an asynchronous check, as one behind auth does — `Bun.serve`
-	 * answers such a request `400` (observed on Bun 1.4.3). A backend
-	 * without it still runs the suite's client-library case (requests sent the
+	 * `true` for Node (`ws`), Bun and the Rust spine (hyper hands the
+	 * leftover bytes to the upgraded stream). A Bun older than 1.5.0, the tested
+	 * floor, answered such a request `400` when the upgrade followed an
+	 * asynchronous check, as one behind auth does. A backend without it still runs the suite's client-library case (requests sent the
 	 * moment the socket opens), which pins the same contract without forcing
 	 * the ordering.
 	 */
@@ -338,8 +338,8 @@ export interface BackendCapabilities {
 	 */
 	readonly ws_refusal_body: boolean;
 	/**
-	 * The upgrade requests the runtime refuses itself, before the app runs —
-	 * each a `WsUpgradeRuntimeRefusal`. Not a gate: the request header wire
+	 * The requests the runtime refuses itself, before the app runs — each a
+	 * `RuntimeRefusal`. Not a gate: the request header wire
 	 * leg (`describe_request_header_conformance_wire_cross_tests`) expects that
 	 * runtime answer, a `400` and no `101`, for a row naming a refusal the
 	 * backend declares, and the table's own answer on every other backend — so
@@ -347,10 +347,11 @@ export interface BackendCapabilities {
 	 *
 	 * `['empty_host']` on Node: `@hono/node-server` builds an upgrade's URL from
 	 * the first `Host` line, and an empty one makes that throw, which it
-	 * answers with a bodiless `400`. `[]` on Bun and the Rust spine, whose host
-	 * gate answers the request.
+	 * answers with a bodiless `400`. `['repeated_host']` on Bun, whose parser
+	 * answers one the same way. `[]` on the Rust spine, whose host gate answers
+	 * both.
 	 */
-	readonly ws_upgrade_runtime_refusals: ReadonlyArray<WsUpgradeRuntimeRefusal>;
+	readonly runtime_refusals: ReadonlyArray<RuntimeRefusal>;
 	/**
 	 * The backend's runtime resolves dot segments — `.` and `..`, literal or
 	 * percent-encoded (`%2e`) — before the app sees the request, so the router
@@ -572,7 +573,7 @@ export type AnswerCapability = (typeof ANSWER_CAPABILITIES)[number];
  * registers a gated skip (`requires`, `test_if`) and the backend declares the
  * gap once in `expected_capability_skips`. The criterion is the value type
  * less `AnswerCapability`: a new boolean flag gates unless it is listed
- * there; the list-valued declarations (`ws_upgrade_runtime_refusals`,
+ * there; the list-valued declarations (`runtime_refusals`,
  * `testing_backdoors`) are no flag.
  */
 export type GatingCapability = Exclude<
@@ -635,7 +636,7 @@ export const in_process_capabilities: BackendCapabilities = Object.freeze({
 	// upgrade); Hono's own refusals carry their bodies.
 	ws_refusal_body: true,
 	// Read only by the request header wire leg, which has no socket in-process.
-	ws_upgrade_runtime_refusals: Object.freeze([]),
+	runtime_refusals: Object.freeze([]),
 	// A `Request` built from a URL resolves dot segments, as both TS runtimes do.
 	runtime_resolves_dot_segments: true,
 	// The test app serves no fallback of its own.

@@ -85,7 +85,7 @@ export const create_bun_testing_adapter = (): TestingServerAdapter => {
 				// response the shutdown drain is waiting to send. It settles once
 				// every connection is gone: the core's `built.close()` ends the live
 				// WebSockets, and a shutdown that gave up skips the wait. Verified on
-				// Bun 1.4.4, the tested floor.
+				// Bun 1.5.0, the tested floor.
 				shutdown: () => Promise.resolve(server.stop(false))
 			};
 			return handle;

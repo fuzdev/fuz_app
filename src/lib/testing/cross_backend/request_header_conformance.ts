@@ -6,7 +6,7 @@ import '../assert_dev_env.ts';
  * request carrying given lines of them observably does.
  *
  * `request_header_conformance.json` (beside this module) holds one row per
- * case, `{name, lines, read, post?, upgrade?, upgrade_runtime_refusal?,
+ * case, `{name, lines, read, post?, upgrade?, runtime_refusals?,
  * wire_reason?, note?}`:
  *
  * - **lines** — header lines, each `Name: value`, one byte per character (a
@@ -25,9 +25,9 @@ import '../assert_dev_env.ts';
  *   `Content-Type` line, so a row says only what it is about. Where one
  *   request trips several gates the row pins which answers: the host gate,
  *   then the origin check, then the content type, then the credential legs.
- * - **upgrade_runtime_refusal** — a runtime trait the row's upgrade meets
- *   before the app runs on a backend declaring it
- *   (`BackendCapabilities.ws_upgrade_runtime_refusals`).
+ * - **runtime_refusals** — the runtime traits the row meets before the app
+ *   runs, on a backend declaring one (`BackendCapabilities.runtime_refusals`):
+ *   `empty_host` as an upgrade alone, `repeated_host` as either request.
  * - **wire_reason** — present instead of `post` and `upgrade` on a row the
  *   wire leg can't send as the row means it; the unit legs still read it.
  *
@@ -72,7 +72,7 @@ import {
 } from '../../http/error_schemas.ts';
 import { trim_optional_whitespace } from '../../http/header_lines.ts';
 import type { HeaderRead } from '../../http/request_headers.ts';
-import { WS_UPGRADE_RUNTIME_REFUSALS } from './capabilities.ts';
+import { RUNTIME_REFUSALS } from './capabilities.ts';
 
 /** One reader's reading in the table: `"absent"`, `"refused"`, or `{"one": value}`. */
 export const RequestHeaderConformanceRead = union([
@@ -107,7 +107,7 @@ export const RequestHeaderConformanceRow = object({
 	}),
 	post: optional(RequestHeaderConformanceOutcome),
 	upgrade: optional(RequestHeaderConformanceOutcome),
-	upgrade_runtime_refusal: optional(literals(WS_UPGRADE_RUNTIME_REFUSALS)),
+	runtime_refusals: optional(pipe(array(literals(RUNTIME_REFUSALS)), min_length(1))),
 	wire_reason: optional(string),
 	note: optional(string)
 });
@@ -176,9 +176,9 @@ export const load_request_header_conformance = (): RequestHeaderConformance => {
 				`request header conformance row '${row.name}': give both \`post\` and \`upgrade\`, or a \`wire_reason\` and neither`
 			);
 		}
-		if (row.upgrade_runtime_refusal !== undefined && !wire) {
+		if (row.runtime_refusals !== undefined && !wire) {
 			throw new Error(
-				`request header conformance row '${row.name}': \`upgrade_runtime_refusal\` on a row the wire leg doesn't send`
+				`request header conformance row '${row.name}': \`runtime_refusals\` on a row the wire leg doesn't send`
 			);
 		}
 	}

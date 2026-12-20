@@ -63,11 +63,7 @@ const DECLARED_SKIPS: Record<
 	},
 	[CROSS_PROJECT_RESOURCES.cross_backend_ts_bun.bun.name]: {
 		expected_skips: {},
-		expected_capability_skips: {
-			ws_handshake_pipelining:
-				'Bun.serve answers 400 to an upgrade carrying frames in its TCP write when the handler ' +
-				"upgrades after yielding to the event loop, as the spine's does behind its auth reads"
-		}
+		expected_capability_skips: {}
 	},
 	[CROSS_PROJECT_RESOURCES.cross_backend_rust_spine_stub.stub.name]: {
 		expected_skips: {},
@@ -127,8 +123,7 @@ const NO_SKIPS: Pick<SpineCrossSuitesOptions, 'expected_skips' | 'expected_capab
 /**
  * Each selection's gated skips, by backend name, apart from `DECLARED_SKIPS`:
  * a subset runs fewer cases, so a flag the whole run declares may skip none of
- * them, which the closing check fails as stale. Bun's `ws_handshake_pipelining`
- * gates no cell case.
+ * them, which the closing check fails as stale.
  */
 const SELECTION_DECLARED_SKIPS: Record<
 	string,
