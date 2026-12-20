@@ -1,5 +1,129 @@
 # @fuzdev/fuz_app
 
+## 0.208.0
+
+### Minor Changes
+
+- break: role grants need an acting actor — `RequestContext` and `CellViewer` are unions whose types admit no actor-less caller holding roles ([91a1858](https://github.com/fuzdev/fuz_app/commit/91a1858))
+  
+  - `RequestContext` is now `RequestAccountContext | RequestActorContext`, told apart by `actor`: the account-only arm is `{account, actor: null, role_grants: readonly []}`, the actor arm `{account, actor, role_grants}`, and every field of both is `readonly`, the actor arm's `role_grants` a `ReadonlyArray`. `RequestActorContext` no longer extends an interface; it is the actor arm itself. A hand-built context that sets `actor: null` must set `role_grants: []`, and one typed `actor: Actor | null` with grants no longer type-checks — build the arm it means. Code that assigned `ctx.role_grants = …` builds a new context instead (`{...ctx, role_grants}`). A test that cast a partial object `as RequestActorContext` is unaffected
+  - `refresh_role_grants` takes and returns `RequestActorContext`; it threw on an account-grain context and now refuses one at compile time. Narrow on `ctx.actor !== null` first
+  - `recheck_admission`'s `RecheckAdmissionInput.request_context` is a `RequestActorContext`, as on the Rust spine: every long-lived connection's gate requires an acting actor, so the actor re-read is no longer conditional. A direct caller holding a `RequestContext` narrows it where its gate's `actor: 'required'` is known; `register_action_ws` does so at the upgrade, refusing an account-only context as it refuses a credential naming another account
+  - `CellViewer` (`db/cell_access_sql.ts`) is three arms on `kind`: `{kind: 'anonymous'}`, `{kind: 'actor', actor_id, is_admin, role_grants}` with `role_grants` a list of `{role, scope_id}` pairs (`CellViewerRoleGrant`), and `{kind: 'unrestricted'}`. The parallel `role_grant_roles` / `role_grant_scope_ids` arrays are gone from the shape — `cell_viewer_params` unzips the pairs for SQL, binding the same four values as before, and no longer throws, since nothing can be unparallel. `CELL_VIEWER_ANONYMOUS` and `CELL_VIEWER_UNRESTRICTED` are the `anonymous` and `unrestricted` arms; the unrestricted read no longer poses as a global admin
+  - `cell_viewer_from_auth` maps `null` and an account-grain context to `anonymous` and an actor context to `actor`, answering as before
+  - a consumer building a `CellViewer` by hand writes the arm: `{actor_id: null, ...}` becomes `CELL_VIEWER_ANONYMOUS`, an actor's viewer `{kind: 'actor', actor_id, is_admin, role_grants: [{role, scope_id}]}`
+  - `docs/security.md` § Authorization states the rule: role grants, and with them every role-shaped arm, need an acting actor
+- feat: read the caller's level on a cell without the row ([3e0614c](https://github.com/fuzdev/fuz_app/commit/3e0614c))
+  
+  - `query_cell_access_for_viewer(deps, auth, id)` in `db/cell_queries.ts`: `query_cell_for_viewer`'s statement projecting `access` alone, `null` for a missing or deleted cell; the edit gate's reads before and after `lock_editable_cell`'s lock, a link's far-end check, and `cell_grant_revoke`'s `still_admitted` use it, so none fetches `data`
+  - `cell_access_edits(access)` in `db/cell_access_sql.ts`: whether a `CellAccess` reaches edit (`'edit'` or `'manage'`), what the edit gates and `cell_get`'s `can_edit` ask
+- break: `db/cell_view_sql.ts` is renamed `db/cell_access_sql.ts`; its exports keep their names ([8716a7c](https://github.com/fuzdev/fuz_app/commit/8716a7c))
+  
+  - import `can_view_cell_sql`, `caller_role_grants_cte`, `cell_grant_admits_caller_sql`, `CellViewer`, `CellViewerSqlParams`, `cell_viewer_params`, `CELL_VIEWER_ANONYMOUS` and `CELL_VIEWER_UNRESTRICTED` from `@fuzdev/fuz_app/db/cell_access_sql.ts`
+  
+  feat: the caller's level on a cell, in SQL
+  
+  - `CellAccess`, `'none' | 'view' | 'edit' | 'manage'`, and `cell_access_sql(c_alias, params)`, a text expression answering the caller's level on a cell, its view arm `can_view_cell_sql` itself; it needs the `caller_role_grants_cte` in scope
+  - `query_cell_grants_for_caller_in_cells` embeds `cell_grant_admits_caller_sql`, answering as before
+- break: `require_editable_cell` is removed; `lock_editable_cell` is every content write's edit gate ([0f871c9](https://github.com/fuzdev/fuz_app/commit/0f871c9))
+  
+  - `lock_editable_cell` (`auth/cell_action_helpers.ts`) now gates the caller on edit on an unlocked read of the level alone, so a refused caller takes no lock, then locks the cell's row and reads the level again under it; its signature and return are unchanged. A consumer that called `require_editable_cell` before `lock_editable_cell` drops the first call; one that called it alone, for a gate without a write, reads `query_cell_for_viewer` and asks `cell_access_edits` of its `access`
+  - `cell_update` checks visibility, a `kind` inside `data`, and the per-kind `validate_data` after the lock, against the locked row and the level read under it. Wire answers and the order in which refusals win are unchanged for a caller whose level and row hold while it waits; one whose level or row changed during the wait is answered by the level and row under the lock
+  
+  fix: a link write checks its far end under the lock
+  
+  - `cell_field_set` (its `target_id`) and `cell_item_insert` (its `child_id`) read the caller's view of the far end after locking the source or parent, so a far end revoked, made private or deleted while the write waited refuses it with the same `cell_not_found` 404. The far end isn't locked: a change to it that commits between that read and the write's commit still lands after a link that answered
+  - `require_link_end_viewable` (`auth/cell_action_helpers.ts`) is that check
+- break: the cell rules run in SQL only; the in-memory predicates are removed ([e94c353](https://github.com/fuzdev/fuz_app/commit/e94c353))
+  
+  - `auth/cell_authorize.ts` is removed: `can_view_cell`, `can_edit_cell`, `can_manage_cell`, `root_reviewer` and `can_steward_cell` are gone; read a cell with the caller's level through `query_cell_for_viewer` instead (`access` is `'none'`, `'view'`, `'edit'` or `'manage'`)
+  - `cell_viewer_from_auth` moves to `db/cell_access_sql.ts`, beside `CellViewer`
+  - `auth/cell_relation_visibility.ts` is removed: `filter_visible_target_ids` is `query_cell_visible_ids` in `db/cell_queries.ts`, same arguments and answer
+  - removed from `db/cell_queries.ts`: `query_cell_view_load_many`, `CELL_VIEW_COLUMNS` and `CellViewRow`
+  - removed from `db/cell_grant_queries.ts`: `query_cell_grant_list_for_cells`
+  - `require_viewable_cell` and `require_manageable_cell` return `{cell, access}` rather than the row: destructure `{cell}` where the row was used
+  - every cell verb, the cell fact route and the relation reads answer as before
+  
+  feat: the one read of a cell, on the caller's request context, in `db/cell_queries.ts`
+  
+  - `query_cell_for_viewer(deps, auth, id)`: one statement reads a live cell and the caller's `CellAccess` on it, `{cell, access}`; `null` for a missing or deleted cell, `access: 'none'` for a hidden one
+  - it takes a `RequestContext` (or `null`) and builds the viewer from it, so it never reads as the unrestricted viewer; a gate under a row lock runs it as its own statement after the lock, since under READ COMMITTED a statement that waited on the lock keeps its first snapshot of every other table
+  - `cell_shared_with_caller_sql(c_alias, actor_id)` in `db/cell_access_sql.ts`: the `shared_with: 'me'` rule as a SQL predicate (another actor's cell a grant admits the caller to), the text `query_cell_list` embeds; the list answers the same rows
+- fix: a cell grant change takes turns with a content write on the cell's row ([7ec419d](https://github.com/fuzdev/fuz_app/commit/7ec419d))
+  
+  - `cell_grant_revoke` and `cell_grant_create` decide who may change the cell's grants on an unlocked read, so a caller without that authority takes no lock, then share-lock the cell's row before the grant row and read manage again under the lock, so a revoke or a downgrade that answered is never followed by a content write it should have refused: a write that read its level through the grant commits first, and one that locks after reads the change. Wire answers are unchanged
+  - `cell_delete` locks the cell's row after its scope lock and before a cell-backed scope's teardown, so it no longer deadlocks (`40P01`, a 503) with a content write by a role holder at that scope
+  - `query_cell_lock_for_grant` (`db/cell_queries.ts`) is the `FOR SHARE` lock and `lock_cell_for_grant_change` (`auth/cell_action_helpers.ts`) the lock and level read
+- feat: resolve a cell's path to its id alone ([e9b12d7](https://github.com/fuzdev/fuz_app/commit/e9b12d7))
+  
+  - `query_cell_id_by_path(deps, path)` in `db/cell_queries.ts`: the id of the live cell at `path`, or `null`. `cell_get` by path resolves through it before its gated read, so it no longer loads the row twice. `query_cell_get_by_path` stays
+- break: the cell review schema and its read rules are deleted; a cell's level is the owner, admin, public and grant arms alone ([e44618e](https://github.com/fuzdev/fuz_app/commit/e44618e))
+  
+  - `full_cell_schema` (namespace `fuz_cell`) is rewritten in place: the `cell.review_state` and `cell.policy` columns and their CHECKs, `idx_cell_review_pending`, and the `cell_proposal` and `cell_review_decision` tables are gone; a database that already ran it keeps them, unread (`/ready` ignores extra columns and tables), until dropped by hand: `DROP TABLE cell_review_decision, cell_proposal; DROP INDEX idx_cell_review_pending; ALTER TABLE cell DROP COLUMN review_state, DROP COLUMN policy;` (the CHECKs go with their columns)
+  - the read rules no longer consult a review marker: `can_view_cell_sql`, `cell_access_sql` and `cell_shared_with_caller_sql` answer by owner, global admin, `public` and grants alone, and an editor grant admits edits on any owned cell
+  - a cell still marked `pending` or `rejected` becomes reachable by its visibility and grants alone: a `public` one is public to anonymous callers, and a grant on it admits its holder again; before upgrading, find them with `SELECT id, visibility FROM cell WHERE review_state IN ('pending', 'rejected')` and make each private, delete it, or revoke its grants
+  - the steward arm is removed: `RootReviewer` is gone; a root's owner reads a contribution under it only as anyone else does
+  - `db/cell_review.ts` is removed (`cell_review_admits_audience`, `cell_review_admits_editor`, `cell_review_is_stewardable`, their `_sql` forms, `cell_review_is_decidable`, `cell_review_outcome`, `CellReviewVerdictValue`, `CellReviewOutcomeValue` and the `CELL_REVIEW_*` literals)
+  - `CellRow`, `CELL_COLUMNS`, `CellJson` and `CellCreateQueryInput` lose `review_state` and `policy`; `CellPolicy` and `CellReviewState` are removed; `cell_list` takes no `review_state` filter, and `CellListParams` loses `review_state` and `moderator_roles`
+  - `cell_grant_create` no longer refuses a grant on an unadmitted cell: `ERROR_CELL_GRANT_UNADMITTED` (`cell_grant_unadmitted`) is removed
+  - the spine keeps no scope authority: `RoleSpec.scope_authority`, `RoleRegistry.moderator_roles` and the scope-authority checks of `create_role_registry`, the offer verbs and the self-service toggle are removed; a role listing no `applicable_scope_kinds` is global-only, every other role grantable globally or at a kind it lists
+  - `create_serve_cell_fact_route_spec` takes `CreateServeFactRouteSpecOptions` (`CreateServeCellFactRouteSpecOptions` and its `roles` are removed), and the route's description drops the steward arm, so a consumer's surface snapshot moves
+  - `cell_proposal` and `cell_review_decision` leave `NON_DELETABLE_TABLES` and the cross-backend database diff; `expected_schema.json` drops them and the two columns
+  - testing: `SPINE_MODERATOR_ROLE` is removed, and `default_spine_surface`'s roles no longer list it
+- break: the cell review verbs are deleted; the contribution authorizer is `CellCreateAuthorize`, asked on creates only ([0733d96](https://github.com/fuzdev/fuz_app/commit/0733d96))
+  
+  - the verbs `cell_review`, `cell_review_list`, `cell_policy_set`, `cell_proposal_list`, `cell_proposal_withdraw` and `cell_proposal_review` are gone, with their specs (`cell_review_action_spec`, `cell_review_list_action_spec`, `cell_policy_set_action_spec`, `cell_proposal_*_action_spec`), their input and output schemas and `CELL_REVIEW_LIST_LIMIT_DEFAULT` / `_MAX`, and `all_cell_action_specs` no longer lists them
+  - `auth/cell_proposal_actions.ts` (`create_cell_proposal_actions`), `auth/cell_proposal_schema.ts`, `auth/cell_proposal_staging.ts`, `auth/cell_steward.ts` (`cell_review_authority`, `reconfirm_review_authority`), `db/cell_proposal_queries.ts` and `db/cell_review_decision_queries.ts` are removed; `bump_cell_revision` moves to `auth/cell_action_helpers.ts`, and `CellRevision` / `CELL_REVISION_MAX` to `auth/cell_action_specs.ts`
+  - `auth/cell_contribution_authorize.ts` is `auth/cell_create_authorize.ts`: `CellContributionAuthorize` is `CellCreateAuthorize`, with `authorize` alone (no `validate_policy`, no `review_outcome`), asked on `cell_create` and each cell `cell_clone` writes, never on an edit; its input `CellCreateAuthorizeInput` is `{kind, data, parent_id, parent_kind, root_id}` (no `op`, no `root_policy`), and its verdict `CellCreateVerdict` is `{allow: boolean}` — nothing is staged for review; `cell_edit_needs_review` and `resolve_cell_review_outcome` are removed
+  - the deps field `authorize_contribution` is `authorize_create` on `CellActionDeps` and `AllCellActionDeps`, still required and `undefined` for none; `create_cell_field_actions` and `create_cell_item_actions` take `ActionFactoryDeps` (`CellFieldActionDeps` and `CellItemActionDeps` are removed), and `create_cell_audit_actions` takes no options
+  - a content write is never staged: `cell_update`, `cell_field_set` / `_delete` and `cell_item_insert` / `_move` / `_delete` always apply, and their outputs lose `proposal` (`CellFieldSetOutput.field`, `CellItemInsertOutput.item` and `CellItemMoveOutput.item` are required again; `CellUpdateOutput` is `{cell}`)
+  - `cell_create` takes no `policy`
+  - `cell_audit_list` names every row's actor: it no longer masks a reviewer's `actor_id`
+  - removed error reasons: `cell_review_forbidden`, `cell_review_own_contribution`, `cell_not_a_contribution`, `cell_not_pending`, `cell_review_stale`, every `cell_proposal_*` reason, and `cell_policy_root_only`, `cell_policy_unsupported` and `cell_policy_invalid` (their `ERROR_CELL_*` constants with them)
+  - removed audit metadata: `CellReviewAuditMetadata`, `CellProposalReviewAuditMetadata`, `CellProposalWithdrawAuditMetadata`, `CellPolicySetAuditMetadata` and `CellStagedProposalId`, with the `cell_review`, `cell_policy_set`, `cell_proposal_review` and `cell_proposal_withdraw` entries of `cell_audit_events`; the content-write envelopes lose `proposal_id`
+  - removed from `db/cell_queries.ts`: `query_cell_set_review_state`, `query_cell_set_policy` and `CellSetPolicyResult`; `query_cell_bump_revision(deps, id)` takes no options, and `query_cell_update` drops its `options` (`CellUpdateQueryOptions`, whose `bump_revision` only the proposal apply set): a content patch always moves `revision`. `require_new_refs_held_by_actor` is removed from `auth/cell_ref_admission.ts`
+  - the cross-backend suites `cell_review`, `cell_proposal` and `cell_moderator` are removed from `SUITE_NAMES` (`describe_cell_review_cross_tests`, `describe_cell_proposal_cross_tests`, `describe_cell_moderator_cross_tests`); `cell_gated_create` holds the new test authorizer: `TEST_SPACE_POLICY` and `ContributionRule` are removed, and `GATED_EDGES` names the parent → child kinds it gates
+- feat: `describe_spine_cross_suites` runs `cell_rules`, the verb-level cell rules over the public verbs, on every backend mounting the cell verbs ([084f109](https://github.com/fuzdev/fuz_app/commit/084f109))
+  
+  - `describe_cell_rules_cross_tests` (`testing/cross_backend/cell_rules.ts`), registered as `cell_rules` in `SUITE_NAMES`, so a consumer's one call inherits it: no listing form returns a deleted cell (`cell_list` general and by `ids`, `shared_with: 'me'`, `cell_field_list` and `cell_item_list` both ways, `cell_get`) to its owner, a grantee or an admin; `shared_with: 'me'` leaves out a cell its role holder owns and granted its own role; a cell whose owner `account_purge` removed is edited by a global admin alone, its `editor` grantee refused the 404 `cell_not_found`
+  - a grantee revokes its own grant and no other grantee's on the same cell (404 `cell_grant_not_found`), its own revoke answering `still_admitted` by view alone
+  - a root's owner reads another account's private contribution under its public root as the 404 `cell_not_found` until a grant admits it: a backend whose create authorizer refuses a non-admin's `note` root or a `note` under it fails it
+  - gated on `cell_relations` (the deleted-cell case also `cell_crud`, the system-cell case also `account_lifecycle`); a backend declaring those skips already covers it
+  - the editor-visibility case of `cell_relations` now pins the refusal's 403 and that the cell kept its visibility
+  - the owner-guard case seeds the `cell_grant_role` holder with `suite_roles.cell_grant`, so a consumer's role there must be one its holder may grant on a cell it owns, with no grant authorizer refusing it
+  - the system-cell case purges a fresh account over the keeper's daemon token: a backend whose purge refuses an account that owns cells, or that has granted, fails it
+- fix: every `cell_update` patch reads the caller's level under the row lock ([ddc54d4](https://github.com/fuzdev/fuz_app/commit/ddc54d4))
+  
+  - a patch with no `data` or `path` now locks the cell and reads the level again, as a content write did, so an editor whose grant was revoked while the patch waited on the lock is refused (the `cell_not_found` 404) rather than written and answered the cell; the visibility check reads that level too
+  - `lock_editable_cell` (`auth/cell_action_helpers.ts`) is that lock and read
+- feat: tag a test database factory's suites with vitest tags ([569a55a](https://github.com/fuzdev/fuz_app/commit/569a55a))
+  
+  - `DbFactory` takes an optional `tags` (vitest's `TestOptions['tags']`), and `create_describe_db` and `describe_sse_route_tests` pass it as each of the factory's describe blocks' options, so every test built on the factory carries the tags and a run can select or drop one driver's suites with `--tags-filter`
+  - a factory without `tags` builds the same suites as before; a tag must be declared in the vitest config's `test.tags`, since under `strictTags` (vitest's default) an undeclared one fails the test file at collection
+- break: the id seeding runner holds each `view`, `edit` and `manage` id field at its level boundary, and compares headers ([6cdad7c](https://github.com/fuzdev/fuz_app/commit/6cdad7c))
+  
+  - every comparison with a nil id now includes the response headers by value, less the differential's `VOLATILE_HEADER_NAMES`, and every `Set-Cookie` line (`IdSeededAnswer`, `to_id_seeded_answer`), so a header that tells a real row from a missing one fails as a body would; a consumer middleware that sets a per-request header (a request id, a timing header) now fails every masked method's comparison, so drop the header in test builds or keep its value the same for every request
+  - a `view`, `edit` or `manage` field is called by a caller exactly one level below its kind on the other world's row — a stranger, a `viewer` grant, an `editor` grant — which must answer as the nil id, then by a caller at the level — a `viewer` grant, an `editor` grant, or at `manage` the owner calling on its own row (the control call) — which must not; a viewer that can edit, or an editor that can manage, now fails where a stranger's refusal passed
+  - `IdSeeder` gains `levels` (field path → `IdLevelRaise`, how to give the caller a level on the other world's row), `unleveled` (field path → why a field has none) and `level_deviations` (field path → `IdLevelDeviation`, `{side: 'below', refusal, reason}` or `{side: 'at', reason}`, checked both ways: an unlisted deviation fails, and so does a listed one that stops deviating or that no call reached; an `at` deviation on a `manage` field is refused, since the call at the level is then the owner's own control)
+  - a `below` deviation names its `refusal`, the error code its below call must be refused with: that call must answer a 4xx whose `data.reason` is the code (`to_id_answer_refusal`), so an admission no longer passes as a deviation merely by answering unlike nil; the coverage check refuses a `below` deviation without a `refusal` (`below deviation without a refusal:`) and a `refusal` on an `at` one (`refusal on an at deviation:`), and a `side` that is neither (`level deviation with an unknown side:`)
+  - before any raise or other call, every leveled field is called as a stranger, A's owner holding nothing on B's row, whose foreign call must answer as its nil, as an unleveled field's does; an `edit` or `manage` field's below caller holds a grant, and raises accumulate in path order, so a later `view` field's below caller may too — an outsider was otherwise never reliably called
+  - the coverage check now requires a `levels` entry or an `unleveled` reason for every `view`, `edit` or `manage` field a seeder covers, so a consumer's own seeders over such fields fail `check_id_seeding_coverage` with a `no level boundary:` line per field until they give one; `cell_grant_level(row, {also_view?})` is the raise for a field naming a cell
+  - the spine's seeders (`SPINE_ID_SEEDERS`), which every `describe_spine_cross_suites` call inherits, level every cell field and list no deviations
+  - `ID_LEVEL_BOUNDARIES` / `to_id_level_boundary` (`IdLevelBoundary`: `below` an `IdLevel` or `'stranger'`, `at` an `IdLevel` or `'owner'`), `check_id_level_deviations` (`IdLevelObservation`: `below_deviates`, `below_status`, `below_refusal`, `at_deviates`), `to_id_answer_refusal` and `to_control_nils` are exported for a runner of one's own
+  - the call at the level fails when it answers as the nil or is refused with any 4xx, so a handler asking more than the field declares fails even when its refusal differs from the nil's (`id_at_call_deviates`); a field whose call at the level deviates (an `at` deviation) is still held to the owner's control call, so its world must plant what its params name
+  - the per-method test is renamed `<method>: an id out of the caller's reach answers as nil, one in reach does not`
+- feat: prepare a fixed statement once per pg connection ([dfebacc](https://github.com/fuzdev/fuz_app/commit/dfebacc))
+  
+  - `prepared_sql(text)` and `PreparedSql` in `db/db.ts`: a fixed SQL text, built once as a module constant and named by a hash of its text, that `Db.query` and `Db.query_one` take beside a plain string
+  - the pg adapter runs one as a named statement, so each pooled connection parses and plans it once; PGlite and pglet run its text
+  - `DbDeps.query_prepared`, the optional hook the pg adapter supplies; `DbCheckoutPool.query_with_checkout_timeout` takes a `PreparedSql` too
+  - `query_cell_for_viewer` and `query_cell_access_for_viewer`, the cell gates' one read, run prepared
+  - `Db.query`'s `text` parameter widens to `string | PreparedSql`, so a spy or wrapper typed `(text: string)` over it needs widening
+
+### Patch Changes
+
+- fix: error and validation text in the UI components takes `negative_60` instead of `color_c_50`, which was under AA contrast (3.4 to 4.3:1) on the page in light themes and pinned errors to red where a theme moves the negative intent off it ([e3a579b](https://github.com/fuzdev/fuz_app/commit/e3a579b))
+
 ## 0.207.0
 
 ### Minor Changes
