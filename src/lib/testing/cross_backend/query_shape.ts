@@ -3,7 +3,8 @@ import '../assert_dev_env.ts';
 /**
  * Cross-backend query-string shape parity suite.
  *
- * The TS pipeline reads queries through Hono's `c.req.query()` — a duplicated
+ * The TS pipeline reads queries through `to_query_record` (`http/request_target.ts`),
+ * which builds what Hono's `c.req.query()` does — a duplicated
  * key resolves to its **first** occurrence — and only routes that declare a
  * strict `object` query schema 400 unknown keys, in the pipeline's
  * params → query → 401 → authz → 403 phase order. A derived-serde axum

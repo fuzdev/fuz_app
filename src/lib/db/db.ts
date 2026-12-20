@@ -229,7 +229,7 @@ export const no_nested_transaction: DbDeps['transaction'] = () => {
  * @example
  * ```ts
  * const {db, close} = await create_db('postgres://...');
- * const users = await db.query<User>('SELECT * FROM users WHERE active = $1', [true]);
+ * const users = await db.query<User>('SELECT id, name FROM users WHERE active = $1', [true]);
  * await db.transaction(async (tx) => {
  *   await tx.query('INSERT INTO users ...');
  *   await tx.query('INSERT INTO audit_log ...');
