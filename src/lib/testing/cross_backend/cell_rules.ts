@@ -154,16 +154,24 @@ export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptio
 		);
 	};
 
-	/** The ids of the cells `cell_list` answers `h` with `params`. */
+	/**
+	 * The ids of the cells `cell_list` answers `h` with `params`: a page of the
+	 * cap, or an `ids` batch, which is never paged and takes no `limit`.
+	 */
 	const list_ids = async (
 		fixture: Fixture,
 		h: Headers,
 		params: Record<string, unknown>
 	): Promise<Array<string>> =>
 		expect_output(
-			await call(fixture, 'cell_list', { limit: CELL_LIST_LIMIT_MAX, ...params }, h),
+			await call(
+				fixture,
+				'cell_list',
+				'ids' in params ? params : { limit: CELL_LIST_LIMIT_MAX, ...params },
+				h
+			),
 			CellListOutput
-		).cells.map((c) => c.id);
+		).items.map((c) => c.id);
 
 	/** The far ends of the fields `cell_field_list` answers `h` with `params`. */
 	const field_ends = async (

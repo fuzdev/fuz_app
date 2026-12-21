@@ -1823,7 +1823,15 @@ caller can do.
   actor. The request context's type
   admits no other state (`RequestContext`, and `CellViewer` in SQL), so no
   handler or query can be handed an actor-less caller holding roles.
-- **A request with no acting actor** reaches what an anonymous one does.
+- **A request with no acting actor** reaches what an anonymous one does, and
+  is refused what an anonymous one is: `cell_list`'s `created_by` and
+  `shared_with` filters (`cell_list_created_by_requires_auth`,
+  `cell_list_shared_with_requires_auth`), on both spines.
+- **A cell names its last editor only to an editor.** Every verb answering a
+  cell answers `updated_by` as `null` to a caller below edit on it, and
+  `grant_count` as `null` to one below manage: who edits a cell is usually a
+  grant's holder, and who holds grants is the manager's to list.
+  `created_by` stays, as the byline.
 - **`shared_with: 'me'` lists what a grant lets the caller view and it
   doesn't own.** `cell_list` leaves out every cell the caller owns, even one
   carrying a grant of a role it holds. Each listed cell comes with the grants
@@ -1853,6 +1861,7 @@ to its masked declaration, a listed deviation aside (above).
 | `cell_list`              | `ids[]`              | `view`      | a filter, as above                                                                                                                                                                      |
 | `cell_list`              | `ref`                | `view`      | a filter, as above                                                                                                                                                                      |
 | `cell_list`              | `root_id`            | `view`      | a filter, as above                                                                                                                                                                      |
+| `cell_list`              | `parent_id`          | `view`      | a filter, as above                                                                                                                                                                      |
 | `cell_clone`             | `source_id`          | `view`      | then the create authorizer, as on a root `cell_create`, for each cell it writes                                                                                                         |
 | `cell_grant_create`      | `cell_id`            | `manage`    | then `authorize_grant_create`, where the app mounts it (403 `cell_grant_not_authorized`)                                                                                                |
 | `cell_grant_create`      | `principal.actor_id` | `target`    | the grantee                                                                                                                                                                             |

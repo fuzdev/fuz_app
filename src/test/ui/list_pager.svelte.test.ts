@@ -15,7 +15,7 @@ import { make_deferred, request_error_code } from './async_test_helpers.ts';
 import { rpc_error } from '#lib/testing/stub_api.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 
-const CURSOR = 'v1.2.0b1e9c3a-5d7f-4e21-9a6b-3c8d2f4e5a10';
+const CURSOR = 'v1.gizmo_cd.2.0b1e9c3a-5d7f-4e21-9a6b-3c8d2f4e5a10';
 
 const page = (items: Array<number>, next_cursor: string | null = null): ListPage<number> => ({
 	items,

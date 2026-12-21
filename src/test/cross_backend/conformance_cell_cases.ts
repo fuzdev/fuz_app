@@ -14,10 +14,16 @@
  * - **grant miss** — revoking a grant id that names no grant is 404
  *   `cell_grant_not_found`, for an admin and a non-admin alike.
  * - **`cell_list` pagination bounds** — `limit` below 1, past
- *   `CELL_LIST_LIMIT_MAX`, or non-integer, and an `offset` negative or past
- *   `Number.MAX_SAFE_INTEGER`, are `invalid_params` (400); `limit` at the max
- *   is admitted. The refusal pins `status` only, like the admin lists' bounds
- *   rows.
+ *   `CELL_LIST_LIMIT_MAX`, or non-integer is `invalid_params` (400); `limit`
+ *   at the max is admitted; `offset` is no field. A cursor off the grammar
+ *   (another list's, an untagged one, micros past the range, a non-string) is `cursor_invalid` at the
+ *   schema, and a well-formed one naming another order is `cursor_invalid` in
+ *   the handler; one naming the request's order, or `null`, is served. A
+ *   malformed cursor beside another faulting field answers no reason: the
+ *   other field faults first on both spines.
+ * - **`ids` is never paged** — `limit` beside `ids` is
+ *   `cell_list_ids_unpaged`, ahead of the anonymous `created_by` refusal and
+ *   behind the schema's (a bad `limit`, a malformed cursor).
  * - **schema refusals come first** — a bad page refuses ahead of the
  *   handler's reasoned checks: anonymous `cell_list` naming `created_by` with
  *   `limit: 0`, and a relation list with a bad endpoint pair and `limit: 0`,
@@ -34,7 +40,7 @@
  * - **prototype keys** — an own `__proto__` key in cell `data` or a
  *   clone patch, at any depth, or at the top of `cell_list`'s params, is the
  *   dispatcher's `params_proto_key` refusal (400), ahead of every schema.
- * - **integral spellings** — `limit` / `offset` read `5.0`, `1e1` and `-0` as
+ * - **integral spellings** — `limit` reads `5.0`, `1e1` and `-0` as
  *   the integers they spell and refuse a fraction, sent through `params_json`
  *   so the spelling survives.
  *
@@ -49,6 +55,7 @@
 import {
 	CELL_LIST_LIMIT_MAX,
 	ERROR_CELL_GET_REQUIRES_ID_OR_PATH,
+	ERROR_CELL_LIST_IDS_UNPAGED,
 	ERROR_CELL_KIND_IN_DATA,
 	ERROR_CELL_NOT_FOUND
 } from '#lib/auth/cell_action_specs.ts';
@@ -56,7 +63,11 @@ import { ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET } from '#lib/auth/cell_
 import { ERROR_CELL_GRANT_NOT_FOUND } from '#lib/auth/cell_grant_action_specs.ts';
 import { ERROR_CELL_ITEM_LIST_REQUIRES_PARENT_OR_CHILD } from '#lib/auth/cell_item_action_specs.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
-import { ERROR_AUTHENTICATION_REQUIRED, ERROR_PARAMS_PROTO_KEY } from '#lib/http/error_schemas.ts';
+import {
+	ERROR_AUTHENTICATION_REQUIRED,
+	ERROR_CURSOR_INVALID,
+	ERROR_PARAMS_PROTO_KEY
+} from '#lib/http/error_schemas.ts';
 import type { ConformanceCase } from '#lib/testing/cross_backend/conformance_case.ts';
 
 /** A well-formed UUID that names no cell or grant. */
@@ -113,7 +124,13 @@ const grant_cases: Array<ConformanceCase> = (['keeper', 'fresh_non_admin'] as co
 );
 
 const pagination_note =
-	'auth/cell_action_specs.ts `CellListInput` — `limit` is bounded to [1, `CELL_LIST_LIMIT_MAX`] and `offset` to >= 0, so an out-of-range page is refused, not clamped';
+	'auth/cell_action_specs.ts `CellListInput` — `limit` is bounded to [1, `CELL_LIST_LIMIT_MAX`], so an out-of-range page is refused, not clamped';
+
+const cursor_note =
+	'auth/cell_action_specs.ts `CellListCursor` — a `v1` cursor naming the list and its order (`cell_list_order_tag`); one off the grammar (another list’s included) is refused at the schema, one naming another order by the handler, both `cursor_invalid`';
+
+const ids_unpaged_note =
+	'auth/cell_action_specs.ts `ERROR_CELL_LIST_IDS_UNPAGED` — an `ids` batch is never paged, so a page field beside it is refused';
 
 const refused_page = (label: string, params: Record<string, unknown>): ConformanceCase => ({
 	name: `keeper → cell_list ${label} → 400`,
@@ -126,14 +143,116 @@ const pagination_cases: Array<ConformanceCase> = [
 	refused_page('{limit: 0}', { limit: 0 }),
 	refused_page('{limit: max + 1}', { limit: CELL_LIST_LIMIT_MAX + 1 }),
 	refused_page('{limit: 1.5}', { limit: 1.5 }),
-	refused_page('{offset: -1}', { offset: -1 }),
-	refused_page('{offset: 1e16}', { offset: 1e16 }),
+	refused_page('{offset: 0} (no field)', { offset: 0 }),
 	{
 		name: 'keeper → cell_list {limit: max} → 200',
 		request: { method: 'cell_list', as: 'keeper', params: { limit: CELL_LIST_LIMIT_MAX } },
 		expect: { status: 200 },
 		note: `${pagination_note}; the max itself is a valid page`
-	}
+	},
+	...(
+		[
+			['an untagged cursor', `v1.1.${NIL_UUID}`],
+			['a cursor naming an order with no list', `v1.cd.1.${NIL_UUID}`],
+			['a cursor naming no order of the list', `v1.cell_xx.1.${NIL_UUID}`],
+			["invite_list's cursor", `v1.invite_cd.1.${NIL_UUID}`],
+			["admin_session_list's cursor", `v1.session_cd.1.${'ab'.repeat(32)}`],
+			['a cursor past the micros range', `v1.cell_cd.253402300800000000.${NIL_UUID}`],
+			['a numeric cursor', 7]
+		] as const
+	).map(([label, cursor]): ConformanceCase => ({
+		name: `keeper → cell_list with ${label} → 400 cursor_invalid`,
+		request: { method: 'cell_list', as: 'keeper', params: { cursor } },
+		expect: { status: 400, error_reason: ERROR_CURSOR_INVALID },
+		note: cursor_note
+	})),
+	{
+		name: 'keeper → cell_list with a created_at desc cursor under asc → 400 cursor_invalid',
+		request: {
+			method: 'cell_list',
+			as: 'keeper',
+			params: { cursor: `v1.cell_cd.1.${NIL_UUID}`, order_direction: 'asc' }
+		},
+		expect: { status: 400, error_reason: ERROR_CURSOR_INVALID },
+		note: cursor_note
+	},
+	{
+		name: 'anonymous → cell_list with an updated_at cursor under the default order → 400 cursor_invalid',
+		request: {
+			method: 'cell_list',
+			as: 'anonymous',
+			params: { cursor: `v1.cell_ud.1.${NIL_UUID}` }
+		},
+		expect: { status: 400, error_reason: ERROR_CURSOR_INVALID },
+		note: cursor_note
+	},
+	...(
+		[
+			['a created_at desc cursor', { cursor: `v1.cell_cd.1.${NIL_UUID}` }],
+			[
+				'a cursor at the top of the micros range',
+				{ cursor: `v1.cell_cd.253402300799999999.${NIL_UUID}` }
+			],
+			[
+				'an updated_at asc cursor under that order',
+				{
+					cursor: `v1.cell_ua.1.${NIL_UUID}`,
+					order_by: 'updated_at',
+					order_direction: 'asc'
+				}
+			],
+			['a null cursor', { cursor: null }]
+		] as const
+	).map(([label, params]): ConformanceCase => ({
+		name: `keeper → cell_list with ${label} → 200`,
+		request: { method: 'cell_list', as: 'keeper', params },
+		expect: { status: 200 },
+		note: cursor_note
+	})),
+	{
+		name: 'keeper → cell_list {ids, limit} → 400 cell_list_ids_unpaged',
+		request: { method: 'cell_list', as: 'keeper', params: { ids: [NIL_UUID], limit: 1 } },
+		expect: { status: 400, error_reason: ERROR_CELL_LIST_IDS_UNPAGED },
+		note: ids_unpaged_note
+	},
+	{
+		name: 'anonymous → cell_list {ids, order_by, created_by} → 400 cell_list_ids_unpaged',
+		request: {
+			method: 'cell_list',
+			as: 'anonymous',
+			params: { ids: [NIL_UUID], order_by: 'created_at', created_by: NIL_UUID }
+		},
+		expect: { status: 400, error_reason: ERROR_CELL_LIST_IDS_UNPAGED },
+		note: `${ids_unpaged_note}, ahead of the anonymous created_by refusal`
+	},
+	{
+		name: 'keeper → cell_list {ids, cursor: malformed} → 400 cursor_invalid',
+		request: {
+			method: 'cell_list',
+			as: 'keeper',
+			params: { ids: [NIL_UUID], cursor: `v1.1.${NIL_UUID}` }
+		},
+		expect: { status: 400, error_reason: ERROR_CURSOR_INVALID },
+		note: `${cursor_note}; the schema refuses ahead of the batch's handler check`
+	},
+	...(
+		[
+			['shared_with', { shared_with: 'bogus' }],
+			['order_by', { order_by: 'bogus' }],
+			['order_direction', { order_direction: 'bogus' }],
+			['limit', { limit: 0 }],
+			['acting', { acting: 'nope' }]
+		] as const
+	).map(([key, params]): ConformanceCase => ({
+		name: `keeper → cell_list {${key}: bad, cursor: malformed} → 400`,
+		request: {
+			method: 'cell_list',
+			as: 'keeper',
+			params: { ...params, cursor: 'x' }
+		},
+		expect: { status: 400, error_reason: null },
+		note: `${cursor_note}; the first faulting field names the reason, and \`${key}\` faults ahead of \`cursor\`, with none`
+	}))
 ];
 
 const schema_first_note =
@@ -309,22 +428,12 @@ const spelled_case = (
 const integral_cases: Array<ConformanceCase> = [
 	spelled_case('anonymous', 'cell_list', '{"limit":5.0}', { status: 200 }),
 	spelled_case('anonymous', 'cell_list', '{"limit":5.0}', { status: 200 }, 'GET'),
-	spelled_case('keeper', 'cell_list', '{"limit":5.0,"offset":1e1}', { status: 200 }),
 	spelled_case('keeper', 'cell_list', '{"limit":1e1}', { status: 200 }),
-	spelled_case('keeper', 'cell_list', '{"offset":-0}', { status: 200 }),
 	spelled_case('keeper', 'cell_list', '{"limit":-0}', { status: 400, error_reason: null }),
 	spelled_case('keeper', 'cell_list', '{"limit":5.5}', { status: 400, error_reason: null }),
-	spelled_case('keeper', 'cell_list', '{"offset":9007199254740992}', {
-		status: 400,
-		error_reason: null
-	}),
 	// JS-canonical fractions serde_json's default float parse rounds onto an
 	// integer: TS refuses, Rust admits unless `float_roundtrip` is on
 	spelled_case('keeper', 'cell_list', '{"limit":0.9999999999999999}', {
-		status: 400,
-		error_reason: null
-	}),
-	spelled_case('keeper', 'cell_list', '{"offset":4503599627370495.5}', {
 		status: 400,
 		error_reason: null
 	}),

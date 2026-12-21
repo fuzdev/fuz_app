@@ -23,6 +23,7 @@ import {
 } from '#lib/auth/session_queries.ts';
 import type { Db } from '#lib/db/db.ts';
 import { parse_list_page_cursor } from '#lib/db/list_page.ts';
+import { ADMIN_SESSION_LIST_CURSOR_GRAMMAR } from '#lib/auth/account_schema.ts';
 import {
 	create_test_account_with_actor,
 	create_test_session_row
@@ -630,7 +631,10 @@ describe_db('AuthSessionQueries', (get_db) => {
 			const seen: Array<string> = [];
 			let cursor: string | null = null;
 			for (let pages = 0; pages < 10; pages++) {
-				const after = cursor === null ? null : parse_list_page_cursor(cursor, 'hash');
+				const after =
+					cursor === null
+						? null
+						: (parse_list_page_cursor(cursor, ADMIN_SESSION_LIST_CURSOR_GRAMMAR)?.position ?? null);
 				assert.ok(cursor === null || after, 'a minted cursor parses');
 				const page = await query_session_list_all_active(deps, limit, after);
 				assert.ok(page.items.length <= limit);

@@ -19,7 +19,10 @@ import '../assert_dev_env.ts';
  * - `bounded` — bounded by construction (a per-account cap enforced at every
  *   write), so it needs no page.
  *
- * Every shape but `cursor` says why in its reason. A consumer passes only its
+ * Every shape but `cursor` says why in its reason. A `cursor` entry names the
+ * tags its cursors carry (`ListPageCursorGrammar.tags`), and no two lists, the
+ * inherited and the own together, share a tag, so no list's cursor is
+ * well-formed on another. A consumer passes only its
  * own table; the spine's (`SPINE_LIST_PAGING`) is inherited. As in the rate
  * census, an inherited entry naming a method the consumer doesn't mount is not
  * stale, and a consumer entry repeating one is refused, so each entry has one
@@ -38,10 +41,14 @@ import { has_reason } from './rate_limit_census.ts';
 export type ListPagingShape =
 	'cursor' | 'offset' | 'natural_key' | 'capped' | 'unbounded' | 'bounded';
 
-/** A list method's paging entry: its shape, and why, for every shape but `cursor`. */
+/**
+ * A list method's paging entry: its shape, and why, for every shape but
+ * `cursor`, and for `cursor` the tags its cursors carry.
+ */
 export interface ListPagingEntry {
 	readonly shape: ListPagingShape;
 	readonly reason?: string;
+	readonly tags?: ReadonlyArray<string>;
 }
 
 /** The name suffix that makes a method a list method. */
@@ -64,7 +71,7 @@ export const SPINE_LIST_PAGING: Readonly<Record<string, ListPagingEntry>> = {
 		reason: "an account's API tokens, capped at DEFAULT_MAX_TOKENS at every mint"
 	},
 	admin_account_list: { shape: 'offset', reason: 'limit and offset over every account' },
-	admin_session_list: { shape: 'cursor' },
+	admin_session_list: { shape: 'cursor', tags: ['session_cd'] },
 	audit_log_list: {
 		shape: 'offset',
 		reason: 'limit and offset, with since_seq gap-fill for the audit stream'
@@ -76,8 +83,8 @@ export const SPINE_LIST_PAGING: Readonly<Record<string, ListPagingEntry>> = {
 		shape: 'natural_key',
 		reason: 'a keyset on the item position (position_after)'
 	},
-	cell_list: { shape: 'offset', reason: 'limit and offset in a caller-chosen order' },
-	invite_list: { shape: 'cursor' },
+	cell_list: { shape: 'cursor', tags: ['cell_cd', 'cell_ca', 'cell_ud', 'cell_ua'] },
+	invite_list: { shape: 'cursor', tags: ['invite_cd'] },
 	role_grant_offer_list: {
 		shape: 'unbounded',
 		reason: "an account's pending offers, each expiring, none capped"
@@ -106,8 +113,10 @@ export const list_paging_census_covers = (method: string): boolean =>
 
 /**
  * The census's pure half — one line per problem, every problem listed: the
- * table's own (a shape other than `cursor` without a reason, an own entry
- * repeating an inherited one), then each mounted list method with no entry,
+ * table's own (a shape other than `cursor` without a reason, a `cursor` entry
+ * without tags or another shape with them, an own entry repeating an
+ * inherited one), then each tag two lists share, then each mounted list
+ * method with no entry,
  * then each stale own entry (no such method mounted, or not a list method).
  * Lines within each group are in method order.
  *
@@ -124,20 +133,43 @@ export const check_list_paging_census = (
 	const problems: Array<string> = [];
 	const sorted = (record: Readonly<Record<string, ListPagingEntry>>): Array<string> =>
 		Object.keys(record).sort();
-	for (const method of sorted(inherited)) {
-		const entry = inherited[method]!;
+	const entry_problems = (method: string, entry: ListPagingEntry, prefix: string): void => {
 		if (entry.shape !== 'cursor' && !has_reason(entry.reason)) {
-			problems.push(`inherited paging entry without a reason: ${method} (${entry.shape})`);
+			problems.push(`${prefix}paging entry without a reason: ${method} (${entry.shape})`);
 		}
-	}
+		const tagged = (entry.tags?.length ?? 0) > 0;
+		if (entry.shape === 'cursor' && !tagged) {
+			problems.push(`${prefix}cursor paging entry without tags: ${method}`);
+		} else if (entry.shape !== 'cursor' && tagged) {
+			problems.push(
+				`${prefix}paging entry with tags but not the cursor shape: ${method} (${entry.shape})`
+			);
+		}
+	};
+	for (const method of sorted(inherited)) entry_problems(method, inherited[method]!, 'inherited ');
 	for (const method of sorted(table)) {
-		const entry = table[method]!;
-		if (entry.shape !== 'cursor' && !has_reason(entry.reason)) {
-			problems.push(`paging entry without a reason: ${method} (${entry.shape})`);
-		}
+		entry_problems(method, table[method]!, '');
 		if (Object.hasOwn(inherited, method)) {
 			problems.push(
 				`paging entry already inherited: ${method} — the spine's table declares it, pass only your own`
+			);
+		}
+	}
+	const owners: Map<string, Set<string>> = new Map();
+	for (const record of [inherited, table]) {
+		for (const method of sorted(record)) {
+			for (const tag of record[method]!.tags ?? []) {
+				let methods = owners.get(tag);
+				if (!methods) owners.set(tag, (methods = new Set()));
+				methods.add(method);
+			}
+		}
+	}
+	for (const tag of [...owners.keys()].sort()) {
+		const methods = [...owners.get(tag)!].sort();
+		if (methods.length > 1) {
+			problems.push(
+				`cursor tag shared: ${tag} — ${methods.join(', ')} (a list's cursor must be refused by every other)`
 			);
 		}
 	}

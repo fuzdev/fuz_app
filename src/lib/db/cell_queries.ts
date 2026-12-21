@@ -29,6 +29,13 @@ import { is_fact_hash, type FactHash } from '@fuzdev/fuz_util/hash_schemas.ts';
 import { assert_row } from './assert_row.ts';
 import { iso8601_timestamp_expr, qualify_columns } from './sql_columns.ts';
 import {
+	list_page_key_after_sql,
+	list_page_key_micros_sql,
+	list_page_key_order_sql,
+	type ListPageDirection,
+	type ListPagePosition
+} from './list_page.ts';
+import {
 	can_view_cell_sql,
 	caller_role_grants_cte,
 	cell_access_sql,
@@ -710,7 +717,36 @@ export const query_cell_list_by_kind = async (
 	);
 
 /**
- * Filterable list query for the generic `cell_list` RPC.
+ * The tag a `cell_list` cursor names (`db/list_page.ts`): `cell_`, then the
+ * field's initial, `c` (`created_at`) or `u` (`updated_at`), then the
+ * direction's, `d` or `a` — `cell_cd`, `cell_ca`, `cell_ud`, `cell_ua`. A
+ * cursor minted under one order is refused under another. Twin of the Rust
+ * `cell_list_order_tag`.
+ *
+ * @param order_by - the sort field
+ * @param order_direction - the sort direction
+ * @returns the cursor tag
+ */
+export const cell_list_order_tag = (
+	order_by: CellListOrderBy,
+	order_direction: ListPageDirection
+): string =>
+	`cell_${order_by === 'updated_at' ? 'u' : 'c'}${order_direction === 'asc' ? 'a' : 'd'}`;
+
+/**
+ * A `cell_list` sort key's SQL over the cell alias `c`: `created_at`, or for
+ * `updated_at` the cell's last edit, its creation until a first one —
+ * `COALESCE(updated_at, created_at)`, never null, so it holds a keyset
+ * position and a new cell sorts where its creation puts it. Twin of the Rust
+ * `CellListOrderBy::key_sql`.
+ */
+const cell_list_key_sql = (order_by: CellListOrderBy): string =>
+	order_by === 'updated_at' ? 'COALESCE(c.updated_at, c.created_at)' : 'c.created_at';
+
+/**
+ * Filterable list query for the generic `cell_list` RPC: one keyset page
+ * (`db/list_page.ts`) of the cells the caller may view, each with the
+ * caller's level on it (`access`) and its page position (`page_micros`).
  *
  * Takes a flat filter shape (single optional clause per dimension; the
  * `cell_list` API explicitly does NOT support OR'd alternatives within a
@@ -746,19 +782,25 @@ export const query_cell_list_by_kind = async (
  * NOT bypass for admin: an admin asking "what's shared with me" wants their
  * own grant footprint, not every cell. Both shapes scan `cell`.
  *
+ * Rows come in the order's key (`created_at`, or
+ * `COALESCE(updated_at, created_at)`) then `id`, both in the order's
+ * direction, after `params.after` when given, so a page boundary between
+ * equal timestamps is stable and a row added between two fetches doesn't
+ * shift the next page. Reads `params.limit` rows: a caller building a page
+ * reads one past it (`to_list_page`).
+ *
  * Soft-deleted rows are excluded by default; opt-in via `include_deleted`.
  *
  * @param deps - query deps
- * @param params - filter + visibility + ordering + pagination
- * @returns matching rows, ordered per `order_by` / `order_direction`, then by `id` the same way, so a page boundary between equal timestamps is stable
+ * @param params - filter + visibility + order + position
+ * @returns matching rows in the page's order, each with `access` and `page_micros`
  */
 export const query_cell_list = async (
 	deps: QueryDeps,
 	params: CellListParams
-): Promise<Array<CellRow>> => {
-	const order_column = params.order_by === 'updated_at' ? 'updated_at' : 'created_at';
-	const order_direction = params.order_direction === 'asc' ? 'ASC' : 'DESC';
-
+): Promise<Array<CellListRow>> => {
+	const order_by = params.order_by ?? 'created_at';
+	const order_direction = params.order_direction ?? 'desc';
 	const shared_with_caller_only = params.shared_with_caller_only === true;
 
 	// Column references and `$N::type` placeholders are interpolated; user
@@ -768,19 +810,23 @@ export const query_cell_list = async (
 	// supplied wildcards (`%`, `_`, `\`) match literally — Postgres 11+ has
 	// the function and pglite/PG 16 supports it.
 	//
-	// Two SQL shapes share the same 14-param positional layout, the viewer at
+	// Two SQL shapes share the same positional layout, the viewer at
 	// `$6`–`$9` (`cell_viewer_params`, whose role-grant arrays are unzipped
-	// from pairs, so `unnest` never null-pads one into an any-scope grant):
+	// from pairs, so `unnest` never null-pads one into an any-scope grant),
+	// and the position after, when given, at `$15`–`$16`:
 	//
 	// - `shared_with_caller_only: false` — the visibility predicate
 	//   (admin / public / owner / grant-admits).
 	// - `shared_with_caller_only: true` — the caller's grant footprint
 	//   (`cell_shared_with_caller_sql`).
-	const sql = shared_with_caller_only
-		? build_shared_with_sql(order_column, order_direction)
-		: build_general_sql(order_column, order_direction);
+	const { after } = params;
+	const sql = (shared_with_caller_only ? build_shared_with_sql : build_general_sql)(
+		order_by,
+		order_direction,
+		after != null
+	);
 
-	return deps.db.query<CellRow>(sql, [
+	return deps.db.query<CellListRow>(sql, [
 		params.include_deleted === true,
 		params.kind ?? null,
 		params.ref ?? null,
@@ -788,11 +834,12 @@ export const query_cell_list = async (
 		params.path_prefix ?? null,
 		...cell_viewer_params(params.viewer),
 		params.limit ?? null,
-		params.offset ?? 0,
 		// an empty list names no cell (matches nothing), as on the Rust spine
 		params.ids ?? null,
 		params.visibility ?? null,
-		params.root_id ?? null
+		params.root_id ?? null,
+		params.parent_id ?? null,
+		...(after != null ? [after.micros, after.id] : [])
 	]);
 };
 
@@ -803,53 +850,92 @@ export const query_cell_list = async (
  */
 const CALLER_ROLE_GRANTS_CTE = `WITH ${caller_role_grants_cte('$8', '$9')}`;
 
+/** Where `query_cell_list` binds the viewer for the level it projects. */
+const LIST_VIEWER_PARAMS: CellViewerSqlParams = { is_admin: '$6', actor_id: '$7' };
+
+/**
+ * A `cell_list` shape's projection: the row, the caller's level on it
+ * (`access`), and its position under the order's key (`page_micros`).
+ */
+const list_projection = (order_by: CellListOrderBy): string =>
+	`${cell_row_projection('c')}, ${cell_access_sql('c', LIST_VIEWER_PARAMS)} AS access, ${list_page_key_micros_sql(cell_list_key_sql(order_by))} AS page_micros`;
+
+/** A `cell_list` shape's tail: the position after, when given, then the order and the limit. */
+const list_tail = (
+	order_by: CellListOrderBy,
+	order_direction: ListPageDirection,
+	has_after: boolean
+): string => {
+	const key = cell_list_key_sql(order_by);
+	const after = has_after
+		? `\n\t   AND ${list_page_key_after_sql(key, 'c.id', 15, 16, 'uuid', order_direction)}`
+		: '';
+	return `${after}
+	 ORDER BY ${list_page_key_order_sql(key, 'c.id', order_direction)}
+	 LIMIT $10`;
+};
+
 /**
  * General `cell_list` SQL: cell-driven scan, the view rule
  * (`can_view_cell_sql`) as the visibility predicate.
  */
-const build_general_sql = (order_column: string, order_direction: string): string =>
+const build_general_sql = (
+	order_by: CellListOrderBy,
+	order_direction: ListPageDirection,
+	has_after: boolean
+): string =>
 	`${CALLER_ROLE_GRANTS_CTE}
-	 SELECT ${cell_row_projection('c')} FROM cell c
+	 SELECT ${list_projection(order_by)} FROM cell c
 	 WHERE ($1::bool OR c.deleted_at IS NULL)
 	   AND ($2::text IS NULL OR c.kind = $2::text)
-	   AND ($13::cell_visibility IS NULL OR c.visibility = $13::cell_visibility)
+	   AND ($12::cell_visibility IS NULL OR c.visibility = $12::cell_visibility)
 	   AND ($3::text IS NULL OR c.refs @> ARRAY[$3]::text[])
 	   AND ($4::uuid IS NULL OR c.created_by = $4)
 	   AND ($5::text IS NULL OR starts_with(c.path, $5))
-	   AND ($12::uuid[] IS NULL OR c.id = ANY($12))
-	   AND ($14::uuid IS NULL OR c.root_id = $14)
-	   AND ${can_view_cell_sql('c', { is_admin: '$6', actor_id: '$7' })}
-	 ORDER BY c.${order_column} ${order_direction} NULLS LAST, c.id ${order_direction}
-	 LIMIT $10 OFFSET $11`;
+	   AND ($11::uuid[] IS NULL OR c.id = ANY($11))
+	   AND ($13::uuid IS NULL OR c.root_id = $13)
+	   AND ($14::uuid IS NULL OR c.parent_id = $14)
+	   AND ${can_view_cell_sql('c', LIST_VIEWER_PARAMS)}${list_tail(order_by, order_direction, has_after)}`;
 
 /**
  * Shared-with-me `cell_list` SQL: the general shape's filters, with the
  * caller's grant footprint (`cell_shared_with_caller_sql`, the caller at
- * `$7`) in place of the visibility predicate. The handler refuses an
- * anonymous caller first; the fragment refuses a NULL actor again.
+ * `$7`) in place of the visibility predicate. The handler refuses a caller
+ * with no acting actor first; the fragment refuses a NULL actor again.
  *
- * `$6` (admin bypass) is intentionally not consulted: an admin asking
- * "what's shared with me" wants their grant footprint, not every cell.
+ * `$6` (admin bypass) is not consulted by the filter: an admin asking
+ * "what's shared with me" wants their grant footprint, not every cell. It
+ * still reads in the projected level, where an admin manages every cell.
  */
-const build_shared_with_sql = (order_column: string, order_direction: string): string =>
+const build_shared_with_sql = (
+	order_by: CellListOrderBy,
+	order_direction: ListPageDirection,
+	has_after: boolean
+): string =>
 	`${CALLER_ROLE_GRANTS_CTE}
-	 SELECT ${cell_row_projection('c')} FROM cell c
+	 SELECT ${list_projection(order_by)} FROM cell c
 	 WHERE ($1::bool OR c.deleted_at IS NULL)
 	   AND ($2::text IS NULL OR c.kind = $2::text)
-	   AND ($13::cell_visibility IS NULL OR c.visibility = $13::cell_visibility)
+	   AND ($12::cell_visibility IS NULL OR c.visibility = $12::cell_visibility)
 	   AND ($3::text IS NULL OR c.refs @> ARRAY[$3]::text[])
 	   AND ($4::uuid IS NULL OR c.created_by = $4)
 	   AND ($5::text IS NULL OR starts_with(c.path, $5))
-	   AND ($12::uuid[] IS NULL OR c.id = ANY($12))
-	   AND ($14::uuid IS NULL OR c.root_id = $14)
-	   AND ${cell_shared_with_caller_sql('c', '$7')}
-	   -- $6 (viewer.is_admin) intentionally not consulted: an admin
-	   -- asking "what's shared with me" wants their grant footprint, not
-	   -- every cell. Cast-only reference keeps the param's type known to
-	   -- the planner so the shared 14-param positional layout stays valid.
-	   AND $6::bool IS NOT NULL
-	 ORDER BY c.${order_column} ${order_direction} NULLS LAST, c.id ${order_direction}
-	 LIMIT $10 OFFSET $11`;
+	   AND ($11::uuid[] IS NULL OR c.id = ANY($11))
+	   AND ($13::uuid IS NULL OR c.root_id = $13)
+	   AND ($14::uuid IS NULL OR c.parent_id = $14)
+	   AND ${cell_shared_with_caller_sql('c', '$7')}${list_tail(order_by, order_direction, has_after)}`;
+
+/** A `cell_list` sort field. */
+export type CellListOrderBy = 'created_at' | 'updated_at';
+
+/**
+ * A row `query_cell_list` reads: the cell, the caller's level on it, and its
+ * position under the page's order key (`page_micros`, `db/list_page.ts`).
+ */
+export interface CellListRow extends CellRow {
+	access: CellAccess;
+	page_micros: string;
+}
 
 /** Parameters for `query_cell_list`. All filter dimensions are optional. */
 export interface CellListParams {
@@ -874,6 +960,8 @@ export interface CellListParams {
 	path_prefix?: string;
 	/** Scope to a directory subtree by governing root (`cell.root_id = ?`, uses `idx_cell_root`). */
 	root_id?: Uuid;
+	/** The children of one cell (`cell.parent_id = ?`). */
+	parent_id?: Uuid;
 	/**
 	 * Batch-fetch by id. The visibility predicate still runs, so callers
 	 * passing ids they can't view simply get fewer rows back. Order of
@@ -898,14 +986,14 @@ export interface CellListParams {
 	 * `path_prefix` etc. to scope further.
 	 */
 	shared_with_caller_only?: boolean;
-	/** Sort column. Default `created_at`. */
-	order_by?: 'created_at' | 'updated_at';
+	/** Sort field. Default `created_at`. */
+	order_by?: CellListOrderBy;
 	/** Sort direction. Default `desc`. */
-	order_direction?: 'asc' | 'desc';
-	/** Page size. */
-	limit?: number;
-	/** Page offset. */
-	offset?: number;
+	order_direction?: ListPageDirection;
+	/** The rows to read; `null` or absent reads every match. */
+	limit?: number | null;
+	/** The position to read after, in this order (a parsed cursor); absent for the first page. */
+	after?: ListPagePosition | null;
 	/** Include soft-deleted rows. Default `false`. */
 	include_deleted?: boolean;
 }

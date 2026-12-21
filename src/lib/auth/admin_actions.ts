@@ -98,6 +98,8 @@ import {
 	query_invite_list_all_with_usernames
 } from './invite_queries.ts';
 import { parse_list_page_cursor } from '../db/list_page.ts';
+import { ADMIN_SESSION_LIST_CURSOR_GRAMMAR } from './account_schema.ts';
+import { INVITE_LIST_CURSOR_GRAMMAR } from './invite_schema.ts';
 import {
 	query_app_settings_load,
 	query_app_settings_load_with_username,
@@ -229,7 +231,10 @@ export const create_admin_actions = (
 		query_session_list_all_active(
 			ctx,
 			input.limit ?? ADMIN_SESSION_LIST_LIMIT_DEFAULT,
-			input.cursor ? parse_list_page_cursor(input.cursor, 'hash') : null
+			input.cursor
+				? (parse_list_page_cursor(input.cursor, ADMIN_SESSION_LIST_CURSOR_GRAMMAR)?.position ??
+						null)
+				: null
 		);
 
 	/**
@@ -431,7 +436,9 @@ export const create_admin_actions = (
 		query_invite_list_all_with_usernames(
 			ctx,
 			input.limit ?? INVITE_LIST_LIMIT_DEFAULT,
-			input.cursor ? parse_list_page_cursor(input.cursor, 'uuid') : null
+			input.cursor
+				? (parse_list_page_cursor(input.cursor, INVITE_LIST_CURSOR_GRAMMAR)?.position ?? null)
+				: null
 		);
 
 	const invite_delete_handler = async (

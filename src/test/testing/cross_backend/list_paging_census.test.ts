@@ -48,7 +48,7 @@ describe('the rule', () => {
 		assert.deepStrictEqual(
 			check_list_paging_census(['a_list', 'b_list', 'c_list'], {
 				table: {
-					a_list: { shape: 'cursor' },
+					a_list: { shape: 'cursor', tags: ['a_cd'] },
 					b_list: { shape: 'offset', reason: '  ' },
 					c_list: { shape: 'bounded' }
 				},
@@ -65,15 +65,46 @@ describe('the rule', () => {
 		assert.deepStrictEqual(
 			check_list_paging_census(['gizmo_get', 'invite_list'], {
 				table: {
-					gizmo_gone_list: { shape: 'cursor' },
+					gizmo_gone_list: { shape: 'cursor', tags: ['gizmo_cd'] },
 					gizmo_get: { shape: 'bounded', reason: 'one row' },
-					invite_list: { shape: 'cursor' }
+					invite_list: { shape: 'cursor', tags: ['invite_cd'] }
 				}
 			}),
 			[
 				"paging entry already inherited: invite_list — the spine's table declares it, pass only your own",
 				'stale paging entry: gizmo_get — not a list method',
 				'stale paging entry: gizmo_gone_list — no such method is mounted'
+			]
+		);
+	});
+
+	test('a cursor entry names its tags, and only a cursor entry does', () => {
+		assert.deepStrictEqual(
+			check_list_paging_census(['a_list', 'b_list'], {
+				table: {
+					a_list: { shape: 'cursor' },
+					b_list: { shape: 'bounded', reason: 'one row', tags: ['b_cd'] }
+				},
+				inherited: {}
+			}),
+			[
+				'cursor paging entry without tags: a_list',
+				'paging entry with tags but not the cursor shape: b_list (bounded)'
+			]
+		);
+	});
+
+	test('no two lists share a tag, inherited and own together', () => {
+		assert.deepStrictEqual(
+			check_list_paging_census(['gizmo_list', 'widget_list'], {
+				table: {
+					gizmo_list: { shape: 'cursor', tags: ['gizmo_cd', 'invite_cd'] },
+					widget_list: { shape: 'cursor', tags: ['gizmo_cd'] }
+				}
+			}),
+			[
+				"cursor tag shared: gizmo_cd — gizmo_list, widget_list (a list's cursor must be refused by every other)",
+				"cursor tag shared: invite_cd — gizmo_list, invite_list (a list's cursor must be refused by every other)"
 			]
 		);
 	});

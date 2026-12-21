@@ -20,6 +20,7 @@ import {
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import type { QueryDeps } from '#lib/db/query_deps.ts';
 import { parse_list_page_cursor } from '#lib/db/list_page.ts';
+import { INVITE_LIST_CURSOR_GRAMMAR } from '#lib/auth/invite_schema.ts';
 import type { Invite } from '#lib/auth/invite_schema.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 import { soft_delete_test_actor } from '#lib/testing/db_entities.ts';
@@ -617,7 +618,10 @@ describe_db(
 					const seen: Array<string> = [];
 					let cursor: string | null = null;
 					for (let pages = 0; pages < 10; pages++) {
-						const after = cursor === null ? null : parse_list_page_cursor(cursor, 'uuid');
+						const after =
+							cursor === null
+								? null
+								: (parse_list_page_cursor(cursor, INVITE_LIST_CURSOR_GRAMMAR)?.position ?? null);
 						assert.ok(cursor === null || after, 'a minted cursor parses');
 						const page = await query_invite_list_all_with_usernames(deps, limit, after);
 						assert.ok(page.items.length <= limit);

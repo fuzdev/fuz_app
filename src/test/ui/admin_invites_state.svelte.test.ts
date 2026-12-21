@@ -71,7 +71,7 @@ describe('AdminInvitesState.fetch', () => {
 	});
 });
 
-const CURSOR_A = 'v1.2.0b1e9c3a-5d7f-4e21-9a6b-3c8d2f4e5a10';
+const CURSOR_A = 'v1.invite_cd.2.0b1e9c3a-5d7f-4e21-9a6b-3c8d2f4e5a10';
 
 describe('AdminInvitesState.fetch_more', () => {
 	test('appends the next page and follows its cursor to the last', async () => {

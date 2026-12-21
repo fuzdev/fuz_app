@@ -1461,6 +1461,15 @@ partial surface.
 For typed-client codegen, the matching specs are aggregated as
 `all_cell_action_specs` in `@fuzdev/fuz_app/auth/cell_action_specs.ts`.
 
+`cell_list` answers a keyset page, `{items, next_cursor}` (`db/list_page.ts`):
+pass the previous `next_cursor` back as `cursor` under the same `order_by` /
+`order_direction`. A cursor names its list and order (`v1.cell_cd.…`), so one
+from another order, or from another list such as `invite_list`, is refused
+(`cursor_invalid`). `order_by: 'updated_at'` reads a cell's creation until its
+first edit. An `ids` batch is never paged — it answers every live cell named
+that the caller may view, up to `CELL_LIST_LIMIT_MAX`, with `next_cursor:
+null` — so `limit`, `cursor` and the order fields beside it are refused.
+
 A cell's `kind` is a top-level, write-once field (`null` for a typeless cell),
 not part of `data`. The app shapes the layer through hooks on the
 factories' deps, each a TSDoc'd type (`authorize_create` is required,

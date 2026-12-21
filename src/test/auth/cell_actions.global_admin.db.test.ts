@@ -79,10 +79,10 @@ describe_db('cell actions global-admin authority', (get_db) => {
 		// cell_list: the admin visibility branch is global-only.
 		const scoped_list = await call(app, cell_list_action_spec, {}, scoped_headers);
 		assert.ok(scoped_list.ok);
-		assert.isFalse(scoped_list.result.cells.some((c) => c.id === id));
+		assert.isFalse(scoped_list.result.items.some((c) => c.id === id));
 		const global_list = await call(app, cell_list_action_spec, {}, app.create_session_headers());
 		assert.ok(global_list.ok);
-		assert.isTrue(global_list.result.cells.some((c) => c.id === id));
+		assert.isTrue(global_list.result.items.some((c) => c.id === id));
 
 		// `path` writes are global-admin-only.
 		const scoped_path = await call(

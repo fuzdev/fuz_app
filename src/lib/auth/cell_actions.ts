@@ -27,12 +27,17 @@
  * - **Content writes.** `cell_update` carrying `data` or `path` moves the
  *   cell's `revision`, as the field and item verbs do for the cell they
  *   write through, each under the cell's row lock (`lock_editable_cell`).
- * - `cell_list` is `optional` auth at the spec level. The SQL-side
- *   visibility predicate in `query_cell_list` admits null auth to
- *   public-only rows and authed callers to owned + public + grant-admitted
- *   rows; admin sees all. SQL-side because post-filtering in JS would
- *   silently truncate pages. The handler rejects the `created_by` filter
- *   for null auth (account-id enumeration guard).
+ * - `cell_list` is `optional` auth at the spec level, a keyset page. The
+ *   SQL-side visibility predicate in `query_cell_list` admits a caller with
+ *   no acting actor to public-only rows and authed callers to owned +
+ *   public + grant-admitted rows; admin sees all. SQL-side because
+ *   post-filtering in JS would silently truncate pages. The handler rejects
+ *   the `created_by` and `shared_with` filters for a caller with no acting
+ *   actor (account-id enumeration guard), and a page field beside an `ids`
+ *   batch.
+ * - Every verb answering a cell projects it for the caller's level
+ *   (`to_cell_json`): `updated_by` below edit and `grant_count` below manage
+ *   are `null`.
  *
  * - `cell_create`, `cell_update`, and `cell_clone` gate the fact refs their
  *   `data` introduces on **possession**: a non-admin write may add a ref only
@@ -90,7 +95,10 @@ import {
 	ERROR_CELL_CREATE_FORBIDDEN,
 	ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH,
 	ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH,
+	ERROR_CELL_LIST_IDS_UNPAGED,
 	CELL_LIST_LIMIT_DEFAULT,
+	CELL_LIST_CURSOR_GRAMMAR,
+	CELL_LIST_LIMIT_MAX,
 	CELL_CLONE_DATA_BYTES_MAX,
 	CELL_RELATIONS_BUNDLE_LIMIT,
 	type CellCreateInput,
@@ -120,8 +128,11 @@ import {
 	query_cell_list,
 	query_cell_data_bytes,
 	query_cell_load_many_within,
+	cell_list_order_tag,
 	type CellRow
 } from '../db/cell_queries.ts';
+import { parse_list_page_cursor, to_list_page } from '../db/list_page.ts';
+import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
 import { query_cell_grants_for_caller_in_cells } from '../db/cell_grant_queries.ts';
 import {
 	query_cell_field_list_for_source,
@@ -134,7 +145,8 @@ import {
 import {
 	CELL_VIEWER_UNRESTRICTED,
 	cell_access_edits,
-	cell_viewer_from_auth
+	cell_viewer_from_auth,
+	type CellAccess
 } from '../db/cell_access_sql.ts';
 import {
 	cell_not_found_error,
@@ -191,7 +203,18 @@ export type CellActionDeps = ActionFactoryDeps & {
 const path_taken_error = (): ReturnType<typeof jsonrpc_errors.conflict> =>
 	jsonrpc_errors.conflict('cell.path is already taken', { reason: ERROR_CELL_PATH_TAKEN });
 
-export const to_cell_json = (row: CellRow): CellJson => ({
+/**
+ * A cell row as a caller at `access` sees it on the wire: `updated_by` is
+ * `null` below edit and `grant_count` below manage, so who last edited a cell
+ * and how many grants it carries are told only to those who could act on
+ * them. `created_by` stays, as the byline. The level is required, so no verb
+ * answers a cell without one. Twin of the Rust `cell_to_value`.
+ *
+ * @param row - the cell
+ * @param access - the caller's level on it
+ * @returns the wire cell
+ */
+export const to_cell_json = (row: CellRow, access: CellAccess): CellJson => ({
 	id: row.id,
 	path: row.path as CellPath | null,
 	data: row.data,
@@ -202,11 +225,11 @@ export const to_cell_json = (row: CellRow): CellJson => ({
 	root_id: row.root_id,
 	revision: row.revision,
 	created_by: row.created_by,
-	updated_by: row.updated_by,
+	updated_by: cell_access_edits(access) ? row.updated_by : null,
 	created_at: row.created_at,
 	updated_at: row.updated_at,
 	deleted_at: row.deleted_at,
-	grant_count: row.grant_count
+	grant_count: access === 'manage' ? row.grant_count : null
 });
 
 /**
@@ -344,7 +367,8 @@ export const create_cell_actions = (
 			throw err;
 		}
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_create', cell_mutation_metadata(row));
-		return { cell: to_cell_json(row) };
+		// the creator owns the cell it made
+		return { cell: to_cell_json(row, 'manage') };
 	};
 
 	const get_handler = async (input: CellGetInput, ctx: ActionContext): Promise<CellGetOutput> => {
@@ -395,7 +419,7 @@ export const create_cell_actions = (
 		const fields_visible = fields_bundled.filter((f) => visible_targets.has(f.target_id));
 		const items_visible = items_bundled.filter((i) => visible_targets.has(i.child_id));
 		return {
-			cell: to_cell_json(row),
+			cell: to_cell_json(row, read.access),
 			fields: fields_visible.map(to_field_json),
 			fields_truncated,
 			items: items_visible.map(to_item_json),
@@ -471,7 +495,7 @@ export const create_cell_actions = (
 			throw cell_not_found_error();
 		}
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_update', cell_mutation_metadata(updated));
-		return { cell: to_cell_json(updated) };
+		return { cell: to_cell_json(updated, access) };
 	};
 
 	const delete_handler = async (
@@ -721,7 +745,8 @@ export const create_cell_actions = (
 			item_count: cloned_child_count,
 			...(source.kind !== null ? { kind: source.kind } : {})
 		} satisfies CellCloneAuditMetadata);
-		return { cell: to_cell_json(cloned_root) };
+		// the caller owns the clone it made
+		return { cell: to_cell_json(cloned_root, 'manage') };
 	};
 
 	const list_handler = async (
@@ -729,18 +754,47 @@ export const create_cell_actions = (
 		ctx: ActionContext
 	): Promise<CellListOutput> => {
 		const auth = ctx.auth;
-		// Null auth + `created_by` is a soft account-id enumeration probe
-		// ("does account X have any public cells?") — require auth to use it.
-		if (auth === null && input.created_by !== undefined) {
+		// An `ids` batch is never paged: a page field beside it would cut the
+		// batch short with nothing saying so. A `null` cursor is the first page.
+		const ids_batch = input.ids !== undefined;
+		if (
+			ids_batch &&
+			(input.limit !== undefined ||
+				input.cursor != null ||
+				input.order_by !== undefined ||
+				input.order_direction !== undefined)
+		) {
+			throw jsonrpc_errors.invalid_params('cell_list ids is not paged', {
+				reason: ERROR_CELL_LIST_IDS_UNPAGED
+			});
+		}
+		// A caller with no acting actor — unauthenticated, or account-grain (an
+		// account with several actors naming none) — is the anonymous viewer.
+		// `created_by` from one is a soft account-id enumeration probe ("does
+		// account X have any public cells?"), and `shared_with: 'me'` resolves to
+		// the acting actor's grants, so both need an actor.
+		const actor_less = auth === null || auth.actor === null;
+		if (actor_less && input.created_by !== undefined) {
 			throw jsonrpc_errors.invalid_params('cell_list created_by requires authentication', {
 				reason: ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH
 			});
 		}
-		// `shared_with: 'me'` resolves to the caller's actor + role_grants;
-		// no auth means no caller, no admit path.
-		if (auth === null && input.shared_with !== undefined) {
+		if (actor_less && input.shared_with !== undefined) {
 			throw jsonrpc_errors.invalid_params('cell_list shared_with requires authentication', {
 				reason: ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH
+			});
+		}
+		// A cursor is a position in the order that minted it, named by its tag:
+		// under another order it is no position, and refused.
+		const order_by = input.order_by ?? 'created_at';
+		const order_direction = input.order_direction ?? 'desc';
+		const order_tag = cell_list_order_tag(order_by, order_direction);
+		const parsed =
+			input.cursor != null ? parse_list_page_cursor(input.cursor, CELL_LIST_CURSOR_GRAMMAR) : null;
+		const after = parsed?.tag === order_tag ? parsed.position : null;
+		if (input.cursor != null && after === null) {
+			throw jsonrpc_errors.invalid_params('cell_list cursor names another order', {
+				reason: ERROR_CURSOR_INVALID
 			});
 		}
 		// The caller the SQL view predicate binds — the acting actor, the
@@ -748,6 +802,9 @@ export const create_cell_actions = (
 		// `cell_grant` role-shaped EXISTS (a NULL `scope_id` is a global
 		// grant); an account-grain caller binds as anonymous.
 		const viewer = cell_viewer_from_auth(auth);
+		// A batch names at most `CELL_LIST_LIMIT_MAX` ids, so it fits one page
+		// of the cap whole.
+		const limit = ids_batch ? CELL_LIST_LIMIT_MAX : (input.limit ?? CELL_LIST_LIMIT_DEFAULT);
 		const rows = await query_cell_list(ctx, {
 			ids: input.ids,
 			kind: input.kind,
@@ -756,20 +813,21 @@ export const create_cell_actions = (
 			created_by: input.created_by,
 			path_prefix: input.path_prefix,
 			root_id: input.root_id,
+			parent_id: input.parent_id,
 			viewer,
 			shared_with_caller_only: input.shared_with === 'me',
-			order_by: input.order_by,
-			order_direction: input.order_direction,
-			// Apply the default cap when caller omits `limit`. Without this
-			// the SQL `LIMIT NULL` returns every matching row.
-			limit: input.limit ?? CELL_LIST_LIMIT_DEFAULT,
-			offset: input.offset
+			order_by,
+			order_direction,
+			after,
+			// one past the page, to learn whether a next one exists
+			limit: limit + 1
 		});
+		const page = to_list_page(rows, limit, (r) => r, order_tag);
 		let cell_grants: Record<string, Array<GrantJson>> | undefined;
-		if (input.shared_with === 'me' && rows.length > 0 && viewer.kind === 'actor') {
+		if (input.shared_with === 'me' && page.items.length > 0 && viewer.kind === 'actor') {
 			const grant_rows = await query_cell_grants_for_caller_in_cells(
 				ctx,
-				rows.map((r) => r.id),
+				page.items.map((r) => r.id),
 				viewer
 			);
 			cell_grants = {};
@@ -777,7 +835,11 @@ export const create_cell_actions = (
 				(cell_grants[g.cell_id] ??= []).push(to_grant_json(g));
 			}
 		}
-		return { cells: rows.map(to_cell_json), cell_grants };
+		return {
+			items: page.items.map((r) => to_cell_json(r, r.access)),
+			next_cursor: ids_batch ? null : page.next_cursor,
+			cell_grants
+		};
 	};
 
 	return [

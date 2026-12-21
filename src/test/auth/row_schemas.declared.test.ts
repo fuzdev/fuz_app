@@ -200,7 +200,7 @@ const samples: ReadonlyArray<[string, AnySchema, ReadonlyArray<unknown>]> = [
 		AdminSessionListOutput,
 		[
 			{ items: [ADMIN_SESSION], next_cursor: null },
-			{ items: [ADMIN_SESSION], next_cursor: `v1.1767225600000001.${'0'.repeat(64)}` }
+			{ items: [ADMIN_SESSION], next_cursor: `v1.session_cd.1767225600000001.${'0'.repeat(64)}` }
 		]
 	],
 	[
@@ -226,7 +226,7 @@ const samples: ReadonlyArray<[string, AnySchema, ReadonlyArray<unknown>]> = [
 			{ items: [], next_cursor: null },
 			{
 				items: [INVITE_WITH_USERNAMES],
-				next_cursor: 'v1.1767225600000001.0b1e9c3a-5d7f-4e21-9a6b-3c8d2f4e5a10'
+				next_cursor: 'v1.invite_cd.1767225600000001.0b1e9c3a-5d7f-4e21-9a6b-3c8d2f4e5a10'
 			}
 		]
 	]

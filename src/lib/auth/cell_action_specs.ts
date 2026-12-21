@@ -36,7 +36,10 @@ import {
 	Uuid
 } from '../primitive_schemas.ts';
 import type {} from '../id_access.ts';
+import type {} from '../schema_meta.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
+import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
+import { list_page_cursor_schema, type ListPageCursorGrammar } from '../db/list_page.ts';
 import {
 	all_cell_grant_action_specs,
 	cell_grant_create_action_spec,
@@ -181,21 +184,32 @@ export const ERROR_CELL_REF_NOT_HELD = 'cell_ref_not_held' as const;
 export const ERROR_CELL_CLONE_TOO_LARGE = 'cell_clone_too_large' as const;
 
 /**
- * Error reason — null-auth `cell_list` caller passed a `created_by`
- * filter. The filter is a soft account-id enumeration vector ("does
- * account X have any public cells?"), so we require an authenticated
- * caller to use it.
+ * Error reason — a `cell_list` caller with no acting actor passed a
+ * `created_by` filter: an unauthenticated caller, or an account-grain one (an
+ * account with several actors naming none in `acting`). The filter is a soft
+ * account-id enumeration vector ("does account X have any public cells?"), so
+ * it needs a caller acting as an actor.
  */
 export const ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH =
 	'cell_list_created_by_requires_auth' as const;
 
 /**
- * Error reason — null-auth `cell_list` caller passed `shared_with: 'me'`.
- * The filter resolves to the caller's account + role_grants, which only
- * exist for an authenticated session.
+ * Error reason — a `cell_list` caller with no acting actor passed
+ * `shared_with: 'me'`: an unauthenticated caller, or an account-grain one.
+ * The filter resolves to the acting actor and its role grants, which only a
+ * caller acting as an actor has.
  */
 export const ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH =
 	'cell_list_shared_with_requires_auth' as const;
+
+/**
+ * Error reason — `cell_list` was given `ids` beside `limit`, `cursor`,
+ * `order_by` or `order_direction`. An `ids` batch is never paged: it answers
+ * every live cell it names that the caller may view, up to
+ * `CELL_LIST_LIMIT_MAX` ids, with `next_cursor: null`, so a page field beside
+ * it would only cut the batch short.
+ */
+export const ERROR_CELL_LIST_IDS_UNPAGED = 'cell_list_ids_unpaged' as const;
 
 // -- Shared schemas ---------------------------------------------------------
 
@@ -232,12 +246,31 @@ export type CellPath = Infer<typeof CellPath>;
 export const CELL_KIND_LENGTH_MAX = 64;
 
 /**
- * Soft cap on the size of a `cell.list` request page. Larger pages chew
- * memory both server- and client-side; combined with the visibility
- * predicate's filter cost, 200 is a safe ceiling.
+ * Soft cap on the size of a `cell_list` page, and on an `ids` batch. Larger
+ * pages chew memory both server- and client-side; combined with the
+ * visibility predicate's filter cost, 200 is a safe ceiling.
  */
 export const CELL_LIST_LIMIT_MAX = 200;
 export const CELL_LIST_LIMIT_DEFAULT = 50;
+
+/**
+ * The `cell_list` cursor grammar (`db/list_page.ts`): one tag per order it
+ * serves, `cell_` and the order (`cell_list_order_tag`) — `cell_cd`,
+ * `cell_ca`, `cell_ud`, `cell_ua` — over the cell's UUID. Twin of the Rust
+ * `CELL_LIST_CURSOR_GRAMMAR`.
+ */
+export const CELL_LIST_CURSOR_GRAMMAR: ListPageCursorGrammar = {
+	tags: ['cell_cd', 'cell_ca', 'cell_ud', 'cell_ua'],
+	id_kind: 'uuid'
+};
+
+/**
+ * A `cell_list` cursor on the wire, refused at params validation when
+ * malformed — another list's, or past its range. The handler refuses one
+ * naming another of the list's orders than the request's.
+ */
+export const CellListCursor = list_page_cursor_schema(CELL_LIST_CURSOR_GRAMMAR);
+export type CellListCursor = Infer<typeof CellListCursor>;
 
 /**
  * Hard cap on bundled relation arrays in `cell_get` (per-relation
@@ -291,6 +324,11 @@ export type CellRevision = Infer<typeof CellRevision>;
  * Relations (`items`, `fields`) are NOT carried on the cell row — they
  * live in the `cell_item` / `cell_field` sibling tables. Bundled arrays
  * appear on `CellGetOutput`; other read verbs (`cell_list`) do not bundle.
+ *
+ * Two fields depend on the caller's level on the cell (`to_cell_json`):
+ * `updated_by` is `null` to a caller below edit, and `grant_count` to one
+ * below manage. Who last edited a cell is usually a grant's holder, and who
+ * holds grants is the manager's to list; `created_by` stays, as the byline.
  */
 export const CellJson = object({
 	id: Uuid,
@@ -318,13 +356,16 @@ export const CellJson = object({
 			'Content version — `0` at birth, `+ 1` on every applied content write (a `data` or `path` update, a field write on the cell, an item write under it); visibility and grant writes leave it.'
 	}),
 	created_by: nullable(Uuid),
-	updated_by: nullable(Uuid),
+	updated_by: meta(nullable(Uuid), {
+		description:
+			'The last editor, `null` until a first edit — and `null` to a caller below edit on the cell.'
+	}),
 	created_at: Timestamp,
 	updated_at: nullable(Timestamp),
 	deleted_at: nullable(Timestamp),
-	grant_count: meta(pipe(number, safe_integer, min_value(0)), {
+	grant_count: meta(nullable(pipe(number, safe_integer, min_value(0))), {
 		description:
-			'Number of `cell_grant` rows naming this cell. Non-leaky scalar (no actor/role identity); surfaces "Shared with N" badges. Derived in SQL via a correlated subquery on `idx_cell_grant_cell`.'
+			'Number of `cell_grant` rows naming this cell, surfacing "Shared with N" badges — `null` to a caller below manage on the cell. Derived in SQL via a correlated subquery on `idx_cell_grant_cell`.'
 	})
 });
 export type CellJson = Infer<typeof CellJson>;
@@ -448,18 +489,33 @@ export type CellDeleteOutput = Infer<typeof CellDeleteOutput>;
 /**
  * Input for `cell_list`. Filters are optional and combine with AND. The
  * handler applies the SQL-side visibility predicate from
- * `query_cell_list` so the page-window stays correct under pagination —
+ * `query_cell_list` so a page holds only rows the caller may view —
  * post-filtering in JS would silently truncate pages.
+ *
+ * A keyset page (`db/list_page.ts`): `limit` rows from `cursor` (the previous
+ * page's `next_cursor`, absent or `null` for the first page) in the order
+ * `order_by` / `order_direction` name — `created_at`, or `updated_at`, which
+ * reads `COALESCE(updated_at, created_at)` so a never-edited cell sorts by its
+ * creation; newest first by default; the id breaks ties. A cursor names the
+ * order that minted it, so one sent under another order is refused
+ * (`cursor_invalid`). Under `updated_at`, an edit moves its row: newest
+ * first, a row not yet read that is edited between two fetches jumps ahead of
+ * the cursor and is missed until the list is read again from the start;
+ * oldest first, a row already read comes again at the end, so a client keys
+ * by id.
  *
  * `ids` is the batch-read filter — pass a list of cell ids to fetch them
  * in one round-trip (avoids N+1 when rendering a collection's `items[]`).
  * The visibility predicate still runs, so callers passing ids they can't
  * view simply get fewer rows back. Capped at `CELL_LIST_LIMIT_MAX`. An
- * empty list names no cell, so it matches nothing.
+ * empty list names no cell, so it matches nothing. A batch is never paged:
+ * it answers every live, viewable cell it names with `next_cursor: null`, so
+ * `limit`, `cursor`, `order_by` and `order_direction` beside it are refused
+ * (`ERROR_CELL_LIST_IDS_UNPAGED`); the other filters combine with it.
  *
  * `shared_with: 'me'` narrows to cells that admit the caller via a
  * `cell_grant` row (actor-shaped or role-shaped principal) AND that
- * the caller does not own. Authenticated only; combine with
+ * the caller does not own. It needs an acting actor; combine with
  * `kind` / `path_prefix` etc. to scope further. Combining with
  * `created_by: <my-actor-id>` produces an empty result by definition
  * (owner is implicit, never appears as a grant principal); we don't
@@ -472,7 +528,8 @@ export const CellListInput = with_default_fn(
 	object({
 		ids: meta(optional(pipe(array(Uuid), max_length(CELL_LIST_LIMIT_MAX))), {
 			id_access: { kind: 'view' },
-			description: 'Batch-fetch by id. Visibility predicate still applies.'
+			description:
+				'Batch-fetch by id, never paged: every live cell named that the caller may view. Visibility predicate still applies.'
 		}),
 		kind: meta(optional(bounded_string({ max: CELL_KIND_LENGTH_MAX })), {
 			description:
@@ -488,7 +545,7 @@ export const CellListInput = with_default_fn(
 		}),
 		created_by: meta(optional(Uuid), {
 			id_access: { kind: 'view' },
-			description: 'Filter to a specific creator.'
+			description: 'Filter to a specific creator. Needs an acting actor.'
 		}),
 		path_prefix: meta(optional(CellPath), {
 			description: 'Match cells whose path starts with this.'
@@ -498,22 +555,39 @@ export const CellListInput = with_default_fn(
 			description:
 				'Scope to a directory subtree by governing root (`cell.root_id = ?`) — the feed key.'
 		}),
+		parent_id: meta(optional(Uuid), {
+			id_access: { kind: 'view' },
+			description: 'The children of one cell (`cell.parent_id = ?`).'
+		}),
 		shared_with: meta(optional(literal('me')), {
 			description:
-				'Narrow to cells admitting the caller via `cell_grant`, excluding cells the caller owns. Self-only — a `Uuid` form would need cross-actor role_grant loading.'
+				'Narrow to cells admitting the caller via `cell_grant`, excluding cells the caller owns. Self-only — a `Uuid` form would need cross-actor role_grant loading. Needs an acting actor.'
 		}),
 		order_by: optional(literals(['created_at', 'updated_at'])),
 		order_direction: optional(literals(['asc', 'desc'])),
 		limit: optional(pipe(number, integer, min_value(1), max_value(CELL_LIST_LIMIT_MAX))),
-		offset: optional(pipe(number, safe_integer, min_value(0))),
-		acting: ActingActor
+		// `acting` ahead of `cursor`: the first issue names the reason, and the
+		// Rust twin decodes `acting` before it reads the cursor, so a request
+		// faulting both answers no reason on either spine
+		acting: ActingActor,
+		cursor: meta(optional(nullable(CellListCursor)), {
+			description:
+				"The previous page's `next_cursor`, under the same order; absent or null for the first page.",
+			invalid_reason: ERROR_CURSOR_INVALID
+		})
 	}),
 	() => ({})
 );
 export type CellListInput = Infer<typeof CellListInput>;
 
+/**
+ * Output for `cell_list`: a keyset page of cells (`db/list_page.ts`'s
+ * `{items, next_cursor}`), with `cell_grants` beside it on the
+ * `shared_with: 'me'` path — the caller's own grants on each listed cell.
+ */
 export const CellListOutput = object({
-	cells: array(CellJson),
+	items: array(CellJson),
+	next_cursor: nullable(CellListCursor),
 	cell_grants: optional(record(array(GrantJson)))
 });
 export type CellListOutput = Infer<typeof CellListOutput>;
@@ -613,7 +687,7 @@ export const cell_list_action_spec = {
 	async: true,
 	rate_limit: 'ip',
 	description:
-		'List cells with optional filters. SQL-side visibility predicate: admin sees all; authed see owned + public + grant-admitted; null auth sees public-only. `created_by` filter is rejected for null auth (account-id enumeration guard). Per-IP rate-limited to bound the public-enumeration surface (paired with `actor_lookup` it would be a scrape primitive).'
+		'List cells with optional filters, a keyset page (`cursor`, `next_cursor`). SQL-side visibility predicate: admin sees all; authed see owned + public + grant-admitted; a caller with no acting actor sees public-only. `created_by` and `shared_with` are rejected for a caller with no acting actor (account-id enumeration guard). An `ids` batch is never paged. Per-IP rate-limited to bound the public-enumeration surface (paired with `actor_lookup` it would be a scrape primitive).'
 } satisfies RequestResponseActionSpec;
 
 export const cell_clone_action_spec = {

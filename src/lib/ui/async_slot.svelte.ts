@@ -45,7 +45,7 @@
  * @example
  * ```ts
  * class CellsState {
- *   readonly list = new AsyncSlot<{cells: ReadonlyArray<CellJson>}>();
+ *   readonly list = new AsyncSlot<{items: ReadonlyArray<CellJson>; next_cursor: string | null}>();
  *   readonly create = new AsyncSlot<{cell: CellJson}>();
  *
  *   async fetch() {

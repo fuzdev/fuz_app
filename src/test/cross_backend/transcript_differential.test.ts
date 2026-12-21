@@ -434,3 +434,42 @@ describe('normalize_transcript: a token touch read by its own request', () => {
 		assert.strictEqual(untouched!.last_used_at, null);
 	});
 });
+
+describe('normalize_transcript: list-page cursors', () => {
+	const ID = '0193b1a2-0000-7000-8000-000000000001';
+	const page = (next_cursor: string, created_at: string): TranscriptEntry => ({
+		request: { method: 'POST', path: '/api/rpc', header_names: [], body: { cursor: next_cursor } },
+		response: {
+			status: 200,
+			headers: {},
+			set_cookies: [],
+			body: { result: { items: [{ id: ID, created_at }], next_cursor } }
+		}
+	});
+	const normalized = (entry: TranscriptEntry) =>
+		normalize_transcript([entry], '__Host-fuz_session').entries[0] as {
+			request: { body: { cursor: string } };
+			response: { body: { result: { next_cursor: string } } };
+		};
+
+	test("a cursor's micros read as its offset from the anchor, its tag kept", () => {
+		// 2026-01-01T00:00:00Z and the same instant a run later, a minute on
+		for (const [cursor, created_at] of [
+			[`v1.cell_cd.1767225600123456.${ID}`, '2026-01-01T00:00:00Z'],
+			[`v1.cell_cd.1767312000654321.${ID}`, '2026-01-02T00:00:00Z']
+		] as const) {
+			const n = normalized(page(cursor, created_at));
+			assert.match(n.response.body.result.next_cursor, /^v1\.cell_cd\.<t\+0m>\.<uuid:\d+>$/);
+			assert.strictEqual(n.request.body.cursor, n.response.body.result.next_cursor);
+		}
+		const later = normalized(page(`v1.cell_ua.1767225660000000.${ID}`, '2026-01-01T00:00:00Z'));
+		assert.match(later.response.body.result.next_cursor, /^v1\.cell_ua\.<t\+1m>\./);
+		const session = normalized(
+			page(`v1.session_cd.1767225600000000.${ID}`, '2026-01-01T00:00:00Z')
+		);
+		assert.match(session.response.body.result.next_cursor, /^v1\.session_cd\.<t\+0m>\./);
+		// a cursor a test bends to send refused reads the same way
+		const untagged = normalized(page(`v1.1767225600000000.${ID}`, '2026-01-01T00:00:00Z'));
+		assert.match(untagged.response.body.result.next_cursor, /^v1\.<t\+0m>\./);
+	});
+});

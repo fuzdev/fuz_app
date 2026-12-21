@@ -156,25 +156,33 @@ const KEYSET_LISTS: ReadonlyArray<{
 	readonly max: number;
 	readonly own_id: string;
 	readonly foreign_id: string;
+	/** The list's own tag (`db/list_page.ts`). */
+	readonly tag: string;
+	/** Another list's tag, well-formed there and refused here. */
+	readonly foreign_tag: string;
 }> = [
 	{
 		method: 'invite_list',
 		max: INVITE_LIST_LIMIT_MAX,
 		own_id: CURSOR_UUID,
-		foreign_id: CURSOR_HASH
+		foreign_id: CURSOR_HASH,
+		tag: 'invite_cd',
+		foreign_tag: 'cell_cd'
 	},
 	{
 		method: 'admin_session_list',
 		max: ADMIN_SESSION_LIST_LIMIT_MAX,
 		own_id: CURSOR_HASH,
-		foreign_id: CURSOR_UUID
+		foreign_id: CURSOR_UUID,
+		tag: 'session_cd',
+		foreign_tag: 'invite_cd'
 	}
 ];
 
 const keyset_page_cases: Array<ConformanceCase> = KEYSET_LISTS.flatMap(
-	({ method, max, own_id, foreign_id }): Array<ConformanceCase> => {
+	({ method, max, own_id, foreign_id, tag, foreign_tag }): Array<ConformanceCase> => {
 		const note =
-			"db/list_page.ts + auth/admin_action_specs.ts — `limit` is bounded to [1, max] and `cursor` is a `v1` cursor over the list's own id kind, each refusal with the reason its field declares";
+			"db/list_page.ts + auth/admin_action_specs.ts — `limit` is bounded to [1, max] and `cursor` is a `v1` cursor naming the list's own tag over its id kind, each refusal with the reason its field declares";
 		const refused = (
 			label: string,
 			params: Record<string, unknown>,
@@ -189,12 +197,27 @@ const keyset_page_cases: Array<ConformanceCase> = KEYSET_LISTS.flatMap(
 			refused('{limit: 0}', { limit: 0 }, ERROR_LIMIT_INVALID),
 			refused('{limit: max + 1}', { limit: max + 1 }, ERROR_LIMIT_INVALID),
 			refused(
-				"{cursor: <the other kind's>}",
-				{ cursor: `v1.1.${foreign_id}` },
+				"{cursor: <the other kind's id>}",
+				{ cursor: `v1.${tag}.1.${foreign_id}` },
 				ERROR_CURSOR_INVALID
 			),
-			refused('{cursor: <v2>}', { cursor: `v2.1.${own_id}` }, ERROR_CURSOR_INVALID),
-			refused('{cursor: <leading zero>}', { cursor: `v1.01.${own_id}` }, ERROR_CURSOR_INVALID),
+			refused(
+				"{cursor: <another list's tag>}",
+				{ cursor: `v1.${foreign_tag}.1.${own_id}` },
+				ERROR_CURSOR_INVALID
+			),
+			refused('{cursor: <untagged>}', { cursor: `v1.1.${own_id}` }, ERROR_CURSOR_INVALID),
+			refused('{cursor: <v2>}', { cursor: `v2.${tag}.1.${own_id}` }, ERROR_CURSOR_INVALID),
+			refused(
+				'{cursor: <leading zero>}',
+				{ cursor: `v1.${tag}.01.${own_id}` },
+				ERROR_CURSOR_INVALID
+			),
+			refused(
+				'{cursor: <micros past the range>}',
+				{ cursor: `v1.${tag}.253402300800000000.${own_id}` },
+				ERROR_CURSOR_INVALID
+			),
 			refused('{cursor: 1}', { cursor: 1 }, ERROR_CURSOR_INVALID),
 			{
 				name: `admin → ${method} {limit: max, cursor: null} → 200`,
@@ -204,7 +227,7 @@ const keyset_page_cases: Array<ConformanceCase> = KEYSET_LISTS.flatMap(
 			},
 			{
 				name: `admin → ${method} {cursor: <past every row>} → 200`,
-				request: { method, as: 'keeper', params: { cursor: `v1.0.${own_id}` } },
+				request: { method, as: 'keeper', params: { cursor: `v1.${tag}.0.${own_id}` } },
 				expect: { status: 200, fields: { items: [], next_cursor: null } },
 				note: `${note}; a well-formed cursor is a position only, and none comes before the epoch`
 			}

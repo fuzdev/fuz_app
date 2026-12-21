@@ -220,7 +220,7 @@ export const describe_cell_grant_role_cross_tests = (
 					),
 					CellListOutput
 				);
-				const holder_ids = holder_list.cells.map((c) => c.id);
+				const holder_ids = holder_list.items.map((c) => c.id);
 				assert.ok(
 					holder_ids.includes(granted.cell.id),
 					'the role-granted cell must reach a holder of the role via shared_with:me'
@@ -241,7 +241,7 @@ export const describe_cell_grant_role_cross_tests = (
 					CellListOutput
 				);
 				assert.ok(
-					!stranger_list.cells.some((c) => c.id === granted.cell.id),
+					!stranger_list.items.some((c) => c.id === granted.cell.id),
 					'a non-holder must not be admitted through the role branch'
 				);
 			}

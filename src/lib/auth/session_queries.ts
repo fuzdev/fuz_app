@@ -21,7 +21,11 @@ import {
 	type ListPagePosition,
 	type ListPageRow
 } from '../db/list_page.ts';
-import type { AuthSession, SessionId } from './account_schema.ts';
+import {
+	ADMIN_SESSION_LIST_CURSOR_GRAMMAR,
+	type AuthSession,
+	type SessionId
+} from './account_schema.ts';
 import { EXPIRES_IN_MS_SQL } from './credential_deadline.ts';
 
 /** The session lifetime in whole seconds, which the insert's interval spells. */
@@ -410,7 +414,12 @@ export const query_session_list_all_active = async (
 		 LIMIT $1`,
 		after ? [limit + 1, after.micros, after.id] : [limit + 1]
 	);
-	return to_list_page(rows, limit, ({ page_micros: _, ...session }) => session);
+	return to_list_page(
+		rows,
+		limit,
+		({ page_micros: _, ...session }) => session,
+		ADMIN_SESSION_LIST_CURSOR_GRAMMAR.tags[0]!
+	);
 };
 
 /**

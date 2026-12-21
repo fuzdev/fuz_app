@@ -24,9 +24,20 @@ import '../assert_dev_env.ts';
  * - a non-owner non-admin editing / reading / deleting another's private cell
  *   gets 404 (IDOR mask), never 403;
  * - admin reaches any cell;
- * - `cell_list` pages honor `limit` + `offset`, and a page is visible rows:
- *   a newer run of cells the caller can't see never crowds the visible ones
- *   out, for a non-owner and for anon, and an admin's pages tile every row;
+ * - `cell_list` pages by cursor, and a page is visible rows: a newer run of
+ *   cells the caller can't see never crowds the visible ones out, for a
+ *   non-owner and for anon, and an admin's pages tile every row in each order;
+ *   a row added between two fetches shifts no page, an edit moves a cell to
+ *   the front of `updated_at`, and a cursor of another order or another verb
+ *   is `cursor_invalid`;
+ * - an `ids` batch at its cap answers every live, viewable id with no cursor,
+ *   and a page field beside it is `cell_list_ids_unpaged`; `parent_id` lists
+ *   the viewable children of one cell;
+ * - `updated_by` is `null` below edit and `grant_count` below manage, on
+ *   `cell_get` and `cell_list` alike, for an owner, an admin, a viewer,
+ *   anonymous, and an editor by grant (with `cell_relations`);
+ * - an account-grain caller (a multi-actor account naming no actor) is
+ *   refused `created_by` and `shared_with` (with `setup_test_multi_actor`);
  * - duplicate active `path` → 409 (`cell_path_taken`);
  * - `path` write by a non-admin → 403 (`cell_path_admin_only`), on both create
  *   and update (even by the owner);
@@ -63,18 +74,24 @@ import { WireIssue } from '../../schema_issues.ts';
 
 import {
 	CELL_KIND_LENGTH_MAX,
+	CELL_LIST_LIMIT_DEFAULT,
 	CELL_LIST_LIMIT_MAX,
+	ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH,
+	ERROR_CELL_LIST_IDS_UNPAGED,
+	ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH,
 	CellCreateOutput,
 	CellDeleteOutput,
 	CellGetOutput,
 	CellListOutput,
 	CellUpdateOutput
 } from '../../auth/cell_action_specs.ts';
+import { CellGrantCreateOutput } from '../../auth/cell_grant_action_specs.ts';
 import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output, type RpcResult } from './cross_rpc.ts';
 import { assert_iso8601_seconds, assert_iso8601_seconds_nullable } from './wire_shapes.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
-import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
+import type { RpcPathCapabilityGatedCrossSuiteOptions, SetupTest } from './setup.ts';
+import { ERROR_CURSOR_INVALID } from '../../http/error_schemas.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
 /**
@@ -131,10 +148,17 @@ const assert_cell_not_found = (r: RpcResult, label: string): void => {
 	assert.strictEqual(error_reason(r), 'cell_not_found', detail);
 };
 
-export const describe_cell_crud_cross_tests = (
-	options: RpcPathCapabilityGatedCrossSuiteOptions
-): void => {
-	const { setup_test, capabilities } = options;
+/** Options for `describe_cell_crud_cross_tests`. */
+export interface CellCrudCrossSuiteOptions extends RpcPathCapabilityGatedCrossSuiteOptions {
+	/**
+	 * A fixture whose keeper account holds a second actor, for the
+	 * account-grain `cell_list` refusals; the case is skipped without it.
+	 */
+	readonly setup_test_multi_actor?: SetupTest;
+}
+
+export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOptions): void => {
+	const { setup_test, setup_test_multi_actor, capabilities } = options;
 	const rpc_path = options.rpc_path ?? SPINE_RPC_PATH;
 
 	describe('cell CRUD parity', () => {
@@ -206,7 +230,7 @@ export const describe_cell_crud_cross_tests = (
 					CellListOutput
 				);
 				assert.ok(
-					listed.cells.some((c) => c.id === cell_id),
+					listed.items.some((c) => c.id === cell_id),
 					'owner cell_list omitted the cell'
 				);
 
@@ -326,7 +350,7 @@ export const describe_cell_crud_cross_tests = (
 					await cross_rpc_call(anon, rpc_path, 'cell_list', {}, {}),
 					CellListOutput
 				);
-				const anon_ids = anon_list.cells.map((c) => c.id);
+				const anon_ids = anon_list.items.map((c) => c.id);
 				assert.ok(anon_ids.includes(pub.id), 'anon list missing public cell');
 				assert.ok(!anon_ids.includes(priv.id), 'anon list leaked private cell');
 			}
@@ -351,7 +375,7 @@ export const describe_cell_crud_cross_tests = (
 					CellListOutput
 				);
 				assert.ok(
-					all.cells.some((c) => c.id === cell.id),
+					all.items.some((c) => c.id === cell.id),
 					'the owner must see the cell unfiltered'
 				);
 
@@ -360,7 +384,7 @@ export const describe_cell_crud_cross_tests = (
 					await cross_rpc_call(t, rpc_path, 'cell_list', { ids: [] }, headers),
 					CellListOutput
 				);
-				assert.deepStrictEqual(none.cells, [], '`ids: []` must match nothing');
+				assert.deepStrictEqual(none.items, [], '`ids: []` must match nothing');
 			}
 		);
 
@@ -516,7 +540,7 @@ export const describe_cell_crud_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_crud']),
-			'cell_list pages: limit + offset honored; hidden rows never crowd visible ones out of a page',
+			'cell_list pages by cursor; hidden rows never crowd visible ones out of a page',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_page_owner' });
@@ -556,11 +580,29 @@ export const describe_cell_crud_cross_tests = (
 					transport: FetchTransport,
 					headers: Record<string, string>,
 					params: Record<string, unknown>
-				): Promise<Array<string>> =>
-					expect_output(
+				): Promise<{ ids: Array<string>; next_cursor: string | null }> => {
+					const out = expect_output(
 						await cross_rpc_call(transport, rpc_path, 'cell_list', { kind, ...params }, headers),
 						CellListOutput
-					).cells.map((c) => c.id);
+					);
+					return { ids: out.items.map((c) => c.id), next_cursor: out.next_cursor };
+				};
+				/** Every page from the first, following `next_cursor` to the end. */
+				const all_pages = async (
+					transport: FetchTransport,
+					headers: Record<string, string>,
+					params: Record<string, unknown>
+				): Promise<Array<Array<string>>> => {
+					const pages: Array<Array<string>> = [];
+					let cursor: string | null = null;
+					do {
+						const next = await page(transport, headers, { ...params, cursor });
+						pages.push(next.ids);
+						cursor = next.next_cursor;
+						assert.ok(pages.length <= 20, 'paging never ends');
+					} while (cursor !== null);
+					return pages;
+				};
 				// newest first (the default order), so the visible rows, newest first
 				const visible_desc = [...visible].reverse();
 
@@ -568,42 +610,464 @@ export const describe_cell_crud_cross_tests = (
 					['a non-owner viewer', t, viewer.create_session_headers()],
 					['anon', fixture.fresh_transport({ origin: null }), {}]
 				] as const) {
-					const first = await page(transport, headers, { limit });
+					const pages = await all_pages(transport, headers, { limit });
 					assert.deepStrictEqual(
-						first,
-						visible_desc.slice(0, limit),
-						`${label}: the first page is the newest visible rows, full to limit`
+						pages,
+						[visible_desc.slice(0, limit), visible_desc.slice(limit)],
+						`${label}: the newest visible rows full to limit, then the rest, then no cursor`
 					);
-					const second = await page(transport, headers, { limit, offset: limit });
-					assert.deepStrictEqual(
-						second,
-						visible_desc.slice(limit),
-						`${label}: the next page is the rest of the visible rows`
-					);
-					const past = await page(transport, headers, { limit, offset: visible.length });
-					assert.deepStrictEqual(past, [], `${label}: a page past the visible rows is empty`);
-					for (const id of [...first, ...second]) {
+					for (const id of pages.flat()) {
 						assert.ok(!hidden.includes(id), `${label}: a page leaked a hidden row`);
 					}
 				}
 
-				// an admin sees every row, paged the same way
+				// an admin sees every row, paged the same way, in each order
 				const admin_h = fixture.create_session_headers();
-				const all_desc = [...visible, ...hidden].reverse();
-				const admin_pages: Array<string> = [];
-				for (let offset = 0; offset < all_desc.length; offset += 4) {
-					const rows = await page(t, admin_h, { limit: 4, offset });
-					assert.ok(rows.length <= 4, `admin page at offset ${offset} exceeds limit`);
-					admin_pages.push(...rows);
+				const all_asc = [...visible, ...hidden];
+				const all_desc = [...all_asc].reverse();
+				for (const [order, expected] of [
+					[{}, all_desc],
+					[{ order_direction: 'asc' }, all_asc],
+					[{ order_by: 'updated_at' }, all_desc],
+					[{ order_by: 'updated_at', order_direction: 'asc' }, all_asc]
+				] as const) {
+					const pages = await all_pages(t, admin_h, { limit: 4, ...order });
+					assert.ok(
+						pages.every((p) => p.length <= 4),
+						`admin pages exceed limit under ${JSON.stringify(order)}`
+					);
+					assert.deepStrictEqual(
+						pages.flat(),
+						expected,
+						`admin pages tile the whole list in order under ${JSON.stringify(order)}`
+					);
 				}
-				assert.deepStrictEqual(admin_pages, all_desc, 'admin pages tile the whole list in order');
 				// the owner sees its own private rows beside every public one
 				const owner_rows = await page(t, owner_h, { limit: 50 });
 				assert.deepStrictEqual(
-					owner_rows,
+					owner_rows.ids,
 					all_desc.filter((id) => visible.includes(id) || hidden.indexOf(id) % 2 === 0),
 					'the owner reads public rows plus its own private ones'
 				);
+				assert.strictEqual(owner_rows.next_cursor, null, 'a short last page has no cursor');
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'cell_list: a row added between two fetches shifts no page; an edit moves a row to the front of updated_at',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_page_added' });
+				const h = owner.create_session_headers();
+				const t = fixture.fresh_transport();
+				const kind = 'page_added_probe';
+				const create = async (): Promise<string> =>
+					expect_output(
+						await cross_rpc_call(t, rpc_path, 'cell_create', { kind, data: {} }, h),
+						CellCreateOutput
+					).cell.id;
+				const list = async (params: Record<string, unknown>) =>
+					expect_output(
+						await cross_rpc_call(t, rpc_path, 'cell_list', { kind, ...params }, h),
+						CellListOutput
+					);
+				const ids: Array<string> = [];
+				for (let i = 0; i < 4; i++) ids.push(await create());
+				const desc = [...ids].reverse();
+
+				const first = await list({ limit: 2 });
+				assert.deepStrictEqual(
+					first.items.map((c) => c.id),
+					desc.slice(0, 2)
+				);
+				assert.ok(first.next_cursor, 'a full first page has a cursor');
+				// a newer row lands before the next fetch: newest first, it sorts
+				// ahead of the cursor, so the next page is unmoved
+				const added = await create();
+				const second = await list({ limit: 2, cursor: first.next_cursor });
+				assert.deepStrictEqual(
+					second.items.map((c) => c.id),
+					desc.slice(2),
+					'the next page neither repeats nor skips a row'
+				);
+				assert.ok(
+					!second.items.some((c) => c.id === added),
+					'the added row is not on a page after the cursor'
+				);
+
+				// `updated_at` orders by the last edit, the creation until one: an
+				// edit moves the oldest cell to the front
+				const updated = await cross_rpc_call(
+					t,
+					rpc_path,
+					'cell_update',
+					{ cell_id: ids[0], data: { label: 'edited' } },
+					h
+				);
+				assert.ok(updated.ok, JSON.stringify(updated.error));
+				const by_edit = await list({ order_by: 'updated_at', limit: 50 });
+				assert.deepStrictEqual(
+					by_edit.items.map((c) => c.id),
+					[ids[0], added, ...desc.slice(0, 3)],
+					'the edited cell first, then the never-edited ones by creation'
+				);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'cell_list refuses a cursor of another order or another verb as cursor_invalid',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_page_cursor' });
+				const h = owner.create_session_headers();
+				const t = fixture.fresh_transport();
+				const kind = 'page_cursor_probe';
+				for (let i = 0; i < 3; i++) {
+					assert.ok(
+						(await cross_rpc_call(t, rpc_path, 'cell_create', { kind, data: {} }, h)).ok,
+						'seed cell'
+					);
+				}
+				const first = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_list', { kind, limit: 1 }, h),
+					CellListOutput
+				);
+				const cursor = first.next_cursor;
+				assert.ok(cursor?.startsWith('v1.cell_cd.'), `a created_at desc cursor: ${cursor}`);
+				// the same cursor under the order that minted it pages on
+				const next = await cross_rpc_call(t, rpc_path, 'cell_list', { kind, limit: 1, cursor }, h);
+				assert.ok(next.ok, JSON.stringify(next.error));
+				// under any other order it names no position
+				for (const order of [
+					{ order_direction: 'asc' },
+					{ order_by: 'updated_at' },
+					{ order_by: 'updated_at', order_direction: 'asc' }
+				]) {
+					const refused = await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_list',
+						{ kind, limit: 1, cursor, ...order },
+						h
+					);
+					assert.strictEqual(refused.status, 400, JSON.stringify(order));
+					assert.strictEqual(error_reason(refused), ERROR_CURSOR_INVALID, JSON.stringify(order));
+				}
+				// another list's cursor is no `cell_list` cursor (`invite_list`'s,
+				// `admin_session_list`'s), nor is an untagged one, nor one whose tag
+				// names an order with no list
+				const [, micros, id] = cursor!.split('.').slice(1);
+				for (const foreign of [
+					`v1.invite_cd.${micros}.${id}`,
+					`v1.session_cd.${micros}.${'ab'.repeat(32)}`,
+					`v1.${micros}.${id}`,
+					`v1.cd.${micros}.${id}`
+				]) {
+					const refused = await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_list',
+						{ kind, cursor: foreign },
+						h
+					);
+					assert.strictEqual(refused.status, 400, foreign);
+					assert.strictEqual(error_reason(refused), ERROR_CURSOR_INVALID, foreign);
+				}
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'cell_list ids: a batch at its cap answers whole with no cursor; a page field beside it is refused',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_ids_cap' });
+				const h = owner.create_session_headers();
+				const t = fixture.fresh_transport();
+				// a batch past the default page: every id named comes back
+				const named: Array<string> = [];
+				for (let i = 0; i < CELL_LIST_LIMIT_DEFAULT + 2; i++) {
+					named.push(
+						expect_output(
+							await cross_rpc_call(t, rpc_path, 'cell_create', { kind: 'ids_cap', data: {} }, h),
+							CellCreateOutput
+						).cell.id
+					);
+				}
+				// the cap, filled out with ids naming no cell
+				const ids = [...named];
+				while (ids.length < CELL_LIST_LIMIT_MAX) ids.push(crypto.randomUUID());
+				const batch = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_list', { ids }, h),
+					CellListOutput
+				);
+				assert.deepStrictEqual(
+					new Set(batch.items.map((c) => c.id)),
+					new Set(named),
+					'every live, viewable id named'
+				);
+				assert.strictEqual(batch.next_cursor, null, 'a batch is never paged');
+				// one past the cap is the schema's refusal
+				const over = await cross_rpc_call(
+					t,
+					rpc_path,
+					'cell_list',
+					{ ids: [...ids, crypto.randomUUID()] },
+					h
+				);
+				assert_schema_refusal(over, 'ids past the cap');
+				// a filter combines with a batch
+				const filtered = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_list', { ids, kind: 'other_kind' }, h),
+					CellListOutput
+				);
+				assert.deepStrictEqual(filtered.items, []);
+				// a page field beside a batch is refused, a cursor minted by a page
+				// included (a minted one, so a transcript reads its time as an offset)
+				const { next_cursor } = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_list', { kind: 'ids_cap', limit: 1 }, h),
+					CellListOutput
+				);
+				assert.ok(next_cursor, 'a page of one of many names the next');
+				for (const extra of [
+					{ limit: 5 },
+					{ cursor: next_cursor },
+					{ order_by: 'created_at' },
+					{ order_direction: 'desc' }
+				]) {
+					const refused = await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_list',
+						{ ids: named.slice(0, 2), ...extra },
+						h
+					);
+					assert.strictEqual(refused.status, 400, JSON.stringify(extra));
+					assert.strictEqual(
+						error_reason(refused),
+						ERROR_CELL_LIST_IDS_UNPAGED,
+						JSON.stringify(extra)
+					);
+				}
+				// a null cursor is the first page, so it stands beside a batch
+				const null_cursor = await cross_rpc_call(
+					t,
+					rpc_path,
+					'cell_list',
+					{ ids: named.slice(0, 2), cursor: null },
+					h
+				);
+				assert.ok(null_cursor.ok, JSON.stringify(null_cursor.error));
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'cell_list parent_id lists the children of one cell the caller may view',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_parent_owner' });
+				const stranger = await fixture.create_account({ username: 'cell_parent_stranger' });
+				const h = owner.create_session_headers();
+				const t = fixture.fresh_transport();
+				const make = async (params: Record<string, unknown>): Promise<string> =>
+					expect_output(
+						await cross_rpc_call(t, rpc_path, 'cell_create', { data: {}, ...params }, h),
+						CellCreateOutput
+					).cell.id;
+				const parent = await make({ visibility: 'public' });
+				const other_parent = await make({});
+				const public_child = await make({ parent_id: parent, visibility: 'public' });
+				const private_child = await make({ parent_id: parent });
+				await make({ parent_id: other_parent });
+				const children = async (headers: Record<string, string>): Promise<Set<string>> =>
+					new Set(
+						expect_output(
+							await cross_rpc_call(t, rpc_path, 'cell_list', { parent_id: parent }, headers),
+							CellListOutput
+						).items.map((c) => c.id)
+					);
+				assert.deepStrictEqual(await children(h), new Set([public_child, private_child]));
+				assert.deepStrictEqual(
+					await children(stranger.create_session_headers()),
+					new Set([public_child]),
+					'a child the caller may not view is left out'
+				);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'a cell answers updated_by only to an editor and grant_count only to a manager',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_level_owner' });
+				const stranger = await fixture.create_account({ username: 'cell_level_stranger' });
+				const t = fixture.fresh_transport();
+				const owner_h = owner.create_session_headers();
+				const created = expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_create',
+						{ kind: 'level_probe', data: {}, visibility: 'public' },
+						owner_h
+					),
+					CellCreateOutput
+				).cell;
+				assert.strictEqual(created.grant_count, 0, 'the creator manages its cell');
+				const updated = expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_update',
+						{ cell_id: created.id, data: { label: 'edited' } },
+						owner_h
+					),
+					CellUpdateOutput
+				).cell;
+				assert.strictEqual(updated.updated_by, owner.actor.id);
+				assert.strictEqual(updated.grant_count, 0);
+				const as_seen = async (
+					headers: Record<string, string>,
+					transport = t
+				): Promise<Array<{ updated_by: string | null; grant_count: number | null }>> => {
+					const got = expect_output(
+						await cross_rpc_call(transport, rpc_path, 'cell_get', { id: created.id }, headers),
+						CellGetOutput
+					).cell;
+					const listed = expect_output(
+						await cross_rpc_call(transport, rpc_path, 'cell_list', { ids: [created.id] }, headers),
+						CellListOutput
+					).items;
+					assert.strictEqual(listed.length, 1);
+					return [got, listed[0]!].map(({ updated_by, grant_count }) => ({
+						updated_by,
+						grant_count
+					}));
+				};
+				const manager = { updated_by: owner.actor.id, grant_count: 0 };
+				const viewer = { updated_by: null, grant_count: null };
+				assert.deepStrictEqual(await as_seen(owner_h), [manager, manager], 'the owner');
+				assert.deepStrictEqual(
+					await as_seen(fixture.create_session_headers()),
+					[manager, manager],
+					'a global admin'
+				);
+				assert.deepStrictEqual(
+					await as_seen(stranger.create_session_headers()),
+					[viewer, viewer],
+					'a viewer of a public cell'
+				);
+				assert.deepStrictEqual(
+					await as_seen({}, fixture.fresh_transport({ origin: null })),
+					[viewer, viewer],
+					'anonymous'
+				);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud', 'cell_relations']),
+			'an editor of a cell is answered updated_by, and grant_count only by its manager',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_level_grantor' });
+				const editor = await fixture.create_account({ username: 'cell_level_editor' });
+				const t = fixture.fresh_transport();
+				const owner_h = owner.create_session_headers();
+				const editor_h = editor.create_session_headers();
+				const created = expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_create',
+						{ kind: 'level_probe', data: {} },
+						owner_h
+					),
+					CellCreateOutput
+				).cell;
+				expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_grant_create',
+						{
+							cell_id: created.id,
+							level: 'editor',
+							principal: { kind: 'actor', actor_id: editor.actor.id }
+						},
+						owner_h
+					),
+					CellGrantCreateOutput
+				);
+				const updated = expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_update',
+						{ cell_id: created.id, data: { label: 'by the editor' } },
+						editor_h
+					),
+					CellUpdateOutput
+				).cell;
+				assert.strictEqual(updated.updated_by, editor.actor.id);
+				assert.strictEqual(updated.grant_count, null, 'an editor is not told the grants');
+				const as_seen = async (headers: Record<string, string>) => {
+					const got = expect_output(
+						await cross_rpc_call(t, rpc_path, 'cell_get', { id: created.id }, headers),
+						CellGetOutput
+					).cell;
+					const listed = expect_output(
+						await cross_rpc_call(t, rpc_path, 'cell_list', { ids: [created.id] }, headers),
+						CellListOutput
+					).items;
+					assert.strictEqual(listed.length, 1);
+					return [got, listed[0]!].map(({ updated_by, grant_count }) => ({
+						updated_by,
+						grant_count
+					}));
+				};
+				const as_editor = { updated_by: editor.actor.id, grant_count: null };
+				const as_manager = { updated_by: editor.actor.id, grant_count: 1 };
+				assert.deepStrictEqual(await as_seen(editor_h), [as_editor, as_editor], 'the editor');
+				assert.deepStrictEqual(await as_seen(owner_h), [as_manager, as_manager], 'the owner');
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud'], setup_test_multi_actor !== undefined),
+			'an account-grain caller is refused created_by and shared_with on cell_list',
+			async () => {
+				const fixture = await setup_test_multi_actor!();
+				assert.ok(fixture.extra_actors.length >= 1, 'multi-actor setup seeded no second actor');
+				const t = fixture.fresh_transport();
+				const h = fixture.create_session_headers();
+				// no `acting`: the account has two actors, so the caller acts as none
+				for (const [params, reason] of [
+					[{ created_by: fixture.actor.id }, ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH],
+					[{ shared_with: 'me' }, ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH]
+				] as const) {
+					const refused = await cross_rpc_call(t, rpc_path, 'cell_list', params, h);
+					assert.strictEqual(refused.status, 400, JSON.stringify(params));
+					assert.strictEqual(error_reason(refused), reason, JSON.stringify(params));
+				}
+				// naming an actor, the same filters are served
+				for (const params of [{ created_by: fixture.actor.id }, { shared_with: 'me' }]) {
+					const served = await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_list',
+						{ ...params, acting: fixture.actor.id },
+						h
+					);
+					assert.ok(served.ok, `${JSON.stringify(params)}: ${JSON.stringify(served.error)}`);
+				}
+				// and an unfiltered list still serves the account-grain caller as anonymous
+				const unfiltered = await cross_rpc_call(t, rpc_path, 'cell_list', {}, h);
+				assert.ok(unfiltered.ok, JSON.stringify(unfiltered.error));
 			}
 		);
 
@@ -733,7 +1197,7 @@ export const describe_cell_crud_cross_tests = (
 					CellListOutput
 				);
 				assert.ok(
-					!listed.cells.some((c) => c.id === note.id),
+					!listed.items.some((c) => c.id === note.id),
 					'empty-kind filter matched a non-empty-kind cell'
 				);
 			}
@@ -762,7 +1226,7 @@ export const describe_cell_crud_cross_tests = (
 						CellListOutput
 					);
 					assert.ok(
-						listed.cells.some((c) => c.id === created.id),
+						listed.items.some((c) => c.id === created.id),
 						'a kind filter at the cap must match the cell that carries it'
 					);
 				}
@@ -791,7 +1255,7 @@ export const describe_cell_crud_cross_tests = (
 				t: FetchTransport,
 				keeper_headers: Record<string, string>
 			): Promise<number> => {
-				const { cells } = expect_output(
+				const { items: cells } = expect_output(
 					await cross_rpc_call(
 						t,
 						rpc_path,

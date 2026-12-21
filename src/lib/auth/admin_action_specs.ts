@@ -40,7 +40,7 @@ import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 import { ROLE_ADMIN, ROLE_KEEPER, RoleName } from './role_schema.ts';
 import { CREDENTIAL_TYPE_DAEMON_TOKEN } from './credential_type_schema.ts';
 import { NAME_LENGTH_MAX } from './name_schema.ts';
-import { AdminAccountEntryJson } from './account_schema.ts';
+import { ADMIN_SESSION_LIST_CURSOR_GRAMMAR, AdminAccountEntryJson } from './account_schema.ts';
 import {
 	AdminSessionJson,
 	AUDIT_LOG_LIST_LIMIT_DEFAULT,
@@ -49,8 +49,12 @@ import {
 	AuditOutcome,
 	RoleGrantHistoryEventJson
 } from './audit_log_schema.ts';
-import { InviteJson, InviteWithUsernamesJson } from './invite_schema.ts';
-import { list_page_output, ListPageCursor, ListPageHashCursor } from '../db/list_page.ts';
+import {
+	INVITE_LIST_CURSOR_GRAMMAR,
+	InviteJson,
+	InviteWithUsernamesJson
+} from './invite_schema.ts';
+import { list_page_cursor_schema, list_page_output } from '../db/list_page.ts';
 import { AppSettingsWithUsernameJson } from './app_settings_schema.ts';
 import {
 	ERROR_CURSOR_INVALID,
@@ -102,11 +106,19 @@ const SafeCount = optional(
 	nullable(pipe(number, integer, min_value(0), max_value(Number.MAX_SAFE_INTEGER)))
 );
 
+/** An `invite_list` cursor on the wire, refused at params validation when malformed. */
+export const InviteListCursorSchema = list_page_cursor_schema(INVITE_LIST_CURSOR_GRAMMAR);
+
+/** An `admin_session_list` cursor on the wire, refused at params validation when malformed. */
+export const AdminSessionListCursorSchema = list_page_cursor_schema(
+	ADMIN_SESSION_LIST_CURSOR_GRAMMAR
+);
+
 /**
- * `invite_list`'s keyset `cursor` (`db/list_page.ts`), absent or `null` for
- * the first page, with the reason every refusal of it carries.
+ * `invite_list`'s keyset `cursor`, absent or `null` for the first page, with
+ * the reason every refusal of it carries.
  */
-const InviteListCursor = meta(optional(nullable(ListPageCursor)), {
+const InviteListCursor = meta(optional(nullable(InviteListCursorSchema)), {
 	description: "The previous page's `next_cursor`; absent or null for the first page.",
 	invalid_reason: ERROR_CURSOR_INVALID
 });
@@ -118,7 +130,7 @@ const InviteListCursor = meta(optional(nullable(ListPageCursor)), {
  * by the method's role). A UUID cursor is no id field to the census (a
  * `regex`, not a `uuid`), so the invite list's declares nothing.
  */
-const AdminSessionListCursor = meta(optional(nullable(ListPageHashCursor)), {
+const AdminSessionListCursor = meta(optional(nullable(AdminSessionListCursorSchema)), {
 	description: "The previous page's `next_cursor`; absent or null for the first page.",
 	invalid_reason: ERROR_CURSOR_INVALID,
 	id_access: { kind: 'admin', gate: 'role' }
@@ -184,7 +196,10 @@ export type AdminSessionListInput = Infer<typeof AdminSessionListInput>;
  * page of the live sessions, newest first. Cross-account listing; fan-out
  * already scoped by role auth.
  */
-export const AdminSessionListOutput = list_page_output(AdminSessionJson, ListPageHashCursor);
+export const AdminSessionListOutput = list_page_output(
+	AdminSessionJson,
+	AdminSessionListCursorSchema
+);
 export type AdminSessionListOutput = Infer<typeof AdminSessionListOutput>;
 
 /** Input for `admin_session_revoke_all`, a `@fuzdev/fuz_schema` schema. */
@@ -332,7 +347,7 @@ export type InviteListInput = Infer<typeof InviteListInput>;
  * Output for `invite_list`, a `@fuzdev/fuz_schema` schema: a keyset page of
  * the enriched rows, creator/claimer usernames included, newest first.
  */
-export const InviteListOutput = list_page_output(InviteWithUsernamesJson, ListPageCursor);
+export const InviteListOutput = list_page_output(InviteWithUsernamesJson, InviteListCursorSchema);
 export type InviteListOutput = Infer<typeof InviteListOutput>;
 
 /** Input for `invite_delete`, a `@fuzdev/fuz_schema` schema. */

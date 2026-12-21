@@ -316,11 +316,15 @@ const generate_valid_string = (field_schema: AnySchema): string => {
 		if (slug !== null && accepts(field_schema, slug)) return slug;
 	}
 
-	// A keyset list cursor (`db/list_page.ts`): `v1.<micros>.<id>`, over a
-	// UUID-keyed list or a digest-keyed one.
-	for (const id of ['00000000-0000-0000-0000-000000000000', '0'.repeat(64)]) {
-		const cursor = `v1.0.${id}`;
-		if (accepts(field_schema, cursor)) return cursor;
+	// A keyset list cursor (`db/list_page.ts`): `v1.<tag>.<micros>.<id>`, the
+	// tag the first the pattern names, over a UUID-keyed list or a
+	// digest-keyed one.
+	const tag = pattern === null ? undefined : /^\^v1\\\.\(([a-z_]+)/.exec(pattern)?.[1];
+	if (tag !== undefined) {
+		for (const id of ['00000000-0000-0000-0000-000000000000', '0'.repeat(64)]) {
+			const cursor = `v1.${tag}.0.${id}`;
+			if (accepts(field_schema, cursor)) return cursor;
+		}
 	}
 
 	// Email-shaped refinement (the `Email` primitive: loose `local@domain.tld`).

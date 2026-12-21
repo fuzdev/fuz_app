@@ -270,8 +270,9 @@ export const ERROR_OFFSET_INVALID = 'offset_invalid' as const;
 export const ERROR_SINCE_SEQ_INVALID = 'since_seq_invalid' as const;
 
 /**
- * `cursor` on a keyset-paged read refused — not a `v1` cursor over the list's
- * id kind (`db/list_page.ts`), or not a string.
+ * `cursor` on a keyset-paged read refused — not one of the list's cursors
+ * (`db/list_page.ts`: its tag, micros in range, its id kind), one naming
+ * another of its orders than the request's, or not a string.
  */
 export const ERROR_CURSOR_INVALID = 'cursor_invalid' as const;
 

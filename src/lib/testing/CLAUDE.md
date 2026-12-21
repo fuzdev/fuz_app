@@ -529,7 +529,8 @@ field a loose output schema passes on one spine, shows up as a difference.
   `check_list_paging_census(methods, {table})`, the throwing
   `assert_list_paging_census`, and the inherited `SPINE_LIST_PAGING`. Every
   mounted `*_list` method names its paging shape (`ListPagingShape`), with a
-  reason for any shape but `cursor`; the rules are the module's TSDoc.
+  reason for any shape but `cursor` and its cursor tags for `cursor`, no tag
+  shared by two lists; the rules are the module's TSDoc.
   `describe_spine_cross_suites` doesn't run it: a backend calls it over its
   mounted method names. The Rust spine keeps an identical table
   (`fuz_testing::list_paging_census`).
@@ -1768,7 +1769,7 @@ without.
 | `body_size` | the 1 MiB body cap: cap+1 → 413 `payload_too_large`, exactly the cap not size-rejected, an over-cap chunked body → 413, no upload racing the close | — |
 | `body_size_smuggling` | raw socket: an oversized `POST` + a pipelined `GET` → at most one response; `Content-Length` beside `Transfer-Encoding` → close (Bun 1.5.0 is the tested floor) | — |
 | `capability_mounts` | each mount flag a request observes (`ws`, `sse`, `cell_crud`, `cell_relations`, `fact_serving`, `fact_serving_admin_hash`, `ready`, `account_status`, `ws_account_actions`, `ws_role_gated`) probed once and held to its declaration both ways — `true` answers as mounted, `false` as unmounted; each flag's probe again as an unmounted control (its surface moved under `CAPABILITY_MOUNTS_ABSENT`) read as unmounted on every backend; every other flag a skipped test naming why (`UNPROBED_CAPABILITIES`); can't be excluded or overridden; probes the paths the gated suites send to; cross-process only | every probed flag (the declaration) |
-| `cell_crud` | the CRUD lifecycle + authz matrix, each response parsed against its output schema, `cell_list` paging past hidden rows, mistyped `data` | `cell_crud` (clone cases also `cell_relations`) |
+| `cell_crud` | the CRUD lifecycle + authz matrix, each response parsed against its output schema, `cell_list` cursor paging past hidden rows in each order, a row added between fetches, a cursor of another order or verb refused, an `ids` batch at its cap, `parent_id`, `updated_by` / `grant_count` by level, the account-grain filter refusals (`setup_test_multi_actor`), mistyped `data` | `cell_crud` (clone cases also `cell_relations`) |
 | `cell_gated_create` | the parent-aware `CellCreateAuthorize` on creates: admin-only `space` root, the gated edges under a `space` or a `post`, 404 on a hidden parent vs 403 on a visible one, a deep contribution's governing root, a soft-deleted root refusing contributions | `cell_gated_create` |
 | `cell_grant_role` | role-shaped `cell_grant`: holder admitted, non-holder excluded, unregistered role refused, the `cell_list shared_with:'me'` role arm | `cell_relations` |
 | `cell_grant_steward` | a scoped `participant` grant's holder revokes a role grant bound to its scope, audited `steward: true`; any other holder gets the 404 mask | `cell_relations` + `cell_gated_create` |

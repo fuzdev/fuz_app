@@ -23,6 +23,10 @@
  *   `ScopeKindName` grammar; and an account's or an invite's `email` gains
  *   `maxLength`, as the input's did, its byte `check` an `info` diagnostic in
  *   place of the transform's
+ * - the keyset lists' cursors (`KEYSET_CURSOR_GRAMMARS`), `cursor` in and
+ *   `next_cursor` out, name the list (`v1.<tag>.<micros>.<id>`): each takes
+ *   its grammar's `pattern`, the micros' range spelled out, and its
+ *   `maxLength`, where the captured one was the untagged `v1.<micros>.<id>`
  *
  * @module
  */
@@ -44,6 +48,13 @@ import {
 import { NAME_LENGTH_MAX, NAME_REGEX } from '#lib/auth/name_schema.ts';
 
 import { with_timestamp_format } from '../surface_test_helpers.ts';
+import {
+	list_page_cursor_length_max,
+	list_page_cursor_regex,
+	type ListPageCursorGrammar
+} from '#lib/db/list_page.ts';
+import { INVITE_LIST_CURSOR_GRAMMAR } from '#lib/auth/invite_schema.ts';
+import { ADMIN_SESSION_LIST_CURSOR_GRAMMAR } from '#lib/auth/account_schema.ts';
 
 const FIXTURE_PATH = new URL('../fixtures/surface/admin.json', import.meta.url);
 
@@ -170,11 +181,58 @@ const with_moved_output = (entry: Record<string, unknown>): Record<string, unkno
 		? { ...entry, output_schema: with_timestamp_format(with_row_nodes(entry.output_schema)) }
 		: entry;
 
+/** The keyset lists, each its cursor grammar. */
+const KEYSET_CURSOR_GRAMMARS: Record<string, ListPageCursorGrammar> = {
+	admin_session_list: ADMIN_SESSION_LIST_CURSOR_GRAMMAR,
+	invite_list: INVITE_LIST_CURSOR_GRAMMAR
+};
+
+/** The untagged cursor patterns of the capture, a UUID's and a digest's. */
+const HEAD_CURSOR_PATTERNS = [
+	'^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$',
+	'^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{64})$'
+];
+
+// declared: a keyset list's cursor nodes take its grammar
+const with_cursor_grammar = (entry: Record<string, unknown>): Record<string, unknown> => {
+	const grammar = KEYSET_CURSOR_GRAMMARS[entry.name as string];
+	if (!grammar) return entry;
+	const retag = (node: any) => {
+		const [string_node, ...rest] = node.anyOf;
+		assert.include(HEAD_CURSOR_PATTERNS, string_node.pattern);
+		return {
+			...node,
+			anyOf: [
+				{
+					...string_node,
+					maxLength: list_page_cursor_length_max(grammar),
+					pattern: list_page_cursor_regex(grammar).source
+				},
+				...rest
+			]
+		};
+	};
+	const input = entry.input_schema as any;
+	const output = entry.output_schema as any;
+	return {
+		...entry,
+		input_schema: {
+			...input,
+			properties: { ...input.properties, cursor: retag(input.properties.cursor) }
+		},
+		output_schema: {
+			...output,
+			properties: { ...output.properties, next_cursor: retag(output.properties.next_cursor) }
+		}
+	};
+};
+
 const expected_entries = (head: Array<Record<string, unknown>>): unknown =>
 	(with_email_pattern(head) as Array<Record<string, unknown>>)
 		.map(with_email_max_length)
 		.map(with_integer_count)
-		.map(with_moved_output);
+		.map(with_moved_output)
+		.map(with_cursor_grammar);
 
 const check_diagnostic = (
 	source: string,

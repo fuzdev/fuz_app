@@ -70,10 +70,10 @@ describe('_testing_reset isolation', () => {
 			CellListOutput
 		);
 		assert.ok(
-			!listed.cells.some((c) => c.id === cell_id),
+			!listed.items.some((c) => c.id === cell_id),
 			"cell_list returned the previous test's cell"
 		);
-		assert.strictEqual(listed.cells.length, 0, 'cell_list should be empty after a reset');
+		assert.strictEqual(listed.items.length, 0, 'cell_list should be empty after a reset');
 	});
 });
 

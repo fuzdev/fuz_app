@@ -21,7 +21,12 @@ import {
 	type ListPagePosition,
 	type ListPageRow
 } from '../db/list_page.ts';
-import type { Invite, CreateInviteInput, InviteWithUsernamesJson } from './invite_schema.ts';
+import {
+	INVITE_LIST_CURSOR_GRAMMAR,
+	type Invite,
+	type CreateInviteInput,
+	type InviteWithUsernamesJson
+} from './invite_schema.ts';
 import { query_account_lock_live_parties } from './account_queries.ts';
 
 /**
@@ -242,7 +247,12 @@ export const query_invite_list_all_with_usernames = async (
 		 LIMIT $1`,
 		after ? [limit + 1, after.micros, after.id] : [limit + 1]
 	);
-	return to_list_page(rows, limit, ({ page_micros: _, ...invite }) => invite);
+	return to_list_page(
+		rows,
+		limit,
+		({ page_micros: _, ...invite }) => invite,
+		INVITE_LIST_CURSOR_GRAMMAR.tags[0]!
+	);
 };
 
 /**

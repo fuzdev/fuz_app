@@ -123,9 +123,13 @@ const VIEW_CTE =
  * two shapes open alike, so the builder's name is what tells them apart.
  */
 const list_head = (builder: string): string =>
-	`const ${builder} = (order_column: string, order_direction: string): string =>\n` +
+	`const ${builder} = (\n` +
+	'\torder_by: CellListOrderBy,\n' +
+	'\torder_direction: ListPageDirection,\n' +
+	'\thas_after: boolean\n' +
+	'): string =>\n' +
 	'\t`${CALLER_ROLE_GRANTS_CTE}\n' +
-	"\t SELECT ${cell_row_projection('c')} FROM cell c\n" +
+	'\t SELECT ${list_projection(order_by)} FROM cell c\n' +
 	'\t WHERE ($1::bool OR c.deleted_at IS NULL)';
 /** `list_head` with the tombstone clause dropped, its parameter still typed. */
 const list_head_live_dropped = (builder: string): string =>

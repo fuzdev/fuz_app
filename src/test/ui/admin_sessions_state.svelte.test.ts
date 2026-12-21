@@ -41,7 +41,7 @@ const make_rpc = (overrides: Partial<AdminAccountsRpc> = {}): AdminAccountsRpc =
 	...overrides
 });
 
-const CURSOR_A = `v1.2.${'a'.repeat(64)}`;
+const CURSOR_A = `v1.session_cd.2.${'a'.repeat(64)}`;
 
 describe('AdminSessionsState.fetch_more', () => {
 	test('appends the next page and follows its cursor to the last', async () => {

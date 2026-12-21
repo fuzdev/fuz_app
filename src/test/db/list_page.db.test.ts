@@ -14,11 +14,15 @@ import {
 	list_page_order_sql,
 	parse_list_page_cursor,
 	to_list_page,
+	type ListPageCursorGrammar,
 	type ListPageRow
 } from '#lib/db/list_page.ts';
 import type { Db } from '#lib/db/db.ts';
 import { create_test_account_with_actor } from '#lib/testing/db_entities.ts';
 import { describe_db } from '../db_fixture.ts';
+
+/** A test list's grammar, over accounts. */
+const ACCOUNT_PAGE: ListPageCursorGrammar = { tags: ['account_cd'], id_kind: 'uuid' };
 
 /** One page of accounts, newest first. */
 const account_page = async (
@@ -26,7 +30,8 @@ const account_page = async (
 	limit: number,
 	cursor: string | null
 ): Promise<{ items: Array<string>; next_cursor: string | null }> => {
-	const after = cursor === null ? null : parse_list_page_cursor(cursor, 'uuid');
+	const after =
+		cursor === null ? null : (parse_list_page_cursor(cursor, ACCOUNT_PAGE)?.position ?? null);
 	assert.ok(cursor === null || after, 'a minted cursor parses');
 	const rows = await db.query<ListPageRow>(
 		`SELECT a.id, ${list_page_micros_sql('a')} AS page_micros
@@ -36,7 +41,7 @@ const account_page = async (
 		 LIMIT $1`,
 		after ? [limit + 1, after.micros, after.id] : [limit + 1]
 	);
-	return to_list_page(rows, limit, (r) => r.id);
+	return to_list_page(rows, limit, (r) => r.id, ACCOUNT_PAGE.tags[0]!);
 };
 
 describe_db('list paging', (get_db) => {

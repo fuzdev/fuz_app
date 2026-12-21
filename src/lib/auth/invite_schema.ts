@@ -10,6 +10,7 @@
 import { nullable, object, string, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 
 import { Email, Timestamp, UsernameCanonical, Uuid, type Username } from '../primitive_schemas.ts';
+import type { ListPageCursorGrammar } from '../db/list_page.ts';
 
 /** Invite row from the database. */
 export interface Invite {
@@ -55,3 +56,13 @@ export interface CreateInviteInput {
 	/** The issuing actor, which must be active on a live account (`query_create_invite`). */
 	created_by: Uuid;
 }
+
+/**
+ * The `invite_list` cursor grammar (`db/list_page.ts`): `invite_cd`, newest
+ * first by `created_at`, over the invite's UUID. Twin of the Rust
+ * `INVITE_LIST_CURSOR_GRAMMAR`.
+ */
+export const INVITE_LIST_CURSOR_GRAMMAR: ListPageCursorGrammar = {
+	tags: ['invite_cd'],
+	id_kind: 'uuid'
+};

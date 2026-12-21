@@ -182,7 +182,7 @@ describe('cell inputs', () => {
 		cell_get: { id: ID },
 		cell_update: { cell_id: ID },
 		cell_delete: { cell_id: ID },
-		cell_list: { limit: 1, offset: 0 },
+		cell_list: { limit: 1, cursor: `v1.cell_cd.1.${ID}` },
 		cell_clone: { source_id: ID },
 		cell_grant_create: { cell_id: ID, level: 'viewer', principal: { kind: 'actor', actor_id: ID } },
 		cell_grant_revoke: { grant_id: ID },
@@ -230,10 +230,31 @@ describe('cell inputs', () => {
 		assert.strictEqual(cell_audit_list_action_spec.rate_limit, 'account');
 	});
 
-	test('CellListInput holds its paging bounds', () => {
-		assert.ok(is(CellListInput, { limit: 1, offset: 0 }));
+	test('CellListInput holds its paging bounds and the cursor grammar', () => {
+		assert.ok(is(CellListInput, { limit: 1 }));
+		assert.ok(is(CellListInput, { cursor: null }), 'a null cursor is the first page');
+		for (const tag of ['cell_cd', 'cell_ca', 'cell_ud', 'cell_ua']) {
+			assert.ok(is(CellListInput, { cursor: `v1.${tag}.0.${ID}` }), tag);
+		}
+		assert.ok(
+			is(CellListInput, { cursor: `v1.cell_ud.253402300799999999.${ID}` }),
+			'the longest cursor, at the top of the range'
+		);
 		assert.ok(!is(CellListInput, { limit: 0 }));
 		assert.ok(!is(CellListInput, { limit: 1.5 }));
-		assert.ok(!is(CellListInput, { offset: -1 }));
+		assert.ok(!is(CellListInput, { offset: 0 }), 'offset is gone');
+		for (const cursor of [
+			`v1.1.${ID}`,
+			`v1.cd.1.${ID}`,
+			`v1.invite_cd.1.${ID}`,
+			`v1.cell_xx.1.${ID}`,
+			`v1.cell_cd.01.${ID}`,
+			`v1.cell_cd.253402300800000000.${ID}`,
+			`v1.cell_cd.1.${ID.toUpperCase()}`,
+			`v1.cell_cd.1.${'ab'.repeat(32)}`,
+			1
+		]) {
+			assert.ok(!is(CellListInput, { cursor }), String(cursor));
+		}
 	});
 });

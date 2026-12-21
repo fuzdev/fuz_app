@@ -65,16 +65,24 @@ the code.
 - `pg_error.ts` — `pg_error_code` (SQLSTATE extractor for `pg`/PGlite/pglet errors), `is_pg_unique_violation` (Postgres `23505`).
 - `sql_identifier.ts` — `assert_valid_sql_identifier`.
 - `list_page.ts` — the keyset page shape every growing list converts to:
-  `{limit?, cursor?}` → `{items, next_cursor}` (`list_page_output`,
-  `ListPageCursor`), newest first with the id breaking ties, the
-  server-minted `v1.<micros>.<id>` cursor over the table's id kind
-  (`ListPageIdKind`: a UUID, or a session's 64-hex digest,
-  `ListPageHashCursor`), and the SQL pieces
-  (`list_page_micros_sql`, `list_page_order_sql`, `list_page_after_sql` —
-  the row-value comparison spelled out, which pglet lacks — and
-  `to_list_page`). Twin of `fuz_db::list_page`. The list-paging census
-  (`testing/cross_backend/list_paging_census.ts`) records which lists page
-  how.
+  `{limit?, cursor?}` → `{items, next_cursor}` (`list_page_output`),
+  newest first with the id breaking ties, the server-minted
+  `v1.<tag>.<micros>.<id>` cursor: the tag names the list and its order
+  (`<list>_<order>`, `invite_cd`, `cell_ua`), the micros are bounded by
+  `LIST_PAGE_MICROS_MAX` (through 9999), the id is the table's id kind
+  (`ListPageIdKind`: a UUID, or a session's 64-hex digest). Each list
+  declares a `ListPageCursorGrammar` (its tags and id kind), which
+  `list_page_cursor_schema` turns into its wire schema, so another list's
+  cursor is malformed there; a row outside the micros range mints no cursor
+  and fails the page. The SQL pieces (`list_page_micros_sql`,
+  `list_page_order_sql`, `list_page_after_sql` — the row-value comparison
+  spelled out, which pglet lacks — their `list_page_key_*` forms over any
+  sort key and direction, and `to_list_page`). A list ordered more than one
+  way (`cell_list`) refuses a cursor of another of its orders in its
+  handler. The cursor vectors both twins read are
+  `src/test/db/list_page_cursor_vectors.json`. Twin of `fuz_db::list_page`.
+  The list-paging census (`testing/cross_backend/list_paging_census.ts`)
+  records which lists page how, and holds each tag to one list.
 - `sql_columns.ts` — `columns_sql` / `qualify_columns` / `omit_columns`,
   the derivation helpers every `*_COLUMNS` projection const's variants
   (alias-qualified JOIN reads, the client-safe `minus token_hash` listing)
@@ -161,10 +169,13 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   grant revoke's `still_admitted`),
   `query_cell_visible_ids` (which of some ids the caller may view, the
   `cell_get` bundle's far-end filter),
-  the generic `query_cell_list` (filter + SQL-side view predicate
+  the generic `query_cell_list` (one keyset page, `list_page.ts`, of rows
+  with the caller's level, `access`: filter + SQL-side view predicate
   `can_view_cell_sql`, bound through one `viewer: CellViewer`; the `kind`
   filter narrows by the `cell.kind` column, the `ref` filter by `cell.refs`,
-  plus a `root_id` filter for the per-root feed), `query_cell_load_many` (bulk id load of
+  plus `root_id` for the per-root feed and `parent_id` for one cell's
+  children; ordered by `created_at` or `COALESCE(updated_at, created_at)`,
+  `cell_list_order_tag` naming the order in the cursor), `query_cell_load_many` (bulk id load of
   full rows, no visibility filter), `query_cell_load_many_within` (full rows the viewer sees,
   refused past a byte bound — the deep-clone walk; `query_cell_data_bytes` weighs a value not yet stored).
   `query_cell_update` moves `revision` in its

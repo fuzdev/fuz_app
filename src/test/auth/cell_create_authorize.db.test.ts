@@ -251,7 +251,7 @@ describe_db('cell create authorizer + kind invariants', (get_db) => {
 			// Rust agree — Rust never imposed the min-length the TS filter used to.
 			const res = await call(app, cell_list_action_spec, { kind: '' }, h);
 			assert.ok(res.ok, JSON.stringify(res));
-			assert.strictEqual(res.result.cells.length, 0, 'empty kind matches no cells');
+			assert.strictEqual(res.result.items.length, 0, 'empty kind matches no cells');
 		});
 	});
 

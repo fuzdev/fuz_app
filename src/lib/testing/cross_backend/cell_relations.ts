@@ -445,7 +445,7 @@ export const describe_cell_relations_cross_tests = (
 					CellListOutput
 				);
 				assert.deepStrictEqual(
-					listed.cells.map((c) => c.id),
+					listed.items.map((c) => c.id),
 					[shared],
 					'shared_with list is not exactly the grant-admitted cell'
 				);

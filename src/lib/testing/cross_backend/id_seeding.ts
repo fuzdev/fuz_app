@@ -1426,17 +1426,19 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 	cell_delete: cell((r) => ({ cell_id: r.root_id }), { cell_id: ROOT }),
 	// one filter per arm: `cell_list` ANDs its filters, so a foreign id beside
 	// the owner's others would answer empty whatever the mask did; a filter's
-	// level is a grant on the cell it finds (`root_id` finds the child, not the root)
+	// level is a grant on the cell it finds (`root_id` and `parent_id` find the
+	// child, not the root)
 	cell_list: {
 		world: cell_world,
 		params: (w) => [
 			{ ids: [w.rows.child_id] },
 			{ created_by: w.rows.actor_id },
 			{ root_id: w.rows.child_root_id },
+			{ parent_id: w.rows.root_id },
 			...(w.rows.fact_ref === undefined ? [] : [{ ref: w.rows.fact_ref }])
 		],
 		unseeded: { ref: CELL_LIST_REF_UNSEEDED },
-		levels: { 'ids[]': CHILD, created_by: ROOT, root_id: CHILD, ref: CHILD }
+		levels: { 'ids[]': CHILD, created_by: ROOT, root_id: CHILD, parent_id: CHILD, ref: CHILD }
 	},
 	cell_clone: cell((r) => ({ source_id: r.root_id }), { source_id: ROOT }),
 	cell_grant_create: cell(

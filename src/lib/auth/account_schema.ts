@@ -41,6 +41,7 @@ import {
 import { RoleName } from './role_schema.ts';
 import { ScopeKindName } from './scope_kind_schema.ts';
 import { ApiTokenId } from './api_token.ts';
+import type { ListPageCursorGrammar } from '../db/list_page.ts';
 
 import { is_iso8601_seconds_live } from '../timestamp.ts';
 
@@ -432,3 +433,13 @@ export const to_admin_account = (account: Account): AdminAccountJson => ({
 	updated_by: account.updated_by,
 	deleted_at: account.deleted_at
 });
+
+/**
+ * The `admin_session_list` cursor grammar: `session_cd`, newest first by
+ * `created_at`, over the session's digest. Twin of the Rust
+ * `ADMIN_SESSION_LIST_CURSOR_GRAMMAR`.
+ */
+export const ADMIN_SESSION_LIST_CURSOR_GRAMMAR: ListPageCursorGrammar = {
+	tags: ['session_cd'],
+	id_kind: 'hash'
+};
