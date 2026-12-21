@@ -10,6 +10,23 @@ testing-patterns.
 Tests live in `src/test/`, mirroring `src/lib/` structure
 (e.g., `src/lib/auth/keyring.ts` → `src/test/auth/keyring.test.ts`).
 
+## What each run covers
+
+A green run says its own legs passed. The sections below have each leg's
+detail.
+
+| Run | Legs |
+| --- | --- |
+| `gro check`, `gro test` | the `unit` and `db` projects, the `db` suites on pglet-wasm and PGlite; the `pg` leg and the Postgres-only suites only with `FUZ_TEST_POSTGRES_URL`, the `pglet-server` leg only with `PGLET_SERVER_BIN` |
+| CI on a push (`check.yml`) | `build`: `gro check` with a PostgreSQL service, so the `pg` leg and the Postgres-only suites; `cross-ts`: `npm run test:cross:ts` and `test:cross:ts-differential`, on Node and a pinned Bun |
+| CI's weekly `cross-canary` | the Bun leg and the Node-and-Bun differential on the latest Bun |
+| The fuz repo's scheduled `cross-contract` | `test:cross:rust-spine-stub` (where the twin table copies are compared), `test:cross:parity`, `test:cross:security`, `test:cross:timing`, against this repo's `main` |
+| By hand | `npm run test:cross` (every `cross_backend_*` project, the swap and both-live projects among them, and the `db` project on PostgreSQL with the variable), `test:faults`, `benchmark:cross-impl`, the `pglet-server` leg |
+
+Nothing on a push runs a Rust-backed project, so a change the Rust spine
+answers differently shows in the scheduled run or a local
+`npm run test:cross`. A release needs both.
+
 ## Test Layers
 
 ### Database Tests
@@ -176,7 +193,10 @@ that consumer projects use — see ../lib/testing/CLAUDE.md for per-suite
 detail (groups, config, DB requirements, `rpc_endpoints` hard-fails). Summary
 of what gets wired:
 
-- `describe_standard_attack_surface_tests` — no DB
+- the attack surface suite's parts, each called on its own (no DB):
+  `describe_adversarial_auth`, `describe_adversarial_input`,
+  `describe_adversarial_404`, `describe_rpc_attack_surface_tests`. No test
+  here calls the `describe_standard_attack_surface_tests` bundle
 - `describe_standard_integration_tests` + `describe_standard_admin_integration_tests` — DB-backed (admin suite requires `rpc_endpoints`)
 - `describe_rate_limiting_tests`, `describe_round_trip_validation`, `describe_data_exposure_tests`
 - `describe_standard_adversarial_headers` — header injection
