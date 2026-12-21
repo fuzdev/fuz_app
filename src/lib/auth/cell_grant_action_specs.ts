@@ -16,13 +16,17 @@
 
 import { meta } from '@fuzdev/fuz_schema/meta.ts';
 import {
-	array,
 	boolean,
+	integer,
 	literal,
+	max_value,
+	min_value,
 	nullable,
+	number,
 	object,
 	literals,
 	optional,
+	pipe,
 	tagged_union,
 	type Infer
 } from '@fuzdev/fuz_schema/schema.ts';
@@ -31,6 +35,12 @@ import { ActingActor, Timestamp, Uuid } from '../primitive_schemas.ts';
 import type {} from '../id_access.ts';
 import { RoleName } from './role_schema.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
+import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
+import {
+	list_page_cursor_schema,
+	list_page_output,
+	type ListPageCursorGrammar
+} from '../db/list_page.ts';
 
 // -- Error reasons ----------------------------------------------------------
 
@@ -152,15 +162,48 @@ export type CellGrantRevokeOutput = Infer<typeof CellGrantRevokeOutput>;
 
 // -- cell_grant_list --------------------------------------------------------
 
+/** Cap on a `cell_grant_list` page. */
+export const CELL_GRANT_LIST_LIMIT_MAX = 200;
+
+/** The page size a `cell_grant_list` that omits `limit` gets. */
+export const CELL_GRANT_LIST_LIMIT_DEFAULT = 50;
+
+/**
+ * The `cell_grant_list` cursor grammar (`db/list_page.ts`): a cell's grants
+ * oldest first, `v1.grant_ca.<micros>.<grant_id>`. Twin of the Rust
+ * `CELL_GRANT_LIST_CURSOR_GRAMMAR`.
+ */
+export const CELL_GRANT_LIST_CURSOR_GRAMMAR: ListPageCursorGrammar = {
+	tags: ['grant_ca'],
+	id_kind: 'uuid'
+};
+
+/** A `cell_grant_list` cursor on the wire, refused at params validation when malformed. */
+export const CellGrantListCursor = list_page_cursor_schema(CELL_GRANT_LIST_CURSOR_GRAMMAR);
+export type CellGrantListCursor = Infer<typeof CellGrantListCursor>;
+
+/**
+ * Input for `cell_grant_list`: a keyset page (`db/list_page.ts`) of a cell's
+ * grants, oldest first. A re-grant to the same principal updates its row in
+ * place and keeps its place.
+ */
 export const CellGrantListInput = object({
 	cell_id: meta(Uuid, { id_access: { kind: 'manage' }, description: 'Cell whose grants to list.' }),
-	acting: ActingActor
+	limit: meta(optional(pipe(number, integer, min_value(1), max_value(CELL_GRANT_LIST_LIMIT_MAX))), {
+		description: `The most grants a page holds: default ${CELL_GRANT_LIST_LIMIT_DEFAULT}, max ${CELL_GRANT_LIST_LIMIT_MAX}.`
+	}),
+	// `acting` ahead of `cursor`: the first issue names the reason, and the
+	// Rust twin decodes `acting` before it reads the cursor
+	acting: ActingActor,
+	cursor: meta(optional(nullable(CellGrantListCursor)), {
+		description: "The previous page's `next_cursor`; absent or null for the first page.",
+		invalid_reason: ERROR_CURSOR_INVALID
+	})
 });
 export type CellGrantListInput = Infer<typeof CellGrantListInput>;
 
-export const CellGrantListOutput = object({
-	grants: array(GrantJson)
-});
+/** Output for `cell_grant_list`: a keyset page of grants (`list_page_output`). */
+export const CellGrantListOutput = list_page_output(GrantJson, CellGrantListCursor);
 export type CellGrantListOutput = Infer<typeof CellGrantListOutput>;
 
 // -- Action specs -----------------------------------------------------------
@@ -203,7 +246,7 @@ export const cell_grant_list_action_spec = {
 	output: CellGrantListOutput,
 	async: true,
 	description:
-		"List grants on a cell. Manage-tier only (admin / owner); viewers and editors get IDOR-mask 404 (the share list is the manager's to curate)."
+		"List grants on a cell, a keyset page (`cursor`, `next_cursor`), oldest first. Manage-tier only (admin / owner); viewers and editors get IDOR-mask 404 (the share list is the manager's to curate)."
 } satisfies RequestResponseActionSpec;
 
 /** All cell_grant action specs — composed into `all_cell_action_specs`. */

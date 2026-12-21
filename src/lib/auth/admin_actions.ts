@@ -97,7 +97,7 @@ import {
 	query_invite_delete_unclaimed_by_creators,
 	query_invite_list_all_with_usernames
 } from './invite_queries.ts';
-import { parse_list_page_cursor } from '../db/list_page.ts';
+import { parse_list_page_cursor_admitted } from '../db/list_page.ts';
 import { ADMIN_SESSION_LIST_CURSOR_GRAMMAR } from './account_schema.ts';
 import { INVITE_LIST_CURSOR_GRAMMAR } from './invite_schema.ts';
 import {
@@ -232,8 +232,7 @@ export const create_admin_actions = (
 			ctx,
 			input.limit ?? ADMIN_SESSION_LIST_LIMIT_DEFAULT,
 			input.cursor
-				? (parse_list_page_cursor(input.cursor, ADMIN_SESSION_LIST_CURSOR_GRAMMAR)?.position ??
-						null)
+				? parse_list_page_cursor_admitted(input.cursor, ADMIN_SESSION_LIST_CURSOR_GRAMMAR).position
 				: null
 		);
 
@@ -437,7 +436,7 @@ export const create_admin_actions = (
 			ctx,
 			input.limit ?? INVITE_LIST_LIMIT_DEFAULT,
 			input.cursor
-				? (parse_list_page_cursor(input.cursor, INVITE_LIST_CURSOR_GRAMMAR)?.position ?? null)
+				? parse_list_page_cursor_admitted(input.cursor, INVITE_LIST_CURSOR_GRAMMAR).position
 				: null
 		);
 

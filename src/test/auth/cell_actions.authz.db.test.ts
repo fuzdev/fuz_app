@@ -27,9 +27,9 @@ import {
 	cell_delete_action_spec,
 	ERROR_CELL_NOT_FOUND,
 	ERROR_CELL_PATH_ADMIN_ONLY,
-	ERROR_CELL_VISIBILITY_MANAGE_ONLY,
-	type CellPath
+	ERROR_CELL_VISIBILITY_MANAGE_ONLY
 } from '#lib/auth/cell_action_specs.ts';
+import { type CellPath } from '#lib/auth/cell_json_schema.ts';
 import { cell_grant_create_action_spec } from '#lib/auth/cell_grant_action_specs.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';

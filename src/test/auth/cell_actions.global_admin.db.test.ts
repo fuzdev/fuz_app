@@ -28,9 +28,9 @@ import {
 	cell_list_action_spec,
 	ERROR_CELL_CREATE_FORBIDDEN,
 	ERROR_CELL_NOT_FOUND,
-	ERROR_CELL_PATH_ADMIN_ONLY,
-	type CellPath
+	ERROR_CELL_PATH_ADMIN_ONLY
 } from '#lib/auth/cell_action_specs.ts';
+import { type CellPath } from '#lib/auth/cell_json_schema.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import {
 	SPACE_CELL_KIND,

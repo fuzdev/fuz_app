@@ -112,10 +112,9 @@ import {
 	type CellListInput,
 	type CellListOutput,
 	type CellCloneInput,
-	type CellCloneOutput,
-	type CellJson,
-	type CellPath
+	type CellCloneOutput
 } from './cell_action_specs.ts';
+import { type CellJson, type CellPath } from './cell_json_schema.ts';
 import {
 	query_cell_create,
 	query_cell_for_viewer,
@@ -146,8 +145,10 @@ import {
 	CELL_VIEWER_UNRESTRICTED,
 	cell_access_edits,
 	cell_viewer_from_auth,
-	type CellAccess
+	type CellAccess,
+	type CellViewer
 } from '../db/cell_access_sql.ts';
+import type { QueryDeps } from '../db/query_deps.ts';
 import {
 	cell_not_found_error,
 	emit_cell_audit,
@@ -231,6 +232,35 @@ export const to_cell_json = (row: CellRow, access: CellAccess): CellJson => ({
 	deleted_at: row.deleted_at,
 	grant_count: access === 'manage' ? row.grant_count : null
 });
+
+/**
+ * A relation list's far-end cells, `with_cells`: each id's cell once, in the
+ * order `ids` first names it, as `viewer` may see it — a live cell it may view,
+ * with its level's two nulls (`to_cell_json`). The list already kept only the
+ * edges whose far end `viewer` may view; one deleted or hidden since that read
+ * is left out. Twin of the Rust `far_end_cells`.
+ *
+ * @param deps - query deps
+ * @param viewer - the caller, as the list bound it
+ * @param ids - the page's far ends, in item order, repeats allowed
+ * @returns the cells, in the order `ids` first names them
+ */
+export const query_far_end_cells_json = async (
+	deps: QueryDeps,
+	viewer: CellViewer,
+	ids: ReadonlyArray<Uuid>
+): Promise<Array<CellJson>> => {
+	const distinct = [...new Set(ids)];
+	if (distinct.length === 0) return [];
+	const rows = await query_cell_list(deps, { ids: distinct, viewer, limit: distinct.length });
+	const by_id = new Map(rows.map((r) => [r.id, r]));
+	const cells: Array<CellJson> = [];
+	for (const id of distinct) {
+		const row = by_id.get(id);
+		if (row) cells.push(to_cell_json(row, row.access));
+	}
+	return cells;
+};
 
 /**
  * The `{cell_id, kind?, path?}` envelope of the `cell_create` /

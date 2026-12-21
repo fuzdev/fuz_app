@@ -33,12 +33,8 @@ import type {
 import type { CellActionDeps } from '#lib/auth/cell_actions.ts';
 import type { CellCreateAuthorize } from '#lib/auth/cell_create_authorize.ts';
 import { cell_audit_events } from '#lib/auth/cell_audit_events.ts';
-import {
-	cell_create_action_spec,
-	type CellCreateInput,
-	type CellPath,
-	type CellVisibility
-} from '#lib/auth/cell_action_specs.ts';
+import { cell_create_action_spec, type CellCreateInput } from '#lib/auth/cell_action_specs.ts';
+import { type CellPath, type CellVisibility } from '#lib/auth/cell_json_schema.ts';
 import {
 	cell_item_insert_action_spec,
 	type CellItemPosition

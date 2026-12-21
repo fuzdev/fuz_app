@@ -24,9 +24,9 @@ import {
 	ERROR_CELL_KIND_IN_DATA,
 	ERROR_CELL_KIND_EMPTY,
 	ERROR_CELL_PATH_ADMIN_ONLY,
-	type CellPath,
 	type CellUpdateInput
 } from '#lib/auth/cell_action_specs.ts';
+import { type CellPath } from '#lib/auth/cell_json_schema.ts';
 import type { CellCreateAuthorize } from '#lib/auth/cell_create_authorize.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';

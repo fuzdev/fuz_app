@@ -151,7 +151,7 @@ describe_db('cell_grant_actions authz', (get_db) => {
 				owner.create_session_headers()
 			);
 			assert.ok(list.ok, JSON.stringify(list));
-			assert.strictEqual(list.result.grants.length, 2);
+			assert.strictEqual(list.result.items.length, 2);
 
 			const revoke = await call(
 				app,
@@ -182,7 +182,7 @@ describe_db('cell_grant_actions authz', (get_db) => {
 				admin.create_session_headers()
 			);
 			assert.ok(list.ok, JSON.stringify(list));
-			assert.strictEqual(list.result.grants.length, 1);
+			assert.strictEqual(list.result.items.length, 1);
 		});
 	});
 

@@ -27,7 +27,7 @@ import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { create_test_context, type TestRoleGrantOverrides } from '#lib/testing/entities.ts';
 import type { RequestContext } from '#lib/auth/request_context.ts';
-import type { CellVisibility } from '#lib/auth/cell_action_specs.ts';
+import type { CellVisibility } from '#lib/auth/cell_json_schema.ts';
 import type { QueryDeps } from '#lib/db/query_deps.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 

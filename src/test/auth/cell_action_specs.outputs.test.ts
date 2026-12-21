@@ -12,7 +12,7 @@
 import { describe, test, assert } from 'vitest';
 import { is, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 
-import { CELL_KIND_LENGTH_MAX, CellJson } from '#lib/auth/cell_action_specs.ts';
+import { CELL_KIND_LENGTH_MAX, CellJson } from '#lib/auth/cell_json_schema.ts';
 import { GrantJson } from '#lib/auth/cell_grant_action_specs.ts';
 import { FieldJson } from '#lib/auth/cell_field_action_specs.ts';
 import { ItemJson } from '#lib/auth/cell_item_action_specs.ts';

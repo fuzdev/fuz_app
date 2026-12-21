@@ -77,7 +77,12 @@ the code.
   and fails the page. The SQL pieces (`list_page_micros_sql`,
   `list_page_order_sql`, `list_page_after_sql` — the row-value comparison
   spelled out, which pglet lacks — their `list_page_key_*` forms over any
-  sort key and direction, and `to_list_page`). A list ordered more than one
+  sort key and direction, and `to_list_page`). A list keyed by a natural key
+  (`ListPageNaturalKind`: an item `position`, a field `name`, neither carrying a
+  `.`) names a `natural_kind`: `v1.<tag>.<key>` forward, and for a reverse
+  relation list, whose edges have no id, `v1.<tag>.<micros>.<id>.<key>`
+  (`parse_list_page_natural_cursor`, `encode_list_page_natural_cursor`,
+  `to_list_page_natural`, the key compared bytewise, `list_page_natural_collate_sql`). A list ordered more than one
   way (`cell_list`) refuses a cursor of another of its orders in its
   handler. The cursor vectors both twins read are
   `src/test/db/list_page_cursor_vectors.json`. Twin of `fuz_db::list_page`.
@@ -204,21 +209,25 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   held to it by the rendered `src/test/db/cell_access_fragments.sql`.
 - **`cell_grant_queries.ts`** — resource-side ACL: `query_cell_grant_create`
   (UPSERT on the partial unique index, actor- vs role-shaped principal),
-  `_get`, `_delete` (returns deleted row), `_list_for_cell`, and
+  `_get`, `_delete` (returns deleted row), `_list_for_cell` (a keyset page,
+  `{limit, after}`, oldest first), and
   `query_cell_grants_for_caller_in_cells` (caller-matched enrichment for
   `shared_with: 'me'`, taking the same `CellViewer` the list bound, and
   matching by `cell_grant_admits_caller_sql`).
 - **`cell_field_queries.ts`** — named relations
   (`(source_id, name) → target_id`): `query_cell_field_set` (UPSERT), `_delete`,
-  `_list_for_source` (`{limit, name_after}`), `_list_for_target`. Reads JOIN
-  cell with `deleted_at IS NULL` so dangling relations don't surface; the list
-  reads take a `CellViewer` and keep only edges whose far end it can view,
-  before `LIMIT`.
+  `_list_for_source` (`{limit, name_after}`, `name` bytewise under
+  `COLLATE "C"`), `_list_for_target` (`{limit, after}`, oldest first, each
+  row with its `page_micros`). Reads JOIN cell with `deleted_at IS NULL` so
+  dangling relations don't surface; the list reads take a `CellViewer` and
+  keep only edges whose far end it can view, before `LIMIT`.
 - **`cell_item_queries.ts`** — ordered children
   (`(parent_id, position) → child_id`, fractional-index keyed):
   `query_cell_item_insert` (throws `23505` on collision), `_move`, `_delete`,
-  `_list_for_parent` (`{limit, position_after}`), `_list_for_child`. Same
-  soft-delete JOIN and viewer filter.
+  `_list_for_parent` (`{limit, position_after}`, `position` bytewise under
+  `COLLATE "C"`), `_list_for_child` (`{limit, after}`, oldest first, each row
+  with its `page_micros`). Same soft-delete JOIN and viewer filter. The verbs
+  page both directions on the natural cursors of `list_page.ts`.
 - **`cell_audit_queries.ts`** — `query_audit_log_list_by_cell`: matches
   `audit_log` rows whose `metadata` names the cell on any of the cell-domain
   keys (`cell_id` / `source_id` / `new_id` / `parent_id` / `child_id` /

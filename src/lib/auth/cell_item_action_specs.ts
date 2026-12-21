@@ -16,6 +16,7 @@ import {
 	boolean,
 	brand,
 	literal,
+	nullable,
 	object,
 	optional,
 	pipe,
@@ -29,8 +30,11 @@ import {
 
 import { ActingActor, bounded_string, Timestamp, Uuid } from '../primitive_schemas.ts';
 import type {} from '../id_access.ts';
-import { CellRelationListLimit } from './cell_relation_list_limit.ts';
+import { CellRelationListLimit, CellRelationListWithCells } from './cell_relation_list_limit.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
+import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
+import { list_page_cursor_schema, type ListPageCursorGrammar } from '../db/list_page.ts';
+import { CellJson } from './cell_json_schema.ts';
 
 // -- Error reasons ----------------------------------------------------------
 
@@ -70,11 +74,11 @@ export type CellItemPosition = Infer<typeof CellItemPosition>;
  * Wire-format for a `cell_item` row.
  *
  * `position` is branded `CellItemPosition` so consumers that round-trip
- * the value back into a `position_after` / `position` input field don't
- * need a cast at every call site. Wire ingress is validated by the
- * `CellItemPosition` schema (alphabet + length); wire egress trusts
- * the DB CHECK constraint that backs `cell_item.position`, so the
- * server-side `to_item_json` casts a raw string from `CellItemRow`.
+ * the value back into a `position` input field don't need a cast at every
+ * call site. Wire ingress is validated by the `CellItemPosition` schema
+ * (alphabet + length); `cell_item.position` carries no CHECK, so egress
+ * trusts the writers, every one of which takes a validated position, and
+ * the server-side `to_item_json` casts a raw string from `CellItemRow`.
  */
 export const ItemJson = object({
 	parent_id: Uuid,
@@ -141,6 +145,40 @@ export type CellItemDeleteOutput = Infer<typeof CellItemDeleteOutput>;
 // -- cell_item_list ---------------------------------------------------------
 
 /**
+ * The forward `cell_item_list` cursor grammar (`db/list_page.ts`): a parent's
+ * items in `position` order, bytewise, `v1.item_pa.<position>`. Twin of the
+ * Rust `CELL_ITEM_LIST_PARENT_CURSOR_GRAMMAR`.
+ */
+export const CELL_ITEM_LIST_PARENT_CURSOR_GRAMMAR: ListPageCursorGrammar = {
+	tags: ['item_pa'],
+	id_kind: null,
+	natural_kind: 'position'
+};
+
+/**
+ * The reverse `cell_item_list` cursor grammar: the items holding a child,
+ * oldest first — the item's `created_at`, then its parent's id, then its
+ * position — `v1.item_ca.<micros>.<parent_id>.<position>`, since an item has
+ * no id of its own. Twin of the Rust `CELL_ITEM_LIST_CHILD_CURSOR_GRAMMAR`.
+ */
+export const CELL_ITEM_LIST_CHILD_CURSOR_GRAMMAR: ListPageCursorGrammar = {
+	tags: ['item_ca'],
+	id_kind: 'uuid',
+	natural_kind: 'position'
+};
+
+/**
+ * A `cell_item_list` cursor on the wire, either direction's, refused at
+ * params validation when malformed. The handler refuses one of the other
+ * direction than the request's.
+ */
+export const CellItemListCursor = list_page_cursor_schema([
+	CELL_ITEM_LIST_PARENT_CURSOR_GRAMMAR,
+	CELL_ITEM_LIST_CHILD_CURSOR_GRAMMAR
+]);
+export type CellItemListCursor = Infer<typeof CellItemListCursor>;
+
+/**
  * Input for `cell_item_list`. Pass `parent_id` for forward items or
  * `child_id` for reverse lists — exactly one; both or neither is
  * `invalid_params` with `ERROR_CELL_ITEM_LIST_REQUIRES_PARENT_OR_CHILD`, from
@@ -148,11 +186,13 @@ export type CellItemDeleteOutput = Infer<typeof CellItemDeleteOutput>;
  * authz (child view-check gates the call; per-parent view-check filters
  * the rows).
  *
- * Either direction returns a page of up to `limit` items (default
- * `CELL_RELATION_LIST_LIMIT_DEFAULT`) whose other end the caller can view —
- * the view check runs before the limit. Forward listing pages on via
- * `position_after` (return rows with `position > position_after`); the
- * reverse listing has no cursor, oldest item first.
+ * Either direction returns a keyset page (`db/list_page.ts`) of up to `limit`
+ * items (default `CELL_RELATION_LIST_LIMIT_DEFAULT`) whose other end the
+ * caller can view — the view check runs before the limit, so an item whose
+ * far end is hidden is neither listed nor counted. Forward lists a parent's
+ * items in `position` order, compared bytewise; reverse lists the items
+ * holding a child oldest first. A cursor of one direction is refused in the
+ * other (`cursor_invalid`). `with_cells` adds each listed far end's cell.
  */
 export const CellItemListInput = meta(
 	object({
@@ -164,18 +204,31 @@ export const CellItemListInput = meta(
 			id_access: { kind: 'view' },
 			description: 'List reverse parents whose child is this cell.'
 		}),
-		position_after: meta(optional(CellItemPosition), {
-			description: 'Cursor for forward pagination — return rows whose position > this.'
-		}),
 		limit: CellRelationListLimit,
-		acting: ActingActor
+		with_cells: CellRelationListWithCells,
+		// `acting` ahead of `cursor`: the first issue names the reason, and the
+		// Rust twin decodes `acting` before it reads the cursor
+		acting: ActingActor,
+		cursor: meta(optional(nullable(CellItemListCursor)), {
+			description:
+				"The previous page's `next_cursor`, in the same direction; absent or null for the first page.",
+			invalid_reason: ERROR_CURSOR_INVALID
+		})
 	}),
 	{ empty_input_handler_guarded: true }
 );
 export type CellItemListInput = Infer<typeof CellItemListInput>;
 
+/**
+ * Output for `cell_item_list`: a keyset page of items, with `cells` beside it
+ * when the input asked `with_cells` — each distinct far end of the page's
+ * items once (the child forward, the parent reverse), in the order the items
+ * first name it, as the caller may see it.
+ */
 export const CellItemListOutput = object({
-	items: array(ItemJson)
+	items: array(ItemJson),
+	next_cursor: nullable(CellItemListCursor),
+	cells: optional(array(CellJson))
 });
 export type CellItemListOutput = Infer<typeof CellItemListOutput>;
 
@@ -234,7 +287,7 @@ export const cell_item_list_action_spec = {
 	async: true,
 	rate_limit: 'ip',
 	description:
-		'List forward items (pass `parent_id`) or reverse parents (pass `child_id`). Forward listing filters children to those the caller may view (strict target-visibility). Reverse listing has 2-layer authz: gate on view of the child first (404 otherwise), then filter rows by view of each parent. Per-IP rate-limited — symmetric with `cell_get` to bound public-surface id-walking.'
+		"List forward items (pass `parent_id`) or reverse parents (pass `child_id`), a keyset page (`cursor`, `next_cursor`); `with_cells` adds each far end's cell once. Forward listing filters children to those the caller may view (strict target-visibility). Reverse listing has 2-layer authz: gate on view of the child first (404 otherwise), then filter rows by view of each parent. Per-IP rate-limited — symmetric with `cell_get` to bound public-surface id-walking."
 } satisfies RequestResponseActionSpec;
 
 /** All cell_item action specs — composed into `all_cell_action_specs`. */

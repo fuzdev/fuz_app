@@ -153,7 +153,7 @@ describe_db('cell relation visibility', (get_db) => {
 		const fields = await call(app, cell_field_list_action_spec, { source_id: parent });
 		assert.ok(fields.ok, JSON.stringify(fields));
 		assert.deepStrictEqual(
-			fields.result.fields.map((f) => f.target_id),
+			fields.result.items.map((f) => f.target_id),
 			[pub_child]
 		);
 	});

@@ -8,12 +8,13 @@ import '../assert_dev_env.ts';
  * Each is named in a paging table with its shape (`ListPagingShape`):
  *
  * - `cursor` — the keyset page shape (`db/list_page.ts`): `{limit?, cursor?}`
- *   to `{items, next_cursor}`, newest first. The one shape a growing list
- *   converts to.
+ *   to `{items, next_cursor}` under a tagged cursor, over a row's sort key and
+ *   id or a natural key (an item `position`, a field `name`). The one shape a
+ *   growing list converts to.
  * - `offset` — `limit` / `offset`, to convert: a row inserted or deleted
  *   between fetches shifts the next page, and an offset costs its depth.
- * - `natural_key` — a keyset on the list's own monotonic key (an audit `seq`,
- *   an item `position`).
+ * - `natural_key` — a keyset on the list's own monotonic key carried as a
+ *   plain input (an audit `seq`), with no tagged cursor.
  * - `capped` — the newest N rows, the older ones unreachable; to convert.
  * - `unbounded` — every row at once, uncapped; to convert.
  * - `bounded` — bounded by construction (a per-account cap enforced at every
@@ -77,12 +78,9 @@ export const SPINE_LIST_PAGING: Readonly<Record<string, ListPagingEntry>> = {
 		reason: 'limit and offset, with since_seq gap-fill for the audit stream'
 	},
 	cell_audit_list: { shape: 'natural_key', reason: 'a keyset on the event seq (seq_before)' },
-	cell_field_list: { shape: 'natural_key', reason: 'a keyset on the field name (name_after)' },
-	cell_grant_list: { shape: 'unbounded', reason: 'every grant on one cell' },
-	cell_item_list: {
-		shape: 'natural_key',
-		reason: 'a keyset on the item position (position_after)'
-	},
+	cell_field_list: { shape: 'cursor', tags: ['field_na', 'field_ca'] },
+	cell_grant_list: { shape: 'cursor', tags: ['grant_ca'] },
+	cell_item_list: { shape: 'cursor', tags: ['item_pa', 'item_ca'] },
 	cell_list: { shape: 'cursor', tags: ['cell_cd', 'cell_ca', 'cell_ud', 'cell_ua'] },
 	invite_list: { shape: 'cursor', tags: ['invite_cd'] },
 	role_grant_offer_list: {

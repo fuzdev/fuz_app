@@ -144,7 +144,7 @@ describe_db('cell relation reverse authz', (get_db) => {
 			const res = await call(app, cell_field_list_action_spec, { target_id: target });
 			assert.ok(res.ok, JSON.stringify(res));
 			assert.deepStrictEqual(
-				res.result.fields.map((f) => f.source_id),
+				res.result.items.map((f) => f.source_id),
 				[pub_source]
 			);
 		});
@@ -226,7 +226,7 @@ describe_db('cell relation reverse authz', (get_db) => {
 					h
 				);
 				assert.ok(res.ok, JSON.stringify(res));
-				return res.result.fields;
+				return res.result.items;
 			};
 			assert.strictEqual((await list({})).length, CELL_RELATION_LIST_LIMIT_DEFAULT);
 			assert.strictEqual((await list({ limit: inbound })).length, inbound);

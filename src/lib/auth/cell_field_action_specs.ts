@@ -17,6 +17,7 @@ import {
 	boolean,
 	brand,
 	literal,
+	nullable,
 	object,
 	optional,
 	pipe,
@@ -27,8 +28,11 @@ import {
 
 import { ActingActor, Timestamp, Uuid } from '../primitive_schemas.ts';
 import type {} from '../id_access.ts';
-import { CellRelationListLimit } from './cell_relation_list_limit.ts';
+import { CellRelationListLimit, CellRelationListWithCells } from './cell_relation_list_limit.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
+import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
+import { list_page_cursor_schema, type ListPageCursorGrammar } from '../db/list_page.ts';
+import { CellJson } from './cell_json_schema.ts';
 
 // -- Error reasons ----------------------------------------------------------
 
@@ -41,7 +45,9 @@ export const ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET =
 /**
  * Field name grammar — fuz snake_case identifier convention. Anchored
  * `^[a-z][a-z0-9_]{0,63}$`: leading letter, alphanumeric + underscore
- * trailing, 64-char cap. No reserved names yet.
+ * trailing, 64-char cap. No reserved names yet. A name carries no `.`, so a
+ * list cursor carries it raw (`db/list_page.ts`'s `'name'` natural kind, which
+ * spells the same grammar).
  */
 export const CELL_FIELD_NAME_REGEX = /^[a-z][a-z0-9_]{0,63}$/;
 export const CellFieldName = brand(pipe(string, regex(CELL_FIELD_NAME_REGEX)), 'CellFieldName');
@@ -100,17 +106,54 @@ export type CellFieldDeleteOutput = Infer<typeof CellFieldDeleteOutput>;
 // -- cell_field_list --------------------------------------------------------
 
 /**
+ * The forward `cell_field_list` cursor grammar (`db/list_page.ts`): a source's
+ * fields in `name` order, bytewise, `v1.field_na.<name>`. Twin of the Rust
+ * `CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR`.
+ */
+export const CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR: ListPageCursorGrammar = {
+	tags: ['field_na'],
+	id_kind: null,
+	natural_kind: 'name'
+};
+
+/**
+ * The reverse `cell_field_list` cursor grammar: the fields pointing at a
+ * target, oldest first — the field's `created_at` (which a re-point resets),
+ * then its source's id, then its name —
+ * `v1.field_ca.<micros>.<source_id>.<name>`, since a field has no id of its
+ * own. Twin of the Rust `CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR`.
+ */
+export const CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR: ListPageCursorGrammar = {
+	tags: ['field_ca'],
+	id_kind: 'uuid',
+	natural_kind: 'name'
+};
+
+/**
+ * A `cell_field_list` cursor on the wire, either direction's, refused at
+ * params validation when malformed. The handler refuses one of the other
+ * direction than the request's.
+ */
+export const CellFieldListCursor = list_page_cursor_schema([
+	CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR,
+	CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR
+]);
+export type CellFieldListCursor = Infer<typeof CellFieldListCursor>;
+
+/**
  * Input for `cell_field_list`. Pass `source_id` for forward fields or
  * `target_id` for reverse upfields — exactly one; both or neither is
  * `invalid_params` with `ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET`,
  * from the handler (the schema leaves both optional). Reverse listing has 2-layer authz (target view-check
  * gates the call; per-source view-check filters the rows).
  *
- * Either direction returns a page of up to `limit` fields (default
- * `CELL_RELATION_LIST_LIMIT_DEFAULT`) whose other end the caller can view —
- * the view check runs before the limit. Forward listing pages on via
- * `name_after` (return rows whose `name > name_after` lex); the reverse
- * listing has no cursor, oldest field first.
+ * Either direction returns a keyset page (`db/list_page.ts`) of up to `limit`
+ * fields (default `CELL_RELATION_LIST_LIMIT_DEFAULT`) whose other end the
+ * caller can view — the view check runs before the limit, so a field whose
+ * far end is hidden is neither listed nor counted. Forward lists a source's
+ * fields in `name` order, compared bytewise; reverse lists the fields
+ * pointing at a target oldest first. A cursor of one direction is refused in
+ * the other (`cursor_invalid`). `with_cells` adds each listed far end's cell.
  */
 export const CellFieldListInput = meta(
 	object({
@@ -122,19 +165,31 @@ export const CellFieldListInput = meta(
 			id_access: { kind: 'view' },
 			description: 'List reverse upfields whose target is this cell.'
 		}),
-		name_after: meta(optional(CellFieldName), {
-			description:
-				'Cursor for forward pagination — return rows whose name > this lex. Forward only.'
-		}),
 		limit: CellRelationListLimit,
-		acting: ActingActor
+		with_cells: CellRelationListWithCells,
+		// `acting` ahead of `cursor`: the first issue names the reason, and the
+		// Rust twin decodes `acting` before it reads the cursor
+		acting: ActingActor,
+		cursor: meta(optional(nullable(CellFieldListCursor)), {
+			description:
+				"The previous page's `next_cursor`, in the same direction; absent or null for the first page.",
+			invalid_reason: ERROR_CURSOR_INVALID
+		})
 	}),
 	{ empty_input_handler_guarded: true }
 );
 export type CellFieldListInput = Infer<typeof CellFieldListInput>;
 
+/**
+ * Output for `cell_field_list`: a keyset page of fields, with `cells` beside
+ * it when the input asked `with_cells` — each distinct far end of the page's
+ * fields once (the target forward, the source reverse), in the order the
+ * fields first name it, as the caller may see it.
+ */
 export const CellFieldListOutput = object({
-	fields: array(FieldJson)
+	items: array(FieldJson),
+	next_cursor: nullable(CellFieldListCursor),
+	cells: optional(array(CellJson))
 });
 export type CellFieldListOutput = Infer<typeof CellFieldListOutput>;
 
@@ -179,7 +234,7 @@ export const cell_field_list_action_spec = {
 	async: true,
 	rate_limit: 'ip',
 	description:
-		'List forward fields (pass `source_id`) or reverse upfields (pass `target_id`). Forward listing filters targets to those the caller may view (strict target-visibility). Reverse listing has 2-layer authz: gate on view of the target first (404 otherwise), then filter rows by view of each source. Per-IP rate-limited — symmetric with `cell_get` to bound public-surface id-walking.'
+		"List forward fields (pass `source_id`) or reverse upfields (pass `target_id`), a keyset page (`cursor`, `next_cursor`); `with_cells` adds each far end's cell once. Forward listing filters targets to those the caller may view (strict target-visibility). Reverse listing has 2-layer authz: gate on view of the target first (404 otherwise), then filter rows by view of each source. Per-IP rate-limited — symmetric with `cell_get` to bound public-surface id-walking."
 } satisfies RequestResponseActionSpec;
 
 /** All cell_field action specs — composed into `all_cell_action_specs`. */

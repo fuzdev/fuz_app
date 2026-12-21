@@ -51,6 +51,7 @@ import {
 	type RpcAction
 } from '../actions/action_types.ts';
 import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
+import { parse_list_page_cursor_admitted, to_list_page } from '../db/list_page.ts';
 import type { RoleRegistry } from './role_schema.ts';
 import type { ActionFactoryDeps } from './deps.ts';
 import type { RequestActorContext } from './request_context.ts';
@@ -60,6 +61,8 @@ import {
 	cell_grant_create_action_spec,
 	cell_grant_revoke_action_spec,
 	cell_grant_list_action_spec,
+	CELL_GRANT_LIST_CURSOR_GRAMMAR,
+	CELL_GRANT_LIST_LIMIT_DEFAULT,
 	ERROR_CELL_GRANT_NOT_AUTHORIZED,
 	ERROR_CELL_GRANT_NOT_FOUND,
 	ERROR_CELL_GRANT_PRINCIPAL_IS_OWNER,
@@ -461,8 +464,18 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 		// share list is the manager's to curate; viewers and editors alike
 		// fall through to the IDOR-mask 404.
 		const { cell } = await require_manageable_cell(ctx, auth, input.cell_id);
-		const grants = await query_cell_grant_list_for_cell(ctx, cell.id);
-		return { grants: grants.map(to_grant_json) };
+		// the schema holds the cursor to the grammar; a `null` one is the first page
+		const after =
+			input.cursor != null
+				? parse_list_page_cursor_admitted(input.cursor, CELL_GRANT_LIST_CURSOR_GRAMMAR).position
+				: null;
+		const limit = input.limit ?? CELL_GRANT_LIST_LIMIT_DEFAULT;
+		const rows = await query_cell_grant_list_for_cell(ctx, cell.id, {
+			// one past the page, to learn whether a next one exists
+			limit: limit + 1,
+			after
+		});
+		return to_list_page(rows, limit, to_grant_json, CELL_GRANT_LIST_CURSOR_GRAMMAR.tags[0]!);
 	};
 
 	return [

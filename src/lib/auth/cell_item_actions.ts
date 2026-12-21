@@ -19,8 +19,9 @@
  *   child: a slot holding a child the caller can't view deletes as
  *   `deleted: true`, so an editor can clear edges to hidden or tombstoned
  *   children.
- * - `cell_item_list` — bidirectional, a page of up to `limit` items whose
- *   other end the caller may view (filtered in SQL, before the limit).
+ * - `cell_item_list` — bidirectional, a keyset page (`db/list_page.ts`) of
+ *   up to `limit` items whose other end the caller may view (filtered in SQL,
+ *   before the limit), with each far end's cell once on `with_cells`.
  *   Forward (pass `parent_id`) is gated on view of the parent and
  *   pages the items whose child is viewable (strict target-visibility).
  *   Reverse (pass `child_id`) has 2-layer authz: gate on
@@ -56,6 +57,8 @@ import {
 	cell_item_list_action_spec,
 	ERROR_CELL_ITEM_POSITION_TAKEN,
 	ERROR_CELL_ITEM_LIST_REQUIRES_PARENT_OR_CHILD,
+	CELL_ITEM_LIST_CHILD_CURSOR_GRAMMAR,
+	CELL_ITEM_LIST_PARENT_CURSOR_GRAMMAR,
 	type CellItemInsertInput,
 	type CellItemInsertOutput,
 	type CellItemMoveInput,
@@ -67,7 +70,7 @@ import {
 	type CellItemPosition,
 	type ItemJson
 } from './cell_item_action_specs.ts';
-import { ERROR_CELL_NOT_FOUND } from './cell_action_specs.ts';
+import { ERROR_CELL_NOT_FOUND, CELL_LIST_LIMIT_MAX } from './cell_action_specs.ts';
 import { cell_viewer_from_auth } from '../db/cell_access_sql.ts';
 import {
 	bump_cell_revision,
@@ -76,7 +79,18 @@ import {
 	require_link_end_viewable,
 	require_viewable_cell
 } from './cell_action_helpers.ts';
-import { CELL_RELATION_LIST_LIMIT_DEFAULT } from './cell_relation_list_limit.ts';
+import {
+	CELL_RELATION_LIST_LIMIT_DEFAULT,
+	ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT
+} from './cell_relation_list_limit.ts';
+import {
+	parse_list_page_natural_cursor,
+	to_list_page_natural,
+	type ListPage
+} from '../db/list_page.ts';
+import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
+import type { Uuid } from '../primitive_schemas.ts';
+import { query_far_end_cells_json } from './cell_actions.ts';
 import {
 	query_cell_item_insert,
 	query_cell_item_move,
@@ -201,31 +215,82 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 				reason: ERROR_CELL_ITEM_LIST_REQUIRES_PARENT_OR_CHILD
 			});
 		}
+		// a cells answer is one cell read's worth at most, as an `ids` batch is
+		if (
+			input.with_cells === true &&
+			input.limit !== undefined &&
+			input.limit > CELL_LIST_LIMIT_MAX
+		) {
+			throw jsonrpc_errors.invalid_params(
+				"cell_item_list with_cells pages at most cell_list's cap",
+				{
+					reason: ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT
+				}
+			);
+		}
+		const forward = input.parent_id !== undefined;
+		// A cursor is a position in the direction that minted it, named by its
+		// tag: in the other it is no position, and refused. A `null` cursor is
+		// the first page.
+		const grammar = forward
+			? CELL_ITEM_LIST_PARENT_CURSOR_GRAMMAR
+			: CELL_ITEM_LIST_CHILD_CURSOR_GRAMMAR;
+		const after =
+			input.cursor != null ? parse_list_page_natural_cursor(input.cursor, grammar) : null;
+		if (input.cursor != null && after === null) {
+			throw jsonrpc_errors.invalid_params('cell_item_list cursor names another direction', {
+				reason: ERROR_CURSOR_INVALID
+			});
+		}
 		// an omitted limit is the default page, either direction
 		const limit = input.limit ?? CELL_RELATION_LIST_LIMIT_DEFAULT;
-		// Forward listing: gate on view of the parent, then page the items
-		// whose child the caller may view (strict target-visibility, in SQL
-		// before the limit).
-		if (input.parent_id !== undefined) {
-			const { cell: parent } = await require_viewable_cell(ctx, auth, input.parent_id);
-			const rows = await query_cell_item_list_for_parent(
-				ctx,
-				cell_viewer_from_auth(auth),
-				parent.id,
-				{ limit, position_after: input.position_after }
+		const viewer = cell_viewer_from_auth(auth);
+		let page: ListPage<ItemJson>;
+		let far_ends: Array<Uuid>;
+		if (forward) {
+			// Forward listing: gate on view of the parent, then page the items
+			// whose child the caller may view (strict target-visibility, in SQL
+			// before the limit).
+			const { cell: parent } = await require_viewable_cell(ctx, auth, input.parent_id!);
+			const rows = await query_cell_item_list_for_parent(ctx, viewer, parent.id, {
+				// one past the page, to learn whether a next one exists
+				limit: limit + 1,
+				position_after: after?.position.key
+			});
+			page = to_list_page_natural(
+				rows,
+				limit,
+				to_item_json,
+				(row) => ({ edge: null, key: row.position }),
+				CELL_ITEM_LIST_PARENT_CURSOR_GRAMMAR.tags[0]!,
+				'position'
 			);
-			return { items: rows.map(to_item_json) };
+			far_ends = page.items.map((i) => i.child_id);
+		} else {
+			// Reverse listing: 2-layer authz. First, view of the child.
+			const { cell: child } = await require_viewable_cell(ctx, auth, input.child_id!);
+			// Then page the items whose parent the caller may view — filtered in
+			// SQL before the limit, so hidden parents never crowd out visible ones.
+			const edge = after?.position.edge;
+			const rows = await query_cell_item_list_for_child(ctx, viewer, child.id, {
+				limit: limit + 1,
+				after: edge ? { edge, position: after!.position.key } : undefined
+			});
+			page = to_list_page_natural(
+				rows,
+				limit,
+				to_item_json,
+				(row) => ({ edge: { micros: row.page_micros, id: row.parent_id }, key: row.position }),
+				CELL_ITEM_LIST_CHILD_CURSOR_GRAMMAR.tags[0]!,
+				'position'
+			);
+			far_ends = page.items.map((i) => i.parent_id);
 		}
-		// Reverse listing: 2-layer authz. First, view of the child.
-		const { cell: child } = await require_viewable_cell(ctx, auth, input.child_id!);
-		// Then page the items whose parent the caller may view — filtered in
-		// SQL before the limit, so hidden parents never crowd out visible ones,
-		// and bounded so a heavily inbound-linked child can't force an
-		// unbounded read on this public endpoint.
-		const rows = await query_cell_item_list_for_child(ctx, cell_viewer_from_auth(auth), child.id, {
-			limit
-		});
-		return { items: rows.map(to_item_json) };
+		return {
+			items: page.items,
+			next_cursor: page.next_cursor,
+			...(input.with_cells ? { cells: await query_far_end_cells_json(ctx, viewer, far_ends) } : {})
+		};
 	};
 
 	return [

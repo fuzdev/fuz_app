@@ -137,7 +137,7 @@ export const describe_cell_grant_steward_cross_tests = (
 				owner.create_session_headers()
 			),
 			CellGrantListOutput
-		).grants.map((g) => g.id);
+		).items.map((g) => g.id);
 
 	const revoke = (
 		fixture: Fixture,

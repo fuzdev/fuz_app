@@ -24,9 +24,9 @@ import {
 	CellGetOutput,
 	CellListOutput,
 	CellUpdateOutput,
-	ERROR_CELL_NOT_FOUND,
-	type CellJson
+	ERROR_CELL_NOT_FOUND
 } from '../../auth/cell_action_specs.ts';
+import { type CellJson } from '../../auth/cell_json_schema.ts';
 import {
 	CellGrantCreateOutput,
 	CellGrantRevokeOutput,
@@ -179,10 +179,9 @@ export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptio
 		h: Headers,
 		params: { source_id: string } | { target_id: string }
 	): Promise<Array<string>> =>
-		expect_output(
-			await call(fixture, 'cell_field_list', params, h),
-			CellFieldListOutput
-		).fields.map((f) => ('source_id' in params ? f.target_id : f.source_id));
+		expect_output(await call(fixture, 'cell_field_list', params, h), CellFieldListOutput).items.map(
+			(f) => ('source_id' in params ? f.target_id : f.source_id)
+		);
 
 	/** The far ends of the items `cell_item_list` answers `h` with `params`. */
 	const item_ends = async (

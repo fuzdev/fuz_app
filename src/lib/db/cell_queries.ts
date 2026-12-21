@@ -49,7 +49,7 @@ import {
 
 import type { CellData } from '../auth/cell_data_schema.ts';
 import type { RequestContext } from '../auth/request_context.ts';
-import type { CellVisibility } from '../auth/cell_action_specs.ts';
+import type { CellVisibility } from '../auth/cell_json_schema.ts';
 
 /**
  * Row shape returned by `cell` SELECTs. `data` is typed as `CellData` —

@@ -40,6 +40,18 @@
  * - **prototype keys** — an own `__proto__` key in cell `data` or a
  *   clone patch, at any depth, or at the top of `cell_list`'s params, is the
  *   dispatcher's `params_proto_key` refusal (400), ahead of every schema.
+ * - **relation list cursors** — `cell_item_list` and `cell_field_list` take
+ *   either direction's cursor at the schema and refuse another list's, an
+ *   untagged one, a key off its grammar, micros past the range, or a
+ *   non-string (`cursor_invalid`); a cursor of the other direction is refused
+ *   by the handler after its endpoint check, before the view gate; one of the
+ *   request's direction, or `null`, reaches the gate. `with_cells` is a
+ *   boolean, and beside a `limit` past `CELL_LIST_LIMIT_MAX` it is refused
+ *   (`cell_relation_list_with_cells_limit`) after the endpoint check, before
+ *   the view gate.
+ * - **`cell_grant_list` pages** — `limit` out of range is refused, a cursor
+ *   off the `grant_ca` grammar is `cursor_invalid`, both ahead of the manage
+ *   gate.
  * - **integral spellings** — `limit` reads `5.0`, `1e1` and `-0` as
  *   the integers they spell and refuse a fraction, sent through `params_json`
  *   so the spelling survives.
@@ -60,8 +72,12 @@ import {
 	ERROR_CELL_NOT_FOUND
 } from '#lib/auth/cell_action_specs.ts';
 import { ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET } from '#lib/auth/cell_field_action_specs.ts';
-import { ERROR_CELL_GRANT_NOT_FOUND } from '#lib/auth/cell_grant_action_specs.ts';
+import {
+	CELL_GRANT_LIST_LIMIT_MAX,
+	ERROR_CELL_GRANT_NOT_FOUND
+} from '#lib/auth/cell_grant_action_specs.ts';
 import { ERROR_CELL_ITEM_LIST_REQUIRES_PARENT_OR_CHILD } from '#lib/auth/cell_item_action_specs.ts';
+import { ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT } from '#lib/auth/cell_relation_list_limit.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
 import {
 	ERROR_AUTHENTICATION_REQUIRED,
@@ -457,6 +473,194 @@ const integral_cases: Array<ConformanceCase> = [
 	})
 ];
 
+const relation_cursor_note =
+	'auth/cell_item_action_specs.ts `CellItemListCursor` / auth/cell_field_action_specs.ts `CellFieldListCursor` — either direction’s `v1` cursor (`item_pa` forward, `item_ca` reverse; `field_na`, `field_ca`); one off both grammars is refused at the schema, one of the other direction by the handler after its endpoint check, both `cursor_invalid`';
+
+/** Each relation list, its forward and reverse endpoint keys, and a cursor of each direction. */
+const RELATION_LISTS = [
+	{
+		method: 'cell_item_list',
+		forward: 'parent_id',
+		reverse: 'child_id',
+		forward_cursor: 'v1.item_pa.Zz09',
+		reverse_cursor: `v1.item_ca.1.${NIL_UUID}.a0`,
+		other_cursor: 'v1.field_na.tags',
+		endpoint_reason: ERROR_CELL_ITEM_LIST_REQUIRES_PARENT_OR_CHILD
+	},
+	{
+		method: 'cell_field_list',
+		forward: 'source_id',
+		reverse: 'target_id',
+		forward_cursor: 'v1.field_na.cover_image',
+		reverse_cursor: `v1.field_ca.1.${NIL_UUID}.tags`,
+		other_cursor: 'v1.item_pa.a0',
+		endpoint_reason: ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET
+	}
+] as const;
+
+const with_cells_limit_note =
+	'auth/cell_relation_list_limit.ts `ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT` — `with_cells` answers one `cell_list` batch at most, so a `limit` past `CELL_LIST_LIMIT_MAX` beside it is refused';
+
+const relation_cursor_cases: Array<ConformanceCase> = RELATION_LISTS.flatMap((l) => [
+	...(
+		[
+			['another verb’s cursor', l.other_cursor],
+			['cell_list’s cursor', `v1.cell_cd.1.${NIL_UUID}`],
+			['an untagged cursor', 'v1.a0'],
+			['a key with a dot', `${l.forward_cursor}.b`],
+			[
+				'a reverse cursor past the micros range',
+				l.reverse_cursor.replace('.1.', '.253402300800000000.')
+			],
+			['a numeric cursor', 7]
+		] as const
+	).map(([label, cursor]): ConformanceCase => ({
+		name: `keeper → ${l.method} with ${label} → 400 cursor_invalid`,
+		request: {
+			method: l.method,
+			as: 'keeper',
+			params: { [l.forward]: NIL_UUID, cursor }
+		},
+		expect: { status: 400, error_reason: ERROR_CURSOR_INVALID },
+		note: relation_cursor_note
+	})),
+	...(
+		[
+			['forward', l.forward, l.reverse_cursor],
+			['reverse', l.reverse, l.forward_cursor]
+		] as const
+	).map(([direction, key, cursor]): ConformanceCase => ({
+		name: `anonymous → ${l.method} ${direction} with the other direction’s cursor → 400 cursor_invalid`,
+		request: { method: l.method, as: 'anonymous', params: { [key]: NIL_UUID, cursor } },
+		expect: { status: 400, error_reason: ERROR_CURSOR_INVALID },
+		note: `${relation_cursor_note}; refused before the endpoint's view gate`
+	})),
+	...(
+		[
+			['forward', l.forward, l.forward_cursor],
+			['reverse', l.reverse, l.reverse_cursor],
+			['forward', l.forward, null]
+		] as const
+	).map(([direction, key, cursor]): ConformanceCase => ({
+		name: `keeper → ${l.method} ${direction} with ${cursor === null ? 'a null' : 'its own'} cursor on a missing cell → 404 cell_not_found`,
+		request: {
+			method: l.method,
+			as: 'keeper',
+			params: { [key]: NIL_UUID, cursor, with_cells: true }
+		},
+		expect: { status: 404, error_reason: ERROR_CELL_NOT_FOUND },
+		note: `${relation_cursor_note}; a cursor of the request's direction reaches the view gate`
+	})),
+	{
+		name: `keeper → ${l.method} naming neither endpoint with a cursor → 400 ${l.endpoint_reason}`,
+		request: { method: l.method, as: 'keeper', params: { cursor: l.forward_cursor } },
+		expect: { status: 400, error_reason: l.endpoint_reason },
+		note: `${relation_cursor_note}; the endpoint check runs ahead of the direction check`
+	},
+	{
+		name: `keeper → ${l.method} naming neither endpoint with a malformed cursor → 400 cursor_invalid`,
+		request: { method: l.method, as: 'keeper', params: { cursor: 'x' } },
+		expect: { status: 400, error_reason: ERROR_CURSOR_INVALID },
+		note: `${relation_cursor_note}; the schema refuses ahead of the handler's endpoint check`
+	},
+	{
+		name: `keeper → ${l.method} {with_cells: "yes"} → 400`,
+		request: {
+			method: l.method,
+			as: 'keeper',
+			params: { [l.forward]: NIL_UUID, with_cells: 'yes' }
+		},
+		expect: { status: 400 },
+		note: 'auth/cell_relation_list_limit.ts `CellRelationListWithCells` — a boolean'
+	},
+	...(
+		[
+			['forward', l.forward],
+			['reverse', l.reverse]
+		] as const
+	).map(([direction, key]): ConformanceCase => ({
+		name: `anonymous → ${l.method} ${direction} {with_cells: true, limit: cell_list max + 1} → 400 ${ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT}`,
+		request: {
+			method: l.method,
+			as: 'anonymous',
+			params: { [key]: NIL_UUID, with_cells: true, limit: CELL_LIST_LIMIT_MAX + 1 }
+		},
+		expect: { status: 400, error_reason: ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT },
+		note: `${with_cells_limit_note}; refused before the endpoint's view gate`
+	})),
+	...(
+		[
+			[
+				'{with_cells: true, limit: cell_list max}',
+				{ with_cells: true, limit: CELL_LIST_LIMIT_MAX }
+			],
+			['{limit: cell_list max + 1}', { limit: CELL_LIST_LIMIT_MAX + 1 }],
+			[
+				'{with_cells: false, limit: cell_list max + 1}',
+				{ with_cells: false, limit: CELL_LIST_LIMIT_MAX + 1 }
+			]
+		] as const
+	).map(([label, params]): ConformanceCase => ({
+		name: `keeper → ${l.method} ${label} on a missing cell → 404 cell_not_found`,
+		request: { method: l.method, as: 'keeper', params: { [l.forward]: NIL_UUID, ...params } },
+		expect: { status: 404, error_reason: ERROR_CELL_NOT_FOUND },
+		note: `${with_cells_limit_note}; inside it, or without cells, the page reaches the view gate`
+	})),
+	{
+		name: `keeper → ${l.method} naming neither endpoint {with_cells: true, limit: cell_list max + 1} → 400 ${l.endpoint_reason}`,
+		request: {
+			method: l.method,
+			as: 'keeper',
+			params: { with_cells: true, limit: CELL_LIST_LIMIT_MAX + 1 }
+		},
+		expect: { status: 400, error_reason: l.endpoint_reason },
+		note: `${with_cells_limit_note}; the endpoint check runs first`
+	}
+]);
+
+const grant_list_note =
+	'auth/cell_grant_action_specs.ts `CellGrantListInput` — `limit` in [1, `CELL_GRANT_LIST_LIMIT_MAX`], a `grant_ca` cursor (`CELL_GRANT_LIST_CURSOR_GRAMMAR`), both checked ahead of the manage gate';
+
+const grant_list_cases: Array<ConformanceCase> = [
+	...(
+		[
+			['{limit: 0}', { limit: 0 }, undefined],
+			['{limit: max + 1}', { limit: CELL_GRANT_LIST_LIMIT_MAX + 1 }, undefined],
+			['cell_list’s cursor', { cursor: `v1.cell_cd.1.${NIL_UUID}` }, ERROR_CURSOR_INVALID],
+			['a reverse item cursor', { cursor: `v1.item_ca.1.${NIL_UUID}.a0` }, ERROR_CURSOR_INVALID],
+			[
+				'a cursor past the micros range',
+				{ cursor: `v1.grant_ca.253402300800000000.${NIL_UUID}` },
+				ERROR_CURSOR_INVALID
+			]
+		] as const
+	).map(([label, params, reason]): ConformanceCase => ({
+		name: `keeper → cell_grant_list ${label} → 400${reason ? ` ${reason}` : ''}`,
+		request: {
+			method: 'cell_grant_list',
+			as: 'keeper',
+			params: { cell_id: NIL_UUID, ...params }
+		},
+		expect: reason ? { status: 400, error_reason: reason } : { status: 400 },
+		note: grant_list_note
+	})),
+	...(
+		[
+			['its own cursor', { cursor: `v1.grant_ca.1.${NIL_UUID}`, limit: CELL_GRANT_LIST_LIMIT_MAX }],
+			['a null cursor', { cursor: null }]
+		] as const
+	).map(([label, params]): ConformanceCase => ({
+		name: `keeper → cell_grant_list with ${label} on a missing cell → 404 cell_not_found`,
+		request: {
+			method: 'cell_grant_list',
+			as: 'keeper',
+			params: { cell_id: NIL_UUID, ...params }
+		},
+		expect: { status: 404, error_reason: ERROR_CELL_NOT_FOUND },
+		note: `${grant_list_note}; a well-formed page reaches the gate`
+	}))
+];
+
 export const conformance_cell_cases: ReadonlyArray<ConformanceCase> = [
 	...shape_cases,
 	...grant_cases,
@@ -464,5 +668,7 @@ export const conformance_cell_cases: ReadonlyArray<ConformanceCase> = [
 	...schema_first_cases,
 	...input_cases,
 	...proto_cases,
-	...integral_cases
+	...integral_cases,
+	...relation_cursor_cases,
+	...grant_list_cases
 ];

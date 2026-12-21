@@ -30,6 +30,13 @@ import {
 	cell_viewer_params,
 	type CellViewer
 } from './cell_access_sql.ts';
+import {
+	list_page_natural_order_sql,
+	list_page_natural_collate_sql,
+	list_page_key_micros_sql,
+	list_page_natural_after_sql,
+	type ListPagePosition
+} from './list_page.ts';
 
 /** Row shape returned by `cell_field` SELECTs. */
 export interface CellFieldRow {
@@ -112,7 +119,9 @@ export const query_cell_field_delete = async (
 };
 
 /**
- * Forward fields list (`source.fields[]`).
+ * Forward fields list (`source.fields[]`), ordered by `name` compared
+ * bytewise (`COLLATE "C"`), so both spines' engines agree whatever the
+ * database's collation.
  *
  * Up to `limit` fields whose target is live and one `viewer` may view
  * (`can_view_cell_sql`, applied before the limit); `name_after` pages on.
@@ -123,7 +132,7 @@ export const query_cell_field_delete = async (
  * @param source_id - source cell id
  * @param options - `limit` caps the row count (omitted = unbounded); `name_after`
  *   resumes after a name (keyset pagination)
- * @returns matching rows in lex `name` order
+ * @returns matching rows in bytewise `name` order
  */
 export const query_cell_field_list_for_source = async (
 	deps: QueryDeps,
@@ -140,41 +149,67 @@ export const query_cell_field_list_for_source = async (
 		 WHERE f.source_id = $1
 		   AND t.deleted_at IS NULL
 		   AND ${can_view_cell_sql('t', { is_admin: '$4', actor_id: '$5' })}
-		   AND ($3::text IS NULL OR f.name > $3)
-		 ORDER BY f.name ASC
+		   AND ($3::text IS NULL OR ${list_page_natural_collate_sql('f.name')} > $3)
+		 ORDER BY ${list_page_natural_collate_sql('f.name')} ASC
 		 LIMIT $2`,
 		[source_id, limit, name_after, ...cell_viewer_params(viewer)]
 	);
 };
 
+/** A reverse-list field row, with its `created_at` in micros, the cursor's edge position. */
+export interface CellFieldEdgeRow extends CellFieldRow {
+	page_micros: string;
+}
+
 /**
- * Reverse fields list (`target.upfields[]`).
+ * Reverse fields list (`target.upfields[]`), oldest field first: the field
+ * row's `created_at` (a re-point resets it), then its source's id, then its
+ * name bytewise — the order the `field_ca` cursor
+ * (`CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR`) pages.
  *
  * Up to `limit` fields whose source is live and one `viewer` may view —
  * filtered before the limit (`can_view_cell_sql`), so sources the caller
- * can't see never crowd out ones it can. The target-view gate is the
- * caller's responsibility.
+ * can't see never crowd out ones it can. `after` pages on. The target-view
+ * gate is the caller's responsibility.
  *
  * @param deps - query deps
  * @param viewer - who is reading; `CELL_VIEWER_UNRESTRICTED` filters nothing
  * @param target_id - target cell id
- * @param options - `limit` caps the row count (omitted = unbounded)
- * @returns matching rows, oldest field first (by the field row's `created_at`, then its key)
+ * @param options - `limit` caps the row count (omitted = unbounded); `after`
+ *   resumes after a field: its `created_at` micros and source id, and its name
+ * @returns matching rows, oldest field first, each with its `page_micros`
  */
 export const query_cell_field_list_for_target = async (
 	deps: QueryDeps,
 	viewer: CellViewer,
 	target_id: Uuid,
-	options?: { limit?: number }
-): Promise<Array<CellFieldRow>> =>
-	deps.db.query<CellFieldRow>(
+	options?: { limit?: number; after?: { edge: ListPagePosition; name: string } }
+): Promise<Array<CellFieldEdgeRow>> => {
+	const after = options?.after;
+	const after_sql = after
+		? `AND ${list_page_natural_after_sql(
+				{ created_at: 'f.created_at', id: 'f.source_id', key: 'f.name' },
+				{ micros: 7, id: 8, key: 9 },
+				'asc'
+			)}`
+		: '';
+	return deps.db.query<CellFieldEdgeRow>(
 		`WITH ${caller_role_grants_cte('$5', '$6')}
-		 SELECT ${qualify_columns(CELL_FIELD_COLUMNS, 'f', cell_field_expr('f'))} FROM cell_field f
+		 SELECT ${qualify_columns(CELL_FIELD_COLUMNS, 'f', cell_field_expr('f'))},
+		   ${list_page_key_micros_sql('f.created_at')} AS page_micros
+		 FROM cell_field f
 		 JOIN cell s ON s.id = f.source_id
 		 WHERE f.target_id = $1
 		   AND s.deleted_at IS NULL
 		   AND ${can_view_cell_sql('s', { is_admin: '$3', actor_id: '$4' })}
-		 ORDER BY f.created_at ASC, f.source_id ASC, f.name ASC
+		   ${after_sql}
+		 ORDER BY ${list_page_natural_order_sql('f.created_at', 'f.source_id', 'f.name', 'asc')}
 		 LIMIT $2`,
-		[target_id, options?.limit ?? null, ...cell_viewer_params(viewer)]
+		[
+			target_id,
+			options?.limit ?? null,
+			...cell_viewer_params(viewer),
+			...(after ? [after.edge.micros, after.edge.id, after.name] : [])
+		]
 	);
+};

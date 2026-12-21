@@ -20,13 +20,12 @@ import {
 	PASSWORD_LENGTH_MAX,
 	PASSWORD_LENGTH_MIN
 } from '#lib/auth/password.ts';
+import { CellCreateInput, CellListInput } from '#lib/auth/cell_action_specs.ts';
 import {
-	CellCreateInput,
-	CellListInput,
 	CellPath,
 	CELL_KIND_LENGTH_MAX,
 	CELL_PATH_LENGTH_MAX
-} from '#lib/auth/cell_action_specs.ts';
+} from '#lib/auth/cell_json_schema.ts';
 import { TokenCreateInput, API_TOKEN_NAME_LENGTH_MAX } from '#lib/auth/account_action_specs.ts';
 import {
 	RoleGrantOfferCreateInput,

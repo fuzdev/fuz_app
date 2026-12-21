@@ -24,6 +24,14 @@
  * refused at params validation (`list_page_cursor_schema`); a list ordered
  * more than one way refuses a cursor of another of its orders in its handler.
  *
+ * A list keyed by a natural key carries it in place of the position
+ * (`ListPageNaturalKind`): a relation list's forward cursor is
+ * `v1.<tag>.<key>` (an item's `position`, a field's `name`), and its reverse
+ * cursor, over edges that have no id of their own, is
+ * `v1.<tag>.<micros>.<id>.<key>`: the edge row's `created_at`, the far end's
+ * id, and the edge's key. Neither natural grammar admits a `.`, so every segment
+ * is carried raw. Those lists read and mint through the `*_key_*` forms.
+ *
  * The SQL spells the row-value comparison `(created_at, id) < ($1, $2)` out
  * as `created_at < $1 OR (created_at = $1 AND id < $2)`, which pglet runs (it
  * has no row-value comparison) and a `(created_at, id)` index still serves;
@@ -50,6 +58,8 @@ import {
 	type ObjectSchema
 } from '@fuzdev/fuz_schema/schema.ts';
 
+import { FRACTIONAL_INDEX_LENGTH_MAX } from '@fuzdev/fuz_util/fractional_index.ts';
+
 import { bounded_string } from '../primitive_schemas.ts';
 
 /** The cursor format's version, its first segment. */
@@ -72,17 +82,35 @@ export const LIST_PAGE_MICROS_MAX = '253402300799999999';
  */
 export type ListPageIdKind = 'uuid' | 'hash';
 
+/**
+ * The natural key a cursor ends in, for a list keyed by it: `'position'`, a
+ * cell item's fractional-index position (`[0-9A-Za-z]`, 1 to
+ * `FRACTIONAL_INDEX_LENGTH_MAX` characters, compared bytewise), or `'name'`,
+ * a cell field's name (`[a-z][a-z0-9_]{0,63}`, the `CELL_FIELD_NAME_REGEX`
+ * grammar). Neither admits the cursor's `.` separator, so the key is carried
+ * raw. Twin of the Rust `ListPageNaturalKind`.
+ */
+export type ListPageNaturalKind = 'position' | 'name';
+
 /** A cursor tag's grammar: the list's name, `_`, and the order's two letters. */
 export const LIST_PAGE_CURSOR_TAG_REGEX = /^[a-z]+_[a-z]{2}$/;
 
 /**
  * A list's cursor grammar: the tags it mints, one per order it serves, and
- * its id kind. A cursor is well-formed on the list only when it names one of
- * these tags. Twin of the Rust `ListPageCursorGrammar`.
+ * what follows the tag. A cursor is well-formed on the list only when it
+ * names one of these tags. Twin of the Rust `ListPageCursorGrammar`.
+ *
+ * - `id_kind` alone: `<micros>.<id>`, a row's sort key and id (`cell_list`).
+ * - `natural_kind` alone (`id_kind: null`): `<key>`, a list in its natural key's
+ *   order (a forward relation list).
+ * - both: `<micros>.<id>.<key>`, an edge with no id of its own, in the order
+ *   of its `created_at`, its far end's id, then its key (a reverse relation
+ *   list).
  */
 export interface ListPageCursorGrammar {
 	readonly tags: ReadonlyArray<string>;
-	readonly id_kind: ListPageIdKind;
+	readonly id_kind: ListPageIdKind | null;
+	readonly natural_kind?: ListPageNaturalKind;
 }
 
 const ID_PATTERN: Record<ListPageIdKind, string> = {
@@ -91,6 +119,24 @@ const ID_PATTERN: Record<ListPageIdKind, string> = {
 };
 
 const ID_LENGTH: Record<ListPageIdKind, number> = { uuid: 36, hash: 64 };
+
+/** The longest cell field name, `CELL_FIELD_NAME_REGEX`'s cap. */
+const FIELD_NAME_LENGTH_MAX = 64;
+
+const KEY_PATTERN: Record<ListPageNaturalKind, string> = {
+	position: `[0-9A-Za-z]{1,${FRACTIONAL_INDEX_LENGTH_MAX}}`,
+	name: `[a-z][a-z0-9_]{0,${FIELD_NAME_LENGTH_MAX - 1}}`
+};
+
+const KEY_LENGTH: Record<ListPageNaturalKind, number> = {
+	position: FRACTIONAL_INDEX_LENGTH_MAX,
+	name: FIELD_NAME_LENGTH_MAX
+};
+
+const KEY_REGEX: Record<ListPageNaturalKind, RegExp> = {
+	position: new RegExp(`^${KEY_PATTERN.position}$`),
+	name: new RegExp(`^${KEY_PATTERN.name}$`)
+};
 
 /** The most digits a cursor's micros take, `LIST_PAGE_MICROS_MAX`'s. */
 const MICROS_DIGITS_MAX = LIST_PAGE_MICROS_MAX.length;
@@ -124,6 +170,9 @@ export const LIST_PAGE_MICROS_PATTERN: string = (() => {
 
 const assert_grammar = (grammar: ListPageCursorGrammar): void => {
 	if (grammar.tags.length === 0) throw new Error('a list page cursor grammar names no tag');
+	if (grammar.id_kind === null && grammar.natural_kind === undefined) {
+		throw new Error('a list page cursor grammar names neither an id kind nor a natural kind');
+	}
 	for (const tag of grammar.tags) {
 		if (!LIST_PAGE_CURSOR_TAG_REGEX.test(tag)) {
 			throw new Error(`a list page cursor tag is off the tag grammar: ${JSON.stringify(tag)}`);
@@ -131,33 +180,44 @@ const assert_grammar = (grammar: ListPageCursorGrammar): void => {
 	}
 };
 
+// the regex source of what follows a grammar's tag, capturing the micros and
+// id when it has an id kind and the key when it has a natural kind
+const tail_pattern = (grammar: ListPageCursorGrammar): string => {
+	const parts: Array<string> = [];
+	if (grammar.id_kind !== null) {
+		parts.push(`(${LIST_PAGE_MICROS_PATTERN})`, `(${ID_PATTERN[grammar.id_kind]})`);
+	}
+	if (grammar.natural_kind !== undefined) parts.push(`(${KEY_PATTERN[grammar.natural_kind]})`);
+	return parts.join('\\.');
+};
+
 /**
- * A list's cursor grammar as a regex, capturing the tag, the micros
- * (`LIST_PAGE_MICROS_PATTERN`, its range included) and the id.
+ * A list's cursor grammar as a regex, capturing the tag, then the micros
+ * (`LIST_PAGE_MICROS_PATTERN`, its range included) and the id when the
+ * grammar has an id kind, then the key when it has a natural kind.
  *
- * @param grammar - the list's tags and id kind
+ * @param grammar - the list's tags and tail
  */
 export const list_page_cursor_regex = (grammar: ListPageCursorGrammar): RegExp => {
 	assert_grammar(grammar);
 	return new RegExp(
-		`^${LIST_PAGE_CURSOR_VERSION}\\.(${grammar.tags.join('|')})\\.(${LIST_PAGE_MICROS_PATTERN})\\.(${ID_PATTERN[grammar.id_kind]})$`
+		`^${LIST_PAGE_CURSOR_VERSION}\\.(${grammar.tags.join('|')})\\.${tail_pattern(grammar)}$`
 	);
 };
 
 /**
- * The longest cursor of a list: `v1.`, its longest tag, `.`, 18 digits, `.`,
- * and the id (96 for a session's digest under `session_cd`).
+ * The longest cursor of a list: `v1.`, its longest tag, then `.` and each
+ * segment at its longest — 18 digits and the id for an id kind (96 for a
+ * session's digest under `session_cd`), the key for a natural kind.
  *
- * @param grammar - the list's tags and id kind
+ * @param grammar - the list's tags and tail
  */
 export const list_page_cursor_length_max = (grammar: ListPageCursorGrammar): number =>
 	LIST_PAGE_CURSOR_VERSION.length +
 	1 +
 	Math.max(...grammar.tags.map((t) => t.length)) +
-	1 +
-	MICROS_DIGITS_MAX +
-	1 +
-	ID_LENGTH[grammar.id_kind];
+	(grammar.id_kind !== null ? 1 + MICROS_DIGITS_MAX + 1 + ID_LENGTH[grammar.id_kind] : 0) +
+	(grammar.natural_kind !== undefined ? 1 + KEY_LENGTH[grammar.natural_kind] : 0);
 
 const MICROS_REGEX = new RegExp(`^${LIST_PAGE_MICROS_PATTERN}$`);
 
@@ -165,15 +225,24 @@ const MICROS_REGEX = new RegExp(`^${LIST_PAGE_MICROS_PATTERN}$`);
  * A list's cursor on the wire, refused at params validation when malformed:
  * off its length cap, or off its grammar (another list's tag, no tag, micros
  * past `LIST_PAGE_MICROS_MAX`). One pattern, so the JSON Schema carries the
- * whole rule.
+ * whole rule. A verb that reads a list both ways (a relation list, forward and
+ * reverse) passes both grammars and takes a cursor of either, its handler
+ * refusing one of the other direction.
  *
- * @param grammar - the list's tags and id kind
+ * @param grammars - the list's grammar, or each of a verb's
  */
-export const list_page_cursor_schema = (grammar: ListPageCursorGrammar) =>
-	pipe(
-		bounded_string({ max: list_page_cursor_length_max(grammar) }),
-		regex(list_page_cursor_regex(grammar))
+export const list_page_cursor_schema = (
+	grammars: ListPageCursorGrammar | ReadonlyArray<ListPageCursorGrammar>
+) => {
+	const all: ReadonlyArray<ListPageCursorGrammar> = Array.isArray(grammars)
+		? grammars
+		: [grammars as ListPageCursorGrammar];
+	const sources = all.map((g) => list_page_cursor_regex(g).source);
+	return pipe(
+		bounded_string({ max: Math.max(...all.map(list_page_cursor_length_max)) }),
+		regex(sources.length === 1 ? new RegExp(sources[0]!) : new RegExp(sources.join('|')))
 	);
+};
 
 // the cast a cursor's id, bound as text, takes in the after-predicate
 const ID_SQL_CAST: Record<ListPageIdKind, string> = { uuid: '::text::uuid', hash: '::text' };
@@ -219,8 +288,9 @@ export interface ListPageCursorParsed {
 
 /**
  * Read a cursor, or `null` when it isn't one of `grammar`'s: a tag of its, a
- * micros within range, an id of its kind. Twin of the Rust
- * `ListPageCursorGrammar::parse`.
+ * micros within range, an id of its kind. A grammar with a natural kind reads
+ * through `parse_list_page_natural_cursor`, and here reads nothing. Twin of the
+ * Rust `ListPageCursorGrammar::parse`.
  *
  * @param cursor - a cursor from the wire
  * @param grammar - the list's tags and id kind
@@ -229,10 +299,99 @@ export const parse_list_page_cursor = (
 	cursor: string,
 	grammar: ListPageCursorGrammar
 ): ListPageCursorParsed | null => {
+	if (grammar.id_kind === null || grammar.natural_kind !== undefined) return null;
 	if (cursor.length > list_page_cursor_length_max(grammar)) return null;
 	const match = list_page_cursor_regex(grammar).exec(cursor);
 	if (!match) return null;
 	return { tag: match[1]!, position: { micros: match[2]!, id: match[3]! } };
+};
+
+/**
+ * Read a cursor the list's wire schema (`list_page_cursor_schema`) already
+ * admitted. That it parses is an invariant: one that doesn't is a bug between
+ * the schema and the grammar, so it throws rather than read as the first page.
+ *
+ * @param cursor - a cursor the schema admitted
+ * @param grammar - the grammar the schema was built from
+ * @throws Error - when the cursor doesn't parse
+ */
+export const parse_list_page_cursor_admitted = (
+	cursor: string,
+	grammar: ListPageCursorGrammar
+): ListPageCursorParsed => {
+	const parsed = parse_list_page_cursor(cursor, grammar);
+	if (parsed === null) {
+		throw new Error(
+			`a list cursor its schema admitted does not parse (tags ${grammar.tags.join(', ')})`
+		);
+	}
+	return parsed;
+};
+
+/**
+ * A position in a list keyed by a natural key (`ListPageNaturalKind`): the key,
+ * and for an edge list the edge's `created_at` in micros and its far end's
+ * id ahead of it. Twin of the Rust `ListPageNaturalPosition`.
+ */
+export interface ListPageNaturalPosition {
+	/** The edge's micros and far end's id, `null` for a list keyed by the key alone. */
+	edge: ListPagePosition | null;
+	key: string;
+}
+
+/** A parsed natural cursor: the tag it names, one of its grammar's, and its position. */
+export interface ListPageNaturalCursorParsed {
+	tag: string;
+	position: ListPageNaturalPosition;
+}
+
+/**
+ * Mint the cursor for a natural position under a tag. Twin of the Rust
+ * `ListPageNaturalPosition::encode`.
+ *
+ * @param position - the last row of a page
+ * @param tag - the list's tag for the page's order
+ * @param natural_kind - the list's natural kind
+ * @throws Error - when the key is off its kind's grammar, or the edge's micros
+ *   are outside `0..=LIST_PAGE_MICROS_MAX` (a row written by hand, past the
+ *   wire's checks): no cursor could carry it back, so the page fails loudly
+ */
+export const encode_list_page_natural_cursor = (
+	position: ListPageNaturalPosition,
+	tag: string,
+	natural_kind: ListPageNaturalKind
+): string => {
+	if (!KEY_REGEX[natural_kind].test(position.key)) {
+		throw new Error(
+			`a list row's ${natural_kind} is off the cursor grammar: ${JSON.stringify(position.key)}`
+		);
+	}
+	return position.edge === null
+		? `${LIST_PAGE_CURSOR_VERSION}.${tag}.${position.key}`
+		: `${encode_list_page_cursor(position.edge, tag)}.${position.key}`;
+};
+
+/**
+ * Read a natural cursor, or `null` when it isn't one of `grammar`'s, or the
+ * grammar has no natural kind. Twin of the Rust `ListPageCursorGrammar::parse_natural`.
+ *
+ * @param cursor - a cursor from the wire
+ * @param grammar - the list's tags and tail
+ */
+export const parse_list_page_natural_cursor = (
+	cursor: string,
+	grammar: ListPageCursorGrammar
+): ListPageNaturalCursorParsed | null => {
+	if (grammar.natural_kind === undefined) return null;
+	if (cursor.length > list_page_cursor_length_max(grammar)) return null;
+	const match = list_page_cursor_regex(grammar).exec(cursor);
+	if (!match) return null;
+	return grammar.id_kind === null
+		? { tag: match[1]!, position: { edge: null, key: match[2]! } }
+		: {
+				tag: match[1]!,
+				position: { edge: { micros: match[2]!, id: match[3]! }, key: match[4]! }
+			};
 };
 
 /**
@@ -378,4 +537,94 @@ export const to_list_page = <R extends ListPageRow, T>(
 				? encode_list_page_cursor({ micros: last.page_micros, id: last.id }, tag)
 				: null
 	};
+};
+
+/**
+ * Build a page of a list keyed by a natural key from the rows a query read
+ * with `LIMIT limit + 1`: `to_list_page`'s rule, the next cursor minted from
+ * the last item's row by `encode_list_page_natural_cursor`. Twin of the Rust
+ * `to_list_page_natural`.
+ *
+ * @param rows - the rows, in the page's order, at most `limit + 1`
+ * @param limit - the page size the caller asked for
+ * @param to_item - maps a row to its wire item
+ * @param to_position - a row's position in the list
+ * @param tag - the cursor's tag, the list and its order
+ * @param natural_kind - the key's kind
+ * @throws Error - when the next cursor's row mints none
+ */
+export const to_list_page_natural = <R, T>(
+	rows: ReadonlyArray<R>,
+	limit: number,
+	to_item: (row: R) => T,
+	to_position: (row: R) => ListPageNaturalPosition,
+	tag: string,
+	natural_kind: ListPageNaturalKind
+): ListPage<T> => {
+	const page = rows.slice(0, limit);
+	const last = page.at(-1);
+	return {
+		items: page.map(to_item),
+		next_cursor:
+			rows.length > limit && last !== undefined
+				? encode_list_page_natural_cursor(to_position(last), tag, natural_kind)
+				: null
+	};
+};
+
+/**
+ * A natural key's SQL compared bytewise, `COLLATE "C"`, as a fractional-index
+ * position and the twins' engines need: a database's own collation
+ * (`en_US.UTF-8`) sorts `a` before `B`, which misorders a position and would
+ * order the two spines' engines differently. Twin of the Rust
+ * `list_page_natural_collate_sql`.
+ *
+ * @param key - the key column's SQL expression
+ */
+export const list_page_natural_collate_sql = (key: string): string => `${key} COLLATE "C"`;
+
+/**
+ * The predicate admitting the rows after a natural cursor's position: for a list
+ * keyed by its key alone, `key > $key` bytewise; for an edge list, the rows
+ * after `(created_at, far id, key)` in `list_page_natural_order_sql`'s order.
+ * Twin of the Rust `list_page_natural_after_sql`.
+ *
+ * @param columns - the edge's `created_at` and far-end id SQL (for an edge list) and its key's
+ * @param params - the 1-based placeholders: the edge's micros and id (for an edge list) and the key
+ * @param direction - the order's direction
+ */
+export const list_page_natural_after_sql = (
+	columns: { created_at?: string; id?: string; key: string },
+	params: { micros?: number; id?: number; key: number },
+	direction: ListPageDirection
+): string => {
+	const op = direction === 'asc' ? '>' : '<';
+	const key_after = `${list_page_natural_collate_sql(columns.key)} ${op} $${params.key}`;
+	if (columns.created_at === undefined || columns.id === undefined) return `(${key_after})`;
+	if (params.micros === undefined || params.id === undefined) {
+		throw new Error('an edge list position binds its micros and id');
+	}
+	const at = `('1970-01-01T00:00:00Z'::timestamptz + $${params.micros}::bigint * interval '1 microsecond')`;
+	const id_param = `$${params.id}::text::uuid`;
+	return `(${columns.created_at} ${op} ${at} OR (${columns.created_at} = ${at} AND (${columns.id} ${op} ${id_param} OR (${columns.id} = ${id_param} AND ${key_after}))))`;
+};
+
+/**
+ * An edge list's page order: the edge's `created_at`, its far end's id, then
+ * its key bytewise, all in one direction. Twin of the Rust
+ * `list_page_natural_order_sql`.
+ *
+ * @param created_at - the edge's `created_at` SQL
+ * @param id - the far end's id SQL
+ * @param key - the edge's key SQL
+ * @param direction - the order's direction
+ */
+export const list_page_natural_order_sql = (
+	created_at: string,
+	id: string,
+	key: string,
+	direction: ListPageDirection
+): string => {
+	const dir = direction === 'asc' ? 'ASC' : 'DESC';
+	return `${created_at} ${dir}, ${id} ${dir}, ${list_page_natural_collate_sql(key)} ${dir}`;
 };

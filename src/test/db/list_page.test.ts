@@ -12,22 +12,45 @@ import { assert, test } from 'vitest';
 
 import {
 	encode_list_page_cursor,
+	encode_list_page_natural_cursor,
 	LIST_PAGE_MICROS_MAX,
 	list_page_cursor_length_max,
 	list_page_cursor_schema,
 	parse_list_page_cursor,
+	parse_list_page_cursor_admitted,
+	parse_list_page_natural_cursor,
 	to_list_page,
-	type ListPageCursorGrammar
+	to_list_page_natural,
+	type ListPageCursorGrammar,
+	type ListPageNaturalPosition
 } from '#lib/db/list_page.ts';
 import { is } from '@fuzdev/fuz_schema/schema.ts';
+import { FRACTIONAL_INDEX_LENGTH_MAX } from '@fuzdev/fuz_util/fractional_index.ts';
 import { CELL_LIST_CURSOR_GRAMMAR } from '#lib/auth/cell_action_specs.ts';
+import {
+	CELL_ITEM_LIST_CHILD_CURSOR_GRAMMAR,
+	CELL_ITEM_LIST_PARENT_CURSOR_GRAMMAR
+} from '#lib/auth/cell_item_action_specs.ts';
+import {
+	CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR,
+	CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR,
+	CELL_FIELD_NAME_REGEX
+} from '#lib/auth/cell_field_action_specs.ts';
+import { CELL_GRANT_LIST_CURSOR_GRAMMAR } from '#lib/auth/cell_grant_action_specs.ts';
 import { INVITE_LIST_CURSOR_GRAMMAR } from '#lib/auth/invite_schema.ts';
 import { ADMIN_SESSION_LIST_CURSOR_GRAMMAR } from '#lib/auth/account_schema.ts';
 import { SPINE_LIST_PAGING } from '#lib/testing/cross_backend/list_paging_census.ts';
 
 interface CursorVectors {
 	grammars: Record<string, ListPageCursorGrammar>;
-	valid: Array<{ cursor: string; list: string; tag: string; micros: string; id: string }>;
+	valid: Array<{
+		cursor: string;
+		list: string;
+		tag: string;
+		micros?: string;
+		id?: string;
+		key?: string;
+	}>;
 	malformed: Array<{ cursor: string; list: string; why: string }>;
 }
 
@@ -40,15 +63,128 @@ const HASH = '4f2a9c0e7b1d3856a0c4e9f17b2d6a83c5e0f9a1b7d4c2e8f6a3b0d9c1e5f702';
 
 const ONE: ListPageCursorGrammar = { tags: ['gizmo_cd'], id_kind: 'uuid' };
 
+// each vectors grammar, by its name there, with the method it pages
+const SPINE_GRAMMARS: Record<string, [method: string, grammar: ListPageCursorGrammar]> = {
+	cell_list: ['cell_list', CELL_LIST_CURSOR_GRAMMAR],
+	invite_list: ['invite_list', INVITE_LIST_CURSOR_GRAMMAR],
+	admin_session_list: ['admin_session_list', ADMIN_SESSION_LIST_CURSOR_GRAMMAR],
+	cell_item_list_parent: ['cell_item_list', CELL_ITEM_LIST_PARENT_CURSOR_GRAMMAR],
+	cell_item_list_child: ['cell_item_list', CELL_ITEM_LIST_CHILD_CURSOR_GRAMMAR],
+	cell_field_list_source: ['cell_field_list', CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR],
+	cell_field_list_target: ['cell_field_list', CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR],
+	cell_grant_list: ['cell_grant_list', CELL_GRANT_LIST_CURSOR_GRAMMAR]
+};
+
 test("the vectors' grammars are the spine lists', and the census names their tags", () => {
-	assert.deepEqual(VECTORS.grammars, {
-		cell_list: CELL_LIST_CURSOR_GRAMMAR,
-		invite_list: INVITE_LIST_CURSOR_GRAMMAR,
-		admin_session_list: ADMIN_SESSION_LIST_CURSOR_GRAMMAR
-	});
-	for (const [list, grammar] of Object.entries(VECTORS.grammars)) {
-		assert.deepEqual(SPINE_LIST_PAGING[list]?.tags, grammar.tags, list);
+	assert.deepEqual(
+		VECTORS.grammars,
+		Object.fromEntries(Object.entries(SPINE_GRAMMARS).map(([name, [, g]]) => [name, g]))
+	);
+	const tags: Record<string, Array<string>> = {};
+	for (const [method, grammar] of Object.values(SPINE_GRAMMARS)) {
+		(tags[method] ??= []).push(...grammar.tags);
 	}
+	for (const [method, method_tags] of Object.entries(tags)) {
+		assert.deepEqual(SPINE_LIST_PAGING[method]?.tags, method_tags, method);
+	}
+});
+
+test('the longest natural cursor of a list is its cap', () => {
+	const position = 'z'.repeat(FRACTIONAL_INDEX_LENGTH_MAX);
+	assert.strictEqual(list_page_cursor_length_max(CELL_ITEM_LIST_PARENT_CURSOR_GRAMMAR), 211);
+	assert.strictEqual(
+		encode_list_page_natural_cursor({ edge: null, key: position }, 'item_pa', 'position').length,
+		211
+	);
+	assert.strictEqual(list_page_cursor_length_max(CELL_ITEM_LIST_CHILD_CURSOR_GRAMMAR), 267);
+	assert.strictEqual(
+		encode_list_page_natural_cursor(
+			{ edge: { micros: LIST_PAGE_MICROS_MAX, id: ID }, key: position },
+			'item_ca',
+			'position'
+		).length,
+		267
+	);
+	assert.strictEqual(list_page_cursor_length_max(CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR), 76);
+	assert.strictEqual(list_page_cursor_length_max(CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR), 132);
+	assert.strictEqual(list_page_cursor_length_max(CELL_GRANT_LIST_CURSOR_GRAMMAR), 67);
+});
+
+test('a natural position off its grammar mints no cursor', () => {
+	for (const key of ['', 'a.b', 'a-b', 'z'.repeat(FRACTIONAL_INDEX_LENGTH_MAX + 1)]) {
+		assert.throws(
+			() => encode_list_page_natural_cursor({ edge: null, key }, 'item_pa', 'position'),
+			/off the cursor grammar/,
+			key
+		);
+	}
+	assert.throws(
+		() =>
+			encode_list_page_natural_cursor(
+				{ edge: { micros: '-1', id: ID }, key: 'a0' },
+				'item_ca',
+				'position'
+			),
+		/outside the cursor range/
+	);
+});
+
+test("a name key is the field name grammar, and a verb's schema takes either direction", () => {
+	for (const name of ['a', 'tags', 'cover_image_2', 'a'.repeat(64), '', '2tags', 'Tags', 'a.b']) {
+		const cursor = `v1.field_na.${name}`;
+		assert.strictEqual(
+			parse_list_page_natural_cursor(cursor, CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR) !== null,
+			CELL_FIELD_NAME_REGEX.test(name),
+			name
+		);
+	}
+	const either = list_page_cursor_schema([
+		CELL_ITEM_LIST_PARENT_CURSOR_GRAMMAR,
+		CELL_ITEM_LIST_CHILD_CURSOR_GRAMMAR
+	]);
+	assert.ok(is(either, 'v1.item_pa.a0'));
+	assert.ok(is(either, `v1.item_ca.1.${ID}.a0`));
+	assert.ok(!is(either, 'v1.field_na.a0'));
+	assert.ok(!is(either, `v1.item_pa.1.${ID}.a0`));
+});
+
+test('a natural page takes `limit` rows and mints its cursor from the last', () => {
+	const rows: Array<ListPageNaturalPosition> = ['a0', 'a1', 'a2'].map((key) => ({
+		edge: null,
+		key
+	}));
+	assert.deepEqual(
+		to_list_page_natural(
+			rows,
+			2,
+			(r) => r.key,
+			(r) => r,
+			'item_pa',
+			'position'
+		),
+		{ items: ['a0', 'a1'], next_cursor: 'v1.item_pa.a1' }
+	);
+	assert.deepEqual(
+		to_list_page_natural(
+			rows,
+			3,
+			(r) => r.key,
+			(r) => r,
+			'item_pa',
+			'position'
+		),
+		{ items: ['a0', 'a1', 'a2'], next_cursor: null }
+	);
+	assert.throws(() =>
+		to_list_page_natural(
+			[...rows, { edge: null, key: 'a.b' }, { edge: null, key: 'c' }],
+			4,
+			(r) => r.key,
+			(r) => r,
+			'item_pa',
+			'position'
+		)
+	);
 });
 
 test('the longest cursor of a list is its cap, per id kind', () => {
@@ -101,20 +237,43 @@ test('a page takes `limit` rows and a cursor only when a row is past them', () =
 
 test('the shared cursor vectors: each valid one round-trips, each malformed one reads as none', () => {
 	assert.ok(VECTORS.valid.length > 0 && VECTORS.malformed.length > 0);
-	for (const { cursor, list, tag, micros, id } of VECTORS.valid) {
+	for (const { cursor, list, tag, micros, id, key } of VECTORS.valid) {
 		const grammar = VECTORS.grammars[list]!;
-		assert.strictEqual(encode_list_page_cursor({ micros, id }, tag), cursor);
-		assert.deepEqual(
-			parse_list_page_cursor(cursor, grammar),
-			{ tag, position: { micros, id } },
-			cursor
-		);
+		const edge = micros !== undefined && id !== undefined ? { micros, id } : null;
+		if (grammar.natural_kind !== undefined) {
+			assert.ok(key !== undefined, cursor);
+			const position = { edge, key };
+			assert.strictEqual(
+				encode_list_page_natural_cursor(position, tag, grammar.natural_kind),
+				cursor
+			);
+			assert.deepEqual(parse_list_page_natural_cursor(cursor, grammar), { tag, position }, cursor);
+			assert.strictEqual(parse_list_page_cursor(cursor, grammar), null, cursor);
+		} else {
+			assert.ok(edge !== null && key === undefined, cursor);
+			assert.strictEqual(encode_list_page_cursor(edge, tag), cursor);
+			assert.deepEqual(parse_list_page_cursor(cursor, grammar), { tag, position: edge }, cursor);
+			assert.strictEqual(parse_list_page_natural_cursor(cursor, grammar), null, cursor);
+		}
+		assert.ok(cursor.length <= list_page_cursor_length_max(grammar), cursor);
 		assert.ok(is(list_page_cursor_schema(grammar), cursor), cursor);
 	}
 	for (const { cursor, list, why } of VECTORS.malformed) {
 		const grammar = VECTORS.grammars[list]!;
 		const label = `${list} ${why}: ${JSON.stringify(cursor)}`;
 		assert.strictEqual(parse_list_page_cursor(cursor, grammar), null, label);
+		assert.strictEqual(parse_list_page_natural_cursor(cursor, grammar), null, label);
 		assert.ok(!is(list_page_cursor_schema(grammar), cursor), label);
 	}
+});
+
+test('a cursor its schema admitted parses, and one that does not throws', () => {
+	const cursor = `v1.cell_cd.1.${ID}`;
+	assert.deepEqual(parse_list_page_cursor_admitted(cursor, CELL_LIST_CURSOR_GRAMMAR), {
+		tag: 'cell_cd',
+		position: { micros: '1', id: ID }
+	});
+	assert.throws(() =>
+		parse_list_page_cursor_admitted('v1.invite_cd.1.x', CELL_LIST_CURSOR_GRAMMAR)
+	);
 });

@@ -23,10 +23,9 @@ import {
 	cell_create_action_spec,
 	cell_delete_action_spec,
 	cell_update_action_spec,
-	ERROR_CELL_NOT_FOUND,
-	type CellJson,
-	type CellPath
+	ERROR_CELL_NOT_FOUND
 } from '#lib/auth/cell_action_specs.ts';
+import { type CellJson, type CellPath } from '#lib/auth/cell_json_schema.ts';
 import { cell_grant_create_action_spec } from '#lib/auth/cell_grant_action_specs.ts';
 import {
 	cell_field_delete_action_spec,

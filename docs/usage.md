@@ -1470,6 +1470,15 @@ first edit. An `ids` batch is never paged — it answers every live cell named
 that the caller may view, up to `CELL_LIST_LIMIT_MAX`, with `next_cursor:
 null` — so `limit`, `cursor` and the order fields beside it are refused.
 
+`cell_item_list`, `cell_field_list` and `cell_grant_list` answer keyset pages
+the same way. A relation list pages either direction: forward in its key's
+order, compared bytewise (`v1.item_pa.<position>`, `v1.field_na.<name>`), and
+reverse oldest edge first (`v1.item_ca.<micros>.<parent_id>.<position>`,
+`v1.field_ca.<micros>.<source_id>.<name>`, since an edge has no id of its
+own); a cursor of the other direction is refused. A page holds only edges
+whose far end the caller may view, and `with_cells: true` adds `cells`, each
+far end once, so a collection reads in one call (with `limit` at most `CELL_LIST_LIMIT_MAX`).
+
 A cell's `kind` is a top-level, write-once field (`null` for a typeless cell),
 not part of `data`. The app shapes the layer through hooks on the
 factories' deps, each a TSDoc'd type (`authorize_create` is required,

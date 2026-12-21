@@ -15,12 +15,12 @@ import { is, parse } from '@fuzdev/fuz_schema/schema.ts';
 import { FRACTIONAL_INDEX_LENGTH_MAX } from '@fuzdev/fuz_util/fractional_index.ts';
 
 import {
-	CELL_KIND_LENGTH_MAX,
 	CellCreateInput,
 	CellGetInput,
 	CellListInput,
 	all_cell_action_specs
 } from '#lib/auth/cell_action_specs.ts';
+import { CELL_KIND_LENGTH_MAX } from '#lib/auth/cell_json_schema.ts';
 import { CellGrantCreateInput } from '#lib/auth/cell_grant_action_specs.ts';
 import {
 	CELL_AUDIT_LIST_LIMIT_MAX,

@@ -215,8 +215,9 @@ and resource-side ACL in `cell_grant`. Authorization is SQL
 on the request context,
 and the lists filter by the same view predicate, with strict
 relation-read visibility filtering and `404`-masking. The RPC surface is a
-set of generic verbs; `cell_list` answers a keyset page (`db/list_page.ts`)
-whose cursor names its order, and every verb answering a cell projects it for
+set of generic verbs; `cell_list`, the relation lists (both directions) and
+`cell_grant_list` answer keyset pages (`db/list_page.ts`) whose cursor names
+its list and order, and every verb answering a cell projects it for
 the caller's level (`updated_by` `null` below edit, `grant_count` below
 manage). See usage.md §"Cell data layer".
 

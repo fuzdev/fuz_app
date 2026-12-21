@@ -73,7 +73,6 @@ import { jsonrpc_error_messages } from '../../http/jsonrpc_errors.ts';
 import { WireIssue } from '../../schema_issues.ts';
 
 import {
-	CELL_KIND_LENGTH_MAX,
 	CELL_LIST_LIMIT_DEFAULT,
 	CELL_LIST_LIMIT_MAX,
 	ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH,
@@ -85,6 +84,7 @@ import {
 	CellListOutput,
 	CellUpdateOutput
 } from '../../auth/cell_action_specs.ts';
+import { CELL_KIND_LENGTH_MAX } from '../../auth/cell_json_schema.ts';
 import { CellGrantCreateOutput } from '../../auth/cell_grant_action_specs.ts';
 import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output, type RpcResult } from './cross_rpc.ts';

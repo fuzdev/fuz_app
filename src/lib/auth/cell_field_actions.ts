@@ -39,6 +39,7 @@ import {
 	type ActionContext,
 	type RpcAction
 } from '../actions/action_types.ts';
+import { CELL_LIST_LIMIT_MAX } from './cell_action_specs.ts';
 import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import type { ActionFactoryDeps } from './deps.ts';
 
@@ -54,7 +55,9 @@ import {
 	type CellFieldListOutput,
 	type CellFieldName,
 	type FieldJson,
-	ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET
+	ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET,
+	CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR,
+	CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR
 } from './cell_field_action_specs.ts';
 import { cell_viewer_from_auth } from '../db/cell_access_sql.ts';
 import {
@@ -64,7 +67,18 @@ import {
 	require_link_end_viewable,
 	require_viewable_cell
 } from './cell_action_helpers.ts';
-import { CELL_RELATION_LIST_LIMIT_DEFAULT } from './cell_relation_list_limit.ts';
+import {
+	CELL_RELATION_LIST_LIMIT_DEFAULT,
+	ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT
+} from './cell_relation_list_limit.ts';
+import {
+	parse_list_page_natural_cursor,
+	to_list_page_natural,
+	type ListPage
+} from '../db/list_page.ts';
+import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
+import type { Uuid } from '../primitive_schemas.ts';
+import { query_far_end_cells_json } from './cell_actions.ts';
 import {
 	query_cell_field_set,
 	query_cell_field_delete,
@@ -142,38 +156,84 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 				reason: ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET
 			});
 		}
+		// a cells answer is one cell read's worth at most, as an `ids` batch is
+		if (
+			input.with_cells === true &&
+			input.limit !== undefined &&
+			input.limit > CELL_LIST_LIMIT_MAX
+		) {
+			throw jsonrpc_errors.invalid_params(
+				"cell_field_list with_cells pages at most cell_list's cap",
+				{
+					reason: ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT
+				}
+			);
+		}
+		const forward = input.source_id !== undefined;
+		// A cursor is a position in the direction that minted it, named by its
+		// tag: in the other it is no position, and refused. A `null` cursor is
+		// the first page.
+		const grammar = forward
+			? CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR
+			: CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR;
+		const after =
+			input.cursor != null ? parse_list_page_natural_cursor(input.cursor, grammar) : null;
+		if (input.cursor != null && after === null) {
+			throw jsonrpc_errors.invalid_params('cell_field_list cursor names another direction', {
+				reason: ERROR_CURSOR_INVALID
+			});
+		}
 		// an omitted limit is the default page, either direction
 		const limit = input.limit ?? CELL_RELATION_LIST_LIMIT_DEFAULT;
-		// Forward listing: gate on view of the source, then page the fields
-		// whose target the caller may view (strict target-visibility, in SQL
-		// before the limit).
-		if (input.source_id !== undefined) {
-			const { cell: source } = await require_viewable_cell(ctx, auth, input.source_id);
-			const rows = await query_cell_field_list_for_source(
-				ctx,
-				cell_viewer_from_auth(auth),
-				source.id,
-				{ limit, name_after: input.name_after }
+		const viewer = cell_viewer_from_auth(auth);
+		let page: ListPage<FieldJson>;
+		let far_ends: Array<Uuid>;
+		if (forward) {
+			// Forward listing: gate on view of the source, then page the fields
+			// whose target the caller may view (strict target-visibility, in SQL
+			// before the limit).
+			const { cell: source } = await require_viewable_cell(ctx, auth, input.source_id!);
+			const rows = await query_cell_field_list_for_source(ctx, viewer, source.id, {
+				// one past the page, to learn whether a next one exists
+				limit: limit + 1,
+				name_after: after?.position.key
+			});
+			page = to_list_page_natural(
+				rows,
+				limit,
+				to_field_json,
+				(row) => ({ edge: null, key: row.name }),
+				CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR.tags[0]!,
+				'name'
 			);
-			return { fields: rows.map(to_field_json) };
+			far_ends = page.items.map((f) => f.target_id);
+		} else {
+			// Reverse listing: 2-layer authz. First, view of the target.
+			// Without this, the count of returned rows leaks "at least N
+			// viewable cells link to this private target."
+			const { cell: target } = await require_viewable_cell(ctx, auth, input.target_id!);
+			// Then page the fields whose source the caller may view — filtered in
+			// SQL before the limit, so hidden sources never crowd out visible ones.
+			const edge = after?.position.edge;
+			const rows = await query_cell_field_list_for_target(ctx, viewer, target.id, {
+				limit: limit + 1,
+				after: edge ? { edge, name: after!.position.key } : undefined
+			});
+			page = to_list_page_natural(
+				rows,
+				limit,
+				to_field_json,
+				(row) => ({ edge: { micros: row.page_micros, id: row.source_id }, key: row.name }),
+				CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR.tags[0]!,
+				'name'
+			);
+			far_ends = page.items.map((f) => f.source_id);
 		}
-		// Reverse listing: 2-layer authz. First, view of the target.
-		// Without this, the count of returned rows leaks "at least N
-		// viewable cells link to this private target."
-		const { cell: target } = await require_viewable_cell(ctx, auth, input.target_id!);
-		// Then page the fields whose source the caller may view — filtered in
-		// SQL before the limit, so hidden sources never crowd out visible ones,
-		// and bounded so a heavily inbound-linked target can't force an
-		// unbounded read on this public endpoint.
-		const rows = await query_cell_field_list_for_target(
-			ctx,
-			cell_viewer_from_auth(auth),
-			target.id,
-			{
-				limit
-			}
-		);
-		return { fields: rows.map(to_field_json) };
+		return {
+			items: page.items,
+			next_cursor: page.next_cursor,
+			...(input.with_cells ? { cells: await query_far_end_cells_json(ctx, viewer, far_ends) } : {})
+		};
 	};
 
 	return [

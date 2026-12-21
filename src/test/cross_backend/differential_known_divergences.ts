@@ -52,6 +52,7 @@ export const differential_known_divergences: ReadonlyArray<KnownDivergence> = [
 		'actor_lookup',
 		'actor_search',
 		'cell_grant_create',
+		'cell_grant_list',
 		'cell_list',
 		'cell_field_list',
 		'cell_item_list'

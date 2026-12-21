@@ -240,7 +240,8 @@ Rules a caller would miss:
 Modules:
 
 - `auth/cell_data_schema.ts` — `CellData`, the base a per-kind schema spreads.
-- `auth/cell_action_specs.ts` — `CellJson`, the generic verb specs (`cell_create / get / update / delete / list / clone`), and `all_cell_action_specs`, which spreads the grant, field, item and audit registries in so codegen sees one cell namespace.
+- `auth/cell_json_schema.ts` — `CellJson` and the schemas it is built from (`CellVisibility`, `CellPath`, `CellRevision`), a leaf module so the relation specs answer cells (`with_cells`) without a cycle.
+- `auth/cell_action_specs.ts` — the generic verb specs (`cell_create / get / update / delete / list / clone`), and `all_cell_action_specs`, which spreads the grant, field, item and audit registries in so codegen sees one cell namespace.
 - `auth/cell_grant_action_specs.ts` / `cell_field_action_specs.ts` / `cell_item_action_specs.ts` / `cell_audit_action_specs.ts` — the relation, ACL and audit-timeline specs.
 - The cell rules are SQL (`db/cell_access_sql.ts`; `cell_viewer_from_auth` there is the `CellViewer` a request binds). Every per-cell gate reads the caller's level in one statement on the request context, `query_cell_for_viewer` (with the row) or `query_cell_access_for_viewer` (the level alone, what the edit gate and a link's far end read), and asks the level through `cell_access_edits` when it gates on edit; there is no in-memory form of the rules. Manage (global admin or the `created_by` actor) is not a grant level and not delegable; "admin" is always the **global** grant.
 - `auth/cell_create_authorize.ts` — `CellCreateAuthorize` (the `authorize_create` seam, asked on every create and each cell a clone writes), its input and verdict.
