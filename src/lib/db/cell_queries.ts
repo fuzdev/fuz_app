@@ -63,6 +63,11 @@ import type { CellVisibility } from '../auth/cell_json_schema.ts';
  * `grant_count` is a derived projection (correlated subquery against
  * `cell_grant` keyed by `cell_id`, served by `idx_cell_grant_cell`) —
  * not a table column. New cells naturally land at 0.
+ *
+ * Never answered as it is: `updated_by` is told only to a caller who edits
+ * the cell and `grant_count` only to one who manages it, so the wire shape is
+ * `to_cell_json(row, access)`, with the caller's level. The Rust twin's row
+ * doesn't serialize, for the same reason.
  */
 export interface CellRow {
 	id: Uuid;
