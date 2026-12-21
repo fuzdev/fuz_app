@@ -20,8 +20,7 @@
  * - `wire` — the handler code that turns a decision into a response field or
  *   picks the rule a verb asks: `cell_access_edits` in
  *   `db/cell_access_sql.ts` (what the edit gates ask of a level), the
- *   `can_edit` / `can_grant` projection in `auth/cell_actions.ts`, the
- *   bundle's far-end filter (`query_cell_visible_ids`), a link write's
+ *   `can_edit` / `can_grant` projection in `auth/cell_actions.ts`, a link write's
  *   far-end view check (`require_link_end_viewable` in
  *   `auth/cell_action_helpers.ts`), the grant revoke's self check and
  *   `still_admitted`, and the visibility write's manage check. No other
@@ -644,8 +643,8 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'sql',
 		direction: 'too_much',
 		file: IQ,
-		find: `AND \${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })}\n\t\t   AND ($3::text IS NULL OR \${list_page_natural_collate_sql('i.position')} > $3)`,
-		replace: `AND (\${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })} OR TRUE)\n\t\t   AND ($3::text IS NULL OR \${list_page_natural_collate_sql('i.position')} > $3)`,
+		find: `AND \${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })}\n\t\t   AND ($3::text IS NULL OR i.position > $3)`,
+		replace: `AND (\${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })} OR TRUE)\n\t\t   AND ($3::text IS NULL OR i.position > $3)`,
 		killed_by: [RELATIONS_PARITY]
 	}),
 	single({

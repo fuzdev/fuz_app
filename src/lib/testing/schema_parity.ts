@@ -171,7 +171,8 @@ const COLUMN_FIELDS = [
 	'udt_name',
 	'is_nullable',
 	'column_default',
-	'is_identity'
+	'is_identity',
+	'collation_name'
 ] as const satisfies ReadonlyArray<keyof ColumnSnapshot>;
 
 const diff_table = (

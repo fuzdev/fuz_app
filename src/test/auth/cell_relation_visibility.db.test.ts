@@ -11,15 +11,18 @@
  *   same filtering on the paginating list verbs.
  * - authed-viewer variant: a viewer-grant holder on a private parent sees
  *   only the children they can independently view.
+ * - the bundle's limit counts viewable edges: hidden edges ahead of visible
+ *   ones neither take a slot nor set `*_truncated`, which means more edges
+ *   the caller may view; and its items order bytewise (`B Z Zz a a0`).
  *
  * Inverts visiones' loose posture (it bundled all relation targets).
  *
  * @module
  */
 
-import { test, assert } from 'vitest';
+import { describe, test, assert } from 'vitest';
 
-import { cell_get_action_spec } from '#lib/auth/cell_action_specs.ts';
+import { cell_get_action_spec, CELL_RELATIONS_BUNDLE_LIMIT } from '#lib/auth/cell_action_specs.ts';
 import {
 	cell_item_insert_action_spec,
 	cell_item_list_action_spec,
@@ -33,6 +36,7 @@ import {
 import { cell_grant_create_action_spec } from '#lib/auth/cell_grant_action_specs.ts';
 import { fractional_indices_between } from '@fuzdev/fuz_util/fractional_index.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
+import type { Db } from '#lib/db/db.ts';
 import type { TestApp, TestAccount } from '#lib/testing/test_app.ts';
 import { create_cell_test_app, create_cell, call } from './cell_test_helpers.ts';
 import { describe_db } from '../cell_db_fixture.ts';
@@ -81,6 +85,30 @@ const wire_children = async (
 	assert.ok(f1.ok, JSON.stringify(f1));
 };
 
+/**
+ * Put `child_id` under `parent_id` at `count` positions `<prefix>000001`…,
+ * and point `count` fields `<prefix>000001`… of it at `child_id`: past the
+ * RPC budget, so raw rows.
+ */
+const seed_edges = async (
+	db: Db,
+	parent_id: Uuid,
+	child_id: Uuid,
+	prefix: string,
+	count: number
+): Promise<void> => {
+	await db.query(
+		`INSERT INTO cell_item (parent_id, position, child_id)
+		 SELECT $1, $2 || lpad(n::text, 6, '0'), $3 FROM generate_series(1, $4::int) AS n`,
+		[parent_id, prefix, child_id, count]
+	);
+	await db.query(
+		`INSERT INTO cell_field (source_id, name, target_id)
+		 SELECT $1, $2 || lpad(n::text, 6, '0'), $3 FROM generate_series(1, $4::int) AS n`,
+		[parent_id, prefix, child_id, count]
+	);
+};
+
 describe_db('cell relation visibility', (get_db) => {
 	test('public parent bundle hides the private child from an anonymous viewer', async () => {
 		const app = await create_cell_test_app(get_db);
@@ -115,8 +143,7 @@ describe_db('cell relation visibility', (get_db) => {
 			got.result.fields.map((f) => f.target_id),
 			[pub_child]
 		);
-		// Truncation flags reflect the raw (pre-filter) relation size: both
-		// relations had 2 rows, well under the bundle cap.
+		// One visible edge each, well under the bundle cap.
 		assert.strictEqual(got.result.items_truncated, false);
 		assert.strictEqual(got.result.fields_truncated, false);
 	});
@@ -295,5 +322,99 @@ describe_db('cell relation visibility', (get_db) => {
 		assert.ok(got.ok, JSON.stringify(got));
 		assert.deepStrictEqual(got.result.items, []);
 		assert.deepStrictEqual(got.result.fields, []);
+	});
+
+	describe('the bundle limit counts viewable edges', () => {
+		const LIMIT = CELL_RELATIONS_BUNDLE_LIMIT;
+		const setup = async () => {
+			const app = await create_cell_test_app(get_db);
+			const owner = await app.create_account({ username: 'rel_bundle_owner' });
+			const headers = owner.create_session_headers();
+			const make = async (visibility: 'public' | 'private'): Promise<Uuid> =>
+				(await create_cell(app, { kind: 'note', data: {}, visibility, headers })).id;
+			const parent = await make('public');
+			const hidden = await make('private');
+			const shown = await make('public');
+			// more hidden edges than the limit, every one ahead of the visible ones
+			await seed_edges(get_db(), parent, hidden, 'a', LIMIT + 3);
+			const get = async (as_owner: boolean) => {
+				const got = await call(
+					app,
+					cell_get_action_spec,
+					{ id: parent },
+					as_owner ? headers : undefined
+				);
+				assert.ok(got.ok, JSON.stringify(got));
+				return got.result;
+			};
+			return { parent, hidden, shown, get };
+		};
+
+		test('hidden edges ahead neither crowd out a visible one nor count', async () => {
+			const { parent, shown, get } = await setup();
+			await seed_edges(get_db(), parent, shown, 'b', 1);
+			const anon = await get(false);
+			assert.deepStrictEqual(
+				anon.items.map((i) => i.child_id),
+				[shown]
+			);
+			assert.deepStrictEqual(
+				anon.fields.map((f) => f.target_id),
+				[shown]
+			);
+			assert.strictEqual(anon.items_truncated, false);
+			assert.strictEqual(anon.fields_truncated, false);
+			// the owner views every far end: past the limit, so truncated
+			const owned = await get(true);
+			assert.strictEqual(owned.items.length, LIMIT);
+			assert.strictEqual(owned.fields.length, LIMIT);
+			assert.strictEqual(owned.items_truncated, true);
+			assert.strictEqual(owned.fields_truncated, true);
+		});
+
+		test('exactly the limit visible is whole; one more is truncated', async () => {
+			const { parent, shown, get } = await setup();
+			await seed_edges(get_db(), parent, shown, 'b', LIMIT);
+			const whole = await get(false);
+			assert.strictEqual(whole.items.length, LIMIT);
+			assert.strictEqual(whole.fields.length, LIMIT);
+			assert.ok(whole.items.every((i) => i.child_id === shown));
+			assert.ok(whole.fields.every((f) => f.target_id === shown));
+			assert.strictEqual(whole.items_truncated, false);
+			assert.strictEqual(whole.fields_truncated, false);
+
+			await seed_edges(get_db(), parent, shown, 'c', 1);
+			const past = await get(false);
+			assert.strictEqual(past.items.length, LIMIT);
+			assert.strictEqual(past.fields.length, LIMIT);
+			assert.strictEqual(past.items_truncated, true);
+			assert.strictEqual(past.fields_truncated, true);
+			// the first `LIMIT` visible, in order: the one past it is left out
+			assert.strictEqual(past.items.at(-1)!.position, `b${String(LIMIT).padStart(6, '0')}`);
+		});
+	});
+
+	test('the bundle orders items bytewise, whatever the database collation', async () => {
+		const app = await create_cell_test_app(get_db);
+		const owner = await app.create_account({ username: 'rel_bundle_order' });
+		const headers = owner.create_session_headers();
+		const { id: parent } = await create_cell(app, { kind: 'collection', data: {}, headers });
+		const { id: child } = await create_cell(app, { kind: 'note', data: {}, headers });
+		for (const position of ['a0', 'Zz', 'a', 'B', 'Z']) {
+			const r = await call(
+				app,
+				cell_item_insert_action_spec,
+				{ parent_id: parent, child_id: child, position: position as CellItemPosition },
+				headers
+			);
+			assert.ok(r.ok, JSON.stringify(r));
+		}
+		const got = await call(app, cell_get_action_spec, { id: parent }, headers);
+		assert.ok(got.ok, JSON.stringify(got));
+		// a locale (`en_US.UTF-8`) sorts `a a0 B Z Zz`
+		assert.deepStrictEqual(
+			got.result.items.map((i) => i.position),
+			['B', 'Z', 'Zz', 'a', 'a0']
+		);
 	});
 });

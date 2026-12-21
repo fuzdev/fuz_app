@@ -31,6 +31,7 @@ const create_column = (overrides: Partial<ColumnSnapshot> = {}): ColumnSnapshot 
 	is_nullable: false,
 	column_default: null,
 	is_identity: false,
+	collation_name: null,
 	...overrides
 });
 
@@ -165,6 +166,22 @@ describe('diff_schema_snapshots', () => {
 		assert.strictEqual(diffs.length, 1);
 		assert.strictEqual(diffs[0]?.kind, 'column_field_differs');
 		assert.strictEqual(diffs[0]!.kind === 'column_field_differs' && diffs[0].field, 'is_identity');
+	});
+
+	test('column_field_differs: collation_name', () => {
+		const diffs = diff_schema_snapshots(
+			create_snapshot({
+				tables: { t: create_table({ columns: { c: create_column({ collation_name: 'C' }) } }) }
+			}),
+			create_snapshot({
+				tables: { t: create_table({ columns: { c: create_column({ collation_name: null }) } }) }
+			})
+		);
+		assert.strictEqual(diffs.length, 1);
+		assert.strictEqual(
+			diffs[0]!.kind === 'column_field_differs' && diffs[0].field,
+			'collation_name'
+		);
 	});
 
 	test('index_only_in (both sides)', () => {

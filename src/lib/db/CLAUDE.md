@@ -154,7 +154,10 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   (`data` / `path`, a field or item write on the cell); visibility, grant and
   soft-delete writes leave it. Nullable `created_by` FK to `actor` (NULL =
   system origin); `updated_by` and `cell_grant.granted_by` are provenance stamps
-  with no FK. GIN on `data` / `refs`; global partial-unique on `path`.
+  with no FK. GIN on `refs`; global partial-unique on `path`; `idx_cell_parent`
+  (`parent_id, created_at, id`, partial-active) for a container's children.
+  `cell_item.position` is `TEXT COLLATE "C"`, so the primary key orders it
+  bytewise.
 - **`cell_queries.ts`** —
   `query_cell_create / get / get_by_path / update / delete`,
   `query_cell_id_by_path` (the id alone, what `cell_get` resolves a path to),
@@ -172,8 +175,6 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `query_cell_access_for_viewer` (that statement projecting the level alone:
   the edit gate's reads before and after its lock, a link's far-end check, and the
   grant revoke's `still_admitted`),
-  `query_cell_visible_ids` (which of some ids the caller may view, the
-  `cell_get` bundle's far-end filter),
   the generic `query_cell_list` (one keyset page, `list_page.ts`, of rows
   with the caller's level, `access`: filter + SQL-side view predicate
   `can_view_cell_sql`, bound through one `viewer: CellViewer`; the `kind`
@@ -224,10 +225,11 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
 - **`cell_item_queries.ts`** — ordered children
   (`(parent_id, position) → child_id`, fractional-index keyed):
   `query_cell_item_insert` (throws `23505` on collision), `_move`, `_delete`,
-  `_list_for_parent` (`{limit, position_after}`, `position` bytewise under
-  `COLLATE "C"`), `_list_for_child` (`{limit, after}`, oldest first, each row
-  with its `page_micros`). Same soft-delete JOIN and viewer filter. The verbs
-  page both directions on the natural cursors of `list_page.ts`.
+  `_list_for_parent` (`{limit, position_after}`, `position` bytewise by its
+  column's `COLLATE "C"`, read on the primary key), `_list_for_child`
+  (`{limit, after}`, oldest first, each row with its `page_micros`). Same
+  soft-delete JOIN and viewer filter. The verbs page both directions on the
+  natural cursors of `list_page.ts`.
 - **`cell_audit_queries.ts`** — `query_audit_log_list_by_cell`: matches
   `audit_log` rows whose `metadata` names the cell on any of the cell-domain
   keys (`cell_id` / `source_id` / `new_id` / `parent_id` / `child_id` /

@@ -319,8 +319,7 @@ describe_db('cell_clone', (get_db) => {
 		};
 
 		/**
-		 * Past half the byte bound, so one copy fits and two don't. Many short
-		 * strings: pglet's `idx_cell_data` can't hold one long one.
+		 * Past half the byte bound, so one copy fits and two don't.
 		 */
 		const heavy = {
 			parts: Array.from({ length: Math.ceil(CELL_CLONE_DATA_BYTES_MAX / 2 / 2000) }, () =>

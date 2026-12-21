@@ -1478,6 +1478,9 @@ reverse oldest edge first (`v1.item_ca.<micros>.<parent_id>.<position>`,
 own); a cursor of the other direction is refused. A page holds only edges
 whose far end the caller may view, and `with_cells: true` adds `cells`, each
 far end once, so a collection reads in one call (with `limit` at most `CELL_LIST_LIMIT_MAX`).
+`cell_get` bundles the first `CELL_RELATIONS_BUNDLE_LIMIT` fields and items
+the caller may view; `fields_truncated` / `items_truncated` say more such
+edges exist, and a hidden edge neither takes a slot nor counts.
 
 A cell's `kind` is a top-level, write-once field (`null` for a typeless cell),
 not part of `data`. The app shapes the layer through hooks on the

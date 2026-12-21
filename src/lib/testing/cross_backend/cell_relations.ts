@@ -37,7 +37,9 @@ import '../assert_dev_env.ts';
  *   still leaves the public one on an anonymous page, in all four lists. An
  *   out-of-range or mistyped `limit` (`0`, `-1`, `1.5`, past the max, `null`,
  *   a string) is `invalid_params` in every direction, and the reverse lists
- *   read oldest edge first.
+ *   read oldest edge first. `cell_get`'s bundle counts the same way: hidden
+ *   edges past its limit, ahead of one visible edge, leave that edge in an
+ *   anonymous bundle with `*_truncated` false.
  * - **paging by cursor** — forward item positions page bytewise (`B Z Zz
  *   a a0`) with `item_pa` cursors, `with_cells` answering the one visible
  *   child at the reader's level and never the hidden one; the reverse list
@@ -104,6 +106,7 @@ import {
 
 import {
 	CELL_CLONE_DATA_BYTES_MAX,
+	CELL_RELATIONS_BUNDLE_LIMIT,
 	ERROR_CELL_CLONE_TOO_LARGE,
 	CellCreateOutput,
 	CellDeleteOutput,
@@ -804,6 +807,74 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
+			"cell_get's bundle counts viewable edges: hidden ones neither crowd nor truncate",
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_bundle_owner' });
+				const t = fixture.fresh_transport();
+				const h = owner.create_session_headers();
+				const anon = fixture.fresh_transport({ origin: null });
+				const parent = await create_cell(t, rpc_path, h, { data: {}, visibility: 'public' });
+				const hidden = await create_cell(t, rpc_path, h, { data: {}, visibility: 'private' });
+				const shown = await create_cell(t, rpc_path, h, { data: {}, visibility: 'public' });
+				// past the bundle's limit of hidden edges, each ahead of the one
+				// visible edge in order, then that edge
+				const hidden_count = CELL_RELATIONS_BUNDLE_LIMIT + 1;
+				const link = async (key: string, end: string): Promise<void> => {
+					expect_output(
+						await cross_rpc_call(
+							t,
+							rpc_path,
+							'cell_item_insert',
+							{ parent_id: parent, child_id: end, position: key },
+							h
+						),
+						CellItemInsertOutput
+					);
+					expect_output(
+						await cross_rpc_call(
+							t,
+							rpc_path,
+							'cell_field_set',
+							{ source_id: parent, name: key, target_id: end },
+							h
+						),
+						CellFieldSetOutput
+					);
+				};
+				for (let i = 0; i < hidden_count; i++) {
+					await link(`a${String(i).padStart(6, '0')}`, hidden);
+				}
+				await link('b0', shown);
+				const get = async (transport: FetchTransport, headers: Record<string, string>) =>
+					expect_output(
+						await cross_rpc_call(transport, rpc_path, 'cell_get', { id: parent }, headers),
+						CellGetOutput
+					);
+				const seen = await get(anon, {});
+				assert.deepStrictEqual(
+					seen.items.map((i) => i.child_id),
+					[shown],
+					'the visible item, past the hidden ones'
+				);
+				assert.deepStrictEqual(
+					seen.fields.map((f) => f.target_id),
+					[shown],
+					'the visible field, past the hidden ones'
+				);
+				assert.strictEqual(seen.items_truncated, false, 'hidden items do not count');
+				assert.strictEqual(seen.fields_truncated, false, 'hidden fields do not count');
+				// the owner views every far end: past the limit, so truncated
+				const owned = await get(t, h);
+				assert.strictEqual(owned.items.length, CELL_RELATIONS_BUNDLE_LIMIT);
+				assert.strictEqual(owned.fields.length, CELL_RELATIONS_BUNDLE_LIMIT);
+				assert.strictEqual(owned.items_truncated, true);
+				assert.strictEqual(owned.fields_truncated, true);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_relations']),
 			'relation lists and grants page by cursor: bytewise keys, edges oldest first, each far end once',
 			async () => {
 				const fixture = await setup_test();
@@ -1328,8 +1399,7 @@ export const describe_cell_relations_cross_tests = (
 					data: {},
 					visibility: 'public'
 				});
-				// private, so the cloner's copy leaves it out; many short strings,
-				// since pglet's `idx_cell_data` can't hold one long one
+				// private, so the cloner's copy leaves it out
 				const parts = Array.from({ length: Math.ceil(CELL_CLONE_DATA_BYTES_MAX / 2 / 2000) }, () =>
 					'x'.repeat(2000)
 				);

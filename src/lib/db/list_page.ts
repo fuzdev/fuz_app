@@ -576,8 +576,10 @@ export const to_list_page_natural = <R, T>(
  * A natural key's SQL compared bytewise, `COLLATE "C"`, as a fractional-index
  * position and the twins' engines need: a database's own collation
  * (`en_US.UTF-8`) sorts `a` before `B`, which misorders a position and would
- * order the two spines' engines differently. Twin of the Rust
- * `list_page_natural_collate_sql`.
+ * order the two spines' engines differently. `cell_item.position` carries
+ * `COLLATE "C"` on its column, so a read of it alone needs none of this and
+ * keeps its index; a name and an edge list's composite order still do. Twin of
+ * the Rust `list_page_natural_collate_sql`.
  *
  * @param key - the key column's SQL expression
  */

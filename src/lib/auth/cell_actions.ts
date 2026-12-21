@@ -118,7 +118,6 @@ import { type CellJson, type CellPath } from './cell_json_schema.ts';
 import {
 	query_cell_create,
 	query_cell_for_viewer,
-	query_cell_visible_ids,
 	query_cell_get,
 	query_cell_id_by_path,
 	query_cell_update,
@@ -142,7 +141,6 @@ import {
 	query_cell_item_list_for_parent
 } from '../db/cell_item_queries.ts';
 import {
-	CELL_VIEWER_UNRESTRICTED,
 	cell_access_edits,
 	cell_viewer_from_auth,
 	type CellAccess,
@@ -418,13 +416,16 @@ export const create_cell_actions = (
 		const read = id === null ? null : await query_cell_for_viewer(ctx, auth, id);
 		if (!read || read.access === 'none') throw cell_not_found_error();
 		const row = read.cell;
-		// The two bundle fetches share only `row.id`. Each fetches one over the
-		// cap so we can detect truncation without a separate count query.
+		// The bundle reads only edges whose far end the caller may view, the
+		// filter applied before the limit, so hidden edges neither take a slot
+		// nor count: `*_truncated` means more edges the caller may view. One
+		// read past the cap detects truncation without a count query.
+		const viewer = cell_viewer_from_auth(auth);
 		const [fields, items] = await Promise.all([
-			query_cell_field_list_for_source(ctx, CELL_VIEWER_UNRESTRICTED, row.id, {
+			query_cell_field_list_for_source(ctx, viewer, row.id, {
 				limit: CELL_RELATIONS_BUNDLE_LIMIT + 1
 			}),
-			query_cell_item_list_for_parent(ctx, CELL_VIEWER_UNRESTRICTED, row.id, {
+			query_cell_item_list_for_parent(ctx, viewer, row.id, {
 				limit: CELL_RELATIONS_BUNDLE_LIMIT + 1
 			})
 		]);
@@ -435,19 +436,9 @@ export const create_cell_actions = (
 		// the manager's to curate).
 		const can_grant = read.access === 'manage';
 		const fields_truncated = fields.length > CELL_RELATIONS_BUNDLE_LIMIT;
-		const fields_bundled = fields_truncated ? fields.slice(0, CELL_RELATIONS_BUNDLE_LIMIT) : fields;
+		const fields_visible = fields_truncated ? fields.slice(0, CELL_RELATIONS_BUNDLE_LIMIT) : fields;
 		const items_truncated = items.length > CELL_RELATIONS_BUNDLE_LIMIT;
-		const items_bundled = items_truncated ? items.slice(0, CELL_RELATIONS_BUNDLE_LIMIT) : items;
-		// Strict target-visibility: drop bundled relations whose target
-		// the caller can't view, so a viewer of this cell can't enumerate
-		// private linked cells by id. One batched filter over both relation
-		// id-sets. `*_truncated` still reflects the raw relation size.
-		const visible_targets = await query_cell_visible_ids(ctx, auth, [
-			...fields_bundled.map((f) => f.target_id),
-			...items_bundled.map((i) => i.child_id)
-		]);
-		const fields_visible = fields_bundled.filter((f) => visible_targets.has(f.target_id));
-		const items_visible = items_bundled.filter((i) => visible_targets.has(i.child_id));
+		const items_visible = items_truncated ? items.slice(0, CELL_RELATIONS_BUNDLE_LIMIT) : items;
 		return {
 			cell: to_cell_json(row, read.access),
 			fields: fields_visible.map(to_field_json),

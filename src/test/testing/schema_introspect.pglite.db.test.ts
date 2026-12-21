@@ -125,7 +125,8 @@ describe('query_schema_snapshot columns (PGlite)', () => {
 			udt_name: 'bool',
 			is_nullable: false,
 			column_default: 'false',
-			is_identity: false
+			is_identity: false,
+			collation_name: null
 		});
 		// `email TEXT`
 		assert.deepStrictEqual(account.email, {
@@ -133,7 +134,8 @@ describe('query_schema_snapshot columns (PGlite)', () => {
 			udt_name: 'text',
 			is_nullable: true,
 			column_default: null,
-			is_identity: false
+			is_identity: false,
+			collation_name: null
 		});
 		assert.strictEqual(account.id!.column_default, 'gen_random_uuid()');
 		assert.strictEqual(
@@ -155,7 +157,8 @@ describe('query_schema_snapshot columns (PGlite)', () => {
 			udt_name: 'int8',
 			is_nullable: false,
 			column_default: null,
-			is_identity: true
+			is_identity: true,
+			collation_name: null
 		});
 		assert.strictEqual(columns.n!.is_identity, false);
 		assert.strictEqual(columns.n!.is_nullable, true);

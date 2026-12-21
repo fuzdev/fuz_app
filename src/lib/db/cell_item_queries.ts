@@ -34,7 +34,6 @@ import {
 } from './cell_access_sql.ts';
 import {
 	list_page_natural_order_sql,
-	list_page_natural_collate_sql,
 	list_page_key_micros_sql,
 	list_page_natural_after_sql,
 	type ListPagePosition
@@ -169,8 +168,9 @@ export const query_cell_item_delete = async (
 
 /**
  * Forward items list (`parent.items[]`), ordered by `position` compared
- * bytewise (`COLLATE "C"`, the order a fractional index needs, whatever the
- * database's collation).
+ * bytewise: the column is `COLLATE "C"` (the order a fractional index needs,
+ * whatever the database's collation), so the primary key serves the order and
+ * the cursor's comparison.
  *
  * Up to `limit` items whose child is live and one `viewer` may view
  * (`can_view_cell_sql`, applied before the limit); `position_after` pages on.
@@ -198,8 +198,8 @@ export const query_cell_item_list_for_parent = async (
 		 WHERE i.parent_id = $1
 		   AND c.deleted_at IS NULL
 		   AND ${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })}
-		   AND ($3::text IS NULL OR ${list_page_natural_collate_sql('i.position')} > $3)
-		 ORDER BY ${list_page_natural_collate_sql('i.position')} ASC
+		   AND ($3::text IS NULL OR i.position > $3)
+		 ORDER BY i.position ASC
 		 LIMIT $2`,
 		[parent_id, limit, position_after, ...cell_viewer_params(viewer)]
 	);

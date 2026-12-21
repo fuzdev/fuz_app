@@ -9,7 +9,9 @@
  * JSON-serializable) and pins
  * the SERIAL→BIGSERIAL widening on `audit_log.seq` — a regression on
  * that fix would surface immediately here instead of waiting for zzz's
- * cross-impl gate to catch it.
+ * cross-impl gate to catch it — and `cell_item.position`'s `C` collation,
+ * read on every driver, so a dropped `COLLATE "C"` fails here without a
+ * PostgreSQL leg.
  *
  * These cases read tables, columns, constraints, sequences and enums off the
  * snapshot and compare no index definition across engines, so they take it
@@ -184,6 +186,17 @@ describe_db('query_schema_snapshot', (get_db) => {
 		} finally {
 			await db.query(`DROP TABLE schema_introspect_no_index`);
 		}
+	});
+});
+
+describe_cell_db('query_schema_snapshot column collation', (get_db) => {
+	test('cell_item.position is collated C; a default-collated column reads null', async () => {
+		const snap = await snapshot(get_db());
+		const position = snap.tables.cell_item?.columns.position;
+		assert.ok(position, 'cell_item.position missing from the snapshot');
+		assert.strictEqual(position.collation_name, 'C');
+		assert.strictEqual(snap.tables.cell_field?.columns.name?.collation_name, null);
+		assert.strictEqual(snap.tables.cell?.columns.id?.collation_name, null);
 	});
 });
 

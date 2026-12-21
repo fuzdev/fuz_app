@@ -216,9 +216,10 @@ export type CellListCursor = Infer<typeof CellListCursor>;
 
 /**
  * Hard cap on bundled relation arrays in `cell_get` (per-relation
- * `LIMIT`). Beyond this the response sets `*_truncated: true` and the
- * client pages the relation with `cell_item_list({parent_id, cursor})` /
- * `cell_field_list({source_id, cursor})`.
+ * `LIMIT`, counting the edges the caller may view). Beyond this the response
+ * sets `*_truncated: true` and the client pages the relation with
+ * `cell_item_list({parent_id, cursor})` / `cell_field_list({source_id,
+ * cursor})`.
  *
  * Also the most fields, and the most items, one `cell_clone` copies; past it
  * the clone is `ERROR_CELL_CLONE_TOO_LARGE`.
@@ -294,11 +295,11 @@ export type CellGetInput = Infer<typeof CellGetInput>;
 /**
  * Output for `cell_get`. Bundles relation arrays (`fields` + `items`)
  * server-side via JOINs so the common "show this cell with its
- * children" flow needs one round-trip. Targets are filtered to those the
- * caller may view (strict target-visibility); `*_truncated` reports the
- * relation's size before that filter, so it can be `true` while fewer than
- * `CELL_RELATIONS_BUNDLE_LIMIT` edges are returned. Per-relation `LIMIT
- * CELL_RELATIONS_BUNDLE_LIMIT`; clients page the relation with
+ * children" flow needs one round-trip. Only edges whose far end the
+ * caller may view are read (strict target-visibility), the filter applied
+ * before the per-relation `LIMIT CELL_RELATIONS_BUNDLE_LIMIT`, so a hidden
+ * edge neither takes a slot nor counts: `*_truncated` means more edges the
+ * caller may view. Clients page the relation with
  * `cell_item_list({parent_id, cursor})` / `cell_field_list({source_id,
  * cursor})` when truncated.
  */

@@ -44,7 +44,8 @@ const COLUMN = {
 	udt_name: 'uuid',
 	is_nullable: false,
 	column_default: 'gen_random_uuid()',
-	is_identity: false
+	is_identity: false,
+	collation_name: null
 };
 const TABLE = {
 	columns: {
@@ -54,7 +55,8 @@ const TABLE = {
 			udt_name: 'text',
 			is_nullable: true,
 			column_default: null,
-			is_identity: false
+			is_identity: false,
+			collation_name: null
 		}
 	},
 	indexes: [{ name: 'account_pkey', definition: 'CREATE UNIQUE INDEX …' }],
@@ -267,7 +269,8 @@ describe('the snapshot schemas drop unknown keys', () => {
 			'udt_name',
 			'is_nullable',
 			'column_default',
-			'is_identity'
+			'is_identity',
+			'collation_name'
 		]);
 	});
 });

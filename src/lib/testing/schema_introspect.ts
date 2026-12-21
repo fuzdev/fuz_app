@@ -67,7 +67,14 @@ export const ColumnSnapshot = strip_object({
 	/** Default-value expression as Postgres reports it, or `null` if none. */
 	column_default: nullable(string),
 	/** `true` when the column was declared GENERATED ... AS IDENTITY. */
-	is_identity: boolean
+	is_identity: boolean,
+	/**
+	 * The column's collation from `information_schema.columns.collation_name`
+	 * (`C` for `cell_item.position`), or `null` for the database default and a
+	 * type with no collation. A locale orders a text key differently from `C`,
+	 * so a twin declaring a different collation is drift.
+	 */
+	collation_name: nullable(string)
 });
 export type ColumnSnapshot = Infer<typeof ColumnSnapshot>;
 
@@ -211,6 +218,7 @@ interface ColumnRow {
 	is_nullable: string;
 	column_default: string | null;
 	is_identity: string;
+	collation_name: string | null;
 }
 
 interface IndexRow {
@@ -300,7 +308,7 @@ export const query_schema_snapshot = async (
 	// distinguishes int4 from int8 (SERIAL vs BIGSERIAL).
 	const column_rows = await db.query<ColumnRow>(
 		`SELECT table_name, column_name, data_type, udt_name, is_nullable,
-		        column_default, is_identity
+		        column_default, is_identity, collation_name
 		 FROM information_schema.columns
 		 WHERE table_schema = $1
 		 ORDER BY table_name ASC, ordinal_position ASC`,
@@ -368,7 +376,8 @@ export const query_schema_snapshot = async (
 				udt_name: row.udt_name,
 				is_nullable: row.is_nullable === 'YES',
 				column_default: row.column_default,
-				is_identity: row.is_identity === 'YES'
+				is_identity: row.is_identity === 'YES',
+				collation_name: row.collation_name
 			};
 		}
 		const indexes = index_rows

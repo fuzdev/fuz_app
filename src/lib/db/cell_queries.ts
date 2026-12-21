@@ -332,36 +332,6 @@ export const query_cell_access_for_viewer = async (
 };
 
 /**
- * The subset of `ids` the caller may view, in one query through the view
- * rule's one SQL form (`can_view_cell_sql`), reading no payload: what a
- * relation read filters its far ends by, so an editor of a public parent
- * can't enumerate private children by id, nor a public cell leak the
- * existence of private linked cells.
- *
- * Soft-deleted cells and ids with no cell are absent (not viewable).
- *
- * @param deps - query deps
- * @param auth - the caller's request context, or `null` for an unauthenticated one
- * @param ids - candidate cell ids (duplicates are harmless)
- * @returns the ids the caller may view
- */
-export const query_cell_visible_ids = async (
-	deps: QueryDeps,
-	auth: RequestContext | null,
-	ids: ReadonlyArray<Uuid>
-): Promise<Set<Uuid>> => {
-	if (ids.length === 0) return new Set();
-	const rows = await deps.db.query<{ id: Uuid }>(
-		`WITH ${caller_role_grants_cte('$4', '$5')}
-		 SELECT c.id FROM cell c
-		 WHERE c.id = ANY($1::uuid[]) AND c.deleted_at IS NULL
-		   AND ${can_view_cell_sql('c', { is_admin: '$2', actor_id: '$3' })}`,
-		[[...new Set(ids)], ...cell_viewer_params(cell_viewer_from_auth(auth))]
-	);
-	return new Set(rows.map((r) => r.id));
-};
-
-/**
  * Whether a live (not soft-deleted) cell of `kind` has this id — what a
  * cell-backed scope kind's `exists` reads (`create_cell_scope_kind`). Twin of
  * the Rust `fuz_cell::cell_queries::query_cell_live_of_kind`.

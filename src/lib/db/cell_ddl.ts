@@ -125,11 +125,12 @@ CREATE TABLE IF NOT EXISTS cell (
  *   allowed.
  * - `idx_cell_kind`: the `cell_list` kind filter (`cell.kind = ?`) and
  *   kind-scoped scans. Active-only.
- * - `idx_cell_data`: shape-driven queries (`data @> ...`).
  * - `idx_cell_refs`: cells-by-fact discovery (cross-cell reference graph).
  * - `idx_cell_created_by`: "cells this actor created" queries.
  * - `idx_cell_root`: flat-subtree feed/scope queries by governing root
  *   (`cell.root_id = ?`). Active-only.
+ * - `idx_cell_parent`: a container's children (`cell.parent_id = ?`), paged
+ *   in creation order. Active-only.
  *
  * Parent↔child membership and named relations live in sibling tables;
  * see `CELL_ITEM_INDEXES` / `CELL_FIELD_INDEXES` below.
@@ -142,13 +143,13 @@ const CELL_INDEXES: Array<string> = [
 		WHERE path IS NOT NULL AND deleted_at IS NULL`,
 	`CREATE INDEX IF NOT EXISTS idx_cell_kind ON cell(kind)
 		WHERE deleted_at IS NULL`,
-	`CREATE INDEX IF NOT EXISTS idx_cell_data ON cell USING gin(data)
-		WHERE deleted_at IS NULL`,
 	`CREATE INDEX IF NOT EXISTS idx_cell_refs ON cell USING gin(refs)
 		WHERE refs IS NOT NULL AND deleted_at IS NULL`,
 	`CREATE INDEX IF NOT EXISTS idx_cell_created_by ON cell(created_by)
 		WHERE deleted_at IS NULL`,
 	`CREATE INDEX IF NOT EXISTS idx_cell_root ON cell(root_id)
+		WHERE deleted_at IS NULL`,
+	`CREATE INDEX IF NOT EXISTS idx_cell_parent ON cell(parent_id, created_at, id)
 		WHERE deleted_at IS NULL`
 ];
 
@@ -240,12 +241,14 @@ const CELL_FIELD_INDEXES: Array<string> = [
  * fractional-indexing string. `(parent_id, position)` PK enforces one cell
  * per slot; the same `child_id` may appear at multiple positions (the
  * primitive is JSON-array-shaped — ordered multiset, not set). Domain
- * dedup rules ride on top in helpers.
+ * dedup rules ride on top in helpers. `position` is `COLLATE "C"`: a
+ * fractional index orders bytewise, where a database's locale
+ * (`en_US.UTF-8`) sorts `a` before `B`.
  */
 const CELL_ITEM_SCHEMA = `
 CREATE TABLE IF NOT EXISTS cell_item (
 	parent_id UUID NOT NULL REFERENCES cell(id) ON DELETE CASCADE,
-	position TEXT NOT NULL,
+	position TEXT COLLATE "C" NOT NULL,
 	child_id UUID NOT NULL REFERENCES cell(id) ON DELETE CASCADE,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 	PRIMARY KEY (parent_id, position)
@@ -255,12 +258,12 @@ CREATE TABLE IF NOT EXISTS cell_item (
  * `cell_item` indexes.
  *
  * - PK on `(parent_id, position)` covers ordered scans for the per-parent
- *   items list (`SELECT ... ORDER BY position`).
+ *   items list (`SELECT ... ORDER BY position`, bytewise by the column's
+ *   collation).
  * - `idx_cell_item_child` covers reverse lookup ("which parents contain
  *   this child?").
  */
 const CELL_ITEM_INDEXES: Array<string> = [
-	`CREATE INDEX IF NOT EXISTS idx_cell_item_parent_position ON cell_item(parent_id, position)`,
 	`CREATE INDEX IF NOT EXISTS idx_cell_item_child ON cell_item(child_id)`
 ];
 

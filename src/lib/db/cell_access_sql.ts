@@ -64,8 +64,8 @@ export const CELL_VIEWER_ANONYMOUS: Extract<CellViewer, { kind: 'anonymous' }> =
 };
 
 /**
- * A server-side read that filters nothing. For a caller that applies its own
- * view check afterwards (the `cell_get` bundle) or acts for the server itself.
+ * A server-side read that filters nothing, for a caller that acts for the
+ * server itself (a seed). A caller's read binds its own viewer instead.
  */
 export const CELL_VIEWER_UNRESTRICTED: Extract<CellViewer, { kind: 'unrestricted' }> = {
 	kind: 'unrestricted'
