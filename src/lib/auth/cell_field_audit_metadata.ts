@@ -1,5 +1,5 @@
 /**
- * Audit-log metadata schemas for `cell_field_set` / `cell_field_delete`.
+ * Audit-log metadata schemas for `cell_field_set` / `cell_field_remove`.
  *
  * IDs only — same discipline as the cell + cell_grant envelopes (audit
  * logs store references, not denormalized strings). Apps register these
@@ -26,12 +26,13 @@ export const CellFieldSetAuditMetadata = loose_object({
 export type CellFieldSetAuditMetadata = Infer<typeof CellFieldSetAuditMetadata>;
 
 /**
- * Metadata envelope for `cell_field_delete`. `target_id` is the removed
- * edge's target — absent on a staged delete, which removes nothing yet.
+ * Metadata envelope for `cell_field_remove`. `target_id` is the removed
+ * edge's target; the event is written only when a field was removed, always with
+ * its target.
  */
-export const CellFieldDeleteAuditMetadata = loose_object({
+export const CellFieldRemoveAuditMetadata = loose_object({
 	source_id: Uuid,
 	name: string,
 	target_id: optional(Uuid)
 });
-export type CellFieldDeleteAuditMetadata = Infer<typeof CellFieldDeleteAuditMetadata>;
+export type CellFieldRemoveAuditMetadata = Infer<typeof CellFieldRemoveAuditMetadata>;

@@ -8,10 +8,11 @@
  *   `target` must be view-admitted, read under the source's row lock
  *   (`require_link_end_viewable`), so a caller can't link to a cell they
  *   couldn't otherwise see. Idempotent UPSERT on `(source_id, name)`.
- * - `cell_field_delete` — admin / owner / editor-grant on `source`.
- *   Idempotent: `deleted: false` when no row matched. Answers by name, not
- *   target: an edge to a target the caller can't view deletes as
- *   `deleted: true`, since the field list is the source editor's.
+ * - `cell_field_remove` — admin / owner / editor-grant on `source`.
+ *   Idempotent: `removed: false` when no row matched. Answers by name, not
+ *   target: an edge to a target the caller can't view removes as
+ *   `removed: true`, since the field list is the source editor's. The target
+ *   cell is untouched.
  * - `cell_field_list` — bidirectional, a page of up to `limit` fields
  *   whose other end the caller may view (filtered in SQL, before the
  *   limit). Forward (pass `source_id`) is gated on view of the source
@@ -23,11 +24,11 @@
  * IDOR-mask 404s on cell-miss / cell-unviewable, mirroring the existence-
  * leak guards in `auth/cell_actions.ts` / `auth/cell_grant_actions.ts`.
  *
- * A field set, and a field delete that removes a row, is a content write to
+ * A field set, and a field remove that removes a row, is a content write to
  * the source: it moves the source's `revision`, under the source's row lock
  * (`lock_editable_cell`).
  *
- * Audit events `cell_field_set` / `cell_field_delete` carry IDs only — see
+ * Audit events `cell_field_set` / `cell_field_remove` carry IDs only — see
  * `auth/cell_field_audit_metadata.ts`.
  *
  * @module
@@ -45,19 +46,19 @@ import type { ActionFactoryDeps } from './deps.ts';
 
 import {
 	cell_field_set_action_spec,
-	cell_field_delete_action_spec,
+	cell_field_remove_action_spec,
 	cell_field_list_action_spec,
 	type CellFieldSetInput,
 	type CellFieldSetOutput,
-	type CellFieldDeleteInput,
-	type CellFieldDeleteOutput,
+	type CellFieldRemoveInput,
+	type CellFieldRemoveOutput,
 	type CellFieldListInput,
 	type CellFieldListOutput,
 	type CellFieldName,
-	type FieldJson,
+	type CellFieldJson,
 	ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET,
-	CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR,
-	CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR
+	CELL_FIELD_LIST_FORWARD_CURSOR_GRAMMAR,
+	CELL_FIELD_LIST_REVERSE_CURSOR_GRAMMAR
 } from './cell_field_action_specs.ts';
 import { cell_caller_from_auth } from '../db/cell_access_sql.ts';
 import {
@@ -81,17 +82,17 @@ import type { Uuid } from '../primitive_schemas.ts';
 import { query_far_end_cells_json } from './cell_actions.ts';
 import {
 	query_cell_field_set,
-	query_cell_field_delete,
+	query_cell_field_remove,
 	query_cell_field_list_for_source,
 	query_cell_field_list_for_target,
 	type CellFieldRow
 } from '../db/cell_field_queries.ts';
 import type {
 	CellFieldSetAuditMetadata,
-	CellFieldDeleteAuditMetadata
+	CellFieldRemoveAuditMetadata
 } from './cell_field_audit_metadata.ts';
 
-export const to_field_json = (row: CellFieldRow): FieldJson => ({
+export const to_cell_field_json = (row: CellFieldRow): CellFieldJson => ({
 	source_id: row.source_id,
 	// `cell_field.name` is a DB-shape string, written only through
 	// `cell_field_set`'s `CellFieldName`; brand it at the wire boundary
@@ -123,25 +124,25 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 			name: row.name,
 			target_id: row.target_id
 		} satisfies CellFieldSetAuditMetadata);
-		return { field: to_field_json(row) };
+		return { field: to_cell_field_json(row) };
 	};
 
-	const delete_handler = async (
-		input: CellFieldDeleteInput,
+	const remove_handler = async (
+		input: CellFieldRemoveInput,
 		ctx: ActionActorContext
-	): Promise<CellFieldDeleteOutput> => {
+	): Promise<CellFieldRemoveOutput> => {
 		const auth = ctx.auth;
 		await lock_editable_cell(ctx, auth, input.source_id);
-		const deleted = await query_cell_field_delete(ctx, input.source_id, input.name);
-		if (deleted) {
+		const removed = await query_cell_field_remove(ctx, input.source_id, input.name);
+		if (removed) {
 			await bump_cell_revision(ctx, input.source_id);
-			await emit_cell_audit(ctx, deps.audit, auth, 'cell_field_delete', {
-				source_id: deleted.source_id,
-				name: deleted.name,
-				target_id: deleted.target_id
-			} satisfies CellFieldDeleteAuditMetadata);
+			await emit_cell_audit(ctx, deps.audit, auth, 'cell_field_remove', {
+				source_id: removed.source_id,
+				name: removed.name,
+				target_id: removed.target_id
+			} satisfies CellFieldRemoveAuditMetadata);
 		}
-		return { ok: true, deleted: deleted !== null };
+		return { ok: true, removed: removed !== null };
 	};
 
 	const list_handler = async (
@@ -174,8 +175,8 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 		// tag: in the other it is no position, and refused. A `null` cursor is
 		// the first page.
 		const grammar = forward
-			? CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR
-			: CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR;
+			? CELL_FIELD_LIST_FORWARD_CURSOR_GRAMMAR
+			: CELL_FIELD_LIST_REVERSE_CURSOR_GRAMMAR;
 		const after =
 			input.cursor != null ? parse_list_page_natural_cursor(input.cursor, grammar) : null;
 		if (input.cursor != null && after === null) {
@@ -186,7 +187,7 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 		// an omitted limit is the default page, either direction
 		const limit = input.limit ?? CELL_RELATION_LIST_LIMIT_DEFAULT;
 		const caller = cell_caller_from_auth(auth);
-		let page: ListPage<FieldJson>;
+		let page: ListPage<CellFieldJson>;
 		let far_ends: Array<Uuid>;
 		if (forward) {
 			// Forward listing: gate on view of the source, then page the fields
@@ -201,9 +202,9 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 			page = to_list_page_natural(
 				rows,
 				limit,
-				to_field_json,
+				to_cell_field_json,
 				(row) => ({ edge: null, key: row.name }),
-				CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR.tags[0]!,
+				CELL_FIELD_LIST_FORWARD_CURSOR_GRAMMAR.tags[0]!,
 				'name'
 			);
 			far_ends = page.items.map((f) => f.target_id);
@@ -222,9 +223,9 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 			page = to_list_page_natural(
 				rows,
 				limit,
-				to_field_json,
+				to_cell_field_json,
 				(row) => ({ edge: { micros: row.page_micros, id: row.source_id }, key: row.name }),
-				CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR.tags[0]!,
+				CELL_FIELD_LIST_REVERSE_CURSOR_GRAMMAR.tags[0]!,
 				'name'
 			);
 			far_ends = page.items.map((f) => f.source_id);
@@ -238,7 +239,7 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 
 	return [
 		rpc_action(cell_field_set_action_spec, set_handler),
-		rpc_action(cell_field_delete_action_spec, delete_handler),
+		rpc_action(cell_field_remove_action_spec, remove_handler),
 		rpc_action(cell_field_list_action_spec, list_handler)
 	];
 };

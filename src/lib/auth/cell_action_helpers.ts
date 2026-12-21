@@ -160,7 +160,7 @@ export const require_manageable_cell = (
 
 /**
  * Gate the caller on edit of a write's target cell, then lock it and gate
- * again: what every content write (`cell_update`, a field or item write) runs
+ * again: what every content write (`cell_update`, a field or member write) runs
  * before it decides anything else.
  *
  * First the caller's level on an unlocked read (`query_cell_access_for_caller`,
@@ -202,7 +202,7 @@ export const lock_editable_cell = async (
 
 /**
  * Gate the caller on view of the far end a write links to (`cell_field_set`'s
- * target, `cell_item_insert`'s child), after the write locked its own cell
+ * target, `cell_member_insert`'s child), after the write locked its own cell
  * (`lock_editable_cell`). Without it a link would be an existence oracle: a
  * caller could point a field at any id and read the answer off whether the
  * write succeeded. A miss and a denial answer the same `cell_not_found` 404.
@@ -266,7 +266,7 @@ export const lock_cell_for_grant_change = async (
 
 /**
  * Move a cell's `revision` after a direct content write through another
- * table (a field or item write), under the row lock `lock_editable_cell`
+ * table (a field or member write), under the row lock `lock_editable_cell`
  * took.
  *
  * @param ctx - the request context

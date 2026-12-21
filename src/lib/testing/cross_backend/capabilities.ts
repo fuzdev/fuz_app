@@ -122,10 +122,10 @@ export interface BackendCapabilities {
 	readonly cell_crud: boolean;
 	/**
 	 * The relation / ACL / audit cell verbs beyond plain CRUD
-	 * (`cell_grant_*` / `cell_field_*` / `cell_item_*` / `cell_clone` /
+	 * (`cell_grant_*` / `cell_field_*` / `cell_member_*` / `cell_clone` /
 	 * `cell_audit_list`) are live-mounted on the backend's RPC path. Gates
 	 * the dedicated `describe_cell_relations_cross_tests` suite — grant
-	 * lifecycle, field / item bidirectional relations, clone shallow + deep,
+	 * lifecycle, field / member bidirectional relations, clone shallow + deep,
 	 * admin-only audit gating, and the now-reachable
 	 * `cell_visibility_manage_only` 403 (editor-grant principal) — and the
 	 * verb-level rules of `describe_cell_rules_cross_tests` (with `cell_crud`
@@ -160,7 +160,7 @@ export interface BackendCapabilities {
 	 * `testing_backdoors`, which `describe_spine_cross_suites` requires. Gates
 	 * `describe_fact_serving_cross_tests`' per-reference read model (cell-scoped
 	 * admit via a viewable cell, cross-owner-dedup-no-leak, 404-mask),
-	 * `describe_cell_ref_admission_cross_tests` (its grant, item, and clone
+	 * `describe_cell_ref_admission_cross_tests` (its grant, member, and clone
 	 * cases with `cell_relations`). Like cells, the serve route stays off the standard
 	 * declared surface. The admin bare-hash route is its own flag,
 	 * `fact_serving_admin_hash`. The suite's missing-disk-file case assumes the

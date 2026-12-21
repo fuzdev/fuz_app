@@ -205,7 +205,7 @@ export const can_view_cell_sql = (c_alias: string, params: CellCallerSqlParams):
 /**
  * A caller's level on a cell, each including the ones before it: `'manage'`
  * (the cell's deletion, visibility and grants), `'edit'` (its content, fields
- * and items), `'view'`, or `'none'`. The cell's audit timeline is no level's:
+ * and members), `'view'`, or `'none'`. The cell's audit timeline is no level's:
  * only a global `admin` reads it (`cell_audit_list`).
  */
 export type CellAccess = 'none' | 'view' | 'edit' | 'manage';

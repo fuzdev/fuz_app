@@ -28,12 +28,12 @@ import { is } from '@fuzdev/fuz_schema/schema.ts';
 import { FRACTIONAL_INDEX_LENGTH_MAX } from '@fuzdev/fuz_util/fractional_index.ts';
 import { CELL_LIST_CURSOR_GRAMMAR } from '#lib/auth/cell_action_specs.ts';
 import {
-	CELL_ITEM_LIST_CHILD_CURSOR_GRAMMAR,
-	CELL_ITEM_LIST_PARENT_CURSOR_GRAMMAR
-} from '#lib/auth/cell_item_action_specs.ts';
+	CELL_MEMBER_LIST_REVERSE_CURSOR_GRAMMAR,
+	CELL_MEMBER_LIST_FORWARD_CURSOR_GRAMMAR
+} from '#lib/auth/cell_member_action_specs.ts';
 import {
-	CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR,
-	CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR,
+	CELL_FIELD_LIST_FORWARD_CURSOR_GRAMMAR,
+	CELL_FIELD_LIST_REVERSE_CURSOR_GRAMMAR,
 	CELL_FIELD_NAME_REGEX
 } from '#lib/auth/cell_field_action_specs.ts';
 import { CELL_GRANT_LIST_CURSOR_GRAMMAR } from '#lib/auth/cell_grant_action_specs.ts';
@@ -68,10 +68,10 @@ const SPINE_GRAMMARS: Record<string, [method: string, grammar: ListPageCursorGra
 	cell_list: ['cell_list', CELL_LIST_CURSOR_GRAMMAR],
 	invite_list: ['invite_list', INVITE_LIST_CURSOR_GRAMMAR],
 	admin_session_list: ['admin_session_list', ADMIN_SESSION_LIST_CURSOR_GRAMMAR],
-	cell_item_list_parent: ['cell_item_list', CELL_ITEM_LIST_PARENT_CURSOR_GRAMMAR],
-	cell_item_list_child: ['cell_item_list', CELL_ITEM_LIST_CHILD_CURSOR_GRAMMAR],
-	cell_field_list_source: ['cell_field_list', CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR],
-	cell_field_list_target: ['cell_field_list', CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR],
+	cell_member_list_forward: ['cell_member_list', CELL_MEMBER_LIST_FORWARD_CURSOR_GRAMMAR],
+	cell_member_list_reverse: ['cell_member_list', CELL_MEMBER_LIST_REVERSE_CURSOR_GRAMMAR],
+	cell_field_list_forward: ['cell_field_list', CELL_FIELD_LIST_FORWARD_CURSOR_GRAMMAR],
+	cell_field_list_reverse: ['cell_field_list', CELL_FIELD_LIST_REVERSE_CURSOR_GRAMMAR],
 	cell_grant_list: ['cell_grant_list', CELL_GRANT_LIST_CURSOR_GRAMMAR]
 };
 
@@ -91,29 +91,29 @@ test("the vectors' grammars are the spine lists', and the census names their tag
 
 test('the longest natural cursor of a list is its cap', () => {
 	const position = 'z'.repeat(FRACTIONAL_INDEX_LENGTH_MAX);
-	assert.strictEqual(list_page_cursor_length_max(CELL_ITEM_LIST_PARENT_CURSOR_GRAMMAR), 211);
+	assert.strictEqual(list_page_cursor_length_max(CELL_MEMBER_LIST_FORWARD_CURSOR_GRAMMAR), 213);
 	assert.strictEqual(
-		encode_list_page_natural_cursor({ edge: null, key: position }, 'item_pa', 'position').length,
-		211
+		encode_list_page_natural_cursor({ edge: null, key: position }, 'member_pa', 'position').length,
+		213
 	);
-	assert.strictEqual(list_page_cursor_length_max(CELL_ITEM_LIST_CHILD_CURSOR_GRAMMAR), 267);
+	assert.strictEqual(list_page_cursor_length_max(CELL_MEMBER_LIST_REVERSE_CURSOR_GRAMMAR), 269);
 	assert.strictEqual(
 		encode_list_page_natural_cursor(
 			{ edge: { micros: LIST_PAGE_MICROS_MAX, id: ID }, key: position },
-			'item_ca',
+			'member_ca',
 			'position'
 		).length,
-		267
+		269
 	);
-	assert.strictEqual(list_page_cursor_length_max(CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR), 76);
-	assert.strictEqual(list_page_cursor_length_max(CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR), 132);
+	assert.strictEqual(list_page_cursor_length_max(CELL_FIELD_LIST_FORWARD_CURSOR_GRAMMAR), 76);
+	assert.strictEqual(list_page_cursor_length_max(CELL_FIELD_LIST_REVERSE_CURSOR_GRAMMAR), 132);
 	assert.strictEqual(list_page_cursor_length_max(CELL_GRANT_LIST_CURSOR_GRAMMAR), 67);
 });
 
 test('a natural position off its grammar mints no cursor', () => {
 	for (const key of ['', 'a.b', 'a-b', 'z'.repeat(FRACTIONAL_INDEX_LENGTH_MAX + 1)]) {
 		assert.throws(
-			() => encode_list_page_natural_cursor({ edge: null, key }, 'item_pa', 'position'),
+			() => encode_list_page_natural_cursor({ edge: null, key }, 'member_pa', 'position'),
 			/off the cursor grammar/,
 			key
 		);
@@ -122,7 +122,7 @@ test('a natural position off its grammar mints no cursor', () => {
 		() =>
 			encode_list_page_natural_cursor(
 				{ edge: { micros: '-1', id: ID }, key: 'a0' },
-				'item_ca',
+				'member_ca',
 				'position'
 			),
 		/outside the cursor range/
@@ -133,19 +133,19 @@ test("a name key is the field name grammar, and a verb's schema takes either dir
 	for (const name of ['a', 'tags', 'cover_image_2', 'a'.repeat(64), '', '2tags', 'Tags', 'a.b']) {
 		const cursor = `v1.field_na.${name}`;
 		assert.strictEqual(
-			parse_list_page_natural_cursor(cursor, CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR) !== null,
+			parse_list_page_natural_cursor(cursor, CELL_FIELD_LIST_FORWARD_CURSOR_GRAMMAR) !== null,
 			CELL_FIELD_NAME_REGEX.test(name),
 			name
 		);
 	}
 	const either = list_page_cursor_schema([
-		CELL_ITEM_LIST_PARENT_CURSOR_GRAMMAR,
-		CELL_ITEM_LIST_CHILD_CURSOR_GRAMMAR
+		CELL_MEMBER_LIST_FORWARD_CURSOR_GRAMMAR,
+		CELL_MEMBER_LIST_REVERSE_CURSOR_GRAMMAR
 	]);
-	assert.ok(is(either, 'v1.item_pa.a0'));
-	assert.ok(is(either, `v1.item_ca.1.${ID}.a0`));
+	assert.ok(is(either, 'v1.member_pa.a0'));
+	assert.ok(is(either, `v1.member_ca.1.${ID}.a0`));
 	assert.ok(!is(either, 'v1.field_na.a0'));
-	assert.ok(!is(either, `v1.item_pa.1.${ID}.a0`));
+	assert.ok(!is(either, `v1.member_pa.1.${ID}.a0`));
 });
 
 test('a natural page takes `limit` rows and mints its cursor from the last', () => {
@@ -159,10 +159,10 @@ test('a natural page takes `limit` rows and mints its cursor from the last', () 
 			2,
 			(r) => r.key,
 			(r) => r,
-			'item_pa',
+			'member_pa',
 			'position'
 		),
-		{ items: ['a0', 'a1'], next_cursor: 'v1.item_pa.a1' }
+		{ items: ['a0', 'a1'], next_cursor: 'v1.member_pa.a1' }
 	);
 	assert.deepEqual(
 		to_list_page_natural(
@@ -170,7 +170,7 @@ test('a natural page takes `limit` rows and mints its cursor from the last', () 
 			3,
 			(r) => r.key,
 			(r) => r,
-			'item_pa',
+			'member_pa',
 			'position'
 		),
 		{ items: ['a0', 'a1', 'a2'], next_cursor: null }
@@ -181,7 +181,7 @@ test('a natural page takes `limit` rows and mints its cursor from the last', () 
 			4,
 			(r) => r.key,
 			(r) => r,
-			'item_pa',
+			'member_pa',
 			'position'
 		)
 	);

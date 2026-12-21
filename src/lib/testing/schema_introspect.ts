@@ -70,7 +70,7 @@ export const ColumnSnapshot = strip_object({
 	is_identity: boolean,
 	/**
 	 * The column's collation from `information_schema.columns.collation_name`
-	 * (`C` for `cell_item.position`), or `null` for the database default and a
+	 * (`C` for `cell_member.position`), or `null` for the database default and a
 	 * type with no collation. A locale orders a text key differently from `C`,
 	 * so a twin declaring a different collation is drift.
 	 */

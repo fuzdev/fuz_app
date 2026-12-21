@@ -6,14 +6,14 @@
  * - completeness: the set of event types actually emitted equals the
  *   `cell_audit_events` registry keys (no unknown-event drift, no dead
  *   registry entries).
- * - idempotent no-op deletes (`cell_field_delete` / `cell_item_delete` with
+ * - idempotent no-op deletes (`cell_field_remove` / `cell_member_remove` with
  *   no matching row) emit nothing.
  * - `cell_audit_list` admin-only gate: a global admin reads the timeline;
  *   the owner, viewers, editors, and any authed caller on a public cell get
  *   the 404 a missing id gets, as does an admin on a missing or deleted
  *   cell; the wire shape carries no `ip`.
  * - `cell_audit_list` relation keys: a cell named only as a relation event's
- *   `target_id` / `child_id` / `new_id` still reaches its own timeline, so
+ *   `target_id` / `member_id` / `new_id` still reaches its own timeline, so
  *   `CELL_AUDIT_METADATA_KEYS` can't lose a key silently.
  * - `cell_audit_list` paging: `seq_before` walks every row with no gap or
  *   duplicate, a flood of newer rows hides no older one, and the bounds on
@@ -37,15 +37,15 @@ import {
 } from '#lib/auth/cell_grant_action_specs.ts';
 import {
 	cell_field_set_action_spec,
-	cell_field_delete_action_spec,
+	cell_field_remove_action_spec,
 	type CellFieldName
 } from '#lib/auth/cell_field_action_specs.ts';
 import {
-	cell_item_insert_action_spec,
-	cell_item_move_action_spec,
-	cell_item_delete_action_spec,
-	type CellItemPosition
-} from '#lib/auth/cell_item_action_specs.ts';
+	cell_member_insert_action_spec,
+	cell_member_move_action_spec,
+	cell_member_remove_action_spec,
+	type CellMemberPosition
+} from '#lib/auth/cell_member_action_specs.ts';
 import {
 	cell_audit_list_action_spec,
 	CELL_AUDIT_LIST_LIMIT_DEFAULT,
@@ -114,7 +114,7 @@ describe_db('cell audit', (get_db) => {
 					.ok
 			);
 
-			// cell_field_set + cell_field_delete
+			// cell_field_set + cell_field_remove
 			assert.ok(
 				(
 					await call(
@@ -129,38 +129,38 @@ describe_db('cell audit', (get_db) => {
 				(
 					await call(
 						app,
-						cell_field_delete_action_spec,
+						cell_field_remove_action_spec,
 						{ source_id: parent, name: 'link' as CellFieldName },
 						h
 					)
 				).ok
 			);
 
-			// cell_item_insert + cell_item_move + cell_item_delete
-			const pos1 = fractional_index_between(null, null) as CellItemPosition;
+			// cell_member_insert + cell_member_move + cell_member_remove
+			const pos1 = fractional_index_between(null, null) as CellMemberPosition;
 			assert.ok(
 				(
 					await call(
 						app,
-						cell_item_insert_action_spec,
-						{ parent_id: parent, child_id: child_a, position: pos1 },
+						cell_member_insert_action_spec,
+						{ list_id: parent, member_id: child_a, position: pos1 },
 						h
 					)
 				).ok
 			);
-			const pos2 = fractional_index_between(pos1, null) as CellItemPosition;
+			const pos2 = fractional_index_between(pos1, null) as CellMemberPosition;
 			assert.ok(
 				(
 					await call(
 						app,
-						cell_item_move_action_spec,
-						{ parent_id: parent, position: pos1, new_position: pos2 },
+						cell_member_move_action_spec,
+						{ list_id: parent, position: pos1, new_position: pos2 },
 						h
 					)
 				).ok
 			);
 			assert.ok(
-				(await call(app, cell_item_delete_action_spec, { parent_id: parent, position: pos2 }, h)).ok
+				(await call(app, cell_member_remove_action_spec, { list_id: parent, position: pos2 }, h)).ok
 			);
 
 			// cell_clone
@@ -182,34 +182,34 @@ describe_db('cell audit', (get_db) => {
 			// legs make it comfortably). Give it headroom so it's not transport-flaky.
 		}, 30_000);
 
-		test('a no-op field/item delete emits no audit event', async () => {
+		test('a no-op field/member remove emits no audit event', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'au_noop' });
 			const h = owner.create_session_headers();
 			const { id } = await create_cell(app, { kind: 'note', data: {}, headers: h });
 
-			// Delete a field / item slot that was never set — idempotent ok,
+			// Delete a field / member slot that was never set — idempotent ok,
 			// `deleted: false`, and crucially no audit row.
 			const fd = await call(
 				app,
-				cell_field_delete_action_spec,
+				cell_field_remove_action_spec,
 				{ source_id: id, name: 'absent' as CellFieldName },
 				h
 			);
-			assert.ok(fd.ok && !fd.result.deleted, JSON.stringify(fd));
-			const id_pos = fractional_index_between(null, null) as CellItemPosition;
+			assert.ok(fd.ok && !fd.result.removed, JSON.stringify(fd));
+			const id_pos = fractional_index_between(null, null) as CellMemberPosition;
 			const itd = await call(
 				app,
-				cell_item_delete_action_spec,
-				{ parent_id: id, position: id_pos },
+				cell_member_remove_action_spec,
+				{ list_id: id, position: id_pos },
 				h
 			);
-			assert.ok(itd.ok && !itd.result.deleted, JSON.stringify(itd));
+			assert.ok(itd.ok && !itd.result.removed, JSON.stringify(itd));
 
 			const rows = await query_audit_log_list({ db: get_db() }, { limit: 50 });
 			const types = rows.map((r) => r.event_type);
-			assert.ok(!types.includes('cell_field_delete'), 'no field-delete event');
-			assert.ok(!types.includes('cell_item_delete'), 'no item-delete event');
+			assert.ok(!types.includes('cell_field_remove'), 'no field-remove event');
+			assert.ok(!types.includes('cell_member_remove'), 'no member-remove event');
 		});
 	});
 
@@ -343,7 +343,7 @@ describe_db('cell audit', (get_db) => {
 
 		// The timeline matches on six metadata keys, and only `cell_id` is
 		// exercised by the tests above — a cell reached solely through a
-		// relation event's `target_id` / `child_id` / `new_id` would drop off
+		// relation event's `target_id` / `member_id` / `new_id` would drop off
 		// its own timeline silently if `CELL_AUDIT_METADATA_KEYS` (in
 		// `db/cell_audit_queries.ts`) lost a key or an envelope renamed one.
 		// This drives the relation verbs on a parent and then reads the
@@ -372,14 +372,14 @@ describe_db('cell audit', (get_db) => {
 					)
 				).ok
 			);
-			// `cell_item_insert` names `child` as `child_id` only.
-			const position = fractional_index_between(null, null) as CellItemPosition;
+			// `cell_member_insert` names `child` as `member_id` only.
+			const position = fractional_index_between(null, null) as CellMemberPosition;
 			assert.ok(
 				(
 					await call(
 						app,
-						cell_item_insert_action_spec,
-						{ parent_id: parent, child_id: child, position },
+						cell_member_insert_action_spec,
+						{ list_id: parent, member_id: child, position },
 						h
 					)
 				).ok
@@ -396,7 +396,7 @@ describe_db('cell audit', (get_db) => {
 
 			const child_events = await timeline(child);
 			assert.ok(child_events.has('cell_field_set'), 'reached via target_id');
-			assert.ok(child_events.has('cell_item_insert'), 'reached via child_id');
+			assert.ok(child_events.has('cell_member_insert'), 'reached via member_id');
 
 			const clone_events = await timeline(cloned.result.cell.id);
 			assert.ok(clone_events.has('cell_clone'), 'reached via new_id');
@@ -405,8 +405,8 @@ describe_db('cell audit', (get_db) => {
 			const parent_events = await timeline(parent);
 			assert.ok(parent_events.has('cell_field_set'), 'reached via source_id');
 			assert.ok(parent_events.has('cell_clone'), 'reached via source_id');
-			// `parent_id` names it on the item event.
-			assert.ok(parent_events.has('cell_item_insert'), 'reached via parent_id');
+			// `list_id` names it on the member event.
+			assert.ok(parent_events.has('cell_member_insert'), 'reached via list_id');
 		});
 	});
 	describe('cell_audit_list paging', () => {

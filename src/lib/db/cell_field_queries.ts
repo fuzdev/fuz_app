@@ -4,7 +4,7 @@
  * Named-relation primitive: each row is `(source_id, name) → target_id`,
  * a JSON-object-shaped edge from one cell to another. `(source_id, name)`
  * is unique — one target per name per source. Multiplicity by composition
- * (target a collection cell whose `items[]` are the multi-valued tags),
+ * (target a collection cell whose `members[]` are the multi-valued tags),
  * not by allowing duplicate field rows.
  *
  * Reads filter both endpoints by `cell.deleted_at IS NULL` so relations
@@ -97,14 +97,14 @@ export const query_cell_field_set = async (
 };
 
 /**
- * Delete a field row by primary key. Returns the deleted row so callers
+ * Remove a field row by primary key. Returns the removed row so callers
  * can audit the prior target_id without a pre-fetch.
  *
- * @returns the deleted row, or `null` when no row matched (idempotent
- *   delete: a 200 response is correct even when nothing was deleted)
+ * @returns the removed row, or `null` when no row matched (idempotent
+ *   remove: a 200 response is correct even when nothing was removed)
  * @mutates `cell_field` - deletes one row
  */
-export const query_cell_field_delete = async (
+export const query_cell_field_remove = async (
 	deps: QueryDeps,
 	source_id: Uuid,
 	name: string
@@ -165,7 +165,7 @@ export interface CellFieldEdgeRow extends CellFieldRow {
  * Reverse fields list (`target.upfields[]`), oldest field first: the field
  * row's `created_at` (a re-point resets it), then its source's id, then its
  * name bytewise — the order the `field_ca` cursor
- * (`CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR`) pages.
+ * (`CELL_FIELD_LIST_REVERSE_CURSOR_GRAMMAR`) pages.
  *
  * Up to `limit` fields whose source is live and one `caller` may view —
  * filtered before the limit (`can_view_cell_sql`), so sources the caller

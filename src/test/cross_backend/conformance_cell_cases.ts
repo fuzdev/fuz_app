@@ -8,7 +8,7 @@
  * - **shape refusals with a reason** — `kind` inside `data` on create
  *   (`cell_kind_in_data`), `cell_get` naming neither `id` nor `path`
  *   (`cell_get_requires_id_or_path`), and `cell_field_list` /
- *   `cell_item_list` naming neither or both of their endpoints (the
+ *   `cell_member_list` naming neither or both of their endpoints (the
  *   `*_requires_*` reasons). Each is `invalid_params` (400) carrying the reason
  *   the spec module declares for it.
  * - **grant miss** — revoking a grant id that names no grant is 404
@@ -40,7 +40,7 @@
  * - **prototype keys** — an own `__proto__` key in cell `data` or a
  *   clone patch, at any depth, or at the top of `cell_list`'s params, is the
  *   dispatcher's `params_proto_key` refusal (400), ahead of every schema.
- * - **relation list cursors** — `cell_item_list` and `cell_field_list` take
+ * - **relation list cursors** — `cell_member_list` and `cell_field_list` take
  *   either direction's cursor at the schema and refuse another list's, an
  *   untagged one, a key off its grammar, micros past the range, or a
  *   non-string (`cursor_invalid`); a cursor of the other direction is refused
@@ -56,7 +56,7 @@
  *   the integers they spell and refuse a fraction, sent through `params_json`
  *   so the spelling survives.
  *
- * Refusals that need a cell in place — a taken item position, the IDOR
+ * Refusals that need a cell in place — a taken member position, the IDOR
  * masks — stay in the imperative cell suites.
  *
  * Each `note` cites the spec module that states its property.
@@ -76,7 +76,7 @@ import {
 	CELL_GRANT_LIST_LIMIT_MAX,
 	ERROR_CELL_GRANT_NOT_FOUND
 } from '#lib/auth/cell_grant_action_specs.ts';
-import { ERROR_CELL_ITEM_LIST_REQUIRES_PARENT_OR_CHILD } from '#lib/auth/cell_item_action_specs.ts';
+import { ERROR_CELL_MEMBER_LIST_REQUIRES_LIST_OR_MEMBER } from '#lib/auth/cell_member_action_specs.ts';
 import { ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT } from '#lib/auth/cell_relation_list_limit.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
 import {
@@ -120,13 +120,13 @@ const shape_cases: Array<ConformanceCase> = [
 	...(
 		[
 			['neither', {}],
-			['both', { parent_id: NIL_UUID, child_id: NIL_UUID }]
+			['both', { list_id: NIL_UUID, member_id: NIL_UUID }]
 		] as const
 	).map(([label, params]): ConformanceCase => ({
-		name: `keeper → cell_item_list naming ${label} endpoint → 400 cell_item_list_requires_parent_or_child`,
-		request: { method: 'cell_item_list', as: 'keeper', params },
-		expect: { status: 400, error_reason: ERROR_CELL_ITEM_LIST_REQUIRES_PARENT_OR_CHILD },
-		note: 'auth/cell_item_action_specs.ts — exactly one of `parent_id` / `child_id`'
+		name: `keeper → cell_member_list naming ${label} endpoint → 400 cell_member_list_requires_list_or_member`,
+		request: { method: 'cell_member_list', as: 'keeper', params },
+		expect: { status: 400, error_reason: ERROR_CELL_MEMBER_LIST_REQUIRES_LIST_OR_MEMBER },
+		note: 'auth/cell_member_action_specs.ts — exactly one of `list_id` / `member_id`'
 	}))
 ];
 
@@ -300,11 +300,11 @@ const schema_first_cases: Array<ConformanceCase> = [
 		note: `auth/cell_relation_list_limit.ts — ${schema_first_note}`
 	},
 	{
-		name: 'keeper → cell_item_list naming both endpoints, {limit: 0} → 400',
+		name: 'keeper → cell_member_list naming both endpoints, {limit: 0} → 400',
 		request: {
-			method: 'cell_item_list',
+			method: 'cell_member_list',
 			as: 'keeper',
-			params: { parent_id: NIL_UUID, child_id: NIL_UUID, limit: 0 }
+			params: { list_id: NIL_UUID, member_id: NIL_UUID, limit: 0 }
 		},
 		expect: { status: 400, error_reason: null },
 		note: `auth/cell_relation_list_limit.ts — ${schema_first_note}`
@@ -455,11 +455,11 @@ const integral_cases: Array<ConformanceCase> = [
 	}),
 	// a NIL endpoint names no cell, so an admitted page answers the miss — a
 	// refused limit would be the 400 ahead of it
-	spelled_case('keeper', 'cell_item_list', `{"parent_id":"${NIL_UUID}","limit":5.0}`, {
+	spelled_case('keeper', 'cell_member_list', `{"list_id":"${NIL_UUID}","limit":5.0}`, {
 		status: 404,
 		error_reason: ERROR_CELL_NOT_FOUND
 	}),
-	spelled_case('keeper', 'cell_item_list', `{"parent_id":"${NIL_UUID}","limit":5.5}`, {
+	spelled_case('keeper', 'cell_member_list', `{"list_id":"${NIL_UUID}","limit":5.5}`, {
 		status: 400,
 		error_reason: null
 	}),
@@ -474,18 +474,18 @@ const integral_cases: Array<ConformanceCase> = [
 ];
 
 const relation_cursor_note =
-	'auth/cell_item_action_specs.ts `CellItemListCursor` / auth/cell_field_action_specs.ts `CellFieldListCursor` — either direction’s `v1` cursor (`item_pa` forward, `item_ca` reverse; `field_na`, `field_ca`); one off both grammars is refused at the schema, one of the other direction by the handler after its endpoint check, both `cursor_invalid`';
+	'auth/cell_member_action_specs.ts `CellMemberListCursor` / auth/cell_field_action_specs.ts `CellFieldListCursor` — either direction’s `v1` cursor (`member_pa` forward, `member_ca` reverse; `field_na`, `field_ca`); one off both grammars is refused at the schema, one of the other direction by the handler after its endpoint check, both `cursor_invalid`';
 
 /** Each relation list, its forward and reverse endpoint keys, and a cursor of each direction. */
 const RELATION_LISTS = [
 	{
-		method: 'cell_item_list',
-		forward: 'parent_id',
-		reverse: 'child_id',
-		forward_cursor: 'v1.item_pa.Zz09',
-		reverse_cursor: `v1.item_ca.1.${NIL_UUID}.a0`,
+		method: 'cell_member_list',
+		forward: 'list_id',
+		reverse: 'member_id',
+		forward_cursor: 'v1.member_pa.Zz09',
+		reverse_cursor: `v1.member_ca.1.${NIL_UUID}.a0`,
 		other_cursor: 'v1.field_na.tags',
-		endpoint_reason: ERROR_CELL_ITEM_LIST_REQUIRES_PARENT_OR_CHILD
+		endpoint_reason: ERROR_CELL_MEMBER_LIST_REQUIRES_LIST_OR_MEMBER
 	},
 	{
 		method: 'cell_field_list',
@@ -493,7 +493,7 @@ const RELATION_LISTS = [
 		reverse: 'target_id',
 		forward_cursor: 'v1.field_na.cover_image',
 		reverse_cursor: `v1.field_ca.1.${NIL_UUID}.tags`,
-		other_cursor: 'v1.item_pa.a0',
+		other_cursor: 'v1.member_pa.a0',
 		endpoint_reason: ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET
 	}
 ] as const;
@@ -627,7 +627,7 @@ const grant_list_cases: Array<ConformanceCase> = [
 			['{limit: 0}', { limit: 0 }, undefined],
 			['{limit: max + 1}', { limit: CELL_GRANT_LIST_LIMIT_MAX + 1 }, undefined],
 			['cell_list’s cursor', { cursor: `v1.cell_cd.1.${NIL_UUID}` }, ERROR_CURSOR_INVALID],
-			['a reverse item cursor', { cursor: `v1.item_ca.1.${NIL_UUID}.a0` }, ERROR_CURSOR_INVALID],
+			['a reverse item cursor', { cursor: `v1.member_ca.1.${NIL_UUID}.a0` }, ERROR_CURSOR_INVALID],
 			[
 				'a cursor past the micros range',
 				{ cursor: `v1.grant_ca.253402300800000000.${NIL_UUID}` },

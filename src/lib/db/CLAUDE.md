@@ -78,7 +78,7 @@ the code.
   `list_page_order_sql`, `list_page_after_sql` — the row-value comparison
   spelled out, which pglet lacks — their `list_page_key_*` forms over any
   sort key and direction, and `to_list_page`). A list keyed by a natural key
-  (`ListPageNaturalKind`: an item `position`, a field `name`, neither carrying a
+  (`ListPageNaturalKind`: a member `position`, a field `name`, neither carrying a
   `.`) names a `natural_kind`: `v1.<tag>.<key>` forward, and for a reverse
   relation list, whose edges have no id, `v1.<tag>.<micros>.<id>.<key>`
   (`parse_list_page_natural_cursor`, `encode_list_page_natural_cursor`,
@@ -140,7 +140,7 @@ axis — no tenant/hub scoping; globally unique on active rows. Soft delete via
 The wire schemas + RPC handlers + authz predicates for this layer live in
 `auth/` — see `auth/CLAUDE.md` §Cell layer. The DDL/query split here is:
 
-- **`cell_ddl.ts`** — `cell` + `cell_grant` + `cell_field` + `cell_item`
+- **`cell_ddl.ts`** — `cell` + `cell_grant` + `cell_field` + `cell_member`
   tables; single-migration `CELL_MIGRATION_NS` (namespace `fuz_cell`).
   `cell.visibility TEXT NOT NULL DEFAULT 'private'` with the column `CHECK`
   `cell_visibility_check` (`'private'`, `'public'`) — a top-level access-control column, peer to
@@ -151,12 +151,12 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   container + governing root (`root_id = parent.root_id ?? parent.id`, null for a
   root), immutable in v1 (`idx_cell_root` partial-active for subtree feeds).
   `cell.revision integer` is the content version: `+ 1` per content write
-  (`data` / `path`, a field or item write on the cell); visibility, grant and
+  (`data` / `path`, a field or member write on the cell); visibility, grant and
   soft-delete writes leave it. Nullable `created_by` FK to `actor` (NULL =
   system origin); `updated_by` and `cell_grant.granted_by` are provenance stamps
   with no FK. GIN on `refs`; global partial-unique on `path`; `idx_cell_parent`
   (`parent_id, created_at, id`, partial-active) for a container's children.
-  `cell_item.position` and `cell_field.name` are `TEXT COLLATE "C"`, so each
+  `cell_member.position` and `cell_field.name` are `TEXT COLLATE "C"`, so each
   primary key orders its key bytewise.
 - **`cell_queries.ts`** —
   `query_cell_create / get / get_by_path / update / delete`,
@@ -216,30 +216,30 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `shared_with: 'me'`, taking the same `CellCaller` the list bound, and
   matching by `cell_grant_admits_caller_sql`).
 - **`cell_field_queries.ts`** — named relations
-  (`(source_id, name) → target_id`): `query_cell_field_set` (UPSERT), `_delete`,
+  (`(source_id, name) → target_id`): `query_cell_field_set` (UPSERT), `_remove`,
   `_list_for_source` (`{limit, name_after}`, `name` bytewise by its column's
   `COLLATE "C"`, read on the primary key), `_list_for_target` (`{limit, after}`, oldest first, each
   row with its `page_micros`). Reads JOIN cell with `deleted_at IS NULL` so
   dangling relations don't surface; the list reads take a `CellCaller` and
   keep only edges whose far end it can view, before `LIMIT`.
-- **`cell_item_queries.ts`** — ordered children
-  (`(parent_id, position) → child_id`, fractional-index keyed):
-  `query_cell_item_insert` (throws `23505` on collision), `_move`, `_delete`,
-  `_list_for_parent` (`{limit, position_after}`, `position` bytewise by its
-  column's `COLLATE "C"`, read on the primary key), `_list_for_child`
+- **`cell_member_queries.ts`** — list members
+  (`(list_id, position) → member_id`, fractional-index keyed):
+  `query_cell_member_insert` (throws `23505` on collision), `_move`, `_remove`,
+  `_list_for_list` (`{limit, position_after}`, `position` bytewise by its
+  column's `COLLATE "C"`, read on the primary key), `_list_for_member`
   (`{limit, after}`, oldest first, each row with its `page_micros`). Same
   soft-delete JOIN and caller filter. The verbs page both directions on the
   natural cursors of `list_page.ts`.
 - **`cell_audit_queries.ts`** — `query_audit_log_list_by_cell`: matches
   `audit_log` rows whose `metadata` names the cell on any of the cell-domain
-  keys (`cell_id` / `source_id` / `new_id` / `parent_id` / `child_id` /
+  keys (`cell_id` / `source_id` / `new_id` / `list_id` / `member_id` /
   `target_id`), bitmap-OR over `idx_audit_log_metadata` (the `jsonb_path_ops`
   GIN the `audit_log_metadata_gin_index` auth migration ships), newest first,
   paged by `{limit, seq_before}` (exclusive on `seq`).
 
 **Named projections** (rationale + helpers: ../../../docs/architecture.md
 §Query Modules). The consts on this side: `CELL_COLUMNS`,
-`CELL_GRANT_COLUMNS`, `CELL_FIELD_COLUMNS`, `CELL_ITEM_COLUMNS`, `FACT_COLUMNS`
+`CELL_GRANT_COLUMNS`, `CELL_FIELD_COLUMNS`, `CELL_MEMBER_COLUMNS`, `FACT_COLUMNS`
 (the meta read derives `minus bytes`), `FACT_HOLDER_COLUMNS`. The derived `grant_count` stays an
 appended expression in the exported `cell_row_projection(alias)` rather than a
 `CELL_COLUMNS` entry, so the const is exactly the table's column set. Column

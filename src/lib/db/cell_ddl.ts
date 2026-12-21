@@ -2,9 +2,9 @@
  * Cell PG schema.
  *
  * The universal content primitive: a single `cell` table whose `data` JSONB
- * is interpreted by view shape. Parent→child membership and named
- * relationships live in two sibling tables — `cell_item` (ordered
- * children, fractional-indexing keyed) and `cell_field` (named edges).
+ * is interpreted by view shape. List membership and named
+ * relationships live in two sibling tables — `cell_member` (a list's
+ * members, fractional-indexing keyed) and `cell_field` (named edges).
  * `refs text[]` carries the fact hashes derived from `data` (string values
  * that are exactly a fact hash, `derive_cell_refs`) by application code on
  * every `data` write.
@@ -34,7 +34,7 @@
  * `role_grant`, etc.
  *
  * **Single-migration shape**: `full_cell_schema` creates the canonical
- * cell + cell_grant + cell_field + cell_item layout in one shot from the
+ * cell + cell_grant + cell_field + cell_member layout in one shot from the
  * live exported constants.
  *
  * @module
@@ -49,7 +49,7 @@ import {
 
 /**
  * `cell` table — universal content primitive: identity + content only.
- * Parent→child membership lives in `cell_item`; named relations live in
+ * List membership lives in `cell_member`; named relations live in
  * `cell_field`. Includes the `created_by` / `updated_by` ownership columns.
  *
  * `visibility` is the access-control axis — `private` (default) is
@@ -78,7 +78,7 @@ import {
  *
  * `revision` is the content version: `0` at birth, `+ 1` on every applied
  * content write (a `data` or `path` update, a field write on the cell, an
- * item write under it) and on nothing else (`cell_revision_nonnegative`).
+ * member write under it) and on nothing else (`cell_revision_nonnegative`).
  */
 const CELL_SCHEMA = `
 CREATE TABLE IF NOT EXISTS cell (
@@ -116,7 +116,7 @@ CREATE TABLE IF NOT EXISTS cell (
  *   in creation order. Active-only.
  *
  * Parent↔child membership and named relations live in sibling tables;
- * see `CELL_ITEM_INDEXES` / `CELL_FIELD_INDEXES` below.
+ * see `CELL_MEMBER_INDEXES` / `CELL_FIELD_INDEXES` below.
  */
 const CELL_INDEXES: Array<string> = [
 	`CREATE INDEX IF NOT EXISTS idx_cell_active ON cell(created_at)
@@ -191,7 +191,7 @@ const CELL_GRANT_INDEXES: Array<string> = [
 /**
  * `cell_field` table — named relation (`(source_id, name) → target_id`).
  * One target per name per source — JSON-object keys are unique. Multiplicity
- * is expressed by composition (`foo.tags = collection_cell` whose `items[]`
+ * is expressed by composition (`foo.tags = collection_cell` whose `members[]`
  * are the tags), not by allowing duplicate `(source_id, name)` rows. `name`
  * is `COLLATE "C"`, so the primary key serves the forward list's bytewise
  * order.
@@ -222,38 +222,38 @@ const CELL_FIELD_INDEXES: Array<string> = [
 ];
 
 /**
- * `cell_item` table — ordered child membership keyed by an opaque
- * fractional-indexing string. `(parent_id, position)` PK enforces one cell
- * per slot; the same `child_id` may appear at multiple positions (the
+ * `cell_member` table — list membership keyed by an opaque
+ * fractional-indexing string. `(list_id, position)` PK enforces one cell
+ * per slot; the same `member_id` may appear at multiple positions (the
  * primitive is JSON-array-shaped — ordered multiset, not set). Domain
  * dedup rules ride on top in helpers. `position` is `COLLATE "C"`: a
  * fractional index orders bytewise, where a database's locale
  * (`en_US.UTF-8`) sorts `a` before `B`.
  */
-const CELL_ITEM_SCHEMA = `
-CREATE TABLE IF NOT EXISTS cell_item (
-	parent_id UUID NOT NULL REFERENCES cell(id) ON DELETE CASCADE,
+const CELL_MEMBER_SCHEMA = `
+CREATE TABLE IF NOT EXISTS cell_member (
+	list_id UUID NOT NULL REFERENCES cell(id) ON DELETE CASCADE,
 	position TEXT COLLATE "C" NOT NULL,
-	child_id UUID NOT NULL REFERENCES cell(id) ON DELETE CASCADE,
+	member_id UUID NOT NULL REFERENCES cell(id) ON DELETE CASCADE,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-	PRIMARY KEY (parent_id, position)
+	PRIMARY KEY (list_id, position)
 )`;
 
 /**
- * `cell_item` indexes.
+ * `cell_member` indexes.
  *
- * - PK on `(parent_id, position)` covers ordered scans for the per-parent
- *   items list (`SELECT ... ORDER BY position`, bytewise by the column's
+ * - PK on `(list_id, position)` covers ordered scans for a list's
+ *   members (`SELECT ... ORDER BY position`, bytewise by the column's
  *   collation).
- * - `idx_cell_item_child` covers reverse lookup ("which parents contain
- *   this child?").
+ * - `idx_cell_member_member` covers reverse lookup ("which lists hold
+ *   this cell?").
  */
-const CELL_ITEM_INDEXES: Array<string> = [
-	`CREATE INDEX IF NOT EXISTS idx_cell_item_child ON cell_item(child_id)`
+const CELL_MEMBER_INDEXES: Array<string> = [
+	`CREATE INDEX IF NOT EXISTS idx_cell_member_member ON cell_member(member_id)`
 ];
 
 /** Tables created by `CELL_MIGRATION_NS`, in drop order (children first). */
-export const CELL_DROP_TABLES = ['cell_field', 'cell_item', 'cell_grant', 'cell'] as const;
+export const CELL_DROP_TABLES = ['cell_field', 'cell_member', 'cell_grant', 'cell'] as const;
 
 /** Cell migrations. */
 const CELL_MIGRATIONS: Array<Migration> = [
@@ -272,8 +272,8 @@ const CELL_MIGRATIONS: Array<Migration> = [
 			for (const sql of CELL_FIELD_INDEXES) {
 				await db.query(sql);
 			}
-			await db.query(CELL_ITEM_SCHEMA);
-			for (const sql of CELL_ITEM_INDEXES) {
+			await db.query(CELL_MEMBER_SCHEMA);
+			for (const sql of CELL_MEMBER_INDEXES) {
 				await db.query(sql);
 			}
 		}

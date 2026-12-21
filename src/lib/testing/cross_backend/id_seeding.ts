@@ -197,7 +197,7 @@ export interface IdSeeder {
 	/**
 	 * The control call's params, every masked id field naming this world's row
 	 * — or one params per arm, for an input taking exactly one of its masked
-	 * fields (`cell_item_list`'s parent or child), or one whose masked fields
+	 * fields (`cell_member_list`'s list or member), or one whose masked fields
 	 * jointly narrow a result (`cell_list`'s filters: beside the owner's other
 	 * filters, a foreign id answers empty whatever the mask does): each field is
 	 * tested in the first arm naming it, and every arm's control runs last, in
@@ -1243,7 +1243,7 @@ const SEEDED_CHILD_KIND = 'seeded';
 
 /**
  * A fresh account owning a private root cell with a private child, the child
- * an item of the root and its `link` field, and a viewer grant on the root to
+ * a member of the root and its `link` field, and a viewer grant on the root to
  * the keeper's actor. On a backend serving facts (`fact_serving`) the child's
  * `data` names a fact the owner holds, put through `_testing_put_fact`, so
  * `rows.fact_ref` is a ref `cell_list` filters by. The root has no kind, so
@@ -1265,9 +1265,9 @@ const cell_world: IdWorldSeeder = async (fixture, context) => {
 		kind: SEEDED_CHILD_KIND,
 		parent_id: root.id
 	});
-	await id_seed_call(fixture, context, owner, 'cell_item_insert', {
-		parent_id: root.id,
-		child_id: child.id,
+	await id_seed_call(fixture, context, owner, 'cell_member_insert', {
+		list_id: root.id,
+		member_id: child.id,
 		position: 'a0'
 	});
 	await id_seed_call(fixture, context, owner, 'cell_field_set', {
@@ -1456,26 +1456,26 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 		source_id: ROOT,
 		target_id: CHILD
 	}),
-	cell_field_delete: cell((r) => ({ source_id: r.root_id, name: 'link' }), { source_id: ROOT }),
+	cell_field_remove: cell((r) => ({ source_id: r.root_id, name: 'link' }), { source_id: ROOT }),
 	cell_field_list: {
 		world: cell_world,
 		params: (w) => [{ source_id: w.rows.root_id }, { target_id: w.rows.child_id }],
 		levels: { source_id: ROOT_AND_LINK, target_id: CHILD_AND_LINK }
 	},
-	cell_item_insert: cell((r) => ({ parent_id: r.root_id, child_id: r.child_id, position: 'a1' }), {
-		parent_id: ROOT,
-		child_id: CHILD
+	cell_member_insert: cell((r) => ({ list_id: r.root_id, member_id: r.child_id, position: 'a1' }), {
+		list_id: ROOT,
+		member_id: CHILD
 	}),
 	// the move reaches only the slots the forward list shows, so the caller at
 	// the level views the child its slot holds too
-	cell_item_move: cell((r) => ({ parent_id: r.root_id, position: 'a0', new_position: 'a2' }), {
-		parent_id: ROOT_AND_LINK
+	cell_member_move: cell((r) => ({ list_id: r.root_id, position: 'a0', new_position: 'a2' }), {
+		list_id: ROOT_AND_LINK
 	}),
-	cell_item_delete: cell((r) => ({ parent_id: r.root_id, position: 'a0' }), { parent_id: ROOT }),
-	cell_item_list: {
+	cell_member_remove: cell((r) => ({ list_id: r.root_id, position: 'a0' }), { list_id: ROOT }),
+	cell_member_list: {
 		world: cell_world,
-		params: (w) => [{ parent_id: w.rows.root_id }, { child_id: w.rows.child_id }],
-		levels: { parent_id: ROOT_AND_LINK, child_id: CHILD_AND_LINK }
+		params: (w) => [{ list_id: w.rows.root_id }, { member_id: w.rows.child_id }],
+		levels: { list_id: ROOT_AND_LINK, member_id: CHILD_AND_LINK }
 	},
 	actor_search: {
 		world: actor_search_world,

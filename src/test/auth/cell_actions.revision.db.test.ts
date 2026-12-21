@@ -3,7 +3,7 @@
  * what a create is born with, and the edit gate a content write runs.
  *
  * Every content write moves `revision` — `cell_update` with `data` or
- * `path`, a field set or delete on the cell, an item insert, move or delete
+ * `path`, a field set or remove on the cell, a member insert, move or remove
  * under it — and nothing else does (visibility, grant and soft delete writes
  * leave it; a create and a clone are born at `0`). A gated create keeps the
  * visibility asked for; an edit doesn't ask the authorizer. A content write
@@ -28,16 +28,16 @@ import {
 import { type CellJson, type CellPath } from '#lib/auth/cell_json_schema.ts';
 import { cell_grant_create_action_spec } from '#lib/auth/cell_grant_action_specs.ts';
 import {
-	cell_field_delete_action_spec,
+	cell_field_remove_action_spec,
 	cell_field_set_action_spec,
 	type CellFieldName
 } from '#lib/auth/cell_field_action_specs.ts';
 import {
-	cell_item_delete_action_spec,
-	cell_item_insert_action_spec,
-	cell_item_move_action_spec,
-	type CellItemPosition
-} from '#lib/auth/cell_item_action_specs.ts';
+	cell_member_remove_action_spec,
+	cell_member_insert_action_spec,
+	cell_member_move_action_spec,
+	type CellMemberPosition
+} from '#lib/auth/cell_member_action_specs.ts';
 import type {
 	CellCreateAuthorize,
 	CellCreateAuthorizeInput
@@ -149,50 +149,50 @@ describe_db('cell revision', (get_db) => {
 			assert.strictEqual((await row(target.id)).revision, 0, 'the target is not written');
 			const unset = await call(
 				app,
-				cell_field_delete_action_spec,
+				cell_field_remove_action_spec,
 				{ source_id: cell.id, name },
 				app.create_session_headers()
 			);
-			assert.ok(unset.ok && unset.result.deleted, JSON.stringify(unset));
-			assert.strictEqual((await row(cell.id)).revision, 4, 'a field delete');
+			assert.ok(unset.ok && unset.result.removed, JSON.stringify(unset));
+			assert.strictEqual((await row(cell.id)).revision, 4, 'a field remove');
 			const noop = await call(
 				app,
-				cell_field_delete_action_spec,
+				cell_field_remove_action_spec,
 				{ source_id: cell.id, name },
 				app.create_session_headers()
 			);
-			assert.ok(noop.ok && !noop.result.deleted, JSON.stringify(noop));
+			assert.ok(noop.ok && !noop.result.removed, JSON.stringify(noop));
 			assert.strictEqual((await row(cell.id)).revision, 4, 'a delete that removes nothing');
 
 			const [p1, p2] = fractional_indices_between(null, null, 2) as [
-				CellItemPosition,
-				CellItemPosition
+				CellMemberPosition,
+				CellMemberPosition
 			];
 			const inserted = await call(
 				app,
-				cell_item_insert_action_spec,
-				{ parent_id: cell.id, child_id: target.id, position: p1 },
+				cell_member_insert_action_spec,
+				{ list_id: cell.id, member_id: target.id, position: p1 },
 				app.create_session_headers()
 			);
 			assert.ok(inserted.ok, JSON.stringify(inserted));
-			assert.strictEqual((await row(cell.id)).revision, 5, 'an item insert');
+			assert.strictEqual((await row(cell.id)).revision, 5, 'a member insert');
 			assert.strictEqual((await row(target.id)).revision, 0, 'the child is not written');
 			const moved = await call(
 				app,
-				cell_item_move_action_spec,
-				{ parent_id: cell.id, position: p1, new_position: p2 },
+				cell_member_move_action_spec,
+				{ list_id: cell.id, position: p1, new_position: p2 },
 				app.create_session_headers()
 			);
 			assert.ok(moved.ok, JSON.stringify(moved));
-			assert.strictEqual((await row(cell.id)).revision, 6, 'an item move');
+			assert.strictEqual((await row(cell.id)).revision, 6, 'a member move');
 			const removed = await call(
 				app,
-				cell_item_delete_action_spec,
-				{ parent_id: cell.id, position: p2 },
+				cell_member_remove_action_spec,
+				{ list_id: cell.id, position: p2 },
 				app.create_session_headers()
 			);
-			assert.ok(removed.ok && removed.result.deleted, JSON.stringify(removed));
-			assert.strictEqual((await row(cell.id)).revision, 7, 'an item delete');
+			assert.ok(removed.ok && removed.result.removed, JSON.stringify(removed));
+			assert.strictEqual((await row(cell.id)).revision, 7, 'a member remove');
 		});
 
 		test('control writes leave it', async () => {

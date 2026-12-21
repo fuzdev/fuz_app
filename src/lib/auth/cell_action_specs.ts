@@ -37,23 +37,23 @@ import {
 	cell_grant_create_action_spec,
 	cell_grant_revoke_action_spec,
 	cell_grant_list_action_spec,
-	GrantJson
+	CellGrantJson
 } from './cell_grant_action_specs.ts';
 import {
 	all_cell_field_action_specs,
 	cell_field_set_action_spec,
-	cell_field_delete_action_spec,
+	cell_field_remove_action_spec,
 	cell_field_list_action_spec,
-	FieldJson
+	CellFieldJson
 } from './cell_field_action_specs.ts';
 import {
-	all_cell_item_action_specs,
-	cell_item_insert_action_spec,
-	cell_item_move_action_spec,
-	cell_item_delete_action_spec,
-	cell_item_list_action_spec,
-	ItemJson
-} from './cell_item_action_specs.ts';
+	all_cell_member_action_specs,
+	cell_member_insert_action_spec,
+	cell_member_move_action_spec,
+	cell_member_remove_action_spec,
+	cell_member_list_action_spec,
+	CellMemberJson
+} from './cell_member_action_specs.ts';
 import {
 	all_cell_audit_action_specs,
 	cell_audit_list_action_spec
@@ -64,19 +64,19 @@ import { CELL_KIND_LENGTH_MAX, CellJson, CellPath, CellVisibility } from './cell
 // Re-exported so the codegen's `cell_specs.*` qualifier resolves them
 // under the single cell-layer namespace. `cell_action_specs.ts` is the
 // registry/aggregator module for the cell layer; the grant / field /
-// item specs live in their own files for source-file separation but
+// member specs live in their own files for source-file separation but
 // ride the same namespace.
 export {
 	cell_grant_create_action_spec,
 	cell_grant_revoke_action_spec,
 	cell_grant_list_action_spec
 };
-export { cell_field_set_action_spec, cell_field_delete_action_spec, cell_field_list_action_spec };
+export { cell_field_set_action_spec, cell_field_remove_action_spec, cell_field_list_action_spec };
 export {
-	cell_item_insert_action_spec,
-	cell_item_move_action_spec,
-	cell_item_delete_action_spec,
-	cell_item_list_action_spec
+	cell_member_insert_action_spec,
+	cell_member_move_action_spec,
+	cell_member_remove_action_spec,
+	cell_member_list_action_spec
 };
 export { cell_audit_list_action_spec };
 
@@ -151,9 +151,9 @@ export const ERROR_CELL_REF_NOT_HELD = 'cell_ref_not_held' as const;
 /**
  * Error reason — `cell_clone` would copy more than one call may. A **400**.
  *
- * Past `CELL_RELATIONS_BUNDLE_LIMIT` fields or items, or
+ * Past `CELL_RELATIONS_BUNDLE_LIMIT` fields or members, or
  * `CELL_CLONE_DATA_BYTES_MAX` of `data`, the patched root's included. Only what
- * the caller may view is counted, so the answer says nothing of hidden children.
+ * the caller may view is counted, so the answer says nothing of hidden members.
  */
 export const ERROR_CELL_CLONE_TOO_LARGE = 'cell_clone_too_large' as const;
 
@@ -218,17 +218,17 @@ export type CellListCursor = Infer<typeof CellListCursor>;
  * Hard cap on bundled relation arrays in `cell_get` (per-relation
  * `LIMIT`, counting the edges the caller may view). Beyond this the response
  * sets `*_truncated: true` and the client pages the relation with
- * `cell_item_list({parent_id, cursor})` / `cell_field_list({source_id,
+ * `cell_member_list({list_id, cursor})` / `cell_field_list({source_id,
  * cursor})`.
  *
- * Also the most fields, and the most items, one `cell_clone` copies; past it
+ * Also the most fields, and the most members, one `cell_clone` copies; past it
  * the clone is `ERROR_CELL_CLONE_TOO_LARGE`.
  */
 export const CELL_RELATIONS_BUNDLE_LIMIT = 500;
 
 /**
  * Bound on the `data` one `cell_clone` writes: the new root's, its patch
- * merged, and in a deep clone each item's child, in bytes of jsonb text.
+ * merged, and in a deep clone each member cell, in bytes of jsonb text.
  *
  * About a default request body, so a clone, which spends the same budget as a
  * create, can't write many times what a create can, nor grow a cell one patch
@@ -293,22 +293,22 @@ export const CellGetInput = meta(
 export type CellGetInput = Infer<typeof CellGetInput>;
 
 /**
- * Output for `cell_get`. Bundles relation arrays (`fields` + `items`)
+ * Output for `cell_get`. Bundles relation arrays (`fields` + `members`)
  * server-side via JOINs so the common "show this cell with its
- * children" flow needs one round-trip. Only edges whose far end the
+ * members" flow needs one round-trip. Only edges whose far end the
  * caller may view are read (strict target-visibility), the filter applied
  * before the per-relation `LIMIT CELL_RELATIONS_BUNDLE_LIMIT`, so a hidden
  * edge neither takes a slot nor counts: `*_truncated` means more edges the
  * caller may view. Clients page the relation with
- * `cell_item_list({parent_id, cursor})` / `cell_field_list({source_id,
+ * `cell_member_list({list_id, cursor})` / `cell_field_list({source_id,
  * cursor})` when truncated.
  */
 export const CellGetOutput = object({
 	cell: CellJson,
-	fields: array(FieldJson),
+	fields: array(CellFieldJson),
 	fields_truncated: boolean,
-	items: array(ItemJson),
-	items_truncated: boolean,
+	members: array(CellMemberJson),
+	members_truncated: boolean,
 	can_edit: boolean,
 	can_grant: boolean
 });
@@ -373,7 +373,7 @@ export type CellDeleteOutput = Infer<typeof CellDeleteOutput>;
  * by id.
  *
  * `ids` is the batch-read filter — pass a list of cell ids to fetch them
- * in one round-trip (avoids N+1 when rendering a collection's `items[]`).
+ * in one round-trip (avoids N+1 when rendering a list's `members[]`).
  * The visibility predicate still runs, so callers passing ids they can't
  * view simply get fewer rows back. Capped at `CELL_LIST_LIMIT_MAX`. An
  * empty list names no cell, so it matches nothing. A batch is never paged:
@@ -456,7 +456,7 @@ export type CellListInput = Infer<typeof CellListInput>;
 export const CellListOutput = object({
 	items: array(CellJson),
 	next_cursor: nullable(CellListCursor),
-	cell_grants: optional(record(array(GrantJson)))
+	cell_grants: optional(record(array(CellGrantJson)))
 });
 export type CellListOutput = Infer<typeof CellListOutput>;
 
@@ -472,7 +472,7 @@ export type CellListOutput = Infer<typeof CellListOutput>;
 export const CellCloneInput = object({
 	source_id: meta(Uuid, { id_access: { kind: 'view' }, description: 'Cell to clone.' }),
 	deep: meta(optional(boolean), {
-		description: 'Recurse into `items[]` (depth=1 — clones direct children only). Default false.'
+		description: 'Recurse into `members[]` (depth=1 — clones direct members only). Default false.'
 	}),
 	// bounded in the handler, merged: `CELL_CLONE_DATA_BYTES_MAX`
 	with_data_patch: meta(optional(CellData), {
@@ -575,7 +575,7 @@ export const cell_clone_action_spec = {
 /**
  * All cell-layer action specs — composed by app registries. Bundles the
  * generic verbs (this module) with the `cell_grant_*`, `cell_field_*`,
- * `cell_item_*`, and `cell_audit_list` specs so codegen + UI clients see a
+ * `cell_member_*`, and `cell_audit_list` specs so codegen + UI clients see a
  * single cell namespace.
  */
 export const all_cell_action_specs = [
@@ -587,6 +587,6 @@ export const all_cell_action_specs = [
 	cell_clone_action_spec,
 	...all_cell_grant_action_specs,
 	...all_cell_field_action_specs,
-	...all_cell_item_action_specs,
+	...all_cell_member_action_specs,
 	...all_cell_audit_action_specs
 ] as const;

@@ -100,7 +100,7 @@
  *   the scope, as the pre-commit reconfirm does, commits beside it rather
  *   than deadlocking.
  * - **A link write's far end after the lock** — an editor's `cell_field_set`
- *   or `cell_item_insert` waits at its cell's row behind a write holding it
+ *   or `cell_member_insert` waits at its cell's row behind a write holding it
  *   that also revokes the editor's view of the far end, reads the far end's
  *   view after the lock, and is refused 404 `cell_not_found` with no edge row.
  *   A view check before the lock would admit the link. And a content write the
@@ -1916,9 +1916,9 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 			},
 			{
 				what: 'item insert',
-				method: 'cell_item_insert',
-				params: (parent_id: string, child_id: string) => ({ parent_id, child_id, position: 'a1' }),
-				rows: `SELECT COUNT(*) AS n FROM cell_item WHERE parent_id = $1`
+				method: 'cell_member_insert',
+				params: (list_id: string, member_id: string) => ({ list_id, member_id, position: 'a1' }),
+				rows: `SELECT COUNT(*) AS n FROM cell_member WHERE list_id = $1`
 			}
 		] as const;
 		for (const { what, method, params, rows } of LINK_WRITES) {

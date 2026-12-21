@@ -167,7 +167,7 @@ The rules a consumer acts on:
   optional when its schema accepts `undefined`, or accepts `{}` and is not
   marked `meta(…, {empty_input_handler_guarded: true})` (`schema_meta.ts`).
   Mark an input whose `{}` reaches a handler guard that refuses it with a
-  declared reason, as `cell_get`, `cell_field_list` and `cell_item_list` do,
+  declared reason, as `cell_get`, `cell_field_list` and `cell_member_list` do,
   so its input stays required.
 - **Consumer tiers.** Single-source consumers (zzz) take the default
   `* as specs` namespace import. Multi-source consumers (local specs plus

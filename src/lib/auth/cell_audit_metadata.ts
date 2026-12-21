@@ -25,7 +25,7 @@ import { Uuid } from '../primitive_schemas.ts';
  * Shared metadata envelope for cell mutations. `kind` and `path` are
  * captured at emit-time so the audit-log viewer can show useful context
  * for soft-deleted rows even after the cell snapshot is gone. Relation
- * membership is tracked independently via the `cell_item_*` /
+ * membership is tracked independently via the `cell_member_*` /
  * `cell_field_*` per-row audit events.
  *
  * Loose object: per-kind handlers may extend the metadata without spec
@@ -41,15 +41,15 @@ export type CellAuditMetadata = Infer<typeof CellAuditMetadata>;
 /**
  * Metadata envelope for `cell_clone`.
  *
- * `source_id` and `new_id` capture the parent → clone edge. `deep` flags
- * whether children were walked. `item_count` reports the number of
- * children actually cloned (post-skip). `kind` is captured at emit-time so
+ * `source_id` and `new_id` capture the source → clone edge. `deep` flags
+ * whether members were walked. `member_count` reports the number of
+ * member cells actually cloned (post-skip). `kind` is captured at emit-time so
  * an operator can filter the audit log by source shape (e.g., "every
  * collection clone").
  *
- * No skipped-child count is recorded: surfacing how many children the
- * caller couldn't view would leak the source's hidden-child count to the
- * cloner (who owns — and can audit — the clone). Non-viewable children are
+ * No skipped-member count is recorded: surfacing how many members the
+ * caller couldn't view would leak the source's hidden-member count to the
+ * cloner (who owns — and can audit — the clone). Non-viewable members are
  * dropped silently, as every relation read drops a target the caller can't
  * view.
  */
@@ -57,7 +57,7 @@ export const CellCloneAuditMetadata = loose_object({
 	source_id: Uuid,
 	new_id: Uuid,
 	deep: boolean,
-	item_count: pipe(number, safe_integer, min_value(0)),
+	member_count: pipe(number, safe_integer, min_value(0)),
 	kind: optional(string)
 });
 export type CellCloneAuditMetadata = Infer<typeof CellCloneAuditMetadata>;

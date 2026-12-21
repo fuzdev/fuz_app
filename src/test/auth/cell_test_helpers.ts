@@ -2,7 +2,7 @@
  * Shared scaffolding for the `cell_*` RPC integration suites.
  *
  * Provides a `create_route_specs` that mounts the full cell RPC surface
- * (cell / grant / field / item / audit) on `/api/rpc`, a `create_test_app`
+ * (cell / grant / field / member / audit) on `/api/rpc`, a `create_test_app`
  * wrapper that threads `cell_audit_events` through the audit factory so the
  * cell mutation events validate, and the call-site primitives (`call`,
  * `create_cell`; `error_reason` is in ./rpc_test_helpers.ts). The four-driver `describe_db`
@@ -36,9 +36,9 @@ import { cell_audit_events } from '#lib/auth/cell_audit_events.ts';
 import { cell_create_action_spec, type CellCreateInput } from '#lib/auth/cell_action_specs.ts';
 import { type CellPath, type CellVisibility } from '#lib/auth/cell_json_schema.ts';
 import {
-	cell_item_insert_action_spec,
-	type CellItemPosition
-} from '#lib/auth/cell_item_action_specs.ts';
+	cell_member_insert_action_spec,
+	type CellMemberPosition
+} from '#lib/auth/cell_member_action_specs.ts';
 import { fractional_indices_between } from '@fuzdev/fuz_util/fractional_index.ts';
 import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
 import type { DbInvariantExclusions } from '#lib/testing/db_invariant_queries.ts';
@@ -196,8 +196,8 @@ export const call = <TSpec extends RequestResponseActionSpec>(
 
 /**
  * Create a cell via the public RPC and return its id. Asserts the create
- * succeeded. `items`, when given, are attached as ordered children at
- * evenly-spaced fractional-index positions (parent created first).
+ * succeeded. `items`, when given, are attached as its members at
+ * evenly-spaced fractional-index positions (the list created first).
  */
 export const create_cell = async (
 	test_app: TestApp,
@@ -224,17 +224,17 @@ export const create_cell = async (
 		for (let i = 0; i < params.items.length; i++) {
 			const insert_res = await call(
 				test_app,
-				cell_item_insert_action_spec,
+				cell_member_insert_action_spec,
 				{
-					parent_id: id,
-					child_id: params.items[i]!,
-					position: positions[i]! as CellItemPosition
+					list_id: id,
+					member_id: params.items[i]!,
+					position: positions[i]! as CellMemberPosition
 				},
 				headers
 			);
 			assert.ok(
 				insert_res.ok,
-				`cell_item_insert failed: ${insert_res.ok ? '' : JSON.stringify(insert_res.error)}`
+				`cell_member_insert failed: ${insert_res.ok ? '' : JSON.stringify(insert_res.error)}`
 			);
 		}
 	}

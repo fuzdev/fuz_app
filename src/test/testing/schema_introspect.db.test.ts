@@ -9,7 +9,7 @@
  * JSON-serializable) and pins
  * the SERIAL→BIGSERIAL widening on `audit_log.seq` — a regression on
  * that fix would surface immediately here instead of waiting for zzz's
- * cross-impl gate to catch it — and the `C` collation of `cell_item.position`
+ * cross-impl gate to catch it — and the `C` collation of `cell_member.position`
  * and `cell_field.name`, read on every driver, so a dropped `COLLATE "C"`
  * fails here without a PostgreSQL leg.
  *
@@ -190,10 +190,10 @@ describe_db('query_schema_snapshot', (get_db) => {
 });
 
 describe_cell_db('query_schema_snapshot column collation', (get_db) => {
-	test('cell_item.position and cell_field.name are collated C; a default-collated column reads null', async () => {
+	test('cell_member.position and cell_field.name are collated C; a default-collated column reads null', async () => {
 		const snap = await snapshot(get_db());
-		const position = snap.tables.cell_item?.columns.position;
-		assert.ok(position, 'cell_item.position missing from the snapshot');
+		const position = snap.tables.cell_member?.columns.position;
+		assert.ok(position, 'cell_member.position missing from the snapshot');
 		assert.strictEqual(position.collation_name, 'C');
 		assert.strictEqual(snap.tables.cell_field?.columns.name?.collation_name, 'C');
 		assert.strictEqual(snap.tables.cell?.columns.id?.collation_name, null);

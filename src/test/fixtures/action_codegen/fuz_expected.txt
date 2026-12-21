@@ -60,12 +60,12 @@ export const ActionMethod = literals([
 	'cell_grant_revoke',
 	'cell_grant_list',
 	'cell_field_set',
-	'cell_field_delete',
+	'cell_field_remove',
 	'cell_field_list',
-	'cell_item_insert',
-	'cell_item_move',
-	'cell_item_delete',
-	'cell_item_list',
+	'cell_member_insert',
+	'cell_member_move',
+	'cell_member_remove',
+	'cell_member_list',
 	'cell_audit_list',
 	'fixture_changed',
 	'fixture_ping',
@@ -123,12 +123,12 @@ export const RequestResponseActionMethod = literals([
 	'cell_grant_revoke',
 	'cell_grant_list',
 	'cell_field_set',
-	'cell_field_delete',
+	'cell_field_remove',
 	'cell_field_list',
-	'cell_item_insert',
-	'cell_item_move',
-	'cell_item_delete',
-	'cell_item_list',
+	'cell_member_insert',
+	'cell_member_move',
+	'cell_member_remove',
+	'cell_member_list',
 	'cell_audit_list',
 	'fixture/list',
 	'fixture_ask',
@@ -200,12 +200,12 @@ export const FrontendActionMethod = literals([
 	'cell_grant_revoke',
 	'cell_grant_list',
 	'cell_field_set',
-	'cell_field_delete',
+	'cell_field_remove',
 	'cell_field_list',
-	'cell_item_insert',
-	'cell_item_move',
-	'cell_item_delete',
-	'cell_item_list',
+	'cell_member_insert',
+	'cell_member_move',
+	'cell_member_remove',
+	'cell_member_list',
 	'cell_audit_list',
 	'fixture_changed',
 	'fixture_ping',
@@ -263,12 +263,12 @@ export const BackendActionMethod = literals([
 	'cell_grant_revoke',
 	'cell_grant_list',
 	'cell_field_set',
-	'cell_field_delete',
+	'cell_field_remove',
 	'cell_field_list',
-	'cell_item_insert',
-	'cell_item_move',
-	'cell_item_delete',
-	'cell_item_list',
+	'cell_member_insert',
+	'cell_member_move',
+	'cell_member_remove',
+	'cell_member_list',
 	'cell_audit_list',
 	'fixture_changed',
 	'fixture_ping',
@@ -332,12 +332,12 @@ export const BackendRequestResponseMethod = literals([
 	'cell_grant_revoke',
 	'cell_grant_list',
 	'cell_field_set',
-	'cell_field_delete',
+	'cell_field_remove',
 	'cell_field_list',
-	'cell_item_insert',
-	'cell_item_move',
-	'cell_item_delete',
-	'cell_item_list',
+	'cell_member_insert',
+	'cell_member_move',
+	'cell_member_remove',
+	'cell_member_list',
 	'cell_audit_list',
 	'fixture/list',
 ]);
@@ -398,12 +398,12 @@ export const ActionMethod = literals([
 	'cell_grant_revoke',
 	'cell_grant_list',
 	'cell_field_set',
-	'cell_field_delete',
+	'cell_field_remove',
 	'cell_field_list',
-	'cell_item_insert',
-	'cell_item_move',
-	'cell_item_delete',
-	'cell_item_list',
+	'cell_member_insert',
+	'cell_member_move',
+	'cell_member_remove',
+	'cell_member_list',
 	'cell_audit_list',
 	'heartbeat',
 	'cancel',
@@ -464,12 +464,12 @@ export const RequestResponseActionMethod = literals([
 	'cell_grant_revoke',
 	'cell_grant_list',
 	'cell_field_set',
-	'cell_field_delete',
+	'cell_field_remove',
 	'cell_field_list',
-	'cell_item_insert',
-	'cell_item_move',
-	'cell_item_delete',
-	'cell_item_list',
+	'cell_member_insert',
+	'cell_member_move',
+	'cell_member_remove',
+	'cell_member_list',
 	'cell_audit_list',
 	'heartbeat',
 	'peer/ping',
@@ -544,12 +544,12 @@ export const FrontendActionMethod = literals([
 	'cell_grant_revoke',
 	'cell_grant_list',
 	'cell_field_set',
-	'cell_field_delete',
+	'cell_field_remove',
 	'cell_field_list',
-	'cell_item_insert',
-	'cell_item_move',
-	'cell_item_delete',
-	'cell_item_list',
+	'cell_member_insert',
+	'cell_member_move',
+	'cell_member_remove',
+	'cell_member_list',
 	'cell_audit_list',
 	'heartbeat',
 	'cancel',
@@ -610,12 +610,12 @@ export const BackendActionMethod = literals([
 	'cell_grant_revoke',
 	'cell_grant_list',
 	'cell_field_set',
-	'cell_field_delete',
+	'cell_field_remove',
 	'cell_field_list',
-	'cell_item_insert',
-	'cell_item_move',
-	'cell_item_delete',
-	'cell_item_list',
+	'cell_member_insert',
+	'cell_member_move',
+	'cell_member_remove',
+	'cell_member_list',
 	'cell_audit_list',
 	'heartbeat',
 	'cancel',
@@ -683,12 +683,12 @@ export const BackendRequestResponseMethod = literals([
 	'cell_grant_revoke',
 	'cell_grant_list',
 	'cell_field_set',
-	'cell_field_delete',
+	'cell_field_remove',
 	'cell_field_list',
-	'cell_item_insert',
-	'cell_item_move',
-	'cell_item_delete',
-	'cell_item_list',
+	'cell_member_insert',
+	'cell_member_move',
+	'cell_member_remove',
+	'cell_member_list',
 	'cell_audit_list',
 	'heartbeat',
 	'peer/ping',
@@ -752,12 +752,12 @@ export const ActionSpecs: ActionSpecs = {
 	cell_grant_revoke: specs.cell_grant_revoke_action_spec,
 	cell_grant_list: specs.cell_grant_list_action_spec,
 	cell_field_set: specs.cell_field_set_action_spec,
-	cell_field_delete: specs.cell_field_delete_action_spec,
+	cell_field_remove: specs.cell_field_remove_action_spec,
 	cell_field_list: specs.cell_field_list_action_spec,
-	cell_item_insert: specs.cell_item_insert_action_spec,
-	cell_item_move: specs.cell_item_move_action_spec,
-	cell_item_delete: specs.cell_item_delete_action_spec,
-	cell_item_list: specs.cell_item_list_action_spec,
+	cell_member_insert: specs.cell_member_insert_action_spec,
+	cell_member_move: specs.cell_member_move_action_spec,
+	cell_member_remove: specs.cell_member_remove_action_spec,
+	cell_member_list: specs.cell_member_list_action_spec,
 	cell_audit_list: specs.cell_audit_list_action_spec,
 	fixture_changed: specs.fixture_changed_action_spec,
 	fixture_ping: specs.fixture_ping_action_spec,
@@ -810,12 +810,12 @@ export type ActionSpecs = {
 	readonly cell_grant_revoke: typeof specs.cell_grant_revoke_action_spec;
 	readonly cell_grant_list: typeof specs.cell_grant_list_action_spec;
 	readonly cell_field_set: typeof specs.cell_field_set_action_spec;
-	readonly cell_field_delete: typeof specs.cell_field_delete_action_spec;
+	readonly cell_field_remove: typeof specs.cell_field_remove_action_spec;
 	readonly cell_field_list: typeof specs.cell_field_list_action_spec;
-	readonly cell_item_insert: typeof specs.cell_item_insert_action_spec;
-	readonly cell_item_move: typeof specs.cell_item_move_action_spec;
-	readonly cell_item_delete: typeof specs.cell_item_delete_action_spec;
-	readonly cell_item_list: typeof specs.cell_item_list_action_spec;
+	readonly cell_member_insert: typeof specs.cell_member_insert_action_spec;
+	readonly cell_member_move: typeof specs.cell_member_move_action_spec;
+	readonly cell_member_remove: typeof specs.cell_member_remove_action_spec;
+	readonly cell_member_list: typeof specs.cell_member_list_action_spec;
 	readonly cell_audit_list: typeof specs.cell_audit_list_action_spec;
 	readonly fixture_changed: typeof specs.fixture_changed_action_spec;
 	readonly fixture_ping: typeof specs.fixture_ping_action_spec;
@@ -875,12 +875,12 @@ export interface ActionInputs {
 	cell_grant_revoke: Infer<typeof specs.cell_grant_revoke_action_spec.input>;
 	cell_grant_list: Infer<typeof specs.cell_grant_list_action_spec.input>;
 	cell_field_set: Infer<typeof specs.cell_field_set_action_spec.input>;
-	cell_field_delete: Infer<typeof specs.cell_field_delete_action_spec.input>;
+	cell_field_remove: Infer<typeof specs.cell_field_remove_action_spec.input>;
 	cell_field_list: Infer<typeof specs.cell_field_list_action_spec.input>;
-	cell_item_insert: Infer<typeof specs.cell_item_insert_action_spec.input>;
-	cell_item_move: Infer<typeof specs.cell_item_move_action_spec.input>;
-	cell_item_delete: Infer<typeof specs.cell_item_delete_action_spec.input>;
-	cell_item_list: Infer<typeof specs.cell_item_list_action_spec.input>;
+	cell_member_insert: Infer<typeof specs.cell_member_insert_action_spec.input>;
+	cell_member_move: Infer<typeof specs.cell_member_move_action_spec.input>;
+	cell_member_remove: Infer<typeof specs.cell_member_remove_action_spec.input>;
+	cell_member_list: Infer<typeof specs.cell_member_list_action_spec.input>;
 	cell_audit_list: Infer<typeof specs.cell_audit_list_action_spec.input>;
 	fixture_changed: Infer<typeof specs.fixture_changed_action_spec.input>;
 	fixture_ping: Infer<typeof specs.fixture_ping_action_spec.input>;
@@ -938,12 +938,12 @@ export interface ActionCallInputs {
 	cell_grant_revoke: InferInput<typeof specs.cell_grant_revoke_action_spec.input>;
 	cell_grant_list: InferInput<typeof specs.cell_grant_list_action_spec.input>;
 	cell_field_set: InferInput<typeof specs.cell_field_set_action_spec.input>;
-	cell_field_delete: InferInput<typeof specs.cell_field_delete_action_spec.input>;
+	cell_field_remove: InferInput<typeof specs.cell_field_remove_action_spec.input>;
 	cell_field_list: InferInput<typeof specs.cell_field_list_action_spec.input>;
-	cell_item_insert: InferInput<typeof specs.cell_item_insert_action_spec.input>;
-	cell_item_move: InferInput<typeof specs.cell_item_move_action_spec.input>;
-	cell_item_delete: InferInput<typeof specs.cell_item_delete_action_spec.input>;
-	cell_item_list: InferInput<typeof specs.cell_item_list_action_spec.input>;
+	cell_member_insert: InferInput<typeof specs.cell_member_insert_action_spec.input>;
+	cell_member_move: InferInput<typeof specs.cell_member_move_action_spec.input>;
+	cell_member_remove: InferInput<typeof specs.cell_member_remove_action_spec.input>;
+	cell_member_list: InferInput<typeof specs.cell_member_list_action_spec.input>;
 	cell_audit_list: InferInput<typeof specs.cell_audit_list_action_spec.input>;
 	fixture_changed: InferInput<typeof specs.fixture_changed_action_spec.input>;
 	fixture_ping: InferInput<typeof specs.fixture_ping_action_spec.input>;
@@ -1001,12 +1001,12 @@ export interface ActionOutputs {
 	cell_grant_revoke: Infer<typeof specs.cell_grant_revoke_action_spec.output>;
 	cell_grant_list: Infer<typeof specs.cell_grant_list_action_spec.output>;
 	cell_field_set: Infer<typeof specs.cell_field_set_action_spec.output>;
-	cell_field_delete: Infer<typeof specs.cell_field_delete_action_spec.output>;
+	cell_field_remove: Infer<typeof specs.cell_field_remove_action_spec.output>;
 	cell_field_list: Infer<typeof specs.cell_field_list_action_spec.output>;
-	cell_item_insert: Infer<typeof specs.cell_item_insert_action_spec.output>;
-	cell_item_move: Infer<typeof specs.cell_item_move_action_spec.output>;
-	cell_item_delete: Infer<typeof specs.cell_item_delete_action_spec.output>;
-	cell_item_list: Infer<typeof specs.cell_item_list_action_spec.output>;
+	cell_member_insert: Infer<typeof specs.cell_member_insert_action_spec.output>;
+	cell_member_move: Infer<typeof specs.cell_member_move_action_spec.output>;
+	cell_member_remove: Infer<typeof specs.cell_member_remove_action_spec.output>;
+	cell_member_list: Infer<typeof specs.cell_member_list_action_spec.output>;
 	cell_audit_list: Infer<typeof specs.cell_audit_list_action_spec.output>;
 	fixture_changed: Infer<typeof specs.fixture_changed_action_spec.output>;
 	fixture_ping: Infer<typeof specs.fixture_ping_action_spec.output>;
@@ -1064,12 +1064,12 @@ export interface ActionInputs {
 	cell_grant_revoke: Infer<typeof specs.cell_grant_revoke_action_spec.input>;
 	cell_grant_list: Infer<typeof specs.cell_grant_list_action_spec.input>;
 	cell_field_set: Infer<typeof specs.cell_field_set_action_spec.input>;
-	cell_field_delete: Infer<typeof specs.cell_field_delete_action_spec.input>;
+	cell_field_remove: Infer<typeof specs.cell_field_remove_action_spec.input>;
 	cell_field_list: Infer<typeof specs.cell_field_list_action_spec.input>;
-	cell_item_insert: Infer<typeof specs.cell_item_insert_action_spec.input>;
-	cell_item_move: Infer<typeof specs.cell_item_move_action_spec.input>;
-	cell_item_delete: Infer<typeof specs.cell_item_delete_action_spec.input>;
-	cell_item_list: Infer<typeof specs.cell_item_list_action_spec.input>;
+	cell_member_insert: Infer<typeof specs.cell_member_insert_action_spec.input>;
+	cell_member_move: Infer<typeof specs.cell_member_move_action_spec.input>;
+	cell_member_remove: Infer<typeof specs.cell_member_remove_action_spec.input>;
+	cell_member_list: Infer<typeof specs.cell_member_list_action_spec.input>;
 	cell_audit_list: Infer<typeof specs.cell_audit_list_action_spec.input>;
 	heartbeat: Infer<typeof specs.heartbeat_action_spec.input>;
 	cancel: Infer<typeof specs.cancel_action_spec.input>;
@@ -1130,12 +1130,12 @@ export interface ActionCallInputs {
 	cell_grant_revoke: InferInput<typeof specs.cell_grant_revoke_action_spec.input>;
 	cell_grant_list: InferInput<typeof specs.cell_grant_list_action_spec.input>;
 	cell_field_set: InferInput<typeof specs.cell_field_set_action_spec.input>;
-	cell_field_delete: InferInput<typeof specs.cell_field_delete_action_spec.input>;
+	cell_field_remove: InferInput<typeof specs.cell_field_remove_action_spec.input>;
 	cell_field_list: InferInput<typeof specs.cell_field_list_action_spec.input>;
-	cell_item_insert: InferInput<typeof specs.cell_item_insert_action_spec.input>;
-	cell_item_move: InferInput<typeof specs.cell_item_move_action_spec.input>;
-	cell_item_delete: InferInput<typeof specs.cell_item_delete_action_spec.input>;
-	cell_item_list: InferInput<typeof specs.cell_item_list_action_spec.input>;
+	cell_member_insert: InferInput<typeof specs.cell_member_insert_action_spec.input>;
+	cell_member_move: InferInput<typeof specs.cell_member_move_action_spec.input>;
+	cell_member_remove: InferInput<typeof specs.cell_member_remove_action_spec.input>;
+	cell_member_list: InferInput<typeof specs.cell_member_list_action_spec.input>;
 	cell_audit_list: InferInput<typeof specs.cell_audit_list_action_spec.input>;
 	heartbeat: InferInput<typeof specs.heartbeat_action_spec.input>;
 	cancel: InferInput<typeof specs.cancel_action_spec.input>;
@@ -1196,12 +1196,12 @@ export interface ActionOutputs {
 	cell_grant_revoke: Infer<typeof specs.cell_grant_revoke_action_spec.output>;
 	cell_grant_list: Infer<typeof specs.cell_grant_list_action_spec.output>;
 	cell_field_set: Infer<typeof specs.cell_field_set_action_spec.output>;
-	cell_field_delete: Infer<typeof specs.cell_field_delete_action_spec.output>;
+	cell_field_remove: Infer<typeof specs.cell_field_remove_action_spec.output>;
 	cell_field_list: Infer<typeof specs.cell_field_list_action_spec.output>;
-	cell_item_insert: Infer<typeof specs.cell_item_insert_action_spec.output>;
-	cell_item_move: Infer<typeof specs.cell_item_move_action_spec.output>;
-	cell_item_delete: Infer<typeof specs.cell_item_delete_action_spec.output>;
-	cell_item_list: Infer<typeof specs.cell_item_list_action_spec.output>;
+	cell_member_insert: Infer<typeof specs.cell_member_insert_action_spec.output>;
+	cell_member_move: Infer<typeof specs.cell_member_move_action_spec.output>;
+	cell_member_remove: Infer<typeof specs.cell_member_remove_action_spec.output>;
+	cell_member_list: Infer<typeof specs.cell_member_list_action_spec.output>;
 	cell_audit_list: Infer<typeof specs.cell_audit_list_action_spec.output>;
 	heartbeat: Infer<typeof specs.heartbeat_action_spec.output>;
 	cancel: Infer<typeof specs.cancel_action_spec.output>;
@@ -1263,12 +1263,12 @@ export interface ActionEventDatas {
 	cell_grant_revoke: ActionEventRequestResponseData<'cell_grant_revoke', ActionInputs['cell_grant_revoke'], ActionOutputs['cell_grant_revoke']>;
 	cell_grant_list: ActionEventRequestResponseData<'cell_grant_list', ActionInputs['cell_grant_list'], ActionOutputs['cell_grant_list']>;
 	cell_field_set: ActionEventRequestResponseData<'cell_field_set', ActionInputs['cell_field_set'], ActionOutputs['cell_field_set']>;
-	cell_field_delete: ActionEventRequestResponseData<'cell_field_delete', ActionInputs['cell_field_delete'], ActionOutputs['cell_field_delete']>;
+	cell_field_remove: ActionEventRequestResponseData<'cell_field_remove', ActionInputs['cell_field_remove'], ActionOutputs['cell_field_remove']>;
 	cell_field_list: ActionEventRequestResponseData<'cell_field_list', ActionInputs['cell_field_list'], ActionOutputs['cell_field_list']>;
-	cell_item_insert: ActionEventRequestResponseData<'cell_item_insert', ActionInputs['cell_item_insert'], ActionOutputs['cell_item_insert']>;
-	cell_item_move: ActionEventRequestResponseData<'cell_item_move', ActionInputs['cell_item_move'], ActionOutputs['cell_item_move']>;
-	cell_item_delete: ActionEventRequestResponseData<'cell_item_delete', ActionInputs['cell_item_delete'], ActionOutputs['cell_item_delete']>;
-	cell_item_list: ActionEventRequestResponseData<'cell_item_list', ActionInputs['cell_item_list'], ActionOutputs['cell_item_list']>;
+	cell_member_insert: ActionEventRequestResponseData<'cell_member_insert', ActionInputs['cell_member_insert'], ActionOutputs['cell_member_insert']>;
+	cell_member_move: ActionEventRequestResponseData<'cell_member_move', ActionInputs['cell_member_move'], ActionOutputs['cell_member_move']>;
+	cell_member_remove: ActionEventRequestResponseData<'cell_member_remove', ActionInputs['cell_member_remove'], ActionOutputs['cell_member_remove']>;
+	cell_member_list: ActionEventRequestResponseData<'cell_member_list', ActionInputs['cell_member_list'], ActionOutputs['cell_member_list']>;
 	cell_audit_list: ActionEventRequestResponseData<'cell_audit_list', ActionInputs['cell_audit_list'], ActionOutputs['cell_audit_list']>;
 	fixture_changed: ActionEventRemoteNotificationData<'fixture_changed', ActionInputs['fixture_changed']>;
 	fixture_ping: ActionEventRemoteNotificationData<'fixture_ping', ActionInputs['fixture_ping']>;
@@ -1330,12 +1330,12 @@ export interface FrontendActionsApi {
 	cell_grant_revoke: (input: ActionCallInputs['cell_grant_revoke'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_revoke']}, {error: JsonrpcErrorObject}>>;
 	cell_grant_list: (input: ActionCallInputs['cell_grant_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_list']}, {error: JsonrpcErrorObject}>>;
 	cell_field_set: (input: ActionCallInputs['cell_field_set'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_set']}, {error: JsonrpcErrorObject}>>;
-	cell_field_delete: (input: ActionCallInputs['cell_field_delete'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_delete']}, {error: JsonrpcErrorObject}>>;
+	cell_field_remove: (input: ActionCallInputs['cell_field_remove'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_remove']}, {error: JsonrpcErrorObject}>>;
 	cell_field_list: (input: ActionCallInputs['cell_field_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_list']}, {error: JsonrpcErrorObject}>>;
-	cell_item_insert: (input: ActionCallInputs['cell_item_insert'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_insert']}, {error: JsonrpcErrorObject}>>;
-	cell_item_move: (input: ActionCallInputs['cell_item_move'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_move']}, {error: JsonrpcErrorObject}>>;
-	cell_item_delete: (input: ActionCallInputs['cell_item_delete'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_delete']}, {error: JsonrpcErrorObject}>>;
-	cell_item_list: (input: ActionCallInputs['cell_item_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_list']}, {error: JsonrpcErrorObject}>>;
+	cell_member_insert: (input: ActionCallInputs['cell_member_insert'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_member_insert']}, {error: JsonrpcErrorObject}>>;
+	cell_member_move: (input: ActionCallInputs['cell_member_move'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_member_move']}, {error: JsonrpcErrorObject}>>;
+	cell_member_remove: (input: ActionCallInputs['cell_member_remove'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_member_remove']}, {error: JsonrpcErrorObject}>>;
+	cell_member_list: (input: ActionCallInputs['cell_member_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_member_list']}, {error: JsonrpcErrorObject}>>;
 	cell_audit_list: (input: ActionCallInputs['cell_audit_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_audit_list']}, {error: JsonrpcErrorObject}>>;
 	fixture_ping: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture_ping']}, {error: JsonrpcErrorObject}>>;
 	fixture_toggle: (input?: void) => ActionOutputs['fixture_toggle'];
@@ -1395,12 +1395,12 @@ export interface FrontendActionsApi {
 	cell_grant_revoke: (input: ActionCallInputs['cell_grant_revoke'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_revoke']}, {error: JsonrpcErrorObject}>>;
 	cell_grant_list: (input: ActionCallInputs['cell_grant_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_list']}, {error: JsonrpcErrorObject}>>;
 	cell_field_set: (input: ActionCallInputs['cell_field_set'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_set']}, {error: JsonrpcErrorObject}>>;
-	cell_field_delete: (input: ActionCallInputs['cell_field_delete'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_delete']}, {error: JsonrpcErrorObject}>>;
+	cell_field_remove: (input: ActionCallInputs['cell_field_remove'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_remove']}, {error: JsonrpcErrorObject}>>;
 	cell_field_list: (input: ActionCallInputs['cell_field_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_list']}, {error: JsonrpcErrorObject}>>;
-	cell_item_insert: (input: ActionCallInputs['cell_item_insert'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_insert']}, {error: JsonrpcErrorObject}>>;
-	cell_item_move: (input: ActionCallInputs['cell_item_move'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_move']}, {error: JsonrpcErrorObject}>>;
-	cell_item_delete: (input: ActionCallInputs['cell_item_delete'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_delete']}, {error: JsonrpcErrorObject}>>;
-	cell_item_list: (input: ActionCallInputs['cell_item_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_list']}, {error: JsonrpcErrorObject}>>;
+	cell_member_insert: (input: ActionCallInputs['cell_member_insert'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_member_insert']}, {error: JsonrpcErrorObject}>>;
+	cell_member_move: (input: ActionCallInputs['cell_member_move'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_member_move']}, {error: JsonrpcErrorObject}>>;
+	cell_member_remove: (input: ActionCallInputs['cell_member_remove'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_member_remove']}, {error: JsonrpcErrorObject}>>;
+	cell_member_list: (input: ActionCallInputs['cell_member_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_member_list']}, {error: JsonrpcErrorObject}>>;
 	cell_audit_list: (input: ActionCallInputs['cell_audit_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_audit_list']}, {error: JsonrpcErrorObject}>>;
 	heartbeat: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['heartbeat']}, {error: JsonrpcErrorObject}>>;
 	cancel: (input: ActionCallInputs['cancel'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cancel']}, {error: JsonrpcErrorObject}>>;
@@ -2021,18 +2021,18 @@ export interface FrontendActionHandlers {
 			action_event: TypedActionEvent<'cell_field_set', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	cell_field_delete?: {
+	cell_field_remove?: {
 		send_request?: (
-			action_event: TypedActionEvent<'cell_field_delete', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'cell_field_remove', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'cell_field_delete', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'cell_field_remove', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'cell_field_delete', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'cell_field_remove', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'cell_field_delete', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'cell_field_remove', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
 	cell_field_list?: {
@@ -2049,60 +2049,60 @@ export interface FrontendActionHandlers {
 			action_event: TypedActionEvent<'cell_field_list', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	cell_item_insert?: {
+	cell_member_insert?: {
 		send_request?: (
-			action_event: TypedActionEvent<'cell_item_insert', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'cell_member_insert', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'cell_item_insert', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'cell_member_insert', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'cell_item_insert', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'cell_member_insert', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'cell_item_insert', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'cell_member_insert', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	cell_item_move?: {
+	cell_member_move?: {
 		send_request?: (
-			action_event: TypedActionEvent<'cell_item_move', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'cell_member_move', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'cell_item_move', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'cell_member_move', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'cell_item_move', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'cell_member_move', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'cell_item_move', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'cell_member_move', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	cell_item_delete?: {
+	cell_member_remove?: {
 		send_request?: (
-			action_event: TypedActionEvent<'cell_item_delete', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'cell_member_remove', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'cell_item_delete', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'cell_member_remove', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'cell_item_delete', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'cell_member_remove', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'cell_item_delete', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'cell_member_remove', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	cell_item_list?: {
+	cell_member_list?: {
 		send_request?: (
-			action_event: TypedActionEvent<'cell_item_list', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'cell_member_list', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'cell_item_list', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'cell_member_list', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'cell_item_list', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'cell_member_list', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'cell_item_list', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'cell_member_list', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
 	cell_audit_list?: {
@@ -2243,12 +2243,12 @@ export const ActionSpecs: ActionSpecs = {
 	cell_grant_revoke: fixture_specs.cell_grant_revoke_action_spec,
 	cell_grant_list: fixture_specs.cell_grant_list_action_spec,
 	cell_field_set: fixture_specs.cell_field_set_action_spec,
-	cell_field_delete: fixture_specs.cell_field_delete_action_spec,
+	cell_field_remove: fixture_specs.cell_field_remove_action_spec,
 	cell_field_list: fixture_specs.cell_field_list_action_spec,
-	cell_item_insert: fixture_specs.cell_item_insert_action_spec,
-	cell_item_move: fixture_specs.cell_item_move_action_spec,
-	cell_item_delete: fixture_specs.cell_item_delete_action_spec,
-	cell_item_list: fixture_specs.cell_item_list_action_spec,
+	cell_member_insert: fixture_specs.cell_member_insert_action_spec,
+	cell_member_move: fixture_specs.cell_member_move_action_spec,
+	cell_member_remove: fixture_specs.cell_member_remove_action_spec,
+	cell_member_list: fixture_specs.cell_member_list_action_spec,
 	cell_audit_list: fixture_specs.cell_audit_list_action_spec,
 	fixture_changed: fixture_specs.fixture_changed_action_spec,
 	fixture_ping: fixture_specs.fixture_ping_action_spec,
@@ -2301,12 +2301,12 @@ export type ActionSpecs = {
 	readonly cell_grant_revoke: typeof fixture_specs.cell_grant_revoke_action_spec;
 	readonly cell_grant_list: typeof fixture_specs.cell_grant_list_action_spec;
 	readonly cell_field_set: typeof fixture_specs.cell_field_set_action_spec;
-	readonly cell_field_delete: typeof fixture_specs.cell_field_delete_action_spec;
+	readonly cell_field_remove: typeof fixture_specs.cell_field_remove_action_spec;
 	readonly cell_field_list: typeof fixture_specs.cell_field_list_action_spec;
-	readonly cell_item_insert: typeof fixture_specs.cell_item_insert_action_spec;
-	readonly cell_item_move: typeof fixture_specs.cell_item_move_action_spec;
-	readonly cell_item_delete: typeof fixture_specs.cell_item_delete_action_spec;
-	readonly cell_item_list: typeof fixture_specs.cell_item_list_action_spec;
+	readonly cell_member_insert: typeof fixture_specs.cell_member_insert_action_spec;
+	readonly cell_member_move: typeof fixture_specs.cell_member_move_action_spec;
+	readonly cell_member_remove: typeof fixture_specs.cell_member_remove_action_spec;
+	readonly cell_member_list: typeof fixture_specs.cell_member_list_action_spec;
 	readonly cell_audit_list: typeof fixture_specs.cell_audit_list_action_spec;
 	readonly fixture_changed: typeof fixture_specs.fixture_changed_action_spec;
 	readonly fixture_ping: typeof fixture_specs.fixture_ping_action_spec;
@@ -2366,12 +2366,12 @@ export interface ActionInputs {
 	cell_grant_revoke: Infer<typeof fixture_specs.cell_grant_revoke_action_spec.input>;
 	cell_grant_list: Infer<typeof fixture_specs.cell_grant_list_action_spec.input>;
 	cell_field_set: Infer<typeof fixture_specs.cell_field_set_action_spec.input>;
-	cell_field_delete: Infer<typeof fixture_specs.cell_field_delete_action_spec.input>;
+	cell_field_remove: Infer<typeof fixture_specs.cell_field_remove_action_spec.input>;
 	cell_field_list: Infer<typeof fixture_specs.cell_field_list_action_spec.input>;
-	cell_item_insert: Infer<typeof fixture_specs.cell_item_insert_action_spec.input>;
-	cell_item_move: Infer<typeof fixture_specs.cell_item_move_action_spec.input>;
-	cell_item_delete: Infer<typeof fixture_specs.cell_item_delete_action_spec.input>;
-	cell_item_list: Infer<typeof fixture_specs.cell_item_list_action_spec.input>;
+	cell_member_insert: Infer<typeof fixture_specs.cell_member_insert_action_spec.input>;
+	cell_member_move: Infer<typeof fixture_specs.cell_member_move_action_spec.input>;
+	cell_member_remove: Infer<typeof fixture_specs.cell_member_remove_action_spec.input>;
+	cell_member_list: Infer<typeof fixture_specs.cell_member_list_action_spec.input>;
 	cell_audit_list: Infer<typeof fixture_specs.cell_audit_list_action_spec.input>;
 	fixture_changed: Infer<typeof fixture_specs.fixture_changed_action_spec.input>;
 	fixture_ping: Infer<typeof fixture_specs.fixture_ping_action_spec.input>;
@@ -2429,12 +2429,12 @@ export interface ActionCallInputs {
 	cell_grant_revoke: InferInput<typeof fixture_specs.cell_grant_revoke_action_spec.input>;
 	cell_grant_list: InferInput<typeof fixture_specs.cell_grant_list_action_spec.input>;
 	cell_field_set: InferInput<typeof fixture_specs.cell_field_set_action_spec.input>;
-	cell_field_delete: InferInput<typeof fixture_specs.cell_field_delete_action_spec.input>;
+	cell_field_remove: InferInput<typeof fixture_specs.cell_field_remove_action_spec.input>;
 	cell_field_list: InferInput<typeof fixture_specs.cell_field_list_action_spec.input>;
-	cell_item_insert: InferInput<typeof fixture_specs.cell_item_insert_action_spec.input>;
-	cell_item_move: InferInput<typeof fixture_specs.cell_item_move_action_spec.input>;
-	cell_item_delete: InferInput<typeof fixture_specs.cell_item_delete_action_spec.input>;
-	cell_item_list: InferInput<typeof fixture_specs.cell_item_list_action_spec.input>;
+	cell_member_insert: InferInput<typeof fixture_specs.cell_member_insert_action_spec.input>;
+	cell_member_move: InferInput<typeof fixture_specs.cell_member_move_action_spec.input>;
+	cell_member_remove: InferInput<typeof fixture_specs.cell_member_remove_action_spec.input>;
+	cell_member_list: InferInput<typeof fixture_specs.cell_member_list_action_spec.input>;
 	cell_audit_list: InferInput<typeof fixture_specs.cell_audit_list_action_spec.input>;
 	fixture_changed: InferInput<typeof fixture_specs.fixture_changed_action_spec.input>;
 	fixture_ping: InferInput<typeof fixture_specs.fixture_ping_action_spec.input>;
@@ -2492,12 +2492,12 @@ export interface ActionOutputs {
 	cell_grant_revoke: Infer<typeof fixture_specs.cell_grant_revoke_action_spec.output>;
 	cell_grant_list: Infer<typeof fixture_specs.cell_grant_list_action_spec.output>;
 	cell_field_set: Infer<typeof fixture_specs.cell_field_set_action_spec.output>;
-	cell_field_delete: Infer<typeof fixture_specs.cell_field_delete_action_spec.output>;
+	cell_field_remove: Infer<typeof fixture_specs.cell_field_remove_action_spec.output>;
 	cell_field_list: Infer<typeof fixture_specs.cell_field_list_action_spec.output>;
-	cell_item_insert: Infer<typeof fixture_specs.cell_item_insert_action_spec.output>;
-	cell_item_move: Infer<typeof fixture_specs.cell_item_move_action_spec.output>;
-	cell_item_delete: Infer<typeof fixture_specs.cell_item_delete_action_spec.output>;
-	cell_item_list: Infer<typeof fixture_specs.cell_item_list_action_spec.output>;
+	cell_member_insert: Infer<typeof fixture_specs.cell_member_insert_action_spec.output>;
+	cell_member_move: Infer<typeof fixture_specs.cell_member_move_action_spec.output>;
+	cell_member_remove: Infer<typeof fixture_specs.cell_member_remove_action_spec.output>;
+	cell_member_list: Infer<typeof fixture_specs.cell_member_list_action_spec.output>;
 	cell_audit_list: Infer<typeof fixture_specs.cell_audit_list_action_spec.output>;
 	fixture_changed: Infer<typeof fixture_specs.fixture_changed_action_spec.output>;
 	fixture_ping: Infer<typeof fixture_specs.fixture_ping_action_spec.output>;

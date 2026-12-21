@@ -33,7 +33,10 @@ import {
 	ERROR_CELL_GRANT_NOT_FOUND
 } from '../../auth/cell_grant_action_specs.ts';
 import { CellFieldListOutput, CellFieldSetOutput } from '../../auth/cell_field_action_specs.ts';
-import { CellItemInsertOutput, CellItemListOutput } from '../../auth/cell_item_action_specs.ts';
+import {
+	CellMemberInsertOutput,
+	CellMemberListOutput
+} from '../../auth/cell_member_action_specs.ts';
 import { ROLE_ADMIN } from '../../auth/role_schema.ts';
 import { requires, test_if } from './capabilities.ts';
 import { CELL_EDITOR_ROLE, CELL_ROLE_HOLDER_USERNAME } from './cell_grant_role.ts';
@@ -63,7 +66,7 @@ export interface CellRulesCrossTestOptions extends RpcPathCapabilityGatedCrossSu
  *   its owner, a `viewer` grantee and a global admin (granted too), a private
  *   cell deleted with its grants and its edges left in place is gone from
  *   `cell_list` (general and by `ids`), `shared_with: 'me'` (the grantee and
- *   the admin), `cell_field_list` and `cell_item_list` in both directions,
+ *   the admin), `cell_field_list` and `cell_member_list` in both directions,
  *   and `cell_get` (404 `cell_not_found`); a live twin with the same grants
  *   and edges stays in every list, and both were listed before the delete.
  * - **`shared_with: 'me'` leaves out a cell the caller owns** — an owner can't
@@ -91,7 +94,7 @@ export interface CellRulesCrossTestOptions extends RpcPathCapabilityGatedCrossSu
  * system-cell case also `account_lifecycle`).
  *
  * `cell_clone`'s child load (`query_cell_load_many_within`) is not a listing
- * form here: the item list filters its ids first, so its deleted-cell clause
+ * form here: the member list filters its ids first, so its deleted-cell clause
  * is held in-process only.
  */
 export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptions): void => {
@@ -183,15 +186,16 @@ export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptio
 			(f) => ('source_id' in params ? f.target_id : f.source_id)
 		);
 
-	/** The far ends of the items `cell_item_list` answers `h` with `params`. */
+	/** The far ends of the members `cell_member_list` answers `h` with `params`. */
 	const item_ends = async (
 		fixture: Fixture,
 		h: Headers,
-		params: { parent_id: string } | { child_id: string }
+		params: { list_id: string } | { member_id: string }
 	): Promise<Array<string>> =>
-		expect_output(await call(fixture, 'cell_item_list', params, h), CellItemListOutput).items.map(
-			(i) => ('parent_id' in params ? i.child_id : i.parent_id)
-		);
+		expect_output(
+			await call(fixture, 'cell_member_list', params, h),
+			CellMemberListOutput
+		).items.map((i) => ('list_id' in params ? i.member_id : i.list_id));
 
 	describe('cell rules (parity)', () => {
 		test_if(
@@ -243,20 +247,20 @@ export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptio
 					expect_output(
 						await call(
 							fixture,
-							'cell_item_insert',
-							{ parent_id: parent.id, child_id: cell.id, position },
+							'cell_member_insert',
+							{ list_id: parent.id, member_id: cell.id, position },
 							owner_h
 						),
-						CellItemInsertOutput
+						CellMemberInsertOutput
 					);
 					expect_output(
 						await call(
 							fixture,
-							'cell_item_insert',
-							{ parent_id: cell.id, child_id: far.id, position: first },
+							'cell_member_insert',
+							{ list_id: cell.id, member_id: far.id, position: first },
 							owner_h
 						),
-						CellItemInsertOutput
+						CellMemberInsertOutput
 					);
 				}
 
@@ -276,8 +280,8 @@ export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptio
 						['cell_list ids', await list_ids(fixture, h, { ids })],
 						['cell_field_list forward', await field_ends(fixture, h, { source_id: parent.id })],
 						['cell_field_list reverse', await field_ends(fixture, h, { target_id: far.id })],
-						['cell_item_list forward', await item_ends(fixture, h, { parent_id: parent.id })],
-						['cell_item_list reverse', await item_ends(fixture, h, { child_id: far.id })]
+						['cell_member_list forward', await item_ends(fixture, h, { list_id: parent.id })],
+						['cell_member_list reverse', await item_ends(fixture, h, { member_id: far.id })]
 					];
 					if (shared) {
 						forms.push(['shared_with', await list_ids(fixture, h, { shared_with: 'me' })]);

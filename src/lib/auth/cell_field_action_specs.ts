@@ -54,13 +54,13 @@ export const CellFieldName = brand(pipe(string, regex(CELL_FIELD_NAME_REGEX)), '
 export type CellFieldName = Infer<typeof CellFieldName>;
 
 /** Wire-format for a `cell_field` row. ISO `created_at`, branded UUIDs. */
-export const FieldJson = object({
+export const CellFieldJson = object({
 	source_id: Uuid,
 	name: CellFieldName,
 	target_id: Uuid,
 	created_at: Timestamp
 });
-export type FieldJson = Infer<typeof FieldJson>;
+export type CellFieldJson = Infer<typeof CellFieldJson>;
 
 // -- cell_field_set ---------------------------------------------------------
 
@@ -78,39 +78,39 @@ export const CellFieldSetInput = object({
 });
 export type CellFieldSetInput = Infer<typeof CellFieldSetInput>;
 
-export const CellFieldSetOutput = object({ field: FieldJson });
+export const CellFieldSetOutput = object({ field: CellFieldJson });
 export type CellFieldSetOutput = Infer<typeof CellFieldSetOutput>;
 
-// -- cell_field_delete ------------------------------------------------------
+// -- cell_field_remove ------------------------------------------------------
 
 /**
- * Input for `cell_field_delete`. Idempotent: a successful response is
- * returned even when no row matched.
+ * Input for `cell_field_remove`. Idempotent: a successful response is
+ * returned even when no row matched; the target cell is untouched.
  */
-export const CellFieldDeleteInput = object({
+export const CellFieldRemoveInput = object({
 	source_id: meta(Uuid, {
 		id_access: { kind: 'edit' },
-		description: 'Cell whose field to delete.'
+		description: 'Cell whose field to remove.'
 	}),
-	name: meta(CellFieldName, { description: 'Field name to delete.' }),
+	name: meta(CellFieldName, { description: 'Field name to remove.' }),
 	acting: ActingActor
 });
-export type CellFieldDeleteInput = Infer<typeof CellFieldDeleteInput>;
+export type CellFieldRemoveInput = Infer<typeof CellFieldRemoveInput>;
 
-export const CellFieldDeleteOutput = object({
+export const CellFieldRemoveOutput = object({
 	ok: literal(true),
-	deleted: boolean
+	removed: boolean
 });
-export type CellFieldDeleteOutput = Infer<typeof CellFieldDeleteOutput>;
+export type CellFieldRemoveOutput = Infer<typeof CellFieldRemoveOutput>;
 
 // -- cell_field_list --------------------------------------------------------
 
 /**
  * The forward `cell_field_list` cursor grammar (`db/list_page.ts`): a source's
  * fields in `name` order, bytewise, `v1.field_na.<name>`. Twin of the Rust
- * `CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR`.
+ * `CELL_FIELD_LIST_FORWARD_CURSOR_GRAMMAR`.
  */
-export const CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR: ListPageCursorGrammar = {
+export const CELL_FIELD_LIST_FORWARD_CURSOR_GRAMMAR: ListPageCursorGrammar = {
 	tags: ['field_na'],
 	id_kind: null,
 	natural_kind: 'name'
@@ -121,9 +121,9 @@ export const CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR: ListPageCursorGrammar = {
  * target, oldest first — the field's `created_at` (which a re-point resets),
  * then its source's id, then its name —
  * `v1.field_ca.<micros>.<source_id>.<name>`, since a field has no id of its
- * own. Twin of the Rust `CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR`.
+ * own. Twin of the Rust `CELL_FIELD_LIST_REVERSE_CURSOR_GRAMMAR`.
  */
-export const CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR: ListPageCursorGrammar = {
+export const CELL_FIELD_LIST_REVERSE_CURSOR_GRAMMAR: ListPageCursorGrammar = {
 	tags: ['field_ca'],
 	id_kind: 'uuid',
 	natural_kind: 'name'
@@ -135,8 +135,8 @@ export const CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR: ListPageCursorGrammar = {
  * direction than the request's.
  */
 export const CellFieldListCursor = list_page_cursor_schema([
-	CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR,
-	CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR
+	CELL_FIELD_LIST_FORWARD_CURSOR_GRAMMAR,
+	CELL_FIELD_LIST_REVERSE_CURSOR_GRAMMAR
 ]);
 export type CellFieldListCursor = Infer<typeof CellFieldListCursor>;
 
@@ -187,7 +187,7 @@ export type CellFieldListInput = Infer<typeof CellFieldListInput>;
  * fields first name it, as the caller may see it.
  */
 export const CellFieldListOutput = object({
-	items: array(FieldJson),
+	items: array(CellFieldJson),
 	next_cursor: nullable(CellFieldListCursor),
 	cells: optional(array(CellJson))
 });
@@ -209,17 +209,17 @@ export const cell_field_set_action_spec = {
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
-export const cell_field_delete_action_spec = {
-	method: 'cell_field_delete',
+export const cell_field_remove_action_spec = {
+	method: 'cell_field_remove',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'required' },
 	side_effects: true,
-	input: CellFieldDeleteInput,
-	output: CellFieldDeleteOutput,
+	input: CellFieldRemoveInput,
+	output: CellFieldRemoveOutput,
 	async: true,
 	description:
-		'Delete a named relation. Idempotent — `deleted: false` when no row matched. Caller must be able to edit `source`.',
+		'Remove a named field from a cell; the target cell is untouched. Idempotent: `removed: false` when no row matched. The caller must be able to edit `source`.',
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
@@ -240,6 +240,6 @@ export const cell_field_list_action_spec = {
 /** All cell_field action specs — composed into `all_cell_action_specs`. */
 export const all_cell_field_action_specs = [
 	cell_field_set_action_spec,
-	cell_field_delete_action_spec,
+	cell_field_remove_action_spec,
 	cell_field_list_action_spec
 ] as const;

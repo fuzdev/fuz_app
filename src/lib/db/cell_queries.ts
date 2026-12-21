@@ -56,8 +56,8 @@ import type { CellVisibility } from '../auth/cell_json_schema.ts';
  * the storage layer trusts the wire validation; the row is what was
  * written, and the wire validates `CellData` on every write.
  *
- * Parent↔child membership and named relations live in the `cell_item` /
- * `cell_field` sibling tables (see `db/cell_item_queries.ts` /
+ * Parent↔child membership and named relations live in the `cell_member` /
+ * `cell_field` sibling tables (see `db/cell_member_queries.ts` /
  * `db/cell_field_queries.ts`). The cell row carries identity + content only.
  *
  * `grant_count` is a derived projection (correlated subquery against
@@ -607,7 +607,7 @@ export const query_cell_update = async (
 
 /**
  * Move a cell's `revision` on by one — a content write made through another
- * table (a field set or deleted on it, an item inserted, moved or deleted
+ * table (a field set or removed on it, a member inserted, moved or removed
  * under it). Leaves `updated_by` and `updated_at`: the cell's own columns
  * didn't change. The callers hold the row lock already
  * (`query_cell_lock_for_write`).
@@ -942,7 +942,7 @@ export interface CellListParams {
 	 * passing ids they can't view simply get fewer rows back. Order of
 	 * the returned rows follows `order_by` / `order_direction`, not the
 	 * input list — callers that need positional output (e.g. preserving
-	 * a collection's `items[]` order) should re-index client-side. An
+	 * a collection's `members[]` order) should re-index client-side. An
 	 * empty list matches nothing.
 	 */
 	ids?: Array<Uuid>;

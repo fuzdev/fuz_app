@@ -214,20 +214,20 @@ Rules a caller would miss:
   (`ERROR_CELL_CLONE_TOO_LARGE`).
 - **Every miss and denial on a gated read is a 404**, so a private cell's
   existence doesn't leak.
-- **Slot verbs answer by slot.** `cell_item_move` reaches only the slots
-  the forward `cell_item_list` shows the caller — the view check and the
-  child's liveness sit in the move's one `UPDATE`, so a slot holding a hidden
-  or tombstoned child answers as an empty one, even onto a taken position.
-  Occupancy alone is the editor's to see: `cell_item_delete` /
-  `cell_field_delete` answer `deleted: true` on a hidden edge, and a hidden
-  occupant still refuses `cell_item_position_taken`.
+- **Slot verbs answer by slot.** `cell_member_move` reaches only the slots
+  the forward `cell_member_list` shows the caller — the view check and the
+  member cell's liveness sit in the move's one `UPDATE`, so a slot holding a hidden
+  or tombstoned member cell answers as an empty one, even onto a taken position.
+  Occupancy alone is the editor's to see: `cell_member_remove` /
+  `cell_field_remove` answer `removed: true` on a hidden edge, and a hidden
+  occupant still refuses `cell_member_position_taken`.
 - **A content write moves the revision under the row lock.** A content write
-  (`cell_update` with `data` or `path`, a field or item write on the cell)
+  (`cell_update` with `data` or `path`, a field or member write on the cell)
   gates the caller on edit on an unlocked read, so a refused caller takes no
   lock, then locks the cell's row and reads the caller's level again under it
   (`lock_editable_cell`), then moves `revision` by one. Every later check of
   the write reads that locked row and level, and a link's far end (a field's
-  target, an item's child) is checked for view after the lock
+  target, a member cell) is checked for view after the lock
   (`require_link_end_viewable`). Lock order: the cell
   row, then relation rows. A grant change decides who may change the cell's
   grants on an unlocked read, so a caller without that authority takes no
@@ -241,15 +241,15 @@ Modules:
 
 - `auth/cell_data_schema.ts` — `CellData`, the base a per-kind schema spreads.
 - `auth/cell_json_schema.ts` — `CellJson` and the schemas it is built from (`CellVisibility`, `CellPath`, `CellRevision`), a leaf module so the relation specs answer cells (`with_cells`) without a cycle.
-- `auth/cell_action_specs.ts` — the generic verb specs (`cell_create / get / update / delete / list / clone`), and `all_cell_action_specs`, which spreads the grant, field, item and audit registries in so codegen sees one cell namespace.
-- `auth/cell_grant_action_specs.ts` / `cell_field_action_specs.ts` / `cell_item_action_specs.ts` / `cell_audit_action_specs.ts` — the relation, ACL and audit-timeline specs.
+- `auth/cell_action_specs.ts` — the generic verb specs (`cell_create / get / update / delete / list / clone`), and `all_cell_action_specs`, which spreads the grant, field, member and audit registries in so codegen sees one cell namespace.
+- `auth/cell_grant_action_specs.ts` / `cell_field_action_specs.ts` / `cell_member_action_specs.ts` / `cell_audit_action_specs.ts` — the relation, ACL and audit-timeline specs.
 - The cell rules are SQL (`db/cell_access_sql.ts`; `cell_caller_from_auth` there is the `CellCaller` a request binds). Every per-cell gate reads the caller's level in one statement on the request context, `query_cell_for_caller` (with the row) or `query_cell_access_for_caller` (the level alone, what the edit gate and a link's far end read), and asks the level through `cell_access_edits` when it gates on edit; there is no in-memory form of the rules. Manage (global admin or the `created_by` actor) is not a grant level and not delegable; "admin" is always the **global** grant.
 - `auth/cell_create_authorize.ts` — `CellCreateAuthorize` (the `authorize_create` seam, asked on every create and each cell a clone writes), its input and verdict.
-- `auth/cell_relation_list_limit.ts` and the caller-scoped relation reads (`db/cell_field_queries.ts`, `db/cell_item_queries.ts`) — strict relation-read visibility: every relation read, `cell_get`'s bundle included, drops edges whose far endpoint the caller can't view before its limit, so `*_truncated` and a page's `next_cursor` speak only of edges the caller may view.
+- `auth/cell_relation_list_limit.ts` and the caller-scoped relation reads (`db/cell_field_queries.ts`, `db/cell_member_queries.ts`) — strict relation-read visibility: every relation read, `cell_get`'s bundle included, drops edges whose far endpoint the caller can't view before its limit, so `*_truncated` and a page's `next_cursor` speak only of edges the caller may view.
 - `auth/cell_actions.ts` — `create_cell_actions(deps, {roles})`, the CRUD and clone handlers; `cell_delete` of a cell-backed scope tears it down.
 - `auth/cell_action_helpers.ts` — the shared load-and-404-mask gates (`require_viewable_cell` / `_manageable_`, each one `query_cell_for_caller` returning `{cell, access}`), `lock_editable_cell` (every content write's edit gate: the level alone, `query_cell_access_for_caller`, then the lock, then the level again), `require_link_end_viewable` (a link's far end, the level alone, after the lock), `lock_cell_for_grant_change` (the grant verbs' share lock, then the level), `bump_cell_revision` and `emit_cell_audit`; twins of the Rust `fuz_cell_actions` helpers.
 - `auth/cell_ref_admission.ts` — `require_new_refs_held`: a write by anyone but a global admin introducing a fact ref its actor holds no `fact_holder` row for is 403 `forbidden`, reason `cell_ref_not_held`. Twin of the Rust `cell_ref_admission`.
-- `auth/cell_grant_actions.ts` / `cell_field_actions.ts` / `cell_item_actions.ts` / `cell_audit_actions.ts` — the relation, ACL and audit handlers.
+- `auth/cell_grant_actions.ts` / `cell_field_actions.ts` / `cell_member_actions.ts` / `cell_audit_actions.ts` — the relation, ACL and audit handlers.
 - `auth/all_cell_actions.ts` — `create_all_cell_actions(deps, {roles})`, the handler twin of `all_cell_action_specs`. Reach for it whenever a backend mounts the full cell layer, so an HTTP-RPC mount and a WS mount can't diverge.
 - `auth/cell_audit_events.ts` (and the `cell_*_audit_metadata.ts` modules) — `cell_audit_events`, the cell event types' metadata map; consumers spread it into `extra_events`. The cell events are consumer-registered extras, not builtins (§Audit event extensibility).
 
@@ -451,7 +451,7 @@ a mounting surface; protocol specs excluded.
   token revokes and offer decline / retract declare `rate_limit: 'account'`,
   which records every invocation whatever its outcome
   (`default_action_account_rate_limit`, keyed per account). The cell writes
-  (`cell_update`, `cell_delete`, grants, fields, items) declare `'mutation'`,
+  (`cell_update`, `cell_delete`, grants, fields, members) declare `'mutation'`,
   a per-account budget of its own (`default_action_mutation_rate_limit`).
   `cell_audit_list` is a read but declares `'account'` too: it pages
   (`seq_before`, `limit` up to `CELL_AUDIT_LIST_LIMIT_MAX`), so one caller

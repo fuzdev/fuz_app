@@ -13,7 +13,7 @@ import '../assert_dev_env.ts';
  * surface —
  *
  * - the `_testing_*` daemon-token backdoors (`create_testing_actions`),
- * - the full cell verb set (CRUD + grant + field + item + audit),
+ * - the full cell verb set (CRUD + grant + field + member + audit),
  * - the opt-in `actor_lookup` / `actor_search` resolvers,
  * - the opt-in `self_service_role_set` toggle,
  * - the `_testing_origin_check` probe the origin conformance table drives,

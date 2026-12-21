@@ -104,7 +104,7 @@ export const DB_STATE_TABLES: ReadonlyArray<string> = [
 	'cell',
 	'cell_grant',
 	'cell_field',
-	'cell_item',
+	'cell_member',
 	'fact',
 	'fact_holder',
 	'fact_ref',
@@ -130,7 +130,7 @@ export const DB_STATE_SORT_KEYS: Readonly<Record<string, ReadonlyArray<string>>>
 	cell: ['kind', 'created_at', 'path'],
 	cell_grant: ['cell_id', 'actor_id', 'role', 'scope_id', 'level', 'created_at'],
 	cell_field: ['source_id', 'name'],
-	cell_item: ['parent_id', 'position'],
+	cell_member: ['list_id', 'position'],
 	// `blake3:` content addresses, compared verbatim, so they sort alike
 	fact: ['hash'],
 	fact_holder: ['hash', 'actor_id'],

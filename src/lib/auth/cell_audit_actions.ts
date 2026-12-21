@@ -3,7 +3,7 @@
  *
  * Authz is the **global `admin`** role, NOT a cell level: the cell's owner
  * doesn't read it either. The timeline surfaces the `actor_id` of every
- * account that touched the cell (including via `cell_field` / `cell_item` /
+ * account that touched the cell (including via `cell_field` / `cell_member` /
  * clone edges where the cell is the target / child / source), so exposing it
  * to viewers, editors, or a public cell's every caller would leak
  * who-touched-what. Everyone but an admin gets the `cell_not_found` 404 a

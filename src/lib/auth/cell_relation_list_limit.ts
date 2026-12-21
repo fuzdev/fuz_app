@@ -1,6 +1,6 @@
 /**
  * The page bound the two relation lists share — `cell_field_list` and
- * `cell_item_list`, forward and reverse alike — and their `with_cells` flag,
+ * `cell_member_list`, forward and reverse alike — and their `with_cells` flag,
  * which caps `limit` at `cell_list`'s cap.
  * A page is up to `limit` edges whose other end the caller can view. Both are
  * public reads, so an omitted `limit` is the default page, never unbounded:
@@ -29,7 +29,7 @@ export const CELL_RELATION_LIST_LIMIT_MAX = 500;
 /** The page size a relation list that omits `limit` gets, forward and reverse alike. */
 export const CELL_RELATION_LIST_LIMIT_DEFAULT = 50;
 
-/** The `limit` input of `cell_field_list` and `cell_item_list`. */
+/** The `limit` input of `cell_field_list` and `cell_member_list`. */
 export const CellRelationListLimit = meta(
 	optional(pipe(number, integer, min_value(1), max_value(CELL_RELATION_LIST_LIMIT_MAX))),
 	{
@@ -46,7 +46,7 @@ export const ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT =
 	'cell_relation_list_with_cells_limit' as const;
 
 /**
- * The `with_cells` input of `cell_field_list` and `cell_item_list`: answer the
+ * The `with_cells` input of `cell_field_list` and `cell_member_list`: answer the
  * page's far-end cells beside its edges, each once, as the caller may see it.
  */
 export const CellRelationListWithCells = meta(optional(boolean), {

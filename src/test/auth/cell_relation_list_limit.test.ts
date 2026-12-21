@@ -1,6 +1,6 @@
 /**
  * Tests for the relation-list page bound — `CellRelationListLimit` and the
- * `limit` input of `cell_field_list` / `cell_item_list`.
+ * `limit` input of `cell_field_list` / `cell_member_list`.
  *
  * @module
  */
@@ -14,7 +14,7 @@ import {
 	CellRelationListLimit
 } from '#lib/auth/cell_relation_list_limit.ts';
 import { CellFieldListInput } from '#lib/auth/cell_field_action_specs.ts';
-import { CellItemListInput } from '#lib/auth/cell_item_action_specs.ts';
+import { CellMemberListInput } from '#lib/auth/cell_member_action_specs.ts';
 
 const ID = '3f8a1c2e-1234-4abc-9def-0123456789ab';
 
@@ -44,7 +44,7 @@ describe('CellRelationListLimit', () => {
 	test('both list inputs bound limit the same way, either direction', () => {
 		for (const [schema, keys] of [
 			[CellFieldListInput, ['source_id', 'target_id']],
-			[CellItemListInput, ['parent_id', 'child_id']]
+			[CellMemberListInput, ['list_id', 'member_id']]
 		] as const) {
 			for (const key of keys) {
 				assert.ok(is(schema, { [key]: ID, limit: CELL_RELATION_LIST_LIMIT_MAX }));

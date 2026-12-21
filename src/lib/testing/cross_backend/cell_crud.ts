@@ -8,7 +8,7 @@ import '../assert_dev_env.ts';
  * from a prior create) and `cell_get`'s input has a top-level `check`.
  * So cells stay off the standard declared surface (`create_spine_surface_spec`)
  * — exactly like ws / sse — and this suite plus its sibling
- * `describe_cell_relations_cross_tests` (grant / field / item / clone / audit)
+ * `describe_cell_relations_cross_tests` (grant / field / member / clone / audit)
  * are the cell validators. This one gates on `capabilities.cell_crud`; it runs
  * against any backend that live-mounts the cell surface (the TS spine binary,
  * the in-process Hono app, and the Rust `testing_spine_stub`).
@@ -201,9 +201,9 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 				);
 				assert.strictEqual(got.cell.id, cell_id);
 				assert.deepStrictEqual(got.fields, []);
-				assert.deepStrictEqual(got.items, []);
+				assert.deepStrictEqual(got.members, []);
 				assert.strictEqual(got.fields_truncated, false);
-				assert.strictEqual(got.items_truncated, false);
+				assert.strictEqual(got.members_truncated, false);
 				assert.strictEqual(got.can_edit, true);
 				assert.strictEqual(got.can_grant, true); // owner is manage-tier
 				assert_iso8601_seconds(got.cell.created_at, 'cell_get.created_at');

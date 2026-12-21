@@ -11,7 +11,7 @@
  * Aggregator module by design — not a compat shim. The per-event metadata
  * schemas live in their own files (`auth/cell_audit_metadata.ts`,
  * `auth/cell_grant_audit_metadata.ts`, `auth/cell_field_audit_metadata.ts`,
- * `auth/cell_item_audit_metadata.ts`); this module is the single registration
+ * `auth/cell_member_audit_metadata.ts`); this module is the single registration
  * surface that keeps the keys in lockstep with the handlers.
  *
  * @module
@@ -26,19 +26,19 @@ import {
 } from './cell_grant_audit_metadata.ts';
 import {
 	CellFieldSetAuditMetadata,
-	CellFieldDeleteAuditMetadata
+	CellFieldRemoveAuditMetadata
 } from './cell_field_audit_metadata.ts';
 import {
-	CellItemInsertAuditMetadata,
-	CellItemMoveAuditMetadata,
-	CellItemDeleteAuditMetadata
-} from './cell_item_audit_metadata.ts';
+	CellMemberInsertAuditMetadata,
+	CellMemberMoveAuditMetadata,
+	CellMemberRemoveAuditMetadata
+} from './cell_member_audit_metadata.ts';
 
 /**
  * Cell-layer `event_type → metadata schema` map for `extra_events`.
  *
  * Covers the generic cell verbs' mutation events plus the grant /
- * field / item relation events. Read-only verbs (`cell_get`, `cell_list`,
+ * field / member relation events. Read-only verbs (`cell_get`, `cell_list`,
  * `cell_*_list`, `cell_audit_list`) emit nothing and are absent here.
  */
 export const cell_audit_events: Readonly<Record<string, AnySchema>> = {
@@ -49,8 +49,8 @@ export const cell_audit_events: Readonly<Record<string, AnySchema>> = {
 	cell_grant_create: CellGrantCreateAuditMetadata,
 	cell_grant_revoke: CellGrantRevokeAuditMetadata,
 	cell_field_set: CellFieldSetAuditMetadata,
-	cell_field_delete: CellFieldDeleteAuditMetadata,
-	cell_item_insert: CellItemInsertAuditMetadata,
-	cell_item_move: CellItemMoveAuditMetadata,
-	cell_item_delete: CellItemDeleteAuditMetadata
+	cell_field_remove: CellFieldRemoveAuditMetadata,
+	cell_member_insert: CellMemberInsertAuditMetadata,
+	cell_member_move: CellMemberMoveAuditMetadata,
+	cell_member_remove: CellMemberRemoveAuditMetadata
 };

@@ -4,7 +4,7 @@ import '../assert_dev_env.ts';
  * Dedicated cell relation / ACL / audit parity suite for the cross-backend
  * harness — the sibling of `describe_cell_crud_cross_tests` covering every
  * cell verb beyond plain CRUD: `cell_grant_*`, `cell_field_*`,
- * `cell_item_*`, `cell_clone`, and `cell_audit_list`.
+ * `cell_member_*`, `cell_clone`, and `cell_audit_list`.
  *
  * Like the CRUD suite (and ws / sse), these verbs are live-mounted on the
  * spine RPC path but stay off the standard declared surface, so the generic
@@ -28,9 +28,9 @@ import '../assert_dev_env.ts';
  *   content but flipping `visibility` is 403 (the case the 5-verb CRUD cut
  *   couldn't reach without a grant principal).
  * - **fields** — `cell_field_set` UPSERT, forward + reverse `cell_field_list`,
- *   idempotent `cell_field_delete`.
+ *   idempotent `cell_field_remove`.
  * - **relation-list caps** — past the default page of inbound edges, a
- *   reverse `cell_item_list` / `cell_field_list` with no `limit` answers the
+ *   reverse `cell_member_list` / `cell_field_list` with no `limit` answers the
  *   default page, an explicit `limit` caps it in either direction, and the
  *   forward list defaults the same — the same counts on both spines. A page is
  *   visible edges: a page's worth of private ends older than one public end
@@ -40,20 +40,20 @@ import '../assert_dev_env.ts';
  *   read oldest edge first. `cell_get`'s bundle counts the same way: hidden
  *   edges past its limit, ahead of one visible edge, leave that edge in an
  *   anonymous bundle with `*_truncated` false.
- * - **paging by cursor** — forward item positions page bytewise (`B Z Zz
- *   a a0`) with `item_pa` cursors, `with_cells` answering the one visible
- *   child at the reader's level and never the hidden one; the reverse list
- *   pages oldest first on an `item_ca` cursor, refused on the forward list;
+ * - **paging by cursor** — forward member positions page bytewise (`B Z Zz
+ *   a a0`) with `member_pa` cursors, `with_cells` answering the one visible
+ *   member cell at the reader's level and never the hidden one; the reverse list
+ *   pages oldest first on a `member_ca` cursor, refused on the forward list;
  *   field names page bytewise (`a a_b aa b`, where a locale sorts `aa`
  *   ahead of `a_b`); `cell_grant_list` pages its grants on a `grant_ca`
  *   cursor.
- * - **items** — `cell_item_insert` at fractional-index positions (generated
+ * - **members** — `cell_member_insert` at fractional-index positions (generated
  *   without jitter, so every run and both backends send one key sequence), forward
- *   (lex-ordered) + reverse `cell_item_list`, `cell_item_move`, idempotent
- *   `cell_item_delete`; an insert or a move onto a taken position →
- *   `invalid_params` `cell_item_position_taken`, leaving the rows as they were.
- * - **clone** — shallow copies item / field *edges* (shared `child_id` /
- *   `target_id`); deep clones each viewable child into a fresh cell at the
+ *   (lex-ordered) + reverse `cell_member_list`, `cell_member_move`, idempotent
+ *   `cell_member_remove`; an insert or a move onto a taken position →
+ *   `invalid_params` `cell_member_position_taken`, leaving the rows as they were.
+ * - **clone** — shallow copies member / field *edges* (shared `member_id` /
+ *   `target_id`); deep clones each viewable member cell into a fresh cell at the
  *   same position. Both null `path` and stamp the caller as owner.
  * - **`shared_with: 'me'`** — the grant-footprint `cell_list` filter: a grantee
  *   lists exactly the cells that admit them via `cell_grant`, their own cells
@@ -71,25 +71,25 @@ import '../assert_dev_env.ts';
  *   as for the admin, since the bounds are checked before the admin gate.
  * - **relation-read visibility** — listing edges toward a cell the caller
  *   can't view filters them out (no-existence-leak-via-edge): an anonymous
- *   viewer of a public parent — and a viewer-grant holder of a private parent —
- *   sees only independently-viewable children in the `cell_get` bundle and the
- *   forward `cell_item_list` / `cell_field_list`. The cross twin of the
+ *   viewer of a public list — and a viewer-grant holder of a private list —
+ *   sees only independently-viewable member cells in the `cell_get` bundle and the
+ *   forward `cell_member_list` / `cell_field_list`. The cross twin of the
  *   in-process `auth/cell_relation_visibility.db.test.ts`.
- * - **slot verbs over a hidden child** — `cell_item_move` reaches only
- *   the slots the forward list shows the caller: a slot holding a child an
+ * - **slot verbs over a hidden member cell** — `cell_member_move` reaches only
+ *   the slots the forward list shows the caller: a slot holding a cell an
  *   editor can't view, or a tombstoned one, answers exactly as an empty slot
- *   (404 `cell_item`), onto a free or a taken position. Pinned as accepted:
- *   a hidden occupant still refuses `cell_item_position_taken`, and deleting
- *   a hidden item or field edge answers `deleted: true`.
- * - **clone bound** — a child past half the byte bound clones at one position
- *   and refuses at two (400 `cell_clone_too_large`), weighed per item; a
+ *   (404 `cell_member`), onto a free or a taken position. Pinned as accepted:
+ *   a hidden occupant still refuses `cell_member_position_taken`, and removing
+ *   a hidden member or field edge answers `removed: true`.
+ * - **clone bound** — a member cell past half the byte bound clones at one position
+ *   and refuses at two (400 `cell_clone_too_large`), weighed per member; a
  *   cloner who can't view it clones the source without it; a patched clone's
  *   own patched clone refuses, so cloning can't grow a cell.
- * - **clone visibility** — a cloner who can view a public parent but not a
- *   private child silently drops that child: an admin (who *can* view it)
- *   reading the clone still sees only the viewable edge/child, and the
- *   `cell_clone` audit row records no skipped-child count — so the source's
- *   hidden-child count can't leak to the cloner. The cross twin of
+ * - **clone visibility** — a cloner who can view a public list but not a
+ *   private member cell silently drops that member: an admin (who *can* view
+ *   it) reading the clone still sees only the viewable edge, and the
+ *   `cell_clone` audit row records no skipped-member count — so the source's
+ *   hidden-member count can't leak to the cloner. The cross twin of
  *   `auth/cell_actions.clone.db.test.ts`.
  *
  * Only **actor-shaped** grants are exercised — role-shaped principals need a
@@ -123,16 +123,16 @@ import {
 	CellGrantRevokeOutput
 } from '../../auth/cell_grant_action_specs.ts';
 import {
-	CellFieldDeleteOutput,
+	CellFieldRemoveOutput,
 	CellFieldListOutput,
 	CellFieldSetOutput
 } from '../../auth/cell_field_action_specs.ts';
 import {
-	CellItemDeleteOutput,
-	CellItemInsertOutput,
-	CellItemListOutput,
-	CellItemMoveOutput
-} from '../../auth/cell_item_action_specs.ts';
+	CellMemberRemoveOutput,
+	CellMemberInsertOutput,
+	CellMemberListOutput,
+	CellMemberMoveOutput
+} from '../../auth/cell_member_action_specs.ts';
 import {
 	CELL_AUDIT_LIST_LIMIT_MAX,
 	CellAuditListOutput
@@ -161,7 +161,7 @@ const create_cell = async (
 		.id;
 
 /**
- * Wire `pub_child` + `priv_child` under `parent` as both ordered items and
+ * Wire `pub_child` + `priv_child` under `parent` as both list members and
  * named fields, using the owner's headers (owner can edit parent + view both
  * children). The cross-process twin of the in-process `wire_children` in
  * `auth/cell_relation_visibility.db.test.ts`.
@@ -180,21 +180,21 @@ const wire_children = async (
 		await cross_rpc_call(
 			t,
 			rpc_path,
-			'cell_item_insert',
-			{ parent_id: parent, child_id: pub_child, position: pos_a },
+			'cell_member_insert',
+			{ list_id: parent, member_id: pub_child, position: pos_a },
 			owner_h
 		),
-		CellItemInsertOutput
+		CellMemberInsertOutput
 	);
 	expect_output(
 		await cross_rpc_call(
 			t,
 			rpc_path,
-			'cell_item_insert',
-			{ parent_id: parent, child_id: priv_child, position: pos_b },
+			'cell_member_insert',
+			{ list_id: parent, member_id: priv_child, position: pos_b },
 			owner_h
 		),
-		CellItemInsertOutput
+		CellMemberInsertOutput
 	);
 	expect_output(
 		await cross_rpc_call(
@@ -614,24 +614,24 @@ export const describe_cell_relations_cross_tests = (
 					await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_field_delete',
+						'cell_field_remove',
 						{ source_id: source.id, name: 'cover' },
 						h
 					),
-					CellFieldDeleteOutput
+					CellFieldRemoveOutput
 				);
-				assert.strictEqual(del.deleted, true);
+				assert.strictEqual(del.removed, true);
 				const del2 = expect_output(
 					await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_field_delete',
+						'cell_field_remove',
 						{ source_id: source.id, name: 'cover' },
 						h
 					),
-					CellFieldDeleteOutput
+					CellFieldRemoveOutput
 				);
-				assert.strictEqual(del2.deleted, false);
+				assert.strictEqual(del2.removed, false);
 			}
 		);
 
@@ -659,11 +659,11 @@ export const describe_cell_relations_cross_tests = (
 						await cross_rpc_call(
 							t,
 							rpc_path,
-							'cell_item_insert',
-							{ parent_id: parent, child_id: hub, position: positions[i] },
+							'cell_member_insert',
+							{ list_id: parent, member_id: hub, position: positions[i] },
 							h
 						),
-						CellItemInsertOutput
+						CellMemberInsertOutput
 					);
 					expect_output(
 						await cross_rpc_call(
@@ -678,8 +678,8 @@ export const describe_cell_relations_cross_tests = (
 				}
 				const items = async (params: Record<string, unknown>): Promise<number> =>
 					expect_output(
-						await cross_rpc_call(t, rpc_path, 'cell_item_list', params, h),
-						CellItemListOutput
+						await cross_rpc_call(t, rpc_path, 'cell_member_list', params, h),
+						CellMemberListOutput
 					).items.length;
 				const fields = async (params: Record<string, unknown>): Promise<number> =>
 					expect_output(
@@ -687,23 +687,27 @@ export const describe_cell_relations_cross_tests = (
 						CellFieldListOutput
 					).items.length;
 				for (const [label, count] of [
-					['reverse items, no limit', await items({ child_id: hub })],
+					['reverse members, no limit', await items({ member_id: hub })],
 					['reverse fields, no limit', await fields({ target_id: hub })],
-					['forward items, no limit', await items({ parent_id: parent })],
+					['forward members, no limit', await items({ list_id: parent })],
 					['forward fields, no limit', await fields({ source_id: source })]
 				] as const) {
 					assert.strictEqual(count, CELL_RELATION_LIST_LIMIT_DEFAULT, label);
 				}
-				assert.strictEqual(await items({ child_id: hub, limit: 3 }), 3, 'reverse items, limit 3');
+				assert.strictEqual(
+					await items({ member_id: hub, limit: 3 }),
+					3,
+					'reverse members, limit 3'
+				);
 				assert.strictEqual(
 					await fields({ target_id: hub, limit: 3 }),
 					3,
 					'reverse fields, limit 3'
 				);
 				assert.strictEqual(
-					await items({ child_id: hub, limit: inbound }),
+					await items({ member_id: hub, limit: inbound }),
 					inbound,
-					'reverse items, limit past the default'
+					'reverse members, limit past the default'
 				);
 				assert.strictEqual(
 					await fields({ target_id: hub, limit: inbound }),
@@ -751,20 +755,20 @@ export const describe_cell_relations_cross_tests = (
 						CellFieldSetOutput
 					);
 					expect_output(
-						await call('cell_item_insert', { parent_id: end, child_id: child, position: 'a0' }),
-						CellItemInsertOutput
+						await call('cell_member_insert', { list_id: end, member_id: child, position: 'a0' }),
+						CellMemberInsertOutput
 					);
 					expect_output(
 						await call('cell_field_set', { source_id: source, name, target_id: end }),
 						CellFieldSetOutput
 					);
 					expect_output(
-						await call('cell_item_insert', {
-							parent_id: parent,
-							child_id: end,
+						await call('cell_member_insert', {
+							list_id: parent,
+							member_id: end,
 							position: positions[i]
 						}),
-						CellItemInsertOutput
+						CellMemberInsertOutput
 					);
 				}
 				const anon_fields = async (params: Record<string, unknown>) =>
@@ -774,8 +778,8 @@ export const describe_cell_relations_cross_tests = (
 					).items;
 				const anon_items = async (params: Record<string, unknown>) =>
 					expect_output(
-						await cross_rpc_call(anon, rpc_path, 'cell_item_list', params, {}),
-						CellItemListOutput
+						await cross_rpc_call(anon, rpc_path, 'cell_member_list', params, {}),
+						CellMemberListOutput
 					).items;
 				assert.strictEqual(
 					(await anon_fields({ target_id: target })).length,
@@ -783,9 +787,9 @@ export const describe_cell_relations_cross_tests = (
 					'reverse fields: the public source, past a page of private ones'
 				);
 				assert.strictEqual(
-					(await anon_items({ child_id: child })).length,
+					(await anon_items({ member_id: child })).length,
 					1,
-					'reverse items: the public parent, past a page of private ones'
+					'reverse members: the public list, past a page of private ones'
 				);
 				assert.strictEqual(
 					(await anon_fields({ source_id: source })).length,
@@ -793,9 +797,9 @@ export const describe_cell_relations_cross_tests = (
 					'forward fields: the public target, past a page of private ones'
 				);
 				assert.strictEqual(
-					(await anon_items({ parent_id: parent })).length,
+					(await anon_items({ list_id: parent })).length,
 					1,
-					'forward items: the public child, past a page of private ones'
+					'forward members: the public member, past a page of private ones'
 				);
 				// the owner views every end: a full default page
 				const owned = expect_output(
@@ -826,11 +830,11 @@ export const describe_cell_relations_cross_tests = (
 						await cross_rpc_call(
 							t,
 							rpc_path,
-							'cell_item_insert',
-							{ parent_id: parent, child_id: end, position: key },
+							'cell_member_insert',
+							{ list_id: parent, member_id: end, position: key },
 							h
 						),
-						CellItemInsertOutput
+						CellMemberInsertOutput
 					);
 					expect_output(
 						await cross_rpc_call(
@@ -854,22 +858,22 @@ export const describe_cell_relations_cross_tests = (
 					);
 				const seen = await get(anon, {});
 				assert.deepStrictEqual(
-					seen.items.map((i) => i.child_id),
+					seen.members.map((i) => i.member_id),
 					[shown],
-					'the visible item, past the hidden ones'
+					'the visible member, past the hidden ones'
 				);
 				assert.deepStrictEqual(
 					seen.fields.map((f) => f.target_id),
 					[shown],
 					'the visible field, past the hidden ones'
 				);
-				assert.strictEqual(seen.items_truncated, false, 'hidden items do not count');
+				assert.strictEqual(seen.members_truncated, false, 'hidden members do not count');
 				assert.strictEqual(seen.fields_truncated, false, 'hidden fields do not count');
 				// the owner views every far end: past the limit, so truncated
 				const owned = await get(t, h);
-				assert.strictEqual(owned.items.length, CELL_RELATIONS_BUNDLE_LIMIT);
+				assert.strictEqual(owned.members.length, CELL_RELATIONS_BUNDLE_LIMIT);
 				assert.strictEqual(owned.fields.length, CELL_RELATIONS_BUNDLE_LIMIT);
-				assert.strictEqual(owned.items_truncated, true);
+				assert.strictEqual(owned.members_truncated, true);
 				assert.strictEqual(owned.fields_truncated, true);
 			}
 		);
@@ -897,30 +901,30 @@ export const describe_cell_relations_cross_tests = (
 				// mixed case: bytewise `B Z Zz a a0`, where a locale sorts `a` first
 				for (const position of ['a0', 'Zz', 'a', 'B', 'Z']) {
 					expect_output(
-						await call('cell_item_insert', { parent_id: parent, child_id: child, position }),
-						CellItemInsertOutput
+						await call('cell_member_insert', { list_id: parent, member_id: child, position }),
+						CellMemberInsertOutput
 					);
 				}
 				expect_output(
-					await call('cell_item_insert', { parent_id: parent, child_id: hidden, position: '0a' }),
-					CellItemInsertOutput
+					await call('cell_member_insert', { list_id: parent, member_id: hidden, position: '0a' }),
+					CellMemberInsertOutput
 				);
 				const positions: Array<string> = [];
 				const cursors: Array<string> = [];
 				let cursor: string | null = null;
 				do {
-					const page: CellItemListOutput = expect_output(
+					const page: CellMemberListOutput = expect_output(
 						await cross_rpc_call(
 							t,
 							rpc_path,
-							'cell_item_list',
-							{ parent_id: parent, limit: 2, cursor, with_cells: true },
+							'cell_member_list',
+							{ list_id: parent, limit: 2, cursor, with_cells: true },
 							rh
 						),
-						CellItemListOutput
+						CellMemberListOutput
 					);
 					positions.push(...page.items.map((i) => i.position));
-					// the hidden child is no item and no cell; the shown one once
+					// the hidden child is no member and no cell; the shown one once
 					assert.deepStrictEqual(
 						page.cells?.map((c) => c.id),
 						[child]
@@ -930,33 +934,33 @@ export const describe_cell_relations_cross_tests = (
 					if (cursor !== null) cursors.push(cursor);
 				} while (cursor !== null);
 				assert.deepStrictEqual(positions, ['B', 'Z', 'Zz', 'a', 'a0']);
-				assert.deepStrictEqual(cursors, ['v1.item_pa.Z', 'v1.item_pa.a']);
+				assert.deepStrictEqual(cursors, ['v1.member_pa.Z', 'v1.member_pa.a']);
 				// reverse: oldest first, a cursor carrying the edge
 				const other = await make('public');
 				expect_output(
-					await call('cell_item_insert', { parent_id: other, child_id: child, position: 'm' }),
-					CellItemInsertOutput
+					await call('cell_member_insert', { list_id: other, member_id: child, position: 'm' }),
+					CellMemberInsertOutput
 				);
 				const first = expect_output(
-					await call('cell_item_list', { child_id: child, limit: 5 }),
-					CellItemListOutput
+					await call('cell_member_list', { member_id: child, limit: 5 }),
+					CellMemberListOutput
 				);
-				assert.ok(first.next_cursor?.startsWith('v1.item_ca.'), String(first.next_cursor));
+				assert.ok(first.next_cursor?.startsWith('v1.member_ca.'), String(first.next_cursor));
 				assert.deepStrictEqual(
-					first.items.map((i) => i.parent_id),
+					first.items.map((i) => i.list_id),
 					Array(5).fill(parent)
 				);
 				const rest = expect_output(
-					await call('cell_item_list', { child_id: child, limit: 5, cursor: first.next_cursor }),
-					CellItemListOutput
+					await call('cell_member_list', { member_id: child, limit: 5, cursor: first.next_cursor }),
+					CellMemberListOutput
 				);
 				assert.deepStrictEqual(
-					rest.items.map((i) => [i.parent_id, i.position]),
+					rest.items.map((i) => [i.list_id, i.position]),
 					[[other, 'm']]
 				);
 				assert.strictEqual(rest.next_cursor, null);
-				const crossed = await call('cell_item_list', {
-					parent_id: parent,
+				const crossed = await call('cell_member_list', {
+					list_id: parent,
 					cursor: first.next_cursor
 				});
 				assert.strictEqual(error_reason(crossed), 'cursor_invalid');
@@ -1038,8 +1042,8 @@ export const describe_cell_relations_cross_tests = (
 				const directions: Array<readonly [string, Record<string, unknown>]> = [
 					['cell_field_list', { source_id: cell }],
 					['cell_field_list', { target_id: cell }],
-					['cell_item_list', { parent_id: cell }],
-					['cell_item_list', { child_id: cell }]
+					['cell_member_list', { list_id: cell }],
+					['cell_member_list', { member_id: cell }]
 				];
 				for (const [method, base] of directions) {
 					for (const limit of [0, -1, 1.5, CELL_RELATION_LIST_LIMIT_MAX + 1, null, '5']) {
@@ -1078,11 +1082,11 @@ export const describe_cell_relations_cross_tests = (
 						await cross_rpc_call(
 							t,
 							rpc_path,
-							'cell_item_insert',
-							{ parent_id: end, child_id: hub, position: 'a0' },
+							'cell_member_insert',
+							{ list_id: end, member_id: hub, position: 'a0' },
 							h
 						),
-						CellItemInsertOutput
+						CellMemberInsertOutput
 					);
 					expect_output(
 						await cross_rpc_call(
@@ -1097,16 +1101,16 @@ export const describe_cell_relations_cross_tests = (
 				}
 				const parents = async (limit?: number) =>
 					expect_output(
-						await cross_rpc_call(t, rpc_path, 'cell_item_list', { child_id: hub, limit }, h),
-						CellItemListOutput
-					).items.map((i) => i.parent_id);
+						await cross_rpc_call(t, rpc_path, 'cell_member_list', { member_id: hub, limit }, h),
+						CellMemberListOutput
+					).items.map((i) => i.list_id);
 				const sources = async (limit?: number) =>
 					expect_output(
 						await cross_rpc_call(t, rpc_path, 'cell_field_list', { target_id: hub, limit }, h),
 						CellFieldListOutput
 					).items.map((f) => f.source_id);
-				assert.deepStrictEqual(await parents(), ends, 'reverse items, oldest first');
-				assert.deepStrictEqual(await parents(1), [ends[0]], 'reverse items, a page of one');
+				assert.deepStrictEqual(await parents(), ends, 'reverse members, oldest first');
+				assert.deepStrictEqual(await parents(1), [ends[0]], 'reverse members, a page of one');
 				assert.deepStrictEqual(await sources(), ends, 'reverse fields, oldest first');
 				assert.deepStrictEqual(await sources(1), [ends[0]], 'reverse fields, a page of one');
 			}
@@ -1114,10 +1118,10 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'item insert → ordered forward + reverse list → move → idempotent delete',
+			'member insert → ordered forward + reverse list → move → idempotent remove',
 			async () => {
 				const fixture = await setup_test();
-				const owner = await fixture.create_account({ username: 'cell_item_owner' });
+				const owner = await fixture.create_account({ username: 'cell_member_owner' });
 				const t = fixture.fresh_transport();
 				const h = owner.create_session_headers();
 
@@ -1135,43 +1139,43 @@ export const describe_cell_relations_cross_tests = (
 					await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_item_insert',
-						{ parent_id: parent, child_id: child_a, position: pos_a },
+						'cell_member_insert',
+						{ list_id: parent, member_id: child_a, position: pos_a },
 						h
 					),
-					CellItemInsertOutput
+					CellMemberInsertOutput
 				);
-				assert.strictEqual(ins_a.item.child_id, child_a);
+				assert.strictEqual(ins_a.member.member_id, child_a);
 
 				const pos_b = fractional_index_between(pos_a, null, { jitter: false });
 				expect_output(
 					await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_item_insert',
-						{ parent_id: parent, child_id: child_b, position: pos_b },
+						'cell_member_insert',
+						{ list_id: parent, member_id: child_b, position: pos_b },
 						h
 					),
-					CellItemInsertOutput
+					CellMemberInsertOutput
 				);
 
 				// Forward list is lex-ordered by position; child_a (pos_a < pos_b) first.
 				const forward = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_item_list', { parent_id: parent }, h),
-					CellItemListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_member_list', { list_id: parent }, h),
+					CellMemberListOutput
 				);
 				assert.strictEqual(forward.items.length, 2);
-				assert.strictEqual(forward.items[0]!.child_id, child_a);
-				assert.strictEqual(forward.items[1]!.child_id, child_b);
+				assert.strictEqual(forward.items[0]!.member_id, child_a);
+				assert.strictEqual(forward.items[1]!.member_id, child_b);
 
 				// Reverse list — which parents contain child_a.
 				const reverse = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_item_list', { child_id: child_a }, h),
-					CellItemListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_member_list', { member_id: child_a }, h),
+					CellMemberListOutput
 				);
 				assert.ok(
-					reverse.items.some((i) => i.parent_id === parent),
-					'reverse item_list missing the parent'
+					reverse.items.some((i) => i.list_id === parent),
+					'reverse member list missing the list'
 				);
 
 				// Move child_b ahead of child_a.
@@ -1180,47 +1184,47 @@ export const describe_cell_relations_cross_tests = (
 					await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_item_move',
-						{ parent_id: parent, position: pos_b, new_position: new_pos },
+						'cell_member_move',
+						{ list_id: parent, position: pos_b, new_position: new_pos },
 						h
 					),
-					CellItemMoveOutput
+					CellMemberMoveOutput
 				);
-				assert.strictEqual(moved.item.position, new_pos);
-				assert.strictEqual(moved.item.child_id, child_b);
+				assert.strictEqual(moved.member.position, new_pos);
+				assert.strictEqual(moved.member.member_id, child_b);
 
 				// Idempotent delete on the slot key.
 				const del = expect_output(
 					await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_item_delete',
-						{ parent_id: parent, position: pos_a },
+						'cell_member_remove',
+						{ list_id: parent, position: pos_a },
 						h
 					),
-					CellItemDeleteOutput
+					CellMemberRemoveOutput
 				);
-				assert.strictEqual(del.deleted, true);
+				assert.strictEqual(del.removed, true);
 				const del2 = expect_output(
 					await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_item_delete',
-						{ parent_id: parent, position: pos_a },
+						'cell_member_remove',
+						{ list_id: parent, position: pos_a },
 						h
 					),
-					CellItemDeleteOutput
+					CellMemberRemoveOutput
 				);
-				assert.strictEqual(del2.deleted, false);
+				assert.strictEqual(del2.removed, false);
 			}
 		);
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'a taken item position → invalid_params cell_item_position_taken, on insert and on move',
+			'a taken member position → invalid_params cell_member_position_taken, on insert and on move',
 			async () => {
 				const fixture = await setup_test();
-				const owner = await fixture.create_account({ username: 'cell_item_taken' });
+				const owner = await fixture.create_account({ username: 'cell_member_taken' });
 				const t = fixture.fresh_transport();
 				const h = owner.create_session_headers();
 				const make = async (): Promise<string> =>
@@ -1234,7 +1238,7 @@ export const describe_cell_relations_cross_tests = (
 				const child_c = await make();
 				const pos_a = fractional_index_between(null, null, { jitter: false });
 				const pos_b = fractional_index_between(pos_a, null, { jitter: false });
-				for (const [child_id, position] of [
+				for (const [member_id, position] of [
 					[child_a, pos_a],
 					[child_b, pos_b]
 				] as const) {
@@ -1242,41 +1246,45 @@ export const describe_cell_relations_cross_tests = (
 						await cross_rpc_call(
 							t,
 							rpc_path,
-							'cell_item_insert',
-							{ parent_id: parent, child_id, position },
+							'cell_member_insert',
+							{ list_id: parent, member_id, position },
 							h
 						),
-						CellItemInsertOutput
+						CellMemberInsertOutput
 					);
 				}
 				const refusals = {
 					insert: await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_item_insert',
-						{ parent_id: parent, child_id: child_c, position: pos_a },
+						'cell_member_insert',
+						{ list_id: parent, member_id: child_c, position: pos_a },
 						h
 					),
 					move: await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_item_move',
-						{ parent_id: parent, position: pos_b, new_position: pos_a },
+						'cell_member_move',
+						{ list_id: parent, position: pos_b, new_position: pos_a },
 						h
 					)
 				};
 				for (const [label, refused] of Object.entries(refusals)) {
 					assert.ok(!refused.ok, `${label} onto a taken position succeeded`);
 					assert.strictEqual(refused.error?.code, JSONRPC_INVALID_PARAMS, `${label}: code`);
-					assert.strictEqual(error_reason(refused), 'cell_item_position_taken', `${label}: reason`);
+					assert.strictEqual(
+						error_reason(refused),
+						'cell_member_position_taken',
+						`${label}: reason`
+					);
 				}
 				// neither refusal added or moved a row
 				const items = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_item_list', { parent_id: parent }, h),
-					CellItemListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_member_list', { list_id: parent }, h),
+					CellMemberListOutput
 				).items;
 				assert.deepStrictEqual(
-					items.map((item) => [item.position, item.child_id]),
+					items.map((item) => [item.position, item.member_id]),
 					[
 						[pos_a, child_a],
 						[pos_b, child_b]
@@ -1314,11 +1322,11 @@ export const describe_cell_relations_cross_tests = (
 					await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_item_insert',
-						{ parent_id: source, child_id: child, position: child_pos },
+						'cell_member_insert',
+						{ list_id: source, member_id: child, position: child_pos },
 						h
 					),
-					CellItemInsertOutput
+					CellMemberInsertOutput
 				);
 				expect_output(
 					await cross_rpc_call(
@@ -1331,8 +1339,8 @@ export const describe_cell_relations_cross_tests = (
 					CellFieldSetOutput
 				);
 
-				// Shallow clone: new owned cell, path nulled, item edge shares the
-				// same child_id, field edge shares the same target_id.
+				// Shallow clone: new owned cell, path nulled, member edge shares the
+				// same member_id, field edge shares the same target_id.
 				const shallow = expect_output(
 					await cross_rpc_call(t, rpc_path, 'cell_clone', { source_id: source }, h),
 					CellCloneOutput
@@ -1342,12 +1350,12 @@ export const describe_cell_relations_cross_tests = (
 				assert.strictEqual(shallow.path, null);
 
 				const shallow_items = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_item_list', { parent_id: shallow.id }, h),
-					CellItemListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_member_list', { list_id: shallow.id }, h),
+					CellMemberListOutput
 				);
 				assert.strictEqual(shallow_items.items.length, 1);
 				assert.strictEqual(
-					shallow_items.items[0]!.child_id,
+					shallow_items.items[0]!.member_id,
 					child,
 					'shallow clone re-pointed the child'
 				);
@@ -1366,12 +1374,12 @@ export const describe_cell_relations_cross_tests = (
 					CellCloneOutput
 				).cell;
 				const deep_items = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_item_list', { parent_id: deep.id }, h),
-					CellItemListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_member_list', { list_id: deep.id }, h),
+					CellMemberListOutput
 				);
 				assert.strictEqual(deep_items.items.length, 1);
 				assert.notStrictEqual(
-					deep_items.items[0]!.child_id,
+					deep_items.items[0]!.member_id,
 					child,
 					'deep clone reused the original child'
 				);
@@ -1386,7 +1394,7 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'clone: refuses past the byte bound, weighing the patched root and each viewable item',
+			'clone: refuses past the byte bound, weighing the patched root and each viewable member',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_clone_bound_owner' });
@@ -1412,11 +1420,11 @@ export const describe_cell_relations_cross_tests = (
 						await cross_rpc_call(
 							t,
 							rpc_path,
-							'cell_item_insert',
-							{ parent_id: source, child_id: heavy, position },
+							'cell_member_insert',
+							{ list_id: source, member_id: heavy, position },
 							owner_h
 						),
-						CellItemInsertOutput
+						CellMemberInsertOutput
 					);
 				};
 				const clone = (
@@ -1679,7 +1687,7 @@ export const describe_cell_relations_cross_tests = (
 				const owner_h = owner.create_session_headers();
 
 				// A public parent linking one public + one private child, as both
-				// items and fields. The private child is owned by `owner`, so only
+				// members and fields. The private child is owned by `owner`, so only
 				// `owner` (and admin) can view it.
 				const parent = await create_cell(t, rpc_path, owner_h, {
 					kind: 'collection',
@@ -1701,9 +1709,9 @@ export const describe_cell_relations_cross_tests = (
 					CellGetOutput
 				);
 				assert.deepStrictEqual(
-					bundle.items.map((i) => i.child_id),
+					bundle.members.map((i) => i.member_id),
 					[pub_child],
-					'anon bundle leaked the private child item'
+					'anon bundle leaked the private member'
 				);
 				assert.deepStrictEqual(
 					bundle.fields.map((f) => f.target_id),
@@ -1713,13 +1721,13 @@ export const describe_cell_relations_cross_tests = (
 
 				// … and in the forward paginating list verbs.
 				const items = expect_output(
-					await cross_rpc_call(anon, rpc_path, 'cell_item_list', { parent_id: parent }, {}),
-					CellItemListOutput
+					await cross_rpc_call(anon, rpc_path, 'cell_member_list', { list_id: parent }, {}),
+					CellMemberListOutput
 				);
 				assert.deepStrictEqual(
-					items.items.map((i) => i.child_id),
+					items.items.map((i) => i.member_id),
 					[pub_child],
-					'anon item_list leaked the private child'
+					'anon member list leaked the private member'
 				);
 				const fields = expect_output(
 					await cross_rpc_call(anon, rpc_path, 'cell_field_list', { source_id: parent }, {}),
@@ -1771,9 +1779,9 @@ export const describe_cell_relations_cross_tests = (
 					CellGetOutput
 				);
 				assert.deepStrictEqual(
-					bundle.items.map((i) => i.child_id),
+					bundle.members.map((i) => i.member_id),
 					[shared_child],
-					'viewer bundle leaked the un-granted child item'
+					'viewer bundle leaked the un-granted member'
 				);
 				assert.deepStrictEqual(
 					bundle.fields.map((f) => f.target_id),
@@ -1785,7 +1793,7 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'item move reaches listed slots only: a hidden-child slot answers as an empty slot',
+			'member move reaches listed slots only: a hidden-member slot answers as an empty slot',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_slot_owner' });
@@ -1825,7 +1833,7 @@ export const describe_cell_relations_cross_tests = (
 				const pos_hidden = fractional_index_between(pos_visible, null, { jitter: false });
 				const pos_empty = fractional_index_between(pos_hidden, null, { jitter: false });
 				const pos_free = fractional_index_between(pos_empty, null, { jitter: false });
-				for (const [child_id, position] of [
+				for (const [member_id, position] of [
 					[visible, pos_visible],
 					[hidden, pos_hidden]
 				] as const) {
@@ -1833,11 +1841,11 @@ export const describe_cell_relations_cross_tests = (
 						await cross_rpc_call(
 							t,
 							rpc_path,
-							'cell_item_insert',
-							{ parent_id: parent, child_id, position },
+							'cell_member_insert',
+							{ list_id: parent, member_id, position },
 							insider_h
 						),
-						CellItemInsertOutput
+						CellMemberInsertOutput
 					);
 				}
 				expect_output(
@@ -1854,15 +1862,15 @@ export const describe_cell_relations_cross_tests = (
 					cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_item_move',
-						{ parent_id: parent, position, new_position },
+						'cell_member_move',
+						{ list_id: parent, position, new_position },
 						h
 					);
 				const slots = async (): Promise<Array<[string, string]>> =>
 					expect_output(
-						await cross_rpc_call(t, rpc_path, 'cell_item_list', { parent_id: parent }, insider_h),
-						CellItemListOutput
-					).items.map((i) => [i.position, i.child_id]);
+						await cross_rpc_call(t, rpc_path, 'cell_member_list', { list_id: parent }, insider_h),
+						CellMemberListOutput
+					).items.map((i) => [i.position, i.member_id]);
 
 				// the hidden slot answers as the empty one, onto a free or a taken position
 				const empty_free = await move(pos_empty, pos_free, editor_h);
@@ -1870,7 +1878,7 @@ export const describe_cell_relations_cross_tests = (
 				assert.strictEqual(empty_free.status, 404);
 				assert.deepStrictEqual(empty_free.error, {
 					code: JSONRPC_ERROR_CODES.not_found,
-					message: 'cell_item not found',
+					message: 'cell_member not found',
 					data: { reason: 'cell_not_found' }
 				});
 				for (const [label, r] of Object.entries({
@@ -1890,28 +1898,28 @@ export const describe_cell_relations_cross_tests = (
 				// accepted: a hidden occupant refuses position_taken
 				const taken = await move(pos_visible, pos_hidden, editor_h);
 				assert.ok(!taken.ok, 'a move onto a hidden occupant succeeded');
-				assert.strictEqual(error_reason(taken), 'cell_item_position_taken');
+				assert.strictEqual(error_reason(taken), 'cell_member_position_taken');
 
 				// a caller who views the child moves it
 				const moved = expect_output(
 					await move(pos_hidden, pos_free, insider_h),
-					CellItemMoveOutput
+					CellMemberMoveOutput
 				);
-				assert.strictEqual(moved.item.child_id, hidden);
-				expect_output(await move(pos_free, pos_hidden, insider_h), CellItemMoveOutput);
+				assert.strictEqual(moved.member.member_id, hidden);
+				expect_output(await move(pos_free, pos_hidden, insider_h), CellMemberMoveOutput);
 
-				// accepted: deleting a hidden edge answers deleted: true
+				// accepted: removing a hidden edge answers removed: true
 				const field_del = expect_output(
 					await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_field_delete',
+						'cell_field_remove',
 						{ source_id: parent, name: 'hidden_link' },
 						editor_h
 					),
-					CellFieldDeleteOutput
+					CellFieldRemoveOutput
 				);
-				assert.strictEqual(field_del.deleted, true);
+				assert.strictEqual(field_del.removed, true);
 
 				// a tombstoned child's slot answers as an empty slot, to its owner too
 				expect_output(
@@ -1930,13 +1938,13 @@ export const describe_cell_relations_cross_tests = (
 					await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_item_delete',
-						{ parent_id: parent, position: pos_hidden },
+						'cell_member_remove',
+						{ list_id: parent, position: pos_hidden },
 						editor_h
 					),
-					CellItemDeleteOutput
+					CellMemberRemoveOutput
 				);
-				assert.strictEqual(item_del.deleted, true);
+				assert.strictEqual(item_del.removed, true);
 			}
 		);
 
@@ -1976,13 +1984,13 @@ export const describe_cell_relations_cross_tests = (
 				// The ADMIN can view the private child, so an admin read of the clone
 				// would surface the private edge if it had been copied — it must not.
 				const admin_items = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_item_list', { parent_id: clone.id }, admin_h),
-					CellItemListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_member_list', { list_id: clone.id }, admin_h),
+					CellMemberListOutput
 				);
 				assert.deepStrictEqual(
-					admin_items.items.map((i) => i.child_id),
+					admin_items.items.map((i) => i.member_id),
 					[pub_child],
-					'shallow clone copied the non-viewable item edge'
+					'shallow clone copied the non-viewable member edge'
 				);
 				const admin_fields = expect_output(
 					await cross_rpc_call(t, rpc_path, 'cell_field_list', { source_id: clone.id }, admin_h),
@@ -2003,9 +2011,9 @@ export const describe_cell_relations_cross_tests = (
 				);
 				assert.ok(ev, 'no cell_clone audit row for the shallow clone');
 				assert.strictEqual(
-					(ev.metadata as { skipped_item_count?: number }).skipped_item_count,
+					(ev.metadata as { skipped_member_count?: number }).skipped_member_count,
 					undefined,
-					'shallow clone leaked the hidden-child count via skipped_item_count'
+					'shallow clone leaked the hidden-child count via skipped_member_count'
 				);
 			}
 		);
@@ -2048,15 +2056,15 @@ export const describe_cell_relations_cross_tests = (
 
 				// Deep clone copies viewable children into fresh cells; the
 				// non-viewable child is dropped. The admin (who can view everything)
-				// reading the clone still sees exactly one item — proving the private
+				// reading the clone still sees exactly one member — proving the private
 				// child was never cloned, not merely filtered from the cloner's view.
 				const admin_items = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_item_list', { parent_id: clone.id }, admin_h),
-					CellItemListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_member_list', { list_id: clone.id }, admin_h),
+					CellMemberListOutput
 				);
 				assert.strictEqual(admin_items.items.length, 1, 'deep clone cloned the non-viewable child');
 				assert.notStrictEqual(
-					admin_items.items[0]!.child_id,
+					admin_items.items[0]!.member_id,
 					pub_child,
 					'deep clone reused the original child instead of cloning it'
 				);
@@ -2068,15 +2076,15 @@ export const describe_cell_relations_cross_tests = (
 				assert.ok(ev, 'no cell_clone audit row for the deep clone');
 				const meta = ev.metadata as {
 					deep?: boolean;
-					item_count?: number;
-					skipped_item_count?: number;
+					member_count?: number;
+					skipped_member_count?: number;
 				};
 				assert.strictEqual(meta.deep, true);
-				assert.strictEqual(meta.item_count, 1, 'deep clone counted a non-viewable child');
+				assert.strictEqual(meta.member_count, 1, 'deep clone counted a non-viewable child');
 				assert.strictEqual(
-					meta.skipped_item_count,
+					meta.skipped_member_count,
 					undefined,
-					'deep clone leaked the hidden-child count via skipped_item_count'
+					'deep clone leaked the hidden-child count via skipped_member_count'
 				);
 			}
 		);

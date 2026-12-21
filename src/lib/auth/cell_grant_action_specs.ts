@@ -104,7 +104,7 @@ export type CellGrantPrincipalInput = Infer<typeof CellGrantPrincipalInput>;
  * `created_at`, branded UUIDs, principal columns surfaced as-is. Caller
  * inspects `actor_id` xor `role` to render the right principal label.
  */
-export const GrantJson = object({
+export const CellGrantJson = object({
 	id: Uuid,
 	cell_id: Uuid,
 	level: CellGrantLevel,
@@ -114,7 +114,7 @@ export const GrantJson = object({
 	granted_by: nullable(Uuid),
 	created_at: Timestamp
 });
-export type GrantJson = Infer<typeof GrantJson>;
+export type CellGrantJson = Infer<typeof CellGrantJson>;
 
 // -- cell_grant_create ------------------------------------------------------
 
@@ -133,7 +133,7 @@ export const CellGrantCreateInput = object({
 });
 export type CellGrantCreateInput = Infer<typeof CellGrantCreateInput>;
 
-export const CellGrantCreateOutput = object({ grant: GrantJson });
+export const CellGrantCreateOutput = object({ grant: CellGrantJson });
 export type CellGrantCreateOutput = Infer<typeof CellGrantCreateOutput>;
 
 // -- cell_grant_revoke ------------------------------------------------------
@@ -203,7 +203,7 @@ export const CellGrantListInput = object({
 export type CellGrantListInput = Infer<typeof CellGrantListInput>;
 
 /** Output for `cell_grant_list`: a keyset page of grants (`list_page_output`). */
-export const CellGrantListOutput = list_page_output(GrantJson, CellGrantListCursor);
+export const CellGrantListOutput = list_page_output(CellGrantJson, CellGrantListCursor);
 export type CellGrantListOutput = Infer<typeof CellGrantListOutput>;
 
 // -- Action specs -----------------------------------------------------------

@@ -738,7 +738,7 @@ describe('id_at_call_deviates', () => {
 
 	test('a refusal unlike the nil deviates too', () => {
 		assert.ok(id_at_call_deviates(answer(403, 'forbidden'), nil));
-		assert.ok(id_at_call_deviates(answer(404, 'cell_item_not_found'), nil));
+		assert.ok(id_at_call_deviates(answer(404, 'cell_member_not_found'), nil));
 	});
 
 	test('an admission does not deviate', () => {

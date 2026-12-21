@@ -18,7 +18,7 @@ import { all_cell_action_specs } from '#lib/auth/cell_action_specs.ts';
 import { all_cell_audit_action_specs } from '#lib/auth/cell_audit_action_specs.ts';
 import { all_cell_field_action_specs } from '#lib/auth/cell_field_action_specs.ts';
 import { all_cell_grant_action_specs } from '#lib/auth/cell_grant_action_specs.ts';
-import { all_cell_item_action_specs } from '#lib/auth/cell_item_action_specs.ts';
+import { all_cell_member_action_specs } from '#lib/auth/cell_member_action_specs.ts';
 import { is_empty_input_handler_guarded } from '#lib/schema_meta.ts';
 
 import { conformance_cell_cases } from './conformance_cell_cases.ts';
@@ -27,7 +27,7 @@ const guarded_methods = [
 	...all_cell_action_specs,
 	...all_cell_grant_action_specs,
 	...all_cell_field_action_specs,
-	...all_cell_item_action_specs,
+	...all_cell_member_action_specs,
 	...all_cell_audit_action_specs
 ]
 	.filter((spec) => is_empty_input_handler_guarded(spec.input))

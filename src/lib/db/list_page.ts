@@ -26,7 +26,7 @@
  *
  * A list keyed by a natural key carries it in place of the position
  * (`ListPageNaturalKind`): a relation list's forward cursor is
- * `v1.<tag>.<key>` (an item's `position`, a field's `name`), and its reverse
+ * `v1.<tag>.<key>` (a member's `position`, a field's `name`), and its reverse
  * cursor, over edges that have no id of their own, is
  * `v1.<tag>.<micros>.<id>.<key>`: the edge row's `created_at`, the far end's
  * id, and the edge's key. Neither natural grammar admits a `.`, so every segment
@@ -84,7 +84,7 @@ export type ListPageIdKind = 'uuid' | 'hash';
 
 /**
  * The natural key a cursor ends in, for a list keyed by it: `'position'`, a
- * cell item's fractional-index position (`[0-9A-Za-z]`, 1 to
+ * cell member's fractional-index position (`[0-9A-Za-z]`, 1 to
  * `FRACTIONAL_INDEX_LENGTH_MAX` characters, compared bytewise), or `'name'`,
  * a cell field's name (`[a-z][a-z0-9_]{0,63}`, the `CELL_FIELD_NAME_REGEX`
  * grammar). Neither admits the cursor's `.` separator, so the key is carried
@@ -576,7 +576,7 @@ export const to_list_page_natural = <R, T>(
  * A natural key's SQL compared bytewise, `COLLATE "C"`, as a fractional-index
  * position and the twins' engines need: a database's own collation
  * (`en_US.UTF-8`) sorts `a` before `B`, which misorders a position and would
- * order the two spines' engines differently. `cell_item.position` carries
+ * order the two spines' engines differently. `cell_member.position` carries
  * `COLLATE "C"` on its column, so a read of it alone needs none of this and
  * keeps its index; a name and an edge list's composite order still do. Twin of
  * the Rust `list_page_natural_collate_sql`.

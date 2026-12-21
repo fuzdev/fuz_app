@@ -32,7 +32,7 @@ import '../assert_dev_env.ts';
  *
  * Facts are put through `_testing_put_fact`, with `holder` naming the actor a
  * real upload would record. Gated on `capabilities.fact_serving` (the
- * seeder + the serve routes), and the cases driving a grant, item, or clone
+ * seeder + the serve routes), and the cases driving a grant, member, or clone
  * verb on `capabilities.cell_relations` as well; runs under every
  * `cross_backend_*` project.
  *
@@ -312,8 +312,8 @@ export const describe_cell_ref_admission_cross_tests = (
 				const inserted = await cross_rpc_call(
 					t,
 					rpc_path,
-					'cell_item_insert',
-					{ parent_id: source, child_id: child, position: 'a0' },
+					'cell_member_insert',
+					{ list_id: source, member_id: child, position: 'a0' },
 					alice_headers
 				);
 				assert.ok(inserted.ok, JSON.stringify(inserted.error));
@@ -343,13 +343,13 @@ export const describe_cell_ref_admission_cross_tests = (
 					await cross_rpc_call(t, rpc_path, 'cell_get', { id: deep.cell.id }, bob_headers),
 					CellGetOutput
 				);
-				assert.strictEqual(bundle.items.length, 1, 'the deep clone dropped its child');
+				assert.strictEqual(bundle.members.length, 1, 'the deep clone dropped its member');
 				const cloned_child = expect_output(
 					await cross_rpc_call(
 						t,
 						rpc_path,
 						'cell_get',
-						{ id: bundle.items[0]!.child_id },
+						{ id: bundle.members[0]!.member_id },
 						bob_headers
 					),
 					CellGetOutput

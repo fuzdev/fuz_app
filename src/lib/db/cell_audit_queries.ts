@@ -3,7 +3,7 @@
  * `metadata` jsonb names the cell on any of the keys used by cell-domain
  * event envelopes — `cell_id` (cell mutations + grants), `source_id` /
  * `new_id` (clone), `source_id` / `target_id` (cell_field events),
- * `parent_id` / `child_id` (cell_item events).
+ * `list_id` / `member_id` (cell_member events).
  *
  * Each `metadata @> '{...}'::jsonb` clause hits `idx_audit_log_metadata`
  * (the `jsonb_path_ops` GIN on `audit_log.metadata`, shipped by the
@@ -32,8 +32,8 @@ const CELL_AUDIT_METADATA_KEYS: ReadonlyArray<string> = [
 	'cell_id',
 	'source_id',
 	'new_id',
-	'parent_id',
-	'child_id',
+	'list_id',
+	'member_id',
 	'target_id'
 ];
 

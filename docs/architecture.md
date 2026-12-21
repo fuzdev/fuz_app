@@ -208,7 +208,7 @@ ownership (`created_by`/`updated_by`), `visibility`, an optional global
 `path`, an optional write-once `kind` (the capability/identity axis a
 creation authorizer gates on — a top-level column, not a `data` field), and
 fact refs derived from `data` (string values that are exactly a fact hash).
-Cell-to-cell relationships live in two sibling tables — `cell_field` (named) and `cell_item` (ordered) —
+Cell-to-cell relationships live in two sibling tables — `cell_field` (named) and `cell_member` (ordered) —
 and resource-side ACL in `cell_grant`. Authorization is SQL
 (`db/cell_access_sql.ts`): a gate reads the cell and the caller's level on it
 (`none`, `view`, `edit` or `manage`) in one statement, `query_cell_for_caller`

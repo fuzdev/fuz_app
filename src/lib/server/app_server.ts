@@ -301,7 +301,7 @@ export interface AppServerOptions {
 	 * Per-account mutation rate limiter for the action dispatchers (HTTP RPC +
 	 * WebSocket). Consulted for actions whose spec declares
 	 * `rate_limit: 'mutation'` — the content writes (cell updates, deletes,
-	 * grants, fields, items) — on a budget of its own, so a high-rate write
+	 * grants, fields, members) — on a budget of its own, so a high-rate write
 	 * path and the `'account'` class don't pinch each other. Keyed on the
 	 * authenticated account's id. Omit or `undefined` for the mode's default
 	 * (2400 attempts per 15 minutes under `rate_limiters: 'enforced'`). Pass

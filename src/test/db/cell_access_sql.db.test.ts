@@ -44,10 +44,10 @@ import {
 	query_cell_field_set
 } from '#lib/db/cell_field_queries.ts';
 import {
-	query_cell_item_insert,
-	query_cell_item_list_for_child,
-	query_cell_item_list_for_parent
-} from '#lib/db/cell_item_queries.ts';
+	query_cell_member_insert,
+	query_cell_member_list_for_member,
+	query_cell_member_list_for_list
+} from '#lib/db/cell_member_queries.ts';
 import { CELL_CALLER_ANONYMOUS, cell_caller_from_auth } from '#lib/db/cell_access_sql.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
@@ -161,12 +161,12 @@ describe_db('the listing forms', (get_db) => {
 			const key = String(i).padStart(3, '0');
 			await query_cell_field_set(deps, { source_id: source, name: `f${key}`, target_id: cell });
 			await query_cell_field_set(deps, { source_id: cell, name: 'link', target_id: target });
-			await query_cell_item_insert(deps, {
-				parent_id: parent,
+			await query_cell_member_insert(deps, {
+				list_id: parent,
 				position: `p${key}`,
-				child_id: cell
+				member_id: cell
 			});
-			await query_cell_item_insert(deps, { parent_id: cell, position: 'a0', child_id: child });
+			await query_cell_member_insert(deps, { list_id: cell, position: 'a0', member_id: child });
 		}
 		await query_cell_delete(deps, tombstoned);
 
@@ -209,17 +209,17 @@ describe_db('the listing forms', (get_db) => {
 				expected,
 				`${label}: reverse fields`
 			);
-			const forward_items = await query_cell_item_list_for_parent(deps, caller, parent);
+			const forward_items = await query_cell_member_list_for_list(deps, caller, parent);
 			assert.deepEqual(
-				sorted(forward_items.map((i) => i.child_id)),
+				sorted(forward_items.map((i) => i.member_id)),
 				expected,
-				`${label}: forward items`
+				`${label}: forward members`
 			);
-			const reverse_items = await query_cell_item_list_for_child(deps, caller, child);
+			const reverse_items = await query_cell_member_list_for_member(deps, caller, child);
 			assert.deepEqual(
-				sorted(reverse_items.map((i) => i.parent_id)),
+				sorted(reverse_items.map((i) => i.list_id)),
 				expected,
-				`${label}: reverse items`
+				`${label}: reverse members`
 			);
 
 			// `query_cell_list` embeds the same predicate.
@@ -243,11 +243,11 @@ describe_db('the listing forms', (get_db) => {
 		for (let i = 0; i < 5; i++) {
 			const hidden = await create('private');
 			await query_cell_field_set(deps, { source_id: hidden, name: 'link', target_id: target });
-			await query_cell_item_insert(deps, { parent_id: hidden, position: 'a0', child_id: child });
+			await query_cell_member_insert(deps, { list_id: hidden, position: 'a0', member_id: child });
 		}
 		const visible = await create('public');
 		await query_cell_field_set(deps, { source_id: visible, name: 'link', target_id: target });
-		await query_cell_item_insert(deps, { parent_id: visible, position: 'a0', child_id: child });
+		await query_cell_member_insert(deps, { list_id: visible, position: 'a0', member_id: child });
 
 		const fields = await query_cell_field_list_for_target(deps, CELL_CALLER_ANONYMOUS, target, {
 			limit: 1
@@ -256,11 +256,11 @@ describe_db('the listing forms', (get_db) => {
 			fields.map((f) => f.source_id),
 			[visible]
 		);
-		const items = await query_cell_item_list_for_child(deps, CELL_CALLER_ANONYMOUS, child, {
+		const items = await query_cell_member_list_for_member(deps, CELL_CALLER_ANONYMOUS, child, {
 			limit: 1
 		});
 		assert.deepEqual(
-			items.map((i) => i.parent_id),
+			items.map((i) => i.list_id),
 			[visible]
 		);
 	});
@@ -315,12 +315,12 @@ describe_db('the listing forms', (get_db) => {
 			const key = String(i).padStart(3, '0');
 			await query_cell_field_set(deps, { source_id: source, name: `f${key}`, target_id: cell });
 			await query_cell_field_set(deps, { source_id: cell, name: 'link', target_id: target });
-			await query_cell_item_insert(deps, {
-				parent_id: parent,
+			await query_cell_member_insert(deps, {
+				list_id: parent,
 				position: `p${key}`,
-				child_id: cell
+				member_id: cell
 			});
-			await query_cell_item_insert(deps, { parent_id: cell, position: 'a0', child_id: child });
+			await query_cell_member_insert(deps, { list_id: cell, position: 'a0', member_id: child });
 		}
 		const callers: Array<readonly [string, RequestContext]> = [
 			['scoped admin', scoped([['admin', scope_a]])],
@@ -354,12 +354,12 @@ describe_db('the listing forms', (get_db) => {
 					(await query_cell_field_list_for_target(deps, caller, target)).map((f) => f.source_id)
 				],
 				[
-					'forward items',
-					(await query_cell_item_list_for_parent(deps, caller, parent)).map((i) => i.child_id)
+					'forward members',
+					(await query_cell_member_list_for_list(deps, caller, parent)).map((i) => i.member_id)
 				],
 				[
-					'reverse items',
-					(await query_cell_item_list_for_child(deps, caller, child)).map((i) => i.parent_id)
+					'reverse members',
+					(await query_cell_member_list_for_member(deps, caller, child)).map((i) => i.list_id)
 				]
 			];
 			for (const [list, ids] of lists) {
@@ -413,12 +413,12 @@ describe_db('the listing forms', (get_db) => {
 			const key = String(i).padStart(3, '0');
 			await query_cell_field_set(deps, { source_id: source, name: `f${key}`, target_id: cell });
 			await query_cell_field_set(deps, { source_id: cell, name: 'link', target_id: target });
-			await query_cell_item_insert(deps, {
-				parent_id: parent,
+			await query_cell_member_insert(deps, {
+				list_id: parent,
 				position: `p${key}`,
-				child_id: cell
+				member_id: cell
 			});
-			await query_cell_item_insert(deps, { parent_id: cell, position: 'a0', child_id: child });
+			await query_cell_member_insert(deps, { list_id: cell, position: 'a0', member_id: child });
 		}
 		for (const id of deleted) assert.ok(await query_cell_delete(deps, id));
 		let kept = 0;
@@ -460,12 +460,12 @@ describe_db('the listing forms', (get_db) => {
 					(await query_cell_field_list_for_target(deps, caller, target)).map((f) => f.source_id)
 				],
 				[
-					'forward items',
-					(await query_cell_item_list_for_parent(deps, caller, parent)).map((i) => i.child_id)
+					'forward members',
+					(await query_cell_member_list_for_list(deps, caller, parent)).map((i) => i.member_id)
 				],
 				[
-					'reverse items',
-					(await query_cell_item_list_for_child(deps, caller, child)).map((i) => i.parent_id)
+					'reverse members',
+					(await query_cell_member_list_for_member(deps, caller, child)).map((i) => i.list_id)
 				]
 			];
 			for (const [form, ids] of forms) {

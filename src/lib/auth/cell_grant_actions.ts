@@ -74,7 +74,7 @@ import {
 	type CellGrantListInput,
 	type CellGrantListOutput,
 	type CellGrantLevel,
-	type GrantJson
+	type CellGrantJson
 } from './cell_grant_action_specs.ts';
 import {
 	cell_not_found_error,
@@ -211,7 +211,7 @@ export type CellGrantActionDeps = ActionFactoryDeps & {
 	authorize_grant_revoke?: CellGrantRevokeAuthorize;
 };
 
-export const to_grant_json = (row: CellGrantRow): GrantJson => ({
+export const to_cell_grant_json = (row: CellGrantRow): CellGrantJson => ({
 	id: row.id,
 	cell_id: row.cell_id,
 	level: row.level,
@@ -373,7 +373,7 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 			level: row.level,
 			principal: principal_from_row(row)
 		} satisfies CellGrantCreateAuditMetadata);
-		return { grant: to_grant_json(row) };
+		return { grant: to_cell_grant_json(row) };
 	};
 
 	const revoke_handler = async (
@@ -475,7 +475,7 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 			limit: limit + 1,
 			after
 		});
-		return to_list_page(rows, limit, to_grant_json, CELL_GRANT_LIST_CURSOR_GRAMMAR.tags[0]!);
+		return to_list_page(rows, limit, to_cell_grant_json, CELL_GRANT_LIST_CURSOR_GRAMMAR.tags[0]!);
 	};
 
 	return [

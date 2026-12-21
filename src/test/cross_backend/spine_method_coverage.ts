@@ -100,7 +100,7 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 	},
 
 	// --- Off-surface: cell relations / ACL / audit (capability `cell_relations`) ---
-	// The grant / field / item / clone / audit verbs beyond plain CRUD; driven
+	// The grant / field / member / clone / audit verbs beyond plain CRUD; driven
 	// by `describe_cell_relations_cross_tests`.
 	{
 		method: 'cell_grant_create',
@@ -133,31 +133,31 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 		suite: 'describe_cell_relations_cross_tests'
 	},
 	{
-		method: 'cell_field_delete',
+		method: 'cell_field_remove',
 		tier: 'off_surface',
 		capability: 'cell_relations',
 		suite: 'describe_cell_relations_cross_tests'
 	},
 	{
-		method: 'cell_item_insert',
+		method: 'cell_member_insert',
 		tier: 'off_surface',
 		capability: 'cell_relations',
 		suite: 'describe_cell_relations_cross_tests'
 	},
 	{
-		method: 'cell_item_list',
+		method: 'cell_member_list',
 		tier: 'off_surface',
 		capability: 'cell_relations',
 		suite: 'describe_cell_relations_cross_tests'
 	},
 	{
-		method: 'cell_item_move',
+		method: 'cell_member_move',
 		tier: 'off_surface',
 		capability: 'cell_relations',
 		suite: 'describe_cell_relations_cross_tests'
 	},
 	{
-		method: 'cell_item_delete',
+		method: 'cell_member_remove',
 		tier: 'off_surface',
 		capability: 'cell_relations',
 		suite: 'describe_cell_relations_cross_tests'

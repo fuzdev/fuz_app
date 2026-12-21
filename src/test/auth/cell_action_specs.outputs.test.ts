@@ -13,9 +13,9 @@ import { describe, test, assert } from 'vitest';
 import { is, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 
 import { CELL_KIND_LENGTH_MAX, CellJson } from '#lib/auth/cell_json_schema.ts';
-import { GrantJson } from '#lib/auth/cell_grant_action_specs.ts';
-import { FieldJson } from '#lib/auth/cell_field_action_specs.ts';
-import { ItemJson } from '#lib/auth/cell_item_action_specs.ts';
+import { CellGrantJson } from '#lib/auth/cell_grant_action_specs.ts';
+import { CellFieldJson } from '#lib/auth/cell_field_action_specs.ts';
+import { CellMemberJson } from '#lib/auth/cell_member_action_specs.ts';
 import { CellAuditEventJson } from '#lib/auth/cell_audit_action_specs.ts';
 
 const ID = '3f8a1c2e-1234-4abc-9def-0123456789ab';
@@ -52,7 +52,7 @@ const grant = {
 	created_at: AT
 };
 const field = { source_id: ID, name: 'cover', target_id: ID, created_at: AT };
-const item = { parent_id: ID, position: 'a0', child_id: ID, created_at: AT };
+const item = { list_id: ID, position: 'a0', member_id: ID, created_at: AT };
 const audit_event = {
 	id: ID,
 	seq: 1,
@@ -71,11 +71,11 @@ const refused: Array<[name: string, schema: AnySchema, row: object, key: string,
 		['CellJson revision fractional', CellJson, cell, 'revision', 1.5],
 		['CellJson revision past int4', CellJson, cell, 'revision', 2_147_483_648],
 		['CellJson kind', CellJson, cell, 'kind', 'a'.repeat(CELL_KIND_LENGTH_MAX + 1)],
-		['GrantJson created_at', GrantJson, grant, 'created_at', PG_AT],
-		['GrantJson role', GrantJson, grant, 'role', 'Not A Role'],
-		['FieldJson created_at', FieldJson, field, 'created_at', PG_AT],
-		['FieldJson name', FieldJson, field, 'name', 'Cover-Image'],
-		['ItemJson created_at', ItemJson, item, 'created_at', PG_AT],
+		['CellGrantJson created_at', CellGrantJson, grant, 'created_at', PG_AT],
+		['CellGrantJson role', CellGrantJson, grant, 'role', 'Not A Role'],
+		['CellFieldJson created_at', CellFieldJson, field, 'created_at', PG_AT],
+		['CellFieldJson name', CellFieldJson, field, 'name', 'Cover-Image'],
+		['CellMemberJson created_at', CellMemberJson, item, 'created_at', PG_AT],
 		['CellAuditEventJson created_at', CellAuditEventJson, audit_event, 'created_at', PG_AT],
 		['CellAuditEventJson seq', CellAuditEventJson, audit_event, 'seq', 1.5],
 		['CellAuditEventJson event_type', CellAuditEventJson, audit_event, 'event_type', '1 event'],
@@ -87,10 +87,10 @@ describe('cell wire outputs', () => {
 		assert.ok(is(CellJson, cell));
 		assert.ok(is(CellJson, { ...cell, kind: null, deleted_at: AT }));
 		assert.ok(is(CellJson, { ...cell, kind: 'a'.repeat(CELL_KIND_LENGTH_MAX) }));
-		assert.ok(is(GrantJson, grant));
-		assert.ok(is(GrantJson, { ...grant, role: null, actor_id: ID }));
-		assert.ok(is(FieldJson, field));
-		assert.ok(is(ItemJson, item));
+		assert.ok(is(CellGrantJson, grant));
+		assert.ok(is(CellGrantJson, { ...grant, role: null, actor_id: ID }));
+		assert.ok(is(CellFieldJson, field));
+		assert.ok(is(CellMemberJson, item));
 		assert.ok(is(CellAuditEventJson, audit_event));
 		assert.ok(is(CellAuditEventJson, { ...audit_event, outcome: 'failure', actor_id: null }));
 	});

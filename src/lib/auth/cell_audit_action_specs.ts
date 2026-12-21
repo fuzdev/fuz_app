@@ -2,7 +2,7 @@
  * `cell_audit_list` RPC — per-cell audit timeline.
  *
  * Returns audit-log rows whose metadata names this cell on any of the
- * `(cell_id, source_id, parent_id, child_id, target_id, new_id)` keys
+ * `(cell_id, source_id, list_id, member_id, target_id, new_id)` keys
  * used by the cell-domain event types. Only a global `admin` reads it: the
  * timeline reveals who touched the cell, so it is gated above every cell
  * level, the owner's included. Everyone else gets the `cell_not_found` 404 a
@@ -112,7 +112,7 @@ export const cell_audit_list_action_spec = {
 	async: true,
 	rate_limit: 'account',
 	description:
-		'List a page of the audit events referencing the cell on any of `cell_id`, `source_id`, `parent_id`, `child_id`, `target_id`, or `new_id` metadata keys, newest first; `seq_before` pages back. Global admin only — the timeline reveals who touched the cell, so everyone else, the owner of the cell included, gets the 404 a missing id gets. An admin gets that 404 for a missing or deleted cell.'
+		'List a page of the audit events referencing the cell on any of `cell_id`, `source_id`, `list_id`, `member_id`, `target_id`, or `new_id` metadata keys, newest first; `seq_before` pages back. Global admin only — the timeline reveals who touched the cell, so everyone else, the owner of the cell included, gets the 404 a missing id gets. An admin gets that 404 for a missing or deleted cell.'
 } satisfies RequestResponseActionSpec;
 
 /** Registry export to compose into `all_cell_action_specs`. */
