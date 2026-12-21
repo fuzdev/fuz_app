@@ -65,10 +65,16 @@ export const assert_surface_matches_snapshot = (
 };
 
 /**
- * Verify surface generation is deterministic (build twice, compare).
+ * Verify surface generation is deterministic: built again, it equals `surface`.
+ *
+ * @param surface - the surface as first built
+ * @param rebuild_surface - what built it
  */
-export const assert_surface_deterministic = (build_surface: () => AppSurface): void => {
-	assert.deepStrictEqual(build_surface(), build_surface());
+export const assert_surface_deterministic = (
+	surface: AppSurface,
+	rebuild_surface: () => AppSurface
+): void => {
+	assert.deepStrictEqual(rebuild_surface(), surface);
 };
 
 /**

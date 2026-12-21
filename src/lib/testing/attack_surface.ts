@@ -76,8 +76,8 @@ const build_route_spec_lookup = (route_specs: Array<RouteSpec>): Map<string, Rou
 
 /** Options for adversarial test runners (auth enforcement and input validation). */
 export interface AdversarialTestOptions {
-	/** Build the app surface bundle (surface + route specs + middleware specs). */
-	build: () => AppSurfaceSpec;
+	/** The app surface bundle (surface + route specs + middleware specs). */
+	surface_source: AppSurfaceSpec;
 	/** All roles in the app (e.g. `['admin', 'keeper']`). */
 	roles: Array<string>;
 	/**
@@ -110,8 +110,8 @@ export interface AdversarialTestOptions {
  * - correct auth passes guard — every protected route, assert not 401/403
  */
 export const describe_adversarial_auth = (options: AdversarialTestOptions): void => {
-	const { build, roles } = options;
-	const { surface, route_specs, route_error_maps } = build();
+	const { surface_source, roles } = options;
+	const { surface, route_specs, route_error_maps } = surface_source;
 	const is_skipped = create_route_skip_filter(
 		'describe_adversarial_auth',
 		options.skip_routes,
@@ -292,8 +292,13 @@ export const describe_adversarial_auth = (options: AdversarialTestOptions): void
 
 /** Options for the standard attack surface test suite. */
 export interface StandardAttackSurfaceOptions {
-	/** Build the app surface bundle (surface + route specs + middleware specs). */
-	build: () => AppSurfaceSpec;
+	/** The app surface bundle (surface + route specs + middleware specs). */
+	surface_source: AppSurfaceSpec;
+	/**
+	 * Builds the bundle again, for the determinism test alone — the function
+	 * `surface_source` came from.
+	 */
+	rebuild_surface_source: () => AppSurfaceSpec;
 	/** Absolute path to the committed snapshot JSON file. */
 	snapshot_path: string;
 	/** Expected public routes, e.g. `['GET /health', 'POST /api/account/login']`. */
@@ -343,7 +348,8 @@ export const describe_standard_attack_surface_tests = (
 	options: StandardAttackSurfaceOptions
 ): void => {
 	const {
-		build,
+		surface_source,
+		rebuild_surface_source,
 		snapshot_path,
 		expected_public_routes,
 		expected_api_middleware,
@@ -354,8 +360,7 @@ export const describe_standard_attack_surface_tests = (
 		param_values
 	} = options;
 
-	const built = build();
-	const { surface } = built;
+	const { surface } = surface_source;
 
 	describe('attack surface snapshot', () => {
 		test('matches committed snapshot', () => {
@@ -363,7 +368,7 @@ export const describe_standard_attack_surface_tests = (
 		});
 
 		test('is deterministic', () => {
-			assert_surface_deterministic(() => build().surface);
+			assert_surface_deterministic(surface, () => rebuild_surface_source().surface);
 		});
 	});
 
@@ -389,9 +394,9 @@ export const describe_standard_attack_surface_tests = (
 		});
 	});
 
-	describe_adversarial_auth({ build: () => built, roles, skip_routes, param_values });
+	describe_adversarial_auth({ surface_source, roles, skip_routes, param_values });
 
-	describe_adversarial_input({ build: () => built, roles, skip_routes, param_values });
+	describe_adversarial_input({ surface_source, roles, skip_routes, param_values });
 
-	describe_adversarial_404({ build: () => built, roles, skip_routes, param_values });
+	describe_adversarial_404({ surface_source, roles, skip_routes, param_values });
 };

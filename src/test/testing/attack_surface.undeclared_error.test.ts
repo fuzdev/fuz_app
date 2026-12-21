@@ -38,28 +38,27 @@ const find_test = (
 
 describe('a handler answering an error its route does not declare', () => {
 	describe_adversarial_auth({
-		build: () =>
-			create_app_surface_spec({
-				middleware_specs: [],
-				route_specs: [
-					define_route({
-						method: 'GET',
-						path: '/api/teapot',
-						auth: { account: 'required', actor: 'none' },
-						// a JSON error no definition declares: answered raw, as the types
-						// let no failure through undeclared
-						handler: () =>
-							route_raw({
-								status: 418,
-								headers: { 'Content-Type': 'application/json' },
-								body: JSON.stringify({ error: 'teapot' })
-							}),
-						description: 'Answers a status no definition declares.',
-						input: literal(null),
-						output: loose_object({})
-					})
-				]
-			}),
+		surface_source: create_app_surface_spec({
+			middleware_specs: [],
+			route_specs: [
+				define_route({
+					method: 'GET',
+					path: '/api/teapot',
+					auth: { account: 'required', actor: 'none' },
+					// a JSON error no definition declares: answered raw, as the types
+					// let no failure through undeclared
+					handler: () =>
+						route_raw({
+							status: 418,
+							headers: { 'Content-Type': 'application/json' },
+							body: JSON.stringify({ error: 'teapot' })
+						}),
+					description: 'Answers a status no definition declares.',
+					input: literal(null),
+					output: loose_object({})
+				})
+			]
+		}),
 		roles: []
 	});
 	// the generated tests exist once collection ends, so the one is flagged before it runs;

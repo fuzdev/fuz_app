@@ -22,23 +22,22 @@ import { format_route_key } from '#lib/http/surface_query.ts';
 
 // a required `message` beside the code: the stub's body carries one
 describe_adversarial_404({
-	build: () =>
-		create_app_surface_spec({
-			middleware_specs: [],
-			route_specs: [
-				define_route({
-					method: 'GET',
-					path: '/fuz_files/:id',
-					auth: { account: 'none', actor: 'none' },
-					handler: () => route_ok({ ok: true }),
-					description: 'Read a file',
-					params: object({ id: Uuid }),
-					input: literal(null),
-					output: loose_object({ ok: literal(true) }),
-					errors: [rest_error(404, 'fuz_file_not_found', { message: string })]
-				})
-			]
-		}),
+	surface_source: create_app_surface_spec({
+		middleware_specs: [],
+		route_specs: [
+			define_route({
+				method: 'GET',
+				path: '/fuz_files/:id',
+				auth: { account: 'none', actor: 'none' },
+				handler: () => route_ok({ ok: true }),
+				description: 'Read a file',
+				params: object({ id: Uuid }),
+				input: literal(null),
+				output: loose_object({ ok: literal(true) }),
+				errors: [rest_error(404, 'fuz_file_not_found', { message: string })]
+			})
+		]
+	}),
 	roles: []
 });
 
@@ -68,7 +67,7 @@ test('a 404 field the generator cannot satisfy throws at collection, naming the 
 			]
 		});
 	assert.throws(
-		() => describe_adversarial_404({ build, roles: [] }),
+		() => describe_adversarial_404({ surface_source: build(), roles: [] }),
 		/GET \/fuz_magic\/:id's 404 'fuz_magic_not_found'/
 	);
 });
@@ -79,7 +78,7 @@ test('a 404 field the generator cannot satisfy throws at collection, naming the 
 // so the run passes only when the body check throws
 describe('a route error map whose 404 refuses the stub body', () => {
 	describe_adversarial_404({
-		build: () => {
+		surface_source: (() => {
 			const spec = create_app_surface_spec({
 				middleware_specs: [],
 				route_specs: [
@@ -105,7 +104,7 @@ describe('a route error map whose 404 refuses the stub body', () => {
 				route_error_maps.set(key, { ...map, schemas: { ...map.schemas, 404: strict.schema } });
 			}
 			return { ...spec, route_error_maps };
-		},
+		})(),
 		roles: []
 	});
 	// the generated test exists once collection ends, so it is flagged before it runs;

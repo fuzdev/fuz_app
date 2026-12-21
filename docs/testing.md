@@ -510,7 +510,8 @@ import {
 } from './auth_attack_surface_helpers.ts';
 
 describe_standard_attack_surface_tests({
-	build: create_my_app_surface_spec,
+	surface_source: create_my_app_surface_spec(),
+	rebuild_surface_source: create_my_app_surface_spec, // for the determinism test
 	snapshot_path: resolve_my_fixture_path('auth_attack_surface.json'),
 	expected_public_routes: [
 		'GET /health',
@@ -553,7 +554,7 @@ The RPC endpoint's routes are `auth: {account: 'none', actor: 'none'}`, since
 auth runs per action inside the dispatcher, so its `POST` is flagged as a
 public mutation — add it to `public_mutation_allowlist` (`'POST /api/rpc'`).
 Per-action auth and schemas are in `surface.rpc_endpoints`.
-`describe_rpc_attack_surface_tests({build, roles})` runs the per-method auth,
+`describe_rpc_attack_surface_tests({surface_source, roles})` runs the per-method auth,
 adversarial envelope and adversarial params cases against them.
 
 ## Integration Tests

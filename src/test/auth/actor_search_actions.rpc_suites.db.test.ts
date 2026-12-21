@@ -44,7 +44,7 @@ const build = () =>
 	});
 
 describe_rpc_attack_surface_tests({
-	build,
+	surface_source: build(),
 	roles: [ROLE_ADMIN, ROLE_KEEPER]
 });
 

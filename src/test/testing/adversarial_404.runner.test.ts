@@ -91,31 +91,29 @@ const adversarial_404_specs: Array<RouteSpec> = [
 ];
 
 describe_adversarial_404({
-	build: () =>
-		create_app_surface_spec({
-			middleware_specs: adversarial_middleware,
-			route_specs: adversarial_404_specs
-		}),
+	surface_source: create_app_surface_spec({
+		middleware_specs: adversarial_middleware,
+		route_specs: adversarial_404_specs
+	}),
 	roles: ['admin', 'keeper']
 });
 
 // Verifies describe_adversarial_404 handles routes with no params + 404 gracefully (zero tests created).
 // Called at top level (not inside test()) because it creates describe() blocks internally.
 describe_adversarial_404({
-	build: () =>
-		create_app_surface_spec({
-			middleware_specs: [],
-			route_specs: [
-				define_route({
-					method: 'GET',
-					path: '/health',
-					auth: { account: 'none', actor: 'none' },
-					handler: stub_handler,
-					description: 'Health',
-					input: literal(null),
-					output: literal(null)
-				})
-			]
-		}),
+	surface_source: create_app_surface_spec({
+		middleware_specs: [],
+		route_specs: [
+			define_route({
+				method: 'GET',
+				path: '/health',
+				auth: { account: 'none', actor: 'none' },
+				handler: stub_handler,
+				description: 'Health',
+				input: literal(null),
+				output: literal(null)
+			})
+		]
+	}),
 	roles: []
 });

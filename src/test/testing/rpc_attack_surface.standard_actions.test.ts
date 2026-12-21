@@ -13,16 +13,15 @@ import { create_standard_rpc_actions } from '#lib/auth/standard_rpc_actions.ts';
 import { describe_rpc_attack_surface_tests } from '#lib/testing/rpc_attack_surface.ts';
 
 describe_rpc_attack_surface_tests({
-	build: () =>
-		create_test_app_surface_spec({
-			session_cookie_name: '__Host-test_rpc_standard_actions_session',
-			create_route_specs: () => [],
-			rpc_endpoints: (ctx) => [
-				{
-					path: '/api/rpc',
-					actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null })
-				}
-			]
-		}),
+	surface_source: create_test_app_surface_spec({
+		session_cookie_name: '__Host-test_rpc_standard_actions_session',
+		create_route_specs: () => [],
+		rpc_endpoints: (ctx) => [
+			{
+				path: '/api/rpc',
+				actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null })
+			}
+		]
+	}),
 	roles: ['admin', 'keeper']
 });

@@ -47,8 +47,8 @@ import {
  *   to pass its body schema, naming the route
  */
 export const describe_adversarial_404 = (options: AdversarialTestOptions): void => {
-	const { build, roles } = options;
-	const { surface, route_specs, route_error_maps } = build();
+	const { surface_source, roles } = options;
+	const { surface, route_specs, route_error_maps } = surface_source;
 	const is_skipped = create_route_skip_filter(
 		'describe_adversarial_404',
 		options.skip_routes,

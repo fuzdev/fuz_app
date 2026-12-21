@@ -126,7 +126,7 @@ const build = () =>
 // --- Run the composable suite ---
 
 describe_rpc_attack_surface_tests({
-	build,
+	surface_source: build(),
 	roles: ['admin', 'keeper']
 });
 

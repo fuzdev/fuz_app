@@ -30,17 +30,16 @@ const gizmo_register_spec: RequestResponseActionSpec = {
 };
 
 describe_rpc_attack_surface_tests({
-	build: () =>
-		create_test_app_surface_spec({
-			session_cookie_name: '__Host-test_rpc_overrides_session',
-			create_route_specs: () => [],
-			rpc_endpoints: [
-				{
-					path: '/api/rpc',
-					actions: [{ spec: gizmo_register_spec, handler: () => ({ ok: true }) }]
-				}
-			]
-		}),
+	surface_source: create_test_app_surface_spec({
+		session_cookie_name: '__Host-test_rpc_overrides_session',
+		create_route_specs: () => [],
+		rpc_endpoints: [
+			{
+				path: '/api/rpc',
+				actions: [{ spec: gizmo_register_spec, handler: () => ({ ok: true }) }]
+			}
+		]
+	}),
 	roles: ['admin', 'keeper'],
 	input_overrides: new Map([['gizmo_register', { code: 'magic', size: 2 }]])
 });

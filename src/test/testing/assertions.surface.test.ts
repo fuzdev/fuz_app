@@ -105,7 +105,14 @@ describe('assert_surface_matches_snapshot', () => {
 
 describe('assert_surface_deterministic', () => {
 	test('passes with a pure builder', () => {
-		assert_surface_deterministic(build_test_surface);
+		assert_surface_deterministic(build_test_surface(), build_test_surface);
+	});
+
+	test('throws when the rebuilt surface differs', () => {
+		const surface = build_test_surface();
+		assert.throws(() =>
+			assert_surface_deterministic(surface, () => ({ ...surface, routes: surface.routes.slice(1) }))
+		);
 	});
 });
 

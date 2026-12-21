@@ -596,7 +596,7 @@ and `passes_admin_gate`.
 
 - `resolve_fixture_path(filename, import_meta_url)` — absolute path relative to the caller's module (use `import.meta.url`).
 - `assert_surface_matches_snapshot(surface, path)` — compares live `AppSurface` against a committed JSON snapshot; failure message instructs `gro gen`.
-- `assert_surface_deterministic(build_surface)` — build twice, `deepStrictEqual` results; catches nondeterminism in surface generation.
+- `assert_surface_deterministic(surface, rebuild_surface)` — build again, `deepStrictEqual` to `surface`; catches nondeterminism in surface generation.
 - `assert_only_expected_public_routes(surface, list)` — bidirectional: no unexpected public routes, no missing expected ones. Format: `['GET /health', 'POST /api/account/login']`.
 - `assert_full_middleware_stack(surface, prefix, mws)` — every route under `prefix` has exactly `mws` as its middleware chain, less each layer that carves it out (a layer whose `path` and one of whose `carve_outs` apply to the route, `middleware_carves_out`, with no other layer of its name running there) — the rule `applicable_middleware` and the route error map read. A route missing a layer no carve-out explains fails, and so does a carved-out route still listing it.
 - `get_route_error_schema(lookup, route, status)` — reads the route's error map (`lookup` is `AppSurfaceSpec.route_error_maps`) at a status, a fuz_schema schema.
@@ -721,7 +721,7 @@ Single-call bundle, every adversarial case per route included. The groups:
 4. **adversarial input validation** — delegated to `describe_adversarial_input`.
 5. **adversarial 404 response validation** — delegated to `describe_adversarial_404`.
 
-Options: `{build: () => AppSurfaceSpec, snapshot_path, expected_public_routes, expected_api_middleware, roles, api_path_prefix?, security_policy?, skip_routes?, param_values?}`.
+Options: `{surface_source, rebuild_surface_source, snapshot_path, expected_public_routes, expected_api_middleware, roles, api_path_prefix?, security_policy?, skip_routes?, param_values?}`.
 
 `skip_routes` is a list of `'METHOD /path'` surface keys the three
 adversarial sub-suites drop, forwarded to each of them (it also sits on
@@ -761,7 +761,7 @@ Also exported: `describe_adversarial_auth(options)` (group 3 on its own).
 
 ### `adversarial_input.ts` + `adversarial_input_cases.ts` — schema-walk payload generation
 
-`describe_adversarial_input({build, roles})` — fires input body / params /
+`describe_adversarial_input({surface_source, roles})` — fires input body / params /
 query validation failures at every route with correct-auth credentials so
 validation middleware is actually exercised (not short-circuited by 401).
 All cases expect 400 with one of `ERROR_INVALID_REQUEST_BODY` /
@@ -785,7 +785,7 @@ rather than `ERROR_INVALID_JSON_BODY`.
 
 ### `adversarial_404.ts` — 404 schema conformance
 
-`describe_adversarial_404({build, roles})` — for every route with `params` and
+`describe_adversarial_404({surface_source, roles})` — for every route with `params` and
 a 404 definition of its own in `errors`, replaces the handler with a stub
 returning the first 404 definition's code with its fields generated from its
 schema (`generate_valid_object`; fields it can't generate throw at collection,
@@ -1272,7 +1272,7 @@ With `surface.rpc_endpoints` empty, registers one skipped test naming the
 reason. Uses stub deps — no
 DB needed.
 
-Options: `{build: () => AppSurfaceSpec, roles: Array<string>, input_overrides?}`.
+Options: `{surface_source: AppSurfaceSpec, roles: Array<string>, input_overrides?}`.
 
 **Opt-in bundles need their own per-bundle suite file** — an action bundle
 outside `create_standard_rpc_actions` gets no adversarial or round-trip

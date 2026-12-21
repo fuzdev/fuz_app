@@ -116,33 +116,31 @@ const adversarial_specs: Array<RouteSpec> = [
 const adversarial_middleware: Array<MiddlewareSpec> = [];
 
 describe_adversarial_auth({
-	build: () =>
-		create_app_surface_spec({
-			middleware_specs: adversarial_middleware,
-			route_specs: adversarial_specs
-		}),
+	surface_source: create_app_surface_spec({
+		middleware_specs: adversarial_middleware,
+		route_specs: adversarial_specs
+	}),
 	roles: ['admin', 'keeper']
 });
 
 // A `{re}` param whose pattern refuses `test_<name>` reaches its route through
 // a supplied value — without it, `resolve_valid_path` throws in every case.
 describe_adversarial_auth({
-	build: () =>
-		create_app_surface_spec({
-			middleware_specs: adversarial_middleware,
-			route_specs: [
-				define_route({
-					method: 'GET',
-					path: '/:slug{.+\\.git}/info/refs',
-					auth: { account: 'required', actor: 'none' },
-					handler: (route) => route_ok({ slug: route.params.slug }),
-					params: object({ slug: string }),
-					description: 'A route behind a `{re}` param',
-					input: literal(null),
-					output: object({ slug: optional(string) })
-				})
-			]
-		}),
+	surface_source: create_app_surface_spec({
+		middleware_specs: adversarial_middleware,
+		route_specs: [
+			define_route({
+				method: 'GET',
+				path: '/:slug{.+\\.git}/info/refs',
+				auth: { account: 'required', actor: 'none' },
+				handler: (route) => route_ok({ slug: route.params.slug }),
+				params: object({ slug: string }),
+				description: 'A route behind a `{re}` param',
+				input: literal(null),
+				output: object({ slug: optional(string) })
+			})
+		]
+	}),
 	roles: ['admin', 'keeper'],
 	param_values: { 'GET /:slug{.+\\.git}/info/refs': { slug: 'org/repo.git' } }
 });
@@ -151,24 +149,23 @@ describe_adversarial_auth({
 // request with 415 before params or query validation, so the params and query
 // fuzz cases must send the route's content type to reach the 400 they assert.
 describe_adversarial_input({
-	build: () =>
-		create_app_surface_spec({
-			middleware_specs: adversarial_middleware,
-			route_specs: [
-				define_route({
-					method: 'POST',
-					path: '/raw-upload/:id',
-					auth: { account: 'required', actor: 'none' },
-					params: object({ id: Uuid }),
-					query: object({ size: pipe(string, regex(/^\d+$/)) }),
-					handler: () => route_ok({ ok: true }),
-					description: 'Raw-byte upload with a uuid param and a numeric query',
-					input: literal(null),
-					output: object({ ok: literal(true) }),
-					raw_body: true
-				})
-			]
-		}),
+	surface_source: create_app_surface_spec({
+		middleware_specs: adversarial_middleware,
+		route_specs: [
+			define_route({
+				method: 'POST',
+				path: '/raw-upload/:id',
+				auth: { account: 'required', actor: 'none' },
+				params: object({ id: Uuid }),
+				query: object({ size: pipe(string, regex(/^\d+$/)) }),
+				handler: () => route_ok({ ok: true }),
+				description: 'Raw-byte upload with a uuid param and a numeric query',
+				input: literal(null),
+				output: object({ ok: literal(true) }),
+				raw_body: true
+			})
+		]
+	}),
 	roles: ['admin', 'keeper']
 });
 

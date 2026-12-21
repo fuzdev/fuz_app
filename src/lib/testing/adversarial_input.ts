@@ -63,8 +63,8 @@ const build_query_url = (path: string, query: Record<string, string>): string =>
  * middleware is actually exercised.
  */
 export const describe_adversarial_input = (options: AdversarialTestOptions): void => {
-	const { build, roles } = options;
-	const { surface, route_specs, route_error_maps } = build();
+	const { surface_source, roles } = options;
+	const { surface, route_specs, route_error_maps } = surface_source;
 	const is_skipped = create_route_skip_filter(
 		'describe_adversarial_input',
 		options.skip_routes,

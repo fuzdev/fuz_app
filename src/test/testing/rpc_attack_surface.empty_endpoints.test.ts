@@ -16,7 +16,7 @@ const LABEL = 'no rpc endpoints';
 
 const outcome = probe_registration(LABEL, () =>
 	describe_rpc_attack_surface_tests({
-		build: () => create_app_surface_spec({ route_specs: [], middleware_specs: [] }),
+		surface_source: create_app_surface_spec({ route_specs: [], middleware_specs: [] }),
 		roles: []
 	})
 );
