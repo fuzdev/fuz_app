@@ -8,15 +8,16 @@
  *   registry entries).
  * - idempotent no-op deletes (`cell_field_delete` / `cell_item_delete` with
  *   no matching row) emit nothing.
- * - `cell_audit_list` REGRESSION: manage-tier gate (admin / owner only) —
- *   viewers, editors, and any authed caller on a public cell get the
- *   IDOR-mask 404; the wire shape carries no `ip`.
+ * - `cell_audit_list` admin-only gate: a global admin reads the timeline;
+ *   the owner, viewers, editors, and any authed caller on a public cell get
+ *   the 404 a missing id gets, as does an admin on a missing or deleted
+ *   cell; the wire shape carries no `ip`.
  * - `cell_audit_list` relation keys: a cell named only as a relation event's
  *   `target_id` / `child_id` / `new_id` still reaches its own timeline, so
  *   `CELL_AUDIT_METADATA_KEYS` can't lose a key silently.
  * - `cell_audit_list` paging: `seq_before` walks every row with no gap or
  *   duplicate, a flood of newer rows hides no older one, and the bounds on
- *   `limit` / `seq_before` refuse with `invalid_params` before the manage gate.
+ *   `limit` / `seq_before` refuse with `invalid_params` before the admin gate.
  *
  * @module
  */
@@ -56,11 +57,14 @@ import { cell_audit_events } from '#lib/auth/cell_audit_events.ts';
 import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
 import { fractional_index_between } from '@fuzdev/fuz_util/fractional_index.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
-import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
+import { ROLE_ADMIN, ROLE_KEEPER } from '#lib/auth/role_schema.ts';
 import { create_cell_test_app, create_cell, call } from './cell_test_helpers.ts';
 import { error_reason } from './rpc_test_helpers.ts';
 import { describe_db } from '../cell_db_fixture.ts';
 import type { Db } from '#lib/db/db.ts';
+
+/** An id no cell has: the answer a refusal must match. */
+const NIL_UUID = '00000000-0000-0000-0000-000000000000' as Uuid;
 
 /**
  * Write `count` audit rows naming `cell_id`, as a flood of relation events
@@ -209,8 +213,8 @@ describe_db('cell audit', (get_db) => {
 		});
 	});
 
-	describe('cell_audit_list manage-tier gate (regression)', () => {
-		test('owner + admin read the timeline; viewer / editor / public-stranger 404', async () => {
+	describe('cell_audit_list admin-only gate', () => {
+		test('an admin reads the timeline; owner / viewer / editor get the 404 a missing id gets', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'al_owner' });
 			const viewer = await app.create_account({ username: 'al_viewer' });
@@ -235,67 +239,106 @@ describe_db('cell audit', (get_db) => {
 				assert.ok(g.ok, JSON.stringify(g));
 			}
 
-			// Owner: allowed, timeline populated (the create + the two grants).
-			const as_owner = await call(
+			// Admin: allowed, timeline populated (the create + the two grants).
+			const as_admin = await call(
 				app,
 				cell_audit_list_action_spec,
 				{ cell_id: id },
-				owner.create_session_headers()
+				admin.create_session_headers()
 			);
-			assert.ok(as_owner.ok, JSON.stringify(as_owner));
-			assert.ok(as_owner.result.events.length > 0);
+			assert.ok(as_admin.ok, JSON.stringify(as_admin));
+			assert.ok(as_admin.result.events.some((e) => e.event_type === 'cell_create'));
 			// Wire shape carries no `ip` (PII dropped) — strict parse + key check.
-			for (const ev of as_owner.result.events) {
+			for (const ev of as_admin.result.events) {
 				assert.ok(is(CellAuditEventJson, ev), JSON.stringify(ev));
 				assert.ok(!('ip' in ev), 'no ip on the wire');
 			}
 
-			// Admin: allowed.
-			assert.ok(
-				(
-					await call(
-						app,
-						cell_audit_list_action_spec,
-						{ cell_id: id },
-						admin.create_session_headers()
-					)
-				).ok
+			// Owner, viewer, editor: each answer is a missing id's.
+			const miss = await call(
+				app,
+				cell_audit_list_action_spec,
+				{ cell_id: NIL_UUID },
+				owner.create_session_headers()
 			);
-
-			// Viewer + editor: IDOR-mask 404 (manage tier only).
-			for (const acct of [viewer, editor]) {
+			assert.ok(!miss.ok);
+			assert.strictEqual(miss.status, 404);
+			assert.strictEqual(error_reason(miss), ERROR_CELL_NOT_FOUND);
+			for (const acct of [owner, viewer, editor]) {
 				const res = await call(
 					app,
 					cell_audit_list_action_spec,
 					{ cell_id: id },
 					acct.create_session_headers()
 				);
-				assert.ok(!res.ok);
-				assert.strictEqual(res.status, 404);
-				assert.strictEqual(error_reason(res), ERROR_CELL_NOT_FOUND);
+				assert.ok(!res.ok, acct.account.username);
+				assert.deepStrictEqual(
+					{ status: res.status, error: res.error },
+					{ status: miss.status, error: miss.error },
+					acct.account.username
+				);
 			}
 		});
 
-		test('a public cell does not expose its timeline to a non-owner authed caller', async () => {
+		test('a public cell does not expose its timeline to a non-admin authed caller', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'al_pub_owner' });
 			const stranger = await app.create_account({ username: 'al_pub_stranger' });
+			// the keeper role confers no admin reach
+			const keeper = await app.create_account({ username: 'al_pub_keeper', roles: [ROLE_KEEPER] });
 			const { id } = await create_cell(app, {
 				kind: 'note',
 				data: {},
 				visibility: 'public',
 				headers: owner.create_session_headers()
 			});
-			// Stranger can VIEW the public cell, but the audit timeline is
-			// manage-tier — they must not read who-touched-it.
-			const res = await call(
-				app,
-				cell_audit_list_action_spec,
-				{ cell_id: id },
-				stranger.create_session_headers()
+			// Each can VIEW the public cell, but the audit timeline is admin-only
+			// — none may read who touched it.
+			for (const acct of [owner, stranger, keeper]) {
+				const res = await call(
+					app,
+					cell_audit_list_action_spec,
+					{ cell_id: id },
+					acct.create_session_headers()
+				);
+				assert.ok(!res.ok, acct.account.username);
+				assert.strictEqual(res.status, 404);
+				assert.strictEqual(error_reason(res), ERROR_CELL_NOT_FOUND);
+			}
+		});
+
+		test('an admin gets the 404 for a missing or deleted cell', async () => {
+			const app = await create_cell_test_app(get_db);
+			const owner = await app.create_account({ username: 'al_del_owner' });
+			const admin = await app.create_account({ username: 'al_del_admin', roles: [ROLE_ADMIN] });
+			const admin_h = admin.create_session_headers();
+			const { id } = await create_cell(app, {
+				kind: 'note',
+				data: {},
+				headers: owner.create_session_headers()
+			});
+			assert.ok(
+				(await call(app, cell_audit_list_action_spec, { cell_id: id }, admin_h)).ok,
+				'the admin reads the live cell'
 			);
-			assert.ok(!res.ok);
-			assert.strictEqual(res.status, 404);
+			const deleted = await call(
+				app,
+				cell_delete_action_spec,
+				{ cell_id: id },
+				owner.create_session_headers()
+			);
+			assert.ok(deleted.ok, JSON.stringify(deleted));
+
+			const miss = await call(app, cell_audit_list_action_spec, { cell_id: NIL_UUID }, admin_h);
+			assert.ok(!miss.ok);
+			assert.strictEqual(miss.status, 404);
+			assert.strictEqual(error_reason(miss), ERROR_CELL_NOT_FOUND);
+			const gone = await call(app, cell_audit_list_action_spec, { cell_id: id }, admin_h);
+			assert.ok(!gone.ok);
+			assert.deepStrictEqual(
+				{ status: gone.status, error: gone.error },
+				{ status: miss.status, error: miss.error }
+			);
 		});
 
 		// The timeline matches on six metadata keys, and only `cell_id` is
@@ -308,7 +351,9 @@ describe_db('cell audit', (get_db) => {
 		test('the timeline reaches a cell named only by a relation key', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'al_rel_owner' });
+			const admin = await app.create_account({ username: 'al_rel_admin', roles: [ROLE_ADMIN] });
 			const h = owner.create_session_headers();
+			const admin_h = admin.create_session_headers();
 			const { id: parent } = await create_cell(app, {
 				kind: 'collection',
 				data: {},
@@ -344,7 +389,7 @@ describe_db('cell audit', (get_db) => {
 			assert.ok(cloned.ok, JSON.stringify(cloned));
 
 			const timeline = async (cell_id: Uuid): Promise<Set<string>> => {
-				const res = await call(app, cell_audit_list_action_spec, { cell_id }, h);
+				const res = await call(app, cell_audit_list_action_spec, { cell_id }, admin_h);
 				assert.ok(res.ok, JSON.stringify(res));
 				return new Set(res.result.events.map((e) => e.event_type));
 			};
@@ -368,8 +413,14 @@ describe_db('cell audit', (get_db) => {
 		test('seq_before walks every row once, newest first', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'ap_walk_owner' });
-			const h = owner.create_session_headers();
-			const { id } = await create_cell(app, { kind: 'note', data: {}, headers: h });
+			const admin = await app.create_account({ username: 'ap_walk_admin', roles: [ROLE_ADMIN] });
+			const { id } = await create_cell(app, {
+				kind: 'note',
+				data: {},
+				headers: owner.create_session_headers()
+			});
+			// the timeline is an admin's to read
+			const h = admin.create_session_headers();
 			await flood_audit_rows(get_db(), id, 10);
 
 			const all = await call(
@@ -407,8 +458,14 @@ describe_db('cell audit', (get_db) => {
 		test('a flood of newer rows hides no older one', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'ap_flood_owner' });
-			const h = owner.create_session_headers();
-			const { id } = await create_cell(app, { kind: 'note', data: {}, headers: h });
+			const admin = await app.create_account({ username: 'ap_flood_admin', roles: [ROLE_ADMIN] });
+			const { id } = await create_cell(app, {
+				kind: 'note',
+				data: {},
+				headers: owner.create_session_headers()
+			});
+			// the timeline is an admin's to read
+			const h = admin.create_session_headers();
 			const flood = CELL_AUDIT_LIST_LIMIT_MAX + CELL_AUDIT_LIST_LIMIT_DEFAULT;
 			await flood_audit_rows(get_db(), id, flood);
 
@@ -439,8 +496,13 @@ describe_db('cell audit', (get_db) => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'ap_bounds_owner' });
 			const stranger = await app.create_account({ username: 'ap_bounds_stranger' });
-			const h = owner.create_session_headers();
-			const { id } = await create_cell(app, { kind: 'note', data: {}, headers: h });
+			const admin = await app.create_account({ username: 'ap_bounds_admin', roles: [ROLE_ADMIN] });
+			const { id } = await create_cell(app, {
+				kind: 'note',
+				data: {},
+				headers: owner.create_session_headers()
+			});
+			const h = admin.create_session_headers();
 
 			for (const limit of [1, CELL_AUDIT_LIST_LIMIT_MAX]) {
 				const res = await call(app, cell_audit_list_action_spec, { cell_id: id, limit }, h);
@@ -465,9 +527,13 @@ describe_db('cell audit', (get_db) => {
 				{ offset: 0 }
 			];
 			for (const extra of refused) {
-				// The schema step runs before the manage gate: a stranger is refused
-				// the same 400 as the owner, not the 404.
-				for (const headers of [h, stranger.create_session_headers()]) {
+				// The schema step runs before the admin gate: the owner and a
+				// stranger are refused the same 400 as the admin, not the 404.
+				for (const headers of [
+					h,
+					owner.create_session_headers(),
+					stranger.create_session_headers()
+				]) {
 					const res = await call(
 						app,
 						cell_audit_list_action_spec,

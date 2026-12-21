@@ -126,7 +126,7 @@ export interface BackendCapabilities {
 	 * `cell_audit_list`) are live-mounted on the backend's RPC path. Gates
 	 * the dedicated `describe_cell_relations_cross_tests` suite — grant
 	 * lifecycle, field / item bidirectional relations, clone shallow + deep,
-	 * manage-tier audit gating, and the now-reachable
+	 * admin-only audit gating, and the now-reachable
 	 * `cell_visibility_manage_only` 403 (editor-grant principal) — and the
 	 * verb-level rules of `describe_cell_rules_cross_tests` (with `cell_crud`
 	 * for the deleted-cell case, `account_lifecycle` for the system-cell

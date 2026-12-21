@@ -61,13 +61,14 @@ import '../assert_dev_env.ts';
  *   guards — null-auth is `cell_list_shared_with_requires_auth`, and any value
  *   other than `'me'` is `invalid_params` on both spines. The cross twin of
  *   the in-process `auth/cell_actions.list.db.test.ts` §"shared_with: me".
- * - **audit** — `cell_audit_list` is manage-tier: the owner reads the cell's
- *   timeline; a viewer-grant holder who can `cell_get` the cell still gets the
- *   IDOR 404 on the timeline. It pages: `seq_before` walks every row
+ * - **audit** — `cell_audit_list` is a global admin's alone: the admin reads
+ *   the cell's timeline; the owner, an editor, a viewer and a stranger, each
+ *   able to `cell_get` the public cell, get the 404 a missing id gets, as
+ *   does the admin on a deleted cell. It pages: `seq_before` walks every row
  *   newest first with no gap or duplicate, `seq_before: 1` is an empty page,
  *   and an out-of-range `limit` or `seq_before`, a `null` for either, or an
- *   unknown key is `invalid_params` — the same for a stranger as for the
- *   owner, since the bounds are checked before the manage gate.
+ *   unknown key is `invalid_params` — the same for the owner and a stranger
+ *   as for the admin, since the bounds are checked before the admin gate.
  * - **relation-read visibility** — listing edges toward a cell the caller
  *   can't view filters them out (no-existence-leak-via-edge): an anonymous
  *   viewer of a public parent — and a viewer-grant holder of a private parent —
@@ -1463,70 +1464,102 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'audit_list is manage-tier: owner reads the timeline; viewer-grant gets 404',
+			'audit_list is admin-only: an admin reads the timeline; owner, editor, viewer and stranger get the 404 a missing id gets',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_audit_owner' });
+				const editor = await fixture.create_account({ username: 'cell_audit_editor' });
 				const viewer = await fixture.create_account({ username: 'cell_audit_viewer' });
+				const stranger = await fixture.create_account({ username: 'cell_audit_stranger' });
 				const t = fixture.fresh_transport();
 				const owner_h = owner.create_session_headers();
-				const viewer_h = viewer.create_session_headers();
+				// The keeper holds [keeper, admin], so its headers are the admin probe.
+				const admin_h = fixture.create_session_headers();
 
-				const cell = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_create', { kind: 'note', data: {} }, owner_h),
-					CellCreateOutput
-				).cell;
-				// A mutation so the timeline has at least the create + update events.
+				// public, so the stranger views it too: no level below admin reads the timeline
+				const cell_id = await create_cell(t, rpc_path, owner_h, {
+					kind: 'note',
+					data: {},
+					visibility: 'public'
+				});
 				expect_output(
 					await cross_rpc_call(
 						t,
 						rpc_path,
 						'cell_update',
-						{ cell_id: cell.id, data: { label: 'v2' } },
+						{ cell_id, data: { label: 'v2' } },
 						owner_h
 					),
 					CellUpdateOutput
 				);
+				for (const [account, level] of [
+					[editor, 'editor'],
+					[viewer, 'viewer']
+				] as const) {
+					expect_output(
+						await cross_rpc_call(
+							t,
+							rpc_path,
+							'cell_grant_create',
+							{ cell_id, level, principal: { kind: 'actor', actor_id: account.actor.id } },
+							owner_h
+						),
+						CellGrantCreateOutput
+					);
+				}
 
-				// Owner (manage-tier) reads the timeline.
+				// The admin reads the timeline.
 				const timeline = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_audit_list', { cell_id: cell.id }, owner_h),
+					await cross_rpc_call(t, rpc_path, 'cell_audit_list', { cell_id }, admin_h),
 					CellAuditListOutput
 				);
-				assert.ok(timeline.events.length > 0, 'owner audit timeline empty');
 				assert.ok(
 					timeline.events.some((e) => e.event_type === 'cell_create'),
 					'audit timeline missing the create event'
 				);
-
-				// Grant the viewer a view-only grant: they can read the cell …
-				expect_output(
-					await cross_rpc_call(
-						t,
-						rpc_path,
-						'cell_grant_create',
-						{
-							cell_id: cell.id,
-							level: 'viewer',
-							principal: { kind: 'actor', actor_id: viewer.actor.id }
-						},
-						owner_h
-					),
-					CellGrantCreateOutput
+				assert.ok(
+					timeline.events.some((e) => e.event_type === 'cell_update'),
+					'audit timeline missing the update event'
 				);
-				const can_read = await cross_rpc_call(t, rpc_path, 'cell_get', { id: cell.id }, viewer_h);
-				assert.ok(can_read.ok, 'viewer-grant holder could not read the cell');
 
-				// … but the timeline is manage-tier, so they get the IDOR 404.
-				const denied = await cross_rpc_call(
+				// A missing id's answer, the shape every refusal below must match.
+				const NIL = '00000000-0000-0000-0000-000000000000';
+				const miss = await cross_rpc_call(
 					t,
 					rpc_path,
 					'cell_audit_list',
-					{ cell_id: cell.id },
-					viewer_h
+					{ cell_id: NIL },
+					admin_h
 				);
-				assert.ok(!denied.ok, 'viewer read the audit timeline');
-				assert.strictEqual(error_reason(denied), 'cell_not_found');
+				assert.ok(!miss.ok, 'an admin read a missing cell');
+				assert.strictEqual(error_reason(miss), 'cell_not_found');
+				const as_miss = (res: typeof miss) => ({ status: res.status, error: res.error });
+
+				// Each non-admin, the owner included, can read the cell but not its timeline.
+				for (const [account, who] of [
+					[owner, 'the owner'],
+					[editor, 'an editor'],
+					[viewer, 'a viewer'],
+					[stranger, 'a stranger']
+				] as const) {
+					const h = account.create_session_headers();
+					assert.ok(
+						(await cross_rpc_call(t, rpc_path, 'cell_get', { id: cell_id }, h)).ok,
+						`${who} could not read the cell`
+					);
+					const denied = await cross_rpc_call(t, rpc_path, 'cell_audit_list', { cell_id }, h);
+					assert.ok(!denied.ok, `${who} read the audit timeline`);
+					assert.deepStrictEqual(as_miss(denied), as_miss(miss), who);
+				}
+
+				// A deleted cell is the same 404 for the admin.
+				expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_delete', { cell_id }, owner_h),
+					CellDeleteOutput
+				);
+				const deleted = await cross_rpc_call(t, rpc_path, 'cell_audit_list', { cell_id }, admin_h);
+				assert.ok(!deleted.ok, 'an admin read a deleted cell');
+				assert.deepStrictEqual(as_miss(deleted), as_miss(miss), 'a deleted cell');
 			}
 		);
 
@@ -1540,6 +1573,7 @@ export const describe_cell_relations_cross_tests = (
 				const t = fixture.fresh_transport();
 				const owner_h = owner.create_session_headers();
 				const stranger_h = stranger.create_session_headers();
+				const admin_h = fixture.create_session_headers();
 
 				const cell_id = await create_cell(t, rpc_path, owner_h, { kind: 'note', data: {} });
 				for (let i = 0; i < 4; i++) {
@@ -1561,7 +1595,7 @@ export const describe_cell_relations_cross_tests = (
 						rpc_path,
 						'cell_audit_list',
 						{ cell_id, limit: CELL_AUDIT_LIST_LIMIT_MAX },
-						owner_h
+						admin_h
 					),
 					CellAuditListOutput
 				).events.map((e) => e.seq);
@@ -1576,7 +1610,7 @@ export const describe_cell_relations_cross_tests = (
 							rpc_path,
 							'cell_audit_list',
 							seq_before === undefined ? { cell_id, limit: 2 } : { cell_id, seq_before, limit: 2 },
-							owner_h
+							admin_h
 						),
 						CellAuditListOutput
 					).events.map((e) => e.seq);
@@ -1588,7 +1622,7 @@ export const describe_cell_relations_cross_tests = (
 				assert.deepStrictEqual(walked, all, 'the walk skipped or repeated a row');
 
 				const empty = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_audit_list', { cell_id, seq_before: 1 }, owner_h),
+					await cross_rpc_call(t, rpc_path, 'cell_audit_list', { cell_id, seq_before: 1 }, admin_h),
 					CellAuditListOutput
 				);
 				assert.deepStrictEqual(empty.events, []);
@@ -1606,7 +1640,7 @@ export const describe_cell_relations_cross_tests = (
 					{ offset: 0 }
 				];
 				for (const extra of refused) {
-					for (const h of [owner_h, stranger_h]) {
+					for (const h of [admin_h, owner_h, stranger_h]) {
 						const res = await cross_rpc_call(
 							t,
 							rpc_path,
@@ -1620,16 +1654,18 @@ export const describe_cell_relations_cross_tests = (
 					}
 				}
 
-				// In bounds, the stranger meets the IDOR 404.
-				const masked = await cross_rpc_call(
-					t,
-					rpc_path,
-					'cell_audit_list',
-					{ cell_id, limit: 1 },
-					stranger_h
-				);
-				assert.ok(!masked.ok, 'a stranger read the audit timeline');
-				assert.strictEqual(error_reason(masked), 'cell_not_found');
+				// In bounds, the owner and the stranger meet the 404 mask.
+				for (const h of [owner_h, stranger_h]) {
+					const masked = await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_audit_list',
+						{ cell_id, limit: 1 },
+						h
+					);
+					assert.ok(!masked.ok, 'a non-admin read the audit timeline');
+					assert.strictEqual(error_reason(masked), 'cell_not_found');
+				}
 			}
 		);
 

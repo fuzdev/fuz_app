@@ -1526,7 +1526,9 @@ targets by visibility, so hidden children can't be enumerated through edges.
 `path` writes are admin-only and visibility writes need the manage tier — both
 answer `403`, not the masking `404`. `cell_delete` needs the manage tier too,
 and refuses with the masking `404`: an `editor` grant edits a cell but never
-deletes it.
+deletes it. A cell's audit timeline (`cell_audit_list`) is no level's: only a
+global `admin` reads it, and everyone else, the owner included, gets the
+masking `404`.
 
 ## Fact store
 

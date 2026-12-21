@@ -1452,7 +1452,6 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 	// the grant is on the root
 	cell_grant_revoke: cell((r) => ({ grant_id: r.grant_id }), { grant_id: ROOT }),
 	cell_grant_list: cell((r) => ({ cell_id: r.root_id }), { cell_id: ROOT }),
-	cell_audit_list: cell((r) => ({ cell_id: r.root_id }), { cell_id: ROOT }),
 	cell_field_set: cell((r) => ({ source_id: r.root_id, name: 'other', target_id: r.child_id }), {
 		source_id: ROOT,
 		target_id: CHILD

@@ -1,22 +1,23 @@
 /**
  * `cell_audit_list` handler — per-cell audit timeline read.
  *
- * Authz is **manage-tier** (admin / owner), NOT
- * the view rule. The timeline surfaces the `actor_id` of every account
- * that touched the cell (including via `cell_field` / `cell_item` / clone
- * edges where the cell is the target / child / source); exposing that to
- * mere viewers — or, for a public cell, to any authenticated caller —
- * leaks who-touched-what. Gating to admin / owner mirrors
- * `cell_grant_list` ("the audit trail is the manager's to read"). Misses +
- * unauthorized reads both 404 with `cell_not_found` — private-cell
- * existence stays masked. No audit side effect (read-only). One page per
- * call, newest first; the caller pages on with `seq_before`.
+ * Authz is the **global `admin`** role, NOT a cell level: the cell's owner
+ * doesn't read it either. The timeline surfaces the `actor_id` of every
+ * account that touched the cell (including via `cell_field` / `cell_item` /
+ * clone edges where the cell is the target / child / source), so exposing it
+ * to viewers, editors, or a public cell's every caller would leak
+ * who-touched-what. Everyone but an admin gets the `cell_not_found` 404 a
+ * missing id gets, and so does an admin naming a missing or deleted cell, so
+ * private-cell existence stays masked. No audit side effect (read-only). One
+ * page per call, newest first; the caller pages on with `seq_before`.
  *
  * @module
  */
 
 import { rpc_action, type ActionActorContext, type RpcAction } from '../actions/action_types.ts';
 import type { AuditLogEvent } from './audit_log_schema.ts';
+import { has_scoped_role } from './request_context.ts';
+import { ROLE_ADMIN } from './role_schema.ts';
 
 import {
 	cell_audit_list_action_spec,
@@ -26,7 +27,7 @@ import {
 	type CellAuditListOutput
 } from './cell_audit_action_specs.ts';
 import { query_audit_log_list_by_cell } from '../db/cell_audit_queries.ts';
-import { require_manageable_cell } from './cell_action_helpers.ts';
+import { cell_not_found_error, require_viewable_cell } from './cell_action_helpers.ts';
 
 /**
  * Project a DB row onto the narrowed wire shape. `account_id` /
@@ -54,13 +55,14 @@ export const create_cell_audit_actions = (): Array<RpcAction> => {
 		ctx: ActionActorContext
 	): Promise<CellAuditListOutput> => {
 		const auth = ctx.auth;
-		// Manage-tier gate (admin / owner). A populated timeline leaks both
-		// the existence of the cell and the actor IDs that touched it (incl.
-		// across `cell_field` / `cell_item` / clone edges), so viewers — and
-		// any authed caller on a public cell — must NOT read it. Non-managers
-		// get the same 404 as a non-viewer on `cell_get` (IDOR mask). Grants
-		// aren't consulted (manage tier is owner/admin only).
-		const { cell } = await require_manageable_cell(ctx, auth, input.cell_id);
+		// Global admin only: a populated timeline leaks both the existence of
+		// the cell and the actor ids that touched it. A non-admin gets the
+		// 404 a missing id gets, before any read, so the answer can't differ
+		// by what the caller holds on the cell. An admin views every live
+		// cell, so the read is the miss check: a missing or deleted id is
+		// that same 404.
+		if (!has_scoped_role(auth, ROLE_ADMIN, null)) throw cell_not_found_error();
+		const { cell } = await require_viewable_cell(ctx, auth, input.cell_id);
 		const rows = await query_audit_log_list_by_cell(ctx, cell.id, {
 			limit: input.limit ?? CELL_AUDIT_LIST_LIMIT_DEFAULT,
 			seq_before: input.seq_before

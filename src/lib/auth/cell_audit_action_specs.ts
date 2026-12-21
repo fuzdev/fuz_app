@@ -3,9 +3,10 @@
  *
  * Returns audit-log rows whose metadata names this cell on any of the
  * `(cell_id, source_id, parent_id, child_id, target_id, new_id)` keys
- * used by the cell-domain event types. The handler 404-masks for
- * callers who are not in the cell's manage tier (admin / owner) — the
- * timeline reveals who-touched-the-cell, so it is gated above view.
+ * used by the cell-domain event types. Only a global `admin` reads it: the
+ * timeline reveals who touched the cell, so it is gated above every cell
+ * level, the owner's included. Everyone else gets the `cell_not_found` 404 a
+ * missing id gets, as does an admin naming a missing or deleted cell.
  *
  * Read-only; no audit side effect. Returns one page, newest first: at most
  * `limit` events (default `CELL_AUDIT_LIST_LIMIT_DEFAULT`, at most
@@ -50,14 +51,11 @@ import { AuditEventTypeName, AuditOutcome } from './audit_log_schema.ts';
  * field); `metadata` is unread by the timeline UI.
  *
  * `ip` is also omitted: it is PII about the actors who touched the cell,
- * and even at the manage tier this per-cell timeline has no need for it
- * (admins reach the full `audit_log` surface, which carries `ip`, through
- * the admin audit verbs). Keeping it off this wire avoids leaking
- * collaborators' IPs to a cell's owner.
+ * and this per-cell timeline has no need for it (admins reach the full
+ * `audit_log` surface, which carries `ip`, through the admin audit verbs).
  *
- * All omitted fields can be re-added under a richer admin-only
- * event-detail view later — keep the wire surface honest about what
- * consumers use.
+ * All omitted fields can be re-added under a richer event-detail view later —
+ * keep the wire surface honest about what consumers use.
  */
 export const CellAuditEventJson = object({
 	id: Uuid,
@@ -79,12 +77,12 @@ export const CELL_AUDIT_LIST_LIMIT_MAX = 200;
  * Input for `cell_audit_list`. `limit` and `seq_before` are optional, not
  * nullable: an explicit `null` is refused. Like the other cell list bounds,
  * a refusal is the plain `invalid_params` with no declared reason, and the
- * schema step runs before the manage gate, so a caller outside the manage
- * tier sees the same 400 an owner does.
+ * schema step runs before the admin gate, so a non-admin sees the same 400 an
+ * admin does.
  */
 export const CellAuditListInput = object({
 	cell_id: meta(Uuid, {
-		id_access: { kind: 'manage' },
+		id_access: { kind: 'admin', gate: 'field' },
 		description: 'Cell whose audit trail to fetch.'
 	}),
 	seq_before: meta(optional(pipe(number, safe_integer, min_value(1))), {
@@ -114,7 +112,7 @@ export const cell_audit_list_action_spec = {
 	async: true,
 	rate_limit: 'account',
 	description:
-		'List a page of the audit events referencing the cell on any of `cell_id`, `source_id`, `parent_id`, `child_id`, `target_id`, or `new_id` metadata keys, newest first; `seq_before` pages back. Manage-tier only (admin / owner) — the timeline reveals who touched the cell, so viewers and editors get the IDOR-mask 404. 404 on miss or unauthorized — same shape as `cell_get` so private-cell existence does not leak.'
+		'List a page of the audit events referencing the cell on any of `cell_id`, `source_id`, `parent_id`, `child_id`, `target_id`, or `new_id` metadata keys, newest first; `seq_before` pages back. Global admin only — the timeline reveals who touched the cell, so everyone else, the owner of the cell included, gets the 404 a missing id gets. An admin gets that 404 for a missing or deleted cell.'
 } satisfies RequestResponseActionSpec;
 
 /** Registry export to compose into `all_cell_action_specs`. */
