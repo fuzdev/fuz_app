@@ -230,7 +230,7 @@ describe('create_ice_join_extra', () => {
 
 	test('a clock reading that is not whole Unix seconds throws', () => {
 		const env = env_ok({ FUZ_ICE_URLS: 'turn:r.test', SECRET_FUZ_TURN_SECRET: SECRET });
-		for (const now of [Date.now(), Date.now() / 1000 + 0.5, -1, NaN, Infinity]) {
+		for (const now of [Date.now(), Math.floor(Date.now() / 1000) + 0.5, -1, NaN, Infinity]) {
 			assert.throws(() => ice_servers(env, MEMBER, now), /whole Unix seconds/, String(now));
 		}
 		assert.throws(
