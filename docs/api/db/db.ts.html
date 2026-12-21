@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/qzjbwbTS.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/6sp0h1_q.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.BCmjEubo.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.Cszs9EE0.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.ClrRl1hB.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.Dn2WFCp-.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/C2e8YK1Q.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BO6mWsIp.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Cs8us9i6.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/DzQ9t0E_.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.CoYN1u-Y.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/DGDh11tB.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.DUdeqJaB.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CxuY1yZB.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/D7P638yv.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -125,7 +125,7 @@ if <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->BEGIN<!--]--><!--
 adapter hands a <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->transaction<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> callback, which it builds with
 <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/db/db.ts#no_nested_transaction"><!--[0--><!--[-1-->no_nested_transaction<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->. A pool-level <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/db/db.ts#Db"><!--[0--><!--[-1-->Db<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> answers <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->false<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->The audit emitter reads it to write a success row inside the request's
 transaction when one is open (<!--]--><!--[3--><!--[0--><!--[--><!--[2--><!--[0--><a class="module-link chip " href="/docs/api/auth/audit_emitter.ts"><!--[0--><!--[-1-->auth/audit_emitter.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->).<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--><!----></section><!--]--></section><!--]--> <!--[0--><section class="svelte-pitz0d"><!----><h4 class="svelte-pitz0d">examples<!----></h4><!----> <!--[--><!----><div><!--[0--><!--[--><!--[15--><!--[0--><!--[--><code data-lang="ts" class="svelte-jqsy8a"><!--[-1--><!----><span class="token_keyword">const</span> <span class="token_punctuation">{</span>db<span class="token_punctuation">,</span> close<span class="token_punctuation">}</span> <span class="token_operator">=</span> <span class="token_special_keyword">await</span> <span class="token_function">create_db</span><span class="token_punctuation">(</span><span class="token_string">'postgres://...'</span><span class="token_punctuation">);</span>
-<span class="token_keyword">const</span> users <span class="token_operator">=</span> <span class="token_special_keyword">await</span> db<span class="token_punctuation">.</span><span class="token_generic_function"><span class="token_function">query</span><span class="token_generic token_class_name"><span class="token_operator">&lt;</span><span class="token_type_name token_class_name">User</span><span class="token_operator">></span></span></span><span class="token_punctuation">(</span><span class="token_string">'SELECT * FROM users WHERE active = $1'</span><span class="token_punctuation">,</span> <span class="token_punctuation">[</span><span class="token_boolean">true</span><span class="token_punctuation">]);</span>
+<span class="token_keyword">const</span> users <span class="token_operator">=</span> <span class="token_special_keyword">await</span> db<span class="token_punctuation">.</span><span class="token_generic_function"><span class="token_function">query</span><span class="token_generic token_class_name"><span class="token_operator">&lt;</span><span class="token_type_name token_class_name">User</span><span class="token_operator">></span></span></span><span class="token_punctuation">(</span><span class="token_string">'SELECT id, name FROM users WHERE active = $1'</span><span class="token_punctuation">,</span> <span class="token_punctuation">[</span><span class="token_boolean">true</span><span class="token_punctuation">]);</span>
 <span class="token_special_keyword">await</span> db<span class="token_punctuation">.</span><span class="token_function">transaction</span><span class="token_punctuation">(</span><span class="token_keyword">async</span> <span class="token_punctuation">(</span>tx<span class="token_punctuation">)</span> <span class="token_operator">=></span> <span class="token_punctuation">{</span>
   <span class="token_special_keyword">await</span> tx<span class="token_punctuation">.</span><span class="token_function">query</span><span class="token_punctuation">(</span><span class="token_string">'INSERT INTO users ...'</span><span class="token_punctuation">);</span>
   <span class="token_special_keyword">await</span> tx<span class="token_punctuation">.</span><span class="token_function">query</span><span class="token_punctuation">(</span><span class="token_string">'INSERT INTO audit_log ...'</span><span class="token_punctuation">);</span>
@@ -178,16 +178,16 @@ the Rust spine's commit-failed settle arm. <!--]--><!--[3--><!--[0--><!--[--><!-
 			
 			<script>
 				{
-					__sveltekit_1ctvjp8 = {
+					__sveltekit_f8qk9q = {
 						base: "",
-						version: "f575e7f73a723213c6f23f1743bd910056402d7b"
+						version: "50d82a43e609c74f28527558b977220e7b0f3ff6"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.qFpG7AgQ.js").then(async (kit) => {
-						kit.init(__sveltekit_1ctvjp8);
-						const app = await import("/_app/immutable/entry/app.BCmjEubo.js");
+						kit.init(__sveltekit_f8qk9q);
+						const app = await import("/_app/immutable/entry/app.ClrRl1hB.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],

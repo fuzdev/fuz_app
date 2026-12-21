@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/qzjbwbTS.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/6sp0h1_q.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.BCmjEubo.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.Cszs9EE0.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.ClrRl1hB.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.Dn2WFCp-.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/C2e8YK1Q.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BO6mWsIp.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Cs8us9i6.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/DzQ9t0E_.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.CoYN1u-Y.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/DGDh11tB.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.DUdeqJaB.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CxuY1yZB.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/D7P638yv.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -127,7 +127,7 @@ The runtimes' HTTP parsers answer their own bodiless <!--]--><!--[3--><!--[0--><
 these before the application sees them, so this branch is defense in
 depth where they do and the refusal where they do not: Node's refuses
 them all; Bun hands over a repeated equal header as one combined value
-(<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->50, 50<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->) and refuses the rest (observed on Node 24.14.1, Bun 1.4.3).
+(<!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->50, 50<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->) and refuses the rest (observed on Node 24.14.1, Bun 1.5.0).
 The Rust spine's parser (hyper) refuses a malformed value and differing
 repeats, and accepts an equal repeat as the one value.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[2-->A request whose <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->Content-Length<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> exceeds the cap is refused with <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->413<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->{error: 'payload_too_large'}<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, whatever its method. A digit run of any
@@ -136,7 +136,7 @@ the cap, never unreadable. Over a socket that branch is reached on Node,
 whose parser hands over any length below 2^64 and refuses a longer one
 with its own <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->400<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->. <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->Bun.serve<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> hands none over: with its default options
 it answers a length past 128 MiB with its own <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->413<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, and one of 2^63 - 1
-or more with its own <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->400<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> (observed on Node 24.14.1, Bun 1.4.3).<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[2-->Both refusals answer on the header alone — without touching
+or more with its own <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->400<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> (observed on Node 24.14.1, Bun 1.5.0).<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[2-->Both refusals answer on the header alone — without touching
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->c.req.raw.body<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> — and carry <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->Connection: close<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, as every refusal here
 does.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[2-->A request with a well-formed <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->Content-Length<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> beside <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->Transfer-Encoding<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->,
 or with no <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->Content-Length<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, falls through to <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->bodyLimit<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, which measures
@@ -158,7 +158,7 @@ body, as the runtime's HTTP parser enforces.<!--]--><!--]--><!----></li><!--]-->
 <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->Connection: close<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> header is what does it: without one the adapter
 holds the connection for a drain window and then closes or, the body
 untouched and arriving within the window, reads it off and serves the
-next request.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[4--><strong><!--[--><!--[2-->Bun<!--]--><!--]--><!----></strong><!--]--><!--[2--> closes at once, the body unread, honouring the header. Bun 1.4.4
+next request.<!--]--><!--]--><!----></li><!--]--><!--[10--><li><!--[--><!--[4--><strong><!--[--><!--[2-->Bun<!--]--><!--]--><!----></strong><!--]--><!--[2--> closes at once, the body unread, honouring the header. Bun 1.5.0
 is the tested floor (CI's pin); the close needs 1.4.3 — an older Bun kept
 the connection after the <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->413<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> and served the next request (correctly
 framed) — so run Bun at the floor or later.<!--]--><!--]--><!----></li><!--]--><!--]--><!----></ul><!--]--><!--]--><!--]--><!--]--><!----></div><!----><!--]--></li><li><h3><!--[0--><a class="module-link chip " href="/docs/api/http/client_ip.ts"><!--[-1-->http/client_ip.ts<!--]--></a><!--]--><!----></h3> <!--[-1--><!--]--><!----> <!--[0--><!----><div><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Read the resolved client IP off the Hono context.<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->Split from <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->proxy.ts<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> (which pulls <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->hono/utils/ipaddr<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> for trusted-proxy
@@ -503,16 +503,16 @@ error map (<!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declara
 			
 			<script>
 				{
-					__sveltekit_1ctvjp8 = {
+					__sveltekit_f8qk9q = {
 						base: "",
-						version: "f575e7f73a723213c6f23f1743bd910056402d7b"
+						version: "50d82a43e609c74f28527558b977220e7b0f3ff6"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.qFpG7AgQ.js").then(async (kit) => {
-						kit.init(__sveltekit_1ctvjp8);
-						const app = await import("/_app/immutable/entry/app.BCmjEubo.js");
+						kit.init(__sveltekit_f8qk9q);
+						const app = await import("/_app/immutable/entry/app.ClrRl1hB.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],
