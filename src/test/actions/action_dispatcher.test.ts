@@ -170,6 +170,18 @@ describe('ActionDispatcher', () => {
 		assert.deepEqual(result, { jsonrpc: '2.0', id: 42, result: { pong: true } });
 	});
 
+	test("receive answers a handler's invalid output without the output", async () => {
+		expect_logged_error('[peer] receive request failed: ping');
+		const env = new TestEnvironment([ping_spec]);
+		env.add_handler('ping', 'receive_request', () => ({ pong: false, password_hash: 'sekrit' }));
+		const peer = new ActionDispatcher({ environment: env });
+
+		const result = await peer.receive({ jsonrpc: '2.0', method: 'ping', id: 42 });
+		assert.ok(result && 'error' in result);
+		assert.strictEqual((result as any).error.code, JSONRPC_ERROR_CODES.internal_error);
+		assert.notInclude(JSON.stringify(result), 'sekrit');
+	});
+
 	test('receive returns method_not_found for unknown method', async () => {
 		const env = new TestEnvironment([]); // no specs
 		const peer = new ActionDispatcher({ environment: env });

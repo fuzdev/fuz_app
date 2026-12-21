@@ -110,15 +110,32 @@ describe('create_throwing_api', () => {
 		assert.strictEqual(err.code, -32002);
 	});
 
-	test('passes through non-Result returns unchanged (sync local_call shape)', async () => {
-		// `create_sync_local_call_method` returns the raw value, not a Result.
-		// The Proxy can't introspect spec.kind, so it inspects result shape
-		// at call-time. Non-object returns pass through; the await still
-		// wraps in a Promise so the runtime type widens to Promise<value>
-		// for sync local_calls — known minor type/runtime divergence.
-		const api_result = { sync_value: () => 42 };
-		const api = create_throwing_api(api_result);
-		assert.strictEqual(await (api as any).sync_value(), 42);
+	test('a sync method returns its value synchronously', () => {
+		const api = create_throwing_api({ sync_value: () => 42 });
+		assert.strictEqual(api.sync_value(), 42);
+	});
+
+	test('a sync value shaped like a Result is not unwrapped', () => {
+		const value = { ok: true, value: 1, n: 7 };
+		const refused = { ok: false, error: { code: 1, message: 'data, not a refusal' } };
+		const api = create_throwing_api({ sync_ok: () => value, sync_refused: () => refused });
+		assert.strictEqual(api.sync_ok(), value);
+		assert.strictEqual(api.sync_refused(), refused);
+	});
+
+	test('a sync throw stays synchronous', () => {
+		const api = create_throwing_api({
+			sync_throw: (): number => {
+				throw new Error('boom');
+			}
+		});
+		assert.throws(() => api.sync_throw(), /boom/);
+	});
+
+	test('a promise of a non-Result resolves to it unchanged', async () => {
+		const value = { hello: 'world' };
+		const api = create_throwing_api({ foo: async () => value });
+		assert.strictEqual(await (api as any).foo(), value);
 	});
 
 	test('non-function properties pass through', async () => {

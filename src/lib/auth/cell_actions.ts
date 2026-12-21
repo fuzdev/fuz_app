@@ -76,7 +76,6 @@ import {
 import { cell_kind_is_scope } from './grant_scope.ts';
 import { emit_scope_teardown_audits } from './role_grant_offer_actions.ts';
 import type { ActionFactoryDeps } from './deps.ts';
-import type { Json } from '@fuzdev/fuz_util/json.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 
 import {
@@ -163,7 +162,7 @@ import { to_cell_field_json } from './cell_field_actions.ts';
 import { to_cell_member_json } from './cell_member_actions.ts';
 import type { CellGrantJson } from './cell_grant_action_specs.ts';
 import type { CellAuditMetadata, CellCloneAuditMetadata } from './cell_audit_metadata.ts';
-import type { CellData } from './cell_data_schema.ts';
+import { cell_data_to_json, type CellData } from './cell_data_schema.ts';
 import type { CellCreateAuthorize } from './cell_create_authorize.ts';
 
 /**
@@ -373,16 +372,11 @@ export const create_cell_actions = (
 		}
 		// Possession-gated ref admission, the last gate before the write — every
 		// ref is new on a create.
-		await require_new_refs_held(ctx, auth, null, input.data as unknown as Json);
+		await require_new_refs_held(ctx, auth, null, cell_data_to_json(input.data));
 		let row: CellRow;
 		try {
 			row = await query_cell_create(ctx, {
-				// Boundary cast: `CellData` is structurally JSON-compatible at
-				// runtime (loose object of JSON-safe values), but its inferred
-				// type carries `T | undefined` from `optional` which doesn't
-				// extend `Json`. The DB column is JSONB; the cast trusts the
-				// schema-validated runtime shape.
-				data: input.data as unknown as Json,
+				data: cell_data_to_json(input.data),
 				kind,
 				visibility: input.visibility,
 				path: input.path ?? null,
@@ -495,13 +489,12 @@ export const create_cell_actions = (
 			// the cell carries stay, whoever introduced them, and a write that
 			// landed before the lock is the base. A write with no `data` writes no
 			// refs and reads no holders.
-			await require_new_refs_held(ctx, auth, cell.refs, input.data as unknown as Json);
+			await require_new_refs_held(ctx, auth, cell.refs, cell_data_to_json(input.data));
 		}
 		let updated: CellRow | null;
 		try {
 			updated = await query_cell_update(ctx, input.cell_id, {
-				// Boundary cast (see `create_handler`).
-				data: input.data as unknown as Json | undefined,
+				data: input.data && cell_data_to_json(input.data),
 				visibility: input.visibility,
 				path: path_provided ? (input.path ?? null) : undefined,
 				updated_by: auth.actor.id
@@ -633,10 +626,9 @@ export const create_cell_actions = (
 		// Possession-gated ref admission against the source row's refs: a clone
 		// carries what the source already serves to this caller; a patch adding a
 		// ref needs the caller to hold it.
-		await require_new_refs_held(ctx, auth, source.refs, merged_data as unknown as Json);
+		await require_new_refs_held(ctx, auth, source.refs, cell_data_to_json(merged_data));
 		return query_cell_create(ctx, {
-			// Boundary cast (see `create_handler`).
-			data: merged_data as unknown as Json,
+			data: cell_data_to_json(merged_data),
 			// Clone inherits the source's kind verbatim — kind is fixed at
 			// birth and a `with_data_patch` can't reach the column.
 			kind: source.kind,
@@ -700,7 +692,7 @@ export const create_cell_actions = (
 		}
 		const root_bytes = await query_cell_data_bytes(
 			ctx,
-			merge_clone_data(source, input.with_data_patch) as unknown as Json
+			cell_data_to_json(merge_clone_data(source, input.with_data_patch))
 		);
 		if (root_bytes > CELL_CLONE_DATA_BYTES_MAX) throw cell_clone_too_large_error();
 		// Deep mode: bulk-load the member cells once (not a per-member get in

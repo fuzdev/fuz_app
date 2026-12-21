@@ -823,7 +823,11 @@ TSDoc. The rules a reader would miss:
 
 - **Input validation fails immediately**, without an error phase — a
   client-side programming error. Handler errors route through `send_error` /
-  `receive_error`.
+  `receive_error`, whose handler then runs: a throw in `receive_response`
+  reaches `receive_error` as a throw in `send_request` reaches `send_error`.
+- **A handler's invalid output is this side's fault**: `internal_error`, never
+  carrying the output, and the event fails with no error phase. A remote caller
+  learns of a mismatch or a raw throw only in development; production logs it here.
 - **A success response's `result` is validated always** (inbound data, not
   DEV-only), undeclared keys dropped; a mismatch moves the event to
   `receive_error` with `internal_error` and `ERROR_RESPONSE_OUTPUT_INVALID` —

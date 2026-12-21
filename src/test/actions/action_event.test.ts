@@ -21,7 +21,6 @@ import {
 
 import {
 	create_action_event,
-	create_action_event_from_json,
 	ERROR_RESPONSE_OUTPUT_INVALID,
 	type ActionEvent
 } from '#lib/actions/action_event.ts';
@@ -465,9 +464,9 @@ describe('ActionEvent handle_sync', () => {
 		const event = create_action_event(env, toggle_spec, null);
 		event.parse().handle_sync();
 		assert.strictEqual(event.data.step, 'failed');
-		const data = event.data.error?.data as { output: unknown; validation_errors: Array<unknown> };
+		assert.strictEqual(event.data.error?.code, JSONRPC_ERROR_CODES.internal_error);
+		const data = event.data.error?.data as { validation_errors: Array<unknown> };
 		assert.deepStrictEqual(data, {
-			output: { open: 1 },
 			validation_errors: [
 				{
 					kind: 'literal',
@@ -529,37 +528,6 @@ describe('ActionEvent toJSON', () => {
 		const json = event.toJSON();
 		assert.deepStrictEqual(json, event.data);
 		assert.notStrictEqual(json, event.data); // different reference
-	});
-});
-
-describe('create_action_event_from_json', () => {
-	test('reconstructs event from serialized data', () => {
-		const env = new TestEnvironment([ping_spec]);
-		const original = create_action_event(env, ping_spec, null);
-		const json = original.toJSON();
-
-		const restored = create_action_event_from_json(json, env);
-		assert.deepStrictEqual(restored.data, original.data);
-	});
-
-	test('throws for unknown method', () => {
-		const env = new TestEnvironment([]);
-		const data = {
-			kind: 'request_response' as const,
-			phase: 'send_request' as const,
-			step: 'initial' as const,
-			method: 'unknown_method',
-			executor: 'frontend' as const,
-			input: null,
-			output: null,
-			error: null,
-			progress: null,
-			request: null,
-			response: null,
-			notification: null
-		};
-
-		assert.throws(() => create_action_event_from_json(data, env), /no spec found/);
 	});
 });
 

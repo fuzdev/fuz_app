@@ -35,7 +35,11 @@ import type {
 	JsonrpcNotification,
 	JsonrpcErrorObject
 } from '../http/jsonrpc.ts';
-import type { ActionEventEnvironment, ActionEventStep } from './action_event_types.ts';
+import {
+	resolve_action_log,
+	type ActionEventEnvironment,
+	type ActionEventStep
+} from './action_event_types.ts';
 import type { ActionEventData, ActionEventDataUnion } from './action_event_data.ts';
 import {
 	validate_step_transition,
@@ -90,6 +94,13 @@ export class ActionEvent<
 	#data: ActionEventDataUnion<TMethod>;
 	#listeners: Set<ActionEventChangeObserver<TMethod>> = new Set();
 
+	/**
+	 * Whether this event answers a remote caller's request, so an error it ends on
+	 * is sent to them. Fixed by the phase it starts in: `send_error` alone can't
+	 * tell a request received from one that failed to send.
+	 */
+	readonly #answers_remote: boolean;
+
 	readonly environment: ActionEventEnvironment;
 	/**
 	 * `method` narrows to `TMethod` so consumers passing a typed `TApi` to
@@ -112,6 +123,9 @@ export class ActionEvent<
 		this.environment = environment;
 		this.spec = spec as ActionSpecUnion & { method: TMethod };
 		this.#data = data;
+		this.#answers_remote =
+			data.kind === 'request_response' &&
+			(data.phase === 'receive_request' || data.phase === 'send_response');
 	}
 
 	toJSON(): ActionEventDataUnion<TMethod> {
@@ -337,7 +351,7 @@ export class ActionEvent<
 	 *
 	 * @param phase - the next phase to transition into
 	 * @mutates this - replaces `data` with a fresh phase-initial record,
-	 *   carrying forward `request` / `response` / `error` / `output` as
+	 *   carrying forward `request` and `output`, and building `response`, as
 	 *   appropriate for the kind/phase pair
 	 * @throws Error if called from a step other than `handled` (or
 	 *   `failed`, which no-ops), or if the phase transition is illegal for
@@ -360,10 +374,6 @@ export class ActionEvent<
 
 	is_complete(): boolean {
 		return is_action_complete(this.#data);
-	}
-
-	update_progress(progress: unknown): void {
-		this.#update_data({ progress });
 	}
 
 	set_request(request: JsonrpcRequest): void {
@@ -412,20 +422,47 @@ export class ActionEvent<
 	 * Normalize a handler throw. A `ThrownJsonrpcError` (from any fuz_app copy,
 	 * via `to_thrown_jsonrpc_error`) keeps its code, message, and data;
 	 * anything else becomes `internal_error` with the thrown message.
-	 * When the error answers a remote caller (`receive_request` /
-	 * `send_response`) the raw message is kept only in development — the same
-	 * `dev_only` gate the server dispatch uses, so paths or secrets in an
-	 * exception message never cross the wire in production.
+	 * When the event answers a remote caller, in its `send_error` phase too, the
+	 * raw message is kept only in development — the same `dev_only` gate the
+	 * server dispatch uses, so paths or secrets in an exception message never
+	 * cross the wire in production, where the error is logged here instead.
 	 */
 	#to_handler_error(error: unknown): JsonrpcErrorObject {
 		const thrown = to_thrown_jsonrpc_error(error);
 		if (thrown) return thrown;
 		const message = to_error_message(error) || UNKNOWN_ERROR_MESSAGE;
-		const answers_remote =
-			this.#data.kind === 'request_response' &&
-			(this.#data.phase === 'receive_request' || this.#data.phase === 'send_response');
-		return jsonrpc_error_messages.internal_error(
-			answers_remote ? dev_only(() => message) : message
+		return this.#redact_for_remote(() => jsonrpc_error_messages.internal_error(message), error);
+	}
+
+	/**
+	 * The error `to_error` builds, or in production, when it would be sent to a
+	 * remote caller, a bare `internal_error`, with `detail` logged on this side.
+	 */
+	#redact_for_remote(to_error: () => JsonrpcErrorObject, detail: unknown): JsonrpcErrorObject {
+		if (!this.#answers_remote) return to_error();
+		const error = dev_only(to_error);
+		if (error) return error;
+		resolve_action_log(this.environment)?.error(
+			`[action_event] ${this.spec.method} failed in ${this.#data.phase}:`,
+			detail
+		);
+		return jsonrpc_error_messages.internal_error();
+	}
+
+	/**
+	 * The error for a handler's output that doesn't match `spec.output`: this
+	 * side's fault, so `internal_error`. It never carries the output, which may
+	 * hold what the schema would have kept in, and what a remote caller is told
+	 * of the mismatch is kept only in development, as in `#to_handler_error`.
+	 */
+	#to_output_invalid_error(issues: Array<SchemaIssue>): JsonrpcErrorObject {
+		const message = `failed to parse output: ${format_issues(issues)}`;
+		return this.#redact_for_remote(
+			() =>
+				jsonrpc_error_messages.internal_error(message, {
+					validation_errors: to_wire_issues(issues)
+				}),
+			message
 		);
 	}
 
@@ -506,12 +543,7 @@ export class ActionEvent<
 			if (parsed.ok) {
 				this.#transition_step('handled', { output: parsed.value });
 			} else {
-				this.#fail(
-					jsonrpc_error_messages.validation_error(
-						`failed to parse output: ${format_issues(parsed.issues)}`,
-						{ output, validation_errors: to_wire_issues(parsed.issues) }
-					)
-				);
+				this.#fail(this.#to_output_invalid_error(parsed.issues));
 			}
 		} else {
 			this.#transition_step('handled');
@@ -540,21 +572,6 @@ export class ActionEvent<
 					output: this.#data.output,
 					request: this.#data.request,
 					response
-				} as ActionEventDataUnion<TMethod>;
-			} else if (phase === 'send_error' && this.#data.error) {
-				// Carry forward error and request (if available) when transitioning to send_error
-				return {
-					...base_data,
-					error: this.#data.error,
-					request: this.#data.request || null
-				} as ActionEventDataUnion<TMethod>;
-			} else if (phase === 'receive_error' && this.#data.error) {
-				// Carry forward error, request, and response when transitioning to receive_error
-				return {
-					...base_data,
-					error: this.#data.error,
-					request: this.#data.request,
-					response: this.#data.response
 				} as ActionEventDataUnion<TMethod>;
 			}
 		}
@@ -608,21 +625,4 @@ export const create_action_event = <TMethod extends string = string>(
 	) as ActionEventDataUnion<TMethod>;
 
 	return new ActionEvent(environment, spec, initial_data);
-};
-
-/**
- * Reconstruct an action event from serialized JSON data.
- *
- * @throws Error if the JSON's `method` field has no spec registered in `environment`
- */
-export const create_action_event_from_json = <TMethod extends string = string>(
-	json: ActionEventDataUnion<TMethod>,
-	environment: ActionEventEnvironment
-): ActionEvent<TMethod> => {
-	const spec = environment.lookup_action_spec(json.method);
-	if (!spec) {
-		throw new Error(`no spec found for method '${json.method}'`);
-	}
-
-	return new ActionEvent(environment, spec, json);
 };

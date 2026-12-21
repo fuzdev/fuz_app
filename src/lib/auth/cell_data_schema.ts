@@ -36,6 +36,7 @@
  */
 
 import { loose_object, optional, string, type Infer } from '@fuzdev/fuz_schema/schema.ts';
+import type { Json } from '@fuzdev/fuz_util/json.ts';
 
 /**
  * Base cell-data shape. All fields optional; loose mode admits arbitrary
@@ -48,3 +49,10 @@ export const CellData = loose_object({
 	summary: optional(string)
 });
 export type CellData = Infer<typeof CellData>;
+
+/**
+ * `data` as the `Json` the JSONB column takes. A validated `CellData` is JSON
+ * at runtime; its inferred type isn't assignable only because `optional`
+ * fields read `T | undefined`.
+ */
+export const cell_data_to_json = (data: CellData): Json => data as unknown as Json;

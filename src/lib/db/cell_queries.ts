@@ -835,6 +835,20 @@ const LIST_CALLER_PARAMS: CellCallerSqlParams = { is_admin: '$6', actor_id: '$7'
 const list_projection = (order_by: CellListOrderBy): string =>
 	`${cell_row_projection('c')}, ${cell_access_sql('c', LIST_CALLER_PARAMS)} AS access, ${list_page_key_micros_sql(cell_list_key_sql(order_by))} AS page_micros`;
 
+/**
+ * The optional filters both `cell_list` shapes take, each off when its
+ * parameter is NULL. The tombstone clause and the visibility predicate are
+ * each shape's own.
+ */
+const LIST_FILTERS_SQL = `	   AND ($2::text IS NULL OR c.kind = $2::text)
+	   AND ($12::text IS NULL OR c.visibility = $12::text)
+	   AND ($3::text IS NULL OR c.refs @> ARRAY[$3]::text[])
+	   AND ($4::uuid IS NULL OR c.created_by = $4)
+	   AND ($5::text IS NULL OR starts_with(c.path, $5))
+	   AND ($11::uuid[] IS NULL OR c.id = ANY($11))
+	   AND ($13::uuid IS NULL OR c.root_id = $13)
+	   AND ($14::uuid IS NULL OR c.parent_id = $14)`;
+
 /** A `cell_list` shape's tail: the position after, when given, then the order and the limit. */
 const list_tail = (
 	order_by: CellListOrderBy,
@@ -862,14 +876,7 @@ const build_general_sql = (
 	`${CALLER_ROLE_GRANTS_CTE}
 	 SELECT ${list_projection(order_by)} FROM cell c
 	 WHERE ($1::bool OR c.deleted_at IS NULL)
-	   AND ($2::text IS NULL OR c.kind = $2::text)
-	   AND ($12::text IS NULL OR c.visibility = $12::text)
-	   AND ($3::text IS NULL OR c.refs @> ARRAY[$3]::text[])
-	   AND ($4::uuid IS NULL OR c.created_by = $4)
-	   AND ($5::text IS NULL OR starts_with(c.path, $5))
-	   AND ($11::uuid[] IS NULL OR c.id = ANY($11))
-	   AND ($13::uuid IS NULL OR c.root_id = $13)
-	   AND ($14::uuid IS NULL OR c.parent_id = $14)
+${LIST_FILTERS_SQL}
 	   AND ${can_view_cell_sql('c', LIST_CALLER_PARAMS)}${list_tail(order_by, order_direction, has_after)}`;
 
 /**
@@ -890,14 +897,7 @@ const build_shared_with_sql = (
 	`${CALLER_ROLE_GRANTS_CTE}
 	 SELECT ${list_projection(order_by)} FROM cell c
 	 WHERE ($1::bool OR c.deleted_at IS NULL)
-	   AND ($2::text IS NULL OR c.kind = $2::text)
-	   AND ($12::text IS NULL OR c.visibility = $12::text)
-	   AND ($3::text IS NULL OR c.refs @> ARRAY[$3]::text[])
-	   AND ($4::uuid IS NULL OR c.created_by = $4)
-	   AND ($5::text IS NULL OR starts_with(c.path, $5))
-	   AND ($11::uuid[] IS NULL OR c.id = ANY($11))
-	   AND ($13::uuid IS NULL OR c.root_id = $13)
-	   AND ($14::uuid IS NULL OR c.parent_id = $14)
+${LIST_FILTERS_SQL}
 	   AND ${cell_shared_with_caller_sql('c', '$7')}${list_tail(order_by, order_direction, has_after)}`;
 
 /** A `cell_list` sort field. */

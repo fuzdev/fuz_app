@@ -11,6 +11,7 @@
  * @module
  */
 
+import { is_promise } from '@fuzdev/fuz_util/async.ts';
 import type { Result } from '@fuzdev/fuz_util/result.ts';
 
 import type {
@@ -203,7 +204,7 @@ const create_async_local_call_method = (
 		if (options?.signal?.aborted) {
 			return {
 				ok: false as const,
-				error: jsonrpc_error_messages.internal_error(`${spec.method} aborted before execution`)
+				error: jsonrpc_error_messages.request_cancelled(`${spec.method} aborted before execution`)
 			};
 		}
 
@@ -215,6 +216,10 @@ const create_async_local_call_method = (
 		return extract_action_result(event);
 	};
 };
+
+/** Whether an event moved to `receive_error` and its handler is still to run. */
+const is_unhandled_receive_error = (event: ActionEvent): boolean =>
+	event.data.phase === 'receive_error' && event.data.step === 'parsed';
 
 const create_request_response_method = (
 	peer: ActionDispatcher,
@@ -260,6 +265,12 @@ const create_request_response_method = (
 		event.parse(); // May transition to receive_error
 
 		await event.handle_async();
+
+		// A `receive_response` handler that threw moved the event to `receive_error`,
+		// whose handler hasn't run yet
+		if (is_unhandled_receive_error(event)) {
+			await event.handle_async();
+		}
 
 		return extract_action_result(event);
 	};
@@ -345,8 +356,19 @@ export const to_rpc_call_error = (
 ): Error & Pick<JsonrpcErrorObject, 'code' | 'data'> =>
 	Object.assign(new Error(error.message), { code: error.code, data: error.data });
 
+/** The value of a `Result`, or a throw of its error; anything else as it is. */
+const unwrap_result = (result: unknown): unknown => {
+	if (result === null || typeof result !== 'object') return result;
+	const r = result as { ok?: unknown; value?: unknown; error?: unknown };
+	if (r.ok === true) return r.value;
+	if (r.ok === false && r.error && typeof r.error === 'object') {
+		throw to_rpc_call_error(r.error as JsonrpcErrorObject);
+	}
+	return result;
+};
+
 /**
- * Wrap a typed RPC client so every call resolves to its unwrapped value or
+ * Wrap a typed RPC client so every async call resolves to its unwrapped value or
  * throws an `Error` carrying the JSON-RPC `{code, message, data?}` shape.
  *
  * Implementation is a Proxy because the underlying `create_rpc_client`
@@ -354,11 +376,11 @@ export const to_rpc_call_error = (
  * need to enumerate the typed surface, which only the consumer's generated
  * `ActionsApi` interface knows.
  *
- * Pass-through on non-Result returns is deliberate: sync `local_call`
- * Proxy methods return values directly (see `create_sync_local_call_method`
- * above). The Proxy can't distinguish those at get-time, so the wrapper
- * inspects `result` shape at call-time and only unwraps when it sees a
- * Result. Non-object returns pass through unchanged.
+ * Only a returned promise is unwrapped: every async method answers a
+ * `Result`, while a sync `local_call` method returns its value or throws
+ * (`create_sync_local_call_method`), and that value passes through as it is,
+ * still synchronously, even when it is shaped like a `Result`. A promise of
+ * anything but a `Result` passes through too.
  *
  * Only `{code, data}` cross onto the thrown Error (`to_rpc_call_error`) —
  * `name` / `stack` are left as the Error's own properties so attacker-shaped
@@ -389,15 +411,10 @@ export const create_throwing_api = <TApi extends object>(api_result: TApi): Thro
 		get(target, prop) {
 			const fn = target[prop];
 			if (typeof fn === 'function') {
-				return async (...args: Array<unknown>) => {
-					const result = await (fn as (...args: Array<unknown>) => unknown).apply(target, args);
-					if (result === null || typeof result !== 'object') return result;
-					const r = result as { ok?: unknown; value?: unknown; error?: unknown };
-					if (r.ok === true) return r.value;
-					if (r.ok === false && r.error && typeof r.error === 'object') {
-						throw to_rpc_call_error(r.error as JsonrpcErrorObject);
-					}
-					return result;
+				return (...args: Array<unknown>) => {
+					const returned = (fn as (...args: Array<unknown>) => unknown).apply(target, args);
+					// only an async method answers a `Result`; a sync one returns its value
+					return is_promise(returned) ? returned.then(unwrap_result) : returned;
 				};
 			}
 			if (fn !== undefined) return fn;

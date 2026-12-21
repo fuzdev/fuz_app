@@ -12,6 +12,7 @@ import { ActionDispatcher } from '#lib/actions/action_dispatcher.ts';
 import { Transports, type Transport } from '#lib/actions/transports.ts';
 import type { ActionEventEnvironment } from '#lib/actions/action_event_types.ts';
 import type { ActionSpecUnion } from '#lib/actions/action_spec.ts';
+import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 
 // Loose record shape for tests that exercise the runtime Proxy behavior
 // without naming each method's signature in a typed surface. Production
@@ -307,6 +308,96 @@ describe('create_rpc_client', () => {
 
 		assert.strictEqual(handler_called, false);
 		assert.ok(!result.ok, 'should return error result for pre-aborted call');
+		assert.strictEqual(result.error.code, JSONRPC_ERROR_CODES.request_cancelled);
 		assert.match(String(result.error.message), /aborted/);
+	});
+});
+
+describe('request_response error phases', () => {
+	/** A client over `ping`, its transport answering `answer` (a result, or an error). */
+	const create_ping_client = (
+		handlers: Record<string, (event: any) => any>,
+		answer: Record<string, unknown> = { result: { pong: true } }
+	): TestClient => {
+		const env = new TestEnvironment([ping_spec]);
+		for (const [phase, handler] of Object.entries(handlers)) {
+			env.add_handler('ping', phase, handler);
+		}
+		const transports = new Transports();
+		transports.register_transport({
+			transport_name: 'mock',
+			send: (async (message: any) => ({
+				jsonrpc: '2.0',
+				id: message.id,
+				...answer
+			})) as Transport['send'],
+			is_ready: () => true
+		});
+		const peer = new ActionDispatcher({ environment: env, transports });
+		return create_rpc_client<TestClient>({ peer, environment: env });
+	};
+
+	const boom = (): never => {
+		throw new Error('boom');
+	};
+
+	test('a throw in receive_response runs the receive_error handler, once', async () => {
+		const seen: Array<unknown> = [];
+		const client = create_ping_client({
+			receive_response: boom,
+			receive_error: (event) => void seen.push(event.data.error.message)
+		});
+		const result = await client.ping!(null);
+		assert.deepStrictEqual(seen, ['boom']);
+		assert.ok(!result.ok);
+		assert.strictEqual(result.error.message, 'boom');
+	});
+
+	test('a throw in receive_response with no receive_error handler answers the error', async () => {
+		const result = await create_ping_client({ receive_response: boom }).ping!(null);
+		assert.ok(!result.ok);
+		assert.strictEqual(result.error.message, 'boom');
+	});
+
+	test("a throw in receive_error answers that throw, and isn't handled again", async () => {
+		let calls = 0;
+		const client = create_ping_client({
+			receive_response: boom,
+			receive_error: () => {
+				calls++;
+				throw new Error('again');
+			}
+		});
+		const result = await client.ping!(null);
+		assert.strictEqual(calls, 1);
+		assert.ok(!result.ok);
+		assert.strictEqual(result.error.message, 'again');
+	});
+
+	test('a throw in send_request runs the send_error handler and sends nothing', async () => {
+		const seen: Array<string> = [];
+		const client = create_ping_client({
+			send_request: boom,
+			send_error: () => void seen.push('send_error'),
+			receive_response: () => void seen.push('receive_response')
+		});
+		const result = await client.ping!(null);
+		assert.deepStrictEqual(seen, ['send_error']);
+		assert.ok(!result.ok);
+	});
+
+	test("the remote's error runs receive_error with it, once, and never receive_response", async () => {
+		const error = { code: JSONRPC_ERROR_CODES.forbidden, message: 'nope', data: { reason: 'r' } };
+		const seen: Array<unknown> = [];
+		const client = create_ping_client(
+			{
+				receive_response: () => void seen.push('receive_response'),
+				receive_error: (event) => void seen.push([event.data.phase, event.data.error])
+			},
+			{ error }
+		);
+		const result = await client.ping!(null);
+		assert.deepStrictEqual(seen, [['receive_error', error]]);
+		assert.deepStrictEqual(result, { ok: false, error });
 	});
 });
