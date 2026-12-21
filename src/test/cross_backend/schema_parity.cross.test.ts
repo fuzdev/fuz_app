@@ -20,8 +20,8 @@
  *
  * Both backends migrate the same namespaces (auth + `fuz_cell` +
  * `fuz_facts`), so there are no excluded tables. The
- * snapshot now captures `CREATE TYPE ... AS ENUM` types, so a `cell_visibility`
- * label-set / ordering drift is a gated fact here, not invisible.
+ * snapshot captures `CREATE TYPE ... AS ENUM` types, so an enum's label-set /
+ * ordering drift is a gated fact here, not invisible.
  *
  * Runs under the dual-spawn `cross_backend_parity` project, which it shares
  * with the action-manifest parity gate (`action_manifest_parity.cross.test.ts`)

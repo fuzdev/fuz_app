@@ -32,7 +32,6 @@ import {
 } from './cell_access_sql.ts';
 import {
 	list_page_natural_order_sql,
-	list_page_natural_collate_sql,
 	list_page_key_micros_sql,
 	list_page_natural_after_sql,
 	type ListPagePosition
@@ -119,9 +118,10 @@ export const query_cell_field_delete = async (
 };
 
 /**
- * Forward fields list (`source.fields[]`), ordered by `name` compared
- * bytewise (`COLLATE "C"`), so both spines' engines agree whatever the
- * database's collation.
+ * Forward fields list (`source.fields[]`), ordered by `name` bytewise.
+ *
+ * The column's own `COLLATE "C"` orders it, so both spines' engines agree
+ * whatever the database's collation and the primary key serves the order.
  *
  * Up to `limit` fields whose target is live and one `caller` may view
  * (`can_view_cell_sql`, applied before the limit); `name_after` pages on.
@@ -149,8 +149,8 @@ export const query_cell_field_list_for_source = async (
 		 WHERE f.source_id = $1
 		   AND t.deleted_at IS NULL
 		   AND ${can_view_cell_sql('t', { is_admin: '$4', actor_id: '$5' })}
-		   AND ($3::text IS NULL OR ${list_page_natural_collate_sql('f.name')} > $3)
-		 ORDER BY ${list_page_natural_collate_sql('f.name')} ASC
+		   AND ($3::text IS NULL OR f.name > $3)
+		 ORDER BY f.name ASC
 		 LIMIT $2`,
 		[source_id, limit, name_after, ...cell_caller_params(caller)]
 	);

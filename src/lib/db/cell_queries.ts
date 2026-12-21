@@ -197,7 +197,7 @@ export const query_cell_create = async (
 	const row = await deps.db.query_one<CellRow>(
 		`INSERT INTO cell
 		   (data, kind, visibility, path, refs, parent_id, root_id, created_by)
-		 VALUES ($1::jsonb, $2, COALESCE($3::cell_visibility, 'private'::cell_visibility), $4, $5::text[], $6, $7, $8)
+		 VALUES ($1::jsonb, $2, COALESCE($3::text, 'private'), $4, $5::text[], $6, $7, $8)
 		 RETURNING ${cell_row_projection('cell')}`,
 		[
 			JSON.stringify(input.data),
@@ -583,7 +583,7 @@ export const query_cell_update = async (
 		   refs       = CASE WHEN $2::bool THEN $4::text[] ELSE refs END,
 		   path       = CASE WHEN $5::bool THEN $6 ELSE path END,
 		   updated_by = CASE WHEN $7::bool THEN $8 ELSE updated_by END,
-		   visibility = CASE WHEN $9::bool THEN $10::cell_visibility ELSE visibility END,
+		   visibility = CASE WHEN $9::bool THEN $10::text ELSE visibility END,
 		   revision   = CASE WHEN $11::bool THEN revision + 1 ELSE revision END,
 		   updated_at = NOW()
 		 WHERE id = $1 AND deleted_at IS NULL
@@ -863,7 +863,7 @@ const build_general_sql = (
 	 SELECT ${list_projection(order_by)} FROM cell c
 	 WHERE ($1::bool OR c.deleted_at IS NULL)
 	   AND ($2::text IS NULL OR c.kind = $2::text)
-	   AND ($12::cell_visibility IS NULL OR c.visibility = $12::cell_visibility)
+	   AND ($12::text IS NULL OR c.visibility = $12::text)
 	   AND ($3::text IS NULL OR c.refs @> ARRAY[$3]::text[])
 	   AND ($4::uuid IS NULL OR c.created_by = $4)
 	   AND ($5::text IS NULL OR starts_with(c.path, $5))
@@ -891,7 +891,7 @@ const build_shared_with_sql = (
 	 SELECT ${list_projection(order_by)} FROM cell c
 	 WHERE ($1::bool OR c.deleted_at IS NULL)
 	   AND ($2::text IS NULL OR c.kind = $2::text)
-	   AND ($12::cell_visibility IS NULL OR c.visibility = $12::cell_visibility)
+	   AND ($12::text IS NULL OR c.visibility = $12::text)
 	   AND ($3::text IS NULL OR c.refs @> ARRAY[$3]::text[])
 	   AND ($4::uuid IS NULL OR c.created_by = $4)
 	   AND ($5::text IS NULL OR starts_with(c.path, $5))

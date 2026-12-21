@@ -142,8 +142,8 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
 
 - **`cell_ddl.ts`** — `cell` + `cell_grant` + `cell_field` + `cell_item`
   tables; single-migration `CELL_MIGRATION_NS` (namespace `fuz_cell`).
-  `cell.visibility cell_visibility NOT NULL DEFAULT 'private'` (PG ENUM
-  `('private', 'public')`) — a top-level access-control column, peer to
+  `cell.visibility TEXT NOT NULL DEFAULT 'private'` with the column `CHECK`
+  `cell_visibility_check` (`'private'`, `'public'`) — a top-level access-control column, peer to
   `cell_grant`, not a `data` field. `cell.kind text` (nullable) is the
   write-once capability/identity axis — likewise a top-level column, not a
   `data` field (`idx_cell_kind` partial-active). `cell.parent_id` / `root_id`
@@ -156,8 +156,8 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   system origin); `updated_by` and `cell_grant.granted_by` are provenance stamps
   with no FK. GIN on `refs`; global partial-unique on `path`; `idx_cell_parent`
   (`parent_id, created_at, id`, partial-active) for a container's children.
-  `cell_item.position` is `TEXT COLLATE "C"`, so the primary key orders it
-  bytewise.
+  `cell_item.position` and `cell_field.name` are `TEXT COLLATE "C"`, so each
+  primary key orders its key bytewise.
 - **`cell_queries.ts`** —
   `query_cell_create / get / get_by_path / update / delete`,
   `query_cell_id_by_path` (the id alone, what `cell_get` resolves a path to),
@@ -217,8 +217,8 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   matching by `cell_grant_admits_caller_sql`).
 - **`cell_field_queries.ts`** — named relations
   (`(source_id, name) → target_id`): `query_cell_field_set` (UPSERT), `_delete`,
-  `_list_for_source` (`{limit, name_after}`, `name` bytewise under
-  `COLLATE "C"`), `_list_for_target` (`{limit, after}`, oldest first, each
+  `_list_for_source` (`{limit, name_after}`, `name` bytewise by its column's
+  `COLLATE "C"`, read on the primary key), `_list_for_target` (`{limit, after}`, oldest first, each
   row with its `page_micros`). Reads JOIN cell with `deleted_at IS NULL` so
   dangling relations don't surface; the list reads take a `CellCaller` and
   keep only edges whose far end it can view, before `LIMIT`.

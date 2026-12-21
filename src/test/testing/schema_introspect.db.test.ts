@@ -9,9 +9,9 @@
  * JSON-serializable) and pins
  * the SERIAL→BIGSERIAL widening on `audit_log.seq` — a regression on
  * that fix would surface immediately here instead of waiting for zzz's
- * cross-impl gate to catch it — and `cell_item.position`'s `C` collation,
- * read on every driver, so a dropped `COLLATE "C"` fails here without a
- * PostgreSQL leg.
+ * cross-impl gate to catch it — and the `C` collation of `cell_item.position`
+ * and `cell_field.name`, read on every driver, so a dropped `COLLATE "C"`
+ * fails here without a PostgreSQL leg.
  *
  * These cases read tables, columns, constraints, sequences and enums off the
  * snapshot and compare no index definition across engines, so they take it
@@ -190,29 +190,49 @@ describe_db('query_schema_snapshot', (get_db) => {
 });
 
 describe_cell_db('query_schema_snapshot column collation', (get_db) => {
-	test('cell_item.position is collated C; a default-collated column reads null', async () => {
+	test('cell_item.position and cell_field.name are collated C; a default-collated column reads null', async () => {
 		const snap = await snapshot(get_db());
 		const position = snap.tables.cell_item?.columns.position;
 		assert.ok(position, 'cell_item.position missing from the snapshot');
 		assert.strictEqual(position.collation_name, 'C');
-		assert.strictEqual(snap.tables.cell_field?.columns.name?.collation_name, null);
+		assert.strictEqual(snap.tables.cell_field?.columns.name?.collation_name, 'C');
 		assert.strictEqual(snap.tables.cell?.columns.id?.collation_name, null);
 	});
 });
 
-// The full-spine fixture migrates the cell namespace too — the auth schema has
-// no enum types, so capturing `cell_visibility` is the live end-to-end check.
-describe_cell_db('query_schema_snapshot enum capture', (get_db) => {
-	test('captures the cell_visibility enum with labels in declared order', async () => {
-		const snap = await snapshot(get_db());
-		const cv = snap.enums.cell_visibility;
-		assert.ok(cv, 'cell_visibility enum missing from snapshot');
+/**
+ * The spine's schemas declare no enum type, so the capture is checked on
+ * fixture types the test creates: labels out of alphabetical order, and names
+ * created out of order.
+ */
+const create_fixture_enums = async (db: Db): Promise<void> => {
+	// the suite's database outlives a test, so a second call finds them made
+	await db.query(`DO $$ BEGIN
+	CREATE TYPE schema_introspect_fixture_z AS ENUM ('b_first', 'a_second', 'c_third');
+	CREATE TYPE schema_introspect_fixture_a AS ENUM ('only');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$`);
+};
+
+describe_db('query_schema_snapshot enum capture', (get_db) => {
+	test('captures an enum with labels in declared order', async () => {
+		const db = get_db();
+		await create_fixture_enums(db);
+		const snap = await snapshot(db);
+		const fixture = snap.enums.schema_introspect_fixture_z;
+		assert.ok(fixture, 'the fixture enum is missing from the snapshot');
 		// Declaration order matters — `enumsortorder`, not alphabetical.
-		assert.deepStrictEqual(cv.labels, ['private', 'public']);
+		assert.deepStrictEqual(fixture.labels, ['b_first', 'a_second', 'c_third']);
 	});
 
 	test('enum keys are sorted and the snapshot round-trips deep-equal', async () => {
-		const snap = await snapshot(get_db());
+		const db = get_db();
+		await create_fixture_enums(db);
+		const snap = await snapshot(db);
+		assert.deepStrictEqual(Object.keys(snap.enums), [
+			'schema_introspect_fixture_a',
+			'schema_introspect_fixture_z'
+		]);
 		const enum_keys = Object.keys(snap.enums);
 		assert.deepStrictEqual([...enum_keys].sort(), enum_keys);
 		assert.deepStrictEqual(JSON.parse(JSON.stringify(snap)).enums, snap.enums);

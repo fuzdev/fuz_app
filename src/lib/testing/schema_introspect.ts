@@ -12,7 +12,7 @@ import './assert_dev_env.ts';
  * - Sequences with data type — distinguishes `int4` (SERIAL) from `int8`
  *   (BIGSERIAL)
  * - Enum types (`CREATE TYPE ... AS ENUM`) with labels in declared order —
- *   so a label set / ordering drift (e.g. `cell_visibility`) is a gated fact,
+ *   so a label set / ordering drift in a consumer's enum is a gated fact,
  *   not invisible
  *
  * Designed for `pg_catalog` introspection — it runs on PostgreSQL, PGlite and

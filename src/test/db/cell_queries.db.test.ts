@@ -5,13 +5,15 @@
  * (`../auth/cell_crud_parity.db.test.ts` and siblings); the const is pinned to
  * the live schema by ./column_projections.db.test.ts. This file pins the
  * derived `grant_count` projection, the `id` tiebreak a page boundary
- * between rows on one timestamp rests on, and `query_cell_id_by_path`'s
- * tombstone exclusion.
+ * between rows on one timestamp rests on, `query_cell_id_by_path`'s
+ * tombstone exclusion, and the column check holding `visibility` to its two
+ * states.
  *
  * @module
  */
 
 import { assert, test } from 'vitest';
+import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
 import {
 	CELL_COLUMNS,
@@ -24,6 +26,17 @@ import {
 import { describe_db } from '../cell_db_fixture.ts';
 
 describe_db('CellQueries', (get_db) => {
+	test('visibility is one of two states: the column check refuses a third', async () => {
+		const db = get_db();
+		await db.query(
+			`INSERT INTO cell (data, visibility) VALUES ('{}', 'public'), ('{}', 'private')`
+		);
+		await assert_rejects(
+			() => db.query(`INSERT INTO cell (data, visibility) VALUES ('{}', 'unlisted')`),
+			/cell_visibility_check/
+		);
+	});
+
 	test('cell_row_projection hydrates CELL_COLUMNS plus the derived grant_count', async () => {
 		// `CELL_COLUMNS` itself is pinned to the live table by the registry test
 		// (`./column_projections.db.test.ts`); this pins the one thing that isn't a

@@ -14,15 +14,24 @@ break: the `fuz_cell` schema, edited in place
 
 - `cell_item.position` is `TEXT COLLATE "C"`, so the primary key orders a fractional index bytewise; the forward `cell_item_list` and `cell_get`'s bundle read it without an expression `COLLATE`
 - adds `idx_cell_parent` on `cell(parent_id, created_at, id)` for live rows; drops `idx_cell_data` (the GIN on `data`, which no query used) and `idx_cell_item_parent_position` (the primary key covers it)
-- the `full_cell_schema` migration's body changed in place, and migrations are tracked by name, so a database that already ran it keeps the old shape: on a non-`C` collation (`en_US.UTF-8`) it orders the forward `cell_item_list` and `cell_get`'s bundle by its own collation until migrated. Bring one to the new shape by hand:
+- the `full_cell_schema` migration's body changed in place, and migrations are tracked by name, so a database that already ran it keeps the old shape: on a non-`C` collation (`en_US.UTF-8`) it orders the forward `cell_item_list` and `cell_get`'s bundle by its own collation until migrated. Bring one to the new shape by hand, in one transaction (this entry's changes and the `cell.visibility` and `cell_field.name` ones):
 
   ```sql
+  BEGIN;
   ALTER TABLE cell_item ALTER COLUMN position TYPE text COLLATE "C";
-  DROP INDEX IF EXISTS idx_cell_data, idx_cell_item_parent_position;
-  CREATE INDEX IF NOT EXISTS idx_cell_parent ON cell(parent_id, created_at, id) WHERE deleted_at IS NULL;
+  ALTER TABLE cell_field ALTER COLUMN name TYPE text COLLATE "C";
+  DROP INDEX IF EXISTS idx_cell_data;
+  DROP INDEX IF EXISTS idx_cell_item_parent_position;
+  CREATE INDEX IF NOT EXISTS idx_cell_parent ON cell (parent_id, created_at, id) WHERE deleted_at IS NULL;
+  ALTER TABLE cell ALTER COLUMN visibility DROP DEFAULT;
+  ALTER TABLE cell ALTER COLUMN visibility TYPE text USING visibility::text;
+  ALTER TABLE cell ALTER COLUMN visibility SET DEFAULT 'private';
+  ALTER TABLE cell ADD CONSTRAINT cell_visibility_check CHECK (visibility IN ('private', 'public'));
+  DROP TYPE cell_visibility;
+  COMMIT;
   ```
 
-  The `ALTER` rewrites the table and rebuilds its primary key. A database on a `C` collation (`C.UTF-8`) already orders positions bytewise and needs only the index lines
+  Each `ALTER … TYPE` rewrites its table and rebuilds its primary key. The default goes first and comes back as text, since a default cast to the enum keeps the type in use
 
 break: the schema snapshot records column collation
 

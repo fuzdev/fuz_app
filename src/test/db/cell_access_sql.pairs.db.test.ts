@@ -290,7 +290,7 @@ const seed_access = async (
 	const sym_id = (sym: PairSym | null): Uuid | null => (sym === null ? null : ids[sym]);
 	await db.query(
 		`INSERT INTO cell (id, data, visibility, created_by)
-		 SELECT id, '{}'::jsonb, $2::cell_visibility, $3::uuid FROM unnest($1::uuid[]) AS t(id)`,
+		 SELECT id, '{}'::jsonb, $2::text, $3::uuid FROM unnest($1::uuid[]) AS t(id)`,
 		[cell_ids, cell.visibility, sym_id(cell.created_by)]
 	);
 	await db.query(

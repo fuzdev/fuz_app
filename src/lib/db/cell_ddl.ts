@@ -48,25 +48,6 @@ import {
 } from './migrate.ts';
 
 /**
- * `cell_visibility` enum — access-control axis for a cell. Lives as a
- * top-level column (not inside `data`) because visibility is access
- * control, not content metadata. `cell_grant` is the other ACL surface;
- * keeping visibility as a peer column (not a JSON field) co-locates
- * access-control state and lets the planner reason about it directly.
- *
- * Ships with two states (`'private'`, `'public'`); a third (unlisted /
- * public-link) folds in via `ALTER TYPE` when public-link sharing lands.
- *
- * Wrapped in a `DO` block so the migration can replay idempotently —
- * `CREATE TYPE` has no `IF NOT EXISTS` variant in PostgreSQL.
- */
-const CELL_VISIBILITY_TYPE = `
-DO $$ BEGIN
-	CREATE TYPE cell_visibility AS ENUM ('private', 'public');
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$`;
-
-/**
  * `cell` table — universal content primitive: identity + content only.
  * Parent→child membership lives in `cell_item`; named relations live in
  * `cell_field`. Includes the `created_by` / `updated_by` ownership columns.
@@ -75,7 +56,9 @@ END $$`;
  * restricted to admin / owner / `cell_grant`-admitted callers; `public`
  * admits everyone, including unauthenticated visitors. Lives as a
  * top-level column so the auth predicate reads off the row directly
- * rather than reaching into `data`.
+ * rather than reaching into `data`. It is `TEXT` with a column `CHECK`
+ * (`cell_visibility_check`) naming the two states, so another state is a
+ * constraint edit rather than an enum type to alter.
  *
  * `path` is the global namespace axis (no tenant/hub scoping) — globally
  * unique on active rows via `idx_cell_path_unique`.
@@ -102,7 +85,7 @@ CREATE TABLE IF NOT EXISTS cell (
 	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 	data JSONB NOT NULL,
 	kind TEXT,
-	visibility cell_visibility NOT NULL DEFAULT 'private',
+	visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private', 'public')),
 	path TEXT,
 	refs TEXT[],
 	parent_id UUID REFERENCES cell(id) ON DELETE SET NULL,
@@ -209,12 +192,14 @@ const CELL_GRANT_INDEXES: Array<string> = [
  * `cell_field` table — named relation (`(source_id, name) → target_id`).
  * One target per name per source — JSON-object keys are unique. Multiplicity
  * is expressed by composition (`foo.tags = collection_cell` whose `items[]`
- * are the tags), not by allowing duplicate `(source_id, name)` rows.
+ * are the tags), not by allowing duplicate `(source_id, name)` rows. `name`
+ * is `COLLATE "C"`, so the primary key serves the forward list's bytewise
+ * order.
  */
 const CELL_FIELD_SCHEMA = `
 CREATE TABLE IF NOT EXISTS cell_field (
 	source_id UUID NOT NULL REFERENCES cell(id) ON DELETE CASCADE,
-	name TEXT NOT NULL,
+	name TEXT COLLATE "C" NOT NULL,
 	target_id UUID NOT NULL REFERENCES cell(id) ON DELETE CASCADE,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 	PRIMARY KEY (source_id, name)
@@ -275,7 +260,6 @@ const CELL_MIGRATIONS: Array<Migration> = [
 	{
 		name: 'full_cell_schema',
 		up: async (db: Db): Promise<void> => {
-			await db.query(CELL_VISIBILITY_TYPE);
 			await db.query(CELL_SCHEMA);
 			for (const sql of CELL_INDEXES) {
 				await db.query(sql);
