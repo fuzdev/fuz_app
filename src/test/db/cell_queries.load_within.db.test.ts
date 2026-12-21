@@ -1,6 +1,6 @@
 /**
  * `query_cell_load_many_within` — the weighed bulk load behind a deep
- * `cell_clone`. The bound is inclusive, each slot weighs, and what the viewer
+ * `cell_clone`. The bound is inclusive, each slot weighs, and what the caller
  * can't see, a tombstone, and an unknown id weigh nothing and answer an empty
  * set, never a refusal.
  *
@@ -16,16 +16,16 @@ import {
 	query_cell_load_many_within
 } from '#lib/db/cell_queries.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
-import type { CellViewer } from '#lib/db/cell_access_sql.ts';
+import type { CellCaller } from '#lib/db/cell_access_sql.ts';
 import type { QueryDeps } from '#lib/db/query_deps.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { describe_db } from '../cell_db_fixture.ts';
 
-const seed_viewer = async (
+const seed_caller = async (
 	deps: QueryDeps,
 	username: string
-): Promise<Extract<CellViewer, { kind: 'actor' }>> => ({
+): Promise<Extract<CellCaller, { kind: 'actor' }>> => ({
 	kind: 'actor',
 	actor_id: (await query_create_account_with_actor(deps, { username, password_hash: 'x' })).actor
 		.id,
@@ -34,10 +34,10 @@ const seed_viewer = async (
 });
 
 describe_db('query_cell_load_many_within', (get_db) => {
-	test('weighs each slot the viewer sees, up to and including the bound', async () => {
+	test('weighs each slot the caller sees, up to and including the bound', async () => {
 		const deps = { db: get_db() };
-		const owner = await seed_viewer(deps, 'within_owner');
-		const stranger = await seed_viewer(deps, 'within_stranger');
+		const owner = await seed_caller(deps, 'within_owner');
+		const stranger = await seed_caller(deps, 'within_stranger');
 		const data = { label: 'é'.repeat(10), list: [1, 2, 3] };
 		const a = (await query_cell_create(deps, { data, created_by: owner.actor_id })).id;
 		const dead = (await query_cell_create(deps, { data, created_by: owner.actor_id })).id;

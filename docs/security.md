@@ -1821,7 +1821,7 @@ caller can do.
   no role grants, so every arm that reads a role — a role-shaped cell grant
   and the global `admin` bypass — admits only a request that resolved an
   actor. The request context's type
-  admits no other state (`RequestContext`, and `CellViewer` in SQL), so no
+  admits no other state (`RequestContext`, and `CellCaller` in SQL), so no
   handler or query can be handed an actor-less caller holding roles.
 - **A request with no acting actor** reaches what an anonymous one does, and
   is refused what an anonymous one is: `cell_list`'s `created_by` and

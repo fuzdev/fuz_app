@@ -21,7 +21,7 @@ import {
 	query_cell_item_move
 } from '#lib/db/cell_item_queries.ts';
 import { query_cell_create, query_cell_delete } from '#lib/db/cell_queries.ts';
-import { CELL_VIEWER_ANONYMOUS, CELL_VIEWER_UNRESTRICTED } from '#lib/db/cell_access_sql.ts';
+import { CELL_CALLER_ANONYMOUS, CELL_CALLER_UNRESTRICTED } from '#lib/db/cell_access_sql.ts';
 
 import { describe_db } from '../cell_db_fixture.ts';
 
@@ -37,7 +37,7 @@ describe_db('CellItemQueries', (get_db) => {
 		});
 		// The aliased JOIN read: an unqualified `SELECT *` here would pull the
 		// joined `cell` columns onto the row too, which this key set rejects.
-		const listed = await query_cell_item_list_for_parent(deps, CELL_VIEWER_UNRESTRICTED, parent.id);
+		const listed = await query_cell_item_list_for_parent(deps, CELL_CALLER_UNRESTRICTED, parent.id);
 		assert.strictEqual(listed.length, 1);
 		assert.deepEqual(Object.keys(listed[0]!).sort(), [...CELL_ITEM_COLUMNS].sort());
 		assert.strictEqual(listed[0]!.child_id, child.id);
@@ -59,7 +59,7 @@ describe_db('CellItemQueries', (get_db) => {
 			}
 		}
 		await deps.db.query(`UPDATE cell_item SET created_at = '2026-01-01T00:00:00Z'`);
-		const listed = await query_cell_item_list_for_child(deps, CELL_VIEWER_UNRESTRICTED, child.id);
+		const listed = await query_cell_item_list_for_child(deps, CELL_CALLER_UNRESTRICTED, child.id);
 		assert.deepEqual(
 			listed.map((i) => [i.parent_id, i.position]),
 			[
@@ -86,18 +86,18 @@ describe_db('CellItemQueries', (get_db) => {
 			child_id: child.id
 		});
 
-		// a private child is no slot to an anonymous viewer, even onto a taken position
-		assert.isNull(await query_cell_item_move(deps, CELL_VIEWER_ANONYMOUS, parent.id, 'a0', 'a2'));
-		assert.isNull(await query_cell_item_move(deps, CELL_VIEWER_ANONYMOUS, parent.id, 'a0', 'a1'));
+		// a private child is no slot to an anonymous caller, even onto a taken position
+		assert.isNull(await query_cell_item_move(deps, CELL_CALLER_ANONYMOUS, parent.id, 'a0', 'a2'));
+		assert.isNull(await query_cell_item_move(deps, CELL_CALLER_ANONYMOUS, parent.id, 'a0', 'a1'));
 
-		const moved = await query_cell_item_move(deps, CELL_VIEWER_UNRESTRICTED, parent.id, 'a0', 'a2');
+		const moved = await query_cell_item_move(deps, CELL_CALLER_UNRESTRICTED, parent.id, 'a0', 'a2');
 		assert.deepEqual(Object.keys(moved!).sort(), [...CELL_ITEM_COLUMNS].sort());
 		assert.strictEqual(moved!.position, 'a2');
 
-		// a tombstoned child is no slot even to the unrestricted viewer
+		// a tombstoned child is no slot even to the unrestricted caller
 		assert.ok(await query_cell_delete(deps, child.id));
 		assert.isNull(
-			await query_cell_item_move(deps, CELL_VIEWER_UNRESTRICTED, parent.id, 'a2', 'a3')
+			await query_cell_item_move(deps, CELL_CALLER_UNRESTRICTED, parent.id, 'a2', 'a3')
 		);
 		const listed = await deps.db.query<{ position: string }>(
 			`SELECT position FROM cell_item WHERE parent_id = $1 ORDER BY position`,

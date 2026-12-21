@@ -148,7 +148,7 @@ import { route_fail, route_raw, type RouteFailOf, type RouteRaw } from '../http/
 import { REST_INTERNAL_ERROR } from '../http/error_schemas.ts';
 import { query_get_fact, query_get_fact_meta } from '../db/fact_queries.ts';
 import { to_uint8 } from '../db/fact_store.ts';
-import { query_cell_for_viewer } from '../db/cell_queries.ts';
+import { query_cell_for_caller } from '../db/cell_queries.ts';
 import { file_fact_url_addresses, parse_file_fact_url } from '../db/file_fact_url.ts';
 import type { XAccelConfig } from './x_accel.ts';
 import { FACT_CACHE_CONTROL, FACT_SECURITY_HEADERS } from './fact_security_headers.ts';
@@ -334,7 +334,7 @@ const build_public_request_context = async (
  * — the per-reference read.
  *
  * Reads the named cell with the caller's level on it
- * (`query_cell_for_viewer`, 404 if missing / soft-deleted), requires view,
+ * (`query_cell_for_caller`, 404 if missing / soft-deleted), requires view,
  * and then `cell.refs` to include the hash
  * (else 404, masked), then serves the bytes. The view check runs first, so a
  * caller that can't view the cell learns nothing about its refs. Authz is
@@ -371,7 +371,7 @@ export const create_serve_cell_fact_route_spec = (
 			// soft-deleted one, whether or not it references the hash — the
 			// edge stays unobservable to a non-viewer.
 			const req_ctx = await build_public_request_context(route);
-			const read = await query_cell_for_viewer({ db: route.db }, req_ctx, cell_id);
+			const read = await query_cell_for_caller({ db: route.db }, req_ctx, cell_id);
 			if (!read || read.access === 'none') {
 				// 404 (not 403) so an unviewable cell→fact edge doesn't leak.
 				return route_raw({ status: 404 });

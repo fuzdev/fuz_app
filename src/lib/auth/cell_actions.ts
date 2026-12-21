@@ -13,7 +13,7 @@
  *   `created_by` from `auth.actor.id`. `path` writes are admin-only —
  *   non-admin callers supplying `path` get `ERROR_CELL_PATH_ADMIN_ONLY`.
  * - `cell_get` is `optional` auth at the spec level. Per-row authorization
- *   on the one read (`query_cell_for_viewer`). Misses + unauthorized reads both 404,
+ *   on the one read (`query_cell_for_caller`). Misses + unauthorized reads both 404,
  *   so private-cell existence doesn't leak through the wire. Bundled
  *   relations are filtered to viewable targets (strict target-visibility).
  * - `cell_update` is authenticated at the spec level with per-row
@@ -117,7 +117,7 @@ import {
 import { type CellJson, type CellPath } from './cell_json_schema.ts';
 import {
 	query_cell_create,
-	query_cell_for_viewer,
+	query_cell_for_caller,
 	query_cell_get,
 	query_cell_id_by_path,
 	query_cell_update,
@@ -142,9 +142,9 @@ import {
 } from '../db/cell_item_queries.ts';
 import {
 	cell_access_edits,
-	cell_viewer_from_auth,
+	cell_caller_from_auth,
 	type CellAccess,
-	type CellViewer
+	type CellCaller
 } from '../db/cell_access_sql.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
 import {
@@ -233,24 +233,24 @@ export const to_cell_json = (row: CellRow, access: CellAccess): CellJson => ({
 
 /**
  * A relation list's far-end cells, `with_cells`: each id's cell once, in the
- * order `ids` first names it, as `viewer` may see it — a live cell it may view,
+ * order `ids` first names it, as `caller` may see it — a live cell it may view,
  * with its level's two nulls (`to_cell_json`). The list already kept only the
- * edges whose far end `viewer` may view; one deleted or hidden since that read
+ * edges whose far end `caller` may view; one deleted or hidden since that read
  * is left out. Twin of the Rust `far_end_cells`.
  *
  * @param deps - query deps
- * @param viewer - the caller, as the list bound it
+ * @param caller - the caller, as the list bound it
  * @param ids - the page's far ends, in item order, repeats allowed
  * @returns the cells, in the order `ids` first names them
  */
 export const query_far_end_cells_json = async (
 	deps: QueryDeps,
-	viewer: CellViewer,
+	caller: CellCaller,
 	ids: ReadonlyArray<Uuid>
 ): Promise<Array<CellJson>> => {
 	const distinct = [...new Set(ids)];
 	if (distinct.length === 0) return [];
-	const rows = await query_cell_list(deps, { ids: distinct, viewer, limit: distinct.length });
+	const rows = await query_cell_list(deps, { ids: distinct, caller, limit: distinct.length });
 	const by_id = new Map(rows.map((r) => [r.id, r]));
 	const cells: Array<CellJson> = [];
 	for (const id of distinct) {
@@ -413,19 +413,19 @@ export const create_cell_actions = (
 		// One read: the cell and the caller's level on it. A miss and a cell
 		// the caller can't view answer the same 404, so a private cell's
 		// existence doesn't leak.
-		const read = id === null ? null : await query_cell_for_viewer(ctx, auth, id);
+		const read = id === null ? null : await query_cell_for_caller(ctx, auth, id);
 		if (!read || read.access === 'none') throw cell_not_found_error();
 		const row = read.cell;
 		// The bundle reads only edges whose far end the caller may view, the
 		// filter applied before the limit, so hidden edges neither take a slot
 		// nor count: `*_truncated` means more edges the caller may view. One
 		// read past the cap detects truncation without a count query.
-		const viewer = cell_viewer_from_auth(auth);
+		const caller = cell_caller_from_auth(auth);
 		const [fields, items] = await Promise.all([
-			query_cell_field_list_for_source(ctx, viewer, row.id, {
+			query_cell_field_list_for_source(ctx, caller, row.id, {
 				limit: CELL_RELATIONS_BUNDLE_LIMIT + 1
 			}),
-			query_cell_item_list_for_parent(ctx, viewer, row.id, {
+			query_cell_item_list_for_parent(ctx, caller, row.id, {
 				limit: CELL_RELATIONS_BUNDLE_LIMIT + 1
 			})
 		]);
@@ -629,7 +629,7 @@ export const create_cell_actions = (
 			}
 		}
 		// Possession-gated ref admission against the source row's refs: a clone
-		// carries what the source already serves to this viewer; a patch adding a
+		// carries what the source already serves to this caller; a patch adding a
 		// ref needs the caller to hold it.
 		await require_new_refs_held(ctx, auth, source.refs, merged_data as unknown as Json);
 		return query_cell_create(ctx, {
@@ -676,15 +676,15 @@ export const create_cell_actions = (
 		// view, so copying the rest would make clone a side door to
 		// owning edges into private cells. The bound is on those alone, one read
 		// past it: counting the raw edges would leak that some are hidden.
-		const viewer = cell_viewer_from_auth(auth);
+		const caller = cell_caller_from_auth(auth);
 		const edges_limit = { limit: CELL_RELATIONS_BUNDLE_LIMIT + 1 };
 		const source_fields = await query_cell_field_list_for_source(
 			ctx,
-			viewer,
+			caller,
 			source.id,
 			edges_limit
 		);
-		const source_items = await query_cell_item_list_for_parent(ctx, viewer, source.id, edges_limit);
+		const source_items = await query_cell_item_list_for_parent(ctx, caller, source.id, edges_limit);
 		if (
 			source_fields.length > CELL_RELATIONS_BUNDLE_LIMIT ||
 			source_items.length > CELL_RELATIONS_BUNDLE_LIMIT
@@ -704,7 +704,7 @@ export const create_cell_actions = (
 		if (deep) {
 			const child_rows = await query_cell_load_many_within(
 				ctx,
-				viewer,
+				caller,
 				source_items.map((i) => i.child_id),
 				CELL_CLONE_DATA_BYTES_MAX - root_bytes
 			);
@@ -790,7 +790,7 @@ export const create_cell_actions = (
 			});
 		}
 		// A caller with no acting actor — unauthenticated, or account-grain (an
-		// account with several actors naming none) — is the anonymous viewer.
+		// account with several actors naming none) — is the anonymous caller.
 		// `created_by` from one is a soft account-id enumeration probe ("does
 		// account X have any public cells?"), and `shared_with: 'me'` resolves to
 		// the acting actor's grants, so both need an actor.
@@ -822,7 +822,7 @@ export const create_cell_actions = (
 		// global admin flag, and the actor's active role grants for the
 		// `cell_grant` role-shaped EXISTS (a NULL `scope_id` is a global
 		// grant); an account-grain caller binds as anonymous.
-		const viewer = cell_viewer_from_auth(auth);
+		const caller = cell_caller_from_auth(auth);
 		// A batch names at most `CELL_LIST_LIMIT_MAX` ids, so it fits one page
 		// of the cap whole.
 		const limit = ids_batch ? CELL_LIST_LIMIT_MAX : (input.limit ?? CELL_LIST_LIMIT_DEFAULT);
@@ -835,7 +835,7 @@ export const create_cell_actions = (
 			path_prefix: input.path_prefix,
 			root_id: input.root_id,
 			parent_id: input.parent_id,
-			viewer,
+			caller,
 			shared_with_caller_only: input.shared_with === 'me',
 			order_by,
 			order_direction,
@@ -845,11 +845,11 @@ export const create_cell_actions = (
 		});
 		const page = to_list_page(rows, limit, (r) => r, order_tag);
 		let cell_grants: Record<string, Array<GrantJson>> | undefined;
-		if (input.shared_with === 'me' && page.items.length > 0 && viewer.kind === 'actor') {
+		if (input.shared_with === 'me' && page.items.length > 0 && caller.kind === 'actor') {
 			const grant_rows = await query_cell_grants_for_caller_in_cells(
 				ctx,
 				page.items.map((r) => r.id),
-				viewer
+				caller
 			);
 			cell_grants = {};
 			for (const g of grant_rows) {

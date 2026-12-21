@@ -29,8 +29,8 @@ import { columns_sql, iso8601_timestamp_expr, qualify_columns } from './sql_colu
 import {
 	can_view_cell_sql,
 	caller_role_grants_cte,
-	cell_viewer_params,
-	type CellViewer
+	cell_caller_params,
+	type CellCaller
 } from './cell_access_sql.ts';
 import {
 	list_page_natural_order_sql,
@@ -96,11 +96,11 @@ export const query_cell_item_insert = async (
 
 /**
  * Move an item row from `position_old` to `position_new` (same parent),
- * reaching only a slot the forward list shows `viewer`.
+ * reaching only a slot the forward list shows `caller`.
  *
  * The child's liveness and the view predicate (`can_view_cell_sql`) sit in
  * the UPDATE's own `WHERE`, so one statement decides under the slot's row
- * lock, reading the child's visibility from the statement's snapshot: a slot whose child is tombstoned or hidden from `viewer` matches no
+ * lock, reading the child's visibility from the statement's snapshot: a slot whose child is tombstoned or hidden from `caller` matches no
  * row and answers `null`, exactly as an empty slot does, whether or not
  * `position_new` is taken. A check after the write would refuse a hidden
  * slot moved onto a taken position as a collision and so tell it from an
@@ -113,17 +113,17 @@ export const query_cell_item_insert = async (
  * truthful. The parent-edit gate is the caller's responsibility.
  *
  * @param deps - query deps
- * @param viewer - who is moving; `CELL_VIEWER_UNRESTRICTED` filters nothing
+ * @param caller - who is moving; `CELL_CALLER_UNRESTRICTED` filters nothing
  * @param parent_id - parent cell id
  * @param position_old - the slot to move
  * @param position_new - the slot to move it to
  * @returns the updated row, or `null` when no slot at `position_old` holds a
- *   live child `viewer` may view (including a race with a deleter)
+ *   live child `caller` may view (including a race with a deleter)
  * @mutates `cell_item` - updates one row's `position`
  */
 export const query_cell_item_move = async (
 	deps: QueryDeps,
-	viewer: CellViewer,
+	caller: CellCaller,
 	parent_id: Uuid,
 	position_old: string,
 	position_new: string
@@ -140,7 +140,7 @@ export const query_cell_item_move = async (
 		       AND ${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })}
 		   )
 		 RETURNING ${columns_sql(CELL_ITEM_COLUMNS, cell_item_expr(''))}`,
-		[parent_id, position_old, position_new, ...cell_viewer_params(viewer)]
+		[parent_id, position_old, position_new, ...cell_caller_params(caller)]
 	);
 	return row ?? null;
 };
@@ -172,12 +172,12 @@ export const query_cell_item_delete = async (
  * whatever the database's collation), so the primary key serves the order and
  * the cursor's comparison.
  *
- * Up to `limit` items whose child is live and one `viewer` may view
+ * Up to `limit` items whose child is live and one `caller` may view
  * (`can_view_cell_sql`, applied before the limit); `position_after` pages on.
  * The parent-view gate is the caller's responsibility.
  *
  * @param deps - query deps
- * @param viewer - who is reading; `CELL_VIEWER_UNRESTRICTED` filters nothing
+ * @param caller - who is reading; `CELL_CALLER_UNRESTRICTED` filters nothing
  * @param parent_id - parent cell id
  * @param options - `limit` caps the row count (omitted = unbounded);
  *   `position_after` resumes after a position (keyset pagination)
@@ -185,7 +185,7 @@ export const query_cell_item_delete = async (
  */
 export const query_cell_item_list_for_parent = async (
 	deps: QueryDeps,
-	viewer: CellViewer,
+	caller: CellCaller,
 	parent_id: Uuid,
 	options?: { limit?: number; position_after?: string }
 ): Promise<Array<CellItemRow>> => {
@@ -201,7 +201,7 @@ export const query_cell_item_list_for_parent = async (
 		   AND ($3::text IS NULL OR i.position > $3)
 		 ORDER BY i.position ASC
 		 LIMIT $2`,
-		[parent_id, limit, position_after, ...cell_viewer_params(viewer)]
+		[parent_id, limit, position_after, ...cell_caller_params(caller)]
 	);
 };
 
@@ -215,14 +215,14 @@ export interface CellItemEdgeRow extends CellItemRow {
  * `created_at`, then its parent's id, then its position bytewise — the order
  * the `item_ca` cursor (`CELL_ITEM_LIST_CHILD_CURSOR_GRAMMAR`) pages.
  *
- * Up to `limit` items whose parent is live and one `viewer` may view —
+ * Up to `limit` items whose parent is live and one `caller` may view —
  * filtered before the limit (`can_view_cell_sql`), so parents the caller
  * can't see never crowd out ones it can. `after` pages on, past the item at
  * that `(created_at, parent_id, position)`. The child-view gate is the
  * caller's responsibility.
  *
  * @param deps - query deps
- * @param viewer - who is reading; `CELL_VIEWER_UNRESTRICTED` filters nothing
+ * @param caller - who is reading; `CELL_CALLER_UNRESTRICTED` filters nothing
  * @param child_id - child cell id
  * @param options - `limit` caps the row count (omitted = unbounded); `after`
  *   resumes after an item: its `created_at` micros and parent id, and its position
@@ -230,7 +230,7 @@ export interface CellItemEdgeRow extends CellItemRow {
  */
 export const query_cell_item_list_for_child = async (
 	deps: QueryDeps,
-	viewer: CellViewer,
+	caller: CellCaller,
 	child_id: Uuid,
 	options?: { limit?: number; after?: { edge: ListPagePosition; position: string } }
 ): Promise<Array<CellItemEdgeRow>> => {
@@ -257,7 +257,7 @@ export const query_cell_item_list_for_child = async (
 		[
 			child_id,
 			options?.limit ?? null,
-			...cell_viewer_params(viewer),
+			...cell_caller_params(caller),
 			...(after ? [after.edge.micros, after.edge.id, after.position] : [])
 		]
 	);

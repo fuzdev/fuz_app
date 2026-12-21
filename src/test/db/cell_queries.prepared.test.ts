@@ -1,6 +1,6 @@
 /**
- * The cell gates' one read runs prepared: `query_cell_for_viewer` and
- * `query_cell_access_for_viewer` hand the `Db` a `PreparedSql`, which the pg
+ * The cell gates' one read runs prepared: `query_cell_for_caller` and
+ * `query_cell_access_for_caller` hand the `Db` a `PreparedSql`, which the pg
  * adapter runs by name (`db/db.ts`). A mock `Db` with a `query_prepared` hook
  * records what each sends; a plain string would reach the client instead.
  *
@@ -10,7 +10,7 @@
 import { assert, test } from 'vitest';
 
 import { Db, no_nested_transaction, type PreparedSql } from '#lib/db/db.ts';
-import { query_cell_access_for_viewer, query_cell_for_viewer } from '#lib/db/cell_queries.ts';
+import { query_cell_access_for_caller, query_cell_for_caller } from '#lib/db/cell_queries.ts';
 import { create_uuid } from '#lib/primitive_schemas.ts';
 
 test('both one-read statements run as distinct prepared statements', async () => {
@@ -31,8 +31,8 @@ test('both one-read statements run as distinct prepared statements', async () =>
 	});
 	const id = create_uuid();
 
-	assert.isNull(await query_cell_for_viewer({ db }, null, id));
-	assert.isNull(await query_cell_access_for_viewer({ db }, null, id));
+	assert.isNull(await query_cell_for_caller({ db }, null, id));
+	assert.isNull(await query_cell_access_for_caller({ db }, null, id));
 
 	assert.deepStrictEqual(plain, [], 'no plain text reached the client');
 	assert.strictEqual(prepared.length, 2);

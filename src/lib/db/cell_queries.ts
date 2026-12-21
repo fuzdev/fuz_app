@@ -40,11 +40,11 @@ import {
 	caller_role_grants_cte,
 	cell_access_sql,
 	cell_shared_with_caller_sql,
-	cell_viewer_from_auth,
-	cell_viewer_params,
+	cell_caller_from_auth,
+	cell_caller_params,
 	type CellAccess,
-	type CellViewer,
-	type CellViewerSqlParams
+	type CellCaller,
+	type CellCallerSqlParams
 } from './cell_access_sql.ts';
 
 import type { CellData } from '../auth/cell_data_schema.ts';
@@ -238,41 +238,41 @@ export const query_cell_get = async (
 };
 
 /** Where the one read binds the caller, after the cell id at `$1`. */
-const FOR_VIEWER_PARAMS: CellViewerSqlParams = { is_admin: '$2', actor_id: '$3' };
+const FOR_CALLER_PARAMS: CellCallerSqlParams = { is_admin: '$2', actor_id: '$3' };
 
 /** The one read's role-grants CTE, which both of its statements open with. */
-const CELL_FOR_VIEWER_CTE = `WITH ${caller_role_grants_cte('$4', '$5')}`;
+const CELL_FOR_CALLER_CTE = `WITH ${caller_role_grants_cte('$4', '$5')}`;
 
 /** The caller's level (`access`), the column both statements select. */
-const CELL_FOR_VIEWER_ACCESS = `${cell_access_sql('c', FOR_VIEWER_PARAMS)} AS access`;
+const CELL_FOR_CALLER_ACCESS = `${cell_access_sql('c', FOR_CALLER_PARAMS)} AS access`;
 
 /**
  * The one read's source and filter, shared by both statements, so the level
  * and the live-row rule can't differ between them.
  */
-const CELL_FOR_VIEWER_TAIL = `
+const CELL_FOR_CALLER_TAIL = `
 		 FROM cell c
 		 WHERE c.id = $1 AND c.deleted_at IS NULL`;
 
-/** `query_cell_for_viewer`'s statement: the row and the caller's level. */
-const CELL_FOR_VIEWER_SQL = prepared_sql(`${CELL_FOR_VIEWER_CTE}
+/** `query_cell_for_caller`'s statement: the row and the caller's level. */
+const CELL_FOR_CALLER_SQL = prepared_sql(`${CELL_FOR_CALLER_CTE}
 		 SELECT ${cell_row_projection('c')},
-		   ${CELL_FOR_VIEWER_ACCESS}${CELL_FOR_VIEWER_TAIL}`);
+		   ${CELL_FOR_CALLER_ACCESS}${CELL_FOR_CALLER_TAIL}`);
 
-/** `query_cell_access_for_viewer`'s statement: the caller's level alone. */
-const CELL_ACCESS_FOR_VIEWER_SQL = prepared_sql(`${CELL_FOR_VIEWER_CTE}
-		 SELECT ${CELL_FOR_VIEWER_ACCESS}${CELL_FOR_VIEWER_TAIL}`);
+/** `query_cell_access_for_caller`'s statement: the caller's level alone. */
+const CELL_ACCESS_FOR_CALLER_SQL = prepared_sql(`${CELL_FOR_CALLER_CTE}
+		 SELECT ${CELL_FOR_CALLER_ACCESS}${CELL_FOR_CALLER_TAIL}`);
 
-/** The row `CELL_FOR_VIEWER_SQL` answers. */
-type CellForViewerRow = CellRow & { access: CellAccess };
+/** The row `CELL_FOR_CALLER_SQL` answers. */
+type CellForCallerRow = CellRow & { access: CellAccess };
 
 /** The one read's bind values for `auth` and the cell `id`, `$1` through `$5`. */
-const cell_for_viewer_params = (
+const cell_for_caller_params = (
 	auth: RequestContext | null,
 	id: Uuid
-): [Uuid, ...ReturnType<typeof cell_viewer_params>] => [
+): [Uuid, ...ReturnType<typeof cell_caller_params>] => [
 	id,
-	...cell_viewer_params(cell_viewer_from_auth(auth))
+	...cell_caller_params(cell_caller_from_auth(auth))
 ];
 
 /**
@@ -283,8 +283,8 @@ const cell_for_viewer_params = (
  * `null` for a missing or soft-deleted id; a cell the caller can't view
  * answers its row at `'none'`, and the caller masks it as the miss, so each
  * costs this one query. The caller is a request context, never a bare
- * viewer (`cell_viewer_from_auth`), so a gate can't read as the unrestricted
- * viewer, which would be the manager of everything. A caller other than the
+ * `CellCaller` (`cell_caller_from_auth` binds it), so a gate can't read as the unrestricted
+ * caller, which would be the manager of everything. A caller other than the
  * requester (a context read afresh) passes its own context.
  *
  * Under a row lock, read the level with this as a second statement after the
@@ -298,13 +298,13 @@ const cell_for_viewer_params = (
  * @param id - cell id
  * @returns the row and the caller's level on it, or `null` when no live cell has the id
  */
-export const query_cell_for_viewer = async (
+export const query_cell_for_caller = async (
 	deps: QueryDeps,
 	auth: RequestContext | null,
 	id: Uuid
 ): Promise<{ cell: CellRow; access: CellAccess } | null> => {
-	const params = cell_for_viewer_params(auth, id);
-	const row = await deps.db.query_one<CellForViewerRow>(CELL_FOR_VIEWER_SQL, params);
+	const params = cell_for_caller_params(auth, id);
+	const row = await deps.db.query_one<CellForCallerRow>(CELL_FOR_CALLER_SQL, params);
 	if (!row) return null;
 	const { access, ...cell } = row;
 	return { cell, access };
@@ -312,13 +312,13 @@ export const query_cell_for_viewer = async (
 
 /**
  * The caller's `CellAccess` on a live cell, without the row:
- * `query_cell_for_viewer`'s statement projecting the level alone, for a
+ * `query_cell_for_caller`'s statement projecting the level alone, for a
  * decision that already holds the row or needs none of it (the level read
  * again after a row lock, the grant revoke's `still_admitted`), so it doesn't
  * fetch `data`, which can reach the cell's size limit.
  *
  * `null` for a missing or soft-deleted id, `'none'` for a cell the caller
- * can't view, as `query_cell_for_viewer` answers. The rule about a row lock
+ * can't view, as `query_cell_for_caller` answers. The rule about a row lock
  * there holds here: run this as its own statement after the lock.
  *
  * @param deps - query deps
@@ -326,13 +326,13 @@ export const query_cell_for_viewer = async (
  * @param id - cell id
  * @returns the caller's level on the cell, or `null` when no live cell has the id
  */
-export const query_cell_access_for_viewer = async (
+export const query_cell_access_for_caller = async (
 	deps: QueryDeps,
 	auth: RequestContext | null,
 	id: Uuid
 ): Promise<CellAccess | null> => {
-	const params = cell_for_viewer_params(auth, id);
-	const row = await deps.db.query_one<{ access: CellAccess }>(CELL_ACCESS_FOR_VIEWER_SQL, params);
+	const params = cell_for_caller_params(auth, id);
+	const row = await deps.db.query_one<{ access: CellAccess }>(CELL_ACCESS_FOR_CALLER_SQL, params);
 	return row ? row.access : null;
 };
 
@@ -445,25 +445,25 @@ export const query_cell_data_bytes = async (deps: QueryDeps, data: Json): Promis
 	).bytes;
 
 /**
- * Bulk-load the active cells among `ids` that `viewer` may view, refusing a
+ * Bulk-load the active cells among `ids` that `caller` may view, refusing a
  * set too large to copy.
  *
  * Each occurrence in `ids` counts, so a cell named twice weighs twice — what a
  * copy of every slot would write. The weight is the `data` in bytes of jsonb
  * text. One statement checks the view, weighs, and loads, so no row is loaded
  * past the bound and none can grow or turn private between the steps.
- * Soft-deleted rows, ids with no row, and cells the viewer can't view are
+ * Soft-deleted rows, ids with no row, and cells the caller can't view are
  * absent and weigh nothing.
  *
  * @param deps - query deps
- * @param viewer - who is reading; `CELL_VIEWER_UNRESTRICTED` filters nothing
+ * @param caller - who is reading; `CELL_CALLER_UNRESTRICTED` filters nothing
  * @param ids - cell ids to load, one per copy
  * @param data_bytes_max - the most the copies' `data` may total
  * @returns active rows in arbitrary order (caller indexes by `id`), or `null` past the bound
  */
 export const query_cell_load_many_within = async (
 	deps: QueryDeps,
-	viewer: CellViewer,
+	caller: CellCaller,
 	ids: ReadonlyArray<Uuid>,
 	data_bytes_max: number
 ): Promise<Array<CellRow> | null> => {
@@ -486,7 +486,7 @@ export const query_cell_load_many_within = async (
 		 FROM weight
 		 LEFT JOIN visible ON weight.within
 		 LEFT JOIN cell ON cell.id = visible.id`,
-		[ids, data_bytes_max, ...cell_viewer_params(viewer)]
+		[ids, data_bytes_max, ...cell_caller_params(caller)]
 	);
 	if (!rows[0]?.within) return null;
 	const cells: Array<CellRow> = [];
@@ -530,7 +530,7 @@ export const query_cell_lock_for_write = async (
  * content write to one cell take turns: a write that read its level before the
  * change commits first, and one that locks after it reads the changed level.
  * Two grant changes share it. Read the caller's level as a second statement
- * after it (`query_cell_access_for_viewer`).
+ * after it (`query_cell_access_for_caller`).
  *
  * @param deps - query deps (in the grant change's transaction)
  * @param id - cell id
@@ -725,7 +725,7 @@ const cell_list_key_sql = (order_by: CellListOrderBy): string =>
  *
  * Takes a flat filter shape (single optional clause per dimension; the
  * `cell_list` API explicitly does NOT support OR'd alternatives within a
- * dimension — keep it simple) plus an optional viewer-aware visibility
+ * dimension — keep it simple) plus an optional caller-aware visibility
  * predicate.
  *
  * The visibility predicate is the view rule (`can_view_cell_sql`):
@@ -737,14 +737,14 @@ const cell_list_key_sql = (order_by: CellListOrderBy): string =>
  *  OR (actor_id IS NOT NULL AND <grant admits caller>))
  * ```
  *
- * where `is_admin` and `actor_id` are the viewer's bind values
- * (`cell_viewer_params`): an `unrestricted` viewer binds `is_admin`, an
+ * where `is_admin` and `actor_id` are the caller's bind values
+ * (`cell_caller_params`): an `unrestricted` caller binds `is_admin`, an
  * `anonymous` one no actor.
  *
  * The grants branch is a SQL `EXISTS`
  * over `cell_grant`, parameterized by the caller's `actor_id` and the
- * parallel `(role[], scope_id[])` arrays `cell_viewer_params` unzips from
- * the viewer's role grants. The
+ * parallel `(role[], scope_id[])` arrays `cell_caller_params` unzips from
+ * the caller's role grants. The
  * caller's role_grants are materialized once via a `caller_role_grants`
  * CTE so the role-grant `unnest` isn't re-scanned per outer row. Empty
  * role_grant arrays are fine: the CTE yields zero rows, the inner EXISTS
@@ -785,8 +785,8 @@ export const query_cell_list = async (
 	// supplied wildcards (`%`, `_`, `\`) match literally — Postgres 11+ has
 	// the function and pglite/PG 16 supports it.
 	//
-	// Two SQL shapes share the same positional layout, the viewer at
-	// `$6`–`$9` (`cell_viewer_params`, whose role-grant arrays are unzipped
+	// Two SQL shapes share the same positional layout, the caller at
+	// `$6`–`$9` (`cell_caller_params`, whose role-grant arrays are unzipped
 	// from pairs, so `unnest` never null-pads one into an any-scope grant),
 	// and the position after, when given, at `$15`–`$16`:
 	//
@@ -807,7 +807,7 @@ export const query_cell_list = async (
 		params.ref ?? null,
 		params.created_by ?? null,
 		params.path_prefix ?? null,
-		...cell_viewer_params(params.viewer),
+		...cell_caller_params(params.caller),
 		params.limit ?? null,
 		// an empty list names no cell (matches nothing), as on the Rust spine
 		params.ids ?? null,
@@ -825,15 +825,15 @@ export const query_cell_list = async (
  */
 const CALLER_ROLE_GRANTS_CTE = `WITH ${caller_role_grants_cte('$8', '$9')}`;
 
-/** Where `query_cell_list` binds the viewer for the level it projects. */
-const LIST_VIEWER_PARAMS: CellViewerSqlParams = { is_admin: '$6', actor_id: '$7' };
+/** Where `query_cell_list` binds the caller for the level it projects. */
+const LIST_CALLER_PARAMS: CellCallerSqlParams = { is_admin: '$6', actor_id: '$7' };
 
 /**
  * A `cell_list` shape's projection: the row, the caller's level on it
  * (`access`), and its position under the order's key (`page_micros`).
  */
 const list_projection = (order_by: CellListOrderBy): string =>
-	`${cell_row_projection('c')}, ${cell_access_sql('c', LIST_VIEWER_PARAMS)} AS access, ${list_page_key_micros_sql(cell_list_key_sql(order_by))} AS page_micros`;
+	`${cell_row_projection('c')}, ${cell_access_sql('c', LIST_CALLER_PARAMS)} AS access, ${list_page_key_micros_sql(cell_list_key_sql(order_by))} AS page_micros`;
 
 /** A `cell_list` shape's tail: the position after, when given, then the order and the limit. */
 const list_tail = (
@@ -870,7 +870,7 @@ const build_general_sql = (
 	   AND ($11::uuid[] IS NULL OR c.id = ANY($11))
 	   AND ($13::uuid IS NULL OR c.root_id = $13)
 	   AND ($14::uuid IS NULL OR c.parent_id = $14)
-	   AND ${can_view_cell_sql('c', LIST_VIEWER_PARAMS)}${list_tail(order_by, order_direction, has_after)}`;
+	   AND ${can_view_cell_sql('c', LIST_CALLER_PARAMS)}${list_tail(order_by, order_direction, has_after)}`;
 
 /**
  * Shared-with-me `cell_list` SQL: the general shape's filters, with the
@@ -949,15 +949,15 @@ export interface CellListParams {
 	/**
 	 * The caller the visibility predicate binds — one value for the owner,
 	 * admin and grant arms, so visibility and grant admission can't
-	 * be read for two different callers. `cell_viewer_from_auth` builds it
-	 * from a request context; `CELL_VIEWER_ANONYMOUS` admits public rows
-	 * alone, `CELL_VIEWER_UNRESTRICTED` every row.
+	 * be read for two different callers. `cell_caller_from_auth` builds it
+	 * from a request context; `CELL_CALLER_ANONYMOUS` admits public rows
+	 * alone, `CELL_CALLER_UNRESTRICTED` every row.
 	 */
-	viewer: CellViewer;
+	caller: CellCaller;
 	/**
 	 * When `true`, narrow to cells admitting the caller via a
 	 * `cell_grant` row AND that the caller does not own. Authenticated
-	 * only (the viewer must be an `actor`). Combine with `kind` /
+	 * only (the caller must be an `actor`). Combine with `kind` /
 	 * `path_prefix` etc. to scope further.
 	 */
 	shared_with_caller_only?: boolean;

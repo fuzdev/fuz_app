@@ -8,7 +8,7 @@ break: `cell_get`'s bundle limit counts the edges the caller may view
 
 break: `query_cell_visible_ids` is deleted
 
-- its one caller, `cell_get`'s bundle, now filters in SQL before its limit; a caller that needs the viewable subset of some ids reads them through `query_cell_list` with `ids` and its `viewer`, or binds a `CellViewer` to a relation read
+- its one caller, `cell_get`'s bundle, now filters in SQL before its limit; a caller that needs the viewable subset of some ids reads them through `query_cell_list` with `ids` and its `caller`, or binds a `CellCaller` to a relation read
 
 break: the `fuz_cell` schema, edited in place
 

@@ -522,7 +522,7 @@ The TS binary + the reusable test-server core/adapters it's built on live in
 ## Cell fault list (`auth/cell_faults*.ts`)
 
 `auth/cell_faults.ts` is a list of planted mistakes in the shipped forms of the
-cell rules: the SQL forms and the viewer binding (`sql`), the handler code
+cell rules: the SQL forms and the caller binding (`sql`), the handler code
 that turns a decision into a response field or picks the rule a verb asks
 (`wire`), and `shared` faults that plant one rule's mistake in every SQL text stating it at
 once. It is what says a
@@ -555,10 +555,13 @@ fault it killed. Its TSDoc has the shape and the rules.
 - **The outcome**, `auth/cell_faults.expected.json`: each fault's killer
   tests per pass (`<file> > <full name>`) and each baseline's tests by file, recorded by
   `npm run test:faults -- --cross --write` (a filtered run records its
-  faults alone). Every run diffs its faults against it, and a baseline
-  running fewer tests of a file than recorded refuses the run, unless
-  `--retiring=<file,...>` names every such file and each is gone from the
-  tree; a kill moving between tests of one file shows as a departure. The run exits `1` on a
+  faults alone, and every write drops the faults no longer listed). Every run
+  diffs its faults against it, and a baseline running fewer tests of a file
+  than recorded refuses the run, unless every such file is named:
+  `--retiring=<file,...>` for a file gone from the tree, `--shrinking=<file,...>`
+  for one still in it that runs fewer tests, which prints the recorded killer
+  tests the baseline no longer ran; a kill moving between tests of one file
+  shows as a departure. The run exits `1` on a
   non-equivalent survivor, an error, a named killer mismatch, an equivalent
   fault killed, or a departure from the outcome. It is what retiring a test
   reads. The find-once check also holds each suite filter to a test file,
@@ -585,9 +588,9 @@ a role paired with another grant's scope) departs from the model there.
   and two scopes), the labels, the comparisons and the failure
   report (the smallest few cases, with form and direction).
 - `db/cell_access_sql.pairs.db.test.ts` — the SQL forms: `cell_access_sql`,
-  `query_cell_for_viewer` (its level) and `query_cell_access_for_viewer` (the
-  level alone), each on a request context built back from each case's viewer (`cell_viewer_context.ts`, which asserts it
-  binds the same viewer), each `query_cell_list` shape,
+  `query_cell_for_caller` (its level) and `query_cell_access_for_caller` (the
+  level alone), each on a request context built back from each case's caller (`cell_caller_context.ts`, which asserts it
+  binds the same caller), each `query_cell_list` shape,
   `query_cell_load_many_within`, a relation list standing for the rest (each
   embeds the same `can_view_cell_sql`) and grants-for-caller. Each cell shape runs on fresh forks of one pglet-wasm base
   (the driver pinned, not `describe_db`'s four), seeded in bulk; the
@@ -632,7 +635,7 @@ by plain tests whose expectations are written out from `docs/security.md`
   grants-for-caller, `cell_access_sql`). Each reader takes its own columns:
   `names_caller` only the grants-for-caller check reads, `edit` only
   `cell_access_sql`.
-- `db/cell_queries.for_viewer.db.test.ts` (the one read: a missing, deleted
+- `db/cell_queries.for_caller.db.test.ts` (the one read: a missing, deleted
   and hidden id; an unauthenticated and an account-grain caller read as
   anonymous; the level by visibility and caller; an `editor` grant on
   a system cell gives view, never edit; a scoped `admin` row is no admin),

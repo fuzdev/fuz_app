@@ -14,8 +14,8 @@
  *
  * - `sql` — the SQL forms and what binds them: `db/cell_access_sql.ts` (the
  *   view predicate, the level, the `shared_with: 'me'` rule, and
- *   `cell_viewer_from_auth`, the binding), the list and one-read SQL in
- *   `db/cell_queries.ts` (`query_cell_for_viewer`), and
+ *   `cell_caller_from_auth`, the binding), the list and one-read SQL in
+ *   `db/cell_queries.ts` (`query_cell_for_caller`), and
  *   `query_cell_grants_for_caller_in_cells`.
  * - `wire` — the handler code that turns a decision into a response field or
  *   picks the rule a verb asks: `cell_access_edits` in
@@ -46,7 +46,7 @@
  *
  * The SQL actor-guard faults (`sql_grant_arm_actor_guard_dropped`,
  * `sql_shared_with_actor_guard_dropped`) are equivalent by construction:
- * role grants need an acting actor, so `CellViewer` (and `RequestContext`)
+ * role grants need an acting actor, so `CellCaller` (and `RequestContext`)
  * admit no actor-less caller holding roles, and with no actor bound the
  * guarded arms have no role grant to match (each fault's reason names what
  * else its arm reads).
@@ -98,7 +98,7 @@ const VS = 'db/cell_access_sql.ts';
  * the caller's role grants, and only an acting actor holds any.
  */
 const EQUIVALENT_ACTOR_GUARD =
-	'role grants need an acting actor: a `CellViewer` binds role grants only in its `actor` arm, so a viewer binding no actor holds none for the guarded arm to match';
+	'role grants need an acting actor: a `CellCaller` binds role grants only in its `actor` arm, so a caller binding no actor holds none for the guarded arm to match';
 
 /** Why `sql_shared_with_actor_guard_dropped` changes no answer: its grant arms carry the inner guard. */
 const EQUIVALENT_SHARED_WITH_ACTOR_GUARD =
@@ -156,7 +156,7 @@ const single = ({ file, find, replace, ...rest }: SingleFaultSpec): CellFault =>
 /** The pair check of the SQL forms, a named killer. */
 const PAIRS_SQL = 'db/cell_access_sql.pairs.db.test.ts';
 /** The stated cases of the one read, a named killer. */
-const FOR_VIEWER = 'db/cell_queries.for_viewer.db.test.ts';
+const FOR_CALLER = 'db/cell_queries.for_caller.db.test.ts';
 /** The cell-rules parity suite's in-process legs, a named killer. */
 const RULES_PARITY = 'auth/cell_rules_parity.db.test.ts';
 /** The cell-relations parity suite's in-process leg, a named killer. */
@@ -421,7 +421,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: VS,
 		find: "WHEN ${is_admin}::bool THEN 'manage'",
 		replace: "WHEN ${is_admin}::bool AND ${c_alias}.created_by IS NOT NULL THEN 'manage'",
-		killed_by: [FOR_VIEWER]
+		killed_by: [FOR_CALLER]
 	}),
 	single({
 		name: 'sql_access_owner_actor_guard_dropped',
@@ -441,19 +441,19 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		replace:
 			"WHEN ${actor_id}::uuid IS NOT NULL AND ${c_alias}.created_by IS NOT NULL THEN 'manage'"
 	}),
-	// --- sql: the one read, `query_cell_for_viewer`
+	// --- sql: the one read, `query_cell_for_caller`
 	single({
-		name: 'sql_for_viewer_tombstone_dropped',
+		name: 'sql_for_caller_tombstone_dropped',
 		form: 'sql',
 		direction: 'too_much',
 		file: CQ,
 		find: '\t\t WHERE c.id = $1 AND c.deleted_at IS NULL`;',
 		replace: '\t\t WHERE c.id = $1`;',
-		killed_by: [FOR_VIEWER]
+		killed_by: [FOR_CALLER]
 	}),
-	// --- sql: the viewer binding
+	// --- sql: the caller binding
 	single({
-		name: 'sql_viewer_scoped_admin',
+		name: 'sql_caller_scoped_admin',
 		form: 'sql',
 		direction: 'too_much',
 		file: VS,
@@ -461,7 +461,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		replace: `is_admin: auth.role_grants.some((p) => p.role === ROLE_ADMIN),`
 	}),
 	single({
-		name: 'sql_viewer_admin_dropped',
+		name: 'sql_caller_admin_dropped',
 		form: 'sql',
 		direction: 'too_little',
 		file: VS,
@@ -469,15 +469,15 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		replace: `is_admin: false,`
 	}),
 	single({
-		name: 'sql_viewer_actor_dropped',
+		name: 'sql_caller_actor_dropped',
 		form: 'sql',
 		direction: 'too_little',
 		file: VS,
-		find: `viewer.actor_id,`,
+		find: `caller.actor_id,`,
 		replace: `null,`
 	}),
 	single({
-		name: 'sql_viewer_role_grants_dropped',
+		name: 'sql_caller_role_grants_dropped',
 		form: 'sql',
 		direction: 'too_little',
 		file: VS,
@@ -485,15 +485,15 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		replace: `role_grants: []\n`
 	}),
 	single({
-		name: 'sql_viewer_scopes_reversed',
+		name: 'sql_caller_scopes_reversed',
 		form: 'sql',
 		direction: 'either',
 		file: VS,
-		find: `viewer.role_grants.map((g) => g.scope_id)\n`,
-		replace: `viewer.role_grants.map((g) => g.scope_id).reverse()\n`
+		find: `caller.role_grants.map((g) => g.scope_id)\n`,
+		replace: `caller.role_grants.map((g) => g.scope_id).reverse()\n`
 	}),
 	single({
-		name: 'sql_viewer_anonymous_admin',
+		name: 'sql_caller_anonymous_admin',
 		form: 'sql',
 		direction: 'too_much',
 		file: VS,
@@ -501,7 +501,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		replace: `\t\tcase 'anonymous':\n\t\t\treturn [true, null, [], []];`
 	}),
 	single({
-		name: 'sql_viewer_unrestricted_filters',
+		name: 'sql_caller_unrestricted_filters',
 		form: 'sql',
 		direction: 'too_little',
 		file: VS,
@@ -831,7 +831,8 @@ export interface CellFaultOutcome {
 	/**
 	 * The tests each baseline ran, by file relative to `src/test/`: a run whose
 	 * baseline runs fewer of a file fails, a floor against a selection that
-	 * shrank unnoticed, unless the file is named retired (`--retiring`).
+	 * shrank unnoticed, unless the file is named, retired (`--retiring`) or
+	 * shrinking (`--shrinking`; `cell_faults_floor.ts`).
 	 */
 	readonly baselines: {
 		readonly in_process: Readonly<Record<string, number>>;

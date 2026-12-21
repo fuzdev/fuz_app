@@ -8,7 +8,7 @@
  * cases to `docs/security.md`.
  *
  * The relation lists and `query_cell_list` filter in SQL, before their limit;
- * the verb gates decide on the one read (`query_cell_for_viewer`). This seeds a matrix — visibility × grant (none, actor-shaped and
+ * the verb gates decide on the one read (`query_cell_for_caller`). This seeds a matrix — visibility × grant (none, actor-shaped and
  * role-shaped, each at `viewer` and at `editor`) × owner (an actor, system)
  * — links each cell into all four
  * relation lists, and checks, for every caller kind, that each list and
@@ -29,7 +29,7 @@ import { assert, test } from 'vitest';
 import {
 	query_cell_create,
 	query_cell_delete,
-	query_cell_for_viewer,
+	query_cell_for_caller,
 	query_cell_list,
 	query_cell_load_many_within
 } from '#lib/db/cell_queries.ts';
@@ -48,7 +48,7 @@ import {
 	query_cell_item_list_for_child,
 	query_cell_item_list_for_parent
 } from '#lib/db/cell_item_queries.ts';
-import { CELL_VIEWER_ANONYMOUS, cell_viewer_from_auth } from '#lib/db/cell_access_sql.ts';
+import { CELL_CALLER_ANONYMOUS, cell_caller_from_auth } from '#lib/db/cell_access_sql.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
 import type { RequestContext } from '#lib/auth/request_context.ts';
@@ -69,7 +69,7 @@ const viewable_ids = async (
 ): Promise<Array<Uuid>> => {
 	const viewable: Array<Uuid> = [];
 	for (const id of ids) {
-		const read = await query_cell_for_viewer(deps, auth, id);
+		const read = await query_cell_for_caller(deps, auth, id);
 		if (read && read.access !== 'none') viewable.push(id);
 	}
 	return viewable;
@@ -196,26 +196,26 @@ describe_db('the listing forms', (get_db) => {
 				assert.ok(expected.length < live_count, `${label}: the matrix refuses something`);
 			}
 
-			const viewer = cell_viewer_from_auth(auth);
-			const forward_fields = await query_cell_field_list_for_source(deps, viewer, source);
+			const caller = cell_caller_from_auth(auth);
+			const forward_fields = await query_cell_field_list_for_source(deps, caller, source);
 			assert.deepEqual(
 				sorted(forward_fields.map((f) => f.target_id)),
 				expected,
 				`${label}: forward fields`
 			);
-			const reverse_fields = await query_cell_field_list_for_target(deps, viewer, target);
+			const reverse_fields = await query_cell_field_list_for_target(deps, caller, target);
 			assert.deepEqual(
 				sorted(reverse_fields.map((f) => f.source_id)),
 				expected,
 				`${label}: reverse fields`
 			);
-			const forward_items = await query_cell_item_list_for_parent(deps, viewer, parent);
+			const forward_items = await query_cell_item_list_for_parent(deps, caller, parent);
 			assert.deepEqual(
 				sorted(forward_items.map((i) => i.child_id)),
 				expected,
 				`${label}: forward items`
 			);
-			const reverse_items = await query_cell_item_list_for_child(deps, viewer, child);
+			const reverse_items = await query_cell_item_list_for_child(deps, caller, child);
 			assert.deepEqual(
 				sorted(reverse_items.map((i) => i.parent_id)),
 				expected,
@@ -225,7 +225,7 @@ describe_db('the listing forms', (get_db) => {
 			// `query_cell_list` embeds the same predicate.
 			const listed = await query_cell_list(deps, {
 				ids: matrix,
-				viewer,
+				caller,
 				limit: 1000
 			});
 			assert.deepEqual(sorted(listed.map((c) => c.id)), expected, `${label}: query_cell_list`);
@@ -249,14 +249,14 @@ describe_db('the listing forms', (get_db) => {
 		await query_cell_field_set(deps, { source_id: visible, name: 'link', target_id: target });
 		await query_cell_item_insert(deps, { parent_id: visible, position: 'a0', child_id: child });
 
-		const fields = await query_cell_field_list_for_target(deps, CELL_VIEWER_ANONYMOUS, target, {
+		const fields = await query_cell_field_list_for_target(deps, CELL_CALLER_ANONYMOUS, target, {
 			limit: 1
 		});
 		assert.deepEqual(
 			fields.map((f) => f.source_id),
 			[visible]
 		);
-		const items = await query_cell_item_list_for_child(deps, CELL_VIEWER_ANONYMOUS, child, {
+		const items = await query_cell_item_list_for_child(deps, CELL_CALLER_ANONYMOUS, child, {
 			limit: 1
 		});
 		assert.deepEqual(
@@ -271,12 +271,12 @@ describe_db('the listing forms', (get_db) => {
 		const deps = { db: get_db() };
 		const owner = await seed_actor(deps, 'view_sql_scoped_owner');
 		const grantee = await seed_actor(deps, 'view_sql_scoped_grantee');
-		const caller = await seed_actor(deps, 'view_sql_scoped_caller');
+		const caller_actor = await seed_actor(deps, 'view_sql_scoped_caller');
 		const scope_a = '00000000-0000-4000-8000-00000000000a' as Uuid;
 		const scope_b = '00000000-0000-4000-8000-00000000000b' as Uuid;
 		const scoped = (
 			grants: Array<[string, Uuid | null]>,
-			actor_id: Uuid = caller
+			actor_id: Uuid = caller_actor
 		): RequestContext => {
 			const base = create_test_context(
 				grants.map(([role, scope_id]) => ({ role, scope_id, actor_id, expires_at: null }))
@@ -343,23 +343,23 @@ describe_db('the listing forms', (get_db) => {
 			// a scoped admin grant is no admin: every matrix cell is private
 			assert.strictEqual(expected.length === 0, label === 'scoped admin', `${label}: admits`);
 			assert.ok(expected.length < matrix.length, `${label}: refuses something`);
-			const viewer = cell_viewer_from_auth(auth);
+			const caller = cell_caller_from_auth(auth);
 			const lists: Array<[string, Array<Uuid>]> = [
 				[
 					'forward fields',
-					(await query_cell_field_list_for_source(deps, viewer, source)).map((f) => f.target_id)
+					(await query_cell_field_list_for_source(deps, caller, source)).map((f) => f.target_id)
 				],
 				[
 					'reverse fields',
-					(await query_cell_field_list_for_target(deps, viewer, target)).map((f) => f.source_id)
+					(await query_cell_field_list_for_target(deps, caller, target)).map((f) => f.source_id)
 				],
 				[
 					'forward items',
-					(await query_cell_item_list_for_parent(deps, viewer, parent)).map((i) => i.child_id)
+					(await query_cell_item_list_for_parent(deps, caller, parent)).map((i) => i.child_id)
 				],
 				[
 					'reverse items',
-					(await query_cell_item_list_for_child(deps, viewer, child)).map((i) => i.parent_id)
+					(await query_cell_item_list_for_child(deps, caller, child)).map((i) => i.parent_id)
 				]
 			];
 			for (const [list, ids] of lists) {
@@ -432,19 +432,19 @@ describe_db('the listing forms', (get_db) => {
 			['admin', ctx(admin, ['admin'])]
 		];
 		for (const [label, auth] of callers) {
-			const viewer = cell_viewer_from_auth(auth);
-			const within = await query_cell_load_many_within(deps, viewer, all, 1_000_000);
+			const caller = cell_caller_from_auth(auth);
+			const within = await query_cell_load_many_within(deps, caller, all, 1_000_000);
 			assert.ok(within, `${label}: the load refused a set within its bound`);
 			const forms: Array<[string, Array<Uuid>]> = [
 				[
 					'query_cell_list',
-					(await query_cell_list(deps, { viewer, limit: 1000 })).map((c) => c.id)
+					(await query_cell_list(deps, { caller, limit: 1000 })).map((c) => c.id)
 				],
 				[
 					'query_cell_list shared_with',
 					(
 						await query_cell_list(deps, {
-							viewer,
+							caller,
 							limit: 1000,
 							shared_with_caller_only: true
 						})
@@ -453,19 +453,19 @@ describe_db('the listing forms', (get_db) => {
 				['query_cell_load_many_within', within.map((c) => c.id)],
 				[
 					'forward fields',
-					(await query_cell_field_list_for_source(deps, viewer, source)).map((f) => f.target_id)
+					(await query_cell_field_list_for_source(deps, caller, source)).map((f) => f.target_id)
 				],
 				[
 					'reverse fields',
-					(await query_cell_field_list_for_target(deps, viewer, target)).map((f) => f.source_id)
+					(await query_cell_field_list_for_target(deps, caller, target)).map((f) => f.source_id)
 				],
 				[
 					'forward items',
-					(await query_cell_item_list_for_parent(deps, viewer, parent)).map((i) => i.child_id)
+					(await query_cell_item_list_for_parent(deps, caller, parent)).map((i) => i.child_id)
 				],
 				[
 					'reverse items',
-					(await query_cell_item_list_for_child(deps, viewer, child)).map((i) => i.parent_id)
+					(await query_cell_item_list_for_child(deps, caller, child)).map((i) => i.parent_id)
 				]
 			];
 			for (const [form, ids] of forms) {

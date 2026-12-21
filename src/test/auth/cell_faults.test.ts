@@ -2,7 +2,8 @@
  * Holds the cell fault list (`cell_faults.ts`) to today's source, so an edit
  * to a shipped form can't leave a fault planting nothing: every `find`
  * occurs exactly once in its file, as the fault's earlier edits left it.
- * Each check reports every problem it finds at once.
+ * Each check reports every problem it finds at once. Also the run's floor on
+ * its baselines (`cell_faults_floor.ts`), which the run itself never tests.
  * Running the faults is `cell_faults_run.ts`, on demand.
  *
  * @module
@@ -20,6 +21,11 @@ import {
 	CELL_FAULTS_SINGLE,
 	type CellFaultOutcome
 } from './cell_faults.ts';
+import {
+	check_baseline_floor,
+	shrunk_files,
+	type BaselineFloorOptions
+} from './cell_faults_floor.ts';
 
 const LIB_DIR = new URL('../../lib/', import.meta.url);
 const TEST_DIR = new URL('../', import.meta.url);
@@ -230,6 +236,85 @@ describe('the cell fault list', () => {
 			'the outcome file is out of step with the list',
 			'Run the faults named with --cross --write (an unfiltered run drops the unlisted ones): ' +
 				'npm run test:faults -- <names> --cross --write'
+		);
+	});
+});
+
+describe("the run's baseline floor", () => {
+	const recorded: CellFaultOutcome = {
+		baselines: { in_process: { 'a.test.ts': 3, 'gone.test.ts': 2 }, cross: { 'x.test.ts': 2 } },
+		faults: {
+			f1: {
+				in_process: ['a.test.ts > kept', 'a.test.ts > renamed'],
+				cross: ['x.test.ts > dropped']
+			},
+			f2: { in_process: ['gone.test.ts > t'], cross: [] }
+		}
+	};
+	const options = (over: Partial<BaselineFloorOptions> = {}): BaselineFloorOptions => ({
+		retiring: [],
+		shrinking: [],
+		in_tree: (file) => file !== 'gone.test.ts',
+		recorded,
+		ran: {
+			in_process: new Set(['a.test.ts > kept', 'a.test.ts > other']),
+			cross: new Set(['x.test.ts > kept'])
+		},
+		...over
+	});
+	const shrank = [
+		...shrunk_files('in_process', 'in-process', recorded.baselines.in_process, { 'a.test.ts': 2 }),
+		...shrunk_files('cross', 'cross', recorded.baselines.cross, { 'x.test.ts': 1 })
+	];
+
+	test('a file running fewer tests than recorded refuses the run unless named', () => {
+		assert.deepEqual(
+			shrank.map((s) => s.file),
+			['a.test.ts', 'gone.test.ts', 'x.test.ts']
+		);
+		const floor = check_baseline_floor(shrank, options());
+		assert.strictEqual(floor.refused.length, 3);
+		assert.deepEqual(floor.printed, []);
+	});
+
+	test('--shrinking accepts a file still in the tree and names its recorded killers gone', () => {
+		const floor = check_baseline_floor(
+			shrank,
+			options({
+				retiring: ['gone.test.ts'],
+				shrinking: ['a.test.ts', 'x.test.ts']
+			})
+		);
+		assert.deepEqual(floor.refused, []);
+		assert.ok(floor.printed.some((l) => l.endsWith('(--shrinking)') && l.includes('a.test.ts')));
+		assert.ok(floor.printed.some((l) => l.endsWith('(--retiring)') && l.includes('gone.test.ts')));
+		const gone = floor.printed.filter((l) => l.includes('no longer ran'));
+		assert.deepEqual(
+			gone.map((l) => l.split(': ').at(-1)),
+			['a.test.ts > renamed', 'x.test.ts > dropped']
+		);
+	});
+
+	test('--shrinking refuses a file gone from the tree, one that did not shrink, and one --retiring names', () => {
+		const floor = check_baseline_floor(
+			shrank,
+			options({
+				retiring: ['gone.test.ts', 'a.test.ts'],
+				shrinking: ['gone.test.ts', 'a.test.ts', 'x.test.ts', 'b.test.ts']
+			})
+		);
+		const refused = floor.refused.join('\n');
+		assert.include(refused, '--retiring and --shrinking both name gone.test.ts');
+		assert.include(refused, '--retiring names a.test.ts, which is still in the tree');
+		assert.include(refused, '--shrinking names gone.test.ts, which is gone from the tree');
+		assert.include(refused, '--shrinking names b.test.ts, which no baseline ran fewer tests of');
+	});
+
+	test('--retiring still refuses a file in the tree', () => {
+		const floor = check_baseline_floor(shrank, options({ retiring: ['a.test.ts'] }));
+		assert.include(
+			floor.refused.join('\n'),
+			'--retiring names a.test.ts, which is still in the tree'
 		);
 	});
 });

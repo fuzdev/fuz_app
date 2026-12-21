@@ -1,5 +1,5 @@
 /**
- * `query_cell_for_viewer`, the one read every cell gate decides on, held to
+ * `query_cell_for_caller`, the one read every cell gate decides on, held to
  * `docs/security.md` § Authorization ("Who reaches a cell") by expectations
  * written out from it: the level by visibility and caller, a system cell, and
  * a scoped `admin` row.
@@ -8,7 +8,7 @@
  * the model; these are the cases the model could share a mistake on, and the
  * read's own shape: a missing and a deleted id answer `null`, a hidden one its
  * row at `'none'`, and the read answers the cell and the level alone; the
- * level-only read (`query_cell_access_for_viewer`) answers those cases alike.
+ * level-only read (`query_cell_access_for_caller`) answers those cases alike.
  *
  * @module
  */
@@ -16,10 +16,10 @@
 import { assert, test } from 'vitest';
 
 import {
-	query_cell_access_for_viewer,
+	query_cell_access_for_caller,
 	query_cell_create,
 	query_cell_delete,
-	query_cell_for_viewer
+	query_cell_for_caller
 } from '#lib/db/cell_queries.ts';
 import { query_cell_grant_create } from '#lib/db/cell_grant_queries.ts';
 import type { CellAccess } from '#lib/db/cell_access_sql.ts';
@@ -77,21 +77,21 @@ const grant = async (
 
 /**
  * The caller's level on `id`, asserting the read finds the row and the
- * level-only read (`query_cell_access_for_viewer`) answers the same level.
+ * level-only read (`query_cell_access_for_caller`) answers the same level.
  */
 const access_of = async (
 	deps: QueryDeps,
 	auth: RequestContext | null,
 	id: Uuid
 ): Promise<CellAccess> => {
-	const read = await query_cell_for_viewer(deps, auth, id);
+	const read = await query_cell_for_caller(deps, auth, id);
 	assert.ok(read, 'a live cell is read');
-	const level_only = await query_cell_access_for_viewer(deps, auth, id);
+	const level_only = await query_cell_access_for_caller(deps, auth, id);
 	assert.strictEqual(level_only, read.access, "the level-only read's level");
 	return read.access;
 };
 
-describe_db('query_cell_for_viewer', (get_db) => {
+describe_db('query_cell_for_caller', (get_db) => {
 	test('a missing and a deleted id read null; a hidden one its row at none', async () => {
 		const deps = { db: get_db() };
 		const owner = await seed_actor(deps, 'fv_owner');
@@ -101,24 +101,24 @@ describe_db('query_cell_for_viewer', (get_db) => {
 		assert.ok(await query_cell_delete(deps, deleted, { deleted_by: owner }));
 		const viewer = ctx(stranger);
 		const missing = '0f000000-0000-4000-8000-00000000000f' as Uuid;
-		assert.isNull(await query_cell_for_viewer(deps, viewer, missing), 'missing');
-		assert.isNull(await query_cell_for_viewer(deps, viewer, deleted), 'deleted');
+		assert.isNull(await query_cell_for_caller(deps, viewer, missing), 'missing');
+		assert.isNull(await query_cell_for_caller(deps, viewer, deleted), 'deleted');
 		const owner_view = ctx(owner);
-		assert.isNull(await query_cell_for_viewer(deps, owner_view, deleted), "owner's deleted");
-		const read = await query_cell_for_viewer(deps, viewer, hidden);
+		assert.isNull(await query_cell_for_caller(deps, owner_view, deleted), "owner's deleted");
+		const read = await query_cell_for_caller(deps, viewer, hidden);
 		assert.ok(read);
 		assert.deepEqual(Object.keys(read).sort(), ['access', 'cell'], 'the cell and the level alone');
 		assert.strictEqual(read.cell.id, hidden);
 		assert.strictEqual(read.access, 'none');
 		// the level-only read answers the same: null for a miss, the level otherwise
-		assert.isNull(await query_cell_access_for_viewer(deps, viewer, missing), 'missing, level');
-		assert.isNull(await query_cell_access_for_viewer(deps, viewer, deleted), 'deleted, level');
+		assert.isNull(await query_cell_access_for_caller(deps, viewer, missing), 'missing, level');
+		assert.isNull(await query_cell_access_for_caller(deps, viewer, deleted), 'deleted, level');
 		assert.isNull(
-			await query_cell_access_for_viewer(deps, owner_view, deleted),
+			await query_cell_access_for_caller(deps, owner_view, deleted),
 			"owner's deleted, level"
 		);
-		assert.strictEqual(await query_cell_access_for_viewer(deps, viewer, hidden), 'none');
-		assert.strictEqual(await query_cell_access_for_viewer(deps, owner_view, hidden), 'manage');
+		assert.strictEqual(await query_cell_access_for_caller(deps, viewer, hidden), 'none');
+		assert.strictEqual(await query_cell_access_for_caller(deps, owner_view, hidden), 'manage');
 	});
 
 	test('the level by visibility and caller', async () => {
@@ -215,12 +215,12 @@ describe_db('query_cell_for_viewer', (get_db) => {
 			['account-grain', account_grain]
 		] as const) {
 			assert.strictEqual(
-				(await query_cell_for_viewer(deps, auth, public_id))!.access,
+				(await query_cell_for_caller(deps, auth, public_id))!.access,
 				'view',
 				label
 			);
 			assert.strictEqual(
-				(await query_cell_for_viewer(deps, auth, private_id))!.access,
+				(await query_cell_for_caller(deps, auth, private_id))!.access,
 				'none',
 				label
 			);

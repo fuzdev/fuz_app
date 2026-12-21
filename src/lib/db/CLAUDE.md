@@ -165,24 +165,24 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `cell_delete`'s after its scope lock),
   `query_cell_lock_for_grant` (the grant verbs' share lock, which takes turns
   with it), `query_cell_bump_revision`,
-  `_list_by_kind`, `query_cell_for_viewer` (the one read every per-cell gate
+  `_list_by_kind`, `query_cell_for_caller` (the one read every per-cell gate
   but the edit gate and a link's far end takes, on the caller's request
   context: the row with the caller's `CellAccess` from one statement; null
   for a missing or deleted cell,
   `access: 'none'` for a hidden one; under a row lock it runs as its own
   statement after the lock, since a READ COMMITTED subquery keeps the
   snapshot of the statement that waited),
-  `query_cell_access_for_viewer` (that statement projecting the level alone:
+  `query_cell_access_for_caller` (that statement projecting the level alone:
   the edit gate's reads before and after its lock, a link's far-end check, and the
   grant revoke's `still_admitted`),
   the generic `query_cell_list` (one keyset page, `list_page.ts`, of rows
   with the caller's level, `access`: filter + SQL-side view predicate
-  `can_view_cell_sql`, bound through one `viewer: CellViewer`; the `kind`
+  `can_view_cell_sql`, bound through one `caller: CellCaller`; the `kind`
   filter narrows by the `cell.kind` column, the `ref` filter by `cell.refs`,
   plus `root_id` for the per-root feed and `parent_id` for one cell's
   children; ordered by `created_at` or `COALESCE(updated_at, created_at)`,
   `cell_list_order_tag` naming the order in the cursor), `query_cell_load_many` (bulk id load of
-  full rows, no visibility filter), `query_cell_load_many_within` (full rows the viewer sees,
+  full rows, no visibility filter), `query_cell_load_many_within` (full rows the caller sees,
   refused past a byte bound — the deep-clone walk; `query_cell_data_bytes` weighs a value not yet stored).
   `query_cell_update` moves `revision` in its
   own statement when the patch writes `data` or `path`.
@@ -199,10 +199,10 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `'manage'` — highest arm first, its view arm `can_view_cell_sql` itself),
   `cell_shared_with_caller_sql` (the `shared_with: 'me'` list's rule: another
   actor's cell a grant admits the caller to), the `caller_role_grants_cte` their role-shaped
-  arms read, and `CellViewer` (the caller it binds, on `kind`: `anonymous`,
+  arms read, and `CellCaller` (the caller it binds, on `kind`: `anonymous`,
   an `actor` with its role grants — only an acting actor holds any — or
   `unrestricted`, which filters nothing and only the lists take;
-  `cell_viewer_from_auth` builds one from a request context, an
+  `cell_caller_from_auth` builds one from a request context, an
   account-grain caller as `anonymous`, and the one read builds its own, so
   it can't read as `unrestricted`). `query_cell_list`
   embeds it, and the relation lists apply it to the
@@ -213,14 +213,14 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `_get`, `_delete` (returns deleted row), `_list_for_cell` (a keyset page,
   `{limit, after}`, oldest first), and
   `query_cell_grants_for_caller_in_cells` (caller-matched enrichment for
-  `shared_with: 'me'`, taking the same `CellViewer` the list bound, and
+  `shared_with: 'me'`, taking the same `CellCaller` the list bound, and
   matching by `cell_grant_admits_caller_sql`).
 - **`cell_field_queries.ts`** — named relations
   (`(source_id, name) → target_id`): `query_cell_field_set` (UPSERT), `_delete`,
   `_list_for_source` (`{limit, name_after}`, `name` bytewise under
   `COLLATE "C"`), `_list_for_target` (`{limit, after}`, oldest first, each
   row with its `page_micros`). Reads JOIN cell with `deleted_at IS NULL` so
-  dangling relations don't surface; the list reads take a `CellViewer` and
+  dangling relations don't surface; the list reads take a `CellCaller` and
   keep only edges whose far end it can view, before `LIMIT`.
 - **`cell_item_queries.ts`** — ordered children
   (`(parent_id, position) → child_id`, fractional-index keyed):
@@ -228,7 +228,7 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `_list_for_parent` (`{limit, position_after}`, `position` bytewise by its
   column's `COLLATE "C"`, read on the primary key), `_list_for_child`
   (`{limit, after}`, oldest first, each row with its `page_micros`). Same
-  soft-delete JOIN and viewer filter. The verbs page both directions on the
+  soft-delete JOIN and caller filter. The verbs page both directions on the
   natural cursors of `list_page.ts`.
 - **`cell_audit_queries.ts`** — `query_audit_log_list_by_cell`: matches
   `audit_log` rows whose `metadata` names the cell on any of the cell-domain

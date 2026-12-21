@@ -18,13 +18,14 @@
 			"db/cell_grant_queries.db.test.ts": 2,
 			"db/cell_item_queries.db.test.ts": 6,
 			"db/cell_queries.db.test.ts": 6,
-			"db/cell_queries.for_viewer.db.test.ts": 10,
+			"db/cell_queries.for_caller.db.test.ts": 10,
 			"db/cell_queries.load_within.db.test.ts": 2,
 			"db/cell_queries.races.db.test.ts": 2,
 			"db/cell_queries.scope.db.test.ts": 4,
 			"db/cell_queries.shared_with.db.test.ts": 2,
 			"cross_backend/conformance_off_surface.db.test.ts": 139,
 			"cross_backend/conformance_participation.db.test.ts": 45,
+			"server/serve_fact_route.db.test.ts": 36,
 			"auth/cell_actions.authz.db.test.ts": 28,
 			"auth/cell_actions.clone.db.test.ts": 30,
 			"auth/cell_actions.global_admin.db.test.ts": 6,
@@ -32,7 +33,7 @@
 			"auth/cell_actions.list.db.test.ts": 42,
 			"auth/cell_actions.revision.db.test.ts": 12,
 			"auth/cell_actions.scope_teardown.db.test.ts": 12,
-			"auth/cell_audit.db.test.ts": 16,
+			"auth/cell_audit.db.test.ts": 18,
 			"auth/cell_create_authorize.db.test.ts": 30,
 			"auth/cell_crud_parity.db.test.ts": 23,
 			"auth/cell_grant_actions.authz.db.test.ts": 36,
@@ -44,11 +45,10 @@
 			"auth/cell_relation_reverse.db.test.ts": 16,
 			"auth/cell_relation_visibility.db.test.ts": 16,
 			"auth/cell_relations_parity.db.test.ts": 26,
-			"auth/cell_rules_parity.db.test.ts": 12,
-			"server/serve_fact_route.db.test.ts": 36
+			"auth/cell_rules_parity.db.test.ts": 12
 		},
 		"cross": {
-			"cross_backend/spine_suites.cross.test.ts": 116
+			"cross_backend/spine_suites.cross.test.ts": 115
 		}
 	},
 	"faults": {
@@ -1778,42 +1778,46 @@
 				"cross_backend/spine_suites.cross.test.ts > id seeding cell_update: an id out of the caller's reach answers as nil, one in reach does not"
 			]
 		},
-		"sql_for_viewer_tombstone_dropped": {
+		"sql_for_caller_tombstone_dropped": {
 			"in_process": [
+				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list admin-only gate an admin gets the 404 for a missing or deleted cell",
+				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list admin-only gate an admin gets the 404 for a missing or deleted cell",
 				"auth/cell_crud_parity.db.test.ts > cell CRUD parity owner lifecycle: create → get → update → delete → list",
 				"auth/cell_grant_actions.authz.db.test.ts > cell_grant_actions authz (pglet-wasm) authorize_grant_revoke fenced: actor-shaped, scopeless, manager, self, and deleted-cell revokes never ask",
 				"auth/cell_grant_actions.authz.db.test.ts > cell_grant_actions authz (pglite) authorize_grant_revoke fenced: actor-shaped, scopeless, manager, self, and deleted-cell revokes never ask",
+				"auth/cell_relations_parity.db.test.ts > cell relations parity audit_list is admin-only: an admin reads the timeline; owner, editor, viewer and stranger get the 404 a missing id gets",
 				"auth/cell_rules_parity.db.test.ts > no create authorizer cell rules (parity) no listing form returns a deleted cell, whatever grants it kept: owner, grantee, admin",
 				"auth/cell_rules_parity.db.test.ts > the test create authorizer cell rules (parity) no listing form returns a deleted cell, whatever grants it kept: owner, grantee, admin",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglet-wasm) every listing form admits exactly what the one read admits",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) every listing form admits exactly what the one read admits",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a missing and a deleted id read null; a hidden one its row at none",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) a missing and a deleted id read null; a hidden one its row at none"
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglet-wasm) a missing and a deleted id read null; a hidden one its row at none",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglite) a missing and a deleted id read null; a hidden one its row at none"
 			],
 			"cross": [
 				"cross_backend/spine_suites.cross.test.ts > cell CRUD parity owner lifecycle: create → get → update → delete → list",
+				"cross_backend/spine_suites.cross.test.ts > cell relations parity audit_list is admin-only: an admin reads the timeline; owner, editor, viewer and stranger get the 404 a missing id gets",
 				"cross_backend/spine_suites.cross.test.ts > cell rules (parity) no listing form returns a deleted cell, whatever grants it kept: owner, grantee, admin"
 			]
 		},
-		"sql_viewer_scoped_admin": {
+		"sql_caller_scoped_admin": {
 			"in_process": [
 				"auth/cell_actions.global_admin.db.test.ts > cell actions global-admin authority (pglet-wasm) the cell admin bypass requires a global admin",
 				"auth/cell_actions.global_admin.db.test.ts > cell actions global-admin authority (pglite) the cell admin bypass requires a global admin",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglet-wasm) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_caller, the level alone",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_caller, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells returns a lone grant exactly when query_cell_list lists its cell",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_list",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_load_many_within",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a scoped admin row is no admin: no bypass",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) a scoped admin row is no admin: no bypass"
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglet-wasm) a scoped admin row is no admin: no bypass",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglite) a scoped admin row is no admin: no bypass"
 			],
 			"cross": []
 		},
-		"sql_viewer_admin_dropped": {
+		"sql_caller_admin_dropped": {
 			"in_process": [
 				"auth/cell_actions.authz.db.test.ts > cell_actions authz (pglet-wasm) owner / admin / stranger on private cell admin can get / update / delete a cell owned by another actor",
 				"auth/cell_actions.authz.db.test.ts > cell_actions authz (pglite) owner / admin / stranger on private cell admin can get / update / delete a cell owned by another actor",
@@ -1821,8 +1825,18 @@
 				"auth/cell_actions.global_admin.db.test.ts > cell actions global-admin authority (pglite) the cell admin bypass requires a global admin",
 				"auth/cell_actions.list.db.test.ts > cell_actions cell_list (pglet-wasm) scalar filters created_by filter (admin viewer) narrows to the creator",
 				"auth/cell_actions.list.db.test.ts > cell_actions cell_list (pglite) scalar filters created_by filter (admin viewer) narrows to the creator",
-				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list manage-tier gate (regression) owner + admin read the timeline; viewer / editor / public-stranger 404",
-				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list manage-tier gate (regression) owner + admin read the timeline; viewer / editor / public-stranger 404",
+				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list admin-only gate an admin gets the 404 for a missing or deleted cell",
+				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list admin-only gate an admin reads the timeline; owner / viewer / editor get the 404 a missing id gets",
+				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list admin-only gate the timeline reaches a cell named only by a relation key",
+				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list paging a flood of newer rows hides no older one",
+				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list paging limit and seq_before bounds",
+				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list paging seq_before walks every row once, newest first",
+				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list admin-only gate an admin gets the 404 for a missing or deleted cell",
+				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list admin-only gate an admin reads the timeline; owner / viewer / editor get the 404 a missing id gets",
+				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list admin-only gate the timeline reaches a cell named only by a relation key",
+				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list paging a flood of newer rows hides no older one",
+				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list paging limit and seq_before bounds",
+				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list paging seq_before walks every row once, newest first",
 				"auth/cell_crud_parity.db.test.ts > cell CRUD parity a cell answers updated_by only to an editor and grant_count only to a manager",
 				"auth/cell_crud_parity.db.test.ts > cell CRUD parity admin (keeper) reaches another actor’s private cell",
 				"auth/cell_crud_parity.db.test.ts > cell CRUD parity cell_list pages by cursor; hidden rows never crowd visible ones out of a page",
@@ -1839,30 +1853,32 @@
 				"auth/cell_item_actions.hidden_slots.db.test.ts > cell_item_move over a hidden child slot (pglite) a tombstoned-child slot answers as an empty slot, to its owner and an admin too",
 				"auth/cell_item_actions.hidden_slots.db.test.ts > cell_item_move over a hidden child slot (pglite) accepted: a hidden occupant refuses position_taken, and a hidden edge deletes",
 				"auth/cell_relations_parity.db.test.ts > cell relations parity a grant to a missing or deleted actor is refused 404 actor not found, after the manage mask",
+				"auth/cell_relations_parity.db.test.ts > cell relations parity audit_list pages by seq_before; out-of-range paging is invalid_params before the gate",
 				"auth/cell_rules_parity.db.test.ts > no create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
 				"auth/cell_rules_parity.db.test.ts > the test create authorizer cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_caller, the level alone",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_caller, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_list",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_load_many_within",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a scoped admin row is no admin: no bypass",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a system cell: an editor grant gives view, never edit; a global admin manages it",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) the level by visibility and caller",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) a scoped admin row is no admin: no bypass",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) a system cell: an editor grant gives view, never edit; a global admin manages it",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) the level by visibility and caller"
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglet-wasm) a scoped admin row is no admin: no bypass",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglet-wasm) a system cell: an editor grant gives view, never edit; a global admin manages it",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglet-wasm) the level by visibility and caller",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglite) a scoped admin row is no admin: no bypass",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglite) a system cell: an editor grant gives view, never edit; a global admin manages it",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglite) the level by visibility and caller"
 			],
 			"cross": [
 				"cross_backend/spine_suites.cross.test.ts > cell CRUD parity a cell answers updated_by only to an editor and grant_count only to a manager",
 				"cross_backend/spine_suites.cross.test.ts > cell CRUD parity admin (keeper) reaches another actor’s private cell",
 				"cross_backend/spine_suites.cross.test.ts > cell CRUD parity cell_list pages by cursor; hidden rows never crowd visible ones out of a page",
 				"cross_backend/spine_suites.cross.test.ts > cell relations parity a grant to a missing or deleted actor is refused 404 actor not found, after the manage mask",
+				"cross_backend/spine_suites.cross.test.ts > cell relations parity audit_list pages by seq_before; out-of-range paging is invalid_params before the gate",
 				"cross_backend/spine_suites.cross.test.ts > cell rules (parity) a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing"
 			]
 		},
-		"sql_viewer_actor_dropped": {
+		"sql_caller_actor_dropped": {
 			"in_process": [
 				"auth/cell_actions.authz.db.test.ts > cell_actions authz (pglet-wasm) 404-over-403 mask is byte-identical to a genuine miss cell_delete: unviewable ≡ edit-but-not-manage ≡ nonexistent id",
 				"auth/cell_actions.authz.db.test.ts > cell_actions authz (pglet-wasm) 404-over-403 mask is byte-identical to a genuine miss cell_update: unviewable ≡ view-but-not-edit ≡ nonexistent id",
@@ -1932,18 +1948,14 @@
 				"auth/cell_actions.scope_teardown.db.test.ts > cell_delete tears down a cell-backed scope (pglite) deleting a cell of a kind no scope kind names, or of no kind, revokes nothing",
 				"auth/cell_actions.scope_teardown.db.test.ts > cell_delete tears down a cell-backed scope (pglite) deleting a scope cell revokes its grants and supersedes its offers, scope_destroyed",
 				"auth/cell_actions.scope_teardown.db.test.ts > cell_delete tears down a cell-backed scope (pglite) deleting an already-deleted scope cell is a 404 that revokes nothing",
-				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list manage-tier gate (regression) owner + admin read the timeline; viewer / editor / public-stranger 404",
-				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list manage-tier gate (regression) the timeline reaches a cell named only by a relation key",
-				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list paging a flood of newer rows hides no older one",
-				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list paging limit and seq_before bounds",
-				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list paging seq_before walks every row once, newest first",
+				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list admin-only gate an admin gets the 404 for a missing or deleted cell",
+				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list admin-only gate an admin reads the timeline; owner / viewer / editor get the 404 a missing id gets",
+				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) cell_audit_list admin-only gate the timeline reaches a cell named only by a relation key",
 				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) emission + completeness a no-op field/item delete emits no audit event",
 				"auth/cell_audit.db.test.ts > cell audit (pglet-wasm) emission + completeness every mutation verb emits exactly its registered event type",
-				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list manage-tier gate (regression) owner + admin read the timeline; viewer / editor / public-stranger 404",
-				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list manage-tier gate (regression) the timeline reaches a cell named only by a relation key",
-				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list paging a flood of newer rows hides no older one",
-				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list paging limit and seq_before bounds",
-				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list paging seq_before walks every row once, newest first",
+				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list admin-only gate an admin gets the 404 for a missing or deleted cell",
+				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list admin-only gate an admin reads the timeline; owner / viewer / editor get the 404 a missing id gets",
+				"auth/cell_audit.db.test.ts > cell audit (pglite) cell_audit_list admin-only gate the timeline reaches a cell named only by a relation key",
 				"auth/cell_audit.db.test.ts > cell audit (pglite) emission + completeness a no-op field/item delete emits no audit event",
 				"auth/cell_audit.db.test.ts > cell audit (pglite) emission + completeness every mutation verb emits exactly its registered event type",
 				"auth/cell_create_authorize.db.test.ts > cell create authorizer + kind invariants (pglet-wasm) a tombstoned root refuses contributions an authorizer mounted → cell_not_found before it is consulted",
@@ -2067,7 +2079,7 @@
 				"auth/cell_relations_parity.db.test.ts > cell relations parity a grant to a missing or deleted actor is refused 404 actor not found, after the manage mask",
 				"auth/cell_relations_parity.db.test.ts > cell relations parity a relation page is visible edges: hidden ends never crowd out a visible one",
 				"auth/cell_relations_parity.db.test.ts > cell relations parity a taken item position → invalid_params cell_item_position_taken, on insert and on move",
-				"auth/cell_relations_parity.db.test.ts > cell relations parity audit_list is manage-tier: owner reads the timeline; viewer-grant gets 404",
+				"auth/cell_relations_parity.db.test.ts > cell relations parity audit_list is admin-only: an admin reads the timeline; owner, editor, viewer and stranger get the 404 a missing id gets",
 				"auth/cell_relations_parity.db.test.ts > cell relations parity audit_list pages by seq_before; out-of-range paging is invalid_params before the gate",
 				"auth/cell_relations_parity.db.test.ts > cell relations parity cell mutation audit metadata omits a null kind and path",
 				"auth/cell_relations_parity.db.test.ts > cell relations parity cell_get's bundle counts viewable edges: hidden ones neither crowd nor truncate",
@@ -2104,8 +2116,8 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) no listing form returns a deleted cell, whatever grants it kept",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_caller, the level alone",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_caller, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells returns a lone grant exactly when query_cell_list lists its cell",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
@@ -2122,14 +2134,14 @@
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) query_cell_list lists the cell exactly when the case gives view",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) query_cell_load_many_within loads the cell exactly when the case gives view",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) shared_with: me lists the cell exactly when the case gives view",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a missing and a deleted id read null; a hidden one its row at none",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a system cell: an editor grant gives view, never edit; a global admin manages it",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) the level by visibility and caller",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) a missing and a deleted id read null; a hidden one its row at none",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) a system cell: an editor grant gives view, never edit; a global admin manages it",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) the level by visibility and caller",
-				"db/cell_queries.load_within.db.test.ts > query_cell_load_many_within (pglet-wasm) weighs each slot the viewer sees, up to and including the bound",
-				"db/cell_queries.load_within.db.test.ts > query_cell_load_many_within (pglite) weighs each slot the viewer sees, up to and including the bound",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglet-wasm) a missing and a deleted id read null; a hidden one its row at none",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglet-wasm) a system cell: an editor grant gives view, never edit; a global admin manages it",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglet-wasm) the level by visibility and caller",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglite) a missing and a deleted id read null; a hidden one its row at none",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglite) a system cell: an editor grant gives view, never edit; a global admin manages it",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglite) the level by visibility and caller",
+				"db/cell_queries.load_within.db.test.ts > query_cell_load_many_within (pglet-wasm) weighs each slot the caller sees, up to and including the bound",
+				"db/cell_queries.load_within.db.test.ts > query_cell_load_many_within (pglite) weighs each slot the caller sees, up to and including the bound",
 				"db/cell_queries.shared_with.db.test.ts > shared_with: me (pglet-wasm) never lists a cell the caller owns, even under a grant naming the caller",
 				"db/cell_queries.shared_with.db.test.ts > shared_with: me (pglite) never lists a cell the caller owns, even under a grant naming the caller",
 				"server/serve_fact_route.db.test.ts > serve_fact_route (pglet-wasm) embedded fact via a private cell → anon/non-owner 404, owner 200",
@@ -2157,7 +2169,7 @@
 				"cross_backend/spine_suites.cross.test.ts > cell relations parity a grant to a missing or deleted actor is refused 404 actor not found, after the manage mask",
 				"cross_backend/spine_suites.cross.test.ts > cell relations parity a relation page is visible edges: hidden ends never crowd out a visible one",
 				"cross_backend/spine_suites.cross.test.ts > cell relations parity a taken item position → invalid_params cell_item_position_taken, on insert and on move",
-				"cross_backend/spine_suites.cross.test.ts > cell relations parity audit_list is manage-tier: owner reads the timeline; viewer-grant gets 404",
+				"cross_backend/spine_suites.cross.test.ts > cell relations parity audit_list is admin-only: an admin reads the timeline; owner, editor, viewer and stranger get the 404 a missing id gets",
 				"cross_backend/spine_suites.cross.test.ts > cell relations parity audit_list pages by seq_before; out-of-range paging is invalid_params before the gate",
 				"cross_backend/spine_suites.cross.test.ts > cell relations parity cell mutation audit metadata omits a null kind and path",
 				"cross_backend/spine_suites.cross.test.ts > cell relations parity cell_get's bundle counts viewable edges: hidden ones neither crowd nor truncate",
@@ -2192,7 +2204,6 @@
 				"cross_backend/spine_suites.cross.test.ts > cell_grant_steward revoke parity the scope's steward revokes, audited steward: true",
 				"cross_backend/spine_suites.cross.test.ts > fact serving parity (cell-scoped per-reference reads) cross-owner dedup does not leak: A’s private reference stays 404 while B publishes the same bytes",
 				"cross_backend/spine_suites.cross.test.ts > fact serving parity (cell-scoped per-reference reads) narrowed api token is treated as anonymous on the cell-scoped route",
-				"cross_backend/spine_suites.cross.test.ts > id seeding cell_audit_list: an id out of the caller's reach answers as nil, one in reach does not",
 				"cross_backend/spine_suites.cross.test.ts > id seeding cell_clone: an id out of the caller's reach answers as nil, one in reach does not",
 				"cross_backend/spine_suites.cross.test.ts > id seeding cell_create: an id out of the caller's reach answers as nil, one in reach does not",
 				"cross_backend/spine_suites.cross.test.ts > id seeding cell_delete: an id out of the caller's reach answers as nil, one in reach does not",
@@ -2211,7 +2222,7 @@
 				"cross_backend/spine_suites.cross.test.ts > id seeding cell_update: an id out of the caller's reach answers as nil, one in reach does not"
 			]
 		},
-		"sql_viewer_role_grants_dropped": {
+		"sql_caller_role_grants_dropped": {
 			"in_process": [
 				"auth/cell_grant_actions.authz.db.test.ts > cell_grant_actions authz (pglet-wasm) role-shaped grant a role grant admits a holder of that role",
 				"auth/cell_grant_actions.authz.db.test.ts > cell_grant_actions authz (pglite) role-shaped grant a role grant admits a holder of that role",
@@ -2223,8 +2234,8 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglet-wasm) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) scoped principals: every listing form admits what the one read admits",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_caller, the level alone",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_caller, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells returns a lone grant exactly when query_cell_list lists its cell",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
@@ -2243,10 +2254,10 @@
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) query_cell_list lists the cell exactly when the case gives view",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) query_cell_load_many_within loads the cell exactly when the case gives view",
 				"db/cell_access_sql.role_scope.db.test.ts > role-scope matching, the SQL forms (pglite) shared_with: me lists the cell exactly when the case gives view",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) a system cell: an editor grant gives view, never edit; a global admin manages it",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) the level by visibility and caller",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) a system cell: an editor grant gives view, never edit; a global admin manages it",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) the level by visibility and caller"
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglet-wasm) a system cell: an editor grant gives view, never edit; a global admin manages it",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglet-wasm) the level by visibility and caller",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglite) a system cell: an editor grant gives view, never edit; a global admin manages it",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglite) the level by visibility and caller"
 			],
 			"cross": [
 				"cross_backend/spine_suites.cross.test.ts > cell rules (parity) shared_with: 'me' leaves out a cell the caller owns that grants its own role",
@@ -2255,11 +2266,11 @@
 				"cross_backend/spine_suites.cross.test.ts > cell_grant role-shaped parity role grant admits a holder of the role and excludes a non-holder"
 			]
 		},
-		"sql_viewer_scopes_reversed": {
+		"sql_caller_scopes_reversed": {
 			"in_process": [
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_caller, the level alone",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_caller, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_list",
@@ -2268,7 +2279,7 @@
 			],
 			"cross": []
 		},
-		"sql_viewer_anonymous_admin": {
+		"sql_caller_anonymous_admin": {
 			"in_process": [
 				"auth/cell_actions.authz.db.test.ts > cell_actions authz (pglet-wasm) public visibility + anonymous reads anonymous can get a public cell but 404s on a private cell",
 				"auth/cell_actions.authz.db.test.ts > cell_actions authz (pglite) public visibility + anonymous reads anonymous can get a public cell but 404s on a private cell",
@@ -2307,18 +2318,18 @@
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) every listing form admits exactly what the one read admits",
 				"db/cell_access_sql.db.test.ts > the listing forms (pglite) the view filter runs before the limit",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model cell_access_sql",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_viewer, the level alone",
-				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_viewer, the level",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_access_for_caller, the level alone",
+				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_for_caller, the level",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_grants_for_caller_in_cells returns a lone grant exactly when query_cell_list lists its cell",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_item_list_for_parent, for the relation lists",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_list",
 				"db/cell_access_sql.pairs.db.test.ts > the SQL cell forms against the model query_cell_load_many_within",
 				"db/cell_item_queries.db.test.ts > CellItemQueries (pglet-wasm) the move reaches only a slot whose child is live and viewable",
 				"db/cell_item_queries.db.test.ts > CellItemQueries (pglite) the move reaches only a slot whose child is live and viewable",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) an unauthenticated caller and an account-grain one read as anonymous",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglet-wasm) the level by visibility and caller",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) an unauthenticated caller and an account-grain one read as anonymous",
-				"db/cell_queries.for_viewer.db.test.ts > query_cell_for_viewer (pglite) the level by visibility and caller",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglet-wasm) an unauthenticated caller and an account-grain one read as anonymous",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglet-wasm) the level by visibility and caller",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglite) an unauthenticated caller and an account-grain one read as anonymous",
+				"db/cell_queries.for_caller.db.test.ts > query_cell_for_caller (pglite) the level by visibility and caller",
 				"server/serve_fact_route.db.test.ts > serve_fact_route (pglet-wasm) a non-viewer does the same reads whether or not the private cell references the hash",
 				"server/serve_fact_route.db.test.ts > serve_fact_route (pglet-wasm) embedded fact via a private cell → anon/non-owner 404, owner 200",
 				"server/serve_fact_route.db.test.ts > serve_fact_route (pglet-wasm) public read: tombstoned-only account resolves anonymous, not the deleted actor",
@@ -2339,7 +2350,7 @@
 				"cross_backend/spine_suites.cross.test.ts > fact serving parity (cell-scoped per-reference reads) unviewable private cell: a referenced and an unreferenced hash answer alike"
 			]
 		},
-		"sql_viewer_unrestricted_filters": {
+		"sql_caller_unrestricted_filters": {
 			"in_process": [
 				"db/cell_field_queries.db.test.ts > CellFieldQueries (pglet-wasm) the f-aliased forward list read hydrates exactly CELL_FIELD_COLUMNS",
 				"db/cell_field_queries.db.test.ts > CellFieldQueries (pglet-wasm) the reverse read breaks a created_at tie by source, then name",

@@ -6,11 +6,11 @@ import {
 	cell_access_sql,
 	cell_grant_admits_caller_sql,
 	cell_shared_with_caller_sql,
-	type CellViewerSqlParams
+	type CellCallerSqlParams
 } from '#lib/db/cell_access_sql.ts';
 
 /** The one read's placeholders (`db/cell_queries.ts`), which every fragment below renders with. */
-const PARAMS: CellViewerSqlParams = { is_admin: '$2', actor_id: '$3' };
+const PARAMS: CellCallerSqlParams = { is_admin: '$2', actor_id: '$3' };
 
 /**
  * Each exported SQL fragment of `db/cell_access_sql.ts` with the arguments it

@@ -36,8 +36,8 @@ import {
 import {
 	caller_role_grants_cte,
 	cell_grant_admits_caller_sql,
-	cell_viewer_params,
-	type CellViewer
+	cell_caller_params,
+	type CellCaller
 } from './cell_access_sql.ts';
 
 /** Row shape returned by `cell_grant` SELECTs. */
@@ -157,7 +157,7 @@ export const query_cell_grant_get = async (
  *
  * Returning the row lets the caller audit the principal and level it
  * deleted; `still_admitted` is the caller's level, read again after the
- * delete (`query_cell_access_for_viewer`).
+ * delete (`query_cell_access_for_caller`).
  *
  * @param deps - query deps
  * @param grant_id - grant id
@@ -219,19 +219,19 @@ export const query_cell_grant_list_for_cell = async (
  *
  * @param deps - query deps
  * @param cell_ids - cells to fetch grants for
- * @param viewer - the caller, as `cell_list` bound its visibility predicate; its admin flag is not consulted
+ * @param caller - the caller, as `cell_list` bound its visibility predicate; its admin flag is not consulted
  * @returns the grants on `cell_ids` that name the caller, by cell then oldest
  * first; `cell_list` returns them as-is in `cell_grants`, filtering nothing
  */
 export const query_cell_grants_for_caller_in_cells = async (
 	deps: QueryDeps,
 	cell_ids: ReadonlyArray<Uuid>,
-	viewer: CellViewer
+	caller: CellCaller
 ): Promise<Array<CellGrantRow>> => {
 	if (cell_ids.length === 0) {
 		return [];
 	}
-	const [, actor_id, role_grant_roles, role_grant_scope_ids] = cell_viewer_params(viewer);
+	const [, actor_id, role_grant_roles, role_grant_scope_ids] = cell_caller_params(caller);
 	return deps.db.query<CellGrantRow>(
 		`WITH ${caller_role_grants_cte('$3', '$4')}
 		 SELECT ${qualify_columns(CELL_GRANT_COLUMNS, 'g', cell_grant_expr('g'))} FROM cell_grant g

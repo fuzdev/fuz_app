@@ -1518,9 +1518,9 @@ Access control is SQL (`db/cell_access_sql.ts`), one level per caller and
 cell, highest first: `manage` (admin or owner, not delegable), `edit` (an
 `editor` grant on an owned cell), `view` (`public`, or a `viewer`+ grant; an
 `editor` grant on a system cell gives view), else `none`. A gate reads the
-cell and the level in one statement, `query_cell_for_viewer(deps, auth, id)`
+cell and the level in one statement, `query_cell_for_caller(deps, auth, id)`
 on the request context; the list queries filter by the same view
-predicate, with a `CellViewer` from `cell_viewer_from_auth`. Reads are IDOR-masking: a miss and an
+predicate, with a `CellCaller` from `cell_caller_from_auth`. Reads are IDOR-masking: a miss and an
 unauthorized read both answer `cell_not_found`, and relation reads filter
 targets by visibility, so hidden children can't be enumerated through edges.
 `path` writes are admin-only and visibility writes need the manage tier — both

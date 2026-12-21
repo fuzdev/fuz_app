@@ -5,8 +5,8 @@
  * - The access forms, each over every caller with at most one held role grant
  *   and every list of at most two cell grants, and every caller holding two
  *   role grants with at most one cell grant: `cell_access_sql` (the level),
- *   `query_cell_for_viewer`'s level (the one read every gate decides on, one
- *   read a cell), `query_cell_access_for_viewer` (that statement's level
+ *   `query_cell_for_caller`'s level (the one read every gate decides on, one
+ *   read a cell), `query_cell_access_for_caller` (that statement's level
  *   alone, the read after a row lock), `query_cell_list` (its general predicate), `query_cell_list` with
  *   `shared_with_caller_only`, `query_cell_load_many_within`, and
  *   `query_cell_item_list_for_parent` for the relation lists (every relation
@@ -35,9 +35,9 @@
  * for held pairs, one without the global `admin` grant, which binds as a flag
  * apart from the role grants). The read back catches a seed built wrong, and
  * the floor a readout that answers alike everywhere. The one read takes a
- * request context, built back from the case's viewer
- * (`../cell_viewer_context.ts`), which asserts the context binds that same
- * viewer.
+ * request context, built back from the case's caller
+ * (`../cell_caller_context.ts`), which asserts the context binds that same
+ * caller.
  *
  * @module
  */
@@ -52,8 +52,8 @@ import { FACT_MIGRATION_NS } from '#lib/db/fact_ddl.ts';
 import type { Db } from '#lib/db/db.ts';
 import { run_migrations } from '#lib/db/migrate.ts';
 import {
-	query_cell_access_for_viewer,
-	query_cell_for_viewer,
+	query_cell_access_for_caller,
+	query_cell_for_caller,
 	query_cell_list,
 	query_cell_load_many_within
 } from '#lib/db/cell_queries.ts';
@@ -62,9 +62,9 @@ import { query_cell_item_list_for_parent } from '#lib/db/cell_item_queries.ts';
 import {
 	caller_role_grants_cte,
 	cell_access_sql,
-	cell_viewer_from_auth,
-	cell_viewer_params,
-	type CellViewer
+	cell_caller_from_auth,
+	cell_caller_params,
+	type CellCaller
 } from '#lib/db/cell_access_sql.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { create_pglet_wasm_factory } from '#lib/testing/db.ts';
@@ -109,7 +109,7 @@ import {
 	model_shared_with,
 	type ModelAccess
 } from '../cell_model.ts';
-import { cell_viewer_context } from '../cell_viewer_context.ts';
+import { cell_caller_context } from '../cell_caller_context.ts';
 
 const CALLER_USERNAME = 'pair_caller';
 const OTHER_USERNAME = 'pair_other';
@@ -168,7 +168,7 @@ const create_sym_reader = (ids: SymIds) => {
 	};
 };
 
-// --- the caller adapter: a case into a request context, bound by `cell_viewer_from_auth`
+// --- the caller adapter: a case into a request context, bound by `cell_caller_from_auth`
 
 const to_context = (caller: PairCaller, ids: SymIds): RequestContext | null => {
 	if (caller.kind === 'anonymous') return null;
@@ -202,15 +202,15 @@ const read_context = (ctx: RequestContext | null, ids: SymIds): string => {
 		: `actor(${read(ctx.actor.id)})`;
 };
 
-/** The viewer a case binds, its context's label read back first. */
-const to_viewer = (caller: PairCaller, ids: SymIds): CellViewer => {
+/** The caller a case binds, its context's label read back first. */
+const to_caller = (caller: PairCaller, ids: SymIds): CellCaller => {
 	const ctx = to_context(caller, ids);
 	assert.strictEqual(
 		read_context(ctx, ids),
 		pair_caller_label(caller),
 		'the adapter read back another caller'
 	);
-	return cell_viewer_from_auth(ctx);
+	return cell_caller_from_auth(ctx);
 };
 
 // --- the access domain
@@ -375,7 +375,7 @@ const seed_access = async (
  */
 interface AccessForm<T> {
 	readonly name: string;
-	readonly run: (db: Db, viewer: CellViewer, seed: AccessSeed) => Promise<Map<string, T>>;
+	readonly run: (db: Db, caller: CellCaller, seed: AccessSeed) => Promise<Map<string, T>>;
 	/** The answer on a cell `run` names no answer for. */
 	readonly empty: T;
 	readonly model: (caller: PairCaller, cell: PairCell, grants: ReadonlyArray<PairGrant>) => T;
@@ -393,11 +393,11 @@ const model_views = (
 /** A list form's answer: the cells it lists, the model's view unless it says otherwise. */
 const view_form = (
 	name: string,
-	run: (db: Db, viewer: CellViewer, seed: AccessSeed) => Promise<ReadonlyArray<string>>,
+	run: (db: Db, caller: CellCaller, seed: AccessSeed) => Promise<ReadonlyArray<string>>,
 	model: AccessForm<boolean>['model'] = model_views
 ): AccessForm<boolean> => ({
 	name,
-	run: async (db, viewer, seed) => new Map((await run(db, viewer, seed)).map((id) => [id, true])),
+	run: async (db, caller, seed) => new Map((await run(db, caller, seed)).map((id) => [id, true])),
 	empty: false,
 	model,
 	compare: pair_compare_bool,
@@ -528,11 +528,11 @@ interface AccessFormRun {
 	readonly name: string;
 	readonly record: (
 		db: Db,
-		viewer: CellViewer,
+		caller: CellCaller,
 		seed: AccessSeed,
 		cell: PairCell,
 		half: AccessHalf,
-		caller: PairCaller
+		pair_caller: PairCaller
 	) => Promise<void>;
 	readonly check: () => void;
 }
@@ -553,19 +553,19 @@ const bind_access_form = <T>(form: AccessForm<T>): BoundAccessForm<T> => {
 	let failed: { error: unknown } | null = null;
 	return {
 		name: form.name,
-		record: async (db, viewer, seed, cell, half, caller) => {
+		record: async (db, caller, seed, cell, half, pair_caller) => {
 			if (failed) return;
 			let by_cell: Map<string, T>;
 			try {
-				by_cell = await form.run(db, viewer, seed);
+				by_cell = await form.run(db, caller, seed);
 			} catch (error) {
 				failed = { error };
 				return;
 			}
 			let halves = answers.get(cell);
 			if (!halves) answers.set(cell, (halves = { grant: new Map(), held: new Map() }));
-			let by_list = halves[half].get(caller);
-			if (!by_list) halves[half].set(caller, (by_list = new Map()));
+			let by_list = halves[half].get(pair_caller);
+			if (!by_list) halves[half].set(pair_caller, (by_list = new Map()));
 			for (const [list, cell_id] of seed.cell_by_grants) {
 				by_list.set(list, by_cell.get(cell_id) ?? form.empty);
 			}
@@ -599,20 +599,20 @@ const bind_access_form = <T>(form: AccessForm<T>): BoundAccessForm<T> => {
 };
 
 const LIST_FORM = bind_access_form(
-	view_form('query_cell_list', async (db, viewer) =>
-		(await query_cell_list({ db }, { viewer, limit: UNBOUNDED })).map((r) => r.id)
+	view_form('query_cell_list', async (db, caller) =>
+		(await query_cell_list({ db }, { caller, limit: UNBOUNDED })).map((r) => r.id)
 	)
 );
 
 const GRANTS_FOR_CALLER_FORM = bind_access_form<ReadonlySet<string>>({
 	name: 'query_cell_grants_for_caller_in_cells',
 	// the labels of the grants returned, by the seeded cell holding them
-	run: async (db, viewer, seed) => {
+	run: async (db, caller, seed) => {
 		const by_cell: Map<string, Set<string>> = new Map();
 		for (const { id } of await query_cell_grants_for_caller_in_cells(
 			{ db },
 			seed.cell_ids,
-			viewer
+			caller
 		)) {
 			const cell_id = seed.grant_cell_by_id.get(id);
 			const label = seed.grant_label_by_id.get(id);
@@ -631,12 +631,12 @@ const GRANTS_FOR_CALLER_FORM = bind_access_form<ReadonlySet<string>>({
 /** `cell_access_sql` over every seeded cell: the level the one read will answer. */
 const ACCESS_LEVEL_FORM = bind_access_form<ModelAccess>({
 	name: 'cell_access_sql',
-	run: async (db, viewer, seed) => {
+	run: async (db, caller, seed) => {
 		const rows = await db.query<{ id: Uuid; access: ModelAccess }>(
 			`WITH ${caller_role_grants_cte('$3', '$4')}
 			 SELECT c.id, ${cell_access_sql('c', { is_admin: '$1', actor_id: '$2' })} AS access
 			 FROM cell c WHERE c.id = ANY($5::uuid[])`,
-			[...cell_viewer_params(viewer), seed.cell_ids]
+			[...cell_caller_params(caller), seed.cell_ids]
 		);
 		assert.strictEqual(rows.length, seed.cell_ids.length, 'the level read missed a cell');
 		return new Map(rows.map((r) => [r.id, r.access]));
@@ -647,13 +647,13 @@ const ACCESS_LEVEL_FORM = bind_access_form<ModelAccess>({
 	label: String
 });
 
-/** `query_cell_for_viewer`'s level, one read a seeded cell: what every gate decides on. */
+/** `query_cell_for_caller`'s level, one read a seeded cell: what every gate decides on. */
 const ONE_READ_FORM = bind_access_form<ModelAccess>({
-	name: 'query_cell_for_viewer',
-	run: async (db, viewer, seed) => {
+	name: 'query_cell_for_caller',
+	run: async (db, caller, seed) => {
 		const by_cell: Map<string, ModelAccess> = new Map();
 		for (const id of seed.cell_ids) {
-			const read = await query_cell_for_viewer({ db }, cell_viewer_context(viewer), id);
+			const read = await query_cell_for_caller({ db }, cell_caller_context(caller), id);
 			assert.ok(read, 'the one read missed a cell');
 			by_cell.set(id, read.access);
 		}
@@ -666,15 +666,15 @@ const ONE_READ_FORM = bind_access_form<ModelAccess>({
 });
 
 /**
- * `query_cell_access_for_viewer`, one read a seeded cell: the one read's
+ * `query_cell_access_for_caller`, one read a seeded cell: the one read's
  * statement projecting the level alone, what a gate reads after a row lock.
  */
 const LEVEL_ONLY_FORM = bind_access_form<ModelAccess>({
-	name: 'query_cell_access_for_viewer',
-	run: async (db, viewer, seed) => {
+	name: 'query_cell_access_for_caller',
+	run: async (db, caller, seed) => {
 		const by_cell: Map<string, ModelAccess> = new Map();
 		for (const id of seed.cell_ids) {
-			const access = await query_cell_access_for_viewer({ db }, cell_viewer_context(viewer), id);
+			const access = await query_cell_access_for_caller({ db }, cell_caller_context(caller), id);
 			assert.ok(access, 'the level-only read missed a cell');
 			by_cell.set(id, access);
 		}
@@ -695,12 +695,12 @@ const ACCESS_FORMS: ReadonlyArray<AccessFormRun> = [
 	bind_access_form(
 		view_form(
 			'query_cell_list shared_with',
-			async (db, viewer) =>
+			async (db, caller) =>
 				(
 					await query_cell_list(
 						{ db },
 						{
-							viewer,
+							caller,
 							limit: UNBOUNDED,
 							shared_with_caller_only: true
 						}
@@ -710,15 +710,15 @@ const ACCESS_FORMS: ReadonlyArray<AccessFormRun> = [
 		)
 	),
 	bind_access_form(
-		view_form('query_cell_load_many_within', async (db, viewer, seed) => {
-			const rows = await query_cell_load_many_within({ db }, viewer, seed.cell_ids, UNBOUNDED);
+		view_form('query_cell_load_many_within', async (db, caller, seed) => {
+			const rows = await query_cell_load_many_within({ db }, caller, seed.cell_ids, UNBOUNDED);
 			assert.ok(rows, 'the load refused a set within its bound');
 			return rows.map((r) => r.id);
 		})
 	),
 	bind_access_form(
-		view_form('query_cell_item_list_for_parent', async (db, viewer, seed) =>
-			(await query_cell_item_list_for_parent({ db }, viewer, seed.hub)).map((r) => r.child_id)
+		view_form('query_cell_item_list_for_parent', async (db, caller, seed) =>
+			(await query_cell_item_list_for_parent({ db }, caller, seed.hub)).map((r) => r.child_id)
 		)
 	),
 	GRANTS_FOR_CALLER_FORM
@@ -751,10 +751,10 @@ const record_access_forms = async (): Promise<void> => {
 			for (const unit of ACCESS_UNITS[half]) {
 				await with_fork(async (db, ids) => {
 					const seed = await seed_access(db, ids, cell, unit.lists);
-					for (const caller of unit.callers) {
-						const viewer = to_viewer(caller, ids);
+					for (const pair_caller of unit.callers) {
+						const caller = to_caller(pair_caller, ids);
 						for (const form of ACCESS_FORMS) {
-							await form.record(db, viewer, seed, cell, half, caller);
+							await form.record(db, caller, seed, cell, half, pair_caller);
 						}
 					}
 				});
@@ -783,12 +783,12 @@ describe('the SQL cell forms against the model', () => {
 		form_named(ACCESS_FORMS, 'cell_access_sql').check();
 	});
 
-	test('query_cell_for_viewer, the level', () => {
-		form_named(ACCESS_FORMS, 'query_cell_for_viewer').check();
+	test('query_cell_for_caller, the level', () => {
+		form_named(ACCESS_FORMS, 'query_cell_for_caller').check();
 	});
 
-	test('query_cell_access_for_viewer, the level alone', () => {
-		form_named(ACCESS_FORMS, 'query_cell_access_for_viewer').check();
+	test('query_cell_access_for_caller, the level alone', () => {
+		form_named(ACCESS_FORMS, 'query_cell_access_for_caller').check();
 	});
 
 	test('query_cell_list', () => {

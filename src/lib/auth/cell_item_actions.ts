@@ -71,7 +71,7 @@ import {
 	type ItemJson
 } from './cell_item_action_specs.ts';
 import { ERROR_CELL_NOT_FOUND, CELL_LIST_LIMIT_MAX } from './cell_action_specs.ts';
-import { cell_viewer_from_auth } from '../db/cell_access_sql.ts';
+import { cell_caller_from_auth } from '../db/cell_access_sql.ts';
 import {
 	bump_cell_revision,
 	emit_cell_audit,
@@ -162,7 +162,7 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 		try {
 			row = await query_cell_item_move(
 				ctx,
-				cell_viewer_from_auth(auth),
+				cell_caller_from_auth(auth),
 				input.parent_id,
 				input.position,
 				input.new_position
@@ -244,7 +244,7 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 		}
 		// an omitted limit is the default page, either direction
 		const limit = input.limit ?? CELL_RELATION_LIST_LIMIT_DEFAULT;
-		const viewer = cell_viewer_from_auth(auth);
+		const caller = cell_caller_from_auth(auth);
 		let page: ListPage<ItemJson>;
 		let far_ends: Array<Uuid>;
 		if (forward) {
@@ -252,7 +252,7 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 			// whose child the caller may view (strict target-visibility, in SQL
 			// before the limit).
 			const { cell: parent } = await require_viewable_cell(ctx, auth, input.parent_id!);
-			const rows = await query_cell_item_list_for_parent(ctx, viewer, parent.id, {
+			const rows = await query_cell_item_list_for_parent(ctx, caller, parent.id, {
 				// one past the page, to learn whether a next one exists
 				limit: limit + 1,
 				position_after: after?.position.key
@@ -272,7 +272,7 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 			// Then page the items whose parent the caller may view — filtered in
 			// SQL before the limit, so hidden parents never crowd out visible ones.
 			const edge = after?.position.edge;
-			const rows = await query_cell_item_list_for_child(ctx, viewer, child.id, {
+			const rows = await query_cell_item_list_for_child(ctx, caller, child.id, {
 				limit: limit + 1,
 				after: edge ? { edge, position: after!.position.key } : undefined
 			});
@@ -289,7 +289,7 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 		return {
 			items: page.items,
 			next_cursor: page.next_cursor,
-			...(input.with_cells ? { cells: await query_far_end_cells_json(ctx, viewer, far_ends) } : {})
+			...(input.with_cells ? { cells: await query_far_end_cells_json(ctx, caller, far_ends) } : {})
 		};
 	};
 

@@ -8,9 +8,9 @@
  * each edge. `cell_access_sql` answers the caller's `CellAccess` on a cell,
  * its view arm that same predicate. `cell_shared_with_caller_sql` is
  * the `shared_with: 'me'` list's rule, the caller's grant footprint.
- * `query_cell_for_viewer` (`db/cell_queries.ts`) is the one read every cell
+ * `query_cell_for_caller` (`db/cell_queries.ts`) is the one read every cell
  * gate decides on: a cell with the caller's level on it. Each
- * binds the caller through a `CellViewer`, which `cell_viewer_from_auth`
+ * binds the caller through a `CellCaller`, which `cell_caller_from_auth`
  * builds from a request context, and the role-shaped arms read the
  * `caller_role_grants` CTE `caller_role_grants_cte` defines. Twin of the
  * Rust `fuz_cell::cell_access_sql`: each fragment's text is held to the Rust
@@ -25,10 +25,10 @@ import { has_scoped_role, type RequestContext } from '../auth/request_context.ts
 import { ROLE_ADMIN } from '../auth/role_schema.ts';
 
 /**
- * One of a viewer's active role grants, as the view predicate reads it: the
+ * One of a caller's active role grants, as the view predicate reads it: the
  * role and the scope it is held at (`null` = a global grant).
  */
-export interface CellViewerRoleGrant {
+export interface CellCallerRoleGrant {
 	readonly role: string;
 	readonly scope_id: Uuid | null;
 }
@@ -39,13 +39,13 @@ export interface CellViewerRoleGrant {
  *
  * - `anonymous` — no acting actor: admitted by the public arm alone. An
  *   account-grain caller is anonymous here too, since it acts as no actor
- *   and holds no role grants (`cell_viewer_from_auth`).
+ *   and holds no role grants (`cell_caller_from_auth`).
  * - `actor` — an acting actor with its active role grants. Role grants need
  *   an acting actor, so only this arm carries any.
  * - `unrestricted` — a server-side read that filters nothing
- *   (`CELL_VIEWER_UNRESTRICTED`), spelled out rather than posing as an admin.
+ *   (`CELL_CALLER_UNRESTRICTED`), spelled out rather than posing as an admin.
  */
-export type CellViewer =
+export type CellCaller =
 	| { readonly kind: 'anonymous' }
 	| {
 			readonly kind: 'actor';
@@ -54,25 +54,25 @@ export type CellViewer =
 			/** Whether the actor holds the global admin role — the arm that admits every cell. */
 			readonly is_admin: boolean;
 			/** The actor's active role grants — the role-shaped grant arm. */
-			readonly role_grants: ReadonlyArray<CellViewerRoleGrant>;
+			readonly role_grants: ReadonlyArray<CellCallerRoleGrant>;
 	  }
 	| { readonly kind: 'unrestricted' };
 
 /** An anonymous caller — admitted by the public arm alone. */
-export const CELL_VIEWER_ANONYMOUS: Extract<CellViewer, { kind: 'anonymous' }> = {
+export const CELL_CALLER_ANONYMOUS: Extract<CellCaller, { kind: 'anonymous' }> = {
 	kind: 'anonymous'
 };
 
 /**
  * A server-side read that filters nothing, for a caller that acts for the
- * server itself (a seed). A caller's read binds its own viewer instead.
+ * server itself (a seed). A request's read binds its own caller instead.
  */
-export const CELL_VIEWER_UNRESTRICTED: Extract<CellViewer, { kind: 'unrestricted' }> = {
+export const CELL_CALLER_UNRESTRICTED: Extract<CellCaller, { kind: 'unrestricted' }> = {
 	kind: 'unrestricted'
 };
 
 /**
- * The `CellViewer` the SQL cell rules bind for `auth`: the acting actor, the
+ * The `CellCaller` the SQL cell rules bind for `auth`: the acting actor, the
  * global `admin` grant, and the role grants a role-shaped cell grant is
  * matched against — the context's, active-filtered at load
  * (`query_role_grant_find_active_for_actor`), so expiry is not judged again; a
@@ -83,13 +83,13 @@ export const CELL_VIEWER_UNRESTRICTED: Extract<CellViewer, { kind: 'unrestricted
  * (`has_scoped_role(auth, ROLE_ADMIN, null)`), never a scoped one. An
  * account-grain context binds as anonymous: it acts as no actor and holds no
  * role grants, so for cells it is admitted exactly as anonymous is. Never the
- * unrestricted viewer.
+ * unrestricted caller.
  *
  * @param auth - request context, or `null` for unauthenticated callers
- * @returns the viewer
+ * @returns the caller
  */
-export const cell_viewer_from_auth = (auth: RequestContext | null): CellViewer => {
-	if (auth === null || auth.actor === null) return CELL_VIEWER_ANONYMOUS;
+export const cell_caller_from_auth = (auth: RequestContext | null): CellCaller => {
+	if (auth === null || auth.actor === null) return CELL_CALLER_ANONYMOUS;
 	return {
 		kind: 'actor',
 		actor_id: auth.actor.id,
@@ -99,10 +99,10 @@ export const cell_viewer_from_auth = (auth: RequestContext | null): CellViewer =
 };
 
 /**
- * Where a query binds the `CellViewer` facts the fragments read
+ * Where a query binds the `CellCaller` facts the fragments read
  * (`can_view_cell_sql`, `cell_access_sql`) — each a `$N` placeholder.
  */
-export interface CellViewerSqlParams {
+export interface CellCallerSqlParams {
 	/** The global-admin flag (`bool`). */
 	readonly is_admin: string;
 	/** The acting actor (`uuid`, NULL when anonymous) — the owner arm and the actor-shaped grant arm. */
@@ -110,7 +110,7 @@ export interface CellViewerSqlParams {
 }
 
 /**
- * The viewer's bind values, in the order `[is_admin, actor_id, roles,
+ * The caller's bind values, in the order `[is_admin, actor_id, roles,
  * scope_ids]` — the arm unzipped into the four parameters the SQL reads.
  *
  * The role grants travel as pairs and are unzipped here into the parallel
@@ -119,23 +119,23 @@ export interface CellViewerSqlParams {
  * arm of `can_view_cell_sql` that admits every cell; `anonymous` binds no
  * actor, no admin flag and no role grants.
  *
- * @param viewer - the caller
+ * @param caller - who is reading
  * @returns the four bind values
  */
-export const cell_viewer_params = (
-	viewer: CellViewer
+export const cell_caller_params = (
+	caller: CellCaller
 ): [boolean, Uuid | null, Array<string>, Array<Uuid | null>] => {
-	switch (viewer.kind) {
+	switch (caller.kind) {
 		case 'anonymous':
 			return [false, null, [], []];
 		case 'unrestricted':
 			return [true, null, [], []];
 		case 'actor':
 			return [
-				viewer.is_admin,
-				viewer.actor_id,
-				viewer.role_grants.map((g) => g.role),
-				viewer.role_grants.map((g) => g.scope_id)
+				caller.is_admin,
+				caller.actor_id,
+				caller.role_grants.map((g) => g.role),
+				caller.role_grants.map((g) => g.scope_id)
 			];
 	}
 };
@@ -143,7 +143,7 @@ export const cell_viewer_params = (
 /**
  * The `caller_role_grants` CTE body (no `WITH`): the caller's
  * `(role, scope_id)` pairs, unnested once per query from the parallel arrays
- * `cell_viewer_params` binds at placeholders `roles` and `scope_ids`, so the
+ * `cell_caller_params` binds at placeholders `roles` and `scope_ids`, so the
  * grant arms read one set of pairs rather than each re-scanning `unnest`.
  *
  * @param roles - the placeholder of the roles array (`text[]`)
@@ -189,7 +189,7 @@ export const cell_grant_admits_caller_sql = (g_alias: string, actor_id: string):
  * @param params - where the query binds the caller
  * @returns the SQL predicate (parenthesized)
  */
-export const can_view_cell_sql = (c_alias: string, params: CellViewerSqlParams): string => {
+export const can_view_cell_sql = (c_alias: string, params: CellCallerSqlParams): string => {
 	const { is_admin, actor_id } = params;
 	return `(
 	     ${is_admin}::bool
@@ -231,14 +231,14 @@ export const cell_access_edits = (access: CellAccess): boolean =>
  *   can't disagree.
  * - `'none'` otherwise.
  *
- * An unrestricted viewer (`CELL_VIEWER_UNRESTRICTED`) reads as `'manage'`. Needs
+ * An unrestricted caller (`CELL_CALLER_UNRESTRICTED`) reads as `'manage'`. Needs
  * the `caller_role_grants_cte` in scope; liveness is the query's own clause.
  *
  * @param c_alias - the `cell` alias in the enclosing query
  * @param params - where the query binds the caller
  * @returns the SQL expression (parenthesized), of type `text`
  */
-export const cell_access_sql = (c_alias: string, params: CellViewerSqlParams): string => {
+export const cell_access_sql = (c_alias: string, params: CellCallerSqlParams): string => {
 	const { is_admin, actor_id } = params;
 	return `(CASE
 	     WHEN ${is_admin}::bool THEN 'manage'

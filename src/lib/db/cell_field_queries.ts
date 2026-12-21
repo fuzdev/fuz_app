@@ -27,8 +27,8 @@ import { columns_sql, iso8601_timestamp_expr, qualify_columns } from './sql_colu
 import {
 	can_view_cell_sql,
 	caller_role_grants_cte,
-	cell_viewer_params,
-	type CellViewer
+	cell_caller_params,
+	type CellCaller
 } from './cell_access_sql.ts';
 import {
 	list_page_natural_order_sql,
@@ -123,12 +123,12 @@ export const query_cell_field_delete = async (
  * bytewise (`COLLATE "C"`), so both spines' engines agree whatever the
  * database's collation.
  *
- * Up to `limit` fields whose target is live and one `viewer` may view
+ * Up to `limit` fields whose target is live and one `caller` may view
  * (`can_view_cell_sql`, applied before the limit); `name_after` pages on.
  * The source-view gate is the caller's responsibility.
  *
  * @param deps - query deps
- * @param viewer - who is reading; `CELL_VIEWER_UNRESTRICTED` filters nothing
+ * @param caller - who is reading; `CELL_CALLER_UNRESTRICTED` filters nothing
  * @param source_id - source cell id
  * @param options - `limit` caps the row count (omitted = unbounded); `name_after`
  *   resumes after a name (keyset pagination)
@@ -136,7 +136,7 @@ export const query_cell_field_delete = async (
  */
 export const query_cell_field_list_for_source = async (
 	deps: QueryDeps,
-	viewer: CellViewer,
+	caller: CellCaller,
 	source_id: Uuid,
 	options?: { limit?: number; name_after?: string }
 ): Promise<Array<CellFieldRow>> => {
@@ -152,7 +152,7 @@ export const query_cell_field_list_for_source = async (
 		   AND ($3::text IS NULL OR ${list_page_natural_collate_sql('f.name')} > $3)
 		 ORDER BY ${list_page_natural_collate_sql('f.name')} ASC
 		 LIMIT $2`,
-		[source_id, limit, name_after, ...cell_viewer_params(viewer)]
+		[source_id, limit, name_after, ...cell_caller_params(caller)]
 	);
 };
 
@@ -167,13 +167,13 @@ export interface CellFieldEdgeRow extends CellFieldRow {
  * name bytewise — the order the `field_ca` cursor
  * (`CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR`) pages.
  *
- * Up to `limit` fields whose source is live and one `viewer` may view —
+ * Up to `limit` fields whose source is live and one `caller` may view —
  * filtered before the limit (`can_view_cell_sql`), so sources the caller
  * can't see never crowd out ones it can. `after` pages on. The target-view
  * gate is the caller's responsibility.
  *
  * @param deps - query deps
- * @param viewer - who is reading; `CELL_VIEWER_UNRESTRICTED` filters nothing
+ * @param caller - who is reading; `CELL_CALLER_UNRESTRICTED` filters nothing
  * @param target_id - target cell id
  * @param options - `limit` caps the row count (omitted = unbounded); `after`
  *   resumes after a field: its `created_at` micros and source id, and its name
@@ -181,7 +181,7 @@ export interface CellFieldEdgeRow extends CellFieldRow {
  */
 export const query_cell_field_list_for_target = async (
 	deps: QueryDeps,
-	viewer: CellViewer,
+	caller: CellCaller,
 	target_id: Uuid,
 	options?: { limit?: number; after?: { edge: ListPagePosition; name: string } }
 ): Promise<Array<CellFieldEdgeRow>> => {
@@ -208,7 +208,7 @@ export const query_cell_field_list_for_target = async (
 		[
 			target_id,
 			options?.limit ?? null,
-			...cell_viewer_params(viewer),
+			...cell_caller_params(caller),
 			...(after ? [after.edge.micros, after.edge.id, after.name] : [])
 		]
 	);

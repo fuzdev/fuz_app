@@ -39,7 +39,7 @@ export interface PairHeld {
 /**
  * Only an `actor` caller is `A` and holds role grants: role grants need an
  * acting actor, so an anonymous or account caller holding one is
- * unrepresentable (`RequestContext`, `CellViewer`) and no case of the domain.
+ * unrepresentable (`RequestContext`, `CellCaller`) and no case of the domain.
  */
 export type PairCaller =
 	| { readonly kind: 'anonymous' | 'account'; readonly held: readonly [] }

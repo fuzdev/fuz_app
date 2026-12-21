@@ -2,7 +2,7 @@
  * The cell verbs' shared gates and audit emit.
  *
  * Every gate reads the cell with the caller's level on it in one query
- * (`query_cell_for_viewer`), and answers a miss and a denial with the same
+ * (`query_cell_for_caller`), and answers a miss and a denial with the same
  * `cell_not_found` 404. A 403 on denial would confirm the row exists, so a
  * caller with no authority could walk ids and read a private cell's existence
  * off the difference; one wire shape for both is the IDOR mask. Each gate
@@ -20,9 +20,9 @@ import { dev_only, jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import { is_schema_validation_error, to_wire_issues } from '../schema_issues.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
 import {
-	query_cell_access_for_viewer,
+	query_cell_access_for_caller,
 	query_cell_bump_revision,
-	query_cell_for_viewer,
+	query_cell_for_caller,
 	query_cell_lock_for_grant,
 	query_cell_lock_for_write,
 	type CellRow
@@ -106,7 +106,7 @@ const require_cell_access = async (
 	cell_id: Uuid,
 	admits: (access: CellAccess) => boolean
 ): Promise<{ cell: CellRow; access: CellAccess }> => {
-	const read = await query_cell_for_viewer(deps, auth, cell_id);
+	const read = await query_cell_for_caller(deps, auth, cell_id);
 	if (!read || !admits(read.access)) throw cell_not_found_error();
 	return { cell: read.cell, access: read.access };
 };
@@ -114,7 +114,7 @@ const require_cell_access = async (
 /**
  * Load a cell and gate the caller on view (`CellAccess` above `'none'`),
  * 404-masking a miss and a denial alike, in one query
- * (`query_cell_for_viewer`).
+ * (`query_cell_for_caller`).
  *
  * The read tier: a create's parent, a clone's source, and the endpoints of
  * the public relation lists, where `auth` may be `null`. The far end a write
@@ -137,7 +137,7 @@ export const require_viewable_cell = (
 /**
  * Load a cell and gate the caller on manage (`CellAccess` `'manage'`),
  * 404-masking a miss and a denial alike, in one query
- * (`query_cell_for_viewer`).
+ * (`query_cell_for_caller`).
  *
  * The manage tier: `cell_delete`, `cell_grant_create`, `cell_grant_list`.
  * Manage is admin-or-owner and not a
@@ -163,7 +163,7 @@ export const require_manageable_cell = (
  * again: what every content write (`cell_update`, a field or item write) runs
  * before it decides anything else.
  *
- * First the caller's level on an unlocked read (`query_cell_access_for_viewer`,
+ * First the caller's level on an unlocked read (`query_cell_access_for_caller`,
  * the level alone), refused as `cell_not_found` on a miss and on a level
  * below edit, so a refused caller takes no lock. Then the row under
  * `FOR NO KEY UPDATE` (`query_cell_lock_for_write`), so two writes to one cell
@@ -191,11 +191,11 @@ export const lock_editable_cell = async (
 	auth: RequestActorContext,
 	cell_id: Uuid
 ): Promise<{ cell: CellRow; access: CellAccess }> => {
-	const gate = await query_cell_access_for_viewer(ctx, auth, cell_id);
+	const gate = await query_cell_access_for_caller(ctx, auth, cell_id);
 	if (gate === null || !cell_access_edits(gate)) throw cell_not_found_error();
 	const cell = await query_cell_lock_for_write(ctx, cell_id);
 	if (!cell) throw cell_not_found_error();
-	const access = await query_cell_access_for_viewer(ctx, auth, cell.id);
+	const access = await query_cell_access_for_caller(ctx, auth, cell.id);
 	if (access === null || !cell_access_edits(access)) throw cell_not_found_error();
 	return { cell, access };
 };
@@ -207,7 +207,7 @@ export const lock_editable_cell = async (
  * caller could point a field at any id and read the answer off whether the
  * write succeeded. A miss and a denial answer the same `cell_not_found` 404.
  *
- * The level alone (`query_cell_access_for_viewer`), read after the lock so a
+ * The level alone (`query_cell_access_for_caller`), read after the lock so a
  * grant revoked, a cell made private, or a cell deleted while the write waited
  * refuses the link. A residual remains: the far end isn't locked, so a change
  * to it that commits between this read and the write's commit still lands
@@ -226,7 +226,7 @@ export const require_link_end_viewable = async (
 	auth: RequestActorContext,
 	cell_id: Uuid
 ): Promise<void> => {
-	const access = await query_cell_access_for_viewer(ctx, auth, cell_id);
+	const access = await query_cell_access_for_caller(ctx, auth, cell_id);
 	if (access === null || access === 'none') throw cell_not_found_error();
 };
 
@@ -237,7 +237,7 @@ export const require_link_end_viewable = async (
  * change commits before the change does, and one that locks after reads the
  * changed level, so a revoke or a downgrade that answered is never followed
  * by a write it should have refused. The level is a second statement after
- * the lock (`query_cell_access_for_viewer`), for the reason there.
+ * the lock (`query_cell_access_for_caller`), for the reason there.
  *
  * Call it after the verb decided on an unlocked read, so a refused caller
  * takes no lock: a share locker doesn't queue behind a waiting write, so
@@ -259,7 +259,7 @@ export const lock_cell_for_grant_change = async (
 ): Promise<{ id: Uuid; created_by: Uuid | null; access: CellAccess } | null> => {
 	const cell = await query_cell_lock_for_grant(ctx, cell_id);
 	if (!cell) return null;
-	const access = await query_cell_access_for_viewer(ctx, auth, cell.id);
+	const access = await query_cell_access_for_caller(ctx, auth, cell.id);
 	if (access === null) return null;
 	return { id: cell.id, created_by: cell.created_by, access };
 };

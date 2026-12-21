@@ -59,7 +59,7 @@ import {
 	CELL_FIELD_LIST_SOURCE_CURSOR_GRAMMAR,
 	CELL_FIELD_LIST_TARGET_CURSOR_GRAMMAR
 } from './cell_field_action_specs.ts';
-import { cell_viewer_from_auth } from '../db/cell_access_sql.ts';
+import { cell_caller_from_auth } from '../db/cell_access_sql.ts';
 import {
 	bump_cell_revision,
 	emit_cell_audit,
@@ -185,7 +185,7 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 		}
 		// an omitted limit is the default page, either direction
 		const limit = input.limit ?? CELL_RELATION_LIST_LIMIT_DEFAULT;
-		const viewer = cell_viewer_from_auth(auth);
+		const caller = cell_caller_from_auth(auth);
 		let page: ListPage<FieldJson>;
 		let far_ends: Array<Uuid>;
 		if (forward) {
@@ -193,7 +193,7 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 			// whose target the caller may view (strict target-visibility, in SQL
 			// before the limit).
 			const { cell: source } = await require_viewable_cell(ctx, auth, input.source_id!);
-			const rows = await query_cell_field_list_for_source(ctx, viewer, source.id, {
+			const rows = await query_cell_field_list_for_source(ctx, caller, source.id, {
 				// one past the page, to learn whether a next one exists
 				limit: limit + 1,
 				name_after: after?.position.key
@@ -215,7 +215,7 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 			// Then page the fields whose source the caller may view — filtered in
 			// SQL before the limit, so hidden sources never crowd out visible ones.
 			const edge = after?.position.edge;
-			const rows = await query_cell_field_list_for_target(ctx, viewer, target.id, {
+			const rows = await query_cell_field_list_for_target(ctx, caller, target.id, {
 				limit: limit + 1,
 				after: edge ? { edge, name: after!.position.key } : undefined
 			});
@@ -232,7 +232,7 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 		return {
 			items: page.items,
 			next_cursor: page.next_cursor,
-			...(input.with_cells ? { cells: await query_far_end_cells_json(ctx, viewer, far_ends) } : {})
+			...(input.with_cells ? { cells: await query_far_end_cells_json(ctx, caller, far_ends) } : {})
 		};
 	};
 

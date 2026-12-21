@@ -1,7 +1,7 @@
 /**
  * Role-scope matching in the SQL forms, held to the stated cases of
  * `../cell_role_scope_cases.ts`. Each case's caller is bound through
- * `cell_viewer_from_auth`, and each form must answer as the case says:
+ * `cell_caller_from_auth`, and each form must answer as the case says:
  *
  * - `query_cell_list`, general and `shared_with_caller_only`,
  *   `query_cell_load_many_within`, and `query_cell_item_list_for_parent` (every
@@ -38,9 +38,9 @@ import {
 import {
 	caller_role_grants_cte,
 	cell_access_sql,
-	cell_viewer_from_auth,
-	cell_viewer_params,
-	type CellViewer
+	cell_caller_from_auth,
+	cell_caller_params,
+	type CellCaller
 } from '#lib/db/cell_access_sql.ts';
 import type { QueryDeps } from '#lib/db/query_deps.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
@@ -63,7 +63,7 @@ interface Seeded {
 	readonly c: ScopeCase;
 	readonly cell_id: Uuid;
 	readonly grant_id: Uuid;
-	readonly viewer: CellViewer;
+	readonly caller: CellCaller;
 }
 
 interface Seed {
@@ -80,7 +80,7 @@ const seed = async (deps: QueryDeps): Promise<Seed> => {
 		username: 'scope_owner',
 		password_hash: 'x'
 	});
-	const { actor: caller } = await query_create_account_with_actor(deps, {
+	const { actor: caller_actor } = await query_create_account_with_actor(deps, {
 		username: 'scope_caller',
 		password_hash: 'x'
 	});
@@ -106,14 +106,14 @@ const seed = async (deps: QueryDeps): Promise<Seed> => {
 		});
 		const base = create_test_context([
 			{
-				actor_id: caller.id,
+				actor_id: caller_actor.id,
 				role: c.held.role,
 				scope_kind: c.held.scope === null ? null : 'space',
 				scope_id: scope_id(c.held.scope)
 			}
 		]);
-		const auth: RequestContext = { ...base, actor: { ...base.actor, id: caller.id } };
-		cases.push({ c, cell_id: cell.id, grant_id: grant.id, viewer: cell_viewer_from_auth(auth) });
+		const auth: RequestContext = { ...base, actor: { ...base.actor, id: caller_actor.id } };
+		cases.push({ c, cell_id: cell.id, grant_id: grant.id, caller: cell_caller_from_auth(auth) });
 	}
 	return { hub, cases };
 };
@@ -146,7 +146,7 @@ describe_db('role-scope matching, the SQL forms', (get_db) => {
 			async (s) =>
 				(
 					await query_cell_list(deps, {
-						viewer: s.viewer,
+						caller: s.caller,
 						ids: [s.cell_id],
 						limit: UNBOUNDED
 					})
@@ -163,7 +163,7 @@ describe_db('role-scope matching, the SQL forms', (get_db) => {
 			async (s) =>
 				(
 					await query_cell_list(deps, {
-						viewer: s.viewer,
+						caller: s.caller,
 						ids: [s.cell_id],
 						limit: UNBOUNDED,
 						shared_with_caller_only: true
@@ -179,7 +179,7 @@ describe_db('role-scope matching, the SQL forms', (get_db) => {
 		await check_cases(
 			seeded,
 			async (s) => {
-				const rows = await query_cell_load_many_within(deps, s.viewer, [s.cell_id], UNBOUNDED);
+				const rows = await query_cell_load_many_within(deps, s.caller, [s.cell_id], UNBOUNDED);
 				assert.ok(rows, 'the load refused a set within its bound');
 				return rows.some((r) => r.id === s.cell_id);
 			},
@@ -193,7 +193,7 @@ describe_db('role-scope matching, the SQL forms', (get_db) => {
 		await check_cases(
 			seeded,
 			async (s) =>
-				(await query_cell_item_list_for_parent(deps, s.viewer, seeded.hub)).some(
+				(await query_cell_item_list_for_parent(deps, s.caller, seeded.hub)).some(
 					(i) => i.child_id === s.cell_id
 				),
 			view
@@ -206,7 +206,7 @@ describe_db('role-scope matching, the SQL forms', (get_db) => {
 		await check_cases(
 			seeded,
 			async (s) => {
-				const ids = (await query_cell_grants_for_caller_in_cells(deps, [s.cell_id], s.viewer)).map(
+				const ids = (await query_cell_grants_for_caller_in_cells(deps, [s.cell_id], s.caller)).map(
 					(g) => g.id
 				);
 				assert.ok(
@@ -227,7 +227,7 @@ describe_db('role-scope matching, the SQL forms', (get_db) => {
 				`WITH ${caller_role_grants_cte('$3', '$4')}
 				 SELECT ${cell_access_sql('c', { is_admin: '$1', actor_id: '$2' })} AS access
 				 FROM cell c WHERE c.id = $5`,
-				[...cell_viewer_params(s.viewer), s.cell_id]
+				[...cell_caller_params(s.caller), s.cell_id]
 			);
 			assert.strictEqual(rows.length, 1, `${s.c.name}: the level read missed the cell`);
 			const want = s.c.edit ? 'edit' : s.c.view ? 'view' : 'none';
