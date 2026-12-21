@@ -1,5 +1,209 @@
 # @fuzdev/fuz_app
 
+## 0.209.0
+
+### Minor Changes
+
+- break: the cross-backend suites' tested Bun floor is 1.5.0; `ws_upgrade_runtime_refusals` is `runtime_refusals` ([7acca39](https://github.com/fuzdev/fuz_app/commit/7acca39))
+  
+  - `BackendCapabilities.ws_upgrade_runtime_refusals` is renamed `runtime_refusals`, `WS_UPGRADE_RUNTIME_REFUSALS` `RUNTIME_REFUSALS` and `WsUpgradeRuntimeRefusal` `RuntimeRefusal`, and it covers plain requests too: `'repeated_host'` joins `'empty_host'`, for a runtime that answers more than one `Host` line with its own bodiless `400`, as Bun does from 1.5.0. A Bun backend of your own declares `runtime_refusals: ['repeated_host']`
+  - a row of `request_header_conformance.json` lists them as `runtime_refusals`, was `upgrade_runtime_refusal`
+  - the Bun spine config declares `ws_handshake_pipelining: true`: from 1.5.0 Bun hands over frames sent with the upgrade request, so a Bun backend's `expected_capability_skips` drops it
+- break: `cell_audit_list` is a global admin's alone ([6f478ad](https://github.com/fuzdev/fuz_app/commit/6f478ad))
+  
+  - only a caller holding the global `admin` role reads a cell's audit timeline; the cell's owner now gets the `cell_not_found` 404 a viewer, an editor and a stranger get, the same answer as a missing id. An admin gets that 404 for a missing or deleted cell. Input bounds still refuse with `invalid_params` ahead of the gate, for every caller the dispatcher admits
+  - `cell_audit_list`'s `cell_id` declares `id_access` `admin:field` (was `manage`), so the action manifest's column moves with it, and the spine's id seeding runner no longer seeds the method (an `admin` field is declared, not tested; the shared cell relations suite holds the 404 for the owner, an editor, a viewer and a stranger)
+  - `CellAccess`'s `'manage'` covers a cell's deletion, visibility and grants, no longer its audit timeline
+  - a UI that offered a cell's timeline to its owner gates it on the global `admin` role instead
+- break: `cell_get`'s bundle limit counts the edges the caller may view ([6ab2633](https://github.com/fuzdev/fuz_app/commit/6ab2633))
+  
+  - `cell_get` reads its `fields` and `members` through the caller-scoped relation reads, the far-end filter applied before `CELL_RELATIONS_BUNDLE_LIMIT`: a hidden edge no longer takes a slot, so visible edges past a run of hidden ones are bundled, and `fields_truncated` / `members_truncated` now mean more edges the caller may view (they were `true` whenever the raw relation passed the limit)
+  
+  break: `query_cell_visible_ids` is deleted
+  
+  - its one caller, `cell_get`'s bundle, now filters in SQL before its limit; a caller that needs the viewable subset of some ids reads them through `query_cell_list` with `ids` and its `caller`, or binds a `CellCaller` to a relation read
+  
+  break: the `fuz_cell` schema, edited in place
+  
+  - `cell_member.position` is `TEXT COLLATE "C"`, so the primary key orders a fractional index bytewise; the forward `cell_member_list` and `cell_get`'s bundle read it without an expression `COLLATE`
+  - adds `idx_cell_parent` on `cell(parent_id, created_at, id)` for live rows; drops `idx_cell_data` (the GIN on `data`, which no query used) and `idx_cell_item_parent_position` (the primary key covers it)
+  - the `full_cell_schema` migration's body changed in place, and migrations are tracked by name, so a database that already ran it keeps the old shape: on a non-`C` collation (`en_US.UTF-8`) it orders the forward member list and `cell_get`'s bundle by its own collation until migrated, and it still has `cell_item`, the `cell_visibility` enum and the old audit event names. Bring one to the new shape by hand, in one transaction: this entry's changes, the `cell.visibility` and `cell_field.name` ones, and the `cell_member` renames with the stored audit rows they name. It refuses, changing nothing, a database not in the shape it reads:
+  
+    ```sql
+    BEGIN;
+  
+    -- Refuse, rolling back, unless the database is in the shape this step reads.
+    DO $$
+    BEGIN
+      IF to_regclass('public.cell_item') IS NULL THEN
+        RAISE EXCEPTION 'no cell_item table: this database is not in the shape this step reads';
+      END IF;
+      IF to_regclass('public.cell_member') IS NOT NULL THEN
+        RAISE EXCEPTION 'cell_member already exists';
+      END IF;
+      IF to_regtype('public.cell_visibility') IS NULL THEN
+        RAISE EXCEPTION 'no cell_visibility type: this database is not in the shape this step reads';
+      END IF;
+      IF EXISTS (SELECT 1 FROM audit_log
+          WHERE event_type IN ('cell_item_insert', 'cell_item_move', 'cell_item_delete', 'cell_clone')
+            AND metadata IS NOT NULL AND jsonb_typeof(metadata) <> 'object') THEN
+        RAISE EXCEPTION 'an audit row to rewrite has metadata that is not an object';
+      END IF;
+    END
+    $$;
+  
+    -- positions and names order bytewise; each ALTER rewrites its table and rebuilds its primary key
+    ALTER TABLE cell_item ALTER COLUMN position TYPE text COLLATE "C";
+    ALTER TABLE cell_field ALTER COLUMN name TYPE text COLLATE "C";
+    DROP INDEX IF EXISTS idx_cell_data;
+    DROP INDEX IF EXISTS idx_cell_item_parent_position;
+    CREATE INDEX IF NOT EXISTS idx_cell_parent ON cell (parent_id, created_at, id) WHERE deleted_at IS NULL;
+  
+    -- cell_item is cell_member(list_id, position, member_id, created_at)
+    ALTER TABLE cell_item RENAME TO cell_member;
+    ALTER TABLE cell_member RENAME COLUMN parent_id TO list_id;
+    ALTER TABLE cell_member RENAME COLUMN child_id TO member_id;
+    ALTER TABLE cell_member RENAME CONSTRAINT cell_item_pkey TO cell_member_pkey;
+    ALTER TABLE cell_member RENAME CONSTRAINT cell_item_parent_id_fkey TO cell_member_list_id_fkey;
+    ALTER TABLE cell_member RENAME CONSTRAINT cell_item_child_id_fkey TO cell_member_member_id_fkey;
+    ALTER INDEX idx_cell_item_child RENAME TO idx_cell_member_member;
+    -- PostgreSQL 18 names its NOT NULL constraints; earlier versions keep none to rename
+    DO $$
+    DECLARE
+      pair text[];
+    BEGIN
+      FOREACH pair SLICE 1 IN ARRAY ARRAY[
+        ['cell_item_parent_id_not_null', 'cell_member_list_id_not_null'],
+        ['cell_item_position_not_null', 'cell_member_position_not_null'],
+        ['cell_item_child_id_not_null', 'cell_member_member_id_not_null'],
+        ['cell_item_created_at_not_null', 'cell_member_created_at_not_null']
+      ] LOOP
+        IF EXISTS (SELECT 1 FROM pg_constraint
+            WHERE conrelid = 'cell_member'::regclass AND conname = pair[1]) THEN
+          EXECUTE format('ALTER TABLE cell_member RENAME CONSTRAINT %I TO %I', pair[1], pair[2]);
+        END IF;
+      END LOOP;
+    END
+    $$;
+  
+    -- visibility is text with a CHECK; the default depends on the enum, so it goes first
+    ALTER TABLE cell ALTER COLUMN visibility DROP DEFAULT;
+    ALTER TABLE cell ALTER COLUMN visibility TYPE text USING visibility::text;
+    ALTER TABLE cell ALTER COLUMN visibility SET DEFAULT 'private';
+    ALTER TABLE cell ADD CONSTRAINT cell_visibility_check CHECK (visibility IN ('private', 'public'));
+    DROP TYPE cell_visibility;
+  
+    -- stored audit rows: metadata keys first, while the old event names still select the rows
+    UPDATE audit_log
+    SET metadata = (metadata - 'parent_id' - 'child_id')
+      || CASE WHEN metadata ? 'parent_id'
+        THEN jsonb_build_object('list_id', metadata -> 'parent_id') ELSE '{}'::jsonb END
+      || CASE WHEN metadata ? 'child_id'
+        THEN jsonb_build_object('member_id', metadata -> 'child_id') ELSE '{}'::jsonb END
+    WHERE event_type IN ('cell_item_insert', 'cell_item_move', 'cell_item_delete')
+      AND metadata IS NOT NULL;
+    UPDATE audit_log
+    SET metadata = (metadata - 'item_count') || jsonb_build_object('member_count', metadata -> 'item_count')
+    WHERE event_type = 'cell_clone' AND metadata ? 'item_count';
+    UPDATE audit_log
+    SET event_type = CASE event_type
+        WHEN 'cell_item_insert' THEN 'cell_member_insert'
+        WHEN 'cell_item_move' THEN 'cell_member_move'
+        WHEN 'cell_item_delete' THEN 'cell_member_remove'
+        WHEN 'cell_field_delete' THEN 'cell_field_remove'
+      END
+    WHERE event_type IN ('cell_item_insert', 'cell_item_move', 'cell_item_delete', 'cell_field_delete');
+  
+    COMMIT;
+    ```
+  
+    Each `ALTER … TYPE` rewrites its table and rebuilds its primary key. The visibility default goes first and comes back as text, since a default cast to the enum keeps the type in use. The audit rows keep their `seq` and contents but for the renamed event types and keys; a `cell_member_remove` row written by a staged delete, which named no member, still names none
+  
+  break: the schema snapshot records column collation
+  
+  - `ColumnSnapshot` gains `collation_name` (`information_schema.columns.collation_name`, `null` for the database default and an uncollatable type), and `diff_schema_snapshots` compares it, so twins declaring different collations on a column fail `assert_schema_snapshots_equal`. A consumer building `ColumnSnapshot` values by hand adds the field; the Rust twin's `_testing_schema_snapshot` answers it too
+- break: `cell_list` pages by keyset cursor and answers `{items, next_cursor, cell_grants?}` ([fd3efb2](https://github.com/fuzdev/fuz_app/commit/fd3efb2))
+  
+  - `cell_list` takes `cursor` (the previous page's `next_cursor`, absent or `null` for the first page) in place of `offset`, and answers `{items, next_cursor}` in place of `{cells}`; `cell_grants` stays beside them on the `shared_with: 'me'` path. A row added between two fetches, or edited under `order_by: 'created_at'`, no longer repeats or skips one on the next page; under `'updated_at'` an edit moves its row (`CellListInput`)
+  - a cursor names its list and the order that minted it, `v1.<tag>.<micros>.<id>` with the tag `cell_cd`, `cell_ca`, `cell_ud` or `cell_ua` (`cell_list_order_tag`, `CELL_LIST_CURSOR_GRAMMAR`, `CellListCursor`); a cursor off that grammar (another list's, an untagged one, micros past 9999), or naming another `order_by` / `order_direction` than the request's, is `invalid_params` with the reason `cursor_invalid`
+  - `order_by: 'updated_at'` orders by `COALESCE(updated_at, created_at)`, so a never-edited cell sorts by its creation, where it sorted after every edited cell
+  - an `ids` batch is never paged: it answers every live cell named that the caller may view, up to `CELL_LIST_LIMIT_MAX`, with `next_cursor: null`, where it answered the default page of 50. `limit`, `cursor`, `order_by` or `order_direction` beside `ids` is `invalid_params` with the reason `cell_list_ids_unpaged` (`ERROR_CELL_LIST_IDS_UNPAGED`); the other filters still combine with it
+  - a caller with no acting actor that is authenticated (an account with several actors naming none in `acting`) is refused `created_by` and `shared_with` with `cell_list_created_by_requires_auth` and `cell_list_shared_with_requires_auth`, as an unauthenticated one is, where it was served
+  - `query_cell_list` returns one page's rows, each a `CellListRow` (the `CellRow` with the caller's level, `access`, and its position, `page_micros`), and takes `after` (a parsed cursor's position) in place of `offset`; its `limit` is the rows read. Build the page with `to_list_page(rows, limit, to_item, cell_list_order_tag(order_by, order_direction))`
+  - the `SPINE_LIST_PAGING` census lists `cell_list` as `cursor`, with its tags
+  
+  break: a cell answers `updated_by` and `grant_count` by the caller's level
+  
+  - every output carrying a `CellJson` (`cell_create`, `cell_get`, `cell_update`, `cell_clone`, `cell_list`) answers `updated_by` as `null` to a caller below edit on the cell, and `grant_count` as `null` to one below manage; `CellJson.grant_count` is nullable. `created_by` is unchanged
+  - `to_cell_json(row, access)` takes the caller's level, required
+  
+  feat: `cell_list` filters by `parent_id`
+  
+  - `parent_id` lists the children of one cell, each still gated by view; it declares `id_access: view`
+  
+  break: every list cursor names its list: `v1.<tag>.<micros>.<id>`
+  
+  - `invite_list` mints `v1.invite_cd.<micros>.<id>` and `admin_session_list` `v1.session_cd.<micros>.<id>`, where both minted `v1.<micros>.<id>`. Cursors are opaque to clients, but one saved before the change is refused with `cursor_invalid`: page again from the start. Each list refuses every other list's cursor, and every list refuses micros past 9999-12-31 (`LIST_PAGE_MICROS_MAX`) at params validation, where such a cursor reached the query
+  - `db/list_page.ts`: a list declares a `ListPageCursorGrammar` (its tags, `<list>_<order>`, and its id kind) and builds its wire schema with `list_page_cursor_schema`; `INVITE_LIST_CURSOR_GRAMMAR` (`auth/invite_schema.ts`) and `ADMIN_SESSION_LIST_CURSOR_GRAMMAR` (`auth/account_schema.ts`) are the spine's. `ListPageCursor`, `ListPageHashCursor`, `LIST_PAGE_CURSOR_REGEX`, `LIST_PAGE_HASH_CURSOR_REGEX`, `LIST_PAGE_CURSOR_LENGTH_MAX` and `LIST_PAGE_HASH_CURSOR_LENGTH_MAX` are removed: build the schema, `list_page_cursor_regex` and `list_page_cursor_length_max` from a grammar
+  - `encode_list_page_cursor(position, tag)` and `to_list_page(rows, limit, to_item, tag)` take the tag, required, and throw for a row whose sort key is before 1970 or past 9999, which no cursor can carry; `parse_list_page_cursor(cursor, grammar)` answers `{tag, position}` or `null`
+  - `list_page_key_micros_sql`, `list_page_key_order_sql` and `list_page_key_after_sql` build a page over any sort key and `ListPageDirection`
+  - `ListPagingEntry` gains `tags`: a `cursor` entry names its tags, and the census refuses a cursor entry without them and a tag two lists share
+- break: the value a cell rule binds for the caller is a `CellCaller` ([da168ef](https://github.com/fuzdev/fuz_app/commit/da168ef))
+  
+  - `CellViewer` is `CellCaller`, and its family follows: `CELL_CALLER_ANONYMOUS`, `CELL_CALLER_UNRESTRICTED`, `cell_caller_from_auth`, `cell_caller_params`, `CellCallerRoleGrant` and `CellCallerSqlParams` (`db/cell_access_sql.ts`); `query_cell_for_caller` and `query_cell_access_for_caller` (`db/cell_queries.ts`); `CellListParams.viewer` is `caller`, and the relation reads' and `query_cell_load_many_within`'s `viewer` parameter is `caller`
+  
+  break: a list cell's members are `cell_member` rows, and the verbs and wire say so
+  
+  - the table `cell_item(parent_id, position, child_id, created_at)` is `cell_member(list_id, position, member_id, created_at)`, its reverse-lookup index `idx_cell_member_member`, its constraints PostgreSQL's default names for the new table; a database that already ran `full_cell_schema` gets there by the hand step in the `fuz_cell` schema entry
+  - the verbs: `cell_item_insert`, `cell_item_move`, `cell_item_delete` and `cell_item_list` are `cell_member_insert`, `cell_member_move`, `cell_member_remove` and `cell_member_list`; `cell_field_delete` is `cell_field_remove`. Removing a member or a field leaves the cell it names untouched
+  - the wire: every member verb takes `list_id` and `member_id` in place of `parent_id` and `child_id`; a member is `{list_id, position, member_id, created_at}` (`CellMemberJson`); `cell_member_insert` and `cell_member_move` answer `{member}`, not `{item}`; `cell_member_remove` and `cell_field_remove` answer `{ok, removed}`, not `{ok, deleted}`; `cell_member_list` still answers `{items, next_cursor, cells?}`; `cell_get`'s bundle answers `members` and `members_truncated` in place of `items` and `items_truncated`; `cell_clone`'s `deep` recurses into `members[]`
+  - the refusal reasons: `cell_item_position_taken` is `cell_member_position_taken`, and `cell_item_list_requires_parent_or_child` is `cell_member_list_requires_list_or_member`
+  - the audit log: the events `cell_item_insert`, `cell_item_move` and `cell_item_delete` are `cell_member_insert`, `cell_member_move` and `cell_member_remove`, and `cell_field_delete` is `cell_field_remove`; their metadata names `list_id` and `member_id` in place of `parent_id` and `child_id`, and `cell_member_remove`'s `member_id` is required, as the event is written only when a member was removed; `cell_clone`'s `item_count` is `member_count`; `cell_audit_list` finds a cell on `list_id` and `member_id`. The hand step rewrites the stored rows
+  - the exports: `auth/cell_item_action_specs.ts`, `auth/cell_item_actions.ts`, `auth/cell_item_audit_metadata.ts` and `db/cell_item_queries.ts` are `auth/cell_member_action_specs.ts`, `auth/cell_member_actions.ts`, `auth/cell_member_audit_metadata.ts` and `db/cell_member_queries.ts`, and their names follow: `CellMemberJson` and `to_cell_member_json` (were `ItemJson` and `to_item_json`), `CellMemberPosition`, `CellMemberRow`, `CellMemberEdgeRow`, `CELL_MEMBER_COLUMNS`, `CellMemberInsertQueryInput`, `CellMemberInsertInput` / `CellMemberMoveInput` / `CellMemberRemoveInput` / `CellMemberListInput` and their outputs, `cell_member_insert_action_spec` / `cell_member_move_action_spec` / `cell_member_remove_action_spec` / `cell_member_list_action_spec`, `all_cell_member_action_specs`, `create_cell_member_actions`, `CellMemberInsertAuditMetadata` / `CellMemberMoveAuditMetadata` / `CellMemberRemoveAuditMetadata`, `ERROR_CELL_MEMBER_POSITION_TAKEN`, `ERROR_CELL_MEMBER_LIST_REQUIRES_LIST_OR_MEMBER`, and `query_cell_member_insert` / `query_cell_member_move` / `query_cell_member_remove` / `query_cell_member_list_for_list` / `query_cell_member_list_for_member`; `CellFieldRemoveInput` / `CellFieldRemoveOutput`, `cell_field_remove_action_spec`, `CellFieldRemoveAuditMetadata` and `query_cell_field_remove` (were `…Delete…`)
+  - `FieldJson` / `to_field_json` are `CellFieldJson` / `to_cell_field_json`, and `GrantJson` / `to_grant_json` are `CellGrantJson` / `to_cell_grant_json`
+- break: `cell_member_list` and `cell_field_list` page by keyset cursor, both directions, and answer `{items, next_cursor, cells?}` ([c75d9db](https://github.com/fuzdev/fuz_app/commit/c75d9db))
+  
+  - `cell_member_list` takes `cursor` (the previous page's `next_cursor`, absent or `null` for the first page) in place of `position_after`, forward (`list_id`) and reverse (`member_id`) alike; `cell_field_list` takes it in place of `name_after`, forward (`source_id`) and reverse (`target_id`). Both answer `{items, next_cursor}`; `cell_field_list` answered `{fields}`. The reverse lists, which had no cursor, page too
+  - the cursors: forward `v1.member_pa.<position>` and `v1.field_na.<name>`, in the key's order compared bytewise; reverse `v1.member_ca.<micros>.<list_id>.<position>` and `v1.field_ca.<micros>.<source_id>.<name>`, oldest edge first, then the far end's id, then the key. A cursor off both grammars of its verb is refused at params validation, and one of the other direction by the handler, both `invalid_params` with the reason `cursor_invalid` (`CellMemberListCursor`, `CellFieldListCursor`, `CELL_MEMBER_LIST_FORWARD_CURSOR_GRAMMAR`, `CELL_MEMBER_LIST_REVERSE_CURSOR_GRAMMAR`, `CELL_FIELD_LIST_FORWARD_CURSOR_GRAMMAR`, `CELL_FIELD_LIST_REVERSE_CURSOR_GRAMMAR`)
+  - the forward lists order by `position` and `name` bytewise (`COLLATE "C"`): on an `en_US.UTF-8` PostgreSQL a mixed-case position (`a` before `B`) or an underscored name sorted by the locale, and now sorts bytewise as the fractional index means. Each takes the collation from its column (`cell_member.position` and `cell_field.name`, `TEXT COLLATE "C"`), so a database that ran `full_cell_schema` before those column changes orders them by its own collation until migrated (see the `fuz_cell` schema entry)
+  - `with_cells: true` adds `cells`: each distinct far end of the page's edges once, in the order the edges first name it, as the caller may see it (`CellJson` with its level's two nulls). Beside a `limit` past `CELL_LIST_LIMIT_MAX` (200) it is `invalid_params` with the reason `cell_relation_list_with_cells_limit` (`ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT`, `auth/cell_relation_list_limit.ts`)
+  - `query_cell_member_list_for_member` and `query_cell_field_list_for_target` take `after` and return rows with `page_micros` (`CellMemberEdgeRow`, `CellFieldEdgeRow`)
+  
+  break: `cell_grant_list` pages by keyset cursor and answers `{items, next_cursor}`
+  
+  - `cell_grant_list` takes `limit` (default `CELL_GRANT_LIST_LIMIT_DEFAULT`, 50, max `CELL_GRANT_LIST_LIMIT_MAX`, 200) and `cursor` (`v1.grant_ca.<micros>.<grant_id>`, oldest first, `CELL_GRANT_LIST_CURSOR_GRAMMAR`), and answers `{items, next_cursor}` in place of `{grants}`, which held every grant on the cell
+  - `query_cell_grant_list_for_cell` takes `{limit, after}` and returns `CellGrantPageRow`s; omitted, it still reads every grant
+  
+  break: `db/list_page.ts` cursors carry a natural key
+  
+  - `ListPageCursorGrammar.id_kind` may be `null`, and a grammar may name a `natural_kind` (`ListPageNaturalKind`, `'position'` or `'name'`): `<key>` alone, or `<micros>.<id>.<key>` beside an id kind. Read one with `parse_list_page_natural_cursor`, mint one with `encode_list_page_natural_cursor`, page with `to_list_page_natural`; `list_page_natural_collate_sql`, `list_page_natural_after_sql` and `list_page_natural_order_sql` build the SQL. `list_page_cursor_schema` takes one grammar or several, for a verb that reads a list both ways
+  - the `SPINE_LIST_PAGING` census lists `cell_member_list`, `cell_field_list` and `cell_grant_list` as `cursor`, with their tags
+  
+  break: `CellJson` and its pieces move to `auth/cell_json_schema.ts`
+  
+  - `CellJson`, `CellVisibility`, `CellPath`, `CellRevision`, `CELL_PATH_LENGTH_MAX`, `CELL_KIND_LENGTH_MAX` and `CELL_REVISION_MAX` moved out of `auth/cell_action_specs.ts`, so the relation specs answer cells without a module cycle: import them from there
+- break: `cell.visibility` is text with a `CHECK`, and `cell_field.name` is collated `"C"` ([6fae6fc](https://github.com/fuzdev/fuz_app/commit/6fae6fc))
+  
+  - `cell.visibility` is `TEXT NOT NULL DEFAULT 'private'` with the column check `cell_visibility_check` (`'private'` or `'public'`); the `cell_visibility` enum type is gone, so SQL casting to `::cell_visibility` fails, and a visibility binds as text. `CellVisibility` and its wire values are unchanged
+  - `cell_field.name` is `TEXT COLLATE "C"`, so the primary key serves the forward `cell_field_list`'s bytewise order, which reads the column without an expression `COLLATE`
+  - both are edits to the `full_cell_schema` migration's body, which a database that already ran it doesn't run again: bring one to the new shape with the hand step in the `fuz_cell` schema entry
+- fix: the RPC client's error phases, and what an invalid handler output says ([040c879](https://github.com/fuzdev/fuz_app/commit/040c879))
+  
+  - a `receive_response` handler that throws now runs the `receive_error` handler, as a `send_request` throw already ran `send_error`
+  - a handler output that doesn't match `spec.output` is an `internal_error` (was `validation_error`), and its `data` no longer carries `output`; answering a remote caller, the mismatch is described only in development, and logged in production
+  - a `send_error` handler that throws while answering a remote caller no longer sends its raw message in production; that and any other redacted throw is logged
+  - `create_throwing_api` leaves a sync `local_call` method synchronous: its value is returned as it is, never a promise and never unwrapped as a `Result`, and its throw is synchronous too
+  - an async `local_call` whose `signal` is already aborted answers `request_cancelled` (was `internal_error`)
+  
+  break: remove `create_action_event_from_json` and `ActionEvent.update_progress`
+  
+  - construct with `new ActionEvent(environment, spec, json)`, the spec from `environment.lookup_action_spec(json.method)`, throwing when that is `undefined`; set `progress` with `event.set_data({ ...event.data, progress } as ActionEventDataUnion)`
+- break: the attack surface suites take `surface_source`, as every other suite does ([0154f13](https://github.com/fuzdev/fuz_app/commit/0154f13))
+  
+  - `describe_adversarial_auth`, `describe_adversarial_input`, `describe_adversarial_404`, `describe_rpc_attack_surface_tests` and `describe_standard_attack_surface_tests` take `surface_source: AppSurfaceSpec` in place of `build: () => AppSurfaceSpec`: pass `create_my_app_surface_spec()`
+  - `describe_standard_attack_surface_tests` also takes `rebuild_surface_source: () => AppSurfaceSpec`, the function itself, for its determinism test
+  - `assert_surface_deterministic` takes the surface and the function that rebuilds it
+
 ## 0.208.0
 
 ### Minor Changes
