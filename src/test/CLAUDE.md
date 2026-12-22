@@ -26,7 +26,33 @@ detail.
 
 Nothing on a push runs a Rust-backed project, so a change the Rust spine
 answers differently shows in the scheduled run or a local
-`npm run test:cross`. A release needs both.
+`npm run test:cross`. A release needs the local one (§Release check).
+
+## Release check
+
+A fuz_app or fuz release needs `npm run release:check` to pass here first. From
+`main` in both checkouts, with everything committed:
+
+1. `git pull` both.
+2. `FUZ_TEST_POSTGRES_URL=postgres://localhost/postgres npm run test:cross`
+3. `npm run release:check`
+4. Release: fuz_app with `gro publish --no-pull`, since a publish otherwise pulls
+   first and could ship commits nothing tested. When both release, check once,
+   before either version bump moves its commit.
+
+`test:cross` judges its own run, and records the fuz_app and fuz commits in the
+gitignored `cross_run.local.json` only when the run is good: PostgreSQL on,
+every step passed with a passing test, the Rust binary its own build
+(`FUZ_TESTING_NO_REBUILD` and `FUZ_TESTING_RUST_SPINE_STUB_BIN` unset), and both
+checkouts clean, at one commit and unwritten from start to finish, untracked
+files counting unless ignored. Otherwise it prints why. The last record goes as
+a run starts, so a killed run leaves none. `release:check` then refuses unless
+there is a record, both checkouts are clean, and both are at its commits. The
+rules are `cross_backend/cross_run_record.ts`'s.
+
+It doesn't cover the full fault list (`npm run test:faults`), the suites on
+pglet (a run on PostgreSQL starts no `pglet_server`), or files git ignores, such
+as a package copied into `node_modules` by hand.
 
 ## Test Layers
 
@@ -479,6 +505,8 @@ through vite's module runner and hides the error.
 npm run test:cross
 # the whole matrix on PostgreSQL, parity and the `db` project's pg leg included:
 FUZ_TEST_POSTGRES_URL=postgres://localhost/postgres npm run test:cross
+# at most three projects at once, where memory is short (all at once passes 10 GB):
+npm run test:cross -- --jobs=3
 # or one project:
 FUZ_TEST_CROSS_BACKEND=1 npx vitest run --project cross_backend_ts_node
 FUZ_TEST_CROSS_BACKEND=1 npx vitest run --project cross_backend_ts_bun
@@ -511,9 +539,8 @@ differential weekly (and by hand) on the latest Bun release and gates nothing.
 The Rust-backed projects run locally; the fuz repo's nightly `cross-contract`
 workflow also runs `cross_backend_rust_spine_stub`, `cross_backend_parity`,
 `cross_backend_security` and `cross_backend_timing` against this repo's `main`.
-Nothing runs them on a push, so a release needs a green `cross-contract` run at
-fuz's and fuz_app's current `main` (its summary names the commits it tested;
-dispatch one by hand when stale).
+Nothing runs them on a push, so a release needs a local run of the whole matrix
+at the commits it ships (§Release check).
 `cross_backend_swap` and `cross_backend_both_live` run locally only.
 
 The TS binary + the reusable test-server core/adapters it's built on live in

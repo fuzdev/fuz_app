@@ -5,7 +5,9 @@
  * vitest runs the projects of one invocation one after another (see the
  * comment in `vite.config.ts`), so this runs each project in a `vitest`
  * invocation of its own, all concurrently — which the projects' disjoint
- * ports, databases and temp directories allow (`cross_backend_projects.ts`).
+ * ports, databases and temp directories allow (`cross_backend_projects.ts`) —
+ * or at most `--jobs=<n>` at a time, where memory is short. A committed `.only`
+ * fails its step (`--allowOnly=false`).
  * The Rust stub is rebuilt once first (`rebuild_rust_spine_stub`, skipped by
  * `FUZ_TESTING_NO_REBUILD=1` as usual), and so is the `pglet_server` its
  * projects' databases run on (`prepare_pglet_server_binary`); every
@@ -50,21 +52,26 @@
  * them running. That takes a wedged event loop, since a live one runs the
  * `SIGTERM` teardown.
  *
+ * A run that is evidence for a release leaves a record of the commits it tested
+ * (`cross_run_record.ts`), which `npm run release:check` reads. Any other run
+ * prints why it isn't, and the last record is deleted as a run starts.
+ *
  * Refuses to start when `FUZ_TEST_SPINE_SUITES` is set: every invocation
  * inherits this process's env, so a shell exporting it would narrow
  * `spine_suites.cross.test.ts` in every project with no sign in the summary.
  *
- * Run: `node --conditions=development src/test/cross_backend/run_cross.ts`
- * (or `npm run test:cross`).
+ * Usage: `npm run test:cross -- [--jobs=<n>]`.
  *
  * @module
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
+
+import { map_concurrent } from '@fuzdev/fuz_util/async.ts';
 
 import { NO_REBUILD_ENV } from '#lib/testing/cross_backend/cargo_binary.ts';
 import {
@@ -79,6 +86,16 @@ import {
 	POSTGRES_ONLY_PROJECTS,
 	type CrossProjectName
 } from './cross_backend_projects.ts';
+import {
+	CROSS_RUN_RECORD_PATH,
+	list_binary_overrides,
+	list_files_written_since,
+	list_run_refusals,
+	read_checkouts,
+	resolve_checkout_dirs,
+	to_run_record,
+	type CrossRun
+} from './cross_run_record.ts';
 import {
 	rebuild_rust_spine_stub,
 	RUST_SPINE_STUB_CRATE,
@@ -113,7 +130,7 @@ const PARENT_POLL_INTERVAL_MS = 1_000;
 interface ProjectRun {
 	readonly name: string;
 	readonly outcome: 'passed' | 'failed' | 'timed out' | 'interrupted';
-	/** `exit N`, `signal SIG`, or a spawn failure. */
+	/** `exit N`, `signal SIG`, a spawn failure, or `not started`. */
 	readonly exit: string;
 	readonly duration_ms: number;
 	readonly report: VitestJsonReport | null;
@@ -144,12 +161,22 @@ if (process.env[SPINE_SUITES_ENV] !== undefined) {
 	process.exit(2);
 }
 
+const [jobs_arg, ...other_args] = process.argv.slice(2);
+const jobs = jobs_arg === undefined ? Infinity : Number(/^--jobs=([1-9]\d*)$/.exec(jobs_arg)?.[1]);
+if (Number.isNaN(jobs) || other_args.length > 0) {
+	console.error('run_cross: takes only --jobs=<n>, a positive integer');
+	process.exit(2);
+}
+
 const vitest_bin = join(
 	dirname(createRequire(import.meta.url).resolve('vitest/package.json')),
 	'vitest.mjs'
 );
 
 const live_children: Map<ChildProcess, string> = new Map();
+
+/** The steps `--jobs` holds back. */
+const waiting: Set<string> = new Set();
 
 /** Set once a signal (or the parent's exit) stops the run. */
 let interrupted = false;
@@ -164,6 +191,11 @@ const run_project = (
 	args: ReadonlyArray<string>
 ): Promise<ProjectRun> =>
 	new Promise((resolve) => {
+		waiting.delete(name);
+		if (interrupted) {
+			resolve({ name, outcome: 'interrupted', exit: 'not started', duration_ms: 0, report: null });
+			return;
+		}
 		const started_at = performance.now();
 		const child = spawn(
 			process.execPath,
@@ -172,6 +204,7 @@ const run_project = (
 				'run',
 				'--project',
 				project,
+				'--allowOnly=false',
 				'--reporter=default',
 				'--reporter=json',
 				`--outputFile.json=${report_path}`,
@@ -219,7 +252,8 @@ const run_project = (
 			const still_running = [...live_children.values()];
 			console.log(
 				`done ${name} (${outcome}, ${format_seconds(duration_ms)}) — ` +
-					(still_running.length ? `still running: ${still_running.join(', ')}` : 'none left')
+					(still_running.length ? `still running: ${still_running.join(', ')}` : 'none running') +
+					(waiting.size ? `; waiting: ${[...waiting].join(', ')}` : '')
 			);
 			resolve({ name, outcome, exit, duration_ms, report });
 		};
@@ -287,6 +321,14 @@ const started_at = performance.now();
 
 const postgres_url = process.env[FUZ_TEST_POSTGRES_URL_ENV] || undefined;
 
+await rm(CROSS_RUN_RECORD_PATH, { force: true });
+
+// read before the build, so an edit made while it compiles shows
+const binary_overrides = list_binary_overrides(process.env);
+const checkout_dirs = resolve_checkout_dirs();
+const checkouts_read_at = Date.now();
+const checkouts_before = read_checkouts(checkout_dirs);
+
 // one build for every Rust-backed project; it also defaults the binary path
 // in this process's env, which every invocation inherits
 rebuild_rust_spine_stub({ crate: RUST_SPINE_STUB_CRATE });
@@ -335,7 +377,7 @@ const steps: ReadonlyArray<{
 ];
 const names = steps.map((step) => step.name);
 console.log(
-	`running ${names.length} steps concurrently: ${names.join(', ')}` +
+	`running ${names.length} steps, ${jobs < names.length ? `${jobs} at a time` : 'all at once'}: ${names.join(', ')}` +
 		(not_run.length
 			? ` — not run (postgres-only, ${FUZ_TEST_POSTGRES_URL_ENV} unset): ${not_run.join(', ')}`
 			: '')
@@ -344,16 +386,9 @@ console.log(
 const report_dir = await mkdtemp(join(tmpdir(), 'fuz_app_cross_'));
 let runs: Array<ProjectRun>;
 try {
-	runs = await Promise.all(
-		steps.map((step) =>
-			run_project(
-				step.name,
-				step.project,
-				join(report_dir, `${step.name}.json`),
-				step.env,
-				step.args
-			)
-		)
+	for (const name of names) waiting.add(name);
+	runs = await map_concurrent(steps, jobs, (step) =>
+		run_project(step.name, step.project, join(report_dir, `${step.name}.json`), step.env, step.args)
 	);
 } finally {
 	await rm(report_dir, { recursive: true, force: true });
@@ -387,3 +422,27 @@ console.log(
 	`${failed.length === 0 ? 'all passed' : `${failed.length} of ${runs.length} failed`} in ${format_seconds(performance.now() - started_at)}`
 );
 if (failed.length > 0 || interrupted) process.exitCode = 1;
+
+const run: CrossRun = {
+	postgres: postgres_url !== undefined,
+	binary_overrides,
+	before: checkouts_before,
+	after: read_checkouts(checkout_dirs),
+	written: {
+		fuz_app: list_files_written_since(checkout_dirs.fuz_app, checkouts_read_at),
+		fuz: list_files_written_since(checkout_dirs.fuz, checkouts_read_at)
+	},
+	steps: runs.map(({ name, outcome, report }) => ({
+		name,
+		outcome,
+		passed: report?.numPassedTests ?? 0
+	}))
+};
+const refusals = list_run_refusals(run);
+if (refusals.length === 0) {
+	await writeFile(CROSS_RUN_RECORD_PATH, `${JSON.stringify(to_run_record(run), null, '\t')}\n`);
+	console.log('recorded for `npm run release:check`');
+} else {
+	console.log('not recorded, since this run clears no release:');
+	for (const refusal of refusals) console.log(`  - ${refusal}`);
+}
