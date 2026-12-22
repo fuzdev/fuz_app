@@ -140,7 +140,7 @@ and file access as a directory handle from `runtime/dir.ts`. The servers' file u
 - `@node-rs/argon2` (>=2) — optional, for `auth/password_argon2`
 - `@fuzdev/blake3-wasm` (>=0.2.0) — imported directly by `db/fact_disk_storage` (the streaming hasher); `auth/session_queries` and `auth/api_token` (session and API token hashes) reach it through `@fuzdev/fuz_util/hash_blake3.ts`
 - `pg` (>=8), `@electric-sql/pglite` (>=0.4) or `@fuzdev/pglet-wasm` (>=0.3.0) — optional, for `db/create_db` (`postgres://`, `file://` and `memory://` respectively); `@fuzdev/pglet-wasm` is also the default test database (`testing/db.ts`'s `create_default_db_factory`)
-- `@hono/node-server` (>=2), `ws` (>=8) — optional, for the Node server adapter + WebSocket transport
+- `@hono/node-server` (>=2.1.9), `ws` (>=8) — optional, for the Node server adapter + WebSocket transport
 - `@hono/bun` (>=1) — optional, for the Bun cross-backend testing server adapter (`testing/cross_backend/testing_server_bun.ts`)
 - `esm-env` (^1) — optional, for the DEV-only output-validation gate
 - `@fuzdev/fuz_css` (>=0.86.0) — optional, the classes and design tokens the `ui/` components are styled with

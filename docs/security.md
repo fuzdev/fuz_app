@@ -719,11 +719,10 @@ enforcement:
   another user's SSE stream by guessing or leaking a hash.
 - **No polling**: Disconnection is reactive — triggered by the revocation
   itself. No periodic role_grant refresh is needed.
-- **Client disconnect**: `create_sse_stream` closes its stream when the
-  client disconnects, including one that leaves
-  before the handler returns — a runtime cancels only a body it has started
-  sending (how it watches for that on `@hono/node-server` is `realtime/sse.ts`'s
-  TSDoc). The audit route registers the stream's close listener before
+- **Client disconnect**: `create_sse_stream` closes its stream when the client
+  disconnects, including one that leaves before the handler returns — a runtime
+  cancels a body only once the handler has returned it, so the stream watches
+  the request's `signal`. The audit route registers the stream's close listener before
   admitting it, so a client gone by then takes no slot and evicts no other
   stream.
 - **Factory-managed**: `audit_log_sse: true` on `create_app_server` handles all

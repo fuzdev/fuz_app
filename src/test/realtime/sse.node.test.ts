@@ -4,16 +4,16 @@
  * spine answers it (`open_sse_response`).
  *
  * A handler that awaits before it builds its stream — the audit-log route
- * re-reads the credential first — can lose its client in the meantime. The
- * adapter then never reads the response body: it finds the connection already
- * destroyed and returns without cancelling the stream, so a stream that only
- * closed on cancellation would stay registered for good. The cases register
+ * re-reads the credential first — can lose its client in the meantime, and the
+ * adapter cancels the response body only once it has it. A stream that closed
+ * on that alone would be admitted for a client already gone. The cases register
  * each stream in an `SseRegistry`, as the audit route does, and assert
  * the registry empties whichever side of the response the client leaves on.
  * The control case keeps its client and asserts the stream stays registered.
- * The early-leave case also runs over cleartext HTTP/2, where the adapter's
- * response object is no stream and the connection's state lives on its
- * `Http2Stream`. The streaming cases run over HTTP/1 only: `SSE_RESPONSE_HEADERS`
+ * The early-leave cases also run over cleartext HTTP/2, and beside them the
+ * adapter's own promise the stream rests on: a request `signal` first read
+ * after an `await` is aborted, whichever side of the read the client leaves
+ * on. The streaming cases run over HTTP/1 only: `SSE_RESPONSE_HEADERS`
  * sets `Transfer-Encoding: chunked`, which HTTP/2 forbids, so the adapter's
  * `writeHead` throws and no response starts there.
  *
@@ -55,6 +55,13 @@ interface TestServer {
 	client_left: () => Promise<void>;
 	/** Lets the handler past its gate to build and register its stream. */
 	open_gate: () => void;
+	/** The request's `signal`, first read past the gate, before the stream is built. */
+	signal: () => Promise<AbortSignal>;
+	/** Holds the handler from its registered stream until `release_response`. */
+	hold_response: () => void;
+	/** Resolves once the handler has registered its stream. */
+	registered: () => Promise<void>;
+	release_response: () => void;
 	/** Resolves once the handler has returned its response. */
 	responded: () => Promise<void>;
 	close: () => Promise<void>;
@@ -73,13 +80,19 @@ const start_server = async (transport: Transport): Promise<TestServer> => {
 	const gate = Promise.withResolvers<void>();
 	const response_returned = Promise.withResolvers<void>();
 	const client_left = Promise.withResolvers<void>();
+	const signal_read = Promise.withResolvers<AbortSignal>();
+	const stream_registered = Promise.withResolvers<void>();
+	let response_hold: PromiseWithResolvers<void> | null = null;
 	const app = new Hono();
 	app.get('/stream', async (c) => {
 		gate_reached.resolve();
 		await gate.promise;
+		signal_read.resolve(c.req.raw.signal);
 		const { response, stream } = open_sse_response(c, log);
 		const unsubscribe = registry.subscribe(stream);
 		stream.on_close(unsubscribe);
+		stream_registered.resolve();
+		await response_hold?.promise;
 		response_returned.resolve();
 		return response;
 	});
@@ -105,6 +118,12 @@ const start_server = async (transport: Transport): Promise<TestServer> => {
 		reached_gate: () => gate_reached.promise,
 		client_left: () => client_left.promise,
 		open_gate: () => gate.resolve(),
+		signal: () => signal_read.promise,
+		hold_response: () => {
+			response_hold = Promise.withResolvers<void>();
+		},
+		registered: () => stream_registered.promise,
+		release_response: () => response_hold?.resolve(),
 		responded: () => response_returned.promise,
 		close: () =>
 			new Promise<void>((resolve) => {
@@ -175,7 +194,29 @@ describe.each<Transport>(['http1', 'http2'])(
 			server.open_gate();
 			await server.responded();
 
+			assert.ok((await server.signal()).aborted, 'a signal first read after the client left');
 			await wait_until(() => server.registry.count === 0);
+		});
+
+		test('a client that leaves between the stream and its response leaves no stream behind', async () => {
+			const server = (current = await start_server(transport));
+			server.hold_response();
+			const req = open_request(transport, server.port);
+			await server.reached_gate();
+			server.open_gate();
+			await server.registered();
+			const signal = await server.signal();
+			assert.ok(!signal.aborted);
+			assert.strictEqual(server.registry.count, 1);
+
+			req.destroy();
+			await server.client_left();
+
+			// the response is still held, so only the signal can have closed it
+			await wait_until(() => server.registry.count === 0);
+			assert.ok(signal.aborted);
+			server.release_response();
+			await server.responded();
 		});
 	}
 );

@@ -100,60 +100,19 @@ export interface SseStreamOptions {
 }
 
 /**
- * The part of a Node stream read here: whether it is destroyed, and its `close`
- * event.
- */
-interface NodeConnectionStream {
-	readonly destroyed: boolean;
-	once: (event: 'close', listener: () => void) => unknown;
-}
-
-const is_node_connection_stream = (value: unknown): value is NodeConnectionStream => {
-	if (typeof value !== 'object' || value === null) return false;
-	const candidate = value as Partial<Record<keyof NodeConnectionStream, unknown>>;
-	return typeof candidate.destroyed === 'boolean' && typeof candidate.once === 'function';
-};
-
-/**
- * The Node stream that ends with the client's connection, from the
- * `c.env.outgoing` that `@hono/node-server` passes a handler: over HTTP/1 the
- * `ServerResponse` itself, over HTTP/2 the `Http2ServerResponse`'s `stream` —
- * the response is no stream there and has no `destroyed`.
- */
-const to_node_connection_stream = (env: unknown): NodeConnectionStream | null => {
-	if (typeof env !== 'object' || env === null) return null;
-	const outgoing = (env as { outgoing?: unknown }).outgoing;
-	if (typeof outgoing !== 'object' || outgoing === null) return null;
-	if (is_node_connection_stream(outgoing)) return outgoing;
-	const { stream } = outgoing as { stream?: unknown };
-	return is_node_connection_stream(stream) ? stream : null;
-};
-
-/**
  * Call `on_gone` once the client of `c` has disconnected — at once if it
  * already has.
  *
- * A stream closes on its own only when the runtime cancels the response body,
- * and a runtime cancels only a body it has started to send. A client that
- * leaves before the handler returns — one awaiting a credential re-read, say —
- * is never sent the body, so nothing would close the stream.
+ * A runtime cancels a response body only once the handler has returned it. A
+ * client that leaves before then — during a credential re-read, say — would
+ * otherwise leave a stream that looks live, and that a registry admits, maybe
+ * evicting one that is.
  *
- * On `@hono/node-server` the request's `signal` cannot be trusted for this:
- * the adapter creates it on first read and aborts it only if it existed when
- * the connection closed, so a handler that reads it after an `await` can hold
- * a signal that never fires. The Node stream behind the response says whether
- * the connection is gone and emits `close` when it goes, so that is what is
- * watched there — the response object (`c.env.outgoing`) over HTTP/1, its
- * `Http2Stream` over HTTP/2. Elsewhere the request's `signal` is the
- * disconnect — the Fetch-standard runtimes abort it when the client leaves.
+ * The request's `signal` is the disconnect on every runtime. A handler may
+ * first read it after an `await`, once the client is gone: `@hono/node-server`
+ * answers such a read with an aborted signal from 2.1.9, the peer floor.
  */
 const watch_client_disconnect = (c: Context, on_gone: () => void): void => {
-	const connection = to_node_connection_stream(c.env);
-	if (connection) {
-		if (connection.destroyed) on_gone();
-		else connection.once('close', on_gone);
-		return;
-	}
 	const { signal } = c.req.raw;
 	if (signal.aborted) on_gone();
 	else signal.addEventListener('abort', on_gone, { once: true });
@@ -181,9 +140,11 @@ export interface OpenedSseStream<T> {
  * something else answers it with none of the stream's headers.
  *
  * The stream exists — `send`, `close`, `on_close` work — from the moment this
- * returns. It stays open until `close()` or its client disconnects, whenever
- * that happens — also before the response is built, which no runtime reports
- * by cancelling a body it has not started to send. A client already gone when
+ * returns. It stays open until `close()` or its client disconnects, also
+ * before the response is built. A stream whose body isn't the response sent is
+ * the caller's to `close()`: once another response has completed, the client
+ * leaving isn't reported (`apply_route_specs` closes one its route didn't
+ * answer with). A client already gone when
  * this is called yields a stream that is already closed, so register cleanup
  * with `on_close` (which runs a late listener at once) before handing the
  * stream anywhere that would count it — `SseRegistry.admit` after
