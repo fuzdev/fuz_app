@@ -27,8 +27,10 @@
  *
  * The `/ready` schema-drift probe (`db/schema_ready.ts`) is the runtime net:
  * it fails the deploy loud when a live DB is missing a column the running code
- * expects, rather than letting auth break silently. Discipline prevents the
- * drift; the probe catches a lapse before cutover.
+ * expects, rather than letting auth break silently. A database that recorded an
+ * entry's checksum also refuses to boot once the entry's text changes, comments
+ * included (`checksum-mismatch`); one that ran it before checksums were recorded
+ * can't tell. Discipline prevents the drift; the two catch a lapse before cutover.
  *
  * Migrations are forward-only (no down). Use `IF NOT EXISTS` / `IF EXISTS`
  * for DDL safety. The `name` appears in error messages on failure. Dev/test
@@ -38,7 +40,7 @@
  * **Every entry is twinned on the Rust spine** (`fuz_auth/src/migrations.rs`),
  * its name and its SQL text byte for byte: one text runs on both, and the
  * `_testing_migration_tracker` parity gate compares the
- * `(namespace, name, sequence)` rows both record, so a consumer can point either
+ * `(namespace, name, sequence, checksum)` rows both record, so a consumer can point either
  * implementation at one database. Append on both sides in the same change, so no
  * entry below repeats the rule. The SQL files hold only the comments their
  * statements need; why an entry exists is documented here.

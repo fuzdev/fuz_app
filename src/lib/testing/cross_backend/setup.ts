@@ -776,7 +776,7 @@ export const capture_action_manifest = async (
  * themselves. Pair two calls with `assert_migration_trackers_equal`
  * (`testing/schema_parity.ts`) to gate that the TS spine and the Rust
  * `testing_spine_stub` record byte-identical migration identity
- * (`namespace` + `name` + `sequence`) — the invariant the schema-snapshot
+ * (`namespace` + `name` + `sequence` + `checksum`) — the invariant the schema-snapshot
  * gate is blind to.
  */
 export const capture_migration_tracker = async (

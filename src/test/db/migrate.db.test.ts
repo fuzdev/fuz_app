@@ -6,7 +6,8 @@
  * @module
  */
 
-import { describe, assert, test, beforeAll, beforeEach, afterAll } from 'vitest';
+import { describe, assert, test, vi, beforeAll, beforeEach, afterAll } from 'vitest';
+import type { Logger } from '@fuzdev/fuz_util/log.ts';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
 import type { Db } from '#lib/db/db.ts';
@@ -14,6 +15,8 @@ import {
 	assert_migration_namespaces,
 	baseline,
 	create_spine_migration_namespace,
+	migration_checksum,
+	query_schema_version_has_checksum,
 	reserved_migration_namespaces,
 	run_migrations,
 	MigrationError,
@@ -530,6 +533,203 @@ describe('run_migrations', () => {
 	});
 });
 
+describe('checksums', () => {
+	const NS = 'sum_ns';
+
+	const checksums = async (): Promise<Array<string | null>> =>
+		(
+			await db.query<{ checksum: string | null }>(
+				'SELECT checksum FROM schema_version WHERE namespace = $1 ORDER BY sequence',
+				[NS]
+			)
+		).map((r) => r.checksum);
+
+	/** Every tracker row whole, `applied_at` included. */
+	const tracker = (): Promise<Array<unknown>> =>
+		db.query('SELECT * FROM schema_version ORDER BY namespace, sequence');
+
+	const create_warn_log = (): { log: Logger; warnings: Array<string> } => {
+		const warnings: Array<string> = [];
+		const log = {
+			debug: () => {},
+			warn: (...args: Array<unknown>): void => void warnings.push(args.join(' '))
+		} as unknown as Logger;
+		return { log, warnings };
+	};
+
+	const ran = [named('m0'), named('m1')];
+	const edited = [named('m0'), named('m1', 'SELECT 1 -- edited'), logged('m2')];
+	const APPLIED = migration_checksum('SELECT 1');
+	const EXPECTED = migration_checksum('SELECT 1 -- edited');
+	const WARNING =
+		`migration namespace "sum_ns": applied[1] ("m1") is recorded with checksum ${APPLIED} but code[1] ` +
+		`has ${EXPECTED}. The entry's text changed between the build that ran it here and this one, ` +
+		`so the database may not have the shape this code expects. Hint: if this build is the ` +
+		`older one, run the newer; otherwise bring the database to that shape by hand, then set ` +
+		`the row's checksum to the code's; a database with nothing to keep can be dropped and ` +
+		`re-bootstrapped instead.`;
+
+	test('is the BLAKE3 of the raw text', () => {
+		// the BLAKE3 of no bytes, and the vector the Rust twin's test pins
+		assert.strictEqual(
+			migration_checksum(''),
+			'af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262'
+		);
+		assert.notStrictEqual(migration_checksum('SELECT 1\n'), APPLIED);
+	});
+
+	test("every apply records its entry's checksum", async () => {
+		await create_run_log();
+		await run_migrations(db, [{ namespace: NS, migrations: edited }]);
+		assert.deepStrictEqual(
+			await checksums(),
+			edited.map((m) => migration_checksum(m.sql))
+		);
+	});
+
+	test('a second boot writes nothing', async () => {
+		await run_migrations(db, [{ namespace: NS, migrations: ran }]);
+		const before = await tracker();
+		assert.deepStrictEqual(await run_migrations(db, [{ namespace: NS, migrations: ran }]), []);
+		assert.deepStrictEqual(await tracker(), before);
+	});
+
+	test('an edited entry refuses an append-only namespace before anything pending runs', async () => {
+		await create_run_log();
+		await run_migrations(db, [{ namespace: NS, migrations: ran }]);
+		const err = assert_migration_error(
+			await assert_rejects(() => run_migrations(db, [{ namespace: NS, migrations: edited }]))
+		);
+		assert.strictEqual(err.kind, 'checksum-mismatch');
+		assert.strictEqual(err.namespace, NS);
+		assert.strictEqual(err.at_index, 1);
+		assert.strictEqual(
+			err.message,
+			`Namespace "sum_ns": applied[1] ("m1") is recorded with checksum ${APPLIED} but code[1] has ` +
+				`${EXPECTED}. Hint: if this build is older than the one that ran the entry, run the ` +
+				`newer; otherwise the entry was edited after this database ran it: restore its text ` +
+				`and append the change as a new entry. A database with nothing to keep can be dropped ` +
+				`and re-bootstrapped instead.`
+		);
+		assert.deepStrictEqual(await read_run_log(), []);
+	});
+
+	test('the first of several edited entries is the one reported', async () => {
+		await run_migrations(db, [{ namespace: NS, migrations: ran }]);
+		const err = assert_migration_error(
+			await assert_rejects(() =>
+				run_migrations(db, [
+					{ namespace: NS, migrations: [named('m0', 'SELECT 2'), named('m1', 'SELECT 3')] }
+				])
+			)
+		);
+		assert.strictEqual(err.at_index, 0);
+	});
+
+	test('the length and the names are checked first', async () => {
+		await run_migrations(db, [{ namespace: NS, migrations: ran }]);
+		const renamed = [named('m0', 'SELECT 2'), named('renamed')];
+		for (const [migrations, kind] of [
+			[renamed, 'name-divergence-at-N'],
+			[renamed.slice(0, 1), 'binary-older-than-db']
+		] as const) {
+			const err = assert_migration_error(
+				await assert_rejects(() => run_migrations(db, [{ namespace: NS, migrations }]))
+			);
+			assert.strictEqual(err.kind, kind);
+		}
+	});
+
+	test('an editable namespace warns once per edited entry each boot, and runs the pending tail', async () => {
+		await create_run_log();
+		await run_migrations(db, [{ namespace: NS, migrations: ran, editable: true }]);
+		const { log, warnings } = create_warn_log();
+		const ns: MigrationNamespace = { namespace: NS, migrations: edited, editable: true };
+		assert.deepStrictEqual(await run_migrations(db, [ns], { log }), [
+			{ namespace: NS, applied_names: ['m2'] }
+		]);
+		assert.deepStrictEqual(warnings, [WARNING]);
+		// the edit is never recorded, so the next boot warns again
+		assert.deepStrictEqual(await run_migrations(db, [ns], { log }), []);
+		assert.deepStrictEqual(warnings, [WARNING, WARNING]);
+		assert.deepStrictEqual((await checksums()).slice(0, 2), [APPLIED, APPLIED]);
+	});
+
+	test('without a logger the warning goes to the console', async () => {
+		await run_migrations(db, [{ namespace: NS, migrations: ran, editable: true }]);
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			await run_migrations(db, [{ namespace: NS, migrations: edited.slice(0, 2), editable: true }]);
+			assert.deepStrictEqual(warn.mock.calls, [[WARNING]]);
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	test('a row without a checksum passes and is never given one', async () => {
+		await run_migrations(db, [{ namespace: NS, migrations: ran }]);
+		await db.query('UPDATE schema_version SET checksum = NULL WHERE name = $1', ['m1']);
+		assert.deepStrictEqual(
+			await run_migrations(db, [{ namespace: NS, migrations: edited.slice(0, 2) }]),
+			[]
+		);
+		assert.deepStrictEqual(await checksums(), [APPLIED, null]);
+	});
+
+	test('a tracker created without the column gains it, its rows left without one', async () => {
+		await db.query(
+			`CREATE TABLE schema_version (
+				namespace TEXT NOT NULL, name TEXT NOT NULL, sequence INT NOT NULL,
+				applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (namespace, name))`
+		);
+		await seed_applied_row(NS, 'm0', 0);
+		assert.isFalse(await query_schema_version_has_checksum(db));
+		await run_migrations(db, [{ namespace: NS, migrations: ran }]);
+		assert.isTrue(await query_schema_version_has_checksum(db));
+		assert.deepStrictEqual(await checksums(), [null, APPLIED]);
+	});
+
+	test('a checksum set by hand is the text the row is accepted as', async () => {
+		// `docs/migrations.md` §Accept an edited migration, on a tracker from before the column
+		await db.query(
+			`CREATE TABLE schema_version (
+				namespace TEXT NOT NULL, name TEXT NOT NULL, sequence INT NOT NULL,
+				applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (namespace, name))`
+		);
+		await seed_applied_row(NS, 'm0', 0);
+		await seed_applied_row(NS, 'm1', 1);
+		await db.query('ALTER TABLE schema_version ADD COLUMN IF NOT EXISTS checksum TEXT');
+		await db.query('UPDATE schema_version SET checksum = $1 WHERE namespace = $2 AND name = $3', [
+			EXPECTED,
+			NS,
+			'm1'
+		]);
+		const { log, warnings } = create_warn_log();
+		const ns = { namespace: NS, migrations: edited.slice(0, 2), editable: true };
+		assert.deepStrictEqual(await run_migrations(db, [ns], { log }), []);
+		assert.deepStrictEqual(await run_migrations(db, [{ ...ns, editable: false }]), []);
+		assert.deepStrictEqual(warnings, []);
+		assert.deepStrictEqual(await checksums(), [null, EXPECTED]);
+		// a text other than the accepted one is seen
+		await run_migrations(db, [{ ...ns, migrations: ran }], { log });
+		assert.lengthOf(warnings, 1);
+	});
+
+	test('the declarations: cells are editable, auth and facts append-only', () => {
+		assert.deepStrictEqual(
+			[AUTH_MIGRATION_NS, CELL_MIGRATION_NS, FACT_MIGRATION_NS].map((ns) => [
+				ns.namespace,
+				ns.editable
+			]),
+			[
+				['fuz_auth', false],
+				['fuz_cell', true],
+				['fuz_facts', false]
+			]
+		);
+	});
+});
+
 describe('baseline', () => {
 	test('happy path: inserts rows for the supplied prefix without executing them', async () => {
 		await create_run_log();
@@ -540,15 +740,16 @@ describe('baseline', () => {
 
 		assert.deepStrictEqual(await read_run_log(), [], 'baseline must not run a migration');
 
-		const rows = await db.query<{ name: string; sequence: number }>(
-			'SELECT name, sequence FROM schema_version WHERE namespace = $1 ORDER BY sequence',
+		// no checksum: the caller's list says nothing of the text the schema came from
+		const rows = await db.query<{ name: string; sequence: number; checksum: string | null }>(
+			'SELECT name, sequence, checksum FROM schema_version WHERE namespace = $1 ORDER BY sequence',
 			['baseline_ns']
 		);
 		assert.deepStrictEqual(
-			rows.map((r) => [r.sequence, r.name]),
+			rows.map((r) => [r.sequence, r.name, r.checksum]),
 			[
-				[0, 'bl_0'],
-				[1, 'bl_1']
+				[0, 'bl_0', null],
+				[1, 'bl_1', null]
 			]
 		);
 
@@ -572,7 +773,7 @@ describe('baseline', () => {
 			 ORDER BY column_name`
 		);
 		const names = cols.map((c) => c.column_name).sort();
-		assert.deepStrictEqual(names, ['applied_at', 'name', 'namespace', 'sequence']);
+		assert.deepStrictEqual(names, ['applied_at', 'checksum', 'name', 'namespace', 'sequence']);
 	});
 
 	test('baseline-name-not-in-code: supplied name absent from the migrations array', async () => {
@@ -705,6 +906,23 @@ describe('reserved spine namespaces', () => {
 		assert.doesNotThrow(() =>
 			assert_migration_namespaces([AUTH_MIGRATION_NS, CELL_MIGRATION_NS, FACT_MIGRATION_NS])
 		);
+	});
+
+	test("a consumer can't change a spine namespace's mode or chain", () => {
+		for (const ns of [AUTH_MIGRATION_NS, CELL_MIGRATION_NS, FACT_MIGRATION_NS]) {
+			const { editable, migrations } = ns;
+			const writable = ns as { editable: boolean; migrations: ReadonlyArray<Migration> };
+			assert.throws(() => (writable.editable = !editable), TypeError);
+			assert.throws(() => (writable.migrations = []), TypeError);
+			assert.throws(() => (migrations as Array<Migration>).push(named('extra')), TypeError);
+			assert.throws(() => ((migrations[0] as { sql: string }).sql = ''), TypeError);
+			assert.strictEqual(ns.editable, editable);
+			assert.strictEqual(ns.migrations, migrations);
+		}
+		// the builder takes no mode, so building one again can't change it either
+		assert.strictEqual(create_spine_migration_namespace('fuz_auth', []).editable, false);
+		assert.strictEqual(create_spine_migration_namespace('fuz_cell', []).editable, true);
+		assert.strictEqual(create_spine_migration_namespace('fuz_facts', []).editable, false);
 	});
 
 	test('baseline refuses a consumer namespace under a reserved name', async () => {

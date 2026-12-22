@@ -4,10 +4,11 @@
  * Queries migration state and table info without a running server.
  * Returns structured data that consumer scripts can print however they like.
  *
- * The migration check is **name-divergence aware**: it name-prefix-verifies the
- * applied migrations against the code's list (mirroring `run_migrations`), so a
- * divergent history (same count, different names) reports a `divergence` and
- * renders `DIVERGED` rather than a false `up_to_date`.
+ * The migration check is **divergence aware**: it verifies the applied migrations
+ * against the code's list by name, then by checksum (mirroring
+ * `run_migrations`), so a divergent history (same count, different names or
+ * texts) reports a `divergence` and renders `DIVERGED` rather than a false
+ * `up_to_date`.
  *
  * @module
  */
@@ -15,7 +16,12 @@
 import { to_error_message } from '@fuzdev/fuz_util/error.ts';
 
 import type { Db } from './db.ts';
-import type { MigrationNamespace } from './migrate.ts';
+import {
+	find_checksum_mismatches,
+	query_schema_version_has_checksum,
+	type ChecksumMismatch,
+	type MigrationNamespace
+} from './migrate.ts';
 
 /**
  * A divergence between the recorded migration tracker and the code's list.
@@ -24,7 +30,9 @@ import type { MigrationNamespace } from './migrate.ts';
  * `binary_older` needs a binary that includes the unknown migrations, or a
  * restore from a backup taken before them; where the code's list was shortened
  * (entries removed or merged), it needs that reverted. `name_mismatch` needs
- * the source or the tracker repaired. A database with nothing to keep can be
+ * the source or the tracker repaired. `checksum_mismatch` needs the
+ * build that ran the entry, where this one is older, or else the entry's text
+ * restored and the change appended as a new entry. A database with nothing to keep can be
  * dropped and re-bootstrapped instead.
  *
  * Structured (not a pre-formatted string) so programmatic consumers can branch
@@ -52,7 +60,9 @@ export type Divergence =
 			applied: number;
 			/** Count the code declares. */
 			declared: number;
-	  };
+	  }
+	/** The first entry whose recorded checksum differs from the code's, in an append-only namespace. */
+	| ({ kind: 'checksum_mismatch' } & ChecksumMismatch);
 
 /**
  * Migration status for a single namespace.
@@ -64,16 +74,25 @@ export interface MigrationStatus {
 	/** Names of code migrations not yet applied (suffix of the code array). */
 	pending_names: Array<string>;
 	/**
-	 * Whether `applied_names` is the full code array with no name divergence
-	 * (no pending work, no diverged history).
+	 * Whether `applied_names` is the full code array with no divergence (no
+	 * pending work, no diverged history). An `edited` entry doesn't clear it.
 	 */
 	up_to_date: boolean;
 	/**
 	 * The first applied/code divergence, if any. Absent when the applied names
-	 * are a clean prefix of the code's list (the only state the runner boots
-	 * against). `Divergence` says what each kind needs.
+	 * are a clean prefix of the code's list and no append-only entry was edited
+	 * (the only state the runner boots against). `Divergence` says what each kind
+	 * needs.
 	 */
 	divergence?: Divergence;
+	/**
+	 * Every entry whose recorded checksum differs from the code's, in an editable
+	 * namespace.
+	 * The runner warns about each and boots, though the database may not have the
+	 * shape the code expects. Empty for an append-only namespace, whose first is
+	 * its `divergence`.
+	 */
+	edited: Array<ChecksumMismatch>;
 }
 
 /**
@@ -115,27 +134,30 @@ const has_table = async (db: Db, table_name: string): Promise<boolean> => {
  * Classify one namespace's tracker rows against the code's list — the pure
  * core of `query_db_status`.
  *
- * Name-prefix verifies `applied_names` (sequence-ascending, empty when the
- * tracker is absent), mirroring `run_migrations`: they must equal the first
- * `applied_names.length` code names by position. A divergent history (a
+ * Name-prefix verifies `applied_rows` (sequence-ascending, empty when the
+ * tracker is absent), mirroring `run_migrations`: their names must equal the
+ * first `applied_rows.length` code names by position, and then their checksums
+ * the code's. A divergent history (a
  * renamed/reordered migration, same count or not) is the exact state the runner
  * refuses to boot against, so a count-only check would report a database the
  * runner rejects as up to date. The pending list is the code suffix past the
  * applied count, clamped, so a binary-older history has no pending tail.
  *
  * @param ns - the namespace and its code-side migrations
- * @param applied_names - the tracker's names for `ns`, sequence-ascending
+ * @param applied_rows - the tracker's rows for `ns`, sequence-ascending
  * @returns the namespace's migration status
  */
 const migration_status = (
 	ns: MigrationNamespace,
-	applied_names: Array<string>
+	applied_rows: ReadonlyArray<{ name: string; checksum: string | null }>
 ): MigrationStatus => {
+	const applied_names = applied_rows.map((r) => r.name);
 	const code_names = ns.migrations.map((m) => m.name);
 	const declared = code_names.length;
 	const applied = applied_names.length;
 
 	let divergence: Divergence | undefined;
+	let edited: Array<ChecksumMismatch> = [];
 	if (applied > declared) {
 		divergence = { kind: 'binary_older', applied, declared };
 	} else {
@@ -147,6 +169,10 @@ const migration_status = (
 				applied: applied_names[position]!,
 				expected: code_names[position]!
 			};
+		} else {
+			const mismatches = find_checksum_mismatches(ns, applied_rows);
+			if (ns.editable) edited = mismatches;
+			else if (mismatches[0]) divergence = { kind: 'checksum_mismatch', ...mismatches[0] };
 		}
 	}
 
@@ -155,14 +181,17 @@ const migration_status = (
 		applied_names,
 		pending_names: code_names.slice(Math.min(applied, declared)),
 		up_to_date: applied === declared && divergence === undefined,
-		...(divergence ? { divergence } : {})
+		...(divergence ? { divergence } : {}),
+		edited
 	};
 };
 
 /**
  * Query database status including connectivity, tables, and migration state.
  *
- * Designed for CLI `db:status` commands. Does not modify the database.
+ * Designed for CLI `db:status` commands. Does not modify the database: a tracker
+ * created without the `checksum` column stays without it, and reads as holding
+ * no checksums.
  *
  * @param db - the database instance
  * @param namespaces - migration namespaces to check status for
@@ -212,18 +241,18 @@ export const query_db_status = async (
 	if (namespaces?.length) {
 		// no tracker (a never-migrated database) reads as nothing applied yet
 		const sv_exists = await has_table(db, 'schema_version');
+		const checksum_sql =
+			sv_exists && (await query_schema_version_has_checksum(db)) ? 'checksum' : 'NULL AS checksum';
 		for (const ns of namespaces) {
-			let applied_names: Array<string> = [];
-			if (sv_exists) {
-				const rows = await db.query<{ name: string }>(
-					`SELECT name FROM schema_version
-					 WHERE namespace = $1
-					 ORDER BY sequence ASC`,
-					[ns.namespace]
-				);
-				applied_names = rows.map((r) => r.name);
-			}
-			migrations.push(migration_status(ns, applied_names));
+			const applied_rows = sv_exists
+				? await db.query<{ name: string; checksum: string | null }>(
+						`SELECT name, ${checksum_sql} FROM schema_version
+						 WHERE namespace = $1
+						 ORDER BY sequence ASC`,
+						[ns.namespace]
+					)
+				: [];
+			migrations.push(migration_status(ns, applied_rows));
 		}
 	}
 
@@ -235,6 +264,10 @@ export const query_db_status = async (
 	};
 };
 
+/** Render a `ChecksumMismatch` as its detail line. Twin of the Rust `ChecksumMismatch` `Display`. */
+const format_checksum_mismatch = (m: ChecksumMismatch): string =>
+	`position ${m.position}: \`${m.name}\` is recorded with checksum ${m.applied}, code has ${m.expected}`;
+
 /**
  * Render a `Divergence` as the operator-facing detail line. Twin of the Rust
  * `Divergence` `Display`.
@@ -245,6 +278,8 @@ const format_divergence = (divergence: Divergence): string => {
 			return `position ${divergence.position}: database has \`${divergence.applied}\`, code has \`${divergence.expected}\``;
 		case 'binary_older':
 			return `database has ${divergence.applied} applied but code declares ${divergence.declared} (binary older than database)`;
+		case 'checksum_mismatch':
+			return format_checksum_mismatch(divergence);
 	}
 };
 
@@ -266,8 +301,10 @@ const declared_count = (m: MigrationStatus): number =>
  * `migrations:` header (always printed, even with no namespaces) and one
  * aligned line per namespace: its state (`up-to-date`, `PENDING <n>`, or
  * `DIVERGED`), `applied/declared`, and the latest applied name (`(none)` when
- * nothing is applied). A diverged namespace adds a `diverged:` line, a pending
- * one a `pending:` line naming the tail. A failed connection renders the single
+ * nothing is applied). A diverged namespace adds a `diverged:` line. Any other
+ * adds an `edited:` line for each entry whose recorded checksum
+ * differs from the code's, which only an editable namespace has, then a `pending:` line naming the tail when
+ * there is one. A failed connection renders the single
  * line `connection: FAILED (<error>)`. Every line ends in a newline.
  *
  * The body only — the `database status` / `url:` header belongs to the CLI
@@ -307,7 +344,12 @@ export const format_db_status = (status: DbStatus): string => {
 		);
 		if (m.divergence) {
 			lines.push(`${detail_indent}diverged: ${format_divergence(m.divergence)}`);
-		} else if (m.pending_names.length > 0) {
+			continue;
+		}
+		for (const mismatch of m.edited) {
+			lines.push(`${detail_indent}edited: ${format_checksum_mismatch(mismatch)}`);
+		}
+		if (m.pending_names.length > 0) {
 			lines.push(`${detail_indent}pending: ${m.pending_names.join(', ')}`);
 		}
 	}

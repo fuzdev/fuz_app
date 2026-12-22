@@ -400,8 +400,9 @@ export const assert_schema_snapshots_equal = (
 /**
  * Structured migration-identity drift entry. Keyed on `(namespace, name)` —
  * the `schema_version` PK — so a name rename and a partitioning change both
- * surface as `tracker_row_only_in`, and a re-order surfaces as
- * `tracker_sequence_differs`.
+ * surface as `tracker_row_only_in`, a re-order surfaces as
+ * `tracker_sequence_differs`, and an entry the two ran with different texts as
+ * `tracker_checksum_differs`.
  */
 export type MigrationTrackerDiff =
 	| {
@@ -416,6 +417,13 @@ export type MigrationTrackerDiff =
 			readonly name: string;
 			readonly a: number;
 			readonly b: number;
+	  }
+	| {
+			readonly kind: 'tracker_checksum_differs';
+			readonly namespace: string;
+			readonly name: string;
+			readonly a: string | null;
+			readonly b: string | null;
 	  };
 
 const tracker_key = (namespace: string, name: string): string => `${namespace}\0${name}`;
@@ -423,7 +431,8 @@ const tracker_key = (namespace: string, name: string): string => `${namespace}\0
 /**
  * Structural diff between two migration trackers — empty array means the two
  * spines recorded byte-identical migration identity. Keyed on
- * `(namespace, name)`; sequence mismatches on a shared key are reported too.
+ * `(namespace, name)`; sequence and checksum mismatches on a shared key are
+ * reported too, a checksum only one side recorded among them.
  * Deterministic order: shared/missing rows in sorted `(namespace, name)` order.
  */
 export const diff_migration_trackers = (
@@ -467,6 +476,15 @@ export const diff_migration_trackers = (
 				b: eb.sequence
 			});
 		}
+		if (ea.checksum !== eb.checksum) {
+			diffs.push({
+				kind: 'tracker_checksum_differs',
+				namespace: ea.namespace,
+				name: ea.name,
+				a: ea.checksum,
+				b: eb.checksum
+			});
+		}
 	}
 	return diffs;
 };
@@ -497,6 +515,13 @@ const format_migration_tracker_diffs = (
 					}=${d.b}`
 				);
 				break;
+			case 'tracker_checksum_differs':
+				lines.push(
+					`  migration ${d.namespace}/${d.name} checksum differs: ${label_a}=${
+						d.a ?? '(none)'
+					}, ${label_b}=${d.b ?? '(none)'}`
+				);
+				break;
 			default:
 				d satisfies never;
 				break;
@@ -513,7 +538,9 @@ const format_migration_tracker_diffs = (
  * partitioning divergence that yields an identical *schema* (e.g. `cell_v0` vs
  * `full_cell_schema`, or a table bundled into one namespace vs isolated in its
  * own) passes schema parity but breaks the runner's positional name-prefix
- * check at boot (`name-divergence-at-N`). The error names the impls and lists
+ * check at boot (`name-divergence-at-N`). Two texts that differ only in a comment
+ * pass it too, and break the checksum check of an append-only namespace
+ * (`checksum-mismatch`). The error names the impls and lists
  * every diff.
  */
 export const assert_migration_trackers_equal = (

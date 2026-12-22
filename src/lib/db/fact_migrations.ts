@@ -19,9 +19,9 @@
  * namespace runs after `fuz_auth`.
  *
  * **The released chain is frozen — every schema change ships as an appended
- * migration.** Migrations are tracked by `(namespace, name)` with no checksum,
- * so editing a released entry in place never reruns on a database that already
- * recorded it. Never edit, rename, reorder, or re-purpose an entry in
+ * migration.** An applied entry never reruns, so an edit to a released one never
+ * reaches a database that already recorded it, and that database's next boot
+ * refuses on the checksum it recorded (`checksum-mismatch`). Never edit, rename, reorder, or re-purpose an entry in
  * `FACT_MIGRATIONS`; append a new one with idempotent DDL. Each entry's SQL is
  * `db/fact_migrations/<name>.sql`, imported through the generated
  * `db/fact_migration_sql.ts`, and is the text the Rust `fuz_fact` migration of

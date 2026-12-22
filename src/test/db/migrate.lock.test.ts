@@ -29,10 +29,11 @@ const pg_error = (code: string): Error => Object.assign(new Error(`pg ${code}`),
 
 /**
  * A `Db` that records every statement with its scope and answers each with no
- * rows, so every namespace reads as unapplied.
+ * rows, so every namespace reads as unapplied, but for the look for the tracker's
+ * `checksum` column, which it finds unless `has_checksum` is `false`.
  */
 const create_recording_db = (
-	options: { ddl_error?: Error; lock_error?: Error } = {}
+	options: { ddl_error?: Error; lock_error?: Error; has_checksum?: boolean } = {}
 ): { db: Db; statements: Array<Statement> } => {
 	const statements: Array<Statement> = [];
 	const client_for = (scope: Statement['scope']) => ({
@@ -46,6 +47,9 @@ const create_recording_db = (
 				throw options.ddl_error;
 			}
 			if (options.lock_error && lock_statement(text)) throw options.lock_error;
+			if (text.includes('information_schema.columns') && options.has_checksum !== false) {
+				return { rows: [{}] as Array<T> };
+			}
 			return { rows: [] };
 		}
 	});
@@ -165,6 +169,27 @@ describe('the namespace lock', () => {
 		assert.strictEqual(namespace_lock_key('fuz_cell'), -271_558_151);
 		assert.strictEqual(namespace_lock_key('fuz_facts'), -368_079_798);
 		assert.strictEqual(namespace_lock_key('café'), 255_161_979);
+	});
+});
+
+describe('the checksum column', () => {
+	const alters = (statements: Array<Statement>): Array<Statement> =>
+		statements.filter((s) => s.text.includes('ALTER TABLE'));
+
+	test('a tracker that has it is not altered', async () => {
+		const { db, statements } = create_recording_db();
+		await run_migrations(db, [{ namespace: 'ns', migrations: [] }]);
+		assert.deepStrictEqual(alters(statements), []);
+	});
+
+	test('a tracker without it is altered in a transaction with the timeouts lifted', async () => {
+		const { db, statements } = create_recording_db({ has_checksum: false });
+		await run_migrations(db, [{ namespace: 'ns', migrations: [] }]);
+		assert.deepStrictEqual(
+			statements.filter((s) => s.scope === 0).map((s) => s.text),
+			[...LIFTED, 'ALTER TABLE schema_version ADD COLUMN IF NOT EXISTS checksum TEXT']
+		);
+		assert.lengthOf(alters(statements), 1);
 	});
 });
 

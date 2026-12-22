@@ -138,36 +138,38 @@ adapters directly instead of duplicating transaction wiring.
 stability for the full statement.
 
 `run_migrations(db, namespaces)` (from `db/migrate.ts`) applies pending
-migrations per namespace. The shared `schema_version` table records one
-row per applied migration: `(namespace, name, sequence, applied_at)`,
-with a `(namespace, name)` PK and a `(namespace, sequence)` unique
-constraint. `Migration` is `{name, sql}`; the name appears in error
-messages and is the unit of identity in the tracker. The runner splits `sql`
-into its statements (`split_sql_statements`, `db/sql_statements.ts`) and sends
-them one at a time, since PGlite and pglet take one statement per query; a
-text it can't split fails the migration before any of it runs. The spine's
-own texts are `.sql` files the Rust spine runs copies of (./migrations.md
-§The SQL files).
+migrations per namespace. The shared `schema_version` table records one row
+per applied migration: `(namespace, name, sequence, applied_at, checksum)`,
+with a `(namespace, name)` PK and a `(namespace, sequence)` unique constraint.
+`Migration` is `{name, sql}`; the name appears in error messages and is the
+unit of identity in the tracker. The runner splits `sql` into its statements
+(`split_sql_statements`, `db/sql_statements.ts`) and sends them one at a time,
+since PGlite and pglet take one statement per query; a text it can't split
+fails the migration before any of it runs. The spine's own texts are `.sql`
+files the Rust spine runs copies of (./migrations.md §The SQL files).
 
 `create_app_backend` reads `default_transaction_isolation` first and
 refuses anything but `read committed` (`TransactionIsolationError`) before
 any migration runs: the read after the lock below sees a concurrent boot's
 commit only under READ COMMITTED.
 
-**Boot algorithm** (per namespace, in one chain transaction that opens
-with `pg_advisory_xact_lock` on the namespace's key, the key the Rust
-runner's session lock takes, so concurrent boots of either spine take
-turns): read applied rows ordered by `sequence`; if
-`applied.length > code.length` throw `binary-older-than-db` listing the
-unknown names; otherwise verify
-`applied[i].name === code[i].name` for `i < applied.length`; run the
-pending tail in the same transaction (each `INSERT` uses
-`max(sequence) + 1`). The `schema_version` DDL runs first, outside any
-lock, and tolerates a concurrent boot creating the table (`23505`,
-`42P07`, `42710`). Length check fires before name verify so a
-binary-older case with a rename in the overlap doesn't surface as a
-phantom `name-divergence-at-N`. Up-to-date namespaces are omitted from
-the result array.
+**Boot algorithm** (per namespace, in one chain transaction that opens with
+`pg_advisory_xact_lock` on the namespace's key, the key the Rust runner's
+session lock takes, so concurrent boots of either spine take turns): read
+applied rows ordered by `sequence`; if `applied.length > code.length` throw
+`binary-older-than-db` listing the unknown names; otherwise verify
+`applied[i].name === code[i].name` for `i < applied.length`; then compare each
+recorded `checksum` with the code's (`migration_checksum`, the BLAKE3 of the
+entry's `sql`), where a difference throws `checksum-mismatch`, or logs a
+warning in a namespace declared `editable`, and a row without one passes; run
+the pending tail in the same transaction (each `INSERT` uses `max(sequence) +
+1` and records its checksum). The `schema_version` DDL runs first, outside any
+lock, and tolerates a concurrent boot creating the table (`23505`, `42P07`,
+`42710`); it looks for the `checksum` column and alters the table only when it
+is absent, so an ordinary boot takes no exclusive lock. Length check fires
+before name verify so a binary-older case with a rename in the overlap doesn't
+surface as a phantom `name-divergence-at-N`. Up-to-date namespaces are omitted
+from the result array.
 
 **`MigrationError`** is the only error class `run_migrations` and
 `baseline` raise themselves; a failed namespace lock throws
@@ -177,7 +179,7 @@ a checkout) propagates as the driver's error. Branch on `.kind`, never on
 message text. Kinds: `namespace-reserved` (a consumer namespace under a
 reserved spine name, refused before touching the database),
 `migration-lock-failed`, `binary-older-than-db`, `name-divergence-at-N`,
-`migration-failed`, `baseline-name-not-in-code`,
+`checksum-mismatch`, `migration-failed`, `baseline-name-not-in-code`,
 `baseline-name-out-of-order`, `baseline-namespace-already-populated`.
 Structured context fields (`namespace`, `at_index`, `unknown_names`)
 accompany each kind.
@@ -190,15 +192,15 @@ Creates the `schema_version` table if absent, acquires the same advisory
 lock as `run_migrations`, refuses if the namespace already has tracker
 rows (per-namespace partial-failure-resume guard), prefix-validates
 against `ns.migrations`, then writes sequences `0..N-1` in one
-transaction. `baseline()` does not verify the schema actually matches
-what the named migrations would have produced — pair with a
+transaction, with no checksum: `baseline()` does not verify the schema
+actually matches what the named migrations would have produced — pair with a
 schema-assertion script post-baseline.
 
-There is **no programmatic bypass on the main `run_migrations` path**.
-No `--force`, no `skip_verification`. If you need to deviate, reach for
-`baseline()` (named, narrow) or direct SQL on the tracker (operator
-explicitly states intent). Recipes for rename, mark-applied, and
-namespace-reset live in ./migrations.md.
+There is **no programmatic bypass on the main `run_migrations` path**. No
+`--force`, no `skip_verification`. If you need to deviate, reach for
+`baseline()` (named, narrow) or direct SQL on the tracker (operator explicitly
+states intent). Recipes for rename, mark-applied, accepting an edited entry,
+and namespace-reset live in ./migrations.md.
 
 ## Data Substrate: Cells and Facts
 

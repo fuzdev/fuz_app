@@ -862,7 +862,7 @@ export const create_testing_schema_snapshot_action = (): RpcAction =>
 
 /**
  * `_testing_migration_tracker` — dump the `schema_version` tracker rows as a
- * normalized `MigrationTracker` (`[{namespace, name, sequence}]`) for
+ * normalized `MigrationTracker` (`[{namespace, name, sequence, checksum}]`) for
  * cross-impl migration-identity diffing. The provenance half of
  * `_testing_schema_snapshot`: where that captures the resulting *schema*
  * (and excludes the tracker by design), this captures the tracker *itself*,
@@ -885,7 +885,7 @@ export const testing_migration_tracker_action_spec = {
 	async: true,
 	description:
 		'Test-binary only — dump the schema_version tracker rows as a normalized {namespace, name, ' +
-		'sequence} list for cross-impl migration-identity parity diffing.'
+		'sequence, checksum} list for cross-impl migration-identity parity diffing.'
 } as const satisfies RequestResponseActionSpec;
 
 /**

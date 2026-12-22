@@ -83,5 +83,5 @@
 		"to_account_id",
 		"to_actor_id"
 	],
-	"schema_version": ["applied_at", "name", "namespace", "sequence"]
+	"schema_version": ["applied_at", "checksum", "name", "namespace", "sequence"]
 }

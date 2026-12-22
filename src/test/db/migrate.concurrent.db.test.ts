@@ -6,6 +6,7 @@
  *
  * Real `pg` only (`FUZ_TEST_POSTGRES_URL`): the in-memory drivers have one
  * connection and run one transaction at a time, so nothing there races.
+ * The tracker's column lookup is here too, since pglet has one schema.
  *
  * @module
  */
@@ -13,7 +14,11 @@
 import { assert, test } from 'vitest';
 
 import type { Db } from '#lib/db/db.ts';
-import { run_migrations, type Migration } from '#lib/db/migrate.ts';
+import {
+	query_schema_version_has_checksum,
+	run_migrations,
+	type Migration
+} from '#lib/db/migrate.ts';
 
 import { create_describe_postgres_only } from '../db_fixture.ts';
 import { LOCK_WAIT_DEADLINE_MS, settled_flag } from '../lock_race.ts';
@@ -64,6 +69,90 @@ describe_pg('concurrent migration runs', (get_db) => {
 			['create_concurrent']
 		);
 		await drop_namespace(db, namespace, 'migrate_concurrent_t');
+	});
+
+	test('a boot with nothing pending rewrites no row and takes no exclusive lock', async () => {
+		const db = get_db();
+		const namespace = 'migrate_quiet_ns';
+		await drop_namespace(db, namespace, 'migrate_quiet_t');
+		const migrations: Array<Migration> = [
+			{ name: 'create_quiet', sql: 'CREATE TABLE migrate_quiet_t (id INT)' }
+		];
+		await run_migrations(db, [{ namespace, migrations }]);
+		// `xmin` is the transaction that last wrote the row, an identical rewrite included
+		const row_versions = (): Promise<Array<unknown>> =>
+			db.query('SELECT *, xmin::text AS xmin FROM schema_version ORDER BY namespace, sequence');
+		const before = await row_versions();
+		await db.transaction(async (holder) => {
+			// conflicts with a writer's lock and with an `ALTER`'s, not with a reader's
+			await holder.query('LOCK TABLE schema_version IN SHARE MODE');
+			assert.deepStrictEqual(await run_migrations(db, [{ namespace, migrations }]), []);
+		});
+		assert.deepStrictEqual(await row_versions(), before);
+		await drop_namespace(db, namespace, 'migrate_quiet_t');
+	});
+
+	test('two runners add the checksum column at once, after a chain holding the tracker', async () => {
+		const db = get_db();
+		const namespace = 'migrate_column_race_ns';
+		await drop_namespace(db, namespace, 'migrate_column_race_t');
+		await db.query('ALTER TABLE schema_version DROP COLUMN checksum');
+		const migrations: Array<Migration> = [
+			{ name: 'create_column_race', sql: 'CREATE TABLE migrate_column_race_t (id INT)' }
+		];
+		let runners: Promise<Array<Array<{ applied_names: Array<string> }>>> | undefined;
+		await db.transaction(async (holder) => {
+			// what a runner from before the column does inside its chain
+			await holder.query(
+				`INSERT INTO schema_version (namespace, name, sequence)
+				 VALUES ($1, 'create_column_race', 0)`,
+				[namespace]
+			);
+			runners = Promise.all([
+				run_migrations(db, [{ namespace, migrations }]),
+				run_migrations(db, [{ namespace, migrations }])
+			]);
+			const runners_done = settled_flag(runners);
+			const deadline = Date.now() + LOCK_WAIT_DEADLINE_MS;
+			// both found the column missing and wait to add it
+			for (;;) {
+				const [row] = await db.query<{ n: string }>(
+					`SELECT COUNT(*) AS n FROM pg_locks
+					 WHERE relation = 'schema_version'::regclass
+					   AND mode = 'AccessExclusiveLock' AND NOT granted`
+				);
+				if (Number(row!.n) === 2) break;
+				assert.ok(!runners_done(), 'the runners finished while the tracker was held');
+				assert.ok(Date.now() < deadline, 'the runners never both waited on the tracker');
+				await new Promise((r) => setTimeout(r, 25));
+			}
+		});
+		assert.deepStrictEqual((await runners!).flat(), [], 'the committed row was seen');
+		assert.isTrue(await query_schema_version_has_checksum(db));
+		await drop_namespace(db, namespace, 'migrate_column_race_t');
+	});
+
+	test("another schema's tracker doesn't stand in for this one's column", async () => {
+		const db = get_db();
+		const namespace = 'migrate_other_schema_ns';
+		await drop_namespace(db, namespace, 'migrate_other_schema_t');
+		await db.query('DROP SCHEMA IF EXISTS migrate_other CASCADE');
+		await db.query('CREATE SCHEMA migrate_other');
+		await db.query('CREATE TABLE migrate_other.schema_version (checksum TEXT)');
+		await db.query('ALTER TABLE schema_version DROP COLUMN checksum');
+		try {
+			assert.isFalse(await query_schema_version_has_checksum(db));
+			const migrations: Array<Migration> = [
+				{ name: 'create_other_schema', sql: 'CREATE TABLE migrate_other_schema_t (id INT)' }
+			];
+			assert.lengthOf(await run_migrations(db, [{ namespace, migrations }]), 1);
+			assert.isTrue(await query_schema_version_has_checksum(db));
+		} finally {
+			await db.query('DROP SCHEMA migrate_other CASCADE');
+			// a failed run leaves the column off, which the next test's fixture needs
+			await db.query('ALTER TABLE schema_version ADD COLUMN IF NOT EXISTS checksum TEXT');
+			await drop_namespace(db, namespace, 'migrate_other_schema_t');
+		}
 	});
 
 	test("a runner waits on the Rust runner's session lock on the same key", async () => {

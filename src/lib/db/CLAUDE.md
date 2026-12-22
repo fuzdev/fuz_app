@@ -59,7 +59,10 @@ the code.
   reserved spine names (`reserved_migration_namespaces`): both runners refuse
   a namespace under one unless `create_spine_migration_namespace` built it —
   admission by object identity, so this module owns the names without
-  importing the auth, cell, or fact chains. A `Migration` is `{name, sql}`.
+  importing the auth, cell, or fact chains. A `Migration` is `{name, sql}`,
+  whose `migration_checksum` its row records. `find_checksum_mismatches` is the
+  rule for a recorded one that differs: the runner refuses it, or warns in a
+  namespace declared `editable`.
 - `sql_statements.ts` — `split_sql_statements`, which divides a migration's
   `sql` into the statements the runner sends one at a time (PGlite and pglet
   refuse several in one query): strings, quoted identifiers, dollar quotes,
@@ -117,11 +120,11 @@ the code.
   `FactMeta.created_at`, a `Date` in the `@fuzdev/fuz_util` `FactStore`
   contract, and nothing serializes it.
 - `status.ts` — CLI DB status utility: `query_db_status` (read-only;
-  per-namespace applied/pending plus name-divergence, mirroring the
-  runner's boot check), `format_db_status` (the report body — the
-  `database status` / `url:` header is the calling script's, using
-  `display_db_url`, which renders the URL from its parse without the
-  password or query). The connected body is byte-identical with the Rust
+  per-namespace applied/pending plus divergence by name or checksum, and an
+  editable namespace's `edited` entries, mirroring the runner's boot checks),
+  `format_db_status` (the report body — the `database status` / `url:` header
+  is the calling script's, using `display_db_url`, which renders the URL from
+  its parse without the password or query). The connected body is byte-identical with the Rust
   `fuz_db` twin's; `src/test/db/status.test.ts` pins the shared fixture.
 - `schema_ready.ts` — `/ready` deploy-gate core: `query_public_columns`
   (keeps `schema_version`, unlike `query_schema_snapshot`), pure
@@ -344,12 +347,13 @@ AUTH_MIGRATION_NS (built-in, fuz_auth)
   → FACT_MIGRATION_NS (fuz_facts — fact_holder FKs actor.id)
 ```
 
-### Pre-stable migration policy
+### Editable migration policy
 
 Scoped to `fuz_cell`: a single `full_cell_schema` entry, so when it needs to
 change shape, **rewrite the original in place** rather than appending a
-follow-up. A database that already ran it doesn't pick the change up (the
-runner sees the name as applied), so one that must keep its data is brought
-to the new body by hand, and the rest re-bootstrap. `fuz_facts` and
-`fuz_auth` are the opposite — frozen and append-only, since consumers hold
-deployed databases on them. See ../../../docs/migrations.md §Schema stability.
+follow-up. The namespace is declared `editable`, so a database that already
+ran it doesn't pick the change up and warns at each boot instead of refusing.
+One that must keep its data is brought to the new body by hand, and the rest
+re-bootstrap. `fuz_facts` and `fuz_auth` are the opposite — append-only, since
+consumers hold deployed databases on them. See ../../../docs/migrations.md
+§Schema stability.

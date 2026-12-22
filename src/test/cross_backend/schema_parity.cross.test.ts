@@ -13,7 +13,7 @@
  *
  * A second test asserts **migration-identity** parity over the
  * `_testing_migration_tracker` RPC: the two spines must record byte-identical
- * `schema_version` rows (namespace + name + sequence). The schema snapshot
+ * `schema_version` rows (namespace + name + sequence + checksum). The schema snapshot
  * excludes that tracker by design (provenance-agnostic), so this is the gate
  * that catches a migration-name or partitioning divergence — the gap that let
  * the visiones cutover break.
@@ -59,7 +59,7 @@ describe('cross-backend schema parity', () => {
 
 	// The migration-identity gate the schema snapshot is blind to: the two
 	// spines must record byte-identical `schema_version` rows (namespace + name
-	// + sequence) so a consumer can swap TS↔Rust over one DB without
+	// + sequence + checksum) so a consumer can swap TS↔Rust over one DB without
 	// re-bootstrapping. A name rename or partitioning change that yields an
 	// identical schema passes the snapshot test above but breaks the runner's
 	// positional name-prefix check at boot — exactly the divergence

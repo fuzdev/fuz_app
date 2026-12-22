@@ -1031,10 +1031,10 @@ engine renders them, and pglet's leave out modifiers, so
 `query_schema_snapshot` throws on pglet when the snapshot holds an index (a
 caller comparing no index passes `accept_pglet_index_definitions: true`). The
 `schema_version` migration tracker is outside the snapshot, and has its own
-gate: twin impls keep identical migration namespaces, names and partitioning,
-so capture each impl's rows with `query_migration_tracker` and compare them
-with `assert_migration_trackers_equal`. What the snapshot covers and the
-`SchemaDiff` kinds are in `testing/schema_introspect.ts` and
+gate: twin impls keep identical migration namespaces, names, partitioning and
+SQL texts, so capture each impl's rows with `query_migration_tracker` and
+compare them with `assert_migration_trackers_equal`. What the snapshot covers
+and the `SchemaDiff` kinds are in `testing/schema_introspect.ts` and
 `testing/schema_parity.ts`. There is deliberately no committed canonical
 snapshot: two live impls are each other's reference.
 

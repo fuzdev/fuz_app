@@ -498,10 +498,15 @@ describe('assert_schema_snapshots_equal', () => {
 // The full spine tracker both twin spines must record byte-identically.
 const spine_tracker: MigrationTracker = {
 	entries: [
-		{ namespace: 'fuz_auth', name: 'full_auth_schema', sequence: 0 },
-		{ namespace: 'fuz_auth', name: 'role_grant_offer_and_scoped_role_grants', sequence: 1 },
-		{ namespace: 'fuz_cell', name: 'full_cell_schema', sequence: 0 },
-		{ namespace: 'fuz_facts', name: 'full_fact_schema', sequence: 0 }
+		{ namespace: 'fuz_auth', name: 'full_auth_schema', sequence: 0, checksum: 'a0' },
+		{
+			namespace: 'fuz_auth',
+			name: 'role_grant_offer_and_scoped_role_grants',
+			sequence: 1,
+			checksum: 'a1'
+		},
+		{ namespace: 'fuz_cell', name: 'full_cell_schema', sequence: 0, checksum: 'c0' },
+		{ namespace: 'fuz_facts', name: 'full_fact_schema', sequence: 0, checksum: 'f0' }
 	]
 };
 
@@ -571,6 +576,35 @@ describe('diff_migration_trackers', () => {
 				b: 2
 			}
 		]);
+	});
+});
+
+describe('diff_migration_trackers checksums', () => {
+	const with_cell_checksum = (checksum: string | null): MigrationTracker => ({
+		entries: spine_tracker.entries.map((e) => (e.namespace === 'fuz_cell' ? { ...e, checksum } : e))
+	});
+
+	test('two texts under one name surface as tracker_checksum_differs', () => {
+		assert.deepStrictEqual(diff_migration_trackers(spine_tracker, with_cell_checksum('c1')), [
+			{
+				kind: 'tracker_checksum_differs',
+				namespace: 'fuz_cell',
+				name: 'full_cell_schema',
+				a: 'c0',
+				b: 'c1'
+			}
+		]);
+	});
+
+	test('a checksum one side never recorded differs too, and prints as (none)', () => {
+		assert.throws(
+			() =>
+				assert_migration_trackers_equal(with_cell_checksum(null), spine_tracker, {
+					a: 'ts',
+					b: 'rust'
+				}),
+			'  migration fuz_cell/full_cell_schema checksum differs: ts=(none), rust=c0'
+		);
 	});
 });
 

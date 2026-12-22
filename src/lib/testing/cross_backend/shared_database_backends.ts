@@ -20,6 +20,7 @@ import { SessionAccountJson } from '../../auth/account_schema.ts';
 import { InviteListOutput } from '../../auth/admin_action_specs.ts';
 import { DAEMON_TOKEN_HEADER } from '../../auth/daemon_token.ts';
 import type { Db } from '../../db/db.ts';
+import { query_schema_version_has_checksum } from '../../db/migrate.ts';
 import {
 	ERROR_AUTHENTICATION_REQUIRED,
 	ERROR_INSUFFICIENT_PERMISSIONS
@@ -63,7 +64,8 @@ export interface SharedDatabaseTableContent {
 }
 
 /**
- * The migrations a database holds (with when each was applied) and every
+ * The migrations a database holds (with when each was applied and the checksum
+ * recorded, `null` on a tracker without the column) and every
  * table's content, keyed `schema.table` — a row written, deleted or rewritten
  * in place changes its table's digest.
  */
@@ -113,9 +115,12 @@ const read_table_content = async (
  * @returns the snapshot
  */
 export const read_shared_database_snapshot = async (db: Db): Promise<SharedDatabaseSnapshot> => {
+	const checksum_sql = (await query_schema_version_has_checksum(db))
+		? 'checksum'
+		: 'NULL AS checksum';
 	const schema_version = await db.query<Record<string, unknown>>(
-		'SELECT namespace, name, sequence, applied_at::text AS applied_at FROM schema_version ' +
-			'ORDER BY namespace, sequence'
+		`SELECT namespace, name, sequence, applied_at::text AS applied_at, ${checksum_sql}
+		 FROM schema_version ORDER BY namespace, sequence`
 	);
 	const tables = await db.query<{ schemaname: string; tablename: string }>(
 		'SELECT schemaname, tablename FROM pg_tables ' +

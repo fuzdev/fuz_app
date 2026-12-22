@@ -165,7 +165,9 @@ const CELL_MIGRATION_NAMESPACE = 'fuz_cell';
 
 /**
  * Migration namespace consumed by `run_migrations` — the spine's own, so splice
- * this object itself (a copy is refused under the reserved name).
+ * this object itself (a copy is refused under the reserved name). Editable:
+ * `full_cell_schema` is rewritten in place, so a database that ran an earlier
+ * text warns at boot (`docs/migrations.md` §Schema stability).
  */
 export const CELL_MIGRATION_NS: MigrationNamespace = create_spine_migration_namespace(
 	CELL_MIGRATION_NAMESPACE,

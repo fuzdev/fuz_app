@@ -9,39 +9,56 @@ subsystem map see ../src/lib/auth/CLAUDE.md.
 ## Schema stability
 
 **The rule differs per namespace** — which one applies depends on whether
-consumers hold long-lived data in it.
+consumers hold long-lived data in it. A namespace is **append-only** unless
+its declaration says `editable: true` (`MigrationNamespace.editable`).
 
-**`fuz_auth` is frozen: append, never edit.** Consumers run deployed
-databases on it, and an already-bootstrapped DB recorded the released
-entries as applied — so editing a body is a silent no-op there: the DDL
-never re-runs, the runner sees nothing new, and the shape the code expects
-never lands. Every change ships as a new appended entry with idempotent DDL
-(`ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`), so a fresh
-bootstrap and an old deployed DB converge. `auth/migrations.ts`'s module doc
-carries the incident that set the rule. `db/schema_ready.ts` is the runtime
-net when that discipline lapses.
+**The runner checks it by checksum.** Each applied migration's row records the
+BLAKE3 of the SQL text it ran (`migration_checksum`, comments and whitespace
+included). A person who brings a database to an edited text by hand records
+that text's checksum instead (§Accept an edited migration), so a recorded
+checksum names the text the row is accepted as. At boot, before anything
+pending runs, one that differs from the code's means this build carries another
+text: the entry was edited since, or this build is older than the one that ran
+it. Then:
 
-**`fuz_facts` is frozen too**: `full_fact_schema`, then `fact_holder`, each
-appended the same way. `fact_holder.actor_id` references `fuz_auth`'s `actor`
-table, so the namespace runs after `fuz_auth` (`create_app_backend` already
-runs `fuz_auth` ahead of every `migration_namespaces` entry; a standalone
-runner orders it first).
+- an append-only namespace refuses to boot, with `checksum-mismatch`
+- an editable one logs a warning for each such entry on every boot, and goes on
 
-**`fuz_cell` is pre-stable**: a single `full_cell_schema` entry, rewritten in
-place when its shape changes. A database that ran an earlier body doesn't
-pick up the change, and the runner can't tell: the name is recorded as
-applied and no body is hashed. `db/schema_ready.ts` reports a table or column
-the code expects and the database lacks; it sees no index, constraint,
-`CHECK`, or enum value. So a database that must keep its data is brought to
-the new body by hand at each change, and every other one is dropped and
-re-bootstrapped. When the namespace stabilizes it joins the frozen set, and
-the cliff will be called out in that release's notes.
+A row with no checksum passes, and the runner never fills one in, since
+nothing in the database says what text it ran. `baseline()` writes such rows, as
+did a runner from before the column.
 
-Every entry, frozen or not, is twinned by an identically named migration on
-the Rust spine, which runs the same SQL text — the
-`_testing_migration_tracker` parity gate compares the
-`(namespace, name, sequence)` rows so a consumer can swap implementations
-over one database.
+**`fuz_auth` is append-only: never edit a released entry.** Consumers run
+deployed databases on it, and an applied entry never re-runs, so an edited
+body's DDL never lands there: the boot refuses, or, on a row with no checksum,
+goes on without the shape the code expects. Every change ships as a new
+appended entry with idempotent DDL (`ADD COLUMN IF NOT EXISTS`, `CREATE INDEX
+IF NOT EXISTS`), so a fresh bootstrap and an old deployed DB converge.
+`auth/migrations.ts`'s module doc carries the incident that set the rule.
+`db/schema_ready.ts` is the runtime net when that discipline lapses.
+
+**`fuz_facts` is append-only too**: `full_fact_schema`, then `fact_holder`,
+each appended the same way. `fact_holder.actor_id` references `fuz_auth`'s
+`actor` table, so the namespace runs after `fuz_auth` (`create_app_backend`
+already runs `fuz_auth` ahead of every `migration_namespaces` entry; a
+standalone runner orders it first).
+
+**`fuz_cell` is editable**: a single `full_cell_schema` entry, rewritten in
+place when its shape changes. A database that ran an earlier body doesn't pick
+up the change, and says so at each boot. The warning means the text changed,
+not that the shape did: an edited comment warns too. `db/schema_ready.ts`
+reports a table or column the code expects and the database lacks; it sees no
+index, constraint, `CHECK`, or enum value. So a database that must keep its
+data is brought to the new body by hand at each change (§Accept an edited
+migration), and every other one is dropped and re-bootstrapped.
+
+Every entry, append-only or not, is twinned by an identically named migration
+on the Rust spine, which runs the same SQL text — the
+`_testing_migration_tracker` parity gate compares the `(namespace, name,
+sequence, checksum)` rows so a consumer can swap implementations over one
+database. A consumer that runs both spines over one database does the same for
+its own namespaces: each entry has one SQL text, byte for byte, on both. A
+second text under one name reads as an edit.
 
 ## The SQL files
 
@@ -88,21 +105,24 @@ Run with the service stopped — these bypass the advisory lock.
 
 ### Rename a migration
 
-Coordinated code+SQL change, not just SQL. The order matters:
+Coordinated code+SQL change, not just SQL:
 
 1. Stop the service. Disable auto-restart for the cutover window.
-2. Run the SQL `UPDATE` first — old code on disk doesn't read `name`, so the
-   old build keeps booting cleanly between this step and the next.
+2. Run the SQL `UPDATE`. From here the old build refuses to boot
+   (`name-divergence-at-N`), so it stays stopped.
 3. Deploy the build with the renamed migration in the code array.
 4. Start the service — boot's name-prefix verify passes.
 
-The bad order is "deploy code with new name, then SQL UPDATE" — boot fires
-`name-divergence-at-N` and refuses to start in between.
+Deploying the new name before the `UPDATE` refuses the same way until the
+`UPDATE` runs.
 
 ```sql
 UPDATE schema_version SET name = 'new_name'
  WHERE namespace = $ns AND name = 'old_name';
 ```
+
+The row keeps its checksum, which covers the SQL text and not the name, so the
+renamed entry's text must stay as it was.
 
 ### Mark a single migration applied without running it
 
@@ -116,15 +136,48 @@ VALUES ($ns, $name,
         NOW());
 ```
 
+The row has no checksum, so the runner doesn't compare the entry's text on this
+database. §Accept an edited migration records one.
+
+### Accept an edited migration
+
+For a database that must keep its data, on a namespace that edited an entry it
+ran. If the edit was a mistake, restore the entry's text instead, and append
+the change as a new entry.
+
+1. Bring the schema to the entry's new text by hand, and compare it with a
+   freshly bootstrapped database's. The checksum says the two match, and
+   nothing checks that.
+2. Get the checksum of the entry's text in the build that will run. The boot's
+   message prints it (`code[i] has …`), and so does the database status report
+   (`code has …`). A row with no checksum prints neither: compute
+   `migration_checksum(sql)`, or run `b3sum` on the `.sql` file of an entry
+   whose text is exactly that file. The spine's own are listed in
+   `src/test/db/migration_sql_hashes.json`.
+3. Record it:
+
+```sql
+ALTER TABLE schema_version ADD COLUMN IF NOT EXISTS checksum TEXT;
+UPDATE schema_version SET checksum = $checksum
+ WHERE namespace = $ns AND name = $name;
+```
+
+The `ALTER` is for a tracker no checksum-recording build has booted on yet, and
+changes nothing on any other; the runner's next boot finds the column there.
+
+An append-only namespace boots again, and an editable one stops warning. A
+later edit to the entry is noticed as before.
+
 ### Reset a namespace
 
 Drop the tracker rows, and each body in the namespace runs again on the next
-boot. Only for a namespace whose every body is idempotent: one that isn't
-fails that boot or repeats its writes. A body that finds its table there
-leaves it as it is, so a reset doesn't bring an older table to the current
-shape. Only dropping the namespace's tables does, which loses their rows; a
-database that must keep them is altered by hand. `fuz_auth` fails its reset on a
-database where an actor holds one role in two scopes.
+boot, which records its checksum. Only for a namespace whose every body is
+idempotent: one that isn't fails that boot or repeats its writes. A body that
+finds its table there leaves it as it is, so a reset doesn't bring an older
+table to the current shape. Only dropping the namespace's tables does, which
+loses their rows; a database that must keep them is altered by hand.
+`fuz_auth` fails its reset on a database where an actor holds one role in two
+scopes.
 
 ```sql
 DELETE FROM schema_version WHERE namespace = $ns;

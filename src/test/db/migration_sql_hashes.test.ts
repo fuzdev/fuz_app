@@ -6,7 +6,9 @@
  * needed (`../cross_backend/conformance_table_copies.cross.test.ts` compares the
  * files themselves when both are there).
  *
- * The hash covers the raw bytes, comments and line endings included.
+ * The hash covers the raw bytes, comments and line endings included. It is the
+ * checksum the runner records (`migration_checksum`), so the file also holds the
+ * two spines to one digest.
  *
  * @module
  */
@@ -19,7 +21,7 @@ import { hash_blake3 } from '@fuzdev/fuz_util/hash_blake3.ts';
 import { AUTH_MIGRATION_NS } from '#lib/auth/migrations.ts';
 import { CELL_MIGRATION_NS } from '#lib/db/cell_migrations.ts';
 import { FACT_MIGRATION_NS } from '#lib/db/fact_migrations.ts';
-import { reserved_migration_namespaces } from '#lib/db/migrate.ts';
+import { migration_checksum, reserved_migration_namespaces } from '#lib/db/migrate.ts';
 
 import migration_sql_hashes from './migration_sql_hashes.json' with { type: 'json' };
 import { MIGRATION_SQL_SOURCES } from './migration_sql_sources.ts';
@@ -29,8 +31,8 @@ const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const NAMESPACES = [AUTH_MIGRATION_NS, CELL_MIGRATION_NS, FACT_MIGRATION_NS];
 
 const HINT =
-	'a migration text both spines run changed: a released `fuz_auth` or `fuz_facts` entry is frozen ' +
-	'(docs/migrations.md); for a new entry, or the pre-stable `fuz_cell` one, put its hash in ' +
+	'a migration text both spines run changed: a released `fuz_auth` or `fuz_facts` entry never changes ' +
+	'(docs/migrations.md); for a new entry, or the editable `fuz_cell` one, put its hash in ' +
 	'src/test/db/migration_sql_hashes.json and copy that file and the `.sql` file to the Rust spine';
 
 describe('migration SQL hashes', () => {
@@ -55,7 +57,7 @@ describe('migration SQL hashes', () => {
 
 		test('the text the chain runs, in order', () => {
 			assert.deepStrictEqual(
-				migrations.map((m) => [m.name, hash_blake3(m.sql)]),
+				migrations.map((m) => [m.name, migration_checksum(m.sql)]),
 				hashes,
 				HINT
 			);

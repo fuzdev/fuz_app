@@ -1,8 +1,8 @@
 /**
- * Tests for `query_db_status`'s migration name-divergence detection.
+ * Tests for `query_db_status`'s migration divergence detection.
  *
  * The reader is the twin of the Rust `fuz_db::status` reader; these pin the
- * name-prefix verify (the runner's boot check) so a divergent bootstrap
+ * name-prefix and checksum verify (the runner's boot checks) so a divergent bootstrap
  * history reports `DIVERGED` rather than `up-to-date`.
  *
  * @module
@@ -11,7 +11,13 @@
 import { describe, assert, test, beforeAll, beforeEach, afterAll } from 'vitest';
 
 import { Db, no_nested_transaction } from '#lib/db/db.ts';
-import { run_migrations, type Migration, type MigrationNamespace } from '#lib/db/migrate.ts';
+import {
+	migration_checksum,
+	query_schema_version_has_checksum,
+	run_migrations,
+	type Migration,
+	type MigrationNamespace
+} from '#lib/db/migrate.ts';
 import { query_db_status, format_db_status } from '#lib/db/status.ts';
 import { create_default_db_factory, reset_public_schema } from '#lib/testing/db.ts';
 
@@ -35,7 +41,7 @@ beforeEach(async () => {
 	await run_migrations(db, [{ namespace: '_init', migrations: [] }]);
 });
 
-const named = (name: string): Migration => ({ name, sql: 'SELECT 1' });
+const named = (name: string, sql = 'SELECT 1'): Migration => ({ name, sql });
 
 const seed_applied_row = async (
 	namespace: string,
@@ -207,6 +213,55 @@ describe('query_db_status name-divergence detection', () => {
 			formatted.slice(formatted.indexOf('  migrations:\n')),
 			'  migrations:\n    partial_ns  PENDING 1    1/2  latest: m0\n                  pending: m1\n'
 		);
+	});
+});
+
+describe('query_db_status checksums', () => {
+	const ran = [named('m0'), named('m1')];
+	const edited = [named('m0'), { name: 'm1', sql: 'SELECT 1 -- edited' }];
+	const mismatch = {
+		position: 1,
+		name: 'm1',
+		applied: migration_checksum('SELECT 1'),
+		expected: migration_checksum('SELECT 1 -- edited')
+	};
+
+	test('an edited entry diverges an append-only namespace', async () => {
+		await run_migrations(db, [{ namespace: 'sum_ns', migrations: ran }]);
+		const status = await query_db_status(db, [{ namespace: 'sum_ns', migrations: edited }]);
+		const m = status.migrations[0]!;
+		assert.strictEqual(m.up_to_date, false);
+		assert.deepStrictEqual(m.divergence, { kind: 'checksum_mismatch', ...mismatch });
+		assert.deepStrictEqual(m.edited, []);
+		assert.include(format_db_status(status), 'sum_ns  DIVERGED     2/2');
+	});
+
+	test('an editable namespace stays up to date and lists the edit', async () => {
+		await run_migrations(db, [{ namespace: 'sum_ns', migrations: ran, editable: true }]);
+		const status = await query_db_status(db, [
+			{ namespace: 'sum_ns', migrations: edited, editable: true }
+		]);
+		const m = status.migrations[0]!;
+		assert.strictEqual(m.up_to_date, true);
+		assert.strictEqual(m.divergence, undefined);
+		assert.deepStrictEqual(m.edited, [mismatch]);
+	});
+
+	test('a name mismatch is reported ahead of a checksum one', async () => {
+		await run_migrations(db, [{ namespace: 'sum_ns', migrations: ran }]);
+		const status = await query_db_status(db, [
+			{ namespace: 'sum_ns', migrations: [named('m0', 'SELECT 2'), named('renamed')] }
+		]);
+		assert.strictEqual(status.migrations[0]!.divergence?.kind, 'name_mismatch');
+	});
+
+	test('a tracker without the column reads, and is left without it', async () => {
+		await run_migrations(db, [{ namespace: 'sum_ns', migrations: ran }]);
+		await db.query('ALTER TABLE schema_version DROP COLUMN checksum');
+		const status = await query_db_status(db, [{ namespace: 'sum_ns', migrations: edited }]);
+		assert.strictEqual(status.connected, true);
+		assert.strictEqual(status.migrations[0]!.up_to_date, true);
+		assert.isFalse(await query_schema_version_has_checksum(db));
 	});
 });
 

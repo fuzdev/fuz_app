@@ -173,7 +173,9 @@ const SAMPLES: Array<[name: string, schema: AnySchema, samples: ReadonlyArray<un
 		'MigrationTracker',
 		MigrationTracker,
 		[
-			{ entries: [{ namespace: 'fuz_auth', name: 'full_auth_schema', sequence: 0 }] },
+			{
+				entries: [{ namespace: 'fuz_auth', name: 'full_auth_schema', sequence: 0, checksum: null }]
+			},
 			{ entries: [] }
 		]
 	],

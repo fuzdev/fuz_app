@@ -167,6 +167,7 @@
 	],
 	"schema_version": [
 		"applied_at",
+		"checksum",
 		"name",
 		"namespace",
 		"sequence"

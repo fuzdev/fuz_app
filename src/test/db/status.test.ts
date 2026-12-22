@@ -22,14 +22,20 @@ const ns_status = (
 	namespace: string,
 	applied_names: Array<string>,
 	pending_names: Array<string>,
-	divergence?: MigrationStatus['divergence']
+	divergence?: MigrationStatus['divergence'],
+	edited: MigrationStatus['edited'] = []
 ): MigrationStatus => ({
 	namespace,
 	applied_names,
 	pending_names,
 	up_to_date: pending_names.length === 0 && divergence === undefined,
-	...(divergence ? { divergence } : {})
+	...(divergence ? { divergence } : {}),
+	edited
 });
+
+/** Checksums as the report prints them, whole. */
+const RAN = 'a'.repeat(64);
+const HAS = 'b'.repeat(64);
 
 /** One namespace in each state the report renders. */
 const FIXTURE_STATUS: DbStatus = {
@@ -53,7 +59,21 @@ const FIXTURE_STATUS: DbStatus = {
 			kind: 'binary_older',
 			applied: 3,
 			declared: 2
-		})
+		}),
+		ns_status('app_edit', ['m0', 'm1'], [], {
+			kind: 'checksum_mismatch',
+			position: 1,
+			name: 'm1',
+			applied: RAN,
+			expected: HAS
+		}),
+		ns_status('app_loose', ['m0', 'm1'], [], undefined, [
+			{ position: 0, name: 'm0', applied: RAN, expected: HAS },
+			{ position: 1, name: 'm1', applied: HAS, expected: RAN }
+		]),
+		ns_status('app_both', ['m0'], ['m1'], undefined, [
+			{ position: 0, name: 'm0', applied: RAN, expected: HAS }
+		])
 	]
 };
 
@@ -72,6 +92,14 @@ const FIXTURE_REPORT = `  tables: 2
                  pending: create_fresh
     app_older  DIVERGED     3/2  latest: m2_unknown
                  diverged: database has 3 applied but code declares 2 (binary older than database)
+    app_edit   DIVERGED     2/2  latest: m1
+                 diverged: position 1: \`m1\` is recorded with checksum ${RAN}, code has ${HAS}
+    app_loose  up-to-date   2/2  latest: m1
+                 edited: position 0: \`m0\` is recorded with checksum ${RAN}, code has ${HAS}
+                 edited: position 1: \`m1\` is recorded with checksum ${HAS}, code has ${RAN}
+    app_both   PENDING 1    1/2  latest: m0
+                 edited: position 0: \`m0\` is recorded with checksum ${RAN}, code has ${HAS}
+                 pending: m1
 `;
 
 describe('format_db_status', () => {

@@ -50,6 +50,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import type { Db } from '../db/db.ts';
+import { query_schema_version_has_checksum } from '../db/migrate.ts';
 
 /**
  * Per-column structural metadata. The schema is the canonical source
@@ -131,9 +132,9 @@ export type SchemaSnapshot = Infer<typeof SchemaSnapshot>;
  *
  * Where `SchemaSnapshot` is provenance-agnostic (it captures the resulting
  * tables and deliberately *excludes* the tracker), this **is** the tracker:
- * the `(namespace, name, sequence)` the migration runner records per applied
- * migration. `sequence` carries order; `name` carries identity (the PK is
- * `(namespace, name)`). The cross-impl gate diffs these between the two
+ * the `(namespace, name, sequence, checksum)` the migration runner records per
+ * applied migration. `sequence` carries order; `name` carries identity (the PK is
+ * `(namespace, name)`); `checksum` is the text the row is accepted as. The cross-impl gate diffs these between the two
  * bootstrapped spines so a migration-name or partitioning drift — invisible
  * to the schema snapshot — is a gated fact, not a latent interop break.
  */
@@ -143,7 +144,9 @@ export const MigrationTrackerEntry = strip_object({
 	/** Migration name within the namespace (e.g. `full_cell_schema`). */
 	name: string,
 	/** Per-namespace apply order, starting at 0. */
-	sequence: pipe(number, safe_integer)
+	sequence: pipe(number, safe_integer),
+	/** The `migration_checksum` of the text it's accepted as, `null` on a row recorded without one. */
+	checksum: nullable(string)
 });
 export type MigrationTrackerEntry = Infer<typeof MigrationTrackerEntry>;
 
@@ -163,11 +166,15 @@ export type MigrationTracker = Infer<typeof MigrationTracker>;
  * The migration-identity twin of `query_schema_snapshot`: that captures the
  * resulting schema (and excludes this tracker); this captures the tracker
  * rows themselves, so the cross-impl gate can assert the two spines record
- * byte-identical migration identity.
+ * byte-identical migration identity. A tracker without the `checksum` column
+ * reads as holding none.
  */
 export const query_migration_tracker = async (db: Db): Promise<MigrationTracker> => {
-	const rows = await db.query<{ namespace: string; name: string; sequence: number }>(
-		`SELECT namespace, name, sequence
+	const checksum_sql = (await query_schema_version_has_checksum(db))
+		? 'checksum'
+		: 'NULL AS checksum';
+	const rows = await db.query<MigrationTrackerEntry>(
+		`SELECT namespace, name, sequence, ${checksum_sql}
 		 FROM schema_version
 		 ORDER BY namespace ASC, sequence ASC`
 	);
@@ -175,7 +182,8 @@ export const query_migration_tracker = async (db: Db): Promise<MigrationTracker>
 		entries: rows.map((r) => ({
 			namespace: r.namespace,
 			name: r.name,
-			sequence: r.sequence
+			sequence: r.sequence,
+			checksum: r.checksum
 		}))
 	};
 };
