@@ -459,21 +459,24 @@ describe('assert_sensitive_routes_rate_limited', () => {
 		assert_sensitive_routes_rate_limited(surface);
 	});
 
-	test('fails when sensitive route lacks rate limiting', () => {
-		const specs: Array<RouteSpec> = [
-			define_route({
-				method: 'POST',
-				path: '/api/account/login',
-				auth: { account: 'none', actor: 'none' },
-				handler: stub_handler,
-				description: 'Login',
-				input: object({ username: string }),
-				output: literal(null)
-			})
-		];
-		const surface = generate_app_surface({ middleware_specs: [], route_specs: specs });
-		assert.throws(() => assert_sensitive_routes_rate_limited(surface), /no rate limiting/);
-	});
+	test.each(['login', 'signup', 'password', 'bootstrap'])(
+		'fails when /%s lacks rate limiting',
+		(name) => {
+			const specs: Array<RouteSpec> = [
+				define_route({
+					method: 'POST',
+					path: `/api/account/${name}`,
+					auth: { account: 'none', actor: 'none' },
+					handler: stub_handler,
+					description: name,
+					input: object({ username: string }),
+					output: literal(null)
+				})
+			];
+			const surface = generate_app_surface({ middleware_specs: [], route_specs: specs });
+			assert.throws(() => assert_sensitive_routes_rate_limited(surface), /no rate limiting/);
+		}
+	);
 });
 
 describe('assert_no_unexpected_public_mutations', () => {

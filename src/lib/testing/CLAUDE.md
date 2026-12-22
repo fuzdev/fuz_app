@@ -635,7 +635,7 @@ contract-surface concerns a runtime registration check cannot reach.
 
 Policy invariants (configurable, sensible defaults):
 
-- `assert_sensitive_routes_rate_limited` — routes matching `sensitive_route_patterns` (default: `/login`, `/password`, `/bootstrap`) declare rate limiting or a 429 schema.
+- `assert_sensitive_routes_rate_limited` — routes matching `sensitive_route_patterns` (default: `/login`, `/signup`, `/password`, `/bootstrap`) declare rate limiting or a 429 schema.
 - `assert_no_unexpected_public_mutations` — public mutation routes must be in `public_mutation_allowlist`.
 - `assert_mutation_routes_use_post` — routes with input schemas must not be GET (bypasses browser GET idempotency assumptions).
 - `assert_keeper_routes_under_prefix` — keeper routes must be under `keeper_route_prefixes` (default `['/api/']`).

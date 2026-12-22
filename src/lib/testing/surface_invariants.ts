@@ -518,7 +518,7 @@ export const assert_no_testing_methods = (surface: AppSurface): void => {
 export interface SurfaceSecurityPolicyOptions {
 	/**
 	 * Path patterns for routes that should be rate-limited.
-	 * Default: common sensitive REST patterns (login, password, bootstrap).
+	 * Default: common sensitive REST patterns (login, signup, password, bootstrap).
 	 * `account_token_create` lives on the RPC surface; per-method RPC rate
 	 * limiting is a separate invariant if consumers want it.
 	 */
@@ -538,6 +538,7 @@ export interface SurfaceSecurityPolicyOptions {
 /** Default patterns for sensitive REST routes that should be rate-limited. */
 const DEFAULT_SENSITIVE_PATTERNS: Array<string | RegExp> = [
 	/\/login$/,
+	/\/signup$/,
 	/\/password$/,
 	/\/bootstrap$/
 ];
