@@ -30,6 +30,7 @@ import {
 	format_schema_drift,
 	type ExpectedSchema
 } from '../db/schema_ready.ts';
+import type { Db } from '../db/db.ts';
 
 /**
  * Create a public health check route spec.
@@ -104,6 +105,12 @@ export interface ReadyRouteOptions {
 	log?: Logger;
 }
 
+/** How long a `/ready` answer is served again before the schema is checked anew. */
+export const READY_ANSWER_TTL_MS = 1000;
+
+/** What a `/ready` check found. */
+type ReadyAnswer = 'ready' | 'schema_drift' | 'db_unreachable';
+
 /**
  * Create the `/ready` readiness route spec — the deploy gate.
  *
@@ -116,6 +123,10 @@ export interface ReadyRouteOptions {
  * schema-drift auth outage into a loud blocked deploy. See `db/schema_ready.ts`
  * for the column-presence rationale and `auth/migrations.ts` for the
  * frozen-append discipline that prevents the drift in the first place.
+ *
+ * One answer serves every request for `READY_ANSWER_TTL_MS` after it, and
+ * requests that arrive while a check runs share it, so anonymous callers can't
+ * make the database introspect itself more than about once a second.
  */
 export const create_ready_route_spec = (options: ReadyRouteOptions): RouteSpec => {
 	// Fail loud at assembly: an empty `expected` makes `/ready` answer 200 for
@@ -127,6 +138,30 @@ export const create_ready_route_spec = (options: ReadyRouteOptions): RouteSpec =
 				'tables passes for any live DB. Pass a non-empty expected column map.'
 		);
 	}
+	const check = async (db: Db): Promise<ReadyAnswer> => {
+		try {
+			const drift = await check_schema_drift(db, options.expected);
+			if (drift.ok) return 'ready';
+			// Detailed drift goes to the server log only — the public body stays a
+			// minimal error code so the endpoint doesn't leak schema structure.
+			options.log?.error(`[ready] schema drift detected:\n${format_schema_drift(drift)}`);
+			return 'schema_drift';
+		} catch (err) {
+			options.log?.error('[ready] readiness check failed (db unreachable?):', err);
+			return 'db_unreachable';
+		}
+	};
+	let running: Promise<ReadyAnswer> | null = null;
+	let last: { answer: ReadyAnswer; at: number } | null = null;
+	const read_answer = async (db: Db): Promise<ReadyAnswer> => {
+		if (last && performance.now() - last.at < READY_ANSWER_TTL_MS) return last.answer;
+		running ??= check(db).then((answer) => {
+			last = { answer, at: performance.now() };
+			running = null;
+			return answer;
+		});
+		return running;
+	};
 	return define_route({
 		method: 'GET',
 		path: '/ready',
@@ -136,16 +171,13 @@ export const create_ready_route_spec = (options: ReadyRouteOptions): RouteSpec =
 		output: object({ ready: literal(true) }),
 		errors: [REST_SCHEMA_DRIFT, REST_DB_UNREACHABLE],
 		handler: async (route) => {
-			try {
-				const drift = await check_schema_drift(route.db, options.expected);
-				if (drift.ok) return route_ok({ ready: true });
-				// Detailed drift goes to the server log only — the public body stays a
-				// minimal error code so the endpoint doesn't leak schema structure.
-				options.log?.error(`[ready] schema drift detected:\n${format_schema_drift(drift)}`);
-				return route_fail(REST_SCHEMA_DRIFT);
-			} catch (err) {
-				options.log?.error('[ready] readiness check failed (db unreachable?):', err);
-				return route_fail(REST_DB_UNREACHABLE);
+			switch (await read_answer(route.db)) {
+				case 'ready':
+					return route_ok({ ready: true });
+				case 'schema_drift':
+					return route_fail(REST_SCHEMA_DRIFT);
+				case 'db_unreachable':
+					return route_fail(REST_DB_UNREACHABLE);
 			}
 		}
 	});

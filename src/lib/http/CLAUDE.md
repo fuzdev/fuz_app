@@ -399,7 +399,7 @@ emit_after_commit(ctx, () => ctx.notification_sender.send_to_account(account_id,
 dependency (auth-aware status routes live in `auth/`):
 
 - `create_health_route_spec()` — `GET /health`, public, `{status: 'ok'}`.
-- `create_ready_route_spec({expected, log})` — `GET /ready`, public, the deploy gate: compares the live DB's columns (`db/schema_ready.ts`) to the committed column map, `200 {ready: true}` or `503 {error: 'schema_drift' | 'db_unreachable'}`, the detail logged server-side only. Throws at assembly on an empty `expected`; pair with `load_expected_schema(url)`.
+- `create_ready_route_spec({expected, log})` — `GET /ready`, public, the deploy gate: compares the live DB's columns (`db/schema_ready.ts`) to the committed column map, `200 {ready: true}` or `503 {error: 'schema_drift' | 'db_unreachable'}`, the detail logged server-side only. One check's answer serves every request for `READY_ANSWER_TTL_MS`. Throws at assembly on an empty `expected`; pair with `load_expected_schema(url)`.
 - `create_server_status_route_spec({version, get_uptime_ms})` — `GET /api/server/status`, authenticated, `{version, uptime_ms}`.
 
 ## DB Routes (Allowlisted Browser)

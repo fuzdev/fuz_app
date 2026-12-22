@@ -8,14 +8,15 @@
  * @module
  */
 
-import { describe, assert, test } from 'vitest';
+import { afterEach, describe, assert, test, vi } from 'vitest';
 import { Hono } from 'hono';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import {
 	create_health_route_spec,
 	create_ready_route_spec,
-	create_server_status_route_spec
+	create_server_status_route_spec,
+	READY_ANSWER_TTL_MS
 } from '#lib/http/common_routes.ts';
 import { ERROR_DB_UNREACHABLE, ERROR_SCHEMA_DRIFT } from '#lib/http/error_schemas.ts';
 import { Db, type DbClient } from '#lib/db/db.ts';
@@ -122,7 +123,7 @@ describe('ready route handler', () => {
 		return db;
 	};
 
-	const request_ready = async (db: Db): Promise<{ status: number; body: unknown }> => {
+	const create_ready_app = (db: Db): Hono => {
 		const app = new Hono();
 		apply_route_specs(
 			app,
@@ -132,7 +133,11 @@ describe('ready route handler', () => {
 			db,
 			{ record_role_snapshot_refusal: null, inbound_budget: new InboundBytesBudget() }
 		);
-		const res = await app.request('/ready');
+		return app;
+	};
+
+	const request_ready = async (db: Db): Promise<{ status: number; body: unknown }> => {
+		const res = await create_ready_app(db).request('/ready');
 		return { status: res.status, body: await res.json() };
 	};
 
@@ -163,6 +168,62 @@ describe('ready route handler', () => {
 		assert.deepStrictEqual(await request_ready(create_ready_db()), {
 			status: 503,
 			body: { error: ERROR_DB_UNREACHABLE }
+		});
+	});
+
+	describe('one check answers for a while', () => {
+		afterEach(() => {
+			vi.useRealTimers();
+		});
+
+		/** An app whose database counts its checks, and fails each while `down`. */
+		const create_counted = () => {
+			const state = { checks: 0, down: false };
+			const client: DbClient = {
+				query: async <T>() => {
+					state.checks++;
+					if (state.down) throw new Error('connection refused');
+					return {
+						rows: [
+							{ table_name: 'schema_version', column_name: 'name' },
+							{ table_name: 'schema_version', column_name: 'sequence' }
+						] as Array<T>
+					};
+				}
+			};
+			const db: Db = new Db({ client, transaction: async (fn) => fn(db) });
+			return { state, app: create_ready_app(db) };
+		};
+
+		test('concurrent requests share it', async () => {
+			const { state, app } = create_counted();
+			const responses = await Promise.all(
+				Array.from({ length: 5 }, async () => app.request('/ready'))
+			);
+			assert.deepStrictEqual(
+				responses.map((r) => r.status),
+				[200, 200, 200, 200, 200]
+			);
+			assert.strictEqual(state.checks, 1);
+		});
+
+		test('an answer, good or bad, is served until its time is up', async () => {
+			vi.useFakeTimers();
+			const { state, app } = create_counted();
+			const status = async () => (await app.request('/ready')).status;
+			assert.strictEqual(await status(), 200);
+			state.down = true;
+			vi.advanceTimersByTime(READY_ANSWER_TTL_MS - 1);
+			assert.strictEqual(await status(), 200);
+			assert.strictEqual(state.checks, 1);
+			vi.advanceTimersByTime(1);
+			assert.strictEqual(await status(), 503);
+			state.down = false;
+			assert.strictEqual(await status(), 503);
+			assert.strictEqual(state.checks, 2);
+			vi.advanceTimersByTime(READY_ANSWER_TTL_MS);
+			assert.strictEqual(await status(), 200);
+			assert.strictEqual(state.checks, 3);
 		});
 	});
 
