@@ -37,6 +37,6 @@ describe('the scope sentinels', () => {
 	);
 
 	test('no other statement indexes a null scope as a value', () => {
-		assert.strictEqual(statements.filter((s) => /COALESCE\(scope_/.test(s)).length, 2);
+		assert.strictEqual(statements.filter((s) => s.includes('COALESCE(scope_')).length, 2);
 	});
 });

@@ -218,7 +218,7 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 			const edge = after?.position.edge;
 			const rows = await query_cell_field_list_for_target(ctx, caller, target.id, {
 				limit: limit + 1,
-				after: edge ? { edge, name: after!.position.key } : undefined
+				after: edge ? { edge, name: after.position.key } : undefined
 			});
 			page = to_list_page_natural(
 				rows,

@@ -274,7 +274,7 @@ export const create_cell_member_actions = (deps: ActionFactoryDeps): Array<RpcAc
 			const edge = after?.position.edge;
 			const rows = await query_cell_member_list_for_member(ctx, caller, member.id, {
 				limit: limit + 1,
-				after: edge ? { edge, position: after!.position.key } : undefined
+				after: edge ? { edge, position: after.position.key } : undefined
 			});
 			page = to_list_page_natural(
 				rows,

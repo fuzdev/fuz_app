@@ -55,7 +55,9 @@ import {
 	type AnySchema,
 	type ArraySchema,
 	type NullableSchema,
-	type ObjectSchema
+	type ObjectSchema,
+	type PipeSchema,
+	type string
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { FRACTIONAL_INDEX_LENGTH_MAX } from '@fuzdev/fuz_util/fractional_index.ts';
@@ -233,7 +235,7 @@ const MICROS_REGEX = new RegExp(`^${LIST_PAGE_MICROS_PATTERN}$`);
  */
 export const list_page_cursor_schema = (
 	grammars: ListPageCursorGrammar | ReadonlyArray<ListPageCursorGrammar>
-) => {
+): PipeSchema<string, PipeSchema<string, typeof string>> => {
 	const all: ReadonlyArray<ListPageCursorGrammar> = Array.isArray(grammars)
 		? grammars
 		: [grammars as ListPageCursorGrammar];
