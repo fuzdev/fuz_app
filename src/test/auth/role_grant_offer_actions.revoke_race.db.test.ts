@@ -37,11 +37,10 @@ import {
 	ERROR_CANNOT_REVOKE_LAST_ADMIN,
 	role_grant_revoke_action_spec
 } from '#lib/auth/role_grant_offer_action_specs.ts';
-import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
-import { create_describe_postgres_only } from '../db_fixture.ts';
+import { describe_pg } from '../db_fixture.ts';
 import { create_gated_db } from '../gated_db.ts';
 import { backend_pid, until_blocked_by, until_lock_waiters } from '../lock_race.ts';
 import {
@@ -49,8 +48,6 @@ import {
 	create_route_specs,
 	session_cookie_name
 } from './role_grant_offer_test_helpers.ts';
-
-const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 const admin_grant_of = async (db: Db, actor_id: Uuid): Promise<Uuid> => {
 	const row = await db.query_one<{ id: Uuid }>(

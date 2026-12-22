@@ -9,7 +9,7 @@
  * @module
  */
 
-import { describe, assert, test } from 'vitest';
+import { describe, assert, test, vi } from 'vitest';
 import { Hono } from 'hono';
 import { mkdtemp, open, readdir, readlink, realpath, rm, writeFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
@@ -169,7 +169,7 @@ const count_open_fds = async (path: string): Promise<number | null> => {
 };
 
 describe('a file stream as a raw body', () => {
-	test('cancelling `Readable.toWeb(handle.createReadStream())` closes the file handle', async () => {
+	test('cancelling `Readable.toWeb(handle.createReadStream())` closes the file handle', async (ctx) => {
 		const dir = await mkdtemp(join(tmpdir(), 'fuz_app_head_'));
 		try {
 			const path = join(dir, 'fact');
@@ -177,16 +177,14 @@ describe('a file stream as a raw body', () => {
 			// (a stream read to its end closes the handle by itself)
 			await writeFile(path, new Uint8Array(1 << 20));
 			const before = await count_open_fds(path);
+			if (before === null) return ctx.skip('no `/proc` to count descriptors with');
 			const handle = await open(path, 'r');
 			const stream = Readable.toWeb(handle.createReadStream()) as ReadableStream<Uint8Array>;
 			const during = await count_open_fds(path);
 			await stream.cancel();
-			// the close is the handle's, a tick after the stream's destroy
-			await new Promise((resolve) => setTimeout(resolve, 20));
-			const after = await count_open_fds(path);
-			if (before === null) return; // no `/proc` to count with
 			assert.strictEqual(during, before + 1, 'the handle was open');
-			assert.strictEqual(after, before, 'the cancel closed it');
+			// the close is the handle's, a tick after the stream's destroy
+			await vi.waitUntil(async () => (await count_open_fds(path)) === before);
 		} finally {
 			await rm(dir, { recursive: true, force: true });
 		}

@@ -1,4 +1,5 @@
 import { describe, test, assert } from 'vitest';
+import { assert_property } from '@fuzdev/fuz_util/testing.ts';
 import { create_uuid } from '#lib/primitive_schemas.ts';
 
 import { ConnectionRegistry } from '#lib/actions/connection_registry.ts';
@@ -55,10 +56,8 @@ describe('ConnectionRegistry server→client requests', () => {
 		assert.ok(t.resolve_peer_response(conn, create_jsonrpc_error_response(frame.id, err)));
 		const outcome = await outcome_promise;
 		assert.ok(!outcome.ok);
-		assert.strictEqual(outcome.error.kind, 'client_error');
-		if (outcome.error.kind === 'client_error') {
-			assert.deepStrictEqual(outcome.error.error, err);
-		}
+		assert_property(outcome.error, 'kind', 'client_error');
+		assert.deepStrictEqual(outcome.error.error, err);
 	});
 
 	test('request_connection on an unknown connection is connection_gone (no send)', async () => {

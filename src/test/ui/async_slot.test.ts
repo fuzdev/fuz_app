@@ -16,11 +16,12 @@
  */
 
 import { describe, test, assert } from 'vitest';
+import { create_deferred } from '@fuzdev/fuz_util/async.ts';
 
 import { AsyncSlot } from '#lib/ui/async_slot.svelte.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { rpc_error } from '#lib/testing/stub_api.ts';
-import { make_deferred, request_error_code, signal_rejection } from './async_test_helpers.ts';
+import { request_error_code, signal_rejection } from './async_test_helpers.ts';
 
 /** Resolves to a value after the next microtask; lets tests await between actions. */
 const tick = async <T>(value: T): Promise<T> => value;
@@ -50,7 +51,7 @@ describe('AsyncSlot — initial state', () => {
 describe('AsyncSlot — run() success path', () => {
 	test('sets status pending during run, success after', async () => {
 		const slot = new AsyncSlot<number>();
-		const deferred = make_deferred<number>();
+		const deferred = create_deferred<number>();
 		const run_promise = slot.run(() => deferred.promise);
 		assert.strictEqual(slot.status, 'pending');
 		assert.strictEqual(slot.loading, true);
@@ -170,7 +171,7 @@ describe('AsyncSlot — preserve_error_on_retry', () => {
 		await slot.run(async () => {
 			throw rpc_error('first');
 		});
-		const deferred = make_deferred<number>();
+		const deferred = create_deferred<number>();
 		const run_promise = slot.run(() => deferred.promise);
 		assert.strictEqual(slot.error, null);
 		assert.strictEqual(slot.error_data, null);
@@ -184,7 +185,7 @@ describe('AsyncSlot — preserve_error_on_retry', () => {
 			throw rpc_error('first');
 		});
 		assert.strictEqual(request_error_code(slot.error), 'first');
-		const deferred = make_deferred<number>();
+		const deferred = create_deferred<number>();
 		const run_promise = slot.run(() => deferred.promise);
 		assert.strictEqual(request_error_code(slot.error), 'first');
 		assert.strictEqual(slot.status, 'pending');
@@ -221,8 +222,8 @@ describe('AsyncSlot — preserve_error_on_retry', () => {
 describe('AsyncSlot — supersession', () => {
 	test('second run aborts first; only second result commits', async () => {
 		const slot = new AsyncSlot<number>();
-		const first = make_deferred<number>();
-		const second = make_deferred<number>();
+		const first = create_deferred<number>();
+		const second = create_deferred<number>();
 		const first_run = slot.run(() => first.promise);
 		const second_run = slot.run(() => second.promise);
 		// Resolve first AFTER second — first should be dropped.
@@ -237,8 +238,8 @@ describe('AsyncSlot — supersession', () => {
 
 	test('superseded failing run does not overwrite second run pending status', async () => {
 		const slot = new AsyncSlot<number>();
-		const first = make_deferred<number>();
-		const second = make_deferred<number>();
+		const first = create_deferred<number>();
+		const second = create_deferred<number>();
 		const first_run = slot.run(() => first.promise);
 		const second_run = slot.run(() => second.promise);
 		// Reject first AFTER second has overtaken — error must not land.
@@ -254,7 +255,7 @@ describe('AsyncSlot — supersession', () => {
 	test('callback receives an AbortSignal that fires on supersession', async () => {
 		const slot = new AsyncSlot<number>();
 		let first_signal: AbortSignal | null = null;
-		const first = make_deferred<number>();
+		const first = create_deferred<number>();
 		const first_run = slot.run((signal) => {
 			first_signal = signal;
 			return first.promise;
@@ -318,7 +319,7 @@ describe('AsyncSlot — abort()', () => {
 
 	test('callback ignoring the signal still has its result dropped after abort', async () => {
 		const slot = new AsyncSlot<number>();
-		const deferred = make_deferred<number>();
+		const deferred = create_deferred<number>();
 		const run_promise = slot.run(() => deferred.promise);
 		slot.abort();
 		// Callback resolves AFTER abort — both the slot's state and the
@@ -414,7 +415,7 @@ describe('AsyncSlot — external signal', () => {
 		}) as typeof ac.signal.removeEventListener;
 		// First run holds the external signal; its callback ignores the
 		// signal so it stays open until we resolve the deferred manually.
-		const first = make_deferred<number>();
+		const first = create_deferred<number>();
 		const first_run = slot.run(() => first.promise, { signal: ac.signal });
 		assert.strictEqual(added, 1, 'first run attached its listener');
 		// Second run (no external signal) supersedes the first.
@@ -453,7 +454,7 @@ describe('AsyncSlot — set() and reset()', () => {
 
 	test('set() aborts an in-flight run so a late callback cannot overwrite the value', async () => {
 		const slot = new AsyncSlot<number>();
-		const deferred = make_deferred<number>();
+		const deferred = create_deferred<number>();
 		let abort_fired = false;
 		const run_promise = slot.run((signal) => {
 			signal.addEventListener('abort', () => {

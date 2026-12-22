@@ -19,10 +19,9 @@ import { assert, test } from 'vitest';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
 import { cleanup_expired_sessions } from '#lib/auth/cleanup.ts';
-import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import { create_recording_closer } from '#lib/testing/connection_closer_helpers.ts';
 
-import { create_describe_postgres_only } from '../db_fixture.ts';
+import { describe_pg } from '../db_fixture.ts';
 import {
 	closed_sessions,
 	create_deps,
@@ -30,8 +29,6 @@ import {
 	seed_accounts,
 	seed_session
 } from './cleanup.sessions.fixtures.ts';
-
-const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg('cleanup_expired_sessions with a refused COMMIT', (get_db) => {
 	test('a sweep whose commit fails still closes, and the next pass retries', async () => {

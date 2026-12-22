@@ -10,6 +10,7 @@
 import { assert, describe, test } from 'vitest';
 import { is } from '@fuzdev/fuz_schema/schema.ts';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import { ConnectionRegistry } from '#lib/actions/connection_registry.ts';
 import { PresenceSetId, type PresenceSnapshot } from '#lib/actions/presence_action_specs.ts';
@@ -32,9 +33,6 @@ interface Client {
 	/** How many of `fake.sends` the test has read. */
 	read: number;
 }
-
-/** Let the write pumps and the disconnect listeners run. */
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 const unwrap = <T>(result: PresenceResult<T>): T => {
 	if (!result.ok) assert.fail(`refused: ${result.error}`);
@@ -112,13 +110,13 @@ class Harness {
 	async disconnect(client: Client): Promise<void> {
 		client.controller.abort();
 		this.connections.remove_connection(client.id);
-		await settle();
+		await wait();
 	}
 }
 
 /** `[method, params]` of every frame `client` was sent since the last read. */
 const heard = async (client: Client): Promise<Array<Heard>> => {
-	await settle();
+	await wait();
 	const fresh = client.fake.sends
 		.slice(client.read)
 		.map((text) => JSON.parse(text) as { method: string; params: unknown });
@@ -683,7 +681,7 @@ describe('the publish fence', () => {
 			() => (settled = true),
 			() => (settled = true)
 		);
-		await settle();
+		await wait();
 		return settled;
 	};
 

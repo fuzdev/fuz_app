@@ -9,6 +9,7 @@
  */
 
 import { assert, describe, test } from 'vitest';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import { ConnectionRegistry } from '#lib/actions/connection_registry.ts';
 import {
@@ -40,9 +41,6 @@ interface Client {
 	/** How many of `fake.sends` the test has read. */
 	read: number;
 }
-
-/** Let the write pumps and the disconnect listeners run. */
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 const unwrap = <T>(result: RoomResult<T>): T => {
 	if (!result.ok) assert.fail(`refused: ${result.error}`);
@@ -106,13 +104,13 @@ class Harness {
 	async disconnect(client: Client): Promise<void> {
 		client.controller.abort();
 		this.connections.remove_connection(client.id);
-		await settle();
+		await wait();
 	}
 }
 
 /** The frames `client` was sent since the last read. */
 const frames = async (client: Client): Promise<Array<Frame>> => {
-	await settle();
+	await wait();
 	const fresh = client.fake.sends.slice(client.read).map((text) => JSON.parse(text) as Frame);
 	client.read = client.fake.sends.length;
 	return fresh;
@@ -853,7 +851,7 @@ describe('RoomRegistry two-phase join and eviction', () => {
 		assert.strictEqual(refusal(h.rooms.admit_seat(pending)), 'connection_closed');
 		assert.strictEqual(refusal(h.rooms.admit_watch(watch)), 'connection_closed');
 		assert.strictEqual(refusal(h.join(a, 'line')), 'connection_closed');
-		await settle();
+		await wait();
 		assert.strictEqual(refusal(h.join(a, 'line')), 'connection_closed');
 		// an unknown or still-pending connection names no socket
 		const pending_id = h.connections.register_pending(
@@ -971,7 +969,7 @@ describe('RoomRegistry disconnect', () => {
 		// the join moves the connection's own seat: the seat_lost to itself closes
 		// the socket mid-admit, and the release must wait for the admit to finish
 		join();
-		await settle();
+		await wait();
 		assert.isNull(rooms.occupancy('line'), 'the seat on the closed socket was released');
 		assert.strictEqual(rooms.connection_count(), 0);
 	});
@@ -991,7 +989,7 @@ describe('RoomRegistry disconnect', () => {
 			assert.isBelow(sent, 100, 'the budget overflows');
 		}
 		assert.isFalse(h.connections.is_registered(slow.id));
-		await settle();
+		await wait();
 		assert.strictEqual(h.rooms.occupancy('line')?.members.length, 1);
 		assert.deepStrictEqual(
 			(await frames(sender)).map((f) => f.params),

@@ -13,7 +13,7 @@
  * - **Files.** A `*.db.test.ts` file depends on PostgreSQL when it names the pg
  *   factory or pool builders or the test-database helpers, imports `pg`, or
  *   reads `FUZ_TEST_POSTGRES_URL`. It carries the tag when it builds its suites
- *   with `create_describe_postgres_only`, passes `POSTGRES_ONLY_TAG` as a test
+ *   with `describe_pg` or `create_describe_postgres_only`, passes `POSTGRES_ONLY_TAG` as a test
  *   or suite option, or declares the tag for the whole module with vitest's
  *   module-tag comment (a line comment or a doc-comment line).
  * - **Call sites.** In such a file without the module tag, every `skipIf` /
@@ -65,8 +65,9 @@ const MODULE_TAG = new RegExp(
 	`(?://|\\*)\\s*${MODULE_TAG_NAME}\\s+${POSTGRES_ONLY_TAG}(?![\\w\\-/])`
 );
 
-/** The in-code markers: the helper's call, or the tag constant as an option. */
-const TAG_IN_CODE = /\bcreate_describe_postgres_only\s*\(|\btags:\s*\[[^\]]*\bPOSTGRES_ONLY_TAG\b/;
+/** The in-code markers: the fixture's suite or its builder called, or the tag constant as an option. */
+const TAG_IN_CODE =
+	/\b(?:describe_pg|create_describe_postgres_only)\s*\(|\btags:\s*\[[^\]]*\bPOSTGRES_ONLY_TAG\b/;
 
 /** The tag constant as a call's option. */
 const TAG_OPTION = /\btags:\s*\[[^\]]*\bPOSTGRES_ONLY_TAG\b/;
@@ -248,7 +249,7 @@ test('every PostgreSQL-dependent db test file carries the postgres-only tag', ()
 	assert.deepEqual(
 		untagged_postgres_files(files),
 		[],
-		`build the suite with create_describe_postgres_only, pass { tags: [POSTGRES_ONLY_TAG] }, ` +
+		`build the suite with describe_pg, pass { tags: [POSTGRES_ONLY_TAG] }, ` +
 			`or add a module-tag comment for '${POSTGRES_ONLY_TAG}'`
 	);
 	assert.deepEqual(
@@ -313,6 +314,7 @@ test('the file rule refuses an untagged PostgreSQL-dependent file and admits eac
 			{ path: 'pg_import', text: "import pg from 'pg';\n" },
 			{ path: 'test_database', text: 'await create_test_postgres_database(url);\n' },
 			{ path: 'helper', text: READ_URL + 'const d = create_describe_postgres_only([]);\n' },
+			{ path: 'suite', text: READ_URL + "describe_pg('x', () => {});\n" },
 			{
 				path: 'option',
 				text: READ_URL + "describe.skipIf(!url)('x', { tags: [POSTGRES_ONLY_TAG] }, () => {});"

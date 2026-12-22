@@ -37,14 +37,11 @@ import {
 } from '#lib/auth/role_grant_offer_action_specs.ts';
 import { cell_delete_action_spec } from '#lib/auth/cell_action_specs.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
-import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
-import { CELL_DROP_TABLES } from '#lib/db/cell_migrations.ts';
-import { FACT_DROP_TABLES } from '#lib/db/fact_migrations.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { create_cell_test_app, create_cell, call } from './cell_test_helpers.ts';
 import { error_reason } from './rpc_test_helpers.ts';
-import { create_describe_postgres_only } from '../cell_db_fixture.ts';
+import { describe_pg } from '../cell_db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
 import { race } from '../lock_race.ts';
 
@@ -71,12 +68,6 @@ const roles_hand_written = create_role_registry(role_specs, {
 		}
 	})
 });
-
-const describe_pg = create_describe_postgres_only([
-	...CELL_DROP_TABLES,
-	...FACT_DROP_TABLES,
-	...auth_integration_truncate_tables
-]);
 
 describe_pg('cell_delete takes the cell scope lock', (get_db) => {
 	/**

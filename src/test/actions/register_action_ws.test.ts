@@ -28,6 +28,7 @@ import {
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 import { ActingActor, create_uuid } from '#lib/primitive_schemas.ts';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import {
 	DEFAULT_WS_RECEIVE_TIMEOUT,
@@ -1510,31 +1511,6 @@ describe('register_action_ws socket lifecycle hooks', () => {
 		assert.strictEqual(captured.handler.aborted, true);
 	});
 
-	test('on_socket_open is awaited before onMessage dispatches', async () => {
-		const events: Array<string> = [];
-		const h = await build_harness({
-			handlers: {
-				echo: () => {
-					events.push('handler');
-					return { value: 'x' };
-				}
-			},
-			on_socket_open: async () => {
-				events.push('open:start');
-				await new Promise((resolve) => setTimeout(resolve, 10));
-				events.push('open:end');
-			}
-		});
-
-		// Simulate real adapter: open fires, then messages arrive. Caller drives
-		// them in sequence (awaiting open before sending is the harness contract).
-		const open_promise = h.on_open();
-		await open_promise;
-		await h.on_message({ jsonrpc: '2.0', id: 1, method: 'echo', params: { value: 'x' } });
-
-		assert.deepStrictEqual(events, ['open:start', 'open:end', 'handler']);
-	});
-
 	test('on_socket_open that throws closes the socket with an error frame + code 1011', async () => {
 		expect_logged_error('on_socket_open failed — closing socket: Error: bootstrap boom');
 		const h = await build_harness({
@@ -2195,6 +2171,8 @@ describe('register_action_ws frames during on_socket_open', () => {
 		const { h, handled, opening, release } = await build_opening_harness(max_message_bytes);
 
 		const queued = [h.on_message(frame_of(900)), h.on_message(frame_of(900))];
+		await wait();
+		assert.deepStrictEqual(handled, [], 'nothing dispatches while the hook runs');
 		release();
 		await opening;
 		await Promise.all(queued);

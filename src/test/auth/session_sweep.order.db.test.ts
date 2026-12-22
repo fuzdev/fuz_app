@@ -22,15 +22,12 @@ import { assert, test } from 'vitest';
 
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import { query_session_cleanup_expired } from '#lib/auth/session_queries.ts';
-import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 
-import { create_describe_postgres_only } from '../db_fixture.ts';
+import { describe_pg } from '../db_fixture.ts';
 import { until_lock_waiters } from '../lock_race.ts';
 
 const LOW = '0'.repeat(64);
 const HIGH = 'f'.repeat(64);
-
-const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg('the expiry sweep takes its rows in id order', (get_db) => {
 	test('a sweep across a holder of its lowest row, which then takes its highest: both commit', async () => {

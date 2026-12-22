@@ -68,12 +68,8 @@ describe_db('account_delete keeper guard', (get_db) => {
 			params: {},
 			headers: test_app.create_session_headers()
 		});
-		assert.strictEqual(res.ok, false);
-		if (!res.ok)
-			assert.strictEqual(
-				(res.error.data as { reason?: string })?.reason,
-				ERROR_CANNOT_DELETE_KEEPER
-			);
+		assert.ok(!res.ok);
+		assert.strictEqual((res.error.data as { reason?: string })?.reason, ERROR_CANNOT_DELETE_KEEPER);
 		await test_app.cleanup();
 	});
 
@@ -92,12 +88,8 @@ describe_db('account_delete keeper guard', (get_db) => {
 			params: { account_id: keeper_account_id },
 			headers: admin.create_session_headers()
 		});
-		assert.strictEqual(res.ok, false);
-		if (!res.ok)
-			assert.strictEqual(
-				(res.error.data as { reason?: string })?.reason,
-				ERROR_CANNOT_DELETE_KEEPER
-			);
+		assert.ok(!res.ok);
+		assert.strictEqual((res.error.data as { reason?: string })?.reason, ERROR_CANNOT_DELETE_KEEPER);
 
 		// The denial emits a forensic failure-audit row (fail-loud) —
 		// `await_pending_effects` guarantees it lands before the response.
@@ -147,12 +139,11 @@ describe_db('account_delete keeper guard', (get_db) => {
 			params: {},
 			headers: admin.create_session_headers()
 		});
-		assert.strictEqual(blocked.ok, false);
-		if (!blocked.ok)
-			assert.strictEqual(
-				(blocked.error.data as { reason?: string })?.reason,
-				ERROR_CANNOT_DELETE_LAST_ADMIN
-			);
+		assert.ok(!blocked.ok);
+		assert.strictEqual(
+			(blocked.error.data as { reason?: string })?.reason,
+			ERROR_CANNOT_DELETE_LAST_ADMIN
+		);
 
 		// The last-admin denial emits a fail-loud failure-audit row, mirroring
 		// the keeper guard (`await_pending_effects` lands it before the response).
@@ -173,8 +164,8 @@ describe_db('account_delete keeper guard', (get_db) => {
 			params: {},
 			headers: admin.create_session_headers()
 		});
-		assert.strictEqual(allowed.ok, true);
-		if (allowed.ok) assert.strictEqual(allowed.result.deleted, true);
+		assert.ok(allowed.ok);
+		assert.strictEqual(allowed.result.deleted, true);
 		await test_app.cleanup();
 	});
 
@@ -259,12 +250,11 @@ describe_db('account_delete keeper guard', (get_db) => {
 			params: {},
 			headers: admin_a.create_session_headers()
 		});
-		assert.strictEqual(blocked.ok, false);
-		if (!blocked.ok)
-			assert.strictEqual(
-				(blocked.error.data as { reason?: string })?.reason,
-				ERROR_CANNOT_DELETE_LAST_ADMIN
-			);
+		assert.ok(!blocked.ok);
+		assert.strictEqual(
+			(blocked.error.data as { reason?: string })?.reason,
+			ERROR_CANNOT_DELETE_LAST_ADMIN
+		);
 		await test_app.cleanup();
 	});
 
@@ -312,12 +302,11 @@ describe_db('account_delete keeper guard', (get_db) => {
 			params: {},
 			headers: admin_a.create_session_headers()
 		});
-		assert.strictEqual(blocked.ok, false);
-		if (!blocked.ok)
-			assert.strictEqual(
-				(blocked.error.data as { reason?: string })?.reason,
-				ERROR_CANNOT_DELETE_LAST_ADMIN
-			);
+		assert.ok(!blocked.ok);
+		assert.strictEqual(
+			(blocked.error.data as { reason?: string })?.reason,
+			ERROR_CANNOT_DELETE_LAST_ADMIN
+		);
 		await test_app.cleanup();
 	});
 });

@@ -18,6 +18,7 @@ import { assert, describe, test } from 'vitest';
 import { is } from '@fuzdev/fuz_schema/schema.ts';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import { ConnectionRegistry } from '#lib/actions/connection_registry.ts';
 import {
@@ -60,8 +61,6 @@ const with_log = (ctx: { post_commit_effects: Array<() => void | Promise<void>> 
 	post_commit_effects: ctx.post_commit_effects,
 	log
 });
-
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('the presence specs', () => {
 	test('are WS verbs with their gates, and the notifications are named', () => {
@@ -291,7 +290,7 @@ describe('the presence verbs around the authorizer', () => {
 			id: a.id,
 			signal: AbortSignal.any([a.controller.signal, request.signal])
 		});
-		await settle();
+		await wait();
 		request.abort();
 		batch.release();
 		await assert_thrown(held, JSONRPC_ERROR_CODES.request_cancelled);
@@ -302,7 +301,7 @@ describe('the presence verbs around the authorizer', () => {
 			id: b.id,
 			signal: new AbortController().signal
 		});
-		await settle();
+		await wait();
 		b.controller.abort();
 		batch.release();
 		await assert_thrown(watched, JSONRPC_ERROR_CODES.request_cancelled);
@@ -318,7 +317,7 @@ describe('the presence verbs around the authorizer', () => {
 			id: a.id,
 			signal: a.controller.signal
 		});
-		await settle();
+		await wait();
 		assert.strictEqual(registry.evict({ kind: 'scope', scope: 'g1' }, 'removed').pending, 2);
 		batch.release();
 		assert.deepStrictEqual(await held, { set_ids: ['ok:g2:y'] });
@@ -334,7 +333,7 @@ describe('the presence verbs around the authorizer', () => {
 		});
 		batch.hold();
 		const held = run('presence_hold', ['ok:g1:x', 'ok:g2:y'], on_a, actor);
-		await settle();
+		await wait();
 		// the set-aside `ok:g1:x` loses its hold while `ok:g2:y` is read
 		assert.strictEqual(registry.withdraw(actor, 'ok:g1:x').holds, 1);
 		batch.release();
@@ -427,9 +426,6 @@ describe('the publish fence through the effect queue', () => {
 		post_commit_effects: Effects;
 	}
 
-	/** Let the pending turns and write pumps run. */
-	const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
-
 	/** A registry, a set, and two watchers of it: one a removal takes out, one who stays. */
 	const fenced = (registry_class: typeof PresenceRegistry = PresenceRegistry) => {
 		const connections = new ConnectionRegistry({ log: null });
@@ -448,7 +444,7 @@ describe('the publish fence through the effect queue', () => {
 			let read = fake.sends.length;
 			/** The methods sent to this watcher since the last read. */
 			const methods = async (): Promise<Array<string>> => {
-				await settle();
+				await wait();
 				const fresh = fake.sends.slice(read);
 				read = fake.sends.length;
 				return fresh.map((text) => (JSON.parse(text) as { method: string }).method);
@@ -494,7 +490,7 @@ describe('the publish fence through the effect queue', () => {
 		const { registry, gone, stays, queue_removal } = fenced();
 		const effects = await dispatch(queue_removal, 'commit');
 		const publishing = registry.publish('group', 'app_event', {});
-		await settle();
+		await wait();
 		assert.deepStrictEqual(await gone.methods(), [], 'the removal holds the fence');
 		await flush(effects);
 		assert.strictEqual(await publishing, 1);
@@ -525,7 +521,7 @@ describe('the publish fence through the effect queue', () => {
 		}, 'commit_failed');
 		assert.strictEqual(effects.length, 1, 'only the revocation stays');
 		const publishing = registry.publish('group', 'app_event', {});
-		await settle();
+		await wait();
 		assert.deepStrictEqual(await stays.methods(), [], 'the removal holds the fence');
 		await flush(effects);
 		assert.strictEqual(await publishing, 1);
@@ -669,7 +665,7 @@ describe('the publish fence through the effect queue', () => {
 					}),
 				'commit'
 			);
-			await settle();
+			await wait();
 			await flush(effects);
 		});
 		await Promise.all(rounds);

@@ -79,8 +79,8 @@ describe_db('account_undelete', (get_db) => {
 			params: { account_id: victim.account.id },
 			headers: admin.create_session_headers()
 		});
-		assert.strictEqual(res.ok, true);
-		if (res.ok) assert.strictEqual(res.result.undeleted, true);
+		assert.ok(res.ok);
+		assert.strictEqual(res.result.undeleted, true);
 		const back = await query_account_by_id({ db: test_app.backend.deps.db }, victim.account.id);
 		assert.ok(back, 'reactivated account resolves through auth again');
 
@@ -103,9 +103,8 @@ describe_db('account_undelete', (get_db) => {
 			params: { account_id: live.account.id },
 			headers: admin.create_session_headers()
 		});
-		assert.strictEqual(res.ok, false);
-		if (!res.ok)
-			assert.strictEqual((res.error.data as { reason?: string })?.reason, ERROR_ACCOUNT_NOT_FOUND);
+		assert.ok(!res.ok);
+		assert.strictEqual((res.error.data as { reason?: string })?.reason, ERROR_ACCOUNT_NOT_FOUND);
 		await test_app.cleanup();
 	});
 
@@ -137,12 +136,11 @@ describe_db('account_undelete', (get_db) => {
 			params: { account_id: victim.account.id },
 			headers: non_admin.create_session_headers()
 		});
-		assert.strictEqual(res.ok, false);
-		if (!res.ok)
-			assert.strictEqual(
-				(res.error.data as { reason?: string })?.reason,
-				ERROR_INSUFFICIENT_PERMISSIONS
-			);
+		assert.ok(!res.ok);
+		assert.strictEqual(
+			(res.error.data as { reason?: string })?.reason,
+			ERROR_INSUFFICIENT_PERMISSIONS
+		);
 		// The blocked attempt left the tombstone intact.
 		const still_gone = await query_account_by_id(
 			{ db: test_app.backend.deps.db },

@@ -40,17 +40,15 @@ import type { RouteSpec } from '#lib/http/route_spec.ts';
 import { rpc_call } from '#lib/testing/rpc_helpers.ts';
 import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
-import { ERROR_AUTHENTICATION_REQUIRED } from '#lib/http/error_schemas.ts';
 import { ERROR_ROLE_SELF_SERVICE_REVOKED } from '#lib/auth/self_service_role_action_specs.ts';
 import { query_create_actor } from '#lib/auth/account_queries.ts';
 import { create_test_role_grant_direct } from '#lib/testing/db_entities.ts';
-import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
-import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 
-import { describe_db, create_describe_postgres_only } from '../db_fixture.ts';
+import { describe_db, describe_pg } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
 import { race } from '../lock_race.ts';
+import { assert_ok, assert_unauthenticated, type RpcAnswer } from './rpc_test_helpers.ts';
 
 const RPC_PATH = '/api/rpc';
 
@@ -79,8 +77,6 @@ const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
 		],
 		log: ctx.deps.log
 	});
-
-type Answer = Awaited<ReturnType<typeof rpc_call>>;
 
 /** The fixture: the keeper removes; `caller` toggles, holding `caller_roles`. */
 const setup = async (gated: GatedDb, caller_roles: Array<string> = []) => {
@@ -123,17 +119,6 @@ const setup = async (gated: GatedDb, caller_roles: Array<string> = []) => {
 			[event_type, caller.account.id]
 		);
 	return { test_app, caller, call, toggle, del, purge, db, active_grants, success_rows };
-};
-
-const assert_ok = (answer: Answer, label: string): void => {
-	assert.ok(answer.ok, `${label}: ${JSON.stringify(answer)}`);
-};
-
-const assert_unauthenticated = (answer: Answer, label: string): void => {
-	assert.ok(!answer.ok, `${label} is refused: ${JSON.stringify(answer)}`);
-	assert.strictEqual(answer.status, 401, label);
-	assert.strictEqual(answer.error.code, JSONRPC_ERROR_CODES.unauthenticated, label);
-	assert.deepStrictEqual(answer.error.data, { reason: ERROR_AUTHENTICATION_REQUIRED }, label);
 };
 
 describe_db('self_service_role_set authorized before its account is removed', (get_db) => {
@@ -189,8 +174,6 @@ describe_db('self_service_role_set authorized before its account is removed', (g
 		}
 	});
 });
-
-const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg('self_service_role_set across a removal: the account lock serializes', (get_db) => {
 	install_audit_drift_guard();
@@ -398,7 +381,7 @@ describe_pg("self_service_role_set across an admin's revoke: the revoke sticks",
 		return { ...s, toggle_second, admin_revoke, second_grants };
 	};
 
-	const assert_revoke_sticks = (answer: Answer, label: string): void => {
+	const assert_revoke_sticks = (answer: RpcAnswer, label: string): void => {
 		assert.ok(!answer.ok, `${label} is refused: ${JSON.stringify(answer)}`);
 		assert.strictEqual(answer.status, 403, label);
 		assert.deepStrictEqual(answer.error.data, { reason: ERROR_ROLE_SELF_SERVICE_REVOKED }, label);

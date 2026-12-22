@@ -78,16 +78,16 @@ import {
 	query_role_grant_offer_create
 } from '#lib/auth/role_grant_offer_queries.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
-import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import { Db, no_nested_transaction } from '#lib/db/db.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 
-import { create_describe_postgres_only } from '../db_fixture.ts';
+import { describe_pg } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
 import { race, start_second } from '../lock_race.ts';
 import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts';
 import { test_scope_kind } from './scope_kind_test_helpers.ts';
+import { assert_ok, type RpcAnswer } from './rpc_test_helpers.ts';
 
 const RPC_PATH = '/api/rpc';
 
@@ -171,8 +171,6 @@ const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
 		}),
 		log: ctx.deps.log
 	});
-
-type Answer = Awaited<ReturnType<typeof rpc_call>>;
 
 const log = new Logger('scope_teardown_races');
 
@@ -293,12 +291,8 @@ const setup = async (gated: GatedDb) => {
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
-const assert_ok = (answer: Answer, label: string): void => {
-	assert.ok(answer.ok, `${label}: ${JSON.stringify(answer)}`);
-};
-
 /** The refusal a write authorized against a torn-down scope gets. */
-const assert_not_authorized = (answer: Answer, label: string): void => {
+const assert_not_authorized = (answer: RpcAnswer, label: string): void => {
 	assert.ok(!answer.ok, `${label} is refused: ${JSON.stringify(answer)}`);
 	assert.strictEqual(answer.status, 403, label);
 	assert.strictEqual(answer.error.code, JSONRPC_ERROR_CODES.forbidden, label);
@@ -310,7 +304,7 @@ const assert_not_authorized = (answer: Answer, label: string): void => {
 };
 
 /** No deadlock (40P01) or other server error: an answer, refusal or not, below 500. */
-const assert_no_server_error = (answer: Answer, label: string): void => {
+const assert_no_server_error = (answer: RpcAnswer, label: string): void => {
 	assert.ok(
 		answer.ok || answer.status < 500,
 		`${label} answers below 500: ${JSON.stringify(answer)}`
@@ -347,8 +341,6 @@ const pause_after = <T>(db: Db, match: (sql: string) => boolean, fn: (tx: Db) =>
 	result.catch((err: unknown) => reached.reject(err));
 	return { reached: reached.promise, release: held.resolve, result };
 };
-
-const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg(
 	'a scope teardown held: a write authorized against the scope waits, then is refused',
@@ -751,7 +743,7 @@ describe_pg('the scope lock beside the other writers: no cycle', (get_db) => {
 	};
 
 	/** An answer below 500, or a teardown's result. */
-	const answered = (answer: Answer | RevokeForScopeResult, label: string): void => {
+	const answered = (answer: RpcAnswer | RevokeForScopeResult, label: string): void => {
 		if ('revoked' in answer) return;
 		assert_no_server_error(answer, label);
 	};

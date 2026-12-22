@@ -25,7 +25,6 @@ import { boolean, object } from '@fuzdev/fuz_schema/schema.ts';
 
 import { create_test_app } from '#lib/testing/test_app.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
-import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import { define_route } from '#lib/http/route_spec.ts';
 import { route_fail, route_ok } from '#lib/http/route_result.ts';
 import {
@@ -38,10 +37,8 @@ import { role_revoked_refusal } from '#lib/auth/request_context.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { Db } from '#lib/db/db.ts';
 
-import { create_describe_postgres_only } from '../db_fixture.ts';
+import { describe_pg } from '../db_fixture.ts';
 import { settled_flag, until_lock_waiters_or } from '../lock_race.ts';
-
-const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 const session_cookie_name = '__Host-test_session';
 const PROBE_PATH = '/api/role_snapshot_probe';

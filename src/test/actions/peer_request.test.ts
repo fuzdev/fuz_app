@@ -1,5 +1,6 @@
 import { describe, test, assert, vi } from 'vitest';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
+import { assert_property } from '@fuzdev/fuz_util/testing.ts';
 import { create_uuid } from '#lib/primitive_schemas.ts';
 
 import {
@@ -42,10 +43,8 @@ describe('PendingPeerRequests', () => {
 		assert.ok(pending.resolve(conn, create_jsonrpc_error_response(reg.id, err)));
 		const outcome = await reg.outcome;
 		assert.ok(!outcome.ok);
-		assert.strictEqual(outcome.error.kind, 'client_error');
-		if (outcome.error.kind === 'client_error') {
-			assert.deepStrictEqual(outcome.error.error, err);
-		}
+		assert_property(outcome.error, 'kind', 'client_error');
+		assert.deepStrictEqual(outcome.error.error, err);
 	});
 
 	test('a client error reply is read as the Rust twin reads it: base-set code, string message', async () => {

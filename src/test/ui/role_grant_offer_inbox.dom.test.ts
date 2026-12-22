@@ -8,6 +8,7 @@
  */
 
 import { describe, test, assert, vi } from 'vitest';
+import { create_deferred } from '@fuzdev/fuz_util/async.ts';
 
 import {
 	RoleGrantOffersState,
@@ -24,7 +25,6 @@ import type { Uuid } from '#lib/primitive_schemas.ts';
 import { create_stub_api, rpc_error } from '#lib/testing/stub_api.ts';
 import RoleGrantOfferInboxHarness from './RoleGrantOfferInboxHarness.svelte';
 import { make_offer } from './role_grant_offer_fixtures.ts';
-import { make_deferred } from './async_test_helpers.ts';
 import { settle, use_dom_mounts } from './dom_test_helpers.ts';
 
 // vitest resolves the server builds, which can't mount — load the client builds
@@ -77,7 +77,7 @@ describe('RoleGrantOfferInbox', () => {
 	test("a row's accept failure shows on that row only, and never blocks another row", async () => {
 		const first = incoming_offer('00000000-0000-4000-8000-000000000001');
 		const second = incoming_offer('00000000-0000-4000-8000-000000000002');
-		const pending = make_deferred<RoleGrantOfferAcceptOutput>();
+		const pending = create_deferred<RoleGrantOfferAcceptOutput>();
 		const target = await mount_inbox({
 			list: async () => ({ offers: [first, second] }),
 			accept: ({ offer_id }) =>

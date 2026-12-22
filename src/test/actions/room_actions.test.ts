@@ -13,6 +13,7 @@
  */
 
 import { assert, describe, test } from 'vitest';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import { ConnectionRegistry } from '#lib/actions/connection_registry.ts';
 import {
@@ -164,8 +165,6 @@ const create_held_authorize = () => {
 	return { authorize, held };
 };
 
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
-
 describe('the room verbs around the authorizer', () => {
 	const setup = (
 		authorize: RoomAuthorize,
@@ -227,7 +226,7 @@ describe('the room verbs around the authorizer', () => {
 		const { registry, connect, run } = setup(authorize);
 		const a = connect();
 		const joined = run('room_join', { room_id: 'line' }, { id: a.id, signal: a.controller.signal });
-		await settle();
+		await wait();
 		held.shift()!.release({ allow: true, scope: 'g1' });
 		const output = (await joined) as { member_id: string; extra: unknown };
 		assert.deepStrictEqual(output.extra, { member: output.member_id });
@@ -238,7 +237,7 @@ describe('the room verbs around the authorizer', () => {
 			{ room_id: 'closed' },
 			{ id: a.id, signal: a.controller.signal }
 		);
-		await settle();
+		await wait();
 		held.shift()!.release({ allow: false });
 		await assert_thrown(denied, JSONRPC_ERROR_CODES.not_found, 'room_not_found');
 	});
@@ -248,9 +247,9 @@ describe('the room verbs around the authorizer', () => {
 		const { registry, connect, run } = setup(authorize);
 		const a = connect();
 		const joined = run('room_join', { room_id: 'line' }, { id: a.id, signal: a.controller.signal });
-		await settle();
+		await wait();
 		a.controller.abort();
-		await settle();
+		await wait();
 		held.shift()!.release({ allow: true });
 		await assert_thrown(joined, JSONRPC_ERROR_CODES.request_cancelled);
 		assert.isNull(registry.occupancy('line'));
@@ -266,7 +265,7 @@ describe('the room verbs around the authorizer', () => {
 			{ room_id: 'line' },
 			{ id: a.id, signal: AbortSignal.any([a.controller.signal, request.signal]) }
 		);
-		await settle();
+		await wait();
 		request.abort();
 		held.shift()!.release({ allow: true });
 		await assert_thrown(joined, JSONRPC_ERROR_CODES.request_cancelled);
@@ -312,7 +311,7 @@ describe('the room verbs around the authorizer', () => {
 			{ room_id: 'line' },
 			{ id: a.id, signal: AbortSignal.any([a.controller.signal, request.signal]) }
 		);
-		await settle();
+		await wait();
 		request.abort();
 		held.shift()!.release({ allow: true });
 		await assert_thrown(watched, JSONRPC_ERROR_CODES.request_cancelled);
@@ -328,7 +327,7 @@ describe('the room verbs around the authorizer', () => {
 			{ room_id: 'line' },
 			{ id: a.id, signal: a.controller.signal }
 		);
-		await settle();
+		await wait();
 		assert.strictEqual(registry.evict({ kind: 'scope', scope: 'g1' }, 'removed').pending, 1);
 		held.shift()!.release({ allow: true, scope: 'g1' });
 		await assert_thrown(watched, JSONRPC_ERROR_CODES.not_found, 'room_not_found');
@@ -413,7 +412,7 @@ describe('the room verbs around the authorizer', () => {
 		const actor = create_uuid();
 		const connection = { id: a.id, signal: a.controller.signal };
 		const joined = run('room_join', { room_id: 'line' }, connection, actor);
-		await settle();
+		await wait();
 		assert.deepStrictEqual(await run('room_leave', { room_id: 'line' }, connection, actor), {
 			left: true
 		});
@@ -433,7 +432,7 @@ describe('the room verbs around the authorizer', () => {
 			{ id: a.id, signal: a.controller.signal },
 			actor
 		);
-		await settle();
+		await wait();
 		assert.strictEqual(registry.evict({ kind: 'actor', actor_id: actor }, 'removed').pending, 1);
 		held.shift()!.release({ allow: true });
 		await assert_thrown(joined, JSONRPC_ERROR_CODES.not_found, 'room_not_found');

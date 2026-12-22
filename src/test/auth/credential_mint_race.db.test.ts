@@ -63,17 +63,18 @@ import {
 } from '#lib/http/error_schemas.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { DEFAULT_MAX_SESSIONS, DEFAULT_MAX_TOKENS } from '#lib/auth/account_route_schema.ts';
-import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import type { PasswordHashDeps } from '#lib/auth/password.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { Db } from '#lib/db/db.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { create_rate_limiter, type RateLimiter } from '#lib/rate_limiter.ts';
 
-import { describe_db, create_describe_postgres_only } from '../db_fixture.ts';
+import { describe_db, describe_pg } from '../db_fixture.ts';
 import { create_gated_db } from '../gated_db.ts';
 import { assert_waits_on_held_commit, until_blocked_by } from '../lock_race.ts';
 import { password_change_rate_key } from '#lib/auth/account_rate_keys.ts';
+
+import { assert_unauthenticated } from './rpc_test_helpers.ts';
 
 const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
@@ -286,15 +287,6 @@ const assert_refused_as_wrong_password = async (response: Response, label: strin
 	assert.strictEqual(response.status, 401, label);
 	assert.deepStrictEqual(await response.json(), { error: ERROR_INVALID_CREDENTIALS }, label);
 	assert.strictEqual(response.headers.get('set-cookie'), null, `${label}: no cookie is set`);
-};
-
-const assert_unauthenticated = (
-	result: Awaited<ReturnType<typeof rpc_call>>,
-	label: string
-): void => {
-	assert.strictEqual(result.status, 401, label);
-	assert.ok(!result.ok, label);
-	assert.deepStrictEqual(result.error.data, { reason: ERROR_AUTHENTICATION_REQUIRED }, label);
 };
 
 describe_db('credential mint race', (get_db) => {
@@ -747,8 +739,6 @@ describe_db('credential mint race', (get_db) => {
 		}
 	});
 });
-
-const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg('credential mint race: the lock serializes', (get_db) => {
 	install_audit_drift_guard();

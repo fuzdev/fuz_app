@@ -170,8 +170,7 @@ describe_db(
 				password: 'secure_password_12'
 			});
 
-			assert.strictEqual(result.ok, true);
-			if (!result.ok) return;
+			assert.ok(result.ok);
 
 			assert.strictEqual(result.account.username, 'keeper');
 			assert.strictEqual(result.actor.account_id, result.account.id);
@@ -206,8 +205,7 @@ describe_db(
 				password: 'my_password_1234'
 			});
 
-			assert.strictEqual(result.ok, true);
-			if (!result.ok) return;
+			assert.ok(result.ok);
 
 			const stored = await read_password_hash(db, result.account.id);
 			assert.notStrictEqual(stored, 'my_password_1234');
@@ -221,8 +219,7 @@ describe_db(
 				password: 'my_password_1234'
 			});
 
-			assert.strictEqual(result.ok, true);
-			if (!result.ok) return;
+			assert.ok(result.ok);
 
 			assert.ok((await read_password_hash(db, result.account.id)).startsWith('$argon2id$'));
 		});
@@ -268,11 +265,9 @@ describe_db(
 				password: 'password_12_chars'
 			});
 
-			assert.strictEqual(result.ok, false);
-			if (!result.ok) {
-				assert.strictEqual(result.error, ERROR_ALREADY_BOOTSTRAPPED);
-				assert.strictEqual(result.status, 403);
-			}
+			assert.ok(!result.ok);
+			assert.strictEqual(result.error, ERROR_ALREADY_BOOTSTRAPPED);
+			assert.strictEqual(result.status, 403);
 		});
 
 		test('fails with invalid token', async () => {
@@ -282,11 +277,9 @@ describe_db(
 				password: 'password_12_chars'
 			});
 
-			assert.strictEqual(result.ok, false);
-			if (!result.ok) {
-				assert.strictEqual(result.error, ERROR_INVALID_TOKEN);
-				assert.strictEqual(result.status, 401);
-			}
+			assert.ok(!result.ok);
+			assert.strictEqual(result.error, ERROR_INVALID_TOKEN);
+			assert.strictEqual(result.status, 401);
 
 			// lock should not have been acquired
 			assert.strictEqual(await get_lock_state(db), false);
@@ -320,8 +313,8 @@ describe_db(
 				username: 'keeper',
 				password: 'password_12_chars'
 			});
-			assert.strictEqual(result.ok, false);
-			if (!result.ok) assert.strictEqual(result.error, ERROR_INVALID_TOKEN);
+			assert.ok(!result.ok);
+			assert.strictEqual(result.error, ERROR_INVALID_TOKEN);
 			assert.strictEqual(await get_lock_state(db), false);
 			// the token file stays for a corrected attempt
 			assert.deepEqual(store.burns, []);
@@ -334,8 +327,8 @@ describe_db(
 				username: 'keeper',
 				password: 'password_12_chars'
 			});
-			assert.strictEqual(result.ok, false);
-			if (!result.ok) assert.strictEqual(result.error, ERROR_INVALID_TOKEN);
+			assert.ok(!result.ok);
+			assert.strictEqual(result.error, ERROR_INVALID_TOKEN);
 		});
 
 		// the minimum is 32 bytes, written out rather than derived from
@@ -362,11 +355,9 @@ describe_db(
 					username: 'keeper',
 					password: 'password_12_chars'
 				});
-				assert.strictEqual(result.ok, false);
-				if (!result.ok) {
-					assert.strictEqual(result.error, ERROR_TOKEN_FILE_MISSING);
-					assert.strictEqual(result.status, 404);
-				}
+				assert.ok(!result.ok);
+				assert.strictEqual(result.error, ERROR_TOKEN_FILE_MISSING);
+				assert.strictEqual(result.status, 404);
 				assert.strictEqual(await get_lock_state(db), false);
 			}
 		);
@@ -390,11 +381,9 @@ describe_db(
 				password: 'password_12_chars'
 			});
 
-			assert.strictEqual(result.ok, false);
-			if (!result.ok) {
-				assert.strictEqual(result.error, ERROR_TOKEN_FILE_MISSING);
-				assert.strictEqual(result.status, 404);
-			}
+			assert.ok(!result.ok);
+			assert.strictEqual(result.error, ERROR_TOKEN_FILE_MISSING);
+			assert.strictEqual(result.status, 404);
 
 			// lock should not have been acquired
 			assert.strictEqual(await get_lock_state(db), false);
@@ -408,8 +397,7 @@ describe_db(
 				password: 'password_12_chars'
 			});
 
-			assert.strictEqual(result.ok, true);
-			if (!result.ok) return;
+			assert.ok(result.ok);
 
 			assert.strictEqual(await query_role_grant_has_role(deps, result.actor.id, ROLE_KEEPER), true);
 			assert.strictEqual(await query_role_grant_has_role(deps, result.actor.id, ROLE_ADMIN), true);

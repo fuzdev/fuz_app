@@ -28,16 +28,13 @@ import { query_actor_authority_context } from '#lib/auth/role_grant_offer_querie
 import type { RequestActorContext } from '#lib/auth/request_context.ts';
 import { ERROR_CELL_REF_NOT_HELD } from '#lib/auth/cell_action_specs.ts';
 import { query_cell_create } from '#lib/db/cell_queries.ts';
-import { CELL_DROP_TABLES } from '#lib/db/cell_migrations.ts';
-import { FACT_DROP_TABLES } from '#lib/db/fact_migrations.ts';
 import { query_orphan_facts_delete, type FactReferenceColumn } from '#lib/db/fact_queries.ts';
 import { PgFactStore } from '#lib/db/fact_store.ts';
 import { ThrownJsonrpcError } from '#lib/http/jsonrpc_errors.ts';
-import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import type { Db } from '#lib/db/db.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
-import { create_describe_postgres_only } from '../cell_db_fixture.ts';
+import { describe_pg } from '../cell_db_fixture.ts';
 import { until_lock_waiters_or } from '../lock_race.ts';
 
 const HOUR_MS = 3_600_000;
@@ -108,12 +105,6 @@ const alice_auth = async (db: Db, actor_id: Uuid): Promise<RequestActorContext> 
 	assert.ok(auth, 'alice is live');
 	return auth;
 };
-
-const describe_pg = create_describe_postgres_only([
-	...CELL_DROP_TABLES,
-	...FACT_DROP_TABLES,
-	...auth_integration_truncate_tables
-]);
 
 describe_pg('the orphan sweep across a cell write and a purge', (get_db) => {
 	// The write holds its lock across its insert, as the verb's transaction

@@ -16,9 +16,8 @@ import { Logger } from '@fuzdev/fuz_util/log.ts';
 import { query_accept_offer, query_revoke_role_grant } from '#lib/auth/role_grant_offer_queries.ts';
 import { query_create_role_grant } from '#lib/auth/role_grant_queries.ts';
 import type { Db } from '#lib/db/db.ts';
-import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 
-import { create_describe_postgres_only } from '../db_fixture.ts';
+import { describe_pg } from '../db_fixture.ts';
 import { make_account, create_pending_offer } from './role_grant_offer_queries.fixtures.ts';
 import {
 	offer_grantor_check_admit_all,
@@ -52,8 +51,6 @@ const run_with_deadlock_retry = async <T>(
 	}
 	throw new Error('unreachable');
 };
-
-const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg('role_grant_offer_queries.concurrent', (get_db) => {
 	test('two concurrent accepts serialize — one inserts, one returns existing', async () => {

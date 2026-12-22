@@ -25,7 +25,6 @@ import {
 	type ActionEvent
 } from '#lib/actions/action_event.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
-import type { ActionEventEnvironment } from '#lib/actions/action_event_types.ts';
 import type { ActionSpecUnion } from '#lib/actions/action_spec.ts';
 import type { ActionEventDataUnion } from '#lib/actions/action_event_data.ts';
 
@@ -33,6 +32,7 @@ import {
 	ForeignRpcError,
 	SecondCopyThrownJsonrpcError
 } from '../http/thrown_jsonrpc_error_helpers.ts';
+import { TestEnvironment } from './action_environment_helpers.ts';
 
 // Inline test specs
 const ping_spec = {
@@ -70,34 +70,6 @@ const toggle_spec = {
 	async: false,
 	description: 'Toggle menu'
 } satisfies ActionSpecUnion;
-
-// Test environment
-class TestEnvironment implements ActionEventEnvironment {
-	executor: 'frontend' | 'backend' = 'frontend';
-	handlers: Map<string, Map<string, (event: any) => any>> = new Map();
-	specs: Map<string, ActionSpecUnion> = new Map();
-
-	constructor(specs: Array<ActionSpecUnion> = []) {
-		for (const spec of specs) {
-			this.specs.set(spec.method, spec);
-		}
-	}
-
-	lookup_action_handler(method: string, phase: string): ((event: any) => any) | undefined {
-		return this.handlers.get(method)?.get(phase);
-	}
-
-	lookup_action_spec(method: string): ActionSpecUnion | undefined {
-		return this.specs.get(method);
-	}
-
-	add_handler(method: string, phase: string, handler: (event: any) => any): void {
-		if (!this.handlers.has(method)) {
-			this.handlers.set(method, new Map());
-		}
-		this.handlers.get(method)!.set(phase, handler);
-	}
-}
 
 describe('ActionEvent creation', () => {
 	test('creates event with initial state', () => {

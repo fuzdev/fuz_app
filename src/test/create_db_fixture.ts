@@ -39,6 +39,8 @@ export interface DbFixture {
 	db_factories: Array<DbFactory>;
 	/** `describe_db(name, fn)` bound to all four factories + the fixture's truncate list. */
 	describe_db: DescribeDb;
+	/** `create_describe_postgres_only` over the fixture's own truncate list. */
+	describe_pg: DescribeDb;
 	/**
 	 * A `describe_db` over the fixture's pg factory alone, its suites tagged
 	 * `driver:pg` and `postgres-only` — the one way a suite binds to PostgreSQL
@@ -70,7 +72,7 @@ const tag_driver = (factory: DbFactory): DbFactory => {
  * `PGLET_SERVER_BIN` is (pglite and pglet-wasm always run). Every namespace's migrations are idempotent
  * (`CREATE TABLE IF NOT EXISTS`, guarded constraints), so re-running it is safe on
  * any driver.
- * *
+ *
  * Every `create()` starts from this fixture's schema alone — pglite and
  * pglet-server reset the whole `public` schema first, pg creates a database,
  * and pglet-wasm forks a base migrated with this fixture's `init_schema` — so
@@ -82,7 +84,7 @@ const tag_driver = (factory: DbFactory): DbFactory => {
  * @param namespaces - migration namespaces to run, in order
  * @param truncate_tables - tables to truncate between tests (children first)
  * @returns the default-driver factory, the full four-driver list, the bound
- *   `describe_db`, and the Postgres-only `describe_db` builder
+ *   `describe_db`, the same over PostgreSQL alone, and its builder
  */
 export const create_db_fixture = (
 	suite: string,
@@ -106,12 +108,15 @@ export const create_db_fixture = (
 		...pg_factory,
 		tags: [to_driver_tag('pg'), POSTGRES_ONLY_TAG]
 	};
+	const create_describe_postgres_only: DbFixture['create_describe_postgres_only'] = (tables) =>
+		create_describe_db(postgres_only_factory, tables);
 	return {
 		// the suites that take one database directly are not a leg of the matrix, so
 		// they follow the run's default driver like every other `create_default_db_factory` site
 		default_db_factory: create_default_db_factory(init_schema),
 		db_factories,
 		describe_db: create_describe_db(db_factories, truncate_tables),
-		create_describe_postgres_only: (tables) => create_describe_db(postgres_only_factory, tables)
+		describe_pg: create_describe_postgres_only(truncate_tables),
+		create_describe_postgres_only
 	};
 };

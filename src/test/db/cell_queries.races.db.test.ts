@@ -23,12 +23,9 @@ import { assert, test } from 'vitest';
 import { query_create_account_with_actor, query_purge_account } from '#lib/auth/account_queries.ts';
 import { query_cell_create, query_cell_get, query_cell_update } from '#lib/db/cell_queries.ts';
 import { query_cell_grant_create } from '#lib/db/cell_grant_queries.ts';
-import { CELL_DROP_TABLES } from '#lib/db/cell_migrations.ts';
-import { FACT_DROP_TABLES } from '#lib/db/fact_migrations.ts';
-import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import type { Db } from '#lib/db/db.ts';
 
-import { describe_db, create_describe_postgres_only } from '../cell_db_fixture.ts';
+import { describe_db, describe_pg } from '../cell_db_fixture.ts';
 import { settled_flag, until_lock_waiters, until_lock_waiters_or } from '../lock_race.ts';
 
 const account = async (db: Db, username: string) => {
@@ -60,12 +57,6 @@ describe_db('a cell write naming a purged actor', (get_db) => {
 		assert.strictEqual(grant.granted_by, granter.actor_id, 'the stamp names the purged granter');
 	});
 });
-
-const describe_pg = create_describe_postgres_only([
-	...CELL_DROP_TABLES,
-	...FACT_DROP_TABLES,
-	...auth_integration_truncate_tables
-]);
 
 describe_pg('a cell write across a purge of its actor', (get_db) => {
 	// The owner's grant pinned, so the purge waits in its cascade, past its

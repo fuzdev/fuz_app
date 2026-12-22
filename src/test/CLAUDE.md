@@ -73,9 +73,9 @@ doing the same work (pglet's exit-proof bench passes it on every leg). A
 
 Postgres-only tests — lock and ordering behavior the in-memory drivers can't
 show (one connection, every transaction serialized), among others — are built
-with a fixture's `create_describe_postgres_only(truncate_tables)`
-(`create_db_fixture.ts`; `db_fixture.ts` and `cell_db_fixture.ts` export it),
-a `describe_db` over the pg leg alone whose suites carry `driver:pg` and
+with a fixture's `describe_pg` (`create_db_fixture.ts`; `db_fixture.ts` and
+`cell_db_fixture.ts` export it), or `create_describe_postgres_only(tables)` for
+another truncate list, a `describe_db` over the pg leg alone whose suites carry `driver:pg` and
 `postgres-only`; a file may put them beside its four-driver `describe_db`
 suites, as the twin Rust file marks those tests `#[ignore = "postgres-only: …"]`.
 A suite gated on `FUZ_TEST_POSTGRES_URL` directly (`describe.skipIf(!url)`)

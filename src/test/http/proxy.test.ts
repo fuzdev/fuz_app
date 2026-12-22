@@ -10,6 +10,7 @@
 import { describe, test, assert, vi } from 'vitest';
 import { Hono } from 'hono';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
+import { assert_property } from '@fuzdev/fuz_util/testing.ts';
 
 import {
 	normalize_ip,
@@ -196,20 +197,16 @@ describe('parse_proxy_entry', () => {
 
 	test('parses IPv4 CIDR', () => {
 		const result = parse_proxy_entry('10.0.0.0/8');
-		assert.strictEqual(result.type, 'cidr');
-		if (result.type === 'cidr') {
-			assert.strictEqual(result.prefix, 8);
-			assert.strictEqual(result.address_type, 'IPv4');
-		}
+		assert_property(result, 'type', 'cidr');
+		assert.strictEqual(result.prefix, 8);
+		assert.strictEqual(result.address_type, 'IPv4');
 	});
 
 	test('parses IPv6 CIDR', () => {
 		const result = parse_proxy_entry('fe80::/10');
-		assert.strictEqual(result.type, 'cidr');
-		if (result.type === 'cidr') {
-			assert.strictEqual(result.prefix, 10);
-			assert.strictEqual(result.address_type, 'IPv6');
-		}
+		assert_property(result, 'type', 'cidr');
+		assert.strictEqual(result.prefix, 10);
+		assert.strictEqual(result.address_type, 'IPv6');
 	});
 
 	test('parses /32 as CIDR (not IP)', () => {
@@ -219,11 +216,9 @@ describe('parse_proxy_entry', () => {
 
 	test('parses IPv6 /128 as CIDR', () => {
 		const result = parse_proxy_entry('::1/128');
-		assert.strictEqual(result.type, 'cidr');
-		if (result.type === 'cidr') {
-			assert.strictEqual(result.prefix, 128);
-			assert.strictEqual(result.address_type, 'IPv6');
-		}
+		assert_property(result, 'type', 'cidr');
+		assert.strictEqual(result.prefix, 128);
+		assert.strictEqual(result.address_type, 'IPv6');
 	});
 
 	test('refuses a /0 prefix for either family, naming the entry', () => {

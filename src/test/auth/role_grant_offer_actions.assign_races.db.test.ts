@@ -46,16 +46,15 @@ import type { RouteSpec } from '#lib/http/route_spec.ts';
 import { rpc_call } from '#lib/testing/rpc_helpers.ts';
 import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
-import { ERROR_AUTHENTICATION_REQUIRED } from '#lib/http/error_schemas.ts';
 import { ERROR_ROLE_GRANT_OFFER_ACTOR_ACCOUNT_MISMATCH } from '#lib/auth/role_grant_offer_action_specs.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
-import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { DbInvariantExclusions } from '#lib/testing/db_invariant_queries.ts';
 
-import { describe_db, create_describe_postgres_only } from '../db_fixture.ts';
+import { describe_db, describe_pg } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
 import { race } from '../lock_race.ts';
+import { assert_ok, assert_unauthenticated, type RpcAnswer } from './rpc_test_helpers.ts';
 
 const RPC_PATH = '/api/rpc';
 
@@ -93,8 +92,6 @@ const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
 		],
 		log: ctx.deps.log
 	});
-
-type Answer = Awaited<ReturnType<typeof rpc_call>>;
 
 /**
  * The fixture: the keeper removes; `caller` (a global admin) assigns to
@@ -182,26 +179,15 @@ const setup = async (
 	};
 };
 
-const assert_ok = (answer: Answer, label: string): void => {
-	assert.ok(answer.ok, `${label}: ${JSON.stringify(answer)}`);
-};
-
-const assert_unauthenticated = (answer: Answer, label: string): void => {
-	assert.ok(!answer.ok, `${label} is refused: ${JSON.stringify(answer)}`);
-	assert.strictEqual(answer.status, 401, label);
-	assert.strictEqual(answer.error.code, JSONRPC_ERROR_CODES.unauthenticated, label);
-	assert.deepStrictEqual(answer.error.data, { reason: ERROR_AUTHENTICATION_REQUIRED }, label);
-};
-
 /** The answer a missing recipient gets, with no actor named. */
-const assert_recipient_not_found = (answer: Answer, label: string): void => {
+const assert_recipient_not_found = (answer: RpcAnswer, label: string): void => {
 	assert.ok(!answer.ok, `${label} is refused: ${JSON.stringify(answer)}`);
 	assert.strictEqual(answer.status, 404, label);
 	assert.strictEqual(answer.error.code, JSONRPC_ERROR_CODES.not_found, label);
 };
 
 /** The answer a missing recipient gets, with an actor named. */
-const assert_actor_mismatch = (answer: Answer, label: string): void => {
+const assert_actor_mismatch = (answer: RpcAnswer, label: string): void => {
 	assert.ok(!answer.ok, `${label} is refused: ${JSON.stringify(answer)}`);
 	assert.strictEqual(answer.status, 400, label);
 	assert.strictEqual(answer.error.code, JSONRPC_ERROR_CODES.invalid_params, label);
@@ -291,8 +277,6 @@ describe_db(
 		}
 	}
 );
-
-const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg('role_grant_assign across a removal of its recipient', (get_db) => {
 	install_audit_drift_guard();
@@ -419,7 +403,7 @@ describe_pg('role_grant_assign beside the writers of either party: no cycle', (g
 		gated: GatedDb,
 		s: Awaited<ReturnType<typeof setup>>,
 		label: string,
-		other: (order: 0 | 1) => () => Promise<Answer>
+		other: (order: 0 | 1) => () => Promise<RpcAnswer>
 	): Promise<void> => {
 		const assign_first = await race(gated, s.db, () => s.assign(), other(0));
 		assert_ok(assign_first.first, 'the assign');

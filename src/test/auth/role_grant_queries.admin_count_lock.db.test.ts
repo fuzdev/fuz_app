@@ -22,13 +22,10 @@ import {
 	query_create_role_grant
 } from '#lib/auth/role_grant_queries.ts';
 import { query_account_soft_delete } from '#lib/auth/account_queries.ts';
-import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 
-import { create_describe_postgres_only } from '../db_fixture.ts';
+import { describe_pg } from '../db_fixture.ts';
 import { backend_pid, until_blocked_by_or } from '../lock_race.ts';
 import { make_account } from './role_grant_offer_queries.fixtures.ts';
-
-const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg(
 	'query_count_active_accounts_with_global_role_locked',

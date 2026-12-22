@@ -287,8 +287,8 @@ describe_db('connection_closer wiring', (get_db) => {
 				params: { session_id: bogus_hash },
 				headers: test_app.create_session_headers()
 			});
-			assert.strictEqual(res.ok, true);
-			if (res.ok) assert.strictEqual(res.result.revoked, false);
+			assert.ok(res.ok);
+			assert.strictEqual(res.result.revoked, false);
 			assert.strictEqual(
 				calls.length,
 				0,
@@ -353,8 +353,8 @@ describe_db('connection_closer wiring', (get_db) => {
 				params: { session_id: target_session_id as never },
 				headers: test_app.create_session_headers()
 			});
-			assert.strictEqual(res.ok, true);
-			if (res.ok) assert.strictEqual(res.result.revoked, false);
+			assert.ok(res.ok);
+			assert.strictEqual(res.result.revoked, false);
 			assert.strictEqual(
 				calls.length,
 				0,
@@ -413,9 +413,8 @@ describe_db('connection_closer wiring', (get_db) => {
 				params: undefined,
 				headers: test_app.create_session_headers()
 			});
-			assert.strictEqual(res.ok, true);
-			if (res.ok)
-				assert.strictEqual(res.result.count, 1, 'bootstrap session was the only active session');
+			assert.ok(res.ok);
+			assert.strictEqual(res.result.count, 1, 'bootstrap session was the only active session');
 			assert.strictEqual(calls.length, 1);
 			assert_close_call(calls[0], { kind: 'account', account_id: test_app.backend.account.id });
 			await test_app.cleanup();
@@ -485,8 +484,8 @@ describe_db('connection_closer wiring', (get_db) => {
 				params: { token_id: bogus_token },
 				headers: test_app.create_session_headers()
 			});
-			assert.strictEqual(res.ok, true);
-			if (res.ok) assert.strictEqual(res.result.revoked, false);
+			assert.ok(res.ok);
+			assert.strictEqual(res.result.revoked, false);
 			assert.strictEqual(calls.length, 0);
 			// Symmetric to the `account_session_revoke` failure-audit pin above —
 			// a regression that dropped close AND failure audit together would
@@ -539,8 +538,8 @@ describe_db('connection_closer wiring', (get_db) => {
 				params: { token_id: target_token_id },
 				headers: test_app.create_session_headers()
 			});
-			assert.strictEqual(res.ok, true);
-			if (res.ok) assert.strictEqual(res.result.revoked, false);
+			assert.ok(res.ok);
+			assert.strictEqual(res.result.revoked, false);
 			assert.strictEqual(calls.length, 0, 'closer must NOT fire on cross-account token revoke');
 
 			// Target's token is still listed — IDOR didn't bypass the guard.
@@ -767,8 +766,8 @@ describe_db('connection_closer wiring', (get_db) => {
 				params: { account_id: target.account.id },
 				headers: test_app.create_session_headers()
 			});
-			assert.strictEqual(res.ok, true);
-			if (res.ok) assert.strictEqual(res.result.count, 0);
+			assert.ok(res.ok);
+			assert.strictEqual(res.result.count, 0);
 			assert.strictEqual(calls.length, 1, 'close fires unconditionally on the success path');
 			assert_close_call(calls[0], { kind: 'account', account_id: target.account.id });
 			await test_app.cleanup();
@@ -792,8 +791,8 @@ describe_db('connection_closer wiring', (get_db) => {
 				params: { account_id: target.account.id },
 				headers: test_app.create_session_headers()
 			});
-			assert.strictEqual(res.ok, true);
-			if (res.ok) assert.strictEqual(res.result.count, 0);
+			assert.ok(res.ok);
+			assert.strictEqual(res.result.count, 0);
 			assert.strictEqual(calls.length, 1);
 			assert_close_call(calls[0], { kind: 'account', account_id: target.account.id });
 			await test_app.cleanup();

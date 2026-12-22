@@ -53,9 +53,7 @@ import type { RouteSpec } from '#lib/http/route_spec.ts';
 import { rpc_call } from '#lib/testing/rpc_helpers.ts';
 import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
-import { ERROR_AUTHENTICATION_REQUIRED } from '#lib/http/error_schemas.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
-import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import { query_count_active_accounts_with_global_role_locked } from '#lib/auth/role_grant_queries.ts';
 import {
 	query_revoke_role_grant,
@@ -66,7 +64,7 @@ import { InviteIssuerNotActiveError, query_create_invite } from '#lib/auth/invit
 import { ERROR_CANNOT_DELETE_LAST_ADMIN } from '#lib/auth/admin_action_specs.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 
-import { describe_db, create_describe_postgres_only } from '../db_fixture.ts';
+import { describe_db, describe_pg } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
 import {
 	assert_waits_on_held_commit,
@@ -75,6 +73,7 @@ import {
 	until_lock_waiters_or
 } from '../lock_race.ts';
 import { offer_grantor_check_refuse_all } from './offer_grantor_check_helpers.ts';
+import { assert_ok, assert_unauthenticated, type RpcAnswer } from './rpc_test_helpers.ts';
 
 const RPC_PATH = '/api/rpc';
 
@@ -178,8 +177,6 @@ const setup = async (gated: GatedDb) => {
 	};
 };
 
-type Answer = Awaited<ReturnType<typeof rpc_call>>;
-
 /** The keeper's purge of `account_id`, over the daemon token a purge needs. */
 const purge = (s: Awaited<ReturnType<typeof setup>>, account_id: string) =>
 	rpc_call({
@@ -194,22 +191,11 @@ const purge = (s: Awaited<ReturnType<typeof setup>>, account_id: string) =>
 /** A direct query call's outcome, settled so a race can hold it. */
 type Outcome = { ok: true; value: unknown } | { ok: false; error: unknown };
 
-const assert_ok = (answer: Answer, label: string): void => {
-	assert.ok(answer.ok, `${label}: ${JSON.stringify(answer)}`);
-};
-
-const assert_recipient_not_found = (answer: Answer, label: string): void => {
+const assert_recipient_not_found = (answer: RpcAnswer, label: string): void => {
 	assert.ok(!answer.ok, `${label} is refused`);
 	assert.strictEqual(answer.status, 404, label);
 	assert.strictEqual(answer.error.code, JSONRPC_ERROR_CODES.not_found, label);
 	assert.strictEqual(answer.error.data, undefined, label);
-};
-
-const assert_unauthenticated = (answer: Answer, label: string): void => {
-	assert.ok(!answer.ok, `${label} is refused`);
-	assert.strictEqual(answer.status, 401, label);
-	assert.strictEqual(answer.error.code, JSONRPC_ERROR_CODES.unauthenticated, label);
-	assert.deepStrictEqual(answer.error.data, { reason: ERROR_AUTHENTICATION_REQUIRED }, label);
 };
 
 describe_db('a create in flight across a delete', (get_db) => {
@@ -290,8 +276,6 @@ describe_db('a create in flight across a delete', (get_db) => {
 		}
 	});
 });
-
-const describe_pg = create_describe_postgres_only(auth_integration_truncate_tables);
 
 describe_pg('a create in flight across a delete: the locks serialize', (get_db) => {
 	install_audit_drift_guard();
@@ -926,7 +910,7 @@ describe_pg('a removal whose target turns the last admin while it waits at its r
 					await release.promise;
 				});
 				await locked.promise;
-				let removed: Answer;
+				let removed: RpcAnswer;
 				try {
 					const answer =
 						removal === 'purge' ? purge(s, target.account.id) : s.del(target.account.id);

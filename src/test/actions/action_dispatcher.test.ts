@@ -16,15 +16,17 @@ import {
 
 import { ActionDispatcher } from '#lib/actions/action_dispatcher.ts';
 import { Transports, type Transport } from '#lib/actions/transports.ts';
-import {
-	console_action_log,
-	resolve_action_log,
-	type ActionEventEnvironment
-} from '#lib/actions/action_event_types.ts';
+import { console_action_log, resolve_action_log } from '#lib/actions/action_event_types.ts';
 import type { ActionSpecUnion } from '#lib/actions/action_spec.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 import { JSONRPC_ERROR_CODES, register_jsonrpc_error_code } from '#lib/http/jsonrpc_errors.ts';
 import type { JsonrpcErrorCode } from '#lib/http/jsonrpc.ts';
+
+import {
+	TestEnvironment,
+	create_mock_transport,
+	type CapturedSend
+} from './action_environment_helpers.ts';
 
 const ping_spec = {
 	method: 'ping',
@@ -88,57 +90,10 @@ const optional_input_spec = {
 	description: 'A request whose input fields are all optional'
 } satisfies ActionSpecUnion;
 
-class TestEnvironment implements ActionEventEnvironment {
-	executor: 'frontend' | 'backend' = 'backend';
-	handlers: Map<string, Map<string, (event: any) => any>> = new Map();
-	specs: Map<string, ActionSpecUnion> = new Map();
-
-	constructor(specs: Array<ActionSpecUnion> = []) {
-		for (const spec of specs) {
-			this.specs.set(spec.method, spec);
-		}
-	}
-
-	lookup_action_handler(method: string, phase: string): ((event: any) => any) | undefined {
-		return this.handlers.get(method)?.get(phase);
-	}
-
-	lookup_action_spec(method: string): ActionSpecUnion | undefined {
-		return this.specs.get(method);
-	}
-
-	add_handler(method: string, phase: string, handler: (event: any) => any): void {
-		if (!this.handlers.has(method)) {
-			this.handlers.set(method, new Map());
-		}
-		this.handlers.get(method)!.set(phase, handler);
-	}
-}
-
-interface CapturedSend {
-	message: any;
-	options: any;
-}
-
-const create_mock_transport = (
-	responses?: Map<string, any>,
-	captured?: Array<CapturedSend>
-): Transport => ({
-	transport_name: 'mock',
-	send: (async (message: any, options?: any) => {
-		captured?.push({ message, options });
-		if ('id' in message && responses?.has(message.method)) {
-			return { jsonrpc: '2.0', id: message.id, result: responses.get(message.method) };
-		}
-		return null;
-	}) as Transport['send'],
-	is_ready: () => true
-});
-
 describe('ActionDispatcher', () => {
 	test('send returns error when no transport available', async () => {
 		expect_logged_error('[peer] send failed: no transport available');
-		const env = new TestEnvironment([ping_spec]);
+		const env = new TestEnvironment([ping_spec], 'backend');
 		const peer = new ActionDispatcher({ environment: env });
 
 		const result = await peer.send({ jsonrpc: '2.0', method: 'ping', id: 1 });
@@ -147,7 +102,7 @@ describe('ActionDispatcher', () => {
 	});
 
 	test('send forwards request to transport', async () => {
-		const env = new TestEnvironment([ping_spec]);
+		const env = new TestEnvironment([ping_spec], 'backend');
 		const transports = new Transports();
 		const responses = new Map([['ping', { pong: true }]]);
 		transports.register_transport(create_mock_transport(responses));
@@ -160,7 +115,7 @@ describe('ActionDispatcher', () => {
 	});
 
 	test('receive handles request and returns response', async () => {
-		const env = new TestEnvironment([ping_spec]);
+		const env = new TestEnvironment([ping_spec], 'backend');
 		// Handler on receive_request returns the output
 		env.add_handler('ping', 'receive_request', () => ({ pong: true }));
 
@@ -172,7 +127,7 @@ describe('ActionDispatcher', () => {
 
 	test("receive answers a handler's invalid output without the output", async () => {
 		expect_logged_error('[peer] receive request failed: ping');
-		const env = new TestEnvironment([ping_spec]);
+		const env = new TestEnvironment([ping_spec], 'backend');
 		env.add_handler('ping', 'receive_request', () => ({ pong: false, password_hash: 'sekrit' }));
 		const peer = new ActionDispatcher({ environment: env });
 
@@ -183,7 +138,7 @@ describe('ActionDispatcher', () => {
 	});
 
 	test('receive returns method_not_found for unknown method', async () => {
-		const env = new TestEnvironment([]); // no specs
+		const env = new TestEnvironment([], 'backend'); // no specs
 		const peer = new ActionDispatcher({ environment: env });
 
 		const result = await peer.receive({ jsonrpc: '2.0', method: 'unknown', id: 1 });
@@ -193,7 +148,7 @@ describe('ActionDispatcher', () => {
 	});
 
 	test('receive handles notification without response', async () => {
-		const env = new TestEnvironment([notify_spec]);
+		const env = new TestEnvironment([notify_spec], 'backend');
 		let received = false;
 		env.add_handler('thing_changed', 'receive', () => {
 			received = true;
@@ -211,7 +166,7 @@ describe('ActionDispatcher', () => {
 	});
 
 	test('receive drops keys a notification carries beyond its spec', async () => {
-		const env = new TestEnvironment([notify_spec]);
+		const env = new TestEnvironment([notify_spec], 'backend');
 		const inputs: Array<unknown> = [];
 		env.add_handler('thing_changed', 'receive', (event) => {
 			inputs.push(event.data.input);
@@ -230,7 +185,7 @@ describe('ActionDispatcher', () => {
 
 	test('receive refuses a notification missing a required key', async () => {
 		expect_logged_error('[peer] receive notification failed:');
-		const env = new TestEnvironment([notify_spec]);
+		const env = new TestEnvironment([notify_spec], 'backend');
 		let received = false;
 		env.add_handler('thing_changed', 'receive', () => {
 			received = true;
@@ -244,7 +199,7 @@ describe('ActionDispatcher', () => {
 
 	test('receive still refuses unknown keys on a request', async () => {
 		expect_logged_error('[peer] receive request failed: things_list');
-		const env = new TestEnvironment([optional_input_spec]);
+		const env = new TestEnvironment([optional_input_spec], 'backend');
 		let handled = false;
 		env.add_handler('things_list', 'receive_request', () => {
 			handled = true;
@@ -264,7 +219,7 @@ describe('ActionDispatcher', () => {
 	});
 
 	test('receive reads absent, null, and {} params of a void request as the no-arg call', async () => {
-		const env = new TestEnvironment([void_request_spec]);
+		const env = new TestEnvironment([void_request_spec], 'backend');
 		const inputs: Array<unknown> = [];
 		env.add_handler('refresh', 'receive_request', (event) => {
 			inputs.push(event.data.input);
@@ -287,7 +242,7 @@ describe('ActionDispatcher', () => {
 
 	test('receive refuses non-empty params of a void request', async () => {
 		expect_logged_error('[peer] receive request failed: refresh');
-		const env = new TestEnvironment([void_request_spec]);
+		const env = new TestEnvironment([void_request_spec], 'backend');
 		let handled = false;
 		env.add_handler('refresh', 'receive_request', () => {
 			handled = true;
@@ -304,7 +259,7 @@ describe('ActionDispatcher', () => {
 
 	test('receive reads absent and null params of an all-optional input as {}', async () => {
 		expect_logged_error('[peer] receive request failed: things_list');
-		const env = new TestEnvironment([optional_input_spec]);
+		const env = new TestEnvironment([optional_input_spec], 'backend');
 		const inputs: Array<unknown> = [];
 		env.add_handler('things_list', 'receive_request', (event) => {
 			inputs.push(event.data.input);
@@ -333,7 +288,7 @@ describe('ActionDispatcher', () => {
 	});
 
 	test('receive reads {} params of a void notification as the no-arg call', async () => {
-		const env = new TestEnvironment([void_notify_spec]);
+		const env = new TestEnvironment([void_notify_spec], 'backend');
 		const inputs: Array<unknown> = [];
 		env.add_handler('things_reset', 'receive', (event) => {
 			inputs.push(event.data.input);
@@ -348,7 +303,7 @@ describe('ActionDispatcher', () => {
 	});
 
 	test('receive returns invalid_request for non-jsonrpc message', async () => {
-		const env = new TestEnvironment([]);
+		const env = new TestEnvironment([], 'backend');
 		const peer = new ActionDispatcher({ environment: env });
 
 		const result = await peer.receive({ not: 'jsonrpc' });
@@ -357,7 +312,7 @@ describe('ActionDispatcher', () => {
 	});
 
 	test('default_send_options.queue propagates to transport', async () => {
-		const env = new TestEnvironment([ping_spec]);
+		const env = new TestEnvironment([ping_spec], 'backend');
 		const transports = new Transports();
 		const captured: Array<CapturedSend> = [];
 		const responses = new Map([['ping', { pong: true }]]);
@@ -375,7 +330,7 @@ describe('ActionDispatcher', () => {
 	});
 
 	test('per-call queue overrides default_send_options.queue', async () => {
-		const env = new TestEnvironment([ping_spec]);
+		const env = new TestEnvironment([ping_spec], 'backend');
 		const transports = new Transports();
 		const captured: Array<CapturedSend> = [];
 		const responses = new Map([['ping', { pong: true }]]);
@@ -399,14 +354,16 @@ describe('ActionDispatcher diagnostics log', () => {
 	});
 
 	test('resolve_action_log falls back to console only when log is unset', () => {
-		const env = new TestEnvironment();
+		const env = new TestEnvironment([], 'backend');
 		assert.strictEqual(resolve_action_log(env), console_action_log);
 		assert.isNull(resolve_action_log(Object.assign(env, { log: null })));
 	});
 
 	test('an unset log reports a notification that fails to parse via console.error', async () => {
 		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-		const peer = new ActionDispatcher({ environment: new TestEnvironment([notify_spec]) });
+		const peer = new ActionDispatcher({
+			environment: new TestEnvironment([notify_spec], 'backend')
+		});
 		await peer.receive({ jsonrpc: '2.0', method: 'thing_changed', params: { id: 1, extra: true } });
 		assert.strictEqual(error.mock.calls.length, 1);
 		assert.include(String(error.mock.calls[0]![0]), 'receive notification failed');
@@ -414,7 +371,7 @@ describe('ActionDispatcher diagnostics log', () => {
 
 	test('an unset log reports a throwing notification handler via console.error', async () => {
 		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-		const env = new TestEnvironment([notify_spec]);
+		const env = new TestEnvironment([notify_spec], 'backend');
 		env.add_handler('thing_changed', 'receive', () => {
 			throw new Error('boom');
 		});
@@ -426,14 +383,14 @@ describe('ActionDispatcher diagnostics log', () => {
 
 	test('an unset log reports an unknown notification method via console.warn', async () => {
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-		const peer = new ActionDispatcher({ environment: new TestEnvironment() });
+		const peer = new ActionDispatcher({ environment: new TestEnvironment([], 'backend') });
 		await peer.receive({ jsonrpc: '2.0', method: 'nope', params: {} });
 		assert.strictEqual(warn.mock.calls.length, 1);
 	});
 
 	test('a refused request logs at debug, a failed one at error', async () => {
 		const log = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
-		const env = Object.assign(new TestEnvironment([ping_spec]), { log });
+		const env = Object.assign(new TestEnvironment([ping_spec], 'backend'), { log });
 		const transports = new Transports();
 		let code: number = JSONRPC_ERROR_CODES.not_found;
 		transports.register_transport({
@@ -489,7 +446,7 @@ describe('ActionDispatcher diagnostics log', () => {
 
 	test('log: null silences the diagnostics', async () => {
 		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-		const env = Object.assign(new TestEnvironment([notify_spec]), { log: null });
+		const env = Object.assign(new TestEnvironment([notify_spec], 'backend'), { log: null });
 		const peer = new ActionDispatcher({ environment: env });
 		await peer.receive({ jsonrpc: '2.0', method: 'thing_changed', params: { id: 1 } });
 		assert.strictEqual(error.mock.calls.length, 0);

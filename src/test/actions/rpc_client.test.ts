@@ -10,9 +10,14 @@ import { literal, object, void as fuz_void } from '@fuzdev/fuz_schema/schema.ts'
 import { create_rpc_client } from '#lib/actions/rpc_client.ts';
 import { ActionDispatcher } from '#lib/actions/action_dispatcher.ts';
 import { Transports, type Transport } from '#lib/actions/transports.ts';
-import type { ActionEventEnvironment } from '#lib/actions/action_event_types.ts';
 import type { ActionSpecUnion } from '#lib/actions/action_spec.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
+
+import {
+	TestEnvironment,
+	create_mock_transport,
+	type CapturedSend
+} from './action_environment_helpers.ts';
 
 // Loose record shape for tests that exercise the runtime Proxy behavior
 // without naming each method's signature in a typed surface. Production
@@ -44,53 +49,6 @@ const toggle_spec = {
 	async: false,
 	description: 'Toggle menu'
 } satisfies ActionSpecUnion;
-
-class TestEnvironment implements ActionEventEnvironment {
-	executor: 'frontend' | 'backend' = 'frontend';
-	handlers: Map<string, Map<string, (event: any) => any>> = new Map();
-	specs: Map<string, ActionSpecUnion> = new Map();
-
-	constructor(specs: Array<ActionSpecUnion> = []) {
-		for (const spec of specs) {
-			this.specs.set(spec.method, spec);
-		}
-	}
-
-	lookup_action_handler(method: string, phase: string): ((event: any) => any) | undefined {
-		return this.handlers.get(method)?.get(phase);
-	}
-
-	lookup_action_spec(method: string): ActionSpecUnion | undefined {
-		return this.specs.get(method);
-	}
-
-	add_handler(method: string, phase: string, handler: (event: any) => any): void {
-		if (!this.handlers.has(method)) {
-			this.handlers.set(method, new Map());
-		}
-		this.handlers.get(method)!.set(phase, handler);
-	}
-}
-
-interface CapturedSend {
-	message: any;
-	options: any;
-}
-
-const create_mock_transport = (
-	responses?: Map<string, any>,
-	captured?: Array<CapturedSend>
-): Transport => ({
-	transport_name: 'mock',
-	send: (async (message: any, options?: any) => {
-		captured?.push({ message, options });
-		if ('id' in message && responses?.has(message.method)) {
-			return { jsonrpc: '2.0', id: message.id, result: responses.get(message.method) };
-		}
-		return null;
-	}) as Transport['send'],
-	is_ready: () => true
-});
 
 const ping_notification_spec = {
 	method: 'pong_notify',

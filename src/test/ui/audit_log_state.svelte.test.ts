@@ -10,6 +10,7 @@
  */
 
 import { describe, test, assert, vi, afterEach, beforeEach } from 'vitest';
+import { create_deferred } from '@fuzdev/fuz_util/async.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import {
@@ -27,7 +28,7 @@ import {
 	type AuditLogListInput,
 	type AuditLogRoleGrantHistoryInput
 } from '#lib/auth/admin_action_specs.ts';
-import { make_deferred, request_error_code } from './async_test_helpers.ts';
+import { request_error_code } from './async_test_helpers.ts';
 import { rpc_error } from '#lib/testing/stub_api.ts';
 
 const acct_1 = 'acct-1' as Uuid;
@@ -105,7 +106,7 @@ describe('AuditLogState.fetch', () => {
 	});
 
 	test('a superseded fetch does not overwrite the newer list', async () => {
-		const first = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+		const first = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 		const rpc: AuditLogRpc = {
 			list: vi
 				.fn()
@@ -454,7 +455,7 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('merges gap rows by seq beneath newer live rows', async () => {
-			const gap = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const gap = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 			const rpc: AuditLogRpc = {
 				list: vi
 					.fn()
@@ -477,7 +478,7 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('a gap row replaces the live row with the same id', async () => {
-			const gap = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const gap = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 			const rpc: AuditLogRpc = {
 				list: vi
 					.fn()
@@ -530,7 +531,7 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('a resubscribe with a new filter fills nothing from the old anchor', async () => {
-			const list = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const list = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 			const rpc: AuditLogRpc = {
 				list: vi
 					.fn()
@@ -567,7 +568,7 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('an open before the list matches fills from the fetched page once it does', async () => {
-			const list = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const list = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 			const rpc: AuditLogRpc = {
 				list: vi
 					.fn()
@@ -613,7 +614,7 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('a deferred fill waits for the reopen while the stream reconnects', async () => {
-			const list = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const list = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 			const rpc: AuditLogRpc = {
 				list: vi.fn().mockReturnValueOnce(list.promise).mockResolvedValue({ events: [] }),
 				role_grant_history: vi.fn()
@@ -662,7 +663,7 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('a refresh aborts an in-flight fill, so a late fill neither merges nor flags', async () => {
-			const gap = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const gap = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 			const full = Array.from({ length: AUDIT_LOG_LIST_LIMIT_MAX }, (_, i) => make_event(i + 2));
 			const rpc: AuditLogRpc = {
 				list: vi
@@ -688,7 +689,7 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('a refresh aborts an in-flight fill, so a late failure shows no error', async () => {
-			const gap = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const gap = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 			const rpc: AuditLogRpc = {
 				list: vi
 					.fn()
@@ -710,7 +711,7 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('a later page leaves an in-flight fill running', async () => {
-			const gap = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const gap = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 			const rpc: AuditLogRpc = {
 				list: vi
 					.fn()
@@ -764,7 +765,7 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('a stale fill resolving after a resubscribe does not merge', async () => {
-			const gap = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const gap = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 			const full = Array.from({ length: AUDIT_LOG_LIST_LIMIT_MAX }, (_, i) => make_event(i + 2));
 			const rpc: AuditLogRpc = {
 				list: vi
@@ -788,7 +789,7 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('a fill resolving after disconnect does not merge', async () => {
-			const gap = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const gap = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 			const rpc: AuditLogRpc = {
 				list: vi
 					.fn()
@@ -827,7 +828,7 @@ describe('AuditLogState.subscribe', () => {
 
 		describe('a superseded fill', () => {
 			test('a reopen while a fill is in flight fills from that fill, not past live rows', async () => {
-				const gap = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+				const gap = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 				const rpc: AuditLogRpc = {
 					list: vi
 						.fn()
@@ -856,8 +857,8 @@ describe('AuditLogState.subscribe', () => {
 			});
 
 			test('a reopen while a deferred fill is in flight fills from the fetched page', async () => {
-				const list = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
-				const gap = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+				const list = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+				const gap = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 				const rpc: AuditLogRpc = {
 					list: vi
 						.fn()
@@ -890,7 +891,7 @@ describe('AuditLogState.subscribe', () => {
 			});
 
 			test('a retry after the stream closed during a fill fills from that fill', async () => {
-				const gap = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+				const gap = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 				const rpc: AuditLogRpc = {
 					list: vi
 						.fn()
@@ -937,7 +938,7 @@ describe('AuditLogState.subscribe', () => {
 			});
 
 			test('a refresh that aborts a fill and fails leaves the fill owed', async () => {
-				const gap = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+				const gap = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 				const rpc: AuditLogRpc = {
 					list: vi
 						.fn()
@@ -1003,7 +1004,7 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('an open during a newest-page fetch defers its fill to that fetch', async () => {
-			const list = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const list = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 			const rpc: AuditLogRpc = {
 				list: vi
 					.fn()
@@ -1037,7 +1038,7 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('an open deferred to a newest-page fetch that fails still owes its range', async () => {
-			const list = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const list = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 			const rpc: AuditLogRpc = {
 				list: vi
 					.fn()
@@ -1069,8 +1070,8 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('an open deferred to a newest-page fetch keeps an earlier fill range it owes', async () => {
-			const gap = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
-			const list = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const gap = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const list = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 			const rpc: AuditLogRpc = {
 				list: vi
 					.fn()
@@ -1106,7 +1107,7 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('an open during a later-page fetch fills at once', async () => {
-			const page = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const page = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 			const rpc: AuditLogRpc = {
 				list: vi
 					.fn()
@@ -1132,7 +1133,7 @@ describe('AuditLogState.subscribe', () => {
 		});
 
 		test('a later-page fetch under another filter keeps a fill from merging', async () => {
-			const gap = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+			const gap = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 			const logout = make_event(0, { event_type: 'logout' });
 			const rpc: AuditLogRpc = {
 				list: vi
@@ -1184,7 +1185,7 @@ describe('AuditLogState.fetch while streaming', () => {
 	});
 
 	test('keeps live rows newer than the page and anchors past them', async () => {
-		const list = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+		const list = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 		const rpc: AuditLogRpc = {
 			list: vi
 				.fn()
@@ -1229,7 +1230,7 @@ describe('AuditLogState.fetch while streaming', () => {
 	});
 
 	test("keeps only the live rows that match the fetch's filter", async () => {
-		const list = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+		const list = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 		const rpc: AuditLogRpc = {
 			list: vi.fn().mockReturnValueOnce(list.promise),
 			role_grant_history: vi.fn()
@@ -1252,7 +1253,7 @@ describe('AuditLogState.fetch while streaming', () => {
 	});
 
 	test("kept live rows don't anchor a list the stream's filter doesn't match", async () => {
-		const list = make_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
+		const list = create_deferred<{ events: Array<AuditLogEventWithUsernamesJson> }>();
 		const rpc: AuditLogRpc = {
 			list: vi
 				.fn()
