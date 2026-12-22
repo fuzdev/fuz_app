@@ -84,7 +84,9 @@ VALUES ($ns, $name,
 
 ### Reset a namespace
 
-Drop tracker rows; idempotent migrations re-apply on next boot:
+Drop the tracker rows, and each body in the namespace runs again on the next
+boot. Only for a namespace whose every body is idempotent: one that isn't
+fails that boot or repeats its writes.
 
 ```sql
 DELETE FROM schema_version WHERE namespace = $ns;

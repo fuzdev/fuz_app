@@ -135,8 +135,9 @@ export interface CreateAppBackendOptions {
 	/**
 	 * Additional migration namespaces to run after the builtin auth namespace.
 	 * The shared `schema_version` table records one row per applied migration
-	 * (`namespace`, `name`, `sequence`); order is append-only so forward-only
-	 * guarantees hold per-namespace.
+	 * (`namespace`, `name`, `sequence`), and an applied name must keep its
+	 * position. Whether a shipped entry's body may change is each namespace's
+	 * own rule (`docs/migrations.md` §Schema stability).
 	 *
 	 * A name in `reserved_migration_namespaces` is rejected at startup
 	 * (`run_migrations` refuses it before touching the database) unless the

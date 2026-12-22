@@ -38,7 +38,7 @@
  * matches; the in-tx steps may not be individually idempotent against an
  * arbitrary mid-chain target.
  *
- * **Forward-only**: No down-migrations. Schema changes are additive.
+ * **Forward-only**: No down-migrations.
  *
  * **Advisory locking**: each namespace's chain transaction lifts the pool's
  * session timeouts (a lock wait is bounded at a minute) and then takes
@@ -378,8 +378,10 @@ export const run_migrations = async (
 					`Namespace "${namespace}": database has ${applied.length} applied migrations ` +
 						`but the code only knows ${migrations.length}. ` +
 						`Unknown to this binary: ${unknown_names.map((n) => `"${n}"`).join(', ')}. ` +
-						`Hint: upgrade the code to a version that includes these migrations; ` +
-						`if you must downgrade, manually delete the unknown rows from schema_version.`,
+						`Hint: run a binary that includes these migrations, ` +
+						`or restore the database from a backup taken before them, ` +
+						`which loses everything written since. If the code's list was shortened ` +
+						`(entries removed or merged), revert that instead.`,
 					{ namespace, unknown_names }
 				);
 			}
@@ -396,7 +398,8 @@ export const run_migrations = async (
 							`Hint: the migrations array was reordered or renamed (revert the source ` +
 							`change), OR row ${i} or earlier was deleted from the tracker ` +
 							`(re-insert the missing row with a sequence value lower than the rows ` +
-							`that follow it, or delete from row ${i} onward to re-apply the tail).`,
+							`that follow it, or delete from row ${i} onward to re-apply the tail, ` +
+							`only if every body from there on is idempotent).`,
 						{ namespace, at_index: i }
 					);
 				}

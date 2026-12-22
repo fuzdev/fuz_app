@@ -20,11 +20,16 @@ import type { MigrationNamespace } from './migrate.ts';
 /**
  * A divergence between the recorded migration tracker and the code's list.
  *
- * Either variant is a state the migration runner refuses to boot against — a
- * re-bootstrap (drop + migrate) is needed. Structured (not a pre-formatted
- * string) so programmatic consumers can branch on `kind`; `format_db_status`
- * renders the operator-facing line. The discriminated-union twin of the Rust
- * `fuz_db` `Divergence` enum.
+ * Either variant is a state the migration runner refuses to boot against.
+ * `binary_older` needs a binary that includes the unknown migrations, or a
+ * restore from a backup taken before them; where the code's list was shortened
+ * (entries removed or merged), it needs that reverted. `name_mismatch` needs
+ * the source or the tracker repaired. A database with nothing to keep can be
+ * dropped and re-bootstrapped instead.
+ *
+ * Structured (not a pre-formatted string) so programmatic consumers can branch
+ * on `kind`; `format_db_status` renders the operator-facing line. The
+ * discriminated-union twin of the Rust `fuz_db` `Divergence` enum.
  */
 export type Divergence =
 	| {
@@ -38,7 +43,10 @@ export type Divergence =
 			expected: string;
 	  }
 	| {
-			/** The tracker records more migrations than the code declares. */
+			/**
+			 * The tracker records more migrations than the code declares: the
+			 * binary is older, or the code's list was shortened.
+			 */
 			kind: 'binary_older';
 			/** Count recorded in the tracker. */
 			applied: number;
@@ -63,8 +71,7 @@ export interface MigrationStatus {
 	/**
 	 * The first applied/code divergence, if any. Absent when the applied names
 	 * are a clean prefix of the code's list (the only state the runner boots
-	 * against). Present means a divergent bootstrap history — a re-bootstrap
-	 * (drop + migrate) is needed.
+	 * against). `Divergence` says what each kind needs.
 	 */
 	divergence?: Divergence;
 }

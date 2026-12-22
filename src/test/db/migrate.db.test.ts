@@ -125,6 +125,15 @@ describe('run_migrations', () => {
 		assert.strictEqual(err.kind, 'binary-older-than-db');
 		assert.strictEqual(err.namespace, 'older_ns');
 		assert.deepStrictEqual([...(err.unknown_names ?? [])], ['m2_unknown', 'm3_unknown']);
+		assert.strictEqual(
+			err.message,
+			'Namespace "older_ns": database has 4 applied migrations but the code only knows 2. ' +
+				'Unknown to this binary: "m2_unknown", "m3_unknown". ' +
+				'Hint: run a binary that includes these migrations, ' +
+				'or restore the database from a backup taken before them, ' +
+				"which loses everything written since. If the code's list was shortened " +
+				'(entries removed or merged), revert that instead.'
+		);
 	});
 
 	test('name-divergence-at-N: applied name differs from code', async () => {
@@ -140,6 +149,14 @@ describe('run_migrations', () => {
 		assert.strictEqual(err.kind, 'name-divergence-at-N');
 		assert.strictEqual(err.namespace, 'diverge_ns');
 		assert.strictEqual(err.at_index, 1);
+		assert.strictEqual(
+			err.message,
+			'Namespace "diverge_ns": applied[1].name = "wrong_name" but code[1].name = "m1". ' +
+				'Hint: the migrations array was reordered or renamed (revert the source change), ' +
+				'OR row 1 or earlier was deleted from the tracker (re-insert the missing row ' +
+				'with a sequence value lower than the rows that follow it, or delete from row 1 ' +
+				'onward to re-apply the tail, only if every body from there on is idempotent).'
+		);
 	});
 
 	test('name-divergence-at-N fires when applied.length === code.length (overlap-end divergence)', async () => {
