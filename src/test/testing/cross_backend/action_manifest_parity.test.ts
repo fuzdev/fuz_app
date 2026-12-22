@@ -297,15 +297,31 @@ describe('format_action_manifest_diffs', () => {
 
 describe('assert_action_manifests_equal', () => {
 	test('no-op when manifests match', () => {
-		assert.doesNotThrow(() => assert_action_manifests_equal(manifest(), manifest()));
+		assert.doesNotThrow(() => assert_action_manifests_equal(manifest(entry()), manifest(entry())));
+	});
+
+	test('throws on an empty manifest, naming its side, equal or not', () => {
+		const labels = { a: 'ts', b: 'rust' };
+		assert.throws(
+			() => assert_action_manifests_equal(manifest(), manifest(), labels),
+			/ts's manifest lists no method/
+		);
+		assert.throws(
+			() => assert_action_manifests_equal(manifest(entry()), manifest(), labels),
+			/rust's manifest lists no method/
+		);
 	});
 
 	test('throws with both labels and the diff count', () => {
 		try {
-			assert_action_manifests_equal(manifest(entry({ method: 'extra' })), manifest(), {
-				a: 'ts',
-				b: 'rust'
-			});
+			assert_action_manifests_equal(
+				manifest(entry(), entry({ method: 'extra' })),
+				manifest(entry()),
+				{
+					a: 'ts',
+					b: 'rust'
+				}
+			);
 			assert.fail('expected throw');
 		} catch (err) {
 			assert.ok(err instanceof Error);

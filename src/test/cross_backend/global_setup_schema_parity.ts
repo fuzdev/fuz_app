@@ -2,11 +2,8 @@
  * Vitest `globalSetup` for the `cross_backend_parity` project — spawns +
  * bootstraps BOTH backends in one run (the TS spine on Node as `a`, the Rust
  * `testing_spine_stub` as `b`, each over its own database on one PostgreSQL
- * server) and provides both serialized handles, so the gates that run under this
- * project — `schema_parity.cross.test.ts` (live DDL),
- * `action_manifest_parity.cross.test.ts` (live RPC method set + auth) and
- * `differential.cross.test.ts` (every conformance case's answer) — can
- * capture each backend and diff. One dual-spawn serves all three.
+ * server) and provides both serialized handles, so each gate of the project
+ * (`CROSS_BACKEND_PROJECTS` lists its files) can capture both backends and diff.
  *
  * **Both legs run on PostgreSQL, and only there.** The schema snapshot
  * compares index definitions as the engine renders them
@@ -45,15 +42,12 @@ import {
 import { ts_spine_node_backend_config } from '#lib/testing/cross_backend/ts_spine_backend_config.ts';
 import { with_backend_log_allowances } from '#lib/testing/cross_backend/backend_log.ts';
 import { rust_spine_stub_backend_config } from '#lib/testing/cross_backend/rust_spine_stub_backend_config.ts';
+import { with_legible_setup_failure } from '#lib/testing/cross_backend/legible_setup_failure.ts';
 import type { TestProject } from 'vitest/node';
 
 import { CROSS_PROJECT_RESOURCES } from './cross_backend_projects.ts';
 import './cross_test_types.ts';
-import {
-	rebuild_rust_spine_stub,
-	RUST_SPINE_STUB_CRATE,
-	with_legible_setup_failure
-} from './global_setup_helpers.ts';
+import { rebuild_rust_spine_stub, RUST_SPINE_STUB_CRATE } from './global_setup_helpers.ts';
 
 /** The project's two backends, each over a PostgreSQL database of its own. */
 const { ts: PARITY_TS, stub: PARITY_STUB } = CROSS_PROJECT_RESOURCES.cross_backend_parity;

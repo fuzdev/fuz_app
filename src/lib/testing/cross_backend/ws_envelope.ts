@@ -8,8 +8,16 @@ import '../assert_dev_env.ts';
  * loop (TS `register_action_ws`, Rust `fuz_realtime`'s `ws_endpoint`), so the
  * HTTP pins say nothing about it.
  *
+ * **The id is half the contract.** A refusal echoes the frame's id when it
+ * carries a usable one, falsy ids (`0`, `''`) included, or the client can't
+ * settle the request it sent. Every refused row states the id it expects,
+ * `null` where the frame yields none.
+ *
  * - **a parse error** — a frame that is not JSON answers `parse_error` with
  *   `id: null`, and the socket keeps serving
+ * - **a malformed envelope** — a missing or other `jsonrpc` version, no method
+ *   and no response shape, `result` beside `error`, a `null` or array `params`,
+ *   and a `null` or boolean id answer `invalid_request`
  * - **a non-object frame** — a JSON scalar answers `invalid_request` with
  *   `id: null` (the scalar is not read as its own id)
  * - **a batch array** — answers one `invalid_request` with `id: null`; batches
@@ -18,7 +26,9 @@ import '../assert_dev_env.ts';
  * - **a binary frame** — answers no frame, even holding a valid request's
  *   bytes: the protocol is text frames, and a binary one is heard and ignored
  * - **a stray response** — a `{id, result}` frame matching no server-initiated
- *   request answers no frame (it demuxes as a peer response and is dropped)
+ *   request answers no frame (it demuxes as a peer response and is dropped),
+ *   whatever non-string `method` it carries; with a string `method` it is a
+ *   request, and dispatches
  * - **`cancel`** — the notification answers no frame: for an unknown id, for
  *   malformed params, and for a request in flight, which keeps running and
  *   answers under its id once it completes (neither spine's `peer/ping`
@@ -105,28 +115,101 @@ interface RefusedFrameCase {
 	readonly name: string;
 	readonly frame: OutboundFrame;
 	readonly code: number;
+	/** The id the refusal echoes, `null` when the frame yields no usable one. */
+	readonly id: string | number | null;
 }
+
+/** A row refused as `invalid_request`. */
+const invalid_request_case = (
+	name: string,
+	json: unknown,
+	id: RefusedFrameCase['id']
+): RefusedFrameCase => ({ name, frame: { json }, code: INVALID_REQUEST, id });
 
 const REFUSED_FRAME_CASES: ReadonlyArray<RefusedFrameCase> = [
 	{
 		name: 'a frame that is not JSON',
 		frame: { text: '{"jsonrpc": "2.0", "id": 1,' },
-		code: PARSE_ERROR
+		code: PARSE_ERROR,
+		id: null
 	},
 	...SERDE_REFUSED_PARAMS_JSON.map(([label, params_json]): RefusedFrameCase => ({
 		name: `a frame holding ${label}`,
 		frame: {
 			text: `{"jsonrpc":"2.0","id":1,"method":"${HEARTBEAT_METHOD}","params":${params_json}}`
 		},
-		code: PARSE_ERROR
+		code: PARSE_ERROR,
+		id: null
 	})),
-	{ name: 'a scalar frame', frame: { json: 5 }, code: INVALID_REQUEST },
-	{ name: 'a bare string frame', frame: { json: HEARTBEAT_METHOD }, code: INVALID_REQUEST },
-	{
-		name: 'a batch array',
-		frame: { json: [create_jsonrpc_request(HEARTBEAT_METHOD, undefined, 1)] },
-		code: INVALID_REQUEST
-	}
+	invalid_request_case('a scalar frame', 5, null),
+	invalid_request_case('a bare string frame', HEARTBEAT_METHOD, null),
+	invalid_request_case(
+		'a batch array',
+		[create_jsonrpc_request(HEARTBEAT_METHOD, undefined, 1)],
+		null
+	),
+	invalid_request_case('a versionless frame', { method: HEARTBEAT_METHOD, params: {} }, null),
+	invalid_request_case(
+		'a jsonrpc 1.0 frame with no id',
+		{ jsonrpc: '1.0', method: HEARTBEAT_METHOD, params: {} },
+		null
+	),
+	invalid_request_case(
+		'a jsonrpc 1.0 frame with a usable id',
+		{ jsonrpc: '1.0', id: 4, method: HEARTBEAT_METHOD, params: {} },
+		4
+	),
+	invalid_request_case('a frame with no method', { jsonrpc: JSONRPC_VERSION, id: 1 }, 1),
+	invalid_request_case(
+		'a frame carrying both result and error',
+		{ jsonrpc: JSONRPC_VERSION, id: 1, result: 1, error: { code: -1, message: 'x' } },
+		1
+	),
+	invalid_request_case(
+		'a response-shaped frame with a boolean id',
+		{ jsonrpc: JSONRPC_VERSION, id: true, result: 1 },
+		null
+	),
+	// a non-string method counts as absent, and this frame has no id or response
+	// shape either, so it is refused rather than dropped as a notification
+	invalid_request_case(
+		'a non-string method with no id',
+		{ jsonrpc: JSONRPC_VERSION, method: 123 },
+		null
+	),
+	// a present non-object `params` is refused before dispatch, so never `invalid_params`
+	invalid_request_case(
+		'an explicit null params',
+		{ jsonrpc: JSONRPC_VERSION, id: 7, method: HEARTBEAT_METHOD, params: null },
+		7
+	),
+	invalid_request_case(
+		'an array params',
+		{ jsonrpc: JSONRPC_VERSION, id: 8, method: HEARTBEAT_METHOD, params: [1, 2] },
+		8
+	),
+	invalid_request_case(
+		'a null id',
+		{ jsonrpc: JSONRPC_VERSION, id: null, method: HEARTBEAT_METHOD, params: {} },
+		null
+	),
+	invalid_request_case(
+		'a boolean id',
+		{ jsonrpc: JSONRPC_VERSION, id: true, method: HEARTBEAT_METHOD, params: {} },
+		null
+	),
+	// falsy and usable: a truthiness test for "no id" would answer `null` here.
+	// The null `params` is what refuses them.
+	invalid_request_case(
+		'a zero id',
+		{ jsonrpc: JSONRPC_VERSION, id: 0, method: HEARTBEAT_METHOD, params: null },
+		0
+	),
+	invalid_request_case(
+		'an empty-string id',
+		{ jsonrpc: JSONRPC_VERSION, id: '', method: HEARTBEAT_METHOD, params: null },
+		''
+	)
 ];
 
 const SILENT_FRAME_CASES: ReadonlyArray<{ name: string; frames: ReadonlyArray<OutboundFrame> }> = [
@@ -148,6 +231,23 @@ const SILENT_FRAME_CASES: ReadonlyArray<{ name: string; frames: ReadonlyArray<Ou
 	{
 		name: 'a stray response matching no server request',
 		frames: [{ json: { jsonrpc: JSONRPC_VERSION, id: 'stray', result: {} } }]
+	},
+	{
+		name: 'a stray response with a non-string method',
+		frames: [{ json: { jsonrpc: JSONRPC_VERSION, id: 1, method: 123, result: {} } }]
+	},
+	{
+		name: 'a stray error response with a null method',
+		frames: [
+			{
+				json: {
+					jsonrpc: JSONRPC_VERSION,
+					id: 1,
+					method: null,
+					error: { code: -1, message: 'x' }
+				}
+			}
+		]
 	},
 	{
 		name: 'a cancel for an unknown id',
@@ -175,8 +275,9 @@ export const describe_ws_envelope_cross_tests = (options: WsEnvelopeCrossTestOpt
 		open_session_ws(options, fixture, { admitted: true, default_timeout_ms: FRAME_TIMEOUT_MS });
 
 	describe('ws frame envelope (cross-process)', () => {
-		for (const { name, frame, code } of REFUSED_FRAME_CASES) {
-			test_if(requires(capabilities, ['ws']), `${name} answers ${code} with id null`, async () => {
+		for (const { name, frame, code, id } of REFUSED_FRAME_CASES) {
+			const title = `${name} answers ${code} with id ${JSON.stringify(id)}`;
+			test_if(requires(capabilities, ['ws']), title, async () => {
 				const fixture = await setup_test();
 				const ws = await open_ws(fixture);
 				try {
@@ -189,7 +290,7 @@ export const describe_ws_envelope_cross_tests = (options: WsEnvelopeCrossTestOpt
 					};
 					assert.deepStrictEqual(
 						{ jsonrpc: answer.jsonrpc, id: answer.id, code: answer.error?.code },
-						{ jsonrpc: JSONRPC_VERSION, id: null, code },
+						{ jsonrpc: JSONRPC_VERSION, id, code },
 						`refusal envelope: ${JSON.stringify(answer)}`
 					);
 					assert.strictEqual(ws.close_code, null, 'the refusal never closes the socket');
@@ -211,6 +312,26 @@ export const describe_ws_envelope_cross_tests = (options: WsEnvelopeCrossTestOpt
 				}
 			});
 		}
+
+		test_if(
+			requires(capabilities, ['ws']),
+			'a frame carrying a method and a result dispatches as a request',
+			async () => {
+				const fixture = await setup_test();
+				const ws = await open_ws(fixture);
+				try {
+					const id = 'method-and-result';
+					await ws.send({
+						...create_jsonrpc_request(HEARTBEAT_METHOD, undefined, id),
+						result: {}
+					});
+					const answer = await ws.wait_for(is_response_for(id), FRAME_TIMEOUT_MS);
+					assert.deepStrictEqual(answer, { jsonrpc: JSONRPC_VERSION, id, result: {} });
+				} finally {
+					await ws.close();
+				}
+			}
+		);
 
 		test_if(
 			requires(capabilities, ['ws', 'peer_request']),

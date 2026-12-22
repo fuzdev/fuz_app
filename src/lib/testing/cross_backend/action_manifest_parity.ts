@@ -220,18 +220,27 @@ export const format_action_manifest_diffs = (
 };
 
 /**
- * Throw if the two manifests disagree. The error message names the impls
- * (via `labels`) and lists every diff, so the failure is self-diagnosing.
+ * Throw if the two manifests disagree, or if either is empty, since two empty
+ * ones agree about nothing. The error message names the impls (via `labels`)
+ * and lists every diff.
  */
 export const assert_action_manifests_equal = (
 	a: ActionManifest,
 	b: ActionManifest,
 	labels: ActionManifestDiffLabels = {}
 ): void => {
-	const diffs = diff_action_manifests(a, b);
-	if (diffs.length === 0) return;
 	const label_a = labels.a ?? 'a';
 	const label_b = labels.b ?? 'b';
+	for (const [label, manifest] of [
+		[label_a, a],
+		[label_b, b]
+	] as const) {
+		if (manifest.methods.length === 0) {
+			throw new Error(`Action-manifest parity failed: ${label}'s manifest lists no method`);
+		}
+	}
+	const diffs = diff_action_manifests(a, b);
+	if (diffs.length === 0) return;
 	throw new Error(
 		`Action-manifest parity failed: ${diffs.length} diff(s) between ${label_a} and ${
 			label_b

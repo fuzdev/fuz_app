@@ -24,6 +24,7 @@ import '../assert_dev_env.ts';
  * export default create_dual_spawn_global_setup({
  *   configs: {a: () => node_backend_config(), b: (database_url) => rust_backend_config(database_url)},
  *   databases: {b: {name: 'parity_rust', pglet_server: MY_CARGO_BINARY}},
+ *   cargo_binaries: {b: MY_CARGO_BINARY},
  * });
  * ```
  *
@@ -41,6 +42,8 @@ import type { TestProject } from 'vitest/node';
 import { FUZ_TEST_POSTGRES_URL_ENV } from '../db.ts';
 import type { BackendConfig } from './backend_config.ts';
 import { bootstrap_backend } from './bootstrap_backend.ts';
+import { prepare_cargo_binary, type CargoBinaryOptions } from './cargo_binary.ts';
+import { with_legible_setup_failure } from './legible_setup_failure.ts';
 import { serialize_bootstrapped_handle, type BootstrappedBackendHandle } from './setup.ts';
 import {
 	assert_config_on_database,
@@ -84,6 +87,13 @@ export interface DualSpawnGlobalSetupOptions {
 	 */
 	readonly databases?: { readonly a?: DualSpawnDatabase; readonly b?: DualSpawnDatabase };
 	/**
+	 * The sides whose backend Cargo builds: each is built (`prepare_cargo_binary`)
+	 * once every database is open, so a missing PostgreSQL fails ahead of the
+	 * build, and before either spawn. It gives the side no database; `databases`
+	 * does, a `pglet_server` from the same workspace or PostgreSQL alone.
+	 */
+	readonly cargo_binaries?: { readonly a?: CargoBinaryOptions; readonly b?: CargoBinaryOptions };
+	/**
 	 * `project.provide` keys for the two serialized handles (read by
 	 * `inject` in the test). Default `parity_handle_a` / `parity_handle_b`
 	 * (the primary parity use, declared on vitest's `ProvidedContext` by
@@ -109,11 +119,15 @@ export interface DualSpawnGlobalSetupOptions {
 
 /**
  * Build a vitest `globalSetup` default export that provisions the sides'
- * databases, then spawns both backends.
+ * databases, builds the sides' Cargo binaries, then spawns both backends. Its
+ * failures are readable (`with_legible_setup_failure`).
+ *
+ * @throws Error when both sides name one database
  */
 export const create_dual_spawn_global_setup = ({
 	configs,
 	databases = {},
+	cargo_binaries = {},
 	provide_keys = { a: 'parity_handle_a', b: 'parity_handle_b' },
 	before_bootstrap,
 	after_bootstrap
@@ -124,7 +138,7 @@ export const create_dual_spawn_global_setup = ({
 				'each side opens one of its own, so the second would drop the first'
 		);
 	}
-	return async (project) => {
+	return with_legible_setup_failure('dual spawn', async (project: TestProject) => {
 		// every database, then the spawns, so a missing PostgreSQL fails before
 		// any backend starts; what was opened closes after everything spawned
 		const opened: Array<TestDatabase> = [];
@@ -150,6 +164,9 @@ export const create_dual_spawn_global_setup = ({
 				});
 				opened.push(database);
 				side_databases[side] = database;
+			}
+			for (const binary of [cargo_binaries.a, cargo_binaries.b]) {
+				if (binary) prepare_cargo_binary(binary);
 			}
 			a = await bootstrap_backend(build_config('a'), { before_bootstrap });
 			await after_bootstrap?.(a, 'a');
@@ -182,7 +199,7 @@ export const create_dual_spawn_global_setup = ({
 				);
 			}
 		};
-	};
+	});
 };
 
 /** Close each database in turn, returning the failures rather than stopping at the first. */

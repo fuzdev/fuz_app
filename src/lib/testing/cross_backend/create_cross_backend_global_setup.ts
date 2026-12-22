@@ -42,6 +42,7 @@ import type { BackendConfig } from './backend_config.ts';
 import { prepare_cargo_binary, type CargoBinaryOptions } from './cargo_binary.ts';
 import { bootstrap_backend } from './bootstrap_backend.ts';
 import { FUZ_TEST_POSTGRES_URL_ENV } from '../db.ts';
+import { with_legible_setup_failure } from './legible_setup_failure.ts';
 import { serialize_bootstrapped_handle } from './setup.ts';
 import {
 	assert_config_on_database,
@@ -74,12 +75,6 @@ export interface CrossBackendGlobalSetupOptions {
 	 * `cross_backend_(ts_)?`.
 	 */
 	readonly derive_name?: (project_name: string) => string;
-	/**
-	 * Key passed to `project.provide` (and read by `inject` in test files).
-	 * Default `'backend_handle'`, which `provided_context.ts` declares on vitest's
-	 * `ProvidedContext`; augment it yourself for another key.
-	 */
-	readonly provide_key?: string;
 	/**
 	 * The backends that run over a database the setup provisions, by backend
 	 * name — a Rust backend, which `tokio-postgres` connects to over the wire.
@@ -134,7 +129,8 @@ const default_cross_backend_global_setup_deps: CrossBackendGlobalSetupDeps = {
 
 /**
  * Build a vitest `globalSetup` default export. Returns the
- * `(project) => teardown` function vitest 4 expects.
+ * `(project) => teardown` function vitest 4 expects, its failures readable
+ * (`with_legible_setup_failure`).
  *
  * @param options - the configs, the databases, what runs before the spawn, and the Cargo-built backends
  * @param deps - the database opener, the spawn, the Cargo build and the PostgreSQL server, the shipped ones by default
@@ -146,7 +142,6 @@ export const create_cross_backend_global_setup = (
 	{
 		configs,
 		derive_name = (project_name) => project_name.replace(DEFAULT_PROJECT_NAME_PREFIX, ''),
-		provide_key = 'backend_handle',
 		databases: declared_databases = {},
 		before_spawn: declared_before_spawn = {},
 		cargo_binaries = {}
@@ -184,7 +179,7 @@ export const create_cross_backend_global_setup = (
 		databases[name] = { workspace_dir: binary.workspace_dir, profile: binary.profile };
 		before_spawn[name] = () => deps.prepare_cargo_binary(binary);
 	}
-	return async (project) => {
+	return with_legible_setup_failure('cross backend', async (project: TestProject) => {
 		const name = derive_name(project.name);
 		const factory = Object.hasOwn(configs, name) ? configs[name] : undefined;
 		if (!factory) {
@@ -212,12 +207,7 @@ export const create_cross_backend_global_setup = (
 			await database?.close().catch((close_error: unknown) => console.error(close_error));
 			throw error;
 		}
-		// vitest's `provide` is keyed on the consumer-augmented `ProvidedContext`;
-		// the generic key is a plain string, so cast past the keyof constraint.
-		(project.provide as (key: string, value: unknown) => void)(
-			provide_key,
-			serialize_bootstrapped_handle(bootstrapped)
-		);
+		project.provide('backend_handle', serialize_bootstrapped_handle(bootstrapped));
 		return async () => {
 			try {
 				await bootstrapped.teardown();
@@ -225,5 +215,5 @@ export const create_cross_backend_global_setup = (
 				await database?.close();
 			}
 		};
-	};
+	});
 };

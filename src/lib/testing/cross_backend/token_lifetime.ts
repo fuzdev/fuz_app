@@ -69,6 +69,7 @@ import '../assert_dev_env.ts';
  */
 
 import { describe, test, assert } from 'vitest';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import {
 	account_token_create_action_spec,
@@ -100,6 +101,20 @@ export interface TokenLifetimeCrossTestOptions {
 
 /** How long the last-used case waits for the positive control's touch to land. */
 const LAST_USED_WAIT_MS = 5000;
+
+/**
+ * Read until `ready` accepts the answer or `LAST_USED_WAIT_MS` passes, and
+ * return the last answer either way, for the caller to assert.
+ */
+const read_until = async <T>(read: () => Promise<T>, ready: (value: T) => boolean): Promise<T> => {
+	const deadline = Date.now() + LAST_USED_WAIT_MS;
+	let value = await read();
+	while (!ready(value) && Date.now() < deadline) {
+		await wait(50);
+		value = await read();
+	}
+	return value;
+};
 
 /**
  * A well-formed daemon token that is never the server's: right length and
@@ -302,12 +317,10 @@ export const describe_token_lifetime_cross_tests = (
 			assert.ok(on_bearer.ok, 'the bearer alone authenticates the request');
 
 			// the touch is fire-and-forget on both spines, so wait for the control's
-			const deadline = Date.now() + LAST_USED_WAIT_MS;
-			let after = await read_last_used();
-			while (after.get(alone.id) === null && Date.now() < deadline) {
-				await new Promise((resolve) => setTimeout(resolve, 50));
-				after = await read_last_used();
-			}
+			const after = await read_until(
+				read_last_used,
+				(last_used) => last_used.get(alone.id) !== null
+			);
 			assert.notStrictEqual(
 				after.get(alone.id),
 				null,
@@ -396,12 +409,10 @@ export const describe_token_lifetime_cross_tests = (
 			);
 
 			// the touch is fire-and-forget on both spines, so wait for the control's
-			const deadline = Date.now() + LAST_USED_WAIT_MS;
-			let after = await read_last_used();
-			while (after.get(alone.id) === null && Date.now() < deadline) {
-				await new Promise((resolve) => setTimeout(resolve, 50));
-				after = await read_last_used();
-			}
+			const after = await read_until(
+				read_last_used,
+				(last_used) => last_used.get(alone.id) !== null
+			);
 			assert.notStrictEqual(
 				after.get(alone.id),
 				null,
@@ -457,12 +468,7 @@ export const describe_token_lifetime_cross_tests = (
 			);
 
 			// the touch is fire-and-forget on both spines
-			const deadline = Date.now() + LAST_USED_WAIT_MS;
-			let last_used = await read_last_used();
-			while (last_used === null && Date.now() < deadline) {
-				await new Promise((resolve) => setTimeout(resolve, 50));
-				last_used = await read_last_used();
-			}
+			const last_used = await read_until(read_last_used, (value) => value !== null);
 			assert.ok(last_used, 'the bearer leg validated the token, so it records its last use');
 		});
 

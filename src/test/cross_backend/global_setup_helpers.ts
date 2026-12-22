@@ -23,6 +23,7 @@ import {
 	NO_REBUILD_ENV,
 	prepare_cargo_binary
 } from '#lib/testing/cross_backend/cargo_binary.ts';
+import { with_legible_setup_failure } from '#lib/testing/cross_backend/legible_setup_failure.ts';
 import { serialize_bootstrapped_handle } from '#lib/testing/cross_backend/setup.ts';
 import { RUST_SPINE_STUB_BIN_ENV } from '#lib/testing/cross_backend/rust_spine_stub_backend_config.ts';
 import {
@@ -203,8 +204,8 @@ export const rebuild_rust_spine_stub = (options: RustSpineRebuildOptions): void 
  * `NO_REBUILD_ENV` to `1` to skip it for fast iteration on a known-current
  * binary.
  *
- * Lives in the runner wiring (test-only, Rust-aware), not the shipped
- * `src/lib` harness, which stays Rust-agnostic.
+ * Lives in the runner wiring, not the shipped `src/lib` harness: it knows this
+ * repo's stub, its workspace and its profile.
  */
 export const make_rust_spine_global_setup =
 	(config_factory: (database_url: string) => BackendConfig, options: RustSpineGlobalSetupOptions) =>
@@ -274,40 +275,3 @@ const spine_global_setup = async (
 		await bootstrapped.teardown();
 	};
 };
-
-/** An error's message and its `cause` chain, one per line. */
-const format_error_chain = (err: unknown): string => {
-	const lines: Array<string> = [];
-	let current: unknown = err;
-	while (current !== undefined && lines.length < 8) {
-		lines.push(current instanceof Error ? current.message : JSON.stringify(current));
-		current = current instanceof Error ? current.cause : undefined;
-	}
-	return lines.join('\n  caused by: ');
-};
-
-/**
- * Wrap a global setup so a failure says what failed. Vitest prints a global
- * setup's thrown error by mapping its stack through vite's module runner,
- * which throws on the setup module's frames (`code.charCodeAt is not a
- * function`, then "No test files found") and hides the error itself. The
- * wrapper writes the error and its cause chain to stderr, then rethrows it as
- * a plain `Error` carrying that text and no frames to map.
- *
- * @param label - names the setup in the message
- * @param setup - the global setup to wrap
- * @returns the setup, its failures legible
- */
-export const with_legible_setup_failure =
-	<A extends Array<unknown>, R>(label: string, setup: (...args: A) => Promise<R>) =>
-	async (...args: A): Promise<R> => {
-		try {
-			return await setup(...args);
-		} catch (err) {
-			const message = `${label} global setup failed: ${format_error_chain(err)}`;
-			process.stderr.write(`${message}\n`);
-			const legible = new Error(message);
-			legible.stack = message;
-			throw legible;
-		}
-	};

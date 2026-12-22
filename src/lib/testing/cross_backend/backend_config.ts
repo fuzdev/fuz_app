@@ -10,12 +10,9 @@ import '../assert_dev_env.ts';
  * `rust_spine_stub_backend_config`) that produce this shape; `spawn_backend`
  * consumes it.
  *
- * fuz_app ships `rust_spine_stub_backend_config` as a convenience preset
- * (operational dep on `testing_spine_stub` — path-based discovery, no
- * `package.json` coupling to the stub's source package). Otherwise backend-specific
- * knowledge (binary paths, port choices, env vars) is a consumer
- * concern; fuz_app's testing library knows nothing about Cargo or a
- * consumer's binary beyond that preset.
+ * fuz_app ships `rust_spine_stub_backend_config` for its own
+ * `testing_spine_stub`. A consumer's own backend (its ports, env vars, and which
+ * Cargo package and binary `cargo_binary.ts` builds) is the consumer's to name.
  *
  * @module
  */
@@ -101,8 +98,9 @@ export interface BackendConfig {
 	readonly startup_timeout_ms: number;
 	/**
 	 * Env vars merged into the child process. Must include the binary's
-	 * `*_BOOTSTRAP_TOKEN_PATH` + `*_DAEMON_TOKEN_PATH` env var names so
-	 * the binary reads/writes the right files. Also must include the
+	 * `*_BOOTSTRAP_TOKEN_PATH`, and the var naming where it writes its daemon
+	 * token (the default builders' `daemon_token_dir_env`), so the binary
+	 * reads and writes the files the harness does. Also must include the
 	 * binary's `*_ALLOWED_ORIGINS` (typically
 	 * `'http://localhost:*'` for cross-process tests).
 	 */

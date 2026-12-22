@@ -490,8 +490,7 @@ per-method auth shape.
   manifest over the daemon-token `_testing_action_manifest` channel (twin of
   `capture_schema_snapshot`).
 
-It runs under the same dual-spawn `cross_backend_parity` project (one TS-spine +
-Rust-stub spawn serves both gates). It complements the in-repo
+It runs under the same dual-spawn `cross_backend_parity` project. It complements the in-repo
 `spine_method_coverage` reconciliation gate (which proves _mounted ⟹ covered_);
 this proves _TS-mount-set ≡ Rust-mount-set_. The gate asserts **exact** parity —
 every mounted method and its full auth shape (side-effects, the four auth axes,
@@ -963,7 +962,7 @@ cover real sockets.
 
 Three layers:
 
-1. **Primitives** — `create_fake_ws(options?)` (a real `WSContext` recording `sends` / `closes` over a fake Node-`ws`-shaped `socket` with `bufferedAmount`, `stalled` and `terminate`, for backpressure and frameless-cut tests), `create_fake_hono_context(opts)` (sets the `ResolvedAuth` the auth middleware would — the dispatcher reads it, so a hand-built upgrade context must too), `create_stub_upgrade()` (a stand-in for the runtime's `upgradeWebSocket` that records each upgrade's real `Context`, so an upgrade can run through an assembled app's whole middleware chain — `src/test/server/create_app_server_ws_endpoints.dispatch.db.test.ts`), `MinimalActionEnvironment`, `dispatch_ws_message`.
+1. **Primitives** — `create_fake_ws(options?)` (a real `WSContext` recording `sends` / `closes` over a fake Node-`ws`-shaped `socket` with `bufferedAmount`, `stalled` and `terminate`, for backpressure and frameless-cut tests), `create_fake_hono_context(opts)` (sets the `ResolvedAuth` the auth middleware would — the dispatcher reads it, so a hand-built upgrade context must too), `create_stub_upgrade()` (a stand-in for the runtime's `upgradeWebSocket` that records each upgrade's real `Context`, so an upgrade can run through an assembled app's whole middleware chain — `src/test/server/create_app_server_ws_endpoints.dispatch.db.test.ts`), `dispatch_ws_message`.
 2. **Harness** — `create_ws_test_harness({actions, registry?, receive_timeout?, log?, on_socket_open?, on_socket_close?, on_request?})` → `WsTestHarness`; `await harness.connect(identity?)` resolves once the connection is admitted and `on_socket_open` has run. Identities are preset (`TEST_CONTEXT_PRESET_KEY`), which also skips the admission credential re-read, so tests of the re-read drive `register_action_ws` over a real database (`src/test/actions/register_action_ws.admission.db.test.ts`). Handlers run under the stub db's transaction wrap; domain deps and the audit emitter reach them through the action factory's closure.
 3. **Round-trip helpers** — predicates + wire-frame types live in `transports/ws_client.ts` (shared with the cross-process `ws_transport.ts` impl): `is_notification(method)`, `is_notification_with<P>(method, match)` (type-guard combinator — narrows `wait_for` return type), `is_response_for(id)`, `JsonrpcNotificationFrame<P>` / `JsonrpcSuccessResponseFrame<R>` / `JsonrpcErrorResponseFrame<D>` (typed wire-frame shapes distinct from the runtime schemas in `http/jsonrpc.ts` — generic over `params` / `result` / `data` so tests narrow without casts).
 
@@ -1374,12 +1373,10 @@ module doc once instead of repeating in each consumer's `*.cross.test.ts`.
 
 `base_url` (required — the middleware-gate probes write to the socket),
 `max_body_bytes` and `rpc_max_body_bytes` forward to the gate suite;
-`rpc_success_fixtures`, `rpc_skip_methods` and `rpc_input_overrides`
-forward to the RPC round-trip's `success_fixtures`, `skip_methods` and
-`input_overrides` (`describe_spine_cross_suites` also forwards
-`rpc_input_overrides` to `rpc_adversarial`) — `rpc_skip_methods` is the
-consumer escape hatch for a method the generic round-trip can't drive in its
-test wiring. `param_values` (`RouteParamValues`) forwards to both the
+`rpc_success_fixtures` and `rpc_input_overrides` forward to the RPC
+round-trip's `success_fixtures` and `input_overrides`
+(`describe_spine_cross_suites` also forwards `rpc_input_overrides` to
+`rpc_adversarial`). `param_values` (`RouteParamValues`) forwards to both the
 round-trip and data exposure, the two that resolve route paths.
 
 Hard-codes the cross-process-safe set with no `skip` knob; if a future
@@ -1393,7 +1390,7 @@ One call that runs every shipped single-backend cross suite against one
 spawned backend: `describe_spine_cross_suites(handle, {surface_source,
 session_cookie_name, rpc_endpoints, live_rpc_endpoints?, roles?, setup?, exclude?,
 exclude_cases?, expected_skips, expected_capability_skips, rate_limit_exemptions, id_access_exemptions, id_access_overrides, id_seeders, id_seeding_skips, overrides?, suite_roles?, ws_required_roles?, rpc_success_fixtures?,
-rpc_skip_methods?, rpc_input_overrides?, rpc_max_body_bytes?, ws_max_message_bytes?})`.
+rpc_input_overrides?, rpc_max_body_bytes?, ws_max_message_bytes?})`.
 `live_rpc_endpoints` is the backend's whole live mount; given, `rpc_adversarial`
 also walks the methods it keeps off the declared surface. `rpc_input_overrides`
 reaches the `standard` suite's RPC round-trip and `rpc_adversarial`'s
@@ -1811,7 +1808,7 @@ without.
 | `token_scope_surface` | the `surface:<name>` half of token scoping: a narrowed bearer refused the audit stream and the bare-hash fact read, anonymous on the status read; scope outranks role | `sse`, `fact_serving_admin_hash`, `account_status` (per case) |
 | `transport_composition` | the front-door table over REST, RPC `POST` and `GET`, the WS upgrade, and the audit stream: foreign `Origin` → 403, over-cap length → 413, no credential → 401, a narrowed bearer → each surface's denial | `ws`, `sse`, `ws_refusal_body` (per row) |
 | `ws_connection_cap` | one socket past the per-account cap closes the oldest with `WS_CLOSE_CONNECTION_LIMIT` and nothing else; a closed connection frees its slot | `ws` |
-| `ws_envelope` | a parse error, a non-object frame, and a batch answered with `id: null`; a notification, a stray response, `cancel`, and a binary frame answered with silence | `ws` (in-flight `cancel` also `peer_request`) |
+| `ws_envelope` | a parse error, a non-object frame, a batch, and each malformed envelope refused with the id the frame yields; a notification, a stray response, `cancel`, and a binary frame answered with silence | `ws` (in-flight `cancel` also `peer_request`) |
 | `ws_inbound_dispatch` | a reused live id → `duplicate_request_id`; one past the per-socket in-flight ceiling → `queue_overflow`, socket left open | `peer_request` |
 | `ws_outbound_overflow` | a burst within the outbound budget arrives whole and in order; one past it closes with `WS_CLOSE_OUTBOUND_OVERFLOW` while the account's other connection keeps dispatching | `ws`; `_testing_flood_notifications` |
 | `ws_role_gated` | a revoked global grant of a gating role closes the gated socket with `WS_CLOSE_PERMISSION_REVOKED`, leaves the ungated one open, and refuses a re-upgrade; a scoped revoke closes nothing | `ws` + `ws_role_gated` |
@@ -1996,7 +1993,7 @@ Conventions that hold across them:
   `stop` that removes the file (safe to call twice). The consumer half is
   `auth/daemon_token_middleware.ts`.
 - `testing/cross_backend/create_cross_backend_global_setup.ts` —
-  `create_cross_backend_global_setup({configs, derive_name?, provide_key?,
+  `create_cross_backend_global_setup({configs, derive_name?,
   databases?, before_spawn?, cargo_binaries?})`, the single-backend `globalSetup` maker:
   the backend name derived from the vitest project name selects a config,
   which is spawned, bootstrapped and provided. `before_spawn` (by backend
@@ -2036,7 +2033,7 @@ Conventions that hold across them:
   workspace (its lockfile holds the pglet the Rust spine runs; the same profile
   reuses the built library) through `prepare_cargo_binary`, unless
   `PGLET_SERVER_BIN` (`PGLET_SERVER_BIN_ENV`) names a prebuilt one.
-- `testing/cross_backend/bootstrap_backend.ts` / `create_dual_spawn_global_setup.ts` — spawn and bootstrap one backend, or two (`provide_keys`); the dual spawn's `databases` (`{a?, b?}`, each a `DualSpawnDatabase`, `{name, pglet_server}`) opens each side's database before either spawn, its config factory getting the URL (`'memory://'` for a side with none), and closes them after both teardowns; `before_bootstrap(config)` runs once the backend is healthy and before its keeper bootstrap, for a probe of the pre-bootstrap window, and a throw from it tears the backend down and fails the setup. The dual spawn's `after_bootstrap(handle, side)` runs once a backend's bootstrap has succeeded, before any test, for a read of what the bootstrap wrote; a throw tears down every backend spawned so far.
+- `testing/cross_backend/bootstrap_backend.ts` / `create_dual_spawn_global_setup.ts` — spawn and bootstrap one backend, or two (`provide_keys`); the dual spawn's `databases` (`{a?, b?}`, each a `DualSpawnDatabase`, `{name, pglet_server}`) opens each side's database before either spawn, its config factory getting the URL (`'memory://'` for a side with none), and closes them after both teardowns; `cargo_binaries` (`{a?, b?}`) builds a side's binary once the databases are open; `before_bootstrap(config)` runs once the backend is healthy and before its keeper bootstrap, for a probe of the pre-bootstrap window, and a throw from it tears the backend down and fails the setup. The dual spawn's `after_bootstrap(handle, side)` runs once a backend's bootstrap has succeeded, before any test, for a read of what the bootstrap wrote; a throw tears down every backend spawned so far.
 - `testing/cross_backend/cargo_binary.ts` — `prepare_cargo_binary({workspace_dir,
   package, bin?, profile?})` builds a Cargo binary (`cargo build -p --bin
   --profile`, output inherited, a failed build throws) unless

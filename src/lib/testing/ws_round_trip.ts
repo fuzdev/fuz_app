@@ -13,8 +13,7 @@ import './assert_dev_env.ts';
  * Two layers are exported:
  *
  *   - **Primitives** (`create_fake_ws`, `create_fake_hono_context`,
- *     `create_stub_upgrade`, `MinimalActionEnvironment`,
- *     `dispatch_ws_message`) — used by fuz_app's own dispatcher tests
+ *     `create_stub_upgrade`, `dispatch_ws_message`) — used by fuz_app's own dispatcher tests
  *     and by consumers wiring tight one-off tests.
  *   - **Harness** (`create_ws_test_harness`) — the high-level driver.
  *     Give it specs + handlers, get back
@@ -49,9 +48,7 @@ import {
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 import { create_uuid, type Uuid } from '../primitive_schemas.ts';
 
-import type { ActionSpecUnion } from '../actions/action_spec.ts';
 import type { Action } from '../actions/action_types.ts';
-import type { ActionEventEnvironment } from '../actions/action_event_types.ts';
 import { register_action_ws, type RegisterActionWsOptions } from '../actions/register_action_ws.ts';
 import { create_stub_db } from './stubs.ts';
 import { ConnectionRegistry } from '../actions/connection_registry.ts';
@@ -266,25 +263,6 @@ export const create_stub_upgrade = (): StubUpgrade => {
 		upgrades
 	};
 };
-
-/**
- * Minimal `ActionEventEnvironment` for tests that instantiate an
- * `ActionDispatcher` without pulling in the full runtime. Pre-loads a
- * spec map from the supplied list.
- */
-export class MinimalActionEnvironment implements ActionEventEnvironment {
-	executor: 'frontend' | 'backend' = 'backend';
-	#specs: Map<string, ActionSpecUnion> = new Map();
-	constructor(specs: ReadonlyArray<ActionSpecUnion>) {
-		for (const spec of specs) this.#specs.set(spec.method, spec);
-	}
-	lookup_action_handler(): undefined {
-		return undefined;
-	}
-	lookup_action_spec(method: string): ActionSpecUnion | undefined {
-		return this.#specs.get(method);
-	}
-}
 
 /**
  * Hono types `WSEvents.onMessage` as `() => void | Promise<void>`.

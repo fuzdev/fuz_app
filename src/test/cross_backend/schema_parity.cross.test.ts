@@ -15,8 +15,7 @@
  * `_testing_migration_tracker` RPC: the two spines must record byte-identical
  * `schema_version` rows (namespace + name + sequence + checksum). The schema snapshot
  * excludes that tracker by design (provenance-agnostic), so this is the gate
- * that catches a migration-name or partitioning divergence — the gap that let
- * the visiones cutover break.
+ * that catches a migration-name or partitioning divergence.
  *
  * Both backends migrate the same namespaces (auth + `fuz_cell` +
  * `fuz_facts`), so there are no excluded tables. The
@@ -24,13 +23,12 @@
  * ordering drift is a gated fact here, not invisible.
  *
  * Runs under the dual-spawn `cross_backend_parity` project, which it shares
- * with the action-manifest parity gate (`action_manifest_parity.cross.test.ts`)
- * — one TS-spine + Rust-stub spawn serves both. Opt-in (behind
+ * with the other gates that compare the two spines. Opt-in (behind
  * `FUZ_TEST_CROSS_BACKEND=1`); both sides need a Postgres they can reach —
  * index definitions are compared as the engine renders them, so the TS spine
  * runs on Postgres here too, not on its in-memory default.
- * `npm run test:cross:parity` rebuilds the stub, creates both databases, and
- * empties the TS spine's before each run.
+ * `npm run test:cross:parity` rebuilds the stub and gives each side a fresh
+ * database on the server `FUZ_TEST_POSTGRES_URL` names, failing when it is unset.
  *
  * @module
  */
@@ -62,10 +60,7 @@ describe('cross-backend schema parity', () => {
 	// + sequence + checksum) so a consumer can swap TS↔Rust over one DB without
 	// re-bootstrapping. A name rename or partitioning change that yields an
 	// identical schema passes the snapshot test above but breaks the runner's
-	// positional name-prefix check at boot — exactly the divergence
-	// (`cell_v0` vs `full_cell_schema`) that crashed the 2026-06-23 visiones
-	// cutover and that the snapshot gate (which excludes `schema_version`)
-	// could not see.
+	// positional name-prefix check at boot.
 	test('TS spine (node) and Rust spine_stub record identical migration identity', async () => {
 		const { a: ts, b: rust } = inject_parity_handles();
 		const [ts_tracker, rust_tracker] = await Promise.all([

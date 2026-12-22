@@ -520,8 +520,7 @@ describe('diff_migration_trackers', () => {
 		assert.deepStrictEqual(diff_migration_trackers(spine_tracker, reordered), []);
 	});
 
-	// The exact drift that broke the 2026-06-23 visiones cutover: one spine
-	// names the cell migration `cell_v0`, the other `full_cell_schema`. The
+	// One spine names the cell migration `cell_v0`, the other `full_cell_schema`. The
 	// schema is identical, but the `(namespace, name)` PK differs, so the row
 	// appears `only_in` each side — a real interop break the snapshot gate
 	// (which excludes `schema_version`) cannot see.

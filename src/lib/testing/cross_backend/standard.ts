@@ -82,15 +82,6 @@ export interface StandardCrossTestOptions {
 	 */
 	rpc_success_fixtures?: RpcSuccessFixtures;
 	/**
-	 * Forwarded to `describe_rpc_round_trip_tests` as `skip_methods` — the
-	 * consumer escape hatch for a method the generic round-trip can't drive at
-	 * all (a handler whose test wiring stubs out the deps it reaches, or reads
-	 * tables the suite's database doesn't migrate). Each entry hides the
-	 * method from both the crash check and the envelope check, so name the
-	 * reason beside it.
-	 */
-	rpc_skip_methods?: Array<string>;
-	/**
 	 * Forwarded to `describe_rpc_round_trip_tests` as `input_overrides`
 	 * (method name → params) — for a method whose generated params can't
 	 * reach its handler cleanly. The response is held to the same rules as a
@@ -134,7 +125,6 @@ export const describe_standard_cross_tests = (options: StandardCrossTestOptions)
 		surface_source: options.surface_source,
 		session_cookie_name: options.session_cookie_name,
 		rpc_endpoints: options.rpc_endpoints,
-		skip_methods: options.rpc_skip_methods,
 		input_overrides: options.rpc_input_overrides,
 		success_fixtures: options.rpc_success_fixtures
 	});

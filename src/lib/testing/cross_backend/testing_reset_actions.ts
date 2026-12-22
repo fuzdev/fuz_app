@@ -867,9 +867,8 @@ export const create_testing_schema_snapshot_action = (): RpcAction =>
  * `_testing_schema_snapshot`: where that captures the resulting *schema*
  * (and excludes the tracker by design), this captures the tracker *itself*,
  * so the cross-backend harness can assert the two spines record byte-identical
- * migration identity. This closes the gap that let the cell/fact
- * migration-name divergence reach the visiones cutover undetected
- * (`name-divergence-at-N` — same schema, divergent recorded names).
+ * migration identity: two spines with one schema and different recorded names
+ * can't be swapped over one database (`name-divergence-at-N` at boot).
  *
  * `auth` gates on the daemon-token credential, matching `_testing_reset`. The
  * Rust mirror is `fuz_testing::create_testing_migration_tracker_action_spec`.

@@ -19,14 +19,14 @@ import type { TestProject } from 'vitest/node';
 
 import { rust_spine_stub_backend_config } from '#lib/testing/cross_backend/rust_spine_stub_backend_config.ts';
 import { ts_spine_node_backend_config } from '#lib/testing/cross_backend/ts_spine_backend_config.ts';
+import { with_legible_setup_failure } from '#lib/testing/cross_backend/legible_setup_failure.ts';
 
 import { CROSS_PROJECT_RESOURCES } from './cross_backend_projects.ts';
 import './cross_test_types.ts';
 import {
 	open_rust_spine_database,
 	rebuild_rust_spine_stub,
-	RUST_SPINE_STUB_CRATE,
-	with_legible_setup_failure
+	RUST_SPINE_STUB_CRATE
 } from './global_setup_helpers.ts';
 
 const { ts: BOTH_LIVE_TS, stub: BOTH_LIVE_STUB } = CROSS_PROJECT_RESOURCES.cross_backend_both_live;

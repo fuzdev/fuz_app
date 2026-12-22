@@ -30,8 +30,9 @@ const max_threads = Math.max(1, Math.ceil(availableParallelism() / 2));
  *
  * They are **opt-in** — excluded from the default run (so a bare `gro test`
  * is just `unit` + `db`) because they spawn external backends: the TS ones
- * spawn `node --conditions=development` and `bun`, the Rust ones need a local
- * Postgres and a Cargo workspace to rebuild the stub from. Enable them with
+ * spawn `node --conditions=development` and `bun`, the Rust ones a stub
+ * rebuilt from its Cargo workspace over a `pglet_server` of its own, and
+ * `cross_backend_parity` needs PostgreSQL (`FUZ_TEST_POSTGRES_URL`). Enable them with
  * `FUZ_TEST_CROSS_BACKEND=1`, then select some, e.g.:
  *
  *   FUZ_TEST_CROSS_BACKEND=1 npx vitest run --project cross_backend_ts_node

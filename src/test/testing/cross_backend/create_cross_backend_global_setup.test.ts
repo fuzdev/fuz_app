@@ -63,7 +63,10 @@ const run_to_stopped_spawn = async (
 		await setup(project(name));
 		assert.fail('expected the stopped spawn');
 	} catch (error) {
-		assert.strictEqual((error as Error).message, SPAWN_STOPPED);
+		assert.strictEqual(
+			(error as Error).message,
+			`cross backend global setup failed: ${SPAWN_STOPPED}`
+		);
 	}
 };
 

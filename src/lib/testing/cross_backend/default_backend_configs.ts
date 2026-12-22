@@ -24,7 +24,7 @@ import '../assert_dev_env.ts';
  *   provisioned for it (`open_test_database`: a `pglet_server` of its own, or a
  *   PostgreSQL database under `FUZ_TEST_POSTGRES_URL`) — the binary connects
  *   over the wire, so the TS family's in-process `memory://` is out of its
- *   reach — and a 120s startup window (cargo first-build cost).
+ *   reach — and a 120s startup window.
  *
  * Both builders default `port_env_var` to `'PORT'`. Consumers whose
  * binary reads a different name (e.g. zzz's `ZZZ_PORT`) override. Both bind
@@ -462,7 +462,7 @@ export interface MakeDefaultRustBackendConfigOptions extends DefaultBackendLogOp
 /**
  * Shared builder for Rust-family backends. Owns the common env baseline
  * (RUST_LOG, HOST, port, the provisioned database, cookie keys, bootstrap
- * token path) plus the 120s startup window for cargo's first-run build cost.
+ * token path) plus the 120s startup window.
  */
 export const make_default_rust_backend_config = (
 	opts: MakeDefaultRustBackendConfigOptions

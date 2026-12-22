@@ -42,10 +42,6 @@ export const TESTING_GATE_WAIT_TIMEOUT_MS = 10_000;
  */
 export const ERROR_TESTING_GATE_WAIT_TIMEOUT = 'testing_gate_wait_timeout';
 
-/** A gate's name: non-empty, without a `:`. */
-export const is_testing_gate_name = (name: string): boolean =>
-	name.length > 0 && !name.includes(':');
-
 /**
  * Split a gated key, `gate:<name>:<rest>`, into its gate's name and the rest,
  * which the authorizer's other rules decide.

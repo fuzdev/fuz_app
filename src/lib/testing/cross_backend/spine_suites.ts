@@ -75,8 +75,7 @@ import '../assert_dev_env.ts';
  *   An entry can be a function of the derived options instead, for a change
  *   built on a derived value. A required option the merge leaves `undefined`
  *   throws at collection.
- * - `rpc_success_fixtures` / `rpc_skip_methods` / `rpc_input_overrides` go to
- *   the `standard` suite's RPC round-trip; `rpc_input_overrides` also seeds
+ * - `rpc_success_fixtures` / `rpc_input_overrides` go to the `standard` suite's RPC round-trip; `rpc_input_overrides` also seeds
  *   `rpc_adversarial`'s params cases (each override is the valid base they
  *   break one field of). A key naming a method on neither the declared surface
  *   nor `live_rpc_endpoints` throws at collection.
@@ -794,8 +793,6 @@ export interface SpineCrossSuitesOptions {
 	readonly ws_max_message_bytes?: number;
 	/** Forwarded to `standard` (`StandardCrossTestOptions.rpc_success_fixtures`). */
 	readonly rpc_success_fixtures?: RpcSuccessFixtures;
-	/** Forwarded to `standard` (`StandardCrossTestOptions.rpc_skip_methods`). */
-	readonly rpc_skip_methods?: Array<string>;
 	/**
 	 * Forwarded to `standard` (`StandardCrossTestOptions.rpc_input_overrides`)
 	 * and to `rpc_adversarial` (`RpcAdversarialCrossTestOptions.input_overrides`),
@@ -1436,7 +1433,6 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 			session_cookie_name: c.options.session_cookie_name,
 			rpc_endpoints: c.options.rpc_endpoints,
 			rpc_success_fixtures: c.options.rpc_success_fixtures,
-			rpc_skip_methods: c.options.rpc_skip_methods,
 			rpc_input_overrides: c.options.rpc_input_overrides,
 			base_url: c.config.base_url,
 			rpc_max_body_bytes: c.options.rpc_max_body_bytes

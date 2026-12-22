@@ -25,6 +25,7 @@
 import { create_dual_spawn_global_setup } from '#lib/testing/cross_backend/create_dual_spawn_global_setup.ts';
 import { ts_spine_node_backend_config } from '#lib/testing/cross_backend/ts_spine_backend_config.ts';
 import { rust_spine_stub_backend_config } from '#lib/testing/cross_backend/rust_spine_stub_backend_config.ts';
+import { with_legible_setup_failure } from '#lib/testing/cross_backend/legible_setup_failure.ts';
 import type { TestProject } from 'vitest/node';
 
 import { CROSS_PROJECT_RESOURCES } from './cross_backend_projects.ts';
@@ -32,8 +33,7 @@ import './cross_test_types.ts';
 import {
 	rebuild_rust_spine_stub,
 	RUST_SPINE_STUB_CRATE,
-	to_rust_spine_pglet_server,
-	with_legible_setup_failure
+	to_rust_spine_pglet_server
 } from './global_setup_helpers.ts';
 
 /** The project's two backends — the stub over a database of its own. */
