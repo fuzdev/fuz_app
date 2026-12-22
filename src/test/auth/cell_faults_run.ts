@@ -79,9 +79,9 @@
  * database driver leg (`DRIVER_ENV`: `FUZ_TEST_POSTGRES_URL`,
  * `PGLET_SERVER_BIN`, `FUZ_TEST_DB_DEFAULT`), since each leg's tests would
  * be killers of their own: the outcome is one driver matrix, pglite and
- * pglet-wasm, whatever the shell sets. So there is no Postgres fault pass;
- * an equivalence that rests on Postgres semantics is held on the in-memory
- * engines only.
+ * pglet-wasm, whatever the shell sets. PGlite is PostgreSQL's own engine, so an
+ * equivalence is held to its semantics (how `NULL` compares), though not to
+ * what more than one connection would show.
  *
  * Each spawned vitest's `TMPDIR` is a directory beside its copy, emptied after
  * each run (vitest leaves a directory behind per run). Each copy runs under
