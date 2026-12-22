@@ -2260,7 +2260,9 @@ spec-level complement is `assert_no_testing_methods` and
 
 The two standalone suites that need live rate limiters, which no backend the
 standard suites share can have (those fire many loopback logins and actions a
-live limiter would refuse). A backend is started for them by the
+live limiter would refuse), so they need a second spawn. The spine's own cross
+runs cover both, so a consumer runs them when it wires the limiters or the
+client IP itself (../../../docs/testing.md §Consumer wire-up recipe). A backend is started for them by the
 `enable_action_rate_limit` + `action_rate_limit_max_attempts` options on the
 spine backend configs, which set `ACTION_RATE_LIMIT_ENABLED_ENV`
 (`FUZ_ACTION_RATE_LIMIT_ENABLED`) and `ACTION_RATE_LIMIT_MAX_ATTEMPTS_ENV`

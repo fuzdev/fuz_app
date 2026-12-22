@@ -1424,6 +1424,15 @@ A backend whose fallback serves an SPA shell states `spine_fallback: false`
 and passes `overrides: {origin_scope: {unrouted_status: 200}}`. An input the
 handle doesn't carry comes from `overrides`, or from the config when it can;
 with neither, the call throws naming the suite. The suites needing two
+**`login_security` and `ws_action_rate_limit` need a second spawn**, with the
+rate limiters on: the backend the other suites share runs with them off, since
+those suites log in and act more than a live limiter allows. The spine's own
+cross runs cover both suites on each spine, so run them when your app wires the
+limiters or the client IP itself, as a vitest project of its own whose config
+turns the limiters on. `login_security` expects the spine's default login
+limits, `ws_action_rate_limit` takes its cap as `max_attempts`, and both need the
+loopback peer trusted as a proxy.
+
 handles or a limiter-enabled spawn (`STANDALONE_CROSS_SUITES`) and the
 conformance runner over your own cases stay separate calls.
 
