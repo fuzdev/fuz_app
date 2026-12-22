@@ -11,6 +11,8 @@ import { REQUEST_HEADER_CONFORMANCE_URL } from '#lib/testing/cross_backend/reque
 import { REQUEST_TARGET_CONFORMANCE_URL } from '#lib/testing/cross_backend/request_target_conformance.ts';
 
 import { SCOPE_CASES_URL } from '../cell_role_scope_cases.ts';
+import migration_sql_hashes from '../db/migration_sql_hashes.json' with { type: 'json' };
+import { MIGRATION_SQL_SOURCES } from '../db/migration_sql_sources.ts';
 
 /** A table with a Rust twin: the TS copy, and the Rust copy relative to the Cargo workspace. */
 export interface TwinTable {
@@ -21,8 +23,10 @@ export interface TwinTable {
 
 /**
  * Every table with a Rust twin, compared byte for byte against the Rust
- * checkout. A JSON table beside the cross-backend modules or under `src/test/`
- * joins here or names its exemption in the census.
+ * checkout. A JSON table beside the cross-backend modules or under `src/test/`,
+ * and any `.sql` file, joins here or names its exemption in the
+ * census. The migrations' SQL files join by their entry in
+ * `../db/migration_sql_hashes.json`.
  */
 export const TWIN_TABLES: ReadonlyArray<TwinTable> = [
 	{
@@ -64,5 +68,20 @@ export const TWIN_TABLES: ReadonlyArray<TwinTable> = [
 		name: 'cell_access_fragments.sql',
 		ts_url: new URL('../db/cell_access_fragments.sql', import.meta.url),
 		rust_path: 'crates/fuz_cell/src/cell_access_fragments.sql'
-	}
+	},
+	{
+		name: 'migration_sql_hashes.json',
+		ts_url: new URL('../db/migration_sql_hashes.json', import.meta.url),
+		rust_path: 'crates/fuz_testing/src/migration_sql_hashes.json'
+	},
+	...Object.entries(migration_sql_hashes).flatMap(([namespace, hashes]) => {
+		const source = MIGRATION_SQL_SOURCES.find((s) => s.namespace === namespace);
+		if (!source)
+			throw new Error(`migration_sql_hashes.json names no known namespace: ${namespace}`);
+		return Object.keys(hashes).map((name) => ({
+			name: `${namespace} ${name}.sql`,
+			ts_url: new URL(`../../../${source.dir}/${name}.sql`, import.meta.url),
+			rust_path: `${source.rust_dir}/${name}.sql`
+		}));
+	})
 ];

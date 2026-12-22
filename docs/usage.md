@@ -231,7 +231,7 @@ const backend = await create_app_backend({
 	keyring,
 	password: argon2_password_deps,
 	database_url: env.DATABASE_URL,
-	// consumer migrations, run after the builtin auth namespace
+	// consumer migrations, `{name, sql}` each, run after the builtin auth namespace
 	migration_namespaces: [{ namespace: 'my_app', migrations: MY_APP_MIGRATIONS }],
 	// audit_factory runs after create_db + migrations; the consumer owns
 	// subscriber-chain composition and AuditLogConfig selection.
@@ -1419,7 +1419,7 @@ Splice the cell namespace into the backend alongside any consumer
 namespaces:
 
 ```typescript
-import { CELL_MIGRATION_NS } from '@fuzdev/fuz_app/db/cell_ddl.ts';
+import { CELL_MIGRATION_NS } from '@fuzdev/fuz_app/db/cell_migrations.ts';
 
 const backend = await create_app_backend({
 	// …deps
@@ -1552,7 +1552,7 @@ Control.
 ### Migration
 
 ```typescript
-import { FACT_MIGRATION_NS } from '@fuzdev/fuz_app/db/fact_ddl.ts';
+import { FACT_MIGRATION_NS } from '@fuzdev/fuz_app/db/fact_migrations.ts';
 ```
 
 `FACT_MIGRATION_NS` (namespace `fuz_facts`) creates `fact`, `fact_ref`,

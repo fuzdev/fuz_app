@@ -16,7 +16,7 @@ import { AUDIT_LOG_COLUMNS } from '#lib/auth/audit_log_queries.ts';
 import { AUTH_SESSION_COLUMNS } from '#lib/auth/session_queries.ts';
 import { INVITE_COLUMNS } from '#lib/auth/invite_queries.ts';
 import { ROLE_GRANT_COLUMNS } from '#lib/auth/role_grant_queries.ts';
-import { ROLE_GRANT_OFFER_COLUMNS } from '#lib/auth/role_grant_offer_ddl.ts';
+import { ROLE_GRANT_OFFER_COLUMNS } from '#lib/auth/role_grant_offer_sql.ts';
 import { CELL_COLUMNS } from '#lib/db/cell_queries.ts';
 import { CELL_GRANT_COLUMNS } from '#lib/db/cell_grant_queries.ts';
 import { CELL_FIELD_COLUMNS } from '#lib/db/cell_field_queries.ts';

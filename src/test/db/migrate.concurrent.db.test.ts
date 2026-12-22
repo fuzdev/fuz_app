@@ -50,10 +50,7 @@ describe_pg('concurrent migration runs', (get_db) => {
 		const migrations: Array<Migration> = [
 			{
 				name: 'create_concurrent',
-				up: async (tx) => {
-					await tx.query('CREATE TABLE migrate_concurrent_t (id INT)');
-					await tx.query('SELECT pg_sleep(0.3)');
-				}
+				sql: 'CREATE TABLE migrate_concurrent_t (id INT); SELECT pg_sleep(0.3)'
 			}
 		];
 
@@ -76,12 +73,7 @@ describe_pg('concurrent migration runs', (get_db) => {
 		const key = -708_565_142;
 		await drop_namespace(db, namespace, 'migrate_lock_wait_t');
 		const migrations: Array<Migration> = [
-			{
-				name: 'create_lock_wait',
-				up: async (tx) => {
-					await tx.query('CREATE TABLE migrate_lock_wait_t (id INT)');
-				}
-			}
+			{ name: 'create_lock_wait', sql: 'CREATE TABLE migrate_lock_wait_t (id INT)' }
 		];
 
 		let runner: Promise<unknown> | undefined;

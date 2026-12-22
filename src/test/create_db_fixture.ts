@@ -67,8 +67,8 @@ const tag_driver = (factory: DbFactory): DbFactory => {
  *
  * pg auto-skips when `FUZ_TEST_POSTGRES_URL` is unset, and creates a database
  * of its own per `create()` named for `suite` when it is set; pglet-server skips when
- * `PGLET_SERVER_BIN` is (pglite and pglet-wasm always run). Every namespace's migration is idempotent (guarded
- * `CREATE TYPE` + `CREATE TABLE IF NOT EXISTS`), so re-running it is safe on
+ * `PGLET_SERVER_BIN` is (pglite and pglet-wasm always run). Every namespace's migrations are idempotent
+ * (`CREATE TABLE IF NOT EXISTS`, guarded constraints), so re-running it is safe on
  * any driver.
  * *
  * Every `create()` starts from this fixture's schema alone — pglite and

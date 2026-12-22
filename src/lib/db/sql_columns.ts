@@ -25,7 +25,7 @@
  * modules project the same table (the revoke cascades in
  * `auth/role_grant_queries.ts` supersede `role_grant_offer` rows while the
  * offer module's accept path writes `role_grant` rows), it lives in the
- * table's `*_ddl.ts` instead — the module both already import — so the query
+ * table's `*_sql.ts` instead — the module both already import — so the query
  * modules stay acyclic.
  *
  * Column arrays are literal consts; the alias passed to `qualify_columns` is

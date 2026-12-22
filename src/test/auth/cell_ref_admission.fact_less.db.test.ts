@@ -12,7 +12,7 @@ import { test, assert } from 'vitest';
 
 import { cell_create_action_spec, ERROR_CELL_REF_NOT_HELD } from '#lib/auth/cell_action_specs.ts';
 import { AUTH_MIGRATION_NS } from '#lib/auth/migrations.ts';
-import { CELL_MIGRATION_NS, CELL_DROP_TABLES } from '#lib/db/cell_ddl.ts';
+import { CELL_MIGRATION_NS, CELL_DROP_TABLES } from '#lib/db/cell_migrations.ts';
 import { run_migrations } from '#lib/db/migrate.ts';
 import { auth_integration_truncate_tables, create_default_db_factory } from '#lib/testing/db.ts';
 import { create_describe_db } from '#lib/testing/describe_db.ts';

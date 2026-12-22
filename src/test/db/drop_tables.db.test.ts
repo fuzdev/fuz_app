@@ -20,8 +20,8 @@ import type { Db } from '#lib/db/db.ts';
 import { run_migrations } from '#lib/db/migrate.ts';
 import { query_public_columns } from '#lib/db/schema_ready.ts';
 import { AUTH_MIGRATION_NS } from '#lib/auth/migrations.ts';
-import { CELL_DROP_TABLES, CELL_MIGRATION_NS } from '#lib/db/cell_ddl.ts';
-import { FACT_DROP_TABLES, FACT_MIGRATION_NS } from '#lib/db/fact_ddl.ts';
+import { CELL_DROP_TABLES, CELL_MIGRATION_NS } from '#lib/db/cell_migrations.ts';
+import { FACT_DROP_TABLES, FACT_MIGRATION_NS } from '#lib/db/fact_migrations.ts';
 import { FACT_STORE_TABLES } from '#lib/db/fact_queries.ts';
 import { create_default_db_factory } from '#lib/testing/db.ts';
 

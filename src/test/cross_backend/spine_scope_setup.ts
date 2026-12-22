@@ -12,7 +12,7 @@
 import { create_audit_emitter } from '#lib/auth/audit_emitter.ts';
 import { create_audit_log_config } from '#lib/auth/audit_log_schema.ts';
 import { cell_audit_events } from '#lib/auth/cell_audit_events.ts';
-import { CELL_MIGRATION_NS } from '#lib/db/cell_ddl.ts';
+import { CELL_MIGRATION_NS } from '#lib/db/cell_migrations.ts';
 import type { AuditFactory } from '#lib/server/app_backend.ts';
 
 /** The cell namespace, for `InProcessSetupOptions.migration_namespaces`. */

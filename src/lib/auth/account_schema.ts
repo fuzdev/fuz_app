@@ -13,7 +13,7 @@
  *
  * The wire schemas are `@fuzdev/fuz_schema` schemas, `SessionId` among them.
  *
- * DDL lives in `auth/auth_ddl.ts`; role system in `auth/role_schema.ts`.
+ * DDL lives in `auth/migrations/`; role system in `auth/role_schema.ts`.
  * See docs/identity.md for design rationale.
  *
  * @module

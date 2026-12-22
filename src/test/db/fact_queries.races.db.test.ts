@@ -28,8 +28,8 @@ import { query_actor_authority_context } from '#lib/auth/role_grant_offer_querie
 import type { RequestActorContext } from '#lib/auth/request_context.ts';
 import { ERROR_CELL_REF_NOT_HELD } from '#lib/auth/cell_action_specs.ts';
 import { query_cell_create } from '#lib/db/cell_queries.ts';
-import { CELL_DROP_TABLES } from '#lib/db/cell_ddl.ts';
-import { FACT_DROP_TABLES } from '#lib/db/fact_ddl.ts';
+import { CELL_DROP_TABLES } from '#lib/db/cell_migrations.ts';
+import { FACT_DROP_TABLES } from '#lib/db/fact_migrations.ts';
 import { query_orphan_facts_delete, type FactReferenceColumn } from '#lib/db/fact_queries.ts';
 import { PgFactStore } from '#lib/db/fact_store.ts';
 import { ThrownJsonrpcError } from '#lib/http/jsonrpc_errors.ts';

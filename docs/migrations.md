@@ -38,9 +38,43 @@ re-bootstrapped. When the namespace stabilizes it joins the frozen set, and
 the cliff will be called out in that release's notes.
 
 Every entry, frozen or not, is twinned by an identically named migration on
-the Rust spine — the `_testing_migration_tracker` parity gate compares the
+the Rust spine, which runs the same SQL text — the
+`_testing_migration_tracker` parity gate compares the
 `(namespace, name, sequence)` rows so a consumer can swap implementations
 over one database.
+
+## The SQL files
+
+A spine migration's SQL is one file, `<name>.sql`, under
+`src/lib/auth/migrations/`, `src/lib/db/cell_migrations/` or
+`src/lib/db/fact_migrations/`. The Rust crate of the namespace embeds a
+byte-identical copy from its own `src/migrations/`.
+`src/test/db/migration_sql.gen.ts` writes each directory's texts into a module
+(`auth/auth_migration_sql.ts`, `db/cell_migration_sql.ts`,
+`db/fact_migration_sql.ts`), which the namespace imports, so nothing reads a
+file at runtime.
+
+To add an entry:
+
+1. Write `<name>.sql`: idempotent, every statement ended by `;`, with only the
+   comments its statements need. A frozen text's comments are frozen with it,
+   so the reasons go beside its entry in the namespace's module. It holds no
+   transaction control (`BEGIN`, `COMMIT`, `ROLLBACK`): a `COMMIT` or
+   `ROLLBACK` would end the chain's transaction, and on the TS spine its lock
+   with it.
+2. Run `gro gen`, and append `{name, sql}` to the chain (`auth/migrations.ts`,
+   `db/fact_migrations.ts`).
+3. Add its BLAKE3 hash to `src/test/db/migration_sql_hashes.json`; the failing
+   `migration_sql_hashes.test.ts` prints it.
+4. Copy the `.sql` file and the hashes file to the Rust spine, and append the
+   entry there.
+
+Three tests hold the copies equal. Each repo's own unit tests hold its texts to
+its copy of the hashes file, comments and line endings included, so a text
+edited on one side fails there. A census fails a `.sql` file with no Rust twin
+(`conformance_table_census.test.ts`), and with both checkouts present the files
+themselves are compared (`conformance_table_copies.cross.test.ts`).
+`.gitattributes` keeps every checkout's line endings LF.
 
 ## Runner contract
 
@@ -86,7 +120,11 @@ VALUES ($ns, $name,
 
 Drop the tracker rows, and each body in the namespace runs again on the next
 boot. Only for a namespace whose every body is idempotent: one that isn't
-fails that boot or repeats its writes.
+fails that boot or repeats its writes. A body that finds its table there
+leaves it as it is, so a reset doesn't bring an older table to the current
+shape. Only dropping the namespace's tables does, which loses their rows; a
+database that must keep them is altered by hand. `fuz_auth` fails its reset on a
+database where an actor holds one role in two scopes.
 
 ```sql
 DELETE FROM schema_version WHERE namespace = $ns;

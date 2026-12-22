@@ -1,6 +1,7 @@
 /**
  * Every hand-written JSON table beside the cross-backend modules or under
- * `src/test/` is twinned with a Rust copy (`TWIN_TABLES`, compared byte for
+ * `src/test/`, and every `.sql` file under `src/lib/` or `src/test/` (each migration's among
+ * them), is twinned with a Rust copy (`TWIN_TABLES`, compared byte for
  * byte by `conformance_table_copies.cross.test.ts` against the Rust checkout)
  * or names why it needs none — so a new table, a test-only one included,
  * can't go uncompared. Reads only this checkout, so it runs in the default
@@ -19,14 +20,19 @@ import { TWIN_TABLES } from './conformance_twin_tables.ts';
 /** The `src/` directory, which every path below is relative to. */
 const SRC_DIR = fileURLToPath(new URL('../../', import.meta.url));
 
-/** The directories scanned, each with its subdirectories. */
-const SCANNED_DIRS: ReadonlyArray<string> = ['lib/testing/cross_backend', 'test'];
+/** What is scanned: an extension under a directory and its subdirectories. */
+const SCANS: ReadonlyArray<{ dir: string; extension: string }> = [
+	{ dir: 'lib/testing/cross_backend', extension: '.json' },
+	{ dir: 'test', extension: '.json' },
+	{ dir: 'lib', extension: '.sql' },
+	{ dir: 'test', extension: '.sql' }
+];
 
 /**
- * The JSON files scanned with no Rust copy, each with the reason it needs
+ * The files scanned with no Rust copy, each with the reason it needs
  * none. A key ending in `/` exempts a directory and everything under it.
  */
-const UNTWINNED_JSON: ReadonlyMap<string, string> = new Map([
+const UNTWINNED: ReadonlyMap<string, string> = new Map([
 	[
 		'lib/testing/cross_backend/origin_conformance.json',
 		'the Rust spine is held to it over the wire (`describe_origin_conformance_cross_tests`), not by a copy'
@@ -49,44 +55,43 @@ const UNTWINNED_JSON: ReadonlyMap<string, string> = new Map([
 	]
 ]);
 
-/** Every `.json` file under `dir` (relative to `src/`), as `src/`-relative paths. */
-const list_json = (dir: string): Array<string> =>
+/** Every file with `extension` under `dir` (relative to `src/`), as `src/`-relative paths. */
+const list_files = ({ dir, extension }: { dir: string; extension: string }): Array<string> =>
 	readdirSync(SRC_DIR + dir, { recursive: true, encoding: 'utf8' })
-		.filter((f) => f.endsWith('.json'))
+		.filter((f) => f.endsWith(extension))
 		.map((f) => `${dir}/${f}`);
 
 const is_exempt = (file: string): boolean => {
-	for (const key of UNTWINNED_JSON.keys()) {
+	for (const key of UNTWINNED.keys()) {
 		if (key.endsWith('/') ? file.startsWith(key) : file === key) return true;
 	}
 	return false;
 };
 
 describe('conformance table census', () => {
-	test('every scanned JSON table is twinned or exempt', () => {
+	test('every scanned file is twinned or exempt', () => {
 		const twinned = new Set(
 			TWIN_TABLES.map(({ ts_url }) => relative(SRC_DIR, fileURLToPath(ts_url)))
 		);
-		const json_files = SCANNED_DIRS.flatMap(list_json);
-		for (const dir of SCANNED_DIRS) {
-			assert.ok(
-				json_files.some((f) => f.startsWith(`${dir}/`)),
-				`no JSON files found under src/${dir}`
-			);
-		}
-		for (const file of json_files) {
+		const files = SCANS.flatMap((scan) => {
+			const found = list_files(scan);
+			assert.isNotEmpty(found, `no ${scan.extension} files found under src/${scan.dir}`);
+			return found;
+		});
+		for (const file of files) {
 			assert.ok(
 				twinned.has(file) || is_exempt(file),
-				`src/${file} is neither in TWIN_TABLES nor in UNTWINNED_JSON with a reason`
+				`src/${file} is neither in TWIN_TABLES nor in UNTWINNED with a reason`
 			);
 		}
-		for (const key of UNTWINNED_JSON.keys()) {
+		for (const key of UNTWINNED.keys()) {
 			assert.ok(
-				json_files.some((f) => (key.endsWith('/') ? f.startsWith(key) : f === key)),
-				`UNTWINNED_JSON names src/${key}, which no longer holds a JSON file`
+				files.some((f) => (key.endsWith('/') ? f.startsWith(key) : f === key)),
+				`UNTWINNED names src/${key}, which no longer holds a scanned file`
 			);
 		}
 		for (const file of twinned) {
+			assert.include(files, file, `src/${file} is in TWIN_TABLES but was not scanned`);
 			assert.ok(!is_exempt(file), `src/${file} is both twinned and exempt`);
 		}
 	});

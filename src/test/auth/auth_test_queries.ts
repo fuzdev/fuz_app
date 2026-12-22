@@ -7,7 +7,7 @@
 
 import type { QueryDeps } from '#lib/db/query_deps.ts';
 import { columns_sql } from '#lib/db/sql_columns.ts';
-import { ROLE_GRANT_OFFER_COLUMNS, role_grant_offer_expr } from '#lib/auth/role_grant_offer_ddl.ts';
+import { ROLE_GRANT_OFFER_COLUMNS, role_grant_offer_expr } from '#lib/auth/role_grant_offer_sql.ts';
 import type { RoleGrantOffer } from '#lib/auth/role_grant_offer_schema.ts';
 
 /**

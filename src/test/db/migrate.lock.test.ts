@@ -79,14 +79,7 @@ const create_debug_log = (): { log: Logger; debugs: Array<string> } => {
 describe('the namespace lock', () => {
 	test('is taken inside the chain transaction, before any migration statement', async () => {
 		const { db, statements } = create_recording_db();
-		const migrations: Array<Migration> = [
-			{
-				name: 'm0',
-				up: async (tx) => {
-					await tx.query('CREATE TABLE m0_t (id INT)');
-				}
-			}
-		];
+		const migrations: Array<Migration> = [{ name: 'm0', sql: 'CREATE TABLE m0_t (id INT)' }];
 
 		await run_migrations(db, [{ namespace: 'lock_ns', migrations }]);
 
@@ -111,7 +104,7 @@ describe('the namespace lock', () => {
 
 	test('baseline takes it inside the transaction that writes the rows', async () => {
 		const { db, statements } = create_recording_db();
-		await baseline(db, { namespace: 'lock_ns', migrations: [{ name: 'a', up: async () => {} }] }, [
+		await baseline(db, { namespace: 'lock_ns', migrations: [{ name: 'a', sql: 'SELECT 1' }] }, [
 			'a'
 		]);
 
@@ -139,7 +132,7 @@ describe('the namespace lock', () => {
 		let caught: unknown;
 		try {
 			await run_migrations(db, [
-				{ namespace: 'lock_ns', migrations: [{ name: 'm0', up: async () => {} }] }
+				{ namespace: 'lock_ns', migrations: [{ name: 'm0', sql: 'SELECT 1' }] }
 			]);
 		} catch (err) {
 			caught = err;
@@ -156,11 +149,9 @@ describe('the namespace lock', () => {
 		const { db, statements } = create_recording_db({ lock_error: failure });
 		let caught: unknown;
 		try {
-			await baseline(
-				db,
-				{ namespace: 'lock_ns', migrations: [{ name: 'a', up: async () => {} }] },
-				['a']
-			);
+			await baseline(db, { namespace: 'lock_ns', migrations: [{ name: 'a', sql: 'SELECT 1' }] }, [
+				'a'
+			]);
 		} catch (err) {
 			caught = err;
 		}
@@ -182,7 +173,7 @@ describe('the schema_version DDL race', () => {
 		test(`a concurrent boot's ${code} on the DDL is tolerated, and the run proceeds`, async () => {
 			const { db, statements } = create_recording_db({ ddl_error: pg_error(code) });
 			const results = await run_migrations(db, [
-				{ namespace: 'race_ns', migrations: [{ name: 'm0', up: async () => {} }] }
+				{ namespace: 'race_ns', migrations: [{ name: 'm0', sql: 'SELECT 1' }] }
 			]);
 			assert.deepStrictEqual(results, [{ namespace: 'race_ns', applied_names: ['m0'] }]);
 			assert.ok(statements.some((s) => s.text.includes('INSERT INTO schema_version')));
@@ -191,7 +182,7 @@ describe('the schema_version DDL race', () => {
 
 	test('baseline tolerates it too', async () => {
 		const { db, statements } = create_recording_db({ ddl_error: pg_error('42P07') });
-		await baseline(db, { namespace: 'race_ns', migrations: [{ name: 'a', up: async () => {} }] }, [
+		await baseline(db, { namespace: 'race_ns', migrations: [{ name: 'a', sql: 'SELECT 1' }] }, [
 			'a'
 		]);
 		assert.ok(statements.some((s) => s.text.includes('INSERT INTO schema_version')));
@@ -209,7 +200,7 @@ describe('the schema_version DDL race', () => {
 		const { log, debugs } = create_debug_log();
 		await baseline(
 			db,
-			{ namespace: 'race_ns', migrations: [{ name: 'a', up: async () => {} }] },
+			{ namespace: 'race_ns', migrations: [{ name: 'a', sql: 'SELECT 1' }] },
 			['a'],
 			{ log }
 		);

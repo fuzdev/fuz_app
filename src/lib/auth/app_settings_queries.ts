@@ -20,7 +20,8 @@ import type { AppSettings, AppSettingsWithUsernameJson } from './app_settings_sc
  * the settings the row type carries — drift-guarded like every other
  * `*_COLUMNS`. Reads project `APP_SETTINGS_ROW_COLUMNS`, which omits the
  * constant `id` since `AppSettings` doesn't carry it. Keep in sync with
- * `AppSettings` and the `app_settings` DDL in `auth/auth_ddl.ts`.
+ * `AppSettings` and the `app_settings` DDL in
+ * `auth/migrations/full_auth_schema.sql`.
  */
 export const APP_SETTINGS_COLUMNS = ['id', 'open_signup', 'updated_at', 'updated_by'] as const;
 

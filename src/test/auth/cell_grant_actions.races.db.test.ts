@@ -26,8 +26,8 @@ import {
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import { create_test_account_with_actor } from '#lib/testing/db_entities.ts';
-import { CELL_DROP_TABLES } from '#lib/db/cell_ddl.ts';
-import { FACT_DROP_TABLES } from '#lib/db/fact_ddl.ts';
+import { CELL_DROP_TABLES } from '#lib/db/cell_migrations.ts';
+import { FACT_DROP_TABLES } from '#lib/db/fact_migrations.ts';
 
 import { create_cell_test_app, create_cell, call } from './cell_test_helpers.ts';
 import { create_describe_postgres_only } from '../cell_db_fixture.ts';

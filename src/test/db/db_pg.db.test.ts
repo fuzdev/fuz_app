@@ -36,7 +36,12 @@ import {
 	type DbSessionTimeouts
 } from '#lib/db/db_pg.ts';
 import { is_db_checkout_error } from '#lib/db/db_checkout_error.ts';
-import { is_transaction_commit_error, prepared_sql } from '#lib/db/db.ts';
+import {
+	Db,
+	is_transaction_commit_error,
+	no_nested_transaction,
+	prepared_sql
+} from '#lib/db/db.ts';
 import { run_migrations } from '#lib/db/migrate.ts';
 import { is_pg_timeout, pg_error_code } from '#lib/db/pg_error.ts';
 import { with_database_name } from '#lib/db/postgres_url.ts';
@@ -357,18 +362,32 @@ describe.skipIf(!url)('create_pg_pool — the session timeouts', () => {
 			with_database_name(url!, name)
 		);
 		try {
-			const results = await run_migrations(create_pg_db(pool).db, [
+			const { db } = create_pg_db(pool);
+			// the runner sends a migration's statements back to back, so idle ahead of one here
+			const idling_db = new Db({
+				client: db.client,
+				transaction: async (fn) =>
+					db.transaction(async (tx) =>
+						fn(
+							new Db({
+								client: {
+									query: async (text, values) => {
+										if (text.includes('slow_migration')) {
+											await new Promise((resolve) => setTimeout(resolve, 600));
+										}
+										return tx.client.query(text, values);
+									}
+								},
+								transaction: no_nested_transaction
+							})
+						)
+					)
+			});
+			const results = await run_migrations(idling_db, [
 				{
 					namespace: 'exempt_ns',
 					migrations: [
-						{
-							name: 'slow',
-							up: async (tx) => {
-								await tx.query('SELECT pg_sleep(1)');
-								await new Promise((resolve) => setTimeout(resolve, 600));
-								await tx.query('CREATE TABLE slow_migration (id INT)');
-							}
-						}
+						{ name: 'slow', sql: 'SELECT pg_sleep(1); CREATE TABLE slow_migration (id INT)' }
 					]
 				}
 			]);

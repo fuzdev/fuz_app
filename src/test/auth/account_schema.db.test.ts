@@ -226,12 +226,10 @@ describe_db('auth schema', (get_db) => {
 	});
 
 	// Non-PK indexes — every named CREATE INDEX a bootstrapped DB ends up with:
-	// the DDL modules (`auth/auth_ddl.ts`, `auth/audit_log_ddl.ts`,
-	// `auth/role_grant_offer_ddl.ts`) plus the index-creating appended entries
-	// in `auth/migrations.ts`. Drift here means a migration changed an index
-	// name or dropped one without updating this test. An index that exists only
-	// for its query plan (`idx_audit_log_metadata`) has no behavior to assert,
-	// so presence here is the only in-process gate it gets.
+	// what the chain in `auth/migrations.ts` leaves behind. Drift here means a
+	// migration changed an index name or dropped one without updating this test.
+	// An index that exists only for its query plan (`idx_audit_log_metadata`) has
+	// no behavior to assert, so presence here is the only in-process gate it gets.
 	test('expected non-PK indexes are present', async () => {
 		const db = get_db();
 		const rows = await db.query<{ tablename: string; indexname: string }>(

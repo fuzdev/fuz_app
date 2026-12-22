@@ -23,8 +23,8 @@ import { assert, test } from 'vitest';
 import { query_create_account_with_actor, query_purge_account } from '#lib/auth/account_queries.ts';
 import { query_cell_create, query_cell_get, query_cell_update } from '#lib/db/cell_queries.ts';
 import { query_cell_grant_create } from '#lib/db/cell_grant_queries.ts';
-import { CELL_DROP_TABLES } from '#lib/db/cell_ddl.ts';
-import { FACT_DROP_TABLES } from '#lib/db/fact_ddl.ts';
+import { CELL_DROP_TABLES } from '#lib/db/cell_migrations.ts';
+import { FACT_DROP_TABLES } from '#lib/db/fact_migrations.ts';
 import { auth_integration_truncate_tables } from '#lib/testing/db.ts';
 import type { Db } from '#lib/db/db.ts';
 

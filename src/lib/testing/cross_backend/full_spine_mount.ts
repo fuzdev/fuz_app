@@ -71,8 +71,8 @@ import { create_self_service_role_actions } from '../../auth/self_service_role_a
 import type { Db } from '../../db/db.ts';
 import type { RpcEndpointSpec } from '../../http/surface.ts';
 import { create_stub_app_deps } from '../stubs.ts';
-import { CELL_DROP_TABLES } from '../../db/cell_ddl.ts';
-import { FACT_DROP_TABLES } from '../../db/fact_ddl.ts';
+import { CELL_DROP_TABLES } from '../../db/cell_migrations.ts';
+import { FACT_DROP_TABLES } from '../../db/fact_migrations.ts';
 import {
 	create_testing_action_manifest_action,
 	create_testing_actions,

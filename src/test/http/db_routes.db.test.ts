@@ -23,7 +23,7 @@ import type { Db } from '#lib/db/db.ts';
 import { pg_error_code } from '#lib/db/pg_error.ts';
 import { run_migrations } from '#lib/db/migrate.ts';
 import { AUTH_MIGRATION_NS } from '#lib/auth/migrations.ts';
-import { CELL_MIGRATION_NS } from '#lib/db/cell_ddl.ts';
+import { CELL_MIGRATION_NS } from '#lib/db/cell_migrations.ts';
 import { create_pglite_db } from '#lib/db/db_pglite.ts';
 import { create_default_db_factory } from '#lib/testing/db.ts';
 import { create_db_routes_test_app, db_routes_keeper_ctx } from './db_routes_test_helpers.ts';

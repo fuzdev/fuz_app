@@ -24,7 +24,7 @@ import {
 	ROLE_GRANT_OFFER_SCOPE_KIND_GLOBAL_TOKEN,
 	ROLE_GRANT_OFFER_SCOPE_SENTINEL_UUID,
 	ROLE_GRANT_OFFER_WITH_GRANTOR_SELECT
-} from './role_grant_offer_ddl.ts';
+} from './role_grant_offer_sql.ts';
 import {
 	query_create_role_grant,
 	query_role_grant_by_id,

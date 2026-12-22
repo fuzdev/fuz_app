@@ -38,7 +38,7 @@ import { offer_pending_predicate, role_grant_active_sql } from './role_grant_sql
  * (`fuz_auth/src/account_queries.rs`), which selects named columns and
  * decodes them positionally. Keep in sync with `Account` (the row less the
  * hash), `AccountWithPasswordHash`, and the `account` DDL in
- * `auth/auth_ddl.ts`.
+ * `auth/migrations/full_auth_schema.sql`.
  *
  * No read projects the whole set: `ACCOUNT_READ_COLUMNS` is the row less the
  * hash, and the narrower projections below name their columns.
@@ -94,7 +94,7 @@ const ACCOUNT_SUMMARY_COLUMNS = [
 /**
  * The full `actor` column set — the same fail-loud discipline as
  * `ACCOUNT_COLUMNS` (this module owns both tables). Keep in sync with
- * `Actor` and the `actor` DDL in `auth/auth_ddl.ts`.
+ * `Actor` and the `actor` DDL in `auth/migrations/full_auth_schema.sql`.
  */
 export const ACTOR_COLUMNS = [
 	'id',

@@ -51,7 +51,8 @@ export interface CellMemberRow {
  * The full `cell_member` column set, named explicitly so a row read fails
  * loud on schema drift (see `CELL_COLUMNS` in `db/cell_queries.ts`). Column
  * order mirrors the Rust twin's `member_columns(alias)` (`fuz_cell`). Keep in
- * sync with `CellMemberRow` and the `cell_member` DDL in `db/cell_ddl.ts`.
+ * sync with `CellMemberRow` and the `cell_member` DDL in
+ * `db/cell_migrations/full_cell_schema.sql`.
  */
 export const CELL_MEMBER_COLUMNS = [
 	'list_id',

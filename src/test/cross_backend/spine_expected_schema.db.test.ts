@@ -25,8 +25,8 @@ import type { Db } from '#lib/db/db.ts';
 import { create_pglite_db } from '#lib/db/db_pglite.ts';
 import { run_migrations } from '#lib/db/migrate.ts';
 import { AUTH_MIGRATION_NS } from '#lib/auth/migrations.ts';
-import { CELL_MIGRATION_NS } from '#lib/db/cell_ddl.ts';
-import { FACT_MIGRATION_NS } from '#lib/db/fact_ddl.ts';
+import { CELL_MIGRATION_NS } from '#lib/db/cell_migrations.ts';
+import { FACT_MIGRATION_NS } from '#lib/db/fact_migrations.ts';
 import { sync_expected_schema_fixture } from '#lib/testing/schema_ready_fixture.ts';
 
 // The committed fixture loaded at runtime by `create_spine_ready_route_spec`

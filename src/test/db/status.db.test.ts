@@ -35,7 +35,7 @@ beforeEach(async () => {
 	await run_migrations(db, [{ namespace: '_init', migrations: [] }]);
 });
 
-const named = (name: string): Migration => ({ name, up: async () => {} });
+const named = (name: string): Migration => ({ name, sql: 'SELECT 1' });
 
 const seed_applied_row = async (
 	namespace: string,

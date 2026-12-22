@@ -96,7 +96,8 @@ export interface CellRow {
  * outage class). Column order mirrors the Rust twin's `cell_columns(alias)`
  * (`fuz_cell`), which decodes the same projection positionally. The derived
  * `grant_count` is not a column — `cell_row_projection` appends it. Keep
- * in sync with `CellRow` and the `cell` DDL in `db/cell_ddl.ts`.
+ * in sync with `CellRow` and the `cell` DDL in
+ * `db/cell_migrations/full_cell_schema.sql`.
  */
 export const CELL_COLUMNS = [
 	'id',

@@ -6,7 +6,24 @@
  * Records auth mutations (login, logout, grant, revoke, etc.) for
  * security monitoring and operational visibility.
  *
- * Table DDL and indexes live in `auth/audit_log_ddl.ts`.
+ * The table is created by `auth/migrations/full_auth_schema.sql`. What its
+ * envelope columns assume of multi-actor accounts:
+ *
+ * - `actor_id` + `account_id`, when both populated, refer to the same
+ *   account (derivable via `actor.account_id`). Denormalized for indexed
+ *   audit queries; do not let them disagree.
+ * - `target_actor_id` + `target_account_id`, same rule when both populated.
+ * - `target_account_id` is the SSE/WS socket-close key: sessions are
+ *   account-grain, so this column carries the routing identity even on
+ *   actor-bound events.
+ * - `target_actor_id` is populated iff the event subject is actor-bound
+ *   (`AuditLogEvent.target_actor_id` has the rule).
+ *
+ * The four identity columns carry no foreign key. An audit log is an
+ * append-only historical record, not a live relational entity, and
+ * `ON DELETE SET NULL` would erase the attribution it exists to preserve. A
+ * soft-deleted account's ids JOIN-resolve; after a hard purge the raw id
+ * survives, and the purge's audit event snapshots the identity into metadata.
  *
  * @module
  */

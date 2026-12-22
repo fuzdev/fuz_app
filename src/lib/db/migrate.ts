@@ -1,8 +1,8 @@
 /**
  * Identity-tracked database migration runner.
  *
- * Migrations are named `{name, up}` objects in ordered arrays, grouped by
- * namespace. A `schema_version` table records one row per applied migration —
+ * Migrations are `{name, sql}` objects in ordered arrays, grouped by
+ * namespace, as in the Rust spine. A `schema_version` table records one row per applied migration —
  * `(namespace, name, sequence, applied_at)` — and the runner verifies the
  * applied list is a name-prefix of the code's migration array at boot.
  *
@@ -33,8 +33,9 @@
  * **Chain idempotency, not migration idempotency**: the chain-tx wraps every
  * migration replayed in a single boot, so an individual migration may
  * temporarily produce intermediate state that a later migration reverses
- * (e.g. v0's `ROLE_GRANT_INDEXES` recreates an index that v1 drops; chain-tx
- * hides this from observers). What matters is that the *committed end state*
+ * (e.g. `full_auth_schema` creates an index that
+ * `role_grant_offer_and_scoped_role_grants` drops; chain-tx hides this from
+ * observers). What matters is that the *committed end state*
  * matches; the in-tx steps may not be individually idempotent against an
  * arbitrary mid-chain target.
  *
@@ -67,15 +68,23 @@ import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import type { Db } from './db.ts';
 import { pg_error_code } from './pg_error.ts';
+import { split_sql_statements } from './sql_statements.ts';
 
 /**
- * A single migration: a name + an `up` function applied inside a transaction.
+ * A single migration: a stable `name` and the SQL it runs, inside the chain's
+ * transaction. Twin of the Rust `fuz_db::Migration`.
  *
- * Throw from `up` to roll back the entire chain.
+ * `sql` holds one statement or several (`split_sql_statements`, which refuses
+ * a text it can't split), with no parameters. A statement that fails rolls
+ * back the entire chain. A step that depends on what the database holds is
+ * written in SQL, as a condition of the statement (`IF NOT EXISTS`,
+ * `WHERE …`) or a `DO` block. It holds no transaction control (`BEGIN`,
+ * `COMMIT`, `ROLLBACK`): a `COMMIT` or `ROLLBACK` would end the chain's
+ * transaction, and its lock with it.
  */
 export interface Migration {
 	name: string;
-	up: (db: Db) => Promise<void>;
+	sql: string;
 }
 
 /**
@@ -414,7 +423,9 @@ export const run_migrations = async (
 			for (let i = applied.length; i < migrations.length; i++) {
 				const m = migrations[i]!;
 				try {
-					await m.up(tx);
+					for (const statement of split_sql_statements(m.sql)) {
+						await tx.query(statement);
+					}
 					await tx.query(
 						`INSERT INTO schema_version (namespace, name, sequence)
 						 VALUES ($1, $2, $3)`,

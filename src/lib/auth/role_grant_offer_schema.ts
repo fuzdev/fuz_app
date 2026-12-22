@@ -7,7 +7,8 @@
  * On accept, the offer's `resulting_role_grant_id` links to the role_grant row
  * produced by `query_accept_offer`.
  *
- * Table DDL and index-side sentinel constants live in `auth/role_grant_offer_ddl.ts`.
+ * Table DDL lives in `auth/migrations/`, the index-side sentinel constants in
+ * `auth/role_grant_offer_sql.ts`.
  *
  * @module
  */

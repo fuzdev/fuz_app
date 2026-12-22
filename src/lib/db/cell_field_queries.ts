@@ -49,7 +49,8 @@ export interface CellFieldRow {
  * The full `cell_field` column set, named explicitly so a row read fails
  * loud on schema drift (see `CELL_COLUMNS` in `db/cell_queries.ts`). Column
  * order mirrors the Rust twin's `field_columns(alias)` (`fuz_cell`). Keep in
- * sync with `CellFieldRow` and the `cell_field` DDL in `db/cell_ddl.ts`.
+ * sync with `CellFieldRow` and the `cell_field` DDL in
+ * `db/cell_migrations/full_cell_schema.sql`.
  */
 export const CELL_FIELD_COLUMNS = [
 	'source_id',

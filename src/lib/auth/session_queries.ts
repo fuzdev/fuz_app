@@ -103,7 +103,7 @@ export const query_create_session = async (
  * `ACCOUNT_COLUMNS` in `auth/account_queries.ts` for the outage class this
  * discipline exists to prevent; the Rust twin already names columns at every
  * session site). Keep in sync with `AuthSession` and the migration chain's
- * end state — not the frozen v0 DDL in `auth/auth_ddl.ts`, which still
+ * end state — not the frozen `auth/migrations/full_auth_schema.sql`, which still
  * creates `last_seen_at` for the appended drop migration to remove.
  */
 export const AUTH_SESSION_COLUMNS = [

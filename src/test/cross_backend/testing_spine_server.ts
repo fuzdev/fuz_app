@@ -42,9 +42,9 @@ import type { RuntimeDeps } from '#lib/runtime/deps.ts';
 import { cell_audit_events } from '#lib/auth/cell_audit_events.ts';
 import { create_audit_emitter } from '#lib/auth/audit_emitter.ts';
 import { create_audit_log_config } from '#lib/auth/audit_log_schema.ts';
-import { CELL_MIGRATION_NS } from '#lib/db/cell_ddl.ts';
+import { CELL_MIGRATION_NS } from '#lib/db/cell_migrations.ts';
 import { SSE_KEEP_ALIVE_INTERVAL_MS_MAX } from '#lib/realtime/sse_constants.ts';
-import { FACT_MIGRATION_NS } from '#lib/db/fact_ddl.ts';
+import { FACT_MIGRATION_NS } from '#lib/db/fact_migrations.ts';
 import {
 	create_serve_cell_fact_route_spec,
 	create_serve_fact_route_spec

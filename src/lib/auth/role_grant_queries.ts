@@ -18,7 +18,7 @@ import {
 	ROLE_GRANT_OFFER_SCOPE_KIND_GLOBAL_TOKEN,
 	ROLE_GRANT_OFFER_SCOPE_SENTINEL_UUID,
 	ROLE_GRANT_OFFER_WITH_GRANTOR_SELECT
-} from './role_grant_offer_ddl.ts';
+} from './role_grant_offer_sql.ts';
 import type { SupersededOffer } from './role_grant_offer_schema.ts';
 import {
 	offer_pending_predicate,
@@ -29,10 +29,10 @@ import {
 /**
  * The full `role_grant` column set, named explicitly so a row read fails loud
  * on schema drift (see `ACCOUNT_COLUMNS` in `auth/account_queries.ts` for the
- * outage class). Column order follows `RoleGrant` — the frozen `fuz_auth` v0
+ * outage class). Column order follows `RoleGrant` — the frozen `full_auth_schema`
  * body plus the appended `scope_kind` / `scope_id` / `revoked_reason` /
  * `source_offer_id` columns. Keep in sync with `RoleGrant` and the
- * `role_grant` migration chain in `auth/auth_ddl.ts`.
+ * `role_grant` migration chain in `auth/migrations.ts`.
  */
 export const ROLE_GRANT_COLUMNS = [
 	'id',

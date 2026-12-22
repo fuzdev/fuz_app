@@ -141,8 +141,13 @@ stability for the full statement.
 migrations per namespace. The shared `schema_version` table records one
 row per applied migration: `(namespace, name, sequence, applied_at)`,
 with a `(namespace, name)` PK and a `(namespace, sequence)` unique
-constraint. `Migration` is `{name, up}`; the name appears in error
-messages and is the unit of identity in the tracker.
+constraint. `Migration` is `{name, sql}`; the name appears in error
+messages and is the unit of identity in the tracker. The runner splits `sql`
+into its statements (`split_sql_statements`, `db/sql_statements.ts`) and sends
+them one at a time, since PGlite and pglet take one statement per query; a
+text it can't split fails the migration before any of it runs. The spine's
+own texts are `.sql` files the Rust spine runs copies of (./migrations.md
+§The SQL files).
 
 `create_app_backend` reads `default_transaction_isolation` first and
 refuses anything but `read committed` (`TransactionIsolationError`) before
@@ -272,7 +277,7 @@ would still hydrate a dropped `deleted_at` as `undefined` — which is why
 is a compile error. The per-subsystem inventories live in
 `src/lib/auth/CLAUDE.md` and the named-projections paragraph of
 `src/lib/db/CLAUDE.md`; the
-placement rule (a const lives in its table's query module, or in its `*_ddl.ts`
+placement rule (a const lives in its table's query module, or in its `*_sql.ts`
 when two query modules project the table) is documented on `db/sql_columns.ts`.
 fuz_app pins the whole set with one registry test,
 `src/test/db/column_projections.db.test.ts`, which also forces every public

@@ -11,7 +11,7 @@ import { assert, describe, test } from 'vitest';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
 import { SESSION_COOKIE_NAME } from '#lib/auth/session_cookie.ts';
-import { CELL_MIGRATION_NS } from '#lib/db/cell_ddl.ts';
+import { CELL_MIGRATION_NS } from '#lib/db/cell_migrations.ts';
 import type { Db } from '#lib/db/db.ts';
 import { default_audit_factory, type AuditFactory } from '#lib/server/app_backend.ts';
 import { default_in_process_suite_options } from '#lib/testing/cross_backend/in_process_setup.ts';

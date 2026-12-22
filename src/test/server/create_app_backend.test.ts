@@ -14,8 +14,8 @@ import { create_app_server, type AppServerOptions } from '#lib/server/app_server
 import { create_app_backend, type AppBackend, type AuditFactory } from '#lib/server/app_backend.ts';
 import { create_loopback_app_server_options, stub_password_deps } from '#lib/testing/app_server.ts';
 import { AUTH_MIGRATION_NS } from '#lib/auth/migrations.ts';
-import { CELL_MIGRATION_NS } from '#lib/db/cell_ddl.ts';
-import { FACT_MIGRATION_NS } from '#lib/db/fact_ddl.ts';
+import { CELL_MIGRATION_NS } from '#lib/db/cell_migrations.ts';
+import { FACT_MIGRATION_NS } from '#lib/db/fact_migrations.ts';
 import type { MigrationNamespace } from '#lib/db/migrate.ts';
 import { create_audit_emitter } from '#lib/auth/audit_emitter.ts';
 import { create_test_keyring } from '../auth/session_test_helpers.ts';
@@ -119,18 +119,9 @@ describe('create_app_backend', () => {
 		'migration_namespaces option splices consumer migrations after auth',
 		{ timeout: 15_000 },
 		async () => {
-			const ran: Array<string> = [];
 			const ns: MigrationNamespace = {
 				namespace: 'test_ns_a',
-				migrations: [
-					{
-						name: 'v0',
-						up: async (db) => {
-							ran.push('a_v0');
-							await db.query('CREATE TABLE test_ns_a_table (id SERIAL PRIMARY KEY)');
-						}
-					}
-				]
+				migrations: [{ name: 'v0', sql: 'CREATE TABLE test_ns_a_table (id SERIAL PRIMARY KEY)' }]
 			};
 
 			const backend = await create_app_backend({
@@ -141,7 +132,7 @@ describe('create_app_backend', () => {
 				migration_namespaces: [ns]
 			});
 
-			assert.deepStrictEqual(ran, ['a_v0']);
+			assert.deepStrictEqual(await backend.deps.db.query('SELECT id FROM test_ns_a_table'), []);
 
 			const namespaces = backend.migration_results.map((r) => r.namespace);
 			assert.deepStrictEqual(namespaces, [AUTH_MIGRATION_NS.namespace, 'test_ns_a']);
@@ -161,27 +152,15 @@ describe('create_app_backend', () => {
 		'migration_namespaces preserves order across multiple namespaces',
 		{ timeout: 15_000 },
 		async () => {
-			const ran: Array<string> = [];
 			const ns_a: MigrationNamespace = {
 				namespace: 'order_a',
-				migrations: [
-					{
-						name: 'a_v0',
-						up: async () => {
-							ran.push('a');
-						}
-					}
-				]
+				migrations: [{ name: 'a_v0', sql: 'CREATE TABLE order_a_table (id INT PRIMARY KEY)' }]
 			};
 			const ns_b: MigrationNamespace = {
 				namespace: 'order_b',
+				// fails unless `order_a` ran first
 				migrations: [
-					{
-						name: 'b_v0',
-						up: async () => {
-							ran.push('b');
-						}
-					}
+					{ name: 'b_v0', sql: 'CREATE TABLE order_b_table (id INT REFERENCES order_a_table(id))' }
 				]
 			};
 
@@ -193,7 +172,6 @@ describe('create_app_backend', () => {
 				migration_namespaces: [ns_a, ns_b]
 			});
 
-			assert.deepStrictEqual(ran, ['a', 'b']);
 			const namespaces = backend.migration_results.map((r) => r.namespace);
 			assert.deepStrictEqual(namespaces, [AUTH_MIGRATION_NS.namespace, 'order_a', 'order_b']);
 

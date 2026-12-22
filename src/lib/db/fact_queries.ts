@@ -35,7 +35,7 @@ export interface FactRow {
  * The full `fact` column set, named explicitly so a row read fails loud on
  * schema drift (see `ACCOUNT_COLUMNS` in `auth/account_queries.ts` for the
  * outage class). Keep in sync with `FactRow` and the `fact` DDL in
- * `db/fact_ddl.ts`.
+ * `db/fact_migrations/full_fact_schema.sql`.
  */
 export const FACT_COLUMNS = [
 	'hash',
@@ -78,9 +78,8 @@ export interface PutFactInput {
 /**
  * Idempotently insert a fact row.
  *
- * `bytes` xor `external_url` per the `fact_storage_present` CHECK
- * constraint; the caller is responsible for satisfying it (the queries
- * layer does not second-guess). Returns `true` when a new row was
+ * The caller passes exactly one of `bytes` and `external_url`, as the store
+ * does: the `fact_storage_present` CHECK refuses neither, not both. Returns `true` when a new row was
  * inserted, `false` when a row already existed (caller can use this to
  * decide whether to also write `fact_ref`).
  */

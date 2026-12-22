@@ -47,8 +47,8 @@ import { describe, test, assert, beforeAll } from 'vitest';
 import { AUTH_MIGRATION_NS } from '#lib/auth/migrations.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import type { RequestContext } from '#lib/auth/request_context.ts';
-import { CELL_MIGRATION_NS } from '#lib/db/cell_ddl.ts';
-import { FACT_MIGRATION_NS } from '#lib/db/fact_ddl.ts';
+import { CELL_MIGRATION_NS } from '#lib/db/cell_migrations.ts';
+import { FACT_MIGRATION_NS } from '#lib/db/fact_migrations.ts';
 import type { Db } from '#lib/db/db.ts';
 import { run_migrations } from '#lib/db/migrate.ts';
 import {

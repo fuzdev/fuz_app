@@ -59,7 +59,12 @@ the code.
   reserved spine names (`reserved_migration_namespaces`): both runners refuse
   a namespace under one unless `create_spine_migration_namespace` built it —
   admission by object identity, so this module owns the names without
-  importing the auth, cell, or fact chains.
+  importing the auth, cell, or fact chains. A `Migration` is `{name, sql}`.
+- `sql_statements.ts` — `split_sql_statements`, which divides a migration's
+  `sql` into the statements the runner sends one at a time (PGlite and pglet
+  refuse several in one query): strings, quoted identifiers, dollar quotes,
+  comments and parentheses read as PostgreSQL's lexer reads them, and a text it
+  can't place the ends of refused.
 - `query_deps.ts` — `QueryDeps = {db}`, the first param to every `query_*`.
 - `assert_row.ts` — `assert_row(row, context)` for INSERT … RETURNING.
 - `pg_error.ts` — `pg_error_code` (SQLSTATE extractor for `pg`/PGlite/pglet errors), `is_pg_unique_violation` (Postgres `23505`).
@@ -140,8 +145,10 @@ axis — no tenant/hub scoping; globally unique on active rows. Soft delete via
 The wire schemas + RPC handlers + authz predicates for this layer live in
 `auth/` — see `auth/CLAUDE.md` §Cell layer. The DDL/query split here is:
 
-- **`cell_ddl.ts`** — `cell` + `cell_grant` + `cell_field` + `cell_member`
-  tables; single-migration `CELL_MIGRATION_NS` (namespace `fuz_cell`).
+- **`cell_migrations.ts`** — `cell` + `cell_grant` + `cell_field` + `cell_member`
+  tables; single-migration `CELL_MIGRATION_NS` (namespace `fuz_cell`), its SQL
+  `cell_migrations/full_cell_schema.sql`, imported through the generated
+  `cell_migration_sql.ts` (../../../docs/migrations.md §The SQL files).
   `cell.visibility TEXT NOT NULL DEFAULT 'private'` with the column `CHECK`
   `cell_visibility_check` (`'private'`, `'public'`) — a top-level access-control column, peer to
   `cell_grant`, not a `data` field. `cell.kind text` (nullable) is the
@@ -254,15 +261,16 @@ Content-addressed byte store. Cells reference facts by blake3 hash
 (`cell.refs`, derived from `data`); the fact layer stores the bytes and
 records who holds them. Optional — minimal consumers never migrate it.
 
-- **`fact_ddl.ts`** — `fact` (content-addressed bytes: embedded `bytes` xor
-  `external_url`, CHECK enforces exactly one) + `fact_ref` (declared
+- **`fact_migrations.ts`** — `fact` (content-addressed bytes: embedded `bytes` or
+  `external_url`; the CHECK requires at least one, the store writes exactly one) + `fact_ref` (declared
   dependency edges; `target_hash` deliberately not an FK, for federation) +
   `memo` (`(fn_id, input_hash) → output_hash`; the table ships, no store
   reads or writes it yet) + `fact_holder` (`(actor_id, hash)` possession
   rows, both FKs cascading). `FACT_MIGRATION_NS`, namespace
   `fuz_facts` — frozen and append-only (`full_fact_schema`, then
-  `fact_holder`), each entry statement-identical with the Rust `fuz_fact`
-  migration of the same name.
+  `fact_holder`), each entry's SQL a file in `fact_migrations/`, imported
+  through the generated `fact_migration_sql.ts` and byte-identical with the
+  Rust `fuz_fact` migration of the same name.
 - **`fact_queries.ts`** — mechanical `query_put_fact` (idempotent `ON CONFLICT
 DO NOTHING`), `_put_fact_refs`, `_get_fact` / `_get_fact_meta` / `_has_fact`
   / `_get_fact_refs`, `_delete_fact` (returns `{size, external_url}` for

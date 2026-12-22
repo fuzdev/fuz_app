@@ -5,7 +5,7 @@
  *
  * Twins of the Rust spine's `role_grant_active_sql`, `role_grant_live_sql`, and
  * `offer_pending_predicate` (with its `OFFER_TERMINAL_COLUMNS`). The frozen
- * partial-index DDL (`auth/role_grant_offer_ddl.ts`, `auth/migrations.ts`)
+ * partial-index DDL (`auth/migrations/`)
  * keeps its literal predicate text, since a migration body never changes.
  *
  * @module

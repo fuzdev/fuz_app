@@ -20,10 +20,11 @@ import {
 	type Migration,
 	type MigrationNamespace
 } from '#lib/db/migrate.ts';
+import { pg_error_code } from '#lib/db/pg_error.ts';
 import { create_default_db_factory, reset_public_schema } from '#lib/testing/db.ts';
 import { AUTH_MIGRATION_NS } from '#lib/auth/migrations.ts';
-import { CELL_MIGRATION_NS } from '#lib/db/cell_ddl.ts';
-import { FACT_MIGRATION_NS } from '#lib/db/fact_ddl.ts';
+import { CELL_MIGRATION_NS } from '#lib/db/cell_migrations.ts';
+import { FACT_MIGRATION_NS } from '#lib/db/fact_migrations.ts';
 
 const noop_init = async (_db: Db): Promise<void> => {};
 const factory = create_default_db_factory(noop_init);
@@ -41,7 +42,26 @@ beforeEach(async () => {
 	await reset_public_schema(db);
 });
 
-const named = (name: string, up: Migration['up'] = async () => {}): Migration => ({ name, up });
+const named = (name: string, sql = 'SELECT 1'): Migration => ({ name, sql });
+
+/** A statement every engine refuses, with SQLSTATE `42P01`. */
+const FAILING_SQL = 'SELECT * FROM migrate_missing_table';
+
+/** The table `logged` migrations write to. */
+const create_run_log = async (): Promise<void> => {
+	await db.query('CREATE TABLE run_log (seq SERIAL PRIMARY KEY, name TEXT NOT NULL)');
+};
+
+/** A migration that records its run in `run_log`. */
+const logged = (name: string): Migration =>
+	named(name, `INSERT INTO run_log (name) VALUES ('${name}')`);
+
+/** The migrations that ran and committed, in order. */
+const read_run_log = async (): Promise<Array<string>> =>
+	(await db.query<{ name: string }>('SELECT name FROM run_log ORDER BY seq')).map((r) => r.name);
+
+const table_exists = async (name: string): Promise<boolean> =>
+	(await db.query('SELECT tablename FROM pg_tables WHERE tablename = $1', [name])).length > 0;
 
 const seed_applied_row = async (
 	namespace: string,
@@ -62,20 +82,13 @@ const assert_migration_error = (err: unknown): MigrationError => {
 
 describe('run_migrations', () => {
 	test('fresh DB runs all migrations', async () => {
-		const calls: Array<number> = [];
-		const migrations: Array<Migration> = [
-			named('m0', async () => {
-				calls.push(0);
-			}),
-			named('m1', async () => {
-				calls.push(1);
-			})
-		];
+		await create_run_log();
+		const migrations: Array<Migration> = [logged('m0'), logged('m1')];
 		const ns: MigrationNamespace = { namespace: 'fresh_ns', migrations };
 
 		const results = await run_migrations(db, [ns]);
 
-		assert.deepStrictEqual(calls, [0, 1]);
+		assert.deepStrictEqual(await read_run_log(), ['m0', 'm1']);
 		assert.strictEqual(results.length, 1);
 		assert.strictEqual(results[0]!.namespace, 'fresh_ns');
 		assert.deepStrictEqual(results[0]!.applied_names, ['m0', 'm1']);
@@ -96,12 +109,8 @@ describe('run_migrations', () => {
 
 	test('pre-existing schema skips completed migrations', async () => {
 		const migrations: Array<Migration> = [
-			named('skip_a', async (d) => {
-				await d.query('CREATE TABLE IF NOT EXISTS migrate_test_a (id INT)');
-			}),
-			named('skip_b', async (d) => {
-				await d.query('CREATE TABLE IF NOT EXISTS migrate_test_b (id INT)');
-			})
+			named('skip_a', 'CREATE TABLE IF NOT EXISTS migrate_test_a (id INT)'),
+			named('skip_b', 'CREATE TABLE IF NOT EXISTS migrate_test_b (id INT)')
 		];
 		const ns: MigrationNamespace = { namespace: 'skip_ns', migrations };
 
@@ -210,12 +219,8 @@ describe('run_migrations', () => {
 
 	test('any failure rolls back the whole pending chain', async () => {
 		const migrations: Array<Migration> = [
-			named('rb_a', async (d) => {
-				await d.query('CREATE TABLE IF NOT EXISTS rollback_test (id INT)');
-			}),
-			named('rb_b', async () => {
-				throw new Error('intentional failure');
-			})
+			named('rb_a', 'CREATE TABLE IF NOT EXISTS rollback_test (id INT)'),
+			named('rb_b', FAILING_SQL)
 		];
 		const ns: MigrationNamespace = { namespace: 'rollback_ns', migrations };
 
@@ -230,18 +235,54 @@ describe('run_migrations', () => {
 		);
 		assert.strictEqual(rows.length, 0);
 
-		const tables = await db.query<{ tablename: string }>(
-			"SELECT tablename FROM pg_tables WHERE tablename = 'rollback_test'"
+		assert.ok(!(await table_exists('rollback_test')));
+	});
+
+	test('a migration runs every statement of its sql, and a later one failing undoes them', async () => {
+		const several = `
+			-- a comment; with a semicolon
+			CREATE TABLE several_a (id INT, note TEXT DEFAULT ';');
+			CREATE TABLE several_b (id INT);
+			DO $$ BEGIN
+				ALTER TABLE several_b ADD CONSTRAINT several_b_id CHECK (id > 0);
+			EXCEPTION WHEN duplicate_object THEN NULL;
+			END $$;
+			-- a tail comment
+		`;
+		const namespace = 'several_ns';
+		const err = assert_migration_error(
+			await assert_rejects(() =>
+				run_migrations(db, [
+					{ namespace, migrations: [named('several', `${several};${FAILING_SQL}`)] }
+				])
+			)
 		);
-		assert.strictEqual(tables.length, 0);
+		assert.strictEqual(err.kind, 'migration-failed');
+		assert.ok(!(await table_exists('several_a')));
+
+		await run_migrations(db, [{ namespace, migrations: [named('several', several)] }]);
+		assert.ok(await table_exists('several_a'));
+		await assert_rejects(() => db.query('INSERT INTO several_b (id) VALUES (0)'));
+	});
+
+	test('a text that cannot be split fails the migration before any of it runs', async () => {
+		const err = assert_migration_error(
+			await assert_rejects(() =>
+				run_migrations(db, [
+					{
+						namespace: 'unsplit_ns',
+						migrations: [named('unsplit', "CREATE TABLE unsplit_test (id INT); SELECT 'open")]
+					}
+				])
+			)
+		);
+		assert.strictEqual(err.kind, 'migration-failed');
+		assert.include(err.message, 'unterminated string at line 1');
+		assert.ok(!(await table_exists('unsplit_test')));
 	});
 
 	test('first migration failure leaves no rows', async () => {
-		const migrations: Array<Migration> = [
-			named('first_fail', async () => {
-				throw new Error('boom');
-			})
-		];
+		const migrations: Array<Migration> = [named('first_fail', FAILING_SQL)];
 		const ns: MigrationNamespace = { namespace: 'first_fail_ns', migrations };
 
 		const err = assert_migration_error(await assert_rejects(() => run_migrations(db, [ns])));
@@ -301,11 +342,7 @@ describe('run_migrations', () => {
 		};
 		const ns_failing: MigrationNamespace = {
 			namespace: 'cross_failing',
-			migrations: [
-				named('failing_0', async () => {
-					throw new Error('intentional failure');
-				})
-			]
+			migrations: [named('failing_0', FAILING_SQL)]
 		};
 
 		const err = assert_migration_error(
@@ -332,52 +369,36 @@ describe('run_migrations', () => {
 	});
 
 	test('retry after failure re-runs the whole pending chain from prior committed state', async () => {
-		let migration_0_runs = 0;
+		await create_run_log();
 		const failing_migrations: Array<Migration> = [
-			named('resume_0', async (d) => {
-				migration_0_runs++;
-				await d.query('CREATE TABLE IF NOT EXISTS resume_test (id INT)');
-			}),
-			named('resume_1', async () => {
-				throw new Error('intentional failure');
-			})
+			named('resume_0', 'CREATE TABLE resume_test (id INT)'),
+			named('resume_1', FAILING_SQL)
 		];
 		const ns: MigrationNamespace = { namespace: 'resume_ns', migrations: failing_migrations };
 
 		await assert_rejects(() => run_migrations(db, [ns]));
-		assert.strictEqual(migration_0_runs, 1);
+		assert.ok(!(await table_exists('resume_test')));
 
 		// "fix" migration 1 and re-run — migration 0 MUST re-run because the
 		// prior attempt rolled back
-		let migration_1_ran = false;
-		const fixed_migrations: Array<Migration> = [
-			failing_migrations[0]!,
-			named('resume_1', async () => {
-				migration_1_ran = true;
-			})
-		];
+		const fixed_migrations: Array<Migration> = [failing_migrations[0]!, logged('resume_1')];
 		const fixed_ns: MigrationNamespace = { namespace: 'resume_ns', migrations: fixed_migrations };
 
 		const results = await run_migrations(db, [fixed_ns]);
 
-		assert.strictEqual(migration_0_runs, 2);
-		assert.ok(migration_1_ran);
+		assert.ok(await table_exists('resume_test'));
+		assert.deepStrictEqual(await read_run_log(), ['resume_1']);
 		assert.strictEqual(results.length, 1);
 		assert.deepStrictEqual(results[0]!.applied_names, ['resume_0', 'resume_1']);
 	});
 
 	test('error wraps cause for debuggability', async () => {
-		const original = new Error('root cause');
-		const migrations: Array<Migration> = [
-			named('cause_0', async () => {
-				throw original;
-			})
-		];
+		const migrations: Array<Migration> = [named('cause_0', FAILING_SQL)];
 		const ns: MigrationNamespace = { namespace: 'cause_ns', migrations };
 
 		const err = assert_migration_error(await assert_rejects(() => run_migrations(db, [ns])));
 		assert.strictEqual(err.kind, 'migration-failed');
-		assert.strictEqual(err.cause, original);
+		assert.strictEqual(pg_error_code(err.cause), '42P01');
 	});
 
 	test('empty migrations array produces no result', async () => {
@@ -390,9 +411,7 @@ describe('run_migrations', () => {
 
 	test('concurrent run_migrations on same namespace both succeed', async () => {
 		const migrations: Array<Migration> = [
-			named('conc_0', async (d) => {
-				await d.query('CREATE TABLE IF NOT EXISTS concurrent_test (id INT)');
-			})
+			named('conc_0', 'CREATE TABLE IF NOT EXISTS concurrent_test (id INT)')
 		];
 		const ns: MigrationNamespace = { namespace: 'concurrent_ns', migrations };
 
@@ -420,17 +439,12 @@ describe('run_migrations', () => {
 
 	describe('repair scenarios', () => {
 		test('suffix-delete: runner re-applies missing tail', async () => {
-			let m1_runs = 0;
-			const migrations: Array<Migration> = [
-				named('rep_0'),
-				named('rep_1', async () => {
-					m1_runs++;
-				})
-			];
+			await create_run_log();
+			const migrations: Array<Migration> = [named('rep_0'), logged('rep_1')];
 			const ns: MigrationNamespace = { namespace: 'suffix_del_ns', migrations };
 
 			await run_migrations(db, [ns]);
-			assert.strictEqual(m1_runs, 1);
+			assert.deepStrictEqual(await read_run_log(), ['rep_1']);
 
 			// suffix-delete the last row
 			await db.query(`DELETE FROM schema_version WHERE namespace = $1 AND name = $2`, [
@@ -440,7 +454,7 @@ describe('run_migrations', () => {
 
 			// re-run: rep_1 re-applies, sequence continues from max+1
 			const results = await run_migrations(db, [ns]);
-			assert.strictEqual(m1_runs, 2);
+			assert.deepStrictEqual(await read_run_log(), ['rep_1', 'rep_1']);
 			assert.deepStrictEqual(results[0]!.applied_names, ['rep_1']);
 
 			// tracker is whole again — and the new row's sequence is max+1 (1 in
@@ -518,23 +532,13 @@ describe('run_migrations', () => {
 
 describe('baseline', () => {
 	test('happy path: inserts rows for the supplied prefix without executing them', async () => {
-		let any_up_ran = false;
-		const migrations: Array<Migration> = [
-			named('bl_0', async () => {
-				any_up_ran = true;
-			}),
-			named('bl_1', async () => {
-				any_up_ran = true;
-			}),
-			named('bl_2', async () => {
-				any_up_ran = true;
-			})
-		];
+		await create_run_log();
+		const migrations: Array<Migration> = [logged('bl_0'), logged('bl_1'), logged('bl_2')];
 		const ns: MigrationNamespace = { namespace: 'baseline_ns', migrations };
 
 		await baseline(db, ns, ['bl_0', 'bl_1']);
 
-		assert.strictEqual(any_up_ran, false, 'baseline must not execute migration up()');
+		assert.deepStrictEqual(await read_run_log(), [], 'baseline must not run a migration');
 
 		const rows = await db.query<{ name: string; sequence: number }>(
 			'SELECT name, sequence FROM schema_version WHERE namespace = $1 ORDER BY sequence',
@@ -551,7 +555,7 @@ describe('baseline', () => {
 		// run_migrations now applies only the un-baselined tail
 		const results = await run_migrations(db, [ns]);
 		assert.deepStrictEqual(results[0]!.applied_names, ['bl_2']);
-		assert.strictEqual(any_up_ran, true);
+		assert.deepStrictEqual(await read_run_log(), ['bl_2']);
 	});
 
 	test('happy path on a fresh DB creates the new-shape tracker table', async () => {

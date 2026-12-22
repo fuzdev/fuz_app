@@ -1,6 +1,6 @@
 # auth/
 
-> Auth domain: identity, crypto, schema + DDL, queries, middleware, routes,
+> Auth domain: identity, crypto, schema + migrations, queries, middleware, routes,
 > RPC actions, cleanup.
 
 For design rationale and threat model: ../../../docs/identity.md and
@@ -35,10 +35,10 @@ The categories are root ../../../CLAUDE.md §AppDeps Vocabulary. What auth adds:
 - `auth/bootstrap_account.ts` — `bootstrap_account`, the one-shot keeper bootstrap: one transaction holds the `bootstrap_lock`, the account and grants, the session and its cookie line, the success row, and last the token burn — a failed burn (`BootstrapTokenBurnError`) rolls everything back and answers `token_file_undeletable`. `read_bootstrap_token` is the read it and `is_bootstrap_available` share. Its success (`BootstrapAccountSuccess`, internal) is the Rust `BootstrapSuccess`: the session token, the account and actor, and the signed `Set-Cookie` line.
 - `auth/bootstrap_token_store.ts` — `BootstrapTokenStore`, the one seam to the token file. Its read refuses a file with a second hard link, which would outlive the burn under the other name. Twin of the Rust trait.
 
-### Schemas, types, DDL
+### Schemas and types
 
 Convention — `*_schema.ts` holds a domain's `@fuzdev/fuz_schema` schemas;
-`*_ddl.ts` holds DDL strings. Every wire shape in auth is a fuz_schema
+the tables' DDL is the migrations' SQL files (§Migrations). Every wire shape in auth is a fuz_schema
 schema, its timestamps `Timestamp`s, its usernames `UsernameCanonical` on
 output.
 
@@ -48,12 +48,10 @@ output.
 - `auth/scope_kind_schema.ts`, `auth/credential_type_schema.ts`, `auth/grant_path_schema.ts` — the other open name registries (§Open-registry composition) and their builtins. A `scope_kind` is copied into the row and its audit metadata; the grammar keeps out the partial unique indexes' `'GLOBAL'` token. Each scope kind carries a required `exists` resolver, which the grant verbs run (`auth/grant_scope.ts`).
 - `auth/token_lifetime.ts` — `TokenLifetimeInput` (`eternal` or `ttl`), required on `account_token_create`: no default, so `expires_at IS NULL` always means deliberately eternal.
 - `auth/token_scope.ts` — per-credential authority narrowing on `api_token.scope`: `TokenScope` / `TokenScopeInput`, `parse_stored_token_scope` (fail-closed, byte-capped at mint and read as on the Rust spine), and the `<section>:<id>` capability vocabulary (`rpc:<method>`, `surface:<name>`). Not an open registry — ../../../docs/security.md §Token scoping says why.
-- `auth/auth_ddl.ts` — DDL and seeds for the core identity tables.
-- `auth/audit_log_schema.ts` — `AUDIT_EVENT_TYPES` (the builtins; read the frozen constant, not a copy), `AuditEventTypeName`, `audit_metadata_schemas`, `AuditLogEvent` (its `actor_id` / `target_actor_id` TSDoc is the per-event table), `create_audit_log_config`, `role_grant_audit_metadata` (the one shape of a `role_grant_create` / `role_grant_revoke` row's metadata, twin of the Rust spine's), the revocation scopes (§Audit emitter), and the wire rows.
-- `auth/audit_log_ddl.ts` — the `audit_log` table; `seq BIGSERIAL` for cursor-based gap fill (`create_db` parses int8 so `seq` reads as a number).
+- `auth/audit_log_schema.ts` — `AUDIT_EVENT_TYPES` (the builtins; read the frozen constant, not a copy), `AuditEventTypeName`, `audit_metadata_schemas`, `AuditLogEvent` (its `actor_id` / `target_actor_id` TSDoc is the per-event table), `create_audit_log_config`, `role_grant_audit_metadata` (the one shape of a `role_grant_create` / `role_grant_revoke` row's metadata, twin of the Rust spine's), the revocation scopes (§Audit emitter), and the wire rows. The table's `seq BIGSERIAL` is for cursor-based gap fill (`create_db` parses int8 so `seq` reads as a number).
 - `auth/invite_schema.ts`, `auth/app_settings_schema.ts` (a single-row table, `CHECK (id = 1)`) — rows and wire shapes.
 - `auth/role_grant_offer_schema.ts` — `RoleGrantOffer`, `RoleGrantOfferJson`, `to_role_grant_offer_json`.
-- `auth/role_grant_offer_ddl.ts` — the offer table and indexes, `ROLE_GRANT_OFFER_SCOPE_SENTINEL_UUID` / `ROLE_GRANT_OFFER_SCOPE_KIND_GLOBAL_TOKEN`, `ROLE_GRANT_OFFER_COLUMNS` and the shared `ROLE_GRANT_OFFER_WITH_GRANTOR_SELECT` CTE tail (homed here, not with the queries, because `role_grant_queries.ts` writes offer rows too and must not import the offer queries).
+- `auth/role_grant_offer_sql.ts` — `ROLE_GRANT_OFFER_SCOPE_SENTINEL_UUID` / `ROLE_GRANT_OFFER_SCOPE_KIND_GLOBAL_TOKEN` (what the partial unique indexes read a null scope as, so an `ON CONFLICT` target names them), `ROLE_GRANT_OFFER_COLUMNS` and the shared `ROLE_GRANT_OFFER_WITH_GRANTOR_SELECT` CTE tail (homed here, not with the queries, because `role_grant_queries.ts` writes offer rows too and must not import the offer queries).
 - `auth/role_grant_sql.ts` — the liveness predicates every grant and offer read shares (`role_grant_active_sql`, `role_grant_live_sql` for a grant whose actor and account are live too, `offer_pending_predicate`), twins of the Rust spine's.
 - `auth/role_grant_offer_notifications.ts` — the offer-lifecycle WS notification specs and their post-commit send helpers (§WS notifications).
 
@@ -403,7 +401,9 @@ for it. The same scope-aware check runs for actions in
 
 `auth/migrations.ts` — a frozen, append-only chain (`full_auth_schema`
 first) under the reserved namespace `'fuz_auth'` (`AUTH_MIGRATION_NS`), each
-entry twinned by name on the Rust spine. The reserved names are
+entry twinned on the Rust spine by name and SQL text. Each entry's SQL is
+`auth/migrations/<name>.sql`, imported through the generated
+`auth/auth_migration_sql.ts` (../../../docs/migrations.md §The SQL files). The reserved names are
 `reserved_migration_namespaces` in `db/migrate.ts`, a consumer namespace under
 one refused as `namespace-reserved`; that refusal, the runner contract, and the
 operator recipes are ../../../docs/migrations.md.
