@@ -1629,21 +1629,26 @@ the spine reads neither. The nginx rules and an example block are
 
 ## Dev Setup Tasks
 
-`dev/setup.ts` holds the helpers a project's dev setup and reset tasks
-compose: the env file, the bootstrap token, the database, a seeded dev
-account. Files come through directory handles the task root opens, so a helper
-working through them reaches only the directories it was handed: `DirRead`,
-`DirWrite`, and `DirRemove` (`runtime/dir.ts`), which a gro `FsDir` satisfies. The Postgres client
-programs come through `PostgresProgramDeps`, each a `ProgramFactory`
-(`runtime/deps.ts`): a function the task root writes over its spawn that makes
-the program with extra environment, or returns `null` when it isn't
-installed. The root decides which `createdb` and `dropdb` run and what they
-see; the helper adds only the URL's password. A gro `SpawnProgram` satisfies
-`Program`:
+`dev/setup.ts` holds the helpers a project's dev setup and reset tasks compose:
+the env file, the bootstrap token, the database, a seeded dev account. Files
+come through directory handles the task root opens, so a helper working through
+them reaches only the directories it was handed: `DirRead`, `DirWrite`, and
+`DirRemove` (`runtime/dir.ts`), which a gro `FsDir` satisfies. The Postgres
+client programs come through `PostgresProgramDeps`, each a `ProgramFactory`
+(`runtime/deps.ts`): a function that makes the program with extra environment,
+or returns `null` when it isn't installed. A gro task root gets both from
+`find_postgres_programs(spawn)`, or writes its own. The root decides which
+`createdb` and `dropdb` run and what they see; the helper adds only the URL's
+password. A gro `SpawnProgram` satisfies `Program`:
 
 ```typescript
 // src/tasks/dev_setup.task.ts
-import { create_database, read_env_vars, setup_env_file } from '@fuzdev/fuz_app/dev/setup.ts';
+import {
+	create_database,
+	find_postgres_programs,
+	read_env_vars,
+	setup_env_file
+} from '@fuzdev/fuz_app/dev/setup.ts';
 import { fs } from '@fuzdev/gro/fs.ts';
 import { spawn } from '@fuzdev/gro/spawn.ts';
 import type { Task } from '@fuzdev/gro/task.ts';
@@ -1655,11 +1660,7 @@ export const task: Task = {
 		const { DATABASE_URL } = await read_env_vars(fs.project, '.env.development', [
 			'DATABASE_URL'
 		]);
-		await create_database(
-			// `null` when it isn't installed, which `create_database` reports
-			{ createdb: (env) => spawn.find('createdb', { pass_env: ['PG*'], env }) },
-			DATABASE_URL ?? ''
-		);
+		await create_database(find_postgres_programs(spawn), DATABASE_URL ?? '');
 	}
 };
 ```
@@ -1697,11 +1698,11 @@ prompting. `postgres://localhost/app` reaches `localhost` over TCP; write
 `postgres:///app` for the default Unix socket. A URL's password reaches the
 program as `PGPASSWORD` in its environment, never its argv, where the process
 list would show it — the factory's `env`, which wins over a host `PGPASSWORD`
-that `pass_env` forwards. A URL with no password leaves the program to libpq's
+forwarded to it. A URL with no password leaves the program to libpq's
 other sources: a `PGPASSWORD` passed through, or `~/.pgpass` (gro's spawn
-passes `HOME`). `pass_env: ['PG*']` forwards the libpq variables a shell would
-have given it; anything else the program needs is the root's to pass. A
-failure is reported as it happened, never retried another way.
+passes `HOME`). `find_postgres_programs` forwards the libpq variables (`PG*`)
+a shell would have given it; anything else the program needs is the root's to
+pass. A failure is reported as it happened, never retried another way.
 
 A URL that isn't Postgres runs neither program: `file://` (PGlite) resets by
 running the `remove_pglite_data_dir` the root writes over gro's guarded

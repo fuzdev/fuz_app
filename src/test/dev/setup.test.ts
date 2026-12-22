@@ -5,14 +5,16 @@
  * @module
  */
 
-import { test, describe, assert } from 'vitest';
+import { test, describe, assert, vi, afterEach } from 'vitest';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 import { mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fs, type FsDir } from '@fuzdev/gro/fs.ts';
+import { spawn } from '@fuzdev/gro/spawn.ts';
 
 import {
 	create_database,
+	find_postgres_programs,
 	generate_cookie_key,
 	read_env_vars,
 	reset_database,
@@ -330,6 +332,57 @@ const factory_of = (respond?: Parameters<typeof create_mock_program>[0]) =>
 
 /** The calls the program a factory hands out has seen. */
 const calls_of = (factory: MockProgramFactory) => factory.program?.calls ?? [];
+
+describe('find_postgres_programs', () => {
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	test('looks up each program when its factory is called, null when missing', () => {
+		const found: Array<string> = [];
+		const programs = find_postgres_programs({
+			find: (name) => {
+				found.push(name);
+				return null;
+			}
+		});
+		assert.deepStrictEqual(found, []);
+		assert.isNull(programs.createdb({}));
+		assert.isNull(programs.dropdb({}));
+		assert.deepStrictEqual(found, ['createdb', 'dropdb']);
+	});
+
+	test("takes gro's spawn", () => {
+		const programs = find_postgres_programs(spawn);
+		// whether or not PostgreSQL is installed here
+		const createdb = programs.createdb({});
+		assert.ok(createdb === null || typeof createdb.out === 'function');
+	});
+
+	test("the host's PG* reach the program, and the helper's env wins over them", async () => {
+		vi.stubEnv('PGHOST', 'host_from_env');
+		vi.stubEnv('PGPASSWORD', 'password_from_env');
+		vi.stubEnv('UNRELATED_SECRET', 'not forwarded');
+		// gro's own `find` and environment rules, over a program that prints what it sees
+		const programs = find_postgres_programs({
+			find: (_name, options) => spawn.find('env', options)
+		});
+		for (const make of [programs.createdb, programs.dropdb]) {
+			for (const [env, password] of [
+				[{ PGPASSWORD: 'password_from_url' }, 'password_from_url'],
+				[{}, 'password_from_env']
+			] as const) {
+				const program = make(env);
+				assert.ok(program);
+				const { stdout } = await program.out([]);
+				const lines = stdout.split('\n');
+				assert.include(lines, 'PGHOST=host_from_env');
+				assert.include(lines, `PGPASSWORD=${password}`);
+				assert.notInclude(stdout, 'UNRELATED_SECRET');
+			}
+		}
+	});
+});
 
 describe('create_database', () => {
 	test('creates the database on the server the URL names, its password in the environment', async () => {

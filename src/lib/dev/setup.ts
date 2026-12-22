@@ -6,16 +6,16 @@
  * root opens, so a helper reaches the directories it was handed and no others;
  * gro's `fs.project` and `fs_paths.open_path` make them. Nothing here reads the
  * environment. The Postgres client programs the database helpers run come
- * through `PostgresProgramDeps`, each a factory the task root writes over its
- * spawn (with gro, `(env) => spawn.find('createdb', {pass_env: ['PG*'], env})`),
- * so the root decides which binary runs and which environment it sees.
+ * through `PostgresProgramDeps`, each a factory the task root makes over its
+ * spawn (with gro, `find_postgres_programs(spawn)`), so the root decides which
+ * binary runs and which environment it sees.
  *
  * @module
  */
 
 import { to_hex } from '@fuzdev/fuz_util/hex.ts';
 
-import type { ProgramFactory, ProgramOutput } from '../runtime/deps.ts';
+import type { Program, ProgramFactory, ProgramOutput } from '../runtime/deps.ts';
 import {
 	join_dir_path,
 	to_dir_display_path,
@@ -175,10 +175,7 @@ export interface ResetDatabaseOptions {
  * installed. A helper calls each factory once per run with the environment
  * that carries `DATABASE_URL`'s password (`{PGPASSWORD}`, or `{}` for a URL
  * with none), so the password reaches the program the way libpq reads it and
- * never its argv. At a gro task root:
- * `(env) => spawn.find('createdb', {pass_env: ['PG*'], env})` — `env` wins over
- * a host `PGPASSWORD` that `PG*` forwards, and gro's spawn base passes `HOME`
- * for `~/.pgpass`.
+ * never its argv. A gro task root makes both with `find_postgres_programs`.
  *
  * Each program connects to the server `DATABASE_URL` names: host, port, role,
  * and query parameters (`sslmode`, a socket `host`) all come from the URL,
@@ -191,6 +188,26 @@ export interface PostgresProgramDeps {
 	/** Makes `dropdb`, or `null` when it isn't installed. */
 	dropdb: ProgramFactory;
 }
+
+/**
+ * Make the database helpers' programs over a spawn root, each looked up when a
+ * helper asks for it. A program sees the host's `PG*` variables, so a
+ * `PGHOST` or `PGSSLMODE` still applies where the URL is silent, and the
+ * helper's environment, whose `PGPASSWORD` wins over a forwarded one.
+ *
+ * @param spawn - gro's `spawn`, unnarrowed, since a narrowed root takes no
+ *   `PG*` glob; anything whose `find` lets `env` win over `pass_env` will do
+ * @returns the factories, each making `null` when its program isn't installed
+ */
+export const find_postgres_programs = (spawn: {
+	find: (
+		name: string,
+		options: { pass_env: ReadonlyArray<string>; env: Readonly<Record<string, string>> }
+	) => Program | null;
+}): PostgresProgramDeps => ({
+	createdb: (env) => spawn.find('createdb', { pass_env: ['PG*'], env }),
+	dropdb: (env) => spawn.find('dropdb', { pass_env: ['PG*'], env })
+});
 
 /** Capabilities for `reset_database`. */
 export interface ResetDatabaseDeps extends PostgresProgramDeps {
