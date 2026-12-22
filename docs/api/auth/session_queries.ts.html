@@ -23,15 +23,15 @@
 		<link href="/_app/immutable/chunks/qzjbwbTS.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/hWJyV7ZK.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/6sp0h1_q.js" rel="modulepreload">
-		<link href="/_app/immutable/entry/app.ClrRl1hB.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/0.Dn2WFCp-.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.BC0P0-0t.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.Bry4PZg3.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/C2e8YK1Q.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/BO6mWsIp.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yQC99TMY.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/yWx_1vUe.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/Cs8us9i6.js" rel="modulepreload">
-		<link href="/_app/immutable/chunks/DGDh11tB.js" rel="modulepreload">
-		<link href="/_app/immutable/nodes/2.DUdeqJaB.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/DnzVGFXV.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/2.n5TjGWSm.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CxuY1yZB.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/D7P638yv.js" rel="modulepreload">
 		<link href="/_app/immutable/chunks/CMLJYHjj.js" rel="modulepreload">
@@ -102,7 +102,7 @@ leftover column into the strict-validated wire shapes (see
 <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/account_queries.ts#ACCOUNT_COLUMNS"><!--[0--><!--[-1-->ACCOUNT_COLUMNS<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> in <!--]--><!--[3--><!--[0--><!--[--><!--[2--><!--[0--><a class="module-link chip " href="/docs/api/auth/account_queries.ts"><!--[0--><!--[-1-->auth/account_queries.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> for the outage class this
 discipline exists to prevent; the Rust twin already names columns at every
 session site). Keep in sync with <!--]--><!--[3--><!--[0--><!--[--><!--[1--><!--[0--><a class="declaration-link chip" href="/docs/api/auth/account_schema.ts#AuthSession"><!--[0--><!--[-1-->AuthSession<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2--> and the migration chain's
-end state — not the frozen v0 DDL in <!--]--><!--[3--><!--[0--><!--[--><!--[2--><!--[0--><a class="module-link chip " href="/docs/api/auth/auth_ddl.ts"><!--[0--><!--[-1-->auth/auth_ddl.ts<!--]--><!----><!--]--></a><!--]--><!--]--><!--]--><!--]--><!--]--><!--[2-->, which still
+end state — not the frozen <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->auth/migrations/full_auth_schema.sql<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2-->, which still
 creates <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->last_seen_at<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> for the appended drop migration to remove.<!--]--><!--]--><!----></p><!--]--><!--]--><!--]--><!----></div><!----><!--]--> <code data-lang="ts" class="svelte-jqsy8a"><!--[-1--><!----><span class="token_special_keyword">import</span> <span class="token_punctuation">{</span><span class="token_constant">AUTH_SESSION_COLUMNS</span><span class="token_punctuation">}</span> <span class="token_special_keyword">from</span> <span class="token_string">'@fuzdev/fuz_app/auth/session_queries.ts'</span><span class="token_punctuation">;</span><!----><!--]--></code><!----> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--><!----></article><!----></section><section><header><!----><h3 class="tome-section-header svelte-dz8ld7"><div class="flex:1"><!--[0--><div class="word-break:break-all">AUTH_SESSION_LIFETIME_MS</div><!----><!--]--></div> <a aria-label="link to this section" class="hashlink  svelte-1aeep1w" href="#AUTH_SESSION_LIFETIME_MS"><!--[-1-->#<!--]--></a> <span class="hashlink-scroll-target svelte-1aeep1w" id="AUTH_SESSION_LIFETIME_MS" aria-hidden="true"></span><!----><!----></h3><!----></header><!----> <article><p class="row justify-content:space-between"><!--[0--><a class="module-link chip " href="/docs/api/auth/session_queries.ts"><!--[-1-->auth/session_queries.ts<!--]--></a><!--]--><!----> <!--[0--><a class="chip" href="https://github.com/fuzdev/fuz_app/blob/main/src/lib/auth/session_queries.ts#L42" target="_blank" rel="noopener">view source</a><!--]--></p>  <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[1--><code data-lang="ts" class="svelte-jqsy8a"><!--[-1--><!----><span class="token_builtin">number</span><!----><!--]--></code><!--]--> <!--[-1--><!--]--> <!--[-1--><!--]--> <!--[0--><!----><div class="mb_lg"><!--[0--><!--[--><!--[8--><p><!--[--><!--[2-->Session lifetime in milliseconds (30 days).<!--]--><!--]--><!----></p><!--]--><!--[8--><p><!--[--><!--[2-->An <!--]--><!--[4--><strong><!--[--><!--[2-->absolute<!--]--><!--]--><!----></strong><!--]--><!--[2--> cap: <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->expires_at<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> is set once at mint and never extended —
 there is deliberately no touch/renewal query on either spine (a sliding
 window renews a leaked cookie forever; see <!--]--><!--[3--><!--[0--><!--[--><!--[-1--><code><!--[-1-->docs/security.md<!--]--><!----></code><!--]--><!--]--><!--]--><!--]--><!--[2--> §Session
@@ -221,16 +221,16 @@ the database clock in the statement that found it unexpired
 			
 			<script>
 				{
-					__sveltekit_f8qk9q = {
+					__sveltekit_1wq2g62 = {
 						base: "",
-						version: "50d82a43e609c74f28527558b977220e7b0f3ff6"
+						version: "e5d5c8259a45bda3465066ef85f340c322752430"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.qFpG7AgQ.js").then(async (kit) => {
-						kit.init(__sveltekit_f8qk9q);
-						const app = await import("/_app/immutable/entry/app.ClrRl1hB.js");
+						kit.init(__sveltekit_1wq2g62);
+						const app = await import("/_app/immutable/entry/app.BC0P0-0t.js");
 						kit.start(app, element, {
 							node_ids: [0, 2, 7],
 							data: [null,null,null],
