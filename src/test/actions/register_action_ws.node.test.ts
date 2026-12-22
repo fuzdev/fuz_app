@@ -20,7 +20,7 @@
  * @module
  */
 
-import { afterEach, assert, describe, test } from 'vitest';
+import { afterEach, assert, describe, test, vi } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { Hono } from 'hono';
 import { serve, upgradeWebSocket, type ServerType } from '@hono/node-server';
@@ -88,14 +88,17 @@ const is_response_to =
 const record_request = (id: number, value: string): string =>
 	JSON.stringify({ jsonrpc: '2.0', id, method: 'record', params: { value } });
 
-/** Long enough for a frame to cross loopback and its handler to run. */
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 150));
-
 interface TestServer {
 	port: number;
 	registry: ConnectionRegistry;
 	/** Values the `record` handler ran with, in order. */
 	recorded: Array<string>;
+	/**
+	 * Resolves once the server has read `count` messages over all its sockets
+	 * and a handler any of them dispatched has run. A test that a message runs
+	 * nothing waits on this, so it can't pass on a message still in flight.
+	 */
+	received: (count: number) => Promise<void>;
 	close: () => Promise<void>;
 }
 
@@ -167,13 +170,20 @@ const start_server = async (
 		receive_timeout: null,
 		log
 	});
+	let received = 0;
+	const wss = new WebSocketServer({ noServer: true });
+	wss.on('connection', (socket) => {
+		socket.on('message', () => {
+			received++;
+		});
+	});
 	const server: ServerType = await new Promise((resolve) => {
 		const s = serve(
 			{
 				fetch: app.fetch,
 				port: 0,
 				hostname: '127.0.0.1',
-				websocket: { server: new WebSocketServer({ noServer: true }) }
+				websocket: { server: wss }
 			},
 			() => resolve(s)
 		);
@@ -182,6 +192,11 @@ const start_server = async (
 		port: (server.address() as AddressInfo).port,
 		registry,
 		recorded,
+		received: async (count) => {
+			await vi.waitFor(() => assert.strictEqual(received, count), { timeout: 2000, interval: 5 });
+			// a dispatch reaches its handler in microtasks, all run by the next turn
+			await new Promise((resolve) => setImmediate(resolve));
+		},
 		close: () =>
 			new Promise((resolve, reject) => {
 				server.close((error) => (error ? reject(error) : resolve()));
@@ -250,7 +265,7 @@ describe('register_action_ws on Node — a client that withholds its close frame
 		// server still reads these frames while its close handshake is pending
 		client.send_text(record_request(2, 'after revocation'));
 		client.send_text(record_request(3, 'and again'));
-		await settle();
+		await server.received(3);
 
 		assert.deepStrictEqual(server.recorded, ['before revocation']);
 		assert.strictEqual(
@@ -273,7 +288,7 @@ describe('register_action_ws on Node — a client that withholds its close frame
 		assert.strictEqual(raw_ws_close_code(close), WS_CLOSE_CONNECTION_LIMIT);
 
 		oldest.send_text(record_request(2, 'oldest, after eviction'));
-		await settle();
+		await server.received(3);
 
 		assert.deepStrictEqual(server.recorded, ['oldest, before eviction', 'newest']);
 	});

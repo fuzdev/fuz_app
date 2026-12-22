@@ -22,7 +22,7 @@
 
 import { afterEach, assert, describe, test } from 'vitest';
 import type { AddressInfo } from 'node:net';
-import { request as http_request } from 'node:http';
+import { request as http_request, type Server } from 'node:http';
 import { connect as http2_connect, constants as http2_constants, createServer } from 'node:http2';
 import { Hono } from 'hono';
 import { serve, type ServerType } from '@hono/node-server';
@@ -34,7 +34,7 @@ import { open_sse_response } from './sse_test_helpers.ts';
 
 const log = new Logger('test', { level: 'off' });
 
-/** Long enough for a disconnect to cross loopback and the server to see it. */
+/** Long enough for a stream that wrongly ends to have ended. */
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 150));
 
 /** Poll until `predicate` holds, failing after `timeout_ms`. */
@@ -51,6 +51,8 @@ interface TestServer {
 	registry: SseRegistry<unknown>;
 	/** Resolves once the handler is waiting at its gate. */
 	reached_gate: () => Promise<void>;
+	/** Resolves once the server has seen the client leave. */
+	client_left: () => Promise<void>;
 	/** Lets the handler past its gate to build and register its stream. */
 	open_gate: () => void;
 	/** Resolves once the handler has returned its response. */
@@ -70,6 +72,7 @@ const start_server = async (transport: Transport): Promise<TestServer> => {
 	const gate_reached = Promise.withResolvers<void>();
 	const gate = Promise.withResolvers<void>();
 	const response_returned = Promise.withResolvers<void>();
+	const client_left = Promise.withResolvers<void>();
 	const app = new Hono();
 	app.get('/stream', async (c) => {
 		gate_reached.resolve();
@@ -90,11 +93,17 @@ const start_server = async (transport: Transport): Promise<TestServer> => {
 		},
 		(info) => on_listening(info)
 	);
+	// the response's own event, not the request's `signal`: the adapter makes that
+	// on first read, and when it is first read is part of what is tested
+	(server as Server).on('request', (_req, res) => {
+		res.once('close', () => client_left.resolve());
+	});
 	const { port } = await listening;
 	return {
 		port,
 		registry,
 		reached_gate: () => gate_reached.promise,
+		client_left: () => client_left.promise,
 		open_gate: () => gate.resolve(),
 		responded: () => response_returned.promise,
 		close: () =>
@@ -162,7 +171,7 @@ describe.each<Transport>(['http1', 'http2'])(
 			await server.reached_gate();
 
 			req.destroy();
-			await settle();
+			await server.client_left();
 			server.open_gate();
 			await server.responded();
 
