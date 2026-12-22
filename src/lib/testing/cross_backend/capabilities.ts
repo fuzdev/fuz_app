@@ -210,11 +210,11 @@ export interface BackendCapabilities {
 	 * the TS spine (`ConnectionRegistry.request_connection` drives the
 	 * round-trip, correlated by `register_action_ws`). A `MountFlag`: a backend
 	 * states `true` once it mounts `peer/ping` on a WS endpoint **and** the HTTP
-	 * RPC endpoint (the no-transport refusal).
-	 * Like ws/sse/cells, `peer/ping` stays
-	 * off the standard declared surface (it's a protocol action,
-	 * manifest-excluded), so this flag is the only opt-in into the peer parity
-	 * coverage.
+	 * RPC endpoint (the no-transport refusal, which
+	 * `describe_rpc_adversarial_cross_tests` sends). Like ws/sse/cells,
+	 * `peer/ping` stays off the standard declared surface (it's a protocol
+	 * action, manifest-excluded), so this flag is the only opt-in into the peer
+	 * parity coverage.
 	 */
 	readonly peer_request: boolean;
 	/**

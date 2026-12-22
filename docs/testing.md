@@ -1609,8 +1609,9 @@ differential takes the same option.
 skip_methods?})` (`testing/cross_backend/conformance_rpc_auth.ts`) turns each
 declared RPC method's auth gates into rows — anonymous → 401, a refused
 credential channel → 403 `credential_type_required`, a missing role → 403
-`insufficient_permissions` — so every method's live gate is checked on every
-backend, not only the methods someone wrote a row for. Spread the result into
+`insufficient_permissions`, a malformed `acting` included — so every method's
+live gate is checked on every backend, not only the methods someone wrote a row
+for. One more row sends a foreign `acting` → 400 `actor_not_on_account`. Spread the result into
 the same case array on both legs:
 
 ```ts
@@ -1742,15 +1743,17 @@ notification case offers on the first, and its reverse direction offers
 
 ### Malformed envelopes and invalid params
 
-`describe_rpc_adversarial_cross_tests({setup_test, surface_source, rpc_path?,
-live_rpc_endpoints?, skip_methods?})` (`testing/cross_backend/rpc_adversarial.ts`)
+`describe_rpc_adversarial_cross_tests({setup_test, surface_source, capabilities,
+rpc_path?, live_rpc_endpoints?, skip_methods?})` (`testing/cross_backend/rpc_adversarial.ts`)
 sends the in-process attack-surface suite's malformed-envelope and
 invalid-params cases to a spawned backend, since a backend that parses
 envelopes or params by hand can drift on either and the action-manifest
 parity gate doesn't compare param schemas. The case catalogs are
 `testing/rpc_envelope_cases.ts` and the module's TSDoc. `input_overrides`
 replaces a method's generated valid base, and `xfail_params` tracks a known
-divergence per case.
+divergence per case. It also sends the protocol methods over HTTP:
+`heartbeat` and `cancel` answer 404 `method_not_found`, and with
+`capabilities.peer_request`, `peer/ping` answers 400.
 
 Each case is sent by the keeper on the first channel the method admits, so
 the keeper must hold every role a declared method gates on
@@ -1761,6 +1764,7 @@ Without `live_rpc_endpoints`, `_testing_*` methods are skipped.
 describe_rpc_adversarial_cross_tests({
 	setup_test,
 	surface_source: create_spine_surface_spec(),
+	capabilities: handle.config.capabilities,
 	rpc_path
 });
 ```

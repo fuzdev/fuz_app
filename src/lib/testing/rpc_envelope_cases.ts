@@ -17,15 +17,17 @@ import type { AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 
 import type { AppSurfaceRpcEndpoint, AppSurfaceRpcMethod } from '../http/surface.ts';
 import { is_public_auth } from '../http/auth_shape.ts';
+import { is_void_schema } from '../http/schema_helpers.ts';
 import { JSONRPC_ERROR_CODES } from '../http/jsonrpc_errors.ts';
 import type { JsonrpcErrorCode, JsonrpcRequestId } from '../http/jsonrpc.ts';
 import { ERROR_AUTHENTICATION_REQUIRED, ERROR_INVALID_JSON_BODY } from '../http/error_schemas.ts';
 import { PROTOCOL_ACTION_METHODS } from '../actions/action_codegen.ts';
 import { TESTING_METHOD_PREFIX } from './surface_invariants.ts';
-import { assert_jsonrpc_error_response } from './rpc_helpers.ts';
+import { assert_jsonrpc_error_response, create_rpc_request_text } from './rpc_helpers.ts';
 import { assert_skip_entries_known } from './integration_helpers.ts';
 import {
 	generate_input_test_cases,
+	generate_undeclared_key_cases,
 	type InputTestCase,
 	type InputTestCaseOptions
 } from './adversarial_input_cases.ts';
@@ -75,8 +77,9 @@ export interface RpcEnvelopeCaseOptions {
 }
 
 /**
- * The JSON values that are neither an object nor `null`, one per JSON type —
- * what a `GET` `?params=` can carry that no input schema admits.
+ * The JSON values that are neither an object nor `null`, one per JSON type.
+ * No input schema admits one from a `GET` `?params=`, and a POST envelope
+ * refuses each, and `null` beside them.
  */
 const RPC_NON_OBJECT_PARAMS: ReadonlyArray<string> = ['42', '[1]', '"x"', 'true'];
 
@@ -248,6 +251,23 @@ export const create_rpc_envelope_cases = (
 			id: null,
 			reason: 'missing id query parameter'
 		});
+		// an empty value is a missing one, not a method or an id of ''
+		get('GET empty method → invalid_request', `?method=&id=${id}`, {
+			...invalid_request,
+			id: null,
+			reason: 'missing method query parameter'
+		});
+		get('GET empty id → invalid_request', `?method=${q(m)}&id=`, {
+			...invalid_request,
+			id: null,
+			reason: 'missing id query parameter'
+		});
+		get('GET unknown method name → method_not_found', `?method=__nonexistent_method__&id=${id}`, {
+			status: 404,
+			code: JSONRPC_ERROR_CODES.method_not_found,
+			id,
+			reason: null
+		});
 		// the whole query is decoded before any key is read, so the refusal
 		// echoes no id — a key the endpoint never reads included
 		get('GET undecodable query → invalid_request', `?method=${q(m)}&id=${id}&junk=%FF`, {
@@ -261,12 +281,15 @@ export const create_rpc_envelope_cases = (
 			id,
 			reason: null
 		});
-		// a present non-object `params` fails the envelope schema on POST
-		post(
-			'POST non-object params → invalid_request',
-			JSON.stringify({ jsonrpc: '2.0', id, method: m, params: 42 }),
-			{ ...invalid_request, id, reason: null }
-		);
+		// a present non-object `params`, `null` included, fails the envelope schema
+		// on POST
+		for (const value of [...RPC_NON_OBJECT_PARAMS, 'null']) {
+			post(
+				`POST non-object params (${value}) → invalid_request`,
+				create_rpc_request_text(m, value, id),
+				{ ...invalid_request, id, reason: null }
+			);
+		}
 	}
 
 	// The GET query string is no envelope, so a non-object `params` reaches the
@@ -404,7 +427,9 @@ export const assert_rpc_envelope_refusal = (
  * `generate_input_test_cases` minus its structural cases: a non-object body
  * is a non-object `params`, which the JSON-RPC envelope refuses
  * (`invalid_request`) before params validation runs, and the envelope cases
- * cover it. Every case returned owes 400 `invalid_params`.
+ * cover it. A void input, which the generator has no body for, gets the
+ * whole-body key cases: it takes no `params` or an empty object, and refuses
+ * any key. Every case returned owes 400 `invalid_params`.
  *
  * @param input - the method's input schema
  * @param options - a valid base `params` to seed the cases (`InputTestCaseOptions.base`),
@@ -416,6 +441,7 @@ export const generate_rpc_params_test_cases = (
 	input: AnySchema,
 	options?: InputTestCaseOptions
 ): Array<InputTestCase> =>
-	generate_input_test_cases(input, options).filter(
-		(tc) => tc.expected_error !== ERROR_INVALID_JSON_BODY
-	);
+	(is_void_schema(input)
+		? generate_undeclared_key_cases(input, {})
+		: generate_input_test_cases(input, options)
+	).filter((tc) => tc.expected_error !== ERROR_INVALID_JSON_BODY);

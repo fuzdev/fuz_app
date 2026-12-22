@@ -303,6 +303,8 @@ interface ProbeRequest {
 /** What a probe read back. */
 interface ProbeResponse {
 	readonly status: number;
+	/** The `Content-Type` header, or `null` without one. */
+	readonly content_type: string | null;
 	/** The raw body text — empty when the refusal carried none. */
 	readonly text: string;
 }
@@ -486,7 +488,11 @@ export const describe_transport_composition_cross_tests = (
 				headers,
 				...(probe.body === null ? {} : { body: probe.body })
 			});
-			return { status: res.status, text: await res.text() };
+			return {
+				status: res.status,
+				content_type: res.headers.get('content-type'),
+				text: await res.text()
+			};
 		}
 		const url = new URL(base_url);
 		const body = probe.over_cap_length === null ? (probe.body ?? '') : '';
@@ -503,7 +509,11 @@ export const describe_transport_composition_cross_tests = (
 			`\r\n` +
 			body;
 		const response = await raw_http_send(base_url, request);
-		return { status: response.status, text: response.body };
+		return {
+			status: response.status,
+			content_type: response.headers['content-type'] ?? null,
+			text: response.body
+		};
 	};
 
 	const run_case = async (c: TransportCompositionCase, fixture_setup: SetupTest): Promise<void> => {
@@ -513,6 +523,12 @@ export const describe_transport_composition_cross_tests = (
 			res.status,
 			c.expect.status,
 			`${case_name(c)}: status (body: ${res.text.slice(0, 200)})`
+		);
+		// the body's media type, sent even where the runtime drops the body
+		assert.strictEqual(
+			res.content_type?.split(';')[0]!.trim().toLowerCase(),
+			'application/json',
+			`${case_name(c)}: content type`
 		);
 		// a backend that declares no WS refusal body (Node's `@hono/node-server`)
 		// may answer with an empty one; a body it does send is still asserted

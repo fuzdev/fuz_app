@@ -49,7 +49,9 @@ import '../assert_dev_env.ts';
  * shape in `account_login` (the convergence the suite closed: the Rust spine
  * previously let three of these fall through to a lookup-miss 401, and TS let a
  * whitespace-only identifier through to a 401). Asserted via the error reason,
- * not just the status, so a same-status-wrong-body backend still fails.
+ * not just the status, so a same-status-wrong-body backend still fails. The
+ * password change (`password_path`) refuses an unknown body key the same way,
+ * ahead of checking the current password.
  *
  * **ASCII-only creation invariant:** a non-ASCII username is rejected at signup
  * input validation → 400 on every backend, so no Unicode username is ever
@@ -163,8 +165,9 @@ export interface IdentityParityCrossTestOptions {
 	 */
 	readonly bootstrap_path?: string | null;
 	/**
-	 * REST password-change route path, for the malformed-body case. Default
-	 * `/api/account/password` (the spine convention); `null` skips that case.
+	 * REST password-change route path, for its malformed-body and unknown-key
+	 * cases. Default `/api/account/password` (the spine convention); `null`
+	 * skips them.
 	 */
 	readonly password_path?: string | null;
 }
@@ -378,9 +381,10 @@ export const describe_identity_parity_cross_tests = (
 	const post_json = async (
 		fixture: Fixture,
 		path: string,
-		body: Record<string, unknown>
+		body: Record<string, unknown>,
+		headers?: Record<string, string>
 	): Promise<Attempt> => {
-		const res = await post_raw(fixture, path, JSON.stringify(body));
+		const res = await post_raw(fixture, path, JSON.stringify(body), headers);
 		const text = res.text;
 		let error: string | undefined;
 		try {
@@ -621,6 +625,29 @@ export const describe_identity_parity_cross_tests = (
 				'unknown body key'
 			);
 		});
+
+		// the current password is wrong, so a spine that drops the key answers 401
+		test_if(
+			password_path !== null,
+			'password change: unknown body key → 400 (strict object on both spines)',
+			async () => {
+				const fixture = await setup_test();
+				assert_attempt(
+					await post_json(
+						fixture,
+						password_path!,
+						{
+							current_password: `not-${DEFAULT_TEST_PASSWORD}`,
+							new_password: DEFAULT_TEST_PASSWORD,
+							unexpected_field: 'x'
+						},
+						fixture.create_session_headers()
+					),
+					400,
+					'password change unknown body key'
+				);
+			}
+		);
 	});
 
 	// The `Username` creation schema is ASCII-only by regex; both spines reject a

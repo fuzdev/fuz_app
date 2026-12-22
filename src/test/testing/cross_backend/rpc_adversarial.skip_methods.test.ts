@@ -10,6 +10,7 @@
 
 import { assert, describe, test } from 'vitest';
 
+import { in_process_capabilities } from '#lib/testing/cross_backend/capabilities.ts';
 import { describe_rpc_adversarial_cross_tests } from '#lib/testing/cross_backend/rpc_adversarial.ts';
 import type { SetupTest } from '#lib/testing/cross_backend/setup.ts';
 
@@ -26,6 +27,7 @@ const register = (skip_methods: Array<string>) => () =>
 		surface_source: skip_surface_source,
 		live_rpc_endpoints: skip_live_endpoints,
 		rpc_path: SKIP_RPC_PATH,
+		capabilities: in_process_capabilities,
 		skip_methods
 	});
 

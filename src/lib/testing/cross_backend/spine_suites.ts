@@ -1372,11 +1372,12 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 					c.options.session_cookie_name
 				),
 			rpc_path: c.config.rpc_path,
+			capabilities: c.config.capabilities,
 			input_overrides: c.options.rpc_input_overrides
 		}),
 		describe: describe_rpc_adversarial_cross_tests,
 		transcript: 'http',
-		required: { setup_test: true, surface_source: true }
+		required: { setup_test: true, surface_source: true, capabilities: true }
 	},
 	self_service_role: {
 		derive: (c) => ({ setup_test: c.setup(), rpc_path: c.config.rpc_path }),

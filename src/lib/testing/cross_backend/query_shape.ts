@@ -22,6 +22,9 @@ import '../assert_dev_env.ts';
  *   backend (a last-wins reader dispatches a different method per backend on
  *   the same request). Every response the GET handler writes — a dispatched
  *   answer and its own query refusal alike — is `Cache-Control: no-store`.
+ *   A no-arg call is any empty `params`: absent, `{}`, or a `GET`'s `null`
+ *   (`rpc_adversarial` pins that a POST envelope refuses `null`), for a void
+ *   input and an all-optional object alike.
  * - **`GET /api/facts/:hash`** (gated on `capabilities.fact_serving_admin_hash`) —
  *   strict query schema: unknown keys and a malformed `acting` are 400
  *   `invalid_query_params` even for an anonymous caller (query precedes the
@@ -38,7 +41,9 @@ import '../assert_dev_env.ts';
 import { describe, test, assert } from 'vitest';
 
 import { account_verify_action_spec } from '../../auth/account_action_specs.ts';
+import { role_grant_offer_list_action_spec } from '../../auth/role_grant_offer_action_specs.ts';
 import { ERROR_INVALID_QUERY_PARAMS } from '../../http/error_schemas.ts';
+import { create_rpc_request_text } from '../rpc_helpers.ts';
 import { requires, test_if } from './capabilities.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
 import { SPINE_ACCOUNT_STATUS_PATH, SPINE_RPC_PATH } from './spine_surface_constants.ts';
@@ -177,6 +182,34 @@ export const describe_query_shape_cross_tests = (options: QueryShapeCrossTestOpt
 				'a missing-method refusal is no-store'
 			);
 		});
+
+		for (const { method } of [account_verify_action_spec, role_grant_offer_list_action_spec]) {
+			test(`rpc: every empty params is the no-arg call: ${method}`, async () => {
+				const fixture = await setup_test();
+				const calls: Array<[label: string, url: string, init: RequestInit]> = [
+					...[undefined, '{}', 'null'].map((params): [string, string, RequestInit] => [
+						`GET params ${params ?? 'absent'}`,
+						`${rpc_path}?method=${method}&id=1${params === undefined ? '' : `&params=${encodeURIComponent(params)}`}`,
+						{ method: 'GET', headers: fixture.create_session_headers() }
+					]),
+					...[undefined, '{}'].map((params): [string, string, RequestInit] => [
+						`POST params ${params ?? 'absent'}`,
+						rpc_path,
+						{
+							method: 'POST',
+							headers: fixture.create_session_headers({ 'content-type': 'application/json' }),
+							body: create_rpc_request_text(method, params, 1)
+						}
+					])
+				];
+				for (const [label, url, init] of calls) {
+					const res = await fixture.transport(url, init);
+					const text = await res.text();
+					assert.strictEqual(res.status, 200, `${label}: ${text}`);
+					assert.property(JSON.parse(text), 'result', label);
+				}
+			});
+		}
 
 		test_if(
 			requires(capabilities, ['fact_serving_admin_hash']),

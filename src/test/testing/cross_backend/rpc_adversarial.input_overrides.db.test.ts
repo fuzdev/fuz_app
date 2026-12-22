@@ -15,6 +15,7 @@ import type { RequestResponseActionSpec } from '#lib/actions/action_spec.ts';
 import type { RpcEndpointSpec } from '#lib/http/surface.ts';
 import { create_test_app_surface_spec } from '#lib/testing/stubs.ts';
 import { default_in_process_setup } from '#lib/testing/cross_backend/in_process_setup.ts';
+import { in_process_capabilities } from '#lib/testing/cross_backend/capabilities.ts';
 import { describe_rpc_adversarial_cross_tests } from '#lib/testing/cross_backend/rpc_adversarial.ts';
 
 const session_cookie_name = '__Host-test_rpc_adversarial_overrides_session';
@@ -71,5 +72,6 @@ describe_rpc_adversarial_cross_tests({
 		rpc_endpoints
 	}),
 	rpc_path: RPC_PATH,
+	capabilities: in_process_capabilities,
 	input_overrides: new Map([['gizmo_register', { code: 'magic', size: 2 }]])
 });

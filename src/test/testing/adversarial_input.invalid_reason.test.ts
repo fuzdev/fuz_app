@@ -45,8 +45,9 @@ describe('expected_invalid_reason', () => {
 			a: s.pipe(s.string, s.min_length(1)),
 			b: s.pipe(s.number, s.integer, s.min_value(0))
 		});
+		const whole_body = ['non-object body (array)', 'extra unknown key', 'undeclared acting'];
 		for (const tc of generate_input_test_cases(Input)) {
-			if (tc.label === 'non-object body (array)' || tc.label === 'extra unknown key') {
+			if (whole_body.includes(tc.label)) {
 				assert.strictEqual(tc.field, undefined, tc.label);
 			} else {
 				assert.ok(tc.field === 'a' || tc.field === 'b', tc.label);

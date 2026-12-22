@@ -4,12 +4,12 @@ import './assert_dev_env.ts';
  * Schema-walk generation of adversarial inputs — payloads that must fail
  * validation.
  *
- * Focused cases: one representative wrong-type value per field, one format
- * violation per constrained field, one null and one missing case per required
- * field, plus whole-body structural attacks (non-object body, extra unknown
- * keys). Hono-free, so the cross-process suites reuse the generators the
- * in-process `describe_adversarial_input` and `describe_rpc_attack_surface_tests`
- * run.
+ * Focused cases: one representative wrong-type value and one null per field, the
+ * format violations of a constrained field and of an array's constrained
+ * items, one missing case per required field, plus whole-body structural
+ * attacks (non-object body, extra unknown keys). Hono-free, so the
+ * cross-process suites reuse the generators the in-process
+ * `describe_adversarial_input` and `describe_rpc_attack_surface_tests` run.
  *
  * @module
  */
@@ -17,15 +17,16 @@ import './assert_dev_env.ts';
 import { resolve_invalid_reason } from '../schema_meta.ts';
 import { ERROR_INVALID_REQUEST_BODY, ERROR_INVALID_JSON_BODY } from '../http/error_schemas.ts';
 import { parse, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
-import type { SchemaFieldBaseType } from '../http/schema_helpers.ts';
+import { get_schema_entries, unwrap_schema } from '@fuzdev/fuz_schema/introspect.ts';
+import type { SchemaFieldBaseType, SchemaFieldInfo } from '../http/schema_helpers.ts';
 
 import { format_issues } from '../schema_issues.ts';
 import {
 	detect_format,
-	detect_json_schema_format,
 	generate_valid_object,
 	generate_valid_object_with_field,
 	generate_valid_string_param,
+	generate_valid_value,
 	to_body_input,
 	to_field_json_schema,
 	to_object_schema_view,
@@ -59,20 +60,88 @@ const wrong_type_for = (
 	}
 };
 
-/** Format violation payloads — one per constraint type. */
-const format_violation = (format: string): { label: string; value: string } | null => {
+/** A candidate a constrained string may refuse, and what names it. */
+interface StringViolation {
+	label: string;
+	value: string;
+}
+
+/** A well-formed v4 UUID that names nothing. */
+const WELL_FORMED_UUID = '3f8a1c2e-1234-4abc-9def-0123456789ab';
+
+/**
+ * Format violation payloads by constraint type. A UUID's are junk and the
+ * spellings a permissive parser takes (`Uuid::parse_str`, PostgreSQL).
+ */
+const format_violations = (format: string | null): Array<StringViolation> => {
 	switch (format) {
 		case 'uuid':
-			return { label: 'malformed uuid', value: 'not-a-uuid' };
+			return [
+				{ label: 'malformed uuid', value: 'not-a-uuid' },
+				{ label: 'uuid without hyphens', value: WELL_FORMED_UUID.replaceAll('-', '') },
+				{ label: 'braced uuid', value: `{${WELL_FORMED_UUID}}` },
+				{ label: 'urn uuid', value: `urn:uuid:${WELL_FORMED_UUID}` },
+				{ label: 'uuid version nibble', value: '3f8a1c2e-1234-9abc-9def-0123456789ab' },
+				{ label: 'uuid variant nibble', value: '3f8a1c2e-1234-4abc-cdef-0123456789ab' }
+			];
 		case 'email':
-			return { label: 'malformed email', value: 'not-an-email' };
+			return [{ label: 'malformed email', value: 'not-an-email' }];
 		case 'date-time':
-			return { label: 'malformed datetime', value: 'not-a-date' };
+			return [{ label: 'malformed datetime', value: 'not-a-date' }];
 		case 'pattern':
-			return { label: 'pattern violation', value: "'; DROP TABLE --" };
+			return [{ label: 'pattern violation', value: "'; DROP TABLE --" }];
 		default:
-			return null;
+			return [];
 	}
+};
+
+/** `char` in its other case, or as is when it has none. */
+const flip_case = (char: string): string =>
+	char === char.toLowerCase() ? char.toUpperCase() : char.toLowerCase();
+
+/**
+ * The near-misses of `valid`, a value `schema`'s pattern accepts: empty, one
+ * character short, one long, and its first or last letter in the other case.
+ * A last character with no case is an `a` first, where the pattern takes one,
+ * so a run of hex digits has a letter to flip.
+ */
+const pattern_near_misses = (schema: AnySchema, valid: string): Array<StringViolation> => {
+	const chars = Array.from(valid);
+	const last = chars.length - 1;
+	if (last < 0) return [];
+	const near_misses: Array<StringViolation> = [
+		{ label: 'empty', value: '' },
+		{ label: 'one character short', value: chars.slice(0, -1).join('') },
+		{ label: 'one character long', value: valid + chars[last] }
+	];
+	const lettered = flip_case(chars[last]!) === chars[last] ? chars.with(last, 'a') : chars;
+	const cased = accepts(schema, lettered.join('')) ? lettered : chars;
+	const first = cased.findIndex((char) => flip_case(char) !== char);
+	for (const [label, index] of [
+		['first letter in the other case', first],
+		['last letter in the other case', last]
+	] as const) {
+		if (index < 0) continue;
+		near_misses.push({ label, value: cased.with(index, flip_case(cased[index]!)).join('') });
+	}
+	return near_misses;
+};
+
+/**
+ * The values `schema`, a string schema, refuses for its format: the format's
+ * violations and, for a pattern, the near-misses of `valid`. None when it has
+ * no format.
+ */
+const string_violations = (schema: AnySchema, valid: unknown): Array<StringViolation> => {
+	const format = detect_format(schema);
+	const candidates = format_violations(format);
+	if (format === 'pattern' && typeof valid === 'string') {
+		candidates.push(...pattern_near_misses(schema, valid));
+	}
+	return candidates.filter(
+		({ value }, i) =>
+			!accepts(schema, value) && candidates.findIndex((c) => c.value === value) === i
+	);
 };
 
 /**
@@ -85,6 +154,45 @@ const off_grid_in_range = (json: Record<string, unknown>, value: number, step: n
 	return typeof json.maximum === 'number' && up > json.maximum ? value - step : up;
 };
 
+/** The field info `generate_valid_value` reads for an array's string item. */
+const ITEM_FIELD: SchemaFieldInfo = {
+	name: 'item',
+	base_type: 'string',
+	required: true,
+	has_default: false,
+	nullable: false
+};
+
+/**
+ * Arrays holding one item the item schema refuses, for an array of strings with
+ * a format: a string violation of the item's, a number, and a null. The bad item
+ * follows the items of `valid_value` (a generated one when it is empty), or
+ * replaces the last where another would pass `max_items`. It is alone, with no
+ * near-misses, where no valid item can be generated.
+ */
+const bad_item_arrays = (
+	field_schema: AnySchema,
+	valid_value: unknown,
+	max_items: unknown
+): Array<{ label: string; value: Array<unknown> }> => {
+	const array_schema = unwrap_schema(field_schema);
+	if (array_schema.kind !== 'array' || !Array.isArray(valid_value)) return [];
+	const item_schema = array_schema.def;
+	if (!detect_format(item_schema)) return [];
+	const items: Array<unknown> = (
+		valid_value.length > 0 ? valid_value : [generate_valid_value(ITEM_FIELD, item_schema)]
+	).filter((item) => accepts(item_schema, item));
+	const kept =
+		typeof max_items === 'number' && items.length >= max_items ? items.slice(0, -1) : items;
+	return [
+		...string_violations(item_schema, items[0]),
+		{ label: 'number instead of string', value: 42 },
+		{ label: 'null', value: null }
+	]
+		.filter(({ value }) => !accepts(item_schema, value))
+		.map(({ label, value }) => ({ label, value: [...kept, value] }));
+};
+
 // --- Test case types ---
 
 /** One adversarial body for an input schema, and the error code it owes. */
@@ -93,7 +201,7 @@ export interface InputTestCase {
 	body: unknown;
 	/**
 	 * The one top-level field the case breaks; absent on a whole-body case (a
-	 * non-object body, an extra unknown key). An RPC refusal of the case owes
+	 * non-object body, an undeclared key). An RPC refusal of the case owes
 	 * the field's declared `invalid_reason` (`expected_invalid_reason`).
 	 */
 	field?: string;
@@ -129,14 +237,49 @@ export interface InputTestCaseOptions {
 }
 
 /**
+ * Generate the whole-body cases adding one key `input_schema` doesn't declare to
+ * a valid `base`, each only when the schema refuses it: an arbitrary key, and a
+ * well-formed `acting`. The dispatchers read `acting` themselves, so only the
+ * input's strictness refuses one it doesn't declare.
+ *
+ * @param input_schema - the input schema to attack
+ * @param base - a valid body, or `{}` for a void input
+ */
+export const generate_undeclared_key_cases = (
+	input_schema: AnySchema,
+	base: Record<string, unknown>
+): Array<InputTestCase> => {
+	const cases: Array<InputTestCase> = [
+		{
+			label: 'extra unknown key',
+			body: { ...base, __adversarial_extra: 'should_be_rejected' },
+			expected_error: ERROR_INVALID_REQUEST_BODY
+		}
+	];
+	if (!get_schema_entries(input_schema)?.acting) {
+		cases.push({
+			label: 'undeclared acting',
+			body: { ...base, acting: WELL_FORMED_UUID },
+			expected_error: ERROR_INVALID_REQUEST_BODY
+		});
+	}
+	return cases.filter(({ body }) => !accepts(input_schema, body));
+};
+
+/**
  * Generate adversarial test cases for a route's input schema.
  *
  * Produces focused, non-redundant cases:
- * - Whole-body: send array instead of object, extra unknown key
+ * - Whole-body: send array instead of object, an extra unknown key, and a
+ *   well-formed `acting` where the input declares none
  * - Missing required fields (without defaults)
  * - One wrong-type value per field
- * - Null for required non-nullable fields
- * - One format violation per constrained field
+ * - Null for every field that refuses it, optional ones included
+ * - The format violations of a constrained field: junk, a UUID's permissive
+ *   spellings, a pattern's near-misses (empty, one character short, one long,
+ *   a letter in the other case)
+ * - An array of constrained strings with one bad item: each of those
+ *   violations, a number, and a null
  * - String length (empty, one under `minLength`, one over `maxLength`), numeric
  *   (out of range, non-integer) and array-length
  *   (empty, one under `minItems`, one over `maxItems`) boundaries
@@ -209,15 +352,7 @@ export const generate_input_test_cases = (
 		expected_error: ERROR_INVALID_JSON_BODY
 	});
 
-	// whole-body structural: extra unknown key (enforces a strict `object`)
-	// only emit if the schema rejects unknown keys
-	if (!accepts(input_schema, { ...base, __adversarial_extra: 'rejected' })) {
-		cases.push({
-			label: 'extra unknown key',
-			body: { ...base, __adversarial_extra: 'should_be_rejected' },
-			expected_error: ERROR_INVALID_REQUEST_BODY
-		});
-	}
+	cases.push(...generate_undeclared_key_cases(input_schema, base));
 
 	for (const field of fields) {
 		const field_schema = view.field_schema(field.name)!;
@@ -265,25 +400,13 @@ export const generate_input_test_cases = (
 		const wrong = wrong_type_for(field.base_type);
 		if (wrong) push_field_case(`wrong type: ${field.name} (${wrong.label})`, wrong.value, 'type');
 
-		// null for required non-nullable fields
-		if (field.required && !field.nullable && field.base_type !== 'null') {
-			push_field_case(`null: ${field.name}`, null, 'type');
-		}
+		push_field_case(`null: ${field.name}`, null, 'type');
 
 		if (!field_base) continue; // no body to break a constraint on
 
 		// the field's input-side JSON Schema — format, pattern and bounds, read
 		// through a transform or pipe and under a nullable's `anyOf`
 		const json = to_field_json_schema(field_schema);
-
-		// format violation for constrained string fields
-		const format = detect_json_schema_format(json);
-		if (format) {
-			const violation = format_violation(format);
-			if (violation) {
-				push_field_case(`format: ${field.name} (${violation.label})`, violation.value, 'value');
-			}
-		}
 
 		// string length boundaries — `x`s are one UTF-16 unit and one code point
 		// each, so the over-`maxLength` string is over in either count
@@ -310,6 +433,17 @@ export const generate_input_test_cases = (
 					'value'
 				);
 			}
+		}
+
+		// format violations for constrained string fields, less the values a length
+		// boundary sent
+		const sent = new Set(
+			cases
+				.filter((c) => c.field === field.name)
+				.map((c) => (c.body as Record<string, unknown>)[field.name])
+		);
+		for (const { label, value } of string_violations(field_schema, valid_value)) {
+			if (!sent.has(value)) push_field_case(`format: ${field.name} (${label})`, value, 'value');
 		}
 
 		// numeric boundaries
@@ -368,6 +502,9 @@ export const generate_input_test_cases = (
 					Array.from({ length: json.maxItems + 1 }, () => null),
 					'value'
 				);
+			}
+			for (const { label, value } of bad_item_arrays(field_schema, valid_value, json.maxItems)) {
+				push_field_case(`item: ${field.name} (${label})`, value, 'value');
 			}
 		}
 	}
@@ -445,10 +582,7 @@ export const generate_params_test_cases = (params_schema: AnySchema): Array<Para
 
 	for (const field of view.fields) {
 		const field_schema = view.field_schema(field.name)!;
-		const format = detect_format(field_schema);
-		if (!format) continue; // unconstrained string — any value passes
-
-		const violation = format_violation(format);
+		const [violation] = format_violations(detect_format(field_schema));
 		if (violation && !accepts(field_schema, violation.value)) {
 			cases.push({
 				label: `${violation.label}: param ${field.name}`,
@@ -495,10 +629,7 @@ export const generate_query_test_cases = (query_schema: AnySchema): Array<QueryT
 		}
 
 		// format violation for constrained string fields
-		const format = detect_format(field_schema);
-		if (!format) continue;
-
-		const violation = format_violation(format);
+		const [violation] = format_violations(detect_format(field_schema));
 		if (violation && !accepts(field_schema, violation.value)) {
 			cases.push({
 				label: `${violation.label}: query ${field.name}`,

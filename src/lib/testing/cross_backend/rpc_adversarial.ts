@@ -11,13 +11,14 @@ import '../assert_dev_env.ts';
  * schemas. This suite sends the same requests over `fixture.transport` to
  * each backend.
  *
- * Two groups:
+ * Three groups:
  *
  * - **Envelopes** — `create_rpc_envelope_cases`, the in-process group's set:
  *   non-JSON body, wrong or missing `jsonrpc`, missing `method` or `id`, a
- *   batch array, non-object POST params, an unknown method, `GET` missing
- *   `method` or `id`, `GET` invalid-JSON params, `GET` non-object params on
- *   every read, and a `GET` of a mutating method.
+ *   batch array, non-object POST params, an unknown method over either verb,
+ *   `GET` missing or with an empty `method` or `id`, `GET` invalid-JSON
+ *   params, `GET` non-object params on every read, and a `GET` of a mutating
+ *   method.
  *   Each is sent by the principal its method's auth admits, so the envelope
  *   check is what refuses, and each pins status, JSON-RPC code, the echoed
  *   `id`, and `data.reason` (exact where the TS dispatcher sets one, absent
@@ -37,6 +38,12 @@ import '../assert_dev_env.ts';
  *   field or a whole-body case. One test per method, reporting every case that answers
  *   otherwise; `xfail_params` runs named cases of a method as their own
  *   `xfail_until` tests, for a known divergence on one backend.
+ * - **Protocol methods** — `heartbeat` and `cancel`, served on a socket alone,
+ *   answer the `method_not_found` of any unknown method, the whole envelope
+ *   alike with and without a credential (skipped for one an endpoint at
+ *   `rpc_path` mounts). `peer/ping`, which HTTP serves too
+ *   (`capabilities.peer_request`), is refused for having no socket to answer
+ *   over, and refuses an `acting` its input doesn't declare.
  *
  * The authorized principal is the keeper on the first channel the method's
  * auth admits: its session, else its daemon token or API token over a
@@ -44,10 +51,12 @@ import '../assert_dev_env.ts';
  * in-process `select_auth_app`. **Preconditions:** the keeper holds every
  * role a declared method gates on (`default_cross_process_setup` seeds
  * `keeper` and `admin`; pass `extra_keeper_roles` for others), and it has a
- * single actor. No generated body carries a valid `acting` — the generator's
- * base fills required and defaulted fields, and an optional one only where a
- * refinement needs it (each alone first, so an `acting` declared ahead of an
- * at-least-one or exactly-one-of pair stays out) — and a malformed `acting` is
+ * single actor. No generated body carries a valid `acting` its method declares —
+ * the generator's base fills required and defaulted fields, and an optional one
+ * only where a refinement needs it (each alone first, so an `acting` declared
+ * ahead of an at-least-one or exactly-one-of pair stays out); the well-formed
+ * one sent undeclared goes to methods that resolve no actor, where nothing reads
+ * it before validation — and a malformed `acting` is
  * read as omitted ahead of validation on both spines, so a single-actor
  * keeper resolves its actor and validation is what refuses. A keeper with a
  * second actor answers `actor_required` first; such a suite lists the
@@ -55,7 +64,7 @@ import '../assert_dev_env.ts';
  *
  * **Off the declared surface.** `live_rpc_endpoints` adds the methods the
  * backend live-mounts at `rpc_path` beyond the declared surface — cell verbs,
- * opt-in resolvers, the `_testing_*` backdoors. Both groups run over them too:
+ * opt-in resolvers, the `_testing_*` backdoors. The first two groups run over them too:
  * the envelope cases built from those methods, in a group of their own, and a
  * params test per method, `_testing_*` included (a daemon-only backdoor is
  * sent with the keeper's daemon token). A spine that keeps a method family off
@@ -63,8 +72,9 @@ import '../assert_dev_env.ts';
  *
  * Skipped: `_testing_*` methods on the declared surface (a declared surface
  * lists them only by accident; the live mount is where they are walked), and
- * the protocol actions (`PROTOCOL_ACTION_METHODS`, fixed shared specs covered
- * by the WS suites, which `generate_rpc_auth_conformance_cases` skips too).
+ * from the first two groups the protocol actions (`PROTOCOL_ACTION_METHODS`,
+ * fixed shared specs the WS suites cover, which
+ * `generate_rpc_auth_conformance_cases` skips too).
  *
  * Cross-process only: in-process, `describe_rpc_attack_surface_tests` runs
  * the same envelope cases and params generator.
@@ -82,7 +92,10 @@ import {
 	type RpcEndpointSpec
 } from '../../http/surface.ts';
 import { is_public_auth, type RouteAuth } from '../../http/auth_shape.ts';
+import { JSONRPC_VERSION } from '../../http/jsonrpc.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
+import { cancel_action_spec } from '../../actions/cancel.ts';
+import { heartbeat_action_spec } from '../../actions/heartbeat.ts';
 import {
 	BUILTIN_CREDENTIAL_TYPES,
 	CREDENTIAL_TYPE_API_TOKEN,
@@ -91,30 +104,37 @@ import {
 } from '../../auth/credential_type_schema.ts';
 import { PROTOCOL_ACTION_METHODS } from '../../actions/action_codegen.ts';
 import { TESTING_METHOD_PREFIX } from '../surface_invariants.ts';
-import { create_rpc_post_init } from '../rpc_helpers.ts';
+import { assert_jsonrpc_error_response, create_rpc_post_init } from '../rpc_helpers.ts';
 import { assert_skip_entries_known } from '../integration_helpers.ts';
 import {
 	assert_rpc_envelope_refusal,
 	create_rpc_envelope_cases,
 	generate_rpc_params_test_cases,
-	to_rpc_envelope_request
+	to_rpc_envelope_request,
+	type RpcEnvelopeCase
 } from '../rpc_envelope_cases.ts';
 import type { ConformancePrincipal } from './conformance_case.ts';
 import { resolve_conformance_principal } from './conformance_principal.ts';
-import type { RpcPathCrossSuiteOptions, TestFixture } from './setup.ts';
+import { requires, test_if } from './capabilities.ts';
+import type { RpcPathCapabilityGatedCrossSuiteOptions, TestFixture } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 import { xfail_until, type XfailMarker } from './xfail.ts';
 import { expected_invalid_reason, type InputTestCase } from '../adversarial_input_cases.ts';
 
+// The wire bytes, not the producer's constants (`actions/peer_ping.ts`), so a
+// renamed value fails here.
+const PEER_PING_METHOD = 'peer/ping';
+const REASON_PEER_NO_TRANSPORT = 'peer_no_transport';
+
 /** Options for `describe_rpc_adversarial_cross_tests`. */
-export interface RpcAdversarialCrossTestOptions extends RpcPathCrossSuiteOptions {
+export interface RpcAdversarialCrossTestOptions extends RpcPathCapabilityGatedCrossSuiteOptions {
 	/** The declared surface; the endpoint at `rpc_path` supplies the methods and their input schemas. */
 	readonly surface_source: AppSurfaceSpec;
 	/**
 	 * The endpoints the backend live-mounts (resolved —
 	 * `resolve_rpc_endpoints_for_setup` turns the factory form into this). The
 	 * methods the one at `rpc_path` carries beyond the declared surface run
-	 * through both groups too. Omitted, only declared methods run.
+	 * through the envelope and params groups too. Omitted, only declared methods run.
 	 */
 	readonly live_rpc_endpoints?: ReadonlyArray<RpcEndpointSpec>;
 	/**
@@ -186,14 +206,16 @@ const to_authorized_principal = (auth: RouteAuth): ConformancePrincipal => {
 	return principal;
 };
 
+/** The principal an envelope case is sent as. */
+const to_case_principal = (c: RpcEnvelopeCase): ConformancePrincipal =>
+	c.as === 'anonymous' ? 'anonymous' : to_authorized_principal(c.method.auth);
+
 const send_as = async (
 	fixture: TestFixture,
-	auth: RouteAuth,
-	as: 'authorized' | 'anonymous',
+	principal: ConformancePrincipal,
 	url: string,
 	init: RequestInit
 ): Promise<{ status: number; body: unknown }> => {
-	const principal = as === 'anonymous' ? 'anonymous' : to_authorized_principal(auth);
 	const { transport, headers } = await resolve_conformance_principal(fixture, principal);
 	const res = await transport(url, {
 		...init,
@@ -315,7 +337,7 @@ export const describe_rpc_adversarial_cross_tests = (
 			test(c.name, async () => {
 				const fixture = await setup_test();
 				const { url, init } = to_rpc_envelope_request(rpc_path, c);
-				const { status, body } = await send_as(fixture, c.method.auth, c.as, url, init);
+				const { status, body } = await send_as(fixture, to_case_principal(c), url, init);
 				assert_rpc_envelope_refusal(status, body, c);
 			});
 		}
@@ -329,7 +351,7 @@ export const describe_rpc_adversarial_cross_tests = (
 				test(c.name, async () => {
 					const fixture = await setup_test();
 					const { url, init } = to_rpc_envelope_request(rpc_path, c);
-					const { status, body } = await send_as(fixture, c.method.auth, c.as, url, init);
+					const { status, body } = await send_as(fixture, to_case_principal(c), url, init);
 					assert_rpc_envelope_refusal(status, body, c);
 				});
 			}
@@ -353,8 +375,7 @@ export const describe_rpc_adversarial_cross_tests = (
 		): Promise<string | null> => {
 			const { status, body } = await send_as(
 				fixture,
-				action.spec.auth,
-				'authorized',
+				to_authorized_principal(action.spec.auth),
 				rpc_path,
 				create_rpc_post_init(action.spec.method, tc.body)
 			);
@@ -430,6 +451,77 @@ export const describe_rpc_adversarial_cross_tests = (
 		});
 		test('generated params cases exist', () => {
 			assert.ok(total > 0, 'no params cases generated — schema walking may be broken');
+		});
+	});
+
+	describe('RPC protocol methods over HTTP (cross-process)', () => {
+		const mounted = new Set(
+			[endpoint, off_surface?.endpoint].flatMap((e) => e?.methods.map((m) => m.name) ?? [])
+		);
+		for (const { method } of [heartbeat_action_spec, cancel_action_spec]) {
+			if (mounted.has(method)) continue;
+			test(`${method} → 404 method_not_found, with and without a credential`, async () => {
+				const fixture = await setup_test();
+				for (const principal of ['anonymous', 'keeper'] as const) {
+					const { status, body } = await send_as(
+						fixture,
+						principal,
+						rpc_path,
+						create_rpc_post_init(method, {}, 1)
+					);
+					assert.strictEqual(status, 404, `${principal}: ${JSON.stringify(body)}`);
+					assert.deepStrictEqual(
+						body,
+						{
+							jsonrpc: JSONRPC_VERSION,
+							id: 1,
+							error: {
+								code: JSONRPC_ERROR_CODES.method_not_found,
+								message: `method not found: ${method}`
+							}
+						},
+						principal
+					);
+				}
+			});
+		}
+
+		const peer_request = requires(options.capabilities, ['peer_request']);
+		test_if(peer_request, 'peer/ping → 400 invalid_request, no return transport', async () => {
+			const fixture = await setup_test();
+			for (const principal of ['anonymous', 'keeper'] as const) {
+				const { status, body } = await send_as(
+					fixture,
+					principal,
+					rpc_path,
+					create_rpc_post_init(PEER_PING_METHOD, { nonce: 1 }, 1)
+				);
+				assert.strictEqual(status, 400, `${principal}: ${JSON.stringify(body)}`);
+				assert.deepStrictEqual(
+					body,
+					{
+						jsonrpc: JSONRPC_VERSION,
+						id: 1,
+						error: {
+							code: JSONRPC_ERROR_CODES.invalid_request,
+							message: 'peer/ping has no return transport',
+							data: { reason: REASON_PEER_NO_TRANSPORT }
+						}
+					},
+					principal
+				);
+			}
+		});
+		test_if(peer_request, 'peer/ping with an undeclared acting → 400 invalid_params', async () => {
+			const fixture = await setup_test();
+			const { status, body } = await send_as(
+				fixture,
+				'keeper',
+				rpc_path,
+				create_rpc_post_init(PEER_PING_METHOD, { nonce: 1, acting: fixture.actor.id }, 1)
+			);
+			assert.strictEqual(status, 400, JSON.stringify(body));
+			assert_jsonrpc_error_response(body, JSONRPC_ERROR_CODES.invalid_params);
 		});
 	});
 };

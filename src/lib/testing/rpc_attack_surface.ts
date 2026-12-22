@@ -417,9 +417,9 @@ const describe_rpc_adversarial_envelopes = (options: RpcAttackSurfaceOptions): v
 /**
  * Generate adversarial params validation tests for RPC endpoints.
  *
- * For each method with a non-null input schema, generates test cases
- * from the schema (wrong types, missing fields, format violations)
- * and wraps them in valid JSON-RPC envelopes, via `generate_rpc_params_test_cases`;
+ * For each method, generates test cases from its input schema (wrong types,
+ * missing fields, format violations, a key a void input refuses) and wraps them
+ * in valid JSON-RPC envelopes, via `generate_rpc_params_test_cases`;
  * a method's `input_overrides` entry, when given, is the base they're built from.
  * Each owes 400 `invalid_params` with the broken field's declared
  * `invalid_reason` as `data.reason`, or no reason (`expected_invalid_reason`).
@@ -433,11 +433,10 @@ const describe_rpc_adversarial_params = (options: RpcAttackSurfaceOptions): void
 
 	describe('RPC adversarial params', () => {
 		for (const endpoint of surface.rpc_endpoints) {
-			const methods_with_input = endpoint.methods.filter((m) => m.input_schema !== null);
-			if (methods_with_input.length === 0) continue;
+			if (endpoint.methods.length === 0) continue;
 
 			describe(endpoint.path, () => {
-				for (const method of methods_with_input) {
+				for (const method of endpoint.methods) {
 					// look up the source RpcAction for the input schema
 					const action = find_rpc_action(rpc_endpoint_specs, endpoint.path, method.name);
 					if (!action) {
@@ -491,8 +490,7 @@ const describe_rpc_adversarial_params = (options: RpcAttackSurfaceOptions): void
 		}
 
 		test('generated RPC params test cases', () => {
-			// soft check — methods with only null-input schemas produce 0 cases
-			if (surface.rpc_endpoints.some((ep) => ep.methods.some((m) => m.input_schema !== null))) {
+			if (surface.rpc_endpoints.some((ep) => ep.methods.length > 0)) {
 				assert.ok(
 					total_cases > 0,
 					'No RPC params test cases generated — schema walking may be broken'

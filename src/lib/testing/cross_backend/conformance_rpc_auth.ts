@@ -27,8 +27,15 @@ import '../assert_dev_env.ts';
  * - **role-gated** (`roles`) and admitting a session — `fresh_non_admin` →
  *   403 `insufficient_permissions`, echoing `required_roles`. A role gate
  *   behind a credential gate that refuses sessions is skipped: every
- *   role-less principal would hit the credential gate first.
+ *   role-less principal would hit the credential gate first. Where the method
+ *   resolves an actor, a second row sends a malformed `acting` and owes the
+ *   same 403: the authorization phase reads it as omitted, so a caller without
+ *   the role learns nothing of the input.
  * - **public** — no rows.
+ *
+ * One more row, on the first method that requires an actor and admits a
+ * session: the keeper naming an `acting` that isn't on its account → 400
+ * `actor_not_on_account`.
  *
  * **Acting.** On both spines the authorization phase resolves the acting
  * actor before the credential gate runs, so a keeper with a second actor
@@ -67,6 +74,7 @@ import type { AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 import type { AppSurfaceSpec, RpcEndpointSpec } from '../../http/surface.ts';
 import type { RouteAuth } from '../../http/auth_shape.ts';
 import {
+	ERROR_ACTOR_NOT_ON_ACCOUNT,
 	ERROR_AUTHENTICATION_REQUIRED,
 	ERROR_CREDENTIAL_TYPE_REQUIRED,
 	ERROR_INSUFFICIENT_PERMISSIONS
@@ -100,6 +108,9 @@ const CREDENTIAL_PRINCIPALS: ReadonlyArray<{
 	{ as: 'token', credential_type: CREDENTIAL_TYPE_API_TOKEN },
 	{ as: 'daemon', credential_type: CREDENTIAL_TYPE_DAEMON_TOKEN }
 ];
+
+/** A well-formed actor id that names no actor. */
+const FOREIGN_ACTOR_ID = '11111111-1111-4111-8111-111111111111';
 
 const PROTOCOL_METHODS: ReadonlySet<string> = new Set(PROTOCOL_ACTION_METHODS);
 
@@ -145,7 +156,8 @@ const format_auth = (auth: RouteAuth): string => JSON.stringify(auth);
 
 /**
  * Generate the per-method auth rows for every declared RPC method, then every
- * live-mounted one the declared surface lacks.
+ * live-mounted one the declared surface lacks, the `actor_not_on_account` row
+ * beside the rows of the first method that can carry it.
  *
  * @param options - the declared surface, the live mount, and any methods to skip
  * @returns the conformance rows, grouped by method in declaration order, then
@@ -169,6 +181,7 @@ export const generate_rpc_auth_conformance_cases = (
 	const skip = new Set(options.skip_methods);
 	const seen: Set<string> = new Set();
 	const cases: Array<ConformanceCase> = [];
+	let foreign_acting_sent = false;
 	for (const endpoint of endpoints) {
 		for (const action of endpoint.actions) {
 			const { method, auth, input } = action.spec;
@@ -226,6 +239,31 @@ export const generate_rpc_auth_conformance_cases = (
 						fields: { required_roles: [...roles] }
 					},
 					note: `${declared}; a session with no roles clears the credential gate and meets the role gate`
+				});
+				if (acting) {
+					cases.push({
+						name: `generated: fresh non-admin, malformed acting → ${method} → 403 insufficient_permissions`,
+						request: {
+							method,
+							as: 'fresh_non_admin',
+							params: { ...params, acting: 'not-a-uuid' }
+						},
+						expect: {
+							status: 403,
+							error_reason: ERROR_INSUFFICIENT_PERMISSIONS,
+							fields: { required_roles: [...roles] }
+						},
+						note: `${declared}; a malformed acting reads as omitted, so the role gate answers ahead of validation`
+					});
+				}
+			}
+			if (!foreign_acting_sent && auth.actor === 'required' && session_admitted) {
+				foreign_acting_sent = true;
+				cases.push({
+					name: `generated: keeper, foreign acting → ${method} → 400 actor_not_on_account`,
+					request: { method, as: 'keeper', params: { ...params, acting: FOREIGN_ACTOR_ID } },
+					expect: { status: 400, error_reason: ERROR_ACTOR_NOT_ON_ACCOUNT },
+					note: `${declared}; a supplied acting must name an actor on the authenticated account`
 				});
 			}
 		}

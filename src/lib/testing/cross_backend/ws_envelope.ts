@@ -22,7 +22,8 @@ import '../assert_dev_env.ts';
  *   `id: null` (the scalar is not read as its own id)
  * - **a batch array** — answers one `invalid_request` with `id: null`; batches
  *   are not supported on either transport
- * - **a notification** — a string method with no id answers no frame
+ * - **a notification** — a string method with no id answers no frame, an
+ *   unknown method included
  * - **a binary frame** — answers no frame, even holding a valid request's
  *   bytes: the protocol is text frames, and a binary one is heard and ignored
  * - **a stray response** — a `{id, result}` frame matching no server-initiated
@@ -33,7 +34,8 @@ import '../assert_dev_env.ts';
  *   malformed params, and for a request in flight, which keeps running and
  *   answers under its id once it completes (neither spine's `peer/ping`
  *   observes its signal, so the cancel's effect is invisible here; consumer
- *   suites with a signal-observing seam pin it)
+ *   suites with a signal-observing seam pin it). Sent with an id it is a
+ *   request for a method no one serves: `method_not_found`
  *
  * **Silence is asserted positively**: each case marks the received-message
  * count, sends its frames, then round-trips a `heartbeat` probe and reads back
@@ -53,7 +55,7 @@ import '../assert_dev_env.ts';
 
 import { assert, describe } from 'vitest';
 
-import { create_jsonrpc_request } from '../../http/jsonrpc_helpers.ts';
+import { create_jsonrpc_notification, create_jsonrpc_request } from '../../http/jsonrpc_helpers.ts';
 import { is_response_for, type JsonrpcSuccessResponseFrame } from '../transports/ws_client.ts';
 import type { WsTransportClient } from '../transports/ws_transport.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
@@ -65,6 +67,7 @@ import { SERDE_REFUSED_PARAMS_JSON } from '../rpc_envelope_cases.ts';
 const JSONRPC_VERSION = '2.0';
 const PARSE_ERROR = -32700;
 const INVALID_REQUEST = -32600;
+const METHOD_NOT_FOUND = -32601;
 
 const HEARTBEAT_METHOD = 'heartbeat';
 const PEER_PING_METHOD = 'peer/ping';
@@ -209,13 +212,23 @@ const REFUSED_FRAME_CASES: ReadonlyArray<RefusedFrameCase> = [
 		'an empty-string id',
 		{ jsonrpc: JSONRPC_VERSION, id: '', method: HEARTBEAT_METHOD, params: null },
 		''
-	)
+	),
+	{
+		name: 'a cancel sent as a request',
+		frame: { json: create_jsonrpc_request(CANCEL_METHOD, { request_id: 'nope' }, 9) },
+		code: METHOD_NOT_FOUND,
+		id: 9
+	}
 ];
 
 const SILENT_FRAME_CASES: ReadonlyArray<{ name: string; frames: ReadonlyArray<OutboundFrame> }> = [
 	{
 		name: 'a notification',
 		frames: [{ json: { jsonrpc: JSONRPC_VERSION, method: HEARTBEAT_METHOD } }]
+	},
+	{
+		name: 'a notification naming an unknown method',
+		frames: [{ json: create_jsonrpc_notification('__nonexistent_method__', undefined) }]
 	},
 	{
 		// the bytes of a valid request: a binary frame is ignored, never parsed
@@ -258,7 +271,10 @@ const SILENT_FRAME_CASES: ReadonlyArray<{ name: string; frames: ReadonlyArray<Ou
 	{
 		name: 'a cancel with malformed params',
 		frames: [
-			{ json: { jsonrpc: JSONRPC_VERSION, method: CANCEL_METHOD, params: { request_id: true } } },
+			{ json: create_jsonrpc_notification(CANCEL_METHOD, { request_id: true }) },
+			{ json: create_jsonrpc_notification(CANCEL_METHOD, { undeclared: 1 }) },
+			{ json: create_jsonrpc_notification(CANCEL_METHOD, { request_id: 'nope', undeclared: 1 }) },
+			{ json: { jsonrpc: JSONRPC_VERSION, method: CANCEL_METHOD, params: [] } },
 			{ json: { jsonrpc: JSONRPC_VERSION, method: CANCEL_METHOD } }
 		]
 	}

@@ -234,7 +234,7 @@ describe('generate_input_test_cases — single-fault bodies', () => {
 		const cases = generate_input_test_cases(NeverWithCode);
 		assert.deepEqual(
 			cases_on(cases, 'code').map((c) => c.label),
-			['wrong type: code (number instead of string)']
+			['wrong type: code (number instead of string)', 'null: code']
 		);
 		assert.deepEqual(body_of(cases, 'wrong type: code (number instead of string)'), {
 			id: NIL,

@@ -38,7 +38,6 @@ import '../assert_dev_env.ts';
 
 import { assert, describe } from 'vitest';
 
-import { rpc_call } from '../rpc_helpers.ts';
 import {
 	is_response_for,
 	type JsonrpcErrorResponseFrame,
@@ -50,7 +49,6 @@ import {
 import { create_jsonrpc_request, is_jsonrpc_request } from '../../http/jsonrpc_helpers.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
-import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 import { open_session_ws, type WsEndpointTarget } from './ws_endpoint.ts';
 
 // The wire literals below are deliberate independent copies of the
@@ -67,7 +65,6 @@ const PEER_PING_METHOD = 'peer/ping';
 const REASON_PEER_TIMEOUT = 'peer_timeout';
 const REASON_PEER_PING_INVALID_REPLY = 'peer_ping_invalid_reply';
 const REASON_PEER_PING_NONCE_MISMATCH = 'peer_ping_nonce_mismatch';
-const REASON_PEER_NO_TRANSPORT = 'peer_no_transport';
 
 /**
  * The server-side deadline of the per-connection isolation case — generous,
@@ -91,8 +88,8 @@ export interface PeerPingWsTestOptions extends WsEndpointTarget {
  * plus the security negatives
  * (unsolicited-response rejection, per-connection id isolation, never-reply
  * `Timeout`, wrong-shape reply rejection, a reply echoing another nonce
- * refused as a mismatch, plus client-error forwarding, the
- * reading of a malformed client error, and the HTTP no-transport path).
+ * refused as a mismatch, plus client-error forwarding and the
+ * reading of a malformed client error).
  * Gated on `capabilities.peer_request`.
  */
 export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): void => {
@@ -395,28 +392,6 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 				} finally {
 					await ws_a.close();
 					await ws_b.close();
-				}
-			}
-		);
-
-		test_if(
-			requires(capabilities, ['peer_request']),
-			'peer/ping over HTTP (no return socket) is rejected as no-transport',
-			async () => {
-				const fixture = await setup_test();
-				const res = await rpc_call({
-					app: fixture.transport,
-					path: SPINE_RPC_PATH,
-					method: PEER_PING_METHOD,
-					params: { nonce: 1 },
-					headers: fixture.create_session_headers()
-				});
-				assert.isFalse(res.ok, 'HTTP peer/ping has no socket to ping');
-				if (!res.ok) {
-					assert.strictEqual(
-						(res.error.data as { reason?: unknown } | undefined)?.reason,
-						REASON_PEER_NO_TRANSPORT
-					);
 				}
 			}
 		);
