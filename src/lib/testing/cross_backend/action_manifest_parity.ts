@@ -23,8 +23,8 @@ import '../assert_dev_env.ts';
  * auth shape, whether the method takes params at all, and the id access each
  * input field declares (a declaration, not the handler's behavior). It does
  * **not** capture the input/output schemas themselves (the declared-surface wire shape is gated by
- * `rpc_round_trip`) nor the protocol actions `heartbeat` / `cancel` (excluded
- * by construction — see `action_manifest.ts`).
+ * `rpc_round_trip`) nor the protocol actions (excluded by construction — see
+ * `action_manifest.ts`).
  *
  * @module
  */

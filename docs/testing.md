@@ -1221,7 +1221,7 @@ PostgreSQL — the setup fails naming the variable without it — for a gate
 pglet can't answer (index rendering, a lock pin). There is no manual
 `createdb` step, and nothing to wipe at boot: every database starts empty. A
 setup of your own calls `open_test_database` the same way;
-`create_dual_spawn_global_setup` takes `databases` per side.
+`create_dual_spawn_global_setup` takes `databases` and `cargo_binaries` per side.
 
 A Rust backend spawns its built binary, not `cargo run`: a build inside the
 spawn runs in the startup window, where a cold one can time out, and its output

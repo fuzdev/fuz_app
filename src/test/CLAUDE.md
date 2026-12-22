@@ -470,7 +470,7 @@ turn. Every spawn logs one `spawn_backend(<name>): healthy in <ms>` line, and
 every teardown holds the backend to exit `0`: a spine whose shutdown gave up
 on work still running exits `1`, and the project fails naming it.
 Every fuz_app global setup is wrapped in `with_legible_setup_failure`
-(`global_setup_helpers.ts`), which prints a failed setup's error and its cause
+(`testing/cross_backend/legible_setup_failure.ts`), which prints a failed setup's error and its cause
 chain and rethrows a plain `Error` — vitest otherwise maps the setup's stack
 through vite's module runner and hides the error.
 
