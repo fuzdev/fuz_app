@@ -44,6 +44,7 @@ import {
 } from '../db.ts';
 import type { BackendConfig } from './backend_config.ts';
 import { prepare_cargo_binary } from './cargo_binary.ts';
+import { register_exit_cleanup } from './exit_cleanup.ts';
 
 /** Env var naming a prebuilt `pglet_server` binary, which `prepare_pglet_server_binary` returns unbuilt. */
 export const PGLET_SERVER_BIN_ENV = 'PGLET_SERVER_BIN';
@@ -309,9 +310,9 @@ const PGLET_LISTENING_LINE = /^pglet listening on (\S+)$/;
  * connections from then on.
  *
  * The server leads a process group of its own and is SIGKILLed with it by
- * `kill()`, and on this process's `exit`, `SIGINT`, `SIGTERM` and `SIGHUP`, so
- * no server outlives the run that spawned it — but a SIGKILLed vitest leaves
- * its servers running, as it leaves its backends.
+ * `kill()`, and as this process ends (`register_exit_cleanup`), so no server
+ * outlives the run that spawned it — but a SIGKILLed vitest leaves its servers
+ * running, as it leaves its backends.
  *
  * @param bin - the `pglet_server` binary
  * @returns the server
@@ -327,14 +328,14 @@ export const spawn_pglet_server = (bin: string): Promise<PgletServer> =>
 		const kill = (): void => {
 			if (killed) return;
 			killed = true;
-			live_pglet_kills.delete(kill);
+			unregister_exit_cleanup();
 			try {
 				if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
 			} catch {
 				// already exited
 			}
 		};
-		register_pglet_kill(kill);
+		const unregister_exit_cleanup = register_exit_cleanup(kill);
 		child.unref();
 		let settled = false;
 		const fail = (message: string, cause?: unknown): void => {
@@ -364,28 +365,3 @@ export const spawn_pglet_server = (bin: string): Promise<PgletServer> =>
 			resolve({ url: `postgres://pglet@${address}/pglet`, kill });
 		});
 	});
-
-// The kills of the live servers, fired at process exit and on a terminating
-// signal — `exit` alone misses vitest's signal-based worker teardown.
-const live_pglet_kills: Set<() => void> = new Set();
-let pglet_handlers_installed = false;
-
-const register_pglet_kill = (kill: () => void): void => {
-	live_pglet_kills.add(kill);
-	if (pglet_handlers_installed) return;
-	pglet_handlers_installed = true;
-	const kill_all = (): void => {
-		for (const k of [...live_pglet_kills]) k();
-	};
-	process.on('exit', kill_all);
-	// kill, then restore the default action and re-raise, so the process still
-	// ends by the signal
-	const passthrough = (signal: NodeJS.Signals): void => {
-		kill_all();
-		process.removeAllListeners(signal);
-		process.kill(process.pid, signal);
-	};
-	process.once('SIGINT', () => passthrough('SIGINT'));
-	process.once('SIGTERM', () => passthrough('SIGTERM'));
-	process.once('SIGHUP', () => passthrough('SIGHUP'));
-};

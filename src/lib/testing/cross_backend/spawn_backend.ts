@@ -16,8 +16,8 @@ import '../assert_dev_env.ts';
  * 3. `child_process.spawn(...)` the binary with `detached: true` —
  *    creates a new process group so a `SIGTERM` to the negative PID
  *    tears down any descendants the binary spawned (PTYs, child
- *    workers). vitest worker death + `SIGINT` / `SIGTERM` / `SIGHUP`
- *    handlers also fire the group teardown so ports never strand.
+ *    workers). This process's exit and a terminating signal fire the group
+ *    teardown too (`exit_cleanup.ts`), so ports never strand.
  * 4. Poll `{base_url}{health_path}` until it returns 2xx or
  *    `startup_timeout_ms` elapses — each probe bounded by its own timeout, so
  *    a listener that accepts but never answers can't outlast the deadline.
@@ -62,6 +62,7 @@ import {
 	find_unexpected_backend_errors,
 	format_unexpected_backend_errors
 } from './backend_log.ts';
+import { register_exit_cleanup } from './exit_cleanup.ts';
 
 /* eslint-disable @typescript-eslint/no-base-to-string */
 
@@ -257,43 +258,6 @@ const format_exit = (code: number | null, signal: NodeJS.Signals | null): string
 	signal !== null ? `signal=${signal}` : `code=${code}`;
 
 /**
- * Process-level cleanup registry — every `spawn_backend` registers its
- * teardown here so vitest worker death or interactive Ctrl+C kills the
- * binaries before they strand ports.
- */
-const live_teardowns: Set<() => void> = new Set();
-let process_handlers_installed = false;
-
-const install_process_handlers = (): void => {
-	if (process_handlers_installed) return;
-	process_handlers_installed = true;
-	const fire_all = (): void => {
-		for (const t of live_teardowns) {
-			try {
-				t();
-			} catch {
-				// Swallow — exit-time best-effort cleanup, errors here go nowhere.
-			}
-		}
-		live_teardowns.clear();
-	};
-	process.on('exit', fire_all);
-	// Re-emit signals after handling so the default behaviour (process exit)
-	// still applies once we've torn down children.
-	const passthrough_signal = (signal: NodeJS.Signals): void => {
-		fire_all();
-		// Restore default and re-raise so the process exits with the right code.
-		process.removeAllListeners(signal);
-		process.kill(process.pid, signal);
-	};
-	process.on('SIGINT', () => passthrough_signal('SIGINT'));
-	process.on('SIGTERM', () => passthrough_signal('SIGTERM'));
-	// a closed terminal: without a handler the default action kills the process
-	// before `'exit'` runs, and the detached backends would keep their ports
-	process.on('SIGHUP', () => passthrough_signal('SIGHUP'));
-};
-
-/**
  * Read the daemon token file. The file is `{"token": "<value>"}` JSON —
  * single canonical shape across every consumer's test binary.
  *
@@ -369,8 +333,6 @@ export const spawn_backend = async (config: BackendConfig): Promise<BackendHandl
 	await writeFile(config.bootstrap.token_path, config.bootstrap.token, { mode: 0o600 });
 	// a token a previous run left would read as this binary's
 	await rm(config.bootstrap.daemon_token_path, { force: true });
-
-	install_process_handlers();
 
 	// the log file, rewritten per spawn, opened before the child so no output is missed
 	let log_stream: WriteStream | null = null;
@@ -546,7 +508,7 @@ export const spawn_backend = async (config: BackendConfig): Promise<BackendHandl
 	let stopped: Promise<GroupExitWait> | null = null;
 	const stop = (): Promise<GroupExitWait> => {
 		teardown_sync();
-		live_teardowns.delete(teardown_sync);
+		unregister_exit_cleanup();
 		return (stopped ??= wait_for_group_exit());
 	};
 
@@ -636,7 +598,7 @@ export const spawn_backend = async (config: BackendConfig): Promise<BackendHandl
 		return killed ? 'killed' : 'exited';
 	};
 
-	live_teardowns.add(teardown_sync);
+	const unregister_exit_cleanup = register_exit_cleanup(teardown_sync);
 
 	try {
 		await wait_for_health(

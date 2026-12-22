@@ -2048,7 +2048,7 @@ Conventions that hold across them:
   token from the binary-written file. Keeps a bounded stderr tail
   (`create_output_tail`) for an early exit's error — with its exit code or
   signal — and for the log line an unexpected exit after startup writes.
-  Registers exit-time + signal cleanup so vitest worker death or
+  Registers its teardown with `exit_cleanup.ts`, so vitest worker death or
   Ctrl+C kills children before they strand ports. `teardown` rejects unless
   the child exits `0` on its SIGTERM — a non-zero code (a spine whose
   shutdown gave up or failed), an exit by signal (the SIGKILL escalation), an
@@ -2058,6 +2058,12 @@ Conventions that hold across them:
   it throws. With `config.log` it tees stdout and stderr, whole lines per
   stream, into `log.path`, and teardown also rejects on each error-level line
   there no `log.allow_errors` entry names (`backend_log.ts`).
+- `testing/cross_backend/exit_cleanup.ts` — `register_exit_cleanup(cleanup)`
+  → its unregister: runs a synchronous cleanup when the process exits or gets
+  `SIGINT`, `SIGTERM` or `SIGHUP`, latest first, one that throws not stopping
+  the rest, then lets the signal end the process. Every spawner registers here
+  and installs no signal handler of its own: a handler that re-raises the
+  signal ends the process before the next one runs.
 - `testing/cross_backend/backend_log.ts` — `BackendLogConfig` (`{path,
   allow_errors}`), `BackendLogAllowance` (`{pattern, reason}`, a substring:
   configs cross to the workers through `provide`), `is_backend_error_line`
