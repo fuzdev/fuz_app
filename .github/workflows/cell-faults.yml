@@ -1,18 +1,24 @@
-# Replays the cell fault list (`src/test/auth/cell_faults.ts`), nightly: plants
-# each mistake in a copy of the repo and runs the one test file recorded as
-# catching it. A red run means a cell test no longer catches a mistake it used
-# to: run `npm run test:faults -- <name>` to see what does now. It gates
-# nothing on a push. The full pass, which records what catches each fault, is
-# by hand (`src/test/CLAUDE.md` § Cell fault list).
+# Replays the cell fault list (`src/test/auth/cell_faults.ts`) on every push:
+# plants each mistake in a copy of the repo and runs the one test file recorded
+# as catching it. A red run means a cell test no longer catches a mistake it
+# used to: run `npm run test:faults -- <name>` to see what does now. The full
+# pass, which records what catches each fault, is by hand
+# (`src/test/CLAUDE.md` § Cell fault list).
 
 name: cell-faults
 
 on:
-  schedule:
-    # Nightly, 07:23 UTC
-    - cron: '23 7 * * *'
+  push:
+    branches: [main]
+  pull_request:
+    branches: ['**']
   # Allow running it by hand from the Actions tab.
   workflow_dispatch:
+
+# Cancel a PR's in-progress run when a new commit supersedes it, as check.yml.
+concurrency:
+  group: cell-faults-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Least privilege: the run only reads the repo.
 permissions:

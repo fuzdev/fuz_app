@@ -20,7 +20,7 @@ detail.
 | `gro check`, `gro test` | the `unit` and `db` projects, the `db` suites on pglet-wasm and PGlite; the `pg` leg and the Postgres-only suites only with `FUZ_TEST_POSTGRES_URL`, the `pglet-server` leg only with `PGLET_SERVER_BIN` |
 | CI on a push (`check.yml`) | `build`: `gro check` with a PostgreSQL service, so the `pg` leg and the Postgres-only suites; `cross-ts`: `npm run test:cross:ts` and `test:cross:ts-differential`, on Node and a pinned Bun |
 | CI's weekly `cross-canary` | the Bun leg and the Node-and-Bun differential on the latest Bun |
-| CI's nightly `cell-faults` | each planted cell fault against the test file recorded as catching it (§Cell fault list) |
+| CI's `cell-faults` | each planted cell fault against the test file recorded as catching it (§Cell fault list) |
 | The fuz repo's scheduled `cross-contract` | `test:cross:rust-spine-stub` (where the twin table copies are compared), `test:cross:parity`, `test:cross:security`, `test:cross:timing`, against this repo's `main` |
 | By hand | `npm run test:cross` (every `cross_backend_*` project, the swap and both-live projects among them, and the `db` project on PostgreSQL with the variable), `test:faults`, `benchmark:cross-impl`, the `pglet-server` leg |
 
@@ -537,7 +537,7 @@ fault it killed. Its TSDoc has the shape and the rules.
 - **The replay**, `npm run test:faults -- --replay --jobs=<n>`, plants each
   fault and runs the cheapest test file recorded as killing it
   (`auth/cell_faults_replay.ts`), failing when no recorded killer in it does.
-  The `cell-faults` workflow runs it nightly; run it by hand after a change to
+  The `cell-faults` workflow runs it on every push; run it by hand after a change to
   a cell rule or a cell test. It can't see a fault's other killers, or an
   equivalent fault something now kills.
 - **The full run**, `npm run test:faults`, is by hand — when a cell rule or
