@@ -59,8 +59,8 @@ export const SPINE_CROSS_SUITE_BACKEND_ERRORS: ReadonlyArray<BackendLogAllowance
 ];
 
 /**
- * `config` with `allow` added to its log's allowances — for a setup that
- * provokes errors of its own (a probe before bootstrap). A config with no
+ * `config` with `allow` added to its log's allowances — for errors a
+ * consumer's own suites or setup provoke. A config with no
  * `log` is returned as it is.
  *
  * @param config - the backend config

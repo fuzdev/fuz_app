@@ -6,10 +6,11 @@ import '../assert_dev_env.ts';
  * Pairs with `make_cross_backend_project`: each cross-backend vitest project
  * sets its own `test.name`, and this factory derives the backend name from
  * that project name (vitest 4 passes the `TestProject` to globalSetup),
- * provisions the backend's database when `databases` names it
- * (`open_test_database`: a `pglet_server` of its own, or a PostgreSQL database
- * of its own under `FUZ_TEST_POSTGRES_URL`), builds the matching
- * `BackendConfig` over its URL, spawns + bootstraps it via `bootstrap_backend`,
+ * builds the backend's binary and provisions its database when
+ * `cargo_binaries` names it (`open_test_database`: a `pglet_server` of its own,
+ * or a PostgreSQL database of its own under `FUZ_TEST_POSTGRES_URL`), builds
+ * the matching `BackendConfig` over its URL, spawns + bootstraps it via
+ * `bootstrap_backend`,
  * and `provide`s a serializable handle that `*.cross.test.ts` files read
  * with `inject_backend_handle` (`provided_context.ts`).
  *
@@ -48,7 +49,6 @@ import {
 	assert_config_on_database,
 	open_test_database,
 	prepare_pglet_server_binary,
-	type PgletServerBinaryOptions,
 	type TestDatabase
 } from './test_database.ts';
 
@@ -65,9 +65,9 @@ export interface CrossBackendGlobalSetupOptions {
 	 * Map of derived backend name → `BackendConfig` factory. The derived
 	 * name (see `derive_name`) selects the factory; unknown names throw with
 	 * the full supported list so a misnamed project surfaces clearly. The
-	 * factory gets the URL of the database `databases` provisions for the
-	 * backend, or `'memory://'` (in-process pglet, the TS family's default)
-	 * for one `databases` doesn't name.
+	 * factory gets the URL of the database provisioned for a backend
+	 * `cargo_binaries` names, or `'memory://'` (in-process pglet, the TS
+	 * family's default) for any other.
 	 */
 	readonly configs: Readonly<Record<string, (database_url: string) => BackendConfig>>;
 	/**
@@ -76,32 +76,14 @@ export interface CrossBackendGlobalSetupOptions {
 	 */
 	readonly derive_name?: (project_name: string) => string;
 	/**
-	 * The backends that run over a database the setup provisions, by backend
-	 * name — a Rust backend, which `tokio-postgres` connects to over the wire.
-	 * Each gets a database of its own (`open_test_database`, named for the
-	 * backend), empty at its spawn and gone after its teardown: a
-	 * `pglet_server` built in the Cargo workspace (and profile) given here,
-	 * the backend binary's own (`prepare_pglet_server_binary`), or a
-	 * PostgreSQL database under `FUZ_TEST_POSTGRES_URL`. `null` runs the
-	 * backend only on PostgreSQL, failing the setup naming the variable when
-	 * it is unset. A key naming no config throws.
-	 */
-	readonly databases?: Readonly<Record<string, PgletServerBinaryOptions | null>>;
-	/**
-	 * Hooks run before a backend's config is built and spawned, by backend
-	 * name — the Cargo build of a Rust binary (`prepare_cargo_binary`), so it
-	 * runs with its output shown and outside the spawn's startup window, and
-	 * the config can spawn the built binary. Runs only for the selected
-	 * backend; a key naming no config throws.
-	 */
-	readonly before_spawn?: Readonly<Record<string, () => unknown>>;
-	/**
-	 * The backends built by Cargo, by backend name — the shape every Rust
-	 * backend takes: each is built before its spawn (`prepare_cargo_binary`, as
-	 * a `before_spawn` hook) and runs over a database of its own, a
-	 * `pglet_server` built in the binary's workspace and profile (as a
-	 * `databases` entry) or PostgreSQL under `FUZ_TEST_POSTGRES_URL`. A name
-	 * here and in `databases` or `before_spawn`, or naming no config, throws.
+	 * The backends built by Cargo, by backend name. The selected one is built
+	 * before its config and its spawn (`prepare_cargo_binary`), so the build's
+	 * output is shown and it runs outside the startup window, and gets a
+	 * database of its own (`open_test_database`, named for the backend), empty
+	 * at its spawn and gone after its teardown: a `pglet_server` built in the
+	 * binary's workspace and profile (`prepare_pglet_server_binary`), or a
+	 * PostgreSQL database under `FUZ_TEST_POSTGRES_URL`. A key naming no config
+	 * throws.
 	 */
 	readonly cargo_binaries?: Readonly<Record<string, CargoBinaryOptions>>;
 }
@@ -132,52 +114,26 @@ const default_cross_backend_global_setup_deps: CrossBackendGlobalSetupDeps = {
  * `(project) => teardown` function vitest 4 expects, its failures readable
  * (`with_legible_setup_failure`).
  *
- * @param options - the configs, the databases, what runs before the spawn, and the Cargo-built backends
+ * @param options - the configs, the project-name reduction, and the Cargo-built backends
  * @param deps - the database opener, the spawn, the Cargo build and the PostgreSQL server, the shipped ones by default
- * @throws Error when a `before_spawn`, `databases` or `cargo_binaries` key names no config, or a
- *   `cargo_binaries` key is also a `databases` or `before_spawn` key, and
- *   from the setup when a backend's config ignores the database provisioned for it
+ * @throws Error when a `cargo_binaries` key names no config, and from the
+ *   setup when a backend's config ignores the database provisioned for it
  */
 export const create_cross_backend_global_setup = (
 	{
 		configs,
 		derive_name = (project_name) => project_name.replace(DEFAULT_PROJECT_NAME_PREFIX, ''),
-		databases: declared_databases = {},
-		before_spawn: declared_before_spawn = {},
 		cargo_binaries = {}
 	}: CrossBackendGlobalSetupOptions,
 	deps: CrossBackendGlobalSetupDeps = default_cross_backend_global_setup_deps
 ): ((project: TestProject) => Promise<() => Promise<void>>) => {
-	for (const [option, keyed] of [
-		['before_spawn', declared_before_spawn],
-		['databases', declared_databases],
-		['cargo_binaries', cargo_binaries]
-	] as const) {
-		for (const name of Object.keys(keyed)) {
-			if (!Object.hasOwn(configs, name)) {
-				throw new Error(
-					`create_cross_backend_global_setup: ${option} names '${name}', which has no config — ` +
-						`expected one of: ${Object.keys(configs).join(', ')}`
-				);
-			}
+	for (const name of Object.keys(cargo_binaries)) {
+		if (!Object.hasOwn(configs, name)) {
+			throw new Error(
+				`create_cross_backend_global_setup: cargo_binaries names '${name}', which has no config — ` +
+					`expected one of: ${Object.keys(configs).join(', ')}`
+			);
 		}
-	}
-	const databases: Record<string, PgletServerBinaryOptions | null> = { ...declared_databases };
-	const before_spawn: Record<string, () => unknown> = { ...declared_before_spawn };
-	for (const [name, binary] of Object.entries(cargo_binaries)) {
-		for (const [option, keyed] of [
-			['databases', declared_databases],
-			['before_spawn', declared_before_spawn]
-		] as const) {
-			if (Object.hasOwn(keyed, name)) {
-				throw new Error(
-					`create_cross_backend_global_setup: '${name}' is in both cargo_binaries and ${option} — ` +
-						'cargo_binaries gives it both'
-				);
-			}
-		}
-		databases[name] = { workspace_dir: binary.workspace_dir, profile: binary.profile };
-		before_spawn[name] = () => deps.prepare_cargo_binary(binary);
 	}
 	return with_legible_setup_failure('cross backend', async (project: TestProject) => {
 		const name = derive_name(project.name);
@@ -188,14 +144,18 @@ export const create_cross_backend_global_setup = (
 					`(derived name '${name}') — expected one of: ${Object.keys(configs).join(', ')}`
 			);
 		}
-		if (Object.hasOwn(before_spawn, name)) await before_spawn[name]!();
 		let database: TestDatabase | null = null;
-		if (Object.hasOwn(databases, name)) {
-			const pglet_server = databases[name]!;
+		if (Object.hasOwn(cargo_binaries, name)) {
+			const binary = cargo_binaries[name]!;
+			await deps.prepare_cargo_binary(binary);
 			database = await deps.open_test_database({
 				name,
 				postgres_url: deps.postgres_url(),
-				pglet_server_bin: pglet_server && (() => prepare_pglet_server_binary(pglet_server))
+				pglet_server_bin: () =>
+					prepare_pglet_server_binary({
+						workspace_dir: binary.workspace_dir,
+						profile: binary.profile
+					})
 			});
 		}
 		let bootstrapped;

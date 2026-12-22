@@ -12,19 +12,21 @@ import '../assert_dev_env.ts';
  *
  * Defaults baked in by family:
  *
- * Both also tee the backend's output into `backend.log` under its temp root
- * and fail teardown on an error line no allowance names
- * (`DefaultBackendLogOptions`, `backend_log.ts`).
+ * Both give the backend a 30s startup window, so build a Rust binary before the
+ * spawn (`cargo_binary.ts`). They tee its output into `backend.log` under its temp root,
+ * and fail teardown on an error line no allowance names (`backend_log.ts`).
+ * The allowances are `SPINE_CROSS_SUITE_BACKEND_ERRORS`; add what a consumer's
+ * own suites provoke with `with_backend_log_allowances`.
  *
- * - **TS** — `'memory://'` (in-memory pglet), 30s startup window, and
- *   `PUBLIC_LOG_LEVEL` set to `TS_BACKEND_LOG_LEVEL`, which the binary's root
- *   applies with fuz_util's `configure_log_from_env` (fuz_util 0.85 and later;
- *   earlier, the `Logger` reads it itself).
+ * - **TS** — `'memory://'` (in-memory pglet), and `PUBLIC_LOG_LEVEL` set to
+ *   `TS_BACKEND_LOG_LEVEL`, which the binary's root applies with fuz_util's
+ *   `configure_log_from_env` (fuz_util 0.85 and later; earlier, the `Logger`
+ *   reads it itself).
  * - **Rust** — a caller-supplied `postgres://` URL, the database the harness
  *   provisioned for it (`open_test_database`: a `pglet_server` of its own, or a
  *   PostgreSQL database under `FUZ_TEST_POSTGRES_URL`) — the binary connects
  *   over the wire, so the TS family's in-process `memory://` is out of its
- *   reach — and a 120s startup window.
+ *   reach.
  *
  * Both builders default `port_env_var` to `'PORT'`. Consumers whose
  * binary reads a different name (e.g. zzz's `ZZZ_PORT`) override. Both bind
@@ -50,11 +52,7 @@ import {
 	type ConsumerCapabilities,
 	type FamilyDefaultCapabilities
 } from './capabilities.ts';
-import {
-	SPINE_CROSS_SUITE_BACKEND_ERRORS,
-	type BackendLogAllowance,
-	type BackendLogConfig
-} from './backend_log.ts';
+import { SPINE_CROSS_SUITE_BACKEND_ERRORS, type BackendLogConfig } from './backend_log.ts';
 import { default_test_backend_paths, type TestBackendPaths } from './build_test_backend_paths.ts';
 import {
 	default_test_bootstrap_token,
@@ -243,52 +241,27 @@ export const rust_default_capabilities: FamilyDefaultCapabilities = Object.freez
 });
 
 /** Bootstrap block built from the default secrets + supplied paths. */
-const build_default_bootstrap = (
-	paths: TestBackendPaths,
-	overrides?: Partial<BackendBootstrapConfig>
-): BackendBootstrapConfig => ({
+const build_default_bootstrap = (paths: TestBackendPaths): BackendBootstrapConfig => ({
 	token_path: paths.bootstrap_token_path,
 	token: default_test_bootstrap_token,
 	username: default_test_keeper_username,
 	password: default_test_keeper_password,
-	daemon_token_path: paths.daemon_token_path,
-	...overrides
+	daemon_token_path: paths.daemon_token_path
 });
 
-/** The backend log options both family builders take. */
-export interface DefaultBackendLogOptions {
-	/**
-	 * The file `spawn_backend` tees the backend's output into, checked at
-	 * teardown (`BackendConfig.log`). Defaults to `backend.log` under the
-	 * backend's temp root (`paths.root`); `null` keeps no log and checks
-	 * nothing.
-	 */
-	readonly log_path?: string | null;
-	/**
-	 * Error lines the backend may log beside `SPINE_CROSS_SUITE_BACKEND_ERRORS`
-	 * (what the shipped cross suites provoke on purpose) — what a consumer's
-	 * own suites provoke, each with its reason.
-	 */
-	readonly log_allow_errors?: ReadonlyArray<BackendLogAllowance>;
-}
+/**
+ * How long a backend has to answer its health path — a prebuilt binary's or a
+ * script's start, on a cold and loaded machine.
+ */
+const DEFAULT_STARTUP_TIMEOUT_MS = 30_000;
 
-/** The `BackendConfig.log` a builder sets, or none for `log_path: null`. */
-const to_default_backend_log = (
-	paths: TestBackendPaths,
-	options: DefaultBackendLogOptions
-): { log?: BackendLogConfig } => {
-	const { log_path = join(paths.root, 'backend.log'), log_allow_errors = [] } = options;
-	return log_path === null
-		? {}
-		: {
-				log: {
-					path: log_path,
-					allow_errors: [...SPINE_CROSS_SUITE_BACKEND_ERRORS, ...log_allow_errors]
-				}
-			};
-};
+/** The `BackendConfig.log` both builders set. */
+const to_default_backend_log = (paths: TestBackendPaths): BackendLogConfig => ({
+	path: join(paths.root, 'backend.log'),
+	allow_errors: SPINE_CROSS_SUITE_BACKEND_ERRORS
+});
 
-export interface MakeDefaultTsBackendConfigOptions extends DefaultBackendLogOptions {
+export interface MakeDefaultTsBackendConfigOptions {
 	/** Diagnostic label; also names the tmpdir (`default_test_backend_paths`) when `paths` is omitted. */
 	readonly name: string;
 	/** TCP port the binary listens on. */
@@ -309,8 +282,6 @@ export interface MakeDefaultTsBackendConfigOptions extends DefaultBackendLogOpti
 	readonly capabilities: ConsumerCapabilities;
 	/** Pre-computed paths; defaults to `default_test_backend_paths(name)`. */
 	readonly paths?: TestBackendPaths;
-	/** Override individual bootstrap fields (username/password/token). */
-	readonly bootstrap_overrides?: Partial<BackendBootstrapConfig>;
 	/**
 	 * Env-var name the binary reads for its port. Defaults to `'PORT'`.
 	 * Consumers whose binary reads a different name (e.g. `'ZZZ_PORT'`)
@@ -365,12 +336,11 @@ export const make_default_ts_backend_config = (
 		extra_env,
 		capabilities,
 		paths = default_test_backend_paths(name),
-		bootstrap_overrides,
 		port_env_var = 'PORT',
 		cookie_name = '__Host-fuz_session',
 		daemon_token_dir_env
 	} = opts;
-	const bootstrap = build_default_bootstrap(paths, bootstrap_overrides);
+	const bootstrap = build_default_bootstrap(paths);
 	return {
 		name,
 		start_command,
@@ -380,7 +350,7 @@ export const make_default_ts_backend_config = (
 		health_path: '/health',
 		bootstrap_path: SPINE_ACCOUNT_BOOTSTRAP_PATH,
 		cookie_name,
-		startup_timeout_ms: 30_000,
+		startup_timeout_ms: DEFAULT_STARTUP_TIMEOUT_MS,
 		env: {
 			NODE_ENV: 'development',
 			HOST: DEFAULT_TEST_BACKEND_HOST,
@@ -399,11 +369,11 @@ export const make_default_ts_backend_config = (
 		},
 		bootstrap,
 		capabilities: to_consumer_backend_capabilities(capabilities),
-		...to_default_backend_log(paths, opts)
+		log: to_default_backend_log(paths)
 	};
 };
 
-export interface MakeDefaultRustBackendConfigOptions extends DefaultBackendLogOptions {
+export interface MakeDefaultRustBackendConfigOptions {
 	/** Diagnostic label; also names the tmpdir (`default_test_backend_paths`) when `paths` is omitted. */
 	readonly name: string;
 	/** TCP port the binary listens on. */
@@ -413,7 +383,7 @@ export interface MakeDefaultRustBackendConfigOptions extends DefaultBackendLogOp
 	/**
 	 * Required — the `postgres://` URL of the database the harness provisioned
 	 * for the backend (`open_test_database`, through
-	 * `create_cross_backend_global_setup`'s `databases`): the binary connects
+	 * `create_cross_backend_global_setup`'s `cargo_binaries`): the binary connects
 	 * over the wire, to a `pglet_server` or PostgreSQL.
 	 */
 	readonly database_url: string;
@@ -429,8 +399,6 @@ export interface MakeDefaultRustBackendConfigOptions extends DefaultBackendLogOp
 	readonly capabilities: ConsumerCapabilities;
 	/** Pre-computed paths; defaults to `default_test_backend_paths(name)`. */
 	readonly paths?: TestBackendPaths;
-	/** Override individual bootstrap fields (username/password/token). */
-	readonly bootstrap_overrides?: Partial<BackendBootstrapConfig>;
 	/**
 	 * Env-var name the binary reads for its port. Defaults to `'PORT'`.
 	 * Consumers whose binary reads a different name (e.g. `'ZZZ_PORT'`)
@@ -462,7 +430,7 @@ export interface MakeDefaultRustBackendConfigOptions extends DefaultBackendLogOp
 /**
  * Shared builder for Rust-family backends. Owns the common env baseline
  * (RUST_LOG, HOST, port, the provisioned database, cookie keys, bootstrap
- * token path) plus the 120s startup window.
+ * token path).
  */
 export const make_default_rust_backend_config = (
 	opts: MakeDefaultRustBackendConfigOptions
@@ -475,13 +443,12 @@ export const make_default_rust_backend_config = (
 		extra_env,
 		capabilities,
 		paths = default_test_backend_paths(name),
-		bootstrap_overrides,
 		port_env_var = 'PORT',
 		rust_log = 'info',
 		cookie_name = '__Host-fuz_session',
 		daemon_token_dir_env
 	} = opts;
-	const bootstrap = build_default_bootstrap(paths, bootstrap_overrides);
+	const bootstrap = build_default_bootstrap(paths);
 	return {
 		name,
 		start_command,
@@ -491,7 +458,7 @@ export const make_default_rust_backend_config = (
 		health_path: '/health',
 		bootstrap_path: SPINE_ACCOUNT_BOOTSTRAP_PATH,
 		cookie_name,
-		startup_timeout_ms: 120_000,
+		startup_timeout_ms: DEFAULT_STARTUP_TIMEOUT_MS,
 		env: {
 			RUST_LOG: rust_log,
 			HOST: DEFAULT_TEST_BACKEND_HOST,
@@ -508,6 +475,6 @@ export const make_default_rust_backend_config = (
 		},
 		bootstrap,
 		capabilities: to_consumer_backend_capabilities(capabilities),
-		...to_default_backend_log(paths, opts)
+		log: to_default_backend_log(paths)
 	};
 };

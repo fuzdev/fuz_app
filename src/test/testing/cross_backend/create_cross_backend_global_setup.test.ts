@@ -1,6 +1,6 @@
 /**
  * Tests for `create_cross_backend_global_setup` — the options it refuses
- * before any backend spawns, and the order a setup runs its hook, its
+ * before any backend spawns, and the order a setup runs its Cargo build, its
  * database, its config factory and its spawn in.
  *
  * @module
@@ -31,10 +31,7 @@ const recording_deps = (
 	postgres_url?: string
 ): CrossBackendGlobalSetupDeps => ({
 	open_test_database: async (options) => {
-		calls.push(
-			`open ${options.name} on ${options.postgres_url ?? 'pglet'}` +
-				(options.pglet_server_bin === null ? ' (postgres only)' : '')
-		);
+		calls.push(`open ${options.name} on ${options.postgres_url ?? 'pglet'}`);
 		return {
 			url: `postgres://test/${options.name}`,
 			engine: options.postgres_url ? 'postgres' : 'pglet',
@@ -70,58 +67,25 @@ const run_to_stopped_spawn = async (
 	}
 };
 
-const PGLET_SERVER = { workspace_dir: '/nonexistent/workspace', profile: 'cross-test' };
-const CARGO_BINARY = { ...PGLET_SERVER, package: 'testing_server', bin: 'testingd' };
+const CARGO_BINARY = {
+	workspace_dir: '/nonexistent/workspace',
+	profile: 'cross-test',
+	package: 'testing_server',
+	bin: 'testingd'
+};
 
 describe('create_cross_backend_global_setup', () => {
-	test('a before_spawn hook or database naming no config throws, prototype keys included', () => {
+	test('a cargo_binaries entry naming no config throws, prototype keys included', () => {
 		for (const name of ['rsut', 'constructor', 'toString']) {
 			assert.throws(
 				() =>
 					create_cross_backend_global_setup({
 						configs: { rust: unused_config },
-						before_spawn: { [name]: () => undefined }
+						cargo_binaries: { [name]: CARGO_BINARY }
 					}),
-				new RegExp(`before_spawn names '${name}'`)
-			);
-			assert.throws(
-				() =>
-					create_cross_backend_global_setup({
-						configs: { rust: unused_config },
-						databases: { [name]: PGLET_SERVER }
-					}),
-				new RegExp(`databases names '${name}'`)
+				new RegExp(`cargo_binaries names '${name}'`)
 			);
 		}
-	});
-
-	test('a cargo_binaries entry naming no config, or also in databases or before_spawn, throws', () => {
-		assert.throws(
-			() =>
-				create_cross_backend_global_setup({
-					configs: { rust: unused_config },
-					cargo_binaries: { rsut: CARGO_BINARY }
-				}),
-			/cargo_binaries names 'rsut'/
-		);
-		assert.throws(
-			() =>
-				create_cross_backend_global_setup({
-					configs: { rust: unused_config },
-					cargo_binaries: { rust: CARGO_BINARY },
-					databases: { rust: null }
-				}),
-			/'rust' is in both cargo_binaries and databases/
-		);
-		assert.throws(
-			() =>
-				create_cross_backend_global_setup({
-					configs: { rust: unused_config },
-					cargo_binaries: { rust: CARGO_BINARY },
-					before_spawn: { rust: () => undefined }
-				}),
-			/'rust' is in both cargo_binaries and before_spawn/
-		);
 	});
 
 	test('a cargo_binaries entry builds the binary, then opens its pglet database', async () => {
@@ -152,7 +116,7 @@ describe('create_cross_backend_global_setup', () => {
 		}
 	});
 
-	test("the selected backend's hook runs, then its database opens, then its config is built over it and spawned", async () => {
+	test("the selected backend's binary is built, then its database opens, then its config is built over it and spawned", async () => {
 		const calls: Array<string> = [];
 		const setup = create_cross_backend_global_setup(
 			{
@@ -166,17 +130,13 @@ describe('create_cross_backend_global_setup', () => {
 						return stub_config(database_url);
 					}
 				},
-				databases: { rust: PGLET_SERVER },
-				before_spawn: {
-					rust: () => calls.push('rust hook'),
-					node: () => calls.push('node hook')
-				}
+				cargo_binaries: { rust: CARGO_BINARY }
 			},
 			recording_deps(calls)
 		);
 		await run_to_stopped_spawn(setup, 'cross_backend_rust');
 		assert.deepStrictEqual(calls, [
-			'rust hook',
+			'cargo build testing_server',
 			'open rust on pglet',
 			'rust config postgres://test/rust',
 			'spawn postgres://test/rust',
@@ -188,18 +148,19 @@ describe('create_cross_backend_global_setup', () => {
 	test('FUZ_TEST_POSTGRES_URL reaches the database opener', async () => {
 		const calls: Array<string> = [];
 		const setup = create_cross_backend_global_setup(
-			{ configs: { rust: stub_config }, databases: { rust: null } },
+			{ configs: { rust: stub_config }, cargo_binaries: { rust: CARGO_BINARY } },
 			recording_deps(calls, 'postgres://localhost/postgres')
 		);
 		await run_to_stopped_spawn(setup, 'cross_backend_rust');
 		assert.deepStrictEqual(calls, [
-			'open rust on postgres://localhost/postgres (postgres only)',
+			'cargo build testing_server',
+			'open rust on postgres://localhost/postgres',
 			'spawn postgres://test/rust',
 			'close rust'
 		]);
 	});
 
-	test('a backend databases does not name gets memory:// and no database', async () => {
+	test('a backend cargo_binaries does not name gets memory:// and no database', async () => {
 		const calls: Array<string> = [];
 		const setup = create_cross_backend_global_setup(
 			{ configs: { node: stub_config } },
@@ -214,7 +175,7 @@ describe('create_cross_backend_global_setup', () => {
 		const setup = create_cross_backend_global_setup(
 			{
 				configs: { rust: () => stub_config('postgres://localhost/hardcoded') },
-				databases: { rust: PGLET_SERVER }
+				cargo_binaries: { rust: CARGO_BINARY }
 			},
 			recording_deps(calls)
 		);
@@ -224,6 +185,10 @@ describe('create_cross_backend_global_setup', () => {
 		} catch (error) {
 			assert.match((error as Error).message, /backend stub's DATABASE_URL is not the database/);
 		}
-		assert.deepStrictEqual(calls, ['open rust on pglet', 'close rust']);
+		assert.deepStrictEqual(calls, [
+			'cargo build testing_server',
+			'open rust on pglet',
+			'close rust'
+		]);
 	});
 });

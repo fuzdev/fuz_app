@@ -1145,20 +1145,18 @@ launches the binary, polls `health_path` until ready, and returns a
 port, process-group and signal handling.
 
 A config's `log` (`BackendLogConfig`, `testing/cross_backend/backend_log.ts`)
-has `spawn_backend` tee the child's stdout and stderr into a file, and
-teardown fails the run on each error-level line there — a fuz_util `Logger`
-error, a `tracing` `ERROR` event, or a Rust panic — that no `log.allow_errors`
-entry names, listing the lines. A Rust spine's request tracing reports a 5xx
-at `WARN` (`tower_http::trace::on_failure`), so a suite that provokes a 500 on
-purpose allows only the error its cause logs, if it logs one. The
-family builders set it to `backend.log` under the backend's temp root,
-allowing `SPINE_CROSS_SUITE_BACKEND_ERRORS`, the errors the shipped cross
-suites provoke on purpose; add what your own suites provoke with
-`log_allow_errors` (each `{pattern, reason}`, a substring), or pass
-`log_path: null` to keep no log. A setup that provokes errors of its own adds
-them with `with_backend_log_allowances(config, allow)`. A line is not
-attributed to the test that provoked it, so an allowance names the error, not
-the test.
+has `spawn_backend` tee the child's stdout and stderr into a file, and teardown
+fails the run on each error-level line there — a fuz_util `Logger` error, a
+`tracing` `ERROR` event, or a Rust panic — that no `log.allow_errors` entry
+names, listing the lines. A Rust spine's request tracing reports a 5xx at
+`WARN` (`tower_http::trace::on_failure`), so a suite that provokes a 500 on
+purpose allows only the error its cause logs, if it logs one. The family
+builders set it to `backend.log` under the backend's temp root, allowing
+`SPINE_CROSS_SUITE_BACKEND_ERRORS`, the errors the shipped cross suites provoke
+on purpose; add what your own suites or setup provoke with
+`with_backend_log_allowances(config, allow)` (each `{pattern, reason}`, a
+substring). A line is not attributed to the test that provoked it, so an
+allowance names the error, not the test.
 
 ### Consumer wire-up recipe
 
@@ -1205,29 +1203,28 @@ with fuz_util's `configure_log_from_env`), and — given
 `daemon_token_dir_env`, the env var your binary reads its daemon-token
 directory from — the directory `spawn_backend` reads the token from.
 
-A Rust backend's database is the harness's to provision, never a URL the
-config names: `databases` (which `cargo_binaries` fills from the binary's
-workspace and profile) opens one per backend before its config is built
-(`open_test_database`, `testing/cross_backend/test_database.ts`) and the
+A Rust backend's database is the harness's to provision, never a URL the config
+names: each backend in `cargo_binaries` gets one, opened before its config is
+built (`open_test_database`, `testing/cross_backend/test_database.ts`), and the
 config factory takes its URL. By default it is a native `pglet_server` of its
 own (pglet speaks the Postgres wire protocol, so the binary connects as to
 PostgreSQL), built with `cargo build -p pglet_server --bin pglet_server` in the
-workspace and profile the entry gives — the backend's own, whose lockfile
-already holds the pglet the spine's `fuz_testing` runs — or named by
-`PGLET_SERVER_BIN`. Under `FUZ_TEST_POSTGRES_URL` it is a PostgreSQL database
+binary's workspace and profile, whose lockfile already holds the pglet the
+spine's `fuz_testing` runs — or named by `PGLET_SERVER_BIN`. Under
+`FUZ_TEST_POSTGRES_URL` it is a PostgreSQL database
 `fuz_testing_<repo>_<backend>` instead, dropped if a killed run left it and
-again after the teardown. An entry of `null` runs the backend only on
-PostgreSQL — the setup fails naming the variable without it — for a gate
-pglet can't answer (index rendering, a lock pin). There is no manual
-`createdb` step, and nothing to wipe at boot: every database starts empty. A
-setup of your own calls `open_test_database` the same way;
-`create_dual_spawn_global_setup` takes `databases` and `cargo_binaries` per side.
+again after the teardown. There is no manual `createdb` step, and nothing to
+wipe at boot: every database starts empty. A setup of your own calls
+`open_test_database` the same way; `create_dual_spawn_global_setup` takes
+`databases` and `cargo_binaries` per side, and there `pglet_server: null` runs
+a side only on PostgreSQL — the setup fails naming the variable without it —
+for a gate pglet can't answer (index rendering, a lock pin).
 
 A Rust backend spawns its built binary, not `cargo run`: a build inside the
 spawn runs in the startup window, where a cold one can time out, and its output
 is hidden in the spawn's stderr tail. `prepare_cargo_binary`
 (`testing/cross_backend/cargo_binary.ts`) builds it first with its output shown,
-as the `before_spawn` hook `cargo_binaries` adds, and the config names the binary
+for each backend in `cargo_binaries`, and the config names the binary
 `resolve_cargo_binary_path` reports (`CARGO_TARGET_DIR` honoured).
 `FUZ_TESTING_NO_REBUILD=1` skips the build (§Rebuild-by-default workflow):
 
@@ -1424,6 +1421,9 @@ A backend whose fallback serves an SPA shell states `spine_fallback: false`
 and passes `overrides: {origin_scope: {unrouted_status: 200}}`. An input the
 handle doesn't carry comes from `overrides`, or from the config when it can;
 with neither, the call throws naming the suite. The suites needing two
+handles or a limiter-enabled spawn (`STANDALONE_CROSS_SUITES`) and the
+conformance runner over your own cases stay separate calls.
+
 **`login_security` and `ws_action_rate_limit` need a second spawn**, with the
 rate limiters on: the backend the other suites share runs with them off, since
 those suites log in and act more than a live limiter allows. The spine's own
@@ -1432,9 +1432,6 @@ limiters or the client IP itself, as a vitest project of its own whose config
 turns the limiters on. `login_security` expects the spine's default login
 limits, `ws_action_rate_limit` takes its cap as `max_attempts`, and both need the
 loopback peer trusted as a proxy.
-
-handles or a limiter-enabled spawn (`STANDALONE_CROSS_SUITES`) and the
-conformance runner over your own cases stay separate calls.
 
 `inject_backend_handle` / `inject_parity_handles`
 (`testing/cross_backend/provided_context.ts`) read what the global setups

@@ -1931,8 +1931,8 @@ Conventions that hold across them:
 
 - `testing/cross_backend/make_cross_backend_project.ts` (config time, no
   production guard) — `make_cross_backend_project({name, global_setup,
-  include?, exclude?, group_order?, test_timeout?, hook_timeout?})`, one vitest
-  project per backend, and `cross_backend_enabled(env?)`, the gate every
+  include?, exclude?, group_order?})`, one vitest project per backend with 30 s
+  test and hook timeouts, and `cross_backend_enabled(env?)`, the gate every
   `vite.config.ts` puts the projects behind: `FUZ_TEST_CROSS_BACKEND`
   (`FUZ_TEST_CROSS_BACKEND_ENV`) `1` runs them, unset, empty or `0` doesn't,
   and any other value throws rather than guess.
@@ -1963,10 +1963,10 @@ Conventions that hold across them:
   TS family's `PUBLIC_LOG_LEVEL`, `TS_BACKEND_LOG_LEVEL` — the binary's root
   applies it with fuz_util's `configure_log_from_env`; the Rust
   family's required `database_url`, the database the harness provisioned), the
-  default paths, the
+  default paths, a 30 s startup window, the
   `log` (`backend.log` under the temp root,
-  `SPINE_CROSS_SUITE_BACKEND_ERRORS` plus `log_allow_errors` allowed;
-  `log_path: null` for none), and the required `capabilities`.
+  `SPINE_CROSS_SUITE_BACKEND_ERRORS` allowed; `with_backend_log_allowances`
+  adds a consumer's own), and the required `capabilities`.
   `daemon_token_dir_env` names the env var the binary reads its daemon-token
   directory from, set to the `{dir}` whose `{dir}/run/daemon_token` is the
   bootstrap's `daemon_token_path` (`to_daemon_token_dir`, which throws for a
@@ -1994,23 +1994,17 @@ Conventions that hold across them:
   `auth/daemon_token_middleware.ts`.
 - `testing/cross_backend/create_cross_backend_global_setup.ts` —
   `create_cross_backend_global_setup({configs, derive_name?,
-  databases?, before_spawn?, cargo_binaries?})`, the single-backend `globalSetup` maker:
-  the backend name derived from the vitest project name selects a config,
-  which is spawned, bootstrapped and provided. `before_spawn` (by backend
-  name; a key naming no config, an inherited one included, throws at
-  construction, as for `databases`) runs first for the selected backend —
-  `prepare_cargo_binary` for a Rust one — then, when `databases` names the
-  backend, its database opens (`open_test_database`, named for the backend:
-  a `pglet_server` built in the Cargo workspace the entry gives, or a
-  PostgreSQL database under `FUZ_TEST_POSTGRES_URL`; `null` for
-  PostgreSQL-only), then its config factory gets the database's URL
-  (`'memory://'` for a backend `databases` doesn't name), then the spawn. The
-  teardown closes the database after the backend's. `cargo_binaries` (by
-  backend name, each a `CargoBinaryOptions`) is the Rust backend's shape in
-  one entry: it is the `before_spawn` hook `prepare_cargo_binary(binary)` and
-  the `databases` entry `{workspace_dir, profile}` of the same binary; a name
-  in it and in `databases` or `before_spawn` throws. It is the shape every
-  consumer's Rust backend has. A second argument
+  cargo_binaries?})`, the single-backend `globalSetup` maker: the backend name
+  derived from the vitest project name selects a config, which is spawned,
+  bootstrapped and provided. `cargo_binaries` (by backend name, each a
+  `CargoBinaryOptions`; a key naming no config, an inherited one included,
+  throws at construction) is the shape every consumer's Rust backend has: the
+  binary is built first (`prepare_cargo_binary`), then the backend's database
+  opens (`open_test_database`, named for the backend: a `pglet_server` built in
+  the binary's workspace and profile, or a PostgreSQL database under
+  `FUZ_TEST_POSTGRES_URL`), then its config factory gets the database's URL
+  (`'memory://'` for a backend `cargo_binaries` doesn't name), then the spawn.
+  The teardown closes the database after the backend's. A second argument
   (`CrossBackendGlobalSetupDeps`) swaps the database opener, the spawn, the
   Cargo build and the PostgreSQL server, for testing the setup itself.
 - `testing/cross_backend/test_database.ts` — the database a spawned backend

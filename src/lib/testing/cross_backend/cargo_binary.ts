@@ -8,8 +8,8 @@ import '../assert_dev_env.ts';
  * window, so a cold build can outlast the startup timeout, and the build's
  * output is held in the spawn's stderr tail rather than shown.
  * `prepare_cargo_binary` runs the build first, with its output inherited, as a
- * pre-spawn hook (`create_cross_backend_global_setup`'s `before_spawn`), and
- * the config's `start_command` names the built binary
+ * setup step before the spawn (`create_cross_backend_global_setup`'s
+ * `cargo_binaries`), and the config's `start_command` names the built binary
  * (`resolve_cargo_binary_path`), so the spawn starts at once.
  *
  * The binary's path comes from `cargo metadata`: under the workspace's

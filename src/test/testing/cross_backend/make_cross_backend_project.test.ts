@@ -59,17 +59,13 @@ describe('make_cross_backend_project', () => {
 			global_setup: GLOBAL_SETUP,
 			include: ['src/test/cross_backend/parity/*.cross.test.ts'],
 			exclude: ['src/test/cross_backend/parity/skip_me.cross.test.ts'],
-			group_order: 4,
-			test_timeout: 90_000,
-			hook_timeout: 120_000
+			group_order: 4
 		});
 		assert.deepStrictEqual(project.include, ['src/test/cross_backend/parity/*.cross.test.ts']);
 		assert.deepStrictEqual(project.exclude, [
 			'src/test/cross_backend/parity/skip_me.cross.test.ts'
 		]);
 		assert.strictEqual(project.sequence.groupOrder, 4);
-		assert.strictEqual(project.testTimeout, 90_000);
-		assert.strictEqual(project.hookTimeout, 120_000);
 	});
 
 	test('include + exclude are copied, not aliased to the caller arrays', () => {

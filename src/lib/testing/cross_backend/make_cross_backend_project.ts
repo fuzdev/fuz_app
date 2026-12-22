@@ -69,7 +69,7 @@ const DEFAULT_GROUP_ORDER = 3;
  * long enough that no honest case flakes, short enough that a hung socket
  * still fails the run rather than stalling CI.
  */
-const DEFAULT_TEST_TIMEOUT = 30_000;
+const TEST_TIMEOUT = 30_000;
 
 /**
  * Per-hook timeout (ms). `beforeAll` / `afterAll` in these suites do the
@@ -77,7 +77,7 @@ const DEFAULT_TEST_TIMEOUT = 30_000;
  * uploads — so hooks get the same 30 s budget as tests rather than vitest's
  * 10 s default.
  */
-const DEFAULT_HOOK_TIMEOUT = 30_000;
+const HOOK_TIMEOUT = 30_000;
 
 export interface CrossBackendProjectOptions {
 	/**
@@ -100,18 +100,6 @@ export interface CrossBackendProjectOptions {
 	readonly exclude?: ReadonlyArray<string>;
 	/** vitest `sequence.groupOrder`. Default: `3` (runs after unit + db). */
 	readonly group_order?: number;
-	/**
-	 * Per-test timeout in ms. Default: `30_000` — see `DEFAULT_TEST_TIMEOUT`
-	 * for why the 5 s vitest default does not fit a spawned-backend suite.
-	 * Always emitted, so a consumer's root `testTimeout` never leaks in.
-	 */
-	readonly test_timeout?: number;
-	/**
-	 * Per-hook timeout in ms for `beforeAll` / `afterAll` etc. Default:
-	 * `30_000`. Always emitted, so a consumer's root `hookTimeout` never
-	 * leaks in.
-	 */
-	readonly hook_timeout?: number;
 }
 
 /**
@@ -126,9 +114,7 @@ export const make_cross_backend_project = ({
 	global_setup,
 	include = DEFAULT_INCLUDE,
 	exclude = [],
-	group_order = DEFAULT_GROUP_ORDER,
-	test_timeout = DEFAULT_TEST_TIMEOUT,
-	hook_timeout = DEFAULT_HOOK_TIMEOUT
+	group_order = DEFAULT_GROUP_ORDER
 }: CrossBackendProjectOptions): {
 	extends: true;
 	test: {
@@ -152,7 +138,7 @@ export const make_cross_backend_project = ({
 		isolate: false,
 		fileParallelism: false,
 		sequence: { groupOrder: group_order },
-		testTimeout: test_timeout,
-		hookTimeout: hook_timeout
+		testTimeout: TEST_TIMEOUT,
+		hookTimeout: HOOK_TIMEOUT
 	}
 });

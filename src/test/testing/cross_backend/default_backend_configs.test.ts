@@ -57,7 +57,9 @@ const make = (daemon_token_path?: string) =>
 			testing_backdoors: []
 		},
 		daemon_token_dir_env: 'PROBE_DAEMON_TOKEN_DIR',
-		...(daemon_token_path === undefined ? {} : { bootstrap_overrides: { daemon_token_path } })
+		...(daemon_token_path === undefined
+			? {}
+			: { paths: { ...default_test_backend_paths('daemon_token_dir_probe'), daemon_token_path } })
 	});
 
 describe('to_daemon_token_dir', () => {
@@ -162,7 +164,7 @@ describe('TS backend log level', () => {
 		assert.strictEqual(child_logger_level(env), TS_BACKEND_LOG_LEVEL);
 	});
 
-	test('the backend log defaults under the temp root, with the shipped allowances, and can be turned off', () => {
+	test('the backend log defaults under the temp root, with the shipped allowances', () => {
 		const { log } = make_ts();
 		assert.ok(log);
 		assert.strictEqual(
@@ -170,34 +172,6 @@ describe('TS backend log level', () => {
 			join(default_test_backend_paths('log_level_probe').root, 'backend.log')
 		);
 		assert.deepStrictEqual(log.allow_errors, SPINE_CROSS_SUITE_BACKEND_ERRORS);
-		const extra = { pattern: 'mine', reason: 'my suite provokes it' };
-		const with_extra = make_default_ts_backend_config({
-			name: 'log_level_probe',
-			port: 1,
-			start_command: ['true'],
-			capabilities: {
-				...in_process_capabilities,
-				...ts_default_capabilities,
-				testing_backdoors: []
-			},
-			log_allow_errors: [extra]
-		});
-		assert.deepStrictEqual(with_extra.log?.allow_errors, [
-			...SPINE_CROSS_SUITE_BACKEND_ERRORS,
-			extra
-		]);
-		const off = make_default_ts_backend_config({
-			name: 'log_level_probe',
-			port: 1,
-			start_command: ['true'],
-			capabilities: {
-				...in_process_capabilities,
-				...ts_default_capabilities,
-				testing_backdoors: []
-			},
-			log_path: null
-		});
-		assert.strictEqual(off.log, undefined);
 	});
 
 	test('extra_env overrides it', () => {
@@ -213,12 +187,12 @@ describe('daemon_token_dir_env', () => {
 		assert.strictEqual(config.env.PROBE_DAEMON_TOKEN_DIR, paths.root);
 	});
 
-	test('follows an overridden daemon_token_path', () => {
+	test('follows a daemon_token_path given in paths', () => {
 		const config = make('/elsewhere/app/run/daemon_token');
 		assert.strictEqual(config.env.PROBE_DAEMON_TOKEN_DIR, '/elsewhere/app');
 	});
 
-	test('throws on an override in another layout', () => {
+	test('throws on a daemon_token_path in another layout', () => {
 		assert.throws(() => make('/elsewhere/token.json'));
 	});
 });
