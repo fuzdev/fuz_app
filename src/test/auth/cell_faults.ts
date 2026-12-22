@@ -7,7 +7,8 @@
  * checks that replace it kill every fault it killed, run against the old
  * suites first. `cell_faults_run.ts` plants each fault in a copy of the repo
  * and records which tests fail, against the committed outcome
- * (`CELL_FAULTS_OUTCOME_URL`); `cell_faults.test.ts`, in the default gate,
+ * (`CELL_FAULTS_OUTCOME_URL`), or replays the recorded killers alone;
+ * `cell_faults.test.ts`, in the default gate,
  * holds every edit to its source text so the list can't rot unseen.
  *
  * Forms:

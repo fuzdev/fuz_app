@@ -3,7 +3,8 @@
  * to a shipped form can't leave a fault planting nothing: every `find`
  * occurs exactly once in its file, as the fault's earlier edits left it.
  * Each check reports every problem it finds at once. Also the run's floor on
- * its baselines (`cell_faults_floor.ts`), which the run itself never tests.
+ * its baselines (`cell_faults_floor.ts`) and what a replay runs
+ * (`cell_faults_replay.ts`), which the run itself never tests.
  * Running the faults is `cell_faults_run.ts`, on demand.
  *
  * @module
@@ -19,6 +20,7 @@ import {
 	CELL_FAULTS_OUTCOME_URL,
 	CELL_FAULTS_SHARED,
 	CELL_FAULTS_SINGLE,
+	type CellFault,
 	type CellFaultOutcome
 } from './cell_faults.ts';
 import {
@@ -26,6 +28,7 @@ import {
 	shrunk_files,
 	type BaselineFloorOptions
 } from './cell_faults_floor.ts';
+import { plan_replay } from './cell_faults_replay.ts';
 
 const LIB_DIR = new URL('../../lib/', import.meta.url);
 const TEST_DIR = new URL('../', import.meta.url);
@@ -316,5 +319,59 @@ describe("the run's baseline floor", () => {
 			floor.refused.join('\n'),
 			'--retiring names a.test.ts, which is still in the tree'
 		);
+	});
+});
+
+describe('the replay plan', () => {
+	const fault = (name: string, over: Partial<CellFault> = {}): CellFault => ({
+		name,
+		form: 'sql',
+		direction: 'too_much',
+		edits: [],
+		...over
+	});
+	const recorded: CellFaultOutcome = {
+		baselines: { in_process: { 'big.test.ts': 9, 'b.test.ts': 2, 'a.test.ts': 2 }, cross: {} },
+		faults: {
+			f: {
+				in_process: ['a.test.ts > t1', 'a.test.ts > t2', 'b.test.ts > t', 'big.test.ts > t'],
+				cross: []
+			},
+			cross_only: { in_process: [], cross: ['x.test.ts > t'] }
+		}
+	};
+
+	test('picks the recorded killer file with the fewest tests, by name on a tie', () => {
+		const { replays } = plan_replay([fault('f')], recorded);
+		assert.deepEqual(
+			replays.map((r) => [r.file, [...r.killers]]),
+			[['a.test.ts', ['a.test.ts > t1', 'a.test.ts > t2']]]
+		);
+	});
+
+	test('picks among killed_by when one of its files is recorded', () => {
+		const named = plan_replay([fault('f', { killed_by: ['big.test.ts'] })], recorded);
+		assert.strictEqual(named.replays[0]?.file, 'big.test.ts');
+		const elsewhere = plan_replay([fault('f', { killed_by: ['x.test.ts'] })], recorded);
+		assert.strictEqual(elsewhere.replays[0]?.file, 'a.test.ts');
+	});
+
+	test('names what it leaves out', () => {
+		const plan = plan_replay(
+			[fault('f', { equivalent: 'why' }), fault('cross_only'), fault('new')],
+			recorded
+		);
+		assert.deepEqual(plan, {
+			replays: [],
+			equivalent: ['f'],
+			unrecorded: ['cross_only', 'new']
+		});
+	});
+
+	test('the committed outcome gives every fault not equivalent a killer to replay', () => {
+		const outcome: CellFaultOutcome = JSON.parse(readFileSync(CELL_FAULTS_OUTCOME_URL, 'utf8'));
+		const { replays, unrecorded } = plan_replay(CELL_FAULTS, outcome);
+		assert_none(unrecorded, 'faults no in-process test is recorded killing');
+		assert.isAbove(replays.length, 0);
 	});
 });

@@ -3,11 +3,12 @@
  * (`cell_faults.ts`) in a copy of the repo, runs the cell suites against it,
  * and records which tests kill it.
  *
- * On demand, not in CI: the answer changes when a cell rule changes or a test
- * retires, and a full pass runs the suites once per fault. The working tree
- * is never written but for the outcome file `--write` records. The copies live under the run directory (`--dir=<path>`,
- * else `FUZ_FAULTS_DIR`, else `~/.cache/fuz_app_cell_faults`) and are
- * refreshed from the working tree at the start of every run: `src/`, the
+ * A full pass is on demand, not in CI: the answer changes when a cell rule
+ * changes or a test retires, and it runs the suites once per fault. CI replays
+ * the recorded killers (`--replay`, below). The working tree is never written
+ * but for the outcome file `--write` records. The copies live under the run
+ * directory (`--dir=<path>`, else `FUZ_FAULTS_DIR`, else
+ * `~/.cache/fuz_app_cell_faults`) and are refreshed from the working tree at the start of every run: `src/`, the
  * config files, and `node_modules` as a symlink. A copy drops the find-once
  * check (`cell_faults.test.ts`), which every planted fault fails. Each fault's
  * edits are applied to a copy and its files restored afterward, on error too.
@@ -63,9 +64,16 @@
  * fault killed, or (without `--write`) a departure from the outcome; `0` when
  * none.
  *
+ * `--replay` runs only each fault's cheapest recorded killer file
+ * (`cell_faults_replay.ts`), so it takes a small part of a full pass's time.
+ * A fault counts as killed only when a test recorded as its killer fails.
+ * It writes no outcome and no report, leaves the cross pass and the equivalent
+ * faults out, and exits `1` on a fault its recorded killer no longer kills, an
+ * error, or a named killer mismatch. The `cell-faults` workflow runs it.
+ *
  * Usage: `npm run test:faults -- [names...] [--form=sql|wire|shared]
  * [--jobs=<n>] [--cross] [--write] [--retiring=<file,...>] [--shrinking=<file,...>]
- * [--dir=<path>]`.
+ * [--dir=<path>]`, or `[names...] [--form=...] [--jobs=<n>] [--dir=<path>] --replay`.
  *
  * Each spawned vitest runs without the variables that add or pick a
  * database driver leg (`DRIVER_ENV`: `FUZ_TEST_POSTGRES_URL`,
@@ -77,7 +85,8 @@
  *
  * Each spawned vitest's `TMPDIR` is a directory beside its copy, emptied after
  * each run (vitest leaves a directory behind per run). Each copy runs under
- * `vite.config.lane.ts`, written beside its `vite.config.ts`, which sets
+ * `vite.config.lane.ts`, written beside its `vite.config.ts`, which leaves out
+ * the plugins that only slow a run's start (`DROPPED_PLUGINS`) and sets
  * vite's `cacheDir` to a directory of the lane's own in the run directory:
  * the default, `node_modules/.vite`, resolves through the copy's symlink to
  * the working tree's, where lanes starting at once delete and rebuild each
@@ -119,6 +128,7 @@ import {
 	type CellFaultOutcomeEntry
 } from './cell_faults.ts';
 import { check_baseline_floor, shrunk_files } from './cell_faults_floor.ts';
+import { plan_replay } from './cell_faults_replay.ts';
 
 /**
  * What the run copies from the working tree, besides `node_modules`: `docs`
@@ -230,6 +240,8 @@ interface RunArgs {
 	 * tests they no longer run printed.
 	 */
 	readonly shrinking: ReadonlyArray<string>;
+	/** Run each fault's cheapest recorded killer file alone. */
+	readonly replay: boolean;
 }
 
 const FORMS: ReadonlyArray<CellFaultForm> = ['sql', 'wire', 'shared'];
@@ -240,6 +252,7 @@ const parse_args = (argv: ReadonlyArray<string>): RunArgs => {
 	let jobs = 1;
 	let cross = false;
 	let write = false;
+	let replay = false;
 	let retiring: Array<string> = [];
 	let shrinking: Array<string> = [];
 	let dir = process.env.FUZ_FAULTS_DIR || join(homedir(), '.cache', 'fuz_app_cell_faults');
@@ -258,6 +271,8 @@ const parse_args = (argv: ReadonlyArray<string>): RunArgs => {
 			cross = true;
 		} else if (arg === '--write') {
 			write = true;
+		} else if (arg === '--replay') {
+			replay = true;
 		} else if (arg.startsWith('--retiring=')) {
 			retiring = arg
 				.slice('--retiring='.length)
@@ -279,7 +294,10 @@ const parse_args = (argv: ReadonlyArray<string>): RunArgs => {
 		}
 	}
 	if (write && !cross) throw new Error('--write records both passes, so it needs --cross');
-	return { names, form, jobs, cross, dir, write, retiring, shrinking };
+	if (replay && (cross || write || retiring.length > 0 || shrinking.length > 0)) {
+		throw new Error('--replay takes only names, --form, --jobs and --dir');
+	}
+	return { names, form, jobs, cross, dir, write, retiring, shrinking, replay };
 };
 
 const select_faults = (args: RunArgs): Array<CellFault> => {
@@ -398,17 +416,48 @@ const create_lane = (
 	vitest_options: [`--fsModuleCachePath=${join(dir, 'vitest_cache')}`, ...vitest_options]
 });
 
-/** The config a lane's vitest loads: the copy's own, with the lane's vite cache. */
+/** The config a lane's vitest loads: the copy's own, changed as `write_lane_config` says. */
 const LANE_CONFIG = 'vite.config.lane.ts';
 
-/** Writes the copy's `LANE_CONFIG`, pointing vite's `cacheDir` at the lane's own. */
+/**
+ * The plugins a lane leaves out, by the start of their names: each reads the
+ * whole package as vitest starts, most of a one-file run's time, for a check
+ * and for styles no cell suite touches.
+ */
+const DROPPED_PLUGINS: ReadonlyArray<string> = [
+	'vite-plugin-svelte-docinfo',
+	'vite-plugin-fuz-css'
+];
+
+/**
+ * Writes the copy's `LANE_CONFIG`: the copy's `vite.config.ts` with vite's
+ * `cacheDir` at the lane's own and without `DROPPED_PLUGINS`. It throws when
+ * one isn't there to drop, since a renamed plugin would only make runs slow.
+ */
 const write_lane_config = (lane: Lane): void => {
 	writeFileSync(
 		join(lane.copy_dir, LANE_CONFIG),
 		// resolves a function or async config before merging, so a change to
 		// `vite.config.ts`'s export can't silently drop the projects
-		`import { defineConfig, mergeConfig } from 'vite';\nimport config from './vite.config.ts';\n\n` +
-			`export default defineConfig(async (env) =>\n\tmergeConfig(await (typeof config === 'function' ? config(env) : config), { cacheDir: ${JSON.stringify(lane.vite_cache_dir)} })\n);\n`
+		`import { defineConfig, mergeConfig } from 'vite';
+import config from './vite.config.ts';
+
+const flatten = async (value) => {
+	const plugin = await value;
+	return Array.isArray(plugin) ? (await Promise.all(plugin.map(flatten))).flat() : [plugin];
+};
+
+export default defineConfig(async (env) => {
+	const base = await (typeof config === 'function' ? config(env) : config);
+	let plugins = await flatten(base.plugins ?? []);
+	for (const dropped of ${JSON.stringify(DROPPED_PLUGINS)}) {
+		const kept = plugins.filter((p) => !p?.name?.startsWith(dropped));
+		if (kept.length === plugins.length) throw new Error('no plugin to drop named ' + dropped);
+		plugins = kept;
+	}
+	return mergeConfig({ ...base, plugins }, { cacheDir: ${JSON.stringify(lane.vite_cache_dir)} });
+});
+`
 	);
 };
 
@@ -813,12 +862,101 @@ const settle_all = async <T>(promises: ReadonlyArray<Promise<T>>): Promise<Array
 	return values;
 };
 
+/** Runs each fault's cheapest recorded killer file against it (`--replay`). */
+const run_replay = async (args: RunArgs, faults: ReadonlyArray<CellFault>): Promise<number> => {
+	const recorded = read_outcome();
+	if (!recorded) {
+		console.error(`no outcome file at ${fileURLToPath(CELL_FAULTS_OUTCOME_URL)} to replay`);
+		return 2;
+	}
+	const { replays, equivalent, unrecorded } = plan_replay(faults, recorded);
+	if (unrecorded.length > 0) {
+		console.error(`no in-process killer recorded for ${unrecorded.join(', ')}`);
+		return 2;
+	}
+	if (replays.length === 0) {
+		console.error('every fault selected is equivalent, so there is no killer to replay');
+		return 2;
+	}
+	if (equivalent.length > 0) {
+		console.log(`left out, equivalent: ${equivalent.join(', ')}`);
+	}
+	const files = [...new Set(replays.map((r) => r.file))].sort();
+	const to_set = (of: ReadonlyArray<string>): SuiteSet => ({
+		...IN_PROCESS,
+		args: of.map((file) => `src/test/${file}`)
+	});
+	const jobs = Math.min(args.jobs, replays.length);
+	const max_workers = Math.max(1, Math.floor(availableParallelism() / jobs));
+	const lanes = Array.from({ length: jobs }, (_, i) =>
+		create_lane(args.dir, String(i), to_set(files), [`--maxWorkers=${max_workers}`])
+	);
+	const start = performance.now();
+	for (const lane of lanes) refresh_copy(lane.copy_dir);
+
+	// one copy's baseline speaks for all: they hold the same files
+	const baseline = await run_baseline(lanes[0]!);
+	const recorded_of_files = Object.fromEntries(
+		files.map((file) => [file, recorded.baselines.in_process[file] ?? 0])
+	);
+	const not_green = [
+		...baseline.problems,
+		...shrunk_files('in_process', IN_PROCESS.label, recorded_of_files, baseline.by_file).map(
+			(s) => s.line
+		)
+	];
+	if (not_green.length > 0) {
+		for (const line of not_green) console.error(`  ${line}`);
+		console.error('the baseline is not green; refusing to plant faults');
+		return 1;
+	}
+
+	const problems: Array<string> = [];
+	let next = 0;
+	let done = 0;
+	const run_lane = async (lane: Lane): Promise<void> => {
+		while (next < replays.length) {
+			const { fault, file, killers } = replays[next++]!;
+			const pass = await run_fault_pass(
+				fault,
+				{ ...lane, set: to_set([file]) },
+				baseline.by_file[file]!
+			);
+			const result = to_fault_result(fault, [pass]);
+			console.log(`${++done}/${replays.length} ${format_result(result)}`);
+			if (result.status === 'error' || result.named_killer !== null) {
+				problems.push(format_result(result));
+			} else if (!result.failed.some((f) => killers.has(f.test))) {
+				problems.push(`${fault.name}: ${file} no longer kills it by a recorded test`);
+			}
+		}
+	};
+	await settle_all(lanes.map(run_lane));
+	console.log(
+		`\nreplayed ${replays.length} faults in ${Math.round((performance.now() - start) / 1000)}s`
+	);
+	if (problems.length === 0) return 0;
+	for (const line of problems) console.error(`  ${line}`);
+	console.error('see what kills each now: npm run test:faults -- <names>');
+	return 1;
+};
+
 const main = async (): Promise<number> => {
 	const args = parse_args(process.argv.slice(2));
 	const faults = select_faults(args);
 	if (faults.length === 0) {
 		console.error('no fault selected');
 		return 2;
+	}
+	if (args.replay) {
+		const lock = join(args.dir, 'lock');
+		mkdirSync(args.dir, { recursive: true });
+		acquire_lock(lock);
+		try {
+			return await run_replay(args, faults);
+		} finally {
+			rmSync(lock, { force: true });
+		}
 	}
 	const lock_file = join(args.dir, 'lock');
 	const out_file = join(args.dir, 'report.json');
