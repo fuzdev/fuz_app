@@ -2,7 +2,7 @@
  * Integration tests for the `actor_search` RPC action.
  *
  * Adversarial input + auth gates are covered by the generic suites in
- * ./actor_search_actions.rpc_suites.db.test.ts. This file pins the
+ * ./actor_actions.rpc_suites.db.test.ts. This file pins the
  * handler-specific contracts: admin-only global arm,
  * scope-filtered visibility for non-admin callers, `display_name`
  * omitted-not-null, and the regression guard on the per-call cap.
@@ -13,8 +13,7 @@
 import { test, assert } from 'vitest';
 import { Uuid, create_uuid } from '#lib/primitive_schemas.ts';
 
-import { create_test_app } from '#lib/testing/test_app.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
+import { create_test_app, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { create_actor_search_actions } from '#lib/auth/actor_search_actions.ts';
 import {
 	ACTOR_SEARCH_LIMIT_DEFAULT,
@@ -26,28 +25,20 @@ import { query_create_role_grant } from '#lib/auth/role_grant_queries.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { Db } from '#lib/db/db.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 
 const session_cookie_name = '__Host-test_actor_search';
 const RPC_PATH = '/api/rpc';
 
-const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
-	...create_rpc_endpoint({
-		record_role_snapshot_refusal: null,
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: create_actor_search_actions({ log: ctx.deps.log }),
-		log: ctx.deps.log
-	})
-];
+const test_app_options: CreateTestAppOptions = {
+	session_cookie_name,
+	create_route_specs: () => [],
+	rpc_endpoints: (ctx) => [
+		{ path: RPC_PATH, actions: create_actor_search_actions({ log: ctx.deps.log }) }
+	]
+};
 
 const grant_student = async (db: Db, actor_id: Uuid, scope_id: Uuid): Promise<void> => {
 	await query_create_role_grant(
@@ -63,7 +54,7 @@ describe_db('actor_search_actions', (get_db) => {
 
 	test('non-admin caller with scope_ids gets actors in those scopes', async () => {
 		const db = get_db();
-		const test_app = await create_test_app({ session_cookie_name, create_route_specs, db });
+		const test_app = await create_test_app({ ...test_app_options, db });
 		const caller = await test_app.create_account({ username: 'teacher' });
 		const scope = create_uuid();
 		// Any active grant on the scope lets its holder search it.
@@ -97,7 +88,7 @@ describe_db('actor_search_actions', (get_db) => {
 
 	test('a populated scope the caller holds nothing on answers no rows, for an admin its members', async () => {
 		const db = get_db();
-		const test_app = await create_test_app({ session_cookie_name, create_route_specs, db });
+		const test_app = await create_test_app({ ...test_app_options, db });
 		const caller = await test_app.create_account({ username: 'outsider' });
 		const admin = await test_app.create_account({ username: 'admin_in', roles: [ROLE_ADMIN] });
 		const member = await test_app.create_account({ username: 'member' });
@@ -120,11 +111,7 @@ describe_db('actor_search_actions', (get_db) => {
 	});
 
 	test('scope_ids is capped at ACTOR_SEARCH_SCOPE_IDS_MAX', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const caller = await test_app.create_account({ username: 'caller_cap' });
 		const search = (n: number) =>
 			rpc_call_for_spec({
@@ -142,7 +129,7 @@ describe_db('actor_search_actions', (get_db) => {
 
 	test('without scope_ids a non-admin searches every scope it holds, and with [] none', async () => {
 		const db = get_db();
-		const test_app = await create_test_app({ session_cookie_name, create_route_specs, db });
+		const test_app = await create_test_app({ ...test_app_options, db });
 		const caller = await test_app.create_account({ username: 'holder' });
 		const member = await test_app.create_account({ username: 'member_in' });
 		await test_app.create_account({ username: 'member_out' });
@@ -167,7 +154,7 @@ describe_db('actor_search_actions', (get_db) => {
 
 	test('admin caller may omit scope_ids for unbounded global search', async () => {
 		const db = get_db();
-		const test_app = await create_test_app({ session_cookie_name, create_route_specs, db });
+		const test_app = await create_test_app({ ...test_app_options, db });
 		const admin = await test_app.create_account({ username: 'admin_user', roles: [ROLE_ADMIN] });
 		const alpha = await test_app.create_account({ username: 'alpha_target' });
 		await db.query(`UPDATE actor SET name = $1 WHERE id = $2`, ['Alpha Target', alpha.actor.id]);
@@ -186,7 +173,7 @@ describe_db('actor_search_actions', (get_db) => {
 
 	test('admin status is account-grain — admin role on any actor on the account unlocks the global arm', async () => {
 		const db = get_db();
-		const test_app = await create_test_app({ session_cookie_name, create_route_specs, db });
+		const test_app = await create_test_app({ ...test_app_options, db });
 		// Create the admin with no role first, then grant admin on a separate actor on the same account.
 		const admin = await test_app.create_account({ username: 'admin_alt' });
 		// Create a second actor on this account.
@@ -226,8 +213,7 @@ describe_db('actor_search_actions', (get_db) => {
 		// resolves and the only thing that can empty the result is the admin gate.
 		const db = get_db();
 		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
+			...test_app_options,
 			db,
 			exclude_db_invariants: {
 				actor_tombstone_disagrees_with_account:
@@ -259,7 +245,7 @@ describe_db('actor_search_actions', (get_db) => {
 
 	test('display_name is omitted (not null) when actor.name trims to empty', async () => {
 		const db = get_db();
-		const test_app = await create_test_app({ session_cookie_name, create_route_specs, db });
+		const test_app = await create_test_app({ ...test_app_options, db });
 		const admin = await test_app.create_account({ username: 'admin2', roles: [ROLE_ADMIN] });
 		const target = await test_app.create_account({ username: 'target' });
 		// Whitespace-only name — handler's .trim() collapses to falsy. Use two spaces
@@ -284,7 +270,7 @@ describe_db('actor_search_actions', (get_db) => {
 
 	test('search row exposes only id/username/display_name — no control-plane fields', async () => {
 		const db = get_db();
-		const test_app = await create_test_app({ session_cookie_name, create_route_specs, db });
+		const test_app = await create_test_app({ ...test_app_options, db });
 		const admin = await test_app.create_account({ username: 'admin_fields', roles: [ROLE_ADMIN] });
 		const target = await test_app.create_account({ username: 'searchtarget' });
 		// Populate the control-plane fields on the underlying rows so the test
@@ -333,11 +319,7 @@ describe_db('actor_search_actions', (get_db) => {
 	});
 
 	test('rejects query: "" at the schema (min(1))', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const caller = await test_app.create_account({ username: 'caller2', roles: [ROLE_ADMIN] });
 
 		const res = await rpc_call_for_spec({
@@ -353,7 +335,7 @@ describe_db('actor_search_actions', (get_db) => {
 
 	test('omitted limit falls back to ACTOR_SEARCH_LIMIT_DEFAULT', async () => {
 		const db = get_db();
-		const test_app = await create_test_app({ session_cookie_name, create_route_specs, db });
+		const test_app = await create_test_app({ ...test_app_options, db });
 		const admin = await test_app.create_account({ username: 'lim_admin', roles: [ROLE_ADMIN] });
 		// Create > ACTOR_SEARCH_LIMIT_DEFAULT actors matching a unique prefix so the
 		// admin caller's own username doesn't pollute the result count.
@@ -377,7 +359,7 @@ describe_db('actor_search_actions', (get_db) => {
 
 	test('caller appears in own search results when they hold a grant on the scope', async () => {
 		const db = get_db();
-		const test_app = await create_test_app({ session_cookie_name, create_route_specs, db });
+		const test_app = await create_test_app({ ...test_app_options, db });
 		const teacher = await test_app.create_account({ username: 'self_teacher' });
 		await db.query(`UPDATE actor SET name = $1 WHERE id = $2`, ['Self Teacher', teacher.actor.id]);
 		const scope = create_uuid();
@@ -405,11 +387,7 @@ describe_db('actor_search_actions', (get_db) => {
 	});
 
 	test('rejects limit past ACTOR_SEARCH_LIMIT_MAX', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const caller = await test_app.create_account({ username: 'caller3', roles: [ROLE_ADMIN] });
 
 		const res = await rpc_call_for_spec({
@@ -424,11 +402,7 @@ describe_db('actor_search_actions', (get_db) => {
 	});
 
 	test('empty result on no-match — no error', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const caller = await test_app.create_account({ username: 'caller4', roles: [ROLE_ADMIN] });
 
 		const res = await rpc_call_for_spec({

@@ -47,7 +47,6 @@ import { SSE_CONNECTED_COMMENT, SSE_KEEP_ALIVE_COMMENT } from '#lib/realtime/sse
 import { require_audit_sse } from '#lib/server/app_server.ts';
 import { create_test_app, type TestAccount, type TestApp } from '#lib/testing/test_app.ts';
 import type { DbInvariantExclusions } from '#lib/testing/db_invariant_queries.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { create_sse_frame_reader } from '#lib/testing/transports/sse_frame_reader.ts';
 
 import { describe_db } from '../db_fixture.ts';
@@ -150,8 +149,6 @@ const open_stalled = async (
 describe_db(
 	'audit log stream admission',
 	(get_db) => {
-		install_audit_drift_guard();
-
 		test('a stalled request no revocation touches opens the stream', async () => {
 			const db = get_db();
 			const h = await create_harness(db);
@@ -442,8 +439,6 @@ describe_db(
 );
 
 describe_db('audit log stream keep-alive', (get_db) => {
-	install_audit_drift_guard();
-
 	test("audit_log_sse's keep_alive_ms reaches the route's streams", async () => {
 		const test_app = await create_test_app({
 			session_cookie_name,

@@ -21,22 +21,17 @@ import { describe_db } from '../auth_db_default.ts';
 import {
 	RPC_PATH,
 	TEST_APP_ROLE,
-	create_app_role_route_specs,
-	session_cookie_name
+	app_role_test_app_options
 } from './role_grant_offer_test_helpers.ts';
 
 // Scoped offers use an admin-grantable app role — builtin roles are
 // global-only, refused with a scope on every grant path.
-const create_route_specs = create_app_role_route_specs();
+const test_app_options = app_role_test_app_options();
 
 describe_db('role_grant_offer_actions.scoped', (get_db) => {
 	describe('scoped offers', () => {
 		test('create-with-scope yields a scoped role_grant on accept', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'scope_recipient' });
 			const scope_id = create_uuid();
 			const create_res = await rpc_call_for_spec({
@@ -69,11 +64,7 @@ describe_db('role_grant_offer_actions.scoped', (get_db) => {
 		});
 
 		test('sibling offers in different scopes do not supersede each other', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'scope_sibling_recipient' });
 			const scope_a = create_uuid();
 			const scope_b = create_uuid();

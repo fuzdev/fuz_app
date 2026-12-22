@@ -52,15 +52,17 @@
  * @module
  */
 
-import { assert, test } from 'vitest';
+import { assert, onTestFinished, test } from 'vitest';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 
-import { create_test_app, type TestAccount, type TestApp } from '#lib/testing/test_app.ts';
+import {
+	create_test_app,
+	type TestAccount,
+	type TestApp,
+	type CreateTestAppOptions
+} from '#lib/testing/test_app.ts';
 import { create_standard_rpc_actions } from '#lib/auth/standard_rpc_actions.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 import { rpc_call } from '#lib/testing/rpc_helpers.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
 import {
@@ -78,7 +80,6 @@ import {
 	query_role_grant_offer_create
 } from '#lib/auth/role_grant_offer_queries.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import { Db, no_nested_transaction } from '#lib/db/db.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 
@@ -154,23 +155,21 @@ const reauthorize: RoleGrantOfferCreateAuthorize = async (auth, input, deps, ctx
 	return authorize(auth, input, deps, ctx);
 };
 
-const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
-	create_rpc_endpoint({
-		record_role_snapshot_refusal: null,
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: create_standard_rpc_actions(ctx.deps, {
-			login_account_rate_limiter: null,
-			roles,
-			authorize,
-			reauthorize
-		}),
-		log: ctx.deps.log
-	});
+const test_app_options: CreateTestAppOptions = {
+	session_cookie_name: '__Host-test_session',
+	create_route_specs: () => [],
+	rpc_endpoints: (ctx) => [
+		{
+			path: RPC_PATH,
+			actions: create_standard_rpc_actions(ctx.deps, {
+				login_account_rate_limiter: null,
+				roles,
+				authorize,
+				reauthorize
+			})
+		}
+	]
+};
 
 const log = new Logger('scope_teardown_races');
 
@@ -179,13 +178,13 @@ const log = new Logger('scope_teardown_races');
  * live scopes; `keeper` removes.
  */
 const setup = async (gated: GatedDb) => {
-	const test_app: TestApp = await create_test_app({
-		session_cookie_name: '__Host-test_session',
-		db: gated.db,
-		create_route_specs
-	});
+	const test_app: TestApp = await create_test_app({ ...test_app_options, db: gated.db });
 	const db = test_app.backend.deps.db;
 	await db.query(`CREATE TABLE IF NOT EXISTS ${SCOPE_TABLE} (id uuid PRIMARY KEY)`);
+	// hooks run last registered first, so this is ahead of the app's close
+	onTestFinished(async () => {
+		await db.query(`DROP TABLE IF EXISTS ${SCOPE_TABLE}`);
+	});
 	const caller = await test_app.create_account({ username: 'scope_caller', roles: [ROLE_ADMIN] });
 	const recipient = await test_app.create_account({ username: 'scope_recipient' });
 	const create_scope = async (): Promise<Uuid> => {
@@ -264,10 +263,6 @@ const setup = async (gated: GatedDb) => {
 		assert.ok(made.ok);
 		return { scope_id, offer_id: (made.result as { offer: { id: Uuid } }).offer.id };
 	};
-	const cleanup = async (): Promise<void> => {
-		await db.query(`DROP TABLE IF EXISTS ${SCOPE_TABLE}`);
-		await test_app.cleanup();
-	};
 	return {
 		test_app,
 		caller,
@@ -284,8 +279,7 @@ const setup = async (gated: GatedDb) => {
 		pending_offers,
 		rows_at,
 		audit_rows,
-		offer_at_new_scope,
-		cleanup
+		offer_at_new_scope
 	};
 };
 
@@ -345,146 +339,118 @@ const pause_after = <T>(db: Db, match: (sql: string) => boolean, fn: (tx: Db) =>
 describe_pg(
 	'a scope teardown held: a write authorized against the scope waits, then is refused',
 	(get_db) => {
-		install_audit_drift_guard();
-
 		test('an assign waits on an uncommitted teardown, then answers 403, writing nothing', async () => {
 			const gated = create_gated_db(get_db());
 			const s = await setup(gated);
-			try {
-				const scope_id = await s.create_scope();
-				const r = await race(
-					gated,
-					s.db,
-					() => s.teardown(scope_id),
-					() => s.assign(scope_id)
-				);
-				assert.ok(r.waited, 'the assign waits on the teardown');
-				assert_not_authorized(r.second, 'the assign that waited');
-				assert.strictEqual(await s.rows_at(scope_id), 0, 'no grant at the dead scope');
-				assert.strictEqual(await s.audit_rows('role_grant_create', 'success', scope_id), 0);
-				assert.strictEqual(
-					await s.audit_rows('role_grant_create', 'failure', scope_id),
-					1,
-					'the refusal is audited'
-				);
-			} finally {
-				await s.cleanup();
-			}
+			const scope_id = await s.create_scope();
+			const r = await race(
+				gated,
+				s.db,
+				() => s.teardown(scope_id),
+				() => s.assign(scope_id)
+			);
+			assert.ok(r.waited, 'the assign waits on the teardown');
+			assert_not_authorized(r.second, 'the assign that waited');
+			assert.strictEqual(await s.rows_at(scope_id), 0, 'no grant at the dead scope');
+			assert.strictEqual(await s.audit_rows('role_grant_create', 'success', scope_id), 0);
+			assert.strictEqual(
+				await s.audit_rows('role_grant_create', 'failure', scope_id),
+				1,
+				'the refusal is audited'
+			);
 		});
 
 		test('an offer create waits on an uncommitted teardown, then answers 403, writing nothing', async () => {
 			const gated = create_gated_db(get_db());
 			const s = await setup(gated);
-			try {
-				const scope_id = await s.create_scope();
-				const r = await race(
-					gated,
-					s.db,
-					() => s.teardown(scope_id),
-					() => s.offer_create(scope_id)
-				);
-				assert.ok(r.waited, 'the offer create waits on the teardown');
-				assert_not_authorized(r.second, 'the offer create that waited');
-				assert.strictEqual(await s.rows_at(scope_id), 0, 'no offer at the dead scope');
-				assert.strictEqual(await s.audit_rows('role_grant_offer_create', 'success', scope_id), 0);
-				assert.strictEqual(
-					await s.audit_rows('role_grant_offer_create', 'failure', scope_id),
-					1,
-					'the refusal is audited'
-				);
-			} finally {
-				await s.cleanup();
-			}
+			const scope_id = await s.create_scope();
+			const r = await race(
+				gated,
+				s.db,
+				() => s.teardown(scope_id),
+				() => s.offer_create(scope_id)
+			);
+			assert.ok(r.waited, 'the offer create waits on the teardown');
+			assert_not_authorized(r.second, 'the offer create that waited');
+			assert.strictEqual(await s.rows_at(scope_id), 0, 'no offer at the dead scope');
+			assert.strictEqual(await s.audit_rows('role_grant_offer_create', 'success', scope_id), 0);
+			assert.strictEqual(
+				await s.audit_rows('role_grant_offer_create', 'failure', scope_id),
+				1,
+				'the refusal is audited'
+			);
 		});
 
 		test('an accept waits on an uncommitted teardown, then finds its offer superseded', async () => {
 			const gated = create_gated_db(get_db());
 			const s = await setup(gated);
-			try {
-				const { scope_id, offer_id } = await s.offer_at_new_scope();
-				const r = await race(
-					gated,
-					s.db,
-					() => s.teardown(scope_id),
-					() => s.accept(offer_id)
-				);
-				assert.ok(r.waited, 'the accept waits on the teardown');
-				assert.ok(!r.second.ok, `the accept is refused: ${JSON.stringify(r.second)}`);
-				assert.strictEqual(r.second.error.code, JSONRPC_ERROR_CODES.invalid_request);
-				assert.deepStrictEqual(r.second.error.data, { reason: ERROR_ROLE_GRANT_OFFER_TERMINAL });
-				assert.deepStrictEqual(
-					r.first.superseded_offers.map((o) => o.id),
-					[offer_id]
-				);
-				assert.strictEqual(await s.active_grants(scope_id), 0, 'no grant at the dead scope');
-			} finally {
-				await s.cleanup();
-			}
+			const { scope_id, offer_id } = await s.offer_at_new_scope();
+			const r = await race(
+				gated,
+				s.db,
+				() => s.teardown(scope_id),
+				() => s.accept(offer_id)
+			);
+			assert.ok(r.waited, 'the accept waits on the teardown');
+			assert.ok(!r.second.ok, `the accept is refused: ${JSON.stringify(r.second)}`);
+			assert.strictEqual(r.second.error.code, JSONRPC_ERROR_CODES.invalid_request);
+			assert.deepStrictEqual(r.second.error.data, { reason: ERROR_ROLE_GRANT_OFFER_TERMINAL });
+			assert.deepStrictEqual(
+				r.first.superseded_offers.map((o) => o.id),
+				[offer_id]
+			);
+			assert.strictEqual(await s.active_grants(scope_id), 0, 'no grant at the dead scope');
 		});
 	}
 );
 
 describe_pg('a write held: the teardown waits, then ends what it wrote', (get_db) => {
-	install_audit_drift_guard();
-
 	test('a teardown waits on an uncommitted assign, then revokes its grant', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const scope_id = await s.create_scope();
-			const r = await race(
-				gated,
-				s.db,
-				() => s.assign(scope_id),
-				() => s.teardown(scope_id)
-			);
-			assert_ok(r.first, 'the assign');
-			assert.ok(r.waited, 'the teardown waits on the assign');
-			assert.strictEqual(r.second.revoked.length, 1, 'the teardown revokes the grant');
-			assert.strictEqual(await s.active_grants(scope_id), 0);
-		} finally {
-			await s.cleanup();
-		}
+		const scope_id = await s.create_scope();
+		const r = await race(
+			gated,
+			s.db,
+			() => s.assign(scope_id),
+			() => s.teardown(scope_id)
+		);
+		assert_ok(r.first, 'the assign');
+		assert.ok(r.waited, 'the teardown waits on the assign');
+		assert.strictEqual(r.second.revoked.length, 1, 'the teardown revokes the grant');
+		assert.strictEqual(await s.active_grants(scope_id), 0);
 	});
 
 	test('a teardown waits on an uncommitted offer create, then supersedes the offer', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const scope_id = await s.create_scope();
-			const r = await race(
-				gated,
-				s.db,
-				() => s.offer_create(scope_id),
-				() => s.teardown(scope_id)
-			);
-			assert_ok(r.first, 'the offer create');
-			assert.ok(r.waited, 'the teardown waits on the offer create');
-			assert.strictEqual(r.second.superseded_offers.length, 1, 'the teardown supersedes it');
-			assert.strictEqual(await s.pending_offers(scope_id), 0);
-		} finally {
-			await s.cleanup();
-		}
+		const scope_id = await s.create_scope();
+		const r = await race(
+			gated,
+			s.db,
+			() => s.offer_create(scope_id),
+			() => s.teardown(scope_id)
+		);
+		assert_ok(r.first, 'the offer create');
+		assert.ok(r.waited, 'the teardown waits on the offer create');
+		assert.strictEqual(r.second.superseded_offers.length, 1, 'the teardown supersedes it');
+		assert.strictEqual(await s.pending_offers(scope_id), 0);
 	});
 
 	test('a teardown waits on an uncommitted accept, then revokes its grant', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const { scope_id, offer_id } = await s.offer_at_new_scope();
-			const r = await race(
-				gated,
-				s.db,
-				() => s.accept(offer_id),
-				() => s.teardown(scope_id)
-			);
-			assert_ok(r.first, 'the accept');
-			assert.ok(r.waited, 'the teardown waits on the accept');
-			assert.strictEqual(r.second.revoked.length, 1, "the teardown revokes the accept's grant");
-			assert.strictEqual(await s.active_grants(scope_id), 0);
-		} finally {
-			await s.cleanup();
-		}
+		const { scope_id, offer_id } = await s.offer_at_new_scope();
+		const r = await race(
+			gated,
+			s.db,
+			() => s.accept(offer_id),
+			() => s.teardown(scope_id)
+		);
+		assert_ok(r.first, 'the accept');
+		assert.ok(r.waited, 'the teardown waits on the accept');
+		assert.strictEqual(r.second.revoked.length, 1, "the teardown revokes the accept's grant");
+		assert.strictEqual(await s.active_grants(scope_id), 0);
 	});
 
 	// No handler around the query: the lock the query takes itself is all that
@@ -492,76 +458,66 @@ describe_pg('a write held: the teardown waits, then ends what it wrote', (get_db
 	test('a teardown waits on an uncommitted direct query_create_role_grant, then revokes it', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const scope_id = await s.create_scope();
-			const r = await race(
-				gated,
-				s.db,
-				() =>
-					s.db.transaction((tx) =>
-						query_create_role_grant(
-							{ db: tx },
-							{
-								actor_id: s.recipient.actor.id,
-								role: ROLE,
-								scope_kind: SCOPE_KIND,
-								scope_id,
-								granted_by: s.caller.actor.id
-							}
-						)
-					),
-				() => s.teardown(scope_id)
-			);
-			assert.ok(r.waited, 'the teardown waits on the grant');
-			assert.deepStrictEqual(
-				r.second.revoked.map((g) => g.role_grant_id),
-				[r.first.id]
-			);
-			assert.strictEqual(await s.active_grants(scope_id), 0);
-		} finally {
-			await s.cleanup();
-		}
+		const scope_id = await s.create_scope();
+		const r = await race(
+			gated,
+			s.db,
+			() =>
+				s.db.transaction((tx) =>
+					query_create_role_grant(
+						{ db: tx },
+						{
+							actor_id: s.recipient.actor.id,
+							role: ROLE,
+							scope_kind: SCOPE_KIND,
+							scope_id,
+							granted_by: s.caller.actor.id
+						}
+					)
+				),
+			() => s.teardown(scope_id)
+		);
+		assert.ok(r.waited, 'the teardown waits on the grant');
+		assert.deepStrictEqual(
+			r.second.revoked.map((g) => g.role_grant_id),
+			[r.first.id]
+		);
+		assert.strictEqual(await s.active_grants(scope_id), 0);
 	});
 
 	test('a teardown waits on an uncommitted direct query_role_grant_offer_create, then supersedes it', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const scope_id = await s.create_scope();
-			const r = await race(
-				gated,
-				s.db,
-				() =>
-					s.db.transaction((tx) =>
-						query_role_grant_offer_create(
-							{ db: tx },
-							{
-								from_actor_id: s.caller.actor.id,
-								to_account_id: s.recipient.account.id,
-								role: ROLE,
-								scope_kind: SCOPE_KIND,
-								scope_id,
-								expires_at: new Date(Date.now() + 60_000)
-							}
-						)
-					),
-				() => s.teardown(scope_id)
-			);
-			assert.ok(r.waited, 'the teardown waits on the offer');
-			assert.deepStrictEqual(
-				r.second.superseded_offers.map((o) => o.id),
-				[r.first.id]
-			);
-			assert.strictEqual(await s.pending_offers(scope_id), 0);
-		} finally {
-			await s.cleanup();
-		}
+		const scope_id = await s.create_scope();
+		const r = await race(
+			gated,
+			s.db,
+			() =>
+				s.db.transaction((tx) =>
+					query_role_grant_offer_create(
+						{ db: tx },
+						{
+							from_actor_id: s.caller.actor.id,
+							to_account_id: s.recipient.account.id,
+							role: ROLE,
+							scope_kind: SCOPE_KIND,
+							scope_id,
+							expires_at: new Date(Date.now() + 60_000)
+						}
+					)
+				),
+			() => s.teardown(scope_id)
+		);
+		assert.ok(r.waited, 'the teardown waits on the offer');
+		assert.deepStrictEqual(
+			r.second.superseded_offers.map((o) => o.id),
+			[r.first.id]
+		);
+		assert.strictEqual(await s.pending_offers(scope_id), 0);
 	});
 });
 
 describe_pg('an accept in flight against a teardown: no cycle', (get_db) => {
-	install_audit_drift_guard();
-
 	const accept_direct = (s: Setup, tx: Db, offer_id: Uuid) =>
 		query_accept_offer(
 			{ db: tx, log },
@@ -584,28 +540,24 @@ describe_pg('an accept in flight against a teardown: no cycle', (get_db) => {
 	test('a teardown waits on an accept paused after its claim; both commit', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
+		const { scope_id, offer_id } = await s.offer_at_new_scope();
+		const paused = pause_after(s.db, is_claim, (tx) => accept_direct(s, tx, offer_id));
+		const pid = await paused.reached;
+		let started: { waited: boolean; result: Promise<RevokeForScopeResult> };
 		try {
-			const { scope_id, offer_id } = await s.offer_at_new_scope();
-			const paused = pause_after(s.db, is_claim, (tx) => accept_direct(s, tx, offer_id));
-			const pid = await paused.reached;
-			let started: { waited: boolean; result: Promise<RevokeForScopeResult> };
-			try {
-				started = await start_second(s.db, pid, () => s.teardown(scope_id));
-			} finally {
-				paused.release();
-			}
-			const accepted = await paused.result;
-			const torn_down = await started.result;
-			assert.ok(started.waited, 'the teardown waits on the accept');
-			assert.ok(accepted.created, 'the accept mints its grant');
-			assert.deepStrictEqual(
-				torn_down.revoked.map((g) => g.role_grant_id),
-				[accepted.role_grant.id]
-			);
-			assert.strictEqual(await s.active_grants(scope_id), 0);
+			started = await start_second(s.db, pid, () => s.teardown(scope_id));
 		} finally {
-			await s.cleanup();
+			paused.release();
 		}
+		const accepted = await paused.result;
+		const torn_down = await started.result;
+		assert.ok(started.waited, 'the teardown waits on the accept');
+		assert.ok(accepted.created, 'the accept mints its grant');
+		assert.deepStrictEqual(
+			torn_down.revoked.map((g) => g.role_grant_id),
+			[accepted.role_grant.id]
+		);
+		assert.strictEqual(await s.active_grants(scope_id), 0);
 	});
 
 	// The teardown holds the scope lock and no offer yet; an accept that starts
@@ -614,112 +566,90 @@ describe_pg('an accept in flight against a teardown: no cycle', (get_db) => {
 	test('an accept waits on a teardown paused after its scope lock, then finds its offer superseded', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
+		const { scope_id, offer_id } = await s.offer_at_new_scope();
+		const paused = pause_after(s.db, is_exclusive_scope_lock, (tx) =>
+			query_role_grant_revoke_for_scope({ db: tx }, scope_id, null, 'scope_destroyed')
+		);
+		const pid = await paused.reached;
+		let started: { waited: boolean; result: Promise<unknown> };
 		try {
-			const { scope_id, offer_id } = await s.offer_at_new_scope();
-			const paused = pause_after(s.db, is_exclusive_scope_lock, (tx) =>
-				query_role_grant_revoke_for_scope({ db: tx }, scope_id, null, 'scope_destroyed')
+			started = await start_second(s.db, pid, () =>
+				s.db.transaction((tx) => accept_direct(s, tx, offer_id))
 			);
-			const pid = await paused.reached;
-			let started: { waited: boolean; result: Promise<unknown> };
-			try {
-				started = await start_second(s.db, pid, () =>
-					s.db.transaction((tx) => accept_direct(s, tx, offer_id))
-				);
-			} finally {
-				paused.release();
-			}
-			const torn_down = await paused.result;
-			assert.ok(started.waited, 'the accept waits on the teardown');
-			assert.deepStrictEqual(
-				torn_down.superseded_offers.map((o) => o.id),
-				[offer_id]
-			);
-			const accepted = await started.result.then(
-				() => 'accepted',
-				(err: unknown) => (err instanceof Error ? err.constructor.name : String(err))
-			);
-			assert.strictEqual(accepted, 'RoleGrantOfferAlreadyTerminalError');
-			assert.strictEqual(await s.active_grants(scope_id), 0);
 		} finally {
-			await s.cleanup();
+			paused.release();
 		}
+		const torn_down = await paused.result;
+		assert.ok(started.waited, 'the accept waits on the teardown');
+		assert.deepStrictEqual(
+			torn_down.superseded_offers.map((o) => o.id),
+			[offer_id]
+		);
+		const accepted = await started.result.then(
+			() => 'accepted',
+			(err: unknown) => (err instanceof Error ? err.constructor.name : String(err))
+		);
+		assert.strictEqual(accepted, 'RoleGrantOfferAlreadyTerminalError');
+		assert.strictEqual(await s.active_grants(scope_id), 0);
 	});
 });
 
 describe_pg('a teardown of one scope holds no write at another', (get_db) => {
-	install_audit_drift_guard();
-
 	test('an assign at scope B answers while a teardown of scope A is uncommitted', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const scope_a = await s.create_scope();
-			const scope_b = await s.create_scope();
-			const r = await race(
-				gated,
-				s.db,
-				() => s.teardown(scope_a),
-				() => s.assign(scope_b)
-			);
-			assert.ok(!r.waited, 'the assign at another scope does not wait');
-			assert_ok(r.second, 'the assign at scope B');
-			assert.strictEqual(await s.active_grants(scope_b), 1);
-		} finally {
-			await s.cleanup();
-		}
+		const scope_a = await s.create_scope();
+		const scope_b = await s.create_scope();
+		const r = await race(
+			gated,
+			s.db,
+			() => s.teardown(scope_a),
+			() => s.assign(scope_b)
+		);
+		assert.ok(!r.waited, 'the assign at another scope does not wait');
+		assert_ok(r.second, 'the assign at scope B');
+		assert.strictEqual(await s.active_grants(scope_b), 1);
 	});
 
 	test('an offer create at scope B answers while a teardown of scope A is uncommitted', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const scope_a = await s.create_scope();
-			const scope_b = await s.create_scope();
-			const r = await race(
-				gated,
-				s.db,
-				() => s.teardown(scope_a),
-				() => s.offer_create(scope_b)
-			);
-			assert.ok(!r.waited, 'the offer create at another scope does not wait');
-			assert_ok(r.second, 'the offer create at scope B');
-			assert.strictEqual(await s.pending_offers(scope_b), 1);
-		} finally {
-			await s.cleanup();
-		}
+		const scope_a = await s.create_scope();
+		const scope_b = await s.create_scope();
+		const r = await race(
+			gated,
+			s.db,
+			() => s.teardown(scope_a),
+			() => s.offer_create(scope_b)
+		);
+		assert.ok(!r.waited, 'the offer create at another scope does not wait');
+		assert_ok(r.second, 'the offer create at scope B');
+		assert.strictEqual(await s.pending_offers(scope_b), 1);
 	});
 });
 
 describe_pg('writers at one scope share its lock', (get_db) => {
-	install_audit_drift_guard();
-
 	// Shared, not exclusive: two writes into one scope take turns with a
 	// teardown only, never with each other.
 	test('an offer create answers while an assign at the same scope is uncommitted', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const scope_id = await s.create_scope();
-			const r = await race(
-				gated,
-				s.db,
-				() => s.assign(scope_id),
-				() => s.offer_create(scope_id)
-			);
-			assert_ok(r.first, 'the assign');
-			assert.ok(!r.waited, 'the offer create does not wait on the assign');
-			assert_ok(r.second, 'the offer create');
-			assert.strictEqual(await s.active_grants(scope_id), 1);
-			assert.strictEqual(await s.pending_offers(scope_id), 1);
-		} finally {
-			await s.cleanup();
-		}
+		const scope_id = await s.create_scope();
+		const r = await race(
+			gated,
+			s.db,
+			() => s.assign(scope_id),
+			() => s.offer_create(scope_id)
+		);
+		assert_ok(r.first, 'the assign');
+		assert.ok(!r.waited, 'the offer create does not wait on the assign');
+		assert_ok(r.second, 'the offer create');
+		assert.strictEqual(await s.active_grants(scope_id), 1);
+		assert.strictEqual(await s.pending_offers(scope_id), 1);
 	});
 });
 
 describe_pg('the scope lock beside the other writers: no cycle', (get_db) => {
-	install_audit_drift_guard();
-
 	/**
 	 * Play `a` and `b` in both orders, each built fresh per order: the second
 	 * waits on the one held, and neither answers 500.
@@ -775,67 +705,59 @@ describe_pg('the scope lock beside the other writers: no cycle', (get_db) => {
 		test(`a teardown and a ${removal} of the recipient commit in either order`, async () => {
 			const gated = create_gated_db(get_db());
 			const s = await setup(gated);
-			try {
-				const scopes = await two_scopes_reaching_the_recipient(s);
-				// a second recipient for the second order, the first one being gone
-				const second: TestAccount = await s.test_app.create_account({
-					username: 'scope_recipient_two'
-				});
-				const targets = [s.recipient, second] as const;
-				// the second recipient reaches the second scope too
-				assert_ok(await s.offer_create(scopes[1], second), 'the offer to the second recipient');
-				assert_ok(await s.assign(scopes[1], second), 'the grant to the second recipient');
-				await both_orders(
-					gated,
-					s,
-					`the teardown and the ${removal}`,
-					(order) => () => s.teardown(scopes[order]),
-					(order) => () => {
-						const id = targets[order].account.id;
-						return removal === 'delete' ? s.del(id) : s.purge(id);
-					},
-					answered
-				);
-			} finally {
-				await s.cleanup();
-			}
+			const scopes = await two_scopes_reaching_the_recipient(s);
+			// a second recipient for the second order, the first one being gone
+			const second: TestAccount = await s.test_app.create_account({
+				username: 'scope_recipient_two'
+			});
+			const targets = [s.recipient, second] as const;
+			// the second recipient reaches the second scope too
+			assert_ok(await s.offer_create(scopes[1], second), 'the offer to the second recipient');
+			assert_ok(await s.assign(scopes[1], second), 'the grant to the second recipient');
+			await both_orders(
+				gated,
+				s,
+				`the teardown and the ${removal}`,
+				(order) => () => s.teardown(scopes[order]),
+				(order) => () => {
+					const id = targets[order].account.id;
+					return removal === 'delete' ? s.del(id) : s.purge(id);
+				},
+				answered
+			);
 		});
 	}
 
 	test("a teardown and a revoke of the recipient's grant at the scope commit in either order", async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const scopes = await two_scopes_reaching_the_recipient(s);
-			const grant_ids = await Promise.all(
-				scopes.map(
-					async (scope_id) =>
-						(
-							await s.db.query<{ id: Uuid }>(
-								`SELECT id FROM role_grant WHERE scope_id = $1 AND actor_id = $2`,
-								[scope_id, s.recipient.actor.id]
-							)
-						)[0]!.id
-				)
-			);
-			await both_orders(
-				gated,
-				s,
-				'the teardown and the revoke',
-				(order) => () => s.teardown(scopes[order]),
-				(order) => () =>
-					rpc_call({
-						app: s.test_app.app,
-						path: RPC_PATH,
-						method: 'role_grant_revoke',
-						params: { actor_id: s.recipient.actor.id, role_grant_id: grant_ids[order] },
-						headers: s.test_app.create_session_headers()
-					}),
-				answered
-			);
-		} finally {
-			await s.cleanup();
-		}
+		const scopes = await two_scopes_reaching_the_recipient(s);
+		const grant_ids = await Promise.all(
+			scopes.map(
+				async (scope_id) =>
+					(
+						await s.db.query<{ id: Uuid }>(
+							`SELECT id FROM role_grant WHERE scope_id = $1 AND actor_id = $2`,
+							[scope_id, s.recipient.actor.id]
+						)
+					)[0]!.id
+			)
+		);
+		await both_orders(
+			gated,
+			s,
+			'the teardown and the revoke',
+			(order) => () => s.teardown(scopes[order]),
+			(order) => () =>
+				rpc_call({
+					app: s.test_app.app,
+					path: RPC_PATH,
+					method: 'role_grant_revoke',
+					params: { actor_id: s.recipient.actor.id, role_grant_id: grant_ids[order] },
+					headers: s.test_app.create_session_headers()
+				}),
+			answered
+		);
 	});
 
 	for (const removal of ['delete', 'purge'] as const) {
@@ -843,30 +765,26 @@ describe_pg('the scope lock beside the other writers: no cycle', (get_db) => {
 			test(`a scoped ${write} and a ${removal} of its recipient commit in either order`, async () => {
 				const gated = create_gated_db(get_db());
 				const s = await setup(gated);
-				try {
-					const scope_id = await s.create_scope();
-					// one recipient per order, the first one being gone for the second
-					const targets = [
-						s.recipient,
-						await s.test_app.create_account({ username: 'scope_recipient_two' })
-					] as const;
-					await both_orders(
-						gated,
-						s,
-						`the ${write} and the ${removal}`,
-						(order) => () =>
-							write === 'assign'
-								? s.assign(scope_id, targets[order])
-								: s.offer_create(scope_id, targets[order]),
-						(order) => () =>
-							removal === 'delete'
-								? s.del(targets[order].account.id)
-								: s.purge(targets[order].account.id),
-						answered
-					);
-				} finally {
-					await s.cleanup();
-				}
+				const scope_id = await s.create_scope();
+				// one recipient per order, the first one being gone for the second
+				const targets = [
+					s.recipient,
+					await s.test_app.create_account({ username: 'scope_recipient_two' })
+				] as const;
+				await both_orders(
+					gated,
+					s,
+					`the ${write} and the ${removal}`,
+					(order) => () =>
+						write === 'assign'
+							? s.assign(scope_id, targets[order])
+							: s.offer_create(scope_id, targets[order]),
+					(order) => () =>
+						removal === 'delete'
+							? s.del(targets[order].account.id)
+							: s.purge(targets[order].account.id),
+					answered
+				);
 			});
 		}
 	}
@@ -898,8 +816,6 @@ describe_pg('the scope lock key', (get_db) => {
 });
 
 describe_pg('a revoked_with cascade against a teardown: no cycle', (get_db) => {
-	install_audit_drift_guard();
-
 	/**
 	 * The recipient holds a global anchor grant and a dependent grant at two
 	 * scopes, has a pending offer to it at each, and has made one at each: the
@@ -981,32 +897,24 @@ describe_pg('a revoked_with cascade against a teardown: no cycle', (get_db) => {
 	test('a cascade held: the teardown waits, then both commit', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const { scopes, anchor } = await cascade_reaching(s);
-			const r = await race(gated, s.db, cascade_revoke(s, anchor), () => s.teardown(scopes[0]!));
-			assert_ok(r.first, 'the cascade');
-			assert.ok(r.waited, 'the teardown waits on the cascade');
-			assert.ok(r.second.revoked, 'the teardown');
-			await assert_ended(s, scopes);
-		} finally {
-			await s.cleanup();
-		}
+		const { scopes, anchor } = await cascade_reaching(s);
+		const r = await race(gated, s.db, cascade_revoke(s, anchor), () => s.teardown(scopes[0]!));
+		assert_ok(r.first, 'the cascade');
+		assert.ok(r.waited, 'the teardown waits on the cascade');
+		assert.ok(r.second.revoked, 'the teardown');
+		await assert_ended(s, scopes);
 	});
 
 	test('a teardown held: the cascade waits, then both commit', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const { scopes, anchor } = await cascade_reaching(s);
-			const r = await race(gated, s.db, () => s.teardown(scopes[0]!), cascade_revoke(s, anchor));
-			assert.ok(r.first.revoked, 'the teardown');
-			assert.ok(r.waited, 'the cascade waits on the teardown');
-			assert_no_server_error(r.second, 'the cascade');
-			assert_ok(r.second, 'the cascade');
-			await assert_ended(s, scopes);
-		} finally {
-			await s.cleanup();
-		}
+		const { scopes, anchor } = await cascade_reaching(s);
+		const r = await race(gated, s.db, () => s.teardown(scopes[0]!), cascade_revoke(s, anchor));
+		assert.ok(r.first.revoked, 'the teardown');
+		assert.ok(r.waited, 'the cascade waits on the teardown');
+		assert_no_server_error(r.second, 'the cascade');
+		assert_ok(r.second, 'the cascade');
+		await assert_ended(s, scopes);
 	});
 
 	/** The lowest and the highest offer ids, so a teardown locks `o_in` before `o_out`. */
@@ -1073,7 +981,6 @@ describe_pg('a revoked_with cascade against a teardown: no cycle', (get_db) => {
 			assert.strictEqual(await s.active_grants(scopes[0]!), 0, 'no grant outlives');
 		} finally {
 			reauthorize_barrier = null;
-			await s.cleanup();
 		}
 	});
 });

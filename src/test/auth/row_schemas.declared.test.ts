@@ -71,7 +71,7 @@ import {
 	InviteListOutput
 } from '#lib/auth/admin_action_specs.ts';
 import { InviteJson, InviteWithUsernamesJson } from '#lib/auth/invite_schema.ts';
-import { to_wire_issues, type WireIssue } from '#lib/schema_issues.ts';
+import { issues_of, shape_of } from '../schema_test_helpers.ts';
 
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const ID2 = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
@@ -148,15 +148,6 @@ const USERNAME_HOLDERS: ReadonlyArray<[AnySchema, Record<string, unknown>]> = [
 	[SessionAccountJson, SESSION_ACCOUNT],
 	[InviteJson, INVITE]
 ];
-
-const issues_of = (schema: AnySchema, input: unknown): Array<WireIssue> | null => {
-	const result = parse(schema, input);
-	return result.ok ? null : to_wire_issues(result.issues);
-};
-
-/** The issues as `[kind, path, expected]`, or `null` for an acceptance. */
-const shape_of = (schema: AnySchema, input: unknown): Array<unknown> | null =>
-	issues_of(schema, input)?.map((i) => [i.kind, i.path, i.expected]) ?? null;
 
 const samples: ReadonlyArray<[string, AnySchema, ReadonlyArray<unknown>]> = [
 	['SessionId', SessionId, [HASH, '0'.repeat(64)]],

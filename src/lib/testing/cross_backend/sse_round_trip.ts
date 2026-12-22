@@ -8,9 +8,9 @@ import '../assert_dev_env.ts';
  * suite opens a **real** streaming `fetch` against a spawned backend's
  * audit-log SSE endpoint via `create_sse_transport`, threading the
  * fresh-per-test keeper's session cookie. It is the only coverage of the
- * spawned binary's live SSE path — the standard cross-process bundle
- * (`describe_standard_cross_process_tests`) omits SSE by design, so consumers
- * call this alongside it (paralleling `describe_cross_process_ws_tests`).
+ * spawned binary's live SSE path: the standard suites
+ * (`describe_standard_auth_cross_tests`, `describe_standard_cross_tests`)
+ * open no stream.
  *
  * Its cases follow the in-process SSE self-test against fuz_app's
  * standard audit-log stream:

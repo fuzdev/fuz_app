@@ -29,30 +29,20 @@ import {
 } from '#lib/auth/api_token_queries.ts';
 import { token_scope_methods_at_bytes } from '#lib/testing/token_scope_fixtures.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
-import { create_test_app } from '#lib/testing/test_app.ts';
+import { create_test_app, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 
 const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 
-const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
-	create_rpc_endpoint({
-		record_role_snapshot_refusal: null,
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: create_account_actions(ctx.deps),
-		log: ctx.deps.log
-	});
+const test_app_options: CreateTestAppOptions = {
+	session_cookie_name,
+	create_route_specs: () => [],
+	rpc_endpoints: (ctx) => [{ path: RPC_PATH, actions: create_account_actions(ctx.deps) }]
+};
 
 /** Well-formed method names whose stored scope document overruns the cap. */
 const OVER_CAP_METHODS = Array.from(
@@ -66,11 +56,7 @@ describe_db('account_token_create over-cap scope', (get_db) => {
 			JSON.stringify(OVER_CAP_METHODS).length > MAX_TOKEN_SCOPE_BYTES,
 			'the fixture must overrun the cap'
 		);
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const headers = test_app.create_session_headers();
 		const before = await rpc_call_for_spec({
 			app: test_app.app,
@@ -114,11 +100,7 @@ const TWO_BYTE_FILLER = '\u00e9'.repeat(40);
 
 describe_db('account_token_create scope cap in UTF-8 bytes', (get_db) => {
 	test('a two-byte scope at the cap mints, one byte past it is refused', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const headers = test_app.create_session_headers();
 		const mint = (methods: Array<string>) =>
 			rpc_call_for_spec({

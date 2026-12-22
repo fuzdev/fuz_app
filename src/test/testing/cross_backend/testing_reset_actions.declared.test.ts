@@ -10,7 +10,7 @@
  */
 
 import { describe, test, assert } from 'vitest';
-import { format_issue, is_schema, parse, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
+import { is_schema, parse, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 
 import { create_uuid } from '#lib/primitive_schemas.ts';
 import {
@@ -30,6 +30,7 @@ import {
 	testing_action_manifest_action_spec
 } from '#lib/testing/cross_backend/testing_reset_actions.ts';
 import { MigrationTracker, SchemaSnapshot } from '#lib/testing/schema_introspect.ts';
+import { fuz_slot, first_issue } from '../../schema_test_helpers.ts';
 
 const ID = create_uuid();
 const HASH = `blake3:${'a'.repeat(64)}`;
@@ -80,20 +81,6 @@ const SPECS = [
 	testing_shorten_credential_expiry_action_spec,
 	testing_action_manifest_action_spec
 ];
-
-/** A spec slot, typed `AnySchema`, as the fuz_schema schema it must be. */
-const fuz_slot = (schema: AnySchema): AnySchema => {
-	if (!is_schema(schema)) throw new Error('a spec slot is no fuz_schema schema');
-	return schema;
-};
-
-/** The first issue of a failed parse, with its message. */
-const first_issue = (schema: AnySchema, input: unknown) => {
-	const result = parse(schema, input);
-	assert.ok(!result.ok);
-	const { kind, path, expected, received } = result.issues[0]!;
-	return { kind, path, expected, received, message: format_issue(result.issues[0]!) };
-};
 
 const SAMPLES: Array<[name: string, schema: AnySchema, samples: ReadonlyArray<unknown>]> = [
 	['_testing_drain_effects input', testing_drain_effects_action_spec.input, [undefined]],

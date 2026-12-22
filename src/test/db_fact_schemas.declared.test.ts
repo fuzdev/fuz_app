@@ -12,7 +12,7 @@
  */
 
 import { describe, test, assert } from 'vitest';
-import { format_issue, is_schema, parse, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
+import { parse, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 import { FACT_HASH_EXACT, FACT_HASH_PREFIX, type FactHash } from '@fuzdev/fuz_util/hash_schemas.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 
@@ -22,6 +22,7 @@ import {
 	create_serve_cell_fact_route_spec,
 	create_serve_fact_route_spec
 } from '#lib/server/serve_fact_route.ts';
+import { fuz_slot, first_issue } from './schema_test_helpers.ts';
 
 const HEX = 'a1'.repeat(32);
 const HASH = `${FACT_HASH_PREFIX}${HEX}`;
@@ -37,11 +38,6 @@ const db_specs = new Map(
 	}).map((s) => [`${s.method} ${s.path}`, s])
 );
 
-/** A route slot, typed `AnySchema`, as the fuz_schema schema it must be. */
-const fuz_slot = (schema: AnySchema | undefined): AnySchema => {
-	if (!is_schema(schema)) throw new Error('a route slot is no fuz_schema schema');
-	return schema;
-};
 const db_slot = (key: string, slot: 'params' | 'output'): AnySchema =>
 	fuz_slot(db_specs.get(key)![slot]);
 
@@ -55,14 +51,6 @@ const health_output = db_slot('GET /health', 'output');
 const tables_output = db_slot('GET /tables', 'output');
 const table_output = db_slot('GET /tables/:name', 'output');
 const delete_output = db_slot('DELETE /tables/:name/rows/:id', 'output');
-
-/** The first issue of a failed parse, with its message. */
-const first_issue = (schema: AnySchema, input: unknown) => {
-	const result = parse(schema, input);
-	assert.ok(!result.ok);
-	const { kind, path, expected, received } = result.issues[0]!;
-	return { kind, path, expected, received, message: format_issue(result.issues[0]!) };
-};
 
 const TABLE_OUTPUT = {
 	columns: [{ column_name: 'id', data_type: 'integer', is_nullable: 'NO' }],

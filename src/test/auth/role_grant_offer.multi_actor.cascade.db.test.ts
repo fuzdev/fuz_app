@@ -31,11 +31,7 @@ import type { AuditLogEvent } from '#lib/auth/audit_log_schema.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_route_specs,
-	session_cookie_name
-} from './role_grant_offer_test_helpers.ts';
+import { RPC_PATH, offer_test_app_options } from './role_grant_offer_test_helpers.ts';
 import { create_multi_actor_helpers } from './role_grant_offer.multi_actor.fixtures.ts';
 import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts';
 
@@ -116,11 +112,7 @@ describe_db('role_grant_offer.multi_actor — cascade', (get_db) => {
 		});
 
 		test('expired actor-targeted offer carries the actor on the role_grant_offer_expire envelope', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'multi_actor_expire' });
 
 			// Already-past actor-targeted offer — `query_role_grant_offer_create`
@@ -164,11 +156,7 @@ describe_db('role_grant_offer.multi_actor — cascade', (get_db) => {
 		});
 
 		test('supersede cascade inherits to_actor_id when the sibling was actor-targeted', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'multi_actor_supersede' });
 			const grantor_b = await test_app.create_account({
 				username: 'multi_actor_supersede_b',

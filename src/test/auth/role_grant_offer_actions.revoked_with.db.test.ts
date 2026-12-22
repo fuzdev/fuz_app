@@ -15,8 +15,7 @@
 
 import { test, assert } from 'vitest';
 
-import { create_test_app } from '#lib/testing/test_app.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
+import { create_test_app, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { create_role_grant_offer_actions } from '#lib/auth/role_grant_offer_actions.ts';
 import { create_self_service_role_actions } from '#lib/auth/self_service_role_actions.ts';
 import { create_role_registry, ROLE_GRANT_REVOKED_WITH_REASON } from '#lib/auth/role_schema.ts';
@@ -24,8 +23,6 @@ import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
 import { query_create_role_grant } from '#lib/auth/role_grant_queries.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 import { rpc_call } from '#lib/testing/rpc_helpers.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 import { create_capture_sender, type CapturedNotificationCall } from './notification_helpers.ts';
@@ -56,34 +53,27 @@ const roles = create_role_registry(
 	}
 );
 
-const create_route_specs =
-	(calls: Array<CapturedNotificationCall>) =>
-	(ctx: AppServerContext): Array<RouteSpec> => {
+const test_app_options_with = (calls: Array<CapturedNotificationCall>): CreateTestAppOptions => ({
+	session_cookie_name,
+	create_route_specs: (ctx) => {
 		ctx.deps.notification_sender.add(create_capture_sender(calls));
-		return create_rpc_endpoint({
-			record_role_snapshot_refusal: null,
-			notification_sender: ctx.deps.notification_sender,
-			action_ip_rate_limiter: null,
-			action_account_rate_limiter: null,
-			action_mutation_rate_limiter: null,
-			action_method_rate_limiters: new Map(),
+		return [];
+	},
+	rpc_endpoints: (ctx) => [
+		{
 			path: RPC_PATH,
 			actions: [
 				...create_role_grant_offer_actions(ctx.deps, { roles }),
 				...create_self_service_role_actions(ctx.deps, { roles })
-			],
-			log: ctx.deps.log
-		});
-	};
+			]
+		}
+	]
+});
 
 describe_db('role_grant_offer_actions.revoked_with', (get_db) => {
 	const setup = async (username: string) => {
 		const calls: Array<CapturedNotificationCall> = [];
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs: create_route_specs(calls),
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options_with(calls), db: get_db() });
 		const target = await test_app.create_account({ username });
 		const bystander = await test_app.create_account({ username: `${username}_other` });
 		const grant = (actor_id: Uuid, role: string, scope_id: Uuid | null) =>

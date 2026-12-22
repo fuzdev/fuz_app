@@ -66,20 +66,11 @@ import {
 	InviteListInput,
 	all_admin_action_specs
 } from '#lib/auth/admin_action_specs.ts';
-import { to_wire_issues, type WireIssue } from '#lib/schema_issues.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
+import { issues_of, shape_of } from '../schema_test_helpers.ts';
 
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const NOW = '2026-11-05T12:00:00.000Z';
-
-const issues_of = (schema: AnySchema, input: unknown): Array<WireIssue> | null => {
-	const result = parse(schema, input);
-	return result.ok ? null : to_wire_issues(result.issues);
-};
-
-/** The issues as `[kind, path, expected]`, or `null` for an acceptance. */
-const shape_of = (schema: AnySchema, input: unknown): Array<unknown> | null =>
-	issues_of(schema, input)?.map((i) => [i.kind, i.path, i.expected]) ?? null;
 
 const settings = {
 	open_signup: true,

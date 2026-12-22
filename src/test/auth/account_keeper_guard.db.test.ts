@@ -20,45 +20,33 @@ import {
 	ERROR_CANNOT_DELETE_LAST_ADMIN
 } from '#lib/auth/admin_action_specs.ts';
 import { ROLE_ADMIN, ROLE_KEEPER } from '#lib/auth/role_schema.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
-import { create_test_app } from '#lib/testing/test_app.ts';
+import { create_test_app, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import {
 	create_test_extra_actor,
 	create_test_role_grant_direct,
 	soft_delete_test_actor
 } from '#lib/testing/db_entities.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 
 const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 
-const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
-	create_rpc_endpoint({
-		record_role_snapshot_refusal: null,
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null }),
-		log: ctx.deps.log
-	});
+const test_app_options: CreateTestAppOptions = {
+	session_cookie_name,
+	create_route_specs: () => [],
+	rpc_endpoints: (ctx) => [
+		{
+			path: RPC_PATH,
+			actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null })
+		}
+	]
+};
 
 describe_db('account_delete keeper guard', (get_db) => {
-	install_audit_drift_guard();
-
 	test('keeper self-delete is refused (cannot_delete_keeper)', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		// The bootstrapped account holds ROLE_KEEPER. Self-delete (no
 		// account_id) reaches the keeper guard before the tombstone.
 		const res = await rpc_call_for_spec({
@@ -70,15 +58,10 @@ describe_db('account_delete keeper guard', (get_db) => {
 		});
 		assert.ok(!res.ok);
 		assert.strictEqual((res.error.data as { reason?: string })?.reason, ERROR_CANNOT_DELETE_KEEPER);
-		await test_app.cleanup();
 	});
 
 	test('admin cannot soft-delete the keeper account', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const keeper_account_id = test_app.backend.account.id;
 		const admin = await test_app.create_account({ username: 'admin1', roles: [ROLE_ADMIN] });
 		const res = await rpc_call_for_spec({
@@ -114,7 +97,6 @@ describe_db('account_delete keeper guard', (get_db) => {
 			false,
 			'keeper session still authenticates after the blocked delete'
 		);
-		await test_app.cleanup();
 	});
 
 	test('the sole active admin cannot be deleted; a second admin lifts the guard', async () => {
@@ -124,8 +106,7 @@ describe_db('account_delete keeper guard', (get_db) => {
 		// the only one), and in the two tests after it. Each last-admin test
 		// ends with an active admin, so every invariant holds when it finishes.
 		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
+			...test_app_options,
 			db: get_db(),
 			roles: [ROLE_KEEPER]
 		});
@@ -166,7 +147,6 @@ describe_db('account_delete keeper guard', (get_db) => {
 		});
 		assert.ok(allowed.ok);
 		assert.strictEqual(allowed.result.deleted, true);
-		await test_app.cleanup();
 	});
 
 	test('purging a soft-deleted admin succeeds while another active admin remains', async () => {
@@ -179,8 +159,7 @@ describe_db('account_delete keeper guard', (get_db) => {
 		// admin branch now uses the active-account predicate. Keeper-only
 		// bootstrap, as above: an admin keeper would be a second active admin.
 		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
+			...test_app_options,
 			db: get_db(),
 			roles: [ROLE_KEEPER]
 		});
@@ -215,7 +194,6 @@ describe_db('account_delete keeper guard', (get_db) => {
 			purged.ok ? '' : `purge blocked: ${(purged.error.data as { reason?: string })?.reason}`
 		);
 		if (purged.ok) assert.strictEqual(purged.result.purged, true);
-		await test_app.cleanup();
 	});
 
 	test('the last active admin is still blocked even when a tombstoned admin exists', async () => {
@@ -224,8 +202,7 @@ describe_db('account_delete keeper guard', (get_db) => {
 		// the sole *active* admin — deleting it would leave no admin that can
 		// authenticate, so it stays blocked. Keeper-only bootstrap, as above.
 		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
+			...test_app_options,
 			db: get_db(),
 			roles: [ROLE_KEEPER]
 		});
@@ -255,7 +232,6 @@ describe_db('account_delete keeper guard', (get_db) => {
 			(blocked.error.data as { reason?: string })?.reason,
 			ERROR_CANNOT_DELETE_LAST_ADMIN
 		);
-		await test_app.cleanup();
 	});
 
 	test('a tombstoned-actor admin grant does not rescue the last usable admin', async () => {
@@ -269,8 +245,7 @@ describe_db('account_delete keeper guard', (get_db) => {
 		const db = get_db();
 		// Keeper-only bootstrap, as above.
 		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
+			...test_app_options,
 			db,
 			roles: [ROLE_KEEPER],
 			exclude_db_invariants: {
@@ -307,6 +282,5 @@ describe_db('account_delete keeper guard', (get_db) => {
 			(blocked.error.data as { reason?: string })?.reason,
 			ERROR_CANNOT_DELETE_LAST_ADMIN
 		);
-		await test_app.cleanup();
 	});
 });

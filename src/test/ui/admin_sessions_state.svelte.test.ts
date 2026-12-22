@@ -13,32 +13,17 @@
 import { describe, test, assert, vi, afterEach } from 'vitest';
 
 import { AdminSessionsState } from '#lib/ui/admin_sessions_state.svelte.ts';
-import type { AdminAccountsRpc } from '#lib/ui/admin_accounts_state.svelte.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
-import { make_offer } from './role_grant_offer_fixtures.ts';
 import { make_admin_session as make_session } from './session_fixtures.ts';
 import { rpc_error } from '#lib/testing/stub_api.ts';
 import { request_error_code } from './async_test_helpers.ts';
+import { make_admin_accounts_rpc } from './admin_accounts_rpc_stub.ts';
 
 const acct_1 = 'acct-1' as Uuid;
 
 afterEach(() => {
 	vi.restoreAllMocks();
-});
-
-const make_rpc = (overrides: Partial<AdminAccountsRpc> = {}): AdminAccountsRpc => ({
-	list_accounts: vi.fn().mockResolvedValue({ accounts: [], grantable_roles: [] }),
-	delete_account: vi.fn().mockResolvedValue({ ok: true, deleted: true }),
-	undelete_account: vi.fn().mockResolvedValue({ ok: true, undeleted: true }),
-	clear_lockout: vi.fn().mockResolvedValue({ ok: true }),
-	list_sessions: vi.fn().mockResolvedValue({ items: [], next_cursor: null }),
-	create_role_grant: vi.fn().mockResolvedValue({ offer: make_offer() }),
-	revoke_role_grant: vi.fn().mockResolvedValue({ ok: true, revoked: true }),
-	retract_offer: vi.fn().mockResolvedValue({ offer: make_offer() }),
-	session_revoke_all: vi.fn().mockResolvedValue({ ok: true, count: 1 }),
-	token_revoke_all: vi.fn().mockResolvedValue({ ok: true, count: 1 }),
-	...overrides
 });
 
 const CURSOR_A = `v1.session_cd.2.${'a'.repeat(64)}`;
@@ -49,7 +34,7 @@ describe('AdminSessionsState.fetch_more', () => {
 			.fn()
 			.mockResolvedValueOnce({ items: [make_session({ id: 'sess-a' })], next_cursor: CURSOR_A })
 			.mockResolvedValueOnce({ items: [make_session({ id: 'sess-b' })], next_cursor: null });
-		const rpc = make_rpc({ list_sessions });
+		const rpc = make_admin_accounts_rpc({ list_sessions });
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
 
 		await state.pages.fetch();
@@ -68,7 +53,7 @@ describe('AdminSessionsState.fetch_more', () => {
 describe('AdminSessionsState.fetch', () => {
 	test('populates sessions on success', async () => {
 		const sessions = [make_session({ id: 'sess-a' })];
-		const rpc = make_rpc({
+		const rpc = make_admin_accounts_rpc({
 			list_sessions: vi.fn().mockResolvedValueOnce({ items: sessions, next_cursor: null })
 		});
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
@@ -81,7 +66,7 @@ describe('AdminSessionsState.fetch', () => {
 	});
 
 	test('sets error on list slot when rpc rejects', async () => {
-		const rpc = make_rpc({
+		const rpc = make_admin_accounts_rpc({
 			list_sessions: vi.fn().mockRejectedValueOnce(rpc_error('forbidden'))
 		});
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
@@ -95,7 +80,7 @@ describe('AdminSessionsState.fetch', () => {
 			make_session({ id: 'b' }),
 			make_session({ id: 'c' })
 		];
-		const rpc = make_rpc({
+		const rpc = make_admin_accounts_rpc({
 			list_sessions: vi.fn().mockResolvedValueOnce({ items: sessions, next_cursor: null })
 		});
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
@@ -105,14 +90,14 @@ describe('AdminSessionsState.fetch', () => {
 	});
 
 	test('loading is false after fetch', async () => {
-		const rpc = make_rpc();
+		const rpc = make_admin_accounts_rpc();
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
 		await state.pages.fetch();
 		assert.strictEqual(state.pages.list.loading, false);
 	});
 
 	test('calls rpc.list_sessions', async () => {
-		const rpc = make_rpc();
+		const rpc = make_admin_accounts_rpc();
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
 		await state.pages.fetch();
 		assert.strictEqual((rpc.list_sessions as ReturnType<typeof vi.fn>).mock.calls.length, 1);
@@ -126,7 +111,7 @@ describe('AdminSessionsState.submit_revoke_sessions', () => {
 			make_session({ id: 'a', account_id: acct_1 }),
 			make_session({ id: 'b', account_id: other })
 		];
-		const rpc = make_rpc({
+		const rpc = make_admin_accounts_rpc({
 			list_sessions: vi.fn().mockResolvedValueOnce({ items: sessions, next_cursor: CURSOR_A })
 		});
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
@@ -147,7 +132,7 @@ describe('AdminSessionsState.submit_revoke_sessions', () => {
 	});
 
 	test('sets error on revoke_sessions slot when rpc rejects, does not refetch', async () => {
-		const rpc = make_rpc();
+		const rpc = make_admin_accounts_rpc();
 		(rpc.session_revoke_all as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
 			rpc_error('server_error')
 		);
@@ -162,7 +147,7 @@ describe('AdminSessionsState.submit_revoke_sessions', () => {
 
 	test('tracks revoking state via revoke_sessions.loading(account_id)', async () => {
 		let resolve_fn: (v: { ok: true; count: number }) => void;
-		const rpc = make_rpc();
+		const rpc = make_admin_accounts_rpc();
 		(rpc.session_revoke_all as ReturnType<typeof vi.fn>).mockReturnValueOnce(
 			new Promise<{ ok: true; count: number }>((resolve) => {
 				resolve_fn = resolve;
@@ -180,7 +165,7 @@ describe('AdminSessionsState.submit_revoke_sessions', () => {
 
 describe('AdminSessionsState.submit_revoke_tokens', () => {
 	test('calls rpc.token_revoke_all with {account_id}, leaving the sessions listed', async () => {
-		const rpc = make_rpc();
+		const rpc = make_admin_accounts_rpc();
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
 
 		await state.submit_revoke_tokens(acct_1);
@@ -197,7 +182,7 @@ describe('AdminSessionsState.submit_revoke_tokens', () => {
 	});
 
 	test('sets error on revoke_tokens slot when rpc rejects', async () => {
-		const rpc = make_rpc();
+		const rpc = make_admin_accounts_rpc();
 		(rpc.token_revoke_all as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
 			rpc_error('server_error')
 		);
@@ -211,7 +196,7 @@ describe('AdminSessionsState.submit_revoke_tokens', () => {
 
 	test('tracks revoking state via revoke_tokens.loading(account_id)', async () => {
 		let resolve_fn: (v: { ok: true; count: number }) => void;
-		const rpc = make_rpc();
+		const rpc = make_admin_accounts_rpc();
 		(rpc.token_revoke_all as ReturnType<typeof vi.fn>).mockReturnValueOnce(
 			new Promise<{ ok: true; count: number }>((resolve) => {
 				resolve_fn = resolve;

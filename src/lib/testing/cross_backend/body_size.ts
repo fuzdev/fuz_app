@@ -94,6 +94,7 @@ import {
 	raw_http_send,
 	raw_http_send_head
 } from '../transports/raw_http.ts';
+import { create_rpc_request_text } from '../rpc_helpers.ts';
 import type { RpcPathCrossSuiteOptions, TestFixture } from './setup.ts';
 import { SPINE_BODY_LIMIT_DEFAULT_BYTES, SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
@@ -144,10 +145,6 @@ const sized_envelope = (id: string, target_bytes: number): string => {
 	const pad = 'x'.repeat(Math.max(0, target_bytes - base.length));
 	return JSON.stringify({ jsonrpc: '2.0', method, id, params: { pad } });
 };
-
-/** A small, well-formed nullary `account_verify` body — well under the cap. */
-const small_envelope = (id: string): string =>
-	JSON.stringify({ jsonrpc: '2.0', method: account_verify_action_spec.method, id });
 
 /** Chunk size of the streamed over-cap body. */
 const STREAM_CHUNK_BYTES = 64 * 1024;
@@ -299,7 +296,10 @@ export const describe_body_size_cross_tests = (options: BodySizeCrossTestOptions
 			// Small well-formed body: clears the cap and reaches the
 			// `account_verify` handler, the positive control that normal traffic
 			// passes (and the 413 above is size-gated, not a blanket rejection).
-			const res = await post(fixture, small_envelope('under-limit'));
+			const res = await post(
+				fixture,
+				create_rpc_request_text(account_verify_action_spec.method, undefined, 'under-limit')
+			);
 			assert.strictEqual(res.status, 200, 'an under-limit authenticated request must pass');
 		});
 

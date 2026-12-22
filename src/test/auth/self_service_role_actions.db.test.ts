@@ -12,8 +12,7 @@
 import { describe, test, assert } from 'vitest';
 import { create_uuid } from '#lib/primitive_schemas.ts';
 
-import { create_test_app } from '#lib/testing/test_app.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
+import { create_test_app, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import {
 	create_role_registry,
 	ROLE_ADMIN,
@@ -30,8 +29,6 @@ import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { rpc_call, rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { create_test_audit_emitter } from '#lib/testing/stubs.ts';
 import { noop_connection_closer } from '#lib/actions/connection_closer.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 import {
@@ -46,22 +43,19 @@ const RPC_PATH = '/api/rpc';
 
 const test_roles = create_role_registry([{ name: 'teacher', grant_paths: ['self_service'] }]);
 
-const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
-	...create_rpc_endpoint({
-		record_role_snapshot_refusal: null,
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: create_self_service_role_actions(ctx.deps, {
-			eligible_roles: ['teacher'],
-			roles: test_roles
-		}),
-		log: ctx.deps.log
-	})
-];
+const test_app_options: CreateTestAppOptions = {
+	session_cookie_name,
+	create_route_specs: () => [],
+	rpc_endpoints: (ctx) => [
+		{
+			path: RPC_PATH,
+			actions: create_self_service_role_actions(ctx.deps, {
+				eligible_roles: ['teacher'],
+				roles: test_roles
+			})
+		}
+	]
+};
 
 describe_db('self_service_role_actions', (get_db) => {
 	describe('factory validation', () => {
@@ -83,11 +77,7 @@ describe_db('self_service_role_actions', (get_db) => {
 
 	describe('self_service_role_set — enabled:true (grant)', () => {
 		test('new grant returns changed:true and writes role_grant_create audit row', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const caller = await test_app.create_account({ username: 'set_grant_user' });
 
 			const res = await rpc_call_for_spec({
@@ -128,11 +118,7 @@ describe_db('self_service_role_actions', (get_db) => {
 		});
 
 		test('idempotent re-grant returns changed:false and writes no extra audit row', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const caller = await test_app.create_account({ username: 'set_regrant_user' });
 			const headers = caller.create_session_headers();
 
@@ -165,11 +151,7 @@ describe_db('self_service_role_actions', (get_db) => {
 
 	describe('self_service_role_set — enabled:false (revoke)', () => {
 		test('revoke after grant returns changed:true and writes role_grant_revoke audit row', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const caller = await test_app.create_account({ username: 'set_revoke_user' });
 			const headers = caller.create_session_headers();
 
@@ -219,10 +201,10 @@ describe_db('self_service_role_actions', (get_db) => {
 			// to the caller's account is a sibling of the self-granted role
 			const calls: Array<CapturedNotificationCall> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
+				...test_app_options,
 				create_route_specs: (ctx) => {
 					ctx.deps.notification_sender.add(create_capture_sender(calls));
-					return create_route_specs(ctx);
+					return [];
 				},
 				db: get_db()
 			});
@@ -309,10 +291,10 @@ describe_db('self_service_role_actions', (get_db) => {
 			// its revokee's outgoing offers, the self-service one included
 			const calls: Array<CapturedNotificationCall> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
+				...test_app_options,
 				create_route_specs: (ctx) => {
 					ctx.deps.notification_sender.add(create_capture_sender(calls));
-					return create_route_specs(ctx);
+					return [];
 				},
 				db: get_db()
 			});
@@ -406,11 +388,7 @@ describe_db('self_service_role_actions', (get_db) => {
 		});
 
 		test('revoke without prior grant returns changed:false and writes no audit row', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const caller = await test_app.create_account({ username: 'set_idempotent_revoke' });
 
 			const res = await rpc_call_for_spec({
@@ -437,11 +415,7 @@ describe_db('self_service_role_actions', (get_db) => {
 		test('rejects ineligible role with role_not_self_service_eligible', async () => {
 			// Eligibility check fires before the `enabled` branch, so testing
 			// one direction is sufficient.
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const caller = await test_app.create_account({ username: 'set_ineligible_user' });
 
 			const res = await rpc_call_for_spec({
@@ -460,11 +434,7 @@ describe_db('self_service_role_actions', (get_db) => {
 		});
 
 		test('an invalid input is refused with -32602 and, under DEV, fuz_schema issues', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const caller = await test_app.create_account({ username: 'set_invalid_user' });
 			const params = { role: 'A'.repeat(NAME_LENGTH_MAX + 1), enabled: 'yes', acting: 'x' };
 			const res = await rpc_call({
@@ -507,11 +477,7 @@ describe_db('self_service_role_actions', (get_db) => {
 		});
 
 		test('unauthenticated call returns -32001', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await rpc_call({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -531,11 +497,7 @@ describe_db('self_service_role_actions', (get_db) => {
 		// self-revoke. Guards a regression that would silently revoke a
 		// caller's scope-bound role_grants.
 		test('scoped role_grant neither satisfies enable nor is touched by disable', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const caller = await test_app.create_account({ username: 'set_scope_isolation_user' });
 			const headers = caller.create_session_headers();
 

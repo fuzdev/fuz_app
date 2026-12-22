@@ -2304,7 +2304,7 @@ describe('rate limit', () => {
 	});
 });
 
-describe('review probe: prototype-shaped params keys, POST and GET', () => {
+describe('prototype-shaped params keys, POST and GET', () => {
 	const read_spec = (method: string, input: AnySchema): RequestResponseActionSpec => ({
 		method,
 		kind: 'request_response',

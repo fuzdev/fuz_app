@@ -79,7 +79,7 @@ import {
 	to_error_schemas,
 	type RestErrorDef
 } from '#lib/http/error_schemas.ts';
-import { to_wire_issues } from '#lib/schema_issues.ts';
+import { shape_of } from '../schema_test_helpers.ts';
 
 const U = '0d6f7c1e-5a3b-4c2d-8e9f-0123456789ab';
 const TS = '2026-01-02T03:04:05Z';
@@ -96,12 +96,6 @@ const client_token = {
 };
 const created = { ok: true, account: { id: U, username: 'alice' }, actor: { id: U } };
 const bootstrap = { token: 't', username: 'Alice', password: 'p'.repeat(PASSWORD_LENGTH_MIN) };
-
-/** The wire issues of a refusal as `[kind, path, expected]`, or `null` for an acceptance. */
-const issues_of = (schema: AnySchema, input: unknown): Array<unknown> | null => {
-	const result = parse(schema, input);
-	return result.ok ? null : to_wire_issues(result.issues).map((i) => [i.kind, i.path, i.expected]);
-};
 
 const [login_shape, , password_shape] = create_account_route_shapes({
 	login_account_rate_limited: true
@@ -236,11 +230,11 @@ describe('the declared tightenings, pinned', () => {
 		assert.ok(!is(ClientApiTokenJson, { ...client_token, last_used_at: '' }));
 		assert.ok(is(ClientApiTokenJson, { ...client_token, expires_at: null, last_used_at: TS }));
 		assert.ok(is(ClientApiTokenJson, { ...client_token, created_at: '2026-01-02T03:04:05.123Z' }));
-		assert.deepStrictEqual(issues_of(ClientApiTokenJson, { ...client_token, id: 'x' }), [
+		assert.deepStrictEqual(shape_of(ClientApiTokenJson, { ...client_token, id: 'x' }), [
 			['regex', ['id'], String(API_TOKEN_ID_REGEX)]
 		]);
 		assert.deepStrictEqual(
-			issues_of(TokenListOutput, { tokens: [{ ...client_token, created_at: 'x' }] }),
+			shape_of(TokenListOutput, { tokens: [{ ...client_token, created_at: 'x' }] }),
 			[['iso_datetime', ['tokens', 0, 'created_at'], 'iso_datetime']]
 		);
 	});
@@ -284,7 +278,7 @@ describe('the declared tightenings, pinned', () => {
 		assert.ok(is(BootstrapInput, { ...bootstrap, token: at_max }));
 		assert.ok(is(BootstrapInput, { ...bootstrap, token: astral_at_max }));
 		for (const token of [`${at_max}x`, `${astral_at_max}a`]) {
-			assert.deepStrictEqual(issues_of(BootstrapInput, { ...bootstrap, token }), [
+			assert.deepStrictEqual(shape_of(BootstrapInput, { ...bootstrap, token }), [
 				['max_length', ['token'], `length <= ${BOOTSTRAP_TOKEN_LENGTH_MAX}`]
 			]);
 		}

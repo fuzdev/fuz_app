@@ -45,11 +45,7 @@ import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 import type { Db } from '#lib/db/db.ts';
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_app_role_route_specs,
-	session_cookie_name
-} from './role_grant_offer_test_helpers.ts';
+import { RPC_PATH, app_role_test_app_options } from './role_grant_offer_test_helpers.ts';
 import { error_reason } from './rpc_test_helpers.ts';
 
 type TestAccount = Awaited<ReturnType<TestApp['create_account']>>;
@@ -91,8 +87,7 @@ describe_db('role_grant_offer_actions.scope_rules', (get_db) => {
 	const setup = async (options: { authorize?: RoleGrantOfferCreateAuthorize } = {}) => {
 		const world = create_world();
 		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs: create_app_role_route_specs({
+			...app_role_test_app_options({
 				roles: world.roles,
 				...options,
 				extra_actions: (ctx) =>

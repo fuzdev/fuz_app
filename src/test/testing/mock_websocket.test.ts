@@ -2,7 +2,7 @@
 
 /**
  * Tests for `testing/mock_websocket.ts`. `FrontendWebsocketClient` runs over it
- * in `src/test/actions/socket.svelte.test.ts`; this pins the install itself.
+ * in `src/test/actions/socket.svelte*.test.ts`; this pins the install itself.
  *
  * @module
  */

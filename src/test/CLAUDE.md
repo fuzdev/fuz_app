@@ -233,10 +233,10 @@ of what gets wired:
 Opt-in action bundles — those not folded into `create_standard_rpc_actions`
 (`self_service_role_actions`, `actor_lookup_actions`, `actor_search_actions`)
 — get no adversarial or round-trip coverage from the two RPC suites above
-unless they ship their own `<module>.rpc_suites.db.test.ts` mounting the
-`create_*_actions(...)` factory on the RPC endpoint and calling
-`describe_rpc_attack_surface_tests` plus `describe_rpc_round_trip_tests`. The
-existing `src/test/auth/*.rpc_suites.db.test.ts` files are templates.
+unless a `*.rpc_suites.db.test.ts` file mounts the
+`create_*_actions(...)` factory on the RPC endpoint and calls
+`describe_rpc_attack_surface_tests` plus `describe_rpc_round_trip_tests`.
+`src/test/auth/actor_actions.rpc_suites.db.test.ts` is the template.
 
 ### Spine live-method coverage gate (`cross_backend/spine_method_coverage`)
 
@@ -281,6 +281,7 @@ the test helpers' route list.
 ## fuz_app-specific conventions
 
 - DB tests use `describe_db` wrapper, not raw driver setup
+- A test app mounts its actions through `rpc_endpoints`, as production does, not `create_rpc_endpoint` in `create_route_specs`: a hand mount leaves out the role-snapshot refusal recorder and the server's limiters unless it passes them. `rpc_mount_census.test.ts` holds it, and lists a file that must mount by hand with its reason. A file whose tests build one app shape names it in a `CreateTestAppOptions` they spread
 - `await_pending_effects: true` is set by `create_test_app`
 - Audit validation and the emitter's pool write are fail-open in production, so a bad row is silent without the drift check: `create_test_app` runs it for an app built in a test, and a `.db.test.ts` block that emits audit rows any other way (its own deps, an app built in `beforeAll`) calls `install_audit_drift_guard()` (`#lib/testing/audit_drift_guard.ts`) at its top (../lib/testing/CLAUDE.md §`audit_drift_guard.ts`).
 - `describe_db` over the auth tables checks the database invariants after each test, `account_without_bootstrap` aside (query-level suites write accounts without a bootstrap), and stands aside for a test whose `create_test_app` app runs on its database. A suite that tombstones by query, or writes another state the spine never would, passes `exclude_db_invariants` with its reasons as `describe_db`'s third argument.

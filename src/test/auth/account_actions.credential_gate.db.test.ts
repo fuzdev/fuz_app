@@ -33,44 +33,34 @@ import {
 	account_token_list_action_spec,
 	account_token_revoke_action_spec
 } from '#lib/auth/account_action_specs.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
-import { create_test_app } from '#lib/testing/test_app.ts';
+import { create_test_app, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { TEST_ORIGIN } from '#lib/testing/test_origin.ts';
 import { DEFAULT_TEST_PASSWORD } from '#lib/testing/test_credentials.ts';
 import { rpc_call, rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { find_auth_route } from '#lib/testing/integration_helpers.ts';
 import { ERROR_CREDENTIAL_TYPE_REQUIRED } from '#lib/http/error_schemas.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import { prefix_route_specs, type RouteSpec } from '#lib/http/route_spec.ts';
+import { prefix_route_specs } from '#lib/http/route_spec.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 
 const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 
-const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
-	...prefix_route_specs(
-		'/api/account',
-		create_account_route_specs(ctx.deps, {
-			session_cookie_name,
-			login_ip_rate_limiter: ctx.login_ip_rate_limiter,
-			login_account_rate_limiter: ctx.login_account_rate_limiter,
-			login_success_rate_limiter: ctx.login_success_rate_limiter,
-			login_fail_floor_ms: 0
-		})
-	),
-	...create_rpc_endpoint({
-		record_role_snapshot_refusal: null,
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: create_account_actions(ctx.deps),
-		log: ctx.deps.log
-	})
-];
+const test_app_options: CreateTestAppOptions = {
+	session_cookie_name,
+	create_route_specs: (ctx) =>
+		prefix_route_specs(
+			'/api/account',
+			create_account_route_specs(ctx.deps, {
+				session_cookie_name,
+				login_ip_rate_limiter: ctx.login_ip_rate_limiter,
+				login_account_rate_limiter: ctx.login_account_rate_limiter,
+				login_success_rate_limiter: ctx.login_success_rate_limiter,
+				login_fail_floor_ms: 0
+			})
+		),
+	rpc_endpoints: (ctx) => [{ path: RPC_PATH, actions: create_account_actions(ctx.deps) }]
+};
 
 const assert_credential_type_required = (res: {
 	ok: boolean;
@@ -91,11 +81,7 @@ const assert_credential_type_required = (res: {
 describe_db('credential_channel_gate', (get_db) => {
 	describe('bearer rejected on gated RPC methods', () => {
 		test('account_token_create — bearer → 403 credential_type_required', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -112,11 +98,7 @@ describe_db('credential_channel_gate', (get_db) => {
 		});
 
 		test('account_token_revoke — bearer → 403 credential_type_required', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -129,11 +111,7 @@ describe_db('credential_channel_gate', (get_db) => {
 		});
 
 		test('account_session_revoke — bearer → 403 credential_type_required (closes list+loop gap)', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -146,11 +124,7 @@ describe_db('credential_channel_gate', (get_db) => {
 		});
 
 		test('account_session_revoke_all — bearer → 403 credential_type_required', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -165,11 +139,7 @@ describe_db('credential_channel_gate', (get_db) => {
 
 	describe('bearer rejected on gated REST POST /password', () => {
 		test('bearer credential → 403 credential_type_required', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const password_route = find_auth_route(test_app.route_specs, '/password', 'POST');
 			assert.ok(password_route, 'Expected POST /password route');
 			const res = await test_app.app.request(password_route.path, {
@@ -202,11 +172,7 @@ describe_db('credential_channel_gate', (get_db) => {
 		// this order; the cross-backend conformance batch carries the wire twin.
 
 		test('bearer + missing required `scope` → 403 credential_type_required, not 400', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await rpc_call({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -221,11 +187,7 @@ describe_db('credential_channel_gate', (get_db) => {
 		});
 
 		test('anonymous + missing required `scope` → 401, not 400', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await rpc_call({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -241,11 +203,7 @@ describe_db('credential_channel_gate', (get_db) => {
 		});
 
 		test('session + missing required `scope` → 400 (validation still runs once authority passes)', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await rpc_call({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -265,11 +223,7 @@ describe_db('credential_channel_gate', (get_db) => {
 		// policy information to callers that haven't even authenticated.
 
 		test('account_token_create', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -289,11 +243,7 @@ describe_db('credential_channel_gate', (get_db) => {
 		});
 
 		test('account_token_revoke', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -305,11 +255,7 @@ describe_db('credential_channel_gate', (get_db) => {
 		});
 
 		test('account_session_revoke', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -321,11 +267,7 @@ describe_db('credential_channel_gate', (get_db) => {
 		});
 
 		test('account_session_revoke_all', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -337,11 +279,7 @@ describe_db('credential_channel_gate', (get_db) => {
 		});
 
 		test('REST POST /password', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const password_route = find_auth_route(test_app.route_specs, '/password', 'POST');
 			assert.ok(password_route, 'Expected POST /password route');
 			const res = await test_app.app.request(password_route.path, {
@@ -367,11 +305,7 @@ describe_db('credential_channel_gate', (get_db) => {
 		// budget and obscuring legitimate activity.
 
 		test('all five gated attempts via bearer leave audit_log free of gated event types', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const password_route = find_auth_route(test_app.route_specs, '/password', 'POST');
 			assert.ok(password_route, 'Expected POST /password route');
 
@@ -446,11 +380,7 @@ describe_db('credential_channel_gate', (get_db) => {
 
 	describe('positive controls', () => {
 		test('session credential reaches token_create handler (gate accepts session)', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -468,11 +398,7 @@ describe_db('credential_channel_gate', (get_db) => {
 		});
 
 		test('ungated account_token_list accepts bearer (gate is per-method, not blanket)', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,

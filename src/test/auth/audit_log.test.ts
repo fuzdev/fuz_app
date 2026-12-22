@@ -481,6 +481,6 @@ describe('account route audit logging', () => {
 });
 
 // Audit log list + role_grant history reads live on the RPC surface;
-// coverage is in admin_actions.rpc_suites.db.test.ts and the
-// attack-surface suites. The remaining REST route (SSE stream) has
-// coverage in the consumer-facing integration suites.
+// coverage is in the RPC attack-surface and round-trip suites over the
+// standard actions. The remaining REST route (SSE stream) has coverage in
+// the consumer-facing integration suites.

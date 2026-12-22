@@ -19,13 +19,9 @@ import {
 } from '#lib/auth/admin_action_specs.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { credential_type_required_error } from '#lib/actions/perform_action.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
-import { create_test_app } from '#lib/testing/test_app.ts';
+import { create_test_app, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { query_account_by_id } from '#lib/auth/account_queries.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { describe_db } from '../auth_db_default.ts';
@@ -33,18 +29,16 @@ import { describe_db } from '../auth_db_default.ts';
 const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 
-const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
-	create_rpc_endpoint({
-		record_role_snapshot_refusal: null,
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null }),
-		log: ctx.deps.log
-	});
+const test_app_options: CreateTestAppOptions = {
+	session_cookie_name,
+	create_route_specs: () => [],
+	rpc_endpoints: (ctx) => [
+		{
+			path: RPC_PATH,
+			actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null })
+		}
+	]
+};
 
 const SESSION_ONLY_REFUSAL = credential_type_required_error(['session']);
 
@@ -59,14 +53,8 @@ const assert_session_only_refusal = (res: {
 };
 
 describe_db('account_delete self path is session-only', (get_db) => {
-	install_audit_drift_guard();
-
 	test('self via session → deleted', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const member = await test_app.create_account({ username: 'self_session' });
 		const res = await rpc_call_for_spec({
 			app: test_app.app,
@@ -80,11 +68,7 @@ describe_db('account_delete self path is session-only', (get_db) => {
 	});
 
 	test('self via session naming the own id uppercased → deleted, not an elevation refusal', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const member = await test_app.create_account({ username: 'self_session_upper' });
 		const res = await rpc_call_for_spec({
 			app: test_app.app,
@@ -98,11 +82,7 @@ describe_db('account_delete self path is session-only', (get_db) => {
 	});
 
 	test('self via api token → 403 credential_type_required, account survives', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const member = await test_app.create_account({ username: 'self_bearer' });
 		for (const params of [
 			{},
@@ -124,11 +104,7 @@ describe_db('account_delete self path is session-only', (get_db) => {
 	});
 
 	test('self via daemon token → 403 credential_type_required, ahead of the keeper guard', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const res = await rpc_call_for_spec({
 			app: test_app.app,
 			path: RPC_PATH,
@@ -141,11 +117,7 @@ describe_db('account_delete self path is session-only', (get_db) => {
 	});
 
 	test('a keeper self-deleting via api token gets credential_type_required, not cannot_delete_keeper', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const by_bearer = await rpc_call_for_spec({
 			app: test_app.app,
 			path: RPC_PATH,
@@ -173,11 +145,7 @@ describe_db('account_delete self path is session-only', (get_db) => {
 	test('an admin naming their own id uppercased over an api token is still self → refused', async () => {
 		// another admin (the keeper) is present, so the last-admin guard can't
 		// stand in for the credential check
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const admin = await test_app.create_account({ username: 'upper_admin', roles: [ROLE_ADMIN] });
 		const res = await rpc_call_for_spec({
 			app: test_app.app,
@@ -193,11 +161,7 @@ describe_db('account_delete self path is session-only', (get_db) => {
 	});
 
 	test('an admin deleting another account via api or daemon token → deleted', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		for (const [username, headers] of [
 			['other_by_bearer', test_app.create_bearer_headers()],
 			['other_by_daemon', test_app.create_daemon_token_headers()]

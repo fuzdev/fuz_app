@@ -27,20 +27,12 @@ import { query_role_grant_offer_create } from '#lib/auth/role_grant_offer_querie
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_route_specs,
-	session_cookie_name
-} from './role_grant_offer_test_helpers.ts';
+import { RPC_PATH, offer_test_app_options } from './role_grant_offer_test_helpers.ts';
 
 describe_db('role_grant_offer_actions.accept', (get_db) => {
 	describe('role_grant_offer_accept', () => {
 		test('recipient accepts and receives role_grant_id + offer', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'accept_recipient' });
 			const create_res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -68,11 +60,7 @@ describe_db('role_grant_offer_actions.accept', (get_db) => {
 		});
 
 		test('wrong account returns offer_not_found (IDOR mask)', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'accept_idor_recipient' });
 			const attacker = await test_app.create_account({ username: 'accept_idor_attacker' });
 			const create_res = await rpc_call_for_spec({
@@ -102,11 +90,7 @@ describe_db('role_grant_offer_actions.accept', (get_db) => {
 		});
 
 		test('accepting a declined offer returns offer_terminal', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'accept_terminal_recipient' });
 			const create_res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -143,11 +127,7 @@ describe_db('role_grant_offer_actions.accept', (get_db) => {
 		});
 
 		test('accepting an expired offer returns offer_expired', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'accept_expired_recipient' });
 			const db = get_db();
 
@@ -180,11 +160,7 @@ describe_db('role_grant_offer_actions.accept', (get_db) => {
 		});
 
 		test('accept reports superseded siblings', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const grantor_b = await test_app.create_account({
 				username: 'sibling_grantor_b',
 				roles: [ROLE_ADMIN]
@@ -225,11 +201,7 @@ describe_db('role_grant_offer_actions.accept', (get_db) => {
 
 	describe('terminal-on-accepted', () => {
 		const setup_accepted_offer = async (username_suffix: string, get_db_fn: typeof get_db) => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db_fn()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db_fn() });
 			const recipient = await test_app.create_account({
 				username: `accepted_terminal_${username_suffix}`
 			});

@@ -21,25 +21,13 @@ import {
 	is_room_notification_method,
 	to_room_notification_handlers
 } from '#lib/actions/room_rpc.ts';
-import type { WsRequestSocket } from '#lib/actions/ws_request_rpc.ts';
 
-const create_socket = (respond: (method: string, params: unknown) => unknown) => {
-	const requests: Array<{ method: string; params: unknown; options: unknown }> = [];
-	const socket: WsRequestSocket & { connected: boolean; ws: object | null } = {
-		connected: true,
-		ws: {},
-		request: async (method, params, options) => {
-			requests.push({ method, params, options });
-			return respond(method, params);
-		}
-	};
-	return { socket, requests };
-};
+import { create_request_socket } from './request_socket_fake.ts';
 
 describe('create_room_rpc', () => {
 	test('a verb is one unqueued request, its answer parsed', async () => {
 		const member_id = create_uuid();
-		const { socket, requests } = create_socket(() => ({
+		const { socket, requests } = create_request_socket(() => ({
 			room_id: 'r',
 			member_id,
 			seq: 1,
@@ -58,7 +46,7 @@ describe('create_room_rpc', () => {
 
 	test('an answer carrying a key the spec doesn’t name parses, the key dropped', async () => {
 		const member_id = create_uuid();
-		const { socket } = create_socket(() => ({
+		const { socket } = create_request_socket(() => ({
 			room_id: 'r',
 			member_id,
 			seq: 1,
@@ -74,7 +62,7 @@ describe('create_room_rpc', () => {
 	});
 
 	test('a thrown JSON-RPC error keeps its code and data', async () => {
-		const { socket } = create_socket(() => {
+		const { socket } = create_request_socket(() => {
 			throw new ThrownJsonrpcError(JSONRPC_ERROR_CODES.conflict, 'full', {
 				reason: ERROR_ROOM_FULL
 			});
@@ -86,7 +74,7 @@ describe('create_room_rpc', () => {
 	});
 
 	test('any other throw is an internal_error', async () => {
-		const { socket } = create_socket(() => {
+		const { socket } = create_request_socket(() => {
 			throw new Error('boom');
 		});
 		const result = await create_room_rpc(socket).room_leave({ room_id: 'r' });
@@ -95,7 +83,7 @@ describe('create_room_rpc', () => {
 	});
 
 	test('an answer off its schema is an internal_error', async () => {
-		const { socket } = create_socket(() => ({ left: 'yes' }));
+		const { socket } = create_request_socket(() => ({ left: 'yes' }));
 		const result = await create_room_rpc(socket).room_leave({ room_id: 'r' });
 		assert.ok(!result.ok);
 		assert.strictEqual(result.error.code, JSONRPC_ERROR_CODES.internal_error);
@@ -103,7 +91,7 @@ describe('create_room_rpc', () => {
 	});
 
 	test('the connection is the open socket, else null', () => {
-		const { socket } = create_socket(() => null);
+		const { socket } = create_request_socket(() => null);
 		const rpc = create_room_rpc(socket);
 		const ws = socket.ws;
 		assert.strictEqual(rpc.connection, ws);

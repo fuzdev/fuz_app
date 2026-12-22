@@ -43,11 +43,7 @@ import type { Uuid } from '#lib/primitive_schemas.ts';
 import { describe_pg } from '../db_fixture.ts';
 import { create_gated_db } from '../gated_db.ts';
 import { backend_pid, until_blocked_by, until_lock_waiters } from '../lock_race.ts';
-import {
-	RPC_PATH,
-	create_route_specs,
-	session_cookie_name
-} from './role_grant_offer_test_helpers.ts';
+import { RPC_PATH, offer_test_app_options } from './role_grant_offer_test_helpers.ts';
 
 const admin_grant_of = async (db: Db, actor_id: Uuid): Promise<Uuid> => {
 	const row = await db.query_one<{ id: Uuid }>(
@@ -75,12 +71,7 @@ const create_app_without_keeper_admin = async (
 	db: Db,
 	exclude_db_invariants?: DbInvariantExclusions
 ): Promise<TestApp> => {
-	const test_app = await create_test_app({
-		session_cookie_name,
-		create_route_specs,
-		db,
-		exclude_db_invariants
-	});
+	const test_app = await create_test_app({ ...offer_test_app_options, db, exclude_db_invariants });
 	await db.query(`UPDATE role_grant SET revoked_at = NOW() WHERE id = $1`, [
 		await admin_grant_of(db, test_app.backend.actor.id)
 	]);

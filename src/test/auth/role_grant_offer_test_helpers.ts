@@ -19,8 +19,6 @@
  * @module
  */
 
-import { create_role_snapshot_refusal_recorder } from '#lib/auth/role_snapshot_refused.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
 import {
 	create_role_grant_offer_actions,
 	type RoleGrantOfferCreateAuthorize
@@ -30,8 +28,8 @@ import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
 import { test_scope_kind } from './scope_kind_test_helpers.ts';
 import { GRANT_PATH_ADMIN } from '#lib/auth/grant_path_schema.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 import type { RpcAction } from '#lib/actions/action_types.ts';
+import type { CreateTestAppOptions } from '#lib/testing/test_app.ts';
 
 /** Shared cookie name for the role-grant-offer integration suites. */
 export const session_cookie_name = '__Host-test_session';
@@ -39,24 +37,12 @@ export const session_cookie_name = '__Host-test_session';
 /** The RPC mount path used across every role-grant-offer integration suite. */
 export const RPC_PATH = '/api/rpc';
 
-/**
- * Default `create_route_specs` — mounts the role-grant-offer RPC endpoint with
- * the server context's deps unchanged. Suites that need a custom `authorize`
- * callback or a `notification_sender` build their own factory inline.
- */
-export const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
-	...create_rpc_endpoint({
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: create_role_grant_offer_actions(ctx.deps),
-		log: ctx.deps.log,
-		record_role_snapshot_refusal: create_role_snapshot_refusal_recorder(ctx.deps.audit)
-	})
-];
+/** `create_test_app` options mounting the role-grant-offer actions at `RPC_PATH`. */
+export const offer_test_app_options: CreateTestAppOptions = {
+	session_cookie_name,
+	create_route_specs: () => [],
+	rpc_endpoints: (ctx) => [{ path: RPC_PATH, actions: create_role_grant_offer_actions(ctx.deps) }]
+};
 
 /** An admin-grantable app role — the shape a classroom- or space-scoped consumer declares. */
 export const TEST_APP_ROLE = 'teacher';
@@ -93,34 +79,31 @@ export const app_roles: RoleRegistry = create_role_registry(
 export const admit_all_authorize: RoleGrantOfferCreateAuthorize = () => true;
 
 /**
- * `create_route_specs` over the `app_roles` registry, optionally with a
+ * `offer_test_app_options` over the `app_roles` registry, optionally with a
  * consumer `authorize` callback and `reauthorize` re-check.
  */
-export const create_app_role_route_specs =
-	(
-		options: {
-			authorize?: RoleGrantOfferCreateAuthorize;
-			reauthorize?: RoleGrantOfferCreateAuthorize;
-			/** The registry; default `app_roles`. */
-			roles?: RoleRegistry;
-			/** Actions mounted beside the offer surface on the same endpoint (default: none). */
-			extra_actions?: (ctx: AppServerContext) => Array<RpcAction>;
-		} = {}
-	) =>
-	(ctx: AppServerContext): Array<RouteSpec> => [
-		...create_rpc_endpoint({
-			record_role_snapshot_refusal: null,
-			notification_sender: ctx.deps.notification_sender,
-			action_ip_rate_limiter: null,
-			action_account_rate_limiter: null,
-			action_mutation_rate_limiter: null,
-			action_method_rate_limiters: new Map(),
+export const app_role_test_app_options = (
+	options: {
+		authorize?: RoleGrantOfferCreateAuthorize;
+		reauthorize?: RoleGrantOfferCreateAuthorize;
+		/** The registry; default `app_roles`. */
+		roles?: RoleRegistry;
+		/** Actions mounted beside the offer surface on the same endpoint (default: none). */
+		extra_actions?: (ctx: AppServerContext) => Array<RpcAction>;
+	} = {}
+): CreateTestAppOptions => ({
+	...offer_test_app_options,
+	rpc_endpoints: (ctx) => [
+		{
 			path: RPC_PATH,
-			actions: create_role_grant_offer_actions(ctx.deps, {
-				roles: options.roles ?? app_roles,
-				authorize: options.authorize,
-				reauthorize: options.reauthorize
-			}).concat(options.extra_actions?.(ctx) ?? []),
-			log: ctx.deps.log
-		})
-	];
+			actions: [
+				...create_role_grant_offer_actions(ctx.deps, {
+					roles: options.roles ?? app_roles,
+					authorize: options.authorize,
+					reauthorize: options.reauthorize
+				}),
+				...(options.extra_actions?.(ctx) ?? [])
+			]
+		}
+	]
+});

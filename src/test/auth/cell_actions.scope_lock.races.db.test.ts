@@ -113,51 +113,39 @@ describe_pg('cell_delete takes the cell scope lock', (get_db) => {
 	test('an assign at the cell waits on an uncommitted delete, then answers 404', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const r = await race(gated, gated.db, s.del, s.assign);
-			assert.ok(r.first.ok, JSON.stringify(r.first));
-			assert.ok(r.waited, 'the assign waits on the delete');
-			assert.ok(!r.second.ok, `the assign is refused: ${JSON.stringify(r.second)}`);
-			assert.strictEqual(r.second.status, 404);
-			assert.strictEqual(r.second.error.code, JSONRPC_ERROR_CODES.not_found);
-			assert.strictEqual(error_reason(r.second), ERROR_ROLE_GRANT_SCOPE_NOT_FOUND);
-			assert.strictEqual(await s.active_grants(s.space), 0, 'no grant at the deleted cell');
-		} finally {
-			await s.app.cleanup();
-		}
+		const r = await race(gated, gated.db, s.del, s.assign);
+		assert.ok(r.first.ok, JSON.stringify(r.first));
+		assert.ok(r.waited, 'the assign waits on the delete');
+		assert.ok(!r.second.ok, `the assign is refused: ${JSON.stringify(r.second)}`);
+		assert.strictEqual(r.second.status, 404);
+		assert.strictEqual(r.second.error.code, JSONRPC_ERROR_CODES.not_found);
+		assert.strictEqual(error_reason(r.second), ERROR_ROLE_GRANT_SCOPE_NOT_FOUND);
+		assert.strictEqual(await s.active_grants(s.space), 0, 'no grant at the deleted cell');
 	});
 
 	test('a delete waits on an uncommitted assign at the cell, then revokes the grant', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const r = await race(gated, gated.db, s.assign, s.del);
-			assert.ok(r.first.ok, JSON.stringify(r.first));
-			assert.ok(r.waited, 'the delete waits on the assign');
-			assert.ok(r.second.ok, JSON.stringify(r.second));
-			assert.ok(await s.deleted(s.space));
-			assert.strictEqual(
-				await s.active_grants(s.space),
-				0,
-				'the teardown revokes the grant committed first'
-			);
-		} finally {
-			await s.app.cleanup();
-		}
+		const r = await race(gated, gated.db, s.assign, s.del);
+		assert.ok(r.first.ok, JSON.stringify(r.first));
+		assert.ok(r.waited, 'the delete waits on the assign');
+		assert.ok(r.second.ok, JSON.stringify(r.second));
+		assert.ok(await s.deleted(s.space));
+		assert.strictEqual(
+			await s.active_grants(s.space),
+			0,
+			'the teardown revokes the grant committed first'
+		);
 	});
 
 	test('a delete under a hand-written `exists` waits on the assign the same way and revokes nothing', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated, roles_hand_written);
-		try {
-			const r = await race(gated, gated.db, s.assign, s.del);
-			assert.ok(r.first.ok, JSON.stringify(r.first));
-			assert.ok(r.waited, 'the delete waits on the assign');
-			assert.ok(r.second.ok, JSON.stringify(r.second));
-			assert.ok(await s.deleted(s.space));
-			assert.strictEqual(await s.active_grants(s.space), 1, 'the delete revokes nothing');
-		} finally {
-			await s.app.cleanup();
-		}
+		const r = await race(gated, gated.db, s.assign, s.del);
+		assert.ok(r.first.ok, JSON.stringify(r.first));
+		assert.ok(r.waited, 'the delete waits on the assign');
+		assert.ok(r.second.ok, JSON.stringify(r.second));
+		assert.ok(await s.deleted(s.space));
+		assert.strictEqual(await s.active_grants(s.space), 1, 'the delete revokes nothing');
 	});
 });

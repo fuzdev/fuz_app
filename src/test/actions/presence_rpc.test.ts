@@ -21,25 +21,13 @@ import {
 	is_presence_notification_method,
 	to_presence_notification_handlers
 } from '#lib/actions/presence_rpc.ts';
-import type { WsRequestSocket } from '#lib/actions/ws_request_rpc.ts';
 
-const create_socket = (respond: (method: string, params: unknown) => unknown) => {
-	const requests: Array<{ method: string; params: unknown; options: unknown }> = [];
-	const socket: WsRequestSocket & { connected: boolean; ws: object | null } = {
-		connected: true,
-		ws: {},
-		request: async (method, params, options) => {
-			requests.push({ method, params, options });
-			return respond(method, params);
-		}
-	};
-	return { socket, requests };
-};
+import { create_request_socket } from './request_socket_fake.ts';
 
 describe('create_presence_rpc', () => {
 	test('each verb is one unqueued request of its method, its answer parsed', async () => {
 		const actor_id = create_uuid();
-		const { socket, requests } = create_socket((method, params) => {
+		const { socket, requests } = create_request_socket((method, params) => {
 			const { set_ids } = params as { set_ids: Array<string> };
 			return method === 'presence_watch'
 				? { snapshots: set_ids.map((set_id) => ({ set_id, seq: 3, members: [{ actor_id }] })) }
@@ -68,7 +56,7 @@ describe('create_presence_rpc', () => {
 	});
 
 	test('a refusal keeps its code and data', async () => {
-		const { socket } = create_socket(() => {
+		const { socket } = create_request_socket(() => {
 			throw new ThrownJsonrpcError(JSONRPC_ERROR_CODES.conflict, 'limit', {
 				reason: ERROR_PRESENCE_WATCH_LIMIT
 			});
@@ -80,7 +68,7 @@ describe('create_presence_rpc', () => {
 	});
 
 	test('an answer off its schema is an internal_error', async () => {
-		const { socket } = create_socket(() => ({ set_ids: 'a' }));
+		const { socket } = create_request_socket(() => ({ set_ids: 'a' }));
 		const result = await create_presence_rpc(socket).presence_hold({ set_ids: ['a'] });
 		assert.ok(!result.ok);
 		assert.strictEqual(result.error.code, JSONRPC_ERROR_CODES.internal_error);
@@ -88,7 +76,7 @@ describe('create_presence_rpc', () => {
 	});
 
 	test('the connection is the open socket, else null', () => {
-		const { socket } = create_socket(() => null);
+		const { socket } = create_request_socket(() => null);
 		const rpc = create_presence_rpc(socket);
 		assert.strictEqual(rpc.connection, socket.ws);
 		socket.connected = false;

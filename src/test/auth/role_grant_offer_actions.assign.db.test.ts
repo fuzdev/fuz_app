@@ -34,28 +34,20 @@ import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 import type { AuditLogEvent } from '#lib/auth/audit_log_schema.ts';
 import { create_audit_emitter } from '#lib/auth/audit_emitter.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { rpc_call, rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { describe_db } from '../auth_db_default.ts';
 import {
 	RPC_PATH,
 	TEST_APP_ROLE,
 	admit_all_authorize,
-	create_app_role_route_specs,
-	create_route_specs,
-	session_cookie_name
+	app_role_test_app_options,
+	offer_test_app_options
 } from './role_grant_offer_test_helpers.ts';
 
 describe_db('role_grant_offer_actions.assign', (get_db) => {
-	install_audit_drift_guard();
-
 	describe('role_grant_assign', () => {
 		test('admin assigns an admin-grantable role and gets {ok, role_grant_id}', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const target = await test_app.create_account({ username: 'assign_target_basic' });
 			const db = get_db();
 
@@ -85,8 +77,7 @@ describe_db('role_grant_offer_actions.assign', (get_db) => {
 		test('success emits a role_grant_create audit row with the actor-bound envelope', async () => {
 			const events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
+				...offer_test_app_options,
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({
@@ -129,8 +120,7 @@ describe_db('role_grant_offer_actions.assign', (get_db) => {
 		test('non-grantable role (keeper) rejected with role_not_web_grantable + failure audit', async () => {
 			const events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
+				...offer_test_app_options,
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({
@@ -174,11 +164,7 @@ describe_db('role_grant_offer_actions.assign', (get_db) => {
 		});
 
 		test('non-admin caller forbidden with insufficient_permissions (dispatcher gate)', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const caller = await test_app.create_account({ username: 'assign_non_admin' });
 			const target = await test_app.create_account({ username: 'assign_non_admin_target' });
 
@@ -199,11 +185,7 @@ describe_db('role_grant_offer_actions.assign', (get_db) => {
 		});
 
 		test('nonexistent account returns 404', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -217,11 +199,7 @@ describe_db('role_grant_offer_actions.assign', (get_db) => {
 		});
 
 		test('to_actor_id not belonging to to_account_id → actor_account_mismatch', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const target = await test_app.create_account({ username: 'assign_mismatch_target' });
 			const other = await test_app.create_account({ username: 'assign_mismatch_other' });
 
@@ -242,11 +220,7 @@ describe_db('role_grant_offer_actions.assign', (get_db) => {
 		});
 
 		test('idempotent — re-assigning an active grant returns the same role_grant_id', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const target = await test_app.create_account({ username: 'assign_idempotent_target' });
 
 			const first = await rpc_call_for_spec({
@@ -272,11 +246,7 @@ describe_db('role_grant_offer_actions.assign', (get_db) => {
 		});
 
 		test('multi-actor account: requires to_actor_id, then assigns the named actor', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const target = await test_app.create_account({ username: 'assign_multi_actor_target' });
 			const db = get_db();
 			const second_actor = await query_create_actor({ db }, target.account.id, 'second_persona');
@@ -320,8 +290,7 @@ describe_db('role_grant_offer_actions.assign', (get_db) => {
 		const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 		const setup = async (username: string) => {
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_app_role_route_specs({ authorize: admit_all_authorize }),
+				...app_role_test_app_options({ authorize: admit_all_authorize }),
 				db: get_db()
 			});
 			const target = await test_app.create_account({ username });
@@ -385,8 +354,7 @@ describe_db('role_grant_offer_actions.assign', (get_db) => {
 			inputs.length = 0;
 			const events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_app_role_route_specs({ authorize: scoped_only }),
+				...app_role_test_app_options({ authorize: scoped_only }),
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({

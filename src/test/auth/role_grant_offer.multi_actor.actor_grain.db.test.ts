@@ -35,11 +35,7 @@ import type { AuditLogEvent } from '#lib/auth/audit_log_schema.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_route_specs,
-	session_cookie_name
-} from './role_grant_offer_test_helpers.ts';
+import { RPC_PATH, offer_test_app_options } from './role_grant_offer_test_helpers.ts';
 import { create_multi_actor_helpers } from './role_grant_offer.multi_actor.fixtures.ts';
 import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts';
 import { select_role_grant_offer } from './auth_test_queries.ts';
@@ -51,11 +47,7 @@ describe_db('role_grant_offer.multi_actor — actor_grain', (get_db) => {
 
 	describe('actor-grain offers (`to_actor_id` set)', () => {
 		test('only the named actor may accept; wrong-actor rejects with role_grant_offer_actor_mismatch', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'multi_actor_target' });
 			const second_actor_id = await add_second_actor(recipient.account.id, 'second');
 
@@ -107,11 +99,7 @@ describe_db('role_grant_offer.multi_actor — actor_grain', (get_db) => {
 		});
 
 		test('only the named actor may decline; a sibling is refused and the offer stays pending; terminal and expired answer first', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'multi_actor_decline' });
 			const second_actor_id = await add_second_actor(recipient.account.id, 'decline_sibling');
 
@@ -200,11 +188,7 @@ describe_db('role_grant_offer.multi_actor — actor_grain', (get_db) => {
 			// With the dispatcher wired, the same recipient session can pass
 			// `acting: actor_a` (rejected — wrong actor) or `acting: actor_b`
 			// (accepted). Single account, two actors, one session.
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'multi_actor_b_session' });
 			const second_actor_id = await add_second_actor(recipient.account.id, 'recipient_b');
 
@@ -255,11 +239,7 @@ describe_db('role_grant_offer.multi_actor — actor_grain', (get_db) => {
 			// Single account, two actors. The offer is targeted at the second
 			// actor; the recipient passes `acting: recipient.actor.id` (the
 			// first actor on the account — the wrong actor for this offer).
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'multi_actor_action_wrong' });
 			const second_actor_id = await add_second_actor(recipient.account.id, 'second_wrong');
 
@@ -320,11 +300,7 @@ describe_db('role_grant_offer.multi_actor — actor_grain', (get_db) => {
 		});
 
 		test('to_actor_id from a different account rejects with offer_actor_account_mismatch', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'multi_actor_xacct_recipient' });
 			const stranger = await test_app.create_account({ username: 'multi_actor_xacct_stranger' });
 
@@ -369,11 +345,7 @@ describe_db('role_grant_offer.multi_actor — actor_grain', (get_db) => {
 			// Adding a sibling actor on the grantor must not unblock a
 			// self-targeted offer when the grantor picks a specific actor
 			// via `acting`.
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			await add_second_actor(test_app.backend.account.id, 'admin_second');
 
 			const res = await rpc_call_for_spec({

@@ -24,7 +24,6 @@ import {
 } from '#lib/auth/admin_action_specs.ts';
 import { query_role_grant_offer_create } from '#lib/auth/role_grant_offer_queries.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { describe_db } from '../auth_db_default.ts';
@@ -41,8 +40,6 @@ const session_cookie_name = '__Host-test_session';
 const REMOVALS = ['admin delete', 'self delete', 'purge'] as const;
 
 describe_db('account removal supersede notifications', (get_db) => {
-	install_audit_drift_guard();
-
 	for (const removal of REMOVALS) {
 		test(`${removal} tells each offer's other party, and the removed account nothing`, async () => {
 			const calls: Array<CapturedNotificationCall> = [];

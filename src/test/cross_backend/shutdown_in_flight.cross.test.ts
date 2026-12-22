@@ -18,6 +18,7 @@
 
 import { connect } from 'node:net';
 import { assert, test } from 'vitest';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import { account_verify_action_spec } from '#lib/auth/account_action_specs.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
@@ -61,8 +62,6 @@ if (create_config === undefined) {
 	);
 }
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
 test('a SIGTERM mid-request answers the request, then exits 0', async () => {
 	const config = create_config();
 	const handle = await spawn_backend(config);
@@ -101,9 +100,9 @@ test('a SIGTERM mid-request answers the request, then exits 0', async () => {
 						body.slice(0, half)
 				);
 				void (async () => {
-					await sleep(HALF_BODY_WAIT_MS);
+					await wait(HALF_BODY_WAIT_MS);
 					sigterm.teardown = handle.teardown();
-					await sleep(HALF_BODY_WAIT_MS);
+					await wait(HALF_BODY_WAIT_MS);
 					socket.write(body.slice(half));
 				})();
 			});

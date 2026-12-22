@@ -16,22 +16,18 @@
  * harnesses), and is itself checked for staleness: each entry must exist and
  * still reach hono.
  *
- * A whole-statement `import type` / `export type` is erased and skipped; any
- * other static import or re-export is followed, `import { type X }` included
- * (its statement survives emit). Dynamic `import()` is lazy and not followed.
- * A relative or `#lib/` specifier that doesn't resolve to a file fails the
- * walk, so a missed module can't silently shrink the graph.
+ * `import_graph.ts` says which imports the walk follows. A relative or `#lib/`
+ * specifier that doesn't resolve to a file fails the walk, so a missed module
+ * can't silently shrink the graph.
  *
  * @module
  */
 
 import { test, assert, describe } from 'vitest';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join, relative, resolve } from 'node:path';
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 
-/** Absolute path to `src/lib`, resolved relative to this test. */
-const LIB_DIR = join(dirname(fileURLToPath(import.meta.url)), '../lib');
+import { LIB_DIR, MODULE_EXTENSION, walk_value_imports } from './import_graph.ts';
 
 /** `src/lib` modules that reach hono by design, relative to `src/lib`. */
 const HONO_SIDE: ReadonlySet<string> = new Set([
@@ -56,71 +52,9 @@ const HONO_SIDE: ReadonlySet<string> = new Set([
 	'testing/ws_round_trip.ts'
 ]);
 
-/** A static `import` / `export … from` statement; group 1 is `type `, group 2 the specifier. */
-const STATIC_IMPORT = /^\s*(?:import|export)\s+(type\s+)?(?:[^'";]*?\sfrom\s+)?['"]([^'"]+)['"]/gm;
-
 const HONO_SPECIFIER = /^(?:hono|@hono\/)/;
 
-/** Module extensions the walk follows; other in-repo targets (JSON, CSS) are leaves. */
-const MODULE_EXTENSION = /\.(?:ts|svelte)$/;
-
-/** The static, value-carrying imports of `file`. */
-const value_imports = (file: string): Array<string> => {
-	const specifiers: Array<string> = [];
-	for (const match of readFileSync(file, 'utf8').matchAll(STATIC_IMPORT)) {
-		if (!match[1]) specifiers.push(match[2]!);
-	}
-	return specifiers;
-};
-
-/** Resolve an in-repo specifier to an absolute path, `null` for a package import. */
-const resolve_local = (from: string, specifier: string): string | null => {
-	if (specifier.startsWith('.')) return resolve(dirname(from), specifier);
-	if (specifier.startsWith('#lib/')) return join(LIB_DIR, specifier.slice('#lib/'.length));
-	return null;
-};
-
-interface HonoWalk {
-	/** Every hono value import reachable, each as its chain (`a.ts → b.ts → hono/cookie`). */
-	chains: Array<string>;
-	/** In-repo specifiers that resolve to no file, as `module → specifier`. */
-	unresolved: Array<string>;
-}
-
-/** Walk the static value-import graph from `entry`. */
-const walk_hono = (entry: string): HonoWalk => {
-	const parent: Map<string, string | null> = new Map([[entry, null]]);
-	const chains: Array<string> = [];
-	const unresolved: Array<string> = [];
-	const chain_to = (file: string): Array<string> => {
-		const path: Array<string> = [];
-		for (let f: string | null = file; f !== null; f = parent.get(f) ?? null) {
-			path.unshift(relative(LIB_DIR, f));
-		}
-		return path;
-	};
-	const queue = [entry];
-	while (queue.length > 0) {
-		const file = queue.shift()!;
-		for (const specifier of value_imports(file)) {
-			if (HONO_SPECIFIER.test(specifier)) {
-				chains.push([...chain_to(file), specifier].join(' → '));
-				continue;
-			}
-			const target = resolve_local(file, specifier);
-			if (target === null) continue;
-			if (!existsSync(target)) {
-				unresolved.push(`${relative(LIB_DIR, file)} → ${specifier}`);
-				continue;
-			}
-			if (MODULE_EXTENSION.test(target) && !parent.has(target)) {
-				parent.set(target, file);
-				queue.push(target);
-			}
-		}
-	}
-	return { chains, unresolved };
-};
+const walk_hono = (entry: string) => walk_value_imports(entry, HONO_SPECIFIER, LIB_DIR);
 
 const lib_modules = (): Array<string> =>
 	readdirSync(LIB_DIR, { recursive: true, encoding: 'utf8' })

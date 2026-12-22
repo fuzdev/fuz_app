@@ -205,8 +205,6 @@ describe_db('post_commit_effects rollback discard (RPC dispatch / perform_action
 			0,
 			'the handler INSERT must roll back'
 		);
-
-		await test_app.cleanup();
 	});
 
 	test('success fires the deferred effect and commits the row', async () => {
@@ -224,8 +222,6 @@ describe_db('post_commit_effects rollback discard (RPC dispatch / perform_action
 		assert.deepStrictEqual(rpc_sinks.deferred, [token], 'post-commit effect fires on commit');
 		assert.deepStrictEqual(rpc_sinks.eager, [token], 'eager effect fires on commit too');
 		assert.strictEqual(await count_probe_rows(test_app.backend.deps.db, token), 1, 'row committed');
-
-		await test_app.cleanup();
 	});
 });
 
@@ -249,8 +245,6 @@ describe_db('post_commit_effects rollback discard (REST dispatch / route_spec)',
 			0,
 			'the handler INSERT must roll back'
 		);
-
-		await test_app.cleanup();
 	});
 
 	test('success fires the deferred effect and commits the row', async () => {
@@ -267,8 +261,6 @@ describe_db('post_commit_effects rollback discard (REST dispatch / route_spec)',
 		assert.deepStrictEqual(rest_sinks.deferred, [token], 'post-commit effect fires on commit');
 		assert.deepStrictEqual(rest_sinks.eager, [token], 'eager effect fires on commit too');
 		assert.strictEqual(await count_probe_rows(test_app.backend.deps.db, token), 1, 'row committed');
-
-		await test_app.cleanup();
 	});
 });
 
@@ -292,8 +284,6 @@ describe_db('a result that fails to become a response rolls back (REST dispatch)
 				0,
 				'the handler INSERT must roll back'
 			);
-
-			await test_app.cleanup();
 		});
 
 		test(`${mode} without a transaction: 500, the row stays, the deferred effect is discarded`, async () => {
@@ -314,8 +304,6 @@ describe_db('a result that fails to become a response rolls back (REST dispatch)
 				1,
 				'no transaction undoes the handler INSERT'
 			);
-
-			await test_app.cleanup();
 		});
 	}
 });
@@ -376,8 +364,6 @@ describe_db('post_commit_effects rollback discard (a handler-owned transaction)'
 		assert.deepStrictEqual(await response.json(), { ok: true, committed: false });
 		assert.deepStrictEqual(sinks.deferred, [], 'no effect for a transaction that rolled back');
 		assert.strictEqual(await count_probe_rows(test_app.backend.deps.db, token), 0);
-
-		await test_app.cleanup();
 	});
 
 	test('a committed inner transaction keeps its effects', async () => {
@@ -394,7 +380,5 @@ describe_db('post_commit_effects rollback discard (a handler-owned transaction)'
 		assert.deepStrictEqual(await response.json(), { ok: true, committed: true });
 		assert.deepStrictEqual(sinks.deferred, [token]);
 		assert.strictEqual(await count_probe_rows(test_app.backend.deps.db, token), 1);
-
-		await test_app.cleanup();
 	});
 });

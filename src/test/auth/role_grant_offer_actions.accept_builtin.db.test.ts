@@ -42,17 +42,12 @@ import {
 	role_grant_offer_accept_action_spec
 } from '#lib/auth/role_grant_offer_action_specs.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { create_test_role_grant_direct } from '#lib/testing/db_entities.ts';
 import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import type { Db } from '#lib/db/db.ts';
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_app_role_route_specs,
-	session_cookie_name
-} from './role_grant_offer_test_helpers.ts';
+import { RPC_PATH, app_role_test_app_options } from './role_grant_offer_test_helpers.ts';
 import { error_reason } from './rpc_test_helpers.ts';
 import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts';
 
@@ -64,12 +59,7 @@ const create_app = (
 	get_db: () => Db,
 	exclude_db_invariants?: DbInvariantExclusions
 ): Promise<TestApp> =>
-	create_test_app({
-		session_cookie_name,
-		create_route_specs: create_app_role_route_specs(),
-		db: get_db(),
-		exclude_db_invariants
-	});
+	create_test_app({ ...app_role_test_app_options(), db: get_db(), exclude_db_invariants });
 
 /**
  * Stand up a pending offer by direct query — the query layer has no builtin
@@ -135,8 +125,6 @@ const grant = (db: Db, actor_id: Uuid, role: string, scope_id: Uuid | null = nul
 	});
 
 describe_db('role_grant_offer_actions.accept_builtin', (get_db) => {
-	install_audit_drift_guard();
-
 	test('a legacy scoped builtin offer is refused with role_grant_builtin_scoped and stays pending', async () => {
 		const test_app = await create_app(get_db);
 		const db = get_db();

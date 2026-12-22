@@ -21,41 +21,29 @@ import {
 	ERROR_ACCOUNT_NOT_FOUND,
 	ERROR_INSUFFICIENT_PERMISSIONS
 } from '#lib/http/error_schemas.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
-import { create_test_app } from '#lib/testing/test_app.ts';
+import { create_test_app, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { query_account_by_id } from '#lib/auth/account_queries.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 
 const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 
-const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
-	create_rpc_endpoint({
-		record_role_snapshot_refusal: null,
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null }),
-		log: ctx.deps.log
-	});
+const test_app_options: CreateTestAppOptions = {
+	session_cookie_name,
+	create_route_specs: () => [],
+	rpc_endpoints: (ctx) => [
+		{
+			path: RPC_PATH,
+			actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null })
+		}
+	]
+};
 
 describe_db('account_undelete', (get_db) => {
-	install_audit_drift_guard();
-
 	test('admin reactivates a soft-deleted account; auth resolves again', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const admin = await test_app.create_account({ username: 'admin1', roles: [ROLE_ADMIN] });
 		const victim = await test_app.create_account({ username: 'victim' });
 
@@ -83,16 +71,10 @@ describe_db('account_undelete', (get_db) => {
 		assert.strictEqual(res.result.undeleted, true);
 		const back = await query_account_by_id({ db: test_app.backend.deps.db }, victim.account.id);
 		assert.ok(back, 'reactivated account resolves through auth again');
-
-		await test_app.cleanup();
 	});
 
 	test('undeleting a non-deleted account is a not-found no-op', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const admin = await test_app.create_account({ username: 'admin1', roles: [ROLE_ADMIN] });
 		const live = await test_app.create_account({ username: 'still_here' });
 
@@ -105,15 +87,10 @@ describe_db('account_undelete', (get_db) => {
 		});
 		assert.ok(!res.ok);
 		assert.strictEqual((res.error.data as { reason?: string })?.reason, ERROR_ACCOUNT_NOT_FOUND);
-		await test_app.cleanup();
 	});
 
 	test('a non-admin cannot reactivate an account (admin-gated)', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const admin = await test_app.create_account({ username: 'admin1', roles: [ROLE_ADMIN] });
 		const victim = await test_app.create_account({ username: 'victim' });
 		const non_admin = await test_app.create_account({ username: 'rando' });
@@ -147,15 +124,10 @@ describe_db('account_undelete', (get_db) => {
 			victim.account.id
 		);
 		assert.strictEqual(still_gone, undefined, 'victim stays tombstoned after the denied undelete');
-		await test_app.cleanup();
 	});
 
 	test('undelete does not restore the revoked session', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const admin = await test_app.create_account({ username: 'admin1', roles: [ROLE_ADMIN] });
 		const victim = await test_app.create_account({ username: 'victim' });
 
@@ -200,6 +172,5 @@ describe_db('account_undelete', (get_db) => {
 			headers: victim.create_session_headers()
 		});
 		assert.strictEqual(after.ok, false, 'revoked session is not restored by undelete');
-		await test_app.cleanup();
 	});
 });

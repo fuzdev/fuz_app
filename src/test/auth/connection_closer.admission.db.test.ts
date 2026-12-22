@@ -68,7 +68,6 @@ import type { AuditLogSse } from '#lib/realtime/audit_log_sse.ts';
 import { require_audit_sse } from '#lib/server/app_server.ts';
 import { create_test_app, type TestAccount, type TestApp } from '#lib/testing/test_app.ts';
 import { create_test_request_headers } from '#lib/testing/test_origin.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { rpc_call } from '#lib/testing/rpc_helpers.ts';
 import { DEFAULT_TEST_PASSWORD } from '#lib/testing/test_credentials.ts';
 import { create_fake_ws, create_stub_upgrade, type FakeWs } from '#lib/testing/ws_round_trip.ts';
@@ -567,8 +566,6 @@ const audit_row_held = async (h: Harness, event_type: string): Promise<void> => 
 };
 
 describe_pg('a connection admitted while its revocation is uncommitted', (get_db) => {
-	install_audit_drift_guard();
-
 	for (const site of sites) {
 		describe(site.name, () => {
 			/** The credential the site revokes, as a WebSocket upgrade carries it. */
@@ -601,7 +598,6 @@ describe_pg('a connection admitted while its revocation is uncommitted', (get_db
 				assert.ok(socket);
 				assert.deepStrictEqual(socket.closes, [REVOKED_CLOSE], 'closed once the commit landed');
 				assert.strictEqual(endpoint.registry.connection_count(), 0);
-				await h.test_app.cleanup();
 			});
 
 			// A cap eviction writes no audit row, so no listener can close for it —
@@ -628,7 +624,6 @@ describe_pg('a connection admitted while its revocation is uncommitted', (get_db
 					assert.ok(socket);
 					assert.deepStrictEqual(socket.closes, [REVOKED_CLOSE], 'closed once the commit landed');
 					assert.strictEqual(endpoint.registry.connection_count(), 0);
-					await h.test_app.cleanup();
 				}
 			);
 
@@ -655,7 +650,6 @@ describe_pg('a connection admitted while its revocation is uncommitted', (get_db
 				assert.strictEqual(h.audit_sse.registry.count, 0, 'closed once the commit landed');
 				// the body ends rather than staying open
 				await res.text();
-				await h.test_app.cleanup();
 			});
 		});
 	}
@@ -696,6 +690,5 @@ describe_pg('a connection admitted while its revocation is uncommitted', (get_db
 		assert.ok(res);
 		assert.strictEqual(h.audit_sse.registry.count, 0, 'closed once the commit landed');
 		await res.text();
-		await h.test_app.cleanup();
 	});
 });

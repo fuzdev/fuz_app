@@ -15,7 +15,6 @@ import type { Uuid } from '#lib/primitive_schemas.ts';
 
 import { create_test_app } from '#lib/testing/test_app.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
 import { create_role_grant_offer_actions } from '#lib/auth/role_grant_offer_actions.ts';
 import {
 	role_grant_offer_create_action_spec,
@@ -25,23 +24,13 @@ import {
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { ERROR_CREDENTIAL_TYPE_REQUIRED } from '#lib/http/error_schemas.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_route_specs,
-	session_cookie_name
-} from './role_grant_offer_test_helpers.ts';
+import { RPC_PATH, offer_test_app_options } from './role_grant_offer_test_helpers.ts';
 
 describe_db('role_grant_offer_actions.create', (get_db) => {
 	describe('role_grant_offer_create', () => {
 		test('grantor holding admin role can offer admin', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'create_recipient' });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -59,11 +48,7 @@ describe_db('role_grant_offer_actions.create', (get_db) => {
 		});
 
 		test('caller without the role is forbidden (not_authorized)', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'create_forbidden_recipient' });
 			const caller = await test_app.create_account({ username: 'create_forbidden_caller' });
 			const res = await rpc_call_for_spec({
@@ -83,11 +68,7 @@ describe_db('role_grant_offer_actions.create', (get_db) => {
 		});
 
 		test('self-offer rejected with offer_self_target reason, in either case', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			// an uppercased own id is still self: `Uuid` lowercases it before the
 			// comparison against the stored (lowercase) grantor account
 			const own_id = test_app.backend.account.id;
@@ -113,11 +94,7 @@ describe_db('role_grant_offer_actions.create', (get_db) => {
 
 	describe('re-offer upsert', () => {
 		test('same grantor re-offering returns the same offer with refreshed message', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'reoffer_recipient' });
 			const first = await rpc_call_for_spec({
 				app: test_app.app,
@@ -147,11 +124,7 @@ describe_db('role_grant_offer_actions.create', (get_db) => {
 		// no row and no audit; the same admin's session still offers. Twin of the
 		// Rust `perform_action_dispatch` `role_grant_offer_create_is_session_only`.
 		test('an admin api token is refused 403 credential_type_required, writing nothing', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'bearer_offer_recipient' });
 			const count_rows = async (): Promise<{ offers: number; audits: number }> => {
 				const [offers] = await get_db().query<{ n: number }>(
@@ -194,24 +167,16 @@ describe_db('role_grant_offer_actions.create', (get_db) => {
 	describe('custom authorize callback', () => {
 		test('overrides default role-holding check', async () => {
 			// Custom authorize allows anyone holding admin to offer any role.
-			const custom_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
-				...create_rpc_endpoint({
-					record_role_snapshot_refusal: null,
-					notification_sender: ctx.deps.notification_sender,
-					action_ip_rate_limiter: null,
-					action_account_rate_limiter: null,
-					action_mutation_rate_limiter: null,
-					action_method_rate_limiters: new Map(),
-					path: RPC_PATH,
-					actions: create_role_grant_offer_actions(ctx.deps, {
-						authorize: async (auth) => auth.role_grants.some((p) => p.role === ROLE_ADMIN)
-					}),
-					log: ctx.deps.log
-				})
-			];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: custom_route_specs,
+				...offer_test_app_options,
+				rpc_endpoints: (ctx) => [
+					{
+						path: RPC_PATH,
+						actions: create_role_grant_offer_actions(ctx.deps, {
+							authorize: async (auth) => auth.role_grants.some((p) => p.role === ROLE_ADMIN)
+						})
+					}
+				],
 				db: get_db()
 			});
 			const recipient = await test_app.create_account({ username: 'custom_auth_recipient' });

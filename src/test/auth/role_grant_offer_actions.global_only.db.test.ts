@@ -23,8 +23,7 @@
 import { describe, test, assert } from 'vitest';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 
-import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
+import { create_test_app, type TestApp, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { create_standard_rpc_actions } from '#lib/auth/standard_rpc_actions.ts';
 import type { RoleGrantOfferCreateAuthorize } from '#lib/auth/role_grant_offer_actions.ts';
 import { ROLE_ADMIN, ROLE_KEEPER } from '#lib/auth/role_schema.ts';
@@ -37,12 +36,9 @@ import {
 	ERROR_ROLE_NOT_WEB_GRANTABLE
 } from '#lib/http/error_schemas.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { create_test_role_grant_direct } from '#lib/testing/db_entities.ts';
 import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
 import { rpc_call, type RpcCallResult } from '#lib/testing/rpc_helpers.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 import type { Db } from '#lib/db/db.ts';
 import { describe_db } from '../auth_db_default.ts';
 import {
@@ -55,35 +51,27 @@ import {
 import { error_reason } from './rpc_test_helpers.ts';
 
 /** The standard surface (admin + offer + account) over the `app_roles` registry. */
-const create_standard_route_specs =
-	(authorize?: RoleGrantOfferCreateAuthorize) =>
-	(ctx: AppServerContext): Array<RouteSpec> => [
-		...create_rpc_endpoint({
-			record_role_snapshot_refusal: null,
-			notification_sender: ctx.deps.notification_sender,
-			action_ip_rate_limiter: null,
-			action_account_rate_limiter: null,
-			action_mutation_rate_limiter: null,
-			action_method_rate_limiters: new Map(),
+const standard_test_app_options = (
+	authorize?: RoleGrantOfferCreateAuthorize
+): CreateTestAppOptions => ({
+	session_cookie_name,
+	create_route_specs: () => [],
+	rpc_endpoints: (ctx) => [
+		{
 			path: RPC_PATH,
 			actions: create_standard_rpc_actions(ctx.deps, {
 				login_account_rate_limiter: null,
 				roles: app_roles,
 				authorize
-			}),
-			log: ctx.deps.log
-		})
-	];
+			})
+		}
+	]
+});
 
 const create_app = (
 	get_db: () => Db,
 	authorize?: RoleGrantOfferCreateAuthorize
-): Promise<TestApp> =>
-	create_test_app({
-		session_cookie_name,
-		create_route_specs: create_standard_route_specs(authorize),
-		db: get_db()
-	});
+): Promise<TestApp> => create_test_app({ ...standard_test_app_options(authorize), db: get_db() });
 
 const call = (
 	test_app: TestApp,
@@ -119,8 +107,6 @@ const count_grants = async (
 };
 
 describe_db('role_grant_offer_actions.global_only', (get_db) => {
-	install_audit_drift_guard();
-
 	describe('a scoped admin reaches no admin authority', () => {
 		test('cannot assign itself a global admin, list accounts, read another inbox, or delete another account', async () => {
 			const test_app = await create_app(get_db);

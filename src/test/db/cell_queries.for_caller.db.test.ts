@@ -23,7 +23,6 @@ import {
 } from '#lib/db/cell_queries.ts';
 import { query_cell_grant_create } from '#lib/db/cell_grant_queries.ts';
 import type { CellAccess } from '#lib/db/cell_access_sql.ts';
-import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { create_test_context, type TestRoleGrantOverrides } from '#lib/testing/entities.ts';
 import type { RequestContext } from '#lib/auth/request_context.ts';
@@ -31,12 +30,9 @@ import type { CellVisibility } from '#lib/auth/cell_json_schema.ts';
 import type { QueryDeps } from '#lib/db/query_deps.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
-import { describe_db } from '../cell_db_fixture.ts';
+import { describe_db, seed_actor } from '../cell_db_fixture.ts';
 
 const MEMBER = 'member';
-
-const seed_actor = async (deps: QueryDeps, username: string): Promise<Uuid> =>
-	(await query_create_account_with_actor(deps, { username, password_hash: 'x' })).actor.id;
 
 /** A caller acting as `actor_id`, holding `grants`. */
 const ctx = (actor_id: Uuid, grants: Array<TestRoleGrantOverrides> = []): RequestContext => {

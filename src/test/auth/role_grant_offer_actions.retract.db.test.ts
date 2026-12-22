@@ -19,20 +19,12 @@ import {
 } from '#lib/auth/role_grant_offer_action_specs.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_route_specs,
-	session_cookie_name
-} from './role_grant_offer_test_helpers.ts';
+import { RPC_PATH, offer_test_app_options } from './role_grant_offer_test_helpers.ts';
 
 describe_db('role_grant_offer_actions.retract', (get_db) => {
 	describe('role_grant_offer_retract', () => {
 		test('grantor retracts successfully', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'retract_recipient' });
 			const create_res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -59,11 +51,7 @@ describe_db('role_grant_offer_actions.retract', (get_db) => {
 		});
 
 		test('non-grantor retract attempt returns offer_not_found', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'retract_other_recipient' });
 			const other = await test_app.create_account({
 				username: 'retract_other_actor',

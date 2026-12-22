@@ -168,8 +168,14 @@ describe_db('AuditLogQueries', (get_db) => {
 		});
 		// bob logs in (unrelated)
 		await query_audit_log(deps, { event_type: 'login', account_id: bob.account_id });
-		const alice_events = await query_audit_log_list(deps, { account_id: alice.account_id });
-		assert.strictEqual(alice_events.length, 2);
+		for (const list of [query_audit_log_list, query_audit_log_list_with_usernames]) {
+			const alice_events = await list(deps, { account_id: alice.account_id });
+			assert.deepStrictEqual(
+				alice_events.map((event) => event.event_type),
+				['role_grant_create', 'login'],
+				list.name
+			);
+		}
 	});
 
 	/**

@@ -17,14 +17,12 @@ import {
 	account_verify_action_spec,
 	account_token_create_action_spec
 } from '#lib/auth/account_action_specs.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
-import { create_test_app } from '#lib/testing/test_app.ts';
+import { create_test_app, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { create_test_request_headers } from '#lib/testing/test_origin.ts';
 import { DEFAULT_TEST_PASSWORD } from '#lib/testing/test_credentials.ts';
 import { find_auth_route } from '#lib/testing/integration_helpers.ts';
 import { rpc_call_for_spec, rpc_call_non_browser } from '#lib/testing/rpc_helpers.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import { prefix_route_specs, type RouteSpec } from '#lib/http/route_spec.ts';
+import { prefix_route_specs } from '#lib/http/route_spec.ts';
 import { DEFAULT_MAX_SESSIONS, DEFAULT_MAX_TOKENS } from '#lib/auth/account_route_schema.ts';
 import { generate_api_token } from '#lib/auth/api_token.ts';
 import { serialize_token_scope, token_scope_full } from '#lib/auth/token_scope.ts';
@@ -38,14 +36,16 @@ const cookie_name = session_cookie_name;
 const RPC_PATH = '/api/rpc';
 
 /**
- * Build a `create_route_specs` factory that passes custom limits
- * to `create_account_route_specs` (for `/login` max_sessions enforcement)
- * and mounts an RPC endpoint with matching `max_tokens`.
+ * The account routes with `limits` (`/login` enforces `max_sessions`) and the
+ * account actions with the same `max_tokens`.
  */
-const create_route_factory =
-	(limits: { max_sessions?: number | null; max_tokens?: number | null }) =>
-	(ctx: AppServerContext): Array<RouteSpec> => [
-		...prefix_route_specs(
+const test_app_options_with = (limits: {
+	max_sessions?: number | null;
+	max_tokens?: number | null;
+}): CreateTestAppOptions => ({
+	session_cookie_name,
+	create_route_specs: (ctx) =>
+		prefix_route_specs(
 			'/api/account',
 			create_account_route_specs(ctx.deps, {
 				session_cookie_name,
@@ -56,26 +56,17 @@ const create_route_factory =
 				...limits
 			})
 		),
-		...create_rpc_endpoint({
-			record_role_snapshot_refusal: null,
-			notification_sender: ctx.deps.notification_sender,
-			action_ip_rate_limiter: null,
-			action_account_rate_limiter: null,
-			action_mutation_rate_limiter: null,
-			action_method_rate_limiters: new Map(),
-			path: RPC_PATH,
-			actions: create_account_actions(ctx.deps, { max_tokens: limits.max_tokens }),
-			log: ctx.deps.log
-		})
-	];
+	rpc_endpoints: (ctx) => [
+		{ path: RPC_PATH, actions: create_account_actions(ctx.deps, { max_tokens: limits.max_tokens }) }
+	]
+});
 
 describe_db('session_token_limits', (get_db) => {
 	describe('session limit enforcement', () => {
 		test('logging in beyond max_sessions evicts oldest session', async () => {
 			const max_sessions = 2;
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_route_factory({ max_sessions }),
+				...test_app_options_with({ max_sessions }),
 				db: get_db()
 			});
 			const login_route = find_auth_route(test_app.route_specs, '/login', 'POST');
@@ -140,8 +131,7 @@ describe_db('session_token_limits', (get_db) => {
 
 		test('max_sessions = 1 evicts the bootstrap session on the first additional login', async () => {
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_route_factory({ max_sessions: 1 }),
+				...test_app_options_with({ max_sessions: 1 }),
 				db: get_db()
 			});
 			const login_route = find_auth_route(test_app.route_specs, '/login', 'POST');
@@ -186,8 +176,7 @@ describe_db('session_token_limits', (get_db) => {
 
 		test('max_sessions null disables enforcement', async () => {
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_route_factory({ max_sessions: null }),
+				...test_app_options_with({ max_sessions: null }),
 				db: get_db()
 			});
 			const login_route = find_auth_route(test_app.route_specs, '/login', 'POST');
@@ -224,8 +213,7 @@ describe_db('session_token_limits', (get_db) => {
 		test('creating tokens beyond max_tokens evicts oldest token', async () => {
 			const max_tokens = 2;
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_route_factory({ max_tokens }),
+				...test_app_options_with({ max_tokens }),
 				db: get_db()
 			});
 
@@ -283,8 +271,7 @@ describe_db('session_token_limits', (get_db) => {
 
 		test('max_tokens = 1 evicts the bootstrap token on the first additional create', async () => {
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_route_factory({ max_tokens: 1 }),
+				...test_app_options_with({ max_tokens: 1 }),
 				db: get_db()
 			});
 
@@ -323,8 +310,7 @@ describe_db('session_token_limits', (get_db) => {
 
 		test('max_tokens null disables enforcement', async () => {
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_route_factory({ max_tokens: null }),
+				...test_app_options_with({ max_tokens: null }),
 				db: get_db()
 			});
 
@@ -362,11 +348,7 @@ describe_db('session_token_limits', (get_db) => {
 
 		test('a token create at the default cap answers a live token', async () => {
 			const db = get_db();
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_route_factory({}),
-				db
-			});
+			const test_app = await create_test_app({ ...test_app_options_with({}), db });
 			const seeded: Array<string> = [];
 			for (let i = 0; i < DEFAULT_MAX_TOKENS; i++) {
 				const t = generate_api_token();
@@ -418,11 +400,7 @@ describe_db('session_token_limits', (get_db) => {
 
 		test('a login at the default cap answers a live session', async () => {
 			const db = get_db();
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_route_factory({}),
-				db
-			});
+			const test_app = await create_test_app({ ...test_app_options_with({}), db });
 			const seeded: Array<string> = [];
 			for (let i = 0; i < DEFAULT_MAX_SESSIONS; i++) {
 				const id = hash_session_token(generate_session_token());

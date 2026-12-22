@@ -3,7 +3,7 @@
  * semantics specific to this handler.
  *
  * Adversarial input + auth gates are covered by the generic suites in
- * ./actor_lookup_actions.rpc_suites.db.test.ts. This file pins the
+ * ./actor_actions.rpc_suites.db.test.ts. This file pins the
  * handler-specific contracts: `display_name` omitted (not `null`) when
  * `actor.name` is blank, unknown ids absent from the response, and the
  * `ACTOR_LOOKUP_IDS_MAX` regression guard.
@@ -14,8 +14,7 @@
 import { test, assert } from 'vitest';
 import { create_uuid } from '#lib/primitive_schemas.ts';
 
-import { create_test_app } from '#lib/testing/test_app.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
+import { create_test_app, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { create_actor_lookup_actions } from '#lib/auth/actor_lookup_actions.ts';
 import {
 	ACTOR_LOOKUP_IDS_MAX,
@@ -23,27 +22,19 @@ import {
 } from '#lib/auth/actor_lookup_action_specs.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 
 const session_cookie_name = '__Host-test_actor_lookup';
 const RPC_PATH = '/api/rpc';
 
-const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
-	...create_rpc_endpoint({
-		record_role_snapshot_refusal: null,
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: create_actor_lookup_actions({ log: ctx.deps.log }),
-		log: ctx.deps.log
-	})
-];
+const test_app_options: CreateTestAppOptions = {
+	session_cookie_name,
+	create_route_specs: () => [],
+	rpc_endpoints: (ctx) => [
+		{ path: RPC_PATH, actions: create_actor_lookup_actions({ log: ctx.deps.log }) }
+	]
+};
 
 describe_db('actor_lookup_actions', (get_db) => {
 	test('ACTOR_LOOKUP_IDS_MAX regression guard — bumping requires re-deriving the enumeration threat model', () => {
@@ -51,11 +42,7 @@ describe_db('actor_lookup_actions', (get_db) => {
 	});
 
 	test('happy path resolves a batch with id + username + display_name', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const caller = await test_app.create_account({ username: 'caller' });
 		const alice = await test_app.create_account({ username: 'alice' });
 		const bob = await test_app.create_account({ username: 'bob' });
@@ -77,11 +64,7 @@ describe_db('actor_lookup_actions', (get_db) => {
 	});
 
 	test('unknown ids are silently absent from the response', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const caller = await test_app.create_account({ username: 'caller' });
 		const alice = await test_app.create_account({ username: 'alice' });
 		const unknown = create_uuid();
@@ -100,11 +83,7 @@ describe_db('actor_lookup_actions', (get_db) => {
 
 	test('display_name is omitted (not null) when actor.name is blank', async () => {
 		const db = get_db();
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db
-		});
+		const test_app = await create_test_app({ ...test_app_options, db });
 		const caller = await test_app.create_account({ username: 'caller' });
 		const target = await test_app.create_account({ username: 'target' });
 		// Set actor.name to whitespace so the handler's `.trim()` collapses it
@@ -131,11 +110,7 @@ describe_db('actor_lookup_actions', (get_db) => {
 
 	test('lookup row exposes only id/username/display_name — no control-plane fields', async () => {
 		const db = get_db();
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db
-		});
+		const test_app = await create_test_app({ ...test_app_options, db });
 		const caller = await test_app.create_account({ username: 'caller' });
 		const target = await test_app.create_account({ username: 'target_fields' });
 		// Populate the control-plane fields on the underlying rows so the test
@@ -189,11 +164,7 @@ describe_db('actor_lookup_actions', (get_db) => {
 	});
 
 	test('rejects ids:[] at the schema (min(1))', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const caller = await test_app.create_account({ username: 'caller' });
 
 		const res = await rpc_call_for_spec({
@@ -209,11 +180,7 @@ describe_db('actor_lookup_actions', (get_db) => {
 	});
 
 	test(`rejects ids past ACTOR_LOOKUP_IDS_MAX (${ACTOR_LOOKUP_IDS_MAX + 1})`, async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const caller = await test_app.create_account({ username: 'caller' });
 		const oversized = Array.from({ length: ACTOR_LOOKUP_IDS_MAX + 1 }, () => create_uuid());
 

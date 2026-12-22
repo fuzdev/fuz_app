@@ -6,12 +6,11 @@
  */
 
 import { describe, test, assert, vi } from 'vitest';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import { create_sse_frame_reader } from '#lib/testing/transports/sse_frame_reader.ts';
 
 const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
-
-const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A stream the test feeds, with whether it was cancelled. */
 const create_fed_stream = (): {
@@ -63,7 +62,7 @@ describe('create_sse_frame_reader', () => {
 		// the timed-out read is still pending; the chunk lands on it, and is
 		// kept for the next read across the gap before it
 		controller.enqueue(encode('late\n\n'));
-		await pause(5);
+		await wait(5);
 		assert.strictEqual(await sse.read_frame(), 'late');
 		await sse.cancel();
 	});
@@ -75,7 +74,7 @@ describe('create_sse_frame_reader', () => {
 		assert.isFalse(cancelled());
 		controller.enqueue(encode('after\n\n'));
 		// the read settles in the gap, with no pump awaiting it
-		await pause(5);
+		await wait(5);
 		assert.strictEqual(await sse.read_frame(), 'after');
 		controller.close();
 		assert.isTrue(await sse.wait_for_close(500));
@@ -108,7 +107,7 @@ describe('create_sse_frame_reader', () => {
 			assert.isFalse(await sse.wait_for_close(20));
 			controller.error(new Error('stream broke'));
 			// let the rejection settle and any unhandled-rejection event fire
-			await pause(20);
+			await wait(20);
 			assert.deepEqual(unhandled, []);
 		} finally {
 			process.off('unhandledRejection', on_unhandled);

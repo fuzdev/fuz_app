@@ -27,6 +27,7 @@ import '../assert_dev_env.ts';
 import { describe, test, assert } from 'vitest';
 
 import { account_verify_action_spec } from '../../auth/account_action_specs.ts';
+import { create_rpc_request_text } from '../rpc_helpers.ts';
 import type { RpcPathCrossSuiteOptions } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
@@ -38,10 +39,6 @@ import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
  * bundle is not on the shape.
  */
 export type OriginCrossTestOptions = RpcPathCrossSuiteOptions;
-
-/** Build the JSON-RPC envelope body for a nullary `account_verify` call. */
-const verify_envelope = (id: string): string =>
-	JSON.stringify({ jsonrpc: '2.0', method: account_verify_action_spec.method, id });
 
 export const describe_origin_cross_tests = (options: OriginCrossTestOptions): void => {
 	const { setup_test } = options;
@@ -59,7 +56,7 @@ export const describe_origin_cross_tests = (options: OriginCrossTestOptions): vo
 					...fixture.create_session_headers(),
 					'content-type': 'application/json'
 				},
-				body: verify_envelope('no-origin')
+				body: create_rpc_request_text(account_verify_action_spec.method, undefined, 'no-origin')
 			});
 			assert.strictEqual(res.status, 200, 'absent Origin with a valid session must pass');
 		});

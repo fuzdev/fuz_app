@@ -29,22 +29,15 @@ import {
 } from '#lib/http/error_schemas.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import { create_test_app } from '#lib/testing/test_app.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_admin_route_specs,
-	session_cookie_name
-} from './admin_rpc_test_helpers.ts';
+import { RPC_PATH, admin_test_app_options } from './admin_rpc_test_helpers.ts';
 
 // Valid v4 UUID that won't collide with any real invite row.
 const missing_invite_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' as Uuid;
 
 describe_db('invite_actions_failure', (get_db) => {
-	install_audit_drift_guard();
-
 	/** Every `invite_*` audit row, oldest first. */
 	const read_invite_audit_rows = () =>
 		get_db().query<{
@@ -62,11 +55,7 @@ describe_db('invite_actions_failure', (get_db) => {
 
 	describe('invite_create', () => {
 		test('rejects empty input with a validation error', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_admin_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...admin_test_app_options, db: get_db() });
 
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -83,11 +72,7 @@ describe_db('invite_actions_failure', (get_db) => {
 		});
 
 		test('rejects username colliding with an existing account', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_admin_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...admin_test_app_options, db: get_db() });
 			const existing_username = test_app.backend.account.username;
 
 			const res = await rpc_call_for_spec({
@@ -106,11 +91,7 @@ describe_db('invite_actions_failure', (get_db) => {
 		});
 
 		test('rejects email colliding with an existing account', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_admin_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...admin_test_app_options, db: get_db() });
 			const existing_email = 'existing@example.test';
 			await query_create_account_with_actor(
 				{ db: test_app.backend.deps.db },
@@ -137,11 +118,7 @@ describe_db('invite_actions_failure', (get_db) => {
 		});
 
 		test('rejects a duplicate unclaimed invite for the same identifier', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_admin_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...admin_test_app_options, db: get_db() });
 			const invitee_username = 'prospective_user';
 
 			const first = await rpc_call_for_spec({
@@ -172,11 +149,7 @@ describe_db('invite_actions_failure', (get_db) => {
 
 	describe('invite_delete', () => {
 		test('returns 404 `invite_not_found` for a missing invite id', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_admin_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...admin_test_app_options, db: get_db() });
 
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -206,11 +179,7 @@ describe_db('invite_actions_failure', (get_db) => {
 		});
 
 		test('a delete and the create before it each write a success row carrying the acting actor', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_admin_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...admin_test_app_options, db: get_db() });
 			const created = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,

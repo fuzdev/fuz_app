@@ -55,6 +55,7 @@ import { createWriteStream, type WriteStream } from 'node:fs';
 import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { dirname } from 'node:path';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import type { BackendConfig } from './backend_config.ts';
 import {
@@ -134,11 +135,6 @@ const LOG_DRAIN_WAIT_MS = 1_000;
 const TEARDOWN_POLL_INTERVAL_MS = 20;
 
 /**
- * Sleep helper for the probe loop. Resolves after `ms`.
- */
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-/**
  * Poll `url` until it returns a 2xx response or `timeout_ms` elapses.
  * Network errors during the wait window are expected (binary not yet
  * listening) — they reset the loop, not throw.
@@ -177,7 +173,7 @@ const wait_for_health = async (
 		} catch (err) {
 			last_error = err;
 		}
-		await sleep(HEALTH_PROBE_INTERVAL_MS);
+		await wait(HEALTH_PROBE_INTERVAL_MS);
 	}
 	throw new Error(
 		`health probe to ${url} timed out after ${timeout_ms}ms (last error: ${
@@ -292,7 +288,7 @@ const read_daemon_token = async (path: string): Promise<string> => {
 		} catch (err) {
 			last_error = err;
 		}
-		await sleep(attempt_interval_ms);
+		await wait(attempt_interval_ms);
 	}
 	throw new Error(
 		`daemon token file ${path} never became readable as {token: string} (last error: ${
@@ -546,7 +542,7 @@ export const spawn_backend = async (config: BackendConfig): Promise<BackendHandl
 	const check_log = async (): Promise<string | null> => {
 		if (!config.log) return null;
 		// bounded: a descendant that left the group can hold the pipe open
-		await Promise.race([child_closed, sleep(LOG_DRAIN_WAIT_MS)]);
+		await Promise.race([child_closed, wait(LOG_DRAIN_WAIT_MS)]);
 		await log_stream_closed();
 		if (log_write_error) {
 			return `spawn_backend(${config.name}): its log ${config.log.path} failed to write: ${log_write_error.message}`;
@@ -593,7 +589,7 @@ export const spawn_backend = async (config: BackendConfig): Promise<BackendHandl
 				killed = true;
 				signal_group('SIGKILL');
 			}
-			await sleep(TEARDOWN_POLL_INTERVAL_MS);
+			await wait(TEARDOWN_POLL_INTERVAL_MS);
 		}
 		return killed ? 'killed' : 'exited';
 	};

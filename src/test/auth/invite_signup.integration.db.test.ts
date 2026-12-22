@@ -23,8 +23,7 @@ import {
 	invite_list_action_spec
 } from '#lib/auth/admin_action_specs.ts';
 import { account_verify_action_spec } from '#lib/auth/account_action_specs.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
-import { create_test_app } from '#lib/testing/test_app.ts';
+import { create_test_app, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { create_test_request_headers } from '#lib/testing/test_origin.ts';
 import { rpc_call_for_spec, type RpcCallResult } from '#lib/testing/rpc_helpers.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
@@ -36,8 +35,7 @@ import {
 	ERROR_INVITE_ACCOUNT_EXISTS_USERNAME,
 	ERROR_INVITE_ACCOUNT_EXISTS_EMAIL
 } from '#lib/http/error_schemas.ts';
-import { prefix_route_specs, type RouteSpec } from '#lib/http/route_spec.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
+import { prefix_route_specs } from '#lib/http/route_spec.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { stub_password_deps } from '#lib/testing/app_server.ts';
 import { ServiceUnavailableError } from '#lib/http/service_unavailable.ts';
@@ -52,40 +50,37 @@ const cookie_name = session_cookie_name;
 
 const RPC_PATH = '/api/rpc';
 
-const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
-	...prefix_route_specs('/api/account', [
-		...create_account_route_specs(ctx.deps, {
-			session_cookie_name,
-			login_ip_rate_limiter: ctx.login_ip_rate_limiter,
-			login_account_rate_limiter: ctx.login_account_rate_limiter,
-			login_success_rate_limiter: ctx.login_success_rate_limiter,
-			login_fail_floor_ms: 0
-		}),
-		...create_signup_route_specs(ctx.deps, {
-			session_cookie_name,
-			signup_ip_rate_limiter: null,
-			signup_account_rate_limiter: null,
-			// disable the denial-time floor so the failure-shape tests don't
-			// each wait ~250ms; the floor is exercised separately in its own
-			// describe block
-			signup_fail_floor_ms: 0
-		})
-	]),
-	...create_rpc_endpoint({
-		record_role_snapshot_refusal: null,
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: [
-			...create_admin_actions(ctx.deps, { login_account_rate_limiter: null }),
-			...create_account_actions(ctx.deps)
-		],
-		log: ctx.deps.log
-	})
-];
+const test_app_options: CreateTestAppOptions = {
+	session_cookie_name,
+	create_route_specs: (ctx) =>
+		prefix_route_specs('/api/account', [
+			...create_account_route_specs(ctx.deps, {
+				session_cookie_name,
+				login_ip_rate_limiter: ctx.login_ip_rate_limiter,
+				login_account_rate_limiter: ctx.login_account_rate_limiter,
+				login_success_rate_limiter: ctx.login_success_rate_limiter,
+				login_fail_floor_ms: 0
+			}),
+			...create_signup_route_specs(ctx.deps, {
+				session_cookie_name,
+				signup_ip_rate_limiter: null,
+				signup_account_rate_limiter: null,
+				// disable the denial-time floor so the failure-shape tests don't
+				// each wait ~250ms; the floor is exercised separately in its own
+				// describe block
+				signup_fail_floor_ms: 0
+			})
+		]),
+	rpc_endpoints: (ctx) => [
+		{
+			path: RPC_PATH,
+			actions: [
+				...create_admin_actions(ctx.deps, { login_account_rate_limiter: null }),
+				...create_account_actions(ctx.deps)
+			]
+		}
+	]
+};
 
 /** JSON POST helper — used by the signup arm of this file. */
 const json_request = (
@@ -123,11 +118,7 @@ const assert_rpc_error = (
 describe_db('invite + signup integration', (get_db) => {
 	describe('admin invite RPC actions', () => {
 		test('admin can create an invite with email', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const r = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -144,11 +135,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('admin can create an invite with username', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const r = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -161,11 +148,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('creating invite with neither email nor username errors with invalid_params', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const r = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -177,11 +160,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('creating duplicate unclaimed invite returns conflict', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -200,11 +179,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('non-admin gets forbidden on invite RPC', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Bootstrapped account has keeper role but not admin
 			const non_admin = await test_app.create_account({ username: 'regular' });
 			const r = await rpc_call_for_spec({
@@ -218,11 +193,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('admin can list invites', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -249,11 +220,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('admin can delete an unclaimed invite', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const create_r = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -285,11 +252,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('creating invite for existing username returns conflict', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Try to create invite for the bootstrapped account's username
 			const r = await rpc_call_for_spec({
 				app: test_app.app,
@@ -302,11 +265,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('creating invite for existing email returns conflict', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Set email on the bootstrapped account
 			await get_db().query(`UPDATE account SET email = 'existing@example.com' WHERE id = $1`, [
 				test_app.backend.account.id
@@ -322,11 +281,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('creating invite for existing username (case variant) returns conflict', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Try uppercase variant of bootstrapped account's username
 			const r = await rpc_call_for_spec({
 				app: test_app.app,
@@ -339,11 +294,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('creating invite for existing email (case variant) returns conflict', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			await get_db().query(`UPDATE account SET email = 'CaseTest@Example.COM' WHERE id = $1`, [
 				test_app.backend.account.id
 			]);
@@ -358,11 +309,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('creating invite rejects invalid username format', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const r = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -374,11 +321,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('creating invite rejects invalid email format', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const r = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -390,11 +333,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('creating invite with both fields rejects when username has existing account', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Invite with both fields — username matches existing account, email does not
 			const r = await rpc_call_for_spec({
 				app: test_app.app,
@@ -407,11 +346,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('creating duplicate unclaimed invite (case variant) returns conflict', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -430,11 +365,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('delete returns not_found for nonexistent invite', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const r = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -448,11 +379,7 @@ describe_db('invite + signup integration', (get_db) => {
 
 	describe('signup', () => {
 		test('signup succeeds with matching invite by username', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Admin creates invite
 			await rpc_call_for_spec({
 				app: test_app.app,
@@ -478,11 +405,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('signup succeeds with matching invite by email', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -502,8 +425,7 @@ describe_db('invite + signup integration', (get_db) => {
 		test('a hash refused at admission answers the flat 503 and writes no row', async () => {
 			let hash_busy = false;
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
+				...test_app_options,
 				db: get_db(),
 				password: {
 					...stub_password_deps,
@@ -529,11 +451,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('signup fails with 403 when no invite matches', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await json_request(
 				test_app.app,
 				'/api/account/signup',
@@ -546,11 +464,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('signup fails with 409 when username already exists', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Create invite directly via query to bypass route-level account-exists check
 			await query_create_invite(
 				{ db: get_db() },
@@ -571,11 +485,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('signup fails with 409 when email already exists', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Create an account with an email first
 			const existing = await test_app.create_account({ username: 'existing' });
 			// Manually set email on the existing account
@@ -603,11 +513,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('username and email conflicts produce the same error code', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 
 			// Set up username conflict
 			await query_create_invite(
@@ -653,11 +559,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('after signup the invite shows as claimed in admin list', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -687,11 +589,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('after signup the new account can verify its session', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -726,11 +624,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('signup with email-only invite fails when only username matches', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Admin creates email-only invite
 			await rpc_call_for_spec({
 				app: test_app.app,
@@ -752,11 +646,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('signup with both-field invite requires both to match', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Admin creates invite with both fields
 			await rpc_call_for_spec({
 				app: test_app.app,
@@ -794,11 +684,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('signup with case-variant email matches email-only invite', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Admin creates invite with mixed-case email
 			await rpc_call_for_spec({
 				app: test_app.app,
@@ -818,11 +704,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('signup with case-variant username matches username-only invite', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Admin creates invite with mixed-case username
 			await rpc_call_for_spec({
 				app: test_app.app,
@@ -842,11 +724,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('signup rejects invalid username format', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await json_request(
 				test_app.app,
 				'/api/account/signup',
@@ -857,11 +735,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('signup rejects too-short password', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await json_request(
 				test_app.app,
 				'/api/account/signup',
@@ -872,11 +746,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('signup rejects username exceeding max length', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await json_request(
 				test_app.app,
 				'/api/account/signup',
@@ -887,11 +757,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('duplicate username signup gets 409 even with unclaimed invite', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -926,11 +792,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('delete returns not_found for claimed invite', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const create_r = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -960,11 +822,7 @@ describe_db('invite + signup integration', (get_db) => {
 
 	describe('open signup', () => {
 		test('signup succeeds without invite when open_signup is enabled', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Enable open signup via admin RPC
 			const enable_res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -991,11 +849,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('signup fails without invite when open_signup is disabled', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// open_signup defaults to false — no invite means 403
 			const res = await json_request(
 				test_app.app,
@@ -1009,11 +863,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('open signup rejects duplicate username', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Enable open signup
 			const enable_res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -1039,11 +889,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('open signup respects toggle state change', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Enable open signup
 			const enable_res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -1085,8 +931,7 @@ describe_db('invite + signup integration', (get_db) => {
 			const db = get_db();
 			let close_on_hash = false;
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
+				...test_app_options,
 				db,
 				password: {
 					...stub_password_deps,
@@ -1152,11 +997,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('open signup audit log records open_signup metadata', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Enable open signup
 			const enable_res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -1207,11 +1048,7 @@ describe_db('invite + signup integration', (get_db) => {
 		// are the entire denial taxonomy.
 
 		test('signup failure with no matching invite emits outcome=failure audit row', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await json_request(
 				test_app.app,
 				'/api/account/signup',
@@ -1242,11 +1079,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('signup_conflict (invite-gated) emits outcome=failure audit row with invite_id', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Create an invite directly to bypass the route-level account-exists check.
 			// The invite carries the bootstrapped account's username so the find succeeds
 			// but the account insert collides on the case-insensitive username unique.
@@ -1285,11 +1118,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('open-signup conflict emits outcome=failure with open_signup=true', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			// Enable open signup
 			const enable_res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -1333,38 +1162,23 @@ describe_db('invite + signup integration', (get_db) => {
 		// suite-wide factory disables the floor (`signup_fail_floor_ms: 0`)
 		// so unrelated failure tests don't each wait ~250ms.
 		const FLOOR_MS = 80;
-		const create_route_specs_floored = (ctx: AppServerContext): Array<RouteSpec> => [
-			...prefix_route_specs('/api/account', [
-				...create_signup_route_specs(ctx.deps, {
-					session_cookie_name,
-					signup_ip_rate_limiter: null,
-					signup_account_rate_limiter: null,
-					signup_fail_floor_ms: FLOOR_MS,
-					signup_fail_jitter_ms: 0 // determinism for the assertion
-				})
-			]),
-			...create_rpc_endpoint({
-				record_role_snapshot_refusal: null,
-				notification_sender: ctx.deps.notification_sender,
-				action_ip_rate_limiter: null,
-				action_account_rate_limiter: null,
-				action_mutation_rate_limiter: null,
-				action_method_rate_limiters: new Map(),
-				path: RPC_PATH,
-				actions: [
-					...create_admin_actions(ctx.deps, { login_account_rate_limiter: null }),
-					...create_account_actions(ctx.deps)
-				],
-				log: ctx.deps.log
-			})
-		];
+		const floored_options: CreateTestAppOptions = {
+			...test_app_options,
+			create_route_specs: (ctx) =>
+				prefix_route_specs(
+					'/api/account',
+					create_signup_route_specs(ctx.deps, {
+						session_cookie_name,
+						signup_ip_rate_limiter: null,
+						signup_account_rate_limiter: null,
+						signup_fail_floor_ms: FLOOR_MS,
+						signup_fail_jitter_ms: 0 // determinism for the assertion
+					})
+				)
+		};
 
 		test('no_match (403) takes at least the floor', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_route_specs_floored,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...floored_options, db: get_db() });
 			const t0 = performance.now();
 			const res = await json_request(
 				test_app.app,
@@ -1383,11 +1197,7 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('signup_conflict (409) takes at least the floor', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_route_specs_floored,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...floored_options, db: get_db() });
 			// Seed an invite for the bootstrapped account's username so the
 			// find succeeds inside the tx and the unique constraint fires
 			// on the account insert.
@@ -1425,11 +1235,7 @@ describe_db('invite + signup integration', (get_db) => {
 
 		test('a tx rejection emits outcome=failure reason=internal_error before rethrow', async () => {
 			expect_logged_error('Unhandled handler error Error: simulated tx fault');
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			await query_create_invite(
 				{ db: get_db() },
 				{ username: 'internalerr', created_by: test_app.backend.actor.id }
@@ -1482,11 +1288,7 @@ describe_db('invite + signup integration', (get_db) => {
 
 		test('an invite claim that misses rolls the signup back as internal_error', async () => {
 			expect_logged_error('was already claimed despite the FOR UPDATE lock');
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const invite = await query_create_invite(
 				{ db: get_db() },
 				{ username: 'claimmiss', created_by: test_app.backend.actor.id }

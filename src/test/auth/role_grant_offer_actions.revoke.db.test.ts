@@ -37,20 +37,12 @@ import { create_audit_emitter } from '#lib/auth/audit_emitter.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_route_specs,
-	session_cookie_name
-} from './role_grant_offer_test_helpers.ts';
+import { RPC_PATH, offer_test_app_options } from './role_grant_offer_test_helpers.ts';
 
 describe_db('role_grant_offer_actions.revoke', (get_db) => {
 	describe('role_grant_revoke', () => {
 		test('admin revokes a role_grant and gets {ok, revoked}', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const target = await test_app.create_account({ username: 'revoke_target_basic' });
 			const db = get_db();
 			const { id: role_grant_id } = await query_create_role_grant(
@@ -77,11 +69,7 @@ describe_db('role_grant_offer_actions.revoke', (get_db) => {
 		});
 
 		test('non-admin caller forbidden with insufficient_permissions', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const caller = await test_app.create_account({ username: 'revoke_non_admin' });
 			const target = await test_app.create_account({ username: 'revoke_target_nonadmin' });
 			const db = get_db();
@@ -113,11 +101,7 @@ describe_db('role_grant_offer_actions.revoke', (get_db) => {
 		});
 
 		test('cross-actor revoke returns role_grant_not_found (IDOR guard)', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const target = await test_app.create_account({ username: 'revoke_idor_target' });
 			const other = await test_app.create_account({ username: 'revoke_idor_other' });
 			const db = get_db();
@@ -145,8 +129,7 @@ describe_db('role_grant_offer_actions.revoke', (get_db) => {
 		test('non-admin-grant-path role (keeper) rejected with role_not_web_grantable + failure audit', async () => {
 			const events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
+				...offer_test_app_options,
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({
@@ -185,11 +168,7 @@ describe_db('role_grant_offer_actions.revoke', (get_db) => {
 		});
 
 		test('nonexistent role_grant returns role_grant_not_found', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const target = await test_app.create_account({ username: 'revoke_missing_target' });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -209,8 +188,7 @@ describe_db('role_grant_offer_actions.revoke', (get_db) => {
 		test('reason persists on role_grant.revoked_reason and audit metadata', async () => {
 			const events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
+				...offer_test_app_options,
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({
@@ -249,11 +227,7 @@ describe_db('role_grant_offer_actions.revoke', (get_db) => {
 		});
 
 		test('supersedes pending sibling offers in the same transaction', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const grantor_b = await test_app.create_account({
 				username: 'revoke_supersede_grantor_b',
 				roles: [ROLE_ADMIN]
@@ -293,8 +267,7 @@ describe_db('role_grant_offer_actions.revoke', (get_db) => {
 		test("supersedes the revokee's own pending offers, audited, and leaves others'", async () => {
 			const events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
+				...offer_test_app_options,
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({
@@ -394,11 +367,7 @@ describe_db('role_grant_offer_actions.revoke', (get_db) => {
 				)?.active;
 
 			test("the keeper account's admin grant is never revoked", async () => {
-				const test_app = await create_test_app({
-					session_cookie_name,
-					create_route_specs,
-					db: get_db()
-				});
+				const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 				// another admin exists, so only the keeper guard can refuse
 				const other = await test_app.create_account({
 					username: 'keeper_guard_other_admin',
@@ -415,11 +384,7 @@ describe_db('role_grant_offer_actions.revoke', (get_db) => {
 			});
 
 			test("the last active admin's admin grant is not revoked; a second admin lifts the guard", async () => {
-				const test_app = await create_test_app({
-					session_cookie_name,
-					create_route_specs,
-					db: get_db()
-				});
+				const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 				// the keeper drops out of the count (its grant revoked out of band),
 				// leaving one active admin, who tries to revoke their own grant
 				const keeper_admin = await admin_grant_of(test_app.backend.actor.id);
@@ -458,8 +423,7 @@ describe_db('role_grant_offer_actions.revoke', (get_db) => {
 				exclude_db_invariants?: DbInvariantExclusions
 			) => {
 				const test_app = await create_test_app({
-					session_cookie_name,
-					create_route_specs,
+					...offer_test_app_options,
 					db: get_db(),
 					exclude_db_invariants
 				});

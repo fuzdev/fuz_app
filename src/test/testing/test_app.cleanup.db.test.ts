@@ -30,6 +30,9 @@ const session_cookie_name = '__Host-test_session';
  */
 const CLOSE_SLACK_MS = 1000;
 
+/** A drain bound for the tests that are not about the default one. */
+const SHORT_DRAIN_TIMEOUT_MS = 50;
+
 test('cleanup rejects on a give-up, naming the report, within the test drain bound', async () => {
 	expect_logged_error('create_app_server: shutdown gave up after');
 	const test_app = await create_test_app({ session_cookie_name, create_route_specs: () => [] });
@@ -57,11 +60,10 @@ test('cleanup resolves once the close drained everything', async () => {
 
 test('server.close resolves the give-up report, on the bound app_options sets', async () => {
 	expect_logged_error('create_app_server: shutdown gave up after');
-	const shutdown_drain_timeout_ms = 50;
 	const test_app = await create_test_app({
 		session_cookie_name,
 		create_route_specs: () => [],
-		app_options: { shutdown_drain_timeout_ms }
+		app_options: { shutdown_drain_timeout_ms: SHORT_DRAIN_TIMEOUT_MS }
 	});
 	const leaked = test_app.backend.deps.request_tracker.accept();
 	assert.ok(leaked);
@@ -95,7 +97,11 @@ test.fails(
 			finish_errors = (task.result?.errors ?? []).map((e) => e.message);
 			leaked?.finish(null);
 		});
-		const test_app = await create_test_app({ session_cookie_name, create_route_specs: () => [] });
+		const test_app = await create_test_app({
+			session_cookie_name,
+			create_route_specs: () => [],
+			app_options: { shutdown_drain_timeout_ms: SHORT_DRAIN_TIMEOUT_MS }
+		});
 		leaked = test_app.backend.deps.request_tracker.accept();
 		assert.ok(leaked);
 	}
@@ -120,7 +126,11 @@ test.fails(
 			failed_errors = (task.result?.errors ?? []).map((e) => e.message);
 			leaked?.finish(null);
 		});
-		const test_app = await create_test_app({ session_cookie_name, create_route_specs: () => [] });
+		const test_app = await create_test_app({
+			session_cookie_name,
+			create_route_specs: () => [],
+			app_options: { shutdown_drain_timeout_ms: SHORT_DRAIN_TIMEOUT_MS }
+		});
 		leaked = test_app.backend.deps.request_tracker.accept();
 		assert.ok(leaked);
 		assert.fail('the test fails on its own');

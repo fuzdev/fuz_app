@@ -15,13 +15,7 @@
  */
 
 import { describe, test, assert } from 'vitest';
-import {
-	format_issue,
-	is,
-	parse,
-	string as string_schema,
-	type AnySchema
-} from '@fuzdev/fuz_schema/schema.ts';
+import { is, parse, string as string_schema, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import * as error_schemas from '#lib/http/error_schemas.ts';
@@ -44,6 +38,7 @@ import { create_account_route_shapes } from '#lib/auth/account_route_schema.ts';
 import { create_signup_route_shape } from '#lib/auth/signup_route_schema.ts';
 import { bootstrap_route_shape } from '#lib/auth/bootstrap_route_schema.ts';
 import { create_serve_fact_route_spec } from '#lib/server/serve_fact_route.ts';
+import { first_issue } from '../schema_test_helpers.ts';
 
 const WIRE_ISSUE = {
 	kind: 'string',
@@ -315,14 +310,6 @@ const sort_keys = (value: unknown): unknown =>
 
 const surface_of = (schema: AnySchema): unknown =>
 	sort_keys(schema_to_surface(schema, { io: 'output' }));
-
-/** The first issue of a failed parse, with its message. */
-const first_issue = (schema: AnySchema, input: unknown) => {
-	const result = parse(schema, input);
-	assert.ok(!result.ok);
-	const { kind, path, expected, received } = result.issues[0]!;
-	return { kind, path, expected, received, message: format_issue(result.issues[0]!) };
-};
 
 const MANIFEST_ENTRY = {
 	method: 'account_verify',

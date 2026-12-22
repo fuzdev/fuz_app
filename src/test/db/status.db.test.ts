@@ -15,11 +15,11 @@ import {
 	migration_checksum,
 	query_schema_version_has_checksum,
 	run_migrations,
-	type Migration,
 	type MigrationNamespace
 } from '#lib/db/migrate.ts';
 import { query_db_status, format_db_status } from '#lib/db/status.ts';
 import { create_default_db_factory, reset_public_schema } from '#lib/testing/db.ts';
+import { named, seed_applied_row } from './migration_test_helpers.ts';
 
 const noop_init = async (_db: Db): Promise<void> => {};
 const factory = create_default_db_factory(noop_init);
@@ -41,25 +41,11 @@ beforeEach(async () => {
 	await run_migrations(db, [{ namespace: '_init', migrations: [] }]);
 });
 
-const named = (name: string, sql = 'SELECT 1'): Migration => ({ name, sql });
-
-const seed_applied_row = async (
-	namespace: string,
-	name: string,
-	sequence: number
-): Promise<void> => {
-	await db.query(`INSERT INTO schema_version (namespace, name, sequence) VALUES ($1, $2, $3)`, [
-		namespace,
-		name,
-		sequence
-	]);
-};
-
 describe('query_db_status name-divergence detection', () => {
 	test('name mismatch at position 0 → DIVERGED, up_to_date false', async () => {
 		// The live case: a DB bootstrapped as `cell_v0` against code that now
 		// declares the descriptive `full_cell_schema`.
-		await seed_applied_row('fuz_cell', 'cell_v0', 0);
+		await seed_applied_row(db, 'fuz_cell', 'cell_v0', 0);
 		const ns: MigrationNamespace = {
 			namespace: 'fuz_cell',
 			migrations: [named('full_cell_schema')]
@@ -93,8 +79,8 @@ describe('query_db_status name-divergence detection', () => {
 		// The prefix-only model's bug: same count, the last name differs. The old
 		// `up_to_date = applied.length === code.length` short-circuit reported this
 		// healthy; the name verify must catch it.
-		await seed_applied_row('eq_ns', 'm0', 0);
-		await seed_applied_row('eq_ns', 'wrong_at_end', 1);
+		await seed_applied_row(db, 'eq_ns', 'm0', 0);
+		await seed_applied_row(db, 'eq_ns', 'wrong_at_end', 1);
 		const ns: MigrationNamespace = {
 			namespace: 'eq_ns',
 			migrations: [named('m0'), named('m1')]
@@ -114,9 +100,9 @@ describe('query_db_status name-divergence detection', () => {
 	});
 
 	test('binary older: applied longer than code → binary_older divergence', async () => {
-		await seed_applied_row('older_ns', 'm0', 0);
-		await seed_applied_row('older_ns', 'm1', 1);
-		await seed_applied_row('older_ns', 'm2_unknown', 2);
+		await seed_applied_row(db, 'older_ns', 'm0', 0);
+		await seed_applied_row(db, 'older_ns', 'm1', 1);
+		await seed_applied_row(db, 'older_ns', 'm2_unknown', 2);
 		const ns: MigrationNamespace = {
 			namespace: 'older_ns',
 			migrations: [named('m0'), named('m1')]
@@ -139,8 +125,8 @@ describe('query_db_status name-divergence detection', () => {
 	});
 
 	test('non-diverging full prefix → up_to_date, no divergence', async () => {
-		await seed_applied_row('clean_ns', 'm0', 0);
-		await seed_applied_row('clean_ns', 'm1', 1);
+		await seed_applied_row(db, 'clean_ns', 'm0', 0);
+		await seed_applied_row(db, 'clean_ns', 'm1', 1);
 		const ns: MigrationNamespace = {
 			namespace: 'clean_ns',
 			migrations: [named('m0'), named('m1')]
@@ -161,8 +147,8 @@ describe('query_db_status name-divergence detection', () => {
 		// The live forge shape: auth clean, cell name-diverged. Divergence is
 		// computed per namespace — a diverged namespace must not taint a clean
 		// sibling, and one report renders both states.
-		await seed_applied_row('clean_auth', 'full_auth_schema', 0);
-		await seed_applied_row('diverged_cell', 'cell_v0', 0);
+		await seed_applied_row(db, 'clean_auth', 'full_auth_schema', 0);
+		await seed_applied_row(db, 'diverged_cell', 'cell_v0', 0);
 		const namespaces: Array<MigrationNamespace> = [
 			{ namespace: 'clean_auth', migrations: [named('full_auth_schema')] },
 			{ namespace: 'diverged_cell', migrations: [named('full_cell_schema')] }
@@ -194,7 +180,7 @@ describe('query_db_status name-divergence detection', () => {
 	});
 
 	test('non-diverging partial prefix → not up_to_date, pending tail, no divergence', async () => {
-		await seed_applied_row('partial_ns', 'm0', 0);
+		await seed_applied_row(db, 'partial_ns', 'm0', 0);
 		const ns: MigrationNamespace = {
 			namespace: 'partial_ns',
 			migrations: [named('m0'), named('m1')]

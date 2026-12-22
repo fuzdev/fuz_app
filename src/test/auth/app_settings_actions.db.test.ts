@@ -16,38 +16,33 @@ import {
 	app_settings_get_action_spec,
 	app_settings_update_action_spec
 } from '#lib/auth/admin_action_specs.ts';
-import { create_test_app } from '#lib/testing/test_app.ts';
+import { create_test_app, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { create_test_request_headers } from '#lib/testing/test_origin.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { prefix_route_specs } from '#lib/http/route_spec.ts';
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_admin_route_specs_with,
-	session_cookie_name
-} from './admin_rpc_test_helpers.ts';
+import { RPC_PATH, admin_test_app_options, session_cookie_name } from './admin_rpc_test_helpers.ts';
 
-const create_route_specs = create_admin_route_specs_with((ctx) => [
-	...prefix_route_specs('/api/account', [
-		...create_account_route_specs(ctx.deps, {
-			session_cookie_name,
-			login_ip_rate_limiter: ctx.login_ip_rate_limiter,
-			login_account_rate_limiter: ctx.login_account_rate_limiter,
-			login_success_rate_limiter: ctx.login_success_rate_limiter,
-			login_fail_floor_ms: 0
-		})
-	])
-]);
+const test_app_options: CreateTestAppOptions = {
+	...admin_test_app_options,
+	create_route_specs: (ctx) =>
+		prefix_route_specs(
+			'/api/account',
+			create_account_route_specs(ctx.deps, {
+				session_cookie_name,
+				login_ip_rate_limiter: ctx.login_ip_rate_limiter,
+				login_account_rate_limiter: ctx.login_account_rate_limiter,
+				login_success_rate_limiter: ctx.login_success_rate_limiter,
+				login_fail_floor_ms: 0
+			})
+		)
+};
 
 describe_db('app settings RPC actions', (get_db) => {
 	describe('app_settings_get', () => {
 		test('admin can read settings', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const r = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -60,11 +55,7 @@ describe_db('app settings RPC actions', (get_db) => {
 		});
 
 		test('non-admin gets forbidden', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const non_admin = await test_app.create_account({ username: 'regular' });
 			const r = await rpc_call_for_spec({
 				app: test_app.app,
@@ -78,11 +69,7 @@ describe_db('app settings RPC actions', (get_db) => {
 		});
 
 		test('unauthenticated gets unauthenticated error', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const r = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -97,11 +84,7 @@ describe_db('app settings RPC actions', (get_db) => {
 
 	describe('app_settings_update', () => {
 		test('admin can toggle open_signup on', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const r = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -116,11 +99,7 @@ describe_db('app settings RPC actions', (get_db) => {
 		});
 
 		test('toggle roundtrip: on then off', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -150,11 +129,7 @@ describe_db('app settings RPC actions', (get_db) => {
 		});
 
 		test('non-admin gets forbidden on update', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const non_admin = await test_app.create_account({ username: 'regular' });
 			const r = await rpc_call_for_spec({
 				app: test_app.app,
@@ -168,11 +143,7 @@ describe_db('app settings RPC actions', (get_db) => {
 		});
 
 		test('update creates audit log entry', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,

@@ -31,13 +31,6 @@
  *    by guessing ids OR by passing real other-account ids.
  * 7. An RPC revocation that committed but whose result cannot be serialized
  *    still closes — the response failure is not read as a rollback.
- * 8. Every test runs under the `beforeEach`/`afterEach` audit-drift
- *    guard at the top of `describe_db`: if any handler emits metadata
- *    that fails `audit_metadata_schemas`, the process-wide counter in
- *    `audit_log_queries.ts` bumps and the after-each assertion fails.
- *    Same shape for unknown `event_type` values. Catches regressions
- *    that production would swallow (the schema validation is
- *    fail-open in `query_audit_log`).
  *
  * The interleaving the post-commit order exists for — a connection admitted
  * while a revocation's transaction is still open — needs two database
@@ -73,7 +66,6 @@ import {
 	ERROR_CREDENTIAL_TYPE_REQUIRED,
 	ERROR_ACCOUNT_NOT_FOUND
 } from '#lib/http/error_schemas.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
 import { rpc_action } from '#lib/actions/action_types.ts';
 import type { RequestResponseActionSpec } from '#lib/actions/action_spec.ts';
 import {
@@ -92,13 +84,12 @@ import {
 	WS_CLOSE_SESSION_REVOKED_REASON
 } from '#lib/actions/transports.ts';
 import { require_audit_sse } from '#lib/server/app_server.ts';
-import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
+import { create_test_app, type TestApp, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { create_test_request_headers } from '#lib/testing/test_origin.ts';
 import { DEFAULT_TEST_PASSWORD } from '#lib/testing/test_credentials.ts';
 import { create_test_account_with_actor } from '#lib/testing/db_entities.ts';
 import { rpc_call_for_spec, rpc_call } from '#lib/testing/rpc_helpers.ts';
 import { find_auth_route } from '#lib/testing/integration_helpers.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { create_audit_emitter, get_audit_write_failures } from '#lib/auth/audit_emitter.ts';
 import {
 	assert_close_call,
@@ -111,8 +102,7 @@ import { query_session_revoke_all_for_account } from '#lib/auth/session_queries.
 import { RESOLVED_AUTH_KEY } from '#lib/hono_context.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { Db, no_nested_transaction } from '#lib/db/db.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import { prefix_route_specs, type RouteSpec } from '#lib/http/route_spec.ts';
+import { prefix_route_specs } from '#lib/http/route_spec.ts';
 import { create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE } from '#lib/auth/grant_path_schema.ts';
 import { query_create_role_grant } from '#lib/auth/role_grant_queries.ts';
@@ -160,60 +150,48 @@ const current_session_hash = async (test_app: TestApp): Promise<string> => {
  * them, with `closer` added to the backend's `connection_closer` so the test
  * sees every close the handlers make.
  */
-const make_create_route_specs =
-	(closer: ConnectionCloser, options: { max_sessions?: number; max_tokens?: number } = {}) =>
-	(ctx: AppServerContext): Array<RouteSpec> => {
+const test_app_options_with = (
+	closer: ConnectionCloser,
+	options: { max_sessions?: number; max_tokens?: number } = {}
+): CreateTestAppOptions => ({
+	session_cookie_name,
+	create_route_specs: (ctx) => {
 		ctx.deps.connection_closer.add(closer);
-		return [
-			...prefix_route_specs(
-				'/api/account',
-				create_account_route_specs(ctx.deps, {
-					session_cookie_name,
-					login_ip_rate_limiter: ctx.login_ip_rate_limiter,
-					login_account_rate_limiter: ctx.login_account_rate_limiter,
-					login_success_rate_limiter: ctx.login_success_rate_limiter,
-					login_fail_floor_ms: 0,
-					max_sessions: options.max_sessions
-				})
-			),
-			...create_rpc_endpoint({
-				record_role_snapshot_refusal: null,
-				notification_sender: ctx.deps.notification_sender,
-				action_ip_rate_limiter: null,
-				action_account_rate_limiter: null,
-				action_mutation_rate_limiter: null,
-				action_method_rate_limiters: new Map(),
-				path: RPC_PATH,
-				actions: [
-					...create_account_actions(ctx.deps, { max_tokens: options.max_tokens }),
-					...create_admin_actions(ctx.deps, { login_account_rate_limiter: null }),
-					...create_role_grant_offer_actions(ctx.deps, { roles: test_roles }),
-					...create_self_service_role_actions(ctx.deps, { roles: test_roles })
-				],
-				log: ctx.deps.log
+		return prefix_route_specs(
+			'/api/account',
+			create_account_route_specs(ctx.deps, {
+				session_cookie_name,
+				login_ip_rate_limiter: ctx.login_ip_rate_limiter,
+				login_account_rate_limiter: ctx.login_account_rate_limiter,
+				login_success_rate_limiter: ctx.login_success_rate_limiter,
+				login_fail_floor_ms: 0,
+				max_sessions: options.max_sessions
 			})
-		];
-	};
+		);
+	},
+	rpc_endpoints: (ctx) => [
+		{
+			path: RPC_PATH,
+			actions: [
+				...create_account_actions(ctx.deps, { max_tokens: options.max_tokens }),
+				...create_admin_actions(ctx.deps, { login_account_rate_limiter: null }),
+				...create_role_grant_offer_actions(ctx.deps, { roles: test_roles }),
+				...create_self_service_role_actions(ctx.deps, { roles: test_roles })
+			]
+		}
+	]
+});
 
 describe_db('connection_closer wiring', (get_db) => {
-	// Audit-drift guard — fails any test whose audit emits land an
-	// undeclared metadata field or an unknown event_type (production
-	// validation in `query_audit_log` is fail-open; without this we'd
-	// silently swallow the same regressions). See
-	// `testing/audit_drift_guard.ts`. `await_pending_effects: true` on
-	// the test app guarantees fire-and-forget audit writes have completed
-	// by response time, so the after-each check observes final state. The
-	// same flush runs the post-commit queue, so every close a handler queued
-	// has run by the time its response is in hand.
-	install_audit_drift_guard();
+	// `create_test_app` awaits pending effects, so every close a handler queued
+	// has run by the time its response is in hand
 
 	describe('account_actions (self-service)', () => {
 		test('account_session_revoke closes the session socket on success', async () => {
 			const { closer, calls } = create_recording_closer();
 			const audit_events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
+				...test_app_options_with(closer),
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({ ...params, on_audit_event: (e) => audit_events.push(e) })
@@ -264,16 +242,13 @@ describe_db('connection_closer wiring', (get_db) => {
 			};
 			assert.strictEqual(meta.session_id, session_id);
 			assert.strictEqual(meta.credential_type, 'session');
-
-			await test_app.cleanup();
 		});
 
 		test('account_session_revoke does NOT close on failure (id mismatch)', async () => {
 			const { closer, calls } = create_recording_closer();
 			const audit_events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
+				...test_app_options_with(closer),
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({ ...params, on_audit_event: (e) => audit_events.push(e) })
@@ -304,7 +279,6 @@ describe_db('connection_closer wiring', (get_db) => {
 			assert.strictEqual(failure_audits.length, 1);
 			const meta = failure_audits[0]!.metadata as { session_id?: string };
 			assert.strictEqual(meta.session_id, bogus_hash);
-			await test_app.cleanup();
 		});
 
 		test('account_session_revoke does NOT close on cross-account IDOR (real other-account session)', async () => {
@@ -321,8 +295,7 @@ describe_db('connection_closer wiring', (get_db) => {
 			const { closer, calls } = create_recording_closer();
 			const audit_events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
+				...test_app_options_with(closer),
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({ ...params, on_audit_event: (e) => audit_events.push(e) })
@@ -391,7 +364,6 @@ describe_db('connection_closer wiring', (get_db) => {
 				test_app.backend.account.id,
 				'audit pins the calling account, not the target'
 			);
-			await test_app.cleanup();
 		});
 
 		test('account_session_revoke_all closes the account', async () => {
@@ -401,11 +373,7 @@ describe_db('connection_closer wiring', (get_db) => {
 			// ones with no live sessions); the self-service surface can't
 			// reach the count-zero branch from the public API.
 			const { closer, calls } = create_recording_closer();
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options_with(closer), db: get_db() });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -417,16 +385,11 @@ describe_db('connection_closer wiring', (get_db) => {
 			assert.strictEqual(res.result.count, 1, 'bootstrap session was the only active session');
 			assert.strictEqual(calls.length, 1);
 			assert_close_call(calls[0], { kind: 'account', account_id: test_app.backend.account.id });
-			await test_app.cleanup();
 		});
 
 		test('account_token_revoke closes the token socket on success', async () => {
 			const { closer, calls } = create_recording_closer();
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options_with(closer), db: get_db() });
 			// Create a fresh token via the RPC surface so we have its id —
 			// the test_app fixture's `api_token` is the raw token string only.
 			const create_res = await rpc_call({
@@ -463,15 +426,13 @@ describe_db('connection_closer wiring', (get_db) => {
 			if (res.ok) assert.strictEqual(res.result.revoked, true);
 			assert.strictEqual(calls.length, 1);
 			assert_close_call(calls[0], { kind: 'token', api_token_id: token_id });
-			await test_app.cleanup();
 		});
 
 		test('account_token_revoke does NOT close on failure (id mismatch)', async () => {
 			const { closer, calls } = create_recording_closer();
 			const audit_events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
+				...test_app_options_with(closer),
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({ ...params, on_audit_event: (e) => audit_events.push(e) })
@@ -496,7 +457,6 @@ describe_db('connection_closer wiring', (get_db) => {
 			assert.strictEqual(failure_audits.length, 1);
 			const meta = failure_audits[0]!.metadata as { token_id?: string };
 			assert.strictEqual(meta.token_id, bogus_token);
-			await test_app.cleanup();
 		});
 
 		test('account_token_revoke does NOT close on cross-account IDOR (real other-account token)', async () => {
@@ -510,8 +470,7 @@ describe_db('connection_closer wiring', (get_db) => {
 			const { closer, calls } = create_recording_closer();
 			const audit_events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
+				...test_app_options_with(closer),
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({ ...params, on_audit_event: (e) => audit_events.push(e) })
@@ -569,7 +528,6 @@ describe_db('connection_closer wiring', (get_db) => {
 				test_app.backend.account.id,
 				'audit pins the calling account, not the target'
 			);
-			await test_app.cleanup();
 		});
 	});
 
@@ -578,8 +536,7 @@ describe_db('connection_closer wiring', (get_db) => {
 			const { closer, calls } = create_recording_closer();
 			const audit_events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
+				...test_app_options_with(closer),
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({ ...params, on_audit_event: (e) => audit_events.push(e) })
@@ -606,15 +563,13 @@ describe_db('connection_closer wiring', (get_db) => {
 			assert.strictEqual(success_audits[0]!.target_account_id, target.account.id);
 			const success_meta = success_audits[0]!.metadata as { count?: number };
 			assert.strictEqual(typeof success_meta.count, 'number');
-			await test_app.cleanup();
 		});
 
 		test('admin_token_revoke_all closes the target account', async () => {
 			const { closer, calls } = create_recording_closer();
 			const audit_events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
+				...test_app_options_with(closer),
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({ ...params, on_audit_event: (e) => audit_events.push(e) })
@@ -654,15 +609,13 @@ describe_db('connection_closer wiring', (get_db) => {
 				false,
 				'admin token_revoke_all does not carry credential_type by design'
 			);
-			await test_app.cleanup();
 		});
 
 		test('admin_session_revoke_all does NOT close on account-not-found 404', async () => {
 			const { closer, calls } = create_recording_closer();
 			const audit_events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
+				...test_app_options_with(closer),
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({ ...params, on_audit_event: (e) => audit_events.push(e) })
@@ -698,7 +651,6 @@ describe_db('connection_closer wiring', (get_db) => {
 			};
 			assert.strictEqual(meta.attempted_account_id, bogus_id);
 			assert.strictEqual(meta.reason, ERROR_ACCOUNT_NOT_FOUND);
-			await test_app.cleanup();
 		});
 
 		test('admin_token_revoke_all does NOT close on account-not-found 404', async () => {
@@ -710,8 +662,7 @@ describe_db('connection_closer wiring', (get_db) => {
 			const { closer, calls } = create_recording_closer();
 			const audit_events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
+				...test_app_options_with(closer),
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({ ...params, on_audit_event: (e) => audit_events.push(e) })
@@ -738,7 +689,6 @@ describe_db('connection_closer wiring', (get_db) => {
 			};
 			assert.strictEqual(meta.attempted_account_id, bogus_id);
 			assert.strictEqual(meta.reason, ERROR_ACCOUNT_NOT_FOUND);
-			await test_app.cleanup();
 		});
 
 		test('admin_session_revoke_all closes the target account when count is zero', async () => {
@@ -750,11 +700,7 @@ describe_db('connection_closer wiring', (get_db) => {
 			// pass every other admin test in this file (each of which seeds at
 			// least one session via the higher-level `create_account` helper).
 			const { closer, calls } = create_recording_closer();
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options_with(closer), db: get_db() });
 			// Bare DB account — no session, no token, no role_grant.
 			const target = await create_test_account_with_actor(get_db(), {
 				username: 'nolivesessions'
@@ -770,17 +716,12 @@ describe_db('connection_closer wiring', (get_db) => {
 			assert.strictEqual(res.result.count, 0);
 			assert.strictEqual(calls.length, 1, 'close fires unconditionally on the success path');
 			assert_close_call(calls[0], { kind: 'account', account_id: target.account.id });
-			await test_app.cleanup();
 		});
 
 		test('admin_token_revoke_all closes the target account when count is zero', async () => {
 			// Symmetric to the `admin_session_revoke_all` zero-count test above.
 			const { closer, calls } = create_recording_closer();
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options_with(closer), db: get_db() });
 			const target = await create_test_account_with_actor(get_db(), {
 				username: 'nolivetokens'
 			});
@@ -795,7 +736,6 @@ describe_db('connection_closer wiring', (get_db) => {
 			assert.strictEqual(res.result.count, 0);
 			assert.strictEqual(calls.length, 1);
 			assert_close_call(calls[0], { kind: 'account', account_id: target.account.id });
-			await test_app.cleanup();
 		});
 	});
 
@@ -804,8 +744,7 @@ describe_db('connection_closer wiring', (get_db) => {
 			const { closer, calls } = create_recording_closer();
 			const audit_events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
+				...test_app_options_with(closer),
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({ ...params, on_audit_event: (e) => audit_events.push(e) })
@@ -838,7 +777,6 @@ describe_db('connection_closer wiring', (get_db) => {
 				0,
 				'logout must NOT emit a session_revoke event — see audit_event_revocation_scopes'
 			);
-			await test_app.cleanup();
 		});
 
 		test("logout's audit row alone closes only its session's connections", async () => {
@@ -854,34 +792,22 @@ describe_db('connection_closer wiring', (get_db) => {
 				app_options: { audit_log_sse: true },
 				create_route_specs: (ctx) => {
 					ctx.deps.connection_closer.add(registry);
-					return [
-						...prefix_route_specs(
-							'/api/account',
-							create_account_route_specs(
-								// an empty fan-out — the handler's close reaches nothing
-								{ ...ctx.deps, connection_closer: create_realtime_closer() },
-								{
-									session_cookie_name,
-									login_ip_rate_limiter: ctx.login_ip_rate_limiter,
-									login_account_rate_limiter: ctx.login_account_rate_limiter,
-									login_success_rate_limiter: ctx.login_success_rate_limiter,
-									login_fail_floor_ms: 0
-								}
-							)
-						),
-						...create_rpc_endpoint({
-							record_role_snapshot_refusal: null,
-							notification_sender: ctx.deps.notification_sender,
-							action_ip_rate_limiter: null,
-							action_account_rate_limiter: null,
-							action_mutation_rate_limiter: null,
-							action_method_rate_limiters: new Map(),
-							path: RPC_PATH,
-							actions: create_account_actions(ctx.deps),
-							log: ctx.deps.log
-						})
-					];
-				}
+					return prefix_route_specs(
+						'/api/account',
+						create_account_route_specs(
+							// an empty fan-out — the handler's close reaches nothing
+							{ ...ctx.deps, connection_closer: create_realtime_closer() },
+							{
+								session_cookie_name,
+								login_ip_rate_limiter: ctx.login_ip_rate_limiter,
+								login_account_rate_limiter: ctx.login_account_rate_limiter,
+								login_success_rate_limiter: ctx.login_success_rate_limiter,
+								login_fail_floor_ms: 0
+							}
+						)
+					);
+				},
+				rpc_endpoints: (ctx) => [{ path: RPC_PATH, actions: create_account_actions(ctx.deps) }]
 			});
 			const account_id = test_app.backend.account.id;
 			const session_hash = await current_session_hash(test_app);
@@ -908,15 +834,13 @@ describe_db('connection_closer wiring', (get_db) => {
 			assert.deepStrictEqual(other_session.closes, [], "another session's socket stays open");
 			assert.deepStrictEqual(bearer.closes, [], 'a bearer socket stays open');
 			assert.deepStrictEqual(daemon.closes, [], 'a daemon-token socket stays open');
-			await test_app.cleanup();
 		});
 
 		test('password change closes all account sockets', async () => {
 			const { closer, calls } = create_recording_closer();
 			const audit_events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
+				...test_app_options_with(closer),
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({ ...params, on_audit_event: (e) => audit_events.push(e) })
@@ -966,7 +890,6 @@ describe_db('connection_closer wiring', (get_db) => {
 			// counted or short-circuited the revoke trips here.
 			assert.strictEqual(meta.sessions_revoked, 1);
 			assert.strictEqual(meta.tokens_revoked, 1, 'bootstrap also mints an api_token');
-			await test_app.cleanup();
 		});
 
 		test('logout rejects a bearer-only caller (no session) → 403 credential_type_required', async () => {
@@ -977,11 +900,7 @@ describe_db('connection_closer wiring', (get_db) => {
 			// no misleading 200. Pins that the closer never fires on a credential
 			// the gate rejects (it can't reach the close path at all).
 			const { closer, calls } = create_recording_closer();
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options_with(closer), db: get_db() });
 			const logout_route = find_auth_route(test_app.route_specs, '/logout', 'POST');
 			assert.ok(logout_route, 'logout route registered');
 			const res = await test_app.app.request(logout_route.path, {
@@ -1001,15 +920,13 @@ describe_db('connection_closer wiring', (get_db) => {
 				0,
 				'closer must not fire when the credential gate refuses the caller'
 			);
-			await test_app.cleanup();
 		});
 
 		test('password change does NOT close on wrong-password 401', async () => {
 			const { closer, calls } = create_recording_closer();
 			const audit_events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
+				...test_app_options_with(closer),
 				db: get_db(),
 				audit_factory: (params) =>
 					create_audit_emitter({ ...params, on_audit_event: (e) => audit_events.push(e) })
@@ -1039,7 +956,6 @@ describe_db('connection_closer wiring', (get_db) => {
 			assert.strictEqual(failure_audits.length, 1);
 			const meta = failure_audits[0]!.metadata as { credential_type?: string };
 			assert.strictEqual(meta.credential_type, 'session');
-			await test_app.cleanup();
 		});
 	});
 
@@ -1057,32 +973,25 @@ describe_db('connection_closer wiring', (get_db) => {
 			const { closer, calls } = create_recording_closer();
 			const test_app = await create_test_app({
 				session_cookie_name,
-				create_route_specs: (ctx: AppServerContext): Array<RouteSpec> => {
+				create_route_specs: (ctx) => {
 					ctx.deps.connection_closer.add(closer);
-					return [
-						...prefix_route_specs(
-							'/api/account',
-							create_account_route_specs(ctx.deps, {
-								session_cookie_name,
-								login_ip_rate_limiter: ctx.login_ip_rate_limiter,
-								login_account_rate_limiter: ctx.login_account_rate_limiter,
-								login_success_rate_limiter: ctx.login_success_rate_limiter,
-								login_fail_floor_ms: 0
-							})
-						),
-						...create_rpc_endpoint({
-							record_role_snapshot_refusal: null,
-							notification_sender: ctx.deps.notification_sender,
-							action_ip_rate_limiter: null,
-							action_account_rate_limiter: null,
-							action_mutation_rate_limiter: null,
-							action_method_rate_limiters: new Map(),
-							path: RPC_PATH,
-							actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null }),
-							log: ctx.deps.log
+					return prefix_route_specs(
+						'/api/account',
+						create_account_route_specs(ctx.deps, {
+							session_cookie_name,
+							login_ip_rate_limiter: ctx.login_ip_rate_limiter,
+							login_account_rate_limiter: ctx.login_account_rate_limiter,
+							login_success_rate_limiter: ctx.login_success_rate_limiter,
+							login_fail_floor_ms: 0
 						})
-					];
+					);
 				},
+				rpc_endpoints: (ctx) => [
+					{
+						path: RPC_PATH,
+						actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null })
+					}
+				],
 				db: get_db()
 			});
 
@@ -1138,8 +1047,6 @@ describe_db('connection_closer wiring', (get_db) => {
 				'standard bundle wired closer into account_session_revoke'
 			);
 			assert_close_call(calls[0], { kind: 'session', session_hash: session_id });
-
-			await test_app.cleanup();
 		});
 	});
 
@@ -1212,7 +1119,7 @@ describe_db('connection_closer wiring', (get_db) => {
 			const failing = { emit: false, audit_write: false, close: false };
 			const committed: SiteHarness['committed'] = { read: null };
 			// the app's shutdown is the one legitimate caller of
-			// `close_all_connections`; set ahead of each way the app is closed
+			// `close_all_connections`; set ahead of the app's close
 			let shutting_down = false;
 			const probe: ConnectionCloser = {
 				close_connections: (target) => {
@@ -1230,8 +1137,9 @@ describe_db('connection_closer wiring', (get_db) => {
 				}
 			};
 			const registry = new ConnectionRegistry({ log });
+			const app_options = test_app_options_with(probe, options);
 			const test_app = await create_test_app({
-				session_cookie_name,
+				...app_options,
 				db: gated.db,
 				// `create_app_server` adds the audit stream registry to the
 				// backend's closer; the registry is added by hand below, the way
@@ -1239,7 +1147,7 @@ describe_db('connection_closer wiring', (get_db) => {
 				app_options: { audit_log_sse: true },
 				create_route_specs: (ctx) => {
 					ctx.deps.connection_closer.add(registry);
-					return make_create_route_specs(probe, options)(ctx);
+					return app_options.create_route_specs(ctx);
 				},
 				audit_factory: ({ db: pool, log: audit_log }) =>
 					create_audit_emitter({
@@ -1285,19 +1193,13 @@ describe_db('connection_closer wiring', (get_db) => {
 			});
 			// `create_test_app` closes the app in an `onTestFinished` hook it
 			// registered first, so this one, registered after it, runs ahead of
-			// that close; a test closing it itself goes through `cleanup` below
+			// that close
 			onTestFinished(() => {
 				shutting_down = true;
 			});
 			const sse = require_audit_sse(test_app.server);
 			return {
-				test_app: {
-					...test_app,
-					cleanup: () => {
-						shutting_down = true;
-						return test_app.cleanup();
-					}
-				},
+				test_app,
 				db,
 				gated,
 				closes,
@@ -1815,7 +1717,6 @@ describe_db('connection_closer wiring', (get_db) => {
 							'a pool read made when the close ran saw the revocation'
 						);
 					}
-					await h.test_app.cleanup();
 				});
 
 				test('a handler that throws closes nothing', async () => {
@@ -1831,7 +1732,6 @@ describe_db('connection_closer wiring', (get_db) => {
 					assert_open(connections.victim, 'victim');
 					assert_open(connections.sibling, 'sibling');
 					assert_open(connections.bystander, 'bystander');
-					await h.test_app.cleanup();
 				});
 
 				test('a failed commit still closes', async () => {
@@ -1849,7 +1749,6 @@ describe_db('connection_closer wiring', (get_db) => {
 					// runs anyway, alone — the audit row's announcement, which the
 					// guard repeats it on, is discarded with every other effect
 					assert_site_closed(h, arranged, connections, true);
-					await h.test_app.cleanup();
 				});
 
 				test('a close that throws after the commit still answers and still closes the rest', async () => {
@@ -1865,7 +1764,6 @@ describe_db('connection_closer wiring', (get_db) => {
 
 					assert.strictEqual(await arranged.committed(h.db), true, 'the revocation stands');
 					assert_site_closed(h, arranged, connections, site.no_revocation_row);
-					await h.test_app.cleanup();
 				});
 
 				test('a failed audit write rolls the revocation back and closes nothing', async () => {
@@ -1888,7 +1786,6 @@ describe_db('connection_closer wiring', (get_db) => {
 					assert_open(connections.victim, 'victim');
 					assert_open(connections.sibling, 'sibling');
 					assert_open(connections.bystander, 'bystander');
-					await h.test_app.cleanup();
 				});
 			});
 		}
@@ -1928,7 +1825,6 @@ describe_db('connection_closer wiring', (get_db) => {
 			assert.strictEqual(await grant_revoked(h.db, scoped.id), true, 'the scoped grant is revoked');
 			assert.deepStrictEqual(h.closes, [], 'no close for a scoped grant');
 			assert_open(victim, 'victim');
-			await h.test_app.cleanup();
 		});
 	});
 
@@ -1940,11 +1836,7 @@ describe_db('connection_closer wiring', (get_db) => {
 		// close through themselves.
 		test('a self-service disable closes the role-gated socket', async () => {
 			const { closer, calls } = create_recording_closer();
-			const test_app = await create_test_app({
-				session_cookie_name,
-				db: get_db(),
-				create_route_specs: make_create_route_specs(closer)
-			});
+			const test_app = await create_test_app({ ...test_app_options_with(closer), db: get_db() });
 			const { deps } = test_app.backend;
 			const account_id = test_app.backend.account.id;
 			const call = async (method: string, params?: unknown): Promise<boolean> =>
@@ -2025,7 +1917,6 @@ describe_db('connection_closer wiring', (get_db) => {
 			// the handler's close alone — no guard repeated it
 			assert.strictEqual(calls.length, 1);
 			assert_close_call(calls[0], { kind: 'role', account_id, role: SELF_SERVICE_ROLE });
-			await test_app.cleanup();
 		});
 	});
 
@@ -2055,13 +1946,10 @@ describe_db('connection_closer wiring', (get_db) => {
 				db,
 				create_route_specs: (ctx) => {
 					ctx.deps.connection_closer.add(closer);
-					return create_rpc_endpoint({
-						record_role_snapshot_refusal: null,
-						notification_sender: ctx.deps.notification_sender,
-						action_ip_rate_limiter: null,
-						action_account_rate_limiter: null,
-						action_mutation_rate_limiter: null,
-						action_method_rate_limiters: new Map(),
+					return [];
+				},
+				rpc_endpoints: (ctx) => [
+					{
 						path: RPC_PATH,
 						actions: [
 							rpc_action(revoke_unserializable_spec, async (_input, action_ctx) => {
@@ -2073,10 +1961,9 @@ describe_db('connection_closer wiring', (get_db) => {
 								});
 								return { n: 1n };
 							})
-						],
-						log: ctx.deps.log
-					});
-				}
+						]
+					}
+				]
 			});
 			const account_id = test_app.backend.account.id;
 
@@ -2104,18 +1991,13 @@ describe_db('connection_closer wiring', (get_db) => {
 			assert.strictEqual(body.jsonrpc, '2.0');
 			assert.strictEqual(body.id, 'unserializable');
 			assert.strictEqual(body.error.code, JSONRPC_ERROR_CODES.internal_error);
-			await test_app.cleanup();
 		});
 	});
 
 	describe('the caps close nothing when they evict nothing', () => {
 		test('a login under the session cap queues no close', async () => {
 			const { closer, calls } = create_recording_closer();
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: make_create_route_specs(closer),
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...test_app_options_with(closer), db: get_db() });
 			const res = await test_app.app.request('/api/account/login', {
 				method: 'POST',
 				headers: create_test_request_headers({
@@ -2125,7 +2007,6 @@ describe_db('connection_closer wiring', (get_db) => {
 			});
 			assert.strictEqual(res.status, 200);
 			assert.deepStrictEqual(calls, []);
-			await test_app.cleanup();
 		});
 	});
 });

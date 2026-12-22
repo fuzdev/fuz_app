@@ -363,7 +363,7 @@ import { DB_INVARIANTS_EXCLUDE_ALL, type DbInvariantExclusions } from '../db_inv
  * Every shipped suite `describe_spine_cross_suites` runs, each named by its
  * module under `testing/cross_backend/` (`ws_round_trip` is
  * `describe_cross_process_ws_tests`; `standard_auth` and `standard` the two
- * halves of the standard bundle, its auth suites and the rest). Closed: a
+ * halves of the standard suites, the auth ones and the rest). Closed: a
  * guard test holds it, with `STANDALONE_CROSS_SUITES`, to every module that
  * exports a `describe_*` suite, so a new suite fails until it is registered.
  */
@@ -434,7 +434,6 @@ export type StandaloneSuiteName =
 	| 'conformance_table'
 	| 'differential'
 	| 'login_security'
-	| 'standard_bundle'
 	| 'ws_action_rate_limit';
 
 /**
@@ -453,9 +452,7 @@ export const STANDALONE_CROSS_SUITES: Readonly<Record<StandaloneSuiteName, strin
 	backend_both_live:
 		'spawns two backends of its own over one database and runs them at once, rather than running against one',
 	backend_swap:
-		'spawns and stops two backends of its own, one at a time over one database, rather than running against one',
-	standard_bundle:
-		'runs `standard_auth` and `standard` in one call, which the registry runs as two suites'
+		'spawns and stops two backends of its own, one at a time over one database, rather than running against one'
 };
 
 /**

@@ -29,7 +29,7 @@
  * @module
  */
 
-import { assert, beforeEach, afterEach, test } from 'vitest';
+import { assert, beforeEach, test } from 'vitest';
 
 import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
 import { TEST_ORIGIN } from '#lib/testing/test_origin.ts';
@@ -153,8 +153,6 @@ describe_pg('password change concurrent race', (get_db) => {
 		assert.strictEqual(login_b.status, 200);
 		cookie_b = login_b.headers.get('set-cookie')!.split(';')[0]!;
 	});
-
-	afterEach(() => test_app.cleanup());
 
 	test('exactly one of two concurrent password changes lands; loser must observe 401', async () => {
 		const { winner, loser } = await race(

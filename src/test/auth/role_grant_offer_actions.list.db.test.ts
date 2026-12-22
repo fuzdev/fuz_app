@@ -24,20 +24,12 @@ import { query_role_grant_offer_create } from '#lib/auth/role_grant_offer_querie
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_route_specs,
-	session_cookie_name
-} from './role_grant_offer_test_helpers.ts';
+import { RPC_PATH, offer_test_app_options } from './role_grant_offer_test_helpers.ts';
 
 describe_db('role_grant_offer_actions.list', (get_db) => {
 	describe('role_grant_offer_list', () => {
 		test('caller lists own inbox', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'list_recipient' });
 			await rpc_call_for_spec({
 				app: test_app.app,
@@ -61,11 +53,7 @@ describe_db('role_grant_offer_actions.list', (get_db) => {
 		});
 
 		test('non-admin cross-account list is forbidden', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const other = await test_app.create_account({ username: 'list_other_recipient' });
 			const caller = await test_app.create_account({ username: 'list_other_caller' });
 
@@ -82,11 +70,7 @@ describe_db('role_grant_offer_actions.list', (get_db) => {
 		});
 
 		test('admin can list another account with account_id param', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const target = await test_app.create_account({ username: 'admin_list_target' });
 			await rpc_call_for_spec({
 				app: test_app.app,
@@ -109,11 +93,7 @@ describe_db('role_grant_offer_actions.list', (get_db) => {
 		});
 
 		test('a non-admin listing their own inbox and history by uppercased id is self', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'list_upper_recipient' });
 			await rpc_call_for_spec({
 				app: test_app.app,
@@ -147,11 +127,7 @@ describe_db('role_grant_offer_actions.list', (get_db) => {
 
 	describe('list edge cases', () => {
 		test('empty inbox returns {offers: []}', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'list_empty_recipient' });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -166,11 +142,7 @@ describe_db('role_grant_offer_actions.list', (get_db) => {
 		});
 
 		test('list orders by expires_at asc', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const grantor_b = await test_app.create_account({
 				username: 'list_order_grantor_b',
 				roles: [ROLE_ADMIN]

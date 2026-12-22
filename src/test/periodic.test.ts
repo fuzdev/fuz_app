@@ -26,6 +26,7 @@
  */
 
 import { afterEach, assert, beforeEach, describe, test, vi } from 'vitest';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 import { Logger, type LogConsole } from '@fuzdev/fuz_util/log.ts';
 
 import { PERIODIC_INTERVAL_MS_MAX, start_periodic, type PeriodicTask } from '#lib/periodic.ts';
@@ -88,9 +89,6 @@ const create_harness = (log_overrides?: Partial<LogConsole>): Harness => {
 	};
 };
 
-/** A promise that resolves after `ms` on the fake clock. */
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
 describe('start_periodic', () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
@@ -121,7 +119,7 @@ describe('start_periodic', () => {
 		const h = create_harness();
 		// only the startup pass overruns: two and a half intervals
 		h.on_pass(async (index) => {
-			if (index === 0) await sleep((INTERVAL_MS * 5) / 2);
+			if (index === 0) await wait((INTERVAL_MS * 5) / 2);
 		});
 		const task = h.start();
 
@@ -142,7 +140,7 @@ describe('start_periodic', () => {
 
 	test('a pass shorter than the interval does not shift the schedule', async () => {
 		const h = create_harness();
-		h.on_pass(() => sleep(INTERVAL_MS / 4));
+		h.on_pass(() => wait(INTERVAL_MS / 4));
 		const task = h.start();
 		await vi.advanceTimersByTimeAsync(INTERVAL_MS * 2);
 		// start to start, not end to start

@@ -34,11 +34,7 @@ import type { Uuid } from '#lib/primitive_schemas.ts';
 import { describe_db, describe_pg } from '../db_fixture.ts';
 import { create_gated_db } from '../gated_db.ts';
 import { backend_pid, until_blocked_by } from '../lock_race.ts';
-import {
-	RPC_PATH,
-	create_route_specs,
-	session_cookie_name
-} from './role_grant_offer_test_helpers.ts';
+import { RPC_PATH, offer_test_app_options } from './role_grant_offer_test_helpers.ts';
 
 /** The id of `actor_id`'s active global `admin` grant. */
 const admin_grant_of = async (db: Db, actor_id: Uuid): Promise<Uuid> => {
@@ -54,7 +50,7 @@ const admin_grant_of = async (db: Db, actor_id: Uuid): Promise<Uuid> => {
 describe_db('the role snapshot reconfirm', (get_db) => {
 	test('stands an active grant and the acting actor’s own revoke in this transaction, nothing else', async () => {
 		const db = get_db();
-		const test_app = await create_test_app({ session_cookie_name, create_route_specs, db });
+		const test_app = await create_test_app({ ...offer_test_app_options, db });
 		const self = await test_app.create_account({ username: 'snapshot_self', roles: [ROLE_ADMIN] });
 		const other = test_app.backend.actor.id;
 		const grant = async (role: string): Promise<Uuid> => {
@@ -94,7 +90,7 @@ describe_db('the role snapshot reconfirm', (get_db) => {
 
 	test('a self-revoke through the dispatcher commits', async () => {
 		const db = get_db();
-		const test_app = await create_test_app({ session_cookie_name, create_route_specs, db });
+		const test_app = await create_test_app({ ...offer_test_app_options, db });
 		const admin = await test_app.create_account({ username: 'self_revoker', roles: [ROLE_ADMIN] });
 		const grant = await admin_grant_of(db, admin.actor.id);
 		const res = await rpc_call({
@@ -117,7 +113,7 @@ describe_pg('the role snapshot reconfirm across a real revoke', (get_db) => {
 	test('an assign across a role_grant_revoke held at its commit is refused 403 role_revoked', async () => {
 		const gated = create_gated_db(get_db());
 		const db = gated.db;
-		const test_app = await create_test_app({ session_cookie_name, create_route_specs, db });
+		const test_app = await create_test_app({ ...offer_test_app_options, db });
 		const admin = await test_app.create_account({ username: 'held_admin', roles: [ROLE_ADMIN] });
 		const recipient = await test_app.create_account({ username: 'held_recipient' });
 		const grant = await admin_grant_of(db, admin.actor.id);

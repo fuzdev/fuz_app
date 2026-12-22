@@ -20,16 +20,12 @@ import {
 } from '#lib/auth/role_grant_queries.ts';
 
 import { describe_db } from '../auth_db_default.ts';
-import { create_route_specs, session_cookie_name } from './role_grant_offer_test_helpers.ts';
+import { offer_test_app_options } from './role_grant_offer_test_helpers.ts';
 
 describe_db('role_grant_offer.multi_actor — scope_revoke', (get_db) => {
 	describe('query_role_grant_revoke_for_scope returns actor + account per revoked role_grant', () => {
 		test('cascade returns one entry per revoked role_grant with correct actor + account', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const a = await test_app.create_account({ username: 'scope_revoke_a' });
 			const b = await test_app.create_account({ username: 'scope_revoke_b' });
 

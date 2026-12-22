@@ -42,8 +42,8 @@ import {
 	TEST_LIMITER_MAX_ATTEMPTS,
 	TEST_LIMITER_WINDOW_MS,
 	test_proxy_middleware
-} from './rate_limiter_test_helpers.ts';
-import { create_test_keyring } from './auth/session_test_helpers.ts';
+} from '../rate_limiter_test_helpers.ts';
+import { create_test_keyring } from './session_test_helpers.ts';
 import { create_request_tracker } from '#lib/http/pending_effects.ts';
 import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';

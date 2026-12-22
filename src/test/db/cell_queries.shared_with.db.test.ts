@@ -10,21 +10,16 @@
 
 import { assert, test } from 'vitest';
 
-import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import { cell_caller_from_auth } from '#lib/db/cell_access_sql.ts';
 import type { RequestContext } from '#lib/auth/request_context.ts';
 import { query_cell_create, query_cell_list } from '#lib/db/cell_queries.ts';
 import { query_cell_grant_create } from '#lib/db/cell_grant_queries.ts';
-import type { QueryDeps } from '#lib/db/query_deps.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
 
-import { describe_db } from '../cell_db_fixture.ts';
+import { describe_db, seed_actor } from '../cell_db_fixture.ts';
 
 const ROLE = 'member';
-
-const seed_actor = async (deps: QueryDeps, username: string): Promise<Uuid> =>
-	(await query_create_account_with_actor(deps, { username, password_hash: 'x' })).actor.id;
 
 describe_db('shared_with: me', (get_db) => {
 	test('never lists a cell the caller owns, even under a grant naming the caller', async () => {

@@ -36,6 +36,7 @@ import {
 import { create_rpc_post_init } from '#lib/testing/rpc_helpers.ts';
 import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
 import { create_role_grant_offer_actions } from '#lib/auth/role_grant_offer_actions.ts';
+import { create_role_snapshot_refusal_recorder } from '#lib/auth/role_snapshot_refused.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { RouteSpec } from '#lib/http/route_spec.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
@@ -163,7 +164,7 @@ describe_db('role_grant_revoke notifications', (get_db) => {
 		// that wraps the sender for the DEV check, whatever factory sends
 		const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
 			create_rpc_endpoint({
-				record_role_snapshot_refusal: null,
+				record_role_snapshot_refusal: create_role_snapshot_refusal_recorder(ctx.deps.audit),
 				action_ip_rate_limiter: null,
 				action_account_rate_limiter: null,
 				action_mutation_rate_limiter: null,

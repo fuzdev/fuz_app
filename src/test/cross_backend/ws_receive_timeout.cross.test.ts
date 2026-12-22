@@ -22,6 +22,7 @@
  */
 
 import { assert, describe, inject, test } from 'vitest';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 
 import { heartbeat_action_spec } from '#lib/actions/heartbeat.ts';
 import {
@@ -51,8 +52,6 @@ const HEARTBEAT_EVERY_MS = 300;
 
 /** How long the chatty socket must stay open — past twice the receive timeout. */
 const CHATTY_OPEN_MS = 2 * receive_timeout_ms + 500;
-
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 const describe_ws_receive_timeout_tests = (
 	handle: ReconstructedBootstrappedBackendHandle
@@ -100,14 +99,14 @@ const describe_ws_receive_timeout_tests = (
 			// round trip never stretches the gap between frames
 			const responses: Array<Promise<unknown>> = [];
 			for (let id = 1; HEARTBEAT_EVERY_MS * id < CHATTY_OPEN_MS; id++) {
-				await sleep(started + HEARTBEAT_EVERY_MS * id - performance.now());
+				await wait(started + HEARTBEAT_EVERY_MS * id - performance.now());
 				assert.strictEqual(ws.close_code, null, `closed before heartbeat ${id}`);
 				const response = ws.request(heartbeat_action_spec.method, {}, { id: `heartbeat_${id}` });
 				// awaited below; handled now so an early failure is no unhandled rejection
 				response.catch(() => {});
 				responses.push(response);
 			}
-			await sleep(started + CHATTY_OPEN_MS - performance.now());
+			await wait(started + CHATTY_OPEN_MS - performance.now());
 			assert.strictEqual(ws.close_code, null, 'the chatty socket stays open');
 			await Promise.all(responses);
 		} finally {

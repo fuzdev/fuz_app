@@ -46,12 +46,9 @@
 import { assert, test } from 'vitest';
 import { wait } from '@fuzdev/fuz_util/async.ts';
 
-import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
+import { create_test_app, type TestApp, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { create_standard_rpc_actions } from '#lib/auth/standard_rpc_actions.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 import { rpc_call } from '#lib/testing/rpc_helpers.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { query_count_active_accounts_with_global_role_locked } from '#lib/auth/role_grant_queries.ts';
@@ -62,7 +59,6 @@ import {
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { InviteIssuerNotActiveError, query_create_invite } from '#lib/auth/invite_queries.ts';
 import { ERROR_CANNOT_DELETE_LAST_ADMIN } from '#lib/auth/admin_action_specs.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
 
 import { describe_db, describe_pg } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
@@ -86,22 +82,20 @@ const RPC_PATH = '/api/rpc';
  */
 const OFFERED_ROLE = 'race_role';
 
-const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
-	create_rpc_endpoint({
-		record_role_snapshot_refusal: null,
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: create_standard_rpc_actions(ctx.deps, {
-			login_account_rate_limiter: null,
-			roles: create_role_registry([{ name: OFFERED_ROLE, grant_paths: ['admin'] }]),
-			authorize: () => true
-		}),
-		log: ctx.deps.log
-	});
+const test_app_options: CreateTestAppOptions = {
+	session_cookie_name: '__Host-test_session',
+	create_route_specs: () => [],
+	rpc_endpoints: (ctx) => [
+		{
+			path: RPC_PATH,
+			actions: create_standard_rpc_actions(ctx.deps, {
+				login_account_rate_limiter: null,
+				roles: create_role_registry([{ name: OFFERED_ROLE, grant_paths: ['admin'] }]),
+				authorize: () => true
+			})
+		}
+	]
+};
 
 /**
  * The fixture: a grantor whose authority is the `authorize` above, an issuer
@@ -109,11 +103,7 @@ const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
  * keeper deletes.
  */
 const setup = async (gated: GatedDb) => {
-	const test_app: TestApp = await create_test_app({
-		session_cookie_name: '__Host-test_session',
-		db: gated.db,
-		create_route_specs
-	});
+	const test_app: TestApp = await create_test_app({ ...test_app_options, db: gated.db });
 	const grantor = await test_app.create_account({ username: 'race_grantor' });
 	const recipient = await test_app.create_account({ username: 'race_recipient' });
 	const issuer = await test_app.create_account({ username: 'race_issuer', roles: [ROLE_ADMIN] });
@@ -199,87 +189,63 @@ const assert_recipient_not_found = (answer: RpcAnswer, label: string): void => {
 };
 
 describe_db('a create in flight across a delete', (get_db) => {
-	install_audit_drift_guard();
-
 	test('an offer-create authorized before its recipient is deleted is refused, writing nothing', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const held = gated.hold_begin();
-			const created = s.offer();
-			await held.reached;
-			assert_ok(await s.del(s.recipient.account.id), 'the delete');
-			held.release();
-			assert_recipient_not_found(await created, 'the offer to the deleted recipient');
-			assert.strictEqual(await s.pending_offers(), 0, 'no pending offer');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const held = gated.hold_begin();
+		const created = s.offer();
+		await held.reached;
+		assert_ok(await s.del(s.recipient.account.id), 'the delete');
+		held.release();
+		assert_recipient_not_found(await created, 'the offer to the deleted recipient');
+		assert.strictEqual(await s.pending_offers(), 0, 'no pending offer');
 	});
 
 	test('an offer-create authorized before its grantor is deleted is refused, writing nothing', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const held = gated.hold_begin();
-			const created = s.offer();
-			await held.reached;
-			assert_ok(await s.del(s.grantor.account.id), 'the delete');
-			held.release();
-			assert_unauthenticated(await created, 'the offer from the deleted grantor');
-			assert.strictEqual(await s.pending_offers(), 0, 'no pending offer');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const held = gated.hold_begin();
+		const created = s.offer();
+		await held.reached;
+		assert_ok(await s.del(s.grantor.account.id), 'the delete');
+		held.release();
+		assert_unauthenticated(await created, 'the offer from the deleted grantor');
+		assert.strictEqual(await s.pending_offers(), 0, 'no pending offer');
 	});
 
 	test('an invite-create authorized before its issuer is deleted is refused, writing nothing', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const held = gated.hold_begin();
-			const created = s.invite();
-			await held.reached;
-			assert_ok(await s.del(s.issuer.account.id), 'the delete');
-			held.release();
-			assert_unauthenticated(await created, 'the invite from the deleted issuer');
-			assert.strictEqual(await s.invites(), 0, 'no invite row');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const held = gated.hold_begin();
+		const created = s.invite();
+		await held.reached;
+		assert_ok(await s.del(s.issuer.account.id), 'the delete');
+		held.release();
+		assert_unauthenticated(await created, 'the invite from the deleted issuer');
+		assert.strictEqual(await s.invites(), 0, 'no invite row');
 	});
 
 	test('query_create_invite refuses an issuer deleted before it, writing nothing', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			assert_ok(await s.del(s.issuer.account.id), 'the delete');
-			const outcome = await s.invite_direct();
-			assert.ok(!outcome.ok, `the query refuses a deleted issuer: ${JSON.stringify(outcome)}`);
-			assert.instanceOf(outcome.error, InviteIssuerNotActiveError);
-			assert.strictEqual(await s.invites(), 0, 'no invite row');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		assert_ok(await s.del(s.issuer.account.id), 'the delete');
+		const outcome = await s.invite_direct();
+		assert.ok(!outcome.ok, `the query refuses a deleted issuer: ${JSON.stringify(outcome)}`);
+		assert.instanceOf(outcome.error, InviteIssuerNotActiveError);
+		assert.strictEqual(await s.invites(), 0, 'no invite row');
 	});
 
 	test('an invite committed before its issuer is deleted is deleted by it', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			assert_ok(await s.invite(), 'the invite');
-			assert.strictEqual(await s.invites(), 1);
-			assert_ok(await s.del(s.issuer.account.id), 'the delete');
-			assert.strictEqual(await s.invites(), 0, 'the delete deleted it');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		assert_ok(await s.invite(), 'the invite');
+		assert.strictEqual(await s.invites(), 1);
+		assert_ok(await s.del(s.issuer.account.id), 'the delete');
+		assert.strictEqual(await s.invites(), 0, 'the delete deleted it');
 	});
 });
 
 describe_pg('a create in flight across a delete: the locks serialize', (get_db) => {
-	install_audit_drift_guard();
-
 	/** Hold `first` at its commit, start `second`, show it waits, then release. */
 	const race = async <A, B>(
 		gated: GatedDb,
@@ -299,122 +265,86 @@ describe_pg('a create in flight across a delete: the locks serialize', (get_db) 
 	test('a delete waits on an uncommitted offer to the account, then supersedes it', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const [created, deleted] = await race(gated, s.offer, () => s.del(s.recipient.account.id));
-			assert_ok(created, 'the offer committed first');
-			assert_ok(deleted, 'the delete');
-			assert.strictEqual(await s.pending_offers(), 0, 'the delete superseded the offer');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const [created, deleted] = await race(gated, s.offer, () => s.del(s.recipient.account.id));
+		assert_ok(created, 'the offer committed first');
+		assert_ok(deleted, 'the delete');
+		assert.strictEqual(await s.pending_offers(), 0, 'the delete superseded the offer');
 	});
 
 	test('an offer-create waits on an uncommitted delete of its recipient, then is refused', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const [deleted, created] = await race(gated, () => s.del(s.recipient.account.id), s.offer);
-			assert_ok(deleted, 'the delete');
-			assert_recipient_not_found(created, 'the offer that waited');
-			assert.strictEqual(await s.pending_offers(), 0, 'nothing pending');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const [deleted, created] = await race(gated, () => s.del(s.recipient.account.id), s.offer);
+		assert_ok(deleted, 'the delete');
+		assert_recipient_not_found(created, 'the offer that waited');
+		assert.strictEqual(await s.pending_offers(), 0, 'nothing pending');
 	});
 
 	test('a delete waits on an uncommitted offer from the account, then supersedes it', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const [created, deleted] = await race(gated, s.offer, () => s.del(s.grantor.account.id));
-			assert_ok(created, 'the offer committed first');
-			assert_ok(deleted, 'the delete');
-			assert.strictEqual(await s.pending_offers(), 0, 'the delete superseded the offer');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const [created, deleted] = await race(gated, s.offer, () => s.del(s.grantor.account.id));
+		assert_ok(created, 'the offer committed first');
+		assert_ok(deleted, 'the delete');
+		assert.strictEqual(await s.pending_offers(), 0, 'the delete superseded the offer');
 	});
 
 	test('an offer-create waits on an uncommitted delete of its grantor, then is refused', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const [deleted, created] = await race(gated, () => s.del(s.grantor.account.id), s.offer);
-			assert_ok(deleted, 'the delete');
-			assert_unauthenticated(created, 'the offer that waited');
-			assert.strictEqual(await s.pending_offers(), 0, 'nothing pending');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const [deleted, created] = await race(gated, () => s.del(s.grantor.account.id), s.offer);
+		assert_ok(deleted, 'the delete');
+		assert_unauthenticated(created, 'the offer that waited');
+		assert.strictEqual(await s.pending_offers(), 0, 'nothing pending');
 	});
 
 	test('a delete waits on an uncommitted query_create_invite from the account, then deletes it', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			// the query called directly holds no role snapshot, so the issuer's
-			// admin grant can go while it is held: the delete then runs no
-			// last-admin guard, and the issuer's account lock alone orders the two
-			const [created, deleted] = await race(
-				gated,
-				s.invite_direct,
-				() => s.del(s.issuer.account.id),
-				s.revoke_issuer_admin
-			);
-			assert.ok(created.ok, `the invite committed first: ${JSON.stringify(created)}`);
-			assert_ok(deleted, 'the delete');
-			assert.strictEqual(await s.invites(), 0, 'the delete deleted the invite');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		// the query called directly holds no role snapshot, so the issuer's
+		// admin grant can go while it is held: the delete then runs no
+		// last-admin guard, and the issuer's account lock alone orders the two
+		const [created, deleted] = await race(
+			gated,
+			s.invite_direct,
+			() => s.del(s.issuer.account.id),
+			s.revoke_issuer_admin
+		);
+		assert.ok(created.ok, `the invite committed first: ${JSON.stringify(created)}`);
+		assert_ok(deleted, 'the delete');
+		assert.strictEqual(await s.invites(), 0, 'the delete deleted the invite');
 	});
 
 	test('a guarded delete waits on an uncommitted invite_create from the account, then deletes it', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			// through the dispatcher the issuer stays an admin: the held invite
-			// holds its grant `FOR SHARE` from the pre-commit reconfirm, so no
-			// revoke can land under it, and the delete's last-admin guard waits on
-			// the invite as its account lock does
-			const [created, deleted] = await race(gated, s.invite, () => s.del(s.issuer.account.id));
-			assert_ok(created, 'the invite committed first');
-			assert_ok(deleted, 'the delete');
-			assert.strictEqual(await s.invites(), 0, 'the delete deleted the invite');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		// through the dispatcher the issuer stays an admin: the held invite
+		// holds its grant `FOR SHARE` from the pre-commit reconfirm, so no
+		// revoke can land under it, and the delete's last-admin guard waits on
+		// the invite as its account lock does
+		const [created, deleted] = await race(gated, s.invite, () => s.del(s.issuer.account.id));
+		assert_ok(created, 'the invite committed first');
+		assert_ok(deleted, 'the delete');
+		assert.strictEqual(await s.invites(), 0, 'the delete deleted the invite');
 	});
 
 	test('an invite-create waits on an uncommitted delete of its issuer, then is refused', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const [deleted, created] = await race(gated, () => s.del(s.issuer.account.id), s.invite);
-			assert_ok(deleted, 'the delete');
-			assert_unauthenticated(created, 'the invite that waited');
-			assert.strictEqual(await s.invites(), 0, 'no invite row');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const [deleted, created] = await race(gated, () => s.del(s.issuer.account.id), s.invite);
+		assert_ok(deleted, 'the delete');
+		assert_unauthenticated(created, 'the invite that waited');
+		assert.strictEqual(await s.invites(), 0, 'no invite row');
 	});
 
 	test('query_create_invite waits on an uncommitted delete of its issuer, then is refused', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const [deleted, created] = await race(
-				gated,
-				() => s.del(s.issuer.account.id),
-				s.invite_direct
-			);
-			assert_ok(deleted, 'the delete');
-			assert.ok(!created.ok, `the query that waited is refused: ${JSON.stringify(created)}`);
-			assert.instanceOf(created.error, InviteIssuerNotActiveError);
-			assert.strictEqual(await s.invites(), 0, 'no invite row');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const [deleted, created] = await race(gated, () => s.del(s.issuer.account.id), s.invite_direct);
+		assert_ok(deleted, 'the delete');
+		assert.ok(!created.ok, `the query that waited is refused: ${JSON.stringify(created)}`);
+		assert.instanceOf(created.error, InviteIssuerNotActiveError);
+		assert.strictEqual(await s.invites(), 0, 'no invite row');
 	});
 
 	test("an offer between two admins and a third admin's delete never deadlock", async () => {
@@ -486,7 +416,6 @@ describe_pg('a create in flight across a delete: the locks serialize', (get_db) 
 			}
 		} finally {
 			release.resolve();
-			await s.test_app.cleanup();
 		}
 		// two holds past `deadlock_timeout` alone take three seconds
 	}, 30_000);
@@ -598,7 +527,6 @@ describe_pg('a create in flight across a delete: the locks serialize', (get_db) 
 				}
 			} finally {
 				release.resolve();
-				await s.test_app.cleanup();
 			}
 		}, 30_000);
 	}
@@ -692,15 +620,12 @@ describe_pg('a create in flight across a delete: the locks serialize', (get_db) 
 				assert.strictEqual(conferred.length, 0, 'no admin grant conferred');
 			} finally {
 				release.resolve();
-				await s.test_app.cleanup();
 			}
 		}, 30_000);
 	}
 });
 
 describe_pg('a purge against the rows its cascade reaches', (get_db) => {
-	install_audit_drift_guard();
-
 	/**
 	 * Hold `pin` (one row the cascade reaches) in a transaction of its own, start
 	 * `first`, and once it waits on the pin, `second`; once `second` waits too or
@@ -743,59 +668,55 @@ describe_pg('a purge against the rows its cascade reaches', (get_db) => {
 	// never writes the grant, and the stamps keep the purged actor's id.
 	test("an admin's revoke of a grant they granted, across their purge: both commit", async () => {
 		const s = await setup(create_gated_db(get_db()));
-		try {
-			const db = s.test_app.backend.deps.db;
-			const admin = await s.test_app.create_account({
-				username: 'purged_admin',
-				roles: [ROLE_ADMIN]
-			});
-			const grantee = await s.test_app.create_account({ username: 'purged_admins_grantee' });
-			const insert_grant = async (actor_id: string, granted_by: string | null) =>
-				(
-					await db.query<{ id: Uuid }>(
-						`INSERT INTO role_grant (actor_id, role, granted_by) VALUES ($1, $2, $3) RETURNING id`,
-						[actor_id, OFFERED_ROLE, granted_by]
-					)
-				)[0]!.id;
-			const own = await insert_grant(admin.actor.id, null);
-			const granted = await insert_grant(grantee.actor.id, admin.actor.id);
+		const db = s.test_app.backend.deps.db;
+		const admin = await s.test_app.create_account({
+			username: 'purged_admin',
+			roles: [ROLE_ADMIN]
+		});
+		const grantee = await s.test_app.create_account({ username: 'purged_admins_grantee' });
+		const insert_grant = async (actor_id: string, granted_by: string | null) =>
+			(
+				await db.query<{ id: Uuid }>(
+					`INSERT INTO role_grant (actor_id, role, granted_by) VALUES ($1, $2, $3) RETURNING id`,
+					[actor_id, OFFERED_ROLE, granted_by]
+				)
+			)[0]!.id;
+		const own = await insert_grant(admin.actor.id, null);
+		const granted = await insert_grant(grantee.actor.id, admin.actor.id);
 
-			const [purged, revoked] = await pinned(
-				db,
-				{ sql: `SELECT id FROM role_grant WHERE id = $1 FOR UPDATE`, params: [own] },
-				() => purge(s, admin.account.id),
-				() =>
-					db
-						.transaction((tx) =>
-							query_revoke_role_grant(
-								{ db: tx },
-								offer_grantor_check_refuse_all,
-								granted,
-								grantee.actor.id,
-								admin.actor.id
-							)
+		const [purged, revoked] = await pinned(
+			db,
+			{ sql: `SELECT id FROM role_grant WHERE id = $1 FOR UPDATE`, params: [own] },
+			() => purge(s, admin.account.id),
+			() =>
+				db
+					.transaction((tx) =>
+						query_revoke_role_grant(
+							{ db: tx },
+							offer_grantor_check_refuse_all,
+							granted,
+							grantee.actor.id,
+							admin.actor.id
 						)
-						.then(
-							(value) => ({ ok: true as const, value }),
-							(error: unknown) => ({ ok: false as const, error })
-						)
-			);
-			assert_ok(purged, 'the purge');
-			assert.ok(revoked.ok, `the revoke: ${String(revoked.ok || revoked.error)}`);
-			assert.ok(revoked.value, 'the revoke found the grant');
-			const rows = await db.query<{ granted_by: string; revoked_by: string; revoked: boolean }>(
-				`SELECT granted_by, revoked_by, revoked_at IS NOT NULL AS revoked
+					)
+					.then(
+						(value) => ({ ok: true as const, value }),
+						(error: unknown) => ({ ok: false as const, error })
+					)
+		);
+		assert_ok(purged, 'the purge');
+		assert.ok(revoked.ok, `the revoke: ${String(revoked.ok || revoked.error)}`);
+		assert.ok(revoked.value, 'the revoke found the grant');
+		const rows = await db.query<{ granted_by: string; revoked_by: string; revoked: boolean }>(
+			`SELECT granted_by, revoked_by, revoked_at IS NOT NULL AS revoked
 				 FROM role_grant WHERE id = $1`,
-				[granted]
-			);
-			assert.deepStrictEqual(rows, [
-				{ granted_by: admin.actor.id, revoked_by: admin.actor.id, revoked: true }
-			]);
-			const left = await db.query(`SELECT id FROM account WHERE id = $1`, [admin.account.id]);
-			assert.strictEqual(left.length, 0, 'the admin is purged');
-		} finally {
-			await s.test_app.cleanup();
-		}
+			[granted]
+		);
+		assert.deepStrictEqual(rows, [
+			{ granted_by: admin.actor.id, revoked_by: admin.actor.id, revoked: true }
+		]);
+		const left = await db.query(`SELECT id FROM account WHERE id = $1`, [admin.account.id]);
+		assert.strictEqual(left.length, 0, 'the admin is purged');
 	}, 30_000);
 
 	// A third transaction pins the offer or invite of the account purged second,
@@ -807,67 +728,63 @@ describe_pg('a purge against the rows its cascade reaches', (get_db) => {
 	for (const shape of ['accepted', 'declined', 'invites'] as const) {
 		test(`two purges whose accounts' rows cross (${shape}): both commit`, async () => {
 			const s = await setup(create_gated_db(get_db()));
-			try {
-				const db = s.test_app.backend.deps.db;
-				const x = await s.test_app.create_account({ username: `crossed_x_${shape}` });
-				const z = await s.test_app.create_account({ username: `crossed_z_${shape}` });
-				const [from_x, from_z] = Array.from({ length: 2 }, () => crypto.randomUUID()).sort() as [
-					string,
-					string
-				];
-				if (shape === 'invites') {
-					for (const [id, issuer, claimer, name] of [
-						[from_x, x.actor.id, z.account.id, `crossed_iz_${shape}`],
-						[from_z, z.actor.id, x.account.id, `crossed_ix_${shape}`]
-					] as const) {
-						await db.query(
-							`INSERT INTO invite (id, username, created_by, claimed_by, claimed_at)
+			const db = s.test_app.backend.deps.db;
+			const x = await s.test_app.create_account({ username: `crossed_x_${shape}` });
+			const z = await s.test_app.create_account({ username: `crossed_z_${shape}` });
+			const [from_x, from_z] = Array.from({ length: 2 }, () => crypto.randomUUID()).sort() as [
+				string,
+				string
+			];
+			if (shape === 'invites') {
+				for (const [id, issuer, claimer, name] of [
+					[from_x, x.actor.id, z.account.id, `crossed_iz_${shape}`],
+					[from_z, z.actor.id, x.account.id, `crossed_ix_${shape}`]
+				] as const) {
+					await db.query(
+						`INSERT INTO invite (id, username, created_by, claimed_by, claimed_at)
 							 VALUES ($1, $2, $3, $4, NOW())`,
-							[id, name, issuer, claimer]
-						);
-					}
-				} else {
-					for (const [id, from, to] of [
-						[from_x, x, z],
-						[from_z, z, x]
-					] as const) {
-						await db.query(
-							`INSERT INTO role_grant_offer (id, from_actor_id, to_account_id, role, expires_at)
+						[id, name, issuer, claimer]
+					);
+				}
+			} else {
+				for (const [id, from, to] of [
+					[from_x, x, z],
+					[from_z, z, x]
+				] as const) {
+					await db.query(
+						`INSERT INTO role_grant_offer (id, from_actor_id, to_account_id, role, expires_at)
 							 VALUES ($1, $2, $3, $4, NOW() + INTERVAL '1 day')`,
-							[id, from.actor.id, to.account.id, OFFERED_ROLE]
-						);
-						if (shape === 'accepted') {
-							await db.query(
-								`INSERT INTO role_grant (id, actor_id, role, granted_by, source_offer_id)
+						[id, from.actor.id, to.account.id, OFFERED_ROLE]
+					);
+					if (shape === 'accepted') {
+						await db.query(
+							`INSERT INTO role_grant (id, actor_id, role, granted_by, source_offer_id)
 								 VALUES ($1, $2, $3, $4, $1)`,
-								[id, to.actor.id, OFFERED_ROLE, from.actor.id]
-							);
-							await db.query(
-								`UPDATE role_grant_offer SET accepted_at = NOW(), resulting_role_grant_id = $1
+							[id, to.actor.id, OFFERED_ROLE, from.actor.id]
+						);
+						await db.query(
+							`UPDATE role_grant_offer SET accepted_at = NOW(), resulting_role_grant_id = $1
 								 WHERE id = $1`,
-								[id]
-							);
-						} else {
-							await db.query(`UPDATE role_grant_offer SET declined_at = NOW() WHERE id = $1`, [id]);
-						}
+							[id]
+						);
+					} else {
+						await db.query(`UPDATE role_grant_offer SET declined_at = NOW() WHERE id = $1`, [id]);
 					}
 				}
-				const table = shape === 'invites' ? 'invite' : 'role_grant_offer';
-				const [first, second] = await pinned(
-					db,
-					{ sql: `SELECT id FROM ${table} WHERE id = $1 FOR UPDATE`, params: [from_x] },
-					() => purge(s, z.account.id),
-					() => purge(s, x.account.id)
-				);
-				assert_ok(first, `the first purge (${shape})`);
-				assert_ok(second, `the second purge (${shape})`);
-				const left = await db.query(`SELECT id FROM account WHERE id = ANY($1::uuid[])`, [
-					[x.account.id, z.account.id]
-				]);
-				assert.strictEqual(left.length, 0, `both purged (${shape})`);
-			} finally {
-				await s.test_app.cleanup();
 			}
+			const table = shape === 'invites' ? 'invite' : 'role_grant_offer';
+			const [first, second] = await pinned(
+				db,
+				{ sql: `SELECT id FROM ${table} WHERE id = $1 FOR UPDATE`, params: [from_x] },
+				() => purge(s, z.account.id),
+				() => purge(s, x.account.id)
+			);
+			assert_ok(first, `the first purge (${shape})`);
+			assert_ok(second, `the second purge (${shape})`);
+			const left = await db.query(`SELECT id FROM account WHERE id = ANY($1::uuid[])`, [
+				[x.account.id, z.account.id]
+			]);
+			assert.strictEqual(left.length, 0, `both purged (${shape})`);
 		}, 30_000);
 	}
 });
@@ -883,58 +800,51 @@ describe_pg('a purge against the rows its cascade reaches', (get_db) => {
 // runs again under the row lock and refuses (real `pg` only — the played
 // transaction holds the row the removal waits on).
 describe_pg('a removal whose target turns the last admin while it waits at its row', (get_db) => {
-	install_audit_drift_guard();
-
 	for (const removal of ['purge', 'delete'] as const) {
 		test(`a ${removal} whose target turns the last admin while it waits at its row is refused`, async () => {
 			const s = await setup(create_gated_db(get_db()));
-			try {
-				const db = s.test_app.backend.deps.db;
-				const target = await s.test_app.create_account({ username: `turned_admin_${removal}` });
-				const locked = Promise.withResolvers<void>();
-				const release = Promise.withResolvers<void>();
-				const held = db.transaction(async (tx) => {
-					await tx.query(`SELECT id FROM account WHERE id = $1 FOR NO KEY UPDATE`, [
-						target.account.id
-					]);
-					await tx.query(`INSERT INTO role_grant (actor_id, role) VALUES ($1, $2)`, [
-						target.actor.id,
-						ROLE_ADMIN
-					]);
-					await tx.query(
-						`UPDATE role_grant SET revoked_at = NOW()
+			const db = s.test_app.backend.deps.db;
+			const target = await s.test_app.create_account({ username: `turned_admin_${removal}` });
+			const locked = Promise.withResolvers<void>();
+			const release = Promise.withResolvers<void>();
+			const held = db.transaction(async (tx) => {
+				await tx.query(`SELECT id FROM account WHERE id = $1 FOR NO KEY UPDATE`, [
+					target.account.id
+				]);
+				await tx.query(`INSERT INTO role_grant (actor_id, role) VALUES ($1, $2)`, [
+					target.actor.id,
+					ROLE_ADMIN
+				]);
+				await tx.query(
+					`UPDATE role_grant SET revoked_at = NOW()
 						 WHERE role = $1 AND scope_id IS NULL AND revoked_at IS NULL AND actor_id <> $2`,
-						[ROLE_ADMIN, target.actor.id]
-					);
-					locked.resolve();
-					await release.promise;
-				});
-				await locked.promise;
-				let removed: RpcAnswer;
-				try {
-					const answer =
-						removal === 'purge' ? purge(s, target.account.id) : s.del(target.account.id);
-					await until_lock_waiters(db, 1, `the ${removal} waits at its target's row`);
-					release.resolve();
-					await held;
-					removed = await answer;
-				} finally {
-					release.resolve();
-				}
-				assert.ok(!removed.ok, `the ${removal} is refused: ${JSON.stringify(removed)}`);
-				assert.strictEqual(removed.status, 403);
-				assert.deepStrictEqual(removed.error.data, { reason: ERROR_CANNOT_DELETE_LAST_ADMIN });
-				const admins = await db.query<{ n: string }>(
-					`SELECT COUNT(*) AS n FROM role_grant rg JOIN actor act ON act.id = rg.actor_id
+					[ROLE_ADMIN, target.actor.id]
+				);
+				locked.resolve();
+				await release.promise;
+			});
+			await locked.promise;
+			let removed: RpcAnswer;
+			try {
+				const answer = removal === 'purge' ? purge(s, target.account.id) : s.del(target.account.id);
+				await until_lock_waiters(db, 1, `the ${removal} waits at its target's row`);
+				release.resolve();
+				await held;
+				removed = await answer;
+			} finally {
+				release.resolve();
+			}
+			assert.ok(!removed.ok, `the ${removal} is refused: ${JSON.stringify(removed)}`);
+			assert.strictEqual(removed.status, 403);
+			assert.deepStrictEqual(removed.error.data, { reason: ERROR_CANNOT_DELETE_LAST_ADMIN });
+			const admins = await db.query<{ n: string }>(
+				`SELECT COUNT(*) AS n FROM role_grant rg JOIN actor act ON act.id = rg.actor_id
 					 JOIN account a ON a.id = act.account_id
 					 WHERE rg.role = $1 AND rg.scope_id IS NULL AND rg.revoked_at IS NULL
 					   AND a.deleted_at IS NULL`,
-					[ROLE_ADMIN]
-				);
-				assert.strictEqual(Number(admins[0]!.n), 1, 'the last admin stands');
-			} finally {
-				await s.test_app.cleanup();
-			}
+				[ROLE_ADMIN]
+			);
+			assert.strictEqual(Number(admins[0]!.n), 1, 'the last admin stands');
 		}, 30_000);
 	}
 });

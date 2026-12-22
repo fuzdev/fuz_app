@@ -39,8 +39,7 @@ import { describe_db } from '../auth_db_default.ts';
 import {
 	RPC_PATH,
 	TEST_APP_ROLE,
-	create_app_role_route_specs,
-	session_cookie_name
+	app_role_test_app_options
 } from './role_grant_offer_test_helpers.ts';
 import { error_reason } from './rpc_test_helpers.ts';
 
@@ -61,11 +60,7 @@ describe_db('role_grant_offer_actions.reauthorize', (get_db) => {
 			reauthorize?: RoleGrantOfferCreateAuthorize;
 		} = {}
 	) => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs: create_app_role_route_specs(options),
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...app_role_test_app_options(options), db: get_db() });
 		const grantor = await test_app.create_account({ username: 'reauth_grantor' });
 		const recipient = await test_app.create_account({ username: 'reauth_recipient' });
 		return { test_app, grantor, recipient, db: get_db() };

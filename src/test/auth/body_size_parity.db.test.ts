@@ -18,39 +18,31 @@
  * @module
  */
 
-import { default_in_process_setup } from '#lib/testing/cross_backend/in_process_setup.ts';
+import {
+	default_in_process_setup,
+	type InProcessSetupOptions
+} from '#lib/testing/cross_backend/in_process_setup.ts';
 import { describe } from 'vitest';
 
 import { describe_body_size_cross_tests } from '#lib/testing/cross_backend/body_size.ts';
 import { SPINE_BODY_LIMIT_DEFAULT_BYTES } from '#lib/testing/cross_backend/spine_surface_constants.ts';
 import { create_standard_rpc_actions } from '#lib/auth/standard_rpc_actions.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 
 const RPC_PATH = '/api/rpc';
-const session_cookie_name = '__Host-test_session';
 
-const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
-	create_rpc_endpoint({
-		record_role_snapshot_refusal: null,
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null }),
-		log: ctx.deps.log
-	});
-
-const setup_test = default_in_process_setup({
-	session_cookie_name,
-	create_route_specs
-});
+const setup_options: InProcessSetupOptions = {
+	session_cookie_name: '__Host-test_session',
+	create_route_specs: () => [],
+	rpc_endpoints: (ctx) => [
+		{
+			path: RPC_PATH,
+			actions: create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null })
+		}
+	]
+};
 
 describe_body_size_cross_tests({
-	setup_test,
+	setup_test: default_in_process_setup(setup_options),
 	rpc_path: RPC_PATH,
 	// in-process: no socket
 	base_url: null
@@ -68,8 +60,7 @@ const RAISED_CAP_BYTES = 2 * SPINE_BODY_LIMIT_DEFAULT_BYTES + 1000;
 describe('a raised cap', () => {
 	describe_body_size_cross_tests({
 		setup_test: default_in_process_setup({
-			session_cookie_name,
-			create_route_specs,
+			...setup_options,
 			app_options: { max_body_size: RAISED_CAP_BYTES }
 		}),
 		rpc_path: RPC_PATH,

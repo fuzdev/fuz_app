@@ -23,7 +23,6 @@ import { OUTBOUND_FRAME_OVERHEAD_BYTES } from '#lib/realtime/outbound_budget.ts'
 import { SSE_OUTBOUND_QUEUE_BYTES } from '#lib/realtime/sse_constants.ts';
 import { require_audit_sse } from '#lib/server/app_server.ts';
 import { create_test_app } from '#lib/testing/test_app.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 
 import { describe_db } from '../db_fixture.ts';
 
@@ -40,8 +39,6 @@ const until = async (predicate: () => boolean, message: string): Promise<void> =
 };
 
 describe_db('audit log stream outbound overflow', (get_db) => {
-	install_audit_drift_guard();
-
 	test('a subscriber that never reads is ended once its unread events pass the budget', async () => {
 		const warns: Array<Array<unknown>> = [];
 		const recording_console: LogConsole = {
@@ -65,100 +62,96 @@ describe_db('audit log stream outbound overflow', (get_db) => {
 					})
 				])
 		});
-		try {
-			const audit_sse = require_audit_sse(test_app.server);
-			const admin = await test_app.create_account({
-				username: 'stream_overflow_admin',
-				roles: [ROLE_ADMIN]
-			});
-			const bystander = await test_app.create_account({
-				username: 'stream_overflow_bystander',
-				roles: [ROLE_ADMIN]
-			});
+		const audit_sse = require_audit_sse(test_app.server);
+		const admin = await test_app.create_account({
+			username: 'stream_overflow_admin',
+			roles: [ROLE_ADMIN]
+		});
+		const bystander = await test_app.create_account({
+			username: 'stream_overflow_bystander',
+			roles: [ROLE_ADMIN]
+		});
 
-			// the subscriber under test opens its stream and reads nothing
-			const res = await test_app.app.request(STREAM_PATH, {
-				headers: admin.create_session_headers()
-			});
-			assert.strictEqual(res.status, 200);
-			// a second subscriber that keeps reading is the control
-			const bystander_res = await test_app.app.request(STREAM_PATH, {
-				headers: bystander.create_session_headers()
-			});
-			assert.strictEqual(bystander_res.status, 200);
-			assert.strictEqual(audit_sse.registry.count, 2);
-			let bystander_bytes = 0;
-			const bystander_reader = bystander_res.body!.getReader();
-			const bystander_done = (async () => {
-				for (;;) {
-					const { done, value } = await bystander_reader.read();
-					if (done) return;
-					bystander_bytes += value.byteLength;
-				}
-			})();
-
-			// audit events through the backend's emitter: each row is written, then
-			// fanned out to the stream by the listener `create_app_server` registered
-			// small enough for every driver's index on `audit_log.metadata`: pglet
-			// refuses a key past what one of its index pages holds
-			const event_bytes = 2 * 1024;
-			const events = Math.ceil(SSE_OUTBOUND_QUEUE_BYTES / event_bytes) + 2;
-			const username = 'x'.repeat(event_bytes);
-			for (let i = 0; i < events; i++) {
-				await test_app.backend.deps.audit.emit_pool({
-					event_type: 'login',
-					outcome: 'failure',
-					metadata: { username }
-				});
+		// the subscriber under test opens its stream and reads nothing
+		const res = await test_app.app.request(STREAM_PATH, {
+			headers: admin.create_session_headers()
+		});
+		assert.strictEqual(res.status, 200);
+		// a second subscriber that keeps reading is the control
+		const bystander_res = await test_app.app.request(STREAM_PATH, {
+			headers: bystander.create_session_headers()
+		});
+		assert.strictEqual(bystander_res.status, 200);
+		assert.strictEqual(audit_sse.registry.count, 2);
+		let bystander_bytes = 0;
+		const bystander_reader = bystander_res.body!.getReader();
+		const bystander_done = (async () => {
+			for (;;) {
+				const { done, value } = await bystander_reader.read();
+				if (done) return;
+				bystander_bytes += value.byteLength;
 			}
+		})();
 
-			// the unread stream is ended and its registration removed; the reader's stays
-			await until(() => audit_sse.registry.count === 1, 'the unread stream is removed');
-			assert.strictEqual(warns.length, 1, JSON.stringify(warns));
-			// the logger puts its level prefix ahead of the call's own arguments
-			const [message, detail] = warns[0]!.slice(-2) as [string, Record<string, unknown>];
-			assert.strictEqual(message, 'sse: outbound queue overflow, ending the stream');
-			assert.strictEqual(detail.account_id, admin.account.id);
-			// the frame that did not fit: what waited plus it, each charged its
-			// overhead, is past the budget
-			const queued_bytes = detail.queued_bytes as number;
-			const queued_frames = detail.queued_frames as number;
-			const frame_bytes = detail.frame_bytes as number;
-			assert.ok(frame_bytes > event_bytes, JSON.stringify(detail));
-			assert.ok(
-				queued_bytes + frame_bytes + (queued_frames + 1) * OUTBOUND_FRAME_OVERHEAD_BYTES >
-					SSE_OUTBOUND_QUEUE_BYTES,
-				JSON.stringify(detail)
-			);
-			assert.ok(
-				queued_bytes + queued_frames * OUTBOUND_FRAME_OVERHEAD_BYTES <= SSE_OUTBOUND_QUEUE_BYTES,
-				JSON.stringify(detail)
-			);
-
-			// the ended stream's body finishes instead of holding what was sent
-			const reader = res.body!.getReader();
-			let unread_bytes = 0;
-			try {
-				for (;;) {
-					const { done, value } = await reader.read();
-					if (done) break;
-					unread_bytes += value.byteLength;
-				}
-			} catch {
-				// an aborted body may reject its read instead of finishing
-			}
-			assert.ok(unread_bytes < SSE_OUTBOUND_QUEUE_BYTES, `read ${unread_bytes} bytes`);
-
-			// the reader got every event and is still subscribed
-			await until(
-				() => bystander_bytes > events * event_bytes,
-				'the reading subscriber receives every event'
-			);
-			await bystander_reader.cancel();
-			await bystander_done;
-			await until(() => audit_sse.registry.count === 0, 'the cancelled stream is removed');
-		} finally {
-			await test_app.cleanup();
+		// audit events through the backend's emitter: each row is written, then
+		// fanned out to the stream by the listener `create_app_server` registered
+		// small enough for every driver's index on `audit_log.metadata`: pglet
+		// refuses a key past what one of its index pages holds
+		const event_bytes = 2 * 1024;
+		const events = Math.ceil(SSE_OUTBOUND_QUEUE_BYTES / event_bytes) + 2;
+		const username = 'x'.repeat(event_bytes);
+		for (let i = 0; i < events; i++) {
+			await test_app.backend.deps.audit.emit_pool({
+				event_type: 'login',
+				outcome: 'failure',
+				metadata: { username }
+			});
 		}
+
+		// the unread stream is ended and its registration removed; the reader's stays
+		await until(() => audit_sse.registry.count === 1, 'the unread stream is removed');
+		assert.strictEqual(warns.length, 1, JSON.stringify(warns));
+		// the logger puts its level prefix ahead of the call's own arguments
+		const [message, detail] = warns[0]!.slice(-2) as [string, Record<string, unknown>];
+		assert.strictEqual(message, 'sse: outbound queue overflow, ending the stream');
+		assert.strictEqual(detail.account_id, admin.account.id);
+		// the frame that did not fit: what waited plus it, each charged its
+		// overhead, is past the budget
+		const queued_bytes = detail.queued_bytes as number;
+		const queued_frames = detail.queued_frames as number;
+		const frame_bytes = detail.frame_bytes as number;
+		assert.ok(frame_bytes > event_bytes, JSON.stringify(detail));
+		assert.ok(
+			queued_bytes + frame_bytes + (queued_frames + 1) * OUTBOUND_FRAME_OVERHEAD_BYTES >
+				SSE_OUTBOUND_QUEUE_BYTES,
+			JSON.stringify(detail)
+		);
+		assert.ok(
+			queued_bytes + queued_frames * OUTBOUND_FRAME_OVERHEAD_BYTES <= SSE_OUTBOUND_QUEUE_BYTES,
+			JSON.stringify(detail)
+		);
+
+		// the ended stream's body finishes instead of holding what was sent
+		const reader = res.body!.getReader();
+		let unread_bytes = 0;
+		try {
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				unread_bytes += value.byteLength;
+			}
+		} catch {
+			// an aborted body may reject its read instead of finishing
+		}
+		assert.ok(unread_bytes < SSE_OUTBOUND_QUEUE_BYTES, `read ${unread_bytes} bytes`);
+
+		// the reader got every event and is still subscribed
+		await until(
+			() => bystander_bytes > events * event_bytes,
+			'the reading subscriber receives every event'
+		);
+		await bystander_reader.cancel();
+		await bystander_done;
+		await until(() => audit_sse.registry.count === 0, 'the cancelled stream is removed');
 	});
 });

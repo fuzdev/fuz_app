@@ -149,15 +149,11 @@ test('create_test_app forwards top-level rpc_endpoints to create_app_server', as
 		create_route_specs: () => [],
 		rpc_endpoints: [{ path: '/api/rpc', actions: widget_actions }]
 	});
-	try {
-		assert.strictEqual(test_app.surface.rpc_endpoints.length, 1);
-		assert.strictEqual(test_app.surface.rpc_endpoints[0]?.path, '/api/rpc');
-		// the assembled server rides along, its lifted fields the same objects
-		assert.strictEqual(test_app.server.app, test_app.app);
-		assert.strictEqual(test_app.server.surface_spec, test_app.surface_spec);
-	} finally {
-		await test_app.cleanup();
-	}
+	assert.strictEqual(test_app.surface.rpc_endpoints.length, 1);
+	assert.strictEqual(test_app.surface.rpc_endpoints[0]?.path, '/api/rpc');
+	// the assembled server rides along, its lifted fields the same objects
+	assert.strictEqual(test_app.server.app, test_app.app);
+	assert.strictEqual(test_app.server.surface_spec, test_app.surface_spec);
 });
 
 // The live server and the stub surface assemble through one function
@@ -299,42 +295,38 @@ describe('create_test_app_surface_spec matches the live server surface', () => {
 				...(options.ws_endpoints && { upgrade_websocket: create_stub_upgrade().upgradeWebSocket })
 			}
 		});
-		try {
-			const stub_surface = create_test_app_surface_spec({
-				...shared_surface_options,
-				...top,
-				...options,
-				...stub_only,
-				// `create_test_app` always passes a `daemon_token_state`
-				daemon_token: true
-			}).surface;
-			const live = test_app.surface;
-			// the server appends its config diagnostics after the spec-level ones
-			const config_diagnostics = collect_config_diagnostics({
-				rate_limiter_mode: 'disabled_for_testing',
-				// read only in the `'enforced'` mode
-				rate_limiters: create_null_rate_limiters(),
-				max_body_size: options.max_body_size
-			});
-			assert.deepStrictEqual(
-				{ ...stub_surface, diagnostics: [...stub_surface.diagnostics, ...config_diagnostics] },
-				live
-			);
-			// the cases reach what they vary
-			assert.strictEqual(
-				live.routes.some((r) => r.path === '/api/surface'),
-				options.surface_route === true
-			);
-			assert.strictEqual(
-				live.events.some((e) => e.channel === 'audit_log'),
-				options.audit_log_sse !== undefined
-			);
-			assert.strictEqual(live.ws_endpoints.length, options.ws_endpoints?.length ?? 0);
-			if (top?.bootstrap && 'route_prefix' in top.bootstrap) {
-				assert.ok(live.routes.some((r) => r.path === '/api/auth/bootstrap'));
-			}
-		} finally {
-			await test_app.cleanup();
+		const stub_surface = create_test_app_surface_spec({
+			...shared_surface_options,
+			...top,
+			...options,
+			...stub_only,
+			// `create_test_app` always passes a `daemon_token_state`
+			daemon_token: true
+		}).surface;
+		const live = test_app.surface;
+		// the server appends its config diagnostics after the spec-level ones
+		const config_diagnostics = collect_config_diagnostics({
+			rate_limiter_mode: 'disabled_for_testing',
+			// read only in the `'enforced'` mode
+			rate_limiters: create_null_rate_limiters(),
+			max_body_size: options.max_body_size
+		});
+		assert.deepStrictEqual(
+			{ ...stub_surface, diagnostics: [...stub_surface.diagnostics, ...config_diagnostics] },
+			live
+		);
+		// the cases reach what they vary
+		assert.strictEqual(
+			live.routes.some((r) => r.path === '/api/surface'),
+			options.surface_route === true
+		);
+		assert.strictEqual(
+			live.events.some((e) => e.channel === 'audit_log'),
+			options.audit_log_sse !== undefined
+		);
+		assert.strictEqual(live.ws_endpoints.length, options.ws_endpoints?.length ?? 0);
+		if (top?.bootstrap && 'route_prefix' in top.bootstrap) {
+			assert.ok(live.routes.some((r) => r.path === '/api/auth/bootstrap'));
 		}
 	});
 });

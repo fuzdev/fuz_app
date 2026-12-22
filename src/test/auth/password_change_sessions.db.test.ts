@@ -17,7 +17,6 @@ import { DEFAULT_TEST_PASSWORD } from '#lib/testing/test_credentials.ts';
 import { create_account_route_specs } from '#lib/auth/account_routes.ts';
 import { create_account_actions } from '#lib/auth/account_actions.ts';
 import { account_verify_action_spec } from '#lib/auth/account_action_specs.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
 import { prefix_route_specs } from '#lib/http/route_spec.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { query_session_list_for_account } from '#lib/auth/session_queries.ts';
@@ -31,8 +30,8 @@ describe('password change multi-session invalidation', () => {
 	beforeAll(async () => {
 		test_app = await create_test_app({
 			session_cookie_name,
-			create_route_specs: (ctx) => [
-				...prefix_route_specs(
+			create_route_specs: (ctx) =>
+				prefix_route_specs(
 					'/api/account',
 					create_account_route_specs(ctx.deps, {
 						session_cookie_name,
@@ -42,21 +41,15 @@ describe('password change multi-session invalidation', () => {
 						login_fail_floor_ms: 0
 					})
 				),
-				...create_rpc_endpoint({
-					record_role_snapshot_refusal: null,
-					notification_sender: ctx.deps.notification_sender,
-					action_ip_rate_limiter: null,
-					action_account_rate_limiter: null,
-					action_mutation_rate_limiter: null,
-					action_method_rate_limiters: new Map(),
+			rpc_endpoints: (ctx) => [
+				{
 					path: RPC_PATH,
 					actions: create_account_actions({
 						log: ctx.deps.log,
 						audit: ctx.deps.audit,
 						connection_closer: ctx.deps.connection_closer
-					}),
-					log: ctx.deps.log
-				})
+					})
+				}
 			]
 		});
 	});

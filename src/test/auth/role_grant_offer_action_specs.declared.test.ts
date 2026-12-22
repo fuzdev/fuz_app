@@ -59,8 +59,8 @@ import {
 	RoleGrantOfferSupersedeParams,
 	RoleGrantRevokedParams
 } from '#lib/auth/role_grant_offer_notifications.ts';
-import { to_wire_issues, type WireIssue } from '#lib/schema_issues.ts';
 import { NAME_LENGTH_MAX, NAME_REGEX } from '#lib/auth/name_schema.ts';
+import { issues_of, shape_of } from '../schema_test_helpers.ts';
 
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const ID2 = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
@@ -95,15 +95,6 @@ const REVOKED = {
 	scope_id: null,
 	reason: null
 };
-
-const issues_of = (schema: AnySchema, input: unknown): Array<WireIssue> | null => {
-	const result = parse(schema, input);
-	return result.ok ? null : to_wire_issues(result.issues);
-};
-
-/** The issues as `[kind, path, expected]`, or `null` for an acceptance. */
-const shape_of = (schema: AnySchema, input: unknown): Array<unknown> | null =>
-	issues_of(schema, input)?.map((i) => [i.kind, i.path, i.expected]) ?? null;
 
 /** Each schema that holds an offer, and the offer wrapped as it holds one. */
 const OFFER_HOLDERS: ReadonlyArray<

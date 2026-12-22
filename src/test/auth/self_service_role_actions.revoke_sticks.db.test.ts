@@ -14,8 +14,7 @@
 import { test, assert } from 'vitest';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 
-import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
+import { create_test_app, type TestApp, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { create_role_registry } from '#lib/auth/role_schema.ts';
 import { create_self_service_role_actions } from '#lib/auth/self_service_role_actions.ts';
 import { create_standard_rpc_actions } from '#lib/auth/standard_rpc_actions.ts';
@@ -28,8 +27,6 @@ import { query_create_actor } from '#lib/auth/account_queries.ts';
 import { query_revoke_role_grant } from '#lib/auth/role_grant_offer_queries.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { rpc_call, rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 
 import { describe_db } from '../auth_db_default.ts';
 import { offer_grantor_check_refuse_all } from './offer_grantor_check_helpers.ts';
@@ -42,29 +39,23 @@ const ROLE = 'volunteer';
 
 const roles = create_role_registry([{ name: ROLE, grant_paths: ['admin', 'self_service'] }]);
 
-const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
-	create_rpc_endpoint({
-		record_role_snapshot_refusal: null,
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: [
-			...create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null, roles }),
-			...create_self_service_role_actions(ctx.deps, { roles })
-		],
-		log: ctx.deps.log
-	});
+const test_app_options: CreateTestAppOptions = {
+	session_cookie_name,
+	create_route_specs: () => [],
+	rpc_endpoints: (ctx) => [
+		{
+			path: RPC_PATH,
+			actions: [
+				...create_standard_rpc_actions(ctx.deps, { login_account_rate_limiter: null, roles }),
+				...create_self_service_role_actions(ctx.deps, { roles })
+			]
+		}
+	]
+};
 
 describe_db('self_service_role_set — admin revoke sticks', (get_db) => {
 	const setup = async (username: string) => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 		const caller = await test_app.create_account({ username });
 		const admin_headers = test_app.create_session_headers();
 		const caller_headers = caller.create_session_headers();

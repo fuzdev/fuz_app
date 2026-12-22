@@ -264,7 +264,6 @@ describe('create_test_app', () => {
 			assert.strictEqual(res.headers.get('content-type'), unknown.headers.get('content-type'));
 			assert.strictEqual(await res.text(), unknown_body);
 		}
-		await test_app.cleanup();
 	});
 
 	/** The limiter fields of `AppServerContext`. */
@@ -282,7 +281,7 @@ describe('create_test_app', () => {
 
 	test('disables every rate limiter, the action limiters included', async () => {
 		let ctx: AppServerContext | null = null;
-		const test_app = await create_test_app({
+		await create_test_app({
 			session_cookie_name: SESSION_COOKIE_NAME,
 			create_route_specs: (context) => {
 				ctx = context;
@@ -291,13 +290,12 @@ describe('create_test_app', () => {
 			db
 		});
 		for (const name of LIMITER_NAMES) assert.strictEqual(ctx![name], null, name);
-		await test_app.cleanup();
 	});
 
 	test('a limiter passed through app_options wins over the disabled mode', async () => {
 		const action_account_rate_limiter = create_rate_limiter({ cleanup_interval_ms: 0 });
 		let ctx: AppServerContext | null = null;
-		const test_app = await create_test_app({
+		await create_test_app({
 			session_cookie_name: SESSION_COOKIE_NAME,
 			create_route_specs: (context) => {
 				ctx = context;
@@ -308,7 +306,6 @@ describe('create_test_app', () => {
 		});
 		assert.strictEqual(ctx!.action_account_rate_limiter, action_account_rate_limiter);
 		assert.strictEqual(ctx!.action_ip_rate_limiter, null);
-		await test_app.cleanup();
 	});
 });
 

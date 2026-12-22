@@ -35,7 +35,6 @@ import {
 	SPACE_CELL_KIND,
 	test_cell_gated_create_authorize
 } from '#lib/testing/cross_backend/test_cell_gated_create_authorize.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { create_test_role_grant_direct } from '#lib/testing/db_entities.ts';
 import { call, create_cell, create_cell_test_app } from './cell_test_helpers.ts';
 import { error_reason } from './rpc_test_helpers.ts';
@@ -81,8 +80,6 @@ const seed_cell = async (
 ): Promise<Uuid> => (await query_cell_create({ db }, { data, created_by, visibility })).id;
 
 describe_db('cell ref admission', (get_db) => {
-	install_audit_drift_guard();
-
 	const put = (bytes: string, holder: Uuid | null): Promise<string> =>
 		new PgFactStore({ deps: { db: get_db() } }).put(encode(bytes), { holder });
 

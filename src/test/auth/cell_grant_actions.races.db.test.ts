@@ -74,43 +74,35 @@ describe_pg(
 		test('a grant waits on an uncommitted delete of its grantee, then is refused', async () => {
 			const gated = create_gated_db(get_db());
 			const s = await setup(gated);
-			try {
-				const held = gated.hold_commit();
-				const deleted = s.del();
-				await held.reached;
-				const granted = s.grant();
-				await assert_waits_on_held_commit(gated, held, granted);
-				await deleted;
-				const answer = await granted;
-				assert.ok(!answer.ok, 'the grant waited and met the tombstone');
-				assert.strictEqual(answer.status, 404);
-				assert.deepStrictEqual(answer.error, {
-					code: JSONRPC_ERROR_CODES.not_found,
-					message: 'actor not found',
-					data: undefined
-				});
-				assert.strictEqual(await s.grants(), 0, 'no grant row');
-			} finally {
-				await s.app.cleanup();
-			}
+			const held = gated.hold_commit();
+			const deleted = s.del();
+			await held.reached;
+			const granted = s.grant();
+			await assert_waits_on_held_commit(gated, held, granted);
+			await deleted;
+			const answer = await granted;
+			assert.ok(!answer.ok, 'the grant waited and met the tombstone');
+			assert.strictEqual(answer.status, 404);
+			assert.deepStrictEqual(answer.error, {
+				code: JSONRPC_ERROR_CODES.not_found,
+				message: 'actor not found',
+				data: undefined
+			});
+			assert.strictEqual(await s.grants(), 0, 'no grant row');
 		});
 
 		test('a delete waits on an uncommitted grant to its account', async () => {
 			const gated = create_gated_db(get_db());
 			const s = await setup(gated);
-			try {
-				const held = gated.hold_commit();
-				const granted = s.grant();
-				await held.reached;
-				const deleted = s.del();
-				await assert_waits_on_held_commit(gated, held, deleted);
-				const answer = await granted;
-				assert.ok(answer.ok, JSON.stringify(answer));
-				await deleted;
-				assert.strictEqual(await s.grants(), 1, 'the grant committed before the delete');
-			} finally {
-				await s.app.cleanup();
-			}
+			const held = gated.hold_commit();
+			const granted = s.grant();
+			await held.reached;
+			const deleted = s.del();
+			await assert_waits_on_held_commit(gated, held, deleted);
+			const answer = await granted;
+			assert.ok(answer.ok, JSON.stringify(answer));
+			await deleted;
+			assert.strictEqual(await s.grants(), 1, 'the grant committed before the delete');
 		});
 	}
 );

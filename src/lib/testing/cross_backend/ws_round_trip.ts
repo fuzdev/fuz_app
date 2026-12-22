@@ -9,9 +9,9 @@ import '../assert_dev_env.ts';
  * upgrade against a spawned backend via `create_ws_transport` (the `ws`
  * npm package), so the actual upgrade handshake + per-connection auth +
  * JSON-RPC dispatch over the socket are exercised end-to-end. It is the
- * only coverage of the spawned binary's live WS path — the standard
- * cross-process bundle (`describe_standard_cross_process_tests`) omits WS
- * by design, so consumers call this alongside it.
+ * only coverage of the spawned binary's live WS path: the standard suites
+ * (`describe_standard_auth_cross_tests`, `describe_standard_cross_tests`)
+ * open no socket.
  *
  * **Consumer-agnostic**, apart from the cases `rpc_path` and
  * `capabilities.ws_account_actions` gate. Every other case drives the

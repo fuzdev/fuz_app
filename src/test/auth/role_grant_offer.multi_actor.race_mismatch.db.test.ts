@@ -25,11 +25,7 @@ import {
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_route_specs,
-	session_cookie_name
-} from './role_grant_offer_test_helpers.ts';
+import { RPC_PATH, offer_test_app_options } from './role_grant_offer_test_helpers.ts';
 import { create_multi_actor_helpers } from './role_grant_offer.multi_actor.fixtures.ts';
 import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts';
 
@@ -47,11 +43,7 @@ describe_db('role_grant_offer.multi_actor — race_mismatch', (get_db) => {
 			// Under v1 1:1 this branch is unreachable; under multi-actor
 			// it's the difference between truthful "offer is terminal"
 			// and misleading "role_grant obtained" UI.
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'race_loser_recipient' });
 			const second_actor_id = await add_second_actor(recipient.account.id, 'race_loser_b');
 
@@ -106,11 +98,7 @@ describe_db('role_grant_offer.multi_actor — race_mismatch', (get_db) => {
 			// Retry path — same actor attempts twice, second call observes
 			// the already-accepted offer and returns the existing role_grant.
 			// Must not be broken by the loser-mismatch guard: actor matches.
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'race_idempotent_retry' });
 
 			const create_res = await rpc_call_for_spec({

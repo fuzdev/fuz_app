@@ -20,20 +20,12 @@ import {
 } from '#lib/auth/role_grant_offer_action_specs.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_route_specs,
-	session_cookie_name
-} from './role_grant_offer_test_helpers.ts';
+import { RPC_PATH, offer_test_app_options } from './role_grant_offer_test_helpers.ts';
 
 describe_db('role_grant_offer_actions.decline', (get_db) => {
 	describe('role_grant_offer_decline', () => {
 		test('recipient declines successfully', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'decline_recipient' });
 			const create_res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -61,11 +53,7 @@ describe_db('role_grant_offer_actions.decline', (get_db) => {
 		});
 
 		test('wrong account returns offer_not_found', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'decline_idor_recipient' });
 			const attacker = await test_app.create_account({ username: 'decline_idor_attacker' });
 			const create_res = await rpc_call_for_spec({
@@ -93,11 +81,7 @@ describe_db('role_grant_offer_actions.decline', (get_db) => {
 			);
 		});
 		test('an offer past expires_at returns 400 offer_expired, left undeclined', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'decline_expired_recipient' });
 			const create_res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -136,11 +120,7 @@ describe_db('role_grant_offer_actions.decline', (get_db) => {
 
 	describe('decline semantics', () => {
 		test('decline reason persists to decline_reason column', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({ username: 'decline_reason_recipient' });
 			const create_res = await rpc_call_for_spec({
 				app: test_app.app,

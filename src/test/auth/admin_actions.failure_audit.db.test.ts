@@ -5,7 +5,7 @@
  * Parity with `role_grant_offer_create` / `role_grant_revoke`, which both emit
  * `outcome: 'failure'` audit rows on denial paths — gives operators forensic
  * visibility into who probed a missing id, not just who succeeded. The
- * round-trip + attack-surface suites in `admin_actions.rpc_suites.db.test.ts`
+ * RPC round-trip and attack-surface suites over the standard actions
  * don't cover bespoke 404 handler branches; this file does.
  *
  * @module
@@ -22,11 +22,7 @@ import { create_test_app } from '#lib/testing/test_app.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_admin_route_specs,
-	session_cookie_name
-} from './admin_rpc_test_helpers.ts';
+import { RPC_PATH, admin_test_app_options } from './admin_rpc_test_helpers.ts';
 
 // Valid v4 UUID that won't collide with bootstrap/test accounts. Must be
 // version-4 because `Uuid` checks the RFC 9562 version and variant.
@@ -35,11 +31,7 @@ const missing_account_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' as Uuid;
 describe_db('admin_actions_failure_audit', (get_db) => {
 	describe('admin_session_revoke_all — missing target account', () => {
 		test('returns 404 and emits an `outcome: "failure"` audit row', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_admin_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...admin_test_app_options, db: get_db() });
 
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
@@ -76,11 +68,7 @@ describe_db('admin_actions_failure_audit', (get_db) => {
 
 	describe('admin_token_revoke_all — missing target account', () => {
 		test('returns 404 and emits an `outcome: "failure"` audit row', async () => {
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs: create_admin_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...admin_test_app_options, db: get_db() });
 
 			const res = await rpc_call_for_spec({
 				app: test_app.app,

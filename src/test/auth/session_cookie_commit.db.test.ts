@@ -110,13 +110,9 @@ describe_db('session cookie lines and the commit', (get_db) => {
 			'Unhandled handler error TransactionCommitError: transaction commit failed: commit refused'
 		);
 		const { gated, test_app } = await setup();
-		try {
-			const res = await with_refused_commit(gated, () => login(test_app));
-			assert.strictEqual(res.status, 500);
-			assert.deepStrictEqual(res.headers.getSetCookie(), []);
-		} finally {
-			await test_app.cleanup();
-		}
+		const res = await with_refused_commit(gated, () => login(test_app));
+		assert.strictEqual(res.status, 500);
+		assert.deepStrictEqual(res.headers.getSetCookie(), []);
 	});
 
 	test('a login carrying a stale cookie whose commit fails clears it and mints nothing', async () => {
@@ -124,27 +120,19 @@ describe_db('session cookie lines and the commit', (get_db) => {
 			'Unhandled handler error TransactionCommitError: transaction commit failed: commit refused'
 		);
 		const { gated, test_app } = await setup();
-		try {
-			const res = await with_refused_commit(gated, () => login(test_app, { cookie: STALE }));
-			assert.strictEqual(res.status, 500);
-			assert.deepStrictEqual(res.headers.getSetCookie(), [CLEAR]);
-		} finally {
-			await test_app.cleanup();
-		}
+		const res = await with_refused_commit(gated, () => login(test_app, { cookie: STALE }));
+		assert.strictEqual(res.status, 500);
+		assert.deepStrictEqual(res.headers.getSetCookie(), [CLEAR]);
 	});
 
 	test('a login that commits mints one cookie, after the stale cookie clear', async () => {
 		const { test_app } = await setup();
-		try {
-			const res = await login(test_app, { cookie: STALE });
-			assert.strictEqual(res.status, 200);
-			const lines = res.headers.getSetCookie();
-			assert.strictEqual(lines.length, 2);
-			assert.strictEqual(lines[0], CLEAR);
-			assert.ok(lines[1]!.startsWith('__Host-test_session=') && lines[1] !== CLEAR, lines[1]);
-		} finally {
-			await test_app.cleanup();
-		}
+		const res = await login(test_app, { cookie: STALE });
+		assert.strictEqual(res.status, 200);
+		const lines = res.headers.getSetCookie();
+		assert.strictEqual(lines.length, 2);
+		assert.strictEqual(lines[0], CLEAR);
+		assert.ok(lines[1]!.startsWith('__Host-test_session=') && lines[1] !== CLEAR, lines[1]);
 	});
 
 	test('a signup whose commit fails mints no cookie', async () => {
@@ -152,19 +140,15 @@ describe_db('session cookie lines and the commit', (get_db) => {
 			'Unhandled handler error TransactionCommitError: transaction commit failed: commit refused'
 		);
 		const { gated, test_app } = await setup();
-		try {
-			await query_app_settings_update({ db: get_db() }, true, test_app.backend.actor.id);
-			const res = await with_refused_commit(gated, () =>
-				post(test_app, '/api/account/signup', {
-					username: 'newcomer',
-					password: 'newcomer-password-123'
-				})
-			);
-			assert.strictEqual(res.status, 500);
-			assert.deepStrictEqual(res.headers.getSetCookie(), []);
-		} finally {
-			await test_app.cleanup();
-		}
+		await query_app_settings_update({ db: get_db() }, true, test_app.backend.actor.id);
+		const res = await with_refused_commit(gated, () =>
+			post(test_app, '/api/account/signup', {
+				username: 'newcomer',
+				password: 'newcomer-password-123'
+			})
+		);
+		assert.strictEqual(res.status, 500);
+		assert.deepStrictEqual(res.headers.getSetCookie(), []);
 	});
 
 	test("a success's cookie is not sent when the route transaction's commit fails", async () => {
@@ -172,38 +156,30 @@ describe_db('session cookie lines and the commit', (get_db) => {
 			'Unhandled handler error TransactionCommitError: transaction commit failed: commit refused'
 		);
 		const { gated, test_app } = await setup();
-		try {
-			// the stale cookie puts the clear on the context's headers, which a
-			// response built before the commit would have written its line onto
-			const res = await with_refused_commit(gated, () =>
-				post(test_app, '/api/cookie_in_route_transaction', null, { cookie: STALE })
-			);
-			assert.strictEqual(res.status, 500);
-			assert.deepStrictEqual(res.headers.getSetCookie(), [CLEAR]);
-			const committed = await post(test_app, '/api/cookie_in_route_transaction', null, {
-				cookie: STALE
-			});
-			assert.strictEqual(committed.status, 200);
-			assert.deepStrictEqual(committed.headers.getSetCookie(), [CLEAR, 'minted=1; Path=/']);
-		} finally {
-			await test_app.cleanup();
-		}
+		// the stale cookie puts the clear on the context's headers, which a
+		// response built before the commit would have written its line onto
+		const res = await with_refused_commit(gated, () =>
+			post(test_app, '/api/cookie_in_route_transaction', null, { cookie: STALE })
+		);
+		assert.strictEqual(res.status, 500);
+		assert.deepStrictEqual(res.headers.getSetCookie(), [CLEAR]);
+		const committed = await post(test_app, '/api/cookie_in_route_transaction', null, {
+			cookie: STALE
+		});
+		assert.strictEqual(committed.status, 200);
+		assert.deepStrictEqual(committed.headers.getSetCookie(), [CLEAR, 'minted=1; Path=/']);
 	});
 
 	test('a password change that commits answers one clear', async () => {
 		const { test_app } = await setup();
-		try {
-			const res = await post(
-				test_app,
-				'/api/account/password',
-				{ current_password: DEFAULT_TEST_PASSWORD, new_password: 'changed-password-123' },
-				{ cookie: `${session_cookie_name}=${test_app.backend.session_cookie}` }
-			);
-			assert.strictEqual(res.status, 200);
-			assert.deepStrictEqual(res.headers.getSetCookie(), [CLEAR]);
-		} finally {
-			await test_app.cleanup();
-		}
+		const res = await post(
+			test_app,
+			'/api/account/password',
+			{ current_password: DEFAULT_TEST_PASSWORD, new_password: 'changed-password-123' },
+			{ cookie: `${session_cookie_name}=${test_app.backend.session_cookie}` }
+		);
+		assert.strictEqual(res.status, 200);
+		assert.deepStrictEqual(res.headers.getSetCookie(), [CLEAR]);
 	});
 
 	test('a logout whose commit fails clears no cookie and ends no session', async () => {
@@ -211,19 +187,15 @@ describe_db('session cookie lines and the commit', (get_db) => {
 			'Unhandled handler error TransactionCommitError: transaction commit failed: commit refused'
 		);
 		const { gated, test_app } = await setup();
-		try {
-			const cookie = `${session_cookie_name}=${test_app.backend.session_cookie}`;
-			const res = await with_refused_commit(gated, () =>
-				post(test_app, '/api/account/logout', null, { cookie })
-			);
-			assert.strictEqual(res.status, 500);
-			assert.deepStrictEqual(res.headers.getSetCookie(), []);
-			const again = await post(test_app, '/api/account/logout', null, { cookie });
-			assert.strictEqual(again.status, 200);
-			assert.deepStrictEqual(again.headers.getSetCookie(), [CLEAR]);
-		} finally {
-			await test_app.cleanup();
-		}
+		const cookie = `${session_cookie_name}=${test_app.backend.session_cookie}`;
+		const res = await with_refused_commit(gated, () =>
+			post(test_app, '/api/account/logout', null, { cookie })
+		);
+		assert.strictEqual(res.status, 500);
+		assert.deepStrictEqual(res.headers.getSetCookie(), []);
+		const again = await post(test_app, '/api/account/logout', null, { cookie });
+		assert.strictEqual(again.status, 200);
+		assert.deepStrictEqual(again.headers.getSetCookie(), [CLEAR]);
 	});
 
 	test('a logout whose audit insert fails clears no cookie and ends no session', async () => {
@@ -244,7 +216,6 @@ describe_db('session cookie lines and the commit', (get_db) => {
 			assert.deepStrictEqual(again.headers.getSetCookie(), [CLEAR]);
 		} finally {
 			reset_audit_write_failures();
-			await test_app.cleanup();
 		}
 	});
 });

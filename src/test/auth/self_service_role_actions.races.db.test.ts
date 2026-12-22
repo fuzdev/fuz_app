@@ -32,18 +32,19 @@
 
 import { assert, test } from 'vitest';
 
-import { create_test_app, type TestAccount, type TestApp } from '#lib/testing/test_app.ts';
+import {
+	create_test_app,
+	type TestAccount,
+	type TestApp,
+	type CreateTestAppOptions
+} from '#lib/testing/test_app.ts';
 import { create_standard_rpc_actions } from '#lib/auth/standard_rpc_actions.ts';
 import { create_self_service_role_actions } from '#lib/auth/self_service_role_actions.ts';
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
 import { rpc_call } from '#lib/testing/rpc_helpers.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { ERROR_ROLE_SELF_SERVICE_REVOKED } from '#lib/auth/self_service_role_action_specs.ts';
 import { query_create_actor } from '#lib/auth/account_queries.ts';
 import { create_test_role_grant_direct } from '#lib/testing/db_entities.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
 
 import { describe_db, describe_pg } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
@@ -58,33 +59,27 @@ const ROLE = 'race_self_role';
 /** `ROLE`, self-service and admin-grantable, so an admin can revoke it. */
 const roles = create_role_registry([{ name: ROLE, grant_paths: ['admin', 'self_service'] }]);
 
-const create_route_specs = (ctx: AppServerContext): Array<RouteSpec> =>
-	create_rpc_endpoint({
-		record_role_snapshot_refusal: null,
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: [
-			...create_standard_rpc_actions(ctx.deps, {
-				login_account_rate_limiter: null,
-				roles,
-				authorize: () => true
-			}),
-			...create_self_service_role_actions(ctx.deps, { eligible_roles: [ROLE], roles })
-		],
-		log: ctx.deps.log
-	});
+const test_app_options: CreateTestAppOptions = {
+	session_cookie_name: '__Host-test_session',
+	create_route_specs: () => [],
+	rpc_endpoints: (ctx) => [
+		{
+			path: RPC_PATH,
+			actions: [
+				...create_standard_rpc_actions(ctx.deps, {
+					login_account_rate_limiter: null,
+					roles,
+					authorize: () => true
+				}),
+				...create_self_service_role_actions(ctx.deps, { eligible_roles: [ROLE], roles })
+			]
+		}
+	]
+};
 
 /** The fixture: the keeper removes; `caller` toggles, holding `caller_roles`. */
 const setup = async (gated: GatedDb, caller_roles: Array<string> = []) => {
-	const test_app: TestApp = await create_test_app({
-		session_cookie_name: '__Host-test_session',
-		db: gated.db,
-		create_route_specs
-	});
+	const test_app: TestApp = await create_test_app({ ...test_app_options, db: gated.db });
 	const caller = await test_app.create_account({ username: 'race_caller', roles: caller_roles });
 	const call = (method: string, params: unknown, headers: Record<string, string>) =>
 		rpc_call({ app: test_app.app, path: RPC_PATH, method, params, headers });
@@ -122,138 +117,106 @@ const setup = async (gated: GatedDb, caller_roles: Array<string> = []) => {
 };
 
 describe_db('self_service_role_set authorized before its account is removed', (get_db) => {
-	install_audit_drift_guard();
-
 	test('an enable authorized before a delete is refused, writing nothing', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const held = gated.hold_begin();
-			const toggled = s.toggle(true);
-			await held.reached;
-			assert_ok(await s.del(s.caller.account.id), 'the delete');
-			held.release();
-			assert_unauthenticated(await toggled, 'the enable on the tombstone');
-			assert.strictEqual(await s.active_grants(), 0, 'no grant on the tombstone');
-			assert.strictEqual(await s.success_rows('role_grant_create'), 0, 'no success row');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const held = gated.hold_begin();
+		const toggled = s.toggle(true);
+		await held.reached;
+		assert_ok(await s.del(s.caller.account.id), 'the delete');
+		held.release();
+		assert_unauthenticated(await toggled, 'the enable on the tombstone');
+		assert.strictEqual(await s.active_grants(), 0, 'no grant on the tombstone');
+		assert.strictEqual(await s.success_rows('role_grant_create'), 0, 'no success row');
 	});
 
 	test('a disable authorized before a delete is refused, revoking nothing', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated, [ROLE]);
-		try {
-			const held = gated.hold_begin();
-			const toggled = s.toggle(false);
-			await held.reached;
-			assert_ok(await s.del(s.caller.account.id), 'the delete');
-			held.release();
-			assert_unauthenticated(await toggled, 'the disable on the tombstone');
-			assert.strictEqual(await s.active_grants(), 1, 'the grant is as the delete left it');
-			assert.strictEqual(await s.success_rows('role_grant_revoke'), 0, 'no success row');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const held = gated.hold_begin();
+		const toggled = s.toggle(false);
+		await held.reached;
+		assert_ok(await s.del(s.caller.account.id), 'the delete');
+		held.release();
+		assert_unauthenticated(await toggled, 'the disable on the tombstone');
+		assert.strictEqual(await s.active_grants(), 1, 'the grant is as the delete left it');
+		assert.strictEqual(await s.success_rows('role_grant_revoke'), 0, 'no success row');
 	});
 
 	test('an enable authorized before a purge is refused, writing nothing', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const held = gated.hold_begin();
-			const toggled = s.toggle(true);
-			await held.reached;
-			assert_ok(await s.purge(s.caller.account.id), 'the purge');
-			held.release();
-			assert_unauthenticated(await toggled, 'the enable on the purged account');
-			assert.strictEqual(await s.success_rows('role_grant_create'), 0, 'no success row');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const held = gated.hold_begin();
+		const toggled = s.toggle(true);
+		await held.reached;
+		assert_ok(await s.purge(s.caller.account.id), 'the purge');
+		held.release();
+		assert_unauthenticated(await toggled, 'the enable on the purged account');
+		assert.strictEqual(await s.success_rows('role_grant_create'), 0, 'no success row');
 	});
 });
 
 describe_pg('self_service_role_set across a removal: the account lock serializes', (get_db) => {
-	install_audit_drift_guard();
-
 	test('an enable waits on an uncommitted delete of its account, then is refused', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const r = await race(
-				gated,
-				s.db,
-				() => s.del(s.caller.account.id),
-				() => s.toggle(true)
-			);
-			assert_ok(r.first, 'the delete');
-			assert.ok(r.waited, 'the enable waits on the tombstone');
-			assert_unauthenticated(r.second, 'the enable that waited');
-			assert.strictEqual(await s.active_grants(), 0, 'no grant on the tombstone');
-			assert.strictEqual(await s.success_rows('role_grant_create'), 0, 'no success row');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const r = await race(
+			gated,
+			s.db,
+			() => s.del(s.caller.account.id),
+			() => s.toggle(true)
+		);
+		assert_ok(r.first, 'the delete');
+		assert.ok(r.waited, 'the enable waits on the tombstone');
+		assert_unauthenticated(r.second, 'the enable that waited');
+		assert.strictEqual(await s.active_grants(), 0, 'no grant on the tombstone');
+		assert.strictEqual(await s.success_rows('role_grant_create'), 0, 'no success row');
 	});
 
 	test('a disable waits on an uncommitted delete of its account, then is refused', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated, [ROLE]);
-		try {
-			const r = await race(
-				gated,
-				s.db,
-				() => s.del(s.caller.account.id),
-				() => s.toggle(false)
-			);
-			assert_ok(r.first, 'the delete');
-			assert.ok(r.waited, 'the disable waits on the tombstone');
-			assert_unauthenticated(r.second, 'the disable that waited');
-			assert.strictEqual(await s.active_grants(), 1, 'the grant is as the delete left it');
-			assert.strictEqual(await s.success_rows('role_grant_revoke'), 0, 'no success row');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const r = await race(
+			gated,
+			s.db,
+			() => s.del(s.caller.account.id),
+			() => s.toggle(false)
+		);
+		assert_ok(r.first, 'the delete');
+		assert.ok(r.waited, 'the disable waits on the tombstone');
+		assert_unauthenticated(r.second, 'the disable that waited');
+		assert.strictEqual(await s.active_grants(), 1, 'the grant is as the delete left it');
+		assert.strictEqual(await s.success_rows('role_grant_revoke'), 0, 'no success row');
 	});
 
 	test('a delete waits on an uncommitted enable, which commits on the live account', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const r = await race(
-				gated,
-				s.db,
-				() => s.toggle(true),
-				() => s.del(s.caller.account.id)
-			);
-			assert_ok(r.first, 'the enable');
-			assert.ok(r.waited, "the delete waits on the enable's account lock");
-			assert_ok(r.second, 'the delete');
-			assert.strictEqual(await s.success_rows('role_grant_create'), 1, 'one enable, while live');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const r = await race(
+			gated,
+			s.db,
+			() => s.toggle(true),
+			() => s.del(s.caller.account.id)
+		);
+		assert_ok(r.first, 'the enable');
+		assert.ok(r.waited, "the delete waits on the enable's account lock");
+		assert_ok(r.second, 'the delete');
+		assert.strictEqual(await s.success_rows('role_grant_create'), 1, 'one enable, while live');
 	});
 
 	test('a purge waits on an uncommitted enable, then removes its grant with the account', async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
-		try {
-			const r = await race(
-				gated,
-				s.db,
-				() => s.toggle(true),
-				() => s.purge(s.caller.account.id)
-			);
-			assert_ok(r.first, 'the enable');
-			assert.ok(r.waited, "the purge waits on the enable's account lock");
-			assert_ok(r.second, 'the purge');
-			assert.strictEqual(await s.active_grants(), 0, 'the purge removed the grant');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const r = await race(
+			gated,
+			s.db,
+			() => s.toggle(true),
+			() => s.purge(s.caller.account.id)
+		);
+		assert_ok(r.first, 'the enable');
+		assert.ok(r.waited, "the purge waits on the enable's account lock");
+		assert_ok(r.second, 'the purge');
+		assert.strictEqual(await s.active_grants(), 0, 'the purge removed the grant');
 	});
 
 	/**
@@ -276,82 +239,72 @@ describe_pg('self_service_role_set across a removal: the account lock serializes
 			const s = await setup_admins(gated);
 			const remove = () =>
 				removal === 'delete' ? s.del(s.other.account.id) : s.purge(s.other.account.id);
-			try {
-				const enable_first = await race(gated, s.db, () => s.toggle(true), remove);
-				assert_ok(enable_first.first, 'the enable');
-				assert.ok(enable_first.waited, "the guard waits on the caller's row");
-				assert_ok(enable_first.second, `the ${removal}`);
-				// and the other order, against a third admin's removal
-				const third = await s.test_app.create_account({
-					username: 'race_third_admin',
-					roles: [ROLE_ADMIN]
-				});
-				await s.toggle(false);
-				const removal_first = await race(
-					gated,
-					s.db,
-					() => (removal === 'delete' ? s.del(third.account.id) : s.purge(third.account.id)),
-					() => s.toggle(true)
-				);
-				assert_ok(removal_first.first, `the ${removal}`);
-				assert.ok(removal_first.waited, "the enable waits on the guard's lock on its row");
-				assert_ok(removal_first.second, 'the enable');
-				assert.strictEqual(await s.active_grants(), 1, 'the enable landed');
-			} finally {
-				await s.test_app.cleanup();
-			}
+			const enable_first = await race(gated, s.db, () => s.toggle(true), remove);
+			assert_ok(enable_first.first, 'the enable');
+			assert.ok(enable_first.waited, "the guard waits on the caller's row");
+			assert_ok(enable_first.second, `the ${removal}`);
+			// and the other order, against a third admin's removal
+			const third = await s.test_app.create_account({
+				username: 'race_third_admin',
+				roles: [ROLE_ADMIN]
+			});
+			await s.toggle(false);
+			const removal_first = await race(
+				gated,
+				s.db,
+				() => (removal === 'delete' ? s.del(third.account.id) : s.purge(third.account.id)),
+				() => s.toggle(true)
+			);
+			assert_ok(removal_first.first, `the ${removal}`);
+			assert.ok(removal_first.waited, "the enable waits on the guard's lock on its row");
+			assert_ok(removal_first.second, 'the enable');
+			assert.strictEqual(await s.active_grants(), 1, 'the enable landed');
 		});
 	}
 
 	test("an admin's enable and an accept of the admin offer it made commit in either order", async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated, [ROLE_ADMIN]);
-		try {
-			const recipient = await s.test_app.create_account({ username: 'race_recipient' });
-			const offer = async (): Promise<string> => {
-				const made = await s.call(
-					'role_grant_offer_create',
-					{ to_account_id: recipient.account.id, role: ROLE_ADMIN },
-					s.caller.create_session_headers()
-				);
-				assert_ok(made, 'the offer');
-				assert.ok(made.ok);
-				return (made.result as { offer: { id: string } }).offer.id;
-			};
-			const accept = (offer_id: string) =>
-				s.call('role_grant_offer_accept', { offer_id }, recipient.create_session_headers());
-
-			const first_offer = await offer();
-			const enable_first = await race(
-				gated,
-				s.db,
-				() => s.toggle(true),
-				() => accept(first_offer)
+		const recipient = await s.test_app.create_account({ username: 'race_recipient' });
+		const offer = async (): Promise<string> => {
+			const made = await s.call(
+				'role_grant_offer_create',
+				{ to_account_id: recipient.account.id, role: ROLE_ADMIN },
+				s.caller.create_session_headers()
 			);
-			assert_ok(enable_first.first, 'the enable');
-			assert.ok(enable_first.waited, "the accept waits on its grantor's row");
-			assert_ok(enable_first.second, 'the accept');
+			assert_ok(made, 'the offer');
+			assert.ok(made.ok);
+			return (made.result as { offer: { id: string } }).offer.id;
+		};
+		const accept = (offer_id: string) =>
+			s.call('role_grant_offer_accept', { offer_id }, recipient.create_session_headers());
 
-			await s.toggle(false);
-			const second_offer = await offer();
-			const accept_first = await race(
-				gated,
-				s.db,
-				() => accept(second_offer),
-				() => s.toggle(true)
-			);
-			assert_ok(accept_first.first, 'the accept');
-			assert.ok(accept_first.waited, "the enable waits on the accept's share lock");
-			assert_ok(accept_first.second, 'the enable');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const first_offer = await offer();
+		const enable_first = await race(
+			gated,
+			s.db,
+			() => s.toggle(true),
+			() => accept(first_offer)
+		);
+		assert_ok(enable_first.first, 'the enable');
+		assert.ok(enable_first.waited, "the accept waits on its grantor's row");
+		assert_ok(enable_first.second, 'the accept');
+
+		await s.toggle(false);
+		const second_offer = await offer();
+		const accept_first = await race(
+			gated,
+			s.db,
+			() => accept(second_offer),
+			() => s.toggle(true)
+		);
+		assert_ok(accept_first.first, 'the accept');
+		assert.ok(accept_first.waited, "the enable waits on the accept's share lock");
+		assert_ok(accept_first.second, 'the enable');
 	});
 });
 
 describe_pg("self_service_role_set across an admin's revoke: the revoke sticks", (get_db) => {
-	install_audit_drift_guard();
-
 	/** The caller's account gains a second actor; the first holds `ROLE` by a direct grant. */
 	const setup_two_actors = async (gated: GatedDb) => {
 		const s = await setup(gated);
@@ -390,30 +343,22 @@ describe_pg("self_service_role_set across an admin's revoke: the revoke sticks",
 	test("an enable waiting on an admin's revoke of another actor's grant is refused", async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup_two_actors(gated);
-		try {
-			const r = await race(gated, s.db, s.admin_revoke, () => s.toggle_second(true));
-			assert_ok(r.first, 'the revoke');
-			assert.ok(r.waited, 'the enable waits on the account row');
-			assert_revoke_sticks(r.second, 'the enable after the revoke');
-			assert.strictEqual((await s.second_grants()).length, 0, 'no grant');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const r = await race(gated, s.db, s.admin_revoke, () => s.toggle_second(true));
+		assert_ok(r.first, 'the revoke');
+		assert.ok(r.waited, 'the enable waits on the account row');
+		assert_revoke_sticks(r.second, 'the enable after the revoke');
+		assert.strictEqual((await s.second_grants()).length, 0, 'no grant');
 	});
 
 	test("an admin's revoke waiting on an enable commits after it and sticks", async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup_two_actors(gated);
-		try {
-			const r = await race(gated, s.db, () => s.toggle_second(true), s.admin_revoke);
-			assert_ok(r.first, 'the enable');
-			assert.ok(r.waited, 'the revoke waits on the account row');
-			assert_ok(r.second, 'the revoke');
-			assert.strictEqual((await s.second_grants()).length, 1, "the enable's grant stands");
-			assert_ok(await s.toggle_second(false), 'the disable');
-			assert_revoke_sticks(await s.toggle_second(true), 'the enable after the disable');
-		} finally {
-			await s.test_app.cleanup();
-		}
+		const r = await race(gated, s.db, () => s.toggle_second(true), s.admin_revoke);
+		assert_ok(r.first, 'the enable');
+		assert.ok(r.waited, 'the revoke waits on the account row');
+		assert_ok(r.second, 'the revoke');
+		assert.strictEqual((await s.second_grants()).length, 1, "the enable's grant stands");
+		assert_ok(await s.toggle_second(false), 'the disable');
+		assert_revoke_sticks(await s.toggle_second(true), 'the enable after the disable');
 	});
 });

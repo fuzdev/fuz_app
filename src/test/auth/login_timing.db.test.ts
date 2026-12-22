@@ -247,22 +247,18 @@ describe('login refused at password admission', () => {
 					})
 				)
 		});
-		try {
-			for (const username of ['keeper', 'nonexistent']) {
-				const res = await test_app.app.request('/api/account/login', {
-					method: 'POST',
-					headers: login_headers,
-					body: JSON.stringify({ username, password: 'any-password-1234' })
-				});
-				assert.strictEqual(res.status, 503, username);
-				assert.deepStrictEqual(await res.json(), { error: 'service_unavailable' });
-			}
-			const rows = await test_app.backend.deps.db.query<{ count: number }>(
-				"SELECT count(*)::int AS count FROM audit_log WHERE event_type = 'login'"
-			);
-			assert.strictEqual(rows[0]!.count, 0);
-		} finally {
-			await test_app.cleanup();
+		for (const username of ['keeper', 'nonexistent']) {
+			const res = await test_app.app.request('/api/account/login', {
+				method: 'POST',
+				headers: login_headers,
+				body: JSON.stringify({ username, password: 'any-password-1234' })
+			});
+			assert.strictEqual(res.status, 503, username);
+			assert.deepStrictEqual(await res.json(), { error: 'service_unavailable' });
 		}
+		const rows = await test_app.backend.deps.db.query<{ count: number }>(
+			"SELECT count(*)::int AS count FROM audit_log WHERE event_type = 'login'"
+		);
+		assert.strictEqual(rows[0]!.count, 0);
 	});
 });

@@ -23,6 +23,8 @@ import {
 import type { BackendConfig } from '#lib/testing/cross_backend/backend_config.ts';
 import { in_process_capabilities } from '#lib/testing/cross_backend/capabilities.ts';
 
+import { free_port, is_process_running } from './process_test_helpers.ts';
+
 /**
  * A stand-in backend: `MODE` picks its behavior, `PORT` its port,
  * `TOKEN_PATH` where it writes its daemon token.
@@ -136,15 +138,6 @@ const listen = async (): Promise<number> => {
 	return (server.address() as { port: number }).port;
 };
 
-/** A loopback port nothing listens on — bound once to learn it, then released. */
-const free_port = async (): Promise<number> => {
-	const server = createServer();
-	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-	const { port } = server.address() as { port: number };
-	await new Promise((resolve) => server.close(resolve));
-	return port;
-};
-
 const make_config = async (
 	port: number,
 	mode: string,
@@ -181,16 +174,6 @@ const make_config = async (
 		capabilities: in_process_capabilities,
 		...overrides
 	};
-};
-
-/** Whether `pid` names a running process (signal 0 probes without signalling). */
-const is_process_running = (pid: number): boolean => {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
-	}
 };
 
 const rejection = async (promise: Promise<unknown>): Promise<Error> => {

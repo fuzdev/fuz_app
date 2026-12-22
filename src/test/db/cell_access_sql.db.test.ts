@@ -49,14 +49,13 @@ import {
 	query_cell_member_list_for_list
 } from '#lib/db/cell_member_queries.ts';
 import { CELL_CALLER_ANONYMOUS, cell_caller_from_auth } from '#lib/db/cell_access_sql.ts';
-import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
 import type { RequestContext } from '#lib/auth/request_context.ts';
 import type { CellVisibility } from '#lib/auth/cell_json_schema.ts';
 import type { QueryDeps } from '#lib/db/query_deps.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
-import { describe_db } from '../cell_db_fixture.ts';
+import { describe_db, seed_actor } from '../cell_db_fixture.ts';
 
 /**
  * The cells among `ids` the one read admits `auth` to view — the reference
@@ -86,9 +85,6 @@ const GRANTS = [
 	['actor', 'editor'],
 	['role', 'editor']
 ] as const;
-
-const seed_actor = async (deps: QueryDeps, username: string): Promise<Uuid> =>
-	(await query_create_account_with_actor(deps, { username, password_hash: 'x' })).actor.id;
 
 /** A request context for `actor_id` holding `roles` (global, active unless `expired`). */
 const ctx = (

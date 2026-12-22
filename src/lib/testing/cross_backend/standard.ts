@@ -6,8 +6,7 @@ import '../assert_dev_env.ts';
  * raw request heads over a socket, and `describe_round_trip_validation`,
  * `describe_rpc_round_trip_tests` and `describe_data_exposure_tests`, which
  * build fixtures outside a test. The standard auth suites, which it can, are
- * `standard_auth.ts`; `describe_standard_cross_process_tests`
- * (`standard_bundle.ts`) runs both in one call.
+ * `standard_auth.ts`.
  *
  * @module
  */

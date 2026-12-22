@@ -30,7 +30,6 @@ import { cell_grant_create_action_spec } from '#lib/auth/cell_grant_action_specs
 import { query_role_grant_offer_create } from '#lib/auth/role_grant_offer_queries.ts';
 import { query_cell_create, query_cell_live_of_kind } from '#lib/db/cell_queries.ts';
 import { create_test_role_grant_direct } from '#lib/testing/db_entities.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import type { Db } from '#lib/db/db.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
@@ -158,8 +157,6 @@ const audit_rows_after = async (db: Db, seq: string): Promise<Array<AuditRow>> =
 	}));
 
 describe_db('cell_delete tears down a cell-backed scope', (get_db) => {
-	install_audit_drift_guard();
-
 	const setup = async (registry: RoleRegistry = roles) => {
 		const app = await create_cell_test_app(get_db, { roles: registry });
 		const owner = await app.create_account({ username: 'teardown_owner' });
@@ -174,223 +171,194 @@ describe_db('cell_delete tears down a cell-backed scope', (get_db) => {
 	test('deleting a scope cell revokes its grants and supersedes its offers, scope_destroyed', async () => {
 		const db = get_db();
 		const { app, owner, del, cell } = await setup();
-		try {
-			const a = await app.create_account({ username: 'teardown_member_a' });
-			const b = await app.create_account({ username: 'teardown_member_b' });
-			const recipient = await app.create_account({ username: 'teardown_recipient' });
-			const space = await cell(SCOPE_KIND);
-			const other_space = await cell(SCOPE_KIND);
-			const child_space = (
-				await query_cell_create(
-					{ db },
-					{
-						data: {},
-						kind: SCOPE_KIND,
-						parent_id: space,
-						root_id: space,
-						created_by: owner.actor.id
-					}
-				)
-			).id;
-
-			const grant_a = await seed_grant(db, a.actor.id, space);
-			const grant_b = await seed_grant(db, b.actor.id, space);
-			const global = await seed_grant(db, a.actor.id, null);
-			const at_other = await seed_grant(db, b.actor.id, other_space);
-			const at_child = await seed_grant(db, b.actor.id, child_space);
-			const offer = await seed_offer(db, owner.actor.id, recipient.account.id, space);
-			const offer_at_other = await seed_offer(
-				db,
-				owner.actor.id,
-				recipient.account.id,
-				other_space
-			);
-			const seq = await audit_seq(db);
-
-			const res = await del(space);
-			assert.ok(res.ok, JSON.stringify(res));
-
-			const torn_down = { revoked_by: owner.actor.id, revoked_reason: 'scope_destroyed' };
-			assert.deepStrictEqual(await grant_revocation(db, grant_a), torn_down);
-			assert.deepStrictEqual(await grant_revocation(db, grant_b), torn_down);
-			assert.ok(await offer_superseded(db, offer), 'the offer at the scope ends');
-			assert.strictEqual(await grant_revocation(db, global), null, 'a global grant stays');
-			assert.strictEqual(await grant_revocation(db, at_other), null, "another scope's grant stays");
-			assert.ok(!(await offer_superseded(db, offer_at_other)), "another scope's offer stays");
-			assert.strictEqual(
-				await grant_revocation(db, at_child),
-				null,
-				'the delete is not recursive: a scope cell beneath keeps its grants'
-			);
-
-			// The teardown's rows, grants in id order, then the delete's.
-			const acting = { actor_id: owner.actor.id, account_id: owner.account.id };
-			const revoked = [
-				{ id: grant_a, account: a.account.id, actor: a.actor.id },
-				{ id: grant_b, account: b.account.id, actor: b.actor.id }
-			].sort((x, y) => (x.id < y.id ? -1 : 1));
-			const expected: Array<AuditRow> = [
-				...revoked.map((r) => ({
-					event_type: 'role_grant_revoke',
-					...acting,
-					target_account_id: r.account,
-					target_actor_id: r.actor,
-					metadata: {
-						role: ROLE,
-						role_grant_id: r.id,
-						scope_kind: SCOPE_KIND,
-						scope_id: space,
-						reason: 'scope_destroyed'
-					}
-				})),
+		const a = await app.create_account({ username: 'teardown_member_a' });
+		const b = await app.create_account({ username: 'teardown_member_b' });
+		const recipient = await app.create_account({ username: 'teardown_recipient' });
+		const space = await cell(SCOPE_KIND);
+		const other_space = await cell(SCOPE_KIND);
+		const child_space = (
+			await query_cell_create(
+				{ db },
 				{
-					event_type: 'role_grant_offer_supersede',
-					...acting,
-					target_account_id: recipient.account.id,
-					target_actor_id: null,
-					metadata: {
-						offer_id: offer,
-						role: ROLE,
-						scope_id: space,
-						reason: 'scope_destroyed',
-						cause_id: space
-					}
-				},
-				{
-					event_type: 'cell_delete',
-					...acting,
-					target_account_id: null,
-					target_actor_id: null,
-					metadata: { cell_id: space, kind: SCOPE_KIND }
+					data: {},
+					kind: SCOPE_KIND,
+					parent_id: space,
+					root_id: space,
+					created_by: owner.actor.id
 				}
-			];
-			assert.deepStrictEqual(await audit_rows_after(db, seq), expected);
-		} finally {
-			await app.cleanup();
-		}
+			)
+		).id;
+
+		const grant_a = await seed_grant(db, a.actor.id, space);
+		const grant_b = await seed_grant(db, b.actor.id, space);
+		const global = await seed_grant(db, a.actor.id, null);
+		const at_other = await seed_grant(db, b.actor.id, other_space);
+		const at_child = await seed_grant(db, b.actor.id, child_space);
+		const offer = await seed_offer(db, owner.actor.id, recipient.account.id, space);
+		const offer_at_other = await seed_offer(db, owner.actor.id, recipient.account.id, other_space);
+		const seq = await audit_seq(db);
+
+		const res = await del(space);
+		assert.ok(res.ok, JSON.stringify(res));
+
+		const torn_down = { revoked_by: owner.actor.id, revoked_reason: 'scope_destroyed' };
+		assert.deepStrictEqual(await grant_revocation(db, grant_a), torn_down);
+		assert.deepStrictEqual(await grant_revocation(db, grant_b), torn_down);
+		assert.ok(await offer_superseded(db, offer), 'the offer at the scope ends');
+		assert.strictEqual(await grant_revocation(db, global), null, 'a global grant stays');
+		assert.strictEqual(await grant_revocation(db, at_other), null, "another scope's grant stays");
+		assert.ok(!(await offer_superseded(db, offer_at_other)), "another scope's offer stays");
+		assert.strictEqual(
+			await grant_revocation(db, at_child),
+			null,
+			'the delete is not recursive: a scope cell beneath keeps its grants'
+		);
+
+		// The teardown's rows, grants in id order, then the delete's.
+		const acting = { actor_id: owner.actor.id, account_id: owner.account.id };
+		const revoked = [
+			{ id: grant_a, account: a.account.id, actor: a.actor.id },
+			{ id: grant_b, account: b.account.id, actor: b.actor.id }
+		].sort((x, y) => (x.id < y.id ? -1 : 1));
+		const expected: Array<AuditRow> = [
+			...revoked.map((r) => ({
+				event_type: 'role_grant_revoke',
+				...acting,
+				target_account_id: r.account,
+				target_actor_id: r.actor,
+				metadata: {
+					role: ROLE,
+					role_grant_id: r.id,
+					scope_kind: SCOPE_KIND,
+					scope_id: space,
+					reason: 'scope_destroyed'
+				}
+			})),
+			{
+				event_type: 'role_grant_offer_supersede',
+				...acting,
+				target_account_id: recipient.account.id,
+				target_actor_id: null,
+				metadata: {
+					offer_id: offer,
+					role: ROLE,
+					scope_id: space,
+					reason: 'scope_destroyed',
+					cause_id: space
+				}
+			},
+			{
+				event_type: 'cell_delete',
+				...acting,
+				target_account_id: null,
+				target_actor_id: null,
+				metadata: { cell_id: space, kind: SCOPE_KIND }
+			}
+		];
+		assert.deepStrictEqual(await audit_rows_after(db, seq), expected);
 	});
 
 	test('deleting a cell of a kind no scope kind names, or of no kind, revokes nothing', async () => {
 		const db = get_db();
 		const { app, owner, del, cell } = await setup();
-		try {
-			const member = await app.create_account({ username: 'no_teardown_member' });
-			const recipient = await app.create_account({ username: 'no_teardown_recipient' });
-			for (const kind of [OTHER_KIND, undefined]) {
-				const cell_id = await cell(kind);
-				const grant = await seed_grant(db, member.actor.id, cell_id);
-				const offer = await seed_offer(db, owner.actor.id, recipient.account.id, cell_id);
-				const seq = await audit_seq(db);
-				const res = await del(cell_id);
-				assert.ok(res.ok, JSON.stringify(res));
-				assert.strictEqual(await grant_revocation(db, grant), null, `${kind}: the grant stays`);
-				assert.ok(!(await offer_superseded(db, offer)), `${kind}: the offer stays`);
-				assert.deepStrictEqual(
-					(await audit_rows_after(db, seq)).map((row) => row.event_type),
-					['cell_delete']
-				);
-			}
-		} finally {
-			await app.cleanup();
+		const member = await app.create_account({ username: 'no_teardown_member' });
+		const recipient = await app.create_account({ username: 'no_teardown_recipient' });
+		for (const kind of [OTHER_KIND, undefined]) {
+			const cell_id = await cell(kind);
+			const grant = await seed_grant(db, member.actor.id, cell_id);
+			const offer = await seed_offer(db, owner.actor.id, recipient.account.id, cell_id);
+			const seq = await audit_seq(db);
+			const res = await del(cell_id);
+			assert.ok(res.ok, JSON.stringify(res));
+			assert.strictEqual(await grant_revocation(db, grant), null, `${kind}: the grant stays`);
+			assert.ok(!(await offer_superseded(db, offer)), `${kind}: the offer stays`);
+			assert.deepStrictEqual(
+				(await audit_rows_after(db, seq)).map((row) => row.event_type),
+				['cell_delete']
+			);
 		}
 	});
 
 	test('a hand-written `exists` over cells, naming no `cell_kind`, gets no teardown', async () => {
 		const db = get_db();
 		const { app, owner, del, cell } = await setup(roles_hand_written);
-		try {
-			const member = await app.create_account({ username: 'hand_written_member' });
-			const recipient = await app.create_account({ username: 'hand_written_recipient' });
-			const space = await cell(SCOPE_KIND);
-			const grant = await seed_grant(db, member.actor.id, space);
-			const offer = await seed_offer(db, owner.actor.id, recipient.account.id, space);
-			const res = await del(space);
-			assert.ok(res.ok, JSON.stringify(res));
-			assert.strictEqual(await grant_revocation(db, grant), null, 'the grant stays');
-			assert.ok(!(await offer_superseded(db, offer)), 'the offer stays');
-		} finally {
-			await app.cleanup();
-		}
+		const member = await app.create_account({ username: 'hand_written_member' });
+		const recipient = await app.create_account({ username: 'hand_written_recipient' });
+		const space = await cell(SCOPE_KIND);
+		const grant = await seed_grant(db, member.actor.id, space);
+		const offer = await seed_offer(db, owner.actor.id, recipient.account.id, space);
+		const res = await del(space);
+		assert.ok(res.ok, JSON.stringify(res));
+		assert.strictEqual(await grant_revocation(db, grant), null, 'the grant stays');
+		assert.ok(!(await offer_superseded(db, offer)), 'the offer stays');
 	});
 
 	test('a caller refused the delete tears nothing down', async () => {
 		const db = get_db();
 		const { app, owner, del, cell } = await setup();
-		try {
-			const stranger = await app.create_account({ username: 'refused_stranger' });
-			const member = await app.create_account({ username: 'refused_member' });
-			const recipient = await app.create_account({ username: 'refused_recipient' });
-			const space = await cell(SCOPE_KIND);
-			const grant = await seed_grant(db, member.actor.id, space);
-			const offer = await seed_offer(db, owner.actor.id, recipient.account.id, space);
-			const seq = await audit_seq(db);
-			const res = await del(space, stranger.create_session_headers());
-			assert.ok(!res.ok);
-			assert.strictEqual(res.status, 404);
-			assert.strictEqual(error_reason(res), ERROR_CELL_NOT_FOUND);
-			assert.strictEqual(await grant_revocation(db, grant), null, 'the grant stays');
-			assert.ok(!(await offer_superseded(db, offer)), 'the offer stays');
-			assert.deepStrictEqual(await audit_rows_after(db, seq), []);
-		} finally {
-			await app.cleanup();
-		}
+		const stranger = await app.create_account({ username: 'refused_stranger' });
+		const member = await app.create_account({ username: 'refused_member' });
+		const recipient = await app.create_account({ username: 'refused_recipient' });
+		const space = await cell(SCOPE_KIND);
+		const grant = await seed_grant(db, member.actor.id, space);
+		const offer = await seed_offer(db, owner.actor.id, recipient.account.id, space);
+		const seq = await audit_seq(db);
+		const res = await del(space, stranger.create_session_headers());
+		assert.ok(!res.ok);
+		assert.strictEqual(res.status, 404);
+		assert.strictEqual(error_reason(res), ERROR_CELL_NOT_FOUND);
+		assert.strictEqual(await grant_revocation(db, grant), null, 'the grant stays');
+		assert.ok(!(await offer_superseded(db, offer)), 'the offer stays');
+		assert.deepStrictEqual(await audit_rows_after(db, seq), []);
 	});
 
 	test("an editor grant on an owned scope cell can't delete it, so nothing is torn down", async () => {
 		const db = get_db();
 		const { app, owner, del, cell } = await setup();
-		try {
-			const editor = await app.create_account({ username: 'editor_teardown' });
-			const member = await app.create_account({ username: 'editor_teardown_member' });
-			const recipient = await app.create_account({ username: 'editor_teardown_recipient' });
-			const space = await cell(SCOPE_KIND);
-			const g = await call(
-				app,
-				cell_grant_create_action_spec,
-				{
-					cell_id: space,
-					level: 'editor',
-					principal: { kind: 'actor', actor_id: editor.actor.id }
-				},
-				owner.create_session_headers()
-			);
-			assert.ok(g.ok, JSON.stringify(g));
-			const grant = await seed_grant(db, member.actor.id, space);
-			const offer = await seed_offer(db, owner.actor.id, recipient.account.id, space);
-			const seq = await audit_seq(db);
-			const res = await del(space, editor.create_session_headers());
-			assert.ok(!res.ok, JSON.stringify(res));
-			assert.strictEqual(res.status, 404);
-			assert.strictEqual(error_reason(res), ERROR_CELL_NOT_FOUND);
-			assert.strictEqual(await grant_revocation(db, grant), null, 'the grant stays');
-			assert.ok(!(await offer_superseded(db, offer)), 'the offer stays');
-			assert.deepStrictEqual(await audit_rows_after(db, seq), []);
-			// the owner still can
-			const by_owner = await del(space);
-			assert.ok(by_owner.ok, JSON.stringify(by_owner));
-			assert.ok(await grant_revocation(db, grant), 'the owner tears it down');
-		} finally {
-			await app.cleanup();
-		}
+		const editor = await app.create_account({ username: 'editor_teardown' });
+		const member = await app.create_account({ username: 'editor_teardown_member' });
+		const recipient = await app.create_account({ username: 'editor_teardown_recipient' });
+		const space = await cell(SCOPE_KIND);
+		const g = await call(
+			app,
+			cell_grant_create_action_spec,
+			{
+				cell_id: space,
+				level: 'editor',
+				principal: { kind: 'actor', actor_id: editor.actor.id }
+			},
+			owner.create_session_headers()
+		);
+		assert.ok(g.ok, JSON.stringify(g));
+		const grant = await seed_grant(db, member.actor.id, space);
+		const offer = await seed_offer(db, owner.actor.id, recipient.account.id, space);
+		const seq = await audit_seq(db);
+		const res = await del(space, editor.create_session_headers());
+		assert.ok(!res.ok, JSON.stringify(res));
+		assert.strictEqual(res.status, 404);
+		assert.strictEqual(error_reason(res), ERROR_CELL_NOT_FOUND);
+		assert.strictEqual(await grant_revocation(db, grant), null, 'the grant stays');
+		assert.ok(!(await offer_superseded(db, offer)), 'the offer stays');
+		assert.deepStrictEqual(await audit_rows_after(db, seq), []);
+		// the owner still can
+		const by_owner = await del(space);
+		assert.ok(by_owner.ok, JSON.stringify(by_owner));
+		assert.ok(await grant_revocation(db, grant), 'the owner tears it down');
 	});
 
 	test('deleting an already-deleted scope cell is a 404 that revokes nothing', async () => {
 		const db = get_db();
 		const { app, del, cell } = await setup();
-		try {
-			const member = await app.create_account({ username: 'redelete_member' });
-			const space = await cell(SCOPE_KIND);
-			const first = await del(space);
-			assert.ok(first.ok, JSON.stringify(first));
-			// a grant that reached the dead scope by other means
-			const late = await seed_grant(db, member.actor.id, space);
-			const again = await del(space);
-			assert.ok(!again.ok);
-			assert.strictEqual(again.status, 404);
-			assert.strictEqual(error_reason(again), ERROR_CELL_NOT_FOUND);
-			assert.strictEqual(await grant_revocation(db, late), null, 'the grant stays');
-		} finally {
-			await app.cleanup();
-		}
+		const member = await app.create_account({ username: 'redelete_member' });
+		const space = await cell(SCOPE_KIND);
+		const first = await del(space);
+		assert.ok(first.ok, JSON.stringify(first));
+		// a grant that reached the dead scope by other means
+		const late = await seed_grant(db, member.actor.id, space);
+		const again = await del(space);
+		assert.ok(!again.ok);
+		assert.strictEqual(again.status, 404);
+		assert.strictEqual(error_reason(again), ERROR_CELL_NOT_FOUND);
+		assert.strictEqual(await grant_revocation(db, late), null, 'the grant stays');
 	});
 });

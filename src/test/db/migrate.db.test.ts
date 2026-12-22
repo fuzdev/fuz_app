@@ -25,6 +25,7 @@ import {
 } from '#lib/db/migrate.ts';
 import { pg_error_code } from '#lib/db/pg_error.ts';
 import { create_default_db_factory, reset_public_schema } from '#lib/testing/db.ts';
+import { named, seed_applied_row } from './migration_test_helpers.ts';
 import { AUTH_MIGRATION_NS } from '#lib/auth/migrations.ts';
 import { CELL_MIGRATION_NS } from '#lib/db/cell_migrations.ts';
 import { FACT_MIGRATION_NS } from '#lib/db/fact_migrations.ts';
@@ -45,8 +46,6 @@ beforeEach(async () => {
 	await reset_public_schema(db);
 });
 
-const named = (name: string, sql = 'SELECT 1'): Migration => ({ name, sql });
-
 /** A statement every engine refuses, with SQLSTATE `42P01`. */
 const FAILING_SQL = 'SELECT * FROM migrate_missing_table';
 
@@ -65,18 +64,6 @@ const read_run_log = async (): Promise<Array<string>> =>
 
 const table_exists = async (name: string): Promise<boolean> =>
 	(await db.query('SELECT tablename FROM pg_tables WHERE tablename = $1', [name])).length > 0;
-
-const seed_applied_row = async (
-	namespace: string,
-	name: string,
-	sequence: number
-): Promise<void> => {
-	await db.query(`INSERT INTO schema_version (namespace, name, sequence) VALUES ($1, $2, $3)`, [
-		namespace,
-		name,
-		sequence
-	]);
-};
 
 const assert_migration_error = (err: unknown): MigrationError => {
 	assert.ok(err instanceof MigrationError, `expected MigrationError, got ${err}`);
@@ -130,8 +117,8 @@ describe('run_migrations', () => {
 		const ns: MigrationNamespace = { namespace: 'older_ns', migrations };
 
 		await run_migrations(db, [ns]);
-		await seed_applied_row('older_ns', 'm2_unknown', 2);
-		await seed_applied_row('older_ns', 'm3_unknown', 3);
+		await seed_applied_row(db, 'older_ns', 'm2_unknown', 2);
+		await seed_applied_row(db, 'older_ns', 'm3_unknown', 3);
 
 		const err = assert_migration_error(await assert_rejects(() => run_migrations(db, [ns])));
 		assert.strictEqual(err.kind, 'binary-older-than-db');
@@ -154,8 +141,8 @@ describe('run_migrations', () => {
 
 		// seed applied rows where index 1 has the wrong name
 		await run_migrations(db, [{ namespace: 'diverge_ns', migrations: [] }]);
-		await seed_applied_row('diverge_ns', 'm0', 0);
-		await seed_applied_row('diverge_ns', 'wrong_name', 1);
+		await seed_applied_row(db, 'diverge_ns', 'm0', 0);
+		await seed_applied_row(db, 'diverge_ns', 'wrong_name', 1);
 
 		const err = assert_migration_error(await assert_rejects(() => run_migrations(db, [ns])));
 		assert.strictEqual(err.kind, 'name-divergence-at-N');
@@ -178,8 +165,8 @@ describe('run_migrations', () => {
 		const ns: MigrationNamespace = { namespace: 'eq_diverge_ns', migrations: code_migrations };
 
 		await run_migrations(db, [{ namespace: 'eq_diverge_ns', migrations: [] }]);
-		await seed_applied_row('eq_diverge_ns', 'm0', 0);
-		await seed_applied_row('eq_diverge_ns', 'wrong_at_end', 1);
+		await seed_applied_row(db, 'eq_diverge_ns', 'm0', 0);
+		await seed_applied_row(db, 'eq_diverge_ns', 'wrong_at_end', 1);
 
 		const err = assert_migration_error(await assert_rejects(() => run_migrations(db, [ns])));
 		assert.strictEqual(err.kind, 'name-divergence-at-N');
@@ -210,10 +197,10 @@ describe('run_migrations', () => {
 
 		await run_migrations(db, [{ namespace: 'order_ns', migrations: [] }]);
 		// applied has 4 rows (> code.length=3) AND a divergence at index 1
-		await seed_applied_row('order_ns', 'm0', 0);
-		await seed_applied_row('order_ns', 'wrong_at_overlap', 1);
-		await seed_applied_row('order_ns', 'm2', 2);
-		await seed_applied_row('order_ns', 'm3_unknown', 3);
+		await seed_applied_row(db, 'order_ns', 'm0', 0);
+		await seed_applied_row(db, 'order_ns', 'wrong_at_overlap', 1);
+		await seed_applied_row(db, 'order_ns', 'm2', 2);
+		await seed_applied_row(db, 'order_ns', 'm3_unknown', 3);
 
 		const err = assert_migration_error(await assert_rejects(() => run_migrations(db, [ns])));
 		assert.strictEqual(err.kind, 'binary-older-than-db');
@@ -489,7 +476,7 @@ describe('run_migrations', () => {
 			// re-INSERT with a sequence value LOWER than the rows that follow it
 			// (the design's prescribed repair). The sentinel sequence we pick
 			// must be < 2 (the sequence of the next row, 'mid_2'), so we use 1.
-			await seed_applied_row('middle_del_ns', 'mid_1', 1);
+			await seed_applied_row(db, 'middle_del_ns', 'mid_1', 1);
 
 			// runner re-reads ORDER BY sequence and sees the prefix matching code
 			const results = await run_migrations(db, [ns]);
@@ -518,7 +505,7 @@ describe('run_migrations', () => {
 				'gap_ns',
 				'gap_2'
 			]);
-			await seed_applied_row('gap_ns', 'gap_2', 1002); // big gap from 1 to 1002
+			await seed_applied_row(db, 'gap_ns', 'gap_2', 1002); // big gap from 1 to 1002
 
 			const results = await run_migrations(db, [ns]);
 			assert.strictEqual(results.length, 0); // up-to-date
@@ -682,7 +669,7 @@ describe('checksums', () => {
 				namespace TEXT NOT NULL, name TEXT NOT NULL, sequence INT NOT NULL,
 				applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (namespace, name))`
 		);
-		await seed_applied_row(NS, 'm0', 0);
+		await seed_applied_row(db, NS, 'm0', 0);
 		assert.isFalse(await query_schema_version_has_checksum(db));
 		await run_migrations(db, [{ namespace: NS, migrations: ran }]);
 		assert.isTrue(await query_schema_version_has_checksum(db));
@@ -696,8 +683,8 @@ describe('checksums', () => {
 				namespace TEXT NOT NULL, name TEXT NOT NULL, sequence INT NOT NULL,
 				applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (namespace, name))`
 		);
-		await seed_applied_row(NS, 'm0', 0);
-		await seed_applied_row(NS, 'm1', 1);
+		await seed_applied_row(db, NS, 'm0', 0);
+		await seed_applied_row(db, NS, 'm1', 1);
 		await db.query('ALTER TABLE schema_version ADD COLUMN IF NOT EXISTS checksum TEXT');
 		await db.query('UPDATE schema_version SET checksum = $1 WHERE namespace = $2 AND name = $3', [
 			EXPECTED,

@@ -12,7 +12,7 @@
  */
 
 import { describe, test, assert } from 'vitest';
-import { format_issue, is_schema, parse, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
+import { parse, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 
 import { WireIssue } from '#lib/schema_issues.ts';
 import { HealthResponse } from '#lib/http/health_schema.ts';
@@ -60,6 +60,7 @@ import {
 	to_error_schemas
 } from '#lib/http/error_schemas.ts';
 import { generate_app_surface } from '#lib/http/surface.ts';
+import { fuz_slot, first_issue } from './schema_test_helpers.ts';
 
 /** The origin pattern refusal kinds, in their order: a shared contract with the Rust spine. */
 const ORIGIN_PATTERN_KINDS = [
@@ -98,22 +99,8 @@ const surface_spec = create_surface_route_spec({
 });
 const audit_shape = create_audit_log_route_shape();
 
-/** A route slot, typed `AnySchema`, as the fuz_schema schema it must be. */
-const fuz_slot = (schema: AnySchema | undefined): AnySchema => {
-	if (!is_schema(schema)) throw new Error('a route slot is no fuz_schema schema');
-	return schema;
-};
-
 const ready_503 = to_error_schemas(ready_spec.errors ?? [])[503]!;
 const status_output = fuz_slot(status_spec.output);
-
-/** The first issue of a failed parse, with its message. */
-const first_issue = (schema: AnySchema, input: unknown) => {
-	const result = parse(schema, input);
-	assert.ok(!result.ok);
-	const { kind, path, expected, received } = result.issues[0]!;
-	return { kind, path, expected, received, message: format_issue(result.issues[0]!) };
-};
 
 // every `literal(null)` slot, a route with no body or no JSON response
 const NULL_SLOTS: Array<[name: string, schema: AnySchema]> = [

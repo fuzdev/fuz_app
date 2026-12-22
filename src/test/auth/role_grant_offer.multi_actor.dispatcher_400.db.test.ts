@@ -20,11 +20,7 @@ import { ERROR_ACTOR_REQUIRED } from '#lib/http/error_schemas.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_route_specs,
-	session_cookie_name
-} from './role_grant_offer_test_helpers.ts';
+import { RPC_PATH, offer_test_app_options } from './role_grant_offer_test_helpers.ts';
 import { create_multi_actor_helpers } from './role_grant_offer.multi_actor.fixtures.ts';
 
 describe_db('role_grant_offer.multi_actor — dispatcher_400', (get_db) => {
@@ -41,11 +37,7 @@ describe_db('role_grant_offer.multi_actor — dispatcher_400', (get_db) => {
 			// in the sibling test). `rpc_call_for_spec` rejects non-
 			// envelope bodies, so reaching the data assertions is itself
 			// the regression guard for the dispatcher's envelope wrap.
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({
 				username: 'multi_actor_middleware_400'
 			});
@@ -76,11 +68,7 @@ describe_db('role_grant_offer.multi_actor — dispatcher_400', (get_db) => {
 		test('authenticated single-actor account passes middleware (no false positive)', async () => {
 			// Regression guard for the v1 1:1 default — middleware must
 			// transparently pick the unique actor and not 400.
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({
 				username: 'multi_actor_single_passes'
 			});
@@ -104,11 +92,7 @@ describe_db('role_grant_offer.multi_actor — dispatcher_400', (get_db) => {
 			// dispatcher's wrap continues to populate `jsonrpc`, `id`,
 			// `error.code`, `error.message`, `error.data.reason`, and
 			// `error.data.available`.
-			const test_app = await create_test_app({
-				session_cookie_name,
-				create_route_specs,
-				db: get_db()
-			});
+			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const recipient = await test_app.create_account({
 				username: 'multi_actor_envelope_regression'
 			});

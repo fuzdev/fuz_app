@@ -29,7 +29,6 @@ import {
 import { type CellPath } from '#lib/auth/cell_json_schema.ts';
 import type { CellCreateAuthorize } from '#lib/auth/cell_create_authorize.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import type { TestApp } from '#lib/testing/test_app.ts';
 import { create_cell_test_app, create_cell, call } from './cell_test_helpers.ts';
 import { error_reason } from './rpc_test_helpers.ts';
@@ -49,8 +48,6 @@ const deny_gated: CellCreateAuthorize = {
 };
 
 describe_db('cell create authorizer + kind invariants', (get_db) => {
-	install_audit_drift_guard();
-
 	describe('authorize_create gate', () => {
 		test('deny-all → cell_create is forbidden (403) for a parentless create', async () => {
 			const app = await create_cell_test_app(get_db, { authorize_create: deny_all });

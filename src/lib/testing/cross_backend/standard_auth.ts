@@ -11,8 +11,7 @@ import '../assert_dev_env.ts';
  *
  * The rest of the standard suites — the middleware-gate probes, written to a
  * raw socket, and the round trips and data exposure, which build fixtures
- * outside a test — are `describe_standard_cross_tests` (`standard.ts`);
- * `describe_standard_cross_process_tests` (`standard_bundle.ts`) runs both.
+ * outside a test — are `describe_standard_cross_tests` (`standard.ts`).
  *
  * @module
  */

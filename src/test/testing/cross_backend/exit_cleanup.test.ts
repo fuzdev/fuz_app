@@ -10,12 +10,13 @@
 import { assert, describe, onTestFinished, test, vi } from 'vitest';
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { BackendConfig } from '#lib/testing/cross_backend/backend_config.ts';
 import { in_process_capabilities } from '#lib/testing/cross_backend/capabilities.ts';
+
+import { free_port, is_process_running } from './process_test_helpers.ts';
 
 /**
  * Run `script` as a module, send `signal` once it prints `ready`, and wait for
@@ -53,15 +54,6 @@ const run_script = (
 		);
 	});
 
-const is_process_running = (pid: number): boolean => {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
-	}
-};
-
 /** Prints the address it is given as `pglet_server` does, and stays up. */
 const PGLET_STAND_IN = `#!${process.execPath}
 console.log('pglet listening on 127.0.0.1:1');
@@ -88,14 +80,6 @@ console.log(JSON.stringify({ pids, backend: child.pid }));
 console.log('ready');
 setInterval(() => {}, 1000);
 `;
-
-const free_port = async (): Promise<number> => {
-	const server = createServer();
-	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-	const { port } = server.address() as { port: number };
-	await new Promise((resolve) => server.close(resolve));
-	return port;
-};
 
 test('a signal stops a backend and its pglet server alike', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'exit_cleanup_test_'));

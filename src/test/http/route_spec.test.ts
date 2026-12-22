@@ -6,7 +6,6 @@
 
 import { describe, assert, test } from 'vitest';
 import { Hono } from 'hono';
-import { meta } from '@fuzdev/fuz_schema/meta.ts';
 import {
 	boolean,
 	literal,
@@ -14,8 +13,7 @@ import {
 	number,
 	object,
 	pipe,
-	string,
-	with_default
+	string
 } from '@fuzdev/fuz_schema/schema.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 
@@ -27,16 +25,10 @@ import {
 	type RouteSpec
 } from '#lib/http/route_spec.ts';
 import { route_ok } from '#lib/http/route_result.ts';
-import { env_integer } from '#lib/env/env_schemas.ts';
 import { fuz_auth_guard_resolver } from '#lib/auth/auth_guard_resolver.ts';
 import type { MiddlewareSpec } from '#lib/http/middleware_spec.ts';
-import { generate_app_surface, events_to_surface } from '#lib/http/surface.ts';
-import {
-	middleware_applies,
-	middleware_paths_overlap,
-	schema_to_surface
-} from '#lib/http/schema_helpers.ts';
-import type { EventSpec } from '#lib/realtime/sse.ts';
+import { generate_app_surface } from '#lib/http/surface.ts';
+import { middleware_applies, middleware_paths_overlap } from '#lib/http/schema_helpers.ts';
 import { REQUEST_CONTEXT_KEY } from '#lib/auth/request_context.ts';
 import {
 	token_scope_full,
@@ -51,11 +43,6 @@ import {
 } from '#lib/hono_context.ts';
 import { create_test_resolved_auth } from '#lib/testing/resolved_auth.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
-import {
-	REST_INVALID_CREDENTIALS,
-	REST_RATE_LIMIT_EXCEEDED,
-	rest_error
-} from '#lib/http/error_schemas.ts';
 import { create_stub_db, stub_handler } from '#lib/testing/stubs.ts';
 import { DbCheckoutError } from '#lib/db/db_checkout_error.ts';
 import {
@@ -949,350 +936,6 @@ describe('middleware_paths_overlap', () => {
 	});
 });
 
-describe('generate_app_surface', () => {
-	test('includes all routes with correct middleware matching', () => {
-		const middleware: Array<MiddlewareSpec> = [
-			{ name: 'origin', path: '/api/*', handler: async (_c, next) => next() },
-			{ name: 'session', path: '/api/*', handler: async (_c, next) => next() }
-		];
-		const routes: Array<RouteSpec> = [
-			define_route({
-				method: 'GET',
-				path: '/health',
-				auth: { account: 'none', actor: 'none' },
-				handler: stub_handler,
-				description: 'Health check',
-				input: literal(null),
-				output: literal(null)
-			}),
-			define_route({
-				method: 'POST',
-				path: '/api/login',
-				auth: { account: 'none', actor: 'none' },
-				handler: stub_handler,
-				description: 'Login',
-				input: literal(null),
-				output: literal(null)
-			}),
-			define_route({
-				method: 'GET',
-				path: '/api/protected',
-				auth: { account: 'required', actor: 'none' },
-				handler: stub_handler,
-				description: 'Protected resource',
-				input: literal(null),
-				output: literal(null)
-			})
-		];
-
-		const surface = generate_app_surface({ middleware_specs: middleware, route_specs: routes });
-
-		assert.strictEqual(surface.middleware.length, 2);
-		assert.strictEqual(surface.routes.length, 3);
-
-		// Health route has no middleware
-		assert.deepStrictEqual(surface.routes[0]!.applicable_middleware, []);
-		assert.strictEqual(surface.routes[0]!.description, 'Health check');
-
-		// API routes have both middleware
-		assert.deepStrictEqual(surface.routes[1]!.applicable_middleware, ['origin', 'session']);
-		assert.deepStrictEqual(surface.routes[2]!.applicable_middleware, ['origin', 'session']);
-	});
-
-	test('is JSON-serializable', () => {
-		const middleware: Array<MiddlewareSpec> = [
-			{ name: 'test', path: '/*', handler: async (_c, next) => next() }
-		];
-		const routes: Array<RouteSpec> = [
-			define_route({
-				method: 'GET',
-				path: '/test',
-				auth: { account: 'required', actor: 'required', roles: ['admin'] },
-				handler: stub_handler,
-				description: 'Test route',
-				input: literal(null),
-				output: literal(null)
-			})
-		];
-
-		const surface = generate_app_surface({ middleware_specs: middleware, route_specs: routes });
-		const json = JSON.stringify(surface);
-		const parsed = JSON.parse(json);
-		assert.deepStrictEqual(parsed, surface);
-	});
-
-	test('description is always included in surface', () => {
-		const surface = generate_app_surface({
-			middleware_specs: [],
-			route_specs: [
-				define_route({
-					method: 'GET',
-					path: '/test',
-					auth: { account: 'none', actor: 'none' },
-					handler: stub_handler,
-					description: 'Test endpoint',
-					input: literal(null),
-					output: literal(null)
-				})
-			]
-		});
-
-		assert.strictEqual(surface.routes[0]!.description, 'Test endpoint');
-	});
-
-	test('auth types are preserved', () => {
-		const routes: Array<RouteSpec> = [
-			define_route({
-				method: 'GET',
-				path: '/a',
-				auth: { account: 'none', actor: 'none' },
-				handler: stub_handler,
-				description: 'A',
-				input: literal(null),
-				output: literal(null)
-			}),
-			define_route({
-				method: 'GET',
-				path: '/b',
-				auth: { account: 'required', actor: 'none' },
-				handler: stub_handler,
-				description: 'B',
-				input: literal(null),
-				output: literal(null)
-			}),
-			define_route({
-				method: 'GET',
-				path: '/c',
-				auth: {
-					account: 'required',
-					actor: 'required',
-					roles: ['keeper'],
-					credential_types: ['daemon_token']
-				},
-				handler: stub_handler,
-				description: 'C',
-				input: literal(null),
-				output: literal(null)
-			})
-		];
-
-		const surface = generate_app_surface({ middleware_specs: [], route_specs: routes });
-		assert.deepStrictEqual(surface.routes[0]!.auth, { account: 'none', actor: 'none' });
-		assert.deepStrictEqual(surface.routes[1]!.auth, { account: 'required', actor: 'none' });
-		assert.deepStrictEqual(surface.routes[2]!.auth, {
-			account: 'required',
-			actor: 'required',
-			roles: ['keeper'],
-			credential_types: ['daemon_token']
-		});
-	});
-
-	test('without options defaults env and events to empty arrays', () => {
-		const surface = generate_app_surface({ middleware_specs: [], route_specs: [] });
-		assert.deepStrictEqual(surface.env, []);
-		assert.deepStrictEqual(surface.events, []);
-	});
-
-	test('with env_schema includes env in surface', () => {
-		const schema = object({
-			PORT: meta(with_default(env_integer(), 4040), { description: 'Port' }),
-			SECRET: meta(string, { description: 'A secret', sensitivity: 'secret' })
-		});
-		const surface = generate_app_surface({
-			middleware_specs: [],
-			route_specs: [],
-			env_schema: schema
-		});
-		assert.ok(surface.env);
-		assert.strictEqual(surface.env.length, 2);
-		assert.strictEqual(surface.env[0]!.name, 'PORT');
-		assert.strictEqual(surface.env[1]!.sensitivity, 'secret');
-	});
-
-	test('with event_specs includes events in surface', () => {
-		const specs: Array<EventSpec> = [
-			{
-				method: 'run_created',
-				params: object({ run_id: string }),
-				description: 'A run was created',
-				channel: 'runs'
-			}
-		];
-		const surface = generate_app_surface({
-			middleware_specs: [],
-			route_specs: [],
-			event_specs: specs
-		});
-		assert.ok(surface.events);
-		assert.strictEqual(surface.events.length, 1);
-		assert.strictEqual(surface.events[0]!.method, 'run_created');
-		assert.strictEqual(surface.events[0]!.channel, 'runs');
-	});
-
-	test('empty event_specs produces empty events array', () => {
-		const surface = generate_app_surface({
-			middleware_specs: [],
-			route_specs: [],
-			event_specs: []
-		});
-		assert.deepStrictEqual(surface.events, []);
-	});
-
-	test('extended surface is JSON-serializable', () => {
-		const env_schema = object({
-			PORT: meta(with_default(env_integer(), 4040), { description: 'Port' })
-		});
-		const event_specs: Array<EventSpec> = [
-			{
-				method: 'test',
-				params: object({ id: string }),
-				description: 'Test event'
-			}
-		];
-		const surface = generate_app_surface({
-			middleware_specs: [],
-			route_specs: [],
-			env_schema,
-			event_specs
-		});
-		const json = JSON.stringify(surface);
-		const parsed = JSON.parse(json);
-		assert.deepStrictEqual(parsed, surface);
-	});
-
-	test('auth none + no input has null error_schemas', () => {
-		const surface = generate_app_surface({
-			middleware_specs: [],
-			route_specs: [
-				define_route({
-					method: 'GET',
-					path: '/health',
-					auth: { account: 'none', actor: 'none' },
-					handler: stub_handler,
-					description: 'Health',
-					input: literal(null),
-					output: literal(null)
-				})
-			]
-		});
-		assert.strictEqual(surface.routes[0]!.error_schemas, null);
-	});
-
-	test('authenticated route auto-derives 401 error schema', () => {
-		const surface = generate_app_surface({
-			middleware_specs: [],
-			route_specs: [
-				define_route({
-					method: 'GET',
-					path: '/protected',
-					auth: { account: 'required', actor: 'none' },
-					handler: stub_handler,
-					description: 'Protected',
-					input: literal(null),
-					output: literal(null)
-				})
-			]
-		});
-		const errors = surface.routes[0]!.error_schemas;
-		assert.ok(errors);
-		assert.ok(errors['401']);
-	});
-
-	test('role route auto-derives 401 and 403 error schemas', () => {
-		const surface = generate_app_surface({
-			middleware_specs: [],
-			route_specs: [
-				define_route({
-					method: 'POST',
-					path: '/admin',
-					auth: { account: 'required', actor: 'required', roles: ['admin'] },
-					handler: stub_handler,
-					description: 'Admin',
-					input: literal(null),
-					output: literal(null)
-				})
-			]
-		});
-		const errors = surface.routes[0]!.error_schemas;
-		assert.ok(errors);
-		assert.ok(errors['401']);
-		assert.ok(errors['403']);
-	});
-
-	test('route with input auto-derives 400 error schema', () => {
-		const surface = generate_app_surface({
-			middleware_specs: [],
-			route_specs: [
-				define_route({
-					method: 'POST',
-					path: '/create',
-					auth: { account: 'none', actor: 'none' },
-					handler: stub_handler,
-					description: 'Create',
-					input: object({ name: string }),
-					output: literal(null)
-				})
-			]
-		});
-		const errors = surface.routes[0]!.error_schemas;
-		assert.ok(errors);
-		assert.ok(errors['400']);
-	});
-
-	test('explicit errors union with the derived ones at the same status, replacing none', () => {
-		const surface = generate_app_surface({
-			middleware_specs: [],
-			route_specs: [
-				define_route({
-					method: 'POST',
-					path: '/login',
-					auth: { account: 'required', actor: 'none' },
-					handler: stub_handler,
-					description: 'Login',
-					input: object({ username: string }),
-					output: literal(null),
-					errors: [REST_INVALID_CREDENTIALS, rest_error(400, 'name_taken')]
-				})
-			]
-		});
-		const errors = surface.routes[0]!.error_schemas;
-		assert.ok(errors);
-		const codes = (status: string): Array<unknown> =>
-			(errors[status] as { anyOf: Array<{ properties: { error: { const: unknown } } }> }).anyOf.map(
-				(branch) => branch.properties.error.const
-			);
-		// the derived 400s first, then the route's own
-		assert.deepStrictEqual(codes('400'), [
-			'invalid_request_body',
-			'invalid_json_body',
-			'name_taken'
-		]);
-		// the derived 401 beside the route's own
-		assert.deepStrictEqual(codes('401'), ['authentication_required', 'invalid_credentials']);
-	});
-
-	test('error_schemas are JSON-serializable', () => {
-		const surface = generate_app_surface({
-			middleware_specs: [],
-			route_specs: [
-				define_route({
-					method: 'POST',
-					path: '/test',
-					auth: { account: 'required', actor: 'required', roles: ['admin'] },
-					handler: stub_handler,
-					description: 'Test',
-					input: object({ x: number }),
-					output: literal(null),
-					errors: [REST_RATE_LIMIT_EXCEEDED]
-				})
-			]
-		});
-		const json = JSON.stringify(surface);
-		const parsed = JSON.parse(json);
-		assert.deepStrictEqual(parsed, surface);
-	});
-});
-
 describe('input validation', () => {
 	const create_input_app = () => {
 		const app = new Hono();
@@ -1522,55 +1165,6 @@ describe('GET body validation guard', () => {
 		// a spec registration refuses still reaches a surface built from the specs
 		// alone, which reads `r.input` directly — what `assert_mutation_routes_use_post` flags
 		assert.ok(surface.routes[0]!.input_schema);
-	});
-});
-
-describe('schema_to_surface', () => {
-	test('is exported and converts object schemas', () => {
-		const result = schema_to_surface(object({ name: string }));
-		assert.ok(result);
-		assert.strictEqual(typeof result, 'object');
-	});
-
-	test('returns null for null schemas', () => {
-		const result = schema_to_surface(literal(null));
-		assert.strictEqual(result, null);
-	});
-});
-
-describe('events_to_surface', () => {
-	test('converts specs with JSON Schema params', () => {
-		const specs: Array<EventSpec> = [
-			{
-				method: 'thing_created',
-				params: object({ id: string, name: string }),
-				description: 'A thing was created',
-				channel: 'things'
-			}
-		];
-		const result = events_to_surface(specs);
-		assert.strictEqual(result.length, 1);
-		assert.strictEqual(result[0]!.method, 'thing_created');
-		assert.strictEqual(result[0]!.description, 'A thing was created');
-		assert.strictEqual(result[0]!.channel, 'things');
-		assert.ok(result[0]!.params_schema);
-	});
-
-	test('handles empty array', () => {
-		const result = events_to_surface([]);
-		assert.deepStrictEqual(result, []);
-	});
-
-	test('normalizes missing channel to null', () => {
-		const specs: Array<EventSpec> = [
-			{
-				method: 'test',
-				params: literal(null),
-				description: 'Test'
-			}
-		];
-		const result = events_to_surface(specs);
-		assert.strictEqual(result[0]!.channel, null);
 	});
 });
 

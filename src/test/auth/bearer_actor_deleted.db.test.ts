@@ -23,19 +23,11 @@ import { create_test_app } from '#lib/testing/test_app.ts';
 import { ERROR_NO_ACTORS_ON_ACCOUNT } from '#lib/http/error_schemas.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_admin_route_specs,
-	session_cookie_name
-} from './admin_rpc_test_helpers.ts';
+import { RPC_PATH, admin_test_app_options } from './admin_rpc_test_helpers.ts';
 
 describe_db('bearer auth + dispatcher authorization phase — empty actor list', (get_db) => {
 	test('all actors deleted → 500 no_actors_on_account (resolve_acting_actor empty list)', async () => {
-		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs: create_admin_route_specs,
-			db: get_db()
-		});
+		const test_app = await create_test_app({ ...admin_test_app_options, db: get_db() });
 		const victim = await test_app.create_account({ username: 'actorless', roles: [ROLE_ADMIN] });
 
 		// Delete every actor on the victim account directly. The bearer
@@ -71,7 +63,5 @@ describe_db('bearer auth + dispatcher authorization phase — empty actor list',
 			(res.error.data as { reason?: string } | undefined)?.reason,
 			ERROR_NO_ACTORS_ON_ACCOUNT
 		);
-
-		await test_app.cleanup();
 	});
 });

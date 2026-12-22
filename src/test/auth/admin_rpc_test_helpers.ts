@@ -9,11 +9,8 @@
  * up. Mirrors the pattern in ./role_grant_offer_test_helpers.ts and
  * ./notification_helpers.ts.
  *
- * Files that don't fit this pattern (and should not be migrated):
+ * A file that doesn't fit this pattern (and should not be migrated):
  *
- * - `admin_actions.rpc_suites.db.test.ts` — uses composable RPC suites
- *   (`describe_rpc_attack_surface_tests` + `describe_rpc_round_trip_tests`)
- *   with its own session cookie name; shares no DB scaffolding.
  * - `audit_log_completeness.db.test.ts` — uses the project `db_factories`
  *   from ../db_fixture.ts and composes multiple action factories
  *   (role-grant-offer + admin + account) alongside REST account/signup/audit
@@ -22,10 +19,8 @@
  * @module
  */
 
-import { create_rpc_endpoint } from '#lib/actions/action_rpc.ts';
 import { create_admin_actions } from '#lib/auth/admin_actions.ts';
-import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
+import type { CreateTestAppOptions } from '#lib/testing/test_app.ts';
 
 /** Shared cookie name for the admin-RPC integration suites. */
 export const session_cookie_name = '__Host-test_session';
@@ -34,37 +29,18 @@ export const session_cookie_name = '__Host-test_session';
 export const RPC_PATH = '/api/rpc';
 
 /**
- * Default `create_route_specs` — mounts the admin RPC endpoint with the
- * server context's deps unchanged.
+ * `create_test_app` options mounting the admin actions at `RPC_PATH`. A suite
+ * needing REST routes beside them overrides `create_route_specs`.
  */
-export const create_admin_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
-	...create_rpc_endpoint({
-		record_role_snapshot_refusal: null,
-		notification_sender: ctx.deps.notification_sender,
-		action_ip_rate_limiter: null,
-		action_account_rate_limiter: null,
-		action_mutation_rate_limiter: null,
-		action_method_rate_limiters: new Map(),
-		path: RPC_PATH,
-		actions: create_admin_actions(ctx.deps, {
-			login_account_rate_limiter: ctx.login_account_rate_limiter
-		}),
-		log: ctx.deps.log
-	})
-];
-
-/**
- * `create_route_specs` factory for suites that need extra REST route
- * specs alongside the admin RPC endpoint (e.g. `create_account_route_specs`
- * for end-to-end signup coverage).
- *
- * The extra specs are emitted **before** the RPC endpoint so consumer
- * prefix mounts (`prefix_route_specs('/api/account', ...)`) do not
- * conflict with `/api/rpc`.
- */
-export const create_admin_route_specs_with =
-	(build_extra: (ctx: AppServerContext) => Array<RouteSpec>) =>
-	(ctx: AppServerContext): Array<RouteSpec> => [
-		...build_extra(ctx),
-		...create_admin_route_specs(ctx)
-	];
+export const admin_test_app_options: CreateTestAppOptions = {
+	session_cookie_name,
+	create_route_specs: () => [],
+	rpc_endpoints: (ctx) => [
+		{
+			path: RPC_PATH,
+			actions: create_admin_actions(ctx.deps, {
+				login_account_rate_limiter: ctx.login_account_rate_limiter
+			})
+		}
+	]
+};

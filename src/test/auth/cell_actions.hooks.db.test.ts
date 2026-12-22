@@ -27,14 +27,11 @@ import type { CellCreateAuthorize } from '#lib/auth/cell_create_authorize.ts';
 import type { CellData } from '#lib/auth/cell_data_schema.ts';
 import { PgFactStore } from '#lib/db/fact_store.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { call, create_cell, create_cell_test_app } from './cell_test_helpers.ts';
 import { error_reason } from './rpc_test_helpers.ts';
 import { describe_db } from '../cell_db_fixture.ts';
 
 describe_db('cell hooks see the kinds', (get_db) => {
-	install_audit_drift_guard();
-
 	test('the validator gets the cell kind, the authorizer the parent kind', async () => {
 		const validated: Array<[string | null, CellData]> = [];
 		const authorized: Array<[string | null, string | null]> = [];

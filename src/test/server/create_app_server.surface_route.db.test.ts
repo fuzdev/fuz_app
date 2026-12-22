@@ -52,17 +52,13 @@ describe('surface_route default', () => {
 	for (const surface_route of [undefined, false] as const) {
 		test(`not mounted (surface_route: ${surface_route})`, async () => {
 			const test_app = await build(surface_route);
-			try {
-				assert.isFalse(lists_surface_route(test_app));
-				// an admin session that would pass every gate still finds nothing
-				const admin = await test_app.create_account({ roles: [ROLE_ADMIN] });
-				const res = await test_app.app.request('/api/surface', {
-					headers: admin.create_session_headers()
-				});
-				assert.strictEqual(res.status, 404);
-			} finally {
-				await test_app.cleanup();
-			}
+			assert.isFalse(lists_surface_route(test_app));
+			// an admin session that would pass every gate still finds nothing
+			const admin = await test_app.create_account({ roles: [ROLE_ADMIN] });
+			const res = await test_app.app.request('/api/surface', {
+				headers: admin.create_session_headers()
+			});
+			assert.strictEqual(res.status, 404);
 		});
 	}
 });
@@ -70,128 +66,97 @@ describe('surface_route default', () => {
 describe('surface_route: true', () => {
 	test('lists the route with the admin + surface:app_surface gate', async () => {
 		const test_app = await build(true);
-		try {
-			const route = test_app.surface.routes.find(
-				(r) => r.method === 'GET' && r.path === '/api/surface'
-			);
-			assert.isDefined(route);
-			assert.deepStrictEqual(route.auth, {
-				account: 'required',
-				actor: 'required',
-				roles: [ROLE_ADMIN],
-				required_scope: 'surface:app_surface'
-			});
-		} finally {
-			await test_app.cleanup();
-		}
+		const route = test_app.surface.routes.find(
+			(r) => r.method === 'GET' && r.path === '/api/surface'
+		);
+		assert.isDefined(route);
+		assert.deepStrictEqual(route.auth, {
+			account: 'required',
+			actor: 'required',
+			roles: [ROLE_ADMIN],
+			required_scope: 'surface:app_surface'
+		});
 	});
 
 	test('unauthenticated → 401', async () => {
 		const test_app = await build(true);
-		try {
-			const res = await test_app.app.request('/api/surface', {
-				headers: create_test_request_headers()
-			});
-			assert.strictEqual(res.status, 401);
-		} finally {
-			await test_app.cleanup();
-		}
+		const res = await test_app.app.request('/api/surface', {
+			headers: create_test_request_headers()
+		});
+		assert.strictEqual(res.status, 401);
 	});
 
 	test('non-admin session → 403', async () => {
 		const test_app = await build(true);
-		try {
-			const user = await test_app.create_account();
-			const res = await test_app.app.request('/api/surface', {
-				headers: user.create_session_headers()
-			});
-			assert.strictEqual(res.status, 403);
-			assert.notStrictEqual(
-				((await res.json()) as { error?: string }).error,
-				'token_scope_required'
-			);
-		} finally {
-			await test_app.cleanup();
-		}
+		const user = await test_app.create_account();
+		const res = await test_app.app.request('/api/surface', {
+			headers: user.create_session_headers()
+		});
+		assert.strictEqual(res.status, 403);
+		assert.notStrictEqual(((await res.json()) as { error?: string }).error, 'token_scope_required');
 	});
 
 	test('admin session → 200 with the surface', async () => {
 		const test_app = await build(true);
-		try {
-			const admin = await test_app.create_account({ roles: [ROLE_ADMIN] });
-			const res = await test_app.app.request('/api/surface', {
-				headers: admin.create_session_headers()
-			});
-			assert.strictEqual(res.status, 200);
-			const body = (await res.json()) as { routes: Array<{ path: string }> };
-			assert.ok(body.routes.some((r) => r.path === '/api/surface'));
-		} finally {
-			await test_app.cleanup();
-		}
+		const admin = await test_app.create_account({ roles: [ROLE_ADMIN] });
+		const res = await test_app.app.request('/api/surface', {
+			headers: admin.create_session_headers()
+		});
+		assert.strictEqual(res.status, 200);
+		const body = (await res.json()) as { routes: Array<{ path: string }> };
+		assert.ok(body.routes.some((r) => r.path === '/api/surface'));
 	});
 
 	test('admin full-scope bearer → 200', async () => {
 		const test_app = await build(true);
-		try {
-			const admin = await test_app.create_account({ roles: [ROLE_ADMIN] });
-			const res = await test_app.app.request('/api/surface', {
-				headers: admin.create_bearer_headers()
-			});
-			assert.strictEqual(res.status, 200);
-		} finally {
-			await test_app.cleanup();
-		}
+		const admin = await test_app.create_account({ roles: [ROLE_ADMIN] });
+		const res = await test_app.app.request('/api/surface', {
+			headers: admin.create_bearer_headers()
+		});
+		assert.strictEqual(res.status, 200);
 	});
 
 	test('non-admin narrowed token → 403 token_scope_required, ahead of the role gate', async () => {
 		const test_app = await build(true);
-		try {
-			const user = await test_app.create_account();
-			const { token, id, token_hash } = generate_api_token();
-			await query_create_api_token(
-				{ db },
-				id,
-				user.account.id,
-				'narrowed',
-				token_hash,
-				token_scope_methods(['account_verify'])
-			);
-			const res = await test_app.app.request('/api/surface', {
-				headers: { host: 'localhost', authorization: `Bearer ${token}` }
-			});
-			assert.strictEqual(res.status, 403);
-			assert.deepStrictEqual(await res.json(), {
-				error: 'token_scope_required',
-				required_scope: 'surface:app_surface'
-			});
-		} finally {
-			await test_app.cleanup();
-		}
+		const user = await test_app.create_account();
+		const { token, id, token_hash } = generate_api_token();
+		await query_create_api_token(
+			{ db },
+			id,
+			user.account.id,
+			'narrowed',
+			token_hash,
+			token_scope_methods(['account_verify'])
+		);
+		const res = await test_app.app.request('/api/surface', {
+			headers: { host: 'localhost', authorization: `Bearer ${token}` }
+		});
+		assert.strictEqual(res.status, 403);
+		assert.deepStrictEqual(await res.json(), {
+			error: 'token_scope_required',
+			required_scope: 'surface:app_surface'
+		});
 	});
 
 	test('admin narrowed token → 403 token_scope_required (rule 3)', async () => {
 		const test_app = await build(true);
-		try {
-			const admin = await test_app.create_account({ roles: [ROLE_ADMIN] });
-			const { token, id, token_hash } = generate_api_token();
-			await query_create_api_token(
-				{ db },
-				id,
-				admin.account.id,
-				'narrowed',
-				token_hash,
-				token_scope_methods(['account_verify'])
-			);
-			const res = await test_app.app.request('/api/surface', {
-				headers: { host: 'localhost', authorization: `Bearer ${token}` }
-			});
-			assert.strictEqual(res.status, 403);
-			assert.deepStrictEqual(await res.json(), {
-				error: 'token_scope_required',
-				required_scope: 'surface:app_surface'
-			});
-		} finally {
-			await test_app.cleanup();
-		}
+		const admin = await test_app.create_account({ roles: [ROLE_ADMIN] });
+		const { token, id, token_hash } = generate_api_token();
+		await query_create_api_token(
+			{ db },
+			id,
+			admin.account.id,
+			'narrowed',
+			token_hash,
+			token_scope_methods(['account_verify'])
+		);
+		const res = await test_app.app.request('/api/surface', {
+			headers: { host: 'localhost', authorization: `Bearer ${token}` }
+		});
+		assert.strictEqual(res.status, 403);
+		assert.deepStrictEqual(await res.json(), {
+			error: 'token_scope_required',
+			required_scope: 'surface:app_surface'
+		});
 	});
 });

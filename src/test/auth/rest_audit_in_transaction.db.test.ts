@@ -23,7 +23,6 @@ import type { ConnectionCloser, ConnectionCloseTarget } from '#lib/actions/conne
 import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
 import { create_test_request_headers } from '#lib/testing/test_origin.ts';
 import { DEFAULT_TEST_PASSWORD } from '#lib/testing/test_credentials.ts';
-import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import type { Db } from '#lib/db/db.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
@@ -142,172 +141,138 @@ const audit_rows = (
 	]);
 
 describe_db('REST success audit rows are written in the change transaction', (get_db) => {
-	install_audit_drift_guard();
-
 	test('a login whose audit row is refused mints no session', async () => {
 		expect_logged_error('Unhandled handler error Error: audit insert refused');
 		const h = await setup(get_db);
-		try {
-			const db = get_db();
-			const sessions_before = await session_count(db, h.keeper_id);
-			h.gated.refuse_in_transaction(is_audit_insert, audit_refused());
+		const db = get_db();
+		const sessions_before = await session_count(db, h.keeper_id);
+		h.gated.refuse_in_transaction(is_audit_insert, audit_refused());
 
-			const res = await login(h);
+		const res = await login(h);
 
-			assert.strictEqual(res.status, 500);
-			assert.deepStrictEqual(
-				res.headers.getSetCookie(),
-				[],
-				'no cookie for a session never minted'
-			);
-			assert.strictEqual(await session_count(db, h.keeper_id), sessions_before);
-			assert.deepStrictEqual(await audit_rows(db, 'login'), []);
-			assert.deepStrictEqual(h.closes, []);
-		} finally {
-			await h.test_app.cleanup();
-		}
+		assert.strictEqual(res.status, 500);
+		assert.deepStrictEqual(res.headers.getSetCookie(), [], 'no cookie for a session never minted');
+		assert.strictEqual(await session_count(db, h.keeper_id), sessions_before);
+		assert.deepStrictEqual(await audit_rows(db, 'login'), []);
+		assert.deepStrictEqual(h.closes, []);
 	});
 
 	test('a password change whose audit row is refused changes nothing and closes nothing', async () => {
 		expect_logged_error('Unhandled handler error Error: audit insert refused');
 		const h = await setup(get_db);
-		try {
-			const db = get_db();
-			const hash_before = await password_hash(db, h.keeper_id);
-			const sessions_before = await session_count(db, h.keeper_id);
-			const tokens_before = await token_count(db, h.keeper_id);
-			assert.ok(sessions_before > 0 && tokens_before > 0, 'the keeper has credentials to revoke');
-			h.gated.refuse_in_transaction(is_audit_insert, audit_refused());
+		const db = get_db();
+		const hash_before = await password_hash(db, h.keeper_id);
+		const sessions_before = await session_count(db, h.keeper_id);
+		const tokens_before = await token_count(db, h.keeper_id);
+		assert.ok(sessions_before > 0 && tokens_before > 0, 'the keeper has credentials to revoke');
+		h.gated.refuse_in_transaction(is_audit_insert, audit_refused());
 
-			const res = await change_password(h);
+		const res = await change_password(h);
 
-			assert.strictEqual(res.status, 500);
-			assert.deepStrictEqual(
-				res.headers.getSetCookie(),
-				[],
-				'no clear for a change that rolled back'
-			);
-			assert.strictEqual(await password_hash(db, h.keeper_id), hash_before);
-			assert.strictEqual(await session_count(db, h.keeper_id), sessions_before);
-			assert.strictEqual(await token_count(db, h.keeper_id), tokens_before);
-			assert.deepStrictEqual(h.closes, [], 'no close for a revocation that rolled back');
-			assert.deepStrictEqual(await audit_rows(db, 'password_change'), []);
-		} finally {
-			await h.test_app.cleanup();
-		}
+		assert.strictEqual(res.status, 500);
+		assert.deepStrictEqual(
+			res.headers.getSetCookie(),
+			[],
+			'no clear for a change that rolled back'
+		);
+		assert.strictEqual(await password_hash(db, h.keeper_id), hash_before);
+		assert.strictEqual(await session_count(db, h.keeper_id), sessions_before);
+		assert.strictEqual(await token_count(db, h.keeper_id), tokens_before);
+		assert.deepStrictEqual(h.closes, [], 'no close for a revocation that rolled back');
+		assert.deepStrictEqual(await audit_rows(db, 'password_change'), []);
 	});
 
 	test('a signup whose audit row is refused creates no account and leaves an internal_error row', async () => {
 		expect_logged_error('Unhandled handler error Error: audit insert refused');
 		const h = await setup(get_db);
-		try {
-			const db = get_db();
-			await query_app_settings_update({ db }, true, h.test_app.backend.actor.id);
-			h.gated.refuse_in_transaction(is_audit_insert, audit_refused());
+		const db = get_db();
+		await query_app_settings_update({ db }, true, h.test_app.backend.actor.id);
+		h.gated.refuse_in_transaction(is_audit_insert, audit_refused());
 
-			const res = await signup(h);
+		const res = await signup(h);
 
-			assert.strictEqual(res.status, 500);
-			assert.deepStrictEqual(res.headers.getSetCookie(), []);
-			assert.strictEqual(
-				await count(db, 'SELECT count(*)::int AS n FROM account WHERE username = $1', ['newcomer']),
-				0
-			);
-			// the attempt's failure row is written on the pool, outside the rollback
-			assert.deepStrictEqual(await audit_rows(db, 'signup'), [
-				{
-					outcome: 'failure',
-					metadata: { username: 'newcomer', reason: 'internal_error', open_signup: true }
-				}
-			]);
-		} finally {
-			await h.test_app.cleanup();
-		}
+		assert.strictEqual(res.status, 500);
+		assert.deepStrictEqual(res.headers.getSetCookie(), []);
+		assert.strictEqual(
+			await count(db, 'SELECT count(*)::int AS n FROM account WHERE username = $1', ['newcomer']),
+			0
+		);
+		// the attempt's failure row is written on the pool, outside the rollback
+		assert.deepStrictEqual(await audit_rows(db, 'signup'), [
+			{
+				outcome: 'failure',
+				metadata: { username: 'newcomer', reason: 'internal_error', open_signup: true }
+			}
+		]);
 	});
 
 	test('a signup whose settings load fails leaves the pre-transaction internal_error row', async () => {
 		expect_logged_error('Unhandled handler error Error: settings load failed');
 		const h = await setup(get_db);
-		try {
-			const db = get_db();
-			const stalled = h.gated.stall((sql) => sql.includes('FROM app_settings'));
-			const pending = signup(h);
-			await stalled.reached;
-			stalled.fail(new Error('settings load failed'));
-			const res = await pending;
+		const db = get_db();
+		const stalled = h.gated.stall((sql) => sql.includes('FROM app_settings'));
+		const pending = signup(h);
+		await stalled.reached;
+		stalled.fail(new Error('settings load failed'));
+		const res = await pending;
 
-			assert.strictEqual(res.status, 500);
-			// no `open_signup` (the load is what failed) and no `invite_id`, as
-			// the Rust spine's pre-transaction failure row
-			assert.deepStrictEqual(await audit_rows(db, 'signup'), [
-				{ outcome: 'failure', metadata: { username: 'newcomer', reason: 'internal_error' } }
-			]);
-		} finally {
-			await h.test_app.cleanup();
-		}
+		assert.strictEqual(res.status, 500);
+		// no `open_signup` (the load is what failed) and no `invite_id`, as
+		// the Rust spine's pre-transaction failure row
+		assert.deepStrictEqual(await audit_rows(db, 'signup'), [
+			{ outcome: 'failure', metadata: { username: 'newcomer', reason: 'internal_error' } }
+		]);
 	});
 
 	test('a signup whose transaction never begins leaves the pre-transaction internal_error row', async () => {
 		expect_logged_error('Unhandled handler error Error: BEGIN refused');
 		const h = await setup(get_db);
-		try {
-			const db = get_db();
-			await query_app_settings_update({ db }, true, h.test_app.backend.actor.id);
-			// the next transaction is signup's own: fail it before it begins,
-			// as a refused `BEGIN` does
-			const held = h.gated.hold_begin();
-			const pending = signup(h);
-			await held.reached;
-			held.fail(new Error('BEGIN refused'));
-			const res = await pending;
+		const db = get_db();
+		await query_app_settings_update({ db }, true, h.test_app.backend.actor.id);
+		// the next transaction is signup's own: fail it before it begins,
+		// as a refused `BEGIN` does
+		const held = h.gated.hold_begin();
+		const pending = signup(h);
+		await held.reached;
+		held.fail(new Error('BEGIN refused'));
+		const res = await pending;
 
-			assert.strictEqual(res.status, 500);
-			// no `open_signup`, though signup is open: the transaction never
-			// began, which the Rust spine reads as a pre-transaction failure
-			assert.deepStrictEqual(await audit_rows(db, 'signup'), [
-				{ outcome: 'failure', metadata: { username: 'newcomer', reason: 'internal_error' } }
-			]);
-		} finally {
-			await h.test_app.cleanup();
-		}
+		assert.strictEqual(res.status, 500);
+		// no `open_signup`, though signup is open: the transaction never
+		// began, which the Rust spine reads as a pre-transaction failure
+		assert.deepStrictEqual(await audit_rows(db, 'signup'), [
+			{ outcome: 'failure', metadata: { username: 'newcomer', reason: 'internal_error' } }
+		]);
 	});
 
 	test('a login answered without waiting for its effects has its row committed already', async () => {
 		const h = await setup(get_db, { await_pending_effects: false });
-		try {
-			const db = get_db();
-			// a pool-level audit INSERT would be held here, so a row written on the
-			// pool after the response could not have landed by the read below
-			const stalled = h.gated.stall(is_audit_insert);
-			const res = await login(h);
-			assert.strictEqual(res.status, 200);
+		const db = get_db();
+		// a pool-level audit INSERT would be held here, so a row written on the
+		// pool after the response could not have landed by the read below
+		const stalled = h.gated.stall(is_audit_insert);
+		const res = await login(h);
+		assert.strictEqual(res.status, 200);
 
-			assert.deepStrictEqual(
-				(await audit_rows(db, 'login')).map((r) => r.outcome),
-				['success'],
-				'the row is read back as soon as the response is'
-			);
-			stalled.release();
-		} finally {
-			await h.test_app.cleanup();
-		}
+		assert.deepStrictEqual(
+			(await audit_rows(db, 'login')).map((r) => r.outcome),
+			['success'],
+			'the row is read back as soon as the response is'
+		);
+		stalled.release();
 	});
 
 	test('a password change answered without waiting for its effects has its row committed already', async () => {
 		const h = await setup(get_db, { await_pending_effects: false });
-		try {
-			const db = get_db();
-			const stalled = h.gated.stall(is_audit_insert);
-			const res = await change_password(h);
-			assert.strictEqual(res.status, 200);
+		const db = get_db();
+		const stalled = h.gated.stall(is_audit_insert);
+		const res = await change_password(h);
+		assert.strictEqual(res.status, 200);
 
-			assert.deepStrictEqual(
-				(await audit_rows(db, 'password_change')).map((r) => r.outcome),
-				['success']
-			);
-			stalled.release();
-		} finally {
-			await h.test_app.cleanup();
-		}
+		assert.deepStrictEqual(
+			(await audit_rows(db, 'password_change')).map((r) => r.outcome),
+			['success']
+		);
+		stalled.release();
 	});
 });

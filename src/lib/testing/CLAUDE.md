@@ -231,7 +231,7 @@ client carries, protocol specs included. fuz_app's own:
   restore()}`, a record of its own. Run the real `FrontendWebsocketClient`
   (or a client over it) on it rather than a fake client: the close-code rules,
   queue and reconnect then come along instead of being re-encoded.
-  `src/test/actions/socket.svelte.test.ts` is the client's suite over it.
+  `src/test/actions/socket.svelte*.test.ts` is the client's suite over it.
 
 ## Database — `db.ts` + `describe_db.ts`
 
@@ -1273,9 +1273,9 @@ DB needed.
 
 Options: `{surface_source: AppSurfaceSpec, roles: Array<string>, input_overrides?}`.
 
-**Opt-in bundles need their own per-bundle suite file** — an action bundle
+**Opt-in bundles need a suite file of their own** — an action bundle
 outside `create_standard_rpc_actions` gets no adversarial or round-trip
-coverage until a `<module>.rpc_suites.db.test.ts` mounts it (../../test/CLAUDE.md
+coverage until a `*.rpc_suites.db.test.ts` file mounts it (../../test/CLAUDE.md
 §Composable Test Suites).
 
 ## Cross-cutting conventions
@@ -1346,10 +1346,10 @@ have files of their own.
   backend closes the connection after an oversized-body 413. Bun 1.5.0 is the
   tested floor.
 
-### `cross_backend/standard_bundle.ts` — `describe_standard_cross_process_tests`
+### `cross_backend/standard_auth.ts` + `standard.ts` — the standard suites
 
-Wires the standard suites that run against a spawned backend in one call, in
-two halves, each a registered suite of its own module:
+The standard suites that run against a spawned backend, in two halves, each a
+registered suite of its own module:
 
 - `standard_auth.ts` — `describe_standard_auth_cross_tests`: `integration`
   always, `admin` when `roles` is provided. Every send goes through the
@@ -1360,16 +1360,11 @@ two halves, each a registered suite of its own module:
   trips and data exposure build fixtures in `beforeAll`, which keeps it out of
   the transcript.
 
-`describe_spine_cross_suites` registers the halves apart (`standard_auth`,
-`standard`); the bundle is for a consumer wiring them outside it, and
-`STANDALONE_CROSS_SUITES` names it.
-
 Two in-process suites are omitted by design: `rate_limiting` (needs a fresh
 per-test `TestApp` for tight rate-limiter overrides; the spawned binary has no
 restart-per-test budget) and `audit_completeness` (reads FK structure that only
 the in-process backend exposes; wire-level audit observability lives in the
-consumer's own audit `.cross.test.ts`). The omission rationale lives in the
-module doc once instead of repeating in each consumer's `*.cross.test.ts`.
+consumer's own audit `.cross.test.ts`).
 
 `base_url` (required — the middleware-gate probes write to the socket),
 `max_body_bytes` and `rpc_max_body_bytes` forward to the gate suite;
@@ -1379,10 +1374,9 @@ round-trip's `success_fixtures` and `input_overrides`
 `rpc_adversarial`). `param_values` (`RouteParamValues`) forwards to both the
 round-trip and data exposure, the two that resolve route paths.
 
-Hard-codes the cross-process-safe set with no `skip` knob; if a future
-consumer needs partial opt-out, add the knob then.
-`StandardCrossProcessTestOptions` is both halves' options
-(`StandardAuthCrossTestOptions`, `StandardCrossTestOptions`).
+Each half hard-codes its suites with no `skip` knob; if a future consumer
+needs partial opt-out, add the knob then. Their options are
+`StandardAuthCrossTestOptions` and `StandardCrossTestOptions`.
 
 ### `cross_backend/spine_suites.ts` — `describe_spine_cross_suites`
 
@@ -1402,14 +1396,14 @@ here never reaches it.
 - **The registry.** `SUITE_NAMES` / `SuiteName` — the closed set of suites the
   call runs, each named by its module (`ws_round_trip` is
   `describe_cross_process_ws_tests`; `standard_auth` and `standard` the two
-  halves of the standard bundle).
+  halves of the standard suites).
   `STANDALONE_CROSS_SUITES` (keyed by the closed `StandaloneSuiteName`) names
   the modules left out, each with why: the
   `differential` (two handles), `login_security` and `ws_action_rate_limit`
   (a backend spawned with live limiters, which the standard suites would
   exhaust), the `conformance_table` runner (the consumer's own cases),
-  `backend_swap` and `backend_both_live` (two backends of their own over one
-  database), and `standard_bundle` (the two standard halves in one call).
+  and `backend_swap` and `backend_both_live` (two backends of their own over
+  one database).
   `src/test/testing/cross_backend/spine_suites.test.ts` imports every module
   under `cross_backend/` and holds the two lists to the ones exporting a
   `describe_*` function, whatever the export form (the Bun adapter,
@@ -1803,7 +1797,7 @@ without.
 | `session_cookie_codec` | exactly one accepted spelling of a signed cookie: non-canonical signature or `expires_at` spellings refused | — |
 | `simple_request` | an untyped, CORS-safelisted, or non-JSON `POST` to a JSON route → 415 `unsupported_content_type` | — |
 | `sse_round_trip` | the audit stream: connect, a data frame, a close on each revocation of a stream proven admitted, a session-scoped revoke leaving a sibling session's stream open, a revoke of the gating role's global grant closing the stream and a global revoke of another role leaving it open (scope matching is `ws_role_gated`'s), the per-session stream cap | `sse` (delete and purge also `account_lifecycle`) |
-| `standard` | the standard bundle less its auth suites: the middleware-gate probes of each counted route, round trip, RPC round trip, data exposure | — |
+| `standard` | the standard suites but the auth ones: the middleware-gate probes of each counted route, round trip, RPC round trip, data exposure | — |
 | `standard_auth` | the standard auth suites: integration, and admin when `roles` is given; run by the transcript differential | `account_status` (the status wire-shape case) |
 | `testing_backdoor` | the backdoor declaration, and every declared `_testing_*` action refusing anonymous, session, and bearer callers | `testing_backdoors` (the declaration) |
 | `token_lifetime` | the API token `lifetime` round trip: ttl mint → `expires_at` on create and list, an eternal control, bad lifetimes → 400, a bearer beside a winning daemon token or a winning session never touched, the request acting as the winner's account; an invalid daemon token falls through to the bearer beside it | — |

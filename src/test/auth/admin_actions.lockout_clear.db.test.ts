@@ -22,11 +22,7 @@ import { create_test_app } from '#lib/testing/test_app.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { describe_db } from '../auth_db_default.ts';
-import {
-	RPC_PATH,
-	create_admin_route_specs,
-	session_cookie_name
-} from './admin_rpc_test_helpers.ts';
+import { RPC_PATH, admin_test_app_options } from './admin_rpc_test_helpers.ts';
 
 const MAX_ATTEMPTS = 3;
 
@@ -43,8 +39,7 @@ describe_db('admin_actions_lockout_clear', (get_db) => {
 	test("clears the target's login and password-change buckets and nothing else", async () => {
 		const limiter = create_limiter();
 		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs: create_admin_route_specs,
+			...admin_test_app_options,
 			db: get_db(),
 			app_options: { login_account_rate_limiter: limiter }
 		});
@@ -101,8 +96,7 @@ describe_db('admin_actions_lockout_clear', (get_db) => {
 	test('a missing target answers 404, writes a failure row, and clears nothing', async () => {
 		const limiter = create_limiter();
 		const test_app = await create_test_app({
-			session_cookie_name,
-			create_route_specs: create_admin_route_specs,
+			...admin_test_app_options,
 			db: get_db(),
 			app_options: { login_account_rate_limiter: limiter }
 		});
