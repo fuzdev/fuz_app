@@ -44,11 +44,9 @@ import { create_test_resolved_auth } from '#lib/testing/resolved_auth.ts';
 import { create_test_account, create_test_actor } from '#lib/testing/entities.ts';
 import { create_stub_db } from '#lib/testing/stubs.ts';
 import {
-	raw_http_exchange,
 	raw_http_header_values,
-	raw_http_parse_response,
 	raw_http_request,
-	RAW_HTTP_READ_TIMEOUT_MS
+	raw_http_send
 } from '#lib/testing/transports/raw_http.ts';
 import {
 	connect_raw_ws,
@@ -325,7 +323,7 @@ describe('register_action_ws on Node — the session cookie clear on an upgrade'
 	test('a refused upgrade carries the clear', async () => {
 		server = await start_server(undefined, true);
 		const host = `127.0.0.1:${server.port}`;
-		const { received } = await raw_http_exchange(
+		const { status, received } = await raw_http_send(
 			`http://${host}`,
 			raw_http_request({
 				method: 'GET',
@@ -335,10 +333,9 @@ describe('register_action_ws on Node — the session cookie clear on an upgrade'
 					...Object.entries(RAW_WS_UPGRADE_HEADERS).map(([name, value]) => `${name}: ${value}`),
 					STALE_COOKIE_LINE
 				]
-			}),
-			{ read_timeout_ms: RAW_HTTP_READ_TIMEOUT_MS, until: 'response' }
+			})
 		);
-		assert.strictEqual(raw_http_parse_response(received)?.status, 404);
+		assert.strictEqual(status, 404);
 		assert.deepStrictEqual(raw_http_header_values(received, 'set-cookie'), [CLEAR]);
 	});
 });

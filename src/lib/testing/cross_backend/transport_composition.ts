@@ -57,7 +57,7 @@ import '../assert_dev_env.ts';
  * body passes on its status and a body that is sent is still asserted.
  *
  * **Transport.** Given a `base_url`, every probe is written to the socket
- * (`raw_http_exchange`): an upgrade has to be, and an over-cap request sends
+ * (`raw_http_send`): an upgrade has to be, and an over-cap request sends
  * its head alone, as `body_size.ts` explains — the 413 must arrive without a
  * body byte. With `base_url: null` the probes go through the fixture's
  * in-process transport, whole bodies included, and only the WebSocket
@@ -96,11 +96,9 @@ import {
 import { TEST_ORIGIN } from '../test_origin.ts';
 import { create_rpc_get_url } from '../rpc_helpers.ts';
 import {
-	raw_http_exchange,
 	raw_http_header_lines,
 	raw_http_parse_json,
-	raw_http_parse_response,
-	RAW_HTTP_READ_TIMEOUT_MS
+	raw_http_send
 } from '../transports/raw_http.ts';
 import { requires, test_if, type CapabilityGate, type GatingCapability } from './capabilities.ts';
 import { mint_narrowed_api_token } from './narrowed_api_token.ts';
@@ -504,19 +502,7 @@ export const describe_transport_composition_cross_tests = (
 			(probe.repeated_headers ?? []).map(([name, value]) => `${name}: ${value}\r\n`).join('') +
 			`\r\n` +
 			body;
-		const { received, closed_by_server } = await raw_http_exchange(base_url, request, {
-			read_timeout_ms: RAW_HTTP_READ_TIMEOUT_MS,
-			until: 'response'
-		});
-		const response = raw_http_parse_response(received);
-		assert.ok(
-			response,
-			`${probe.method} ${probe.path}: expected a whole response; ` +
-				(closed_by_server
-					? 'the server closed the connection first'
-					: `none arrived within ${RAW_HTTP_READ_TIMEOUT_MS}ms`) +
-				`. Received: ${received ? received.slice(0, 200) : 'nothing'}`
-		);
+		const response = await raw_http_send(base_url, request);
 		return { status: response.status, text: response.body };
 	};
 

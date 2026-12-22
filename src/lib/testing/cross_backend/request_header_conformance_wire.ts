@@ -59,10 +59,7 @@ import {
 } from '../../http/error_schemas.ts';
 import {
 	raw_http_error_code,
-	raw_http_exchange,
-	raw_http_parse_response,
 	raw_http_request,
-	RAW_HTTP_READ_TIMEOUT_MS,
 	type RawHttpResponse
 } from '../transports/raw_http.ts';
 import { connect_raw_ws } from '../transports/ws_raw_client.ts';
@@ -77,6 +74,7 @@ import {
 	credential_of_verify_response,
 	format_authenticated_credential,
 	read_credential_wire_accounts,
+	send_raw_row,
 	send_raw_upgrade,
 	send_raw_verify,
 	verify_socket_credential,
@@ -282,7 +280,7 @@ export const describe_request_header_conformance_wire_cross_tests = (
 
 	/** Send one row as a login with a wrong password: the post's refusal, else the route's 401. */
 	const check_login = async (check: WireCheck): Promise<Array<string>> => {
-		const { received } = await raw_http_exchange(
+		const response = await send_raw_row(
 			base_url,
 			raw_http_request({
 				method: 'POST',
@@ -293,11 +291,9 @@ export const describe_request_header_conformance_wire_cross_tests = (
 					username: CREDENTIAL_SESSION_ACCOUNT_USERNAME,
 					password: 'request-header-conformance-wrong-password'
 				})
-			}),
-			{ read_timeout_ms: RAW_HTTP_READ_TIMEOUT_MS }
+			})
 		);
-		const response = raw_http_parse_response(received);
-		if (!response) return [`login: no whole response (${received.slice(0, 80)})`];
+		if ('failure' in response) return [`login: ${response.failure}`];
 		const runtime = find_runtime_refusal(check, 'post');
 		if (runtime !== undefined) {
 			return check_runtime_refusal(response, runtime).map((f) => `login: ${f}`);
@@ -319,13 +315,13 @@ export const describe_request_header_conformance_wire_cross_tests = (
 		const expected = check.upgrade;
 		const host_line = check.has_host ? null : host;
 		if (runtime !== undefined || 'refused' in expected || expected.authenticates === null) {
-			const { received, response } = await send_raw_upgrade({
+			const response = await send_raw_upgrade({
 				base_url,
 				ws_path,
 				host: host_line,
 				header_lines: check.lines
 			});
-			if (!response) return [`no whole response (${received.slice(0, 80)})`];
+			if ('failure' in response) return [response.failure];
 			if (runtime !== undefined) return check_runtime_refusal(response, runtime);
 			if ('refused' in expected) {
 				return check_refusal(response, expected.refused, !capabilities.ws_refusal_body);

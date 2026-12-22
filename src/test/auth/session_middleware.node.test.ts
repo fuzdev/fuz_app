@@ -26,6 +26,7 @@ import {
 	raw_http_header_values,
 	raw_http_parse_response,
 	raw_http_request,
+	raw_http_send,
 	RAW_HTTP_READ_TIMEOUT_MS
 } from '#lib/testing/transports/raw_http.ts';
 import { connect_raw_ws, type RawWsClient } from '#lib/testing/transports/ws_raw_client.ts';
@@ -120,7 +121,7 @@ describe('the clear of an invalid session cookie, over a Node server', () => {
 		if (closing) await new Promise<void>((resolve) => closing.close(() => resolve()));
 	});
 
-	/** One raw exchange: the bytes the server answered a request with. */
+	/** Every byte the server answered a request with, read to the close so that none goes unseen. */
 	const send = async (
 		method: string,
 		path: string,
@@ -296,7 +297,7 @@ describe('the clear of an invalid session cookie, over a Node server', () => {
 		assert.deepStrictEqual(raw_http_header_values(client.handshake, 'set-cookie'), []);
 		// an upgrade request no route takes is answered by the context
 		const host = `127.0.0.1:${server.port}`;
-		const { received } = await raw_http_exchange(
+		const { status, received } = await raw_http_send(
 			`http://${host}`,
 			raw_http_request({
 				method: 'GET',
@@ -309,10 +310,9 @@ describe('the clear of an invalid session cookie, over a Node server', () => {
 					'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
 					`Cookie: ${STALE}`
 				]
-			}),
-			{ read_timeout_ms: RAW_HTTP_READ_TIMEOUT_MS, until: 'response' }
+			})
 		);
-		assert.strictEqual(raw_http_parse_response(received)?.status, 404);
+		assert.strictEqual(status, 404);
 		assert.deepStrictEqual(raw_http_header_values(received, 'set-cookie'), [CLEAR]);
 	});
 });

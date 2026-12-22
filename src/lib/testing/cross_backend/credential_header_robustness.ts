@@ -44,6 +44,7 @@ import {
 	raw_http_exchange,
 	raw_http_first_status,
 	raw_http_request,
+	raw_http_send,
 	RAW_HTTP_READ_TIMEOUT_MS
 } from '../transports/raw_http.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
@@ -154,14 +155,7 @@ export const describe_credential_header_robustness_cross_tests = (
 			// The property: the server survives it. A normal request on a fresh
 			// connection must still get a response (no crash, no wedged accept loop).
 			const probe = `GET ${rpc_path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`;
-			const raw = await send_raw(base_url, probe);
-			assert.ok(
-				raw_http_first_status(raw) !== null,
-				`server must still respond after an oversized-header request (no crash / wedge). Raw head: ${raw.slice(
-					0,
-					120
-				)}`
-			);
+			await raw_http_send(base_url, probe);
 		});
 	});
 };

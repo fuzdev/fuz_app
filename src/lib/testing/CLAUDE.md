@@ -2159,39 +2159,44 @@ Conventions that hold across them:
   `raw_ws_close_code`, `RAW_WS_OPCODE_TEXT` / `_CLOSE`, and
   `RAW_WS_UPGRADE_HEADERS` — an upgrade request's headers with RFC 6455's
   sample key, for probing an upgrade refusal through any HTTP client.
-- `testing/transports/raw_http.ts` — `raw_http_exchange(base_url, request_bytes, {read_timeout_ms, until?})`
-  → `RawHttpExchange` (`{received, closed_by_server}`): writes caller-built
-  HTTP/1.1 bytes to a raw `node:net` socket once and reads what the server
-  sends until it closes (`until: 'close'`, the default), until one whole
-  response has arrived (`until: 'response'` — for a server that answers and
-  keeps the connection), or until the read timeout. For what `fetch` can't
-  send: two requests in one write, duplicate or malformed headers, a request
-  head whose body never follows, an unterminated chunked body. Write errors are
-  swallowed, and a write error ends the socket — so a caller that must read a
-  refusal reliably sends nothing the server will leave unread. Helpers
-  `raw_http_parse_response` (the first response, `null` until its head and
-  framed body are whole), `raw_http_count_responses` (unanchored status-line
-  count, so a response concatenated after a body is seen),
-  `raw_http_first_status`, `raw_http_error_code` (a JSON refusal's `error`), `raw_http_header_lines` (headers as CRLF lines),
-  `raw_http_request` (a whole request framed from an array of header lines,
-  written as given, so a name can repeat), `raw_http_header_values` (every
-  value of one response header, in order — the parsed response keeps only the
-  last, which loses all but one `Set-Cookie`),
-  `raw_http_parse_json` (a body's JSON, `undefined` when it isn't), and
-  `RAW_HTTP_READ_TIMEOUT_MS`, the suites' default read window.
-  `raw_http_send_head(base_url, {method?, path, headers, content_length,
-  host?, read_timeout_ms?})` (`RawHttpHeadRequest`) is the over-cap probe
-  built on them: the request head alone, declaring `content_length` body
-  bytes and sending none, read until one whole response — so a server that
-  refuses on the declared length answers and one that reads the body first
-  fails on the read timeout. It writes `Host` (`host`, default the base URL's)
-  and `Content-Length` itself (naming either in `headers` throws), defaults
-  nothing else, and throws on a CR or LF in the host or a header name or value,
-  and when no whole response arrives. The middleware-gate probes and the
-  body-size, body-size smuggling, credential-header,
-  origin-scope and transport-composition suites share this module; they take
-  the 1 MiB cap they probe from `SPINE_BODY_LIMIT_DEFAULT_BYTES`
-  (`spine_surface_constants.ts`).
+- `testing/transports/raw_http.ts` — caller-built HTTP/1.1 bytes over a raw
+  `node:net` socket, for what `fetch` can't send: two requests in one write,
+  duplicate or malformed headers, a request head whose body never follows, an
+  unterminated chunked body. Write errors are swallowed, and a write error ends
+  the socket — so a caller that must read a refusal reliably sends nothing the
+  server will leave unread.
+  - `raw_http_send(base_url, request_bytes, {read_timeout_ms?})` →
+    `RawHttpAnswer` (`{status, headers, body, received}`) — the default: the one
+    response the server must give, read until it is whole by its own framing
+    (to the close when nothing frames it), or a throw naming the request line
+    and what came instead. A table suite collects that per row
+    (`credential_wire.ts`'s `send_raw_row`).
+  - `raw_http_exchange(base_url, request_bytes, {read_timeout_ms})` →
+    `RawHttpExchange` (`{received, closed_by_server}`) — every byte until the
+    server closes or the read times out, for a request that may get several
+    responses or none (the smuggling and credential-header suites), or whose
+    answer must be followed by nothing (a `HEAD`'s).
+  - `raw_http_send_head(base_url, {method?, path, headers, content_length,
+    host?, read_timeout_ms?})` (`RawHttpHeadRequest`) — `raw_http_send` of a
+    request head alone, declaring `content_length` body bytes and sending none:
+    a server that refuses on the declared length answers, and one that reads
+    the body first fails on the read timeout. It writes `Host` (`host`, default
+    the base URL's) and `Content-Length` itself (naming either in `headers`
+    throws), defaults nothing else, and throws on a CR or LF in the host or a
+    header name or value. The over-cap probe takes the 1 MiB cap from
+    `SPINE_BODY_LIMIT_DEFAULT_BYTES` (`spine_surface_constants.ts`).
+  - `raw_http_request` frames a whole request from an array of header lines,
+    written as given, so a name can repeat; `raw_http_header_lines` renders
+    headers as CRLF lines.
+  - Readers over the bytes: `raw_http_parse_response` (the first response,
+    `null` until its head and framed body are whole),
+    `raw_http_count_responses` (unanchored status-line count, so a response
+    concatenated after a body is seen), `raw_http_first_status`,
+    `raw_http_header_values` (every value of one response header, in order — the
+    parsed response keeps only the last, which loses all but one
+    `Set-Cookie`), `raw_http_error_code` (a JSON refusal's `error`), and
+    `raw_http_parse_json` (a body's JSON, `undefined` when it isn't).
+    `RAW_HTTP_READ_TIMEOUT_MS` is the default read window.
 - `testing/transports/sse_frame_reader.ts` — `create_sse_frame_reader(reader, default_timeout_ms?)`,
   the transport-agnostic SSE framing core over a
   `ReadableStreamDefaultReader<Uint8Array>`: `\n\n` framing, per-read timeout,

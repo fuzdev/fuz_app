@@ -72,11 +72,9 @@ import { CREDENTIAL_TYPE_SESSION } from '../../auth/credential_type_schema.ts';
 import { HEALTH_PATH } from '../../http/health_schema.ts';
 import {
 	raw_http_count_responses,
-	raw_http_exchange,
 	raw_http_header_values,
-	raw_http_parse_response,
 	raw_http_request,
-	RAW_HTTP_READ_TIMEOUT_MS,
+	raw_http_send,
 	type RawHttpResponse
 } from '../transports/raw_http.ts';
 import { connect_raw_ws } from '../transports/ws_raw_client.ts';
@@ -211,15 +209,15 @@ export const describe_credential_conformance_wire_cross_tests = (
 	const check_refused_upgrade = async (
 		check: CredentialConformanceCheck
 	): Promise<Array<string>> => {
-		const { received, response } = await send_raw_upgrade({
+		const response = await send_raw_upgrade({
 			base_url,
 			ws_path,
 			host,
 			header_lines: check.lines
 		});
-		if (!response) return [`no whole response (${received.slice(0, 80)})`];
+		if ('failure' in response) return [response.failure];
 		if (response.status !== 401) return [`expected 401, got ${response.status}`];
-		const cleared = session_set_cookies(received, cookie_name);
+		const cleared = session_set_cookies(response.received, cookie_name);
 		const expected_cleared = check.row.clears_session_cookie ? [clear_cookie] : [];
 		if (JSON.stringify(cleared) !== JSON.stringify(expected_cleared)) {
 			return [
@@ -355,17 +353,15 @@ export const describe_credential_conformance_wire_cross_tests = (
 				[HEALTH_PATH, false]
 			];
 			for (const [path, cleared] of probes) {
-				const { received } = await raw_http_exchange(
+				const { received } = await raw_http_send(
 					base_url,
 					raw_http_request({
 						method: 'GET',
 						path,
 						host,
 						header_lines: [`Cookie: ${cookie_name}=bogus`, 'Connection: close']
-					}),
-					{ read_timeout_ms: RAW_HTTP_READ_TIMEOUT_MS }
+					})
 				);
-				assert.ok(raw_http_parse_response(received), `${path}: a whole response`);
 				assert.deepStrictEqual(
 					session_set_cookies(received, cookie_name),
 					cleared ? [clear_cookie] : [],
@@ -377,7 +373,7 @@ export const describe_credential_conformance_wire_cross_tests = (
 		test('a login carrying a stale cookie answers the clear, then the new cookie — which authenticates as sent', async () => {
 			const fixture = await setup_test();
 			const accounts = read_credential_wire_accounts(fixture);
-			const { received } = await raw_http_exchange(
+			const { status, received } = await raw_http_send(
 				base_url,
 				raw_http_request({
 					method: 'POST',
@@ -392,12 +388,10 @@ export const describe_credential_conformance_wire_cross_tests = (
 						username: CREDENTIAL_SESSION_ACCOUNT_USERNAME,
 						password: CREDENTIAL_SESSION_ACCOUNT_PASSWORD
 					})
-				}),
-				{ read_timeout_ms: RAW_HTTP_READ_TIMEOUT_MS }
+				})
 			);
-			const response = raw_http_parse_response(received);
 			assert.strictEqual(
-				response?.status,
+				status,
 				200,
 				`the login at ${login_path} succeeds as '${CREDENTIAL_SESSION_ACCOUNT_USERNAME}', seeded with ` +
 					`CREDENTIAL_SESSION_ACCOUNT_PASSWORD: ${received.slice(0, 120)}`

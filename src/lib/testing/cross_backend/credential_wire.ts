@@ -18,6 +18,8 @@ import '../assert_dev_env.ts';
 import { assert } from 'vitest';
 import { parse } from '@fuzdev/fuz_schema/schema.ts';
 
+import { to_error_message } from '@fuzdev/fuz_util/error.ts';
+
 import { SessionAccountJson } from '../../auth/account_schema.ts';
 import {
 	CREDENTIAL_TYPE_API_TOKEN,
@@ -33,7 +35,9 @@ import {
 	raw_http_parse_json,
 	raw_http_parse_response,
 	raw_http_request,
+	raw_http_send,
 	RAW_HTTP_READ_TIMEOUT_MS,
+	type RawHttpAnswer,
 	type RawHttpResponse
 } from '../transports/raw_http.ts';
 import {
@@ -192,8 +196,24 @@ export interface CredentialWireRequest {
 }
 
 /**
+ * `raw_http_send` for one row of a table: a missing response is the row's
+ * failure to collect, not a throw that ends the table.
+ */
+export const send_raw_row = async (
+	base_url: string,
+	request_bytes: string
+): Promise<RawHttpAnswer | { failure: string }> => {
+	try {
+		return await raw_http_send(base_url, request_bytes);
+	} catch (error) {
+		return { failure: to_error_message(error) };
+	}
+};
+
+/**
  * `POST` `account_verify` to `rpc_path` carrying `header_lines` (and
- * `Connection: close`), read until the server closes.
+ * `Connection: close`), read until the server closes, so a second response
+ * on the connection is there to count.
  */
 export const send_raw_verify = async (
 	request: CredentialWireRequest & { readonly rpc_path: string }
@@ -239,22 +259,21 @@ export const credential_of_verify_response = (
  * Send a WebSocket upgrade to `ws_path` carrying `header_lines` after the
  * upgrade's own lines, and read the first response — for an upgrade the
  * caller expects refused.
+ *
+ * @returns the response, or why there is none
  */
-export const send_raw_upgrade = async (
+export const send_raw_upgrade = (
 	request: CredentialWireRequest & { readonly ws_path: string }
-): Promise<{ received: string; response: RawHttpResponse | null }> => {
-	const { received } = await raw_http_exchange(
+): Promise<RawHttpAnswer | { failure: string }> =>
+	send_raw_row(
 		request.base_url,
 		raw_http_request({
 			method: 'GET',
 			path: request.ws_path,
 			host: request.host,
 			header_lines: [...WS_UPGRADE_HEADER_LINES, ...request.header_lines]
-		}),
-		{ read_timeout_ms: RAW_HTTP_READ_TIMEOUT_MS, until: 'response' }
+		})
 	);
-	return { received, response: raw_http_parse_response(received) };
-};
 
 /**
  * Ask an accepted socket who it is: send `account_verify` and read the

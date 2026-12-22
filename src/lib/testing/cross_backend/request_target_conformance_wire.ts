@@ -283,6 +283,8 @@ export const describe_request_target_conformance_wire_cross_tests = (
 		row: RequestTargetConformanceWireRow,
 		fixture: TestFixture
 	): Promise<Array<string>> => {
+		// to the close: a `HEAD` answer must carry no body, which only the bytes
+		// after its head can show
 		const { received } = await raw_http_exchange(
 			base_url,
 			raw_http_request({
@@ -327,17 +329,17 @@ export const describe_request_target_conformance_wire_cross_tests = (
 			client.destroy();
 			return [];
 		}
-		const { received, response } = await send_raw_upgrade({
+		const response = await send_raw_upgrade({
 			base_url,
 			ws_path: target,
 			host,
 			header_lines
 		});
-		if (!response) return [`no whole response (${received.slice(0, 80)})`];
+		if ('failure' in response) return [response.failure];
 		return check_answer(response, expected(row), {
 			body_optional: !capabilities.ws_refusal_body,
 			head_request: false,
-			set_cookies: raw_http_header_values(received, 'set-cookie'),
+			set_cookies: raw_http_header_values(response.received, 'set-cookie'),
 			cookie_name: session_cookie(fixture).split('=')[0]!
 		});
 	};

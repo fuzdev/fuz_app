@@ -8,8 +8,10 @@ import '../assert_dev_env.ts';
  * behaviors can't be reached through it: what a server does with two requests
  * in one write, with duplicate or malformed headers, with a request head whose
  * body never follows, or with a chunked body that is never terminated. This
- * writes caller-built bytes over `node:net` and hands back what the server
- * sent, plus just enough parsing to read a status or one whole response.
+ * writes caller-built bytes over `node:net` and reads what the server sends:
+ * one whole response, parsed, or an error saying what came instead
+ * (`raw_http_send`), or every byte until the close (`raw_http_exchange`), for a
+ * request that may get several responses or none.
  *
  * Everything is `latin1`-decoded, so a string's length is its byte length.
  *
@@ -45,20 +47,6 @@ export interface RawHttpExchange {
 export interface RawHttpExchangeOptions {
 	/** How long to read before giving up on the server. */
 	readonly read_timeout_ms: number;
-	/**
-	 * When the exchange stops reading. `'close'` reads until the server closes
-	 * the connection; `'response'` stops as soon as one whole response has
-	 * arrived (`raw_http_parse_response`), for a server that answers and then
-	 * keeps the connection open. Either way the read timeout bounds it.
-	 *
-	 * `'response'` stops at the first response the bytes frame, so it is for a
-	 * final response carrying `Content-Length` or chunked framing: a `1xx`
-	 * interim response ends the read, and so does the head of a response
-	 * delimited by the connection closing, before its body.
-	 *
-	 * @default 'close'
-	 */
-	readonly until?: 'close' | 'response';
 }
 
 /** One parsed HTTP/1.1 response. */
@@ -72,8 +60,9 @@ export interface RawHttpResponse {
 
 /**
  * Open a raw TCP socket to `base_url`, write `request_bytes` once, and collect
- * what the server sends back until it closes the connection, a whole response
- * has arrived (`until: 'response'`), or `read_timeout_ms` elapses.
+ * what the server sends back until it closes the connection or
+ * `read_timeout_ms` elapses. For the one response to a request, use
+ * `raw_http_send`, which doesn't wait for the close.
  *
  * Write errors are swallowed: a server that refuses a request and closes
  * mid-upload surfaces as `EPIPE` / `ECONNRESET` on the unfinished write, and
@@ -85,35 +74,128 @@ export interface RawHttpResponse {
  * @param base_url - the server's base URL; only its host and port are used
  * @param request_bytes - the bytes to send, `latin1`-encoded
  */
-export const raw_http_exchange = (
+export const raw_http_exchange = async (
 	base_url: string,
 	request_bytes: string,
 	options: RawHttpExchangeOptions
-): Promise<RawHttpExchange> =>
+): Promise<RawHttpExchange> => {
+	const { received, closed_by_server } = await exchange_bytes(
+		base_url,
+		request_bytes,
+		options.read_timeout_ms,
+		() => false
+	);
+	return { received, closed_by_server };
+};
+
+/**
+ * `raw_http_exchange`, also stopping once `is_done` says what has arrived is
+ * enough, and saying whether the socket failed (`failed`), since a reset
+ * closes a connection too.
+ */
+const exchange_bytes = (
+	base_url: string,
+	request_bytes: string,
+	read_timeout_ms: number,
+	is_done: (received: string) => boolean
+): Promise<RawHttpExchange & { readonly failed: boolean }> =>
 	new Promise((resolve) => {
-		const { read_timeout_ms, until = 'close' } = options;
 		const url = new URL(base_url);
 		const port = Number(url.port) || (url.protocol === 'https:' ? 443 : 80);
 		const socket = connect({ host: url.hostname, port });
 		let received = '';
+		let failed = false;
 		let settled = false;
 		const finish = (closed_by_server: boolean): void => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
 			socket.destroy();
-			resolve({ received, closed_by_server });
+			resolve({ received, closed_by_server, failed });
 		};
 		const timer = setTimeout(() => finish(false), read_timeout_ms);
 		socket.setEncoding('latin1');
 		socket.on('connect', () => socket.write(request_bytes, 'latin1'));
 		socket.on('data', (chunk: string) => {
 			received += chunk;
-			if (until === 'response' && raw_http_parse_response(received)) finish(false);
+			if (is_done(received)) finish(false);
 		});
-		socket.on('error', () => {}); // EPIPE/ECONNRESET on a mid-write close is expected
+		// EPIPE/ECONNRESET on a mid-write close is expected
+		socket.on('error', () => {
+			failed = true;
+		});
 		socket.on('close', () => finish(true));
 	});
+
+/** Options for `raw_http_send`. */
+export interface RawHttpSendOptions {
+	/**
+	 * How long to wait for the whole response.
+	 *
+	 * @default RAW_HTTP_READ_TIMEOUT_MS
+	 */
+	readonly read_timeout_ms?: number;
+}
+
+/** A whole response, with the bytes it was parsed from. */
+export interface RawHttpAnswer extends RawHttpResponse {
+	/**
+	 * Every byte read, `latin1`-decoded — for a header the parsed `headers` keep
+	 * only the last value of (`raw_http_header_values`).
+	 */
+	readonly received: string;
+}
+
+/**
+ * Write `request_bytes` to a fresh raw socket and read the one response the
+ * server must answer with, whether or not it then keeps the connection open.
+ *
+ * A response is whole by its own framing: `Content-Length`, chunked, or no body
+ * at all (the answer to a `HEAD`, a `1xx`, `204` or `304`). One with none of
+ * those is read to the close.
+ *
+ * It stops at the first whole response, a `1xx` included, so a second one, or
+ * bytes past the first, go unseen, and a request the server may rightly leave
+ * unanswered fails here: check those with `raw_http_exchange`.
+ *
+ * @param base_url - the server's base URL; only its host and port are used
+ * @param request_bytes - the bytes to send, `latin1`-encoded (`raw_http_request` frames one request)
+ * @param options - how long to wait
+ * @returns the response, and the bytes it was read from
+ * @throws Error naming the request line and quoting what arrived, when no whole
+ *   response did: the connection was refused, closed or reset first, or the
+ *   read timed out
+ */
+export const raw_http_send = async (
+	base_url: string,
+	request_bytes: string,
+	options: RawHttpSendOptions = {}
+): Promise<RawHttpAnswer> => {
+	const { read_timeout_ms = RAW_HTTP_READ_TIMEOUT_MS } = options;
+	const head_request = is_head_request(request_bytes);
+	const { received, closed_by_server, failed } = await exchange_bytes(
+		base_url,
+		request_bytes,
+		read_timeout_ms,
+		(so_far) => parse_first_response(so_far, head_request)?.framed ?? false
+	);
+	const parsed = parse_first_response(received, head_request);
+	// a response nothing frames is whole only once the connection has closed, and not by a reset
+	if (parsed && (parsed.framed || (closed_by_server && !failed))) {
+		return { ...parsed.response, received };
+	}
+	const request_line = request_bytes.split('\r\n', 1)[0]!.slice(0, 200);
+	throw new Error(
+		`expected a whole response to \`${request_line}\`: ` +
+			(closed_by_server
+				? received
+					? `the server ${failed ? 'reset' : 'closed'} the connection first`
+					: 'connection refused or closed before any response'
+				: `none arrived within ${read_timeout_ms}ms, so the server may be waiting for more ` +
+					'of the request') +
+			`. Received: ${received ? received.slice(0, 200) : 'nothing'}`
+	);
+};
 
 /** One request for `raw_http_request`: its request line, header lines, and body. */
 export interface RawHttpRequest {
@@ -149,7 +231,7 @@ export interface RawHttpRequest {
  * caller that puts one there means to split the line.
  *
  * @param request - the method, target, host, header lines and body
- * @returns the request's bytes, for `raw_http_exchange`
+ * @returns the request's bytes, for `raw_http_send` or `raw_http_exchange`
  */
 export const raw_http_request = (request: RawHttpRequest): string => {
 	const { method, path, host, header_lines, body } = request;
@@ -244,17 +326,16 @@ export interface RawHttpHeadRequest {
  *
  * @param base_url - the server's base URL; only its host and port are used
  * @param request - the method, path, headers and declared length to send
- * @returns the parsed response; its `body` is the raw text
+ * @returns the response, and the bytes it was read from
  * @throws Error when `request.headers` names `Host` or `Content-Length`, when
  * a header name or value or the host holds a CR or LF, or
- * when no whole response arrives — the connection was refused, the server
- * closed it before any byte or partway through a response, or it waited for
- * the body it should have refused without
+ * when no whole response arrives (`raw_http_send`) — on the read timeout, a
+ * server waiting for the body it should have refused without
  */
 export const raw_http_send_head = async (
 	base_url: string,
 	request: RawHttpHeadRequest
-): Promise<RawHttpResponse> => {
+): Promise<RawHttpAnswer> => {
 	const {
 		method = 'POST',
 		path,
@@ -287,25 +368,9 @@ export const raw_http_send_head = async (
 		...headers,
 		'Content-Length': String(content_length)
 	});
-	const { received, closed_by_server } = await raw_http_exchange(
-		base_url,
-		`${method} ${path} HTTP/1.1\r\n${header_lines}\r\n`,
-		{ read_timeout_ms, until: 'response' }
-	);
-	const response = raw_http_parse_response(received);
-	if (!response) {
-		throw new Error(
-			`expected a whole response to ${method} ${path} with the declared body withheld; ` +
-				(closed_by_server
-					? received
-						? 'the server closed the connection first'
-						: 'connection refused or closed before any response'
-					: `none arrived within ${read_timeout_ms}ms — the server is waiting for a body ` +
-						'it should refuse without') +
-				`. Received: ${received ? received.slice(0, 120) : 'nothing'}`
-		);
-	}
-	return response;
+	return raw_http_send(base_url, `${method} ${path} HTTP/1.1\r\n${header_lines}\r\n`, {
+		read_timeout_ms
+	});
 };
 
 /**
@@ -364,7 +429,7 @@ export const raw_http_first_status = (raw: string): number | null => {
 /**
  * Remove chunked framing from a body.
  *
- * @returns the decoded body, or `null` when the terminating chunk hasn't arrived
+ * @returns the decoded body, or `null` when the terminating chunk hasn't arrived or a size is malformed
  */
 const decode_chunked = (raw: string): string | null => {
 	let body = '';
@@ -373,8 +438,9 @@ const decode_chunked = (raw: string): string | null => {
 		const line_end = raw.indexOf('\r\n', offset);
 		if (line_end === -1) return null;
 		// a chunk-size line may carry `;extension`s after the hex size
-		const size = Number.parseInt(raw.slice(offset, line_end), 16);
-		if (!Number.isFinite(size)) return null;
+		const hex_size = /^[0-9a-f]+/i.exec(raw.slice(offset, line_end))?.[0];
+		if (hex_size === undefined) return null;
+		const size = Number.parseInt(hex_size, 16);
 		const data_start = line_end + 2;
 		// the last chunk is followed by optional trailers and an empty line
 		if (size === 0) return raw.includes('\r\n\r\n', line_end) ? body : null;
@@ -391,9 +457,9 @@ const decode_chunked = (raw: string): string | null => {
  * A response carrying neither is delimited by the connection closing, which
  * the bytes alone don't show, so its body is whatever followed the head.
  *
- * The answer to a `HEAD` has no body whatever its framing headers say
- * (RFC 9110 §9.3.2): with `head_request` its body is whatever followed the
- * head, which a conforming server leaves empty.
+ * The answer to a `HEAD`, and a `1xx`, `204` or `304`, has no body whatever its
+ * framing headers say (RFC 9112 §6.3): its body is whatever followed the head,
+ * which a conforming server leaves empty.
  *
  * @param raw - the bytes read so far, `latin1`-decoded
  * @param options - `head_request`: the request was a `HEAD`
@@ -402,7 +468,25 @@ const decode_chunked = (raw: string): string | null => {
 export const raw_http_parse_response = (
 	raw: string,
 	options?: { readonly head_request?: boolean }
-): RawHttpResponse | null => {
+): RawHttpResponse | null =>
+	parse_first_response(raw, options?.head_request ?? false)?.response ?? null;
+
+/** Whether a request's bytes open with a `HEAD` request line. */
+const is_head_request = (request_bytes: string): boolean => request_bytes.startsWith('HEAD ');
+
+/** Whether a response with `status` never carries a body. */
+const is_bodiless_status = (status: number): boolean =>
+	(status >= 100 && status < 200) || status === 204 || status === 304;
+
+/**
+ * `raw_http_parse_response`, saying also whether the bytes alone show the
+ * response is whole — `framed` is `false` for one the connection's close
+ * delimits.
+ */
+const parse_first_response = (
+	raw: string,
+	head_request: boolean
+): { readonly response: RawHttpResponse; readonly framed: boolean } | null => {
 	const head_end = raw.indexOf('\r\n\r\n');
 	if (head_end === -1) return null;
 	const [status_line, ...header_lines] = raw.slice(0, head_end).split('\r\n');
@@ -416,16 +500,18 @@ export const raw_http_parse_response = (
 	}
 	const status = Number(status_match[1]);
 	const rest = raw.slice(head_end + 4);
-	if (options?.head_request) return { status, headers, body: rest };
+	if (head_request || is_bodiless_status(status)) {
+		return { response: { status, headers, body: rest }, framed: true };
+	}
 	if (headers['transfer-encoding']?.toLowerCase().includes('chunked')) {
 		const body = decode_chunked(rest);
-		return body === null ? null : { status, headers, body };
+		return body === null ? null : { response: { status, headers, body }, framed: true };
 	}
 	const content_length = headers['content-length'];
 	if (content_length !== undefined) {
 		const length = Number(content_length);
 		if (!Number.isSafeInteger(length) || length < 0 || rest.length < length) return null;
-		return { status, headers, body: rest.slice(0, length) };
+		return { response: { status, headers, body: rest.slice(0, length) }, framed: true };
 	}
-	return { status, headers, body: rest };
+	return { response: { status, headers, body: rest }, framed: false };
 };

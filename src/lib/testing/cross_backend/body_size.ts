@@ -62,7 +62,7 @@ import '../assert_dev_env.ts';
  *   the body before refusing, or has no cap, waits for bytes that never come
  *   and fails the case.
  * - the **chunked** body is sent up to one byte past the cap and never
- *   terminated (`raw_http_exchange`). The server has read every byte sent by
+ *   terminated (`raw_http_send`). The server has read every byte sent by
  *   the time it has counted past the cap, so nothing is left unread, and the
  *   413 must arrive without the body's end.
  *
@@ -89,13 +89,10 @@ import { describe, test, assert } from 'vitest';
 import { account_verify_action_spec } from '../../auth/account_action_specs.ts';
 import { ERROR_PAYLOAD_TOO_LARGE } from '../../http/error_schemas.ts';
 import {
-	raw_http_exchange,
 	raw_http_header_lines,
 	raw_http_parse_json,
-	raw_http_parse_response,
-	raw_http_send_head,
-	RAW_HTTP_READ_TIMEOUT_MS,
-	type RawHttpResponse
+	raw_http_send,
+	raw_http_send_head
 } from '../transports/raw_http.ts';
 import type { RpcPathCrossSuiteOptions, TestFixture } from './setup.ts';
 import { SPINE_BODY_LIMIT_DEFAULT_BYTES, SPINE_RPC_PATH } from './spine_surface_constants.ts';
@@ -186,36 +183,6 @@ const to_sized_response = async (res: Response): Promise<SizedResponse> => ({
 	body: await res.json().catch(() => undefined)
 });
 
-/**
- * Write `request_bytes` to the backend's socket and read the one response it
- * must answer with — without being sent anything more.
- *
- * @param withheld - what the request leaves unsent, for the failure message
- */
-const exchange_withholding = async (
-	base_url: string,
-	request_bytes: string,
-	withheld: string
-): Promise<SizedResponse> => {
-	const { received, closed_by_server } = await raw_http_exchange(base_url, request_bytes, {
-		read_timeout_ms: RAW_HTTP_READ_TIMEOUT_MS,
-		until: 'response'
-	});
-	const response: RawHttpResponse | null = raw_http_parse_response(received);
-	assert.ok(
-		response,
-		`expected a whole response with ${withheld} withheld; ` +
-			(closed_by_server
-				? received
-					? 'the server closed the connection first'
-					: 'connection refused or closed before any response'
-				: `none arrived within ${RAW_HTTP_READ_TIMEOUT_MS}ms — the backend is waiting for bytes ` +
-					`it should refuse without`) +
-			`. Received: ${received ? received.slice(0, 120) : 'nothing'}`
-	);
-	return { status: response.status, body: raw_http_parse_json(response.body) };
-};
-
 /** Assert a response is the canonical over-cap refusal. */
 const assert_payload_too_large = (res: SizedResponse, message: string): void => {
 	assert.strictEqual(res.status, 413, message);
@@ -290,7 +257,7 @@ export const describe_body_size_cross_tests = (options: BodySizeCrossTestOptions
 		// so the last byte sent is the first one past the cap
 		const to_chunk = (size: number): string => `${size.toString(16)}\r\n${'x'.repeat(size)}\r\n`;
 		const remainder = cap % STREAM_CHUNK_BYTES;
-		return exchange_withholding(
+		const { status, body } = await raw_http_send(
 			base_url,
 			`POST ${rpc_path} HTTP/1.1\r\n` +
 				raw_http_header_lines({
@@ -303,9 +270,9 @@ export const describe_body_size_cross_tests = (options: BodySizeCrossTestOptions
 				`\r\n` +
 				to_chunk(STREAM_CHUNK_BYTES).repeat(Math.floor(cap / STREAM_CHUNK_BYTES)) +
 				(remainder === 0 ? '' : to_chunk(remainder)) +
-				`1\r\nx`,
-			`the chunked body's end`
+				`1\r\nx`
 		);
+		return { status, body: raw_http_parse_json(body) };
 	};
 
 	describe('body-size limit parity', () => {

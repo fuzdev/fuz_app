@@ -91,11 +91,7 @@ import { describe, test, assert } from 'vitest';
 import { SessionListOutput } from '../../auth/account_action_specs.ts';
 import { DEFAULT_MAX_SESSIONS } from '../../auth/account_route_schema.ts';
 import { ERROR_RATE_LIMIT_EXCEEDED } from '../../http/error_schemas.ts';
-import {
-	raw_http_exchange,
-	raw_http_parse_response,
-	raw_http_request
-} from '../transports/raw_http.ts';
+import { raw_http_request, raw_http_send } from '../transports/raw_http.ts';
 import {
 	default_login_account_rate_limit,
 	default_login_ip_rate_limit,
@@ -523,12 +519,9 @@ export const describe_login_security_cross_tests = (
 					],
 					body
 				});
-				const { received } = await raw_http_exchange(base_url, request, {
-					read_timeout_ms: LOGIN_RAW_READ_TIMEOUT_MS,
-					until: 'response'
+				const response = await raw_http_send(base_url, request, {
+					read_timeout_ms: LOGIN_RAW_READ_TIMEOUT_MS
 				});
-				const response = raw_http_parse_response(received);
-				assert.ok(response, `no whole response; received: ${received.slice(0, 200)}`);
 				assert.strictEqual(
 					response.status,
 					429,

@@ -10,6 +10,7 @@ import {
 	raw_http_header_values,
 	raw_http_parse_response,
 	raw_http_request,
+	raw_http_send,
 	raw_http_send_head
 } from '#lib/testing/transports/raw_http.ts';
 
@@ -48,11 +49,18 @@ describe('raw_http_parse_response', () => {
 	});
 
 	test('decodes a chunked body once its terminating chunk has arrived', () => {
-		const head = 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n';
+		const head = 'HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n';
 		const chunks = '5\r\nhello\r\n6;ext=1\r\n world\r\n';
 		assert.strictEqual(raw_http_parse_response(head + chunks), null);
 		assert.strictEqual(raw_http_parse_response(head + chunks + '0\r\n'), null);
 		assert.strictEqual(raw_http_parse_response(head + chunks + '0\r\n\r\n')?.body, 'hello world');
+	});
+
+	test('answers null for a malformed chunk size', () => {
+		const head = 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n';
+		for (const size of ['-6', '', 'x']) {
+			assert.strictEqual(raw_http_parse_response(`${head}${size}\r\nhello\r\n0\r\n\r\n`), null);
+		}
 	});
 
 	test('takes what followed the head as the body when nothing frames it', () => {
@@ -60,6 +68,15 @@ describe('raw_http_parse_response', () => {
 		assert.ok(response);
 		assert.strictEqual(response.status, 200);
 		assert.strictEqual(response.body, 'partial');
+	});
+
+	test('a status that carries no body is whole at its head, whatever its framing headers say', () => {
+		for (const status of ['101 Switching Protocols', '204 No Content', '304 Not Modified']) {
+			const response = raw_http_parse_response(`HTTP/1.1 ${status}\r\nContent-Length: 5\r\n\r\n`);
+			assert.ok(response);
+			assert.strictEqual(response.status, Number(status.slice(0, 3)));
+			assert.strictEqual(response.body, '');
+		}
 	});
 });
 
@@ -134,30 +151,31 @@ describe('raw_http_count_responses / raw_http_first_status', () => {
 	});
 });
 
-describe('raw_http_exchange', () => {
-	let server: Server | undefined;
-	const sockets: Array<Socket> = [];
+/** A raw TCP server per test, closed after it. */
+let server: Server | undefined;
+const sockets: Array<Socket> = [];
 
-	/** Listen on a free loopback port with `on_data` handling each socket's first bytes. */
-	const listen = (on_data: (socket: Socket, data: string) => void): Promise<string> =>
-		new Promise((resolve) => {
-			server = createServer((socket) => {
-				sockets.push(socket);
-				socket.setEncoding('latin1');
-				socket.on('error', () => {});
-				socket.once('data', (data: string) => on_data(socket, data));
-			});
-			server.listen(0, '127.0.0.1', () => {
-				resolve(`http://127.0.0.1:${(server!.address() as AddressInfo).port}`);
-			});
+/** Listen on a free loopback port with `on_data` handling each socket's first bytes. */
+const listen = (on_data: (socket: Socket, data: string) => void): Promise<string> =>
+	new Promise((resolve) => {
+		server = createServer((socket) => {
+			sockets.push(socket);
+			socket.setEncoding('latin1');
+			socket.on('error', () => {});
+			socket.once('data', (data: string) => on_data(socket, data));
 		});
-
-	afterEach(async () => {
-		for (const socket of sockets.splice(0)) socket.destroy();
-		await new Promise((resolve) => (server ? server.close(resolve) : resolve(undefined)));
-		server = undefined;
+		server.listen(0, '127.0.0.1', () => {
+			resolve(`http://127.0.0.1:${(server!.address() as AddressInfo).port}`);
+		});
 	});
 
+afterEach(async () => {
+	for (const socket of sockets.splice(0)) socket.destroy();
+	await new Promise((resolve) => (server ? server.close(resolve) : resolve(undefined)));
+	server = undefined;
+});
+
+describe('raw_http_exchange', () => {
 	test('sends the bytes as given and reads until the server closes', async () => {
 		let seen = '';
 		const base_url = await listen((socket, data) => {
@@ -171,64 +189,105 @@ describe('raw_http_exchange', () => {
 		assert.strictEqual(exchange.closed_by_server, true);
 	});
 
-	test("until 'response' stops at a whole response on a connection the server keeps", async () => {
-		const base_url = await listen((socket) => socket.write(RESPONSE_413));
-		const started = Date.now();
-		const exchange = await raw_http_exchange(base_url, 'GET / HTTP/1.1\r\n\r\n', {
-			read_timeout_ms: 5000,
-			until: 'response'
-		});
-		assert.strictEqual(exchange.received, RESPONSE_413);
-		assert.strictEqual(exchange.closed_by_server, false);
-		assert.ok(Date.now() - started < 4000, 'must not have waited out the read timeout');
-	});
-
-	test("until 'response' keeps reading a response that arrives in pieces", async () => {
-		const base_url = await listen((socket) => {
-			socket.write(RESPONSE_413.slice(0, 40));
-			setTimeout(() => socket.write(RESPONSE_413.slice(40)), 30);
-		});
-		const exchange = await raw_http_exchange(base_url, 'GET / HTTP/1.1\r\n\r\n', {
-			read_timeout_ms: 5000,
-			until: 'response'
-		});
-		assert.strictEqual(exchange.received, RESPONSE_413);
-	});
-
 	test('gives up at the read timeout when the server neither answers nor closes', async () => {
 		const base_url = await listen(() => {});
 		const exchange = await raw_http_exchange(base_url, 'GET / HTTP/1.1\r\n\r\n', {
-			read_timeout_ms: 50,
-			until: 'response'
+			read_timeout_ms: 50
 		});
 		assert.deepEqual(exchange, { received: '', closed_by_server: false });
 	});
 });
 
-describe('raw_http_send_head', () => {
-	let server: Server | undefined;
-	const sockets: Array<Socket> = [];
+describe('raw_http_send', () => {
+	const GET = 'GET /x HTTP/1.1\r\nHost: a\r\n\r\n';
 
-	/** Listen on a free loopback port, handing each socket's first bytes to `on_data`. */
-	const listen = (on_data: (socket: Socket, data: string) => void): Promise<string> =>
-		new Promise((resolve) => {
-			server = createServer((socket) => {
-				sockets.push(socket);
-				socket.setEncoding('latin1');
-				socket.on('error', () => {});
-				socket.once('data', (data: string) => on_data(socket, data));
-			});
-			server.listen(0, '127.0.0.1', () => {
-				resolve(`http://127.0.0.1:${(server!.address() as AddressInfo).port}`);
-			});
+	test('sends the bytes as given and parses the response, on a connection the server keeps', async () => {
+		let seen = '';
+		const base_url = await listen((socket, data) => {
+			seen = data;
+			socket.write(RESPONSE_413);
 		});
-
-	afterEach(async () => {
-		for (const socket of sockets.splice(0)) socket.destroy();
-		await new Promise((resolve) => (server ? server.close(resolve) : resolve(undefined)));
-		server = undefined;
+		const answer = await raw_http_send(base_url, GET, { read_timeout_ms: 5000 });
+		assert.strictEqual(seen, GET);
+		assert.deepStrictEqual(answer, {
+			status: 413,
+			headers: { 'content-type': 'application/json', 'content-length': '29' },
+			body: '{"error":"payload_too_large"}',
+			received: RESPONSE_413
+		});
 	});
 
+	test('keeps reading a response that arrives in pieces', async () => {
+		const base_url = await listen((socket) => {
+			socket.write(RESPONSE_413.slice(0, 40));
+			setTimeout(() => socket.write(RESPONSE_413.slice(40)), 30);
+		});
+		const answer = await raw_http_send(base_url, GET, { read_timeout_ms: 5000 });
+		assert.strictEqual(answer.received, RESPONSE_413);
+	});
+
+	test('a response nothing frames, cut off by a reset, is not whole', async () => {
+		const base_url = await listen((socket) => {
+			socket.write('HTTP/1.1 200 OK\r\n\r\npart');
+			setTimeout(() => socket.resetAndDestroy(), 30);
+		});
+		await assert_rejects(
+			() => raw_http_send(base_url, GET),
+			/the server reset the connection first\. Received: HTTP\/1\.1 200/
+		);
+	});
+
+	test('reads a response nothing frames to the close', async () => {
+		const base_url = await listen((socket) => {
+			socket.write('HTTP/1.1 200 OK\r\n\r\nfirst ');
+			setTimeout(() => socket.end('second'), 30);
+		});
+		assert.strictEqual((await raw_http_send(base_url, GET)).body, 'first second');
+	});
+
+	test('a response nothing frames, on a connection left open, is never whole', async () => {
+		const base_url = await listen((socket) => socket.write('HTTP/1.1 200 OK\r\n\r\nfirst '));
+		await assert_rejects(
+			() => raw_http_send(base_url, GET, { read_timeout_ms: 50 }),
+			/none arrived within 50ms.*Received: HTTP\/1\.1 200 OK/
+		);
+	});
+
+	test('takes the answer to a HEAD as whole at its head', async () => {
+		const base_url = await listen((socket) =>
+			socket.write('HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n')
+		);
+		const answer = await raw_http_send(base_url, 'HEAD /x HTTP/1.1\r\nHost: a\r\n\r\n', {
+			read_timeout_ms: 5000
+		});
+		assert.strictEqual(answer.status, 200);
+		assert.strictEqual(answer.body, '');
+	});
+
+	test('names the request and what came when no whole response does', async () => {
+		const silent = await listen(() => {});
+		await assert_rejects(
+			() => raw_http_send(silent, GET, { read_timeout_ms: 50 }),
+			/^expected a whole response to `GET \/x HTTP\/1\.1`: none arrived within 50ms.*Received: nothing$/
+		);
+	});
+
+	test('names a close before any response, and one partway through', async () => {
+		let answer = '';
+		const base_url = await listen((socket) => socket.end(answer));
+		await assert_rejects(
+			() => raw_http_send(base_url, GET),
+			/connection refused or closed before any response/
+		);
+		answer = RESPONSE_413.slice(0, -1);
+		await assert_rejects(
+			() => raw_http_send(base_url, GET),
+			/the server closed the connection first\. Received: HTTP\/1\.1 413/
+		);
+	});
+});
+
+describe('raw_http_send_head', () => {
 	test('sends the head alone and reads the response on a connection the server keeps', async () => {
 		let seen = '';
 		const base_url = await listen((socket, data) => {
