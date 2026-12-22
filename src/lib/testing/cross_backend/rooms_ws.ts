@@ -1648,10 +1648,18 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 			try {
 				const { gate, room_id } = gated_room('open:');
 				await through_gate(fixture, gate, watcher, 'room_watch', { room_id });
+				// a seat elsewhere, whose loss tells the watcher the server took the close
+				const seated_room = room('open:');
+				await call(watcher, 'room_watch', { room_id: seated_room });
+				const { member_id } = await join(joiner, { room_id: seated_room });
 				// its answer never comes: its socket is gone first
 				void begin(joiner, 'room_join', { room_id }).catch(() => undefined);
 				assert.deepStrictEqual(await gate_wait(fixture, gate), { parked: 1 });
+				// the client sees its socket close before the server has to
 				await joiner.close();
+				await heard<{
+					member_id: string;
+				}>(watcher, 'room_member_left', (params) => params.member_id === member_id);
 				// a Rust join's request is dropped with its socket and stops counting as
 				// parked, where a TS one stays parked until released and its admit then
 				// refuses: the count isn't read
