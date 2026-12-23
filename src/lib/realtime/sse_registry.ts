@@ -216,22 +216,19 @@ export class SseRegistry<T> {
 	 * between that route's gates and this call closes nothing, and the stream would open on
 	 * a dead credential (class doc, "Two-phase registration").
 	 *
-	 * Once the registry is closing, `stream` is closed at once and nothing is registered.
+	 * `stream` is closed at once, and nothing stays registered, once the registry is closing
+	 * or when a close listener of an evicted stream closes the registration.
 	 *
 	 * @returns a function that removes the subscriber without closing its stream
 	 * @mutates this - closes the scope's oldest subscribers when `max_per_scope` is reached
 	 */
 	subscribe(stream: SseStream<T>, options?: SubscribeOptions): () => void {
-		if (this.#closing) {
-			stream.close();
-			return () => {};
-		}
-		const subscriber = this.#create_entry(options);
-		this.#admit_entry(subscriber, stream);
-		this.#subscribers.add(subscriber);
-		return () => {
-			this.#subscribers.delete(subscriber);
-		};
+		const pending = this.subscribe_pending({
+			...options,
+			required_roles: options?.required_roles ?? []
+		});
+		if (!this.admit(pending, stream)) stream.close();
+		return pending.unsubscribe;
 	}
 
 	/**
@@ -265,7 +262,8 @@ export class SseRegistry<T> {
 	 * (class doc).
 	 *
 	 * Refused, evicting nothing, when this registry doesn't hold the registration, such as
-	 * one a revocation closed, or when it was admitted already.
+	 * one a revocation closed, or when it was admitted already. Refused after the eviction
+	 * when a close listener of an evicted stream closed the registration.
 	 *
 	 * @returns `false` when refused, and the caller then closes `stream`
 	 * @mutates this - closes the scope's oldest subscribers when `max_per_scope` is reached
@@ -275,7 +273,10 @@ export class SseRegistry<T> {
 		if (!subscriber || subscriber.stream !== null || !this.#subscribers.has(subscriber)) {
 			return false;
 		}
-		this.#admit_entry(subscriber, stream);
+		this.#make_room(subscriber);
+		// a close listener of an evicted stream may have closed this registration
+		if (!this.#subscribers.has(subscriber)) return false;
+		subscriber.stream = stream;
 		return true;
 	}
 
@@ -368,16 +369,16 @@ export class SseRegistry<T> {
 	}
 
 	/**
-	 * Enforce the per-scope cap for one more admitted subscriber on the entry's
-	 * scope, then attach its stream.
+	 * Enforce the per-scope cap for one more admitted subscriber on the entry's scope.
+	 * Evicted streams run their close listeners here, which may close the entry or the
+	 * whole registry, so the caller checks for that before it attaches a stream.
 	 */
-	#admit_entry(subscriber: SubscriberEntry<T>, stream: SseStream<T>): void {
+	#make_room(subscriber: SubscriberEntry<T>): void {
 		// the entry itself has no stream yet, so the eviction neither counts nor
 		// removes it
 		if (this.#max_per_scope != null && subscriber.scope !== null) {
 			this.#enforce_scope_limit(subscriber.scope, this.#max_per_scope);
 		}
-		subscriber.stream = stream;
 	}
 
 	/**

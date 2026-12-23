@@ -93,7 +93,8 @@ export const resolve_heartbeat_receive_timeout = (
  *
  * Stays under `MAX_PRE_ADMISSION_FRAMES` (`actions/ws_socket_session.ts`): the queue is flushed as
  * the socket opens, and the server closes a socket that sends more frames than that before it's
- * admitted.
+ * admitted. Stays under `MAX_INBOUND_DISPATCHES_PER_CONNECTION` too, past which flushed requests
+ * can be answered `queue_overflow`.
  */
 export const DEFAULT_QUEUE_MAX_SIZE = 100;
 
@@ -301,6 +302,7 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	last_send_error: Error | null = $state.raw(null);
 
 	#reconnect_timeout: ReturnType<typeof setTimeout> | null = null;
+	/** When the waiting reconnect's wait began, a `performance.now()` reading, else `null`. */
 	#reconnect_scheduled_at: number | null = null;
 	#revoked: boolean = $state.raw(false);
 	#superseded: boolean = $state.raw(false);
@@ -384,8 +386,8 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 			return;
 		}
 
-		const scheduled_at = this.#reconnect_scheduled_at ?? Date.now();
-		const elapsed = Math.max(0, Date.now() - scheduled_at);
+		const now = performance.now();
+		const elapsed = now - (this.#reconnect_scheduled_at ?? now);
 		const remaining = Math.max(0, this.current_reconnect_delay - elapsed);
 		const new_target = Math.round(
 			Math.min(
@@ -947,7 +949,7 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		);
 		this.status = 'reconnecting';
 
-		this.#reconnect_scheduled_at = Date.now();
+		this.#reconnect_scheduled_at = performance.now();
 		this.#reconnect_timeout = setTimeout(() => {
 			this.#reconnect_timeout = null;
 			this.#reconnect_scheduled_at = null;

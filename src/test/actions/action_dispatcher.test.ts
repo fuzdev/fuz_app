@@ -22,6 +22,7 @@ import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 import {
 	JSONRPC_ERROR_CODES,
 	jsonrpc_error_messages,
+	jsonrpc_errors,
 	register_jsonrpc_error_code
 } from '#lib/http/jsonrpc_errors.ts';
 import type { JsonrpcErrorCode } from '#lib/http/jsonrpc.ts';
@@ -334,6 +335,17 @@ describe('ActionDispatcher', () => {
 		assert.strictEqual(calls, 0);
 	});
 
+	test('receive answers a message that is no object with a null id', async () => {
+		const peer = new ActionDispatcher({ environment: new TestEnvironment([], 'backend') });
+		for (const message of [5, 'abc', '', null, undefined, true, [1]]) {
+			assert.deepStrictEqual(await peer.receive(message), {
+				jsonrpc: '2.0',
+				id: null,
+				error: jsonrpc_error_messages.invalid_request()
+			});
+		}
+	});
+
 	test('default_send_options.queue propagates to transport', async () => {
 		const env = new TestEnvironment([ping_spec], 'backend');
 		const transports = new Transports();
@@ -401,6 +413,26 @@ describe('ActionDispatcher diagnostics log', () => {
 		const peer = new ActionDispatcher({ environment: env });
 		await peer.receive({ jsonrpc: '2.0', method: 'thing_changed', params: { id: 'a' } });
 		assert.strictEqual(error.mock.calls.length, 1);
+		assert.deepInclude(error.mock.calls[0]![2], { message: 'boom' });
+	});
+
+	test('a throw in a send_response handler is logged, and the success still answered', async () => {
+		const error = vi.fn();
+		const env = Object.assign(new TestEnvironment([ping_spec], 'backend'), {
+			log: { error, warn: vi.fn(), debug: vi.fn() }
+		});
+		env.add_handler('ping', 'receive_request', () => ({ pong: true }));
+		env.add_handler('ping', 'send_response', () => {
+			throw jsonrpc_errors.conflict('boom');
+		});
+		const peer = new ActionDispatcher({ environment: env });
+		assert.deepStrictEqual(await peer.receive({ jsonrpc: '2.0', method: 'ping', id: 1 }), {
+			jsonrpc: '2.0',
+			id: 1,
+			result: { pong: true }
+		});
+		assert.strictEqual(error.mock.calls.length, 1);
+		assert.strictEqual(error.mock.calls[0]![1], 'ping');
 		assert.deepInclude(error.mock.calls[0]![2], { message: 'boom' });
 	});
 

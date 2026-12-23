@@ -330,7 +330,8 @@ export class RoomState {
 	#seq: number | null = null;
 	/**
 	 * Events for the answer in flight to replay past its `seq`: every one that
-	 * arrived while nothing was live, and each member event applied live too.
+	 * arrived while nothing was live, each member event applied live too, and the
+	 * held messages once the watch ends.
 	 */
 	#buffer: Array<RoomEvent> = [];
 	/**
@@ -609,8 +610,9 @@ export class RoomState {
 		this.want_watch = false;
 		this.watch_ended = reason;
 		if (this.seat) return;
-		this.#buffer_unsure = this.#buffer.length;
 		this.#reset_stream(true);
+		// after the reset, which adds the held messages
+		this.#buffer_unsure = this.#buffer.length;
 	}
 
 	/**
@@ -775,7 +777,15 @@ export class RoomState {
 	 */
 	#reset_stream(keep_buffer = false): void {
 		this.#seq = null;
-		if (!keep_buffer) this.#buffer = [];
+		if (!keep_buffer) {
+			this.#buffer = [];
+		} else if (this.#held_messages.length > 0) {
+			// no live stream has passed them now, so they replay in `seq` order
+			this.#buffer = [...this.#buffer, ...this.#held_messages].sort(
+				(a, b) => a.params.seq - b.params.seq
+			);
+			this.#held_messages = [];
+		}
 		this.members = [];
 	}
 

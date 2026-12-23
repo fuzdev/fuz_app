@@ -231,11 +231,20 @@ export class FrontendWebsocketTransport implements Transport {
 		// Requests need no gate: `connection.request()` rejects, and the catch
 		// below keeps the rejection's code.
 		const queue = options?.queue ?? false;
+		// TODO measure where the frame is serialized (the connection's `send`)
+		// so a sent message isn't stringified twice — needs the size check on
+		// the `WebsocketRpcConnection` contract
+		let json: string;
+		try {
+			json = JSON.stringify(message);
+		} catch (error) {
+			return create_jsonrpc_error_response(
+				to_jsonrpc_message_id(message),
+				jsonrpc_error_messages.internal_error(to_error_message(error))
+			);
+		}
 		if (this.#max_message_bytes !== null) {
-			// TODO measure where the frame is serialized (the connection's `send`)
-			// so a sent message isn't stringified twice — needs the size check on
-			// the `WebsocketRpcConnection` contract
-			const size = utf8_length_over(JSON.stringify(message), this.#max_message_bytes);
+			const size = utf8_length_over(json, this.#max_message_bytes);
 			if (size !== null) {
 				return create_jsonrpc_error_response(
 					to_jsonrpc_message_id(message),

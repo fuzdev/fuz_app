@@ -13,7 +13,8 @@ import {
 	JsonrpcRequest,
 	JsonrpcResponseOrError,
 	JsonrpcErrorResponse,
-	type JsonrpcErrorCode
+	type JsonrpcErrorCode,
+	type JsonrpcRequestId
 } from '../http/jsonrpc.ts';
 import {
 	create_jsonrpc_error_response,
@@ -29,6 +30,7 @@ import {
 } from '../http/jsonrpc_errors.ts';
 import { to_input_params } from '../http/schema_helpers.ts';
 import { create_action_event } from './action_event.ts';
+import type { ActionEventDataUnion } from './action_event_data.ts';
 import { Transports, type TransportName, type TransportSendOptions } from './transports.ts';
 import {
 	resolve_action_log,
@@ -90,6 +92,13 @@ const PROTOCOL_FAULT_CODES: ReadonlySet<number> = new Set([
  */
 const is_refusal_code = (code: JsonrpcErrorCode): boolean =>
 	!PROTOCOL_FAULT_CODES.has(code) && jsonrpc_error_code_to_http_status(code) < 500;
+
+/**
+ * The `id` to answer an inbound `message` with, `null` when it has none. A bare string or
+ * number is no message, where `to_jsonrpc_message_id` would take it for the id itself.
+ */
+const to_received_id = (message: unknown): JsonrpcRequestId | null =>
+	typeof message === 'object' ? to_jsonrpc_message_id(message) : null;
 
 export class ActionDispatcher {
 	readonly environment: ActionEventEnvironment;
@@ -210,12 +219,12 @@ export class ActionDispatcher {
 		} catch (error) {
 			this.#log?.error('[peer] receive unexpected error:', error);
 			// Return appropriate error response based on the message
-			return create_jsonrpc_error_response_from_thrown(to_jsonrpc_message_id(message), error);
+			return create_jsonrpc_error_response_from_thrown(to_received_id(message), error);
 		} // TODO finally?
 	}
 
 	async #receive_message(message: unknown): Promise<JsonrpcMessageFromServerToClient | null> {
-		const id = to_jsonrpc_message_id(message);
+		const id = to_received_id(message);
 		// the guard checks only that `id` is a key, and a request whose id isn't a
 		// string or number can't be answered
 		if (is_jsonrpc_request(message) && id !== null) {
@@ -258,6 +267,12 @@ export class ActionDispatcher {
 				// Transition to send_response phase
 				event.transition('send_response');
 				await event.parse().handle_async();
+
+				// the action succeeded, so its response still goes out
+				const sent = event.data as ActionEventDataUnion; // `transition` moved it on from `handled`
+				if (sent.step === 'failed' && event.data.response) {
+					this.#log?.error(`[peer] receive request failed:`, request.method, sent.error);
+				}
 
 				// TODO doesn't seem exactly right, shouldn't need the guard, or needs some other tweaks
 				// Return the response if any

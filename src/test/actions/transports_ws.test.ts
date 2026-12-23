@@ -196,6 +196,34 @@ describe('FrontendWebsocketTransport max_message_bytes', () => {
 		assert.strictEqual(fake.request_calls.length, 1);
 	});
 
+	test.each([undefined, null])(
+		'a message that does not serialize answers internal_error, unsent, with a cap of %s',
+		async (max_message_bytes) => {
+			const fake = create_fake_connection();
+			const transport = new FrontendWebsocketTransport(fake.connection, async () => null, {
+				max_message_bytes
+			});
+			const params = { n: 1n };
+
+			const response = (await transport.send({
+				jsonrpc: '2.0',
+				id: 'r',
+				method: 'm',
+				params
+			})) as JsonrpcErrorResponse;
+			assert.strictEqual(response.id, 'r');
+			assert.strictEqual(response.error.code, JSONRPC_ERROR_CODES.internal_error);
+
+			const notified = await transport.send({ jsonrpc: '2.0', method: 'm', params });
+			assert.ok(notified);
+			assert.isNull(notified.id);
+			assert.strictEqual(notified.error.code, JSONRPC_ERROR_CODES.internal_error);
+
+			assert.strictEqual(fake.request_calls.length, 0);
+			assert.strictEqual(fake.sent_messages.length, 0);
+		}
+	);
+
 	// `NaN` compares false against every size, so it would send any message
 	test.each([NaN, Infinity, 1.5, -1])('refuses a cap of %s', (max_message_bytes) => {
 		const fake = create_fake_connection();

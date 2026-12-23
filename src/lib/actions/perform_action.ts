@@ -684,7 +684,7 @@ export interface SerializedActionResult {
  * Serialize a `PerformActionResult` to its JSON-RPC envelope text — the one
  * step HTTP RPC and WS share after `perform_action` returns.
  *
- * A result that cannot be serialized (a `bigint`, a cycle) is logged and answers
+ * A result that cannot be serialized (a `bigint`, a cycle, a function) is logged and answers
  * `internal_error` rather than throwing. By then the action has committed. A
  * throw over HTTP would discard its `post_commit_effects` (a revocation's
  * connection closes among them), and over WS would leave the request with no
@@ -700,7 +700,12 @@ export const serialize_action_result = (
 ): SerializedActionResult => {
 	const status = result.kind === 'error' ? result.status : 200;
 	try {
-		return { body: JSON.stringify(perform_action_result_to_envelope(id, result)), status };
+		const body = JSON.stringify(perform_action_result_to_envelope(id, result));
+		// `JSON.stringify` drops a `result` with no JSON form, such as a function, without throwing
+		if (result.kind === 'ok' && body === JSON.stringify(create_jsonrpc_response(id, undefined))) {
+			throw new Error('the result has no JSON form');
+		}
+		return { body, status };
 	} catch (error) {
 		log.error(`action result is not serializable: ${method}`, error);
 		return {

@@ -2,7 +2,8 @@
  * `compile_action_registry` refuses an `ActionSpec` whose `input` or `output`
  * holds a value that is not a schema at registration, naming the action and the
  * slot — on every spec, a handler-less or notification spec included — and
- * admits a `@fuzdev/fuz_schema` schema in each; and refuses an identity-optional
+ * admits a `@fuzdev/fuz_schema` schema in each; refuses a null `input` on a
+ * dispatched request and on a notification; and refuses an identity-optional
  * auth (`account: 'optional', actor: 'optional'`) with side effects, while
  * admitting that auth read-only and the anonymous write that resolves no actor.
  *
@@ -10,7 +11,7 @@
  */
 
 import { describe, assert, test } from 'vitest';
-import { literal, object, string } from '@fuzdev/fuz_schema/schema.ts';
+import { literal, object, string, void as fuz_void } from '@fuzdev/fuz_schema/schema.ts';
 
 import { compile_action_registry } from '#lib/actions/compile_action_registry.ts';
 import { ActingActor } from '#lib/primitive_schemas.ts';
@@ -82,6 +83,25 @@ describe('compile_action_registry refuses a value that is not a schema', () => {
 describe('compile_action_registry admits', () => {
 	test('fuz_schema schemas', () => {
 		compile({});
+	});
+});
+
+describe('compile_action_registry and a null input', () => {
+	const notification = { kind: 'remote_notification', initiator: 'backend', auth: null };
+
+	test('refuses it on a dispatched request', () => {
+		assert.throws(() => compile({ input: literal(null) }), /uses a null schema for input/);
+	});
+
+	test('refuses it on a notification, whose receiver reads absent params as {}', () => {
+		assert.throws(
+			() => compile({ ...notification, input: literal(null) }, false),
+			/uses a null schema for input/
+		);
+	});
+
+	test('admits a void input on a notification', () => {
+		compile({ ...notification, input: fuz_void, output: fuz_void }, false);
 	});
 });
 

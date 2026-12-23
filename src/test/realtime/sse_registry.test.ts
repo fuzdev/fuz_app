@@ -1,5 +1,5 @@
 /**
- * Tests for backend_sse_registry - channel-based pub/sub.
+ * Tests for `realtime/sse_registry.ts`.
  *
  * @module
  */
@@ -475,6 +475,56 @@ describe('SseRegistry max_per_scope', () => {
 		assert.strictEqual(log_error.mock.calls.length, 1);
 		assert.strictEqual(log_error.mock.calls[0]![1], boom);
 		assert.strictEqual(registry.close_by_identity('session_a'), 1, 'only the newcomer is left');
+	});
+
+	// a stream's close listeners run inside its eviction, and may close others
+	test('admit refuses a registration that the eviction closed', () => {
+		const registry: SseRegistry<string> = new SseRegistry({ max_per_scope: 1 });
+		registry.subscribe(
+			{ ...create_mock_stream<string>(), close: () => void registry.close_by_identity('acct') },
+			{ scope: 'session_a' }
+		);
+		const pending = registry.subscribe_pending({
+			scope: 'session_a',
+			groups: ['acct'],
+			required_roles: []
+		});
+		assert.isFalse(registry.admit(pending, create_mock_stream<string>()));
+		assert.strictEqual(registry.count, 0);
+	});
+
+	test('admit refuses once the eviction left the registry closing', () => {
+		const registry: SseRegistry<string> = new SseRegistry({ max_per_scope: 1 });
+		registry.subscribe(
+			{ ...create_mock_stream<string>(), close: () => void registry.close_all() },
+			{ scope: 'session_a' }
+		);
+		const pending = registry.subscribe_pending({ scope: 'session_a', required_roles: [] });
+		assert.isFalse(registry.admit(pending, create_mock_stream<string>()));
+	});
+
+	test('subscribe closes its stream once the eviction left the registry closing', () => {
+		const registry: SseRegistry<string> = new SseRegistry({ max_per_scope: 1 });
+		registry.subscribe(
+			{ ...create_mock_stream<string>(), close: () => void registry.close_all() },
+			{ scope: 'session_a' }
+		);
+		const stream = create_mock_stream<string>();
+		registry.subscribe(stream, { scope: 'session_a' });
+		assert.isTrue(stream.closed);
+		assert.strictEqual(registry.count, 0);
+	});
+
+	test('subscribe closes its stream when the eviction closed its registration', () => {
+		const registry: SseRegistry<string> = new SseRegistry({ max_per_scope: 1 });
+		registry.subscribe(
+			{ ...create_mock_stream<string>(), close: () => void registry.close_by_identity('acct') },
+			{ scope: 'session_a', groups: ['acct'] }
+		);
+		const stream = create_mock_stream<string>();
+		registry.subscribe(stream, { scope: 'session_a', groups: ['acct'] });
+		assert.isTrue(stream.closed);
+		assert.strictEqual(registry.count, 0);
 	});
 
 	test('subscribers without a scope are not subject to the cap', () => {

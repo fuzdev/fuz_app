@@ -514,6 +514,62 @@ describe('messages while watching', () => {
 		);
 	});
 
+	for (const [label, end_watch] of [
+		['is given up', (ctx) => void ctx.room.unwatch()],
+		[
+			'is ended by the server',
+			(ctx) => ctx.client.receive('room_watch_ended', { room_id: ROOM, reason: 'removed' })
+		]
+	] satisfies Array<[string, (ctx: ReturnType<typeof setup>) => void]>) {
+		test(`events on both sides of a watch that ${label} replay in order once seated`, async () => {
+			const ctx = setup();
+			const a = member();
+			const b = member();
+			const c = member();
+			await watch(ctx, 5, [a, b]);
+			const joined = ctx.room.join();
+			await settle();
+			const me = member();
+			ctx.client.receive('room_member_joined', joined_params(6, me));
+			ctx.client.receive('room_message', message_params(7, a.member_id, null, 'one'));
+			ctx.client.receive('room_member_joined', joined_params(8, c));
+			end_watch(ctx);
+			ctx.client.receive('room_message', message_params(9, b.member_id, null, 'two'));
+			ctx.client.receive('room_member_left', left_params(10, b.member_id));
+			ctx.heard.length = 0;
+			ctx.take('room_join').resolve(join_output(ROOM, me.member_id, 6, [a, b, me]));
+			assert.ok((await joined).ok);
+			ctx.client.receive('room_message', message_params(11, a.member_id, null, 'three'));
+			assert.deepStrictEqual(ctx.heard, [
+				`seated ${me.member_id}`,
+				'message one',
+				`joined ${c.member_id}`,
+				'message two',
+				`left ${b.member_id}`,
+				'message three'
+			]);
+			assert.deepStrictEqual(ctx.room.members, [a, me, c]);
+		});
+	}
+
+	test('events held before the server ended the watch are dropped when the join is of a room made again', async () => {
+		const ctx = setup();
+		const a = member();
+		await watch(ctx, 5, [a]);
+		const joined = ctx.room.join();
+		await settle();
+		ctx.client.receive('room_message', message_params(6, a.member_id, null, 'old'));
+		ctx.client.receive('room_member_joined', joined_params(7));
+		ctx.client.receive('room_watch_ended', { room_id: ROOM, reason: 'removed' });
+		ctx.heard.length = 0;
+		const me = member();
+		// the new room's `seq` starts over
+		ctx.take('room_join').resolve(join_output(ROOM, me.member_id, 1, [me]));
+		assert.ok((await joined).ok);
+		assert.deepStrictEqual(ctx.heard, [`seated ${me.member_id}`]);
+		assert.deepStrictEqual(ctx.room.members, [me]);
+	});
+
 	test('messages held for a refused join are dropped', async () => {
 		const ctx = setup();
 		const a = member();

@@ -905,6 +905,33 @@ describe('set_reconnect', () => {
 		assert.strictEqual(sockets.instances.length, 2);
 	});
 
+	test('a wall clock step back does not move a waiting reconnect later', () => {
+		vi.useFakeTimers();
+		const client = new FrontendWebsocketClient(TEST_URL, { reconnect: { delay: 10000 } });
+		client.connect();
+		last_ws().fire_close(1006);
+
+		vi.advanceTimersByTime(7000);
+		vi.setSystemTime(Date.now() - 3_600_000);
+		client.set_reconnect({ delay: 8000 });
+
+		vi.advanceTimersByTime(1000);
+		assert.strictEqual(sockets.instances.length, 2);
+	});
+
+	test('a wall clock step forward does not hide a shorter delay', () => {
+		vi.useFakeTimers();
+		const client = new FrontendWebsocketClient(TEST_URL, { reconnect: { delay: 10000 } });
+		client.connect();
+		last_ws().fire_close(1006);
+
+		vi.setSystemTime(Date.now() + 3_600_000);
+		client.set_reconnect({ delay: 5000 });
+
+		vi.advanceTimersByTime(5000);
+		assert.strictEqual(sockets.instances.length, 2);
+	});
+
 	test('policy change with no pending timer only affects future schedules', () => {
 		vi.useFakeTimers();
 		const client = new FrontendWebsocketClient(TEST_URL);

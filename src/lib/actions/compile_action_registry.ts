@@ -10,6 +10,7 @@
  *   `'ip'`, and no `side_effects` when `account` and `actor` are both `'optional'`.
  * - On a `request_response` with a handler, the only kind that is dispatched: no null
  *   `input` schema and no void `output` schema.
+ * - On a `remote_notification`: no null `input` schema.
  *
  * @module
  */
@@ -81,17 +82,19 @@ export const compile_action_registry = (
 				);
 			}
 		}
+		const dispatched = spec.kind === 'request_response' && action.handler;
+		// a receiver reads absent params as `{}` (`to_input_params`), which a null schema refuses
+		if ((dispatched || spec.kind === 'remote_notification') && is_null_schema(spec.input)) {
+			throw new Error(
+				`${
+					ctx
+				} uses a null schema for input (literal(null)) — JSON-RPC 2.0 §4.2 forbids "params": null on the wire. Use a void schema (s.void) for parameterless methods.`
+			);
+		}
 		// Only request_response specs with a handler reach the dispatch
 		// map. Notifications (e.g. WS `cancel`) and handler-less specs
-		// stay registry-only and bypass JSON-RPC wire-validity checks.
+		// stay registry-only.
 		if (spec.kind === 'request_response' && action.handler) {
-			if (is_null_schema(spec.input)) {
-				throw new Error(
-					`${
-						ctx
-					} uses a null schema for input (literal(null)) — JSON-RPC 2.0 §4.2 forbids "params": null on the wire. Use a void schema (s.void) for parameterless methods.`
-				);
-			}
 			if (is_void_schema(spec.output)) {
 				throw new Error(
 					`${
