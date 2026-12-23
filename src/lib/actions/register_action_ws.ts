@@ -416,10 +416,11 @@ export interface RegisterActionWsResult {
  *   mount has succeeded
  * @throws Error when `max_connections_per_account` or `outbound_queue_bytes`
  *   is passed alongside `registry`, when the cap is neither `null` nor a
- *   positive integer, when the budget is not a positive integer, when one
- *   message at `max_message_bytes` can be charged past
- *   `INBOUND_BYTES_BUDGET_PER_PROCESS` (`assert_inbound_cap_fits_process_budget`), or when
- *   `actions` fails to compile (`compile_action_registry`)
+ *   positive integer, when the budget is not a positive integer, when
+ *   `max_message_bytes` is not a safe integer `0` or more, when one message at
+ *   that cap can be charged past `INBOUND_BYTES_BUDGET_PER_PROCESS`
+ *   (`assert_inbound_cap_fits_process_budget`), or when `actions` fails to
+ *   compile (`compile_action_registry`)
  */
 export const register_action_ws = (options: RegisterActionWsOptions): RegisterActionWsResult => {
 	if (options.registry && options.max_connections_per_account !== undefined) {
@@ -477,6 +478,12 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 	const { action_map } = compile_action_registry(actions, 'WS action');
 
 	const pre_admission_queue_max_bytes = PRE_ADMISSION_QUEUE_BYTES_FACTOR * max_message_bytes;
+	// a `NaN` cap compares false against every size, so it would admit any message
+	if (!Number.isSafeInteger(max_message_bytes) || max_message_bytes < 0) {
+		throw new Error(
+			`register_action_ws: max_message_bytes for ${path} must be a safe integer 0 or more, got ${max_message_bytes}`
+		);
+	}
 	// fail loud at assembly: a cap whose one message can't fit the process's
 	// budget would refuse that message even on an idle server
 	assert_inbound_cap_fits_process_budget(

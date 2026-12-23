@@ -115,6 +115,16 @@ describe('register_action_ws receive timeout', () => {
 		);
 	});
 
+	test('a max_message_bytes that is not a safe integer 0 or more throws at registration', async () => {
+		for (const max_message_bytes of [NaN, -1, 1.5, Infinity]) {
+			await assert_rejects(
+				() => build_harness({ handlers: {}, max_message_bytes }),
+				/max_message_bytes for \/ws must be a safe integer 0 or more/
+			);
+		}
+		await build_harness({ handlers: {}, max_message_bytes: 0 });
+	});
+
 	test('WS_RECEIVE_TIMEOUT_MAX itself registers', async () => {
 		// the longest delay a timer honors — 2³¹ − 1 ms
 		assert.strictEqual(WS_RECEIVE_TIMEOUT_MAX, 2 ** 31 - 1);
