@@ -30,14 +30,15 @@ the code.
 - `create_db.ts` — URL-based driver auto-detection (`postgres` /
   `pglite-file` for `file://` / `pglet-memory` for `memory://`, over
   `@fuzdev/pglet-wasm`). An in-memory PGlite is `create_pglite_db(new PGlite())`.
-- `postgres_url.ts` — the libpq side of a Postgres `DATABASE_URL`, pure:
+- `postgres_url.ts` — the libpq side of a Postgres `DATABASE_URL`:
   `parse_db_name`, `to_maintenance_database_url` (database swapped for
   `postgres`, or `template1` for a target named `postgres`; password removed),
   `to_postgres_password_env` (`{PGPASSWORD}`, `{}`, or `null` on a malformed
   percent-escape), `to_createdb_args` / `to_dropdb_args` (`--no-password`,
   `--maintenance-db`, `--` before the name), `is_createdb_already_exists`,
   `with_database_name` (another database on the same server),
-  `redact_database_url` (a URL fit to print), and `rewrite_query_pairs` — every
+  `redact_database_url` (the connection password replaced by `REDACTED`),
+  and `rewrite_query_pairs` — every
   query rewrite edits raw pairs, since `URLSearchParams` reserializes `%20` as
   `+`, which libpq reads literally. Used by `dev/setup.ts` and the test
   databases (`testing/db.ts`, `testing/cross_backend/test_database.ts`).
@@ -68,7 +69,8 @@ the code.
   refuse several in one query): strings, quoted identifiers, dollar quotes,
   comments and parentheses read as PostgreSQL's lexer reads them, and a text it
   can't place the ends of refused.
-- `query_deps.ts` — `QueryDeps = {db}`, the first param to every `query_*`.
+- `query_deps.ts` — `QueryDeps = {db}`, the first param to the `query_*`
+  functions in the `*_queries.ts` modules.
 - `assert_row.ts` — `assert_row(row, context)` for INSERT … RETURNING.
 - `pg_error.ts` — `pg_error_code` (SQLSTATE extractor for `pg`/PGlite/pglet errors), `is_pg_unique_violation` (Postgres `23505`).
 - `sql_identifier.ts` — `assert_valid_sql_identifier`.

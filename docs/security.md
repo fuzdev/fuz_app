@@ -1525,8 +1525,8 @@ connection, a credential leg's read — gives up after
 `FUZ_DB_CHECKOUT_TIMEOUT_MS` (default 5000, `1..=600000`, refused at boot when
 malformed) instead of queuing forever, so a saturated or unreachable database
 sheds requests rather than holding them and their memory without bound. A
-failed **checkout** answers 503 on every surface: the JSON-RPC envelope's
-`service_unavailable` (-32007, message `database unavailable`, no `data`) over
+failed **checkout** answers `service_unavailable`, a 503 over HTTP: the JSON-RPC
+envelope's (-32007, message `database unavailable`, no `data`) over
 HTTP RPC and WebSocket frames, and the flat `{"error": "service_unavailable"}`
 on REST routes, the SSE open, fact serving, and the credential walk — which
 still stops at the faulted leg rather than trying the next credential. So

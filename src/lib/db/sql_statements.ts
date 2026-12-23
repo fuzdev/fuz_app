@@ -6,8 +6,7 @@
  * The scan follows PostgreSQL's lexer for everything that can hide a `;`:
  * quoted strings and identifiers, dollar quotes, comments, and parentheses.
  * It reads a plain `'…'` string's backslashes as text, PostgreSQL's
- * `standard_conforming_strings` default. A text it can't place the statement
- * ends of is refused, never guessed at.
+ * `standard_conforming_strings` default.
  *
  * @module
  */
@@ -118,15 +117,14 @@ const skip_escape_string = (sql: string, index: number): number => {
 /**
  * Split a SQL text into its statements, in order.
  *
- * Each statement is its slice of the text, trimmed and without its `;`, with
- * the comments that precede it. A slice holding only whitespace and comments
- * is no statement and is dropped.
+ * Each statement is its slice of the text, trimmed and without its `;`. Comments
+ * stay in the slice, so one after a `;` goes with the next statement. A slice
+ * holding only whitespace and comments is dropped, so a text with no statement
+ * gives an empty array.
  *
- * @param sql - the text, one statement or several
- * @returns the statements, empty for a text that holds none
  * @throws Error on an unterminated string, quoted identifier, dollar quote or
- *   block comment, on unbalanced parentheses, and on a `BEGIN ATOMIC` body,
- *   whose own `;`s only a full parse could place
+ *   block comment, on unbalanced parentheses, and on the words `BEGIN ATOMIC`,
+ *   since only a full parse could place the `;`s of such a body
  */
 export const split_sql_statements = (sql: string): Array<string> => {
 	const statements: Array<string> = [];

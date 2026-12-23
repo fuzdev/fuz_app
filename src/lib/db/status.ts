@@ -1,14 +1,12 @@
 /**
- * Database status utility for CLI and dev workflows.
+ * Database status for CLI and dev workflows, read with no app server running:
+ * connectivity, table row counts, and migration state. `query_db_status` returns
+ * it as data, `format_db_status` renders the report, and `display_db_url` the URL
+ * for its header.
  *
- * Queries migration state and table info without a running server.
- * Returns structured data that consumer scripts can print however they like.
- *
- * The migration check is **divergence aware**: it verifies the applied migrations
- * against the code's list by name, then by checksum (mirroring
- * `run_migrations`), so a divergent history (same count, different names or
- * texts) reports a `divergence` and renders `DIVERGED` rather than a false
- * `up_to_date`.
+ * Migrations are checked as `run_migrations` checks them, by name and then by
+ * checksum, so a history the runner would refuse reports a `divergence` even where
+ * the counts match.
  *
  * @module
  */
@@ -26,24 +24,17 @@ import {
 /**
  * A divergence between the recorded migration tracker and the code's list.
  *
- * Either variant is a state the migration runner refuses to boot against.
- * `binary_older` needs a binary that includes the unknown migrations, or a
- * restore from a backup taken before them; where the code's list was shortened
- * (entries removed or merged), it needs that reverted. `name_mismatch` needs
- * the source or the tracker repaired. `checksum_mismatch` needs the
- * build that ran the entry, where this one is older, or else the entry's text
- * restored and the change appended as a new entry. A database with nothing to keep can be
- * dropped and re-bootstrapped instead.
+ * Each kind is a state `run_migrations` refuses to boot against, with a
+ * `MigrationError` whose message says how to repair it.
  *
- * Structured (not a pre-formatted string) so programmatic consumers can branch
- * on `kind`; `format_db_status` renders the operator-facing line. The
- * discriminated-union twin of the Rust `fuz_db` `Divergence` enum.
+ * Twin of the Rust `fuz_db` `Divergence` enum, whose `BinaryOlder` holds the
+ * unknown names in place of the `applied` count.
  */
 export type Divergence =
 	| {
 			/** An applied name doesn't match the code's name at `position`. */
 			kind: 'name_mismatch';
-			/** Sequence position of the first mismatch. */
+			/** Index of the first mismatch, from 0, with the tracker in sequence order. */
 			position: number;
 			/** The name recorded in the tracker at `position`. */
 			applied: string;
@@ -64,58 +55,49 @@ export type Divergence =
 	/** The first entry whose recorded checksum differs from the code's, in an append-only namespace. */
 	| ({ kind: 'checksum_mismatch' } & ChecksumMismatch);
 
-/**
- * Migration status for a single namespace.
- */
 export interface MigrationStatus {
 	namespace: string;
 	/** Names of migrations recorded in the tracker, sequence-ascending. */
 	applied_names: Array<string>;
-	/** Names of code migrations not yet applied (suffix of the code array). */
+	/**
+	 * The code's names past the count applied. After a `name_mismatch`, a name that
+	 * never ran can be missing here.
+	 */
 	pending_names: Array<string>;
 	/**
-	 * Whether `applied_names` is the full code array with no divergence (no
-	 * pending work, no diverged history). An `edited` entry doesn't clear it.
+	 * Whether `applied_names` is the full code array with no divergence. An
+	 * `edited` entry doesn't clear it.
 	 */
 	up_to_date: boolean;
 	/**
-	 * The first applied/code divergence, if any. Absent when the applied names
-	 * are a clean prefix of the code's list and no append-only entry was edited
-	 * (the only state the runner boots against). `Divergence` says what each kind
-	 * needs.
+	 * The first applied/code divergence. Absent when the applied names are a clean
+	 * prefix of the code's list and no append-only entry was edited.
 	 */
 	divergence?: Divergence;
 	/**
 	 * Every entry whose recorded checksum differs from the code's, in an editable
-	 * namespace.
-	 * The runner warns about each and boots, though the database may not have the
-	 * shape the code expects. Empty for an append-only namespace, whose first is
-	 * its `divergence`.
+	 * namespace. The runner warns about each and boots, though the database may not
+	 * have the shape the code expects. Empty for an append-only namespace, whose
+	 * first is its `divergence`, and for one that diverges by count or name.
 	 */
 	edited: Array<ChecksumMismatch>;
 }
 
-/**
- * Table info with row count.
- */
 export interface TableStatus {
 	name: string;
 	row_count: number;
 }
 
-/**
- * Full database status snapshot.
- */
 export interface DbStatus {
-	/** Whether the database is reachable. */
+	/** Whether the database answered. When it didn't, the lists are empty. */
 	connected: boolean;
-	/** Error message if connection failed. */
+	/** Why the database couldn't be reached. Set only then. */
 	error?: string;
-	/** Number of public tables. */
+	/** The length of `tables`. */
 	table_count: number;
-	/** Per-table row counts. */
+	/** The `public` schema's tables and views, by name. */
 	tables: Array<TableStatus>;
-	/** Per-namespace migration status. */
+	/** One for each namespace asked about, in order. */
 	migrations: Array<MigrationStatus>;
 }
 
@@ -131,21 +113,14 @@ const has_table = async (db: Db, table_name: string): Promise<boolean> => {
 };
 
 /**
- * Classify one namespace's tracker rows against the code's list — the pure
- * core of `query_db_status`.
+ * Classify one namespace's tracker rows against the code's list.
  *
- * Name-prefix verifies `applied_rows` (sequence-ascending, empty when the
- * tracker is absent), mirroring `run_migrations`: their names must equal the
- * first `applied_rows.length` code names by position, and then their checksums
- * the code's. A divergent history (a
- * renamed/reordered migration, same count or not) is the exact state the runner
- * refuses to boot against, so a count-only check would report a database the
- * runner rejects as up to date. The pending list is the code suffix past the
- * applied count, clamped, so a binary-older history has no pending tail.
+ * The order is the runner's (`run_migrations`): the count, then the names by
+ * position, then the checksums. A change to either has to be made to both, or the
+ * report calls a database up to date that the runner refuses.
  *
- * @param ns - the namespace and its code-side migrations
- * @param applied_rows - the tracker's rows for `ns`, sequence-ascending
- * @returns the namespace's migration status
+ * @param applied_rows - the tracker's rows for `ns`, sequence-ascending, empty when
+ *   there is no tracker
  */
 const migration_status = (
 	ns: MigrationNamespace,
@@ -187,18 +162,17 @@ const migration_status = (
 };
 
 /**
- * Query database status including connectivity, tables, and migration state.
+ * Query a database's connectivity, tables, and migration state, for a CLI
+ * `db:status` command.
  *
- * Designed for CLI `db:status` commands. Does not modify the database: a tracker
- * created without the `checksum` column stays without it, and reads as holding
- * no checksums.
+ * It modifies nothing: a tracker created without the `checksum` column stays without
+ * it, and reads as holding no checksums. A database with no tracker reads as having
+ * applied nothing. Each table's rows are counted with a full `COUNT(*)`.
  *
- * @param db - the database instance
- * @param namespaces - migration namespaces to check status for
- * @returns a snapshot of database status; `connected: false` with `error`
- *   set when the initial connectivity probe fails
- * @throws Error propagated from the driver if a query fails after the
- *   connectivity probe (e.g. a table is dropped mid-scan)
+ * @param namespaces - the namespaces to report on; without it, `migrations` is empty
+ * @returns the status, with `connected: false` and `error` when the first query fails
+ * @throws Error the driver's, when a later query fails, such as a count of a table
+ *   dropped since it was listed
  */
 export const query_db_status = async (
 	db: Db,
@@ -239,7 +213,6 @@ export const query_db_status = async (
 	// check migration state
 	const migrations: Array<MigrationStatus> = [];
 	if (namespaces?.length) {
-		// no tracker (a never-migrated database) reads as nothing applied yet
 		const sv_exists = await has_table(db, 'schema_version');
 		const checksum_sql =
 			sv_exists && (await query_schema_version_has_checksum(db)) ? 'checksum' : 'NULL AS checksum';
@@ -284,10 +257,9 @@ const format_divergence = (divergence: Divergence): string => {
 };
 
 /**
- * The code's declared migration count for a namespace — the report's
- * denominator. `applied + pending` everywhere but a binary-older history, where
- * the tracker holds more rows than the code declares and the pending tail is
- * empty; the declared count is then the one the divergence carries.
+ * The code's declared migration count, the report's denominator. A binary-older
+ * history has it in its divergence, since its tracker holds more rows than the code
+ * declares.
  */
 const declared_count = (m: MigrationStatus): number =>
 	m.divergence?.kind === 'binary_older'
@@ -301,19 +273,14 @@ const declared_count = (m: MigrationStatus): number =>
  * `migrations:` header (always printed, even with no namespaces) and one
  * aligned line per namespace: its state (`up-to-date`, `PENDING <n>`, or
  * `DIVERGED`), `applied/declared`, and the latest applied name (`(none)` when
- * nothing is applied). A diverged namespace adds a `diverged:` line. Any other
- * adds an `edited:` line for each entry whose recorded checksum
- * differs from the code's, which only an editable namespace has, then a `pending:` line naming the tail when
- * there is one. A failed connection renders the single
+ * nothing is applied). A diverged namespace adds a `diverged:` line. Any other adds
+ * an `edited:` line for each of its `edited` entries, then a `pending:` line naming
+ * the tail when there is one. A failed connection renders the single
  * line `connection: FAILED (<error>)`. Every line ends in a newline.
  *
- * The body only — the `database status` / `url:` header belongs to the CLI
- * script, which holds the URL a `DbStatus` never sees. For a connected status
- * the output is byte-identical with the Rust twin's `format_db_status`; both
- * test suites pin the same fixture report.
- *
- * @param status - the status to format
- * @returns multi-line string suitable for console output
+ * The `database status` and `url:` header is the calling script's to print, since a
+ * `DbStatus` holds no URL. Twin of the Rust `fuz_db`'s `format_db_status`: keep the
+ * two byte-identical for a connected status.
  */
 export const format_db_status = (status: DbStatus): string => {
 	if (!status.connected) {
@@ -360,7 +327,8 @@ export const format_db_status = (status: DbStatus): string => {
 /** Printed in place of a database URL `display_db_url` won't render. */
 const UNPARSEABLE_DB_URL = '(not a URL; hidden)';
 
-/** The port node-postgres dials when the URL names none. */
+/** The port printed when the URL names none. */
+// TODO node-postgres dials `PGPORT` there when it is set
 const DEFAULT_PG_PORT = '5432';
 
 const MALFORMED_ESCAPE = /%(?![0-9A-Fa-f]{2})/;
@@ -386,50 +354,36 @@ const display_host = (host: string): string | null => {
 };
 
 /**
- * Render a database URL for printing from the parse node-postgres dials —
- * `new URL`, with pg-connection-string's precedence, where a `user`, `host`, or
- * `port` query parameter overrides the URL's own — so the line names the server
- * dialed.
+ * Render a database URL for printing, as `postgres://[user@]host:port[/dbname]`,
+ * without its password, query, or fragment.
  *
- * A `postgres://` or `postgresql://` URL renders as
- * `postgres://[user@]host:port[/dbname]`: never the password, and never the
- * query or fragment (`sslmode` and the like are dropped by design). The scheme
- * always prints as `postgres://`. The port always prints, `5432` when the URL
- * names none. The user and database name print percent-encoded with
- * `encodeURIComponent`, so no control character, escape sequence, or bidi
- * override reaches the terminal and an `@` can't pose as the separator; each
- * prints only when non-empty. An IP-literal host prints canonically (IPv6
- * bracketed); a Unix-socket directory prints with each `/` as `%2F`. A PGlite
- * `file://` or `memory://` URL prints as scheme, host, and path.
+ * As in node-postgres, a `user`, `host`, or `port` query parameter overrides the
+ * URL's own, and a `dbname` one is ignored. When one of those three is repeated, the
+ * first is read, where node-postgres reads the last. The scheme prints as `postgres://`
+ * for `postgresql://` too. A URL with no port prints `5432`, even where `PGPORT` sends
+ * node-postgres to another.
  *
- * The whole line is `(not a URL; hidden)` for any other scheme, when `new URL`
- * rejects the input, when it holds a malformed percent-escape (`%ZZ`), when
- * there is no host, when the host is neither an IP literal, a hostname of
- * `A-Z a-z 0-9 . _ -`, nor a socket directory of those characters and `/`, when
- * the user holds `?`, `=`, `&`, `/`, or `#`, when the port isn't a number up
- * to 65535, or when an unencoded `@` follows the host and port, where a
- * password with an unencoded `/`, `?`, or `#` leaves one (`user:12/rest@host`).
- * The host and user rules match the Rust twin's, where they catch
- * tokio-postgres's split at the first `@`.
+ * The user and database name print percent-encoded, so neither can put a control
+ * character in the terminal or an `@` that poses as the separator. An IPv6 host
+ * prints canonically, in brackets. A Unix-socket directory prints with each `/` as
+ * `%2F`. A `file://` (PGlite) or `memory://` (pglet) URL prints as scheme,
+ * host, and path.
  *
- * Twin of the Rust `fuz_db` CLI's `display_db_url`, byte-identical on the URLs
- * both drivers read alike. They part where the drivers do: a `host=` or `port=`
- * query parameter overrides the URL's here (tokio-postgres appends it to a list
- * whose first entry the pool dials); a `dbname=` query parameter, which
- * tokio-postgres honours and node-postgres ignores, and a `#…` fragment, which
- * tokio-postgres keeps as part of the database name; tokio-postgres also
- * accepts `key=value` strings, host lists, and an unencoded `/` or `?` in the
- * password (here, the placeholder); an unencoded `@` in the userinfo splits at
- * the last `@` here, rendering the user and host node-postgres dials, where the
- * Rust twin prints the placeholder; node-postgres decodes the database name
- * with `decodeURI`, so a reserved-character escape such as `%2F` stays literal
- * and prints as `%252F`; an IPv4-mapped IPv6 address serializes differently;
- * and tokio-postgres refuses an unknown query parameter (`sslpassword=`) that
- * node-postgres passes. The Rust twin also shows URLs hidden here for an
- * unencoded `@` in the database name or query, such as `postgres://u@h/a@b`.
+ * The whole line is `(not a URL; hidden)` when:
  *
- * @param url - the database URL
- * @returns the URL without its password, query, or fragment, or the placeholder
+ * - `new URL` rejects the input, or its scheme is none of those above
+ * - a percent-escape is malformed (`%ZZ`), or the user, host, or database name
+ *   doesn't decode
+ * - there is no host, or it is neither an IP literal, a hostname of
+ *   `A-Z a-z 0-9 . _ -`, nor a socket directory of those characters and `/`
+ * - the port isn't a number up to 65535
+ * - the user holds `?`, `=`, `&`, `/`, or `#`, or an unencoded `@` follows the host
+ *   and port. A password with an unencoded `/`, `?`, or `#` leaves such an `@`
+ *   (`user:12/rest@host`)
+ *
+ * Twin of the Rust `fuz_db` CLI's `display_db_url`, which reads the URL as
+ * tokio-postgres does, so the two can differ: a `dbname=` parameter names the
+ * database there.
  */
 export const display_db_url = (url: string): string => {
 	if (MALFORMED_ESCAPE.test(url)) return UNPARSEABLE_DB_URL;
@@ -452,6 +406,7 @@ export const display_db_url = (url: string): string => {
 		const port = params.get('port') || parsed.port || DEFAULT_PG_PORT;
 		// pg-connection-string moves an encoded socket host into the path when a
 		// query `host=` replaces it
+		// TODO prepend a `/`, since the `slice(1)` below drops the hostname's `%`
 		const pathname =
 			param_host && /^%2f/i.test(parsed.hostname)
 				? parsed.hostname + parsed.pathname

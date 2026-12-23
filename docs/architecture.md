@@ -99,9 +99,9 @@ dynamically imported — only the needed driver is loaded. Unsupported schemes
 throw. For `postgres://` the pool comes from `create_pg_pool`, whose every
 checkout is bounded (`checkout_timeout_ms`, the server env's
 `FUZ_DB_CHECKOUT_TIMEOUT_MS`, default 5 s) and throws `DbCheckoutError`
-(`db/db_checkout_error.ts`) when it fails — answered 503 on every surface,
-as is a statement past the pool's session timeouts (`session_timeouts`: 30 s a
-statement, 10 s a lock wait, 30 s idle in a transaction, whose end is a 500
+(`db/db_checkout_error.ts`) when it fails — answered as
+`service_unavailable`, a 503 over HTTP, as is a statement past the pool's
+session timeouts (`session_timeouts`: 30 s a statement, 10 s a lock wait, 30 s idle in a transaction, whose end is a 500
 instead; a URL that sets one, or `options`, is refused) or one ended to break a
 deadlock, where any other failed query keeps its 500 (./security.md §Database
 Unavailable).
@@ -275,13 +275,12 @@ The discipline is uniform — every table with a row-shaped read, wire-raw or
 mapper-fed. A mapper (`to_*_json`) keeps a leftover column off the wire, but
 it does nothing for the dropped-column direction — a `SELECT *` on `actor`
 would still hydrate a dropped `deleted_at` as `undefined` — which is why
-"mapper-fed" earns no exemption. Each const also carries
-`satisfies ReadonlyArray<keyof Row>`, so a column the row type doesn't know
-is a compile error. The per-subsystem inventories live in
-`src/lib/auth/CLAUDE.md` and the named-projections paragraph of
-`src/lib/db/CLAUDE.md`; the
+"mapper-fed" earns no exemption. `satisfies ReadonlyArray<keyof Row>` on a
+const makes a column the row type doesn't know a compile error. The
+per-subsystem inventories live in `src/lib/auth/CLAUDE.md` and the
+named-projections paragraph of `src/lib/db/CLAUDE.md`; the
 placement rule (a const lives in its table's query module, or in its `*_sql.ts`
-when two query modules project the table) is documented on `db/sql_columns.ts`.
+when two query modules would import each other for it) is documented on `db/sql_columns.ts`.
 fuz_app pins the whole set with one registry test,
 `src/test/db/column_projections.db.test.ts`, which also forces every public
 table to carry a const or a reasoned exemption. Every const twins a Rust
