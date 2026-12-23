@@ -1,9 +1,5 @@
 /**
- * Key ring for cookie signing.
- *
- * Encapsulates secret keys and crypto operations. Keys are never exposed -
- * only sign/verify operations are available. This prevents accidental
- * logging or leakage of secrets.
+ * Key ring for cookie signing, with rotation.
  *
  * @example
  * ```ts
@@ -12,7 +8,7 @@
  *
  * const signed = await result.keyring.sign('user:123:1700000000');
  * const verified = await result.keyring.verify(signed);
- * // verified = { value: 'user:123:1700000000', key_index: 0 }
+ * // => { value: 'user:123:1700000000', key_index: 0 }
  * ```
  *
  * @module
@@ -23,8 +19,8 @@ const MIN_KEY_LENGTH = 32;
 
 /**
  * The one spelling of an HMAC-SHA256 signature the keyring accepts: 32 bytes as
- * padded standard base64 — 43 characters, the last holding the final 2 bits
- * with zero low bits, then one `=`. Stricter than `atob`, which skips
+ * padded standard base64 — 43 characters, the last holding the final 4 bits
+ * and 2 zero low bits, then one `=`. Stricter than `atob`, which skips
  * whitespace, accepts missing padding, and ignores trailing bits, so several
  * strings would otherwise verify as one signature. Matches the Rust twin's
  * strict decode.
@@ -47,15 +43,11 @@ export interface Keyring {
 	/**
 	 * Verify a signed value and extract the original.
 	 * Tries all keys in order to support key rotation.
-	 * @returns object with value and key_index, or null if invalid
+	 * @returns the value and the position of the key that signed it (above `0`, a key rotated out of signing), or `null` if no key verifies it
 	 */
 	verify: (signed_value: string) => Promise<{ value: string; key_index: number } | null>;
 }
 
-/**
- * Result of `create_keyring`.
- * Discriminated union — callers handle the error case their own way.
- */
 export type CreateKeyringResult =
 	{ ok: true; keyring: Keyring } | { ok: false; errors: Array<string> };
 
@@ -64,13 +56,14 @@ export type CreateKeyringResult =
  * `Keyring`.
  *
  * Keys are separated by `__` for rotation support; empty entries are skipped.
- * The first key signs, every key verifies. A value with no key, or with any key
- * shorter than `MIN_KEY_LENGTH` characters, is refused with every reason
- * (`validate_keyring`), so a weak key fails loud at startup rather than signing
- * cookies. Twin of the Rust `Keyring::new`.
+ * The first key signs, every key verifies. A key must not contain `__`, nor end
+ * in `_` when another key follows it: it would be split in the wrong place,
+ * with no error when both pieces are long enough. A hex key is safe, and a
+ * base64url one may not be.
  *
- * Returns a discriminated union so callers handle exit/logging their own way
- * (e.g. `process.exit(1)` vs `runtime.exit(1)`). CryptoKeys are cached on first use.
+ * A value with no key, or with any key shorter than `MIN_KEY_LENGTH` characters,
+ * is refused with every reason (`validate_keyring`), so a weak key fails loud at
+ * startup rather than signing cookies. Twin of the Rust `Keyring::new`.
  *
  * **Key rotation is an operational concern.** Put the new key first and keep
  * the old one after it: new cookies are signed with the new key, and cookies
@@ -78,11 +71,9 @@ export type CreateKeyringResult =
  * stays live until the last cookie it signed expires — `SESSION_AGE_MAX` after
  * the rotation — and dropping it sooner signs out every session it still
  * carries. A key that leaked is dropped at once, since it can forge cookies for
- * as long as it is listed. Treat `SECRET_FUZ_COOKIE_KEYS` changes as
- * security-critical deploys.
+ * as long as it is listed.
  *
  * @param env_value - the SECRET_FUZ_COOKIE_KEYS environment variable
- * @returns `{ok: true, keyring}` or `{ok: false, errors}`
  */
 export const create_keyring = (env_value: string | undefined): CreateKeyringResult => {
 	const errors = validate_keyring(env_value);
@@ -99,7 +90,6 @@ export const create_keyring = (env_value: string | undefined): CreateKeyringResu
 		return key_cache[index];
 	};
 
-	// Create the opaque key ring - secrets captured in closure, never exposed
 	const keyring: Keyring = {
 		async sign(value: string): Promise<string> {
 			const key = await get_key(0);

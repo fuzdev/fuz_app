@@ -18,7 +18,7 @@ cross-cutting invariants that don't fit on any single symbol.
 
 The categories are root ../../../CLAUDE.md §AppDeps Vocabulary. What auth adds:
 
-- **Action caps** — `ActionFactoryDeps` (`auth/deps.ts`), the `{log, audit}` shape action factories take; `RouteFactoryDeps` / `AppDeps` satisfy it structurally. The factories whose handlers end credentials or revoke roles (`create_account_actions`, `create_admin_actions`, `create_role_grant_offer_actions`, `create_self_service_role_actions`, and the standard bundle) take `RevokingActionFactoryDeps` — `ActionFactoryDeps` plus a required `connection_closer` (`actions/CLAUDE.md` §Connection closer). The pure-read actor factories (`actor_lookup` / `actor_search`) take only `{log}`.
+- **Action caps** — `ActionFactoryDeps` (`auth/deps.ts`), the `{log, audit}` shape action factories take; `RouteFactoryDeps` / `AppDeps` satisfy it structurally. The factories whose handlers end credentials or revoke global role grants (`create_account_actions`, `create_admin_actions`, `create_role_grant_offer_actions`, `create_self_service_role_actions`, and the standard bundle) take `RevokingActionFactoryDeps` — `ActionFactoryDeps` plus a required `connection_closer` (`actions/CLAUDE.md` §Connection closer). The pure-read actor factories (`actor_lookup` / `actor_search`) take only `{log}`.
 - **Runtime state** — `bootstrap_status` and `DaemonTokenState` are inline refs, never deps or options. `DaemonTokenState.keeper_account_id` is resolved by `create_app_server` at assembly when null, and set by the bootstrap route after its commit (and by `_testing_reset`); the daemon leg never re-reads it.
 
 ## Module map
@@ -183,7 +183,7 @@ bearer auth) and the `transform_middleware` paragraph. The modules:
 - `auth/resolved_auth.ts` — `ResolvedAuth`, the resolved credential as one union on `credential_type`, carrying the account row the leg read — `AccountRow`, `{id, username}`, so no handler holds the hash (the authorization phase builds on it rather than reading again). `revalidate_resolved_auth` is the no-touch re-read a long-lived connection (WS, the audit stream) runs between registering pending and admitting.
 - `auth/credential_deadline.ts` — when a resolved credential stops authenticating, which an open WebSocket or audit stream closes at (expiry writes nothing a revocation listener hears). Survives host suspend and `setTimeout`'s ceiling; rules in its TSDoc.
 - `auth/bearer_auth.ts` — the soft-fail bearer leg; a request with any `Origin` or `Referer` line discards the token.
-- `auth/daemon_token_middleware.ts` — the daemon token **consumer** only, soft-fail on every non-success path. The producer (`generate_daemon_token`, `write_daemon_token`, `create_daemon_token_file`) is in `testing/daemon_token_file.ts` behind the dev-env guard — no production assembly mints daemon tokens, as on the Rust spine.
+- `auth/daemon_token_middleware.ts` — the daemon token **consumer** only: a request it doesn't authenticate passes through, and a database error throws. The producer (`generate_daemon_token`, `write_daemon_token`, `create_daemon_token_file`) is in `testing/daemon_token_file.ts` behind the dev-env guard — no production assembly mints daemon tokens, as on the Rust spine.
 
 ### Cell layer
 

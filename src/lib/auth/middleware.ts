@@ -30,13 +30,9 @@ export const ORIGIN_MIDDLEWARE_PATH = '*';
  * the paths it matches, and no others (the origin check runs on every path,
  * `ORIGIN_MIDDLEWARE_PATH`).
  *
- * `create_app_server` mounts the stack here, and refuses at assembly (via
- * `assert_endpoint_in_auth_scope`, which `create_test_app_surface_spec` also
- * runs) an `rpc_endpoints`, `ws_endpoints`, or bootstrap path the pattern does
- * not match (tested with `middleware_applies`, which follows Hono: `'/api/*'`
- * matches `/api` and everything under `/api/`): an endpoint outside it would
- * get no session or bearer parsing, so every call or upgrade would be
- * unauthenticated.
+ * `create_app_server` mounts the stack here, and at assembly refuses an endpoint
+ * (`assert_endpoint_in_auth_scope`) or a route that reads or mints a credential
+ * (`assert_credential_routes_in_auth_scope`) outside it.
  */
 export const AUTH_MIDDLEWARE_PATH = '/api/*';
 
@@ -52,8 +48,6 @@ export const AUTH_MIDDLEWARE_PATH = '/api/*';
  * server refuses.
  *
  * @param option - the option the path came from, named in the error
- * @param path - the endpoint path to check
- * @throws Error when `path` is outside `AUTH_MIDDLEWARE_PATH`
  */
 export const assert_endpoint_in_auth_scope = (
 	option: 'rpc_endpoints' | 'ws_endpoints' | 'bootstrap.route_prefix',
@@ -86,7 +80,6 @@ export const assert_endpoint_in_auth_scope = (
  * factory alike, and `create_test_app_surface_spec` does the same.
  *
  * @param route_specs - every route the server registers
- * @throws Error naming the first route that reads or mints a credential outside `AUTH_MIDDLEWARE_PATH`
  */
 export const assert_credential_routes_in_auth_scope = (
 	route_specs: ReadonlyArray<RouteSpec>
@@ -107,31 +100,24 @@ export const assert_credential_routes_in_auth_scope = (
 };
 
 /**
- * Throw unless every origin carve-out names a path and a reason, and stays
- * off the auth middleware's scope: a path that starts with `/` (a Hono pattern
- * like `/hooks/*` or `/health`) and is no route template — a carve-out matches
- * a request path exactly or by a trailing `/*` prefix (`middleware_applies`),
- * so a `:param`, a `{pattern}`, or an inner `*` would match only its own
- * literal text at runtime while the surface reads it as the template — a
- * non-blank reason — a carve-out is an
- * argument someone wrote down, never an empty placeholder — and a pattern that
- * matches nothing under `auth_path` (`middleware_paths_overlap`).
+ * Throw unless every origin carve-out:
  *
- * The scope rule is what keeps a carve-out off every credentialed route.
- * Assembly holds every route that reads a credential (`auth.account` not
- * `'none'`, or `reads_credential`) or mints one (`mints_credential`: login,
- * signup, bootstrap) inside
- * `AUTH_MIDDLEWARE_PATH` (`assert_credential_routes_in_auth_scope`), and every
- * RPC, WS, and bootstrap endpoint besides (`assert_endpoint_in_auth_scope`).
- * The minting routes declare no auth but are what a forged cross-site request
- * targets, so refusing by route `auth` would miss them; refusing by scope
- * catches them. A route outside the scope reads no credential the auth
- * middleware parses, and mints none, so a carve-out there removes no
- * credentialed check.
+ * - has a path that starts with `/`
+ * - is an exact path or a prefix ending in `/*`, with no `:`, `{`, or other `*`.
+ *   A route template would match only its own literal text
+ *   (`middleware_applies`), so `/x/:id` would skip the check for no real request
+ *   while the surface reads it as the template.
+ * - has a non-blank reason
+ * - matches nothing under `auth_path` (`middleware_paths_overlap`)
  *
- * @param carve_outs - the carve-outs to check
+ * The last rule keeps a carve-out off every route that reads or mints a
+ * credential, since assembly holds those inside `AUTH_MIDDLEWARE_PATH`
+ * (`assert_credential_routes_in_auth_scope`, `assert_endpoint_in_auth_scope`).
+ * Refusing by a route's `auth` would miss login, signup, and bootstrap, which
+ * declare none but are what a forged cross-site request targets.
+ *
  * @param auth_path - the auth middleware's path pattern (default `AUTH_MIDDLEWARE_PATH`)
- * @throws Error naming the first carve-out with no path, a route template, no reason, or a pattern overlapping `auth_path`
+ * @throws Error naming the first carve-out that breaks a rule
  */
 export const assert_origin_carve_outs_valid = (
 	carve_outs: ReadonlyArray<MiddlewareCarveOut>,
@@ -176,9 +162,6 @@ export const assert_origin_carve_outs_valid = (
  * Copy origin carve-outs into a frozen array of frozen `{path, reason}`
  * records, so a caller that mutates its own array or objects after assembly
  * cannot change what was validated or what the check skips.
- *
- * @param carve_outs - the caller's carve-outs
- * @returns the frozen copy
  */
 export const freeze_origin_carve_outs = (
 	carve_outs: ReadonlyArray<MiddlewareCarveOut>
@@ -187,20 +170,18 @@ export const freeze_origin_carve_outs = (
 
 /**
  * Throw unless a middleware list still mounts every spec of the stack it was
- * built from — the trusted-proxy spec and the auth middleware — exactly once,
- * at its original path, in its original order.
+ * built from — the host gate when it is on, the trusted-proxy spec, and the auth
+ * middleware — exactly once, at its original path, in its original order.
  *
  * `create_app_server` and `create_test_app_surface_spec` run it on the list
- * a `transform_middleware` option returns, against the stack they handed it
- * (`[proxy, ...auth]`). The endpoint auth-scope check
- * (`assert_endpoint_in_auth_scope`) assumes the auth stack is mounted at
- * `AUTH_MIDDLEWARE_PATH`, and every IP-keyed rate limiter assumes the proxy
- * spec ran first — without it `get_client_ip` answers `'unknown'` for every
- * caller, collapsing each limiter into one shared bucket. So a transform that
- * moves, drops, duplicates, reorders, wraps, or replaces a stack layer is
- * refused. Other specs may sit anywhere, including before the proxy spec and
- * between the auth layers. The check pins where the stack's layers sit, not
- * what added layers do — a layer you add runs with full context access.
+ * a `transform_middleware` option returns, against the stack they handed it. The
+ * endpoint auth-scope check (`assert_endpoint_in_auth_scope`) assumes the auth
+ * stack is mounted at `AUTH_MIDDLEWARE_PATH`, and every IP-keyed rate limiter
+ * assumes the proxy spec ran first — without it `get_client_ip` answers
+ * `'unknown'` for every caller, collapsing each limiter into one shared bucket.
+ * Other specs may sit anywhere, including before the proxy spec and between the
+ * auth layers. The check pins where the stack's layers sit, not what added layers
+ * do — a layer you add runs with full context access.
  *
  * Each stack spec is matched by its `handler` — the closure its factory built
  * — not by `name`, which any spec can carry, so a same-named replacement or a
@@ -250,16 +231,15 @@ export const assert_middleware_stack_mounted = (
 	}
 };
 
-/**
- * Per-factory configuration for the standard auth middleware stack.
- */
 export interface AuthMiddlewareOptions {
 	allowed_origins: Array<RegExp>;
 	session_cookie_name: string;
 	/**
 	 * Path pattern for the session, request-context, bearer, and daemon-token
-	 * layers (default: `AUTH_MIDDLEWARE_PATH`, `'/api/*'`). The origin check
-	 * always mounts on every path (`ORIGIN_MIDDLEWARE_PATH`).
+	 * layers. The origin check always mounts on every path
+	 * (`ORIGIN_MIDDLEWARE_PATH`).
+	 *
+	 * @default AUTH_MIDDLEWARE_PATH
 	 */
 	path?: string;
 	/**
@@ -285,13 +265,10 @@ export interface AuthMiddlewareOptions {
  * `resolve_auth_from_headers`: the first that authenticates sets
  * `ResolvedAuth`, and the later ones skip. The first leg composed (the daemon
  * token's, else the session's) clears `ResolvedAuth` on entry, so the chain
- * starts from a clean slate whatever a layer before it set. Apps can append extra entries for
- * non-standard paths (e.g., tx's `/tx` binary endpoint).
+ * starts from a clean slate whatever a layer before it set.
  *
- * @param deps - stateless capabilities (keyring, db)
- * @param options - middleware configuration (allowed_origins, session_cookie_name, path, daemon_token_state, origin_carve_outs)
- * @throws Error when an origin carve-out has no path or no reason, or overlaps `path`
- * @returns the middleware spec array
+ * @param deps - only `keyring`, `db`, and `log` are read
+ * @throws Error when `assert_origin_carve_outs_valid` refuses an origin carve-out
  */
 export const create_auth_middleware_specs = async (
 	deps: AppDeps,
@@ -310,11 +287,9 @@ export const create_auth_middleware_specs = async (
 
 	const query_deps = { db };
 
-	// Dynamic imports preserve the bundle-split for type-only consumers of
-	// this module (`MiddlewareSpec`, `AuthMiddlewareOptions`, etc.). The
-	// runtime chain pulls session_queries + blake3 transitively via
-	// session_middleware.ts, but type-only imports are erased at compile
-	// time and stay free.
+	// Dynamic, so a module that imports only a path or an assert from here
+	// (`server/unmatched_route.ts`) doesn't load the credential legs and their
+	// queries with it.
 	const [
 		{ verify_request_source },
 		{ create_session_middleware },
@@ -351,11 +326,7 @@ export const create_auth_middleware_specs = async (
 			name: 'daemon_token',
 			path,
 			handler: create_daemon_token_middleware(daemon_token_state, query_deps, deps.log),
-			// Soft-fails (discards) on every non-success path — browser context,
-			// malformed/invalid token, and no-keeper all `next()` through to the
-			// session and bearer legs, then the dispatcher's credential gate
-			// (matching the Rust spine's `None`). The layer returns no error
-			// response of its own.
+			// refuses nothing itself: a token it won't take passes through
 			errors: []
 		};
 	}
@@ -369,13 +340,7 @@ export const create_auth_middleware_specs = async (
 			name: 'bearer_auth',
 			path,
 			handler: bearer_auth_middleware,
-			// Soft-fails on every non-success path — browser context, malformed,
-			// invalid, and expired tokens all `next()` through without setting
-			// context. The layer returns no error response of its own (it carries
-			// no rate limiter, so not even a 429). Auth enforcement (401/403)
-			// happens downstream — the RPC dispatcher's pre-authorization /
-			// post-authorization auth gates, or `require_auth` / `require_role` on
-			// REST — producing consistent JSON-RPC or route-level errors.
+			// refuses nothing itself, and carries no rate limiter, so not even a 429
 			errors: []
 		}
 	];

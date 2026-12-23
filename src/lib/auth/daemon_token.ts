@@ -22,7 +22,6 @@ export const DAEMON_TOKEN_REGEX = /^[A-Za-z0-9_-]{43}$/;
  * one. Twin of the Rust spine's `is_daemon_token_shaped`.
  *
  * @param raw - the value of an `X-Daemon-Token` line
- * @returns `true` when `raw` matches `DAEMON_TOKEN_REGEX`
  */
 export const is_daemon_token_shaped = (raw: string): boolean => DAEMON_TOKEN_REGEX.test(raw);
 
@@ -37,34 +36,32 @@ export type DaemonToken = Infer<typeof DaemonToken>;
 export const DAEMON_TOKEN_HEADER = 'X-Daemon-Token';
 
 /**
- * Mutable runtime state for the daemon token — the token, static for the
- * server's life, and the keeper it authenticates as.
+ * The daemon token and the keeper account it authenticates as.
  *
- * This is runtime state (not `AppDeps` or `*Options`): `keeper_account_id`
- * can be set after startup — by the bootstrap route once its account commits,
- * or by the testing reset.
- * Created at server startup, passed to the middleware factory.
+ * Mutable runtime state rather than a capability in `AppDeps`:
+ * `keeper_account_id` can be set after startup.
  */
 export interface DaemonTokenState {
 	/** The one valid token, static for the process's life. */
 	current_token: string;
 	/**
-	 * The account ID of the keeper: resolved by `create_app_server` at
-	 * assembly when null (`resolve_keeper_account_id`), set by the bootstrap
-	 * route once its account commits, never re-read per request.
+	 * The keeper's account id. While it is `null`, the token authenticates
+	 * nothing.
+	 *
+	 * `create_app_server` resolves a `null` one at assembly
+	 * (`resolve_keeper_account_id`). It stays `null` when no keeper is found or
+	 * the read fails. The bootstrap route sets it once its account commits. No
+	 * request re-reads it, so a keeper that another process bootstraps later is
+	 * seen only after a restart.
 	 */
 	keeper_account_id: string | null;
 }
 
 /**
- * Validate a daemon token against the current state.
+ * Whether `provided` is `state.current_token`, by a timing-safe compare.
  *
- * Accepts only `state.current_token` — one token per process, no rotation
- * window. Uses timing-safe comparison.
- *
- * @param provided - the token from the `X-Daemon-Token` header
- * @param state - the daemon token state
- * @returns `true` if the token is valid
+ * It doesn't check `state.keeper_account_id`, and a token with no keeper
+ * authenticates nothing.
  */
 export const validate_daemon_token = (provided: string, state: DaemonTokenState): boolean => {
 	const provided_buf = Buffer.from(provided);

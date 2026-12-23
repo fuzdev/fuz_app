@@ -8,8 +8,8 @@
  * delay and the loud warning when a floor is turned off. Twin of the Rust
  * spine's `fuz_auth::timing`.
  *
- * 429 responses take no floor — they short-circuit before any work, and their
- * timing is no enumeration signal.
+ * 429 responses take no floor: they are answered before it starts, and padding
+ * one would let a blocked client hold server resources open.
  *
  * @module
  */
@@ -30,19 +30,12 @@ export const SIGNUP_FAIL_FLOOR_DISABLED_BANNER =
 const fail_floor_warned: Record<FailFloor, boolean> = { login: false, signup: false };
 
 /**
- * Announce, once per module instance per floor, that a denial-timing floor is
- * off.
+ * Announce that a denial-timing floor is off (`floor_ms` of `0` or less), once
+ * per module instance per floor. A positive floor prints nothing.
  *
- * Called by the route factories (`create_account_route_specs`,
- * `create_signup_route_specs`) at assembly when the configured floor is `0` or
- * less. A disabled floor turns off the username-enumeration defense, so — like
- * the rate limiters' `announce_rate_limiters_disabled` — it goes to stderr as
- * well as the log: a deployment that copied a test binary's `0` shows it in
- * its first lines of output. A positive floor prints nothing.
- *
- * @param floor - which floor
- * @param floor_ms - the configured floor
- * @param log - where the warning is logged beside the stderr banner
+ * A disabled floor turns off the username-enumeration defense, so the warning
+ * goes to stderr as well as `log`: a deployment that copied a test binary's `0`
+ * shows it in its first lines of output.
  */
 export const warn_if_fail_floor_disabled = (
 	floor: FailFloor,
@@ -62,14 +55,11 @@ export const warn_if_fail_floor_disabled = (
  * now, or at once when `floor_ms` is `0` or less (the floor disabled).
  *
  * Call it before the denial path's work and await it after, so the observed
- * response time is `max(work, delay)`, not `work + delay`. The timer starts
- * at the call. Uniform jitter keeps a stable clamp point from leaking when a
- * path occasionally exceeds the floor; `Math.random` suffices, since only the
- * exact delay must be unpredictable.
+ * response time is `max(work, delay)`, not `work + delay`. Uniform jitter keeps
+ * a stable clamp point from leaking when a path occasionally exceeds the floor;
+ * `Math.random` suffices, since only the exact delay must be unpredictable.
  *
- * @param floor_ms - the floor
  * @param jitter_ms - the jitter window on either side of the floor; `0` or less for none
- * @returns a promise resolving when the floor has passed
  */
 export const start_fail_floor = (floor_ms: number, jitter_ms: number): Promise<void> => {
 	if (floor_ms <= 0) return Promise.resolve();

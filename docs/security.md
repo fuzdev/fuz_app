@@ -1942,11 +1942,11 @@ transaction, by the pre-commit reconfirm below.
 authorization phase reads the acting actor's role grants — the request's role
 snapshot — before the handler's transaction opens, so a revoke committing
 while the handler runs would otherwise let writes authorized on the revoked
-grant commit after it. After the handler returns a success, last before the
-commit, the spine reconfirms the snapshot (`confirm_role_grants_active`): it
-locks every grant in the snapshot `FOR SHARE`, by id in one id-ordered
-statement (`query_role_grant_lock_active`), and refuses unless each still
-stands. A revoke in flight is waited for and then read; a revoke that starts
+grant commit after it. After the handler returns anything but a `route_fail`,
+last before the commit, the spine reconfirms the snapshot
+(`confirm_role_grants_active`): it locks every grant in the snapshot
+`FOR SHARE`, by id in one id-ordered statement
+(`query_role_grant_lock_active`), and refuses unless each still stands. A revoke in flight is waited for and then read; a revoke that starts
 later waits for the request's commit.
 
 - **Every grant of the snapshot, not only the one a check read.** An
@@ -2383,10 +2383,9 @@ to prevent account enumeration — the response does not reveal which field coll
 
 **Atomic find + claim under row lock**: The unclaimed-invite lookup runs
 inside the signup transaction via `query_invite_find_unclaimed_match_for_update`
-(`SELECT … FOR UPDATE`). Concurrent signups matching the same invite
-serialize on the row lock; the loser observes a committed `claimed_at`
-on retry, gets no row from `query_invite_find_unclaimed_match_for_update`, and gets
-`ERROR_NO_MATCHING_INVITE`. There is no race window between find and
+(`SELECT … FOR UPDATE`). Concurrent signups whose oldest match is the same
+invite serialize on the row lock; the loser skips the claimed invite, and gets
+`ERROR_NO_MATCHING_INVITE` unless another unclaimed invite matches it. There is no race window between find and
 claim — the win is architectural, not dependent on the
 case-insensitive account uniques shadowing a TOCTOU.
 

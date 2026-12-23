@@ -1,26 +1,21 @@
 /**
- * Grant-path registry — the surfaces through which a role can be
- * granted to an actor.
+ * Grant-path registry: the surfaces through which a role can be granted to an
+ * actor, which `RoleSpec.grant_paths` lists for each role.
  *
- * Four builtins:
+ * Two builtins gate something:
  *
- * - `admin` — granted by an admin via `role_grant_offer_create` (subject to
- *   the consumer's `authorize` callback) or admin-side direct grant.
- * - `self_service` — toggled by the holder themselves via
- *   `self_service_role_set` (allowlisted by `eligible_roles`).
- * - `system` — granted by system code paths (signup, automation, etc.)
- *   that don't fit either of the above.
- * - `bootstrap` — granted exactly once during the bootstrap flow
- *   (`keeper`, `admin` on a fresh install).
+ * - `admin` — `role_grant_offer_create`, `role_grant_assign`, and
+ *   `role_grant_revoke` refuse a role without it.
+ * - `self_service` — a role with it is eligible for `self_service_role_set`,
+ *   unless the `eligible_roles` option replaces that default.
  *
- * Open registry on top so consumers can declare additional paths
- * (e.g. `'invite_only'`, `'sso_assertion'`) without an upstream release.
- * `RoleSpec.grant_paths` references entries from this registry; the
- * default for `admin_actions.grantable_roles` is `grant_paths.includes('admin')`,
- * the default for `self_service_role_actions` eligibility is
- * `grant_paths.includes('self_service')`. Mirrors the open-registry
- * pattern used for `RoleName`, `ScopeKindName`, `CredentialTypeName`,
- * and `AuditEventTypeName`.
+ * The other two record where a role comes from, and gate nothing:
+ *
+ * - `system` — granted by server code, such as automation.
+ * - `bootstrap` — granted by the one-time bootstrap flow.
+ *
+ * The registry is open: a consumer can declare more, such as `invite_only`. Like
+ * `system`, one of those gates nothing until the consumer's own code reads it.
  *
  * @module
  */
@@ -37,21 +32,18 @@ import { create_name_schema } from './name_schema.ts';
 export const GrantPathName = create_name_schema('Grant-path');
 export type GrantPathName = Infer<typeof GrantPathName>;
 
-// Builtin grant paths — provided by fuz_app, always available.
-
-/** Admin-mediated grant — `role_grant_offer_create` plus admin-direct flows. */
+/** Admin-mediated grant — `role_grant_offer_create` and `role_grant_assign`. */
 export const GRANT_PATH_ADMIN = 'admin';
 
 /** Self-service grant — caller toggles their own role_grant via `self_service_role_set`. */
 export const GRANT_PATH_SELF_SERVICE = 'self_service';
 
-/** System-mediated grant — signup hooks, automation, internal service flows. */
+/** System-mediated grant — signup hooks, automation, internal service flows. A label: it gates nothing. */
 export const GRANT_PATH_SYSTEM = 'system';
 
-/** Bootstrap grant — one-shot flow during the keep's first-run bootstrap. */
+/** Bootstrap grant — one-shot flow during the keep's first-run bootstrap. A label: it gates nothing. */
 export const GRANT_PATH_BOOTSTRAP = 'bootstrap';
 
-/** The builtin grant-path names as a const tuple. */
 export const BUILTIN_GRANT_PATHS = [
 	GRANT_PATH_ADMIN,
 	GRANT_PATH_SELF_SERVICE,
@@ -59,14 +51,9 @@ export const BUILTIN_GRANT_PATHS = [
 	GRANT_PATH_BOOTSTRAP
 ] as const;
 
-/** A builtin grant-path name. */
 export type BuiltinGrantPath = (typeof BUILTIN_GRANT_PATHS)[number];
 
-/**
- * Per-grant-path metadata. `description` is admin-UI-facing copy
- * (mirrors `RoleSpec.description` and `ScopeKindMeta.description`).
- * Open shape so v2 can extend without a breaking change.
- */
+/** Per-grant-path metadata, for a consumer's own UI: fuz_app displays none of it. */
 export interface GrantPathMeta {
 	description?: string;
 }
@@ -74,11 +61,9 @@ export interface GrantPathMeta {
 /**
  * Builtin grant-path metadata. Not overridable by consumers.
  *
- * Typed `ReadonlyMap` for the contract — but JS Maps don't honor
- * `Object.freeze` for `.set` / `.delete` / `.clear` (they mutate
- * internal slots, not own properties), so freeze adds no runtime guard
- * here. Read once at startup by `create_grant_path_registry`; runtime
- * mutation has no effect on already-built schemas.
+ * Every `create_grant_path_registry` call copies it, so mutating it would change
+ * the registries built afterward. Only the `ReadonlyMap` type prevents that:
+ * `Object.freeze` doesn't stop a `Map`'s `set`.
  */
 export const builtin_grant_path_meta: ReadonlyMap<string, GrantPathMeta> = new Map([
 	[
@@ -105,11 +90,10 @@ export const builtin_grant_path_meta: ReadonlyMap<string, GrantPathMeta> = new M
 	]
 ]);
 
-/** The result of `create_grant_path_registry` — the metadata map. */
 export interface GrantPathRegistry {
 	/**
-	 * Map of every registered grant-path to its metadata. Keyed by
-	 * name. Read at startup by admin / codegen surfaces.
+	 * Every registered grant path's metadata by name, builtins included.
+	 * `create_role_registry` checks each `RoleSpec.grant_paths` entry against it.
 	 */
 	grant_paths: ReadonlyMap<string, GrantPathMeta>;
 }
@@ -118,23 +102,13 @@ export interface GrantPathRegistry {
  * Create a grant-path registry from the builtin set plus optional
  * consumer-declared additions.
  *
- * Builtins (`admin`, `self_service`, `system`, `bootstrap`) are always
- * present; consumer entries that collide with a builtin name throw at
- * construction. Pass the result into `create_role_registry`'s optional
- * `grant_paths` parameter so each role's `grant_paths` entries are
- * validated against this set at construction time.
+ * Pass the result as `create_role_registry`'s `grant_paths` option, which then
+ * refuses a role that lists an unregistered path.
  *
- * @param consumer_paths - optional consumer-declared grant-path set with optional metadata
- * @returns `{grant_paths}` — the metadata map
- *
- * @throws Error if any `consumer_paths` key fails `GrantPathName` (its grammar or its length cap), collides with a builtin name, or appears more than once
+ * @throws Error if any `consumer_paths` key fails `GrantPathName` (its grammar or its length cap) or collides with a builtin name
  *
  * @example
  * ```ts
- * // simple — builtins only
- * const {grant_paths} = create_grant_path_registry();
- *
- * // with consumer extensions
  * const {grant_paths} = create_grant_path_registry({
  *   invite_only: {description: 'Granted by claiming a consumer-issued invite.'},
  * });

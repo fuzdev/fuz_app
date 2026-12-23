@@ -1,10 +1,6 @@
 /**
- * Capabilities bundle for fuz_app backends.
- *
- * `AppDeps` is the central dependency injection type — injectable and swappable
- * per environment (production vs test). Does not contain config (static values)
- * or app runtime state (mutable refs like `bootstrap_status`); the audit emitter
- * and the realtime fan-outs hold only their registered members.
+ * The dependency bundles of a fuz_app backend: `AppDeps`, and the slices of it
+ * that route and action factories take.
  *
  * @module
  */
@@ -21,39 +17,35 @@ import type { RealtimeNotificationSender } from '../actions/notification_sender.
 import type { RequestTracker } from '../http/pending_effects.ts';
 
 /**
- * Capabilities bundle for fuz_app backends.
- *
- * Injectable and swappable per environment (production vs test). Does not
- * contain config (static values) or app runtime state (mutable refs like
- * `bootstrap_status`); the audit emitter and the realtime fan-outs hold only
- * their registered members.
+ * The capabilities a fuz_app backend runs on, swappable per environment
+ * (production vs test). Config (static values) and app runtime state (mutable
+ * refs like `bootstrap_status`) don't belong here.
  */
 export interface AppDeps {
 	/** HMAC-SHA256 cookie signing keyring. */
 	keyring: Keyring;
 	/** Password hashing operations. Use `argon2_password_deps` in production. */
 	password: PasswordHashDeps;
-	/** Database instance. */
+	/** The pool-level database. */
 	db: Db;
-	/** Structured logger instance. */
 	log: Logger;
 	/**
 	 * Bound audit emitter. Closes over the pool, its registered listeners,
 	 * and the optional `AuditLogConfig`. Built once at backend assembly via
-	 * `create_audit_emitter`. `emit` writes a success row in the request
-	 * transaction when one is open and every other row on the captured pool
-	 * (`auth/audit_emitter.ts`, "Where a row is written"). There is no pool
-	 * slot on the handler context.
+	 * `create_audit_emitter`. `emit` writes a success row in the open
+	 * transaction and throws when none is open. It writes a failure row on the
+	 * pool, so the row survives a rollback (`auth/audit_emitter.ts`, "Where a
+	 * row is written").
 	 */
 	audit: AuditEmitter;
 	/**
-	 * Closes live connections — WebSocket and SSE — when a credential is
-	 * revoked. Every revocation handler queues its close on this
-	 * (`queue_connection_close`), so it must reach every registry of the
-	 * backend: `create_app_backend` creates it empty, and `create_app_server`
-	 * adds each WebSocket registry it mounts and its audit stream registry. A
-	 * registry mounted by hand is added through the `connection_closer`
-	 * option of `register_action_ws` / `create_audit_log_sse`.
+	 * Closes live connections — WebSocket and SSE — when a credential or a
+	 * global role grant is revoked. It must reach every registry of the
+	 * backend: `create_app_backend` creates it empty unless it is passed one,
+	 * and `create_app_server` adds each WebSocket registry it mounts and its
+	 * audit stream registry. A registry mounted by hand is added through the
+	 * `connection_closer` option of `register_action_ws` /
+	 * `create_audit_log_sse`.
 	 */
 	connection_closer: RealtimeCloser;
 	/**
@@ -67,9 +59,9 @@ export interface AppDeps {
 	notification_sender: RealtimeNotificationSender;
 	/**
 	 * Holds every request accepted — an HTTP request, a WS message — until
-	 * its handler has returned and its effect flush settled, for the waits
-	 * that must see them finish: `AppServer.close`'s shutdown drain and
-	 * `_testing_drain_effects`. `create_app_backend` creates it;
+	 * its handler has returned and its effect flush settled. `AppServer.close`
+	 * waits for them, within a bound, before the database closes.
+	 * `create_app_backend` creates it;
 	 * `create_app_server` holds its HTTP requests and every WS endpoint it
 	 * mounts on it, and a WebSocket endpoint mounted by hand takes it through
 	 * `register_action_ws`'s `request_tracker`.
@@ -97,36 +89,27 @@ export interface AppDeps {
 export type RouteFactoryDeps = Omit<AppDeps, 'db'>;
 
 /**
- * Capabilities for action-spec factories — the "Action caps" shape.
- *
- * The minimal slice every `create_*_actions` factory needs: a `log` for
- * RPC-internal error logging and the bound `audit` emitter for
- * audit writes. `RouteFactoryDeps` (and `AppDeps`)
- * satisfy it structurally, so consumers pass their fuller deps bundle
- * straight through.
+ * Capabilities for the action factories that write audit rows. `AppDeps` and
+ * `RouteFactoryDeps` satisfy it structurally, so a consumer passes its fuller
+ * bundle straight through.
  */
 export interface ActionFactoryDeps {
-	/** Structured logger instance. */
 	log: Logger;
-	/** Bound audit emitter for audit writes. */
+	/** The bound audit emitter (`AppDeps.audit`). */
 	audit: AuditEmitter;
 }
 
 /**
- * Capabilities for the action factories whose handlers end credentials or
- * revoke roles — `create_account_actions`, `create_admin_actions`,
- * `create_role_grant_offer_actions`, `create_self_service_role_actions`, and
- * the `create_standard_rpc_actions` bundle. `ActionFactoryDeps` plus the
- * closer their revocations close live connections through. `AppDeps` and
- * `RouteFactoryDeps` satisfy it structurally.
+ * `ActionFactoryDeps` plus the closer, for the action factories whose handlers
+ * end credentials or revoke global role grants. `AppDeps` and `RouteFactoryDeps`
+ * satisfy it structurally.
  */
 export interface RevokingActionFactoryDeps extends ActionFactoryDeps {
 	/**
-	 * Closes the live connections of a revoked credential, after the
-	 * revocation commits. Required rather than optional: a revocation that
-	 * closes nothing leaves an open WebSocket or SSE stream running on a dead
-	 * credential. A backend with no live-connection surface passes
-	 * `noop_connection_closer`.
+	 * Closes the live connections of a revoked credential or global role grant,
+	 * after the revocation commits. Required rather than optional: a revocation
+	 * that closes nothing leaves an open WebSocket or SSE stream running. A backend
+	 * with no live-connection surface passes `noop_connection_closer`.
 	 */
 	connection_closer: ConnectionCloser;
 }
