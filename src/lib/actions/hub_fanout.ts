@@ -1,10 +1,10 @@
 /**
  * The fan-out: notifications queued on the connection registry's sends, which
- * never wait, inside the calling registry's one step. A recipient that cannot
- * take a frame is closed for the overflow by the connection registry. One of
- * the building blocks a registry over the WebSocket connection registry
- * composes (`RoomRegistry`, `PresenceRegistry`); the twin of the Rust
- * spine's crate-private `fuz_realtime` `hub::fanout`.
+ * never wait, inside the calling registry's one step. A recipient whose
+ * outbound budget a frame overflows is closed by the connection registry.
+ *
+ * Internal to the room and presence modules. Twin of the Rust spine's
+ * crate-private `fuz_realtime` `hub::fanout`.
  *
  * @module
  */
@@ -20,9 +20,8 @@ const notification_frame = (method: string, params: unknown): string =>
 
 /**
  * A consumer's published frame, `method` with `params`, refused when the
- * method starts with any of `reserved_prefixes` (the spine's own
- * notifications'), so a client never reads a published frame as one of the
- * spine's events.
+ * method starts with any of `reserved_prefixes`, so a client never reads it as
+ * one of the notifications they cover.
  *
  * @returns the frame, or `reserved_method`
  * @throws Error when `params` fail to serialize (`JSON.stringify`'s own error)
@@ -47,9 +46,6 @@ export const publish_frame = (
 export class Fanout {
 	readonly #connections: ConnectionRegistry;
 
-	/**
-	 * @param connections - the connection registry the frames are queued on
-	 */
 	constructor(connections: ConnectionRegistry) {
 		this.#connections = connections;
 	}

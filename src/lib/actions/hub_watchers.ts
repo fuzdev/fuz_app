@@ -1,12 +1,13 @@
 /**
  * Watchers: who follows a key without holding a place there, one per
- * connection. One of the building blocks a registry over the WebSocket
- * connection registry composes (`RoomRegistry`, `PresenceRegistry`); the twin
- * of the Rust spine's crate-private `fuz_realtime` `hub::watchers`.
+ * connection.
  *
  * A watch is the connection's, whichever actor last asked for it: watching a
  * key again takes the new actor and scope. The bound on a connection's
  * watches is a batch's (`actions/hub_batch.ts`).
+ *
+ * Internal to the room and presence modules. Twin of the Rust spine's
+ * crate-private `fuz_realtime` `hub::watchers`.
  *
  * @module
  */
@@ -40,8 +41,6 @@ export class Watchers {
 	/**
 	 * Record the connection's watch, or take the new actor and scope for the
 	 * watch it already holds.
-	 *
-	 * @mutates this - records the watch
 	 */
 	admit(connection_id: Uuid, actor_id: Uuid, scope: RealtimeScope | null): void {
 		const watcher = this.#watchers.find((w) => w.connection_id === connection_id);
@@ -57,7 +56,6 @@ export class Watchers {
 	 * Remove the watches of `connection_ids`.
 	 *
 	 * @returns the removed watches
-	 * @mutates this - removes them
 	 */
 	remove(connection_ids: ReadonlyArray<Uuid>): Array<Watcher> {
 		const removed = this.#watchers.filter((w) => connection_ids.includes(w.connection_id));

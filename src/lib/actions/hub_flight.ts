@@ -1,24 +1,19 @@
 /**
  * Work in flight: an admission's two phases around a consumer's authorizer.
- * One of the building blocks a registry over the WebSocket connection registry
- * composes (`RoomRegistry`, `PresenceRegistry`); the twin of the Rust
- * spine's crate-private `fuz_realtime` `hub::flight`.
  *
  * A reserve puts an entry in flight (`Flight.insert`) before the authorizer
  * reads anything, and hands its caller a handle object carrying the ticket
- * (`flight_handle_set`); the admit takes the entry back out (`Flight.take`)
- * and admits it unless something refused it meanwhile. While in flight an
- * entry is reachable: an eviction that names its actor or key refuses it, one
- * that names a scope marks it (`flight_entry_poisoned_by`), since its scope is
- * the verdict's and not known yet; past the registry's bound on marks it is
- * refused outright. A closed connection refuses every entry it has in flight
+ * (`flight_handle_set`). The admit takes the entry back out (`Flight.take`)
+ * and doesn't admit it if something refused it meanwhile (`FlightRefusal`), such
+ * as an eviction (`Flight.evict`) or the connection's close
  * (`Flight.release_connection`).
  *
  * A caller that never reaches the admit cancels its handle
  * (`flight_handle_cancel`, in a `finally` — the Rust ticket's drop), which
- * removes the entry, so nothing is left behind. A handle taken by another
- * registry's admit is cancelled there, which releases it at the registry that
- * issued it.
+ * removes the entry, so nothing is left behind.
+ *
+ * Internal to the room and presence modules. Twin of the Rust spine's
+ * crate-private `fuz_realtime` `hub::flight`.
  *
  * @module
  */
@@ -30,7 +25,7 @@ import type { EvictTarget } from './hub_target.ts';
 /**
  * Why an entry in flight will be refused at its admit: `revoked` (an eviction,
  * a withdrawal, a clear, or too many scope marks reached it), `superseded`
- * (its connection's own later call, a leave, overtook it), or
+ * (its connection's own later call overtook it, such as a leave), or
  * `connection_closed`.
  *
  * @internal
@@ -55,7 +50,8 @@ export interface FlightEntry<K, T> {
 }
 
 /**
- * Whether `scope`, its verdict's, was evicted while `entry` was in flight.
+ * Whether an eviction marked `entry` with `scope`, its verdict's, while it was
+ * in flight (`Flight.evict`). `false` for a `null` scope.
  *
  * @internal
  */
@@ -76,9 +72,6 @@ export class Flight<K, T> {
 	/** The most scope marks an entry records before it is refused outright. */
 	readonly #max_poisoned: number;
 
-	/**
-	 * @param max_poisoned - the most scope marks an entry records
-	 */
 	constructor(max_poisoned: number) {
 		this.#max_poisoned = max_poisoned;
 	}
@@ -87,7 +80,6 @@ export class Flight<K, T> {
 	 * Put an entry in flight.
 	 *
 	 * @returns its ticket
-	 * @mutates this - records the entry
 	 */
 	insert(connection_id: Uuid, actor_id: Uuid, key: K, kind: T): number {
 		const ticket = ++this.#last_ticket;
@@ -110,7 +102,6 @@ export class Flight<K, T> {
 	 * go.
 	 *
 	 * @returns the entry, or `null` when it is no longer in flight
-	 * @mutates this - removes the entry
 	 */
 	take(ticket: number): FlightEntry<K, T> | null {
 		const entry = this.#entries.get(ticket);
@@ -128,7 +119,6 @@ export class Flight<K, T> {
 	 * Refuse each entry not yet refused that `pick` names, with `refusal`.
 	 *
 	 * @returns how many it refused
-	 * @mutates this - marks the entries refused
 	 */
 	refuse_where(refusal: FlightRefusal, pick: (entry: FlightEntry<K, T>) => boolean): number {
 		let refused = 0;
@@ -145,7 +135,6 @@ export class Flight<K, T> {
 	 * `refuse_where` over one connection's entries.
 	 *
 	 * @returns how many it refused
-	 * @mutates this - marks the entries refused
 	 */
 	refuse_on_connection(
 		connection_id: Uuid,
@@ -166,11 +155,9 @@ export class Flight<K, T> {
 	}
 
 	/**
-	 * The connection closed: refuse every entry it has in flight
-	 * (`connection_closed`) and forget its index. Each entry stays until its
-	 * ticket is taken.
-	 *
-	 * @mutates this - marks the entries refused
+	 * The connection closed: refuse the entries it has in flight
+	 * (`connection_closed`) and forget its index. An entry already refused keeps
+	 * its refusal. Each entry stays until its ticket is taken.
 	 */
 	release_connection(connection_id: Uuid): void {
 		const tickets = this.#by_connection.get(connection_id);
@@ -184,11 +171,12 @@ export class Flight<K, T> {
 
 	/**
 	 * Reach the entries `target` names: refuse those of an actor, a key, or an
-	 * actor at a key, and mark those of a scope, or of an actor within it, with
-	 * the scope.
+	 * actor at a key. An entry's scope isn't known yet, so a `scope` target marks
+	 * every entry with the scope, and an `actor_in_scope` one every entry of the
+	 * actor. A mark past the registry's bound refuses the entry instead. An entry
+	 * already refused is not reached.
 	 *
-	 * @returns how many it reached
-	 * @mutates this - refuses or marks the entries
+	 * @returns how many it reached, those only marked included
 	 */
 	evict(target: EvictTarget<K>): number {
 		let reached = 0;
@@ -256,7 +244,6 @@ const flight_handles: WeakMap<object, FlightHandle> = new WeakMap();
  * flight, and how to forget it.
  *
  * @internal
- * @mutates handle - attaches the ticket, privately
  */
 export const flight_handle_set = (
 	handle: object,
@@ -284,8 +271,8 @@ export const flight_handle_cancel = (handle: object): void => {
 /**
  * Take `handle`'s ticket for `issuer`'s admit, which removes the entry itself.
  *
- * @returns the ticket, or `null` when it is cancelled, spent, or another
- *   issuer's — released there, as a dropped Rust ticket would be
+ * @returns the ticket, or `null` when it is cancelled, spent, never set, or
+ *   another issuer's — released there, as a dropped Rust ticket would be
  * @internal
  */
 export const flight_handle_take = (handle: object, issuer: object): number | null => {

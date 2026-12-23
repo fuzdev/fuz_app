@@ -14,10 +14,10 @@
  * **Why a fan-out.** `create_app_backend` puts one
  * `RealtimeNotificationSender` on `AppDeps.notification_sender`, and
  * `create_app_server` adds every WebSocket connection registry it mounts.
- * The registries are created at mount, after the RPC and WebSocket action
- * factories run, so a sender read at send time is the only one that reaches
- * them. A server mounting no WebSocket endpoint holds an empty fan-out, and
- * its sends reach no one.
+ * A registry the mount creates doesn't exist yet when the RPC and WebSocket
+ * action factories run, so each send reads the members as they are then. A
+ * server mounting no WebSocket endpoint holds an empty fan-out, and its sends
+ * reach no one.
  *
  * Twin of the Rust spine's `NotificationSender` and `NoopNotificationSender`;
  * the Rust backend serves one connection registry on every endpoint, which
@@ -32,13 +32,9 @@ import type { JsonrpcNotification } from '../http/jsonrpc.ts';
 /**
  * Send a JSON-RPC notification to every admitted socket bound to an account.
  *
- * `ConnectionRegistry` satisfies this structurally — its `send_to_account`
- * accepts the broader `JsonrpcMessageFromServerToClient`. The interface
- * stays narrow so handlers don't couple to the concrete registry and tests
- * can capture sends with no WebSocket machinery.
- *
  * Returns how many sockets accepted the notification — bookkeeping, not a
- * delivery receipt; `0` means the account has no live socket.
+ * delivery receipt. `0` means none did, usually because the account has no
+ * live socket.
  */
 export interface NotificationSender {
 	send_to_account: (account_id: Uuid, message: JsonrpcNotification) => number;
@@ -70,22 +66,13 @@ export interface RealtimeNotificationSender extends NotificationSender {
 	 * socket hears a notification twice. Each `add` is counted, and its
 	 * remover releases only that count: the sender stays a member until every
 	 * addition is removed. Calling a remover again is a no-op.
-	 *
-	 * @param sender - the registry's sender
-	 * @returns a remover for this addition, idempotent
 	 */
 	add: (sender: NotificationSender) => () => void;
 	/** Count of distinct members — introspection for tests and diagnostics. */
 	member_count: () => number;
 }
 
-/**
- * Create an empty `RealtimeNotificationSender`.
- *
- * `create_app_backend` creates the one on `AppDeps.notification_sender`, and
- * `create_app_server` adds each WebSocket connection registry it mounts,
- * removing them when its assembly fails or the server closes.
- */
+/** Create an empty `RealtimeNotificationSender`. */
 export const create_realtime_notification_sender = (): RealtimeNotificationSender => {
 	// member → how many additions hold it; iteration order is first addition
 	const members: Map<NotificationSender, number> = new Map();

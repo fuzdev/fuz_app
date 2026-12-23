@@ -1,16 +1,15 @@
 /**
  * What an eviction names: an actor, a key (a room or a presence set), a scope,
  * or an actor within one of those — and whether it names a holding (a seat, a
- * hold, a watch) of an
- * actor, admitted under a scope, at a key. One of the building blocks a
- * registry over the WebSocket connection registry composes (`RoomRegistry`,
- * `PresenceRegistry`); the twin of the Rust spine's crate-private
- * `fuz_realtime` `hub::target`.
+ * hold, a watch) of an actor, admitted under a scope, at a key.
  *
- * A registry's public target converts into `EvictTarget`, so the work in
- * flight (`Flight.evict`, `actions/hub_flight.ts`), the watchers
- * (`Watchers.matching`, `actions/hub_watchers.ts`), and the registry's own
- * holdings all match it the same way.
+ * A registry's public target converts into `EvictTarget`. The watchers
+ * (`Watchers.matching`, `actions/hub_watchers.ts`) and the registry's own
+ * holdings match it with `evict_target_matches`. Work in flight has no scope
+ * yet, so `Flight.evict` (`actions/hub_flight.ts`) has rules of its own.
+ *
+ * Internal to the room and presence modules. Twin of the Rust spine's
+ * crate-private `fuz_realtime` `hub::target`.
  *
  * @module
  */
@@ -62,7 +61,7 @@ export const evict_target_matches = <K>(
 };
 
 /**
- * The one key `target` names, or `null` when it reaches every key.
+ * The one key `target` names, or `null` when it names none.
  *
  * @internal
  */

@@ -1,70 +1,36 @@
 /**
- * Transport-agnostic dispatch core shared by HTTP RPC and WebSocket
- * action dispatchers.
+ * The dispatch core that HTTP RPC and WebSocket share: `perform_action` runs one
+ * call of an action, and `serialize_action_result` writes its answer. Neither
+ * touches a Hono context or a socket.
  *
- * `perform_action` runs the post-parse pipeline that every action-spec
- * handler must traverse:
+ * The steps, in order, each of which can end the call with its error:
  *
- * 1. **Pre-authorization auth (401)** — short-circuits unauthenticated callers
- *    on `'required'` axes.
- * 2. **Authorization phase** — when `auth.actor !== 'none'` (or
- *    `auth.account !== 'none' && actor === 'none'`), resolves the actor
- *    via `apply_authorization_phase` against the resolved credential's account
- *    plus the request's `acting` selector, read off the raw params by
- *    `read_acting`. Failures fold into a JSON-RPC error envelope. The
- *    test-harness escape hatch lives in the caller — pass
- *    `preset.request_context` to skip the live phase and use a pre-baked
- *    context instead.
- * 3. **Post-authorization auth (403)** — gates `auth.credential_types`,
- *    the credential's scope (`resolved_auth_scope`), and `auth.roles` against
- *    the resolved context.
- * 4. **Rate limit (429)** — per-action IP / account throttling, throttle-
- *    requests semantics (every invocation records, regardless of outcome).
- *    Ahead of validation so the budget is charged for malformed params too
- *    — a flood of garbage bodies must cost the sender its quota, not slip
- *    past the limiter on a cheap 400 — and so a throttled caller never pays
- *    for schema work. The account key is the credential's own account
- *    (`request_context.account.id`), settled by authentication, so the gate
- *    sits behind the authority gates by choice rather than necessity: a
- *    caller those gates refuse is answered 403, not 429.
- * 5. **Validate params (400)** — first, one walk of object `params`
- *    (`scan_json_value`) refuses an own `__proto__` key at any depth, with
- *    `data.reason` `params_proto_key` (`ERROR_PARAMS_PROTO_KEY`), then
- *    U+0000 in any string or key, with `params_nul` (`ERROR_PARAMS_NUL`), on
- *    every input schema, before it runs; then
- *    `spec.input` parses the params (`parse`) with
- *    void / `?? {}` rules (`to_input_params`). A refusal is the generic
- *    `invalid params`, with `data.reason` when the first issue's field
- *    declares an `invalid_reason` (`to_invalid_params_error`) and the
- *    issues, as `WireIssue`s, under DEV only. Runs **after** the authority gates: a
- *    400 describing the action's input shape to a caller those gates
- *    refuse would confirm the method exists and describe how to call it,
- *    to a channel that should have learned nothing. Coarse authority
- *    facts before fine ones, and no shape disclosure before authority is
- *    settled — the same argument that puts the credential gate ahead of
- *    the scope gate. The cost: a malformed request from an *authenticated*
- *    caller pays for the authorization phase's actor + role_grant reads
- *    before being rejected, rather than being turned away by validation
- *    first. Not a new DoS lever — the same caller reaches that work anyway
- *    by sending well-formed params — but there is no cheap-rejection path
- *    for buggy clients.
- * 6. **Dispatch + DEV-only output validation + error normalization** —
- *    `spec.side_effects` picks transaction (`deps.db.transaction`) vs
- *    pool. Handler throws roll back the transaction; the catch sits
- *    outside the transaction boundary. Handler outputs are validated
- *    against `spec.output` under DEV (logs an error on mismatch, never
- *    throws, never mutates the result).
- * 7. **Role snapshot reconfirm** — in a transaction, after a handler
- *    returns and before the commit, every grant of the request context is
- *    locked `FOR SHARE` and must still be active, else 403 `role_revoked`
- *    and the transaction rolls back (`confirm_role_grants_active`). That
- *    refusal, or the same one thrown by a handler's own re-read of its
- *    authority (`role_revoked_refusal`), is recorded as the one
- *    `role_snapshot_refused` audit row (`record_role_snapshot_refusal`).
+ * 1. **Pre-authorization auth (401)** — refuses an anonymous caller where the
+ *    spec requires an account or an actor.
+ * 2. **Authorization phase** — unless the action is public, resolves the request
+ *    context: the account and, where the spec has an actor axis, the acting
+ *    actor and its role grants (`apply_authorization_phase`). The `acting`
+ *    selector is read off the raw params, since validation comes later.
+ * 3. **Post-authorization auth (403)** — the credential's type, then its scope,
+ *    then the actor's roles.
+ * 4. **Rate limit (429)** — the limiters of the spec's `rate_limit` class, then
+ *    the method's own budget. A refusal here or in an earlier step charges
+ *    nothing. A call that passes is charged whatever its outcome.
+ * 5. **Validate params (400)** — object `params` are refused for an own
+ *    `__proto__` key (`ERROR_PARAMS_PROTO_KEY`) or U+0000 in a string or key
+ *    (`ERROR_PARAMS_NUL`) at any depth, then `spec.input` parses them.
+ * 6. **Dispatch** — the handler runs in a transaction when `spec.side_effects`,
+ *    else on the pool. A throw rolls the transaction back. Under DEV, an output
+ *    that doesn't match `spec.output` is logged as an error and still sent.
+ * 7. **Role snapshot reconfirm (403)** — in a transaction, after the handler
+ *    returns and before the commit, every grant of the request context must
+ *    still stand, else the transaction rolls back (`confirm_role_grants_active`,
+ *    which lets the request's own revoke stand).
  *
- * The function is pure data — it never touches a Hono context, so HTTP
- * RPC and WS dispatch call into it the same way and bind the discriminated
- * `PerformActionResult` to their wire shape.
+ * Validation comes after the authority gates, so a caller they refuse never learns
+ * the input's shape from a parse error. It comes after the rate limit so that a
+ * flood of malformed params is charged, and a throttled caller costs no schema
+ * work.
  *
  * @module
  */
@@ -130,14 +96,11 @@ import type { NotificationSender } from './notification_sender.ts';
 import { create_validated_notification_sender } from '../auth/role_grant_offer_notifications.ts';
 import { token_scope_admits_method, token_scope_method_capability } from '../auth/token_scope.ts';
 
-/**
- * Per-call inputs to `perform_action`. Each transport assembles this from
- * its wire envelope + connection identity.
- */
+/** One call's inputs to `perform_action`, which each transport assembles. */
 export interface PerformActionInput {
 	/** The resolved spec + handler (transport does method lookup). */
 	action: RpcAction;
-	/** Raw params from the wire envelope (validated by `JsonrpcRequest`, pre-`parse(spec.input, …)`). */
+	/** The call's `params`, not yet validated: over an HTTP `GET`, any JSON value. */
 	raw_params: unknown;
 	/** JSON-RPC request id — echoed onto the response. */
 	request_id: JsonrpcRequestId;
@@ -153,45 +116,42 @@ export interface PerformActionInput {
 	client_ip: string;
 	/** Per-request abort signal. HTTP: `RouteContext.signal`. WS: `AbortSignal.any([socket, request])`. */
 	signal: AbortSignal;
-	/** Send a request-scoped notification. HTTP: DEV-warn-and-drop. WS: socket-scoped. */
+	/**
+	 * Send a request-scoped notification. HTTP drops it, with a warning under DEV.
+	 * WS sends it to the call's socket.
+	 */
 	notify: (method: string, params: unknown) => void;
 	/** Stable per-socket id on WS; `undefined` on HTTP. */
 	connection_id?: Uuid;
 	/**
 	 * Initiate a server→client request on the originating WS socket and await
-	 * the typed reply (ActionPeer). Present only on WebSocket dispatch;
-	 * `undefined` on HTTP RPC (no return socket). Handlers must handle its
-	 * absence — e.g. `peer/ping` surfaces `peer_no_transport`.
+	 * the reply (ActionPeer). `undefined` on HTTP RPC, which has no return socket.
+	 * Withheld from the handler of a `side_effects: true` action
+	 * (`ActionContext.request_client`).
 	 */
 	request_client?: RequestClient;
 	/**
-	 * Test-harness escape hatch. When set, the live authorization phase is
-	 * skipped and `request_context` is used directly for post-authorization
-	 * checks + handler dispatch. Production callers leave this `undefined`.
+	 * Test-harness escape hatch, which production callers leave `undefined`. When
+	 * set, `request_context` is used as given: the authorization phase and the role
+	 * snapshot reconfirm are skipped. Every gate still runs, and the 401,
+	 * credential-type and scope ones read `credential`.
 	 */
 	preset?: { request_context: RequestContext | null };
 }
 
-/**
- * Per-deps inputs to `perform_action`. Each transport supplies its own
- * pool-level `Db` and rate limiters; the dispatcher wraps in a transaction
- * iff `spec.side_effects` is true.
- *
- * Pool-resilient fire-and-forget effects (audit writes) run through
- * `AppDeps.audit.emit` from the action factory's closure — the dispatcher
- * never sees the audit emitter. The bound emitter owns the pool.
- */
 export interface PerformActionDeps {
 	/** Pool-level DB. The dispatcher wraps in `db.transaction` for `side_effects: true` actions. */
 	db: Db;
 	/**
-	 * Eager fire-and-forget pool-write queue, flushed by the transport's
-	 * `try/finally` via `flush_pending_effects`.
+	 * Writes already in flight outside the call's transaction. The transport
+	 * flushes this and `post_commit_effects` once the call is over
+	 * (`flush_request_effects`).
 	 */
 	pending_effects: Array<Promise<void>>;
 	/**
-	 * Deferred post-commit thunks pushed via `emit_after_commit`, flushed
-	 * by the transport's `try/finally` after the handler returns.
+	 * Thunks deferred until after the commit (`emit_after_commit`,
+	 * `emit_revocation`). What the call queued is dropped when it fails, except
+	 * its revocations when the commit step is what failed.
 	 */
 	post_commit_effects: Array<() => void | Promise<void>>;
 	/** Logger threaded into `ActionContext.log`. */
@@ -199,9 +159,8 @@ export interface PerformActionDeps {
 	/**
 	 * Threaded into `ActionContext.notification_sender` — the backend's one
 	 * sender on both transports, so a send from an HTTP handler reaches the
-	 * WebSocket registries. Under DEV the handler gets it wrapped in
-	 * `create_validated_notification_sender`, so every send site is checked
-	 * as DEV output validation checks every result.
+	 * WebSocket registries. Under DEV the handler gets it wrapped, to check the
+	 * role-grant-offer notifications (`create_validated_notification_sender`).
 	 */
 	notification_sender: NotificationSender;
 	/** Per-IP limiter (shared across transports). `null` disables. */
@@ -217,9 +176,9 @@ export interface PerformActionDeps {
 	 * Per-method budgets, keyed by `spec.method` (shared across transports),
 	 * charged after the class limiters and on the class's key: the client
 	 * IP's rate-limit key for an `'ip'` spec, the account id for an
-	 * `'account'` or `'mutation'` one. Assembly refuses one on a `'both'`
-	 * spec; a direct caller that passes one anyway gets the IP key. Empty
-	 * turns every method budget off.
+	 * `'account'` or `'mutation'` one. Assembly refuses one on a spec that is
+	 * `'both'` or has no `rate_limit`. From a direct caller, the first is charged
+	 * on the IP key and the second never. Empty turns every method budget off.
 	 */
 	action_method_rate_limiters: ReadonlyMap<string, RateLimiter>;
 	/**
@@ -233,23 +192,16 @@ export interface PerformActionDeps {
 }
 
 /**
- * Discriminated result of `perform_action`. Each transport binds this to
- * its wire shape: HTTP RPC folds the error into a JSON-RPC envelope and
- * returns it as a `route_raw` result; WS sends the response
- * over the socket.
+ * What `perform_action` answers: the handler's output, or the error with its
+ * HTTP status. `serialize_action_result` writes it as a JSON-RPC response.
  */
 export type PerformActionResult =
 	{ kind: 'ok'; result: unknown } | { kind: 'error'; error: JsonrpcErrorObject; status: number };
 
 /**
- * The shared dispatch core. Pure data — no Hono context, no socket. Each
- * transport calls into this with pre-parsed inputs and binds the result
- * to its wire shape.
- *
- * Phase order: 401 → authz → 403 → 429 → 400 → handler. On the test-preset path
- * the dispatcher skips the live authorization phase and uses the supplied
- * pre-baked context for post-authorization checks; the 401 still fires when
- * the harness omits `credential`.
+ * Run one call of an action: 401 → authorization → 403 → 429 → 400 → handler
+ * (module doc). A throw by the handler or the database is answered as an error,
+ * not rethrown.
  */
 export const perform_action = async (
 	input: PerformActionInput,
@@ -287,9 +239,7 @@ export const perform_action = async (
 	const pre = check_action_auth_pre_authorization(action_auth, account?.id ?? null);
 	if (pre) return error_result(pre);
 
-	// step 2: authorization phase. `acting` reads off the raw params rather
-	// than a validated field, because validation runs after the authority
-	// gates. Per registry-time invariant 2,
+	// step 2: authorization phase. Per registry-time invariant 2,
 	// `auth.actor !== 'none' ⟺ input declares acting?: ActingActor` — so the
 	// selector is present on exactly the specs that need it, and step 5 is
 	// what rejects a malformed one.
@@ -338,11 +288,8 @@ export const perform_action = async (
 	);
 	if (post) return error_result(post);
 
-	// step 4: rate limit — throttle-requests semantics (record on every
-	// invocation, no success-reset). Same limiters shared with the WS
-	// dispatcher so an attacker can't switch transports to bypass the budget.
-	// Runs ahead of validation so a flood of malformed params burns the
-	// budget it should, and so a throttled caller pays no schema work.
+	// step 4: rate limit, with no reset on success. Both transports share the
+	// limiters, so an attacker can't switch transports to bypass the budget.
 	const rate_limit = spec.rate_limit;
 	if (rate_limit) {
 		const ip_limiter = rate_limit === 'ip' || rate_limit === 'both' ? action_ip_rate_limiter : null;
@@ -355,10 +302,8 @@ export const perform_action = async (
 					: rate_limit === 'mutation'
 						? action_mutation_rate_limiter
 						: null;
-		// the method's own budget, stacked on the class's and keyed as the class
-		// keys — assembly refuses one on a spec with no class or `'both'`; a
-		// direct caller that passes one on `'both'` gets the IP bucket, as the
-		// Rust twin keys it
+		// the method's own budget, keyed as the class keys
+		// (`action_method_rate_limiters`)
 		const method_limiter = action_method_rate_limiters.get(spec.method) ?? null;
 		const method_ip_limiter = rate_limit === 'ip' || rate_limit === 'both' ? method_limiter : null;
 		const method_account_limiter =
@@ -453,8 +398,8 @@ export const perform_action = async (
 
 		const output = await (handler as ActionHandler)(validated_input, action_context);
 
-		// the role snapshot reconfirmed, last before the commit — a grant
-		// the request was authorized on and revoked since refuses, and the throw
+		// the role snapshot reconfirmed, last before the commit — a grant the
+		// request was authorized on that no longer stands refuses, and the throw
 		// rolls the handler's writes back (`confirm_role_grants_active`); a test
 		// harness's preset context (`preset`) names grants no row backs, so it
 		// is not reconfirmed
@@ -481,13 +426,9 @@ export const perform_action = async (
 		return { kind: 'ok', result: output };
 	};
 
-	// Dispatch — transaction for mutations, pool for reads. Wrapped so a thrown
-	// handler discards the post-commit effects it queued (`emit_after_commit`):
-	// its transaction rolled back, so those effects must not announce state that
-	// never committed. The eager `pending_effects` queue survives rollback
-	// (attempt audits). A failed commit step keeps the revocation closes it
-	// queued. See `dispatch_with_post_commit_rollback` (canonical contract) and
-	// docs/security.md §"Post-commit WS fan-out".
+	// a handler's throw drops the post-commit effects it queued
+	// (`dispatch_with_post_commit_rollback`); `pending_effects` survives it
+	// (attempt audits)
 	try {
 		return await dispatch_with_post_commit_rollback(
 			post_commit_effects,
@@ -496,8 +437,8 @@ export const perform_action = async (
 		);
 	} catch (err) {
 		// a role snapshot refusal — the reconfirm's above, or a handler's per-site
-		// re-read (`role_revoked_refusal`) — recorded on the pool, the one row it
-		// leaves: its success rows rolled back with its writes
+		// re-read (`role_revoked_refusal`) — recorded on the pool, out of reach of
+		// the rollback
 		const refusal = read_role_snapshot_refusal(err);
 		if (refusal) {
 			record_role_snapshot_refusal?.(
@@ -517,23 +458,21 @@ export const perform_action = async (
 
 /**
  * The dispatcher's answer to a thrown value: the JSON-RPC error it carries
- * (`to_thrown_jsonrpc_error` — a `ThrownJsonrpcError` from any copy of
- * fuz_app, or an unavailable database's `service_unavailable`); else, once the
- * request's `signal` has aborted, `request_cancelled`, since nobody is waiting
- * on the answer; else a logged, masked `internal_error`.
+ * (`to_thrown_jsonrpc_error`); else, once the request's `signal` has aborted,
+ * `request_cancelled`, since nobody is waiting on the answer; else a logged,
+ * masked `internal_error`.
  *
  * A throw after the abort is logged by what it is. The cancellation itself
- * (`is_cancellation`: the signal's own reason, or an `AbortError`) is the
- * handler bailing as it should, at debug. Any other throw may be a genuine
- * fault that happened to land after the cancel, so it is logged at warn:
- * visible, but not an error line, since its caller has gone. A handler that
- * bails on a cancel throws the cancellation (`ctx.signal.throwIfAborted()`) or
- * `jsonrpc_errors.request_cancelled`.
+ * (`is_cancellation`) is the handler bailing as it should, at debug. Any other
+ * throw may be a genuine fault that happened to land after the cancel, so it is
+ * logged at warn: visible, but not an error line, since its caller has gone. A
+ * handler that bails on a cancel throws the cancellation
+ * (`ctx.signal.throwIfAborted()`) or `jsonrpc_errors.request_cancelled`.
  *
  * **Twin difference:** the Rust dispatcher answers a handler's `Err` as it is,
  * so a Rust handler that returns `internal_error` after its cancel answers
- * `internal_error`, logged at error where it was built (`actions/CLAUDE.md`
- * §Errors).
+ * `internal_error`, logged at error where it was built
+ * (`src/lib/actions/CLAUDE.md` §Single JSON-RPC 2.0 endpoint).
  */
 const thrown_error_result = (
 	err: unknown,
@@ -571,17 +510,14 @@ const thrown_error_result = (
 };
 
 /**
- * The `invalid_params` error an input validation failure answers: the generic
- * `invalid params` message, `data.reason` when the field the first issue lands
- * on declares an `invalid_reason` and no issue sits on the input itself
- * (`resolve_issues_invalid_reason`), and the issues as `WireIssue`s under
- * DEV only (`dev_only`). With no declared reason, production sends no `data` at
- * all.
+ * The `invalid_params` error for a failed input parse. `data.reason` is the
+ * `invalid_reason` the input declares for the failure, if any
+ * (`resolve_issues_invalid_reason`). Under DEV, `data.issues` holds the issues.
+ * With no reason, production sends no `data`.
  *
  * @param input - the action's input schema
  * @param issues - the failed parse's issues, in the parse's order
  * @param params - the value that was parsed
- * @returns the JSON-RPC error object
  */
 export const to_invalid_params_error = (
 	input: AnySchema,
@@ -643,7 +579,7 @@ const read_acting = (auth: RouteAuth, raw_params: unknown): string | undefined =
  * missing credentials short-circuit with `unauthenticated`.
  *
  * 401 fires when `auth.account === 'required'` (or `auth.actor === 'required'`,
- * since registry-time invariant 3 forbids accountless actors in v1) and
+ * since registry-time invariant 3 forbids accountless actors) and
  * no account is on the request. `'optional'` axes pass through — the
  * authorization phase decides based on whatever the credential supports.
  */
@@ -687,28 +623,13 @@ export const credential_type_required_error = (
 	});
 
 /**
- * Post-authorization auth gate — fires after the authorization phase
- * resolved the actor + role_grants. Enforces `auth.credential_types` and
- * `auth.roles`.
+ * Post-authorization auth gate: the credential's type, then its token scope,
+ * then the actor's roles, each refusal a 403 with its own `data.reason`. Any one
+ * of `auth.roles` passes, held globally.
  *
- * ## Gate order: credential → scope → role
- *
- * **Credential first** because it is the coarser fact ("this channel may never
- * call me" outranks "this token may not"), because it preserves every existing
- * wire assertion — a session-only spec called over bearer keeps returning
- * `ERROR_CREDENTIAL_TYPE_REQUIRED` — and because it leaks less: telling a
- * bearer caller "your token lacks `rpc:X`" on an endpoint no bearer may ever
- * reach confirms the endpoint to a channel that should not learn it.
- *
- * **Scope second**, before the role gate, because scope is a fact about the
- * credential decided without a DB read, while the role gate reads the resolved
- * actor's grants. Coarse → fine, and an under-scoped token learns nothing about
- * the deployment's role structure. The scope is `null` only for the
- * anonymous caller, who has no credential to narrow.
- *
- * **Role gate third**: if the spec declares any roles and the actor doesn't hold
- * one globally, emit `ERROR_INSUFFICIENT_PERMISSIONS` 403 with `required_roles`
- * (the multi-role disjunction).
+ * The order runs from coarse to fine: a bearer caller of a session-only method
+ * isn't told which scope it lacks, and an under-scoped token isn't told the
+ * required roles.
  */
 const check_action_auth_post_authorization = (
 	auth: RouteAuth,
@@ -721,8 +642,6 @@ const check_action_auth_post_authorization = (
 			return credential_type_required_error(auth.credential_types);
 		}
 	}
-	// Token-scope gate — second of three. See the doc comment for why the order
-	// is credential → scope → role.
 	const token_scope = resolved_auth_scope(credential);
 	if (token_scope !== null && !token_scope_admits_method(token_scope, method)) {
 		return jsonrpc_error_messages.forbidden('forbidden', {
@@ -765,19 +684,13 @@ export interface SerializedActionResult {
  * Serialize a `PerformActionResult` to its JSON-RPC envelope text — the one
  * step HTTP RPC and WS share after `perform_action` returns.
  *
- * A result that cannot be serialized (a `bigint`, a cycle) answers
- * `internal_error` rather than throwing. By then the action has committed, so
- * a throw would cost its effects: over HTTP the route wrapper reads it as a
- * rollback and discards `post_commit_effects` (a revocation's connection
- * closes among them); over WS the adapter does not await the frame handler, so
- * the rejection is unhandled and the caller gets no reply to a request that
- * did run.
+ * A result that cannot be serialized (a `bigint`, a cycle) is logged and answers
+ * `internal_error` rather than throwing. By then the action has committed. A
+ * throw over HTTP would discard its `post_commit_effects` (a revocation's
+ * connection closes among them), and over WS would leave the request with no
+ * reply.
  *
- * @param id - the request id the envelope echoes
- * @param result - what `perform_action` returned
- * @param method - the action method, for the log line
- * @param log - where a serialization failure is logged
- * @returns the envelope text and the HTTP status to send it with
+ * An `undefined` result is sent as `null`.
  */
 export const serialize_action_result = (
 	id: JsonrpcRequestId,

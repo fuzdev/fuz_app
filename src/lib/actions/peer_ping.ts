@@ -1,36 +1,16 @@
 /**
- * Shared `peer/ping` action — the protocol action that exercises the
- * server→client request/response direction of ActionPeer.
+ * The `peer/ping` protocol action, which drives the server→client
+ * request/response direction (ActionPeer). A client calls it over its socket. The
+ * handler requests `peer/ping` of that same client (`ctx.request_client`), checks
+ * the echo and returns it, so the outcome of the round trip is the answer to the
+ * one call.
  *
- * `peer/ping` is `initiator: 'both'`: the client→server direction overlaps
- * with `heartbeat`, but the new direction this action drives is the reverse —
- * a connected client invokes `peer/ping` over its socket, and the handler
- * turns around and *initiates* a `peer/ping` request back to that same socket
- * (`ctx.request_client`), awaits the client's echo, validates it against
- * `PingResponse`, and returns the validated shape. So one client RPC drives
- * the whole round-trip and every outcome surfaces as that RPC's wire response.
+ * The `REASON_PEER_*` values and the shape of `PingResponse` are the wire contract
+ * shared with the Rust twin (`fuz_actions/src/peer_ping.rs`).
  *
- * **Public auth.** A liveness echo is non-sensitive; the WebSocket upgrade
- * itself still authenticates, so only admitted sockets reach the handler.
- *
- * **No return transport (HTTP RPC).** Over HTTP there is no socket to ping —
- * `ctx.request_client` is absent — so the handler refuses with
- * `peer_no_transport` rather than `method_not_found`. That requires the action
- * to be mounted on the HTTP RPC endpoint as well as the WS endpoint (it is, via
- * the spine's full mount); the manifest excludes it as a protocol action so the
- * cross-impl diff stays apples-to-apples.
- *
- * The `data.reason` discriminators and the `PingResponse` shape are the
- * cross-impl wire contract — twins of the Rust spine's `REASON_PEER_*`
- * constants and `PingResponse` (parity by test, not codegen).
- *
- * **Frontend-safe.** Like `heartbeat.ts` / `cancel.ts`, this module names
- * the handler types (`ActionContext`, `RpcAction`) type-only from
- * `actions/action_types.ts` and never imports the dispatch core
- * (`action_rpc.ts`, which would drag Hono into any frontend that pulls
- * `protocol_action_specs`). The frontend responder
- * (`peer_ping_responder`) lives here too so a real frontend can answer the
- * server's probe.
+ * Safe to import in a frontend: it never imports the dispatch core
+ * (`actions/perform_action.ts`), which would pull the server's auth and query
+ * modules into any frontend that imports `protocol_action_specs`.
  *
  * @module
  */
@@ -58,10 +38,9 @@ export const PEER_PING_METHOD = 'peer/ping';
 
 /**
  * Wire-protocol version reported in `peer/ping` replies
- * (`PingResponse.protocol_version`). Twin of the Rust spine's value — bump
- * in lockstep with a breaking peer-protocol change. The far side validates
- * the reply's *shape*, not this value, so it's informational telemetry
- * today, but it's the hook a future protocol negotiation reads.
+ * (`PingResponse.protocol_version`). Bump it with a breaking peer-protocol
+ * change. The far side validates the reply's *shape*, not this value, so it's
+ * informational.
  */
 export const PEER_PROTOCOL_VERSION = 1;
 
@@ -69,7 +48,7 @@ export const PEER_PROTOCOL_VERSION = 1;
 
 /** The peer did not reply within the deadline. */
 export const REASON_PEER_TIMEOUT = 'peer_timeout';
-/** The socket closed before the peer replied. */
+/** The connection ended before the peer replied, or the request couldn't be sent. */
 export const REASON_PEER_CONNECTION_GONE = 'peer_connection_gone';
 /** No return socket — the action ran over a transport that can't initiate a server→client request (HTTP RPC). */
 export const REASON_PEER_NO_TRANSPORT = 'peer_no_transport';
@@ -117,12 +96,10 @@ export const PingResponse = object({
 export type PingResponse = Infer<typeof PingResponse>;
 
 /**
- * `ActionSpec` for the shared `peer/ping`. `initiator: 'both'` (the
- * client→server invocation drives a server→client request); `auth: public`
- * (liveness is non-sensitive; the upgrade authenticated the socket);
- * `side_effects: false` (no state change — the handler only round-trips a ping).
+ * The spec of `peer/ping`. Public, since an echo tells nothing and the upgrade
+ * already authenticated the socket.
  *
- * Public is not ungoverned: `rate_limit: 'ip'` is the one throttle an
+ * `rate_limit: 'ip'` is the one throttle an
  * unauthenticated method can be given (there is no account to key on). It
  * bounds the pending requests and frames an address can make the server hold,
  * at parity with the Rust spec's `RateLimitClass::Ip`. Neither spine's dispatch
@@ -176,10 +153,12 @@ const peer_request_error_to_jsonrpc = (error: PeerRequestError): ThrownJsonrpcEr
  * Handler — initiates a `peer/ping` request back to the originating client,
  * awaits the reply, validates it against `PingResponse`, and returns it.
  *
- * @throws ThrownJsonrpcError with `data.reason` of `peer_no_transport` (HTTP),
+ * @throws ThrownJsonrpcError with `data.reason` of `peer_no_transport` (no
+ *   `ctx.request_client`, as over HTTP),
  *   `peer_timeout` / `peer_connection_gone` / `peer_too_many_in_flight`
- *   (transport failures), the client's own envelope (`client_error`), or
- *   `peer_ping_invalid_reply` / `peer_ping_nonce_mismatch` (bad echo).
+ *   (transport failures), or `peer_ping_invalid_reply` /
+ *   `peer_ping_nonce_mismatch` (bad echo). A client that answers with an error
+ *   has that error thrown, its `data` as sent, so with any `reason` or none.
  */
 export const peer_ping_handler = async (
 	input: PingActionInput,
@@ -225,17 +204,10 @@ export const peer_ping_handler = async (
 };
 
 /**
- * Reusable responder for an inbound *server→client* `peer/ping` request — the
- * mirror of `peer_ping_handler`, run by the **client** (frontend). Validates the
- * request params and echoes a `PingResponse` carrying the issued nonce. Pure +
- * transport-agnostic (the production twin of the cross-process test transport's
- * `echo_responder`); `FrontendWebsocketTransport` wires it so a real frontend
- * answers the server's liveness probe with zero consumer plumbing. Falls back to
- * `nonce: 0` on a malformed request — the server then surfaces a nonce mismatch,
- * the correct outcome for a bad probe.
- *
- * @param params - the inbound request's `params` (`PingRequestParams` shape)
- * @returns the `PingResponse` echo to send back as the reply's `result`
+ * Answer an inbound server→client `peer/ping` request, on the client, with the
+ * request's nonce. `FrontendWebsocketTransport` already does. A malformed request,
+ * one with an extra field included, is answered `nonce: 0`, which the server reads
+ * as a nonce mismatch unless it issued 0.
  */
 export const peer_ping_responder = (params: unknown): PingResponse => {
 	const parsed = parse(PingRequestParams, params);
@@ -243,13 +215,9 @@ export const peer_ping_responder = (params: unknown): PingResponse => {
 };
 
 /**
- * Protocol-action tuple — spread into the server's `actions` array (via
- * `protocol_actions` from `actions/protocol.ts`) so the dispatcher resolves the
- * `peer/ping` handler on both the WS endpoint and (for the no-transport refusal)
- * the HTTP RPC endpoint. A plain `RpcAction` literal — the handler's
- * input/output are already pinned by `peer_ping_handler`'s signature.
- * Usable directly in the spine's `RpcAction[]` full mount and the `Action[]`
- * protocol bundle alike.
+ * The `peer/ping` action. A WebSocket endpoint gets it from `protocol_actions`
+ * (`actions/protocol.ts`). List it on the HTTP RPC endpoint itself, for a call
+ * there to be refused `peer_no_transport` rather than `method_not_found`.
  */
 export const peer_ping_action: RpcAction = {
 	spec: peer_ping_action_spec,

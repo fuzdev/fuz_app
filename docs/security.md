@@ -1930,11 +1930,11 @@ write it should have refused (§Row Locks).
 call.** Every dispatch surface (HTTP RPC, WS) runs **401 → authorization phase
 → 403 → 429 → 400 → handler** — the per-action rate limit is the dispatchers'
 only; REST routes run the same order without it. A caller the authority gates
-refuse never learns the input schema from a parse error, which would confirm
-the method exists and describe how to call it: coarse authority facts before
-fine ones, the argument that also puts the credential gate ahead of the scope
-gate. Both spines implement the same order, pinned in-process and by a
-cross-backend conformance row (module detail: `src/lib/http/CLAUDE.md`
+refuse never learns the input schema from a parse error, which would describe
+how to call the method: coarse authority facts before fine ones, the argument
+that also puts the credential gate ahead of the scope gate. Both spines
+implement the same order, pinned in-process and by a cross-backend conformance
+row (module detail: `src/lib/http/CLAUDE.md`
 §Validation pipeline). A mutation's handler is followed, inside its
 transaction, by the pre-commit reconfirm below.
 

@@ -2,9 +2,10 @@
  * The bounds of a registry's key: 1 to a maximum of printable ASCII
  * characters (`!` through `~`, so no whitespace or control characters). ASCII
  * keeps the bound one number on both twins, where a UTF-16 length and a UTF-8
- * one would differ. A room id and a presence set id share them. One of the
- * building blocks a registry over the WebSocket connection registry composes;
- * the twin of the Rust spine's crate-private `fuz_realtime` `hub::key`.
+ * one would differ. A room id and a presence set id share them.
+ *
+ * Internal to the room and presence modules. Twin of the Rust spine's
+ * crate-private `fuz_realtime` `hub::key`.
  *
  * @module
  */
@@ -19,7 +20,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 /**
- * The schema of a key of at most `max` characters (module doc).
+ * The schema of a key: 1 to `max` printable ASCII characters (`!` through `~`).
  *
  * @internal
  */

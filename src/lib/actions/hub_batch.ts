@@ -1,22 +1,14 @@
 /**
- * A batch's two phases: the bound on what a connection holds (its watches, or
- * its holds) as a batch reserves and admits, and which of a batch's entries
- * taken out of flight its admit may still admit. One of the building blocks a
- * registry over the WebSocket connection registry composes (`RoomRegistry`,
- * `PresenceRegistry`); the twin of the Rust spine's crate-private
- * `fuz_realtime` `hub::batch`.
+ * The rules of a batch that reserves, then admits: the bound on what a
+ * connection holds, and which entries the admit may still take (`admissible`).
  *
- * The bound holds for a batch as a whole, at its reserve (`batch_fits`) and
- * again at its admit (`BatchBudget`): what the connection holds plus the keys
- * the batch adds, each counted once and a key it already holds not at all, so
- * a batch that would pass it refuses whole, where one-by-one admits would stop
- * partway; a batch holding more entries than the bound, repeats included,
- * refuses at its reserve, so a repeat can't swell what is in flight.
+ * The bound holds for the whole batch, at its reserve (`batch_fits`) and again at
+ * its admit (`BatchBudget`), so a batch past it is refused whole. It counts what
+ * the connection holds plus the keys the batch adds: a repeated key once, a key
+ * already held not at all.
  *
- * An entry an eviction or the connection's own later call refused in flight,
- * or marked with the scope its verdict names, is left out of the admit
- * (`admissible`), as a denied one is: that is about the entry's own
- * authority, not the batch's. A closed connection refuses the batch.
+ * Internal to the room and presence modules. Twin of the Rust spine's
+ * crate-private `fuz_realtime` `hub::batch`.
  *
  * @module
  */
@@ -28,7 +20,8 @@ import { flight_entry_poisoned_by, type FlightEntry } from './hub_flight.ts';
 /**
  * Whether a batch reserving `keys` fits a connection holding `held` of what
  * the bound counts, `holds` naming the keys it holds already, under the bound
- * `max` (module doc).
+ * `max`. A batch of more than `max` entries doesn't fit either, repeats
+ * included, so repeats can't swell what is in flight.
  *
  * @internal
  */
@@ -47,18 +40,14 @@ export const batch_fits = <K>(
 
 /**
  * The keys a batch's admitted entries add to each connection, checked against
- * the bound once the batch is read (module doc).
+ * the bound once the batch is read.
  *
  * @internal
  */
 export class BatchBudget<K> {
 	readonly #added: Map<Uuid, Set<K>> = new Map();
 
-	/**
-	 * Count `key` on a connection, unless it holds it already.
-	 *
-	 * @mutates this - counts the key
-	 */
+	/** Count `key` on a connection, unless it holds it already. */
 	add(connection_id: Uuid, held: boolean, key: K): void {
 		if (held) return;
 		let keys = this.#added.get(connection_id);
@@ -92,12 +81,13 @@ export interface BatchEntry<K, T, A> {
  * The entries of a batch, taken out of flight with their verdicts, that its
  * admit may still admit, each at its place: `null` where the entry was already
  * gone, is not of the kind `is_kind` admits, was refused in flight by anything
- * but its connection's close, or was marked with its verdict's scope (module
- * doc). `live` answers whether an entry's connection is still open, and may
- * count the entry against the batch's bound as it does.
+ * but its connection's close, or was marked with its verdict's scope. `live`
+ * answers whether an entry's connection is still open, and may count the entry
+ * against the batch's bound as it does.
  *
  * @returns the admissible entries at their places, or `connection_closed`
- *   when an entry's connection closed, refusing the batch
+ *   when an entry's connection closed, refusing the batch. An entry something
+ *   else refused before the close doesn't refuse it.
  * @internal
  */
 export const admissible = <K, T, A>(
@@ -127,13 +117,12 @@ export const admissible = <K, T, A>(
 };
 
 /**
- * A batch of watches' admit, after its entries are taken out of flight: the
- * entries `admissible` keeps, each connection's watches counted against
- * `max` (`BatchBudget`), the room and presence registries' one rule.
- * `watches_of` answers the keys a connection watches, `null` once it closed.
+ * The watches of a batch that its admit may take: those `admissible` keeps,
+ * unless they take a connection past `max` (`BatchBudget`). `watches_of` answers
+ * the keys a connection watches, `null` once it closed.
  *
  * @returns the admissible watches at their places, or `connection_closed`
- *   when a watch's connection closed, or `watch_limit` when a connection's
+ *   as `admissible` answers it, or `watch_limit` when a connection's
  *   watches and those the batch adds would pass `max` — nothing is admitted
  *   then
  * @internal

@@ -2,15 +2,9 @@
  * Server→client peer requests (ActionPeer) — the request/response direction a
  * backend initiates to a connected WebSocket client and awaits a typed reply.
  *
- * `PendingPeerRequests` is the correlation registry: it owns the in-flight map
- * (nested `connection_id → request id` — the nesting **is** the per-connection
- * isolation guarantee), id allocation (`s{n}`-namespaced so a client's own
- * request ids can't collide), the per-request deadline, and the per-connection
- * in-flight cap. It deliberately does **not** touch the socket — the caller
- * (`ConnectionRegistry.request_connection`) does the send and threads the
- * reply back via `resolve`. This mirrors the Rust `fuz_realtime::peer` split
- * (the `PendingPeerRequests` registry vs the transport that composes it), and
- * keeps the registry pure data so it unit-tests without a live socket.
+ * `PendingPeerRequests` correlates replies with requests, and
+ * `ConnectionRegistry.request_connection` does the sending, the same split as the
+ * Rust `fuz_realtime::peer`.
  *
  * @module
  */
@@ -48,7 +42,9 @@ export const DEFAULT_MAX_IN_FLIGHT_PEER_REQUESTS_PER_CONNECTION = 256;
  * Why a server→client peer request did not yield a client success reply.
  *
  * - `timeout` — the client did not answer within the deadline.
- * - `connection_gone` — the socket closed (or was never registered) before a reply.
+ * - `connection_gone` — the connection isn't registered or is still pending
+ *   admission, it ended before a reply, or the request never went out: its
+ *   `params` don't serialize, or the send wasn't accepted.
  * - `too_many_in_flight` — the per-connection in-flight cap was hit.
  * - `client_error` — the client answered with a JSON-RPC error; `error` is
  *   its envelope read by `parse_inbound_jsonrpc_error` (a base-set code, a
@@ -65,23 +61,22 @@ export type PeerRequestError =
 export type PeerRequestOutcome =
 	{ ok: true; value: JsonrpcResult } | { ok: false; error: PeerRequestError };
 
-/** Per-call options for a server→client peer request. */
 export interface PeerRequestOptions {
 	/**
 	 * Deadline (ms) before the request resolves `timeout`. Defaults to the
 	 * registry's `default_timeout_ms` (`DEFAULT_PEER_REQUEST_TIMEOUT`). Capped at
-	 * `PERIODIC_INTERVAL_MS_MAX`. Untrusted remote-supplied values should be
-	 * clamped **shorten-only** (never lengthen the server's hold on a pooled
-	 * connection) — see `actions/peer_ping.ts`.
+	 * `PERIODIC_INTERVAL_MS_MAX`. Clamp an untrusted remote-supplied value
+	 * **shorten-only**, so a client can't hold one of its connection's in-flight
+	 * slots longer than the default — see `peer_ping_handler`.
 	 */
 	timeout_ms?: number;
 }
 
 /**
  * Initiate a JSON-RPC request to the connected client and await its reply — the
- * server→client direction of ActionPeer. Threaded onto
- * `ActionContext.request_client` for WebSocket handlers (absent on HTTP RPC,
- * where there is no return socket). Returns a `PeerRequestOutcome`; never throws.
+ * server→client direction of ActionPeer. A handler gets it as
+ * `ActionContext.request_client`, which says when it is absent. Never throws:
+ * each failure is a `PeerRequestError`.
  */
 export type RequestClient = (
 	method: string,
@@ -97,11 +92,18 @@ interface PendingPeerRequest {
 	timer: ReturnType<typeof setTimeout>;
 }
 
-/** Options for `PendingPeerRequests`. */
 export interface PendingPeerRequestsOptions {
-	/** Per-connection in-flight cap. Defaults to `DEFAULT_MAX_IN_FLIGHT_PEER_REQUESTS_PER_CONNECTION`. */
+	/**
+	 * Per-connection in-flight cap.
+	 *
+	 * @default DEFAULT_MAX_IN_FLIGHT_PEER_REQUESTS_PER_CONNECTION
+	 */
 	max_in_flight_per_connection?: number;
-	/** Default per-request deadline (ms). Defaults to `DEFAULT_PEER_REQUEST_TIMEOUT`. */
+	/**
+	 * Deadline (ms) of a request that names none.
+	 *
+	 * @default DEFAULT_PEER_REQUEST_TIMEOUT
+	 */
 	default_timeout_ms?: number;
 }
 
@@ -109,10 +111,10 @@ export interface PendingPeerRequestsOptions {
  * Correlation registry for in-flight server→client requests, nested by
  * connection then by the server-issued request id.
  *
- * The per-connection nesting makes the in-flight count and the close-time drain
- * O(1) and is the isolation boundary — a reply on connection B can never settle
- * a request issued on connection A (it lands in a different inner map). An inner
- * map is removed as soon as it empties, so an idle connection holds no entry.
+ * The per-connection nesting is the isolation boundary — a reply on connection B
+ * can never settle a request issued on connection A (it lands in a different
+ * inner map). An inner map is removed as soon as it empties, so an idle
+ * connection holds no entry.
  * The registry never sends on the socket; the caller does the send between
  * `register` and the first `await`, and routes inbound replies back via
  * `resolve`.
@@ -120,8 +122,11 @@ export interface PendingPeerRequestsOptions {
 export class PendingPeerRequests {
 	#pending: Map<Uuid, Map<JsonrpcRequestId, PendingPeerRequest>> = new Map();
 
-	// Monotonic counter for server-issued ids. Serialized as `s{n}` so a client's
-	// own (self-chosen) request ids on a bidirectional socket can never collide.
+	/**
+	 * Monotonic counter for server-issued ids, serialized as `s{n}`. A client may
+	 * send a request with the same id. Nothing collides, since only replies are
+	 * looked up here.
+	 */
 	#next_id = 0;
 
 	readonly #max_in_flight: number;
@@ -136,12 +141,8 @@ export class PendingPeerRequests {
 	/**
 	 * Register a pending request for `connection_id` with a deadline, returning
 	 * its server-issued `s{n}` id and the outcome promise (settled by a reply,
-	 * the deadline, or `drain`). Returns `null` when the connection is at its
-	 * in-flight cap — the caller maps that to `too_many_in_flight`. The promise
-	 * executor runs synchronously, so the entry is registered before this returns.
-	 *
-	 * @returns the allocated id + outcome promise, or `null` at the cap
-	 * @mutates this - inserts an entry into `#pending`
+	 * the deadline, `settle`, or `drain`), or `null` when the connection is at its
+	 * in-flight cap — the caller maps that to `too_many_in_flight`.
 	 */
 	register(
 		connection_id: Uuid,
@@ -173,9 +174,6 @@ export class PendingPeerRequests {
 	 *
 	 * Returns `false` when no entry matches — an unsolicited, cross-connection,
 	 * or already-settled reply — so the caller drops it.
-	 *
-	 * @returns whether a pending request was settled
-	 * @mutates this - clears the matched entry from `#pending`
 	 */
 	resolve(connection_id: Uuid, response: JsonrpcResponse | JsonrpcErrorResponse): boolean {
 		const { id } = response;
@@ -195,8 +193,6 @@ export class PendingPeerRequests {
 	 * Force-settle one pending request with an explicit outcome (the send-failure
 	 * path uses this for `connection_gone`). Clears the timer, drops the entry,
 	 * resolves the promise. Idempotent — a no-op if the entry is already gone.
-	 *
-	 * @mutates this - clears the entry from `#pending`
 	 */
 	settle(connection_id: Uuid, id: JsonrpcRequestId, outcome: PeerRequestOutcome): void {
 		const conn_pending = this.#pending.get(connection_id);
@@ -208,12 +204,7 @@ export class PendingPeerRequests {
 		entry.resolve(outcome);
 	}
 
-	/**
-	 * Settle every pending request on a closing connection as `connection_gone`.
-	 * O(1) — drops the connection's inner map in one hop.
-	 *
-	 * @mutates this - removes the connection's entry from `#pending`
-	 */
+	/** Settle every pending request on a closing connection as `connection_gone`. */
 	drain(connection_id: Uuid): void {
 		const conn_pending = this.#pending.get(connection_id);
 		if (!conn_pending) return;
@@ -240,16 +231,10 @@ export class PendingPeerRequests {
 let unmatched_peer_responses = 0;
 
 /**
- * Sampled, bounded audit for an inbound response that matched no pending request
- * on its connection — an unsolicited `{id, result}`, a cross-connection id echo,
- * or a late/duplicate reply for an already-settled id. Auditing **every**
- * rejected frame would let a junk flood turn the log into the DoS target, so
- * this warns on the first few then samples 1-in-256. Twin of the Rust
+ * Warn about an inbound response that matched no pending request on its
+ * connection. Only the first 8 in the process are logged, then one in 256, so a
+ * junk flood can't flood the log. Twin of the Rust
  * `fuz_realtime::peer::audit_unmatched_response`.
- *
- * @param log - the WS dispatcher's logger
- * @param connection_id - the socket the unmatched reply arrived on
- * @param id - the reply's echoed id (`null` when absent)
  */
 export const audit_unmatched_peer_response = (
 	log: Logger,

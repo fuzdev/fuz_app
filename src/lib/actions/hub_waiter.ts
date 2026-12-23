@@ -1,15 +1,7 @@
 /**
- * The disconnect waiter: one listener per connection, added on the first thing
- * the connection reserves and kept for its life, on the connection's socket
- * signal (`ConnectionRegistry.socket_signal` — the signal every close path
- * aborts), that then has the registry release everything the connection
- * holds. One of the building blocks a registry over the WebSocket connection
- * registry composes (`RoomRegistry`, `PresenceRegistry`); the twin of
- * the Rust spine's crate-private `fuz_realtime` `hub::waiter`.
- *
- * The release runs on the next microtask, as the Rust waiter runs as its own
- * task: a close made inside a fan-out (an overflow) aborts the signal
- * mid-step, and must not re-enter the registry there.
+ * The disconnect waiter: how a registry releases what a connection holds once
+ * its socket ends. Internal to the room and presence modules. Twin of the Rust
+ * spine's crate-private `fuz_realtime` `hub::waiter`.
  *
  * @module
  */
@@ -18,11 +10,14 @@ import type { Uuid } from '../primitive_schemas.ts';
 import type { ConnectionRegistry } from './connection_registry.ts';
 
 /**
- * Arm the connection's one waiter, calling `release` once its socket closes.
- * A registry calls it once per connection, on the connection's first reserve.
+ * Call `release` on the microtask after the connection's socket signal aborts. A
+ * close made inside a fan-out (an overflow) aborts it mid-step, and must not
+ * re-enter the registry there.
  *
- * @returns the connection's socket signal, or `null` (arming nothing) when the
- *   connection is gone or closing
+ * A registry calls this once per connection: each call adds a listener.
+ *
+ * @returns the connection's socket signal, or `null` (arming nothing) when it
+ *   has none (`ConnectionRegistry.socket_signal`) or it has already aborted
  * @internal
  */
 export const arm_waiter = (

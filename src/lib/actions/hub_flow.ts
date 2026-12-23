@@ -1,12 +1,6 @@
 /**
- * The flow pieces a verb over one of the realtime registries shares, whatever
- * the registry holds: the caller's socket, the answer to a request cancelled
- * between its reserve and its admit, and a batch's admitted answers put back
- * at their places in the batch. The twin of the Rust spine's crate-private
- * `fuz_actions` `hub_flow`.
- *
- * What a registry's verbs say about their own refusals (`room_not_found`, the
- * words of an authorizer's bug) stays with them.
+ * Pieces of the room and presence verbs that don't depend on what the registry
+ * holds. Twin of the Rust spine's crate-private `fuz_actions` `hub_flow`.
  *
  * @module
  */
@@ -19,7 +13,6 @@ import { jsonrpc_errors, type ThrownJsonrpcError } from '../http/jsonrpc_errors.
  * only, so its absence is a mount on the wrong endpoint, answered as `method`
  * not found.
  *
- * @returns the connection id
  * @throws ThrownJsonrpcError `method_not_found` without a socket
  * @internal
  */
@@ -40,10 +33,8 @@ export const request_cancelled = (): ThrownJsonrpcError =>
  * Admit a batch's allowed entries in one call and answer each at its place in
  * the batch: `entries` holds one per place, `null` where the authorizer denied
  * it, and `admit` answers the allowed ones in order, `null` for one it left
- * out. Every denied place answers `null`.
+ * out. Every denied place answers `null`. `admit` runs even with none allowed.
  *
- * @returns each place's answer
- * @throws Error whatever `admit` throws
  * @internal
  */
 export const admit_in_place = <A, O>(
