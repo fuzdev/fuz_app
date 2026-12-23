@@ -1426,9 +1426,9 @@ here never reaches it.
 - **`ws_required_roles`** — the roles the backend's WS upgrade on `ws_path`
   requires (an admin-gated `/api/ws`: `[ROLE_ADMIN]`). The suites that open
   sockets for accounts they create (`credential_deadline`, `session_cap`,
-  `ws_round_trip`) create them holding these (`ws_account_roles`), and
-  `role_grant_offer_notification_ws` expects revoking one to close the socket
-  (its `ws_required_roles`) — one option for every socket a role gates.
+  `ws_round_trip`) create them holding these (`ws_account_roles`). With
+  `ROLE_ADMIN` among them, `role_grant_offer_notification_ws` expects its revoke
+  to close the socket (its `ws_required_roles`).
 - **`rpc_max_body_bytes`** / **`ws_max_message_bytes`** — the backend's
   request-body cap on `rpc_path` and its inbound WS message cap, when they
   aren't the spine defaults (`SPINE_BODY_LIMIT_DEFAULT_BYTES`,
@@ -1457,12 +1457,13 @@ here never reaches it.
   backdoor (their line under `SPINE_SUITES_SKIPPED_TITLE`) — each by its name
   path below the calling suite with a required reason. The skips the suites
   read off what the backend already passed declare themselves, and an entry
-  for one fails as stale: the scoped conferral cases, the `actor_search`
-  reach cases, and the stream's keep case when `suite_roles.conferral` applies at the global scope only (a
+  for one fails as stale: the scoped conferral cases and the `actor_search`
+  reach cases when `suite_roles.conferral` applies at the global scope only (a
   builtin, or a role `roles` holds with no applicable scope kind;
-  `to_global_only_role_reason`, `test_scope.ts`), and the resolver suites
+  `to_global_only_role_reason`, `test_scope.ts`), the stream's keep case when
+  it is `ROLE_ADMIN`, and the resolver suites
   whose method the mounted surface lacks (`SURFACE_GATED_SPINE_SUITES`:
-  `actor_lookup`, `actor_search`, `self_service_role_set`), whose `exclude`
+  `actor_lookup`, `actor_search`, `self_service_role`), whose `exclude`
   throws as redundant. A path naming a
   capability skip fails. Both are required — `{}` declares none, and a call
   without one throws — so the call always ends with `check_declared_skips`
@@ -1578,9 +1579,8 @@ here never reaches it.
 - **`overrides`** — `SuiteOverrides`: per suite a `Partial` of its options, or a function of the derived options returning one (`SuiteOverride`), shallow-merged over the derived ones — a role list, an `xfail`, `ws: undefined` to drop optional socket cases. Every option a suite requires must survive the merge non-empty, or the call throws naming suite and key. The unexcludable suites take only what `check_unexcludable_override` allows, so an option added later is refused until classified.
 - **Inputs the handle doesn't carry.** The declared surface is a required
   option. Paths and roles that name the reference spines' mounts (the
-  role-gated WS endpoint and its roles) default to the `SPINE_*` constants —
-  a suite whose flag is off never reads them, and a backend mounting its own
-  overrides them. Anything else comes from the config when it can
+  role-gated WS endpoint and its roles) default to the `SPINE_*` constants, and
+  a backend mounting its own overrides them. Anything else comes from the config when it can
   (the `cookie_keys` of `session_cookie_codec` and the two
   credential conformance suites, from `SECRET_FUZ_COOKIE_KEYS`), else
   from `overrides`; with neither, the call throws naming the suite and the
@@ -1591,9 +1591,9 @@ Each suite reads its own capability flags, so a backend's truthful
 to the spine's own roles — `cell_grant_role`'s `cell_editor`, the
 `participant` `role_grant_offer_lifecycle` offers,
 `role_grant_participation` confers and `actor_search` assigns in scopes — and take another through `suite_roles`
-(`SpineSuiteRoles`: `cell_grant`, `conferral`), which the call also seeds on
-the holder each needs (set it there, not in `overrides`, which would leave the
-seed on the default). A backend with only the builtin roles passes
+(`SpineSuiteRoles`: `cell_grant`, `conferral`). The call seeds `cell_grant` on
+the holder its suites need (set it there, not in `overrides`, which would leave
+the seed on the default). A backend with only the builtin roles passes
 `{cell_grant: ROLE_KEEPER, conferral: ROLE_ADMIN}`: keeper reach is not admin
 reach, while an admin views and edits every cell without a grant —
 `describe_cell_grant_role_cross_tests` refuses

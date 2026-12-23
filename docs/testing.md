@@ -1122,13 +1122,15 @@ fails the suite's unmounted controls, with no exclusion.
 from `CONSUMER_TESTING_BACKDOOR_METHODS` (`spine_surface_constants.ts`) — your
 own seams stay off it, and so do the reference spines' own
 (`REFERENCE_TESTING_BACKDOOR_METHODS`: the room, presence, and gate
-backdoors, which drive the reference policies' test authorizers). The testing-backdoor suite holds the list to the backend: each
+backdoors, which drive the reference spines' realtime registries and test
+authorizers). The testing-backdoor suite holds the list to the backend: each
 known backdoor it leaves out must answer `method_not_found`, and each it names
 gets the refused-credential rows. The one call requires `_testing_reset` and
 `_testing_drain_effects`; `_testing_db_invariants` unless
 `setup: {exclude_db_invariants: {all: '…'}}` turns the invariant check off;
-and `_testing_put_fact` with `fact_serving` (the reference spines also mount
-the room, presence, and gate backdoors their test authorizers need). A suite
+and `_testing_put_fact` with `fact_serving` (and, on the reference spines, the
+room and gate backdoors with `rooms`, the presence and gate ones with
+`presence`). A suite
 needing another backdoor (`credential_conformance`, `credential_deadline`,
 `origin_conformance`, `ws_outbound_overflow`) skips itself on a backend not
 declaring it, naming the backdoor. A config that declares the whole
