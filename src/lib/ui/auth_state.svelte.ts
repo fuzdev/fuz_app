@@ -1,23 +1,23 @@
 /**
  * Reactive state for cookie-based authentication.
  *
- * SPA auth pattern: prerendered static HTML served by Hono, no SvelteKit
- * server for SSR sessions. On load, fetches `GET /api/account/status` which
- * returns the current account (200) or 401 with optional `bootstrap_available`.
- * Login sends username + password once, then a signed httpOnly cookie handles
- * all subsequent requests.
+ * For a page served as static HTML, which can't know the session when it renders. The app
+ * calls `AuthState.check_session` once in the browser, and shows a neutral state until
+ * `session_checked`. The session itself is an httpOnly cookie the page can't read, set by a
+ * login, a bootstrap, or a signup.
  *
  * @example
  * ```svelte
  * <script lang="ts">
+ * 	import {BROWSER} from 'esm-env';
  * 	import {AuthState, auth_state_context} from '@fuzdev/fuz_app/ui/auth_state.svelte.ts';
  *
  * 	const auth = new AuthState();
  * 	auth_state_context.set(auth);
- * 	auth.check_session();
+ * 	if (BROWSER) void auth.check_session();
  * </script>
  *
- * {#if auth.verifying}
+ * {#if !auth.session_checked}
  * 	<p>checking session…</p>
  * {:else if auth.needs_bootstrap}
  * 	<BootstrapForm />
@@ -64,13 +64,9 @@ import type {
 } from '../http/error_schemas.ts';
 
 /**
- * Why a login, signup, or bootstrap failed, as data: the form words it in the
- * reader's language through `format_auth_error`. A `RequestError`, or one of
- * the auth refusals that read as their own words. Unlike a call site's
- * `RequestErrorReasons`, matched on the code alone, each refusal is matched
- * on its status and code together, since the same code answers differently
- * by route (a bootstrap's `401 invalid_token` is a wrong token, not a lapsed
- * session), and is a kind of its own, so a consumer can branch on it.
+ * Why a login, signup, or bootstrap failed, as data, worded by
+ * `format_auth_error`: a `RequestError`, or one of the auth refusals, each a
+ * kind of its own.
  */
 export type AuthError =
 	| RequestError
@@ -80,19 +76,19 @@ export type AuthError =
 	| { kind: 'invalid_bootstrap_token' }
 	/**
 	 * A bootstrap's `403 already_bootstrapped`: the bootstrap window is closed,
-	 * because the server has its keeper or because it started (or since went)
-	 * without a readable token file; only a restart reopens it.
+	 * such as because the server has its keeper or has no readable token file.
+	 * Only a restart can reopen it.
 	 */
 	| { kind: 'already_bootstrapped' }
 	/**
-	 * A bootstrap's `404 token_file_missing`: the server has no token file to
-	 * check against, and the window closes until a restart.
+	 * A bootstrap's `404 token_file_missing`: the token file is missing or was
+	 * refused when read, and the window closes until a restart.
 	 */
 	| { kind: 'token_file_missing' }
 	/**
 	 * A bootstrap's `500` when the token matched but its file couldn't be
-	 * deleted, so nothing was created; the operator fixes the directory's
-	 * permissions and retries the same token.
+	 * deleted, so nothing was created. The operator fixes the directory's
+	 * permissions and retries, with a new token if the file is already gone.
 	 */
 	| { kind: 'token_file_undeletable' }
 	/** A signup's `403 no_matching_invite`: no invite matches, or signup is closed. */
@@ -104,8 +100,7 @@ export type AuthError =
  * An `AuthError` in the texts' language: its auth-only kinds here, the rest
  * as `format_request_error` words them.
  *
- * @param error - what failed
- * @param texts - the wording, usually `fuz_app_texts_context`'s
+ * @param texts - usually what the accessor from `fuz_app_texts_context` returns
  */
 export const format_auth_error = (error: AuthError, texts: FuzAppTexts): string => {
 	switch (error.kind) {
@@ -199,14 +194,14 @@ const to_auth_error = async (
 export const ACCOUNT_STATUS_PATH = '/api/account/status';
 
 /**
- * What `recheck_session` learned: `valid` (200, naming the tab's account, or
- * an answer overtaken by a newer read that re-verified that account),
- * `changed` (200, naming another account: the browser is signed in as
- * someone else now), `invalid` (401), or `unknown` (a network failure, an
- * abort, any other status, a body naming no account, no account to recheck,
- * or an answer overtaken by a newer read, a logout, or a login, bootstrap,
- * or signup that left another account or no one — none of which says the
- * tab's session ended).
+ * What `recheck_session` learned:
+ *
+ * - `valid`: the session is live and still the tab's account's
+ * - `changed`: the browser is signed in as another account
+ * - `invalid`: a 401
+ * - `unknown`: anything else, such as no answer, an abort, another status, no
+ *   account to recheck, or an answer overtaken by a newer source that left
+ *   another account or none. It doesn't say whether the tab's session ended
  */
 export type SessionRecheck = 'valid' | 'changed' | 'invalid' | 'unknown';
 
@@ -219,10 +214,12 @@ interface AccountStatusBody {
 
 /**
  * What one status response says, read once so `check_session` and
- * `recheck_session` apply it the same way: a live session's body (`live`), a
- * 401 with the bootstrap flag when its body carried one as JSON
- * (`signed_out`, `bootstrap_available` `null` when unread), or anything else
- * (`failed`: another status, or a 200 whose body isn't a JSON object).
+ * `recheck_session` apply it the same way:
+ *
+ * - `live`: a 2xx with a JSON object for a body
+ * - `signed_out`: a 401. `bootstrap_available` is `null` when the body isn't
+ *   JSON, and `false` when it has no flag
+ * - `failed`: anything else
  */
 type AccountStatus =
 	| { readonly kind: 'live'; readonly body: AccountStatusBody }
@@ -250,25 +247,20 @@ const read_account_status = async (response: Response): Promise<AccountStatus> =
 	}
 };
 
-/**
- * Svelte context for `AuthState`.
- * Use `auth_state_context.set(state)` in the provider and `auth_state_context.get()` to access.
- */
+/** Svelte context for `AuthState`. `get()` throws when no component above has set it. */
 export const auth_state_context = create_context<AuthState>();
 
 /**
- * The browser session as this tab knows it. Its state is read-only from
- * outside at the type level: getters with no setters, `account`, `actor`, and
- * the grant lists typed `Readonly`, so the methods are its only writers and
- * what `recheck_session`'s send order assumes — a non-null `account` was
- * written by an applied status read, and `verified` and the identity move
- * only through the class's own writes — holds whatever a consumer or subclass
- * writes. The values are not frozen at runtime: a cast past the types can
- * still mutate them, and nothing here guards against one.
+ * The browser session as this tab knows it. Its state is read-only from outside,
+ * so its methods are the only writers, which the ordering of status reads
+ * relies on. The values are typed `Readonly` and not frozen.
  */
 export class AuthState {
 	#verifying = $state.raw(false);
-	/** The calls `verifying` covers, nested ones included. Not reactive, so an `$effect` can make one. */
+	/**
+	 * The calls `verifying` covers, nested ones included. Not reactive, so an `$effect`
+	 * that makes one doesn't depend on it.
+	 */
 	#calls_in_flight = 0;
 	#verified = $state.raw(false);
 	#verify_error: AuthError | null = $state.raw(null);
@@ -280,16 +272,16 @@ export class AuthState {
 
 	/**
 	 * True while a `check_session`, `login`, `bootstrap`, or `signup` is in
-	 * flight (a `recheck_session` leaves it alone).
+	 * flight. A `recheck_session` or a `logout` leaves it alone.
 	 */
 	get verifying(): boolean {
 		return this.#verifying;
 	}
 
 	/**
-	 * True when the last write of the session found it live: an applied status
-	 * read that answered 200, or a `login`, `bootstrap`, or `signup` that
-	 * succeeded (whose own check then fills `account`).
+	 * Whether the tab is signed in, as the last applied status read, successful
+	 * sign-in, or `logout` left it. A sign-in sets it before its own check fills
+	 * `account`.
 	 */
 	get verified(): boolean {
 		return this.#verified;
@@ -313,20 +305,26 @@ export class AuthState {
 		return this.#account;
 	}
 
-	/** The account's acting actor, from the same read as `account`. */
+	/**
+	 * The account's acting actor, from the same read as `account`. It is `null` beside
+	 * an account when the server resolves none.
+	 */
 	get actor(): Readonly<ActorSummaryJson> | null {
 		return this.#actor;
 	}
 
-	/** The account's role grants, from the same read as `account`. */
+	/**
+	 * The role grants of `actor` that were active when the status was read. Empty
+	 * when `actor` is `null`.
+	 */
 	get role_grants(): ReadonlyArray<Readonly<RoleGrantSummaryJson>> {
 		return this.#role_grants;
 	}
 
 	/**
-	 * The live subset of `role_grants`, at every scope. Liveness is judged when
-	 * `role_grants` is assigned, so a grant that expires while the page stays
-	 * open reads as active until the next `check_session`.
+	 * The live subset of `role_grants`, at every scope. Liveness is judged once
+	 * for each status read, when this is first read after it, so a grant that
+	 * expires while the page stays open reads as active until another read applies.
 	 */
 	readonly active_role_grants: ReadonlyArray<Readonly<RoleGrantSummaryJson>> = $derived(
 		this.#role_grants.filter((p) => is_role_grant_active(p))
@@ -346,7 +344,11 @@ export class AuthState {
 	/** True for an active global `admin` grant, the rule the server's admin gates apply. */
 	readonly is_admin: boolean = $derived(this.global_roles.has(ROLE_ADMIN));
 
-	/** True when bootstrap is available (no accounts exist yet), as the last 401 read said. */
+	/**
+	 * Whether the server's bootstrap window is open, as the last 401 of a status
+	 * read said. A signed-in read or a successful `bootstrap` makes it false.
+	 * Anything else leaves it, a `logout` included.
+	 */
 	get needs_bootstrap(): boolean {
 		return this.#needs_bootstrap;
 	}
@@ -366,8 +368,6 @@ export class AuthState {
 	/**
 	 * Clear `verify_error` — for an auth form whose input changed since the
 	 * failure it shows.
-	 *
-	 * @mutates `this`
 	 */
 	clear_verify_error(): void {
 		this.#verify_error = null;
@@ -408,35 +408,26 @@ export class AuthState {
 	}
 
 	/**
-	 * Whether the account holds an active global grant of `role` — reactive
+	 * Whether `actor` holds an active global grant of `role` — reactive
 	 * when read in a `$derived` or the template. A scoped grant doesn't count;
 	 * see `global_roles`.
-	 *
-	 * @param role - the role to check
 	 */
 	has_global_role(role: string): boolean {
 		return this.global_roles.has(role);
 	}
 
 	/**
-	 * Check auth state and bootstrap availability.
+	 * Read the session from `ACCOUNT_STATUS_PATH` and apply the answer, for page load.
+	 * `login`, `bootstrap`, and `signup` run it themselves.
 	 *
-	 * Fetches `GET /api/account/status` — returns account info (200) or
-	 * 401 with optional `bootstrap_available` flag.
-	 * Called on init, and after a login, bootstrap, or signup to fill in its account.
-	 *
-	 * A check that settles unverified (a 401, another status, a failed
-	 * request) clears the account, actor, and role grants, as `logout` does,
-	 * so once a check settles unverified, `account` is null.
+	 * Any answer but a live session's, a failed request included, signs the tab
+	 * out: `verified` goes false, and the account, actor, and role grants are
+	 * cleared. `recheck_session` keeps the tab signed in when the server can't answer.
 	 *
 	 * An answer overtaken by a newer source — a read sent after it that has
 	 * applied, a `login`, `bootstrap`, or `signup` that succeeded, a `logout` —
 	 * is dropped, so a stale 200 can't restore an identity a newer recheck
-	 * signed out, nor a stale 401 sign out a newer login. Every check sets
-	 * `session_checked` once it settles, a dropped one too: the state it would
-	 * have written was settled by the newer source.
-	 *
-	 * @mutates `this`
+	 * signed out, nor a stale 401 sign out a newer login.
 	 */
 	async check_session(): Promise<void> {
 		this.#begin_call();
@@ -457,30 +448,21 @@ export class AuthState {
 
 	/**
 	 * Recheck that the session is live and still the tab's own, and apply a
-	 * definitive answer in the same tick it is read, with no second request —
-	 * for when something hints the session ended (a socket closed as revoked,
-	 * an `unauthenticated` error, reconnects that keep failing). Unlike
-	 * `check_session`, which reads any failure as signed out, only a 401 signs
-	 * the tab out, so a server restart signs no one out. The session cookie is
-	 * the browser's, not the tab's, so a live session may be another
-	 * account's: the tab then moves to that account, `verified` staying true,
-	 * as `check_session` would leave it. A `valid` answer refreshes the
-	 * account's actor and role grants; an `unknown` one changes nothing.
+	 * definitive answer — for when something hints the session ended (a socket
+	 * closed as revoked, an `unauthenticated` error, reconnects that keep
+	 * failing). With no account signed in it answers `unknown` without a request.
 	 *
-	 * With no account signed in there is no session to recheck: it answers
-	 * `unknown` without a request (signing in is `check_session`'s). An answer
-	 * read after `signal` aborts is discarded as `unknown`. So is one
-	 * overtaken by a read sent after it, or by a logout, login, bootstrap, or
-	 * signup: whatever overtook it is newer, and a late answer must not undo
-	 * it — though when the newest write was a read that re-verified the same
-	 * account, it answers `valid`, applying nothing. A login, bootstrap, or
-	 * signup whose own check hasn't landed leaves it `unknown`, since the
-	 * sign-in cleared the account until that check says whose the new cookie
-	 * is.
+	 * Unlike `check_session`, which reads any failure as signed out, only a 401
+	 * (`invalid`) signs the tab out, so a server restart signs no one out. The
+	 * session cookie is the browser's, not the tab's, so a live session may be
+	 * another account's: on `changed` the tab moves to that account, `verified`
+	 * staying true. A `valid` answer refreshes the account, its actor, and its
+	 * role grants. An `unknown` one changes nothing.
+	 *
+	 * An answer overtaken by a newer source is dropped, as `check_session`'s is.
+	 * `SessionRecheck` says what it then returns.
 	 *
 	 * @param signal - aborts the request; an aborted recheck applies nothing
-	 * @returns what the recheck learned
-	 * @mutates `this` - on `invalid`, signs the tab out as a 401 to `check_session` does (`verified`, the identity, `needs_bootstrap`); on `valid` and `changed`, sets `account`, `actor`, and `role_grants` to the session's
 	 */
 	async recheck_session(signal?: AbortSignal): Promise<SessionRecheck> {
 		const account = this.#account;
@@ -545,13 +527,10 @@ export class AuthState {
 	}
 
 	/**
-	 * Log in with username and password. Sets `verify_error` to an `AuthError`
-	 * on a 401, 429, or other failure. On success sets `verified` and clears
-	 * `account`, `actor`, and `role_grants` — the tab never shows the previous
-	 * identity against the new cookie — then fills them via `check_session`.
+	 * Log in with username and password. A failure sets `verify_error`. A success
+	 * runs `check_session` to fill `account`.
 	 *
-	 * @returns `true` if login succeeded, `false` otherwise
-	 * @mutates `this`
+	 * @returns `true` once the server accepts the login, even when the `check_session` after it fails, which leaves `verified` false and `verify_error` `null`
 	 */
 	async login(username: string, password: string): Promise<boolean> {
 		this.#begin_call();
@@ -583,15 +562,9 @@ export class AuthState {
 	}
 
 	/**
-	 * Bootstrap the first keeper account using a single-use token. Sets
-	 * `verify_error` to the route's refusal as its own kind
-	 * (`invalid_bootstrap_token`, `already_bootstrapped`, `token_file_missing`,
-	 * `token_file_undeletable`), else a `RequestError`. On success sets
-	 * `verified` and clears the identity until `check_session` fills it, as
-	 * `login` does.
-	 *
-	 * @returns `true` if bootstrap succeeded, `false` otherwise
-	 * @mutates `this`
+	 * Bootstrap the first keeper account using a single-use token, and sign in as
+	 * it. A failure sets `verify_error`. The rest is as `login` does it, the
+	 * return value included.
 	 */
 	async bootstrap(token: string, username: string, password: string): Promise<boolean> {
 		this.#begin_call();
@@ -623,13 +596,10 @@ export class AuthState {
 	}
 
 	/**
-	 * Sign up via invite (or open signup, when `app_settings.open_signup`
-	 * is true server-side). Sets `verify_error` to an `AuthError` on a 403, 409,
-	 * 429, or other failure. On success sets `verified` and clears the identity
-	 * until `check_session` fills it, as `login` does.
-	 *
-	 * @returns `true` if signup succeeded, `false` otherwise
-	 * @mutates `this`
+	 * Sign up, and sign in as the new account. It takes a matching invite,
+	 * unless the server's `open_signup` setting is on. An invite that names an
+	 * email matches only when that `email` is passed. A failure sets
+	 * `verify_error`. The rest is as `login` does it, the return value included.
 	 */
 	async signup(username: string, password: string, email?: string): Promise<boolean> {
 		this.#begin_call();
@@ -663,10 +633,9 @@ export class AuthState {
 	}
 
 	/**
-	 * Log out — best-effort `POST /api/account/logout` to clear the session
-	 * cookie, then clears local state regardless of the network outcome.
-	 *
-	 * @mutates `this`
+	 * Log out: end the session on the server, then sign the tab out whatever
+	 * the answer. When the request fails, nothing says so and the session cookie
+	 * stays, so the next `check_session` can sign the tab back in.
 	 */
 	async logout(): Promise<void> {
 		try {
@@ -686,15 +655,12 @@ export class AuthState {
 /** The default bound on one `create_session_recheck` recheck, in ms. */
 export const SESSION_RECHECK_TIMEOUT_MS = 10_000;
 
-/** Options for `create_session_recheck`. */
 export interface SessionRecheckOptions {
 	/**
 	 * Rechecks the session and applies a definitive answer, honoring `signal`
 	 * (an aborted recheck applies nothing) — typically
-	 * `(signal) => auth.recheck_session(signal)`. A definitive answer
-	 * (`valid`, `changed`, `invalid`) has been applied by the time it resolves
-	 * — by the recheck, or by the newer read that overtook it — so a caller
-	 * follows the state (`verified`, `account`) rather than a hook.
+	 * `(signal) => auth.recheck_session(signal)`. There is no hook for `changed` or
+	 * `invalid`: the caller follows the state it applied (`verified`, `account`).
 	 */
 	readonly recheck: (signal: AbortSignal) => Promise<SessionRecheck>;
 	/**
@@ -709,21 +675,18 @@ export interface SessionRecheckOptions {
 	 * Bounds the recheck: one still unanswered then is aborted and reads
 	 * `unknown`, so a hung request can't hold every later recheck, and its
 	 * answer, should it land after, is discarded. Capped at
-	 * `PERIODIC_INTERVAL_MS_MAX`. Default `SESSION_RECHECK_TIMEOUT_MS`.
+	 * `PERIODIC_INTERVAL_MS_MAX`.
+	 *
+	 * @default SESSION_RECHECK_TIMEOUT_MS
 	 */
 	readonly timeout_ms?: number;
 }
 
 /**
- * Create a coalescing session recheck, for when something hints the session
- * may have ended — a socket closed as revoked, an `unauthenticated` error,
- * reconnects that keep failing. Calls made while a recheck is in flight share
- * it, so a burst of hints costs one request. Only `valid` calls anything
- * (`on_valid`); an `unknown` (an unreachable server, a timeout) changes
- * nothing.
+ * Create a session recheck that coalesces: calls made while one is in flight
+ * share it, so a burst of hints that the session ended costs one request.
  *
- * @param options - the recheck, what to do when the session is still valid, and the recheck's bound
- * @returns a function that rechecks the session and resolves when done (never rejects)
+ * @returns a function that rechecks the session and resolves when done. It never rejects: a throw from `recheck` or `on_valid` is logged
  */
 export const create_session_recheck = (options: SessionRecheckOptions): (() => Promise<void>) => {
 	const { recheck, on_valid, timeout_ms = SESSION_RECHECK_TIMEOUT_MS } = options;

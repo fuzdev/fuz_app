@@ -1,16 +1,11 @@
 /**
- * Reactive state for the audit log viewer.
+ * The audit log's events and role grant history, over an injected RPC adapter, with live
+ * events from an SSE stream.
  *
- * Two fetch primitives (`fetch` for events, `fetch_role_grant_history` for the
- * grant/revoke shortcut) flow through an injected RPC adapter; the SSE
- * stream continues to use `EventSource` directly — streams aren't an RPC
- * concern.
+ * Events the stream missed while it was down come from a gap fill, an RPC fetch of what is
+ * newer than the last event seen.
  *
- * Holds `AsyncSlot`s for `list` (the main event list),
- * `role_grant_history` (the dedicated role-grant history endpoint), and
- * `gap_fill` (the catch-up fetch run each time the stream opens). Data lives
- * on the class so SSE pushes and gap-fill calls update it directly; both merge
- * by `seq`, so `events` stays newest-first however they interleave.
+ * No fetch throws: a failure is the `error` of its slot.
  *
  * @module
  */
@@ -34,10 +29,8 @@ import {
 import type { SseNotification } from '../realtime/sse.ts';
 
 /**
- * Narrow RPC surface consumed by `AuditLogState`. Consumers adapt their typed
- * RPC client to this shape. Mirrors `AdminAccountsRpc` / `AdminInvitesRpc`.
- * Method signatures track the wire spec inputs/outputs directly so the
- * adapter needs no casts.
+ * The RPC methods `AuditLogState` calls. `create_admin_rpc_adapters` builds one from a typed
+ * client.
  */
 export interface AuditLogRpc {
 	list: (params?: AuditLogListInput) => Promise<AuditLogListOutput>;
@@ -47,9 +40,8 @@ export interface AuditLogRpc {
 }
 
 /**
- * Svelte context carrying the reactive `AuditLogRpc` accessor. Mirrors
- * `admin_accounts_rpc_context`. `get()` throws when no provisioner ran above
- * the component — the adapter is required.
+ * The accessor of the `AuditLogRpc`. `provide_admin_rpc_contexts` sets it, and `get()` throws
+ * when no component above has.
  */
 export const audit_log_rpc_context = create_context<() => AuditLogRpc>();
 
@@ -65,8 +57,7 @@ export type AuditLogFilter = Pick<AuditLogListInput, 'event_type' | 'outcome' | 
  * Whether an event passes an `AuditLogFilter` — the client-side twin of the
  * list query's filter conditions, applied to live stream events.
  *
- * @param event - the event to test
- * @param filter - the filter; absent or empty fields match everything
+ * An absent filter, and an absent or empty field, match everything.
  */
 export const audit_log_filter_matches = (
 	event: AuditLogEventJson,
@@ -91,20 +82,19 @@ export const audit_log_filter_matches = (
  * - `'off'` — not subscribed (initial, or after `disconnect`)
  * - `'connecting'` — opening, or `EventSource` is retrying after a transient error
  * - `'open'` — connected and receiving events
- * - `'closed'` — the stream gave up: the server refused the reconnect (a revoked
- *   credential or a lost role answers it with 401/403), so `EventSource` stopped
- *   retrying; call `subscribe` again to retry
+ * - `'closed'` — `EventSource` stopped retrying, such as when a connection got a 401 or 403
+ *   for a credential that lacks access, or a proxy's 502. Call `subscribe` again to retry
  */
 export type AuditLogStreamStatus = 'off' | 'connecting' | 'open' | 'closed';
 
 export interface AuditLogStateOptions {
-	/**
-	 * Reactive accessor for the RPC adapter. Matches the `get_rpc` pattern on
-	 * `AdminAccountsState`. The SSE stream uses `EventSource` directly and is
-	 * independent of this adapter.
-	 */
+	/** The current RPC adapter, read again on each request. The SSE stream doesn't use it. */
 	get_rpc: () => AuditLogRpc;
-	/** SSE stream URL. Defaults to the shipped admin audit-log stream route. */
+	/**
+	 * The SSE stream's URL.
+	 *
+	 * @default '/api/admin/audit/stream'
+	 */
 	stream_url?: string;
 }
 
@@ -113,39 +103,42 @@ export class AuditLogState {
 
 	readonly list = new AsyncSlot<void>();
 	readonly role_grant_history = new AsyncSlot<void>();
-	/** The catch-up fetch run each time the stream opens; its `error` surfaces a failed fill. */
+	/** The fetch of the events the stream missed. `subscribe` says when it runs. */
 	readonly gap_fill = new AsyncSlot<void>();
 
+	/**
+	 * Highest `seq` first. An event from the stream has `null` usernames until a fetch or a gap
+	 * fill returns it.
+	 */
 	events: Array<AuditLogEventWithUsernamesJson> = $state.raw([]);
 	role_grant_history_events: Array<RoleGrantHistoryEventJson> = $state.raw([]);
 
 	readonly count: number = $derived(this.events.length);
 
-	/** Lifecycle of the SSE stream — see `AuditLogStreamStatus`. */
 	stream_status: AuditLogStreamStatus = $state.raw('off');
 
 	/**
-	 * Whether a gap fill hit its row limit, so events between the last one seen
-	 * and the stream's reopening may be missing. Cleared by `fetch`, which
-	 * replaces the list (as is a failed `gap_fill`).
+	 * Whether a gap fill hit its row limit, so older events of the gap may be missing. The
+	 * next `fetch` that succeeds clears it, along with a failed `gap_fill`.
 	 */
 	gap_truncated = $state.raw(false);
 
 	/**
 	 * The highest `seq` the list covers — the gap-fill anchor. `fetch` sets it
 	 * from its result (`0` for an empty first page, which covers everything up
-	 * to then), and gap-filled events and live events while the stream's filter
-	 * is the list's advance it.
+	 * to then, and `null` for an empty later page). Gap-filled events advance it,
+	 * and so do live events while the stream's filter is the list's.
 	 */
 	#last_seq: number | null = null;
 
 	/**
 	 * The oldest `seq` a gap fill owes from — set when a fill starts, or when an
-	 * open defers its fill to an in-flight newest-page fetch, and cleared when a
-	 * fill commits or a fetch replaces the list. A fill aborted by a reopen or a
-	 * retry, one that failed, or a deferring fetch that failed leaves it, so the
-	 * next fill starts from there instead of past the live rows that arrived
-	 * meanwhile. Never above `#last_seq`, which only rises while it is set.
+	 * open defers the fill of a list anchored under the stream's filter to an
+	 * in-flight newest-page fetch, and cleared when a fill commits or a fetch
+	 * replaces the list. An aborted or failed fill, or a deferring fetch that
+	 * failed, leaves it, so the next fill starts from there instead of past the
+	 * live rows that arrived meanwhile. Never above `#last_seq`, which only rises
+	 * while it is set.
 	 */
 	#fill_since: number | null = null;
 
@@ -157,8 +150,8 @@ export class AuditLogState {
 
 	/**
 	 * Whether the stream's last open skipped its gap fill (the list had no
-	 * anchor or another filter, or a newest-page fetch was in flight), so the
-	 * `fetch` that anchors the list under the stream's filter runs it.
+	 * anchor or another filter, or a newest-page fetch was in flight), which
+	 * leaves it to a newest-page `fetch` under the stream's filter.
 	 */
 	#fill_deferred = false;
 
@@ -168,10 +161,8 @@ export class AuditLogState {
 	/** The filter the stream applies, set by `subscribe`. */
 	#stream_filter: AuditLogFilter | undefined;
 
-	/** Active EventSource instance. */
 	#event_source: EventSource | null = null;
 
-	/** Path to the SSE stream endpoint. */
 	readonly #stream_url: string;
 
 	constructor(options: AuditLogStateOptions) {
@@ -182,15 +173,16 @@ export class AuditLogState {
 	/**
 	 * Load a page of events, replacing `events`.
 	 *
-	 * While the stream is live, events it delivered after the page's newest one
-	 * that match the fetch's filter are kept, so a fetch answering mid-stream
-	 * doesn't drop them. A newest-page fetch aborts an in-flight gap fill, which
-	 * its own query covers, and when the stream opened before the list matched
-	 * its filter or while the fetch was in flight, runs that open's gap fill
-	 * from the fetched page.
+	 * While the stream is open or connecting, a newest-page fetch (no `offset`)
+	 * keeps the listed events that are newer than the page and match its filter,
+	 * so it doesn't drop live events that arrived while it ran. A later page
+	 * replaces them all, though live events and gap fills can still merge into it.
+	 *
+	 * A newest-page fetch also aborts an in-flight gap fill. While the stream is
+	 * open under the same filter, it then runs the fill that an open left to it
+	 * (`subscribe`).
 	 *
 	 * @param options - the list input; its filter fields become the list's filter
-	 * @mutates `this`
 	 */
 	async fetch(options?: AuditLogListInput): Promise<void> {
 		// a later page (`offset > 0`) doesn't cover the newest events
@@ -216,8 +208,8 @@ export class AuditLogState {
 			this.#fill_since = null;
 			const stream_matches =
 				this.#event_source !== null && filters_equal(filter, this.#stream_filter);
-			// the stream opened before this list matched it, so events between this
-			// query and that open may be missing — fill from the fetched page
+			// the stream's open skipped its fill, so events newer than this page may
+			// be missing: fill from it
 			const fill_deferred = newest_page && stream_matches && this.#fill_deferred;
 			// live rows anchor the list only when the stream covers its filter since
 			// before the query
@@ -246,21 +238,18 @@ export class AuditLogState {
 	}
 
 	/**
-	 * Connect to the SSE stream for realtime audit events.
+	 * Connect to the SSE stream, in place of any open one, and merge its events
+	 * into `events`. `stream_status` tells when the connection is lost or refused.
 	 *
-	 * Live events matching `filter` merge into `events` by `seq`. `EventSource`
-	 * reconnects on transient errors (`stream_status` reads `'connecting'`);
-	 * each open runs a gap fill from the last `seq` seen, with the same filter.
-	 * A refused reconnect ends the stream (`'closed'`) — call `subscribe` again
-	 * to retry. Gap fills run only while `events` was fetched with the same
-	 * filter: an open the list doesn't match yet defers its fill to the `fetch`
-	 * with the stream's filter, and live events under another filter than the
-	 * list's merge only when they match the list's filter too, without advancing
-	 * the anchor.
+	 * Call `fetch` with the same filter. Each open of the stream, a reconnect
+	 * included, then runs a gap fill from the last `seq` seen. An open that can't
+	 * fill yet, such as when `events` isn't loaded, was loaded under another
+	 * filter, or has a newest-page fetch in flight, leaves its fill to a
+	 * newest-page `fetch` with the stream's filter. While the filters differ, a
+	 * live event is kept only when it matches both.
 	 *
 	 * @param filter - which events to keep; omit for all
-	 * @returns cleanup function that closes the connection
-	 * @mutates `this`
+	 * @returns a function that calls `disconnect`, so it closes whatever stream is open by then, a later `subscribe`'s included
 	 */
 	subscribe(filter?: AuditLogFilter): () => void {
 		this.disconnect();
@@ -273,9 +262,9 @@ export class AuditLogState {
 		source.onopen = () => {
 			if (DEV) console.log('[audit_log_sse] connected');
 			this.stream_status = 'open';
-			// fill any gap from before this open, or leave it to the fetch that
-			// anchors the list under the stream's filter — an in-flight newest-page
-			// fetch included, whose page may predate live rows already merged
+			// fill any gap from before this open, or leave it to a newest-page fetch
+			// under the stream's filter. One in flight defers it too, since its page
+			// may predate live rows already merged
 			const anchored =
 				this.#last_seq !== null && filters_equal(this.#list_filter, this.#stream_filter);
 			const fill = anchored && !(this.#fetching_newest && this.list.loading);
@@ -283,8 +272,7 @@ export class AuditLogState {
 			if (fill) {
 				void this.#fill_gap(this.#last_seq!);
 			} else if (anchored) {
-				// the fetch fills from its page when it commits; if it fails, the next
-				// fill still owes this open's range
+				// if the in-flight fetch fails, the next fill still owes this open's range
 				this.#fill_since ??= this.#last_seq;
 			}
 		};
@@ -312,7 +300,7 @@ export class AuditLogState {
 			if (DEV) console.log('[audit_log_sse] error, readyState:', source.readyState);
 			if (source !== this.#event_source) return;
 			if (source.readyState === EventSource.CLOSED) {
-				// `EventSource` gave up (a refused reconnect) and won't retry
+				// `EventSource` gave up (a refused connection) and won't retry
 				source.close();
 				this.#event_source = null;
 				this.stream_status = 'closed';
@@ -324,11 +312,7 @@ export class AuditLogState {
 		return () => this.disconnect();
 	}
 
-	/**
-	 * Close the SSE connection and abort an in-flight gap fill.
-	 *
-	 * @mutates `this`
-	 */
+	/** Close the SSE connection and abort an in-flight gap fill. */
 	disconnect(): void {
 		this.gap_fill.abort();
 		if (this.#event_source) {
@@ -340,8 +324,7 @@ export class AuditLogState {
 
 	/**
 	 * Fetch the events missed before the stream (re)opened, with the stream's
-	 * filter, from the start a fill still owes (`#fill_since`) or `since_seq`. A
-	 * full page means the gap may hold more than the limit returns.
+	 * filter, from the start a fill still owes (`#fill_since`) or `since_seq`.
 	 */
 	async #fill_gap(since_seq: number): Promise<void> {
 		const filter = this.#stream_filter;
@@ -350,7 +333,7 @@ export class AuditLogState {
 		await this.gap_fill.run(async (signal) => {
 			const limit = AUDIT_LOG_LIST_LIMIT_MAX;
 			const { events } = await this.#get_rpc().list({ ...filter, since_seq: from, limit });
-			// a disconnect or a newer fill aborted this one, maybe under another filter
+			// aborted, such as by a disconnect or a newest-page fetch
 			if (signal.aborted) return;
 			// a later-page fetch under another filter replaced the list meanwhile
 			if (!filters_equal(this.#list_filter, filter)) return;
@@ -377,7 +360,7 @@ export class AuditLogState {
 		if (incoming.length === 0) return;
 		if (anchors) this.#last_seq = Math.max(this.#last_seq ?? 0, max_seq(incoming));
 		const head = this.events[0];
-		// fast path: one live event newer than everything listed
+		// fast path: one event newer than everything listed
 		if (incoming.length === 1 && (!head || incoming[0]!.seq > head.seq)) {
 			this.events = [incoming[0]!, ...this.events];
 			return;

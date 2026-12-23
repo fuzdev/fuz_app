@@ -10,18 +10,25 @@ export const DATATABLE_MIN_COLUMN_WIDTH = 50;
 /** Default initial column width in pixels. */
 export const DATATABLE_COLUMN_WIDTH_DEFAULT = 120;
 
-/**
- * Column definition for a `Datatable`.
- */
 export interface DatatableColumn<T = unknown> {
-	/** Row data accessor key. */
+	/** The row property the column shows. It is the column's identity too: no two can share one. */
 	key: string & keyof T;
-	/** Header label text. */
 	label: string;
-	/** Initial column width in pixels. */
+	/**
+	 * The column's width in pixels until it is resized, raised to `min_width` when smaller.
+	 *
+	 * @default DATATABLE_COLUMN_WIDTH_DEFAULT
+	 */
 	width?: number;
-	/** Minimum column width in pixels. */
+	/**
+	 * The narrowest the column gets, in pixels.
+	 *
+	 * @default DATATABLE_MIN_COLUMN_WIDTH
+	 */
 	min_width?: number;
-	/** Format a cell value for display. Falls back to `format_value` when absent. */
+	/**
+	 * Formats a cell's value, in place of `format_value`. Unused when the `Datatable` gets a
+	 * `cell` snippet.
+	 */
 	format?: (value: T[keyof T], row: T) => string;
 }

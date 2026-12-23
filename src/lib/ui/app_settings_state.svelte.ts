@@ -1,13 +1,7 @@
 /**
- * Reactive state for admin app settings management.
+ * The admin app settings and their update, over an injected RPC adapter.
  *
- * Flows every operation through an injected `AppSettingsRpc` adapter — mirrors
- * `AdminInvitesRpc` / `AuditLogRpc`. Tests can inject plain-function stubs
- * and consumers adapt their typed RPC client to the same shape.
- *
- * Holds two `AsyncSlot`s — `list` (the initial fetch) and `update` (the
- * `app_settings_update` write). Slots track status/error; the canonical
- * `settings` lives on the class so consumers don't unwrap `slot.data`.
+ * No method throws: a failure is the `error` of its slot.
  *
  * @module
  */
@@ -24,9 +18,8 @@ import type {
 } from '../auth/admin_action_specs.ts';
 
 /**
- * Narrow RPC surface consumed by `AppSettingsState`. Consumers adapt their
- * typed RPC client to this shape. Method signatures track the wire spec
- * inputs/outputs directly so the adapter needs no casts.
+ * The RPC methods `AppSettingsState` calls. `create_admin_rpc_adapters` builds one from a typed
+ * client.
  */
 export interface AppSettingsRpc {
 	get: (params?: AppSettingsGetInput) => Promise<AppSettingsGetOutput>;
@@ -34,23 +27,25 @@ export interface AppSettingsRpc {
 }
 
 /**
- * Svelte context carrying the reactive `AppSettingsRpc` accessor. Mirrors
- * `admin_accounts_rpc_context`. `get()` throws when no provisioner ran above
- * the component — the adapter is required.
+ * The accessor of the `AppSettingsRpc`. `provide_admin_rpc_contexts` sets it, and `get()` throws
+ * when no component above has.
  */
 export const app_settings_rpc_context = create_context<() => AppSettingsRpc>();
 
 export interface AppSettingsStateOptions {
-	/** Reactive accessor for the RPC adapter. */
+	/** The current RPC adapter, read again on each request. */
 	get_rpc: () => AppSettingsRpc;
 }
 
 export class AppSettingsState {
 	readonly #get_rpc: () => AppSettingsRpc;
 
+	/** The slot of `fetch`. */
 	readonly list = new AsyncSlot<void>();
+	/** The slot of `update_open_signup`. */
 	readonly update = new AsyncSlot<void>();
 
+	/** `null` until a `fetch` or an update succeeds. */
 	settings: AppSettingsWithUsernameJson | null = $state.raw(null);
 
 	#updates_sent = 0;

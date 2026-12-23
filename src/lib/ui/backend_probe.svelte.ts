@@ -6,8 +6,7 @@
  * logged-out caller, so a login gate probes `/health` to say the backend is
  * needed instead of showing a login form that can't work. Only the health
  * reply counts: a static server or an SPA fallback answering every path with
- * a `200` HTML page is not a backend, and neither is a network error.
- * Browser-safe — no server imports.
+ * a `200` HTML page is not a backend.
  *
  * @module
  */
@@ -37,23 +36,23 @@ export const BACKEND_PROBE_TIMEOUT_MS = 10_000;
  */
 const HealthReply = loose_object(HealthResponse.def);
 
-/** Options for `probe_backend`; `BackendProbe` takes all but `signal`. */
 export interface BackendProbeOptions {
 	/**
-	 * Fetches the health route — defaults to `fetch(HEALTH_PATH)` with a
-	 * `timeout_ms` signal, combined with `signal` when given. An injected
-	 * fetch owns its own signal.
+	 * Fetches the health route — defaults to `fetch(HEALTH_PATH)`, bounded by
+	 * `timeout_ms` and `signal`. An injected fetch owns its own signal.
 	 */
 	fetch_health?: () => Promise<Response>;
 	/**
-	 * How long the default fetch waits for the reply and its body — defaults
-	 * to `BACKEND_PROBE_TIMEOUT_MS`; unused when `fetch_health` is injected.
+	 * How long the default fetch waits for the reply and its body. Unused when
+	 * `fetch_health` is injected.
+	 *
+	 * @default BACKEND_PROBE_TIMEOUT_MS
 	 */
 	timeout_ms?: number;
 	/**
 	 * Cancels the default fetch, alongside its timeout; unused when
-	 * `fetch_health` is injected. A probe that fails once it is aborted reports
-	 * `BACKEND_PROBE_ABORTED` — whatever the signal's reason, so a deadline
+	 * `fetch_health` is injected. A probe it cancels reports
+	 * `BACKEND_PROBE_ABORTED`, whatever the signal's reason, so a deadline
 	 * belongs in `timeout_ms`.
 	 */
 	signal?: AbortSignal;
@@ -64,15 +63,11 @@ const is_timeout_error = (err: unknown): boolean =>
 
 /**
  * Probe whether the backend is serving: its health route must answer `2xx`
- * with a body that parses as `HealthResponse`. A timeout while the reply or its
- * body is read reads as down — naming `timeout_ms` only when the default fetch
- * timed out, since an injected `fetch_health` owns its own signal. A failure
- * once the caller's `signal` aborted reports `BACKEND_PROBE_ABORTED`, not a
- * timeout or a down backend. A body that isn't JSON is
- * `BACKEND_PROBE_NOT_HEALTH`; any other failure reading it reports the error.
+ * with a `HealthResponse` body, unknown fields allowed. It never rejects.
  *
- * @param options - the health fetch, the default fetch's timeout, and a signal to cancel it
- * @returns `{ok: true}` when the backend answered, else the reason it didn't
+ * The `error` of a failed probe is `BACKEND_PROBE_NOT_HEALTH` for a `2xx` with
+ * another body, `BACKEND_PROBE_ABORTED` when `options.signal` cancelled it, and
+ * otherwise the status, the timeout, or the fetch's own message.
  */
 export const probe_backend = async (options?: BackendProbeOptions): Promise<BackendProbeResult> => {
 	const timeout_ms = options?.timeout_ms ?? BACKEND_PROBE_TIMEOUT_MS;
@@ -118,8 +113,8 @@ export const probe_backend = async (options?: BackendProbeOptions): Promise<Back
 
 /**
  * Reactive `probe_backend` state for a login gate. `reachable` stays `null`
- * until a probe settles — through SSR and prerender too, so a gate that waits
- * on it renders its pending notice there.
+ * until a probe's answer is recorded, through SSR and prerender too, so a gate
+ * that waits on it renders its pending notice there.
  *
  * @example
  * ```ts
@@ -129,13 +124,13 @@ export const probe_backend = async (options?: BackendProbeOptions): Promise<Back
  * ```
  */
 export class BackendProbe {
-	/** Whether a probe is in flight. */
+	/** Whether the latest probe is in flight. */
 	probing: boolean = $state.raw(false);
 
-	/** Whether the backend answered the last settled probe — `null` before one settles. */
+	/** Whether the last recorded probe found the backend serving. `null` before one is recorded. */
 	reachable: boolean | null = $state.raw(null);
 
-	/** Why the last settled probe failed — `null` when it succeeded or none has settled. */
+	/** Why the last recorded probe failed. `null` when it succeeded or none is recorded. */
 	error: string | null = $state.raw(null);
 
 	readonly #options: OmitStrict<BackendProbeOptions, 'signal'> | undefined;
@@ -160,7 +155,7 @@ export class BackendProbe {
 	 * Probe the backend and record the answer. A probe started while another
 	 * is in flight supersedes it: only the latest one's answer is recorded.
 	 *
-	 * @returns whether the backend answered this probe
+	 * @returns whether this probe found the backend serving, recorded or not
 	 */
 	async probe(): Promise<boolean> {
 		const id = ++this.#latest;

@@ -1,8 +1,8 @@
 # ui/
 
 Frontend subsystem — Svelte 5 components, reactive state classes, and DOM
-utilities. Cookie-based SPA auth; prerendered static HTML served by Hono
-(no SvelteKit SSR for sessions). State classes hold one or more `AsyncSlot`s
+utilities. Cookie-based SPA auth over prerendered static HTML, which can't
+know the session when it renders. State classes hold one or more `AsyncSlot`s
 via composition (one per distinct async operation — e.g. `list` + `create` +
 `revoke`); per-row write ops use `KeyedAsyncSlot<K, T = void, E = RequestError>`
 so concurrent rows don't abort each other and failures surface per-row via
@@ -82,8 +82,7 @@ pattern rather than reintroducing prop-drilling.
 All four consume `auth_state_context.get()`; all three form-driven ones
 attach a `FormState` for Enter-advance + blur-touched validation. While a
 submit is in flight their fields are `readonly` and the `PendingButton` is
-`aria-disabled` (with `disabled={false}` overriding its disable-while-pending
-default), never `disabled` — disabling the focused element drops focus to
+`aria-disabled`, never `disabled` — disabling the focused element drops focus to
 `<body>`. So the handler guards re-entry itself (`if (auth_state.verifying)
 return;`), since Enter and clicks still reach it. Their text comes from
 `fuz_app_texts_context` (see Texts below), and they word
@@ -374,8 +373,9 @@ destructive actions.
   slot — error must survive past `list.run()` retries). Both failures are
   `RequestError`s with the status and the body's `error` code.
 - `form_state.svelte.ts` — `FormState`. Enter-advance between
-  focusable elements via `keydown`; per-field `touched` set via
-  delegated `focusout`; form-level `attempted` set on submit attempt.
+  `<input>`s via `keydown`, skipping disabled and `type="hidden"` ones and
+  submitting from the last; per-field `touched` set via delegated
+  `focusout`; form-level `attempted`, set by `attempt()`.
   Methods: `form()` (returns a Svelte `Attachment` for the form
   element), `show(field)` (touched OR attempted), `is_touched(field)`,
   `touch(field)` (programmatic), `focus(field)` (queries by `name`),
@@ -408,7 +408,7 @@ requires `account_id` as a `Uuid` (`{}` and a `null` id don't typecheck).
 - `audit_log_state.svelte.ts` — `AuditLogState` +
   `audit_log_rpc_context` + narrow `AuditLogRpc` (`list` +
   `role_grant_history`). Slots: `list`, `role_grant_history`, `gap_fill`
-  (the catch-up fetch each stream open runs; its `error` surfaces a failed
+  (the fetch of the events the stream missed; its `error` surfaces a failed
   fill). Fields: `events`, `role_grant_history_events`, `stream_status`
   (`AuditLogStreamStatus`: `'off' | 'connecting' | 'open' | 'closed'` —
   `'closed'` once `EventSource` stops retrying, e.g. after a revocation's
@@ -416,9 +416,8 @@ requires `account_id` as a `Uuid` (`{}` and a `null` id don't typecheck).
   fill returned a full `AUDIT_LOG_LIST_LIMIT_MAX` page, so events may be
   missing). Internal `#last_seq` anchors the gap fill (`fetch` sets it from
   its result, `0` for an empty first page), and `#fill_since` keeps the start
-  a fill still owes — one a reopen, retry or failure cut short, or an open
-  deferred to a newest-page `fetch` that failed — so the next fill starts
-  there rather than past the live rows that arrived meanwhile. Methods:
+  a fill still owes, so the next fill starts there rather than past the live
+  rows that arrived meanwhile. Methods:
   `fetch(options?)` (RPC; clears `gap_truncated` and a failed `gap_fill`,
   and a newest-page fetch aborts an in-flight fill; mid-stream it keeps
   live events newer than the page that match its filter),
@@ -427,8 +426,8 @@ requires `account_id` as a `Uuid` (`{}` and a `null` id don't typecheck).
   `#stream_url`, default `/api/admin/audit/stream`; keeps live events that
   pass the filter and gap-fills via `since_seq` with the same filter — only
   while `events` was fetched with that filter: an open the list doesn't
-  match, or one during a newest-page `fetch`, defers its fill to the `fetch`
-  with the stream's filter, which fills from its page; a fill merges only
+  match, or one during a newest-page `fetch`, defers its fill to a
+  newest-page `fetch` with the stream's filter; a fill merges only
   while the list keeps its filter; and live events under another filter
   merge only when they match the list's, without advancing the anchor),
   `disconnect()` (also aborts an in-flight gap fill). Live and
@@ -586,8 +585,8 @@ username) is called with a marker in the value's place and split around it.
   `BACKEND_PROBE_ABORTED`; a supplied fetch ignores it.
   `BackendProbe` wraps it for a login gate — `AuthState.check_session` can't
   tell a down backend from a logged-out caller: `probing`, `reachable`
-  (`null` until a probe settles, through SSR and prerender too), `error`, and
-  `probe()`, where a later probe supersedes one in flight.
+  (`null` until a probe's answer is recorded, through SSR and prerender too),
+  `error`, and `probe()`, where a later probe supersedes one in flight.
   `probe_backend` takes `BackendProbeOptions` (`fetch_health?`, `timeout_ms?`,
   `signal?`); `BackendProbe` takes all but `signal`, since a reusable state's
   one signal, once aborted, would fail every later probe.

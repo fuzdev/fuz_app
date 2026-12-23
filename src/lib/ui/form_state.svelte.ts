@@ -1,16 +1,16 @@
 /**
  * Reactive form state for controlling when field errors appear and focusing invalid fields.
  *
- * Tracks per-field `touched` state (set on blur via delegated `focusout`) and form-level
- * `attempted` state (set on submit attempt). Errors show after a field is blurred or
- * after a submit attempt, avoiding premature validation while the user is still typing.
+ * A field's errors show once it is blurred, or once the submit handler calls
+ * `FormState.attempt`, rather than from the first keystroke.
  *
- * The `FormState.form` attachment also handles the Enter key: in an input
- * followed by another input it moves focus to that input (past any button
- * between), and in the last input it submits the form (`requestSubmit`) —
- * so Enter in a login form's password field logs in, even when the form's
- * button is `type="button"`, as `PendingButton` is. Hidden inputs don't count, and an Enter that commits
- * IME composition is left alone.
+ * The `FormState.form` attachment also handles the Enter key: in an `<input>`
+ * followed by another it moves focus to that one, past any `<button>`,
+ * `<select>`, or `<textarea>` between. In the last `<input>` it submits the form
+ * (`requestSubmit`), so Enter in a login form's password field logs in, even when
+ * the form's button is `type="button"`, as `PendingButton` is. Disabled and
+ * `type="hidden"` inputs don't count, and an Enter that commits IME composition is
+ * left alone.
  *
  * While a submit is in flight, make the fields `readonly` rather than `disabled`
  * (and the button `aria-disabled`, guarding the handler against re-entry) —
@@ -20,8 +20,9 @@
  * The type parameter names the form's fields, so `focus`, `show`, `touch`,
  * and `is_touched` reject a misspelled field at compile time.
  *
- * All trackable inputs must have a `name` attribute — an error is thrown in dev
- * if an input without `name` loses focus.
+ * Every input, textarea, and select of the form must have a `name`. In dev the
+ * `focusout` listener throws when one without it loses focus, and in production
+ * that field is never marked touched.
  *
  * @example
  * ```svelte
@@ -46,7 +47,7 @@
  *   {#if form_state.show('username') && username && !username_valid}
  *     <p>error message</p>
  *   {/if}
- *   <PendingButton onclick={handle_submit}>submit</PendingButton>
+ *   <button type="button" onclick={handle_submit}>submit</button>
  * </form>
  * ```
  *
@@ -58,7 +59,7 @@ import { DEV } from 'esm-env';
 import { on } from 'svelte/events';
 import { SvelteSet } from 'svelte/reactivity';
 
-/** Inputs Enter moves between — disabled and hidden ones are skipped. */
+/** Inputs Enter moves between. Disabled and `type="hidden"` ones are skipped. */
 const ENTER_INPUT_SELECTOR = 'input:not(:disabled):not([type=hidden])';
 
 const FORM_INPUT_SELECTOR = 'input, textarea, select';
@@ -68,22 +69,16 @@ export class FormState<TField extends string = string> {
 	#form: HTMLFormElement | null = null;
 	#attempted = $state.raw(false);
 
-	/**
-	 * Whether a submit attempt has been made.
-	 */
+	/** Whether `attempt` was called since the last `reset`. */
 	get attempted(): boolean {
 		return this.#attempted;
 	}
 
 	/**
-	 * Creates a form attachment that handles the Enter key (advance focus to
-	 * the next input, or submit from the last one) and tracks field touched
-	 * state via delegated `focusout`.
+	 * Creates the form's attachment, which handles the Enter key and marks a field
+	 * touched, by its `name`, when it loses focus. One `FormState` serves one form.
 	 *
-	 * Fields are identified by their `name` attribute.
-	 *
-	 * @throws Error in DEV when called while already attached, or when an
-	 *   input loses focus without a `name` attribute
+	 * @throws Error in DEV when called while already attached
 	 */
 	form(): Attachment<HTMLFormElement> {
 		if (DEV && this.#form) {
@@ -105,8 +100,6 @@ export class FormState<TField extends string = string> {
 				if (index < 0) return;
 
 				e.preventDefault();
-				// advance to the next input, past any button between (a show-password
-				// toggle, say); the last input submits instead
 				const next_input = inputs[index + 1];
 				if (next_input) {
 					next_input.focus();
@@ -136,32 +129,27 @@ export class FormState<TField extends string = string> {
 		};
 	}
 
-	/**
-	 * Whether a field has been blurred at least once.
-	 */
+	/** Whether a field was blurred, or marked by `touch`, since the last `reset`. */
 	is_touched(field: TField): boolean {
 		return this.#touched.has(field);
 	}
 
 	/**
-	 * Whether to show validation errors for a field.
-	 * Returns `true` if the field has been blurred or a submit attempt was made.
+	 * Whether to show a field's validation errors: it `is_touched`, or the form was
+	 * `attempted`.
 	 */
 	show(field: TField): boolean {
 		return this.#touched.has(field) || this.#attempted;
 	}
 
-	/**
-	 * Programmatically marks a field as touched without requiring a blur event.
-	 *
-	 * @mutates `this`
-	 */
+	/** Marks a field as touched without a blur. */
 	touch(field: TField): void {
 		this.#touched.add(field);
 	}
 
 	/**
-	 * Focuses the named input within the form.
+	 * Focuses the form's first element with this `name`. Without one, or before the form is
+	 * attached, it does nothing, with a warning in DEV.
 	 */
 	focus(field: TField): void {
 		if (DEV && !this.#form) {
@@ -180,20 +168,12 @@ export class FormState<TField extends string = string> {
 		el?.focus({ focusVisible: true });
 	}
 
-	/**
-	 * Marks the form as having been submitted, causing all field errors to show.
-	 *
-	 * @mutates `this`
-	 */
+	/** Records a submit attempt, so `show` is true for every field until `reset`. */
 	attempt(): void {
 		this.#attempted = true;
 	}
 
-	/**
-	 * Resets all touched and attempted state.
-	 *
-	 * @mutates `this`
-	 */
+	/** Clears the touched fields and the attempt. */
 	reset(): void {
 		this.#touched.clear();
 		this.#attempted = false;
