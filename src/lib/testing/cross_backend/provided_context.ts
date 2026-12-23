@@ -13,10 +13,6 @@ import '../assert_dev_env.ts';
  * spawn under its own `provide_keys`, a probe result — augments
  * `ProvidedContext` for those in its own module, beside this one.
  *
- * vitest refuses a value that isn't serializable, so the handles cross as
- * `SerializableBootstrappedBackendHandle`; the helpers rebuild a usable handle
- * with `reconstruct_bootstrapped_handle`.
- *
  * @module
  */
 
@@ -42,6 +38,9 @@ declare module 'vitest' {
 /**
  * The backend the project's `globalSetup` spawned, rebuilt from the provided
  * `backend_handle`. Call at a test file's top level.
+ *
+ * @throws TypeError when the project's `globalSetup` provided no `backend_handle`,
+ *   without naming the key
  */
 export const inject_backend_handle = (): ReconstructedBootstrappedBackendHandle =>
 	reconstruct_bootstrapped_handle(inject('backend_handle'));
@@ -55,6 +54,9 @@ export interface InjectedParityHandles {
 /**
  * The two backends a dual-spawn project provides as `parity_handle_a` /
  * `parity_handle_b`, rebuilt. Call at a test file's top level.
+ *
+ * @throws TypeError when either key is missing, such as under a setup's own
+ *   `provide_keys`
  */
 export const inject_parity_handles = (): InjectedParityHandles => ({
 	a: reconstruct_bootstrapped_handle(inject('parity_handle_a')),

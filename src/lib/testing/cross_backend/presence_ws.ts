@@ -1,79 +1,26 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-process **presence** suite — the WebSocket-only presence verbs
- * (`create_presence_actions`) and the notifications their registry fans out,
- * held to one wire on both spines.
+ * Cross-process suite for presence: the WebSocket-only presence verbs
+ * (`create_presence_actions`), the notifications their registry fans out, and
+ * `PresenceClient` over a real socket, held to one wire on both spines.
  *
- * Runs against a backend mounting the presence verbs on `ws_path` over a
- * registry at the default bounds, watch and hold taking a session only, with
- * the test presence authorizer (`create_test_presence_authorize`, the twin of
- * the Rust stub's `TestPresenceAuthorize`: the set id's prefix picks the rule,
- * and a batch naming a `gate:<name>:<rest>` set parks until
- * `_testing_gate` releases it) — what `capabilities.presence`
- * declares. Each case names fresh sets, so no case
- * reads another's; the per-test `_testing_reset` drops every set besides.
+ * Every case is gated on `capabilities.ws` and `capabilities.presence`. A
+ * backend declaring `presence` has:
  *
- * Pinned: a watch's snapshot; an actor's first hold telling the watchers
- * `presence_joined`, a holder's own watch hearing it ahead of the hold's
- * answer, a later hold (another tab, or the same tab again, answered held)
- * silent, and its last hold's end `presence_left`, each with its set's `seq`,
- * which only those two move; an emptied set deleted, its `seq` starting again
- * at zero, a watched one kept; a batch answering the allowed sets in order,
- * each once, a denied one absent; the cap counting actors, not holds, a
- * verdict's cap of 0 holding no one new; the refusals' codes and reasons
- * (`presence_watch_limit`, `presence_hold_limit`, a batch past
- * `PRESENCE_SET_IDS_MAX` and an invalid set id as the input schema's
- * reasonless refusal, and `method_not_found` over HTTP); a batch past a bound refused
- * whole and a repeat at the bound admitted; a connection acting as two actors
- * holding once per actor, each hold counted, its watch the last actor's, and
- * its close telling the set each actor left in the order they joined;
- * eviction through
- * `_testing_presence_evict` and withdrawal through
- * `_testing_presence_withdraw`, `presence_hold_lost` naming the actor told to
- * each connection whose hold the server ended and no other, its person still
- * present or not,
- * `presence_watch_ended` to each watch an eviction ended, the set hearing one
- * `presence_left` per actor no longer present and never why; a closed socket's
- * holds released; a server publish through `_testing_presence_publish`
- * reaching each watch once, or the named actors' alone, never a hold alone,
- * and no one evicted before it; an API token socket refused a watch and a
- * hold (`credential_type_required`) while an unwatch and a release still
- * answer. In flight, through the gate: an eviction landing while a hold is
- * parked counted `pending`, its set absent from the answer and no one hearing
- * a join; a set held before the batch and lost while it is parked left out of
- * its answer; a socket closing while its hold is parked holding nothing; a
- * publish waiting out a removal that holds the set's publish fence (a fenced
- * `_testing_presence_evict` parked on the gate), landing after the eviction
- * and never reaching the removed, while another set's publish goes at once. Each
- * socket's events in a set are checked as
- * an exact list, and an absence only after a round trip on that socket, since
- * a connection's frames arrive in order; a closed socket's release is awaited
- * through an event it sends.
+ * - the presence verbs on `ws_path`, over a registry at its default bounds, with
+ *   watch and hold taking a session only
+ * - the test authorizer `create_test_presence_authorize` (the Rust stub's
+ *   `TestPresenceAuthorize`), where a set id's prefix picks its rule and a
+ *   `gate:<name>:<rest>` set parks its batch until `_testing_gate` releases it
+ * - the backdoors `_testing_presence_evict`, `_testing_presence_withdraw`,
+ *   `_testing_presence_publish` and `_testing_gate`, which the cases drive
  *
- * `PresenceClient` over a real socket (`create_presence_rpc` over a
- * `SocketTab`, `socket_tab.ts`: notifications delivered through `receive` in
- * arrival order, ahead of the answer that follows them, and
- * `sync_connection` called by hand): a watch's snapshot, then who joins and
- * leaves past its `seq`; an actor's two tabs present once, until the last
- * releases; a withdrawn hold heard as `hold_lost`, not held again on its
- * connection, and held again on the next, where the server decides; a
- * reconnect watching and holding again, under a new `watching_since`; more
- * sets wanted than the connection's bounds watched and held up to the room
- * left, the earliest made first, the rest denied with the limit's reason and
- * no batch refused, so the client's default bounds are the server's. Error
- * messages are not compared — codes and `data.reason` are the contract. The
- * presence verbs' action-manifest entries (`transport: 'ws'`) are the
- * manifest parity gate's.
+ * The cases keep two rules. Each names fresh sets, so none reads another's. An
+ * exact list of a socket's events, or the absence of one, is checked only after a
+ * round trip on that socket (usually `flush`), since its frames arrive in order.
  *
- * Gated on `capabilities.ws` and `capabilities.presence`. A backend declaring
- * `presence` declares `_testing_presence_evict`, `_testing_presence_withdraw`,
- * `_testing_presence_publish`, and `_testing_gate` too, which the
- * eviction, withdrawal, publish, and in-flight cases drive and
- * `describe_spine_cross_suites` requires. The case
- * of a connection acting as two actors also needs `setup_test_multi_actor`,
- * a keeper seeded with a second actor, and is skipped without it.
- * Cross-process only.
+ * Error codes and `data.reason` are the contract; messages aren't compared.
  *
  * @module
  */
@@ -112,13 +59,16 @@ import { SPINE_RPC_PATH, TESTING_PRESENCE_PUBLISHED_METHOD } from './spine_surfa
 import { SocketTab } from './socket_tab.ts';
 import { open_session_ws, type WsEndpointTarget, type WsSessionAccount } from './ws_endpoint.ts';
 
-/** Configuration for `describe_presence_ws_cross_tests`. */
 export interface PresenceWsCrossTestOptions extends WsEndpointTarget {
 	/** Per-test fixture producer (`default_cross_process_setup(handle)`). */
 	readonly setup_test: SetupTest;
 	/** Backend capability flags; every case gates on `ws` and `presence`. */
 	readonly capabilities: BackendCapabilities;
-	/** JSON-RPC endpoint path. Default `SPINE_RPC_PATH`. */
+	/**
+	 * The JSON-RPC endpoint path.
+	 *
+	 * @default SPINE_RPC_PATH
+	 */
 	readonly rpc_path?: string;
 	/**
 	 * A fixture producer whose keeper holds a second actor (`extra_actors`),
@@ -155,11 +105,6 @@ const watch_ended_event = (set_id: string, reason: string): PresenceEvent => [
 	{ set_id, reason }
 ];
 
-/**
- * Register the presence suite (module doc).
- *
- * @param options - the backend, its capabilities, and the fixture producer
- */
 export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOptions): void => {
 	const { setup_test, setup_test_multi_actor, capabilities, rpc_path = SPINE_RPC_PATH } = options;
 	const enabled = requires(capabilities, ['ws', 'presence']);
@@ -290,9 +235,8 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 	/**
 	 * A round trip on each client: a server-side call queued its frames before
 	 * it answered, and a connection's frames go out in order, so once this
-	 * answers, every frame the call sent a client has arrived. Every absence
-	 * check, and every exact list, runs after one; `acting` names the actor for
-	 * clients whose account holds several.
+	 * answers, every frame the call sent a client has arrived. `acting` names the
+	 * actor for clients whose account holds several.
 	 */
 	const flush = async (clients: ReadonlyArray<WsClient>, acting?: string): Promise<void> => {
 		for (const ws of clients) await release(ws, [set('open:')], acting);
@@ -1346,8 +1290,8 @@ export const describe_presence_ws_cross_tests = (options: PresenceWsCrossTestOpt
 				assert.deepStrictEqual(await gate_wait(fixture, gate), { parked: 1 });
 				await holder.close();
 				// a Rust batch is dropped with its socket and stops counting as parked,
-				// where a TS one stays parked until released and its admit then
-				// refuses: the count isn't read
+				// where a TS one stays parked until released and then admits nothing:
+				// the count isn't read
 				await gate_release(fixture, gate);
 				await flush([watcher]);
 				assert.deepStrictEqual(events(watcher, set_id), []);

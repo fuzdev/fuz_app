@@ -2,14 +2,11 @@ import '../assert_dev_env.ts';
 
 /**
  * Mint a narrowed (method-scoped) api token through the production
- * `account_token_create` path, for suites that probe what a narrowed token is
+ * `account_token_create` action, for suites that probe what a narrowed token is
  * refused.
  *
- * Minted rather than seeded: the token comes out of the same handler a real
- * minter uses, on whichever account owns the session the caller passes — so a
- * suite can put a narrowed token on an account that lacks a gating role, and
- * the mint itself asserts that a narrowed scope is accepted at the mint
- * boundary, not merely stored.
+ * Minted rather than seeded, so a suite using it also shows that the mint
+ * accepts a narrowed scope.
  *
  * @module
  */
@@ -17,22 +14,28 @@ import '../assert_dev_env.ts';
 import { account_token_create_action_spec } from '../../auth/account_action_specs.ts';
 import { rpc_call_for_spec, type RpcCallApp } from '../rpc_helpers.ts';
 
-/** Options for `mint_narrowed_api_token`. */
 export interface MintNarrowedApiTokenOptions {
-	/** Transport the mint goes over — it must carry an allowed `Origin` (the default `rpc_call` one does). */
+	/** The transport the mint goes over. The call sends `TEST_ORIGIN`, which the backend must allow. */
 	readonly app: RpcCallApp;
-	/** RPC endpoint path `account_token_create` is mounted on. */
+	/** The RPC endpoint path `account_token_create` is mounted on. */
 	readonly rpc_path: string;
-	/** Session credential headers of the account that owns the token — the mint is session-only. */
+	/** Headers carrying a session of the account that will own the token; the mint takes no other credential. */
 	readonly session_headers: Record<string, string>;
-	/** The RPC methods the token admits; every other method and every non-RPC surface refuses it. */
+	/**
+	 * The RPC methods the token admits. Any other RPC method refuses it, a public
+	 * one included. What it reaches outside RPC is `auth/token_scope.ts`'s rule.
+	 */
 	readonly methods: ReadonlyArray<string>;
-	/** Token label. Default `'narrowed test token'`. */
+	/**
+	 * The token's label.
+	 *
+	 * @default 'narrowed test token'
+	 */
 	readonly name?: string;
 }
 
 /**
- * Mint a narrowed api token and return its raw bearer value.
+ * Mint a narrowed api token that never expires.
  *
  * @returns the raw token, for an `Authorization: Bearer` header
  * @throws Error when the mint is refused, naming the status and error

@@ -1,37 +1,20 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-process **server-initiated `peer/ping`** suite — the machinery
- * proof for ActionPeer (a backend initiating a JSON-RPC request to a
- * connected client and awaiting its typed reply). The sibling of the
- * one-way notification suite (`role_grant_offer_notification_ws.ts`),
- * extended from server→client *notifications* to server→client
- * *request/response*.
+ * Cross-process suite for a server-initiated request: a backend sends
+ * `peer/ping` to a connected client and awaits its reply.
  *
- * `peer/ping` is `initiator: both`: the client→server direction already
- * exists as `heartbeat`; the new server→client direction is what this
- * exercises. The observable trigger is the client invoking the `peer/ping`
- * **action** over its own socket — the handler turns around and *initiates*
- * a `peer/ping` request back to that socket, awaits the client's echo,
- * validates it against `PingResponse`, and returns the validated shape. So
- * one client RPC drives the whole round-trip, and every outcome
- * (success / `Timeout` / wrong-shape / client-error) surfaces as that RPC's
- * wire response — directly assertable.
+ * The client triggers it by calling the `peer/ping` action over its own socket.
+ * The handler requests `peer/ping` back on that socket, checks the reply against
+ * `PingResponse`, and returns it. So every outcome (the echo, a timeout, a
+ * malformed or mismatched reply, a client's error) is the answer to that one
+ * call.
  *
- * The client side attaches an `on_request` responder **at construction**
- * (via `create_ws_transport`'s seam) so the server-initiated request is
- * answered as soon as it arrives. Security negatives use the raw
- * `WsClient.send` to inject unsolicited / cross-connection frames.
+ * `peer/ping` itself is public, but the WebSocket upgrade authenticates, so the
+ * sockets open on the keeper's session.
  *
- * **Per-spec auth.** `peer/ping` is `auth: public` (a liveness echo is
- * non-sensitive); the WS upgrade itself still
- * authenticates, so the suite drives it over the keeper's session.
- *
- * Gated on `capabilities.peer_request`, which a backend declares once it
- * mounts `peer/ping` on a WS endpoint and the HTTP RPC endpoint — the TS
- * spine binaries (`ConnectionRegistry.request_connection`) and the
- * Rust spine both do. Cross-process only: `create_ws_transport` needs a real bound
- * socket, so wire it from a `*.cross.test.ts`.
+ * Every case is gated on `capabilities.peer_request`. Cross-process only: the
+ * client needs a real bound socket.
  *
  * @module
  */
@@ -54,14 +37,13 @@ import { open_session_ws, type WsEndpointTarget } from './ws_endpoint.ts';
 // The wire literals below are deliberate independent copies of the
 // producers' constants (`actions/peer_ping.ts` on TS, `REASON_PEER_*` /
 // `PEER_PING_METHOD` on Rust) — parity by test, not codegen. The harness
-// asserts the bytes on the wire, so importing the producer would make a
-// renamed-value regression invisible on both sides at once. Names track the
-// producers'.
+// asserts the bytes on the wire: with the producer imported, a value renamed on
+// TS would still pass the TS spine's run. Names track the producers'.
 
-/** Wire method (both directions). Mirrors the Rust `PEER_PING_METHOD`. */
+/** The wire method, in both directions. */
 const PEER_PING_METHOD = 'peer/ping';
 
-/** Stable `data.reason` discriminators — the cross-impl wire contract. */
+// `data.reason` discriminators
 const REASON_PEER_TIMEOUT = 'peer_timeout';
 const REASON_PEER_PING_INVALID_REPLY = 'peer_ping_invalid_reply';
 const REASON_PEER_PING_NONCE_MISMATCH = 'peer_ping_nonce_mismatch';
@@ -72,10 +54,9 @@ const REASON_PEER_PING_NONCE_MISMATCH = 'peer_ping_nonce_mismatch';
  */
 const ISOLATION_DEADLINE_MS = 5000;
 
-/** A reply payload that satisfies the Rust `PingResponse` shape. */
+/** A reply payload that satisfies the producers' `PingResponse`. */
 const valid_reply = (nonce: number) => ({ nonce, protocol_version: 1 });
 
-/** Configuration for `describe_peer_ping_ws_tests`. */
 export interface PeerPingWsTestOptions extends WsEndpointTarget {
 	/** Per-test fixture producer (`default_cross_process_setup(handle, ...)`). */
 	readonly setup_test: SetupTest;
@@ -83,15 +64,6 @@ export interface PeerPingWsTestOptions extends WsEndpointTarget {
 	readonly capabilities: BackendCapabilities;
 }
 
-/**
- * Register the server-initiated `peer/ping` suite — a positive round-trip
- * plus the security negatives
- * (unsolicited-response rejection, per-connection id isolation, never-reply
- * `Timeout`, wrong-shape reply rejection, a reply echoing another nonce
- * refused as a mismatch, plus client-error forwarding and the
- * reading of a malformed client error).
- * Gated on `capabilities.peer_request`.
- */
 export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): void => {
 	const { setup_test, capabilities } = options;
 
@@ -114,8 +86,8 @@ export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): voi
 	/**
 	 * Invoke `peer/ping` over the socket and return the **raw** response
 	 * frame (success or error) so the negatives can assert on
-	 * `error.data.reason`. The client wait is generous (longer than any
-	 * server-side `timeout_ms`) so the server's own outcome is what we read.
+	 * `error.data.reason`. The client waits longer than every `timeout_ms` these
+	 * cases pass, so what it reads is the server's own outcome.
 	 */
 	const ping_raw = (
 		ws: WsClient,

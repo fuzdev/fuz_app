@@ -1,39 +1,29 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend query-string shape parity suite.
+ * Cross-backend query-string parity suite: duplicated keys, unknown keys, and
+ * where a query refusal falls in the phase order.
  *
- * The TS pipeline reads queries through `to_query_record` (`http/request_target.ts`),
- * which builds what Hono's `c.req.query()` does — a duplicated
- * key resolves to its **first** occurrence — and only routes that declare a
- * strict `object` query schema 400 unknown keys, in the pipeline's
- * params → query → 401 → authz → 403 phase order. A derived-serde axum
- * extractor diverges on every axis (a plain-text pre-handler "duplicate
- * field" 400 observable anonymously, silently ignored unknown keys, query
- * rejection ahead of the 401), so each spine surface that reads a query is
- * pinned here on both backends:
+ * On both spines a duplicated key reads as its **first** occurrence. Only a route
+ * with a strict query schema refuses an unknown key, and it does so ahead of its
+ * 401. A derived-serde axum extractor breaks both rules: it refuses a duplicated
+ * key, and by default ignores an unknown one on a strict route too. Either would
+ * tell an anonymous caller the backends apart. Three surfaces are pinned:
  *
- * - **`GET /api/account/status`** — NO query schema: a duplicated `acting`
- *   reads first-wins (the persona resolves), a malformed `acting` answers
- *   account-only (never a default-actor resolve), unknown keys are ignored,
- *   and an anonymous caller with junk query hears 401, never a query 400.
- * - **the JSON-RPC GET endpoint** — `method` / `id` / `params` read
- *   first-wins; a duplicated `method` must dispatch the first one on every
- *   backend (a last-wins reader dispatches a different method per backend on
- *   the same request). Every response the GET handler writes — a dispatched
- *   answer and its own query refusal alike — is `Cache-Control: no-store`.
- *   A no-arg call is any empty `params`: absent, `{}`, or a `GET`'s `null`
- *   (`rpc_adversarial` pins that a POST envelope refuses `null`), for a void
- *   input and an all-optional object alike.
- * - **`GET /api/facts/:hash`** (gated on `capabilities.fact_serving_admin_hash`) —
- *   strict query schema: unknown keys and a malformed `acting` are 400
- *   `invalid_query_params` even for an anonymous caller (query precedes the
- *   401 guard), while a duplicated `acting` takes the first occurrence.
+ * - **`GET /api/account/status`** (gated on `capabilities.account_status`) has no
+ *   query schema. A malformed `acting` answers account-only, never the default
+ *   actor. An anonymous caller hears 401 whatever the query's keys.
+ * - **the JSON-RPC `GET` endpoint** reads `method`, `id` and `params` by the
+ *   first-wins rule. A call with no arguments may leave `params` out or send `{}`,
+ *   for a void input and an all-optional object alike. A `GET` may also send
+ *   `null`, which a `POST` envelope refuses
+ *   (`testing/cross_backend/rpc_adversarial.ts`). What its handler answers, a
+ *   refusal of the query included, is `Cache-Control: no-store`.
+ * - **`GET /api/facts/:hash`** (gated on
+ *   `capabilities.fact_serving_admin_hash`) has a strict query schema. An unknown key or a
+ *   malformed `acting` is 400 `invalid_query_params`, for an anonymous caller too.
  *
- * The per-surface in-process TS pins live beside each module's own tests
- * (`account_status.test.ts`, `action_rpc.test.ts`,
- * `serve_fact_route.db.test.ts`); this suite is the cross-impl gate, so it is
- * cross-process only — like `login_security.ts` and `testing_backdoor.ts`.
+ * Cross-process only.
  *
  * @module
  */
@@ -48,18 +38,12 @@ import { requires, test_if } from './capabilities.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
 import { SPINE_ACCOUNT_STATUS_PATH, SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
-/**
- * Options for the query-shape parity suite. The standard capability-gating
- * RPC-dispatched cross-suite shape (`setup_test` / `capabilities` /
- * `rpc_path`); aliases the shared `RpcPathCapabilityGatedCrossSuiteOptions`
- * rather than minting a duplicate.
- */
 export type QueryShapeCrossTestOptions = RpcPathCapabilityGatedCrossSuiteOptions;
 
 /**
- * The `Cache-Control` every RPC `GET` response carries — the value of
- * `actions/action_rpc.ts`'s `RPC_GET_CACHE_CONTROL` and the Rust spine's,
- * spelled out so this suite imports no server module.
+ * The `Cache-Control` of what the RPC `GET` handler answers, on both spines.
+ * Spelled out rather than imported from `actions/action_rpc.ts`, so a change to
+ * `RPC_GET_CACHE_CONTROL` fails here.
  */
 const RPC_GET_CACHE_CONTROL_EXPECTED = 'no-store';
 
@@ -78,8 +62,7 @@ export const describe_query_shape_cross_tests = (options: QueryShapeCrossTestOpt
 				const fixture = await setup_test();
 				// First occurrence is the keeper's real actor; the second is a
 				// mismatching-but-well-formed uuid. First-wins resolves the real
-				// persona; last-wins would fall through to `actor: null`, and a
-				// derived-serde extractor would 400 before the handler ran.
+				// persona; last-wins would fall through to `actor: null`.
 				const nil = '00000000-0000-0000-0000-000000000000';
 				const res = await fixture.transport(
 					`${SPINE_ACCOUNT_STATUS_PATH}?acting=${fixture.actor.id}&acting=${nil}`,
@@ -126,9 +109,6 @@ export const describe_query_shape_cross_tests = (options: QueryShapeCrossTestOpt
 			async () => {
 				const fixture = await setup_test();
 				const anon = fixture.fresh_transport();
-				// The status route has no query schema — an anonymous prober with a
-				// junk query must hear the same 401 as a clean one (a pre-handler
-				// query reject here is a backend fingerprint).
 				const dup = await anon(`${SPINE_ACCOUNT_STATUS_PATH}?acting=a&acting=b`, { method: 'GET' });
 				assert.strictEqual(dup.status, 401);
 				const unknown = await anon(`${SPINE_ACCOUNT_STATUS_PATH}?foo=1&bar=2`, { method: 'GET' });
@@ -243,8 +223,7 @@ export const describe_query_shape_cross_tests = (options: QueryShapeCrossTestOpt
 				const fixture = await setup_test();
 				// First occurrence is the keeper's real actor; the second is
 				// garbage. First-wins passes the query phase and reaches the
-				// handler's masked 404 (the hash references nothing) — a
-				// derived-serde extractor would 400 the duplication instead.
+				// handler's masked 404 (the hash references nothing).
 				const dup = await fixture.transport(
 					`/api/facts/${MISSING_HASH}?acting=${fixture.actor.id}&acting=not-a-uuid`,
 					{ method: 'GET', headers: fixture.create_session_headers() }

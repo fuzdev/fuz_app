@@ -4,27 +4,16 @@ import '../assert_dev_env.ts';
  * The origin allowlist conformance table, and the cross-backend suite that
  * runs it against each backend over the wire.
  *
- * `origin_conformance.json` (beside this module) is the one statement of the
- * allowlist grammar and matcher, and of the host gate's check over them, both
- * spines implement. It holds three tables:
+ * `origin_conformance.json` (beside this module) states, for both spines, the
+ * allowlist grammar, its matcher and the host gate's check, in three tables:
+ * `parse`, `match` and `host`. A row may carry a `note` for the reader.
  *
- * - **parse** rows — `{raw, ok: true}` or `{raw, errors: [{index?, kind}]}`:
- *   an allowlist value (as `FUZ_ALLOWED_ORIGINS` would carry it) and whether
- *   it parses, or every refusal with its 1-based entry position (absent for a
- *   list-level refusal) and its `AllowedOriginsErrorKind`.
- * - **match** rows — `{patterns, origin, allowed}`: a valid allowlist, one
- *   `Origin` value (`null` for none), and the request-level answer.
- * - **host** rows — `{patterns, hosts, allowed}`: a valid allowlist, the
- *   request's `Host` values (`[]` for none), and the host gate's answer.
- *
- * A row may carry a `note` for the reader. The TS unit test reads the table
- * directly; `describe_origin_conformance_cross_tests` sends every row to a
- * backend's `_testing_origin_check` action and compares the answer, so the
- * Rust spine is held to the same rows without reading this file. A row whose
- * input holds U+0000 can't reach the action: the dispatcher refuses NUL in
- * params (`params_nul`) before any handler, and that refusal is what the
- * suite asserts for it. Its verdict is pinned by the TS unit test and by
- * `fuz_http`'s own host and origin tests.
+ * `describe_origin_conformance_cross_tests` sends every row to a backend's
+ * `_testing_origin_check` action and compares the answer, so the Rust spine is
+ * held to the same rows without reading this file. A row whose input holds
+ * U+0000 can't reach the action: the dispatcher refuses NUL in params
+ * (`params_nul`) before any handler. The suite asserts that refusal, so it
+ * doesn't check such a row's own answer.
  *
  * @module
  */
@@ -62,14 +51,20 @@ import {
 	type TestingOriginCheckInput
 } from './testing_origin_check.ts';
 
-/** One expected refusal of a parse row. */
+/**
+ * One expected refusal of a parse row: its 1-based entry position, absent for a
+ * list-level refusal, and its kind.
+ */
 export const OriginConformanceError = object({
 	index: optional(pipe(number, safe_integer, min_value(1))),
 	kind: AllowedOriginsErrorKind
 });
 export type OriginConformanceError = Infer<typeof OriginConformanceError>;
 
-/** A parse row: the value parses (`ok: true`), or is refused with `errors`. */
+/**
+ * An allowlist value, as `FUZ_ALLOWED_ORIGINS` would carry it, and whether it
+ * parses (`ok: true`) or every refusal it gets (`errors`).
+ */
 export const OriginConformanceParseRow = union([
 	object({ raw: string, ok: literal(true), note: optional(string) }),
 	object({
@@ -80,7 +75,7 @@ export const OriginConformanceParseRow = union([
 ]);
 export type OriginConformanceParseRow = Infer<typeof OriginConformanceParseRow>;
 
-/** A match row: a valid allowlist, one `Origin` value or `null`, and the answer. */
+/** A valid allowlist, one `Origin` value (`null` for none), and the request-level answer. */
 export const OriginConformanceMatchRow = object({
 	patterns: string,
 	origin: nullable(string),
@@ -89,7 +84,7 @@ export const OriginConformanceMatchRow = object({
 });
 export type OriginConformanceMatchRow = Infer<typeof OriginConformanceMatchRow>;
 
-/** A host row: a valid allowlist, the request's `Host` values, and the host gate's answer. */
+/** A valid allowlist, the request's `Host` values (`[]` for none), and the host gate's answer. */
 export const OriginConformanceHostRow = object({
 	patterns: string,
 	hosts: array(string),
@@ -98,7 +93,7 @@ export const OriginConformanceHostRow = object({
 });
 export type OriginConformanceHostRow = Infer<typeof OriginConformanceHostRow>;
 
-/** The conformance table, a `@fuzdev/fuz_schema` `object`. */
+/** The conformance table. */
 export const OriginConformance = object({
 	parse: pipe(array(OriginConformanceParseRow), min_length(1)),
 	match: pipe(array(OriginConformanceMatchRow), min_length(1)),
@@ -112,7 +107,6 @@ export const ORIGIN_CONFORMANCE_URL: URL = new URL('./origin_conformance.json', 
 /**
  * Read and validate the committed conformance table.
  *
- * @returns the parsed table
  * @throws Error when the file doesn't match `OriginConformance`
  */
 export const load_origin_conformance = (): OriginConformance =>
@@ -131,7 +125,6 @@ export interface OriginConformanceCheck {
  * row sends a `null` origin, so a value that parses answers
  * `{ok: true, allowed: true}`.
  *
- * @param table - the conformance table
  * @returns one check per row: parse rows, then match rows, then host rows
  */
 export const to_origin_conformance_checks = (
@@ -161,8 +154,7 @@ export const to_origin_conformance_checks = (
  * Compare each check's answer with its expectation and fail once, listing
  * every row that disagrees.
  *
- * @param checks - the table's checks
- * @param answer - the answer each check got, in order
+ * @param answer - the answer each check got, in the order of `checks`
  * @param backend - the name the failure message gives the answerer
  */
 export const assert_origin_conformance = (
@@ -188,14 +180,13 @@ export const assert_origin_conformance = (
 	);
 };
 
-/** Options for `describe_origin_conformance_cross_tests`. */
 export type OriginConformanceCrossTestOptions = RpcPathCrossSuiteOptions;
 
 /**
- * Register the origin conformance suite: every row of the committed table,
- * sent to the backend's `_testing_origin_check` action over the keeper's
- * daemon-token channel, must get the answer the table names. The action is on
- * every spine test binary, so the suite is ungated.
+ * One test over every row of the committed table. A backend that doesn't mount
+ * `_testing_origin_check` fails it, so skip it for one whose
+ * `capabilities.testing_backdoors` doesn't declare the action, as
+ * `describe_spine_cross_suites` does.
  */
 export const describe_origin_conformance_cross_tests = (
 	options: OriginConformanceCrossTestOptions

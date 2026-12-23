@@ -2,29 +2,17 @@ import '../assert_dev_env.ts';
 
 /**
  * Reconcile a backend's **live-mounted** RPC method set against a tagged
- * coverage manifest, so the off-declared-surface methods stay as drift-proof
- * as the declared ones.
+ * coverage manifest, so a method can't reach the live mount without a row
+ * saying how it is covered.
  *
  * The spec-derived suites (`describe_rpc_round_trip_tests` /
- * `describe_rpc_attack_surface_tests`) auto-enumerate the **declared**
- * surface — add a method to a registry in `create_spine_surface_spec` and it
- * is tested automatically. But a backend's live RPC endpoint also mounts
- * methods kept *off* that surface (stateful cell verbs, opt-in resolvers,
- * `_testing_*` backdoors); those rely on hand-wired imperative suites and get
- * no auto-enumeration. Nothing structurally guaranteed every live method was
- * actually claimed by a suite — so a newly mounted-but-untested method could
- * ship silently.
+ * `describe_rpc_attack_surface_tests`) enumerate the **declared** surface, so a
+ * method added there is tested without naming it. A live endpoint also mounts
+ * methods kept off that surface (stateful cell verbs, opt-in resolvers,
+ * `_testing_*` backdoors), which those suites don't reach.
  *
- * `assert_rpc_method_coverage` closes that gap: it diffs the live method
- * set against a `MethodCoverageEntry` manifest (both directions — a
- * mounted-but-unclaimed method *and* a stale manifest row both fail loud) and
- * checks each entry's tier is consistent with the declared surface + the
- * backdoor prefix. The manifest becomes the forcing function — a new method
- * can't reach the live mount without a manifest row naming the suite that
- * covers it.
- *
- * Pairs with `surface_invariants.ts` `assert_no_testing_methods` (which guards
- * the *reverse* — a backdoor must never leak *onto* the declared surface).
+ * `assert_no_testing_methods` (`testing/surface_invariants.ts`) guards the
+ * reverse: a backdoor on the declared surface.
  *
  * @module
  */
@@ -36,19 +24,16 @@ import type { BackendCapabilities } from './capabilities.ts';
 /** How a live-mounted RPC method earns its cross-backend coverage. */
 export type MethodCoverageTier =
 	/**
-	 * On the declared surface (`create_spine_surface_spec`). Auto-enumerated by
-	 * the spec-derived round-trip + attack-surface suites — no bespoke suite
-	 * needed.
+	 * On the declared surface, so the spec-derived round-trip and attack-surface
+	 * suites enumerate it.
 	 */
 	| 'declared' /**
 	 * Live-mounted but deliberately off the declared surface (stateful or
-	 * opt-in). Covered only by a dedicated imperative `describe_*_cross_tests`
-	 * suite, so the entry must name it.
+	 * opt-in), where the spec-derived suites don't reach it.
 	 */
 	| 'off_surface' /**
 	 * A `_testing_*` daemon-token backdoor — live-mounted on the test binary,
-	 * never on the declared surface. Coverage is the credential-gate suite plus
-	 * the in-process spec-level gate test.
+	 * never on the declared surface.
 	 */
 	| 'backdoor';
 
@@ -56,52 +41,54 @@ export type MethodCoverageTier =
 export interface MethodCoverageEntry {
 	/** The RPC method name (`action.spec.method`). */
 	readonly method: string;
-	/** How this method is covered. */
 	readonly tier: MethodCoverageTier;
 	/**
-	 * The `BackendCapabilities` flag gating this method's cross suite, when it
-	 * is capability-gated. Typed against the real interface so a stale flag is a
-	 * compile error. Omit for ungated off-surface families (always-mounted, the
-	 * suite runs unconditionally) and for declared / backdoor tiers.
+	 * The `BackendCapabilities` flag gating this method's cross suite; omitted
+	 * when none does. For the reader: `assert_rpc_method_coverage` doesn't check
+	 * it.
 	 */
 	readonly capability?: keyof BackendCapabilities;
 	/**
-	 * The cross-backend suite (or test file) that covers this method.
-	 * **Required** for `off_surface` — the manifest's whole point is to name the
-	 * suite a method without auto-enumeration relies on. Optional for
-	 * `declared` (auto-enumerated) / `backdoor` (infra).
+	 * The cross-backend suite or test file that covers this method. An
+	 * `off_surface` entry without one fails. That the name is a real suite isn't
+	 * checked.
 	 */
 	readonly suite?: string;
-	/** Optional free-text note printed nowhere — documentation for the reader. */
+	/** A note for the reader, printed nowhere. */
 	readonly note?: string;
 }
 
-/** Inputs for `assert_rpc_method_coverage`. */
 export interface RpcMethodCoverageInput {
 	/** Every method the live RPC endpoint mounts (`action.spec.method`). */
 	readonly live_methods: ReadonlyArray<string>;
-	/** The declared-surface method names (from `create_*_surface_spec`). */
+	/** The declared surface's method names. */
 	readonly declared_methods: ReadonlyArray<string>;
-	/** The tagged manifest the live set must reconcile against. */
 	readonly manifest: ReadonlyArray<MethodCoverageEntry>;
-	/** Backdoor method prefix. Defaults to `'_testing_'`. */
+	/**
+	 * What a backdoor method's name starts with.
+	 *
+	 * @default '_testing_'
+	 */
 	readonly testing_method_prefix?: string;
 }
 
 const sorted = (set: Iterable<string>): string => [...set].sort().join('\n  ');
 
 /**
- * Assert the live RPC method set reconciles exactly with the coverage
- * manifest, and that every manifest entry's tier is internally consistent.
+ * Assert the live RPC method set and the coverage manifest name the same
+ * methods, each entry under its right tier.
  *
- * Fails loud on: a live method missing from the manifest (mounted-but-unclaimed),
- * a manifest row naming a method the live mount no longer exposes (stale row),
- * a declared-surface method absent from the live mount (the full mount must be
- * a superset), a duplicate manifest entry, or any tier/declared/backdoor
- * inconsistency (e.g. an `off_surface` row that is actually on the declared
- * surface, or one missing its `suite`).
+ * Fails on:
  *
- * @throws AssertionError naming the specific divergence.
+ * - a method the manifest names twice
+ * - a live method missing from the manifest
+ * - a manifest entry whose method isn't live
+ * - a declared method that isn't live
+ * - an entry whose tier disagrees with the declared surface or the backdoor
+ *   prefix, such as an `off_surface` method that is declared
+ * - an `off_surface` entry with no `suite`
+ *
+ * @throws AssertionError on the first of these found, naming the methods
  */
 export const assert_rpc_method_coverage = (input: RpcMethodCoverageInput): void => {
 	const prefix = input.testing_method_prefix ?? '_testing_';

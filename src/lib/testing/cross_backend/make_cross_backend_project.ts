@@ -1,15 +1,14 @@
 /**
- * Generic vitest project factory for cross-backend integration suites.
+ * The vitest project factory for cross-backend integration suites.
  *
- * One vitest project per spawned backend; each runs the consumer's shared
- * `*.cross.test.ts` files against its own bootstrapped binary. The paired
- * `create_cross_backend_global_setup` (in `global_setup.ts`) reads the
- * project's `name` to pick which `BackendConfig` to spawn, so the project
- * name is the single source of truth for backend selection.
+ * A project runs the consumer's `*.cross.test.ts` files, usually against the
+ * backend its `globalSetup` spawned. `create_cross_backend_global_setup` picks
+ * the `BackendConfig` to spawn by the project's `name`.
  *
- * Consumers compose these into their `vite.config.ts`:
+ * A consumer's `vite.config.ts` puts the results in `test.projects`:
  *
  * ```ts
+ * const GLOBAL_SETUP = './src/test/cross_backend/global_setup.ts';
  * const cross_backend_projects = cross_backend_enabled()
  *   ? [
  *       make_cross_backend_project({name: 'cross_backend_ts_node', global_setup: GLOBAL_SETUP}),
@@ -18,30 +17,20 @@
  *   : [];
  * ```
  *
- * where `GLOBAL_SETUP = './src/test/cross_backend/global_setup.ts'`.
- *
- * This module is intentionally dependency-free and `assert_dev_env`-free:
- * it runs at vite **config** time (including production builds, where the
- * consumer gates the projects behind an env flag), so it must not pull in
- * the DEV-only test runtime.
+ * This module imports nothing, `assert_dev_env.ts` included: it runs at vite
+ * **config** time, in production builds too, where the DEV guard would throw.
  *
  * @module
  */
 
-/**
- * The env var that turns the cross-backend projects on, `1` to run them — the
- * one gate `cross_backend_enabled` reads.
- */
+/** The env var that turns the cross-backend projects on, read by `cross_backend_enabled`. */
 export const FUZ_TEST_CROSS_BACKEND_ENV = 'FUZ_TEST_CROSS_BACKEND';
 
 /**
  * Whether the cross-backend projects run: `FUZ_TEST_CROSS_BACKEND` is `1`.
- * Unset, empty or `0` is off; any other value throws, so a `true` or a typo
- * neither runs the projects nor silently skips them.
+ * Unset, empty or `0` is off.
  *
- * @param env - the environment to read, default `process.env`
- * @returns `true` when the projects run
- * @throws Error naming the value when it is neither on nor off
+ * @throws Error naming the value when it is anything else, `true` included
  */
 export const cross_backend_enabled = (
 	env: Readonly<Record<string, string | undefined>> = process.env
@@ -54,60 +43,66 @@ export const cross_backend_enabled = (
 	);
 };
 
-/** Default test-file globs — the convention is `src/test/cross_backend/*.cross.test.ts`. */
 const DEFAULT_INCLUDE: ReadonlyArray<string> = ['src/test/cross_backend/*.cross.test.ts'];
 
-/** vitest `sequence.groupOrder` for cross-backend projects — after unit (1) + db (2). */
+/** After fuz_app's own unit (1) and db (2) projects. */
 const DEFAULT_GROUP_ORDER = 3;
 
 /**
- * Per-test timeout (ms). vitest's 5 s default is far too tight here: a
- * cross-backend case talks to a spawned backend over a real socket and most
- * begin with a full `_testing_reset` (truncate + reseed the auth tables,
- * mint a session), which alone can outlast 5 s on a cold pool or a loaded
- * machine. 30 s is the ecosystem's convention for backend-spawning suites —
- * long enough that no honest case flakes, short enough that a hung socket
- * still fails the run rather than stalling CI.
+ * Per-test timeout in milliseconds. Most cases begin with a `_testing_reset`
+ * over a real socket (empty and reseed the auth tables), which can outlast
+ * vitest's 5 s default on a loaded machine. A hung socket still fails the run.
  */
 const TEST_TIMEOUT = 30_000;
 
 /**
- * Per-hook timeout (ms). `beforeAll` / `afterAll` in these suites do the
- * heaviest work in the project — bootstrap fixtures, seeded accounts, file
- * uploads — so hooks get the same 30 s budget as tests rather than vitest's
- * 10 s default.
+ * Per-hook timeout in milliseconds. A `beforeAll` here builds fixtures over the
+ * same socket, so hooks get a test's budget rather than vitest's 10 s default.
  */
 const HOOK_TIMEOUT = 30_000;
 
 export interface CrossBackendProjectOptions {
 	/**
-	 * vitest project name. `create_cross_backend_global_setup` derives the
-	 * backend name from it (by default stripping a `cross_backend_(ts_)?`
-	 * prefix), so name projects `cross_backend_<backend>` (e.g.
-	 * `cross_backend_rust`, `cross_backend_ts_node`).
+	 * The vitest project name. `create_cross_backend_global_setup` derives the
+	 * backend's name from it, by default stripping `cross_backend_` and then an
+	 * optional `ts_`: `cross_backend_rust` → `rust`, `cross_backend_ts_node` →
+	 * `node`.
 	 */
 	readonly name: string;
 	/**
-	 * Path to the consumer's vitest `globalSetup` module, relative to the
-	 * consumer repo root (e.g. `'./src/test/cross_backend/global_setup.ts'`).
-	 * That module is expected to export a `create_cross_backend_global_setup`
-	 * result as its default.
+	 * The consumer's vitest `globalSetup` module, relative to the consumer's repo
+	 * root (`'./src/test/cross_backend/global_setup.ts'`). Its default export is
+	 * the setup, such as what `create_cross_backend_global_setup` returns, or
+	 * `create_dual_spawn_global_setup` for a project over two backends.
 	 */
 	readonly global_setup: string;
-	/** Test-file globs. Default: `['src/test/cross_backend/*.cross.test.ts']`. */
+	/**
+	 * The project's test-file globs. The project extends the root config, and
+	 * vitest adds a root `test.include` to these, so set `include` on the other
+	 * projects and not at the root.
+	 *
+	 * @default ['src/test/cross_backend/*.cross.test.ts']
+	 */
 	readonly include?: ReadonlyArray<string>;
-	/** Globs to exclude from `include` (e.g. a backend-specific variant file). Default: `[]`. */
+	/**
+	 * Globs to leave out of `include`, such as a backend-specific variant file. A
+	 * root `test.exclude` is added to these.
+	 *
+	 * @default []
+	 */
 	readonly exclude?: ReadonlyArray<string>;
-	/** vitest `sequence.groupOrder`. Default: `3` (runs after unit + db). */
+	/**
+	 * vitest's `sequence.groupOrder`; lower groups run first.
+	 *
+	 * @default 3
+	 */
 	readonly group_order?: number;
 }
 
 /**
- * Build a single cross-backend vitest project config. Spread the results
- * into `test.projects` in the consumer's `vite.config.ts`. `isolate: false`
- * + `fileParallelism: false` because a project shares one spawned backend
- * across its files, and `testTimeout` / `hookTimeout` are always emitted so
- * a spawned-backend case is never held to vitest's 5 s / 10 s defaults.
+ * One cross-backend vitest project's config, an entry for `test.projects` in the
+ * consumer's `vite.config.ts`. Its files run one at a time, since they share the
+ * spawned backend, and its test and hook timeouts are 30 s.
  */
 export const make_cross_backend_project = ({
 	name,
