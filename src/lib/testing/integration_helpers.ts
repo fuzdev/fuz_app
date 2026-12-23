@@ -348,7 +348,8 @@ const LEAKY_FIELD_PATTERNS = [
  * @param context - description for error messages
  */
 export const assert_no_error_info_leakage = (body: unknown, context: string): void => {
-	const body_str = JSON.stringify(body);
+	// an absent field has no JSON text: `JSON.stringify(undefined)` is `undefined`
+	const body_str = (JSON.stringify(body) as string | undefined) ?? '';
 	if (body !== null && typeof body === 'object' && !Array.isArray(body)) {
 		for (const pattern of LEAKY_FIELD_PATTERNS) {
 			// check field names (not values — 'error' legitimately contains error codes)
