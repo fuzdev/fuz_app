@@ -1,17 +1,7 @@
 import '../assert_dev_env.ts';
 
 /**
- * What a response does to the session cookie, read off its `Set-Cookie`
- * lines — shared by the conformance runner (`expect.set_cookie` and its
- * always-on no-mint-on-refusal floor) and the cross-backend differential,
- * which compares the classification across backends since it compares header
- * names, not values.
- *
- * Both readings spell the expected lines through the spine's own formatters
- * (`format_session_clear_cookie`, `format_session_set_cookie`), so the harness
- * and the spine cannot drift apart silently: a clear or a mint whose bytes
- * differ from what the formatters write — an attribute moved, dropped or
- * added — classifies as no effect at all (`null`).
+ * What a response does to the session cookie, read off its `Set-Cookie` lines.
  *
  * @module
  */
@@ -41,7 +31,6 @@ export type SessionCookieEffect = 'none' | 'clear' | 'set' | 'clear_then_set';
  * The `Set-Cookie` lines that name the session cookie, in response order.
  *
  * @param set_cookies - every `Set-Cookie` line of the response, in order
- * @param cookie_name - the session cookie's name
  */
 export const filter_session_set_cookies = (
 	set_cookies: ReadonlyArray<string>,
@@ -67,13 +56,15 @@ const is_session_mint_line = (line: string, cookie_name: string): boolean => {
 };
 
 /**
- * Classify what a response does to the session cookie.
+ * Classify what a response does to the session cookie, by exact match with the
+ * lines the spine writes (`format_session_clear_cookie`,
+ * `format_session_set_cookie`).
  *
  * @param set_cookies - every `Set-Cookie` line of the response, in order
- * @param cookie_name - the session cookie's name
- * @returns the effect, or `null` when the session cookie's lines are none of
- *   the shapes `SessionCookieEffect` names — two mints, a clear after a mint, a
- *   clear or mint whose bytes differ from the formatters'
+ * @returns the effect, or `null` for any other lines for the session cookie, such
+ *   as two mints, a clear after a mint, or one with an attribute moved, dropped or
+ *   added
+ * @throws Error when `cookie_name` is not an RFC 6265 `cookie-name`, even with no lines
  */
 export const classify_session_cookie_effect = (
 	set_cookies: ReadonlyArray<string>,
@@ -100,15 +91,13 @@ export const classify_session_cookie_effect = (
 };
 
 /**
- * The `Set-Cookie` lines that would hand the client a session cookie: a line
- * for the session cookie's name whose value is non-empty or whose `Max-Age` —
- * the one a browser applies (`set_cookie_max_age`) — is positive. Read
- * loosely, unlike `classify_session_cookie_effect`, so a mint in a shape no
- * formatter writes still counts — this is the floor a refusal is held to, and
- * a malformed mint is still a mint.
+ * The `Set-Cookie` lines for the session cookie's name whose value is non-empty
+ * or whose `Max-Age` (`set_cookie_max_age`) is positive: the lines a refusal must
+ * not carry. Read loosely, unlike `classify_session_cookie_effect`, so a mint in a
+ * shape no formatter writes still counts. So does a non-empty value beside
+ * `Max-Age=0`, which a browser would drop.
  *
  * @param set_cookies - every `Set-Cookie` line of the response, in order
- * @param cookie_name - the session cookie's name
  */
 export const find_session_cookie_mints = (
 	set_cookies: ReadonlyArray<string>,

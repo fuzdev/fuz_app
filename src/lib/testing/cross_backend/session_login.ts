@@ -1,19 +1,10 @@
 import '../assert_dev_env.ts';
 
-/**
- * One more session for an account, on a jar of its own — for the cross
- * suites that hold several sessions of one account at once (the session cap,
- * a session-scoped revocation).
- *
- * @module
- */
-
 import { assert } from 'vitest';
 
 import type { FetchTransport } from '../transports/fetch_transport.ts';
 import type { TestFixture } from './setup.ts';
 
-/** Options for `login_fresh_session`. */
 export interface LoginFreshSessionOptions {
 	/** REST login route path. */
 	readonly login_path: string;
@@ -26,12 +17,12 @@ export interface LoginFreshSessionOptions {
 /**
  * Log `username` in on a fresh transport: one login, one session, one jar
  * holding exactly that session's cookie, which every call on the transport
- * re-sends. The fixture's own transport carries the keeper's cookie, so a
- * login there would leave the jar holding two.
+ * re-sends. The fixture's own transport won't do: its jar holds the keeper's
+ * cookie, and a login there replaces it.
  *
- * @param fixture - the per-test fixture whose backend the login goes to
- * @param options - the route, the credentials, and a label for failures
- * @returns the transport holding the new session's cookie
+ * Cross-process only, since an in-process transport has no jar.
+ *
+ * @throws AssertionError when the login isn't a 200 or leaves no cookie in the jar
  */
 export const login_fresh_session = async (
 	fixture: TestFixture,

@@ -21,8 +21,7 @@ import '../assert_dev_env.ts';
  * The positive controls run first: re-signing the keeper cookie's payload
  * reproduces the cookie byte for byte (the suite's keyring is the backend's),
  * and that cookie authenticates. Authentication is probed with the
- * `account_verify` RPC action. The per-impl unit tests cover each codec
- * directly; this suite is what catches the two drifting apart.
+ * `account_verify` RPC action.
  *
  * @module
  */
@@ -35,7 +34,6 @@ import { cross_rpc_call, error_reason } from './cross_rpc.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
-/** Options for the session cookie codec parity suite. */
 export interface SessionCookieCodecCrossTestOptions {
 	/** Per-test fixture producer (cross-process). */
 	readonly setup_test: SetupTest;
@@ -47,7 +45,11 @@ export interface SessionCookieCodecCrossTestOptions {
 	 * primary key.
 	 */
 	readonly cookie_keys: string;
-	/** JSON-RPC endpoint path. Default `SPINE_RPC_PATH`. */
+	/**
+	 * JSON-RPC endpoint path.
+	 *
+	 * @default SPINE_RPC_PATH
+	 */
 	readonly rpc_path?: string;
 }
 

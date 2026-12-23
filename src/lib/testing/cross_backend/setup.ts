@@ -1,24 +1,20 @@
 import '../assert_dev_env.ts';
 
 /**
- * Per-test fixture protocol shared by in-process and cross-process
- * transports.
+ * The per-test fixture protocol the in-process and cross-process test setups
+ * share.
  *
- * Each standard suite body takes a required
- * `setup_test: () => Promise<TestFixture>` callback and invokes it once
- * per test. The fixture carries everything a test needs to fire requests
- * and assert on a single bootstrapped keeper account — transport,
- * account / actor identity, three header builders, a multi-account mint
- * factory, and (in-process only) the in-memory keyring + raw backend.
+ * A standard suite takes a required `setup_test` callback (`SetupTest`) and
+ * reads everything it needs from the `TestFixture` it resolves: a transport, a
+ * bootstrapped keeper with its account, actor and header builders, and a factory
+ * for further accounts.
  *
- * The cross-process producer `default_cross_process_setup` lives here,
- * alongside the spawn-a-backend transport plumbing — it implements the
- * `SetupTest` contract by spawning a binary and bootstrapping over real
- * HTTP. The in-process producers (`default_in_process_setup` /
- * `default_in_process_suite_options`, which wrap `create_test_app`) live
- * in the sibling `in_process_setup.ts` so this module — and the
- * cross-process consumers that import it — stay free of the in-process
- * Hono app and its optional `hono` peer dependency.
+ * The cross-process producer, `default_cross_process_setup`, lives here. It works
+ * over the handle of a backend already spawned and bootstrapped, which each call
+ * resets. The in-process producers (`default_in_process_setup`,
+ * `default_in_process_suite_options`) live in
+ * `testing/cross_backend/in_process_setup.ts`, so this module stays free of the
+ * in-process Hono app and its optional `hono` peer dependency.
  *
  * @module
  */
@@ -60,14 +56,10 @@ import {
 	type DbInvariantExclusions
 } from '../db_invariant_queries.ts';
 
-/**
- * Options for `TestFixture.create_account` — mints an additional
- * bootstrapped account alongside the keeper. Matches the existing
- * `TestApp.create_account` signature so the migration to fixture-style
- * reads is a one-site call rewrite per use.
- */
 export interface CreateTestAccountOptions {
+	/** A generated `test_user_…` name when omitted. */
 	readonly username?: string;
+	/** @default DEFAULT_TEST_PASSWORD */
 	readonly password_value?: string;
 	readonly roles?: Array<string>;
 	/**
@@ -82,20 +74,17 @@ export interface CreateTestAccountOptions {
 }
 
 /**
- * Spec for a bootstrap-time secondary account seeded alongside the
- * keeper by `_testing_reset` (cross-process) or `create_test_app`
- * (in-process). Used for accounts whose required roles aren't
- * admin-grantable via offer/accept — primarily `ROLE_KEEPER` (whose
- * `RoleSpec.grant_paths` is bootstrap-only), where the only way to
- * land the grant is at the bootstrap-equivalent setup step.
+ * A secondary account seeded alongside the keeper, by `_testing_reset`
+ * cross-process and by direct insert in-process (`default_in_process_setup`). For
+ * accounts whose roles aren't admin-grantable via offer/accept, primarily
+ * `ROLE_KEEPER`, whose `RoleSpec.grant_paths` is bootstrap-only.
  *
- * For admin-grantable roles, prefer `fixture.create_account({roles})`
- * — that goes through the production offer/accept handlers and
- * observes audit + WS fan-out. `extra_accounts` is the cradle-only
- * bypass; the runtime has no equivalent action.
+ * For admin-grantable roles, prefer `fixture.create_account({roles})`, which
+ * cross-process goes through the production offer/accept handlers.
  */
 export interface ExtraAccountSpec {
 	readonly username: string;
+	/** @default DEFAULT_TEST_PASSWORD */
 	readonly password_value?: string;
 	readonly roles: ReadonlyArray<string>;
 }
@@ -103,8 +92,9 @@ export interface ExtraAccountSpec {
 /**
  * The keeper-only account (`ROLE_KEEPER`, no `ROLE_ADMIN`) that
  * `describe_standard_admin_integration_tests`'s keeper ≠ admin probe reads
- * from `fixture.extra_accounts`. `default_in_process_suite_options` seeds it
- * by default, as the cross-process `standard_auth` suite does.
+ * from `fixture.extra_accounts`. `default_in_process_suite_options` seeds it by
+ * default, and `describe_spine_cross_suites` for its `standard_auth` suite. A
+ * setup built directly names it in `extra_accounts`.
  */
 export const NON_ADMIN_KEEPER_ACCOUNT: ExtraAccountSpec = {
 	username: 'non_admin_keeper',
@@ -112,18 +102,10 @@ export const NON_ADMIN_KEEPER_ACCOUNT: ExtraAccountSpec = {
 };
 
 /**
- * Build a `TestAccount` from a seeded `{account, actor, api_token,
- * session_cookie}` bundle and the session cookie name — the header builders
- * close over its credentials.
+ * Build a `TestAccount` from a seeded account's identity and credentials,
+ * which its header builders close over.
  *
- * Every fixture path that hands out a secondary account builds it here: the
- * bootstrap-time `extra_accounts` (in-process via
- * `create_test_account_with_credentials`, cross-process from the
- * `_testing_reset` output) and the cross-process `fixture.create_account`.
- *
- * @param seeded - the account's identity and credentials
  * @param cookie_name - the backend's session cookie name
- * @returns the account with its header builders
  */
 export const to_test_account = (
 	seeded: {
@@ -149,59 +131,38 @@ export const to_test_account = (
 });
 
 /**
- * The per-test bundle returned by `SetupTest`. Every Tier 1 suite body
- * reads exclusively from this shape — no `test_app.backend.*` reads remain
- * in the suite bodies.
+ * The per-test bundle returned by `SetupTest`, the same shape in-process and
+ * cross-process.
  *
- * Transport-agnostic: in-process and cross-process producers return the
- * same shape. Behaviors that once needed raw backend access (keyring for
- * forging cookies) are reached through wire-shaped seams instead —
- * `mint_expired_session()` expires a session over the
- * `_testing_shorten_credential_expiry` channel cross-process and with its
- * statement in-process, so suite bodies never branch on the transport.
- *
- * **Keeper ≠ admin.** `fixture.account` / `fixture.actor` refer to the
- * **fresh keeper** seeded per test. The keeper account holds
- * `ROLE_KEEPER` + `ROLE_ADMIN` by default — matching the production
- * `bootstrap_account` flow. The `ROLE_KEEPER` role itself does *not*
- * grant admin reach; the bootstrap account just happens to hold both as
- * separate grants. Tests probing the keeper-vs-admin separation (e.g.
- * "non-admin cannot list accounts") declare a secondary at setup-time
- * via `extra_accounts: [{username, roles: [ROLE_KEEPER]}]` and read it
- * from `fixture.extra_accounts[username]`.
+ * **Keeper ≠ admin.** `account` and `actor` are the **fresh keeper** seeded per
+ * test. It holds `ROLE_KEEPER` + `ROLE_ADMIN` by default, as the production
+ * `bootstrap_account` grants them, but the `ROLE_KEEPER` role itself does *not*
+ * grant admin reach. Tests probing the keeper-vs-admin separation (e.g.
+ * "non-admin cannot list accounts") declare a secondary at setup-time via
+ * `extra_accounts: [{username, roles: [ROLE_KEEPER]}]` and read it from
+ * `fixture.extra_accounts[username]`.
  */
 export interface TestFixture {
 	/**
-	 * Transport for this test's HTTP requests. Typed as `FetchTransport`
-	 * so cross-process tests can call `transport.cookies()` for WS upgrade
-	 * cookie threading; in-process provides a no-op `cookies()` returning
-	 * `[]` (in-process tests construct cookies via `create_session_headers`
-	 * directly and don't thread WS through this channel).
+	 * Transport for this test's HTTP requests. Cross-process its jar carries the
+	 * keeper's session cookie, so a request that names no credential authenticates
+	 * as the keeper, and `cookies()` gives a WS upgrade its cookie. In-process it
+	 * has no jar: `cookies()` is always `[]`, and a request carries only the headers
+	 * passed to it.
 	 */
 	readonly transport: FetchTransport;
 	/**
-	 * Build a brand-new `FetchTransport` with an empty cookie jar pinned to
-	 * the same backend. Use for unauthed assertions (`no cookie on protected
-	 * route returns 401`, bearer-only calls expected to fall through to the
-	 * unauthenticated path) where the per-test session cookie carried by
-	 * `transport`'s jar would otherwise leak into the request and convert a
-	 * 401 into a 200.
+	 * Build a new `FetchTransport` to the same backend with an empty cookie jar, for
+	 * a call without the keeper's session. Cross-process, `transport` sends the
+	 * keeper's cookie with a request that names no credential, and throws on one that
+	 * names a bearer or daemon token without a `Cookie` (`create_fetch_transport`).
 	 *
-	 * **New-per-call, not memoized** — each invocation returns a fresh
-	 * instance. If a call mutates the jar (e.g. an unauthed login attempt
-	 * returning `Set-Cookie`) it can't pollute sibling calls.
+	 * Pass `origin: null` for a bearer or daemon-token call. The auth middleware
+	 * discards either credential beside an `Origin` or `Referer`, so the default
+	 * `Origin: <base_url>` would turn an expected 200 into a 401.
 	 *
-	 * Pass `origin: null` for bearer-only probes that must look like
-	 * non-browser callers — the auth middleware silently discards bearer
-	 * credentials when `Origin`/`Referer` is present, so a default
-	 * `Origin: <base_url>` would convert "bearer + no Origin → 200" into
-	 * "bearer + Origin → discarded → 401" cross-process. In-process the
-	 * wrapper is stateless and the option is a no-op (no auto-Origin to
-	 * suppress).
-	 *
-	 * In-process this is functionally identical to `transport` (the wrapper's
-	 * `cookies(): []` is a no-op already); cross-process the returned
-	 * transport starts with an empty jar at the same `base_url`.
+	 * In-process the result behaves as `transport` does, which has no jar and adds
+	 * no `Origin`, and the option is ignored.
 	 */
 	readonly fresh_transport: (options?: { readonly origin?: string | null }) => FetchTransport;
 	/** The freshly-bootstrapped keeper account. */
@@ -215,17 +176,22 @@ export interface TestFixture {
 	/** Build request headers with the daemon token (keeper auth). */
 	readonly create_daemon_token_headers: (extra?: Record<string, string>) => Record<string, string>;
 	/**
-	 * Mint an additional bootstrapped account for cross-account / multi-user
-	 * tests. In-process: re-uses `create_test_account_with_credentials` against the same DB;
-	 * cross-process: goes through the consumer-supplied DB-admin
-	 * channel.
+	 * Create an additional account for cross-account / multi-user tests.
+	 *
+	 * Cross-process it goes through the production surface: the keeper's
+	 * `invite_create`, signup, login, `account_token_create`, then an offer and
+	 * accept per role. A role an admin can't grant is refused there (seed it with
+	 * `extra_accounts`), and the account starts with two live sessions, signup's and
+	 * login's; `session_cookie` is the login's.
+	 *
+	 * In-process it inserts the rows directly
+	 * (`create_test_account_with_credentials`): any role is granted, no audit row is
+	 * written, and the account has one session.
 	 */
 	readonly create_account: (options?: CreateTestAccountOptions) => Promise<TestAccount>;
 	/**
-	 * Bootstrap-time-seeded secondaries, keyed by their declared
-	 * `username`. Populated from the `extra_accounts` option passed to
-	 * `default_in_process_setup` / `default_cross_process_setup`. Empty
-	 * for suites that don't declare any.
+	 * Accounts seeded beside the keeper from the setup's `extra_accounts`, keyed by
+	 * `username` as declared there.
 	 */
 	readonly extra_accounts: Readonly<Record<string, TestAccount>>;
 	/**
@@ -239,16 +205,15 @@ export interface TestFixture {
 	 */
 	readonly extra_actors: ReadonlyArray<{ readonly id: Uuid; readonly name: string }>;
 	/**
-	 * Return the ready-to-send `Cookie` header value (`name=value`) of a
-	 * session that authenticated and whose row is now past its `expires_at`:
-	 * the signed cookie still verifies, so resolution clears the cookie gate
-	 * (`parse_session_from_cookies`) and is refused at the authoritative
-	 * DB-row gate (`query_session_get_valid` — `WHERE expires_at > NOW()`).
-	 * Backs the `expired_session` conformance principal. The shape of
-	 * `mint_expired_token`: a fresh account (`create_account`, so the keeper's
-	 * own credentials live on) whose session is proven live, then expired as a
-	 * real one is — `_testing_shorten_credential_expiry` and a wait
-	 * cross-process, its statement and a backdate in-process.
+	 * Return the ready-to-send `Cookie` header value (`name=value`) of a session
+	 * that authenticated and whose row is now past its `expires_at`. The signed
+	 * cookie still verifies, so only the row check (`query_session_get_valid`)
+	 * refuses it. The session is a new account's (`create_account`), so the
+	 * keeper's credentials live on.
+	 *
+	 * Cross-process the backend must mount `_testing_shorten_credential_expiry`, and
+	 * each call waits `EXPIRED_CREDENTIAL_WAIT_MS`. Throws when the session did not
+	 * authenticate or no session's expiry was shortened.
 	 */
 	readonly mint_expired_session: () => Promise<string>;
 	/**
@@ -257,8 +222,8 @@ export interface TestFixture {
 	 * ready-to-send `Cookie` header value (`name=value`): the signed cookie
 	 * still verifies, its `auth_session` row is gone. Throws when the session
 	 * did not authenticate or the revoke removed no row. Backs the
-	 * `revoked_session` conformance principal. In-process mints through the
-	 * session queries and revokes with `query_session_revoke_for_account`;
+	 * `revoked_session` conformance principal. In-process inserts the row
+	 * (`mint_test_session`) and revokes with `query_session_revoke_for_account`;
 	 * cross-process logs the keeper in over the production login route and
 	 * revokes that session with `account_session_revoke`, so the fixture's own
 	 * keeper session lives on.
@@ -273,20 +238,9 @@ export interface TestFixture {
 	 */
 	readonly mint_revoked_token: () => Promise<string>;
 	/**
-	 * Return a raw API token that authenticated and whose row is now past its
-	 * `expires_at`. Backs the `expired_token` conformance principal. Both
-	 * fixtures mint an account (`create_account`, so the keeper's own
-	 * credentials live on), prove its eternal token authenticates, then pull
-	 * the account's credential expiries in to `EXPIRED_CREDENTIAL_SHORTEN_SECONDS`
-	 * from now with the statement behind `_testing_shorten_credential_expiry`
-	 * (`query_shorten_credential_expiry`), so the row expires as a real one
-	 * does: `expires_at` after `created_at`, then passed. Cross-process the
-	 * statement runs through the backdoor, which the backend must mount, and
-	 * the fixture waits `EXPIRED_CREDENTIAL_WAIT_MS`. In-process it runs directly
-	 * and, holding the database, moves the account's credential rows back by
-	 * that wait instead — every timestamp of each row, so `expires_at` stays
-	 * after `created_at`, a row a lifetime writes. `mint_expired_session` is
-	 * the same mint over the account's session.
+	 * Return the raw API token of a new account that authenticated and whose row is
+	 * now past its `expires_at`. It needs, waits and throws as `mint_expired_session`
+	 * does.
 	 */
 	readonly mint_expired_token: () => Promise<string>;
 	/**
@@ -320,36 +274,25 @@ export interface TestFixture {
 /**
  * Fixture-producing function. Invoked once inside every `test()` body by
  * default; a suite whose cases share no state past the reset may call it once
- * in `beforeAll` instead. The implementation captures factory inputs (in-process)
- * or a long-running backend handle (cross-process) and creates
- * a fresh per-test bundle on each call.
+ * in `beforeAll` instead. Each call starts from a fresh keeper. Cross-process it
+ * resets the backend, so a fixture from an earlier call is dead.
  */
 export type SetupTest = () => Promise<TestFixture>;
 
 /**
- * Base options shared by every imperative cross-backend parity suite
- * (`origin` / `ready` / `body_size` / `cell_*` / `actor_*` /
- * `account_lifecycle` / `app_settings` / `testing_backdoor` / …). The
- * `setup_test` core is identical across them; each suite extends this with
- * its own path field (`rpc_path` for RPC-dispatched suites via
- * `RpcPathCrossSuiteOptions`, `ready_path` for the readiness probe, etc.),
- * and a suite that actually gates cases on a capability flag extends
- * `CapabilityGatedCrossSuiteOptions` instead. Lives here in the neutral
- * fixture-types home rather than in any one domain helper, so a non-cell
- * suite never reaches into the cell helpers for its option shape.
+ * The base options of an imperative cross-backend parity suite, which extends
+ * them with its own paths, or with `CapabilityGatedCrossSuiteOptions` when it
+ * gates cases on a capability flag.
  */
 export interface CrossSuiteOptions {
-	/** Per-test fixture-producing function (fresh keeper + db per call). */
+	/** Per-test fixture-producing function, with a fresh keeper on each call (`SetupTest`). */
 	readonly setup_test: SetupTest;
 }
 
 /**
- * `CrossSuiteOptions` for a suite that reads capability flags — the ones
- * whose cases are `test_if`-gated on a per-backend declaration. The field is
- * on this variant rather than the base so a suite's option type states
- * whether it consults capabilities: a caller cannot pass a flag bundle to a
- * suite that ignores it, and a suite cannot quietly stop reading one while
- * still demanding it.
+ * `CrossSuiteOptions` for a suite that reads capability flags. The field is on
+ * this variant rather than the base so a suite's option type states whether it
+ * consults capabilities.
  */
 export interface CapabilityGatedCrossSuiteOptions extends CrossSuiteOptions {
 	/** Backend capability declarations — each suite gates on its own flag. */
@@ -358,85 +301,58 @@ export interface CapabilityGatedCrossSuiteOptions extends CrossSuiteOptions {
 
 /**
  * `CrossSuiteOptions` plus the RPC endpoint path the suite dispatches
- * against — the shape every JSON-RPC-driven imperative suite takes (cell
- * verbs, origin, body-size, actor lookup, account lifecycle, app
- * settings). Suites alias this under a self-documenting
- * per-suite name (e.g. `OriginCrossTestOptions = RpcPathCrossSuiteOptions`).
+ * against. Suites alias this under a self-documenting per-suite name (e.g.
+ * `OriginCrossTestOptions`).
  */
 export interface RpcPathCrossSuiteOptions extends CrossSuiteOptions {
-	/** RPC endpoint path the methods are mounted on. Default `/api/rpc`. */
+	/**
+	 * RPC endpoint path the methods are mounted on.
+	 *
+	 * @default SPINE_RPC_PATH
+	 */
 	readonly rpc_path?: string;
 }
 
-/**
- * The RPC-dispatched shape for a capability-gating suite — the intersection
- * of `RpcPathCrossSuiteOptions` and `CapabilityGatedCrossSuiteOptions`, and
- * the most common option shape among the imperative cross suites (every
- * `cell_*` suite, `query_shape`, `token_scope_surface`, `fact_serving`,
- * `account_lifecycle`, `testing_backdoor`).
- */
+/** `RpcPathCrossSuiteOptions` and `CapabilityGatedCrossSuiteOptions` together. */
 export interface RpcPathCapabilityGatedCrossSuiteOptions
 	extends RpcPathCrossSuiteOptions, CapabilityGatedCrossSuiteOptions {}
 
 /**
- * Cross-process backend handle enriched with the bootstrapped keeper's
- * captured credentials. Consumers compose this in vitest's
- * `globalSetup`:
+ * A spawned backend's handle with the bootstrapped keeper's credentials, as
+ * `bootstrap_backend` builds it for vitest's `globalSetup`.
  *
- * ```ts
- * const handle = await spawn_backend(config);
- * const keeper_transport = create_fetch_transport({base_url: config.base_url});
- * const keeper = await bootstrap({transport: keeper_transport, config});
- * const bootstrapped: BootstrappedBackendHandle = {
- *   ...handle,
- *   keeper_transport,
- *   keeper_daemon_transport: create_fetch_transport({
- *     base_url: config.base_url,
- *     origin: null,
- *   }),
- *   keeper_account: keeper.account,
- *   keeper_actor: keeper.actor,
- *   keeper_cookies: keeper.cookies,
- * };
- * ```
- *
- * `default_cross_process_setup(bootstrapped, options)` reads from this
- * shape — the per-test fixture closes over the keeper credentials so
- * cross-process tests can drive admin-RPC / audit-observer flows
- * against the long-lived bootstrapped admin alongside the per-test
- * signup+login account.
+ * The first `_testing_reset`, which each `setup_test()` of
+ * `default_cross_process_setup` fires, wipes that keeper: `keeper_transport`,
+ * `keeper_account`, `keeper_actor` and `keeper_cookies` are then stale, and a test
+ * uses the fixture's keeper instead. `daemon_token` and `keeper_daemon_transport`
+ * still work.
  */
 export interface BootstrappedBackendHandle extends BackendHandle {
-	/** Transport carrying the keeper session cookie + cookie jar. */
+	/** Transport whose jar holds the keeper's session cookie, sending the default `Origin`. */
 	readonly keeper_transport: FetchTransport;
 	/**
-	 * Daemon-token transport for the keeper — no cookie jar, so a daemon-token
-	 * call carries that credential alone (a cookie beside it would authenticate
-	 * as the keeper's session if the token failed), and `origin: null` so it
-	 * sends no `Origin` header. The daemon-token middleware discards the credential in a
-	 * browser context (any `Origin` / `Referer`), so the `_testing_*`
-	 * daemon-token calls (`_testing_reset` / `_testing_schema_snapshot` /
-	 * `_testing_action_manifest` / `_testing_mint_session`) must route
-	 * through this Origin-free transport. CSRF/cookie-session calls
-	 * (`invite_create`, `role_grant_offer_create`) stay on `keeper_transport`,
-	 * which keeps its default `Origin`.
+	 * Transport for daemon-token calls, which every `_testing_*` action is. Its jar
+	 * starts empty, so a call carries the daemon token alone (a cookie beside it
+	 * would authenticate as the keeper's session if the token failed). It sends no
+	 * `Origin`, since the daemon-token middleware discards the credential in a browser
+	 * context (any `Origin` / `Referer`).
 	 */
 	readonly keeper_daemon_transport: FetchTransport;
 	/** Keeper account JSON captured from `POST /bootstrap`. */
 	readonly keeper_account: { readonly id: Uuid; readonly username: string };
 	/** Keeper actor JSON captured from `POST /bootstrap`. */
 	readonly keeper_actor: { readonly id: Uuid };
-	/** Raw keeper `Set-Cookie` values — thread into `ws_transport` for keeper-authenticated WS upgrades. */
+	/**
+	 * The keeper's cookies as `name=value` pairs, for a keeper-authenticated WS
+	 * upgrade (`ws_transport`) or a transport's `initial_cookies`.
+	 */
 	readonly keeper_cookies: ReadonlyArray<string>;
 }
 
 /**
- * `BootstrappedBackendHandle` minus the live `child` / `teardown` references
- * that only make sense in the `globalSetup` process. The cross-process
- * `provide`/`inject` path strips them on serialization, and the per-test
- * helpers (`mint_account`, `fire_testing_reset`, `default_cross_process_setup`)
- * never read either field — so the test-worker view of the handle has this
- * shape. Also the return type of `reconstruct_bootstrapped_handle`.
+ * `BootstrappedBackendHandle` as a test worker sees it, without the live
+ * `child` / `teardown`, which stay in the `globalSetup` process
+ * (`reconstruct_bootstrapped_handle`).
  */
 export type ReconstructedBootstrappedBackendHandle = Omit<
 	BootstrappedBackendHandle,
@@ -444,18 +360,13 @@ export type ReconstructedBootstrappedBackendHandle = Omit<
 >;
 
 /**
- * Serializable subset of `BootstrappedBackendHandle` suitable for
- * vitest's `project.provide()` — vitest 4 hard-rejects non-serializable
- * values, so the live `child: ChildProcess` + `teardown: () => Promise<void>`
- * + `keeper_transport: FetchTransport` (closure) must stay in the
- * `globalSetup` process. The handful of fields tests actually read
- * (`config`, `daemon_token`, `keeper_account`, `keeper_actor`,
- * `keeper_cookies`) round-trip through structured clone fine.
+ * The part of a `BootstrappedBackendHandle` that vitest's `project.provide()`
+ * accepts, since it rejects values that don't serialize: the child process,
+ * `teardown` and the transports are left out.
  *
  * `globalSetup` calls `serialize_bootstrapped_handle` before
  * `project.provide`; test files call `reconstruct_bootstrapped_handle`
- * on the injected value to rebuild a usable handle (without `child` /
- * `teardown` — lifecycle stays with `globalSetup`).
+ * on the injected value to rebuild a usable handle.
  */
 export interface SerializableBootstrappedBackendHandle {
 	readonly config: BackendHandle['config'];
@@ -467,7 +378,7 @@ export interface SerializableBootstrappedBackendHandle {
 
 /**
  * Strip the non-serializable members so the result can be passed to
- * vitest's `project.provide`. Call in `globalSetup` before provide.
+ * vitest's `project.provide`.
  */
 export const serialize_bootstrapped_handle = (
 	handle: BootstrappedBackendHandle
@@ -480,12 +391,9 @@ export const serialize_bootstrapped_handle = (
 });
 
 /**
- * Rebuild a usable handle from the serialized subset. Synthesizes a
- * fresh `FetchTransport` primed with the keeper's `Set-Cookie`
- * values so `_testing_reset` and other keeper-authenticated calls work.
- * The returned shape omits `child` and `teardown` — lifecycle stays
- * with `globalSetup`; tests that try to teardown themselves wouldn't
- * have a serializable reference anyway.
+ * Rebuild a usable handle from the serialized subset, with new transports:
+ * `keeper_transport` primed with the keeper's cookies, `keeper_daemon_transport`
+ * with none. No `child` or `teardown`: lifecycle stays with `globalSetup`.
  */
 export const reconstruct_bootstrapped_handle = (
 	serialized: SerializableBootstrappedBackendHandle
@@ -499,54 +407,25 @@ export const reconstruct_bootstrapped_handle = (
 		base_url: serialized.config.base_url,
 		initial_cookies: serialized.keeper_cookies
 	}),
-	// Cookie-free and Origin-free, so a daemon-token call carries that
-	// credential alone and the daemon-token middleware doesn't discard it as
-	// browser-context — used by the `_testing_*` daemon-token calls
-	// (`_testing_reset` / `_testing_schema_snapshot` /
-	// `_testing_action_manifest` / `_testing_mint_session`).
 	keeper_daemon_transport: create_fetch_transport({
 		base_url: serialized.config.base_url,
 		origin: null
 	})
 });
 
-/** Options for `default_cross_process_setup`. */
 export interface CrossProcessSetupOptions {
 	/**
 	 * Additional roles to grant the fresh keeper on every per-test reset,
-	 * *in addition to* the `[ROLE_KEEPER, ROLE_ADMIN]` defaults the
-	 * `_testing_reset` action seeds. Cross-process mirror of in-process
-	 * `extra_keeper_roles` on `default_in_process_suite_options`.
-	 *
-	 * Costs nothing extra per test — the `_testing_reset` action seeds
-	 * the keeper in a single transaction regardless of how many roles
-	 * are in the list.
-	 *
-	 * `ROLE_ADMIN` is already in the default set, so admin-suite
-	 * consumers usually pass an empty / omitted array. Consumer-defined
-	 * roles (e.g. `teacher`) are passed here when the keeper-acting test
-	 * needs them.
-	 *
-	 * **Keeper ≠ admin.** Tests that need a *non-admin* secondary
-	 * account with `ROLE_KEEPER` declare it via `extra_accounts` —
-	 * `ROLE_KEEPER`'s `RoleSpec.grant_paths` is bootstrap-only, so it
-	 * can only be granted at the test-binary bootstrap-equivalent step.
+	 * *in addition to* the `[ROLE_KEEPER, ROLE_ADMIN]` that `_testing_reset`
+	 * seeds, such as a consumer's own role (`teacher`) the keeper must hold.
 	 */
 	readonly extra_keeper_roles?: ReadonlyArray<string>;
 	/**
-	 * Bootstrap-time secondary accounts seeded alongside the keeper on
-	 * every per-test reset. See `ExtraAccountSpec` for why this is a
-	 * cradle-only bypass. The reset action seeds them in the same
-	 * transaction as the keeper.
+	 * Secondary accounts seeded alongside the keeper on every per-test reset,
+	 * exposed on `fixture.extra_accounts` (`ExtraAccountSpec`).
 	 */
 	readonly extra_accounts?: ReadonlyArray<ExtraAccountSpec>;
-	/**
-	 * Additional actor names to seed on the keeper account, beyond its
-	 * single bootstrap actor — exposed on `fixture.extra_actors`. Declare
-	 * to put the keeper into a multi-actor state so the `actor_required` /
-	 * explicit-`acting` branches are reachable cross-process. See
-	 * `TestFixture.extra_actors`.
-	 */
+	/** Names of additional actors to seed on the keeper, exposed on `fixture.extra_actors`. */
 	readonly extra_actors?: ReadonlyArray<string>;
 	/**
 	 * Hold every audit row the fixture's readers parse to a closed world:
@@ -559,33 +438,31 @@ export interface CrossProcessSetupOptions {
 	 */
 	readonly reject_unknown_audit_metadata_keys?: boolean;
 	/**
-	 * REST signup route `fixture.create_account` mints through. Default
-	 * `SPINE_ACCOUNT_SIGNUP_PATH`; set it for a backend mounting the account
-	 * routes under another prefix.
+	 * REST signup route `fixture.create_account` mints through. Set it for a backend
+	 * mounting the account routes under another prefix.
+	 *
+	 * @default SPINE_ACCOUNT_SIGNUP_PATH
 	 */
 	readonly signup_path?: string;
-	/** REST login route `fixture.create_account` logs in through. Default `SPINE_ACCOUNT_LOGIN_PATH`. */
+	/**
+	 * REST login route `fixture.create_account` and `fixture.mint_revoked_session` log
+	 * in through.
+	 *
+	 * @default SPINE_ACCOUNT_LOGIN_PATH
+	 */
 	readonly login_path?: string;
 	/**
-	 * Database invariants (`DB_INVARIANTS`) left unchecked after each test,
-	 * each with the non-empty reason it can't hold — tests that write rows
-	 * directly, without the cascade the spine runs, or a gap an `xfail_until`
-	 * marker tracks (`DbInvariantExclusions`). Every other invariant is checked
-	 * when a test that called `setup_test()` finishes, over the backend's
-	 * `_testing_db_invariants` backdoor, which `capabilities.testing_backdoors`
-	 * must declare — the setup throws otherwise, unless `all` turns the check
-	 * off with its reason. The setup logs its exclusions once. Under
-	 * `describe.concurrent` a violation can land on a sibling of the test that
-	 * left it (`register_db_invariants_check`).
+	 * Database invariants (`DB_INVARIANTS`) left unchecked after each test, each with
+	 * the non-empty reason it can't hold — tests that write rows directly, without the
+	 * cascade the spine runs, or a gap an `xfail_until` marker tracks
+	 * (`DbInvariantExclusions`). `all` turns the check off. The setup logs its
+	 * exclusions once. Under `describe.concurrent` a violation can land on a sibling
+	 * of the test that left it (`register_db_invariants_check`).
 	 */
 	readonly exclude_db_invariants?: DbInvariantExclusions;
 }
 
-/**
- * Structural subset of `SignupOutput` the runner cares about. Looser
- * than the canonical `auth/signup_route_schema.ts` schema — kept local so this
- * module doesn't pull the full auth-domain schema into its dep graph.
- */
+/** What `mint_account` reads of `SignupOutput`. */
 const SignupResponseShape = strip_object({
 	ok: literal(true),
 	account: strip_object({ id: Uuid, username: string }),
@@ -598,26 +475,20 @@ const TokenCreateResponseShape = strip_object({
 	id: string
 });
 
-/**
- * Per-test username generator for the *default* `fixture.create_account()`
- * call shape (no caller-supplied username). PID + timestamp + counter
- * keeps the generated username unique across vitest workers, parallel
- * suites within one worker, and reruns of the same suite. The suffix
- * is base36-encoded to stay compact; long prefixes are truncated so
- * the total never exceeds `USERNAME_LENGTH_MAX` (39).
- *
- * Caller-supplied usernames pass through *as-is* now that fresh-keeper-
- * per-test wipes the DB between tests — hardcoded names work and tests
- * can reference accounts by their literal name.
- */
 let username_counter = 0;
 const PID_BASE36 = process.pid.toString(36);
 /**
- * Matches a username `fixture.create_account()` generates — fresh per
- * call, so a cross-backend comparison treats it as a volatile value.
- * Unanchored and without flags; build a `g` copy to replace every match.
+ * Matches the username a cross-process `fixture.create_account()` generates when
+ * given none — fresh per call, so a cross-backend comparison treats it as a
+ * volatile value. In-process names (`test_user_1`) don't match. Unanchored and
+ * without flags; build a `g` copy to replace every match.
  */
 export const GENERATED_USERNAME_PATTERN = /test_user_[0-9a-z]+_[0-9a-z]+_[0-9a-z]+/;
+/**
+ * The username `mint_account` uses when given none: `test_user_`, then the
+ * process id, the time in milliseconds and a counter, each in base36. An edit to
+ * the format changes `GENERATED_USERNAME_PATTERN` with it.
+ */
 const generate_default_username = (): string => {
 	const suffix = `_${PID_BASE36}_${Date.now().toString(36)}_${(++username_counter).toString(36)}`;
 	const max_prefix = USERNAME_LENGTH_MAX - suffix.length;
@@ -627,20 +498,14 @@ const generate_default_username = (): string => {
 };
 
 /**
- * POST a JSON-RPC call via the supplied transport and return the raw
- * `result` field. Throws with a labeled error on HTTP failure or RPC
- * error envelope. Used by the cross-process setup harness for
- * keeper-driven and per-test RPC plumbing — the setup module talks to
- * the running backend at the wire level rather than via the
- * spec-driven `rpc_call_for_spec` because each call is internal to the
- * harness and doesn't need spec-shape validation (callers narrow the
- * `unknown` result against the shape they expect).
+ * POST a JSON-RPC call over the transport and return its `result` unparsed,
+ * for the caller to narrow.
  *
- * An `undefined` `params` leaves the key off the envelope — the no-arg call
- * of a void-input method. `extra_headers` covers the daemon-token auth case for
- * `_testing_reset`; `Content-Type: application/json` is always set.
- * The JSON-RPC `id` mirrors `method` so server-side logs correlate
- * cleanly.
+ * @param params - `undefined` leaves the key off the envelope, the no-arg call
+ *   of a void-input method
+ * @param backend_name - labels the error
+ * @throws Error naming the method and backend on a non-2xx status or an error
+ *   envelope
  */
 const rpc_via_transport = async (
 	transport: FetchTransport,
@@ -673,15 +538,13 @@ const rpc_via_transport = async (
 
 /**
  * Capture a backend's schema snapshot over the `_testing_schema_snapshot`
- * RPC action (keeper daemon-token channel). The canonical way for a
- * cross-impl parity gate to read each backend's live schema — pair two
- * calls with `assert_schema_snapshots_equal` (`testing/schema_parity.ts`).
+ * RPC action (keeper daemon-token channel). Pair two calls with
+ * `assert_schema_snapshots_equal` (`testing/schema_parity.ts`) to compare two
+ * backends' live schemas. The answer is cast to `SchemaSnapshot`, not checked
+ * against it.
  *
- * `exclude_tables` drops documented divergences from both sides before
- * comparison (e.g. a cell-primary Rust backend lacks tables the TS schema
- * has). Each impl answers from its own introspection — TS via
- * `query_schema_snapshot`, Rust via `fuz_db::query_schema_snapshot` — and
- * the snapshot shapes match by design.
+ * @param options.exclude_tables - tables left out of the snapshot, for a
+ *   documented divergence: pass the same list to both calls
  */
 export const capture_schema_snapshot = async (
 	handle: ReconstructedBootstrappedBackendHandle,
@@ -695,22 +558,17 @@ export const capture_schema_snapshot = async (
 		handle.config.name,
 		{ [DAEMON_TOKEN_HEADER]: handle.daemon_token }
 	);
-	// TODO: cast, not parse — `parse(SchemaSnapshot, raw)` would validate the wire
-	// against the schema (the `capture_action_manifest` twin parses + uses a
-	// strict object); parsing here may surface a latent schema-model gap to
-	// reconcile first, so it's left as a follow-up.
+	// TODO: parse with `parse_capture_answer`, as the other `capture_*` probes do
 	return raw as SchemaSnapshot;
 };
 
 /**
- * Parse a `capture_*` probe's answer with `schema`: the
- * parsed value, or a throw naming `method` with the issues, so a shape drift
- * between the TS and Rust answers fails loud at the boundary.
+ * Parse a backend's answer with `schema`, so a missing or mistyped field fails
+ * here, naming `method` and the issues. A key the schema doesn't declare throws
+ * only when the schema is strict: a `strip_object` drops it silently.
  *
- * @param method - the `_testing_*` method that answered, named in the error
- * @param schema - the answer's schema
+ * @param method - the RPC method that answered, named in the error
  * @param raw - the answer as it came off the wire
- * @returns the parsed answer, the schema's output
  * @throws Error when `raw` fails `schema`
  */
 export const parse_capture_answer = <T extends AnySchema>(
@@ -726,16 +584,8 @@ export const parse_capture_answer = <T extends AnySchema>(
 };
 
 /**
- * Capture a no-arg (void-input) daemon-token introspection RPC, sent with no
- * params, and validate the wire response against `schema`.
- * The shared shape behind the parse-based `capture_*` cross-impl parity
- * probes: call a `_testing_*` introspection action over the keeper's
- * daemon-token channel, then `parse_capture_answer`.
- *
- * (`capture_schema_snapshot` deliberately stays separate: it *casts* rather
- * than parses — narrowing a large snapshot to the schema model would silently
- * drop unmodeled fields the parity diff should still see — and it takes an
- * `exclude_tables` param.)
+ * Call a void-input `_testing_*` introspection action over the keeper's
+ * daemon-token channel and parse the answer (`parse_capture_answer`).
  */
 const capture_via_daemon = async <T extends AnySchema>(
 	handle: ReconstructedBootstrappedBackendHandle,
@@ -756,12 +606,10 @@ const capture_via_daemon = async <T extends AnySchema>(
 /**
  * Capture a backend's live RPC action manifest over the
  * `_testing_action_manifest` RPC action (keeper daemon-token channel). The
- * action-surface twin of `capture_schema_snapshot` — pair two calls with
+ * action-surface twin of `capture_schema_snapshot`: pair two calls with
  * `assert_action_manifests_equal` (`testing/cross_backend/action_manifest_parity.ts`)
- * to gate that the TS spine and the Rust `testing_spine_stub` mount the same
- * method set with the same per-method auth shape. Each impl answers from its
- * own live registry (TS via `build_action_manifest`, Rust via the
- * `fuz_testing` mirror); the normalized shapes match by design.
+ * to check that two backends mount the same methods with the same per-method auth
+ * shape.
  */
 export const capture_action_manifest = async (
 	handle: ReconstructedBootstrappedBackendHandle
@@ -770,14 +618,11 @@ export const capture_action_manifest = async (
 
 /**
  * Capture a backend's `schema_version` migration tracker over the
- * `_testing_migration_tracker` RPC action (keeper daemon-token channel). The
- * provenance twin of `capture_schema_snapshot` — where that reads the
- * resulting schema (and excludes the tracker), this reads the tracker rows
- * themselves. Pair two calls with `assert_migration_trackers_equal`
- * (`testing/schema_parity.ts`) to gate that the TS spine and the Rust
- * `testing_spine_stub` record byte-identical migration identity
- * (`namespace` + `name` + `sequence` + `checksum`) — the invariant the schema-snapshot
- * gate is blind to.
+ * `_testing_migration_tracker` RPC action (keeper daemon-token channel): the
+ * rows `capture_schema_snapshot` leaves out. Pair two calls with
+ * `assert_migration_trackers_equal` (`testing/schema_parity.ts`) to check that two
+ * backends record the same migration identity (`namespace` + `name` + `sequence` +
+ * `checksum`).
  */
 export const capture_migration_tracker = async (
 	handle: ReconstructedBootstrappedBackendHandle
@@ -785,35 +630,30 @@ export const capture_migration_tracker = async (
 	capture_via_daemon(handle, '_testing_migration_tracker', MigrationTracker);
 
 /**
- * The seconds `mint_expired_token` and `mint_expired_session` pull a
- * credential's expiry in to — over
- * `_testing_shorten_credential_expiry` cross-process, with its statement
- * in-process — the backdoor's floor
- * (`TESTING_SHORTEN_CREDENTIAL_EXPIRY_MIN_SECONDS`, which this module does not
- * import: its module carries the in-process backend), so the wait is as short
- * as the backdoor allows; a floor raised past it fails the call loud.
+ * Seconds from now that `mint_expired_token` and `mint_expired_session` cut a
+ * credential's expiry to. It is the lowest `_testing_shorten_credential_expiry`
+ * accepts (`TESTING_SHORTEN_CREDENTIAL_EXPIRY_MIN_SECONDS`), to keep the wait
+ * short, and is written out because importing that constant would load the
+ * in-process backend.
  */
 export const EXPIRED_CREDENTIAL_SHORTEN_SECONDS = 1;
 
 /**
- * How long the cross-process `mint_expired_token` and `mint_expired_session`
- * wait after the shorten answers: the row's `expires_at` is
- * `EXPIRED_CREDENTIAL_SHORTEN_SECONDS` past the
- * database's `NOW()` of a statement that ran before the answer, so once this
- * much has passed on the same clock the row is expired when the token is sent.
- * The margin covers the timer firing early by its rounding. The in-process
- * fixture moves the rows back by it rather than waiting.
+ * How long the cross-process `mint_expired_token` and `mint_expired_session` wait
+ * once the backdoor answers. The expiry counts from a database `NOW()` before that
+ * answer, so the row is expired when the wait ends. The margin covers a timer that
+ * fires early. In-process the rows are moved back by this much instead.
  */
 export const EXPIRED_CREDENTIAL_WAIT_MS = EXPIRED_CREDENTIAL_SHORTEN_SECONDS * 1000 + 50;
 
 /** The account id an `account_verify` answer names, all a liveness check reads of it. */
 const VerifyResponseShape = strip_object({ id: string });
 
-/** What `assert_credential_authenticates` sends and expects. */
 export interface AssertCredentialAuthenticatesOptions {
 	/**
-	 * A transport carrying no credential of its own: an empty jar, refused
-	 * otherwise, since a cookie it carried would answer for the credential.
+	 * A transport with an empty jar, refused otherwise. Build it with `origin: null`
+	 * for a bearer or daemon token, which the auth middleware discards beside an
+	 * `Origin`.
 	 */
 	readonly transport: FetchTransport;
 	/** The RPC endpoint `account_verify` (`account_verify_action_spec`) is mounted on. */
@@ -827,17 +667,13 @@ export interface AssertCredentialAuthenticatesOptions {
 }
 
 /**
- * Prove a credential authenticates — `account_verify` answers 200 naming the
- * expected account — before a fixture relies on it. A refusal reaches the same
- * answer whether the credential was killed, never worked, or belongs to
- * another account, so without this a `mint_revoked_*` that minted nothing, an
- * expiry over a token that never worked, or a `scoped_token` minted on the
- * wrong account would pass every row its principal backs; with it, the
- * principal's refusal can only come from the state the fixture put it in (the
- * revocation, the expiry, the scope).
+ * Prove a credential authenticates, by `account_verify` answering 200 as the
+ * expected account, before a fixture relies on it. One that never worked is
+ * refused just as a revoked or expired one is, so a case built on it would pass
+ * for the wrong reason.
  *
- * @param options - the transport, endpoint, credential and expected account
- * @throws Error naming the accessor when the credential does not answer as the account
+ * @throws Error naming the accessor when the credential does not answer as the
+ *   account, or when `transport` holds a cookie
  */
 export const assert_credential_authenticates = async (
 	options: AssertCredentialAuthenticatesOptions
@@ -919,12 +755,10 @@ export interface MatchedTestingResetSeeds<TAccount> {
  * Match a `_testing_reset` answer's seeded accounts and actors to the request,
  * by username (as the spines store it, lowercase) and by actor name — never by
  * position. Every spine implements the backdoor itself, so a seed it drops,
- * duplicates, renames, or reorders must fail the setup rather than hand a test
- * the wrong account or none.
+ * duplicates or renames must fail the setup rather than hand a test the wrong
+ * account or none.
  *
  * @param backend_name - the backend that answered, for the error
- * @param requested - the usernames and actor names the reset asked for
- * @param seeded - the reset's `extra_accounts` and `extra_actors`
  * @throws Error naming the backend and each missing, unexpected, or duplicated seed
  */
 export const match_testing_reset_seeds = <
@@ -998,10 +832,12 @@ export const match_testing_reset_seeds = <
 
 /**
  * Fire the `_testing_reset` RPC action over the keeper's daemon-token
- * channel. Wipes the DB, re-seeds a fresh keeper (with any
- * `extra_keeper_roles`), and seeds any caller-requested
- * `extra_accounts`. Returns the new credentials so the per-test fixture
- * can close over them.
+ * channel: the backend wipes its auth rows and whatever its `reset_state`
+ * clears, seeds a fresh keeper (with any `extra_keeper_roles`, `extra_actors`)
+ * and any `extra_accounts`, and answers the new credentials.
+ *
+ * @throws Error when the answer is malformed or its seeds don't match the
+ *   request (`match_testing_reset_seeds`)
  */
 const fire_testing_reset = async (
 	handle: ReconstructedBootstrappedBackendHandle,
@@ -1060,10 +896,9 @@ const fire_testing_reset = async (
 };
 
 /**
- * Extract the named cookie's value from `transport.cookies()`. The jar
- * stores `name=value` heads; this peels the value side for the named
- * cookie. Throws when the cookie is missing — every authenticated
- * mint should land one in the jar, so absence is a setup bug.
+ * Extract the named cookie's value from `transport.cookies()`. Throws when the
+ * cookie is missing — every authenticated mint should land one in the jar, so
+ * absence is a setup bug.
  */
 const extract_cookie_value = (
 	transport: FetchTransport,
@@ -1084,22 +919,13 @@ const extract_cookie_value = (
 };
 
 /**
- * Mint an account via invite-gated `POST /signup` + `POST /login` on a
- * fresh `FetchTransport`, then create an API token via the
- * `account_token_create` RPC so the returned account has both session
- * + bearer credentials.
+ * Mint an account through the production surface: the keeper's username-scoped
+ * `invite_create`, `POST /signup` and `POST /login` on a fresh `FetchTransport`,
+ * then `account_token_create`, so it has both session and bearer credentials.
+ * The invite lets the backend keep its production `open_signup: false` default.
  *
- * The keeper (admin via bootstrap, holds both `ROLE_KEEPER` +
- * `ROLE_ADMIN`) creates a username-scoped invite via `invite_create`
- * RPC; signup claims the invite atomically. Lets the cross-process
- * harness stay on the production `open_signup: false` default —
- * mirroring real-user signup semantics rather than synthetically
- * opening signup for the duration of the suite.
- *
- * Signup and login both fire so the per-test fixture exercises both
- * production code paths — signup mints the account + initial session;
- * login replaces the cookie with a fresh one (so any login-specific
- * post-conditions hold).
+ * The login doesn't end signup's session, so the account holds two; the
+ * transport and `session_cookie` carry the login's.
  */
 const mint_account = async (
 	handle: ReconstructedBootstrappedBackendHandle,
@@ -1118,24 +944,12 @@ const mint_account = async (
 	api_token: string;
 }> => {
 	const transport = create_fetch_transport({ base_url: handle.config.base_url });
-	// Caller-supplied usernames pass through as-is — fresh-keeper-per-test
-	// wipes the DB between tests, so hardcoded names (e.g. `'eve_attacker'`,
-	// `'user_two'`) don't collide. Default to a unique generated name when
-	// the caller doesn't care.
+	// a hardcoded name is free again after each reset, which wipes the accounts
 	const username = options.username ?? generate_default_username();
-	// Use the shared `DEFAULT_TEST_PASSWORD` so the cross-process bootstrap
-	// can never drift from the in-process default — the integration suite's
-	// hardcoded login bodies also import the same constant, so a future
-	// divergence becomes a typecheck miss instead of a runtime password
-	// mismatch (which previously silently 401'd ~20 login tests).
 	const password = options.password_value ?? DEFAULT_TEST_PASSWORD;
 
-	// Keeper creates a username-scoped invite so the signup below can claim
-	// it. The keeper holds `ROLE_ADMIN` from bootstrap (see
-	// `bootstrap_account.ts` — both `ROLE_KEEPER` and `ROLE_ADMIN` grants
-	// are created in the bootstrap transaction), so `invite_create` (admin-
-	// only) authorizes without any extra grants. It acts as the keeper's
-	// bootstrap actor, the one holding those grants, so a keeper seeded with
+	// `invite_create` is admin-only. It acts as the keeper's bootstrap actor,
+	// the one holding the `ROLE_ADMIN` grant, so a keeper seeded with
 	// `extra_actors` resolves it too rather than answering `actor_required`.
 	const invite_result = (await rpc_via_transport(
 		handle.keeper_transport,
@@ -1151,14 +965,8 @@ const mint_account = async (
 		);
 	}
 
-	// Thread the optional email onto the production signup body — the
-	// username-scoped invite above matches on username regardless of the
-	// email, so the account lands with the email set (exercising the
-	// username-or-email login lookup). Guard on `!== undefined` (not truthy)
-	// to match the other three email guards (`create_account` here +
-	// `app_server.ts`): "requested" is `undefined` vs present, so a
-	// caller-supplied value is forwarded verbatim and signup validates it,
-	// rather than the truthy form silently dropping an empty string.
+	// `email` is guarded on `!== undefined`, not truthiness, so an empty string
+	// reaches signup and is refused there rather than silently dropped
 	const signup_response = await transport(options.signup_path, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
@@ -1229,16 +1037,12 @@ const mint_account = async (
 };
 
 /**
- * Grant additional roles to a per-test account by driving the production
+ * Grant roles to a minted account by driving the production
  * `role_grant_offer_create` (keeper) + `role_grant_offer_accept`
- * (account) consent flow. After this returns, the account holds a real
- * `role_grant` row for each role — indistinguishable from a production
- * grant. Costs ~2 RPCs (~30-50ms) per role.
+ * (account) consent flow, one role at a time.
  *
- * Used by `fixture.create_account({roles: [...]})`. Roles whose
- * `RoleSpec.grant_paths` don't include `'admin'` reject at
- * offer-create time and surface a loud RPC error — those roles must be
- * declared via `extra_accounts` instead (bootstrap-time seeding).
+ * @throws Error on a role whose `RoleSpec.grant_paths` doesn't include `'admin'`,
+ *   refused at the offer: seed it with `extra_accounts` instead
  */
 const grant_roles_via_offer_accept = async (
 	handle: ReconstructedBootstrappedBackendHandle,
@@ -1280,13 +1084,7 @@ const grant_roles_via_offer_accept = async (
 	}
 };
 
-/**
- * Build a keeper-authenticated `FetchTransport` that closes over the
- * supplied session cookie. Used by the per-test fixture so each call to
- * `setup_test()` builds a transport carrying the freshly re-seeded
- * keeper's cookie (not the original `globalSetup` keeper's, which is
- * stale after `_testing_reset` wipes it).
- */
+/** A keeper-authenticated `FetchTransport`, its jar holding `session_cookie`. */
 const create_keeper_transport = (
 	handle: ReconstructedBootstrappedBackendHandle,
 	cookie_name: string,
@@ -1298,11 +1096,8 @@ const create_keeper_transport = (
 	});
 
 /**
- * The daemon-token twin of `create_keeper_transport`: no cookie jar, so a
- * daemon-token call carries that credential alone, and `origin: null` so the
- * daemon-token middleware doesn't discard the credential as browser-context.
- * Used for the per-test `_testing_*` daemon-token calls (the rebuilt handle's
- * `keeper_daemon_transport`).
+ * The daemon-token twin of `create_keeper_transport`: its jar starts empty and it
+ * sends no `Origin` (`BootstrappedBackendHandle.keeper_daemon_transport`).
  */
 const create_keeper_daemon_transport = (
 	handle: ReconstructedBootstrappedBackendHandle
@@ -1315,25 +1110,17 @@ const create_keeper_daemon_transport = (
 /**
  * Build a `SetupTest` against a spawned + bootstrapped backend.
  *
- * Per-test body (unconditional reset — fresh keeper every test):
+ * Each call of the result fires `_testing_reset` with the seeds `options` names
+ * and resolves a `TestFixture` over the fresh keeper. The reset wipes the auth
+ * rows, every earlier fixture's sessions and API tokens with them, and whatever
+ * the test binary's `reset_state` clears. A domain row it doesn't clear can outlive
+ * the test that wrote it. Called inside a test, the result also registers the
+ * database invariant check for when that test finishes
+ * (`register_db_invariants_check`).
  *
- * 1. Fire `_testing_reset` via the keeper's daemon-token channel. The
- *    action wipes auth tables, seeds a fresh keeper (with
- *    `extra_keeper_roles` applied), seeds any `extra_accounts`, and
- *    returns the new credentials.
- * 2. Build the `TestFixture` closing over the new keeper as the
- *    fixture's primary `account` / `actor` (matching in-process
- *    semantics). `fixture.extra_accounts[username]` exposes any
- *    bootstrap-time secondaries.
- * 3. `fixture.create_account()` mints additional *post-bootstrap*
- *    accounts via the production signup + login flow (invite → signup
- *    → login → token). Roles go through offer/accept (production
- *    consent path).
- *
- * No `reset: boolean` opt-in — every test runs against a freshly
- * bootstrapped keeper. This converges in-process and cross-process
- * keeper lifetimes; mutation-cascade tests (password change,
- * revoke-all) and hardcoded-username signup tests work uniformly.
+ * @throws Error at once, not from the returned function, on a backend that doesn't
+ *   declare `_testing_db_invariants` in `capabilities.testing_backdoors`, unless
+ *   `options.exclude_db_invariants` names `all`, or on an invalid exclusion
  */
 export const default_cross_process_setup = (
 	handle: ReconstructedBootstrappedBackendHandle,
@@ -1373,14 +1160,8 @@ export const default_cross_process_setup = (
 			extra_actors: extra_actor_names
 		});
 
-		// Rebuild the keeper transport with the new session cookie — the
-		// reset action wiped the `globalSetup` keeper's auth_session row,
-		// so the handle's `keeper_transport` is now signing requests with
-		// a stale cookie. The new transport closes over the fresh
-		// `session_cookie` for any keeper-acting calls this test makes
-		// (e.g. `fixture.create_account()`'s `invite_create` step).
+		// the reset wiped the handle's keeper, whose cookie is now stale
 		const keeper_transport = create_keeper_transport(handle, cookie_name, keeper.session_cookie);
-		// a fresh cookie-free daemon-token transport per test
 		const keeper_daemon_transport = create_keeper_daemon_transport(handle);
 		const refreshed_handle: ReconstructedBootstrappedBackendHandle = {
 			...handle,
@@ -1468,11 +1249,7 @@ export const default_cross_process_setup = (
 			return other;
 		};
 
-		// Per-test transport — fresh jar carrying the new keeper's cookie
-		// so requests authenticate as the keeper without callers having to
-		// thread cookies manually. Tests acting as the fresh keeper use
-		// this transport directly; tests minting secondaries thread the
-		// secondary's transport via `fixture.create_account()`.
+		// a jar of its own, apart from `keeper_transport`'s, which `create_account` uses
 		const transport = create_fetch_transport({
 			base_url: handle.config.base_url,
 			initial_cookies: [`${cookie_name}=${keeper.session_cookie}`]

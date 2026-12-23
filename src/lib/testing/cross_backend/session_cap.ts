@@ -6,9 +6,7 @@ import '../assert_dev_env.ts';
  *
  * Both spines cap concurrent sessions per account (the TS
  * `query_session_enforce_limit` / `DEFAULT_MAX_SESSIONS`, the Rust
- * `create_capped_session`). Each spine's own tests pin its half in-process;
- * nothing in them crosses the wire, so a spine that lost the cap would fail
- * no shared test. This suite is the pin that runs on *both*. It pins:
+ * `create_capped_session`). This suite holds each to the same behavior:
  *
  * - **the cap bounds concurrent sessions, by eviction not refusal** — logging in
  *   `max_sessions + 1` times succeeds every time (a login is never denied for
@@ -16,48 +14,35 @@ import '../assert_dev_env.ts';
  *   cookies resolves afterward, and the account lists exactly `max_sessions`
  *   sessions.
  * - **the evicted session is the oldest, and only it** — the first login's
- *   cookie no longer authenticates once the cap is exceeded. A spine with no
- *   cap authenticates it fine, and one evicting all but the newest fails the
- *   newest-`max_sessions` check, which is exactly the defects this catches.
+ *   cookie no longer authenticates once the cap is exceeded.
  * - **the session list marks the caller's own session `is_current`** — each
  *   login's `account_session_list` marks exactly one row, its own, over HTTP
  *   and (when `ws` mounts the account actions) over a socket the login
  *   opened, and a bearer or daemon-token caller's list marks none (no session
  *   authenticated it), even when a session cookie rides beside the daemon
- *   token. Computed per request, so two logins see different current rows.
+ *   token.
  * - **an evicted session's socket is closed** (when `ws` is supplied) — the cap
- *   deletes the session row, and a WebSocket never re-reads its session, so
- *   the login that evicts it must close the socket it opened
+ *   deletes the session row, and an admitted WebSocket doesn't re-read its
+ *   session, so the login that evicts it must close the socket it opened
  *   (`WS_CLOSE_SESSION_REVOKED` with its reason), once the eviction has
- *   committed, and leave a socket on a session it kept open and dispatching. A
- *   spine that only deletes the row leaves the socket running on a dead
- *   session; one that closes the account's sockets drops the kept one.
+ *   committed, and leave a socket on a session it kept open and dispatching.
  * - **concurrent logins at the cap all succeed** and leave the account at
  *   exactly the cap. The logins of one account take turns on its row lock, so
  *   each evicts against a count holding the ones before it; without that, two
- *   logins each count without the other's row and both commit above the cap,
- *   or deadlock in their evictions and answer 500. The burst can only show the
- *   race when it happens: the exact pin — a login waiting on another's
- *   uncommitted mint — is each spine's own real-Postgres test (and a backend
- *   on a one-connection engine serializes the burst whatever it locks).
+ *   logins each count without the other's row and both commit above the cap.
+ *   The burst shows the race only when it happens, so a pass doesn't prove the
+ *   lock, and a backend on a one-connection engine serializes the burst whatever
+ *   it locks.
  *
- * **Why `max_sessions + 1` logins and not `max_sessions`.** The starting session
- * count isn't zero and isn't guaranteed equal across impls — `create_account`
- * seeds its own session on the Rust cradle. Overshooting by one guarantees at
- * least one eviction whatever the baseline is, and the *oldest* login is the
- * first to go either way. Once the logins overshoot, the account holds exactly
- * the cap — the newest `max_sessions`, all of them this case's logins — so the
- * session count and the per-login checks are baseline-independent and
- * wire-observable (no DB channel).
+ * **Why `max_sessions + 1` logins and not `max_sessions`.** The account holds
+ * sessions before the first login: `create_account` leaves two, signup's and its
+ * own login's. After `max_sessions + 1` more, the newest `max_sessions` are all
+ * this case's logins and the first of them is evicted, however many sessions the
+ * account began with.
  *
- * Both surfaces are flat REST (`POST /api/account/login`, `GET /api/account/status`)
- * on every spine, so this is an imperative suite (not a `conformance_table` row)
- * — the sibling of `cookie_attributes.ts` / `origin.ts` / `login_security.ts`.
- * **Cross-process only**, and load-bearingly so: each login is held on its own
- * `fresh_transport` and identified by that transport's cookie jar, which
- * in-process is a jar-less passthrough. That also keeps the suite free of a
- * fourth `Set-Cookie` parser — reading the raw header is `cookie_attributes.ts`'s
- * job, and this case only needs "does this login still authenticate".
+ * **Cross-process only**: each login is held on its own `fresh_transport` and
+ * identified by that transport's cookie jar, and an in-process transport has no
+ * jar.
  *
  * @module
  */
@@ -87,7 +72,6 @@ import {
 } from './spine_surface_constants.ts';
 import type { WsEndpointTarget } from './ws_endpoint.ts';
 
-/** Options for the session-cap parity suite. */
 export interface SessionCapCrossTestOptions {
 	/** Per-test fixture producer (cross-process only — see the module doc). */
 	readonly setup_test: SetupTest;
@@ -97,28 +81,44 @@ export interface SessionCapCrossTestOptions {
 	 */
 	readonly capabilities: Pick<BackendCapabilities, 'ws' | 'ws_account_actions'>;
 	/**
-	 * The cap both spines enforce. Defaults to `DEFAULT_MAX_SESSIONS` — the TS
-	 * route default and the Rust `const`. A consumer that overrides
-	 * `max_sessions` on the TS side passes its value here.
+	 * The cap both spines enforce: the TS route default and the Rust `const`. A
+	 * consumer that overrides `max_sessions` on the TS side passes its value here.
+	 *
+	 * @default DEFAULT_MAX_SESSIONS
 	 */
 	readonly max_sessions?: number;
-	/** REST login route path. Default `/api/account/login`. */
+	/**
+	 * REST login route path.
+	 *
+	 * @default SPINE_ACCOUNT_LOGIN_PATH
+	 */
 	readonly login_path?: string;
-	/** REST account-status route path. Default `/api/account/status`. */
+	/**
+	 * REST account-status route path.
+	 *
+	 * @default SPINE_ACCOUNT_STATUS_PATH
+	 */
 	readonly status_path?: string;
-	/** JSON-RPC endpoint path, for the session-list case. Default `SPINE_RPC_PATH`. */
+	/**
+	 * JSON-RPC endpoint path, for the session lists.
+	 *
+	 * @default SPINE_RPC_PATH
+	 */
 	readonly rpc_path?: string;
 	/**
-	 * Where the backend's WebSocket endpoint is, for the socket cases. Pass it
-	 * when the backend has a WS transport (`capabilities.ws`); omitted, those
-	 * cases skip, declared by path where `capabilities.ws` holds.
+	 * Where the backend's WebSocket endpoint is, for the socket cases. Pass it when
+	 * the backend has a WS transport. Omitted, those cases skip, and one whose
+	 * capability flags all hold is then a skip to declare in `expected_skips`
+	 * (`test_if`).
 	 */
 	readonly ws?: WsEndpointTarget;
 	/**
-	 * The roles the account whose socket the `ws` case watches is created with, for a
-	 * backend whose WS upgrade requires a role (an admin-gated `/api/ws`
-	 * refuses a roleless account's upgrade). Each must be admin-grantable — the
-	 * fixture offers it. Default none.
+	 * Roles for the accounts whose logins open a socket, for a backend whose WS
+	 * upgrade requires a role (an admin-gated `/api/ws` refuses a roleless
+	 * account's upgrade). The session-list case over HTTP creates its account with
+	 * them too. Each must be admin-grantable, since the fixture offers it.
+	 *
+	 * @default []
 	 */
 	readonly ws_account_roles?: ReadonlyArray<string>;
 }
@@ -129,11 +129,9 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 	const login_path = options.login_path ?? SPINE_ACCOUNT_LOGIN_PATH;
 	const status_path = options.status_path ?? SPINE_ACCOUNT_STATUS_PATH;
 	const rpc_path = options.rpc_path ?? SPINE_RPC_PATH;
-	// Fresh-keeper-per-test wipes the DB between tests, so a literal username
-	// never collides (see `setup.ts`).
+	// each test's setup resets the accounts, so a literal username is free
 	const username = 'session_cap_user';
 
-	/** Log `username` in on a fresh transport — one login, one session, one jar. */
 	const login = (fixture: TestFixture, label: string): Promise<FetchTransport> =>
 		login_fresh_session(fixture, {
 			login_path,
@@ -167,11 +165,7 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 			const fixture = await setup_test();
 			await fixture.create_account({ username, password_value: DEFAULT_TEST_PASSWORD });
 
-			// One transport per login, each with its own empty jar, so each ends up
-			// holding exactly that login's session cookie and re-sends it on any
-			// later request. That's why this suite is cross-process only: in-process
-			// `fresh_transport` is a jar-less passthrough and every session would
-			// look alike. Held oldest-first.
+			// held oldest-first
 			const sessions: Array<FetchTransport> = [];
 			for (let i = 0; i < max_sessions + 1; i++) {
 				sessions.push(await login(fixture, `login ${i + 1}/${max_sessions + 1}`));
@@ -225,7 +219,7 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 			const fixture = await setup_test();
 			await fixture.create_account({ username, password_value: DEFAULT_TEST_PASSWORD });
 			const burst = max_sessions * 3;
-			// each asserts its own 200 — a login lost to an eviction deadlock is a 500
+			// each asserts its own 200
 			const sessions = await Promise.all(
 				Array.from({ length: burst }, (_, i) =>
 					login(fixture, `concurrent login ${i + 1}/${burst}`)
@@ -362,10 +356,9 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 
 		// `max_sessions` further logins leave the watched session outside the
 		// newest `max_sessions`, so it is evicted whatever sessions the account
-		// held before it (`create_account` seeds one on some cradles). A socket on
-		// the first of those logins — inside the newest `max_sessions` throughout —
-		// must stay open: the eviction closes the evicted session's sockets, not
-		// the account's.
+		// held before it. A socket on the first of those logins — inside the newest
+		// `max_sessions` throughout — must stay open: the eviction closes the
+		// evicted session's sockets, not the account's.
 		test_if(
 			requires(capabilities, ['ws'], ws !== undefined),
 			'a session the cap evicts has its open socket closed',

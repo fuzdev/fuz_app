@@ -4,32 +4,19 @@ import '../assert_dev_env.ts';
  * Cross-backend parity suite for `self_service_role_set` — an admin's revoke
  * sticks — and the `RoleSpec.revoked_with` cascade beside it.
  *
- * `self_service_role_set` is opt-in (not in the standard bundle); every spine
- * binary live-mounts it over the spine's roles but keeps it off the declared
- * surface (`create_spine_surface_spec`), as it does `actor_lookup`. The suite
- * holds the twins to one answer, one audit row and one rule:
+ * `self_service_role_set` is opt-in (not in the standard bundle); each
+ * reference spine binary live-mounts it over the spine's roles but keeps it off
+ * the declared surface (`create_spine_surface_spec`), as it does `actor_lookup`.
+ * On a backend that mounts no `self_service_role_set`,
+ * `describe_spine_cross_suites` skips the suite (`SURFACE_GATED_SPINE_SUITES`).
+ * The cases:
  *
- * - **eligibility** — a registered role outside the eligible list
- *   (`SPINE_PARTICIPANT_ROLE`) is 403 `role_not_self_service_eligible`, `role
- *   not eligible for self-service`, and grants nothing;
- * - **an admin's revoke sticks** — after the keeper's `role_grant_revoke` of
- *   the account's self-enabled `SPINE_SELF_SERVICE_ROLE`, the enable is 403
- *   `role_self_service_revoked`, `role was revoked by an admin`, with a
- *   `role_grant_create` failure row and no grant;
- * - **an admin's `role_grant_assign` clears it** — a self disable then enable
- *   re-grants;
- * - **an accepted admin offer clears it** — the same;
- * - **the `revoked_with` cascade** — the keeper's revoke of a global
- *   `SPINE_PARTICIPANT_ROLE` grant revokes the actor's
- *   `SPINE_PARTICIPANT_LEAD_ROLE` grant with it: one `role_grant_revoke` row
- *   each, the dependent's with `reason` `role_grant_revoked_with` and the
- *   anchor as `cause_id`, and the pending offer of the dependent superseded
- *   with the dependent's revoke as its `cause_id`.
- *
- * Runs cross-process only, under `spine_suites.cross.test.ts`; the in-process
- * twins are `auth/self_service_role_actions.revoke_sticks.db.test.ts` and
- * `auth/role_grant_offer_actions.revoked_with.db.test.ts`. Ungated: every
- * spine mounts the toggle.
+ * - a registered role outside the eligible list is refused, and nothing is granted
+ * - once an admin revokes a self-enabled role, the account's enable is refused and
+ *   audited, until an admin assigns the role or the account accepts an admin's
+ *   offer of it
+ * - an admin's revoke of a global anchor grant revokes its dependent grant and
+ *   supersedes the dependent's pending offer, both audited with their cause
  *
  * @module
  */
@@ -57,7 +44,6 @@ import {
 	SPINE_SELF_SERVICE_ROLE
 } from './spine_surface_constants.ts';
 
-/** Options for the self-service role parity suite — the standard RPC-path shape. */
 export type SelfServiceRoleCrossTestOptions = RpcPathCrossSuiteOptions;
 
 export const describe_self_service_role_cross_tests = (
