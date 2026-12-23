@@ -681,7 +681,7 @@ export const baseline = async (
 				'baseline-name-out-of-order',
 				`baseline: namespace "${ns.namespace}" supplied names are not a prefix of ` +
 					`the code's migrations. At position ${i}: supplied "${names[i]}" but code ` +
-					`expects "${code_names[i]}". Hint: re-order the supplied names to match ` +
+					`expects "${code_names[i] ?? '<beyond end>'}". Hint: re-order the supplied names to match ` +
 					`the code's array order.`,
 				{ namespace: ns.namespace, at_index: i }
 			);

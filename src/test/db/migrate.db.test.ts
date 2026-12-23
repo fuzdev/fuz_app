@@ -795,6 +795,17 @@ describe('baseline', () => {
 		assert.strictEqual(err.at_index, 0);
 	});
 
+	test('baseline-name-out-of-order: a name repeated past the end of the chain', async () => {
+		const ns: MigrationNamespace = { namespace: 'bl_end_ns', migrations: [named('first')] };
+		const err = assert_migration_error(
+			await assert_rejects(() => baseline(db, ns, ['first', 'first']))
+		);
+		assert.strictEqual(err.kind, 'baseline-name-out-of-order');
+		assert.strictEqual(err.at_index, 1);
+		// the Rust twin's words
+		assert.include(err.message, 'supplied "first" but code expects "<beyond end>"');
+	});
+
 	test('empty names: no-op insert, populated guard NOT armed', async () => {
 		// Pinning the contract: baseline(ns, []) is a no-op — no rows inserted,
 		// no error. The populated guard keys on `existing.length > 0`, so a
