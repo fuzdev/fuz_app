@@ -84,9 +84,9 @@ Optional fields:
   into the dispatcher's per-action rate limit. `'mutation'` is per account on
   a limiter of its own, the content-write budget; it and `'account'` /
   `'both'` need `auth.account: 'required'` (`compile_action_registry`). **Throttle-requests semantics**: every
-  invocation records regardless of outcome (unlike REST login's
-  throttle-failures), ahead of param validation so malformed calls are
-  charged too. The limiters are `AppServerOptions.action_ip_rate_limiter` /
+  invocation the auth gates and the limiters admit records, whatever its
+  outcome, ahead of param validation so malformed calls are charged too. The
+  limiters are `AppServerOptions.action_ip_rate_limiter` /
   `action_account_rate_limiter` / `action_mutation_rate_limiter`, threaded into
   both dispatchers, with `action_method_rate_limiters` (from
   `AppServerOptions.action_method_rate_limits`): a method's own budget, charged
@@ -109,14 +109,14 @@ non-`remote_notification` kind.
 ## Registry compile (`actions/compile_action_registry.ts`)
 
 `compile_action_registry` is the shared registration loop called by both
-`create_rpc_endpoint` and `register_action_ws`. Validates these checks in
-order and returns the `Map<method, RpcAction>` the dispatchers use:
+`create_rpc_endpoint` and `register_action_ws`. Runs these checks
+and returns the `Map<method, RpcAction>` the dispatchers use:
 
 - **Schema slots** — `input` and `output` each hold a fuz_schema schema (via `assert_validation_schema`, `schema_issues.ts`), on every spec; a value that is no schema throws naming the action and the slot.
 - **Auth-shape cross-axis invariants** — roles imply a required actor, no accountless actor, nothing to gate on unrestricted auth, no empty `roles` or `credential_types` (via `assert_route_auth_invariants`).
 - **Auth-shape biconditional** — `actor !== 'none' ⟺ input declares acting?: ActingActor` (via `assert_route_auth_acting_biconditional`).
 - **No `auth.required_scope`** — the slot is route-spec-only; nothing mounts a guard from it on an action, so declaring it would be a control that silently does nothing. Narrowed tokens are gated per method by the scope check in `perform_action`, which derives the `rpc:<method>` capability from `spec.method` rather than trusting a hand-written one.
-- **Rate-limit account axis** — `rate_limit: 'account' | 'both'` requires `auth.account === 'required'`.
+- **Rate-limit account axis** — `rate_limit: 'account' | 'both' | 'mutation'` requires `auth.account === 'required'`.
 - **Identity-optional is read-only** — `auth: { account: 'optional', actor: 'optional' }` refuses `side_effects: true`, since an anonymous caller would reach the write. A deliberate anonymous write resolves no actor (`account: 'optional', actor: 'none'`); otherwise require the account.
 - **JSON-RPC §4.2 wire validity** — `request_response` specs with a handler may not use a null schema (`literal(null)`) for input (use a void schema, `s.void`, for nullary), nor a void schema for output (a response always carries a `result`, which clients validate against `spec.output`; use a null schema when there's nothing to return). Both are detected by shape (`is_null_schema` / `is_void_schema`), so a `meta` copy counts.
 - **Unique method names** across the array.
@@ -197,8 +197,8 @@ is refused here too), the GET vs POST split, method lookup
 (`method_not_found`), and the envelope responses, each a `route_raw` result
 built by `serialize_action_result`. GET's query-reading rules (first
 occurrence wins, an undecodable query is `invalid_request` with
-`RPC_GET_UNDECODABLE_QUERY_REASON`) are the cross-impl contract, on the
-module's TSDoc and pinned by the `query_shape` cross suite.
+`RPC_GET_UNDECODABLE_QUERY_REASON`) are the cross-impl contract, on
+`query_first` and `read_query_pairs` and pinned by the `query_shape` cross suite.
 
 - **GET is for reads.** A `side_effects: true` action is refused over GET.
   Every answer of the GET route carries `Cache-Control: no-store`
@@ -232,8 +232,8 @@ and narrows `ctx.auth` through `HandlerForSpec<TSpec>`, built on
 handler's `route.auth` takes:
 
 - `auth.actor === 'required'` → `ctx.auth: RequestActorContext`.
-- `auth.account === 'required' && auth.actor === 'none'` → `ctx.auth: RequestContext`.
-- else (public, optional axes) → `ctx.auth: RequestContext | null`.
+- `auth.account === 'required'` with any other `actor` → `ctx.auth: RequestContext`.
+- else (public, optional account) → `ctx.auth: RequestContext | null`.
 
 Use it at every spec → handler binding site so handler-type errors surface
 at the factory call. A spec typed without its literal `auth` falls through to
@@ -499,8 +499,8 @@ TSDoc. The role-grant-offer sends: `auth/CLAUDE.md` §WS notifications.
 `WsEndpointSpec` (fields on its TSDoc) or a factory over the server context.
 `create_app_server` mounts each through `register_action_ws`, ahead of
 `post_route_middleware` and the static fallback, and gives it what a hand
-mount would have to remember: the RPC endpoints' action limiters (one budget
-per action across transports), the server's `allowed_origins` when the spec
+mount would have to remember: the RPC endpoints' action limiters (a budget
+spans both transports), the server's `allowed_origins` when the spec
 sets none, the surface entry, the revocation guard, its registry on
 `deps.notification_sender` and `deps.connection_closer`, reachable at
 `app_server.ws_endpoints[path]`, and its view of `deps.request_tracker`

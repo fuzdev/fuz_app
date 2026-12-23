@@ -1,14 +1,8 @@
 /**
- * Single JSON-RPC 2.0 endpoint from action specs.
- *
- * `create_rpc_endpoint` produces `RouteSpec[]` (GET + POST on one path)
- * with an internal dispatcher. Method name lives in the JSON-RPC envelope
- * (POST body or GET query string), not the URL. Auth is checked per-action
- * inside the dispatcher.
- *
- * Handler signature: `(input: TInput, ctx: ActionContext) => TOutput`
- * where `ActionContext` (`actions/action_types.ts`) provides auth identity,
- * DB, and framework context.
+ * The HTTP binding of the action system: `create_rpc_endpoint` serves a list of
+ * actions as one JSON-RPC 2.0 path, with the method named in the envelope, not the
+ * URL. `perform_action` runs each call, as it does for the WebSocket endpoint
+ * (`register_action_ws`).
  *
  * @module
  */
@@ -42,82 +36,76 @@ import { admit_request_json_text, parse_json_text } from '../http/json_text.ts';
 import { query_first } from '../http/request_target.ts';
 
 /**
- * The `Cache-Control` every answer of the RPC endpoint's `GET` route carries
- * — a read is per caller and per moment, so nothing may store it. Declared as
- * the route's `response_headers`, so the error catch's answer carries it too.
+ * The `Cache-Control` of every answer of the RPC endpoint's `GET` route. A read is
+ * per caller and per moment, so nothing may store it. Declared as the route's
+ * `response_headers`, so the error catch's answer carries it too.
  */
 export const RPC_GET_CACHE_CONTROL = 'no-store';
 
 /**
  * The `data.reason` of the RPC `GET`'s `invalid_request` when an escape in
- * its query string doesn't decode (`read_query_pairs`) — before any key is
- * read, so the answer echoes no id. The Rust spine's `rpc_get_handler`
+ * its query string doesn't decode (`read_query_pairs`). That is found before any key
+ * is read, so the answer echoes no id. The Rust spine's `rpc_get_handler`
  * answers the same literal.
  */
 export const RPC_GET_UNDECODABLE_QUERY_REASON = 'undecodable query string';
 
-/** Options for `create_rpc_endpoint`. */
 export interface CreateRpcEndpointOptions {
 	/** Mount path for the endpoint (e.g., `/api/rpc`). */
 	path: string;
-	/** RPC actions to serve. */
 	actions: Array<RpcAction>;
-	/** Logger instance for handler context. */
 	log: Logger;
 	/**
-	 * Per-IP rate limiter consulted for actions whose spec declares
-	 * `rate_limit: 'ip'` or `'both'`. Required, with no default: pass
-	 * `null` to turn the IP check off, so an unthrottled endpoint is a
-	 * choice the call site states rather than an option it forgot.
-	 * `create_app_server` passes its own (a default limiter unless
-	 * configured). Share one instance with the WebSocket action dispatcher —
-	 * one budget per action, not per transport.
+	 * The limiter for actions whose spec has `rate_limit: 'ip'` or `'both'`. One
+	 * budget per client address (`rate_limit_ip_key`), which all those actions
+	 * share. `null` turns it off. It has no default, so an unthrottled endpoint is
+	 * stated at the call site.
+	 *
+	 * Pass the WebSocket action dispatcher the same instance, or a caller gets a
+	 * second budget by switching transports.
 	 */
 	action_ip_rate_limiter: RateLimiter | null;
 	/**
-	 * Per-account rate limiter consulted for actions whose spec declares
-	 * `rate_limit: 'account'` or `'both'`. Keyed on
-	 * `request_context.account.id` (account-grain — billed to the
-	 * authenticated account regardless of which actor was resolved).
-	 * Required, with no default: pass `null` to turn the account check off.
-	 * Share one instance with the WebSocket action dispatcher.
+	 * The limiter for actions whose spec has `rate_limit: 'account'` or `'both'`.
+	 * One budget per account id, which all those actions and every actor of the
+	 * account share. `null` turns it off. Share the instance as
+	 * `action_ip_rate_limiter` says.
 	 */
 	action_account_rate_limiter: RateLimiter | null;
 	/**
-	 * Per-account rate limiter consulted for actions whose spec declares
-	 * `rate_limit: 'mutation'` — the content-write budget, separate from the
-	 * account one. Keyed on `request_context.account.id`. Required, with no
-	 * default: pass `null` to turn the mutation check off. Share one instance
-	 * with the WebSocket action dispatcher.
+	 * The limiter for actions whose spec has `rate_limit: 'mutation'`: the budget for
+	 * content writes, one per account id, apart from the `'account'` one. `null` turns
+	 * it off. Share the instance as `action_ip_rate_limiter` says.
 	 */
 	action_mutation_rate_limiter: RateLimiter | null;
 	/**
-	 * Per-method budgets keyed by `spec.method`, each charged after the class
-	 * limiters on the key the spec's class uses (the client IP's rate-limit key
-	 * for `'ip'`, the account id for `'account'` and `'mutation'`). Required:
-	 * pass an empty map for none. Share the map with the WebSocket action
-	 * dispatcher, so each method has one budget across both transports.
+	 * Budgets for single methods, keyed by `spec.method`, on top of the limiter the
+	 * spec's `rate_limit` names. Each is keyed as that limiter is: by the client
+	 * address for `'ip'` and `'both'`, by the account id for `'account'` and
+	 * `'mutation'`. An entry for an action with no `rate_limit` is never read.
+	 *
+	 * An empty map is none. Pass the WebSocket action dispatcher the same map, so each
+	 * method has one budget across both transports.
 	 */
 	action_method_rate_limiters: ReadonlyMap<string, RateLimiter>;
 	/**
-	 * What every handler's `ctx.notification_sender` sends through. Required,
-	 * with no default, like the limiters: a sender left out would drop every
-	 * notification silently. `create_app_server` passes the backend's
-	 * (`AppDeps.notification_sender`), which reaches the WebSocket registries
-	 * it mounts; a hand mount with no live connection to reach passes
-	 * `noop_notification_sender`.
+	 * What every handler's `ctx.notification_sender` sends through. It has no default,
+	 * since a sender left out would drop every notification silently.
+	 * `create_app_server` passes the backend's (`AppDeps.notification_sender`), which
+	 * reaches the WebSocket registries it mounts. A hand mount with no live connection
+	 * to reach passes `noop_notification_sender`.
 	 */
 	notification_sender: NotificationSender;
 	/**
-	 * Records a role snapshot refusal — the pre-commit reconfirm's, or a
-	 * handler's own (`role_revoked_refusal`) — as the `role_snapshot_refused`
-	 * audit row. `create_app_server` passes the audit
-	 * emitter's (`create_role_snapshot_refusal_recorder`); `null` records nothing.
+	 * Writes the `role_snapshot_refused` audit row of a call refused with
+	 * `role_revoked_refusal`, whether the check before the commit threw it
+	 * (`confirm_role_grants_active`) or a handler did. `create_app_server` passes the
+	 * audit emitter's (`create_role_snapshot_refusal_recorder`). `null` records nothing.
 	 */
 	record_role_snapshot_refusal: RoleSnapshotRefusalRecorder | null;
 }
 
-/** The `invalid_params` a `GET` `?params=` that isn't JSON text answers, or one past `MAX_JSON_TOKENS`. */
+/** The error for a `GET` whose `params` text `parse_json_text` refuses, or is past `MAX_JSON_TOKENS`. */
 const params_not_json = () =>
 	jsonrpc_error_messages.invalid_params('params query parameter is not valid JSON');
 
@@ -148,51 +136,29 @@ const envelope_response = (envelope: unknown, status: number): RouteRaw =>
 	route_raw({ status, headers: JSON_CONTENT_TYPE, body: JSON.stringify(envelope) });
 
 /**
- * Single JSON-RPC 2.0 endpoint — the canonical RPC transport binding.
+ * Creates the two routes of a JSON-RPC 2.0 endpoint, a `POST` and a `GET` on one path,
+ * for `apply_route_specs`.
  *
- * Returns two `RouteSpec` entries (GET + POST on the same path) for
- * `apply_route_specs`. The internal dispatcher handles:
+ * - **`POST`** takes the envelope as its body. A notification or a response is
+ *   refused as `invalid_request`.
+ * - **`GET`** reads `method`, `id`, and an optional `params` (JSON text) from the query
+ *   string. A missing or empty `method` or `id` is refused as `invalid_request`, and so
+ *   is an action with `side_effects: true`. An integer `id` is read as a number when it
+ *   is written as JS prints it, else as a string. Every answer of the route carries
+ *   `Cache-Control: no-store` (`RPC_GET_CACHE_CONTROL`).
  *
- * 1. **Parse envelope** — POST: JSON body through `classify_jsonrpc_message`. GET: `method`
- *    and `params` from query string.
- * 2. **Lookup method** — find the `RpcAction` by method name.
- * 3. **Pre-authorization auth** — short-circuit `unauthenticated` when no
- *    account is on the request, before any later phase runs.
- * 4. **Authorization phase** — resolve the acting actor (when the action's
- *    auth requires role_grants or its input declares `acting?: ActingActor`)
- *    and build the request context. Runs before input validation so
- *    role-grant-grain auth checks return 403 before 400 invalid_params;
- *    `acting` is read from raw params by `read_acting`, which parses it as
- *    a UUID and treats anything else as omitted.
- * 5. **Post-authorization auth** — enforce role / keeper requirements
- *    against the request context.
- * 6. **Rate limit** — per-action IP / account throttling, ahead of params
- *    validation so a malformed call still charges.
- * 7. **Validate params** — parse input against the action's `input` schema.
- * 8. **Dispatch** — acquire DB handle (transaction for mutations, pool for reads),
- *    construct `ActionContext`, call handler, return JSON-RPC response.
+ * An unknown method answers `method_not_found`. `perform_action` runs the rest: the auth
+ * gates, the rate limits, the params validation, and the handler. All of these answer a
+ * JSON-RPC envelope, with a matching HTTP status. The 415 for a `POST` of another
+ * content type and the answer of the route's own error catch are REST bodies.
  *
- * GET is restricted to `side_effects: false` actions, and every answer of the
- * GET route, its refusals and the error catch's included, carries
- * `Cache-Control: no-store` (`RPC_GET_CACHE_CONTROL`, its `response_headers`)
- * — a refusal by middleware ahead of the route does not.
- * All errors use JSON-RPC format: `{jsonrpc, id, error: {code, message, data?}}`.
+ * The routes declare `auth: {account: 'none', actor: 'none'}` because each action's auth
+ * is checked in the dispatch, and `transaction: false` because only an action with
+ * `side_effects` gets a transaction. They are marked `reads_credential`, so assembly
+ * refuses them mounted outside the auth middleware's scope
+ * (`assert_credential_routes_in_auth_scope`).
  *
- * The RouteSpecs use `auth: {type: 'none'}` because auth is checked per-action
- * inside the dispatcher, and `transaction: false` because transaction scope
- * is per-action (mutations get a transaction, reads get pool). They are
- * marked `reads_credential`, since the dispatcher reads the resolved
- * credential, so assembly refuses the pair mounted outside the auth
- * middleware's scope (`assert_credential_routes_in_auth_scope`) whether it
- * arrives as `rpc_endpoints` or through `create_route_specs`.
- *
- * @param options - endpoint path, actions, logger, the two action rate limiters, and the notification sender
- * @returns route specs (GET + POST) ready for `apply_route_specs`
- * @throws Error if two actions share the same `spec.method` (registration-time
- *   duplicate detection); also throws if any action's `spec.input` is a null
- *   schema (`literal(null)`; JSON-RPC 2.0 §4.2 forbids
- *   `params: null` on the wire — use a void schema for parameterless methods)
- *   or its `spec.output` is a void schema.
+ * @throws Error when an action breaks a check of `compile_action_registry`, such as a duplicate method
  */
 export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<RouteSpec> => {
 	const {
@@ -210,19 +176,11 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 	const { action_map } = compile_action_registry(actions, 'RPC action');
 
 	/**
-	 * HTTP-shape dispatch shim — the GET/POST entry points share this:
+	 * Answers one parsed call, from either route: looks up its action, runs
+	 * `perform_action`, and serializes the result (`serialize_action_result`).
 	 *
-	 * 1. Resolve the action by method name (HTTP-shape `method_not_found` envelope).
-	 * 2. Reject GET requests for `side_effects: true` actions (HTTP-only constraint).
-	 * 3. Hand off to `perform_action` for the post-parse pipeline.
-	 * 4. Bind the result through `serialize_action_result` — `'ok'` returns the
-	 *    result envelope, `'error'` the error envelope at the `result.status`
-	 *    HTTP code with the headers the error derives (`Retry-After` on
-	 *    `rate_limited`), and a result that cannot be serialized `internal_error`
-	 *    rather than a throw that would discard the committed action's
-	 *    post-commit effects.
-	 *
-	 * @param restrict_to_reads - `true` for GET (rejects `side_effects: true` actions)
+	 * @param restrict_to_reads - `true` for `GET`, which refuses an action with
+	 *   `side_effects: true`
 	 */
 	const dispatch = async (
 		route: RouteContext,
@@ -251,7 +209,7 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 			);
 		}
 
-		// HTTP RPC has no streaming channel; `ctx.notify` warn-and-drops in DEV.
+		// HTTP RPC has no channel for a notification: dropped, with a warning under DEV
 		const notify = (notify_method: string, _notify_params: unknown): void => {
 			if (DEV) {
 				log.warn(
@@ -294,11 +252,8 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 		);
 
 		const { body, status } = serialize_action_result(id, result, method_name, log);
-		// `status` is 200 or one of the JSON-RPC → HTTP status codes the
-		// dispatcher emits (the value space is verified by
-		// `jsonrpc_error_code_to_http_status`). The content type is `c.json`'s;
-		// an error whose envelope was written adds the headers it derives
-		// (`Retry-After` on `rate_limited`, as REST's 429).
+		// The content type is `c.json`'s; an error whose envelope was written adds
+		// the headers it derives (`Retry-After` on `rate_limited`, as REST's 429).
 		const headers =
 			result.kind === 'error' && status === result.status
 				? { ...JSON_CONTENT_TYPE, ...jsonrpc_error_http_headers(result.error) }
@@ -308,7 +263,6 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 
 	// POST handler — parse JSON-RPC envelope from body
 	const post_handler = async (route: RouteContext): Promise<RouteRaw> => {
-		// step 1: parse envelope
 		// the token scan, the charge to the server's in-flight budget, then the
 		// parse (`read_json_body`): past the token cap the answer an unparseable
 		// body gets, past the budget `service_unavailable` at 503, id null as
@@ -348,7 +302,7 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 
 	// GET handler — extract method and params from query string
 	const get_handler = async (route: RouteContext): Promise<RouteRaw> => {
-		// step 1: parse from query string, every escape in it decoded strictly
+		// parse from the query string, every escape in it decoded strictly
 		// before any key is read, so no key reads a query another would refuse
 		const query = route.query_pairs;
 		if (!query.ok) {
@@ -382,7 +336,7 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 		const id: JsonrpcRequestId =
 			Number.isInteger(id_num) && String(id_num) === id_raw ? id_num : id_raw;
 
-		// parse params from query string (optional — null input schemas need no params)
+		// parse params from query string (optional — a void input takes none, and an all-optional object may omit them)
 		const params_raw = query_first(query.value, 'params');
 		let params: unknown;
 		if (params_raw !== undefined) {
@@ -409,8 +363,6 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 			method: 'POST',
 			path: endpoint_path,
 			auth: { account: 'none', actor: 'none' }, // per-action auth inside dispatcher
-			// the dispatcher reads the resolved credential per action, so the
-			// endpoint stays inside the auth middleware's scope however it mounts
 			reads_credential: true,
 			// answers JSON-RPC envelopes, not REST bodies
 			jsonrpc: true,
@@ -429,9 +381,6 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 			reads_credential: true,
 			// answers JSON-RPC envelopes, not REST bodies
 			jsonrpc: true,
-			// a read answers for one caller at one moment: no cache — the
-			// browser's, a proxy's — may keep it and answer a later call, or
-			// another caller, with it
 			response_headers: { 'Cache-Control': RPC_GET_CACHE_CONTROL },
 			handler: get_handler,
 			description: `JSON-RPC 2.0 endpoint (side-effect-free reads) — ${actions.length} method${

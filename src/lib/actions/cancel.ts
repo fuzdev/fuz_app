@@ -1,28 +1,11 @@
 /**
- * Shared cancel action — a fuz_app protocol action whose behavior the
- * dispatcher owns, so it is a spec with no handler.
+ * The `cancel` protocol action: a client's notification that aborts one of its requests
+ * in flight, `{jsonrpc, method: 'cancel', params: {request_id}}`.
  *
- * Semantics: the client sends `{jsonrpc, method: 'cancel', params:
- * {request_id}}` to abort an in-flight request on the same socket.
- * `register_action_ws` intercepts this notification and aborts the
- * matching pending request's `ctx.signal`. Unknown ids are no-ops by design —
- * races between response arrival and cancel delivery are safe without extra
- * coordination.
- *
- * There is no handler: cancel semantics are dispatcher-owned (the dispatcher
- * has the `{request_id → AbortController}` map, not a handler). Consumers
- * spread `cancel_action` (or the `protocol_actions` bundle from
- * `actions/protocol.ts`) into their server's `actions` array so `spec_by_method`
- * knows about it (enabling input validation on incoming cancels) and so
- * `create_rpc_client` codegen produces `app.api.cancel()` when desired —
- * though `FrontendWebsocketClient.request({signal})` sends the cancel on
- * abort without needing the typed API.
- *
- * Wire format is snake_case `cancel` with `{request_id}`, not MCP's
- * `$/cancelRequest` with `{requestId}` — fuz_app's WS transport isn't MCP,
- * and adopting MCP's convention would leak protocol-specific framing into
- * the base transport. If an MCP adapter is ever built, the translation
- * layer at the adapter is the right seam.
+ * The WebSocket dispatcher acts on it itself, so it is a spec with no handler: it aborts
+ * the `ctx.signal` of the pending request with that id on the same socket. An id that
+ * isn't pending is ignored, so a cancel that crosses the response is safe. Invalid params
+ * are ignored too. `FrontendWebsocketClient.request` sends one when its `signal` aborts.
  *
  * @module
  */
@@ -33,24 +16,11 @@ import { JsonrpcRequestId } from '../http/jsonrpc.ts';
 import type { RemoteNotificationActionSpec } from './action_spec.ts';
 import type { Action } from './action_types.ts';
 
-/**
- * Params for the `cancel` notification. `request_id` is the id of the
- * pending request to abort. Must match the id of a request sent on the
- * same socket; cancels from other sockets (or for unknown ids) are ignored.
- */
 export const CancelNotificationParams = object({
 	request_id: JsonrpcRequestId
 });
 export type CancelNotificationParams = Infer<typeof CancelNotificationParams>;
 
-/**
- * `ActionSpec` for the shared cancel. `auth: null` matches every other
- * remote-notification spec — upgrade-time auth has already admitted the
- * socket, so per-action auth on a fire-and-forget notification is moot. The
- * per-connection `{request_id → AbortController}` map enforces socket-scoped
- * ownership naturally: a different socket's cancel for the same id misses
- * in its own map.
- */
 export const cancel_action_spec = {
 	method: 'cancel',
 	kind: 'remote_notification',
@@ -65,11 +35,8 @@ export const cancel_action_spec = {
 } satisfies RemoteNotificationActionSpec;
 
 /**
- * Protocol-action tuple — spread into the server's `actions` array (or via
- * `protocol_actions` from `actions/protocol.ts`) so the dispatcher registers the
- * spec for input validation and so `create_rpc_client` codegen sees the
- * method. The client doesn't need to call it directly;
- * `FrontendWebsocketClient.request({signal})` sends the cancel notification
- * automatically when the signal fires.
+ * `cancel_action_spec` as an `Action`, a member of `protocol_actions`. The WebSocket
+ * dispatcher honors a `cancel` whether or not this is registered. Registering it lists the
+ * method among the endpoint's actions.
  */
 export const cancel_action: Action = { spec: cancel_action_spec };

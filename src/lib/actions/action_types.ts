@@ -1,20 +1,9 @@
 /**
- * Shared type surface for the action system — `Action` (the composable
- * `{spec, handler?}` tuple), the handler context `ActionContext` and its
- * narrowed tiers, the handler signatures, `RpcAction`, and the `rpc_action`
- * binder.
+ * The types an action and its handler are written against: `Action`, `RpcAction`, the
+ * handler context `ActionContext`, and `rpc_action`, which pairs a spec with a handler.
  *
- * Sits above `actions/action_spec.ts` (the spec interfaces) and below the
- * dispatchers (`actions/register_action_ws.ts`, `actions/action_rpc.ts`,
- * `actions/perform_action.ts`). Extracted so the shared protocol actions
- * (e.g. `heartbeat_action`) and every action factory can name them without
- * pulling in server-only modules — everything here is type-only but the
- * identity-function binder.
- *
- * HTTP RPC and WebSocket dispatchers both call into `perform_action`,
- * and both pass the same `ActionContext` to the handler. Consumers
- * inject domain deps via factory closures the same way HTTP RPC
- * factories do (see `auth/standard_rpc_actions.ts`).
+ * Everything here but `rpc_action` is a type, so a module the frontend loads, such as
+ * `actions/heartbeat.ts`, can import it without pulling in the dispatchers.
  *
  * @module
  */
@@ -36,45 +25,36 @@ import type { RequestClient } from './peer_request.ts';
 import type { NotificationSender } from './notification_sender.ts';
 
 /**
- * A spec paired with its optional handler — the composable unit passed to
- * `register_action_ws` and `create_rpc_client`. The server uses both
- * fields; the client reads only `spec` (the `handler` is ignored,
- * harmless). Shared fuz_app primitives (e.g. `heartbeat_action`) export a
- * complete tuple so consumers spread them into both sides' `actions`
- * arrays without inventing per-repo ping plumbing.
+ * An action spec with an optional handler, the unit `register_action_ws` takes.
  *
- * Polymorphic on `kind`: `request_response` specs require a handler for
- * dispatch; `remote_notification` specs are dispatcher-handled (e.g.
- * `cancel`, which has no handler); `local_call` specs
- * never reach a network dispatcher. The WS dispatcher only invokes
- * handlers on `request_response` actions; everything else is registry-only.
+ * Only a `request_response` with a handler is dispatched. Any other entry is registered
+ * and not served: a request that names it answers `method_not_found`, and an inbound
+ * notification is dropped. `cancel` is the exception, which the WebSocket dispatcher acts
+ * on itself.
  */
 export interface Action<TSpec extends ActionSpecUnion = ActionSpecUnion> {
 	spec: TSpec;
-	/** Server-side handler — invoked by dispatchers on `request_response` actions. Ignored for client-only specs and dispatcher-handled notifications. */
 	handler?: ActionHandler;
 }
 
 /**
- * Per-request context provided to action handlers across every transport
- * (HTTP RPC and WebSocket). Built once per dispatched action by
- * `perform_action` and threaded into the handler.
+ * What an action's handler gets beside its input, the same over HTTP RPC and WebSocket.
+ * `perform_action` builds one for each call.
  *
- * `auth` is `RequestContext | null` — handlers for authenticated actions
- * can narrow via the dispatcher's authorization-phase guarantee.
- *
- * Single handler context shape across every transport. Consumers inject
- * domain deps via factory closures the same way HTTP RPC factories do.
+ * It carries no domain deps: an action factory closes over those
+ * (`auth/standard_rpc_actions.ts`).
  */
 export interface ActionContext {
-	/** The authenticated identity, or `null` for public routes. */
+	/**
+	 * The caller's account and acting actor. `null` on a public action, even for a caller
+	 * with a credential, and for an anonymous caller where `auth.account` is `'optional'`.
+	 * `rpc_action` narrows it by the spec.
+	 */
 	auth: RequestContext | null;
-	/** The JSON-RPC request ID from the envelope. */
 	request_id: JsonrpcRequestId;
 	/**
-	 * Stable per-socket connection id on WebSocket transport; `undefined`
-	 * on HTTP RPC. Consumers key per-connection domain state on this
-	 * directly; HTTP handlers ignore it.
+	 * The id of the WebSocket connection the call came on, the same for every call on it,
+	 * to key per-connection state by. `undefined` on HTTP RPC.
 	 */
 	connection_id?: Uuid;
 	/**
@@ -88,42 +68,30 @@ export interface ActionContext {
 	 */
 	request_client?: RequestClient;
 	/**
-	 * Transaction-scoped when `spec.side_effects` is true (the dispatcher
-	 * wraps in `db.transaction`); pool-level otherwise.
-	 * `deps.audit.emit(ctx, input)` writes a success row in this transaction
-	 * and a failure row on the pool the emitter closes over.
+	 * The call's transaction when `spec.side_effects` is `true`, which a throw rolls back.
+	 * Otherwise the pool.
 	 */
 	db: Db;
 	/**
-	 * Eager fire-and-forget queue — push the in-flight `Promise<void>` for
-	 * pool writes already running (audit emits, api-token usage
-	 * tracking). Drained via `flush_pending_effects` after the
-	 * handler returns.
+	 * Writes already in flight outside the call's transaction, which survive its
+	 * rollback. Push the promise of one so that shutdown waits for it
+	 * (`http/pending_effects.ts`).
 	 */
 	pending_effects: Array<Promise<void>>;
 	/**
-	 * Deferred post-commit thunks — do not push directly; reach for
-	 * `emit_after_commit(ctx, fn)` from `http/pending_effects.ts`. The flush
-	 * site invokes each thunk after the handler (and any wrapping
-	 * `db.transaction`) returns.
+	 * Work to run after the call's transaction commits. Queue it with
+	 * `emit_after_commit`, or `emit_revocation` for a revocation, not by pushing here.
 	 */
 	post_commit_effects: Array<() => void | Promise<void>>;
 	/**
-	 * Resolved client IP from the trusted-proxy middleware — `'unknown'` if the
-	 * middleware wasn't in the stack (e.g. WS dispatch) or couldn't resolve.
-	 * Thread into `deps.audit.emit` as `ip: ctx.client_ip` for every
-	 * user-initiated action so RPC audit rows match the REST convention. Pass
-	 * `null` only for rows written outside a request (e.g. the
-	 * `role_grant_offer_expire` cleanup sweep in `auth/cleanup.ts`).
+	 * The client IP the trusted-proxy middleware resolved, or `'unknown'` when it isn't
+	 * mounted or couldn't. On a WebSocket it is the IP read at the upgrade. Pass it to
+	 * `deps.audit.emit` as `ip`.
 	 */
 	client_ip: string;
 	/**
-	 * Credential channel the request arrived on (`'session'` | `'api_token'` |
-	 * `'daemon_token'`), or `null` for anonymous requests. Same value the
-	 * dispatcher's `credential_types` gate consumed at step 3 — exposed here
-	 * so handlers can record it in audit metadata (defense in depth: the
-	 * gate may be loosened or bypassed in a future refactor, but the audit
-	 * row preserves what actually authenticated the request).
+	 * The type of the credential the request authenticated with, or `null` for an
+	 * anonymous request. Set on a public action too, where `auth` is `null`.
 	 */
 	credential_type: BuiltinCredentialType | null;
 	/**
@@ -132,30 +100,23 @@ export interface ActionContext {
 	 * credential and for anonymous requests.
 	 */
 	session_hash: string | null;
-	/** Logger instance. */
 	log: Logger;
 	/**
 	 * Send a request-scoped JSON-RPC notification to the originator.
 	 *
-	 * On streaming transports (WebSocket) this routes to the originating
-	 * connection only. On the HTTP RPC transport this is a no-op with a
-	 * DEV-mode warn — non-streaming transports have no channel for mid-
-	 * request notifications. The `streams` field on an `ActionSpec` names
-	 * the notification method this handler is expected to emit.
+	 * On a WebSocket it goes to the originating connection only. On HTTP RPC it is
+	 * dropped, with a warning under DEV. It never throws: an error in sending is logged,
+	 * and nothing is sent once the connection has closed. The spec's `streams` names the
+	 * method a handler sends this way.
 	 */
 	notify: (method: string, params: unknown) => void;
 	/**
-	 * Sends a server-initiated notification to every live WebSocket connection
-	 * of any account, from a handler on either transport — unlike `notify`,
-	 * which reaches only the originating connection. The dispatcher supplies
-	 * the backend's sender (`AppDeps.notification_sender`), which reaches
-	 * every WebSocket registry the server mounts, so a send from an HTTP RPC
-	 * handler reaches the account's sockets; with no WebSocket endpoint
-	 * mounted it reaches no one. Queue sends after the commit
-	 * (`emit_after_commit`, or `queue_offer_notification` for the role-grant
-	 * notifications), never inline. Under DEV each role_grant_offer
-	 * notification's params are checked against its spec
-	 * (`create_validated_notification_sender`).
+	 * Sends a notification to every live WebSocket connection of the account it is given,
+	 * from a handler on either transport, where `notify` reaches only the originating
+	 * connection. With no WebSocket endpoint mounted it reaches no one.
+	 *
+	 * Queue a send after the commit (`emit_after_commit`, or `queue_offer_notification`
+	 * for the role-grant notifications), never inline.
 	 */
 	notification_sender: NotificationSender;
 	/**
@@ -168,10 +129,8 @@ export interface ActionContext {
 }
 
 /**
- * Handler function for an RPC action.
- *
- * Receives validated input and an `ActionContext` with per-request deps.
- * Returns the output value (serialized to JSON by the wrapper).
+ * An action's handler: validated input in, output or a promise of it out. To refuse a
+ * call, throw a `jsonrpc_errors` error.
  */
 export type ActionHandler<TInput = any, TOutput = any> = (
 	input: TInput,
@@ -179,57 +138,35 @@ export type ActionHandler<TInput = any, TOutput = any> = (
 ) => TOutput | Promise<TOutput>;
 
 /**
- * `ActionContext` narrowed to a non-null `RequestContext`.
- *
- * Used by handlers whose spec declares `auth.account === 'required'`
- * (with `auth.actor === 'none'`) — the dispatcher's pre-authorization 401
- * gate guarantees `request_context` is populated before the handler
- * runs, but the actor slot stays null because no `acting` resolution
- * happened. Selected automatically by `rpc_action`'s conditional return
- * type for the account-grain tier.
+ * `ActionContext` with a non-null `auth`, for an action with `auth.account: 'required'`
+ * whose actor isn't required. `auth.actor` is always `null` when the spec's actor is
+ * `'none'`, and may be when it is `'optional'`.
  */
 export interface ActionAuthContext extends Omit<ActionContext, 'auth'> {
 	auth: RequestContext;
 }
 
-/**
- * Handler signature for an account-grain RPC action — `auth.account === 'required'`
- * and `auth.actor === 'none'`. Mirrors `ActionHandler` but tightens the
- * `ctx.auth` slot to the non-null `RequestContext` (with `actor: null`).
- */
+/** The handler of an action that requires an account but not an actor (`ActionAuthContext`). */
 export type AuthActionHandler<TInput = any, TOutput = any> = (
 	input: TInput,
 	ctx: ActionAuthContext
 ) => TOutput | Promise<TOutput>;
 
-/**
- * `ActionContext` narrowed to a resolved acting actor.
- *
- * Used by handlers whose spec declares `auth.actor === 'required'` —
- * the dispatcher's authorization phase resolves an actor (per
- * registry-time invariant 2 the input declares `acting?: ActingActor`),
- * so `ctx.auth.actor` is non-null. Selected automatically by
- * `rpc_action`'s conditional return type for the actor-implying tier.
- */
+/** `ActionContext` with a non-null `auth.actor`, for an action with `auth.actor: 'required'`. */
 export interface ActionActorContext extends Omit<ActionContext, 'auth'> {
 	auth: RequestActorContext;
 }
 
-/**
- * Handler signature for an actor-implying RPC action — `auth.actor === 'required'`.
- * Mirrors `ActionHandler` but tightens the `ctx.auth` slot to the
- * non-null `RequestActorContext` (with non-null `actor`).
- */
+/** The handler of an action that requires an actor (`ActionActorContext`). */
 export type ActorActionHandler<TInput = any, TOutput = any> = (
 	input: TInput,
 	ctx: ActionActorContext
 ) => TOutput | Promise<TOutput>;
 
 /**
- * An RPC action — combines an action spec with its handler.
- *
- * The spec defines the contract (method, auth, schemas, side effects).
- * The handler implements the behavior.
+ * An action the dispatchers can run: a `request_response` spec and its handler. Build one
+ * with `rpc_action`, which checks the handler against the spec. An object literal skips
+ * that check, and its handler gets the widest `ctx.auth`.
  */
 export interface RpcAction {
 	spec: RequestResponseActionSpec;
@@ -250,13 +187,13 @@ type HandlerForAuth<TAuth extends RequestContext | null, TInput, TOutput> = [TAu
 		: ActionHandler<TInput, TOutput>;
 
 /**
- * Conditional handler shape for `rpc_action` — the narrowest `ctx.auth` the
- * dispatcher's runtime guarantee allows, read off the spec's `auth` by
- * `RequestContextForAuth`, the narrowing REST route handlers share:
+ * The handler `rpc_action` takes for a spec, with the narrowest `ctx.auth` its `auth`
+ * guarantees (`RequestContextForAuth`, which REST route handlers share):
  *
- * - `auth.actor === 'required'` → `ActorActionHandler` (`ctx.auth: RequestActorContext`).
- * - `auth.account === 'required' && auth.actor === 'none'` → `AuthActionHandler` (`ctx.auth: RequestContext`).
- * - else (public, optional axes, a degraded union) → `ActionHandler` (`ctx.auth: RequestContext | null`).
+ * - `actor: 'required'` → `ActorActionHandler`, with a non-null `ctx.auth.actor`
+ * - `account: 'required'` with any other `actor` → `AuthActionHandler`, with a non-null
+ *   `ctx.auth`
+ * - anything else, a spec whose literals were widened included → `ActionHandler`
  */
 export type HandlerForSpec<TSpec extends RequestResponseActionSpec> = HandlerForAuth<
 	RequestContextForAuth<TSpec['auth']>,
@@ -265,45 +202,17 @@ export type HandlerForSpec<TSpec extends RequestResponseActionSpec> = HandlerFor
 >;
 
 /**
- * Pair a spec with a handler while preserving per-method input/output types
- * and selecting the narrowest `ctx.auth` shape the spec literal admits.
+ * Pairs a spec with a handler, checking the handler's input and output types against the
+ * spec's schemas and narrowing `ctx.auth` by its `auth` (`HandlerForSpec`).
  *
- * Constructing `{spec, handler}` literals widens `handler` to
- * `ActionHandler<any, any>`, so spec/handler drift (renamed schema,
- * output field removal, input shape change) slips past the typechecker.
- * `rpc_action(spec, handler)` binds the handler signature to
- * `(input: Infer<spec.input>, ctx) => Infer<spec.output>` via the
- * generic spec parameter — drift surfaces at the call site.
- *
- * The `ctx.auth` narrowing follows the spec's `auth.account` /
- * `auth.actor` literals (see `HandlerForSpec`): an actor-implying spec
- * gets `ctx.auth: RequestActorContext`; an account-grain spec gets
- * `ctx.auth: RequestContext`; everything else stays `ctx.auth:
- * RequestContext | null`. Handlers can rely on the dispatcher's
- * runtime guarantee without a manual narrowing call.
- *
- * Fits fuz_app's factory-closure pattern (handlers close over
- * `grantable_roles`, `connection_closer`, etc.), so each pair is typed at
- * its registration site rather than through a codegen-keyed handler map.
- *
- * Spec-literal preservation is load-bearing: declare specs with
- * `satisfies RequestResponseActionSpec` (canonical) so `auth.actor`
- * keeps its `'required'` / `'none'` literal type. A spec typed
- * directly as `RequestResponseActionSpec` widens the axes to
- * `AuthAxisState` and the handler defaults to the loosest tier — sound,
- * but loses the ergonomic narrowing.
+ * Declare the spec with `satisfies RequestResponseActionSpec`. One annotated
+ * `: RequestResponseActionSpec` loses its literals, so its handler gets the widest
+ * `ctx.auth` and unchecked input and output.
  *
  * @example
  * ```ts
- * // actor-implying spec → ctx.auth: RequestActorContext
- * rpc_action(role_grant_revoke_action_spec, async (input, ctx) => {
- *   const revoker_id = ctx.auth.actor.id; // no narrowing needed
- * });
- *
- * // account-grain spec → ctx.auth: RequestContext (actor: null)
+ * // `auth: {account: 'required', actor: 'none'}`, so `ctx.auth` isn't null
  * rpc_action(account_verify_action_spec, async (_input, ctx) => {
- *   // no narrowing needed; the context account is `{id, username}`, so the
- *   // answer's other fields are read
  *   const account = await query_account_summary(ctx, ctx.auth.account.id);
  *   if (!account) {
  *     throw jsonrpc_errors.unauthenticated('unauthenticated', {

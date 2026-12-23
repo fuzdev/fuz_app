@@ -1,16 +1,10 @@
 /**
- * Backend-initiated broadcast notification plumbing — generic across consumers.
+ * Notifications a backend sends to many WebSocket connections at once, through a typed
+ * method for each action spec (`create_broadcast_api`).
  *
- * Builds a typed `{method_name: (input) => Promise<void>}` object from a list
- * of action specs. Each call validates input against the spec, wraps it in a
- * JSON-RPC notification, and either broadcasts to every connection or
- * fans out with a per-connection ACL predicate.
- *
- * Counterpart to `register_action_ws`: that handles request-scoped dispatch
- * (frontend-initiated), this handles broadcast (backend-initiated). Together
- * they cover the two primitives fuz_app consumers share. Request-scoped
- * streaming (progress events for one request) stays on `ctx.notify` inside a
- * handler — it's socket-scoped, not broadcast.
+ * It is the sending half beside `register_action_ws`, which answers what clients send.
+ * Progress on one request goes through `ctx.notify` in its handler instead, which reaches
+ * only the connection that asked.
  *
  * @module
  */
@@ -23,20 +17,17 @@ import type { ActionSpecUnion } from './action_spec.ts';
 import type { ConnectionRegistry, ConnectionIdentity } from './connection_registry.ts';
 
 /**
- * What a broadcast is sent through — the fan-out half of
- * `ConnectionRegistry`. A structural `Pick`, so a test or another
- * registry can stand in.
+ * What a broadcast is sent through: the fan-out half of `ConnectionRegistry`, narrow so
+ * that a test can stand in for it.
  */
 export type BroadcastTarget = Pick<ConnectionRegistry, 'broadcast' | 'broadcast_filtered'>;
 
 /**
- * Per-connection delivery predicate for subscription ACLs.
+ * Whether a connection hears a broadcast. It runs for each admitted connection on every
+ * send, so keep it fast. A throw is logged and ends the broadcast, so the connections
+ * after that one miss the message.
  *
- * Called once per connection for every broadcast send. Returning `false`
- * skips that connection. Keep it fast — this runs in the broadcast hot path.
- *
- * `input` is the already-validated payload (matches the spec's input schema);
- * `method` is the action method name.
+ * `method` is the spec's, and `input` the payload as its input schema parsed it.
  */
 export type ShouldDeliverFn = (
 	connection: Readonly<ConnectionIdentity>,
@@ -44,48 +35,42 @@ export type ShouldDeliverFn = (
 	input: unknown
 ) => boolean;
 
-/** Options for `create_broadcast_api`. */
 export interface CreateBroadcastApiOptions {
 	/**
-	 * The connection registry broadcasts go out on — typically the WS endpoint's
-	 * `ConnectionRegistry` (`AppServer.ws_endpoints[path]`, or the one a
-	 * `WsEndpointSpec.registry` supplies).
+	 * The registry to send on, such as an endpoint's `AppServer.ws_endpoints[path]`, or
+	 * the one a `WsEndpointSpec.registry` supplies.
 	 */
 	registry: BroadcastTarget;
 	/**
-	 * Notification specs to expose as broadcast methods. Typically the
-	 * `remote_notification` specs whose initiator is `backend` (or `both`).
-	 * Other kinds are accepted — the helper only uses `spec.method` and
-	 * `spec.input` — but the typical use is notifications.
+	 * The specs that each get a method, typically the `remote_notification` ones the
+	 * backend initiates. Any kind is accepted: only `method` and `input` are read.
 	 */
 	specs: ReadonlyArray<ActionSpecUnion>;
-	/** Logger for validation/send errors. Defaults to a `[broadcast]` namespace. */
-	log?: LoggerType | null;
 	/**
-	 * Optional per-connection ACL predicate. When set, the broadcast fans out
-	 * via the registry's `broadcast_filtered` — each connection's identity is
-	 * checked before the message is sent. When unset, the registry broadcasts
-	 * unfiltered via `registry.broadcast`.
+	 * Where a refused input and a failed send are logged. `null` logs nothing.
+	 *
+	 * @default new Logger('[broadcast]')
 	 */
+	log?: LoggerType | null;
+	/** Which admitted connections hear a broadcast. All of them when omitted. */
 	should_deliver?: ShouldDeliverFn;
 }
 
 /**
- * Builds a typed broadcast API from a set of action specs.
+ * Creates an object with a method for each spec, keyed by `spec.method`, that parses its
+ * input with the spec's schema and broadcasts it as a JSON-RPC notification.
  *
- * For each spec, adds a method keyed by `spec.method` that:
- * - Validates `input` against the spec's input schema (logs and returns on failure)
- * - Creates a JSON-RPC notification from the validated input
- * - Broadcasts on the registry (filtered by `should_deliver` when supplied)
+ * A method never throws or rejects. A refused input is logged and not sent, and a failed
+ * send is logged. The registry has the message when the method returns, and a broadcast
+ * that reaches no connection is not an error.
  *
- * A broadcast with no connections reaches nobody and is not an error. Errors
- * during validation or send are logged but never thrown — broadcasts are fire-and-forget from
- * the handler's perspective.
+ * The parsed input is the notification's `params`. One that isn't an object, such as an
+ * array, goes out as `{value: input}`, and a void or `null` one with no `params`.
  *
- * ## Typed consumer surface
+ * `TApi` is an unchecked cast, so keep the interface and `specs` in step, or generate
+ * both (`generate_backend_actions_api`).
  *
- * Consumers declare an explicit interface and pin it via the type parameter:
- *
+ * @example
  * ```ts
  * export interface BackendActionsApi {
  *   filer_change: (input: ActionCallInputs['filer_change']) => Promise<void>;
@@ -97,10 +82,6 @@ export interface CreateBroadcastApiOptions {
  *   specs: [filer_change_action_spec, workspace_changed_action_spec],
  * });
  * ```
- *
- * The cast is unchecked — callers must keep the interface and the `specs`
- * array in sync. Codegen (`action_collections.gen.ts`) is a natural fit
- * if the consumer already generates per-method type maps.
  */
 export const create_broadcast_api = <TApi extends object>(
 	options: CreateBroadcastApiOptions

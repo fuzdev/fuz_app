@@ -1,55 +1,15 @@
 /**
- * Shared registration loop for action-dispatcher endpoints.
+ * The checks both action dispatchers run on their specs at registration:
+ * `create_rpc_endpoint` over HTTP and `register_action_ws` over WebSocket. The first
+ * that fails throws an error naming the problem.
  *
- * `create_rpc_endpoint` (HTTP RPC) and `register_action_ws` (WebSocket)
- * both build a `Map<method, RpcAction>` from a list of action specs and
- * gate the build on the same checks, in this order (named rather than
- * numbered — "registry-time invariant N" elsewhere in the codebase refers to
- * the `RouteAuth` cross-axis set in `http/auth_shape.ts`, a different list):
- *
- * - **Schema slots** — `input` and `output` each hold a
- *   `@fuzdev/fuz_schema` schema (`assert_validation_schema`); a value that
- *   is no schema throws naming the action and the slot. Fires for every
- *   spec, before the checks that read the schemas.
- * - **Auth-shape cross-axis invariants** — per `assert_route_auth_invariants`
- *   in `http/auth_shape.ts`: roles imply a required actor, no accountless
- *   actor, nothing to gate on unrestricted auth, no empty gate (that set's
- *   invariants 1, 3, 4, and 5). Fires for every spec with non-null auth.
- * - **Auth-shape biconditional** — per `assert_route_auth_acting_biconditional`
- *   in `http/auth_shape.ts`: `auth.actor !== 'none' ⟺ input declares
- *   acting?: ActingActor` (that set's invariant 2). Fires for every spec with
- *   non-null auth.
- * - **No `auth.required_scope` on an action** — `ActionSpec.auth` is the same
- *   `RouteAuth` a route spec carries, so the field parses here, but only
- *   `apply_route_specs` mounts a guard from it and `perform_action` never
- *   reads it. Declaring it on an action would be a security control that
- *   silently does nothing, which is the exact shape token scoping was built
- *   to refuse. Rejected loudly instead; actions are governed by the
- *   per-method scope gate inside `perform_action`, which derives the same
- *   `rpc:<method>` capability from `spec.method` rather than trusting a
- *   hand-written one.
- * - **Rate-limit / account axis** — `rate_limit: 'account' | 'both'`
- *   requires `auth.account === 'required'`; without an account on the
- *   request there is no key for the per-account bucket.
- * - **Identity-optional is read-only** — `auth.account === 'optional' &&
- *   auth.actor === 'optional'` (an actor resolved when a credential is
- *   present, none required) refuses `side_effects: true`: an anonymous
- *   caller would reach the write. A deliberate anonymous write resolves no
- *   actor (`auth.actor: 'none'`); otherwise require the account.
- * - **JSON-RPC §4.2 wire validity** — `request_response` specs whose
- *   handler will reach the dispatch map must not use a null schema
- *   (`literal(null)`) for input (the wire format forbids `"params": null`;
- *   use a void schema, `s.void`, for parameterless methods), nor a void schema for output (a
- *   response always carries a `result`, which clients validate against
- *   `spec.output`; use a null schema for methods with nothing to return).
- * - **Duplicate method names** — JSON-RPC keys on `method`, so every
- *   spec in the array must declare a unique `method` regardless of
- *   kind / handler presence.
- *
- * Pre-consolidation each dispatcher inlined these checks; the comment
- * in `actions/register_action_ws.ts` literally said "mirrors the HTTP RPC
- * registration check" but nothing kept them mirrored. Centralizing the
- * loop closes the most likely future drift surface.
+ * - On every spec: a `method` no other spec has, whatever the kind and with or without a
+ *   handler, and an `input` and `output` that are `@fuzdev/fuz_schema` schemas.
+ * - On a spec whose `auth` isn't `null`: the invariants of `RouteAuth`, no
+ *   `auth.required_scope`, `auth.account: 'required'` for a `rate_limit` other than
+ *   `'ip'`, and no `side_effects` when `account` and `actor` are both `'optional'`.
+ * - On a `request_response` with a handler, the only kind that is dispatched: no null
+ *   `input` schema and no void `output` schema.
  *
  * @module
  */
@@ -62,24 +22,21 @@ import {
 import { is_null_schema, is_void_schema } from '../http/schema_helpers.ts';
 import { assert_validation_schema } from '../schema_issues.ts';
 
-/** Result returned by `compile_action_registry`. */
 export interface ActionRegistryCompileResult {
 	/**
-	 * Method → `RpcAction` lookup for dispatch. Only `request_response`
-	 * specs with a handler land here — kind-polymorphic input arrays
-	 * (the WebSocket dispatcher's `actions: ReadonlyArray<Action>`)
-	 * pass `remote_notification` / handler-less specs through unchanged.
+	 * The actions to dispatch, by method: each `request_response` with a handler. The
+	 * others are checked and left out.
 	 */
 	action_map: Map<string, RpcAction>;
 }
 
 /**
- * Validate registry-time invariants and build the dispatcher's
- * method → action lookup.
+ * Checks a dispatcher's actions (the module comment lists the checks) and maps the ones it
+ * dispatches by method.
  *
- * @param actions - polymorphic action array; HTTP RPC passes `RpcAction[]` (narrower), WebSocket passes `Action[]` (kind-polymorphic — handler-less notification specs are accepted)
- * @param ctx_label - per-spec error-message prefix, e.g. `'RPC action'` or `'WS action'`. Combined with the spec method as `${ctx_label} "${method}"`.
- * @throws Error on a schema slot holding a value that is no schema, a cross-axis invariant or biconditional violation, rate-limit/account-axis mismatch, an identity-optional spec with side effects, JSON-RPC null-input or void-output, or duplicate method.
+ * @param actions - any kind, with or without a handler
+ * @param ctx_label - what a thrown message calls the action, such as `'RPC action'`
+ * @throws Error on the first spec that fails a check, naming its method
  */
 export const compile_action_registry = (
 	actions: ReadonlyArray<Action>,
