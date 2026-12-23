@@ -125,6 +125,7 @@ import {
 	invite_create_action_spec,
 	invite_list_action_spec,
 	invite_delete_action_spec,
+	ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT,
 	INVITE_LIST_LIMIT_DEFAULT,
 	ADMIN_SESSION_LIST_LIMIT_DEFAULT,
 	account_delete_action_spec,
@@ -217,7 +218,8 @@ export const create_admin_actions = (
 		ctx: ActionActorContext
 	): Promise<AdminAccountListOutput> => {
 		const accounts = await query_admin_account_list(ctx, {
-			limit: input.limit,
+			// the query reads `null` as no limit
+			limit: input.limit ?? ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT,
 			offset: input.offset,
 			include_deleted: input.include_deleted
 		});
