@@ -533,20 +533,28 @@ export const expected_invalid_reason = (
 // --- Params and query test case generation ---
 
 /**
- * A valid string record for a route's params or query schema — each field the
- * string `generate_valid_string_param` finds for it — checked against the
- * whole schema, so a case changing one field breaks that field only.
+ * A valid string record for a route's params or query schema — each field its
+ * value in `supplied`, else the string `generate_valid_string_param` finds for
+ * it — checked against the whole schema, so a case changing one field breaks
+ * that field only.
  *
- * @throws Error if a field has no string it accepts, or the record fails the
- *   schema, naming the issues
+ * @throws Error if a field with no supplied value has no string it accepts, or
+ *   the record fails the schema, naming the issues and any supplied fields
  */
 const generate_string_record_base = (
 	schema: AnySchema,
 	view: ObjectSchemaView,
-	kind: 'params' | 'query'
+	kind: 'params' | 'query',
+	supplied?: Readonly<Record<string, string>>
 ): Record<string, string> => {
 	const base: Record<string, string> = {};
+	const supplied_names: Array<string> = [];
 	for (const field of view.fields) {
+		if (supplied && Object.hasOwn(supplied, field.name)) {
+			base[field.name] = supplied[field.name]!;
+			supplied_names.push(field.name);
+			continue;
+		}
 		const value = generate_valid_string_param(field, view.field_schema(field.name)!);
 		if (value === null) {
 			throw new Error(`adversarial_input: no generated ${kind} value passes field '${field.name}'`);
@@ -555,6 +563,12 @@ const generate_string_record_base = (
 	}
 	const result = parse(schema, base);
 	if (!result.ok) {
+		if (supplied_names.length > 0) {
+			throw new Error(
+				`adversarial_input: the ${kind} base fails validation with the values \`param_values\` supplies for ` +
+					`${supplied_names.map((name) => `'${name}'`).join(', ')} — fix them for: ${format_issues(result.issues)}`
+			);
+		}
 		throw new Error(
 			`adversarial_input: generated ${kind} base fails validation — ` +
 				`fix generate_valid_string_param for: ${format_issues(result.issues)}`
@@ -572,13 +586,19 @@ const generate_string_record_base = (
  * Each case breaks one field of a valid params record.
  *
  * @param params_schema - the params schema, an object schema
- * @throws Error if no valid params record can be generated, or `params_schema`
- *   is no object schema or no schema
+ * @param param_values - values by param name for the valid record, each used in
+ *   place of a generated one; a name that is no field of the schema is ignored
+ * @throws Error if no valid params record can be built, as when the schema
+ *   refuses a value in `param_values`, or `params_schema` is no object schema
+ *   or no schema
  */
-export const generate_params_test_cases = (params_schema: AnySchema): Array<ParamsTestCase> => {
+export const generate_params_test_cases = (
+	params_schema: AnySchema,
+	param_values?: Readonly<Record<string, string>>
+): Array<ParamsTestCase> => {
 	const view = to_object_schema_view(params_schema, 'adversarial_input: the params schema');
 	const cases: Array<ParamsTestCase> = [];
-	const base_params = generate_string_record_base(params_schema, view, 'params');
+	const base_params = generate_string_record_base(params_schema, view, 'params', param_values);
 
 	for (const field of view.fields) {
 		const field_schema = view.field_schema(field.name)!;

@@ -12,8 +12,14 @@ import './assert_dev_env.ts';
  */
 
 import { test, assert, describe } from 'vitest';
+import { parse, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 
 import type { RouteSpec } from '../http/route_spec.ts';
+import {
+	compile_route_param_pattern,
+	parse_route_param,
+	split_route_template
+} from '../http/route_error_check.ts';
 import {
 	filter_routes_with_input,
 	filter_routes_with_params,
@@ -29,7 +35,11 @@ import {
 import { create_auth_test_apps, create_route_skip_filter, select_auth_app } from './auth_apps.ts';
 import type { AdversarialTestOptions } from './attack_surface.ts';
 import { assert_error_schema_valid } from './assertions.ts';
-import { resolve_valid_path, to_route_content_type } from './schema_generators.ts';
+import {
+	resolve_valid_path,
+	to_object_schema_view,
+	to_route_content_type
+} from './schema_generators.ts';
 import {
 	generate_input_test_cases,
 	generate_params_test_cases,
@@ -38,13 +48,45 @@ import {
 
 // --- URL helpers ---
 
-/** Build a URL path with adversarial param values. */
-const build_fuzz_url = (route_path: string, params: Record<string, string>): string => {
-	let url = route_path;
-	for (const [key, value] of Object.entries(params)) {
-		url = url.replace(`:${key}`, encodeURIComponent(value));
+/**
+ * The path of a params case: the route's path filled by `resolve_valid_path` with the case's
+ * params, and with the `supplied` value of a param the case doesn't hold. A generated value its
+ * param's `{re}` refuses is left for `resolve_valid_path` to generate again.
+ *
+ * @throws Error when the broken param's own `{re}` refuses its broken value, so that no request
+ *   carrying it reaches the route, and when `resolve_valid_path` refuses a value
+ */
+const build_params_case_path = (
+	route: { method: string; path: string },
+	params_schema: AnySchema,
+	params: Record<string, string>,
+	supplied: Readonly<Record<string, string>> | undefined
+): string => {
+	const view = to_object_schema_view(params_schema, 'adversarial_input: the params schema');
+	const values: Record<string, string> = { ...supplied };
+	// a field of the schema that is no param of the path has nowhere to go
+	for (const segment of split_route_template(route.path)) {
+		const param = parse_route_param(segment);
+		if (!param || !Object.hasOwn(params, param.name)) continue;
+		const { name, pattern } = param;
+		const value = params[name]!;
+		// already in `values`, and `resolve_valid_path` names it if refused
+		if (supplied && Object.hasOwn(supplied, name) && supplied[name] === value) continue;
+		if (pattern !== null && !compile_route_param_pattern(pattern).test(encodeURIComponent(value))) {
+			// only the broken param's value is one its schema refuses
+			if (!parse(view.field_schema(name)!, value).ok) {
+				throw new Error(
+					`adversarial_input: the params case of '${format_route_key(route)}' breaks the param \`${name}\` with ${JSON.stringify(
+						value
+					)}, which its pattern \`{${pattern}}\` refuses, so the request would reach no route — list the route in the suite's \`skip_routes\`, which skips its other cases too`
+				);
+			}
+			// a generated value: `resolve_valid_path` tries its own, and names that one if refused
+			continue;
+		}
+		values[name] = value;
 	}
-	return url;
+	return resolve_valid_path(route.path, params_schema, values);
 };
 
 /** Build a URL with query string parameters. */
@@ -179,9 +221,10 @@ export const describe_adversarial_input = (options: AdversarialTestOptions): voi
 				for (const route of routes_with_params) {
 					const key = format_route_key(route);
 					const spec = spec_lookup.get(key);
-					if (!spec?.params) continue;
+					const params_schema = spec?.params;
+					if (!params_schema) continue;
 
-					const test_cases = generate_params_test_cases(spec.params);
+					const test_cases = generate_params_test_cases(params_schema, options.param_values?.[key]);
 					if (test_cases.length === 0) continue;
 					params_test_count += test_cases.length;
 
@@ -190,7 +233,12 @@ export const describe_adversarial_input = (options: AdversarialTestOptions): voi
 					describe(key, () => {
 						for (const tc of test_cases) {
 							test(tc.label, async () => {
-								const url = build_fuzz_url(route.path, tc.params);
+								const url = build_params_case_path(
+									route,
+									params_schema,
+									tc.params,
+									options.param_values?.[key]
+								);
 								const res = await app.request(url, {
 									method: route.method,
 									headers: { 'content-type': to_route_content_type(route) }

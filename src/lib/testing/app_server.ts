@@ -41,6 +41,7 @@ import { create_test_session_row } from './db_entities.ts';
 import { query_create_api_token } from '../auth/api_token_queries.ts';
 import { create_session_cookie_value } from '../auth/session_cookie.ts';
 import { run_migrations, type MigrationNamespace } from '../db/migrate.ts';
+import type { AuditEmitter } from '../auth/audit_emitter.ts';
 import { AUTH_MIGRATION_NS } from '../auth/migrations.ts';
 import { create_realtime_closer } from '../actions/connection_closer.ts';
 import { create_realtime_notification_sender } from '../actions/notification_sender.ts';
@@ -96,12 +97,13 @@ export const init_test_auth_schema = async (db: Db): Promise<void> => {
 // and each create() is a fresh fork of that base.
 const fallback_db_factory = create_default_db_factory(init_test_auth_schema);
 
-// Auto-created default factories keyed by extra-namespace identity. Suites
-// whose backend needs tables beyond auth (e.g. the cell layer) share one
-// factory per distinct namespace set — and its migrated base — rather than
-// each hand-building its own. The cell parity suite is the first
-// user.
-const fallback_factories_by_namespaces = new Map<string, DbFactory>();
+// The default factories that migrate extra namespaces, one for each distinct list of them. A
+// list is matched by the namespace objects and their order, not their names: two namespaces
+// may share a name and hold different migrations.
+const fallback_factories_by_namespaces: Array<{
+	namespaces: ReadonlyArray<MigrationNamespace>;
+	factory: DbFactory;
+}> = [];
 
 /**
  * Resolve the no-`db` default factory for the requested extra migration
@@ -118,14 +120,18 @@ const resolve_fallback_factory = (
 	if (!migration_namespaces || migration_namespaces.length === 0) {
 		return fallback_db_factory;
 	}
-	const key = migration_namespaces.map((ns) => ns.namespace).join(',');
-	let factory = fallback_factories_by_namespaces.get(key);
-	if (!factory) {
-		factory = create_default_db_factory(async (db) => {
-			await run_migrations(db, [AUTH_MIGRATION_NS, ...migration_namespaces]);
-		});
-		fallback_factories_by_namespaces.set(key, factory);
-	}
+	const existing = fallback_factories_by_namespaces.find(
+		({ namespaces }) =>
+			namespaces.length === migration_namespaces.length &&
+			namespaces.every((ns, i) => ns === migration_namespaces[i])
+	);
+	if (existing) return existing.factory;
+	// copied, so a caller's later change to its array can't change what the factory migrates
+	const namespaces = [...migration_namespaces];
+	const factory = create_default_db_factory(async (db) => {
+		await run_migrations(db, [AUTH_MIGRATION_NS, ...namespaces]);
+	});
+	fallback_factories_by_namespaces.push({ namespaces, factory });
 	return factory;
 };
 
@@ -440,6 +446,12 @@ const _build_test_backend = async (
 		db_name = '(memory)';
 		close_db = () => factory.close(created);
 	}
+	let audit: AuditEmitter;
+	try {
+		audit = audit_factory({ db, log: test_log });
+	} catch (error) {
+		return close_after_error(close_db, error);
+	}
 	const backend: AppBackend = {
 		// a supplied `db` reports the caller's `db_type`; the auto-created one names
 		// pglet unconditionally — a run that installs another default factory
@@ -456,7 +468,7 @@ const _build_test_backend = async (
 			password,
 			db,
 			log: test_log,
-			audit: audit_factory({ db, log: test_log }),
+			audit,
 			connection_closer: create_realtime_closer(),
 			notification_sender: create_realtime_notification_sender(),
 			request_tracker: create_request_tracker()
