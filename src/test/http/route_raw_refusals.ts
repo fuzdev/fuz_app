@@ -66,6 +66,11 @@ export const route_raw_refusals = (): Array<[name: string, init: unknown]> => [
 	['response_body', { status: 200, headers: TEXT, body: new Response('x') }],
 	['duplicate_name', { status: 200, headers: { 'X-A': '1', 'x-a': '2' } }],
 	['bad_header_value', { status: 200, headers: { 'X-A': 'a\nb' } }],
+	// a `Headers` takes these, and Node's `writeHead` throws on them
+	['header_value_control', { status: 200, headers: { 'X-A': 'a\x01b' } }],
+	['header_value_vertical_tab', { status: 200, headers: { 'X-A': '\v' } }],
+	['header_value_delete', { status: 200, headers: { 'X-A': 'a\x7f' } }],
+	['header_value_control_in_list', { status: 200, headers: { 'X-A': ['a', 'b\f'] } }],
 	['bad_header_name', { status: 200, headers: { 'X A': '1' } }],
 	['non_string_header', { status: 200, headers: { 'X-A': 1 } }],
 	['empty_header_value', { status: 200, headers: { 'Content-Type': '' }, body: 'x' }],
@@ -165,6 +170,10 @@ export const route_raw_admitted = (): Array<[name: string, init: RouteRawInit]> 
 	],
 	// not whitespace to a `Headers`, which keeps it
 	['header_value_no_break_space', { status: 200, headers: { 'X-A': '\u00a0' } }],
+	['header_value_inner_tab', { status: 200, headers: { 'X-A': 'a\tb' } }],
+	['header_value_latin1', { status: 200, headers: { 'X-A': 'caf\u00e9' } }],
+	// a `Headers` strips these from the ends
+	['header_value_outer_whitespace', { status: 200, headers: { 'X-A': '\r\na\n' } }],
 	['content_length_zero', { status: 200, headers: { 'Content-Length': '0' } }],
 	[
 		'content_length_safe_integer_max',

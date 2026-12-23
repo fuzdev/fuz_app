@@ -128,15 +128,16 @@ export const parse_route_param = (segment: string): RouteParam | null => {
 };
 
 /**
- * A template's segments, split on `/` as Hono's `splitRoutingPath` splits them.
- * A `/` inside a `{…}` group doesn't split, and a group ends at its first `}`.
+ * A template's segments, split on `/` as Hono's RegExpRouter reads them. A `/`
+ * inside a `{…}` group doesn't split. A group ends at its first `}` that doesn't
+ * close a `{n}` or `{n,m}` quantifier.
  *
  * A leading `/` is dropped, and a trailing one gives an empty last segment (`/`
  * alone gives `['']`).
  */
 export const split_route_template = (template: string): Array<string> => {
 	const groups: Array<[string, string]> = [];
-	const marked = template.replace(/\{[^}]+\}/g, (group, index: number) => {
+	const marked = template.replace(/\{(?:\{[\d,]+\}|[^}])+\}/g, (group, index: number) => {
 		const mark = `@${index}`;
 		groups.push([mark, group]);
 		return mark;
@@ -238,9 +239,6 @@ const to_route_path_source = (template: string): string => {
  * A template of `*` alone matches every path. One ending in `?` expands its
  * optional params as Hono's `checkOptionalParameter` does. Trailing slashes are
  * strict.
- *
- * Not read right yet: a `re` with a `{n}` quantifier before a `/`
- * (`:x{[0-9]{2}/b}`), which `split_route_template` splits.
  *
  * @param template - the route's path template (`RouteSpec.path`)
  * @throws Error on a literal segment holding a `*` (`/a*`), a wildcard in Hono

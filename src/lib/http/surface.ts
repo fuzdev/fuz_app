@@ -7,7 +7,7 @@
  */
 
 import { get_schema_entries, get_schema_fields } from '@fuzdev/fuz_schema/introspect.ts';
-import { parse, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
+import { object, parse, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 
 import type { EventSpec } from '../realtime/sse.ts';
 import type { MiddlewareSpec } from './middleware_spec.ts';
@@ -80,9 +80,9 @@ export interface AppSurfaceEnv {
 	description: string;
 	/** Sensitivity level from `meta(schema, {sensitivity})`. `null` when not sensitive. */
 	sensitivity: Sensitivity | null;
-	/** Whether `undefined` parses to some other value. */
+	/** Whether a parse without the entry gives it a value other than `undefined`. */
 	has_default: boolean;
-	/** Whether `undefined` parses, as it does with a default too. */
+	/** Whether an env without the entry parses, as it does with a default too. */
 	optional: boolean;
 }
 
@@ -222,13 +222,15 @@ export const env_schema_to_surface = (schema: AnySchema): Array<AppSurfaceEnv> =
 		throw new TypeError(`env_schema must be an object schema, got '${schema.kind}'`);
 	}
 	return get_schema_fields(schema).map((field) => {
-		const undef_result = parse(field.schema, undefined);
+		// the entry left out, as `load_env` leaves an unset var, not given as `undefined`
+		const env: Record<string, AnySchema> = { entry: field.schema };
+		const unset = parse(object(env), {});
 		return {
 			name: field.name,
 			description: field.description ?? '',
 			sensitivity: find_schema_sensitivity(field.schema) ?? null,
-			has_default: undef_result.ok && undef_result.value !== undefined,
-			optional: undef_result.ok
+			has_default: unset.ok && unset.value.entry !== undefined,
+			optional: unset.ok
 		};
 	});
 };

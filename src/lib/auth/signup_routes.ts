@@ -88,7 +88,7 @@ export interface SignupRouteOptions extends AuthSessionRouteOptions {
  * Create the `POST /signup` route spec, as a list of one.
  *
  * Audits every success, 403, and 409, and an unexpected failure as `internal_error`. A 429
- * writes no row, nor does a 503 from the hash or from the settings read before it.
+ * writes no row, nor does a 503 from the hash.
  */
 export const create_signup_route_specs = (
 	deps: RouteFactoryDeps,
@@ -147,12 +147,12 @@ export const create_signup_route_specs = (
 					//
 					// A failure before the transaction (the settings load, the hash,
 					// the `BEGIN`) leaves the `internal_error` row Rust's
-					// pre-transaction failures write, except a 503 from the load or
-					// the hash (the catch below). The row has no `invite_id` (no find
-					// has run) and no `open_signup` (the load may be what failed). 5xx
-					// is not floored. Both failure-row helpers log an emit that
-					// throws rather than throwing, so the answer is always the
-					// original error or refusal, never the emit's.
+					// pre-transaction failures write, except a 503 from the hash (the
+					// catch below). The row has no `invite_id` (no find has run) and
+					// no `open_signup` (the load may be what failed). 5xx is not
+					// floored. Both failure-row helpers log an emit that throws rather
+					// than throwing, so the answer is always the original error or
+					// refusal, never the emit's.
 					const log_failure_audit_error = (err: unknown): void => {
 						deps.log.error('signup: the failure audit emit threw:', err);
 					};
@@ -175,6 +175,8 @@ export const create_signup_route_specs = (
 					let open_signup: boolean;
 					let password_hash: string;
 					let delay: Promise<void>;
+					// whether the hash began: only its 503 leaves no row
+					let hash_began = false;
 					try {
 						({ open_signup } = await query_app_settings_load(route));
 
@@ -183,13 +185,14 @@ export const create_signup_route_specs = (
 						delay = start_fail_floor(signup_fail_floor_ms, signup_fail_jitter_ms);
 
 						// before the transaction, so no connection is held across the hash
+						hash_began = true;
 						password_hash = await password.hash_password(pw);
 					} catch (e: unknown) {
 						// a hash refused at admission is load, not a fault: no row, as login and
 						// the password change write none
-						// TODO: a settings load that finds the database unavailable (a failed
-						// checkout, a timeout) writes none either, where the Rust spine's does
-						if (!is_service_unavailable_error(e)) await emit_pre_tx_failure_audit();
+						if (!hash_began || !is_service_unavailable_error(e)) {
+							await emit_pre_tx_failure_audit();
+						}
 						throw e;
 					}
 

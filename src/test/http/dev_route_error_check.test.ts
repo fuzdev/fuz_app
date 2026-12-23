@@ -423,6 +423,7 @@ describe('compile_route_path matches as Hono does', () => {
 		'/v1/files:upload': ['/v1/files:upload', '/v1/filesabc', '/v1/files'],
 		'/a/:x-:y': ['/a/12', '/a/1-2', '/a/'],
 		'/n/:id{[0-9]{2}}': ['/n/12', '/n/1', '/n/123'],
+		'/a/:x{[0-9]{2}/b}': ['/a/12/b', '/a/1/b', '/a/12', '/a/12/b/c'],
 		'/a/:id{[0-9]+}?': ['/a', '/a/12', '/a/x', '/a/'],
 		'/f/*': ['/f', '/f/x/y'],
 		'/e/:kind{draft|published}': ['/e/draft', '/e/xpublished', '/zpublished', '/e/draft/x'],

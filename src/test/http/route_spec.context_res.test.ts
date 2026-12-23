@@ -232,4 +232,72 @@ describe('a route behind a middleware that read `c.res`', () => {
 		assert.strictEqual(res.status, 504);
 		assert.strictEqual(await res.text(), 'timed out');
 	});
+
+	const late: Array<[name: string, to_handler: (on_release: () => void) => RouteSpec['handler']]> =
+		[
+			[
+				'route_sse',
+				(on_release) => (route) => {
+					const stream = route.open_sse<never>();
+					stream.on_close(on_release);
+					return route_sse(stream);
+				}
+			],
+			[
+				'route_raw',
+				(on_release) => () =>
+					route_raw({
+						status: 200,
+						headers: { 'Content-Type': 'text/plain' },
+						body: new ReadableStream<Uint8Array>({ cancel: on_release })
+					})
+			]
+		];
+	test.each(late)(
+		'a %s stream returned after the request was answered is released',
+		async (_name, to_handler) => {
+			let released = 0;
+			let answer = (): void => {};
+			const answered = new Promise<void>((resolve) => {
+				answer = resolve;
+			});
+			let route_done: Promise<void> | undefined;
+			const app = new Hono();
+			app.use(async (_c, next) => {
+				await next();
+				answer();
+				await route_done;
+			});
+			// a timeout: answers without waiting for the route
+			app.use(async (c, next) => {
+				route_done = next();
+				return c.text('timed out', 504);
+			});
+			const handler = to_handler(() => released++);
+			apply_route_specs(
+				app,
+				[
+					{
+						...define_route({ ...shape, path: '/slow', handler: () => route_ok({}) }),
+						handler: async (route) => {
+							await answered;
+							return handler(route);
+						}
+					}
+				],
+				fuz_auth_guard_resolver,
+				new Logger('test', { level: 'off' }),
+				create_stub_db(),
+				{
+					record_role_snapshot_refusal: null,
+					inbound_budget: new InboundBytesBudget(),
+					open_sse: create_sse_stream
+				}
+			);
+			const res = await app.request('/slow');
+			assert.strictEqual(res.status, 504);
+			assert.strictEqual(await res.text(), 'timed out');
+			assert.strictEqual(released, 1);
+		}
+	);
 });

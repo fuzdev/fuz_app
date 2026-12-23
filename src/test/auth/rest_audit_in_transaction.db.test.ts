@@ -224,6 +224,23 @@ describe_db('REST success audit rows are written in the change transaction', (ge
 		]);
 	});
 
+	test('a signup whose settings load finds the database unavailable leaves that row too', async () => {
+		expect_logged_error('database unavailable:');
+		const h = await setup(get_db);
+		const db = get_db();
+		const stalled = h.gated.stall((sql) => sql.includes('FROM app_settings'));
+		const pending = signup(h);
+		await stalled.reached;
+		// a statement timeout
+		stalled.fail(Object.assign(new Error('canceling statement'), { code: '57014' }));
+		const res = await pending;
+
+		assert.strictEqual(res.status, 503);
+		assert.deepStrictEqual(await audit_rows(db, 'signup'), [
+			{ outcome: 'failure', metadata: { username: 'newcomer', reason: 'internal_error' } }
+		]);
+	});
+
 	test('a signup whose transaction never begins leaves the pre-transaction internal_error row', async () => {
 		expect_logged_error('Unhandled handler error Error: BEGIN refused');
 		const h = await setup(get_db);

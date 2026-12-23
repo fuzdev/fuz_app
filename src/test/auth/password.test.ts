@@ -244,7 +244,23 @@ describe('argon2_permit_count', () => {
 		assert.strictEqual(argon2_permit_count(16, '9'), 8);
 		assert.strictEqual(argon2_permit_count(4, '9'), 4);
 		assert.strictEqual(argon2_permit_count(16, '1'), 1);
-		assert.strictEqual(argon2_permit_count(16, 'x'), 3);
-		assert.strictEqual(argon2_permit_count(16, '0'), 3);
+	});
+
+	// what libuv makes of each: `atoi` as unsigned, 0 as 1, at most 1024
+	const pools: Array<[value: string, permits: number]> = [
+		['', 1],
+		['x', 1],
+		['0', 1],
+		['0x10', 1],
+		['1e1', 1],
+		['2abc', 1],
+		['4.9', 3],
+		[' 8', 7],
+		['+8', 7],
+		['-1', 1023],
+		['5000', 1023]
+	];
+	test.each(pools)('reads a pool size of %j as libuv does', (value, permits) => {
+		assert.strictEqual(argon2_permit_count(5000, value), permits);
 	});
 });

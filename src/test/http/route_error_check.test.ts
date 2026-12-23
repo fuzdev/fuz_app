@@ -18,6 +18,7 @@ import {
 	find_mounted_route,
 	format_route_error_check,
 	is_json_response,
+	split_route_template,
 	to_mounted_routes
 } from '#lib/http/route_error_check.ts';
 
@@ -95,6 +96,18 @@ describe('the hono-free route lookup', () => {
 		// a whole `*` segment, and a `*` inside a param's pattern, are read
 		compile_route_path('/x/*');
 		compile_route_path('/f/:name{.*}');
+	});
+
+	test('a group with a `{n}` quantifier is one segment, a `/` in it included', () => {
+		assert.deepStrictEqual(split_route_template('/a/:x{[0-9]{2}/b}/c'), [
+			'a',
+			':x{[0-9]{2}/b}',
+			'c'
+		]);
+		assert.deepStrictEqual(split_route_template('/:x{a{1,2}/b{3}}/:y{[^/]+}'), [
+			':x{a{1,2}/b{3}}',
+			':y{[^/]+}'
+		]);
 	});
 
 	test('find_mounted_route takes the first in order and reads HEAD as GET', () => {

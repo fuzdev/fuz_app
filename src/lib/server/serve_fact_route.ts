@@ -208,8 +208,8 @@ const serve_fact_bytes = async (
 		'Cache-Control': FACT_CACHE_CONTROL,
 		...FACT_SECURITY_HEADERS
 	};
-	// the stream's cancel closes the handle — what releases it on a `HEAD`, a
-	// refused answer, or a rolled-back one
+	// the stream's cancel closes the handle, which releases it whenever the
+	// answer isn't sent
 	const web_stream = Readable.toWeb(handle.createReadStream()) as ReadableStream<Uint8Array>;
 	return route_raw({ status: 200, headers, body: web_stream });
 };

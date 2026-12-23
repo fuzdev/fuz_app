@@ -131,17 +131,23 @@ export class WorkGate {
 /** libuv's default thread pool size, when `UV_THREADPOOL_SIZE` is unset. */
 const UV_THREADPOOL_SIZE_DEFAULT = 4;
 
+/** The most threads libuv's pool takes, whatever `UV_THREADPOOL_SIZE` asks. */
+const UV_THREADPOOL_SIZE_MAX = 1024;
+
 /**
  * The Argon2 gate's permits: one per available core, at most one fewer than the
  * pool size read from `uv_threadpool_size`, to leave a thread for file system and
  * DNS work, and at least one.
  *
  * @param cores - available parallelism
- * @param uv_threadpool_size - the `UV_THREADPOOL_SIZE` value. Unset, or not a positive integer, reads as libuv's default of 4
+ * @param uv_threadpool_size - the `UV_THREADPOOL_SIZE` value, read as libuv does: 4 when unset, otherwise the leading decimal integer, with 0 or none as 1, and a negative one as the most, 1024
  */
 export const argon2_permit_count = (cores: number, uv_threadpool_size?: string): number => {
-	const parsed = Number(uv_threadpool_size);
-	const pool = Number.isInteger(parsed) && parsed > 0 ? parsed : UV_THREADPOOL_SIZE_DEFAULT;
+	const pool =
+		uv_threadpool_size === undefined
+			? UV_THREADPOOL_SIZE_DEFAULT
+			: // `atoi` into an unsigned int, so a negative size is a huge one
+				Math.min(Number.parseInt(uv_threadpool_size, 10) >>> 0 || 1, UV_THREADPOOL_SIZE_MAX);
 	return Math.max(1, Math.min(cores, pool - 1));
 };
 

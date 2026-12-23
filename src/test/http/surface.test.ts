@@ -46,6 +46,7 @@ import {
 	REST_RATE_LIMIT_EXCEEDED,
 	rest_error
 } from '#lib/http/error_schemas.ts';
+import { EnvValidationError, load_env } from '#lib/env/load.ts';
 import { env_integer } from '#lib/env/env_schemas.ts';
 import { stub_handler } from '#lib/testing/stubs.ts';
 import type { MiddlewareSpec } from '#lib/http/middleware_spec.ts';
@@ -514,7 +515,7 @@ describe('env_schema_to_surface', () => {
 		assert.strictEqual(outside!.sensitivity, 'secret');
 	});
 
-	test('optional and has_default are what a parse of undefined does', () => {
+	test('optional and has_default are what a parse without the entry does', () => {
 		const schema = object({
 			REQUIRED: string,
 			OPTIONAL: optional(string),
@@ -524,7 +525,19 @@ describe('env_schema_to_surface', () => {
 			DEFAULT_FN: with_default_fn(string, () => 'made'),
 			// an `optional` outside the default answers first
 			OPTIONAL_DEFAULT: optional(with_default(string, 'x')),
-			NULLABLE: nullable(string)
+			NULLABLE: nullable(string),
+			// these take `undefined`, and still need the entry
+			UNKNOWN: unknown,
+			UNKNOWN_FILLED: pipe(
+				unknown,
+				transform((v) => v ?? 'x')
+			),
+			UNION_UNDEFINED: union([string, literal(undefined)]),
+			// a `pipe` that starts with an `optional` runs no step for a missing entry
+			OPTIONAL_FILLED: pipe(
+				optional(string),
+				transform((v) => v ?? 'x')
+			)
 		});
 
 		const by_name = Object.fromEntries(
@@ -538,8 +551,19 @@ describe('env_schema_to_surface', () => {
 			DEFAULT_UNDEFINED: [true, false],
 			DEFAULT_FN: [true, true],
 			OPTIONAL_DEFAULT: [true, false],
-			NULLABLE: [false, false]
+			NULLABLE: [false, false],
+			UNKNOWN: [false, false],
+			UNKNOWN_FILLED: [false, false],
+			UNION_UNDEFINED: [false, false],
+			OPTIONAL_FILLED: [true, false]
 		});
+		// and so what `load_env` does with the var unset
+		for (const [name, entry] of Object.entries(schema.def)) {
+			const load = () => load_env(object({ [name]: entry }), () => undefined);
+			const [is_optional, has_default] = by_name[name]!;
+			if (is_optional) assert.strictEqual(load()[name] !== undefined, has_default, name);
+			else assert.throws(load, EnvValidationError, undefined, name);
+		}
 	});
 
 	test('description is empty without meta', () => {

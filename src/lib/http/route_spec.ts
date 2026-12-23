@@ -170,8 +170,9 @@ export interface RouteContext<
 	auth: TAuth;
 	/**
 	 * The credential the auth middleware resolved, `null` for an anonymous caller. A
-	 * `reads_credential` route reads its account through `get_public_account`, not from here,
-	 * so that a scope-narrowed API token gets the anonymous answer.
+	 * `reads_credential` route, the RPC endpoint's aside, reads its account through
+	 * `get_public_account`, not from here, so that a scope-narrowed API token gets the
+	 * anonymous answer.
 	 */
 	credential: ResolvedAuth | null;
 	/** The client IP the trusted-proxy middleware resolved, `'unknown'` without one. */
@@ -375,9 +376,9 @@ export interface RouteSpec {
 	 * refuses the route there (`assert_credential_routes_in_auth_scope`), as it does one
 	 * whose `auth.account` isn't `'none'`.
 	 *
-	 * The handler has to apply the token-scope rule a gate would: read the account through
-	 * `get_public_account`, which answers a scope-narrowed API token as the anonymous
-	 * caller.
+	 * Outside the RPC endpoint, the handler has to apply the token-scope rule a gate would:
+	 * read the account through `get_public_account`, which answers a scope-narrowed API token
+	 * as the anonymous caller.
 	 */
 	reads_credential?: boolean;
 	/**
@@ -727,7 +728,8 @@ const is_view_out_of_bounds = (view: Uint8Array): boolean => {
  *
  * What it refuses, beyond a value that has no result's shape (`undefined` or a `Response`, say):
  *
- * - a success whose value has no JSON text, or with a `set_cookie` line a `Headers` refuses
+ * - a success whose value has no JSON text, or with a `set_cookie` line that a `Headers`
+ *   refuses or that holds a control character other than a tab
  * - a failure that carries `set_cookie`, whose status is outside 200 to 599, or whose
  *   definition derives `Content-Length`, a header of `ROUTE_RAW_REFUSED_HEADERS`, or a
  *   header `check_header_record` refuses
@@ -902,9 +904,26 @@ const prepare_raw = (raw: RouteRaw, refuse: (reason: string) => never): Prepared
 const EMPTY_HEADER_VALUE_PATTERN = /^[\t\n\r ]*$/;
 
 /**
- * A copy of a header record. Refuses a name given twice in any case, a name or value a
- * `Headers` refuses, and a value that is blank, an empty list, or no string or list of
- * strings.
+ * A header value without the whitespace around it, as a `Headers` stores it. The lookbehind
+ * keeps a long run of whitespace inside a value from taking quadratic time.
+ */
+const strip_header_value = (value: string): string =>
+	value.replace(/^[\t\n\r ]+|(?<![\t\n\r ])[\t\n\r ]+$/g, '');
+
+/**
+ * Whether a value a `Headers` accepts holds an ASCII control character other than a tab,
+ * once the whitespace around it is stripped. Node's `writeHead` throws on one, after the
+ * commit.
+ */
+const has_header_control_character = (value: string): boolean =>
+	/[^\t\x20-\x7e\x80-\xff]/.test(strip_header_value(value));
+
+/**
+ * A copy of a header record, each value without the whitespace around it, as a `Headers`
+ * stores it: Node's `writeHead` throws on a line break at either end too. Refuses a name
+ * given twice in any case, a name or value a `Headers` refuses, and a value that holds a
+ * control character other than a tab inside it, is blank, an empty list, or no string or
+ * list of strings.
  */
 const check_header_record = (
 	record: Readonly<Record<string, unknown>>,
@@ -929,12 +948,20 @@ const check_header_record = (
 		} catch {
 			return refuse(`a header \`${name}\` a \`Headers\` refuses`);
 		}
-		copy[name] = typeof value === 'string' ? value : [...values];
+		if (values.some(has_header_control_character)) {
+			return refuse(`a header \`${name}\` holding a control character`);
+		}
+		copy[name] =
+			typeof value === 'string' ? strip_header_value(value) : values.map(strip_header_value);
 	}
 	return copy;
 };
 
-/** A success's `set_cookie` lines, each checked to be a string a `Headers` accepts. */
+/**
+ * A success's `set_cookie` lines, each checked to be a string a `Headers` accepts, with no
+ * control character but a tab inside it. The lines are returned as given: a `Headers`
+ * strips the whitespace around them.
+ */
 const check_header_lines = (lines: unknown, label: string): ReadonlyArray<string> => {
 	if (!Array.isArray(lines)) {
 		throw new TypeError(`${label}: a route success whose \`set_cookie\` is no list`);
@@ -949,6 +976,11 @@ const check_header_lines = (lines: unknown, label: string): ReadonlyArray<string
 		} catch {
 			throw new TypeError(
 				`${label}: a route success whose \`set_cookie\` holds a line a \`Headers\` refuses`
+			);
+		}
+		if (has_header_control_character(line)) {
+			throw new TypeError(
+				`${label}: a route success whose \`set_cookie\` holds a line with a control character`
 			);
 		}
 	}
@@ -1177,8 +1209,9 @@ const create_query_validation = (query_schema?: AnySchema): Array<MiddlewareHand
 
 /**
  * Wrap a handler to check its 2xx JSON responses against the output schema, in DEV only. A
- * mismatch is logged, and the response is returned unchanged. A `literal(null)` output isn't
- * checked. Error responses are checked by `create_dev_route_error_check`.
+ * mismatch, or a schema that throws, is logged, and the response is returned unchanged. A
+ * `literal(null)` output isn't checked. Error responses are checked by
+ * `create_dev_route_error_check`.
  */
 const wrap_output_validation = (
 	handler: Handler,
@@ -1199,12 +1232,16 @@ const wrap_output_validation = (
 			// clone() or json() failed on a response claiming application/json
 			return response;
 		}
-		// TODO a schema that throws, such as from a `transform`, escapes the error catch to the
-		// app's `onError`, for work that has committed
-		const result = parse(output_schema, body);
-		if (!result.ok) {
-			log.error(`Output schema mismatch: ${c.req.method} ${c.req.path}`, result.issues);
+		const message = `Output schema mismatch: ${c.req.method} ${c.req.path}`;
+		let result: ReturnType<typeof parse>;
+		try {
+			result = parse(output_schema, body);
+		} catch (error) {
+			// the schema itself threw, such as from a `transform`
+			log.error(message, error);
+			return response;
 		}
+		if (!result.ok) log.error(message, result.issues);
 		return response;
 	};
 };
@@ -1303,12 +1340,16 @@ const build_rest_error_body = (err: JsonrpcErrorObject): Record<string, unknown>
  * are put back.
  *
  * It wraps every other handler wrapper, since the error catch's answer needs it too. A request
- * already answered, such as by a timeout, keeps its answer.
+ * already answered, such as by a timeout, keeps its answer, and the late response's body is
+ * cancelled, so a stream releases its source.
  */
 const wrap_context_response = (handler: Handler): Handler => {
 	return async (c, next) => {
 		const response: Response = await handler(c, next);
-		if (c.finalized) return response;
+		if (c.finalized) {
+			if (response.body) cancel_unread(response.body);
+			return response;
+		}
 		c.res = response;
 		if (c.res !== response) {
 			const { headers } = c.res;

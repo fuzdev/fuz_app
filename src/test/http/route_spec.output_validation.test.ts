@@ -10,7 +10,7 @@
 
 import { describe, assert, test, vi } from 'vitest';
 import { Hono } from 'hono';
-import { literal, object } from '@fuzdev/fuz_schema/schema.ts';
+import { literal, object, pipe, transform, type Schema } from '@fuzdev/fuz_schema/schema.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 import { DEV } from 'esm-env';
 
@@ -46,7 +46,8 @@ const request = async (
 		typeof Output,
 		{ readonly account: 'none'; readonly actor: 'none' },
 		undefined
-	>
+	>,
+	output: Schema<{ ok: true }, any> = Output
 ): Promise<{ status: number; body: string; errors: Array<string> }> => {
 	const log = new Logger('test', { level: 'off' });
 	const error_spy = vi.spyOn(log, 'error');
@@ -58,7 +59,7 @@ const request = async (
 		handler,
 		description: 'validation probe',
 		input: literal(null),
-		output: Output,
+		output: output as typeof Output,
 		errors: [REST_SLUG_TAKEN]
 	});
 	apply_route_specs(app, [spec], fuz_auth_guard_resolver, log, db, {
@@ -90,6 +91,20 @@ describe('DEV output validation', () => {
 		const got = await request(() => json_raw({ ok: 'yes' }, 200));
 		assert.strictEqual(got.status, 200);
 		assert.strictEqual(got.body, '{"ok":"yes"}');
+		assert.deepStrictEqual(got.errors, ['Output schema mismatch: GET /v']);
+	});
+
+	test('an output schema that throws logs and passes the response through', async () => {
+		expect_logged_error('Output schema mismatch: GET /v');
+		const throwing = pipe(
+			Output,
+			transform((): { ok: true } => {
+				throw new Error('transform failed');
+			})
+		);
+		const got = await request(() => route_ok({ ok: true }), throwing);
+		assert.strictEqual(got.status, 200);
+		assert.strictEqual(got.body, '{"ok":true}');
 		assert.deepStrictEqual(got.errors, ['Output schema mismatch: GET /v']);
 	});
 

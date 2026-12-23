@@ -566,6 +566,30 @@ describe('prepare_route_response', () => {
 		assert.throws(() => prepare(route_ok({}, { set_cookie: [1 as never] })), TypeError, 'GET /:');
 	});
 
+	test('a success with a control character in a set_cookie line is refused at the prepare', () => {
+		assert.throws(() => prepare(route_ok({}, { set_cookie: ['a=\x01'] })), TypeError, 'GET /:');
+		assert.throws(() => prepare(route_ok({}, { set_cookie: ['a=\x7f'] })), TypeError, 'GET /:');
+		// a `Headers` strips the whitespace around a line
+		assert.strictEqual(prepare(route_ok({}, { set_cookie: ['a=1\r\n'] })).kind, 'body');
+	});
+
+	test('a header value is prepared without the whitespace around it', () => {
+		const headers = { 'X-A': '\r\na\n', 'X-B': ['b\n', ' c'] };
+		const prepared = prepare(route_raw({ status: 200, headers }));
+		assert.deepStrictEqual(prepared.kind === 'body' && prepared.headers, {
+			'X-A': 'a',
+			'X-B': ['b', 'c']
+		});
+	});
+
+	test('a long run of whitespace inside a value is prepared in linear time', () => {
+		// a quadratic strip overruns the test's timeout at this length
+		const value = 'a' + ' '.repeat(128_000) + 'b';
+		const raw = prepare(route_raw({ status: 200, headers: { 'X-A': value } }));
+		assert.isTrue(raw.kind === 'body' && raw.headers?.['X-A'] === value);
+		assert.strictEqual(prepare(route_ok({}, { set_cookie: [value] })).kind, 'body');
+	});
+
 	test('a raw answer with no headers passes none', () => {
 		assert.deepStrictEqual(prepare(route_raw({ status: 404 })), {
 			kind: 'body',

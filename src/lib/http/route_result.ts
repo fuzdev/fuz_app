@@ -236,9 +236,10 @@ export const route_fail = <TDef extends RestErrorDef>(
  *
  * A stream body's `cancel` must release its source — close the file, end the
  * child process. The framework cancels a returned stream it doesn't send
- * (a refused result, a rolled-back transaction, a `HEAD`, which gets the status
- * and headers alone), unless the stream is locked. A stream the handler opens
- * and doesn't return is the handler's to cancel.
+ * (a refused result, a rolled-back transaction, a request already answered, such
+ * as by a timeout, or a `HEAD`, which gets the status and headers alone), unless
+ * the stream is locked. A stream the handler opens and doesn't return is the
+ * handler's to cancel.
  */
 export const route_raw = (init: RouteRawInit): RouteRaw => ({
 	ok: 'raw',

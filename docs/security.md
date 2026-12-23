@@ -150,8 +150,8 @@ concurrent ones, so a burst of logins or signups would otherwise cost a burst
 of memory and an unbounded queue. Every hash, and every verify of a hash on the
 production parameters, first takes a permit from one process-wide gate, one
 permit per available core, or fewer on the TS spine, which leaves a thread of
-libuv's pool to file system and DNS work when `UV_THREADPOOL_SIZE` is unset or a
-plain decimal integer over 1. At most
+libuv's pool to file system and DNS work unless `UV_THREADPOOL_SIZE` makes it a
+pool of one. At most
 `ARGON2_QUEUE_PER_PERMIT` callers per permit wait, each at most
 `ARGON2_WAIT_MAX_MS`. A caller past either is refused with the flat 503
 `{"error": "service_unavailable"}` (no message, as a database that can't serve
@@ -2425,8 +2425,7 @@ before the transaction (the settings load, the hash, a refused `BEGIN`) or
 inside it (a session-create error, a DB outage) — writes a `signup` failure
 row with `reason: 'internal_error'` before the error propagates, so an
 operator investigating "why did signup 500 for user X at time Y" has a row to
-start from. A 503 from the hash, or from the settings load before it, writes
-none.
+start from. A 503 from the hash writes none.
 
 **Case-insensitive username uniqueness**: A `LOWER()` unique index on
 `account.username` prevents case-variant duplicates (`alice` vs `Alice`).

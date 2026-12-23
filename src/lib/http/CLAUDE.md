@@ -61,7 +61,7 @@ introspected by `generate_app_surface`. The fields are on the interface's
 TSDoc; the rules a caller misses:
 
 - `auth: RouteAuth` — `{account, actor, roles?, credential_types?, required_scope?}`, the same shape as `ActionSpec.auth` (`actions/CLAUDE.md`). `required_scope` is route-only: a `surface:<name>` capability a narrowed api token must admit (an `rpc:<method>` throws at registration; the dispatcher derives that one per action).
-- `mints_credential` (login, signup, bootstrap) and `reads_credential` (a handler that reads the account behind no auth gate, through `get_public_account`) — assembly refuses either outside `AUTH_MIDDLEWARE_PATH`, as it does any route whose `auth.account` isn't `'none'` (`assert_credential_routes_in_auth_scope`).
+- `mints_credential` (login, signup, bootstrap) and `reads_credential` (a handler that reads the credential behind no auth gate: outside the RPC endpoint, the account through `get_public_account`) — assembly refuses either outside `AUTH_MIDDLEWARE_PATH`, as it does any route whose `auth.account` isn't `'none'` (`assert_credential_routes_in_auth_scope`).
 - Identity-optional auth (`account: 'optional', actor: 'optional'`) is for a `GET` only; on any other method it throws at registration, since an anonymous caller would reach the write. A deliberate anonymous write resolves no actor (`actor: 'none'`); otherwise require the account — the same rule `compile_action_registry` holds an action with `side_effects: true` to.
 - `input` is `literal(null)` for no body and on every `GET` (any other throws). `raw_body` routes take the body as a stream (`route.request`).
 - `response_headers` are static headers on every answer the route gives once a request reaches it — its refusals, the handler's result, the error catch's — never a name the body or framing owns.
@@ -90,7 +90,7 @@ fails answers its 500 with no cookie.
 
 - `route_ok(value, {set_cookie?})` — JSON at 200.
 - `route_fail(def, fields?)` — `{error: def.code, ...fields}` at `def.status`, with the headers `def` derives (`Retry-After`). A failure is plain data, so domain code fails without the context and a handler forwards one (`if (!result.ok) return result`). In a route transaction it rolls the transaction back (the handler's writes and queued post-commit effects); failure audit rows, written on the pool, stay.
-- `route_raw({status, headers?, body?})` — an answer the route spells itself (empty, text, bytes, a stream, a JSON-RPC envelope). The prepare checks it; `route_raw`'s TSDoc lists the main refusals. A stream body's `cancel` must release its source, since the spine cancels a stream it doesn't send (refused, rolled back, or a `HEAD`).
+- `route_raw({status, headers?, body?})` — an answer the route spells itself (empty, text, bytes, a stream, a JSON-RPC envelope). The prepare checks it; `route_raw`'s TSDoc lists the main refusals. A stream body's `cancel` must release its source, since the spine cancels a stream it doesn't send (refused, rolled back, a `HEAD`, or a request already answered).
 - `route_sse(stream)` — a stream opened with `route.open_sse(options)`, so it exists before the handler admits it to a registry; one the route opened and didn't answer with is closed.
 
 **`HEAD`** runs the `GET` handler; the emit cancels a raw stream body or
@@ -123,7 +123,7 @@ context; the fields are the interface's TSDoc. Shared with `ActionContext`
 `close_connection`, `open_sse`, `before_commit`.
 
 - **Typed from the spec.** `define_route` types `input`, `params` and `query` from the route's schemas, and `auth` through `RequestContextForAuth` (`auth/request_context.ts`, the conditional `rpc_action` also narrows by). A handler of a required tier throws rather than run without the context its type promises.
-- **`route.credential`** is the whole resolved credential. A `reads_credential` route reads the account through `get_public_account(route)`, which answers a scope-narrowed token as anonymous (`src/test/auth/token_scope_surface_census.test.ts`).
+- **`route.credential`** is the whole resolved credential. A `reads_credential` route, the RPC endpoint's aside, reads the account through `get_public_account(route)`, which answers a scope-narrowed token as anonymous (`src/test/auth/token_scope_surface_census.test.ts`).
 - **`route.connection_ip`** is the TCP peer, never forwarded and not normalized — for loopback-only routes; `null` without the trusted-proxy middleware.
 - **`route.query_pairs`** is the strictly decoded query or why it doesn't decode; read a key with `query_first(pairs, key)` (first occurrence wins). `request`'s body is already consumed on a route the pipeline read JSON input for.
 - **`route.close_connection()`** answers with `Connection: close` whatever the result, so the runtime drops a connection whose body nothing will read.
