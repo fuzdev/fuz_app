@@ -1276,10 +1276,10 @@ instead of the 401, so the answer reveals the account exists — but only while
 its bucket is full, and filling it takes the password. Nothing resets it, and
 a success charges no other bucket.
 
-The **per-IP buckets are never cleared**. They are the distributed-spray
-backstop: if a success refunded one, an attacker holding any one credential
-could interleave their own logins with guesses against arbitrary victim
-usernames and spray indefinitely from a single address — and under open signup
+The **per-IP buckets are never cleared**. They bound guessing from
+one address across many accounts: if a success refunded one, an attacker
+holding any one credential could interleave their own logins with guesses
+against arbitrary victim usernames and spray indefinitely — and under open signup
 the cheapest version needs no credential at all, since creating a throwaway
 account would zero the budget. No success clears an IP bucket, so with no reset
 each is a monotone-within-window counter that only time clears.
@@ -1460,11 +1460,11 @@ indexed lookup. Either way the request soft-fails to "no credential".
 
 ## Body Size Limiting
 
-`create_app_server` caps request bodies (`http/body_limit.ts`) ahead of every
-other middleware: default 1 MiB (`DEFAULT_BODY_LIMIT_BYTES`), `max_body_size`
-on `AppServerOptions` to change it, `null` to disable (a security warning in
-the startup diagnostics). An oversized body answers 413 `payload_too_large`; a
-`Content-Length` that isn't a plain run of ASCII digits — which a cap can't
+`create_app_server` caps request bodies (`http/body_limit.ts`) ahead of the
+host gate, the origin check and auth: default 1 MiB
+(`DEFAULT_BODY_LIMIT_BYTES`), `max_body_size` on `AppServerOptions` to
+change it, `null` to disable (a security warning in the startup diagnostics).
+An oversized body answers 413 `payload_too_large`; a `Content-Length` that isn't a plain run of ASCII digits — which a cap can't
 compare and Hono's `bodyLimit` would pass uncounted — answers 400
 `invalid_content_length`. Every route's error map declares both.
 
@@ -2561,11 +2561,11 @@ two hex digits, bytes that aren't UTF-8) is refused — 400
 `GET` — never left literal or replaced with U+FFFD, so one target never reads
 as two values on two spines.
 
-A method a routed path doesn't serve answers 405 with `Allow`, and a path no
-route serves answers 404 — `{"error": "route_not_found"}` under `/api/`, plain
-text elsewhere — after the host gate and the origin check and ahead of any
-authentication refusal (an anonymous `PUT` on the RPC path is the 405, not a
-401), on both spines.
+When static serving doesn't answer first, a method a routed path doesn't serve
+answers 405 with `Allow`, and a path no route serves answers 404 —
+`{"error": "route_not_found"}` under `/api/`, plain text elsewhere — after
+the host gate and the origin check and ahead of any authentication refusal (an
+anonymous `PUT` on the RPC path is the 405, not a 401), on both spines.
 
 ## DNS Rebinding (Host Gate)
 
@@ -2815,9 +2815,9 @@ is required and each intermediate proxy must be in `trusted_proxies`.
   and `emit` refuses a success row with no transaction open. The Rust spine
   writes the same rows the same way.
 - **Failure rows are best-effort.** They are pool writes outside the
-  request's transaction, so they survive its rollback; no response waits for
-  one, and `AppServer.close` waits for those in flight, bounded
-  (`shutdown_drain_timeout_ms`). A failed insert is counted and logged, not
+  request's transaction, so they survive its rollback; in production no
+  response waits for one, and `AppServer.close` waits for those in flight,
+  bounded (`shutdown_drain_timeout_ms`). A failed insert is counted and logged, not
   retried: the request's answer is unchanged and no row exists for that
   attempt.
 - **The listener path is not enforcement.** Listeners (the audit SSE stream,

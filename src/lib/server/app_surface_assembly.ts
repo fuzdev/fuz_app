@@ -1,15 +1,12 @@
 /**
- * The route, middleware and surface assembly `create_app_server` shares with
- * `create_test_app_surface_spec` (`testing/stubs.ts`).
+ * The route, middleware and surface assembly that `create_app_server` shares with
+ * `create_test_app_surface_spec` (`testing/stubs.ts`), so the surface the standard
+ * suites read can't drift from what the live server mounts.
  *
- * One function decides the route order (consumer routes, then bootstrap, RPC
- * endpoints, and the surface route), the middleware list (the transformed
- * stack between the body limit and the post-route middleware), and the event
- * specs (the audit stream's when the context carries one), so the stub
- * surface the standard suites read can't drift from what the live server
- * mounts. The callers build what differs — real or stub middleware handlers,
- * live or stub bootstrap handlers, the server's own WS mount checks — and
- * pass it in. Hono-free, so cross-process test consumers can import it.
+ * It decides the order of the routes and the middleware, and the event specs. The
+ * callers build what differs and pass it in: real or stub middleware handlers, and live
+ * or stub bootstrap handlers. The server's own WS mount checks stay in
+ * `create_app_server`. Hono-free, so cross-process test consumers can import it.
  *
  * @module
  */
@@ -41,7 +38,6 @@ import {
 	type WsEndpointSpec
 } from '../actions/ws_endpoint_spec.ts';
 
-/** Input for `assemble_app_surface`. */
 export interface AssembleAppSurfaceOptions {
 	/** The context the consumer's factories run against. Its `audit_sse` adds the audit event specs. */
 	context: AppServerContext;
@@ -73,19 +69,17 @@ export interface AssembleAppSurfaceOptions {
 	body_limit_spec: MiddlewareSpec | null;
 	/** `AppServerOptions.post_route_middleware`. */
 	post_route_middleware: Array<MiddlewareSpec> | undefined;
-	/** `AppServerOptions.env_schema`; defaults to `BaseServerEnv`. */
+	/** `AppServerOptions.env_schema`. */
 	env_schema: AnySchema | undefined;
 	/** `AppServerOptions.event_specs`. */
 	event_specs: Array<EventSpec> | undefined;
 }
 
-/** What `assemble_app_surface` assembled. */
 export interface AppSurfaceAssembly {
 	/** Every route spec in mount order: consumer, bootstrap, RPC, then the surface route. */
 	route_specs: Array<RouteSpec>;
 	/** The stack after `transform_middleware`, mounted after the body limit. */
 	middleware_specs: Array<MiddlewareSpec>;
-	/** The resolved RPC endpoints. */
 	rpc_endpoints: Array<RpcEndpointSpec> | undefined;
 	/** The resolved WS endpoints, each with its `allowed_origins` and `actions`. */
 	ws_endpoints: Array<ResolvedWsEndpointSpec> | undefined;
@@ -94,18 +88,10 @@ export interface AppSurfaceAssembly {
 }
 
 /**
- * Assemble the routes, middleware list and surface of an app server.
+ * Assemble the routes, middleware list and surface of an app server. Each consumer
+ * factory is called once.
  *
- * Refuses an endpoint or bootstrap path outside the auth middleware's scope
- * (`assert_endpoint_in_auth_scope`), a route that reads or mints a credential
- * outside it (`assert_credential_routes_in_auth_scope`), and a
- * `transform_middleware` that doesn't keep the stack mounted
- * (`assert_middleware_stack_mounted`).
- *
- * @param options - the context, the consumer's factories, and the built stack
- * @returns the route specs, transformed middleware, resolved endpoints, and surface
- * @throws Error on any of the refusals above, or when `allowed_origins` is
- *   `null` and a WS endpoint declares no `allowed_origins`
+ * @throws Error when a declaration is refused, such as an endpoint or a credential route outside the auth scope, a `transform_middleware` that doesn't keep the stack mounted, or a WS endpoint with no `actions` or `allowed_origins` to use
  */
 export const assemble_app_surface = (options: AssembleAppSurfaceOptions): AppSurfaceAssembly => {
 	const { context, stack_specs } = options;

@@ -1,12 +1,6 @@
 /**
- * App backend types and factory — database initialization + auth migrations + deps.
- *
- * Provides `AppBackend`, `CreateAppBackendOptions`, and `create_app_backend()`.
- *
- * **Vocabulary**:
- * - `AppDeps` — stateless capabilities: injectable, swappable per environment
- * - `*Options` — static values set at startup, per-factory configuration
- * - Runtime state — mutable values (e.g., `bootstrap_status`) — NOT in deps or options
+ * The first half of a server's assembly: `create_app_backend` opens the database, runs
+ * the migrations, and builds the `AppDeps` that `create_app_server` serves from.
  *
  * @module
  */
@@ -27,36 +21,32 @@ import { DEFAULT_DB_AUDIT_CHECKOUT_TIMEOUT_MS } from '../db/db_pg.ts';
 import { create_request_tracker } from '../http/pending_effects.ts';
 
 /**
- * Result of `create_app_backend()` — database metadata + deps bundle.
- *
- * This is the initialized backend, not the HTTP server.
- * Pass it to `create_app_server()` to assemble the Hono app.
+ * The initialized backend `create_app_backend` returns: the database and the
+ * capabilities over it. Pass it to `create_app_server` to assemble the HTTP server.
  */
 export interface AppBackend {
 	deps: AppDeps;
 	db_type: DbType;
 	db_name: string;
-	/** Migration results from `create_app_backend` — auth migrations plus any consumer namespaces passed via `migration_namespaces`. */
+	/**
+	 * One entry for each namespace that had migrations to run, the auth namespace
+	 * included. Empty when the database was up to date.
+	 */
 	readonly migration_results: ReadonlyArray<MigrationResult>;
-	/** Close the database connection. Bound to the actual driver. */
+	/**
+	 * Closes the database. `AppServer.close` calls it last, so a process that serves the
+	 * app calls that instead.
+	 */
 	close: () => Promise<void>;
 }
 
 /**
- * Callback that builds the bound `AuditEmitter` after the backend's pool
- * `Db` and `Logger` exist. The `db` it is handed is the backend's pool with
- * the audit checkout bound (`db_audit_checkout_timeout_ms`,
- * `Db.with_checkout_timeout`), so the emitter's pool writes wait longer than a
- * request's checkout. Required on `CreateAppBackendOptions` so the
- * consumer owns subscriber-chain composition and `AuditLogConfig`
- * selection without the factory holding a default.
+ * Builds the backend's `AuditEmitter`, which becomes `AppDeps.audit`.
+ * `create_app_backend` calls it once, after the migrations have run.
  *
- * The factory is invoked exactly once during `create_app_backend`, after
- * `create_db` resolves and migrations run. The emitter it returns lands
- * on `AppDeps.audit` and is captured by every query/handler that reaches
- * `deps.audit.emit(...)`.
- *
- * The canonical body is a one-liner over `create_audit_emitter`:
+ * Build the emitter over the `db` passed in, whose checkouts wait up to
+ * `db_audit_checkout_timeout_ms`. An emitter over another `db` writes its pool rows
+ * there.
  *
  * ```ts
  * audit_factory: ({db, log}) => create_audit_emitter({
@@ -66,61 +56,32 @@ export interface AppBackend {
  *   audit_log_config,
  * })
  * ```
- *
- * Returning an emitter built against a different `db` than the one passed
- * in would route audit writes to a different pool than handlers query —
- * the callback shape exists specifically to make that mistake structurally
- * impossible.
  */
 export type AuditFactory = (params: { db: Db; log: Logger }) => AuditEmitter;
 
 /**
- * Trivial `AuditFactory` for consumers that don't compose `on_audit_event`
- * or `audit_log_config`. Equivalent to
- * `({db, log}) => create_audit_emitter({db, log})` — exported so the
- * default case stays a single-symbol reference rather than five tokens
- * of boilerplate at every consumer.
- *
- * Use the inline form when you need to thread `on_audit_event` /
- * `audit_log_config` / `emit_decorator`; the factory composes those
- * three fields itself so there's nothing this constant can pass through.
+ * The `AuditFactory` for a consumer that needs none of `create_audit_emitter`'s other
+ * options, such as `on_audit_event` and `audit_log_config`.
  */
 export const default_audit_factory: AuditFactory = ({ db, log }) =>
 	create_audit_emitter({ db, log });
 
-/**
- * Input for `create_app_backend()`.
- *
- * `keyring` is passed pre-validated — callers handle their own error reporting
- * (e.g., tx uses `runtime.exit(1)` on invalid keys).
- */
 export interface CreateAppBackendOptions {
-	/** Database connection URL (`postgres://`, `file://`, or `memory://`). */
+	/** Database URL: `postgres://`, `postgresql://`, `file://`, or `memory://` (`create_db`). */
 	database_url: string;
-	/** Validated cookie signing keyring. */
+	/** The cookie signing keyring, validated by the caller. */
 	keyring: Keyring;
 	/** Password hashing implementation. Use `argon2_password_deps` in production. */
 	password: PasswordHashDeps;
-	/** Structured logger instance. Omit for default (`new Logger('server')`). */
+	/**
+	 * The backend's logger, which the server uses too.
+	 *
+	 * @default new Logger('server')
+	 */
 	log?: Logger;
 	/**
-	 * Build the bound `AuditEmitter` once the backend's pool `Db` + `Logger`
-	 * exist. Required — the factory owns listener composition and
-	 * `AuditLogConfig` selection without `create_app_backend` holding a
-	 * default. Typical body:
-	 *
-	 * ```ts
-	 * audit_factory: ({db, log}) => create_audit_emitter({
-	 *   db,
-	 *   log,
-	 *   on_audit_event,
-	 *   audit_log_config,
-	 * })
-	 * ```
-	 *
-	 * Additional listeners (factory-managed audit SSE, the revocation guard)
-	 * are registered at `create_app_server` time via
-	 * `audit.add_listener(...)`.
+	 * Builds the audit emitter over the backend's database and logger (`AuditFactory`).
+	 * Required: pass `default_audit_factory` when there is nothing to configure.
 	 */
 	audit_factory: AuditFactory;
 	/**
@@ -133,40 +94,38 @@ export interface CreateAppBackendOptions {
 	 */
 	connection_closer?: RealtimeCloser;
 	/**
-	 * Additional migration namespaces to run after the builtin auth namespace.
-	 * The shared `schema_version` table records one row per applied migration
-	 * (`namespace`, `name`, `sequence`, `checksum`), and an applied name must keep
-	 * its position. An entry whose text changed after a database ran it refuses
-	 * that database's boot, unless its namespace is declared `editable`, which logs
-	 * a warning instead (`docs/migrations.md` §Schema stability).
+	 * Migration namespaces to run after the auth namespace, in order.
 	 *
-	 * A name in `reserved_migration_namespaces` is rejected at startup
-	 * (`run_migrations` refuses it before touching the database) unless the
-	 * entry is the spine's own `CELL_MIGRATION_NS` / `FACT_MIGRATION_NS`
-	 * object; auth always runs first, so it is never passed here.
-	 * Omit for no extra namespaces. This is the only
-	 * place to splice consumer migrations — DB init belongs to the backend
-	 * lifecycle, not server assembly.
+	 * An applied entry must keep its name and its position. An entry whose text changed
+	 * after a database ran it refuses that database's boot, unless its namespace is
+	 * declared `editable`, which logs a warning instead (`docs/migrations.md`
+	 * §Schema stability).
+	 *
+	 * A name in `reserved_migration_namespaces` is refused, unless the entry is the
+	 * spine's own namespace object, such as `CELL_MIGRATION_NS` or `FACT_MIGRATION_NS`.
 	 */
 	migration_namespaces?: ReadonlyArray<MigrationNamespace>;
 	/**
-	 * Bound on the pool checkouts a request makes, in ms — the server env's
-	 * `FUZ_DB_CHECKOUT_TIMEOUT_MS`. Default `DEFAULT_DB_CHECKOUT_TIMEOUT_MS`
-	 * (5 s). A failed checkout answers 503 on every surface. Audit pool writes
-	 * (failure rows) use `db_audit_checkout_timeout_ms` instead. A checkout that
-	 * waits and then connects can take about twice the bound (`db/db_pg.ts`,
-	 * "Checkout timeout"). Postgres only:
-	 * PGlite and pglet have no pool, and a value passed with one is warned of
-	 * at boot. Twin of the Rust `BaseServerEnv::db_checkout_timeout`.
+	 * Bound on each pool checkout a request makes, in ms: the server env's
+	 * `FUZ_DB_CHECKOUT_TIMEOUT_MS`. One bound covers the wait and the connect together
+	 * (`db/db_pg.ts`, "Checkout timeout"). `0` removes it. A failed checkout is answered
+	 * as `service_unavailable`, a 503 over HTTP.
+	 *
+	 * Postgres only: PGlite and pglet have no pool, and a value passed with one is
+	 * warned of at boot. Twin of the Rust `BaseServerEnv::db_checkout_timeout`.
+	 *
+	 * @default DEFAULT_DB_CHECKOUT_TIMEOUT_MS
 	 */
 	db_checkout_timeout_ms?: number;
 	/**
-	 * Bound on the checkout behind each audit pool write, in ms — the server
-	 * env's `FUZ_DB_AUDIT_CHECKOUT_TIMEOUT_MS`. Default
-	 * `DEFAULT_DB_AUDIT_CHECKOUT_TIMEOUT_MS` (30 s). No response waits on
-	 * a pool write; `AppServer.close` drains them within its own bound. Postgres only, like
+	 * Bound on the checkout behind each audit pool write, such as a failure row, in ms:
+	 * the server env's `FUZ_DB_AUDIT_CHECKOUT_TIMEOUT_MS`. Outside
+	 * `AppServerOptions.await_pending_effects`, no response waits on such a write.
+	 * A row whose checkout misses the bound is dropped, and logged. Postgres only, like
 	 * `db_checkout_timeout_ms`. Twin of the Rust
 	 * `BaseServerEnv::db_audit_checkout_timeout`.
+	 *
+	 * @default DEFAULT_DB_AUDIT_CHECKOUT_TIMEOUT_MS
 	 */
 	db_audit_checkout_timeout_ms?: number;
 }
@@ -175,21 +134,20 @@ export interface CreateAppBackendOptions {
  * The one `default_transaction_isolation` the server runs under. Twin of the
  * Rust `REQUIRED_TRANSACTION_ISOLATION`.
  *
- * The spine relies on READ COMMITTED: `Db.transaction` opens with a plain
- * `BEGIN`, so transactions run at the database's default, and a read made
- * after a lock (the migration chain's read after its advisory lock, a scope
- * read after the scope lock, a last-admin count) sees what committed during
- * the wait only under the fresh per-statement snapshot READ COMMITTED takes.
- * `read uncommitted` is refused too, though Postgres runs it as READ
- * COMMITTED: it names a level the spine does not run at, a
- * Postgres-compatible engine might honor it, and refusing it costs nothing.
+ * `Db.transaction` opens with a plain `BEGIN`, so transactions run at the
+ * database's default. A read made after a lock, such as the migration chain's read
+ * after its advisory lock, has to see what committed during the wait, and only
+ * READ COMMITTED takes a fresh snapshot for each statement.
+ *
+ * `read uncommitted` is refused too, though Postgres runs it as READ COMMITTED,
+ * since a Postgres-compatible engine might honor it.
  */
 export const REQUIRED_TRANSACTION_ISOLATION = 'read committed';
 
 /**
  * Thrown by `create_app_backend` when the database runs new transactions at a
- * level other than `REQUIRED_TRANSACTION_ISOLATION`. Twin of the Rust
- * `StartupError::TransactionIsolation`; the message carries the operator hint.
+ * level other than `REQUIRED_TRANSACTION_ISOLATION`. The message says how to
+ * change it back. Twin of the Rust `StartupError::TransactionIsolation`.
  */
 export class TransactionIsolationError extends Error {
 	/** The setting as `current_setting('default_transaction_isolation')` reports it. */
@@ -224,11 +182,10 @@ export const check_transaction_isolation = (value: string): void => {
  * Refuse a database whose `default_transaction_isolation` is anything but
  * `REQUIRED_TRANSACTION_ISOLATION`. Twin of the Rust `ensure_read_committed`.
  *
- * One connection answers for all: every connection the pool opens has the
- * same server, database, role and startup options (`PGOPTIONS`), and
- * `create_db` adds no per-connection setting but its timeouts. It is read
- * once, at boot; a setting changed while the server runs reaches new
- * connections unchecked until the next restart.
+ * It reads the setting on one connection, which answers for the pool: every
+ * connection opens with the same server, database, role and startup options. A
+ * setting changed while the server runs reaches new connections unchecked until
+ * the next restart.
  *
  * @param db - the backend's pool-level `Db`
  * @throws TransactionIsolationError for any other setting
@@ -241,19 +198,16 @@ export const ensure_read_committed = async (db: Db): Promise<void> => {
 };
 
 /**
- * Initialize the backend: database + auth migrations + deps.
+ * Open the database, check its transaction isolation, run the migrations, and
+ * bundle the capabilities a server needs. The auth migrations run first, then
+ * `migration_namespaces` in order.
  *
- * Calls `create_db` → `ensure_read_committed`, before anything writes →
- * `run_migrations` (auth namespace, then any `migration_namespaces` from
- * options in order) → `audit_factory({db, log})` (`db` with the audit checkout
- * bound) and bundles the result with the provided keyring and password deps
- * and a `connection_closer` (empty until `create_app_server` adds its
- * transports).
+ * When a step after the open fails, the database is closed and the original error
+ * is rethrown.
  *
- * @param options - keyring, password deps, `audit_factory`, optional database URL, and optional `migration_namespaces`
- * @returns app backend with deps, database metadata, and combined migration results
- * @throws TransactionIsolationError when the database's `default_transaction_isolation` is not `read committed`
- * @throws MigrationError `namespace-reserved` if a `migration_namespaces` entry bears a `reserved_migration_namespaces` name and is not the spine's own namespace
+ * @throws TransactionIsolationError when the database's `default_transaction_isolation` is not `read committed`, before anything is written
+ * @throws MigrationError when `run_migrations` refuses a namespace or can't bring one up to date; `kind` says why. A namespace already migrated stays so.
+ * @throws Error when the database can't be opened (`create_db`) or reached
  */
 export const create_app_backend = async (options: CreateAppBackendOptions): Promise<AppBackend> => {
 	const { database_url, keyring, password, audit_factory } = options;

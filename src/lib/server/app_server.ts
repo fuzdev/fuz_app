@@ -1,9 +1,6 @@
 /**
- * Server assembly factory.
- *
- * Consumers provide a pre-initialized `AppBackend` and options (session,
- * origins, routes); `create_app_server()` handles middleware, bootstrap
- * status, surface generation, and Hono app assembly.
+ * The second half of a server's assembly: `create_app_server` builds the Hono app over
+ * the backend `create_app_backend` initialized.
  *
  * @module
  */
@@ -101,24 +98,15 @@ import {
 } from './shutdown_drain.ts';
 
 /**
- * Bootstrap configuration for `AppServerOptions.bootstrap`.
+ * Whether `create_app_server` mounts the bootstrap routes, and whether they work
+ * (`AppServerOptions.bootstrap`).
  *
- * Discriminated union over three deployment intents. Distinct from
- * `BootstrapRouteOptions` in `auth/bootstrap_routes.ts` — that one is
- * per-factory runtime state (mutable `bootstrap_status` ref, rate
- * limiter); this one is the consumer-facing server option that
- * `create_app_server` reads at startup to decide whether to mount the
- * routes and where.
- *
- * Three modes:
- * - `disabled` — no route mounted, nothing in `/api/surface`.
- *   Equivalent to omitting `bootstrap` entirely; the explicit mode is
- *   for documentation and reviewable intent at the wiring layer.
- * - `surface_only` — route present, permanent 403 via
- *   `is_bootstrap_available`. For tests asserting on the
- *   disabled-but-present wire shape.
- * - `live` — route mounted, real token verification. Success path
- *   reachable. `token_store` is required.
+ * - `disabled` — no route, the same as omitting `bootstrap`
+ * - `surface_only` — the route is mounted and in the surface, but permanently closed: a
+ *   well-formed request answers 403. For tests of that shape.
+ * - `live` — a request holding the token creates the first account. With no readable
+ *   token at assembly, or an account already bootstrapped by then, every well-formed
+ *   request answers 403.
  */
 export type BootstrapServerOptions =
 	BootstrapDisabledOptions | BootstrapSurfaceOnlyOptions | BootstrapLiveOptions;
@@ -129,30 +117,32 @@ export interface BootstrapDisabledOptions {
 
 export interface BootstrapSurfaceOnlyOptions {
 	mode: 'surface_only';
-	/** Route prefix for surface generation. Default `'/api/account'`; must sit under `/api/`. */
+	/**
+	 * Prefix of the bootstrap routes, under `/api/`.
+	 *
+	 * @default '/api/account'
+	 */
 	route_prefix?: string;
 }
 
 export interface BootstrapLiveOptions {
 	mode: 'live';
 	/**
-	 * The one-shot token — production passes
+	 * The one-shot token. Production passes
 	 * `create_file_bootstrap_token_store(runtime, path)` over
 	 * `FUZ_BOOTSTRAP_TOKEN_PATH`.
 	 */
 	token_store: BootstrapTokenStore;
-	/** Route prefix for bootstrap routes. Default `'/api/account'`; must sit under `/api/`. */
+	/**
+	 * Prefix of the bootstrap routes, under `/api/`.
+	 *
+	 * @default '/api/account'
+	 */
 	route_prefix?: string;
 }
 
-/**
- * Configuration for `create_app_server()`.
- *
- * Requires a pre-initialized `AppBackend` from `create_app_backend()`.
- * Two explicit steps: init backend then assemble server.
- */
 export interface AppServerOptions {
-	/** Pre-initialized backend from `create_app_backend()`. */
+	/** The initialized backend, from `create_app_backend`. */
 	backend: AppBackend;
 	/**
 	 * The session cookie's name (`SESSION_COOKIE_NAME` is the spine default).
@@ -170,302 +160,233 @@ export interface AppServerOptions {
 	 */
 	allowed_origins: Array<RegExp>;
 	/**
-	 * Admit a wildcard `allowed_origins` entry (`:*`, a `*` label) — the
-	 * operator's `FUZ_ALLOW_ORIGIN_WILDCARDS=true`, as `validate_server_env`
-	 * reads it. Without it assembly throws on one, naming each entry and what it
-	 * admits; with it each is logged at `warn`, on every assembly. Covers each
-	 * `ws_endpoints` spec's own `allowed_origins` too. Classifies the matchers
-	 * `parse_allowed_origins` built (`http/origin_wildcard.ts`); assembly throws
-	 * on any other matcher, flag or not. Defaults to `false`.
+	 * Admit a wildcard `allowed_origins` entry (`:*`, a `*` label): the operator's
+	 * `FUZ_ALLOW_ORIGIN_WILDCARDS=true`, as `validate_server_env` reads it. Without it
+	 * assembly throws on one, naming each entry and what it admits. With it each is
+	 * logged at `warn`, on every assembly. Covers each `ws_endpoints` spec's own
+	 * `allowed_origins` too.
+	 *
+	 * @default false
 	 */
 	allow_origin_wildcards?: boolean;
 	/**
 	 * Mount the `Host` check (`http/host.ts`), the DNS-rebinding gate, on every
 	 * path ahead of the origin check: a request whose `Host` is neither a
 	 * loopback name nor a host `allowed_origins` names is refused `403`
-	 * `forbidden_host`, and logged at `warn` (rate-limited). Defaults to `true`;
-	 * `false` is for a server reached by names its allowlist doesn't hold, which
-	 * then accepts the rebinding exposure. Twin of the Rust spine's
-	 * `StackOptions::host_gate`.
+	 * `forbidden_host`, and logged at `warn` (rate-limited). `false` is for a server
+	 * reached by names its allowlist doesn't hold, which then accepts the rebinding
+	 * exposure. Twin of the Rust spine's `StackOptions::host_gate`.
+	 *
+	 * @default true
 	 */
 	host_gate?: boolean;
 	/**
-	 * Paths the origin check skips, each with its reason. The check covers
-	 * every path by default (`ORIGIN_MIDDLEWARE_PATH`) — a request with no
-	 * `Origin` passes it anyway, so probes and CLI clients need no carve-out;
-	 * one is for a path that refuses browser callers by other means. Copied at
-	 * assembly, so a later change to this array changes nothing; assembly
-	 * throws on a carve-out with no reason, or one that overlaps the auth
-	 * middleware's scope (`AUTH_MIDDLEWARE_PATH`) — every route that reads or
-	 * mints a credential, and every RPC, WS, and bootstrap endpoint, sits
-	 * there (`assert_origin_carve_outs_valid`).
+	 * Paths the origin check skips, each with its reason. The check covers every other
+	 * path, and a request with no `Origin` passes it anyway, so probes and CLI clients
+	 * need no carve-out. One is for a path that refuses browser callers by other means.
+	 *
+	 * Assembly throws on a carve-out that `assert_origin_carve_outs_valid` refuses, such
+	 * as one with no reason or one that overlaps `AUTH_MIDDLEWARE_PATH`. The array is
+	 * copied, so a later change to it does nothing.
 	 */
 	origin_carve_outs?: Array<MiddlewareCarveOut>;
 
-	/** Trusted proxy options. */
+	/**
+	 * Trusted proxy options (`ProxyOptions`), which decide the client IP that every
+	 * per-IP limiter keys on.
+	 */
 	proxy: {
 		trusted_proxies: Array<string>;
 		get_connection_ip: (c: Context) => string | undefined;
 	};
 
 	/**
-	 * What an omitted rate limiter becomes — `'enforced'` (the default) builds
-	 * a default instance for each `*_rate_limiter` option left out,
-	 * `'disabled_for_testing'` leaves each of them `null`. An explicit option
-	 * (an instance or `null`) always wins over the mode. The disabled mode adds
-	 * one surface warning, and prints a stderr banner once per module instance
-	 * (`announce_rate_limiters_disabled`). Never `'disabled_for_testing'` in production — see
-	 * `RateLimiterMode`.
+	 * What an omitted `*_rate_limiter` option becomes: a default instance under
+	 * `'enforced'`, `null` under `'disabled_for_testing'`, which is never for production
+	 * (`RateLimiterMode`). An instance or `null` passed explicitly wins over the mode.
+	 *
+	 * @default 'enforced'
 	 */
 	rate_limiters?: RateLimiterMode;
 	/**
-	 * Per-IP rate limiter for login + password change — the distributed-spray
-	 * backstop. Omit or `undefined` to use a default limiter (5 attempts per
-	 * 15 minutes) under `rate_limiters: 'enforced'`, none under
-	 * `'disabled_for_testing'`. Pass `null` to explicitly disable rate limiting.
-	 * Also available on `AppServerContext` for route factory callbacks.
+	 * Limits failed logins and password changes by client IP, so one address can't guess
+	 * across many accounts. `null` disables it.
 	 *
-	 * One instance per auth surface, not one shared across all four. These
-	 * buckets are monotone within their window — a success never refunds them
-	 * (see `RateLimiter.reset`) — so a shared instance let a failure on any
-	 * surface spend the budget that bounds guessing on every other one, and
-	 * let one caller's exhaustion deny four routes at once. Pass the same
-	 * limiter to two of these fields to opt back into a shared budget.
+	 * Signup and bootstrap have limiters of their own, so a failure there doesn't spend this
+	 * budget. Pass one instance to several options to share one.
+	 *
+	 * @default a default_login_ip_rate_limit limiter, 5 per 15 minutes (rate_limiters)
 	 */
 	login_ip_rate_limiter?: RateLimiter | null;
 	/**
-	 * Per-IP rate limiter for signup. Omit or `undefined` for the mode's
-	 * default (5 attempts per 15 minutes under `rate_limiters: 'enforced'`).
-	 * Pass `null` to explicitly disable.
-	 * Separate from `login_ip_rate_limiter` because an open-signup deployment
-	 * lets any unauthenticated caller spend it. Also available on
-	 * `AppServerContext` for route factory callbacks.
+	 * Limits failed signups by client IP. A successful open signup is charged too, an
+	 * invite-gated one isn't. `null` disables it.
+	 *
+	 * @default a default_login_ip_rate_limit limiter, 5 per 15 minutes (rate_limiters)
 	 */
 	signup_ip_rate_limiter?: RateLimiter | null;
 	/**
-	 * Per-IP rate limiter for bootstrap. Omit or `undefined` for the mode's
-	 * default (5 attempts per 15 minutes under `rate_limiters: 'enforced'`).
-	 * Pass `null` to explicitly disable.
-	 * Separate from `login_ip_rate_limiter` so a fumbled bootstrap token can't
-	 * spend the operator's login budget. Wired directly into the factory-managed
-	 * bootstrap route; also on `AppServerContext` for symmetry.
+	 * Limits bootstrap attempts by client IP. `null` disables it.
+	 *
+	 * @default a default_login_ip_rate_limit limiter, 5 per 15 minutes (rate_limiters)
 	 */
 	bootstrap_ip_rate_limiter?: RateLimiter | null;
 	/**
-	 * Per-account rate limiter for login attempts. Omit or `undefined` for the
-	 * mode's default (10 attempts per 30 minutes under
-	 * `rate_limiters: 'enforced'`). Pass `null` to explicitly disable.
-	 * Also available on `AppServerContext` for route factory callbacks.
+	 * Limits failed logins and failed password changes by account, in separate buckets
+	 * (`auth/account_rate_keys.ts`). `null` disables it.
+	 *
+	 * @default a default_login_account_rate_limit limiter, 10 per 30 minutes (rate_limiters)
 	 */
 	login_account_rate_limiter?: RateLimiter | null;
 	/**
-	 * Per-account rate limiter for successful logins, keyed by the account's
-	 * id: charged only when a login mints a session, and never reset, so it
-	 * bounds the sessions and audit rows one account's credentials can mint.
-	 * Omit or `undefined` for the mode's default (30 per 15 minutes under
-	 * `rate_limiters: 'enforced'`). Pass `null` to explicitly disable.
-	 * Also available on `AppServerContext` for route factory callbacks.
+	 * Limits successful logins by account id. It is charged only when a login mints a
+	 * session, and never reset, so it bounds the sessions and `login` audit rows one
+	 * account's credentials can mint. `null` disables it.
+	 *
+	 * @default a default_login_success_rate_limit limiter, 30 per 15 minutes (rate_limiters)
 	 */
 	login_success_rate_limiter?: RateLimiter | null;
 	/**
-	 * Per-account rate limiter for signup attempts, keyed by submitted username.
-	 * Omit or `undefined` for the mode's default (10 attempts per 30 minutes
-	 * under `rate_limiters: 'enforced'`). Pass `null` to explicitly disable.
-	 * Also available on `AppServerContext` for route factory callbacks.
+	 * Limits signup attempts by submitted username. `null` disables it.
+	 *
+	 * @default a default_login_account_rate_limit limiter, 10 per 30 minutes (rate_limiters)
 	 */
 	signup_account_rate_limiter?: RateLimiter | null;
 	/**
-	 * Per-IP rate limiter for the action dispatchers (HTTP RPC + WebSocket).
-	 * Consulted for actions whose spec declares `rate_limit: 'ip'` or `'both'`.
-	 * Same limiter applies across transports — one budget per action.
-	 * Omit or `undefined` for the mode's default (600 attempts per 15 minutes
-	 * — permissive — under `rate_limiters: 'enforced'`). Pass `null` to
-	 * explicitly disable.
-	 * Threaded into every endpoint mounted from `rpc_endpoints` and
-	 * `ws_endpoints`; also available on `AppServerContext`.
+	 * Limits the actions whose spec declares `rate_limit: 'ip'` or `'both'` by client IP:
+	 * one budget for each address (an IPv6 client's `/64`), shared by those actions over HTTP
+	 * RPC and WebSocket. `null` disables it.
+	 *
+	 * @default a default_action_ip_rate_limit limiter, 600 per 15 minutes (rate_limiters)
 	 */
 	action_ip_rate_limiter?: RateLimiter | null;
 	/**
-	 * Per-account rate limiter for the action dispatchers (HTTP RPC +
-	 * WebSocket). Consulted for actions whose spec declares
-	 * `rate_limit: 'account'` or `'both'`. Keyed on the authenticated account's
-	 * id, so every actor and credential of one account shares a budget.
-	 * Omit or `undefined` for the mode's default (1200 attempts per 15 minutes
-	 * — permissive — under `rate_limiters: 'enforced'`). Pass `null` to
-	 * explicitly disable.
-	 * Threaded into every endpoint mounted from `rpc_endpoints` and
-	 * `ws_endpoints`; also available on `AppServerContext`.
+	 * Limits the actions whose spec declares `rate_limit: 'account'` or `'both'` by
+	 * account id: one budget for each account, shared by those actions over HTTP RPC and
+	 * WebSocket, and by the account's actors and credentials. `null` disables it.
+	 *
+	 * @default a default_action_account_rate_limit limiter, 1200 per 15 minutes (rate_limiters)
 	 */
 	action_account_rate_limiter?: RateLimiter | null;
 	/**
-	 * Per-account mutation rate limiter for the action dispatchers (HTTP RPC +
-	 * WebSocket). Consulted for actions whose spec declares
-	 * `rate_limit: 'mutation'` — the content writes (cell updates, deletes,
-	 * grants, fields, members) — on a budget of its own, so a high-rate write
-	 * path and the `'account'` class don't pinch each other. Keyed on the
-	 * authenticated account's id. Omit or `undefined` for the mode's default
-	 * (2400 attempts per 15 minutes under `rate_limiters: 'enforced'`). Pass
-	 * `null` to explicitly disable.
-	 * Threaded into every endpoint mounted from `rpc_endpoints` and
-	 * `ws_endpoints`; also available on `AppServerContext`.
+	 * Limits the actions whose spec declares `rate_limit: 'mutation'`, the content
+	 * writes, by account id. Their budget is apart from `action_account_rate_limiter`'s,
+	 * and shared over HTTP RPC and WebSocket. `null` disables it.
+	 *
+	 * @default a default_action_mutation_rate_limit limiter, 2400 per 15 minutes (rate_limiters)
 	 */
 	action_mutation_rate_limiter?: RateLimiter | null;
 	/**
-	 * Per-method budgets for the action dispatchers (HTTP RPC + WebSocket),
-	 * keyed by method: a tighter cap on one method than its class's shared
-	 * budget allows. Each is charged in addition to the class limiter, never
-	 * instead of it, after the class checks and on the key the spec's class
-	 * uses — the client IP's rate-limit key (an IPv6 client's `/64`) for `'ip'`,
-	 * the account id for `'account'` and `'mutation'`. A refusal is the class
-	 * refusal's `rate_limited` 429 with `retry_after`.
+	 * A tighter cap on single actions, by method. An action's budget is charged in
+	 * addition to its class limiter, on the key its `rate_limit` class uses: the client IP
+	 * for `'ip'`, the account id for `'account'` and `'mutation'`. A refusal looks the same
+	 * as the class limiter's.
 	 *
-	 * A value given as `RateLimiterOptions` builds one limiter under
-	 * `rate_limiters: 'enforced'` (the server's to dispose) and none under
-	 * `'disabled_for_testing'`; a `RateLimiter` instance always wins over the
-	 * mode and stays the caller's to dispose, as with the class limiters.
+	 * Options build a limiter under `rate_limiters: 'enforced'`, and none under
+	 * `'disabled_for_testing'`. A `RateLimiter` instance applies in either mode, and is
+	 * the caller's to dispose.
 	 *
-	 * Throws at assembly when a named method is mounted on no RPC or WS
-	 * endpoint, when its spec declares no `rate_limit` class or `'both'`, or
-	 * when its endpoints mount specs of different classes (a method budget
-	 * takes its key from one class). The budgets are server
-	 * configuration: the specs, the surface and the attack surface don't
-	 * carry them. Resolved onto `AppServerContext.action_method_rate_limiters`.
+	 * Each method must be mounted on an RPC or WS endpoint, with one `rate_limit` class that
+	 * isn't `'both'`, or assembly throws. The surface doesn't list these budgets.
 	 */
 	action_method_rate_limits?: Readonly<Record<string, RateLimiterOptions | RateLimiter>>;
 	/**
-	 * Maximum allowed request body size in bytes, a safe integer `0` or more
-	 * (anything else throws at assembly). Omit or `undefined` to use the
-	 * default (1 MiB). Pass `null` to explicitly disable body size limiting,
-	 * which adds a security warning to the surface's diagnostics (logged at
-	 * startup). The limit is mounted as a middleware spec at `'*'` ahead of
-	 * the others (`create_body_limit_middleware_spec`), so every route's
-	 * error map declares its `413` and `400`; with `null` it is absent.
+	 * Largest accepted request body, in bytes: a whole number from `0` to 124 MiB
+	 * (`assert_inbound_cap_fits_process_budget`), or assembly throws. A larger body is
+	 * refused with 413 before auth.
+	 *
+	 * `null` removes the limit, so every route must cap its own body, and adds a security
+	 * warning to the surface's diagnostics. On Bun, `Bun.serve`'s own `maxRequestBodySize`
+	 * still applies.
+	 *
+	 * @default DEFAULT_BODY_LIMIT_BYTES
 	 */
 	max_body_size?: number | null;
 	/**
-	 * Daemon token state for keeper auth. Omit to disable. A null
-	 * `keeper_account_id` is resolved from the database at assembly (an
-	 * already-bootstrapped server), and a live bootstrap sets it once its
-	 * account commits; the daemon leg never re-reads it per request, so a
-	 * keeper seeded by another process (`seed_dev_account`) needs a restart,
-	 * as on the Rust spine.
+	 * Daemon token state for keeper auth. Omit to disable.
+	 *
+	 * A null `keeper_account_id` is resolved from the database once, at assembly, and a
+	 * live bootstrap sets it when its account commits. No request re-reads it, so a keeper
+	 * that another process seeds (`seed_dev_account`) needs a restart. If the read fails,
+	 * assembly logs a warning and goes on with the keeper unset, so no daemon token
+	 * authenticates.
 	 */
 	daemon_token_state?: DaemonTokenState;
 
-	/** Bootstrap options. Omit to skip bootstrap status check and routes. */
+	/** The bootstrap routes for the first account (`BootstrapServerOptions`). Omit for none. */
 	bootstrap?: BootstrapServerOptions;
 
 	/**
-	 * Mount `GET /api/surface`, which serves this server's generated
-	 * `AppSurface` (every route, its auth, and its schemas) to an admin UI such
-	 * as `AdminSurface.svelte`. Off by default — the Rust spine serves no such
-	 * route, and a map of the API is nothing to publish unasked.
-	 *
-	 * When mounted the route is admin-only (`roles: ['admin']`, so it takes the
-	 * `?acting=` selector) and a rule-3 token surface
-	 * (`required_scope: 'surface:app_surface'`): a narrowed API token is refused
-	 * it whatever its method list says. See `server/surface_route.ts`.
+	 * Mount `GET /api/surface`, which serves this server's generated `AppSurface`, a map
+	 * of every route, its auth and its schemas, to an admin UI such as
+	 * `AdminSurface.svelte`. The route is for admins, and refuses a narrowed API token
+	 * (`server/surface_route.ts`).
 	 *
 	 * @default false
 	 */
 	surface_route?: boolean;
 
 	/**
-	 * Build route specs from the initialized backend.
-	 * Called after all middleware is ready.
+	 * Build the consumer's route specs. Called once, at assembly, over the initialized
+	 * backend. A route that reads or mints a credential must sit under `/api/`, or
+	 * assembly throws (`assert_credential_routes_in_auth_scope`).
 	 */
 	create_route_specs: (context: AppServerContext) => Array<RouteSpec>;
 
 	/**
-	 * Optional: transform middleware specs before applying.
+	 * Add middleware around the server's own, returning the list to mount.
 	 *
-	 * Receives shallow copies of the trusted-proxy spec followed by the auth
-	 * stack, in a fresh array — mutating them leaves the originals untouched.
-	 * Add layers anywhere (before the proxy spec, between it and the auth
-	 * stack, between the auth layers, or after), but keep each of those specs
-	 * — its `handler`, not just its `name` — mounted once at its original path
-	 * (`'*'` for the proxy and the origin check, `AUTH_MIDDLEWARE_PATH` for the
-	 * rest of the auth stack) in its original
-	 * order: the endpoint auth-scope check (`assert_endpoint_in_auth_scope`)
-	 * and client-IP rate limiting (`get_client_ip`) assume it, so assembly
-	 * throws (`assert_middleware_stack_mounted`) if the transform moves, drops,
-	 * duplicates, reorders, wraps, or replaces one. The check pins where those
-	 * layers sit, not what added layers do — a layer you add runs with full
-	 * context access.
+	 * Receives shallow copies of the host gate (when on), the trusted-proxy spec, then the
+	 * auth stack, in a fresh array. Add layers anywhere, but keep each of those specs, its
+	 * `handler` and not just its `name`, mounted once at its original path and in its
+	 * original order. Assembly throws otherwise (`assert_middleware_stack_mounted`), since
+	 * the endpoint auth-scope check and client-IP rate limiting assume it.
+	 *
+	 * What an added layer does isn't checked: it runs with full context access.
 	 */
 	transform_middleware?: (specs: Array<MiddlewareSpec>) => Array<MiddlewareSpec>;
 
 	/**
-	 * Enable factory-managed audit log SSE.
+	 * Build the audit log's SSE stream and wire it. Audit rows are broadcast to it,
+	 * revocations close its streams, and `audit_log_event_specs` join the surface.
 	 *
-	 * When truthy, creates an `AuditLogSse` instance internally, registers the SSE
-	 * listener via `backend.deps.audit.add_listener` (composing with the
-	 * consumer's `on_audit_event` callback rather than rebuilding `AppDeps`),
-	 * adds its registry to `backend.deps.connection_closer` so revocations close
-	 * its streams, and auto-includes `audit_log_event_specs` in the surface. The
-	 * result is exposed on `AppServerContext` (for route factories) and
-	 * `AppServer` (for the caller), always typed as `AuditLogSse | null` — when
-	 * this option is set, the field is non-null. Use `require_audit_sse(ctx)` to
-	 * assert the invariant in route factories that depend on it.
+	 * It mounts no route. Pass it to `create_audit_log_route_specs` from the context, as
+	 * `require_audit_sse` shows. It is `audit_sse` on `AppServerContext` and `AppServer`,
+	 * `null` when this is omitted.
 	 *
-	 * Pass `true` for defaults. `keep_alive_ms` sets the streams' keep-alive
-	 * interval (a test server shortens it; default
-	 * `SSE_KEEP_ALIVE_INTERVAL_MS`). The role that opens a stream is the
-	 * route's (`AuditLogRouteOptions.required_role`). Omit to wire audit SSE
-	 * manually.
+	 * `true` takes the defaults. `keep_alive_ms` sets the streams' keep-alive interval
+	 * (`SSE_KEEP_ALIVE_INTERVAL_MS` by default), and `null` turns keep-alives off.
 	 */
 	audit_log_sse?: true | { keep_alive_ms?: number | null };
 
 	/**
-	 * Whether the auth cleanup runs beside the server — required, with no
-	 * default, so a server neither gets nor loses the sweeps without writing
-	 * it out. `{every_ms, audit_retention}` runs `start_auth_cleanup` over
-	 * `backend.deps` — a pass as assembly finishes, then one per `every_ms` —
-	 * stopped by `AppServer.close` within its drain bound. Each pass deletes
-	 * expired sessions and closes the connections they opened through
-	 * `deps.connection_closer` (every WebSocket connection registry and audit
-	 * stream this server mounts), audits each newly expired role_grant offer
-	 * once, and deletes audit rows older than `audit_retention` gives their
-	 * outcome, in bounded batches.
+	 * Whether the auth cleanup runs beside the server.
 	 *
 	 * **A production server passes
 	 * `{every_ms: DEFAULT_AUTH_CLEANUP_INTERVAL_MS, audit_retention: default_audit_retention}`.**
-	 * With `'off'` nothing sweeps: expired session rows accumulate, an offer's
-	 * expiry is never audited, and the audit log grows without bound.
-	 * Connections do not depend on it — each closes at its
-	 * credential's deadline (`auth/credential_deadline.ts`), and the sweep's
-	 * close repeats that one. Twin of the Rust spine's
-	 * `AuthCleanupSchedule::Every`, which a server's backend options carry and
-	 * its backend attaches as a `fuz_auth::AuthCleanup`.
+	 * A pass runs as assembly finishes, then one per `every_ms`. Each deletes expired
+	 * sessions and closes the connections they opened, audits expired role_grant offers,
+	 * and deletes audit rows past `audit_retention` (`auth/cleanup.ts`).
 	 *
-	 * `'off'` in an in-process test harness — a background pass deletes rows
-	 * and writes audit rows mid-test — and in a process that runs
-	 * `run_auth_cleanup` on a schedule of its own.
-	 *
-	 * Checked with the other options, before assembly acquires anything:
-	 * `every_ms` must be a positive finite number of ms no greater than
-	 * `PERIODIC_INTERVAL_MS_MAX`, and `audit_retention` an `AuditRetention`
-	 * whose days are integers from 1 to `AUDIT_RETENTION_MAX_DAYS`.
+	 * With `'off'` nothing sweeps: expired session rows accumulate, an offer's expiry is
+	 * never audited, and the audit log grows without bound. It is for an in-process test
+	 * harness, where a background pass would change rows mid-test, and for a process that
+	 * runs `run_auth_cleanup` on a schedule of its own.
 	 */
 	auth_cleanup: AuthCleanupSchedule;
 
-	/** SSE event specs for surface generation. Defaults to `[]`. `audit_log_sse` adds its own. */
+	/** SSE event specs to list in the surface. `audit_log_sse` adds its own. */
 	event_specs?: Array<EventSpec>;
 
 	/**
-	 * RPC endpoint specs — single source of truth for both surface generation
-	 * *and* live dispatch. Each entry becomes route specs via
-	 * `create_rpc_endpoint`, applied with the other routes, so consumers don't call
-	 * `create_rpc_endpoint` themselves inside `create_route_specs`.
+	 * The RPC endpoints to mount and list in the surface. The server calls
+	 * `create_rpc_endpoint` for each, so `create_route_specs` doesn't.
 	 *
-	 * Accepts either an array (evaluated eagerly) or a factory
-	 * `(ctx: AppServerContext) => Array<RpcEndpointSpec>` (evaluated after the
-	 * server context is assembled). Use the factory form when action lists
-	 * depend on `ctx.deps` — e.g. `create_standard_rpc_actions(ctx.deps, …)`.
+	 * Pass a factory when the actions depend on `ctx.deps`, as
+	 * `create_standard_rpc_actions(ctx.deps, …)` does.
 	 *
-	 * Each path must sit inside the auth middleware's scope
-	 * (`AUTH_MIDDLEWARE_PATH`, `'/api/*'`) — assembly throws otherwise, since
-	 * an endpoint outside it would see every caller as unauthenticated.
+	 * Each path must sit inside `AUTH_MIDDLEWARE_PATH` (`'/api/*'`). Assembly throws
+	 * otherwise, since an endpoint outside it would see every caller as unauthenticated.
 	 */
 	rpc_endpoints?: Array<RpcEndpointSpec> | ((context: AppServerContext) => Array<RpcEndpointSpec>);
 
@@ -494,211 +415,143 @@ export interface AppServerOptions {
 	upgrade_websocket?: UpgradeWebSocket;
 
 	/**
-	 * WebSocket endpoint specs — single source of truth for both surface
-	 * generation *and* live dispatch. Each entry is auto-mounted via
-	 * `register_action_ws` against the assembled Hono app on every
-	 * runtime, so consumers don't call `register_action_ws` themselves.
+	 * The WebSocket endpoints to mount and list in the surface. The server calls
+	 * `register_action_ws` for each, so the consumer doesn't. Pass a factory when the
+	 * actions depend on `ctx.deps`.
 	 *
-	 * An entry that omits `actions` serves the actions of the sole
-	 * `rpc_endpoints` entry (`to_ws_actions`: the protocol actions first, then
-	 * the RPC set), so one action set runs on both transports; assembly throws
-	 * unless exactly one RPC endpoint resolves.
+	 * An entry that omits `actions` serves the sole `rpc_endpoints` entry's
+	 * (`to_ws_actions`), so one action set runs on both transports.
 	 *
-	 * Accepts either an array (evaluated eagerly) or a factory
-	 * `(ctx: AppServerContext) => ReadonlyArray<WsEndpointSpec>`
-	 * (evaluated after the server context is assembled). Use the factory
-	 * form when action lists depend on `ctx.deps` — e.g. when spreading
-	 * `create_standard_rpc_actions(ctx.deps, …)` over WS.
+	 * Every endpoint gets what the RPC endpoints get: the auth middleware, the same
+	 * `action_*` rate limiters and method budgets, so a budget spans both transports, and
+	 * the server's `allowed_origins` unless its spec narrows them. Its registry joins
+	 * `deps.connection_closer` and `deps.notification_sender`, so revocations close its
+	 * sockets and notifications reach them, until `AppServer.close`.
 	 *
-	 * When non-empty, `upgrade_websocket` must be supplied (throws
-	 * otherwise). A factory returning `[]` does NOT trip the check —
-	 * feature-flag gated WS surfaces stay safe.
-	 *
-	 * Every mount gets what the HTTP surface gets: the auth middleware (a
-	 * path outside `AUTH_MIDDLEWARE_PATH` throws at assembly, like
-	 * `rpc_endpoints`), the server's `allowed_origins` unless the spec
-	 * narrows them (a spec's own list gets the same wildcard check,
-	 * `allow_origin_wildcards`), and the same `action_ip_rate_limiter` /
-	 * `action_account_rate_limiter` / `action_mutation_rate_limiter` instances
-	 * and `action_method_rate_limits` budgets the RPC endpoints charge — one
-	 * budget per action across both transports. The upgrade routes register
-	 * after the route specs and before `post_route_middleware` and
-	 * `static_serving`, so neither runs ahead of an upgrade.
-	 *
-	 * Duplicate `path` values across two `WsEndpointSpec`s, and a `path` a
-	 * GET `RouteSpec` already claims, throw at assembly before any endpoint
-	 * mounts (Hono would silently shadow them otherwise).
-	 *
-	 * Every mounted connection registry is added to `deps.connection_closer`, so
-	 * the revocation handlers' post-commit closes reach its sockets, and so
-	 * does the one revocation guard `create_app_server` registers on that
-	 * closer (`create_revocation_guard`) when it mounts a WS endpoint or the
-	 * audit stream. Each is added to `deps.notification_sender` too, so a
-	 * notification any action handler sends — over HTTP RPC or a socket —
-	 * reaches the account's sockets on every mounted registry, once per
-	 * registry however many endpoints share it. `AppServer.close` removes
-	 * both memberships again.
+	 * Assembly throws on a path outside `AUTH_MIDDLEWARE_PATH`, used twice, or already a
+	 * `GET` route's, and on an entry that omits `actions` when there isn't exactly one RPC
+	 * endpoint.
 	 */
 	ws_endpoints?:
 		ReadonlyArray<WsEndpointSpec> | ((context: AppServerContext) => ReadonlyArray<WsEndpointSpec>);
 
 	/**
-	 * Env schema for surface generation, a `@fuzdev/fuz_schema` object
-	 * schema. Defaults to `BaseServerEnv` — pass an extended schema
-	 * (typically `object({...BaseServerEnv.def, ...})`) when the consumer
-	 * adds app-specific env vars.
+	 * Env schema for the surface and the startup log. A consumer with env vars of its own
+	 * passes an extended one, typically `object({...BaseServerEnv.def, ...})`.
+	 *
+	 * @default BaseServerEnv
 	 */
 	env_schema?: AnySchema;
 
-	/** Middleware applied after routes, before static serving. Included in surface. */
+	/**
+	 * Middleware mounted after the routes and WebSocket endpoints, ahead of static serving,
+	 * so it runs only for a request none of them answered. Included in the surface.
+	 */
 	post_route_middleware?: Array<MiddlewareSpec>;
 
 	/** Static file serving. Omit if not serving static files. */
 	static_serving?: {
 		serve_static: ServeStaticFactory;
-		/** Root directory for static files. Default `'./build'`. */
+		/**
+		 * Root directory of the static files.
+		 *
+		 * @default './build'
+		 */
 		root?: string;
-		/** Optional SPA fallback path served for client-side routes. */
+		/** File served for client-side routes, relative to `root`. Omit for no fallback. */
 		spa_fallback?: string;
 		/**
-		 * Predicate deciding which paths receive the SPA fallback.
-		 * Default: every path that is not under `/api/`. Only consulted
-		 * when `spa_fallback` is set.
+		 * Whether a path gets the SPA fallback. Only read when `spa_fallback` is set. By
+		 * default every path does but `/api` and those under `/api/`.
 		 */
 		is_spa_route?: (path: string) => boolean;
 	};
 
 	/**
-	 * Await all pending fire-and-forget effects before returning the response.
-	 * Use in tests so audit log assertions don't need polling.
-	 * Default `false` (production: true fire-and-forget).
+	 * Wait for a request's effects, such as failure audit rows and notifications, before
+	 * returning its HTTP response, so a test can assert on them without polling. A
+	 * WebSocket reply never waits for them.
+	 *
+	 * @default false
 	 */
 	await_pending_effects?: boolean;
 
 	/**
-	 * How long `AppServer.close` waits for the work still in flight — an auth
-	 * cleanup pass in progress, each HTTP request and WS message accepted,
-	 * until its handler has returned and its effect queues (failure audit
-	 * rows, API token usage, post-commit thunks) have flushed, and every pool
-	 * write of `deps.audit` — before it closes the database. What is still
-	 * running then is given up on and logged. Default
-	 * `DEFAULT_SHUTDOWN_DRAIN_TIMEOUT_MS`; must be a positive number of ms.
+	 * How long `AppServer.close` waits for the work still in flight before it closes the
+	 * database, a positive finite number of ms.
+	 *
+	 * @default DEFAULT_SHUTDOWN_DRAIN_TIMEOUT_MS
 	 */
 	shutdown_drain_timeout_ms?: number;
 
 	/**
-	 * Called when an eager pending effect rejects, on HTTP requests and on the
-	 * frames of every WS endpoint the server mounts, in either
-	 * `await_pending_effects` mode. Use for monitoring, metrics, or alerting.
+	 * Called with the error when a promise pushed to a request's `pending_effects` rejects,
+	 * over HTTP or WebSocket. A failed post-commit effect, such as a notification, and a
+	 * failure audit row the database refused are only logged.
 	 */
 	on_effect_error?: (error: unknown, context: EffectErrorContext) => void;
 
-	/** Env values for startup summary logging. */
+	/**
+	 * Env values to print in the startup log, those `env_schema` names. A value prints in
+	 * full unless its schema's `sensitivity` is `'secret'`.
+	 */
 	env_values?: Record<string, unknown>;
 }
 
-/** Result of `create_app_server()`. */
 export interface AppServer {
 	app: Hono;
-	/** Surface spec — serializable surface + raw specs that produced it. */
+	/** The generated surface, and the specs it was built from. */
 	surface_spec: AppSurfaceSpec;
 	bootstrap_status: BootstrapStatus;
-	/** Migration results from `create_app_backend` (auth + any `migration_namespaces` passed there). */
+	/** The backend's (`AppBackend.migration_results`). */
 	migration_results: ReadonlyArray<MigrationResult>;
-	/**
-	 * Factory-managed audit log SSE. Non-null when the `audit_log_sse`
-	 * option was passed to `create_app_server`, `null` when omitted.
-	 * Use `require_audit_sse(server)` to assert the invariant.
-	 */
+	/** The audit log's SSE stream, `null` unless `AppServerOptions.audit_log_sse` is set. */
 	audit_sse: AuditLogSse | null;
 	/**
-	 * Path-keyed map of mounted WS endpoints. Each value is the
-	 * `ConnectionRegistry` `create_app_server` registered
-	 * connections against — supplied via `WsEndpointSpec.registry` or
-	 * auto-created when omitted. Retain for broadcast / fan-out:
+	 * Each mounted WS endpoint's connection registry, by path: the one its spec passed, or
+	 * the one built for it. Keep it to send to the endpoint's connections:
 	 *
 	 * ```ts
 	 * app_server.ws_endpoints['/api/ws'].send_to_account(account_id, msg);
 	 * ```
-	 *
-	 * Empty when no `ws_endpoints` were mounted.
 	 */
 	ws_endpoints: Readonly<Record<string, ConnectionRegistry>>;
 	/**
-	 * Shut the server's resources down, in order:
+	 * Shut the server down. Stop accepting new HTTP connections first, without awaiting
+	 * the listener's full drain, since live WebSockets hold it open until `close` ends
+	 * them. Then, in order:
 	 *
-	 * 1. stop the auth cleanup schedule when `auth_cleanup` started one: no
-	 *    pass starts from here, and a pass in progress is waited for in step 3
-	 * 2. close every live connection on `deps.connection_closer`
-	 *    (`close_all_connections`) — each WebSocket with `WS_CLOSE_GOING_AWAY`, each
-	 *    audit stream — including registries supplied through
-	 *    `WsEndpointSpec.registry` or added by hand, since they are registered
-	 *    on the backend's closer and the backend is going away; a close that
-	 *    throws is logged and the shutdown goes on. Each connection and SSE registry
-	 *    is left closing, so an upgrade or stream that registers afterward is
-	 *    born closed — refused at once rather than outliving the server — and
-	 *    a closed registry hosts no other server
-	 * 3. wait for the auth cleanup pass in progress, if any — JS cannot abort
-	 *    one, so at the bound it is given up on and left to finish against the
-	 *    closing database, where the Rust shutdown aborts its upkeep task —
-	 *    and for the work still in flight on `deps.request_tracker` and
-	 *    `deps.audit`: every HTTP request and WS message accepted, until its
-	 *    handler has returned and its effect queues have flushed (failure
-	 *    audit rows, API token usage, post-commit thunks; production holds no
-	 *    HTTP response for them, and a WS reply is sent before its flush),
-	 *    every WebSocket still opening — its admission re-read, which step 2's
-	 *    close turns into a going-away refusal, and `on_socket_open` — and
-	 *    every pool write of the emitter — a handler still running when the
-	 *    close starts is waited for, then its flush. A WS handler's socket is
-	 *    closed in step 2, which aborts its `signal`; one that runs on is still
-	 *    waited for. One bound for all of it, `shutdown_drain_timeout_ms`,
-	 *    logging what it gives up on. From here a request that arrives is refused — HTTP with
-	 *    503 `service_unavailable`, and a WS message, on a socket step 2
-	 *    didn't end (a hand mount), with the `service_unavailable` JSON-RPC
-	 *    error — never run against the closing database. The Rust
-	 *    spine waits the same way for an HTTP request already dispatched, but
-	 *    drops a WS message's dispatch still in its handler with its socket
-	 *    loop, which rolls back; one whose commit has started finishes, its
-	 *    post-commit effects included
-	 * 4. release what assembly acquired, last acquired first: remove the
-	 *    audit listeners `create_app_server` registered on `deps.audit` (the
-	 *    revocation guard, the audit-log SSE listener), the members it added
-	 *    to `deps.connection_closer` (each mounted connection registry, the
-	 *    audit stream registry) and to `deps.notification_sender` (each
-	 *    mounted connection registry), and `dispose` the rate limiters it
-	 *    built for omitted options — never one passed in, which its caller
-	 *    owns. A release that throws is logged and the rest still run. The
-	 *    backend's emitter, closer and notification sender are left as they
-	 *    were before assembly, so a failed assembly can be retried on the same
-	 *    backend, and a backend whose `close` you own (a test harness) can
-	 *    host another server
-	 * 5. close the database connection (`AppBackend.close`)
+	 * 1. Stop the auth cleanup schedule. A pass in progress is waited for in step 3.
+	 * 2. Close every live connection on `deps.connection_closer`, including those of a
+	 *    registry the consumer passed in or added by hand. Each registry stays closing for
+	 *    good: it refuses what registers later, and can serve no other server.
+	 * 3. Wait for the work in flight, up to `shutdown_drain_timeout_ms` for all of it: a
+	 *    cleanup pass, each HTTP request and WS message accepted, until its handler has
+	 *    returned and its effects have flushed, each WebSocket still opening, and the audit
+	 *    emitter's pool writes. An HTTP request that arrives from here on is refused with
+	 *    503 `service_unavailable`. What is still running at the bound is logged and left to
+	 *    run against the closing database.
+	 * 4. Release what assembly acquired: its audit listeners, its members of
+	 *    `deps.connection_closer` and `deps.notification_sender`, and the rate limiters it
+	 *    built. A limiter passed in is its caller's to dispose.
+	 * 5. Close the database (`AppBackend.close`). `close` rejects if that fails.
 	 *
-	 * Resolves what step 3 gave up on at its bound, every count `0` when it
-	 * drained everything; `shutdown_gave_up` reads it. A process that serves
-	 * the app reports a give-up as a failed exit, as the Rust spine's
-	 * `StartupError::ShutdownGivenUp` does.
+	 * A close in step 2 or a release in step 4 that throws is logged, and the shutdown goes
+	 * on.
 	 *
-	 * Idempotent: a second call settles with the first one's outcome — the
-	 * same report, or the same rejection (a failed close is not retried) — and
-	 * concurrent calls share one shutdown. Never await it from a handler: its
-	 * own request is held, so the drain waits on it until
-	 * `shutdown_drain_timeout_ms`.
+	 * Resolves what step 3 gave up on, every count `0` when it drained everything. A
+	 * process that serves the app should report a give-up as a failed exit
+	 * (`shutdown_gave_up`).
 	 *
-	 * Stop accepting new HTTP connections first — without awaiting the
-	 * listener's full drain, since live WebSockets hold it open until `close`
-	 * ends them — so no new request reaches a closed database. A request the
-	 * app already accepted is waited for in step 3.
+	 * A second call settles with the first one's outcome, a rejection included. Never await
+	 * it from a handler: the drain waits on that handler's own request, until the bound.
 	 */
 	close: () => Promise<ShutdownDrainGivenUp>;
 }
 
 /**
- * Assert that `audit_sse` was wired by `create_app_server` and return it
- * as a non-null `AuditLogSse`. Throws a labelled error when the
- * `audit_log_sse` option was not passed to `create_app_server`.
- *
- * Use in route factories that depend on factory-managed audit SSE:
+ * The `audit_sse` of an `AppServerContext` or `AppServer`, for a route factory that
+ * depends on the audit stream:
  *
  * ```ts
  * create_route_specs: (ctx) => create_audit_log_route_specs({
@@ -706,9 +559,7 @@ export interface AppServer {
  * }),
  * ```
  *
- * Preferred over `ctx.audit_sse!` — `!` lies to the type system and
- * produces a downstream cannot-read-property crash if a consumer wires
- * the route without enabling the option.
+ * @throws Error when `AppServerOptions.audit_log_sse` was not set
  */
 export const require_audit_sse = (source: { audit_sse: AuditLogSse | null }): AuditLogSse => {
 	if (!source.audit_sse) {
@@ -791,14 +642,10 @@ export interface ResolvedRateLimiters {
 }
 
 /**
- * Resolve each rate-limiter option: an explicit option (instance or `null`)
- * wins; an omitted one is a default instance under `'enforced'` and `null`
- * under `'disabled_for_testing'`, which also announces the mode on stderr
- * (`announce_rate_limiters_disabled`). One instance per surface — see
- * `AppServerOptions.login_ip_rate_limiter` for why these are not a single
- * shared bucket.
+ * Resolve each rate-limiter option as `AppServerOptions.rate_limiters` says. An option
+ * left out under `'disabled_for_testing'` also announces the mode on stderr
+ * (`announce_rate_limiters_disabled`).
  *
- * @param options - the rate-limiter fields and `rate_limiters` mode of `AppServerOptions`
  * @internal
  */
 export const resolve_rate_limiters = (
@@ -837,9 +684,7 @@ export interface ResolvedActionMethodRateLimiters {
 }
 
 /**
- * Resolve each per-method budget: an instance is used as given; options build
- * a limiter under `'enforced'` and none under `'disabled_for_testing'`, as an
- * omitted class limiter resolves.
+ * Resolve each per-method budget as `AppServerOptions.action_method_rate_limits` says.
  *
  * @param method_rate_limits - `AppServerOptions.action_method_rate_limits`
  * @param mode - the resolved `rate_limiters` mode
@@ -945,12 +790,11 @@ export interface ConfigDiagnosticsInput {
 }
 
 /**
- * The config-level diagnostics `create_app_server` appends to the surface's
- * spec-level ones: an open rate-limited
- * surface — one warning for `'disabled_for_testing'`, otherwise one per
- * explicitly-null limiter, so a deployment that disables login's limiter but
- * keeps signup's reads differently from one that disables both — and a
- * disabled request body size limit (`max_body_size: null`).
+ * The config-level diagnostics `create_app_server` appends to the surface's own. Each is
+ * a warning for a protection that is off:
+ *
+ * - the `'disabled_for_testing'` mode, or otherwise each explicitly-null limiter by name
+ * - a disabled request body size limit (`max_body_size: null`)
  *
  * @internal
  */
@@ -991,56 +835,21 @@ export const collect_config_diagnostics = (
 };
 
 /**
- * Create a fully assembled Hono app with auth, middleware, and routes.
+ * Assemble the Hono app over an initialized backend: the middleware, the routes, the RPC
+ * and WebSocket endpoints, the surface, and static serving. Migrations have already run,
+ * in `create_app_backend`.
  *
- * Handles the assembly lifecycle: rate limiters → audit SSE → proxy
- * middleware → auth middleware → bootstrap status → route specs (consumer,
- * bootstrap, RPC endpoints, surface) → surface generation → Hono app assembly
- * (routes, then WS endpoints) → post-route middleware → static serving → the
- * unmatched-route handler → the auth cleanup schedule. Database migrations
- * belong to the backend lifecycle — pass `migration_namespaces` to
- * `create_app_backend`.
+ * The app routes on the raw request path (`get_request_path`), and nothing is
+ * percent-decoded before the router. A request nothing answers is a 405 with `Allow` or a
+ * 404 (`create_unmatched_route_handler`).
  *
- * The app routes on the raw request path (`get_request_path`), as the Rust
- * spine's router does, and answers a request no route serves from
- * `create_unmatched_route_handler`: a method its path doesn't serve is a 405
- * with `Allow`, a path no route serves a 404, JSON under the auth scope.
+ * When assembly throws, the listeners and members it added to `backend.deps` are removed
+ * and the limiters it built are disposed. The backend stays open, so assembly can be
+ * retried on it, or its `close` called.
  *
- * When `audit_log_sse` is set, the SSE registry's listener is registered via
- * `backend.deps.audit.add_listener` — no shallow-copy of `AppDeps`. That
- * registry and every WebSocket connection registry mounted from `ws_endpoints` are added
- * to `backend.deps.connection_closer`, so the revocation handlers built from
- * `ctx.deps` close their connections with no further wiring, and — when the
- * server mounts either — one `create_revocation_guard` listener on that closer
- * repeats each close on the audit row. Each WebSocket connection registry is
- * added to `backend.deps.notification_sender` as well, the sender every
- * mounted RPC and WebSocket dispatcher puts on its handler contexts, so an
- * action's notification reaches the account's sockets with no wiring either.
- * The
- * `audit_sse` field on the returned `AppServer` (and the
- * `AppServerContext` passed to `create_route_specs`) is non-null in that
- * case; consumers can call `require_audit_sse(ctx)` / `require_audit_sse(server)`
- * to assert the invariant.
+ * Once it resolves, shut down with `AppServer.close`, which closes the backend too.
  *
- * Assembly acquires a few things that outlive it — the rate limiters it
- * builds, the listeners it registers on `deps.audit`, the members it adds to
- * `deps.connection_closer` and `deps.notification_sender` — and records a
- * release for each as it goes. When assembly throws, every release recorded
- * so far runs, last acquired first (one that throws is logged and the rest
- * still run), and the original error is rethrown: a failed assembly leaves
- * the backend's emitter, closer and notification sender as it found them and
- * no limiter timer running. When `auth_cleanup` is `{every_ms, audit_retention}`, the
- * auth cleanup schedule starts as the last step of assembly — nothing after
- * it can throw, so an assembly that throws leaves no schedule running.
- *
- * The returned `close` owns shutdown: it stops that schedule, closes every
- * live connection on the backend's closer, waits for the work in flight
- * within its bound, runs the same releases, closes the database, and
- * resolves what the wait gave up on (`AppServer.close`).
- *
- * @returns the assembled Hono app with its surface, bootstrap status, migration results,
- *   audit SSE, mounted WS registries, and `close`
- * @throws Error from any assembly step, after releasing what assembly acquired
+ * @throws Error when an option is refused, a consumer's factory throws, or a live bootstrap's availability can't be read
  */
 export const create_app_server = async (options: AppServerOptions): Promise<AppServer> => {
 	const releases: Array<() => void> = [];
@@ -1056,10 +865,7 @@ export const create_app_server = async (options: AppServerOptions): Promise<AppS
  * Read `auth_cleanup`: `null` for `'off'`, else its `every_ms` and
  * `audit_retention`.
  *
- * @throws Error unless it is `'off'` or `{every_ms, audit_retention}` with
- *   `every_ms` a positive finite number no greater than
- *   `PERIODIC_INTERVAL_MS_MAX` and each retention an integer of days from 1
- *   to `AUDIT_RETENTION_MAX_DAYS`
+ * @throws Error on anything `AppServerOptions.auth_cleanup` refuses
  */
 const parse_auth_cleanup = (
 	auth_cleanup: unknown
@@ -1107,9 +913,9 @@ const run_releases = (releases: Array<() => void>, log: Logger, during: string):
 };
 
 /**
- * The body of `create_app_server`. Every acquisition that outlives assembly
- * pushes its release onto `releases` as it happens, so a throw at any later
- * step unwinds exactly what was acquired.
+ * The body of `create_app_server`. Every acquisition that outlives assembly, but the auth
+ * cleanup, pushes its release onto `releases` as it happens, so a throw at any later step
+ * unwinds what was acquired. The cleanup starts last, with nothing after it that can throw.
  */
 const assemble_app_server = async (
 	options: AppServerOptions,
@@ -1121,9 +927,8 @@ const assemble_app_server = async (
 
 	// option checks first, before anything is acquired
 	if (!is_cookie_name(options.session_cookie_name)) {
-		// a name the `Cookie` grammar cannot carry would be written as a header
-		// that reads back differently — refused here rather than at the first
-		// mint, which for bootstrap comes after its one-shot token is spent
+		// the cookie formatter throws on such a name, so every login would fail:
+		// refused at boot instead
 		throw new Error(
 			`create_app_server: session cookie name ${JSON.stringify(
 				options.session_cookie_name
@@ -1185,8 +990,7 @@ const assemble_app_server = async (
 	}
 	// the schedule starts last, so its interval is refused here, before
 	// anything is acquired — as the Rust backend build refuses a zero `Every`
-	// first. A caller of the old option shape (`true`, `{interval_ms}`) lands
-	// here too, rather than on a schedule it didn't name.
+	// first.
 	const auth_cleanup_schedule = parse_auth_cleanup(options.auth_cleanup);
 
 	// Rate limiters — the ones built here are the server's to dispose, on
@@ -1231,7 +1035,7 @@ const assemble_app_server = async (
 		releases.push(deps.audit.add_listener(audit_sse.on_audit_event));
 	}
 
-	// Host gate — ahead of everything but the body cap, as on the Rust stack
+	// Host gate — after the body cap, ahead of the origin check, as on the Rust stack
 	const host_spec: MiddlewareSpec | null = host_gate
 		? create_host_gate_middleware_spec({ allowed_origins: options.allowed_origins, log })
 		: null;
@@ -1271,10 +1075,6 @@ const assemble_app_server = async (
 		}
 	}
 
-	// Bootstrap status
-	// - undefined / 'disabled': no route mounted; placeholder status.
-	// - 'surface_only': route mounted but permanently unavailable; status placeholder.
-	// - 'live': real disk + lock check via `is_bootstrap_available`.
 	const bootstrap_status: BootstrapStatus =
 		options.bootstrap?.mode === 'live'
 			? {
@@ -1377,7 +1177,7 @@ const assemble_app_server = async (
 	// WS path checks — pure data, so they run before anything mounts.
 	// `register_action_ws` mounts a `GET path` upgrade route: a duplicate
 	// path, or one a `RouteSpec` already registered as `GET path`, would be
-	// silently shadowed by Hono's last-wins semantics — fail fast instead. An
+	// silently shadowed, since Hono runs the first one registered. An
 	// endpoint's own empty `allowed_origins` would refuse every browser upgrade.
 	if (ws_mount) {
 		const route_spec_get_paths: Set<string> = new Set();
@@ -1439,8 +1239,7 @@ const assemble_app_server = async (
 	// before the router, so every path-keyed layer reads the spelling it matched
 	const app = new Hono({ getPath: get_request_path });
 	// A throw that escapes every route catch — a credential leg's failed read
-	// above all — answers here: 503 for a failed pool checkout, Hono's default
-	// 500 for anything else.
+	// above all — answers here.
 	app.onError(create_app_error_handler(log));
 
 	// DEV only, and outermost, so it sees what every layer answers: logs a JSON
@@ -1457,17 +1256,9 @@ const assemble_app_server = async (
 	const dev_set_cookie_check = create_dev_set_cookie_check({ log });
 	if (dev_set_cookie_check) app.use('*', dev_set_cookie_check);
 
-	// Two-queue side-effect flush. `pending_effects` collects eager
-	// fire-and-forget promises (audit emits, api-token usage). `post_commit_effects` collects deferred thunks pushed via
-	// `emit_after_commit` (WS notifications, anything that must observe a
-	// committed transaction). Both queues drain here, after the handler
-	// (and any wrapping `db.transaction`) returns, through the flush the WS
-	// dispatcher shares (`flush_request_effects`). In test mode the flush is
-	// awaited before the response returns; in production it runs
-	// fire-and-forget. Either way eager rejections reach `on_effect_error`,
-	// and the deferred thunks are invoked without waiting for the eager
-	// writes to settle — a revocation's connection close must not sit behind
-	// a slow audit INSERT.
+	// Both side-effect queues (`http/pending_effects.ts`) drain here, after the handler and
+	// any wrapping transaction, through the flush the WS dispatcher shares. Awaited only
+	// under `await_pending_effects`.
 	const on_effect_error = options.on_effect_error;
 	// Every request, HTTP and WS, is held on the backend's tracker from
 	// acceptance until its handler has returned and its flush settled — what
@@ -1531,12 +1322,8 @@ const assemble_app_server = async (
 		record_role_snapshot_refusal
 	});
 
-	// WS endpoint auto-mount — must run after `app` exists and
-	// `apply_route_specs` has registered the request routes. Each spec
-	// becomes a `register_action_ws` call. `post_route_middleware` and static
-	// serving register after this loop, so WS upgrade routes sit
-	// adjacent to the consumer routes and ahead of the static fallback —
-	// matches the "WS mount is route registration" mental model.
+	// WS endpoints — after `apply_route_specs`, and ahead of `post_route_middleware` and
+	// static serving
 	const mounted_ws_endpoints: Record<string, ConnectionRegistry> = {};
 	if (ws_mount) {
 		const { upgrade_websocket } = ws_mount;
@@ -1593,9 +1380,7 @@ const assemble_app_server = async (
 		}
 	}
 
-	// What no route answers: a 405 where the path serves another method, else
-	// the 404 — read from the app's own router, so every route registered on
-	// it counts, one added after assembly included
+	// What nothing answers: a 405 or a 404, read from the app's own router
 	app.notFound(create_unmatched_route_handler(app.router));
 
 	// Auth cleanup — last: nothing after it can throw, so a failed assembly
@@ -1623,14 +1408,8 @@ const assemble_app_server = async (
 		} catch (error) {
 			log.error('create_app_server: closing live connections on shutdown failed:', error);
 		}
-		// then the work still in flight, refusing any request that arrives from
-		// here, so the cleanup pass, a handler still running, a WS upgrade's
-		// admission re-read,
-		// and the failure row, token-usage touch or post-commit thunk a request
-		// or WS message started, is not cut off by the closing pool — bounded.
-		// The Rust spine's drain waits for an HTTP request already dispatched
-		// too, but drops a WS message's dispatch still in its handler
-		// (`http/CLAUDE.md` §Pending Effects)
+		// then the work still in flight, up to the bound. The Rust drain differs for a
+		// WS message (`http/CLAUDE.md` §Pending Effects)
 		request_tracker.close();
 		const given_up = await drain_effects_on_shutdown(
 			request_tracker,

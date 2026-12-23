@@ -1,21 +1,20 @@
 /**
- * The assembled app's `onError` — what a throw that escapes every route catch
+ * The assembled app's `onError`: what a throw that escapes every route catch
  * answers.
  *
  * Route handlers and the RPC dispatcher map their own throws
- * (`http/route_spec.ts`, `actions/perform_action.ts`); what reaches here is a
- * throw from middleware — above all the credential legs, whose failed read
- * ends the request rather than reading as anonymous. Two answers:
+ * (`http/route_spec.ts`, `actions/perform_action.ts`). What reaches here is mostly a
+ * throw from middleware, such as a credential's failed read, which ends the
+ * request rather than reading as anonymous. Three answers:
  *
- * - a failed pool checkout, a timed-out statement, a deadlock, or a capability at capacity
- *   (`is_service_unavailable_error`) is the server unavailable for now:
- *   503 `{"error": "service_unavailable"}`, the Rust spine's
- *   `fuz_http::db_unavailable_response` (and its `CredentialReadFault` of the
- *   unavailable kind);
- * - anything else is Hono's default error handler, reproduced byte for byte —
- *   an `HTTPException`'s own response, else 500 `text/plain; charset=UTF-8`
- *   `Internal Server Error`, the body the Rust `CredentialReadFault` of the
- *   query kind answers with.
+ * - the server is unavailable for now (`is_service_unavailable_error`: a failed pool
+ *   checkout, a timed-out statement, a deadlock's victim, or a capability at
+ *   capacity): 503 `{"error": "service_unavailable"}`
+ * - an `HTTPException`: its own response
+ * - anything else: 500 `Internal Server Error` as plain text
+ *
+ * The last two are the answers of Hono's default handler. The Rust spine's
+ * `CredentialReadFault` answers a failed credential read with the same 503 or 500.
  *
  * @module
  */
@@ -30,10 +29,10 @@ import {
 import { ERROR_SERVICE_UNAVAILABLE } from '../http/error_schemas.ts';
 
 /**
- * Build the app's `onError` handler (module doc).
+ * Build the `onError` handler `create_app_server` registers (the module comment has
+ * its answers).
  *
- * @param log - receives each unavailable database and each unhandled error
- * @returns the handler `create_app_server` registers with `app.onError`
+ * @param log - receives each error at `error`, or at `warn` for a capability at capacity. An `HTTPException` isn't logged.
  */
 export const create_app_error_handler =
 	(log: Logger): ErrorHandler =>
