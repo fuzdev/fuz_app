@@ -1678,12 +1678,11 @@ with the account's other grants.
 
 **Admin-grant guards on revoke**: `role_grant_revoke` guards a global `admin`
 grant the way removal guards its account. `ERROR_CANNOT_REVOKE_KEEPER_ADMIN`
-(403) refuses the keeper account's — no web path grants it back (bootstrap is
-one-shot, keeper is not web-grantable), so revoking it would lock the keeper
-out of the admin surface for good. `ERROR_CANNOT_REVOKE_LAST_ADMIN` (403)
+(403) refuses the keeper account's: bootstrap is one-shot, so the keeper would
+depend on another admin to grant it back. `ERROR_CANNOT_REVOKE_LAST_ADMIN` (403)
 refuses one whose revoke would leave no active admin account, under the same
-locked count less the revoked grant. Neither guard is
-recoverable from inside the app, so both are invariants, not foot-gun stops.
+locked count less the revoked grant: only a global `admin` can confer `admin`,
+so no one left could grant it again from inside the app.
 
 **IDOR guard**: `query_revoke_role_grant()` requires an `actor_id` constraint. The
 `role_grant_revoke` RPC action looks the grant up by `input.role_grant_id` and

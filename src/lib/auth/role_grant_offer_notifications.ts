@@ -6,7 +6,8 @@
  * These `RemoteNotificationActionSpec`s cover the consentful-role-grants
  * lifecycle events the server pushes to affected accounts:
  *
- * - `role_grant_offer_received` → recipient's sockets when an offer is created
+ * - `role_grant_offer_received` → recipient's sockets when an offer is created,
+ *   or a pending one is offered again
  * - `role_grant_offer_retracted` → recipient's sockets when a grantor retracts
  * - `role_grant_offer_accepted` → grantor's sockets when the recipient accepts
  * - `role_grant_offer_declined` → grantor's sockets when the recipient declines
@@ -17,21 +18,10 @@
  *   role_grants is revoked by the `role_grant_revoke` action (companion to the
  *   `role_grant_revoke` audit event)
  *
- * Payloads are flat and normalized — `RoleGrantOfferJson` for the offer-lifecycle
- * notifications (decline reason rides on `offer.decline_reason`, not a
- * sibling field), and `{role_grant_id, role, scope_kind, scope_id, reason}`
- * for `role_grant_revoked`. The revokee/grantor/recipient account id travels
- * via the send target (the `NotificationSender.send_to_account` argument),
- * not in the payload. The params schemas are `@fuzdev/fuz_schema` schemas.
- *
- * `role_grant_offer_notification_actions` holds the specs as handler-less
- * actions. `to_ws_actions` (`actions/protocol.ts`) appends them to the WS
- * action set of an RPC list that carries the role_grant_offer actions, so the
- * surface lists them on the WS endpoint as `remote_notification` methods. An
- * inbound frame for one is still answered `method_not_found`, as no handler is
- * registered. Under DEV, `perform_action` hands every action handler a sender
- * wrapped in `create_validated_notification_sender`, so each params object
- * sent is checked against its spec's `input`; production sends unchecked.
+ * The offer notifications carry `{offer}`, a `RoleGrantOfferJson`, and a
+ * supersede its `reason` and `cause_id` beside it. An offer names its
+ * recipient's account (`to_account_id`) and only the actor of its grantor, whose
+ * account no payload names. `role_grant_revoked` names no account.
  *
  * @module
  */
@@ -76,19 +66,16 @@ export const ROLE_GRANT_REVOKED_NOTIFICATION_METHOD = 'role_grant_revoked';
 
 // -- Params schemas ---------------------------------------------------------
 
-/** Params for `role_grant_offer_received` — offer delivered to its recipient. */
 export const RoleGrantOfferReceivedParams = object({
 	offer: RoleGrantOfferJson
 });
 export type RoleGrantOfferReceivedParams = Infer<typeof RoleGrantOfferReceivedParams>;
 
-/** Params for `role_grant_offer_retracted` — grantor-side retraction. */
 export const RoleGrantOfferRetractedParams = object({
 	offer: RoleGrantOfferJson
 });
 export type RoleGrantOfferRetractedParams = Infer<typeof RoleGrantOfferRetractedParams>;
 
-/** Params for `role_grant_offer_accepted` — recipient accepted the offer. */
 export const RoleGrantOfferAcceptedParams = object({
 	offer: RoleGrantOfferJson
 });
@@ -96,8 +83,7 @@ export type RoleGrantOfferAcceptedParams = Infer<typeof RoleGrantOfferAcceptedPa
 
 /**
  * Params for `role_grant_offer_declined`. The decline reason (if any) rides along
- * inside `offer.decline_reason` — the DB stamps it on the offer row during
- * decline, so a sibling `reason` field would just duplicate it.
+ * inside `offer.decline_reason`.
  */
 export const RoleGrantOfferDeclinedParams = object({
 	offer: RoleGrantOfferJson
@@ -114,8 +100,8 @@ export type RoleGrantOfferDeclinedParams = Infer<typeof RoleGrantOfferDeclinedPa
  * the offer's `role_grant_offer_supersede` audit row — except on a recipient's
  * frame of its grantor's account removal, where it is the offer's grantor
  * actor (`from_actor_id`), an id the recipient already holds. The audit
- * metadata's reason set is wider: a consumer's scope teardown audits
- * `scope_destroyed`, which no notification carries.
+ * metadata's reason set is wider: a scope teardown audits `scope_destroyed`,
+ * which no notification carries.
  */
 export const RoleGrantOfferSupersedeParams = object({
 	offer: RoleGrantOfferJson,
@@ -125,12 +111,12 @@ export const RoleGrantOfferSupersedeParams = object({
 export type RoleGrantOfferSupersedeParams = Infer<typeof RoleGrantOfferSupersedeParams>;
 
 /**
- * Params for `role_grant_revoked`. Delivered to the revokee's sockets when one
- * of their active role_grants is revoked. Flat wire shape — `revoked_by` is
- * admin-UI-visible but deliberately omitted here (the revokee doesn't need
- * to learn the admin's identity). Target account is implicit in the send
- * target. `scope_kind` and `scope_id` are the revoked grant's pair, both
- * `null` for a global grant; both keys are required.
+ * Params for `role_grant_revoked`, sent to the revokee's sockets for each grant
+ * the `role_grant_revoke` action revokes, those its `revoked_with` cascade
+ * takes included. A self-service disable and a scope teardown send none.
+ * `revoked_by` is left out on purpose: the revokee doesn't need to learn the
+ * admin's identity. `scope_kind` and `scope_id` are the revoked grant's pair, both
+ * `null` for a global grant.
  */
 export const RoleGrantRevokedParams = object({
 	role_grant_id: UuidSchema,
@@ -219,9 +205,9 @@ export const role_grant_revoked_action_spec = {
 // -- Registries ------------------------------------------------------------
 
 /**
- * The role_grant_offer notification specs, in the order of their builders —
- * for a frontend `ActionRegistry` that receives them, and a codegen source
- * row (`create_namespace_qualifier` names each `<method>_action_spec`).
+ * The role_grant_offer notification specs, for a frontend `ActionRegistry` that
+ * receives them, and a codegen source row (`create_namespace_qualifier` names
+ * each `<method>_action_spec`).
  */
 export const role_grant_offer_notification_action_specs: ReadonlyArray<RemoteNotificationActionSpec> =
 	[
@@ -238,7 +224,7 @@ export const role_grant_offer_notification_action_specs: ReadonlyArray<RemoteNot
  * set: `to_ws_actions` (`actions/protocol.ts`) appends them when the RPC list
  * carries the role_grant_offer actions, so the WS endpoint's surface lists
  * them as `remote_notification` methods. With no handler they never reach
- * dispatch, so an inbound frame for one is answered `method_not_found`.
+ * dispatch, so a request naming one is answered `method_not_found`.
  */
 export const role_grant_offer_notification_actions: ReadonlyArray<Action> =
 	role_grant_offer_notification_action_specs.map((spec) => ({ spec }));
@@ -266,10 +252,6 @@ const notification_spec_by_method: ReadonlyMap<string, RemoteNotificationActionS
  * role_grant_offer notification passes unchecked. In production the sender is
  * returned as it is. `perform_action` wraps the sender of every handler
  * context, so every send site is checked whichever factory it sits in.
- *
- * @param sender - the sender to wrap
- * @param log - where a mismatch is logged
- * @returns `sender` in production, else a checking wrapper around it
  */
 export const create_validated_notification_sender = (
 	sender: NotificationSender,
@@ -338,10 +320,6 @@ export interface NotificationQueueContext extends EmitAfterCommitContext {
  * notification never announces state that never landed.
  *
  * Twin of the Rust spine's `queue_offer_notification`.
- *
- * @param ctx - the handler context, whose sender the send goes through
- * @param account_id - the recipient account
- * @param message - the notification, from one of the builders above
  */
 export const queue_offer_notification = (
 	ctx: NotificationQueueContext,
@@ -382,17 +360,12 @@ const to_supersede_cause_id = (cause: SupersedeCause, offer: SupersededOffer): U
 /**
  * Queue a `role_grant_offer_supersede` notification to the parties of each
  * superseded offer `audience` names, each with its own `cause_id` — the
- * grantor (`from_account_id`, off the cascade's `RETURNING`) and the recipient
+ * grantor (`from_account_id`) and the recipient
  * (`to_account_id`). Sent in the cascade's row order, which is the order of
  * its audit rows, each offer's parties together and its grantor ahead of its
  * recipient — one fixed order, so both spines send a cascade's frames alike.
  *
  * Twin of the Rust spine's `queue_supersede_notifications`.
- *
- * @param ctx - the handler context, whose sender the sends go through
- * @param superseded - the offers the cascade superseded
- * @param reason - why they were superseded
- * @param audience - which party of each offer is told, and the `cause_id` it is sent
  */
 export const queue_supersede_notifications = (
 	ctx: NotificationQueueContext,

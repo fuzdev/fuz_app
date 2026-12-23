@@ -32,15 +32,12 @@ import { token_scope_full, type TokenScope } from './token_scope.ts';
 /** The fields every resolved credential carries. */
 interface ResolvedAuthBase {
 	/**
-	 * The authenticated account, as the credential leg read it — live, not
-	 * tombstoned, and only its identity pair (`AccountRow`), so no handler
-	 * reading it holds the password hash. The authorization phase builds its request context on this
-	 * row rather than reading the account again, so a request reads its account
-	 * once, and an account removed after the leg is no torn read. On a
-	 * long-lived connection it is the row read at the upgrade: a revocation
-	 * closes the connection after its commit, and a re-read would race the
-	 * revocation the same way. The twin of the Rust spine's
-	 * `ResolvedAuth::account`.
+	 * The authenticated account as the credential check read it: live, and only
+	 * its `AccountRow`, so no handler holds the password hash. The authorization
+	 * phase builds its request context on this row and doesn't read the account
+	 * again. On a long-lived connection it stays the row read as the connection
+	 * opened, and removing the account closes the connection. The twin of the
+	 * Rust spine's `ResolvedAuth::account`.
 	 */
 	readonly account: AccountRow;
 	/**
@@ -91,44 +88,23 @@ export type ResolvedAuth = ResolvedSessionAuth | ResolvedApiTokenAuth | Resolved
 
 /**
  * The credential's authority narrowing: an API token's own scope, `full` for a
- * session or the daemon token (a browser session *is* full account authority —
- * narrowing it is what role grants are for — and the daemon token is singular,
- * filesystem-proved, and keeper-bound). `null` only for the anonymous caller,
- * who holds no credential to narrow. Every token-scope gate reads this. The twin
- * of the Rust spine's `ResolvedAuth::scope`.
- *
- * @param auth - the resolved credential, or `null` for an anonymous caller
- * @returns the scope, or `null` for an anonymous caller
+ * session or the daemon token, `null` for an anonymous caller. The twin of the
+ * Rust spine's `ResolvedAuth::scope`.
  */
 export const resolved_auth_scope = (auth: ResolvedAuth | null): TokenScope | null => {
 	if (auth === null) return null;
 	return auth.credential_type === 'api_token' ? auth.scope : token_scope_full();
 };
 
-/**
- * The session hash of a session credential, `null` for any other (or none).
- *
- * @param auth - the resolved credential, or `null` for an anonymous caller
- * @returns the `auth_session.id`, or `null`
- */
+/** The session hash of a session credential, `null` for any other (or none). */
 export const resolved_auth_session_hash = (auth: ResolvedAuth | null): SessionId | null =>
 	auth?.credential_type === 'session' ? auth.session_hash : null;
 
-/**
- * The token id of an API token credential, `null` for any other (or none).
- *
- * @param auth - the resolved credential, or `null` for an anonymous caller
- * @returns the `api_token.id`, or `null`
- */
+/** The token id of an API token credential, `null` for any other (or none). */
 export const resolved_auth_api_token_id = (auth: ResolvedAuth | null): string | null =>
 	auth?.credential_type === 'api_token' ? auth.api_token_id : null;
 
-/**
- * The credential the auth middleware resolved for this request.
- *
- * @param c - the request context, after the auth middleware chain
- * @returns the resolved credential, or `null` for an unauthenticated request
- */
+/** The credential the auth middleware resolved for this request, `null` when unauthenticated. */
 export const get_resolved_auth = (c: Context): ResolvedAuth | null =>
 	c.get(RESOLVED_AUTH_KEY) ?? null;
 
@@ -137,11 +113,11 @@ export const get_resolved_auth = (c: Context): ResolvedAuth | null =>
  * does, `false` when it has been revoked, has expired, or its account is gone.
  *
  * For a connection that outlives its request — a WebSocket, an SSE stream —
- * and is authorized once, at open. Such a connection is closed on revocation
- * by identity, but only once it is *registered*; between the credential read
- * and the registration a revocation closes nothing. So the opener registers
- * first (un-admitted — `ConnectionRegistry.register_pending` /
- * `SseRegistry.subscribe_pending`), then calls this, then admits. A
+ * whose credential is checked as it opens and not again. Such a connection is
+ * closed on revocation by identity, but only once it is *registered*; between
+ * the credential read and the registration a revocation closes nothing. So the
+ * opener registers first (un-admitted — `ConnectionRegistry.register_pending`
+ * / `SseRegistry.subscribe_pending`), then calls this, then admits. A
  * revocation that committed before this read is seen by it; one whose close
  * ran after the registration found the pending entry.
  *
@@ -151,27 +127,15 @@ export const get_resolved_auth = (c: Context): ResolvedAuth | null =>
  * transaction opened before the registration, whose snapshot would predate
  * it.
  *
- * What is re-read, per credential — each through the same predicate the
- * resolve path used, so the two cannot disagree about what "valid" means (the
- * session and account legs call the middleware's own queries; the token leg
- * shares its `WHERE` fragment):
- *
- * - **Session** — the `auth_session` row still exists, is unexpired, and
- *   belongs to the resolved account.
- * - **API token** — the `api_token` row still exists, is unexpired, and
- *   belongs to the resolved account (by id; the raw token is not kept).
- * - **Daemon token** — nothing of its own. The token has no row, and no
- *   revocation event: nothing closes its connections, so there is no close an
- *   opening connection could have missed. Its keeper account is still
- *   re-read.
- * - **Every credential** — the account row still exists and is not
- *   soft-deleted.
+ * A session or an API token is judged by the liveness predicate that resolved
+ * it, and a token's stored scope is not read again. The daemon token has no
+ * row: only its account is re-read.
  *
  * It re-checks the **credential**, not what a revocation chose to close: an
  * `admin_token_revoke_all` closes every connection of the account but deletes
  * only its API tokens, so a session's connection opening concurrently passes
  * this check and is refused only if that account-wide close found its pending
- * registration — the same two outcomes an already-open connection has.
+ * registration.
  *
  * **No side effects.** Unlike the bearer middleware this never touches
  * `api_token.last_used_at` / `last_used_ip` — re-checking a credential is not
@@ -179,9 +143,6 @@ export const get_resolved_auth = (c: Context): ResolvedAuth | null =>
  *
  * The twin of the Rust spine's `revalidate_resolved_auth`.
  *
- * @param deps - query dependencies; the pool-level `Db`, not a snapshot transaction
- * @param resolved - the credential the request authenticated with
- * @returns whether the credential still authenticates
  * @throws Error propagated from the database. The caller must fail closed — an
  *   unchecked credential is not a valid one.
  */
@@ -241,22 +202,19 @@ export interface RecheckAdmissionInput {
  *
  * In order, stopping at the first refusal:
  *
- * 1. **The credential** (`revalidate_resolved_auth`) → `'credential_revoked'`.
- * 2. **The acting actor** the gates resolved: it must still be an active
- *    actor of the account → `'actor_inactive'`. A soft-deleted
- *    actor keeps its account's credentials and its own grant rows, so neither
- *    other re-read would refuse it.
- * 3. **The role**, when `required_roles` is non-empty: the acting actor's
- *    grants read afresh (`refresh_role_grants`), a **global** grant of any
- *    listed role admitting → `'role_revoked'`. A scoped grant never admits at
- *    a role gate.
+ * 1. **The credential** (`revalidate_resolved_auth`): `'credential_revoked'`
+ *    when it no longer authenticates.
+ * 2. **The acting actor** the gates resolved: `'actor_inactive'` when it is no
+ *    longer an active actor of the account. A soft-deleted actor keeps its
+ *    account's credentials and its own grant rows, so neither other re-read
+ *    would refuse it.
+ * 3. **The role**, when `required_roles` is non-empty: `'role_revoked'` when
+ *    the actor's grants, read afresh, hold no **global** grant of any listed
+ *    role.
  *
  * Every read must see what committed before it started, so `deps.db` is the
  * pool-level `Db` (see `revalidate_resolved_auth`).
  *
- * @param deps - query dependencies; the pool-level `Db`
- * @param input - the credential, the gates' request context, and the required roles
- * @returns `'admitted'`, or which check refused
  * @throws Error propagated from the database. The caller must fail closed — an
  *   unchecked connection is not an admitted one.
  */

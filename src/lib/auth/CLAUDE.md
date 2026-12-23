@@ -521,8 +521,9 @@ its module TSDoc, the threat model ../../../docs/security.md §Authorization
   re-runs the offer rules against the grantor's current grants
   (`query_actor_authority_context`), with `reauthorize` (default `authorize`)
   deciding app roles: the accept refuses an offer that fails it
-  (`role_grant_offer_not_authorized`, audited, left pending), and every grant
-  revoke supersedes the revokee's outgoing offers that fail it. A mounting
+  (`role_grant_offer_not_authorized`, audited, left pending), and every
+  revoke through `query_revoke_role_grant` supersedes the revokee's outgoing
+  offers that fail it. A mounting
   that writes offers off the create verb gives a `reauthorize` admitting
   them; the self-service mount takes the same `authorize` / `reauthorize`.
 - **Scope rules the spine holds, whatever `authorize` decides**
@@ -549,7 +550,10 @@ its module TSDoc, the threat model ../../../docs/security.md §Authorization
   admits on global grants alone.
 - **`role_grant_assign`** is the global-admin-only consent-free path; it
   sends no WS notification.
-- **Denials are audited uniformly** as failure rows; the admin-role denial on
+- **Authority and scope refusals** of create, accept, revoke and assign are
+  audited as failure rows. An assign refused for its recipient writes none,
+  where an offer-create does. An accept or decline by the wrong actor writes
+  none. The admin-role denial on
   `role_grant_revoke` (pre-IDOR) writes none, as an auth-guard refusal
   doesn't. Supersede rows go through `emit_supersede_audits`, shared by both
   revokes and account removal, as in the Rust twin.
@@ -575,7 +579,7 @@ sender):
 `cause_id` each party gets (a recipient never learns its grantor's account
 id). The specs are `auth/role_grant_offer_notifications.ts`'s handler-less
 `remote_notification` actions: `to_ws_actions` lists them on a WS endpoint
-holding `role_grant_offer_create`, and an inbound frame for one is
+holding `role_grant_offer_create`, and a request naming one is answered
 `method_not_found`. The revokee's method is `role_grant_revoked`, never the
 admin action's `role_grant_revoke`, and its payload omits who revoked.
 Each spec is `<method>_action_spec`, like every spec, and

@@ -524,7 +524,7 @@ caller is refused `peer_no_transport` rather than `method_not_found`). One set
 of handler closures then runs on both transports. When the RPC list holds
 `role_grant_offer_create`, the handler-less
 `role_grant_offer_notification_actions` follow, so the WS surface lists what
-those actions push; an inbound frame for one is `method_not_found`. Assembly
+those actions push; a request naming one is answered `method_not_found`. Assembly
 throws when a spec omits `actions` and no RPC endpoint, or more than one,
 resolves. The surface's `AppSurfaceWsEndpoint.methods` lists
 `request_response` and `remote_notification` specs only.
