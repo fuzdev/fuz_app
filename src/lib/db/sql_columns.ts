@@ -14,8 +14,8 @@
  *
  * A read that needs a column rendered as something other than the bare
  * reference passes a `ColumnExpr` — the `expr` override, twin of the third
- * argument to `fuz_db::qualify_columns`. Every timestamp that reaches the
- * wire projects through `iso8601_timestamp_column` so both spines serialize
+ * argument to `fuz_db::qualify_columns`. A timestamp these projections send to
+ * the wire goes through `iso8601_timestamp_column` so both spines serialize
  * the same instant to the same bytes; each query module builds its override
  * with `iso8601_timestamp_expr` over its table const. An override costs one
  * rule — a projected `ORDER BY` must qualify its column — stated on

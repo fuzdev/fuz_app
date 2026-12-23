@@ -36,7 +36,7 @@
  * yield empty guard arrays and no `before_commit`. `'optional'` axes contribute no
  * pre-authorization 401; the authorization phase sets `RequestContext`
  * to whatever the credential supports and the post-authorization
- * gates decide whether the actor's role_grants / credential type match.
+ * gate decides whether the actor's role_grants match.
  *
  * @module
  */

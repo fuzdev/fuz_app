@@ -1,16 +1,11 @@
 /**
- * Sensitivity levels for schema metadata.
+ * Sensitivity levels for schema metadata: which values are masked in startup
+ * logs, surface explorers, and test output, and which are kept out of URLs.
  *
- * Used by env schemas and action input schemas to control masking/redaction
- * in startup logs, surface explorers, and test output, and to keep values
- * out of URLs. A `@fuzdev/fuz_schema` schema declares it with
- * `meta(schema, {sensitivity})`, the key this module adds to
- * fuz_schema's `SchemaMeta` by declaration merging, read by
- * `find_schema_sensitivity`. `server/env.ts` and `env/env_schemas.ts` import
- * this module for the declaration, so a consumer of either has the key; a
- * module that imports neither and marks a fuz_schema field adds
- * `import type {} from '@fuzdev/fuz_app/sensitivity.ts';`, which brings the
- * declaration in without an unused binding.
+ * A `@fuzdev/fuz_schema` schema declares one with `meta(schema, {sensitivity})`, a
+ * key this module adds to fuz_schema's `SchemaMeta` by declaration merging. A
+ * module that marks a field and imports nothing else that brings the key in adds
+ * `import type {} from '@fuzdev/fuz_app/sensitivity.ts';`.
  *
  * @module
  */
@@ -35,25 +30,25 @@ export type Sensitivity = 'secret' | 'personal';
 declare module '@fuzdev/fuz_schema/meta.ts' {
 	interface SchemaMeta {
 		/**
-		 * Sensitivity level (`Sensitivity`): `'secret'` masks the value,
-		 * `'personal'` only keeps it out of URLs. Read fail-safe from every
-		 * schema the field reaches (`find_schema_sensitivity`).
+		 * How sensitive the value is (`Sensitivity`). It counts on any wrapper of the
+		 * field, step of its `pipe`, or option of its union (`find_schema_sensitivity`).
 		 */
 		sensitivity?: Sensitivity;
 	}
 }
 
 /**
- * The strongest `sensitivity` declared on any schema a `@fuzdev/fuz_schema`
- * field reaches — `'secret'` over `'personal'`. Fail-safe: `collect_schema_meta` reads every wrapper,
- * every schema and action of a `pipe` (not only its first), every option of a
- * union, and a `lazy`'s schema, so a secret stays masked however the field is
- * wrapped, `message` included, which carries the metadata of the schema it
- * was given over. It stops at structural schemas — an object's entries and an
- * array's items carry their own.
+ * The strongest `sensitivity` a `@fuzdev/fuz_schema` field declares, `'secret'`
+ * over `'personal'`, or `undefined` when it declares none.
  *
- * @param schema - a field schema, possibly wrapped
- * @returns the strongest level any reachable schema declares, else `undefined`
+ * Reads every wrapper, every schema and action of a `pipe` (not only its first),
+ * every option of a union, and a `lazy`'s schema, so a mark on any of them counts.
+ * A wrapper given `sensitivity: undefined` clears the marks of the layers it wraps,
+ * but not those of a union's options or a pipe's later steps.
+ *
+ * It stops at an object's entries and at the items or values of an array or a
+ * record, whose own marks don't count here (`schema_has_sensitive_field` reads
+ * them).
  */
 export const find_schema_sensitivity = (schema: AnySchema): Sensitivity | undefined => {
 	let found: Sensitivity | undefined;

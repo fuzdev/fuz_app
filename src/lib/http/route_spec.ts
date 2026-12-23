@@ -143,17 +143,16 @@ export type AuthGuardResolver = (auth: RouteAuth) => AuthGuards;
 /**
  * Per-route authorization phase. Runs after the pre-authorization auth guards
  * and before input validation; resolves the acting actor (when `auth.actor !==
- * 'none'`) from the `acting` selector — `c.var.validated_query.acting` on GETs,
- * read off the raw body on mutations — and sets the request context on the Hono
- * context. Per-route order in `apply_route_specs`: content type (415) →
- * params → query → pre-authorization auth (401 + rule-3 scope) →
+ * 'none'`) from the `acting` selector — `c.var.validated_query.acting`, else
+ * read off the raw body when the route has an input — and sets the request
+ * context on the Hono context. Per-route order in `apply_route_specs`: content
+ * type (415) → params → query → pre-authorization auth (401 + rule-3 scope) →
  * authorization phase →
  * post-authorization auth (403) → input validation (400) → handler.
  *
- * Returns a `Response` to short-circuit (resolution failure → 400 / 500),
- * or `void` to continue. The http framework stays auth-agnostic — fuz_app
- * provides the implementation via `create_fuz_authorization_handler` in
- * `auth/request_context.ts`.
+ * Returns a `Response` to short-circuit, or `void` to continue. The http
+ * framework stays auth-agnostic — fuz_app provides the implementation via
+ * `create_fuz_authorization_handler` in `auth/request_context.ts`.
  */
 export type AuthorizationHandler = (c: Context, spec: RouteSpec) => Promise<Response | void>;
 
@@ -1470,7 +1469,7 @@ const build_rest_error_body = (err: JsonrpcErrorObject): Record<string, unknown>
  * failure — a 400 there would confirm the route exists and describe how
  * to call it. Params and query still validate first (they address the
  * route rather than carry its payload, and the authorization phase reads
- * `acting` off the query on GETs).
+ * an `acting` declared on the query).
  *
  * Each handler receives a `RouteContext` and nothing else: built from the
  * Hono context once every stage before the handler has run, with `db`
@@ -1484,7 +1483,7 @@ const build_rest_error_body = (err: JsonrpcErrorObject): Record<string, unknown>
  * Also enforces the auth shape's registry-time invariants: the cross-axis
  * invariants 1, 3, 4, and 5 (`assert_route_auth_invariants`), and invariant 2:
  * `auth.actor !== 'none' ⟺ input or query declares acting?: ActingActor`.
- * REST is bi-located (GETs declare `acting` on `query`, mutations on
+ * REST is bi-located (a route declares `acting` on `query` or on
  * `input`), so the check passes both slots; the action-dispatcher
  * registries (`compile_action_registry`) share the same helper with
  * `input` only — `ActionSpec` has no `query` shape.

@@ -162,9 +162,10 @@ export const DEFAULT_PRESENCE_RETRY_DELAY_MAX_MS = 60_000;
 export interface PresenceClientOptions {
 	/**
 	 * The actor every verb acts as, on a multi-actor account (the `acting`
-	 * selector); omitted, the account's default actor. With it set, a
-	 * `presence_hold_lost` naming another actor (a hold the same connection
-	 * made as another of the account's actors) is not this client's.
+	 * selector); omitted, the account's one actor; an account with several is
+	 * refused as `actor_required`. With it set, a `presence_hold_lost` naming
+	 * another actor (a hold the same connection made as another of the
+	 * account's actors) is not this client's.
 	 */
 	acting?: Uuid;
 	/** Where dispatch diagnostics go; `null` or omitted, nowhere. */

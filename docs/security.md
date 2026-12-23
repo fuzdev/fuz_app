@@ -1314,8 +1314,8 @@ Costs to accept, bounded by the split but not eliminated by it:
 
 Pinned on both spines by the `login_security` cross-backend suite (interleaved
 successes must still 429 within a bounded request budget, a concurrent burst
-gets at most the cap past the limiter, and the success budget is charged by
-successes alone) and, in-process, by
+of wrong logins gets at most the cap past the limiter, and the success budget
+is charged by successes alone) and, in-process, by
 `rate_limiter.handlers.test.ts` (login + signup), `password_change.test.ts`, and
 `rate_limiter.bootstrap.db.test.ts`.
 
@@ -1428,14 +1428,16 @@ indexed lookup. Either way the request soft-fails to "no credential".
 - **Concurrent attempts are counted while in flight.** Every password-bearing
   handler (login, password change, signup, bootstrap) reserves the attempt —
   admitting it and counting it in flight in one synchronous step — and settles
-  it after the Argon2 work, so a concurrent burst gets at most `max_attempts`
-  past the limiter. The Rust spine reserves the same way, except that a
-  request whose client disconnects mid-verify is recorded there.
+  it after the Argon2 work, so each attempt admitted from a concurrent burst
+  counts against the cap before its outcome is known. The Rust spine reserves
+  the same way, except that a request whose client disconnects mid-verify is
+  recorded there.
 - **Excess concurrent attempts wait briefly.** An in-flight attempt might be a
   correct one, so when the cap is reached only by attempts in flight a request
   waits up to `RESERVATION_WAIT_MAX_MS` (5 s) for a slot instead of refusing,
-  then answers `429` with `retry_after: 1`; a burst of wrong guesses still gets
-  exactly `max_attempts` past. A waiting request holds no database connection.
+  and answers `429` with `retry_after: 1` when the wait runs out; a wrong guess
+  still spends its slot.
+  A waiting request holds no database connection.
   The rules (who waits, how many, the wake-up) are `rate_limiter.ts`'s TSDoc.
   The action dispatchers' limiters don't wait.
 - **Blocked requests don't extend lockout**: A 429 reserves nothing and records

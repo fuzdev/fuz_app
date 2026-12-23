@@ -207,9 +207,9 @@ export interface RoomJoinOptions {
 export interface RoomClientOptions {
 	/**
 	 * The actor every verb acts as, on a multi-actor account (the `acting`
-	 * selector); omitted, the account's default actor. One client serves one
-	 * actor: the server tells a connection each event once, whichever of its
-	 * actors it concerns.
+	 * selector); omitted, the account's one actor; an account with several is
+	 * refused as `actor_required`. One client serves one actor: the server tells
+	 * a connection each event once, whichever of its actors it concerns.
 	 */
 	acting?: Uuid;
 	/** Where dispatch diagnostics go; `null` or omitted, nowhere. */

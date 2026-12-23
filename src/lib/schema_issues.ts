@@ -21,12 +21,10 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 /**
- * Throw unless `value` is a `@fuzdev/fuz_schema` schema (`is_schema`), naming
- * `label` — what spec registration runs on each schema slot, so a value that
- * is no schema fails at registration rather than at request time.
+ * Throw unless `value` is a `@fuzdev/fuz_schema` schema (`is_schema`), so a spec
+ * that declares something else fails at registration rather than at request time.
  *
- * @param value - the value a spec declares as a schema
- * @param label - names the spec and slot in the error, e.g. `` `RPC action "foo": input` ``
+ * @param label - names the spec and slot in the error, e.g. `RPC action "foo": input`
  * @throws Error when `value` is not a fuz_schema schema
  */
 export function assert_validation_schema(
@@ -38,40 +36,25 @@ export function assert_validation_schema(
 }
 
 /**
- * Whether `issue` sits on the input itself rather than on one of its fields:
- * a non-object input, or an unknown key on the input object — what the Rust
- * twin refuses before reading any field.
- *
- * A non-object is reported at an empty path, and each unknown key as an
- * `unknown_key` issue whose path ends at the key, so one on the input has a
- * path of the key alone. An unknown key on a nested object is on that field.
- *
- * On the wire the `unknown_key` rule changes no answer today: a root
- * `unknown_key` comes from a root `object`, which `resolve_issues_invalid_reason`
- * already answers with none from its check of the input's keys, or from a
- * schema such as a `tagged_union` whose fields resolve no reason. It is kept as the
- * direct statement of the rule.
- *
- * @param issue - one issue of a failed parse
+ * Whether `issue` sits on the input itself rather than on one of its fields: an
+ * issue at an empty path (a non-object input, or a failed `check` of the whole
+ * input), or an unknown key of the input object. An unknown key of a nested object
+ * is on that field.
  */
 export const issue_is_on_input = (issue: SchemaIssue): boolean =>
 	issue.path.length === 0 || (issue.kind === 'unknown_key' && issue.path.length === 1);
 
-/** Keys a parse refused as unknown, and the path of the object holding them. */
+/** An unknown key a parse refused, and the path of the object holding it. */
 export interface UnknownKeyTarget {
-	/** The path of the object the keys are on, `[]` for the input itself. */
+	/** The path of the object the key is on, `[]` for the input itself. */
 	path: ReadonlyArray<PropertyKey>;
-	/** The unknown keys. */
+	/** The unknown key, always one. */
 	keys: ReadonlyArray<PropertyKey>;
 }
 
 /**
- * The unknown keys among `issues`, each with the path of its object, or
- * `null` when any issue is something else. An `unknown_key` issue is one
- * key, the last element of its path.
- *
- * @param issues - a failed parse's issues
- * @returns a target per issue, or `null` when not every issue is an unknown key
+ * The unknown keys among `issues`, a target per issue in their order, or `null`
+ * when any issue is something else.
  */
 export const unknown_key_targets = (
 	issues: ReadonlyArray<SchemaIssue>
@@ -84,32 +67,28 @@ export const unknown_key_targets = (
 	return targets;
 };
 
-/**
- * A failed parse's issues as text, a `format_issue` line each.
- *
- * @param issues - a failed parse's issues
- */
+/** A failed parse's issues as text, a `format_issue` line each. */
 export const format_issues = (issues: ReadonlyArray<SchemaIssue>): string =>
 	issues.map(format_issue).join('\n');
 
 /**
- * Whether `err` is a thrown validation failure, a `SchemaError`
- * (`parse_or_throw`), which carries the failed parse's `issues`.
- *
- * @param err - a caught value
+ * Whether `err` is a thrown validation failure (what `parse_or_throw` throws),
+ * which carries the failed parse's `issues`.
  */
 export const is_schema_validation_error = (err: unknown): err is SchemaError =>
 	err instanceof SchemaError;
 
 /**
- * A `@fuzdev/fuz_schema` `loose_object`: a validation issue as an error
- * response carries it — `SchemaIssue` as JSON, with `message` the text of the
- * issue. `to_wire_issues` builds it.
+ * A validation issue as an error response carries it: `SchemaIssue` as JSON, with
+ * `message` always set. `to_wire_issues` builds it.
  *
  * Loose: a client reads it, and a newer server may add fields.
  */
 export const WireIssue = loose_object({
-	/** The fuz_schema kind of the check that failed, or `unknown_key` / `missing_key`. */
+	/**
+	 * The fuz_schema kind of the schema or check that failed, or `unknown_key`,
+	 * `missing_key`, or `invalid_key` when a key is at fault.
+	 */
 	kind: string,
 	/** Keys from the root value to the one that failed, outermost first. */
 	path: array(union([string, number])),
@@ -123,12 +102,8 @@ export const WireIssue = loose_object({
 export type WireIssue = Infer<typeof WireIssue>;
 
 /**
- * A failed parse's issues as `WireIssue`s: each keeps its `kind`, `path`,
- * `expected` and `received`, and its `message` is `format_issue`'s text, the
- * path included. A symbol key in a path goes as its text.
- *
- * @param issues - a failed parse's issues
- * @returns one per issue
+ * A failed parse's issues as `WireIssue`s, one per issue. Each `message` is
+ * `format_issue`'s text, the path included. A symbol key in a path goes as its text.
  */
 export const to_wire_issues = (issues: ReadonlyArray<SchemaIssue>): Array<WireIssue> =>
 	issues.map((issue) => ({

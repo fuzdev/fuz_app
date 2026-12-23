@@ -1,25 +1,20 @@
 /**
- * In-memory sliding window rate limiter.
- *
- * Tracks failed attempts per key (typically IP address) using a sliding
- * time window. No external dependencies — state resets on server restart.
+ * In-memory sliding window rate limiter, one budget per key, such as a client
+ * address or an account id. Its state resets when the process restarts.
  *
  * **Reserve, then settle.** A handler that checks the limiter, awaits work,
  * and records afterwards lets every request of a concurrent burst pass the
- * check before any of them records — a burst of any size gets through.
- * `RateLimiter.try_reserve` closes that: it admits a request and counts it in
- * flight in one synchronous step, and the attempt counts against the cap
- * until its `RateLimitReservation` is settled — `record` keeps it as an
- * attempt, `release` gives it back. Every handler whose outcome decides
- * whether the attempt counts reserves, and releases in a `finally` so an
- * early return or a throw never leaks an in-flight slot; `check` + `record`
- * stays for callers that record in the same synchronous step they check.
+ * check before any of them records. `RateLimiter.try_reserve` closes that: it
+ * admits an attempt and counts it in flight in one synchronous step. The attempt
+ * counts against the cap until its `RateLimitReservation` is settled: `record`
+ * keeps it as an attempt, `release` gives it back. A handler whose outcome
+ * decides whether the attempt counts reserves, and releases in a `finally`.
+ * `check` then `record` is for a caller that does both in one synchronous step.
  *
- * **Attempts count while in flight, whatever their outcome** — so a burst of
+ * **Attempts count while in flight, whatever their outcome**, so a burst of
  * *correct* concurrent attempts from one key is capped too. The password
- * surfaces therefore reserve with `RateLimiter.reserve`, which waits up to
- * `RESERVATION_WAIT_MAX_MS` for a slot when the cap is reached only by
- * attempts in flight, and refuses at once when it is reached by recorded ones.
+ * surfaces therefore reserve with `RateLimiter.reserve`, which waits briefly
+ * for a slot.
  *
  * @module
  */
@@ -30,81 +25,66 @@ import { literals, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 import { PERIODIC_INTERVAL_MS_MAX } from './periodic.ts';
 
 /**
- * Rate limit key type — declares what a route or RPC action's rate limiter
- * is keyed on.
+ * What a route's or an action's rate limiter is keyed on.
  *
- * - `'ip'` — per-IP rate limiting (login, bootstrap, password change, signup)
- * - `'account'` — per-account rate limiting. On login the key is the account id
- *   when the account exists, the submitted identifier otherwise. On RPC actions
- *   (post-auth) the key is the account id, on a separate limiter.
- * - `'both'` — both keys.
- * - `'mutation'` — RPC actions only: per-account, on a third limiter of its
- *   own (`default_action_mutation_rate_limit`), so a high-rate write path
- *   (a map pin dragged at a few calls a second) neither pinches nor is
- *   pinched by the `'account'` budget. Only the action dispatcher charges
- *   it; a route spec's `rate_limit` is metadata, and its handler wires its
- *   own limiter.
+ * - `'ip'` — the client address, an IPv6 one by its `/64` (`rate_limit_ip_key`)
+ * - `'account'` — the account id. A login that finds no account keys on the
+ *   identifier it submitted, and a signup on its username. Actions have a limiter
+ *   of their own.
+ * - `'both'` — both keys
+ * - `'mutation'` — actions only: the account id, on a limiter of its own
+ *   (`default_action_mutation_rate_limit`), so a high-rate write path and the
+ *   `'account'` budget don't spend each other
+ *
+ * The action dispatcher charges the limiter an action's spec names. On a route
+ * spec it is metadata: the route's handler wires its own limiter.
  */
 export const RateLimitKey = literals(['ip', 'account', 'both', 'mutation']);
 export type RateLimitKey = Infer<typeof RateLimitKey>;
 
 /**
- * Default tracked-key cap: bounds worst-case memory under key-enumeration
- * attacks (an attacker rotating source IPs cannot grow the backing map
- * indefinitely between cleanup ticks). Tuned to comfortably fit real
- * traffic for a single-instance deployment while capping memory at a few
- * MB in the worst case.
+ * The default cap on tracked keys, meant to sit well above the traffic of a
+ * single-instance deployment. It keeps an attacker who rotates source addresses from growing the
+ * map without bound. Each key also holds a timestamp per recorded attempt, so
+ * the memory a full map takes grows with `max_attempts`.
  */
 export const DEFAULT_RATE_LIMITER_MAX_KEYS = 100_000;
 
-/**
- * Configuration for a rate limiter instance.
- */
 export interface RateLimiterOptions {
 	/**
-	 * Maximum allowed attempts within the window, a safe integer ≥ 0. `0`
-	 * refuses every attempt — `check`, `try_reserve`, and `reserve` answer at
-	 * once with the window's length as `retry_after`, tracking nothing.
+	 * Most attempts allowed within the window, a safe integer ≥ 0. `0` refuses
+	 * every attempt, with the window's length as `retry_after`.
 	 */
 	max_attempts: number;
-	/** Sliding window duration in milliseconds, a safe integer ≥ 0. */
+	/**
+	 * Length of the sliding window in milliseconds, a safe integer ≥ 0. With `0` a
+	 * recorded attempt expires at once, so only attempts in flight count.
+	 */
 	window_ms: number;
 	/**
-	 * Interval for pruning stale entries, an integer from `0` to
-	 * `PERIODIC_INTERVAL_MS_MAX` (`0` disables the timer) — the largest delay
-	 * a timer honours; past it `setInterval` fires every millisecond.
+	 * Milliseconds between prunes of expired attempts, an integer from `0` to
+	 * `PERIODIC_INTERVAL_MS_MAX`. `0` starts no timer.
 	 */
 	cleanup_interval_ms: number;
 	/**
-	 * Maximum tracked keys. When exceeded, the least-recently-used key is
-	 * evicted — bounds memory under key-enumeration attacks. Default:
-	 * `DEFAULT_RATE_LIMITER_MAX_KEYS` (100_000). Pass `null` to disable the
-	 * cap (falls back to an unbounded `Map` — only recommended when the key
-	 * set is known to be closed, e.g. a per-account limiter keyed to a
-	 * bounded-size account table).
+	 * Most keys tracked, a positive safe integer. A new key past it evicts the
+	 * least recently used one, which starts over with a fresh budget, its attempts in
+	 * flight forgotten. So set it well above the distinct keys a window can see.
+	 * `null` removes the cap, for a key set known to be closed.
 	 *
-	 * LRU trade-off: every `check` / `record` call marks the key as
-	 * most-recently-used, so a key in steady use stays resident. A key left
-	 * idle while `max_keys` others are touched is evicted and starts over
-	 * with a fresh budget, so set `max_keys` well above the distinct keys a
-	 * window can see.
-	 *
-	 * A number must be a positive safe integer.
+	 * @default DEFAULT_RATE_LIMITER_MAX_KEYS
 	 */
 	max_keys?: number | null;
 }
 
 /**
- * Default options for per-IP auth rate limiting: 5 attempts per 15 minutes.
- * The default for each of the three per-surface IP limiters (login + password
- * change, signup, bootstrap) and the shared cap the Rust spine's
- * `DEFAULT_LOGIN_IP_RATE_LIMIT` pins.
+ * Default options for per-IP auth rate limiting: 5 attempts per 15 minutes, for
+ * each of the three per-surface IP limiters (login + password change, signup,
+ * bootstrap).
  *
- * Deliberately **not** widened when the buckets became monotone (a success no
- * longer refunds them — see `RateLimiter.reset`). Widening would have bought
- * NAT'd egress headroom by loosening the one bound that caps credential
- * guessing from a single address; splitting one shared bucket into three
- * per-surface ones buys the same headroom without touching that bound.
+ * It bounds guessing credentials from one address, so a shared address gets its
+ * headroom from a limiter per surface, not from a higher cap.
+ * The Rust spine's `DEFAULT_LOGIN_IP_RATE_LIMIT` matches.
  */
 export const default_login_ip_rate_limit: RateLimiterOptions = {
 	max_attempts: 5,
@@ -113,7 +93,7 @@ export const default_login_ip_rate_limit: RateLimiterOptions = {
 	max_keys: DEFAULT_RATE_LIMITER_MAX_KEYS
 };
 
-/** Default options for per-account login rate limiting: 10 attempts per 30 minutes. */
+/** Default options for the per-account limiters (login + password change, signup): 10 attempts per 30 minutes. */
 export const default_login_account_rate_limit: RateLimiterOptions = {
 	max_attempts: 10,
 	window_ms: 30 * 60_000,
@@ -123,11 +103,11 @@ export const default_login_account_rate_limit: RateLimiterOptions = {
 
 /**
  * Default options for per-account successful-login rate limiting: 30 per 15
- * minutes. Charged only by a login that mints a session, keyed by the
- * account's id, and never reset — it bounds the sessions and `login` audit
- * rows one account's credentials can mint, where the failure bucket
- * (`default_login_account_rate_limit`) resets on every success. The Rust
- * spine's default matches.
+ * minutes. Charged only by a login that mints a session, keyed by the account's
+ * id, and never reset. It bounds the sessions and `login` audit rows one
+ * account's credentials can mint, where the failure bucket
+ * (`default_login_account_rate_limit`) resets on every success. The Rust spine's
+ * default matches.
  */
 export const default_login_success_rate_limit: RateLimiterOptions = {
 	max_attempts: 30,
@@ -137,11 +117,11 @@ export const default_login_success_rate_limit: RateLimiterOptions = {
 };
 
 /**
- * Default options for per-IP action-dispatcher rate limiting: 600 attempts
- * per 15 minutes. Shared by the HTTP RPC and WebSocket action dispatchers
- * (one budget per action, not per transport). Permissive — catches runaway
- * scripts and egregious oracle probes, but well above human or normal
- * automation pace. Tighten downstream for stricter deployments.
+ * Default options for per-IP action rate limiting: 600 attempts per 15 minutes,
+ * one budget for all the actions of the `'ip'` and `'both'` classes, over HTTP RPC
+ * and WebSocket together. Permissive: it catches runaway scripts and mass
+ * probing. Callers behind one address share it.
+ * `AppServerOptions.action_method_rate_limits` caps a single method further.
  */
 export const default_action_ip_rate_limit: RateLimiterOptions = {
 	max_attempts: 600,
@@ -151,11 +131,10 @@ export const default_action_ip_rate_limit: RateLimiterOptions = {
 };
 
 /**
- * Default options for per-account action-dispatcher rate limiting: 1200
- * attempts per 15 minutes. Shared by the HTTP RPC and WebSocket action
- * dispatchers. Permissive — sustained ~80/min is well above any human
- * admin workflow; an oracle probing 10k addresses still finishes in
- * ~2 hours, slow enough to surface in audit. Tighten downstream.
+ * Default options for per-account action rate limiting: 1200 attempts per 15
+ * minutes, one budget for all the actions of the `'account'` and `'both'` classes,
+ * over HTTP RPC and WebSocket together. Permissive: 80 a minute sustained is well
+ * above a person's admin work.
  */
 export const default_action_account_rate_limit: RateLimiterOptions = {
 	max_attempts: 1200,
@@ -165,11 +144,11 @@ export const default_action_account_rate_limit: RateLimiterOptions = {
 };
 
 /**
- * Default options for the per-account mutation budget — the limiter the
- * `'mutation'` class charges: 2400 attempts per 15 minutes. Shared by the
- * HTTP RPC and WebSocket action dispatchers. Sized for interactive writes
- * (a dragged map pin is ~3 calls a second) while bounding the rows and
- * audit entries one account can write. The Rust spine's default matches.
+ * Default options for the per-account mutation budget: 2400 attempts per 15
+ * minutes, one budget for all the actions of the `'mutation'` class, over HTTP RPC
+ * and WebSocket together. Sized for interactive writes, such as dragging a map
+ * pin, while bounding the rows and audit entries one account can write. The Rust
+ * spine's default matches.
  */
 export const default_action_mutation_rate_limit: RateLimiterOptions = {
 	max_attempts: 2400,
@@ -179,25 +158,22 @@ export const default_action_mutation_rate_limit: RateLimiterOptions = {
 };
 
 /**
- * Whether a server builds the rate limiters it is not handed —
- * `AppServerOptions.rate_limiters`.
+ * Whether a server builds the rate limiters it is not handed
+ * (`AppServerOptions.rate_limiters`).
  *
  * - `'enforced'` — every limiter left out of the options is a default
- *   instance. The only mode a production server uses, and the default.
+ *   instance. The default, and the one mode for production.
  * - `'disabled_for_testing'` — every limiter left out is `null`, so nothing
  *   is throttled. For in-process test apps and test binaries: they drive many
- *   round-trips from one address, and the IP buckets are monotone within their
- *   window (a success never refunds them, see `RateLimiter.reset`), so a
- *   suite's failures pile up until every later call is refused.
+ *   round-trips from one address, and a success never refunds an IP bucket
+ *   (`RateLimiter.reset`), so a suite's failed logins would get its later ones
+ *   refused. The server logs a warning and prints
+ *   `RATE_LIMITERS_DISABLED_BANNER`.
  *
- * A limiter passed explicitly — an instance or `null` — wins over the mode
- * either way, so a rate-limit test enables just the limiter it pins. The
- * disabled mode is loud: `create_app_server` adds a surface warning, which
- * `log_startup_summary` logs at assembly, and the first limiter it leaves
- * `null` prints `RATE_LIMITERS_DISABLED_BANNER` to stderr once per module instance.
+ * A limiter passed explicitly, an instance or `null`, wins over the mode, so a
+ * rate-limit test enables just the limiter it pins.
  *
- * Twin of the Rust spine's `fuz_auth::RateLimiterMode` (`Enforced` /
- * `DisabledForTesting`).
+ * Twin of the Rust spine's `fuz_auth::RateLimiterMode`.
  */
 export type RateLimiterMode = 'enforced' | 'disabled_for_testing';
 
@@ -211,15 +187,11 @@ export const RATE_LIMITERS_DISABLED_BANNER =
 let rate_limiters_disabled_announced = false;
 
 /**
- * Print `RATE_LIMITERS_DISABLED_BANNER` with `console.error`, once per module instance.
+ * Print `RATE_LIMITERS_DISABLED_BANNER` to stderr, once per module instance.
  *
- * Deliberately on stderr as well as the surface warning, which goes through
- * the server's logger: a deployment that reached this mode is unprotected on
- * every password-bearing route, and that must show in its first lines of
- * output even with the logger silenced. Once per module instance, so a module
- * instance that assembles many in-process servers prints it once, while every spawned test
- * binary prints it at startup — the twin of the Rust spine's
- * `RateLimiterMode::limiter`.
+ * It goes to `console.error` as well as the server's logged warning, so a
+ * deployment that reached this mode by mistake shows it even with the logger
+ * silenced. Twin of the banner in the Rust spine's `RateLimiterMode::limiter`.
  */
 export const announce_rate_limiters_disabled = (): void => {
 	if (rate_limiters_disabled_announced) return;
@@ -236,25 +208,23 @@ export const announce_rate_limiters_disabled = (): void => {
 export const IN_FLIGHT_RETRY_AFTER_SECONDS = 1;
 
 /**
- * How long a password-surface reservation (`RateLimiter.reserve`) waits for a
- * slot when the key is at its cap only because of attempts still in flight,
- * before answering `429`. Mirrors the Rust spine's `RESERVATION_WAIT_MAX`.
+ * How long `RateLimiter.reserve` waits by default for a slot when the key is at
+ * its cap only because of attempts still in flight. Mirrors the Rust spine's
+ * `RESERVATION_WAIT_MAX`.
  *
- * Counting attempts while they are in flight caps *successful* concurrent
- * attempts from one key too — a class behind one NAT logging in together.
- * Those attempts settle within a request's lifetime, so a short wait turns
- * most of those refusals into a late success, while a key at its cap on
- * *recorded* attempts is still refused at once.
+ * Attempts in flight settle within a request's lifetime, so a short wait can turn
+ * the refusal of a correct login into a late success.
  */
 export const RESERVATION_WAIT_MAX_MS = 5_000;
 
-/**
- * Result of a rate limit check or record operation.
- */
 export interface RateLimitResult {
-	/** Whether the request is allowed. */
+	/**
+	 * From `check`, whether an attempt would be admitted now. From `record`, whether
+	 * the attempt just recorded fit under the cap: the one that fills it is
+	 * allowed, with `remaining` 0.
+	 */
 	allowed: boolean;
-	/** Remaining attempts before blocking, counting attempts still in flight. */
+	/** Attempts left before the cap, counting the ones in flight. */
 	remaining: number;
 	/**
 	 * Seconds to wait before retrying, 0 if allowed: until the oldest recorded attempt
@@ -268,13 +238,10 @@ export interface RateLimitResult {
  * An attempt admitted by `RateLimiter.try_reserve` or `RateLimiter.reserve`,
  * counted against the key's cap until settled.
  *
- * Settle it exactly once: `record` keeps it as an attempt (a failure, on the
- * failure-counting surfaces), `release` gives it back. Both are idempotent and
- * the first call wins, so a handler calls `record` where the outcome is known
- * and `release` in a `finally`. When the key's entry was evicted or reset
- * meanwhile, `record` still records (into the key's current entry) and
- * `release` is a no-op. A reservation made against no limiter
- * (`try_reserve_optional` / `reserve_optional` with `null`) is inert.
+ * The first call of `record` or `release` settles it, and later calls do nothing.
+ * So call `record` where the outcome is known, and `release` in a `finally`. If
+ * the key was evicted meanwhile (`RateLimiterOptions.max_keys`), `record` still
+ * counts against the key and `release` has nothing to give back.
  */
 export interface RateLimitReservation {
 	/**
@@ -287,15 +254,21 @@ export interface RateLimitReservation {
 	release: () => void;
 }
 
-/** Result of `RateLimiter.try_reserve` and `RateLimiter.reserve`. */
+/** A refusal's `retry_after` is in seconds, as in `RateLimitResult`. */
 export type RateLimitReserveResult =
 	{ ok: true; reservation: RateLimitReservation } | { ok: false; retry_after: number };
 
-/** Options for `RateLimiter.reserve`. */
 export interface RateLimitReserveOptions {
-	/** How long to wait for a slot, in milliseconds. Default `RESERVATION_WAIT_MAX_MS`. */
+	/**
+	 * How long to wait for a slot, in milliseconds.
+	 *
+	 * @default RESERVATION_WAIT_MAX_MS
+	 */
 	max_wait_ms?: number;
-	/** Stops the wait (a refusal, `retry_after: IN_FLIGHT_RETRY_AFTER_SECONDS`) — pass the request's signal. */
+	/**
+	 * Ends the wait with a refusal when aborted. Pass the request's signal. A free
+	 * slot is reserved even when it is already aborted.
+	 */
 	signal?: AbortSignal;
 }
 
@@ -307,8 +280,8 @@ const INERT_RESERVATION: RateLimitReservation = Object.freeze({
 
 /**
  * One key's attempts: recorded timestamps plus attempts reserved and not yet
- * settled. A reservation holds its entry by identity, so after an eviction or
- * a reset it never settles against a newer entry under the same key.
+ * settled. A reservation holds its entry by identity, so after an eviction it
+ * never takes from the in-flight count of a newer entry under the same key.
  */
 interface RateLimitEntry {
 	timestamps: Array<number>;
@@ -331,22 +304,10 @@ const entry_is_idle = (entry: RateLimitEntry): boolean =>
 	entry.timestamps.length === 0 && entry.in_flight === 0;
 
 /**
- * In-memory sliding window rate limiter.
+ * Sliding window rate limiter. Each key holds the timestamps of its recorded
+ * attempts, and a count of the attempts reserved and not yet settled.
  *
- * Stores an array of timestamps per key, plus a count of attempts reserved
- * (`try_reserve`) and not yet settled. On `check`/`record`, timestamps
- * outside the window are pruned.
- *
- * The backing store is an `LruMap` when `options.max_keys` is a positive
- * number (default `DEFAULT_RATE_LIMITER_MAX_KEYS`) and a plain `Map` when
- * `max_keys` is `null`. The `LruMap` path bounds memory under
- * key-enumeration attack at the cost of a slight per-op overhead and the
- * LRU trade-off described on `RateLimiterOptions.max_keys`.
- *
- * Parameters that accept `RateLimiter | null` (e.g. `login_ip_rate_limiter`,
- * `login_account_rate_limiter`) disable rate limiting when `null` is passed —
- * no checks are performed and all requests are allowed through.
- * `create_app_server` surfaces each disabled limiter as a warning diagnostic.
+ * @see `docs/security.md` §Rate Limiting for which surface charges which limiter
  */
 export class RateLimiter {
 	readonly options: RateLimiterOptions;
@@ -360,16 +321,11 @@ export class RateLimiter {
 	 * `reserve` calls parked on a key at its in-flight cap, per key, with the
 	 * wakers that key's settles, records, and resets run so each re-decides.
 	 * Held apart from the attempts map, so evicting a key's entry strands none
-	 * of its waiters; a key's slot is removed when its last waiter leaves. Per
-	 * key, so a settle wakes only the waiters it can admit or refuse — never
-	 * every waiter on the limiter.
+	 * of its waiters. A key's slot is removed when its last waiter leaves.
 	 */
 	readonly #waiters: Map<string, RateLimitKeyWaiters> = new Map();
 
-	/**
-	 * @param options - the limiter's bounds
-	 * @throws {RangeError} when `max_attempts`, `window_ms`, or `cleanup_interval_ms` is not a safe integer ≥ 0, `cleanup_interval_ms` exceeds `PERIODIC_INTERVAL_MS_MAX`, or `max_keys` is neither `null` nor a positive safe integer
-	 */
+	/** @throws RangeError when an option is outside the range its field documents */
 	constructor(options: RateLimiterOptions) {
 		for (const field of ['max_attempts', 'window_ms', 'cleanup_interval_ms'] as const) {
 			const value = options[field];
@@ -404,16 +360,14 @@ export class RateLimiter {
 		}
 	}
 
-	/** Number of tracked keys. */
+	/** Number of tracked keys, counting one whose attempts have all expired until it is pruned. */
 	get size(): number {
 		return this.#attempts.size;
 	}
 
 	/**
-	 * Keys holding a parked-waiter slot right now (see `reserve`): each slot is
-	 * removed with its key's last waiter. For tests pinning that a waiter
-	 * leaves nothing behind; the twin of the Rust spine's test-only
-	 * `waiter_keys`.
+	 * Keys with a `reserve` call waiting on them. The twin of the Rust spine's
+	 * test-only `waiter_keys`.
 	 *
 	 * @internal
 	 */
@@ -422,31 +376,22 @@ export class RateLimiter {
 	}
 
 	/**
-	 * Custom inspect output that exposes only `options` and `size`, never the
-	 * tracked keys. The key set is sensitive (usernames / IP addresses) and
-	 * unbounded, so it must not leak into logs via `util.inspect` /
-	 * `console.log`. The `#attempts` field is already `#private`, but this
-	 * keeps the boundary explicit against `inspect(…, {showHidden: true})`
-	 * and future field-visibility changes.
+	 * What `console.log` and `util.inspect` print: `options` and `size`, never the
+	 * tracked keys, which can be usernames and IP addresses.
 	 */
 	[Symbol.for('nodejs.util.inspect.custom')](): { options: RateLimiterOptions; size: number } {
 		return { options: this.options, size: this.size };
 	}
 
 	/**
-	 * Check whether `key` is allowed without recording an attempt, counting
-	 * recorded attempts and reserved ones still in flight.
-	 *
-	 * Prunes timestamps that fell outside the window as a side effect (and
-	 * removes the key entirely when none remain and none are in flight), so
-	 * the backing map stays bounded even under read-only traffic.
+	 * Whether `key` has room for another attempt, counting recorded attempts and
+	 * the ones in flight. Records nothing.
 	 *
 	 * A check followed by an awaited operation and then a `record` lets a
-	 * concurrent burst past the cap; reserve with `try_reserve` instead.
+	 * concurrent burst past the cap. Reserve with `try_reserve` instead.
 	 *
-	 * @param key - rate limit key (e.g. IP address)
-	 * @param now - current timestamp in ms (defaults to `Date.now()`)
-	 * @mutates internal map - prunes expired timestamps for `key`
+	 * @param now - current timestamp in ms
+	 * @mutates internal map - prunes `key`'s expired timestamps, and removes the key when nothing is left
 	 */
 	check(key: string, now: number = Date.now()): RateLimitResult {
 		const load = this.#load(key, now);
@@ -482,7 +427,7 @@ export class RateLimiter {
 			return { kind: 'free', used: 0 };
 		}
 		// At the cap on recorded attempts alone, wait for the oldest; at the
-		// cap only with the in-flight attempts counted, a settle frees a slot.
+		// cap only with the in-flight attempts counted, a release frees a slot.
 		if (active.length >= max_attempts) {
 			return { kind: 'recorded', retry_after: Math.ceil((active[0]! + window_ms - now) / 1000) };
 		}
@@ -491,11 +436,11 @@ export class RateLimiter {
 	}
 
 	/**
-	 * Record a failed attempt for `key` and return the updated result.
+	 * Record an attempt for `key`, over the cap or not, and return where that
+	 * leaves the key.
 	 *
-	 * @param key - rate limit key (e.g. IP address)
-	 * @param now - current timestamp in ms (defaults to `Date.now()`)
-	 * @mutates internal map - appends `now` to the timestamp list for `key` (after pruning expired entries)
+	 * @param now - current timestamp in ms
+	 * @mutates internal map - appends `now` to the timestamps for `key`, after pruning expired ones
 	 */
 	record(key: string, now: number = Date.now()): RateLimitResult {
 		const { max_attempts, window_ms } = this.options;
@@ -522,20 +467,15 @@ export class RateLimiter {
 	}
 
 	/**
-	 * Admit an attempt for `key` and count it in flight, in one synchronous
-	 * step.
+	 * Admit an attempt for `key` and count it in flight, in one synchronous step.
+	 * Refuses, reserving nothing, when recorded and in-flight attempts already
+	 * reach the cap.
 	 *
-	 * The attempt counts against the cap — for this request and every
-	 * concurrent one — until the returned reservation is settled: recorded as
-	 * an attempt, or released. So no burst of concurrent requests gets more
-	 * than `max_attempts` past the limiter between them. Release in a
-	 * `finally`: nothing settles a reservation for you, so one left unsettled
-	 * holds its slot for the life of the process.
+	 * Settle the reservation, with a `release` in a `finally`. It doesn't expire with
+	 * the window.
 	 *
-	 * @param key - rate limit key (e.g. IP address)
-	 * @param now - current timestamp in ms (defaults to `Date.now()`)
-	 * @returns the reservation, or `{ok: false, retry_after}` when recorded plus in-flight attempts already reach the cap (nothing is reserved then)
-	 * @mutates internal map - increments `key`'s in-flight count, creating its entry when absent
+	 * @param now - current timestamp in ms
+	 * @mutates internal map - increments `key`'s in-flight count
 	 */
 	try_reserve(key: string, now: number = Date.now()): RateLimitReserveResult {
 		const checked = this.check(key, now);
@@ -547,21 +487,16 @@ export class RateLimiter {
 	 * `try_reserve`, waiting up to `max_wait_ms` for a slot when the key is at
 	 * its cap only because of attempts still in flight.
 	 *
-	 * Each settle (and record and reset) on the key wakes its waiters to
-	 * re-decide — that key's only, so a settle costs nothing for waiters parked
-	 * elsewhere: a freed slot is reserved; recorded attempts reaching the cap
-	 * refuse at once with their real `retry_after`; reaching `max_wait_ms` (or
-	 * `signal` aborting) refuses with `IN_FLIGHT_RETRY_AFTER_SECONDS`. At most
-	 * `max_attempts` reservations wait on one key — one more is refused at
-	 * once — so a flood can't park requests without bound. A waiter that
-	 * leaves, by any path, leaves the key's waiter count as it found it. A
-	 * waiter holds no place in a queue: each wake, every waiter re-decides, so
-	 * one can lose every race for a freed slot until `max_wait_ms` refuses it.
+	 * Each settle, record, and reset on the key makes every call waiting on it
+	 * decide again: a free slot is reserved, and a key at its cap on recorded
+	 * attempts is refused at once, with the wait until the oldest expires.
 	 *
-	 * @param key - rate limit key (e.g. IP address)
-	 * @param options - the wait bound and an abort signal
-	 * @returns the reservation, or `{ok: false, retry_after}` as described (nothing is reserved then)
-	 * @mutates internal map - increments `key`'s in-flight count on admission; counts the call in `key`'s waiters while it waits
+	 * Refuses with `IN_FLIGHT_RETRY_AFTER_SECONDS` when `max_wait_ms` runs out, when
+	 * `signal` aborts the wait, and at once when `max_attempts` calls already wait on
+	 * the key, so a flood can't park requests without bound. The calls waiting are no
+	 * queue: one can lose every race for a freed slot until its wait runs out.
+	 *
+	 * @mutates internal map - increments `key`'s in-flight count on admission
 	 */
 	async reserve(
 		key: string,
@@ -650,7 +585,7 @@ export class RateLimiter {
 		if (!entry) {
 			// A fresh key past `max_keys` evicts the least-recently-used entry,
 			// in-flight attempts and all; their reservations settle as no-ops
-			// (release) or into a fresh entry (record).
+			// (release) or count against whatever the key holds then (record).
 			entry = { timestamps: [], in_flight: 0 };
 			this.#attempts.set(key, entry);
 		}
@@ -671,9 +606,8 @@ export class RateLimiter {
 	#settle(key: string, reserved: RateLimitEntry, record: boolean, now: number): void {
 		const current = this.#attempts.get(key);
 		if (current !== reserved) {
-			// The reserved entry is gone — evicted, or reset with nothing in
-			// flight but this — so there is no in-flight count to give back. A
-			// record still counts, against whatever the key holds now.
+			// The reserved entry was evicted, so there is no in-flight count to
+			// give back. A record still counts, against whatever the key holds now.
 			if (record) this.record(key, now);
 			else this.#wake(key);
 			return;
@@ -690,33 +624,16 @@ export class RateLimiter {
 	}
 
 	/**
-	 * Clear all attempts for `key`.
+	 * Forget the recorded attempts of `key`. Attempts in flight still count.
 	 *
-	 * **Account-grain keys only.** Called after a successful auth to forgive a
-	 * user's own typos, which is safe because the key *is* the account being
-	 * attacked — clearing it requires that account's credential and can only
-	 * widen the budget against an account the caller already holds.
+	 * **Never reset an IP key on a success.** Every account reachable from an address
+	 * shares its key. If one success cleared it, an attacker could interleave their
+	 * own logins, or throwaway accounts where signup is open, with guesses against
+	 * other accounts, and guess without limit from one address.
 	 *
-	 * Never call this on an **IP-aggregate** key. That bucket is the
-	 * distributed-spray backstop, and success on one account must not zero the
-	 * budget shared by every other account reachable from the same IP;
-	 * otherwise an attacker interleaves their own logins (or, under open signup,
-	 * throwaway account creations needing no credential at all) with guesses
-	 * against arbitrary victims and sprays indefinitely from one address.
-	 * The only success that records on an IP bucket is an open signup (charged
-	 * like a failure); no success clears one, so with no reset each is a
-	 * monotone-within-window counter that only time clears.
-	 *
-	 * Because they are monotone, the IP buckets are **one instance per auth
-	 * surface** (`login_ip_rate_limiter`, `signup_ip_rate_limiter`,
-	 * `bootstrap_ip_rate_limiter`) rather than one shared across all of them.
-	 * A single instance meant a failure on any surface spent the budget that
-	 * bounds guessing on every other one, and one caller's exhaustion denied
-	 * four routes at once — a cost that used to be masked by the reset this
-	 * doc forbids.
-	 *
-	 * Attempts still in flight on `key` (reserved by concurrent requests) are
-	 * kept: a reset forgives what was recorded, not what is still running.
+	 * An account key is safe to reset after a successful auth, which forgives the
+	 * user's own typos: it takes that account's credential, and it widens the budget
+	 * of that account alone.
 	 *
 	 * @mutates internal map - removes the entry for `key`, or clears its timestamps while attempts are in flight
 	 */
@@ -731,17 +648,13 @@ export class RateLimiter {
 	}
 
 	/**
-	 * Remove entries whose timestamps are all outside the window and that
-	 * have no attempt in flight.
+	 * Prune every key's expired timestamps, and remove the keys left with none and
+	 * with no attempt in flight. The timer runs it every `cleanup_interval_ms`.
 	 *
-	 * @param now - current timestamp in ms (defaults to `Date.now()`)
-	 * @mutates internal map - prunes expired timestamps and deletes empty keys
+	 * @param now - current timestamp in ms
 	 */
 	cleanup(now: number = Date.now()): void {
 		const cutoff = now - this.options.window_ms;
-		// Snapshot before mutating: `LruMap.set()` on an existing key moves it
-		// to the MRU end during iteration and causes re-visit in the same pass.
-		// The `Map` path is unaffected but the snapshot is cheap on both.
 		const entries = [...this.#attempts];
 		for (const [key, entry] of entries) {
 			entry.timestamps = entry.timestamps.filter((t) => t > cutoff);
@@ -751,11 +664,7 @@ export class RateLimiter {
 		}
 	}
 
-	/**
-	 * Stop the cleanup timer. Safe to call multiple times.
-	 *
-	 * @mutates timer - clears the cleanup `setInterval` and nulls the handle
-	 */
+	/** Stop the cleanup timer. Safe to call multiple times. */
 	dispose(): void {
 		if (this.#cleanup_timer !== null) {
 			clearInterval(this.#cleanup_timer);
@@ -767,14 +676,12 @@ export class RateLimiter {
 /**
  * `RateLimiter.try_reserve` against a limiter that may be absent.
  *
- * An inert reservation when `limiter` is `null` (disabled) or `key` is `null`
- * (no resolvable key — e.g. no client IP), so a handler reserves and settles
- * the same way whether or not the surface is limited. Twin of the Rust
- * spine's `try_reserve_optional`.
+ * With no limiter (disabled), or no key (the success budget of a login that finds no
+ * account, say), it admits the attempt with a reservation that does nothing, so a
+ * handler reserves and settles the same way whether or not the surface is limited.
+ * Twin of the Rust spine's `try_reserve_optional`.
  *
- * @param limiter - the limiter, or `null` when disabled
- * @param key - rate limit key, or `null` to skip
- * @param now - current timestamp in ms (defaults to `Date.now()`)
+ * @param now - current timestamp in ms
  */
 export const try_reserve_optional = (
 	limiter: RateLimiter | null,
@@ -786,13 +693,9 @@ export const try_reserve_optional = (
 };
 
 /**
- * `RateLimiter.reserve` against a limiter that may be absent — an inert
- * reservation when `limiter` or `key` is `null`. Twin of the Rust spine's
- * `reserve_optional`.
- *
- * @param limiter - the limiter, or `null` when disabled
- * @param key - rate limit key, or `null` to skip
- * @param options - the wait bound and an abort signal
+ * `RateLimiter.reserve` against a limiter that may be absent. With no limiter or no
+ * key it admits the attempt at once, with a reservation that does nothing. Twin of
+ * the Rust spine's `reserve_optional`.
  */
 export const reserve_optional = async (
 	limiter: RateLimiter | null,
@@ -804,9 +707,9 @@ export const reserve_optional = async (
 };
 
 /**
- * Create a `RateLimiter` with sensible defaults for per-IP login protection.
+ * Create a `RateLimiter`, with `default_login_ip_rate_limit` for each option left out.
  *
- * @param options - override individual options; unset fields use `default_login_ip_rate_limit`
+ * @throws RangeError when an option is outside the range its field documents
  */
 export const create_rate_limiter = (options?: Partial<RateLimiterOptions>): RateLimiter => {
 	return new RateLimiter({ ...default_login_ip_rate_limit, ...options });

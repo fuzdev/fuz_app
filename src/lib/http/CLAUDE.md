@@ -154,7 +154,7 @@ that writes the spec's `response_headers` on the context:
 1. **Params** — decoded strictly from the raw target (`read_request_route_params`), then `spec.params`; 400 `invalid_route_params` (with `issues` on a schema failure).
 2. **Query** — decoded strictly (`read_request_query_pairs`), then `spec.query`; 400 `invalid_query_params`.
 3. **Pre-authorization guards** — the gates that read only what the auth middleware set, coarse to fine: `require_auth` (401) when the account or actor is required; `require_credential_types` (403 `credential_type_required`); `require_token_scope` (403 `token_scope_required`). Before any body parse, so a refused caller learns no route shape, and before actor resolution, so a wrong channel costs no DB work. The `AuthGuardResolver` (`fuz_auth_guard_resolver`) returns them as `pre_authorization`.
-4. **Authorization phase** — when `auth.actor !== 'none'`, resolves the acting actor against the credential's account plus the `acting` selector (query on `GET`, raw body on mutations, since body validation comes later) and builds the `RequestContext`; an account-only context when only the account is declared. Refusals: 400 `actor_required` (with `available`) / `actor_not_on_account`, 500 `no_actors_on_account`, 401 when the account was removed after the credential leg read it. Public routes skip it.
+4. **Authorization phase** — when `auth.actor !== 'none'`, resolves the acting actor against the credential's account plus the `acting` selector (the validated query's, else the raw body's, since body validation comes later) and builds the `RequestContext`; an account-only context when only the account is declared. Refusals: 400 `actor_required` (with `available`) / `actor_not_on_account`, 500 `no_actors_on_account`, 401 when the account was removed after the credential leg read it, 503 `service_unavailable` when the in-flight budget can't hold the body it reads for `acting`. Public routes skip it.
 5. **Post-authorization guards** — `require_role` (403 `insufficient_permissions`), the one gate that reads the context step 4 built; multi-role specs admit any-of.
 6. **Input validation** — `read_json_body` + `spec.input`; 400 `invalid_json_body` or `invalid_request_body` (`issues` as `WireIssue`s, DEV only), or 503 `service_unavailable` when the server's in-flight budget can't hold the body (`http/inbound_budget.ts`; the token cap's refusal comes first). Skipped on a null input.
 7. **Handler** — in a transaction when the spec says so; its result prepared inside it and emitted after the commit. A `route_fail` in a transaction rolls it back. On a success in a non-`GET` route's transaction, the guards' `before_commit` runs last before the commit — `fuz_auth_guard_resolver` sets it on a route with `auth.actor !== 'none'`: the role snapshot reconfirm, 403 `role_revoked` (../../../docs/security.md §Authorization); skipped for a test preset context. A hand-written `AuthGuardResolver` returns `before_commit: null` for none.
@@ -169,7 +169,7 @@ ahead of the authorization phase (step 3), while the dispatcher
 (`actions/perform_action.ts`) runs them after it, beside the role gate. Body
 validation runs last so a caller the authority gates refuse learns nothing of
 the input shape; params and query validate first because they address the route,
-and the authorization phase reads `acting` off the query on `GET`.
+and the authorization phase reads an `acting` declared on the query.
 
 Duplicate `method path` pairs throw at registration.
 

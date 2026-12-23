@@ -1,20 +1,18 @@
 /**
  * The REST authorization phase reading `acting` off an unvalidated body.
  *
- * `read_route_acting` is bi-located: GETs take the selector from
- * `validated_query` (query validation still runs first), mutations take it
- * from the raw body, because input validation now runs *after* the authority
- * gates. Every route spec the spine itself ships carries `acting` on `query`
+ * `read_route_acting` is bi-located: a selector on the query is read from
+ * `validated_query`, one on the input from the raw body, because input
+ * validation runs *after* the authority gates. Every route spec the spine itself ships carries `acting` on `query`
  * with a null `input`, so the raw-body half is reachable only from a
  * consumer-authored mutation route — which is why it gets a route spec of its
  * own here rather than riding on an existing surface.
  *
  * Three properties, all invisible to the query half:
  *
- * 1. **The body survives the pre-read.** The authorization phase calls
- *    `c.req.json()` before `create_input_validation` calls it again and before
- *    the handler reads `validated_input`. Hono caches the parsed body, so all
- *    three see it — the echoed `note` is the assertion that they do.
+ * 1. **The body survives the pre-read.** The authorization phase and
+ *    `create_input_validation` share one read (`read_json_body`), and the
+ *    handler gets `validated_input`.
  * 2. **A body-supplied selector picks the actor**, so a multi-actor account can
  *    reach a mutation route at all.
  * 3. **A malformed selector reads as omitted, not as an error** — the

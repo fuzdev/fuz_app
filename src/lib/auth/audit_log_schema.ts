@@ -640,19 +640,15 @@ export interface AuditLogEvent {
 	event_type: AuditEventTypeName;
 	outcome: AuditOutcome;
 	/**
-	 * Operator (the actor that initiated the event) — populated when the
-	 * request resolved an acting actor.
+	 * Operator: the actor that initiated the event.
 	 *
-	 * Resolution is driven per-request by the route-spec wrapper / RPC
-	 * dispatcher; a route gets an acting actor when its input schema
-	 * declares `acting?: ActingActor` or its auth requires role_grants
-	 * (`role` / `keeper`). Account-grain operations declare neither,
-	 * so no actor is resolved and `actor_id` is null: login (also
-	 * pre-credential), logout, password_change, session/token revoke,
-	 * app_settings_update. Signup and bootstrap name the actor they
-	 * create. Role grant events, offer events a request initiates, and
-	 * the other admin actions (the invite events included) populate this
-	 * with the initiator's actor.
+	 * Null on events such as login, logout, password_change, session/token
+	 * revoke, and app_settings_update. Signup and bootstrap name the actor
+	 * they create. Role grant events, offer events a request initiates,
+	 * invite events, and account removal or reactivation populate this with
+	 * the initiator's actor.
+	 * `role_grant_offer_expire`, written by a sweep, names the actor that made
+	 * the offer.
 	 */
 	actor_id: Uuid | null;
 	account_id: Uuid | null;

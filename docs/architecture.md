@@ -614,11 +614,11 @@ Every request carries two effect queues: eager `pending_effects`, pool writes
 already in flight that survive the transaction's rollback (failure audit rows,
 the api-token usage touch), and deferred `post_commit_effects`, thunks queued
 through `emit_after_commit` that run only if the transaction commits (WS
-notifications, a revocation's connection closes, a success audit row's
-listener fan-out). Their contract, the rollback discard and the flush are
-documented in one place: `src/lib/http/CLAUDE.md` §Pending Effects. Where an
-audit row is written — a success row in its change's transaction, a failure
-row on the pool — is `src/lib/auth/CLAUDE.md` §Audit emitter.
+notifications, a success audit row's listener fan-out). Their contract, the
+rollback discard and the flush are documented in one place:
+`src/lib/http/CLAUDE.md` §Pending Effects. Where an audit row is written — a
+success row in its change's transaction, a failure row on the pool — is
+`src/lib/auth/CLAUDE.md` §Audit emitter.
 
 ## AsyncSlot and KeyedAsyncSlot
 

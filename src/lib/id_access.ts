@@ -10,12 +10,9 @@
  * it. A module that declares one and imports nothing else from here adds
  * `import type {} from '@fuzdev/fuz_app/id_access.ts';`.
  *
- * `find_id_access_fields` walks an input schema and finds every id field —
- * a uuid, a hash, an API token id, or a string named `id`, `ids`, `*_id` or
- * `*_ids` — with what it declares; `id_access_column` is the action
- * manifest's `id_access` column built from it. The Rust spine declares the
- * same kinds on its specs (`IdAccess` in `fuz_auth`), and the manifest parity
- * gates hold the two columns equal.
+ * The Rust spine declares the same kinds on its specs (`IdAccess` in
+ * `fuz_auth`), and the manifest parity gates hold the `id_access` columns of
+ * the two equal.
  *
  * A declaration is a claim about the handler, not a tested check.
  *
@@ -93,13 +90,7 @@ export const ID_ACCESS_TOKEN_REGEX =
 export const IdAccessToken = pipe(string, regex(ID_ACCESS_TOKEN_REGEX));
 export type IdAccessToken = Infer<typeof IdAccessToken>;
 
-/**
- * The token of `access`: the kind, then `:` and its parameter for `own`,
- * `admin`, and `bound`. Twin of the Rust `IdAccess::token`.
- *
- * @param access - the kind
- * @returns its token
- */
+/** `access` as its token (`IdAccessToken`). Twin of the Rust `IdAccess::token`. */
 export const id_access_token = (access: IdAccess): string => {
 	switch (access.kind) {
 		case 'own':
@@ -161,9 +152,13 @@ export interface IdAccessField {
 
 /** The detector's name rule: `id`, `ids`, `*_id`, `*_ids`. */
 const ID_NAME_REGEX = /^ids?$|_ids?$/;
-/** A 64-hex-digit hash (`BLAKE3_HASH_REGEX`, `FACT_HASH_EXACT`). */
+/**
+ * The source of a regex for a 64-hex-digit hash (`BLAKE3_HASH_REGEX`,
+ * `FACT_HASH_EXACT`). Matched as text, so a regex that spells the class another
+ * way is not detected.
+ */
 const HASH_SOURCE = '[0-9a-f]{64}';
-/** An API token id (`API_TOKEN_ID_REGEX`). */
+/** How the source of a regex for an API token id starts (`API_TOKEN_ID_REGEX`). */
 const TOKEN_SOURCE_PREFIX = '^tok_';
 
 /** The input key the walk skips: `ACTING_ID_ACCESS` covers it. */
@@ -187,7 +182,7 @@ interface Occurrence {
 	readonly declared: ReadonlyArray<string>;
 }
 
-// every node a leaf's classification reads: its layers, and each step of a pipe among them
+/** What makes a leaf an id field, read from its layers and each step of a pipe among them, or `null`. */
 const classify = (
 	layers: ReadonlyArray<SchemaNode>,
 	key: string | null
@@ -210,23 +205,22 @@ const DETECTED_RANK: Record<IdAccessDetection, number> = { uuid: 0, hash: 1, tok
 
 /**
  * Every id field of an action's input schema, one record per path, sorted by
- * path in byte order.
+ * path.
  *
  * The walk descends object entries (resetting the declarations in scope),
  * array items (`[]`), record and `object_with_rest` values (`{}`), every
  * option of a union or tagged union (no discriminant in the path), and every
- * wrapper; a `pipe` is walked through its first schema with every step read.
+ * wrapper. A `pipe` is walked through its first schema with every step read.
  * `unknown` and every other kind is a leaf. A top-level `acting` is skipped
  * (`ACTING_ID_ACCESS`).
  *
  * A leaf is an id when one of its layers or pipe steps is a `uuid`, a `regex`
- * for a 64-hex-digit hash or an API token id, or, failing those, when it is a
- * `string` under an entry named `id`, `ids`, `*_id` or `*_ids`. Each
- * `id_access` declaration between the leaf and its entry applies to it; one
- * reaching no id leaf is recorded at its own path with `detected: null`.
- *
- * @param input - an action's input schema
- * @returns the id fields, merged per path
+ * whose source holds `[0-9a-f]{64}` or starts as an API token id's, or, failing
+ * those, when it is a `string` under an entry named `id`, `ids`, `*_id` or `*_ids`.
+ * Each `id_access` declaration between the leaf and its entry applies to it. One
+ * on a field whose value is an `object_with_rest` doesn't reach the rest values:
+ * declare it on the `rest` schema. A declaration reaching no id leaf is recorded at
+ * its own path with `detected: null`.
  */
 export const find_id_access_fields = (input: AnySchema): Array<IdAccessField> => {
 	const occurrences: Array<Occurrence> = [];
@@ -342,11 +336,10 @@ export const id_access_field_is_declared = (field: IdAccessField): boolean =>
 
 /**
  * The action manifest's `id_access` column for an input schema: every id
- * field declaring one kind, path → token, keys in byte order; `{}` for a void
- * input or one declaring none. An undeclared or conflicting path and a
- * declaration on a non-id field are left out — the census reports them.
- *
- * @param input - an action's input schema
+ * field declaring one kind, path → token, keys in the order of
+ * `find_id_access_fields`; `{}` for a void input or one declaring none. An
+ * undeclared or conflicting path and a declaration on a non-id field are left
+ * out, and the census reports them.
  */
 export const id_access_column = (input: AnySchema): Record<string, string> => {
 	const column: Record<string, string> = {};

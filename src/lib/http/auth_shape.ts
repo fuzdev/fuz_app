@@ -251,7 +251,7 @@ export const is_public_auth = (auth: RouteAuth): boolean =>
  * True iff the route declares an actor axis (`'optional'` or
  * `'required'`). Equivalent to "the dispatcher's authorization phase
  * may resolve an actor for this request" — which by registry-time
- * invariant 2 also means the input (or query, on REST GETs) declares
+ * invariant 2 also means the input (or a REST route's query) declares
  * `acting?: ActingActor`.
  */
 export const needs_actor = (auth: RouteAuth): boolean => auth.actor !== 'none';
@@ -315,8 +315,8 @@ export const assert_route_auth_invariants = (auth: RouteAuth, context: string): 
 
 // --- Registry-time invariant 2 enforcement ---
 //
-// The biconditional `auth.actor !== 'none' ⟺ input (or query, on REST
-// GETs) declares acting?: ActingActor`. Checked apart from the cross-axis
+// The biconditional `auth.actor !== 'none' ⟺ input (or a REST route's
+// query) declares acting?: ActingActor`. Checked apart from the cross-axis
 // invariants because it introspects the spec's input/query schemas for
 // reference equality with the canonical `ActingActor` schema above.
 // Enforced at registration time by every dispatcher loop
@@ -339,9 +339,8 @@ export const input_schema_declares_acting = (schema: AnySchema): boolean =>
 
 /**
  * Slots where a spec may declare the `acting?: ActingActor` field —
- * input for both REST + actions; query for REST GETs that bi-locate
- * `acting` on the query schema (actions have no `query` shape, so the
- * field is omitted on action call sites).
+ * input for both REST + actions; query for REST alone (actions have no
+ * `query` shape, so the field is omitted on action call sites).
  */
 export interface ActingSlots {
 	input: AnySchema;
@@ -352,8 +351,8 @@ export interface ActingSlots {
  * Registry-time biconditional check: `auth.actor !== 'none' ⟺ some
  * supplied slot declares acting?: ActingActor`. Throws on violation.
  *
- * The slot set differs by surface: REST passes `{input, query}` (both
- * locatable, query only set for GETs); action dispatchers pass `{input}`
+ * The slot set differs by surface: REST passes `{input, query}` (`query`
+ * undefined on a route that declares none); action dispatchers pass `{input}`
  * (no query shape on `ActionSpec`). The throw message lists the slots
  * that were actually in play, so an actor-required action without
  * `acting` doesn't point the operator at a query slot that doesn't

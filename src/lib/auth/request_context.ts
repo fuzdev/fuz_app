@@ -870,8 +870,8 @@ export const apply_authorization_phase = async (
 /**
  * Run the authorization phase on a Hono request: resolve the acting actor from
  * `acting` against the authenticated account, and set the resulting
- * `RequestContext` on `REQUEST_CONTEXT_KEY` for the post-authorization guards
- * (`require_role`, `require_credential_types`) and the handler.
+ * `RequestContext` on `REQUEST_CONTEXT_KEY` for the post-authorization guard
+ * (`require_role`) and the handler.
  *
  * The phase every Hono-mounted surface shares — the route-spec handler
  * (`create_fuz_authorization_handler`) and the WebSocket upgrade
@@ -908,28 +908,26 @@ export const run_authorization_phase = async (
 		c.set(REQUEST_CONTEXT_KEY, result.request_context);
 	}
 	// `request_context: null` — public action or unauthenticated optional axis.
-	// Leave `REQUEST_CONTEXT_KEY` null; downstream `require_role` /
-	// `require_credential_types` enforce.
+	// Leave `REQUEST_CONTEXT_KEY` null; downstream `require_role` enforces.
 };
 
 /**
  * Create the route-spec authorization handler used by `apply_route_specs`.
  *
- * Reads the `acting` selector via `read_route_acting` — `c.var.validated_query`
- * on GETs, the raw body on mutations, since input validation now runs after
- * the authority gates. Public routes (`auth.account === 'none' &&
- * auth.actor === 'none'`) skip the phase entirely.
+ * Reads the `acting` selector via `read_route_acting` — `c.var.validated_query`,
+ * else the raw body, since input validation runs after the authority gates.
+ * Public routes (`auth.account === 'none' && auth.actor === 'none'`) skip the
+ * phase entirely.
  *
  * Per registry-time invariant 2, `auth.actor !== 'none'` ⟺ the input
  * (or query) schema declares `acting?: ActingActor` — so the selector is
- * present on exactly the specs that read it, and input validation is what
- * rejects a malformed one.
+ * present on exactly the specs that read it, and the schema that declares it
+ * is what rejects a malformed one.
  *
  * Resolved contexts land on `REQUEST_CONTEXT_KEY` so the post-authorization
- * REST middleware (`require_role`, `require_credential_types`) reads the
- * actor-bound context off `c.var`. The HTTP RPC and WS dispatchers consume
- * the `apply_authorization_phase` outcome directly without round-tripping
- * through `c.var`.
+ * REST middleware (`require_role`) reads the actor-bound context off `c.var`.
+ * The HTTP RPC and WS dispatchers consume the `apply_authorization_phase`
+ * outcome directly without round-tripping through `c.var`.
  */
 export const create_fuz_authorization_handler = (
 	deps: QueryDeps
@@ -951,11 +949,11 @@ const SERVER_BUSY = Symbol('server_busy');
 /**
  * Read the `acting` actor selector for the authorization phase.
  *
- * REST is bi-located: GETs declare `acting` on `query`, mutations on `input`.
- * Query validation still runs ahead of the authorization phase, so the GET
- * half reads a typed field. Input validation now runs *after* the
- * authority gates (nothing about a route's body shape reaches a caller those
- * gates refuse), so the mutation half reads the raw body instead.
+ * REST is bi-located: a route declares `acting` on `query` or on `input`, and
+ * the query's is read first. Query validation runs ahead of the authorization
+ * phase, so the query half reads a typed field. Input validation runs *after*
+ * the authority gates (nothing about a route's body shape reaches a caller
+ * those gates refuse), so the input half reads the raw body instead.
  *
  * The raw read mirrors `create_input_validation`'s own skip condition exactly
  * — a null input, which every GET has (`apply_route_specs` refuses a GET with
@@ -963,7 +961,7 @@ const SERVER_BUSY = Symbol('server_busy');
  * alone. That matters for the routes carrying raw bytes rather
  * than JSON (git smart-HTTP, binary uploads): they declare `input: literal(null)`,
  * so their stream reaches the handler untouched, and they carry `acting` on
- * `query` regardless.
+ * `query`.
  *
  * `parse_acting` owns what counts as a selector and why a malformed one reads
  * as omitted.

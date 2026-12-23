@@ -43,7 +43,7 @@ describe('assert_route_auth_acting_biconditional', () => {
 	});
 
 	test('actor: required + acting declared on query passes', () => {
-		// REST GETs bi-locate `acting` on `query` — declaring it on either
+		// A REST route may declare `acting` on `query` — declaring it on either
 		// slot satisfies the invariant.
 		assert.doesNotThrow(() =>
 			assert_route_auth_acting_biconditional(

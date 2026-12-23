@@ -1,13 +1,6 @@
 /**
- * fuz_app's `@fuzdev/fuz_schema` metadata conventions.
- *
- * Cross-cutting metadata read by auth and action input schemas, surface
- * generation, and test helpers. `sensitivity.ts` adds `sensitivity` to
- * fuz_schema's `SchemaMeta` (read by `find_schema_sensitivity`); this module
- * adds `invalid_reason` and `empty_input_handler_guarded` — the declared
- * refusal reason of an action input's field and its handler-guarded marker —
- * and JSON Schema's `readOnly` annotation, which `to_json_schema` writes onto
- * the node.
+ * The keys fuz_app adds to `@fuzdev/fuz_schema`'s `SchemaMeta`, by declaration
+ * merging, and what reads them. `sensitivity.ts` and `id_access.ts` add the others.
  *
  * @module
  */
@@ -26,53 +19,41 @@ import { assert_validation_schema, issue_is_on_input } from './schema_issues.ts'
 declare module '@fuzdev/fuz_schema/meta.ts' {
 	interface SchemaMeta {
 		/**
-		 * The `error.data.reason` an action input refuses this field with. On a
-		 * field of an action's **input** schema, every `invalid_params` whose
-		 * first issue lands on the field — missing, wrong type, `null`, out of
-		 * range, malformed, or a fault anywhere inside it — carries this reason,
-		 * where an undeclared field's refusal carries none. The message stays the
-		 * generic `invalid params`. A body with faults on several fields answers
-		 * the first issue's reason, which a twin checking in another order need
-		 * not match, so the reason is defined for a single-fault body only —
-		 * except that an issue on the input itself (an unknown key) anywhere among
-		 * the issues means no reason, as the Rust twin refuses unknown keys first.
-		 * Declared reasons are named `<field>_invalid`.
+		 * The `error.data.reason` an action's input is refused with when this field is
+		 * at fault: missing, of the wrong type, out of range, malformed, or with a fault
+		 * anywhere inside it. An undeclared field's refusal carries none, and the message
+		 * is the generic `invalid params` either way. A U+0000 or an own `__proto__` key
+		 * anywhere in the params is refused before the schema runs, with a reason of its own.
 		 *
-		 * The declaration is the one source of the reason: the dispatcher reads
-		 * it (`perform_action`), the adversarial suites expect it, and the Rust
-		 * twin owes the same reason on every refusal of the field. Read through
-		 * the field's layers (`resolve_schema_meta`), the outermost declaration
-		 * winning; a declaration on a nested field overrides its parent's for a
-		 * fault inside it. See `resolve_issues_invalid_reason`.
+		 * Declared at the field, on any of its layers, the outermost winning
+		 * (`resolve_schema_meta`). A nested field's own overrides its parent's for a fault
+		 * inside it. The Rust twin owes the same reason on every refusal of the field.
+		 *
+		 * Defined for a body with one fault. With several, the first issue decides, and a
+		 * twin that checks in another order may differ. Any issue on the input itself, such
+		 * as an unknown key, leaves the reason out (`resolve_issues_invalid_reason`).
 		 */
 		invalid_reason?: string;
 		/**
-		 * Set on an action's **input** schema that accepts `{}` by design while
-		 * its handler refuses `{}` with a declared reason — an input taking one
-		 * of several optional selectors, where the handler names the missing or
-		 * conflicting one (a schema-level check would answer a reason-less
-		 * `invalid_params` first). A call with no input is never valid for such
-		 * an action, so the typed surface keeps its input required
-		 * (`action_input_is_optional`), and the input-shape invariant ("an input
-		 * accepting `{}` accepts `undefined` too") exempts it. Read from the
-		 * input schema itself (`get_meta`), so a wrapper around it drops it.
+		 * Set on an action's **input** schema that accepts `{}` while its handler
+		 * refuses `{}` with a declared reason: an input taking one of several optional
+		 * selectors, where the handler names the missing or conflicting one. A check in
+		 * the schema would answer an `invalid_params` with no reason first.
+		 *
+		 * A call with no input is never valid for such an action, so the typed surface
+		 * keeps its input required (`action_input_is_optional`). Read from the input
+		 * schema itself (`get_meta`), so a wrapper around it drops it.
 		 */
 		empty_input_handler_guarded?: boolean;
-		/**
-		 * JSON Schema's `readOnly` annotation, which `to_json_schema` copies onto
-		 * the node: written on the role and credential-type lists of the 403
-		 * bodies (`http/error_schemas.ts`).
-		 */
+		/** JSON Schema's `readOnly` annotation, which `to_json_schema` copies onto the node. */
 		readOnly?: boolean;
 	}
 }
 
 /**
- * Whether `schema` carries `empty_input_handler_guarded: true` in its own
- * `meta` (`get_meta`).
+ * Whether an action's input schema declares that the handler refuses the `{}` it
+ * accepts: `empty_input_handler_guarded: true` in its own `meta` (`get_meta`).
  *
- * @param schema - an action's input schema
- * @returns whether its handler refuses the `{}` the schema admits
  * @throws Error when `schema` is no schema
  */
 export const is_empty_input_handler_guarded = (schema: AnySchema): boolean => {
@@ -81,20 +62,14 @@ export const is_empty_input_handler_guarded = (schema: AnySchema): boolean => {
 };
 
 /**
- * Whether an input schema carries a sensitive value at any depth — `'secret'`
- * or `'personal'` on the schema itself or anywhere inside it, read with
- * `collect_schema_meta` and `structural`: every layer, every step of a pipe,
- * every option of a union or tagged union, a `lazy`'s schema, and the entries,
- * rest, items and values of its objects, arrays and records.
+ * Whether an input schema carries a `sensitivity` of any level at any depth: on
+ * the schema itself, or on any wrapper, step of a pipe, option of a union, entry,
+ * item, or value inside it.
  *
- * What keeps a read's input off the URL: `FrontendHttpTransport` sends a
- * read (`side_effects: false`) as a `GET` with the params in the query string,
- * which proxies and server logs record, unless its input carries a sensitive
- * value — that call goes as a `POST` (the transport walks each spec's input
- * once).
+ * It keeps a read's input off the URL, which proxies and server logs record:
+ * `FrontendHttpTransport` sends a read (`side_effects: false`) as a `GET`, its
+ * params in the query string, only when this is `false`.
  *
- * @param schema - an action input schema
- * @returns `true` when any value the schema admits may hold a sensitive field
  * @throws Error when `schema` is no schema, which would otherwise read as holding none
  */
 export const schema_has_sensitive_field = (schema: AnySchema): boolean => {
@@ -103,20 +78,15 @@ export const schema_has_sensitive_field = (schema: AnySchema): boolean => {
 };
 
 /**
- * The `error.data.reason` an input validation failure at `path` carries: the
- * `invalid_reason` of the deepest field along `path` that declares one.
+ * The `invalid_reason` of the deepest field along `path` that declares one, or
+ * `undefined`.
  *
- * Walks object fields only, through their entries (`get_schema_entries`), each
- * read with `resolve_schema_meta` through its wrappers: a segment that is not a
- * key of an object schema (an array index, a union member's key, an unknown
- * key) ends the walk, so a fault inside a declared field still resolves to
- * that field's reason. An empty path — a whole-input fault such as an unknown
- * key on the input object — resolves to none, as does a schema that is not an
- * object.
+ * Walks object fields only, each read through its wrappers. A segment that is no
+ * key of an object schema (an array index, a union member's key, an unknown key)
+ * ends the walk, so a fault inside a declared field still resolves to that field's
+ * reason. An empty path, and a schema that is no object, resolve to `undefined`.
  *
- * @param input_schema - an action's input schema
- * @param path - the failing issue's path
- * @returns the declared reason, or `undefined`
+ * @param path - a failing issue's path
  */
 export const resolve_invalid_reason = (
 	input_schema: AnySchema,
@@ -137,22 +107,18 @@ export const resolve_invalid_reason = (
 
 /**
  * The `error.data.reason` a failed input parse answers: the declared reason
- * of the first issue's field (`resolve_invalid_reason`), or none when any
- * issue sits on the input itself (`issue_is_on_input`). Such an issue is an
- * unknown key on the input object (or a non-object input), which the Rust
- * twin refuses before reading any field, so a stale client sending an extra
- * key gets the same answer from both spines whatever else its body gets
+ * of the first issue's field (`resolve_invalid_reason`), or `undefined` when any
+ * issue sits on the input itself (`issue_is_on_input`). The Rust twin refuses an
+ * unknown key before it answers any field's reason, so a stale client sending an
+ * extra key gets no field's reason from either spine, whatever else its body gets
  * wrong.
  *
  * A parse reports at most a hundred issues, so faults on the fields can crowd
- * an unknown key out of them. For a strict `object` input, `input` is
- * checked for a key the schema doesn't name, as the Rust twin checks it,
- * whatever the issues hold.
+ * an unknown key out of them. For a strict `object`, `input` itself is checked for
+ * a key the schema doesn't name, whatever the issues hold.
  *
- * @param input_schema - an action's input schema
  * @param issues - the failed parse's issues, in the parse's order
  * @param input - the value that was parsed
- * @returns the declared reason, or `undefined`
  */
 export const resolve_issues_invalid_reason = (
 	input_schema: AnySchema,
@@ -165,8 +131,10 @@ export const resolve_issues_invalid_reason = (
 	return resolve_invalid_reason(input_schema, first.path);
 };
 
-// whether `input` has a key the strict `object` at the root of `schema` doesn't
-// name, read as that object's own check reads it (`for in`, then `Object.hasOwn`)
+/**
+ * Whether `input` has a key the strict `object` at the root of `schema` doesn't
+ * name, read as that object's own check reads it (`for in`, then `Object.hasOwn`).
+ */
 const has_unknown_root_key = (schema: AnySchema, input: unknown): boolean => {
 	const root = unwrap_schema(schema);
 	if (root.kind !== 'object') return false;
