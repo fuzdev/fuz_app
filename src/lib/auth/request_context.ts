@@ -64,8 +64,13 @@ import {
 	token_scope_denied_body
 } from './token_scope.ts';
 import type { RouteSpec } from '../http/route_spec.ts';
-import { is_public_auth, needs_actor, parse_acting, type RouteAuth } from '../http/auth_shape.ts';
-import { is_null_schema } from '../http/schema_helpers.ts';
+import {
+	input_schema_declares_acting,
+	is_public_auth,
+	needs_actor,
+	parse_acting,
+	type RouteAuth
+} from '../http/auth_shape.ts';
 import {
 	ERROR_AUTHENTICATION_REQUIRED,
 	ERROR_INSUFFICIENT_PERMISSIONS,
@@ -914,8 +919,9 @@ export const run_authorization_phase = async (
 /**
  * Create the route-spec authorization handler used by `apply_route_specs`.
  *
- * Reads the `acting` selector via `read_route_acting` — `c.var.validated_query`,
- * else the raw body, since input validation runs after the authority gates.
+ * Reads the `acting` selector from the slot that declares it
+ * (`read_route_acting`): the validated query, or the raw body, since input
+ * validation runs after the authority gates.
  * Public routes (`auth.account === 'none' && auth.actor === 'none'`) skip the
  * phase entirely.
  *
@@ -955,10 +961,9 @@ const SERVER_BUSY = Symbol('server_busy');
  * the authority gates (nothing about a route's body shape reaches a caller
  * those gates refuse), so the input half reads the raw body instead.
  *
- * The raw read mirrors `create_input_validation`'s own skip condition exactly
- * — a null input, which every GET has (`apply_route_specs` refuses a GET with
- * an input) — so this never parses a body the route itself would have left
- * alone. That matters for the routes carrying raw bytes rather
+ * Only a slot whose schema declares `acting` is read
+ * (`input_schema_declares_acting`), so a null input's body is never parsed.
+ * That matters for the routes carrying raw bytes rather
  * than JSON (git smart-HTTP, binary uploads): they declare `input: literal(null)`,
  * so their stream reaches the handler untouched, and they carry `acting` on
  * `query`.
@@ -978,9 +983,11 @@ const read_route_acting = async (
 	c: Context,
 	spec: RouteSpec
 ): Promise<string | undefined | typeof SERVER_BUSY> => {
-	const validated_query = c.get('validated_query') as { acting?: unknown } | undefined;
-	if (validated_query && typeof validated_query.acting === 'string') return validated_query.acting;
-	if (is_null_schema(spec.input)) return undefined;
+	if (spec.query && input_schema_declares_acting(spec.query)) {
+		const validated_query = c.get('validated_query') as { acting?: unknown } | undefined;
+		if (typeof validated_query?.acting === 'string') return validated_query.acting;
+	}
+	if (!input_schema_declares_acting(spec.input)) return undefined;
 	const read = await read_json_body(c.req);
 	if (!read.ok) {
 		if (read.refusal === 'server_busy') return SERVER_BUSY;

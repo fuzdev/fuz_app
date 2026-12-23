@@ -8,7 +8,7 @@
  * consumer-authored mutation route — which is why it gets a route spec of its
  * own here rather than riding on an existing surface.
  *
- * Three properties, all invisible to the query half:
+ * Four properties:
  *
  * 1. **The body survives the pre-read.** The authorization phase and
  *    `create_input_validation` share one read (`read_json_body`), and the
@@ -19,6 +19,8 @@
  *    authorization phase answers first (`actor_required` on a multi-actor
  *    account), and input validation is what rejects the bad value a step later
  *    (on a single-actor account, where resolution succeeds without it).
+ * 4. **Only the slot that declares `acting` is read.** An undeclared key in the
+ *    other one picks no actor.
  *
  * @module
  */
@@ -122,6 +124,72 @@ describe_db('request_context — acting on a mutation body', (get_db) => {
 				actor_id: test_app.backend.actor.id,
 				note: 'sole actor'
 			});
+		});
+	});
+
+	describe('a selector is read only from the slot that declares it', () => {
+		test('an undeclared `acting` on a loose query leaves the body to pick the actor', async () => {
+			const test_app = await create_test_app({
+				session_cookie_name,
+				create_route_specs: () => [
+					define_route({
+						method: 'POST',
+						path: ACTING_PATH,
+						auth: { account: 'required', actor: 'required' },
+						description: 'Declares `acting` on the input, beside a loose query',
+						query: s.loose_object({}),
+						input: ActingEchoInput,
+						output: s.object({ actor_id: s.string }),
+						transaction: false,
+						handler: (route) => route_ok({ actor_id: route.auth.actor.id })
+					})
+				],
+				db: get_db()
+			});
+			const second = (
+				await query_create_actor({ db: get_db() }, test_app.backend.account.id, 'second_persona')
+			).id;
+
+			const res = await test_app.app.request(`${ACTING_PATH}?acting=${test_app.backend.actor.id}`, {
+				method: 'POST',
+				headers: test_app.create_session_headers({ 'content-type': 'application/json' }),
+				body: JSON.stringify({ acting: second, note: 'the declared selector' })
+			});
+
+			assert.strictEqual(res.status, 200);
+			assert.deepStrictEqual(await res.json(), { actor_id: second });
+		});
+
+		test('an undeclared `acting` on a loose body picks no actor', async () => {
+			const test_app = await create_test_app({
+				session_cookie_name,
+				create_route_specs: () => [
+					define_route({
+						method: 'POST',
+						path: ACTING_PATH,
+						auth: { account: 'required', actor: 'required' },
+						description: 'Declares `acting` on the query, beside a loose input',
+						query: s.object({ acting: ActingActor }),
+						input: s.loose_object({}),
+						output: s.object({ actor_id: s.string }),
+						transaction: false,
+						handler: (route) => route_ok({ actor_id: route.auth.actor.id })
+					})
+				],
+				db: get_db()
+			});
+			const second = (
+				await query_create_actor({ db: get_db() }, test_app.backend.account.id, 'second_persona')
+			).id;
+
+			const res = await test_app.app.request(ACTING_PATH, {
+				method: 'POST',
+				headers: test_app.create_session_headers({ 'content-type': 'application/json' }),
+				body: JSON.stringify({ acting: second })
+			});
+
+			assert.strictEqual(res.status, 400);
+			assert.strictEqual((await res.json()).error, ERROR_ACTOR_REQUIRED);
 		});
 	});
 
