@@ -29,6 +29,13 @@ describe('is_backend_error_line', () => {
 				"thread 'tokio-runtime-worker' panicked at crates/fuz_realtime/src/ws.rs:12:5:"
 			)
 		);
+		// current Rust prints the OS thread id after the name
+		assert.ok(
+			is_backend_error_line(
+				"thread 'tokio-runtime-worker' (2188310) panicked at crates/fuz_realtime/src/ws.rs:12:5:"
+			)
+		);
+		assert.ok(is_backend_error_line("thread '<unnamed>' (2188311) panicked at src/main.rs:1:1:"));
 		assert.ok(!is_backend_error_line('a thread that panicked at nothing'));
 	});
 

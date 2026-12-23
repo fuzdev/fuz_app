@@ -12,7 +12,7 @@ import '../assert_dev_env.ts';
  * An error-level line is a fuz_util `Logger` error (`🞩error🞩`, how a TS
  * backend's errors print) or a `tracing` `ERROR` event (`<timestamp> ERROR`,
  * the Rust spine's default format), or a Rust panic's first line
- * (`thread '…' panicked at`), read with ANSI colors stripped. A bare
+ * (`thread '…' (id) panicked at`), read with ANSI colors stripped. A bare
  * `console.error` carries no level marker and is not seen.
  *
  * @module
@@ -85,7 +85,7 @@ const TRACING_ERROR_LINE = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+ERROR\s/;
  * session's) prints it to stderr with no `tracing` event; the router's own
  * panics are caught and logged at `ERROR`.
  */
-const RUST_PANIC_LINE = /^thread '[^']*' panicked at /;
+const RUST_PANIC_LINE = /^thread '[^']*'(?: \(\d+\))? panicked at /;
 
 // eslint-disable-next-line no-control-regex
 const ANSI_ESCAPE = /\x1b\[[0-9;]*m/g;
