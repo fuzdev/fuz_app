@@ -1,5 +1,61 @@
 # @fuzdev/fuz_app
 
+## 0.211.0
+
+### Minor Changes
+
+- feat: make cross-backend setup failures readable and extend the WebSocket envelope suite ([697f8b8](https://github.com/fuzdev/fuz_app/commit/697f8b8))
+  
+  - a failed `globalSetup` built by `create_cross_backend_global_setup` or `create_dual_spawn_global_setup` prints its error and cause chain; wrap your own setups with `with_legible_setup_failure` (`testing/cross_backend/legible_setup_failure.ts`)
+  - `create_dual_spawn_global_setup` takes `cargo_binaries`, building a side's binary before the spawns
+  - `make_default_rust_backend_config` gives a backend 30s to start, down from 120s; build its binary before the spawn, with `cargo_binaries`
+  - the `ws_envelope` suite covers version, `method`, `params` and id errors, and the id each refusal echoes
+  - `assert_action_manifests_equal` throws on an empty manifest
+- Update dependencies (BREAKING CHANGES) ([ce7cb39](https://github.com/fuzdev/fuz_app/commit/ce7cb39))
+  
+  Breaking dependency changes:
+  - @fuzdev/fuz_util: 0.88.0 → 0.89.0 (minor)
+  - @fuzdev/fuz_css: 0.86.0 → 0.89.0 (minor)
+  - @fuzdev/fuz_ui: 0.242.0 → 0.246.0 (minor)
+- fix: stop the backend as well as its `pglet_server` when a signal ends a cross-backend run ([afb4999](https://github.com/fuzdev/fuz_app/commit/afb4999))
+  
+  - `register_exit_cleanup` (`testing/cross_backend/exit_cleanup.ts`) registers a cleanup of your own to run beside them
+- break: require `@hono/node-server` 2.1.9 or later ([0cdca7e](https://github.com/fuzdev/fuz_app/commit/0cdca7e))
+  
+  - an SSE stream now closes on the request's `signal` alone, which that version aborts even when it is first read after the client has left
+- feat: add `find_postgres_programs(spawn)` to `dev/setup.ts`, the `createdb` and `dropdb` that `create_database` and `reset_database` take, found through gro's `spawn` ([cc378e4](https://github.com/fuzdev/fuz_app/commit/cc378e4))
+- feat: add `raw_http_send(base_url, request_bytes, options?)` to `testing/transports/raw_http.ts`: send raw bytes, get the one whole response parsed, or an error saying what came instead ([198c0d8](https://github.com/fuzdev/fuz_app/commit/198c0d8))
+  
+  - **breaking:** `raw_http_exchange` loses `until`: it always reads to the close, and `raw_http_send` replaces `until: 'response'`
+  - a response with no `Content-Length` or chunked framing is read to the connection's close, not to its head
+  - a malformed chunk size no longer hangs `raw_http_parse_response`
+  - `raw_http_parse_response` reads a `1xx`, `204` or `304` as bodiless whatever its framing headers say
+- test: check more spine refusals in the shipped suites ([7a6c1d8](https://github.com/fuzdev/fuz_app/commit/7a6c1d8))
+  
+  - **breaking:** `describe_rpc_adversarial_cross_tests` requires `capabilities`; `describe_spine_cross_suites` passes them from the handle
+  - `generate_input_test_cases` sends `null` to every field that refuses it, UUID and pattern near-misses, a bad item in an array of such strings, and an undeclared `acting`; void RPC inputs get the undeclared-key cases; a backend that takes an explicit `null` for an absent optional field now fails
+  - `create_rpc_envelope_cases` sends each kind of non-object POST params, and over GET an empty `method`, an empty `id` and an unknown method
+  - `rpc_adversarial` sends the protocol methods over HTTP
+  - `ws_envelope` sends more malformed `cancel` frames, an unknown notification, and `cancel` as a request
+  - `generate_rpc_auth_conformance_cases` adds malformed and foreign `acting` rows
+  - `query_shape` checks the accepted spellings of empty params, `identity_parity` an unknown key on the password change, `transport_composition` that each refusal is JSON, and `request_target_conformance.json` an over-cap body on `/health` and unmatched paths
+- break: remove unused testing exports and options ([697f8b8](https://github.com/fuzdev/fuz_app/commit/697f8b8))
+  
+  - `MinimalActionEnvironment`, `is_testing_gate_name`
+  - `describe_standard_cross_process_tests`, `StandardCrossProcessTestOptions` and their module, `testing/cross_backend/standard_bundle.ts`; call `describe_standard_auth_cross_tests` and `describe_standard_cross_tests`
+  - `provide_key` on `create_cross_backend_global_setup`, which always provides `backend_handle`
+  - `before_spawn` and `databases` on `create_cross_backend_global_setup`; `cargo_binaries` builds the binary and opens its database
+  - `bootstrap_overrides`, `log_path` and `log_allow_errors` on `make_default_ts_backend_config` and `make_default_rust_backend_config`, and the `DefaultBackendLogOptions` type; allow a suite's own error lines with `with_backend_log_allowances(config, allow)`
+  - `test_timeout` and `hook_timeout` on `make_cross_backend_project`, which always sets 30s
+  - `rpc_skip_methods` on `describe_spine_cross_suites` and `describe_standard_cross_tests`; `skip_methods` stays on `describe_rpc_round_trip_tests`
+
+### Patch Changes
+
+- fix: `GET /ready` checks the schema at most about once a second, however many anonymous requests it gets ([1f8a853](https://github.com/fuzdev/fuz_app/commit/1f8a853))
+  
+  - requests during a check share it, and its answer is served for `READY_ANSWER_TTL_MS` after
+- fix: `assert_sensitive_routes_rate_limited` covers a `/signup` route by default ([de50763](https://github.com/fuzdev/fuz_app/commit/de50763))
+
 ## 0.210.0
 
 ### Minor Changes
