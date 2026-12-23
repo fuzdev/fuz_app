@@ -133,7 +133,7 @@ and file access as a directory handle from `runtime/dir.ts`. The servers' file u
 
 - `svelte` (^5), `@sveltejs/kit` (^3)
 - `hono` (>=4) — optional, for the server-side modules (routes, middleware, `create_app_server`)
-- `@fuzdev/fuz_util` (>=0.88.0)
+- `@fuzdev/fuz_util` (>=0.89.0)
 - `@fuzdev/fuz_schema` (>=0.8.0) — every schema fuz_app declares and reads, and `to_json_schema` (`@fuzdev/fuz_schema/json_schema.ts`) for the surface and the testing generators; one deduped copy, since `Branded` (behind fuz_util's `FactHash` and `Uuid`) keys on a unique symbol
 - `@node-rs/argon2` (>=2) — optional, for `auth/password_argon2`
 - `@fuzdev/blake3-wasm` (>=0.2.0) — imported directly by `db/fact_disk_storage` (the streaming hasher); `auth/session_queries` and `auth/api_token` (session and API token hashes) reach it through `@fuzdev/fuz_util/hash_blake3.ts`

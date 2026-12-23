@@ -1666,8 +1666,8 @@ PostgreSQL the test process can reach.
 
 A tracked difference goes in the ledger, a `KnownDivergence` naming the case
 or method and the paths that differ (its TSDoc has the matching rules). A
-matched case may differ there and nowhere else, and an entry that no longer
-differs, or names a case that doesn't exist, fails — the ledger cleans itself.
+difference no matching entry covers fails, and so does an entry that no longer
+differs or names a case that doesn't exist — the ledger cleans itself.
 
 Both backends need the same database engine, or engine differences show up
 as body differences; run it in a dual-spawn project. The two sides need not
