@@ -889,10 +889,13 @@ server-initiated requests.
   `FrontendWebsocketClient` reconnects under its ordinary backoff; the close
   is the client's notice that it missed messages, and a consumer re-reads the
   state it tracks.
-- **A client that stops reading is cut**: bytes a socket has not taken within
-  `WS_WRITE_STALL_TIMEOUT` (10 s) end the connection with no close frame, and a
-  close frame gets `WS_CLOSE_WRITE_TIMEOUT` (1 s). An overflow or a stall logs
-  one warning and writes no audit row — a client can provoke either at will.
+- **A client that stops reading is cut**: bytes still in a socket's buffer when
+  their write deadline passes (`WS_WRITE_STALL_TIMEOUT`, 10 s) end the
+  connection with no close frame, and a close frame gets
+  `WS_CLOSE_WRITE_TIMEOUT` (1 s). An overflow or a stall logs one warning and
+  writes no audit row — a client can provoke either at will. On Node, keep
+  `ws`'s `perMessageDeflate` off, its default: the write deadline can't be
+  relied on with it.
   The deadlines and the pump are `actions/ws_outbound_writer.ts`'s TSDoc.
 
 What the WebSocket bound leaves:
@@ -907,7 +910,7 @@ What the WebSocket bound leaves:
 - **A closing socket.** A connection the server closed leaves the registry at
   once, so the per-account cap no longer counts it while its socket closes.
   What the runtime holds for it is bounded (under `WS_WRITE_HIGH_WATER_BYTES`,
-  64 KiB, plus one frame and the close frame) and cut at the close deadline on
+  64 KiB, plus one frame and the close frame, as the runtime counts them) and cut at the close deadline on
   Node's `ws` and Bun; a socket with no way to be cut (no `terminate`) whose
   client isn't reading stays in the runtime until the runtime or the client
   ends it.
@@ -1029,7 +1032,7 @@ request and waits for the answer.
 
 **A closed socket dispatches nothing.** A runtime can keep delivering frames
 after the server closes a socket, until the close handshake completes; a
-server-side close removes the connection and aborts its handlers at close
+close through the registry removes the connection and aborts its handlers at close
 time, and later frames are dropped, so a revoked or evicted socket can't keep
 running handlers by ignoring the close.
 
