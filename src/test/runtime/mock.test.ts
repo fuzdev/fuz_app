@@ -143,6 +143,83 @@ describe('file system', () => {
 		assert.deepStrictEqual([...rt.mock_fs_owners], [['/b', 0]]);
 	});
 
+	test('a write or a rename replaces a file stored as the other of text and bytes', async () => {
+		const rt = create_mock_runtime();
+		const bytes = new TextEncoder().encode('new');
+		const replacements: Record<string, () => Promise<void>> = {
+			'/write_text_file': async () => {
+				await rt.write_file('/write_text_file', new Uint8Array([1]));
+				await rt.write_text_file('/write_text_file', 'new');
+			},
+			'/write_file': async () => {
+				await rt.write_text_file('/write_file', 'old');
+				await rt.write_file('/write_file', bytes);
+			},
+			'/write_file_stream': async () => {
+				await rt.write_text_file('/write_file_stream', 'old');
+				await rt.write_file_stream('/write_file_stream', stream_of([bytes]));
+			},
+			'/rename_bytes': async () => {
+				await rt.write_text_file('/rename_bytes', 'old');
+				await rt.write_file('/from', bytes);
+				await rt.rename('/from', '/rename_bytes');
+			},
+			'/rename_text': async () => {
+				await rt.write_file('/rename_text', new Uint8Array([1]));
+				await rt.write_text_file('/from', 'new');
+				await rt.rename('/from', '/rename_text');
+			}
+		};
+		for (const [path, replace] of Object.entries(replacements)) {
+			await replace();
+			assert.strictEqual(await rt.read_text_file(path), 'new', path);
+			assert.deepStrictEqual(await rt.read_file(path), bytes, path);
+		}
+	});
+
+	test('rename onto itself keeps the file and its mode', async () => {
+		const rt = create_mock_runtime();
+		await rt.write_text_file('/a', 'data', { mode: 0o600 });
+
+		await rt.rename('/a', '/a');
+
+		assert.strictEqual(rt.mock_fs.get('/a'), 'data');
+		assert.strictEqual(rt.mock_fs_modes.get('/a'), 0o600);
+	});
+
+	test('renaming a missing path leaves the target as it was', async () => {
+		const rt = create_mock_runtime();
+		await rt.write_text_file('/a', 'data', { mode: 0o600 });
+		rt.mock_fs_links.set('/a', 2);
+		rt.mock_fs_owners.set('/a', 0);
+
+		await rt.rename('/missing', '/a');
+
+		assert.strictEqual(rt.mock_fs.get('/a'), 'data');
+		assert.strictEqual(rt.mock_fs_modes.get('/a'), 0o600);
+		assert.strictEqual(rt.mock_fs_links.get('/a'), 2);
+		assert.strictEqual(rt.mock_fs_owners.get('/a'), 0);
+	});
+
+	test('mode applies only to a file the write creates', async () => {
+		const rt = create_mock_runtime();
+		await rt.write_text_file('/secret', 'old');
+		await rt.write_text_file('/secret', 'new', { mode: 0o600 });
+		await assert_rejects(() => rt.read_secure_file('/secret'), /insecure permissions/);
+
+		await rt.write_text_file('/fresh', 'a', { mode: 0o600 });
+		await rt.write_text_file('/fresh', 'b', { mode: 0o644 });
+		assert.strictEqual(rt.mock_fs_modes.get('/fresh'), 0o600);
+	});
+
+	test('an exclusive write refuses a path a directory holds', async () => {
+		const rt = create_mock_runtime();
+		await rt.mkdir('/dir');
+
+		const err = await assert_rejects(() => rt.write_text_file('/dir', 'x', { exclusive: true }));
+		assert.strictEqual((err as NodeJS.ErrnoException).code, 'EEXIST');
+	});
+
 	test('mkdir recursive creates intermediate dirs', async () => {
 		const rt = create_mock_runtime();
 

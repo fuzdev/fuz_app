@@ -40,10 +40,9 @@ export interface MockRuntime extends RuntimeDeps {
 	/** Mock binary file system (path -> bytes). */
 	mock_fs_bytes: Map<string, Uint8Array>;
 	/**
-	 * Recorded POSIX modes (path -> mode), written by `write_text_file`'s
-	 * `mode` option. A file with no recorded mode reads as `0o644` (the
-	 * default-umask hazard) — so `read_secure_file` refuses it unless the
-	 * writer asked for `0o600` explicitly, mirroring the real runtimes.
+	 * POSIX modes by path. `write_text_file`'s `mode` option records one when the
+	 * write creates the file, and a test can set one. A file with no entry reads
+	 * as `0o644`, which `read_secure_file` refuses.
 	 */
 	mock_fs_modes: Map<string, number>;
 	/**
@@ -211,10 +210,8 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 				error.code = 'ENOENT';
 				throw error;
 			}
-			// A file written without an explicit mode reads as 0o644 — the
-			// default-umask hazard — so the secure read refuses it unless the
-			// writer asked for 0600, mirroring the real runtimes (simulated
-			// modes, so no platform gate).
+			// A file with no recorded mode reads as 0o644, so the mode check refuses
+			// it. The modes are simulated, so there is no platform gate.
 			assert_secure_owner(path, mock_fs_owners.get(path) ?? MOCK_READER_UID, MOCK_READER_UID);
 			assert_secure_mode(path, mock_fs_modes.get(path) ?? 0o644);
 			if (options?.require_single_link) {
@@ -311,16 +308,20 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 			return Array.from(seen).sort();
 		},
 		write_text_file: async (path, content, options) => {
-			if (options?.exclusive && (mock_fs.has(path) || mock_fs_bytes.has(path))) {
+			const exists = mock_fs.has(path) || mock_fs_bytes.has(path);
+			if (options?.exclusive && (exists || mock_dirs.has(path))) {
 				const error: NodeJS.ErrnoException = new Error(`EEXIST: file already exists: ${path}`);
 				error.code = 'EEXIST';
 				throw error;
 			}
 			mock_fs.set(path, content);
-			if (options?.mode !== undefined) mock_fs_modes.set(path, options.mode);
+			mock_fs_bytes.delete(path);
+			// an existing file keeps its mode, as `O_CREAT` leaves it
+			if (!exists && options?.mode !== undefined) mock_fs_modes.set(path, options.mode);
 		},
 		write_file: async (path, data) => {
 			mock_fs_bytes.set(path, data);
+			mock_fs.delete(path);
 		},
 		write_file_stream: async (path, data) => {
 			// Drain the stream into one buffer (the mock has no real disk;
@@ -343,17 +344,24 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 				offset += chunk.length;
 			}
 			mock_fs_bytes.set(path, merged);
+			mock_fs.delete(path);
 		},
 		// The mock models no real disk, so durability is a no-op (mirrors how it
 		// omits `mtime_ms`). The fact disk CAS sweep + fsync stay deps-based.
 		fsync: async () => {},
 		rename: async (old_path, new_path) => {
+			if (old_path === new_path) return;
 			const content = mock_fs.get(old_path);
+			const bytes = mock_fs_bytes.get(old_path);
+			// no file to move, so the target keeps its content, mode, links, and owner
+			if (content === undefined && bytes === undefined) return;
+			// the target is replaced, in whichever map holds it
+			mock_fs.delete(new_path);
+			mock_fs_bytes.delete(new_path);
 			if (content !== undefined) {
 				mock_fs.set(new_path, content);
 				mock_fs.delete(old_path);
 			}
-			const bytes = mock_fs_bytes.get(old_path);
 			if (bytes !== undefined) {
 				mock_fs_bytes.set(new_path, bytes);
 				mock_fs_bytes.delete(old_path);

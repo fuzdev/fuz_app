@@ -72,7 +72,7 @@ export interface WriteFileOptions {
 	/**
 	 * POSIX mode applied at creation (e.g. `0o600`). Creation-time only — an
 	 * existing file keeps its mode (pair with `exclusive` when the mode must
-	 * hold). No-op where modes don't apply (mock runtime, Windows).
+	 * hold). No-op where modes don't apply (Windows).
 	 */
 	mode?: number;
 	/**
