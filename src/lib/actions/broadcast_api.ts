@@ -79,7 +79,7 @@ export interface CreateBroadcastApiOptions {
  * - Broadcasts on the registry (filtered by `should_deliver` when supplied)
  *
  * A broadcast with no connections reaches nobody and is not an error. Errors
- * during send are logged but never thrown — broadcasts are fire-and-forget from
+ * during validation or send are logged but never thrown — broadcasts are fire-and-forget from
  * the handler's perspective.
  *
  * ## Typed consumer surface
@@ -113,15 +113,15 @@ export const create_broadcast_api = <TApi extends object>(
 	for (const spec of specs) {
 		const { method } = spec;
 		const send = (input: unknown): void => {
-			const parsed = parse(spec.input, input);
-			if (!parsed.ok) {
-				log?.error(`[${method}] input validation failed:`, parsed.issues);
-				return;
-			}
-
-			const notification = create_jsonrpc_notification(method, to_jsonrpc_params(parsed.value));
-
 			try {
+				const parsed = parse(spec.input, input);
+				if (!parsed.ok) {
+					log?.error(`[${method}] input validation failed:`, parsed.issues);
+					return;
+				}
+
+				const notification = create_jsonrpc_notification(method, to_jsonrpc_params(parsed.value));
+
 				if (should_deliver) {
 					registry.broadcast_filtered(notification, (identity) =>
 						should_deliver(identity, method, parsed.value)

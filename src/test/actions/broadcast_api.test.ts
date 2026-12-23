@@ -10,7 +10,14 @@
  */
 
 import { describe, assert, test } from 'vitest';
-import { object, optional, string, void as fuz_void } from '@fuzdev/fuz_schema/schema.ts';
+import {
+	object,
+	optional,
+	pipe,
+	string,
+	transform,
+	void as fuz_void
+} from '@fuzdev/fuz_schema/schema.ts';
 
 import {
 	create_broadcast_api,
@@ -108,6 +115,42 @@ describe('create_broadcast_api', () => {
 		assert.strictEqual(log_errors.length, 1);
 		const first = log_errors[0]!;
 		assert.include(String(first[0]), 'input validation failed');
+	});
+
+	test('logs a throw out of the input schema instead of throwing it', async () => {
+		const registry = new ConnectionRegistry();
+		const { ws, sends } = create_fake_ws();
+		registry.add_connection(
+			ws,
+			create_test_identity({ session_hash: 'hash_a', account_id: create_uuid() })
+		);
+		const log_errors: Array<Array<unknown>> = [];
+		const throwing_spec: ActionSpecUnion = {
+			...thing_changed_spec,
+			input: pipe(
+				thing_changed_spec.input,
+				transform((): string => {
+					throw new Error('transform failed');
+				})
+			)
+		};
+		const api = create_broadcast_api<TestApi>({
+			registry,
+			specs: [throwing_spec],
+			log: {
+				error: (...args: Array<unknown>) => log_errors.push(args),
+				info: () => {},
+				warn: () => {},
+				debug: () => {},
+				trace: () => {}
+			} as never
+		});
+
+		await api.thing_changed({ id: 'x' });
+
+		assert.strictEqual(sends.length, 0);
+		assert.strictEqual(log_errors.length, 1);
+		assert.include(String(log_errors[0]![1]), 'transform failed');
 	});
 
 	test('validates the input, sending the parsed value', async () => {
