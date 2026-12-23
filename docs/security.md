@@ -993,8 +993,8 @@ after it commits, so every revocation is one or the other.
 
 - **WebSocket.** The handshake has already answered `101`, so a refusal is a
   close frame: `WS_CLOSE_SESSION_REVOKED` (4001, reason `Session revoked`) for
-  a dead credential, a deleted acting actor, or a registration closed while pending — the same frame a
-  socket revoked a moment later gets, so the two are indistinguishable — and
+  a dead credential or a deleted acting actor — the same frame a socket
+  revoked a moment later gets, so the two are indistinguishable — and
   `WS_CLOSE_INTERNAL_ERROR` (1011, reason `internal error`) when the re-read
   itself failed. A registration closed while pending gets the code of the close
   that reached it (4001, 4006 or 1001). Admission **fails closed**: a credential that could not be
