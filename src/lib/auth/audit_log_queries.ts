@@ -1,13 +1,7 @@
 /**
- * Audit log database queries.
- *
- * Records and retrieves auth mutation events for security monitoring. The
- * request entry point is `AppDeps.audit.emit(ctx, input)` (see
- * `auth/audit_emitter.ts`). It writes a success row in the request
- * transaction and a failure row on the pool it closes over, so an attempt's
- * row persists when the request transaction rolls back. This module only
- * exposes the `query_*` primitives and the drift counters. The bound emitter
- * writes through `query_audit_log`.
+ * Audit log database queries: the insert, the list and history reads, the
+ * retention delete, and the drift counters. A request handler writes through
+ * `AppDeps.audit.emit` (`auth/audit_emitter.ts`), not `query_audit_log`.
  *
  * @module
  */
@@ -31,14 +25,10 @@ import {
 } from './audit_log_schema.ts';
 
 /**
- * The full `audit_log` column set, named explicitly so a row read fails loud
- * on schema drift — audit rows ride the `audit_log_list` / role-grant-history
- * RPC responses and the SSE broadcast raw, so a `SELECT *` would silently
- * carry a dropped or leftover column into the strict-validated wire shapes
- * (see `ACCOUNT_COLUMNS` in `auth/account_queries.ts` for the outage class;
- * the Rust twin names columns at every audit site). Keep in sync with
- * `AuditLogEvent` and the migration chain's end state. Exported for the
- * per-cell timeline read in `db/cell_audit_queries.ts`.
+ * The full `audit_log` column set. Rows go out raw in RPC responses and the SSE
+ * broadcast, so every read names its columns: a `SELECT *` would carry a
+ * leftover column into the strict wire shapes. Keep in sync with
+ * `AuditLogEvent` and the migration chain's end state.
  */
 export const AUDIT_LOG_COLUMNS = [
 	'id',
@@ -55,20 +45,16 @@ export const AUDIT_LOG_COLUMNS = [
 ] as const satisfies ReadonlyArray<keyof AuditLogEvent>;
 
 /**
- * The `audit_log` timestamp override, by row qualifier (`''` bare, `al` for
- * the username JOINs). Exported for the per-cell timeline read in
- * `db/cell_audit_queries.ts`, which projects the same table.
+ * The `audit_log` timestamp override, by row qualifier (`''` bare, `al` for the
+ * username JOINs).
  */
 export const audit_log_expr = iso8601_timestamp_expr(AUDIT_LOG_COLUMNS, ['created_at']);
 
 /**
- * Process-wide counter for audit metadata validation failures. `query_audit_log`
- * increments on a `parse` mismatch and writes the row anyway (fail-open —
- * schema drift should not break auth flows). Independent of the
- * unknown-event-type counter — `create_audit_log_config` keeps the two in
- * sync, but a hand-rolled `AuditLogConfig` (or a cast escape) can have a
- * schema entry without a matching `event_types` entry, in which case both
- * counters bump on a single emission. In-process; resets on restart.
+ * Audit metadata validation failures since process start. `query_audit_log`
+ * writes the row anyway: schema drift should not break auth flows. A
+ * hand-rolled `AuditLogConfig` whose schema entry has no matching `event_types`
+ * entry can bump both drift counters on one row.
  */
 let audit_metadata_validation_failures = 0;
 
@@ -82,12 +68,10 @@ export const reset_audit_metadata_validation_failures = (): void => {
 };
 
 /**
- * Process-wide counter for audit-log emissions whose `event_type` is missing
- * from the active config. Same fail-open posture as the metadata counter;
- * orthogonal in implementation — metadata validation runs regardless of
- * registration — though under the factory both counters track the same
- * config (see `audit_metadata_validation_failures`). Catches typos and
- * missing `extra_events` registrations.
+ * Audit rows whose `event_type` is missing from the active config, since
+ * process start: a typo, or a missing `extra_events` registration. The row is
+ * written anyway, its metadata still validated when the config has a schema for
+ * it.
  */
 let audit_unknown_event_type_failures = 0;
 
@@ -109,26 +93,25 @@ export interface AuditLogQueryDeps extends QueryDeps {
 }
 
 /**
- * Insert an audit log entry.
+ * Insert an audit log entry and return the full row, its DB-assigned `id`,
+ * `seq`, and `created_at` included.
  *
- * Returns the full row (`AUDIT_LOG_COLUMNS`) so callers receive DB-assigned
- * fields (`id`, `seq`, `created_at`). Validates `metadata` against
- * `config.metadata_schemas`; unknown `event_type` and metadata mismatches
- * log an error on `deps.log` and bump their counters
- * but write the row anyway. Consumers extend the recognized set via
- * `create_audit_log_config({extra_events})`.
+ * An `event_type` not in `config`, or `metadata` its schema in
+ * `config.metadata_schemas` refuses, is logged and counted, and the row is
+ * written anyway. Null or omitted metadata isn't validated, even where the
+ * schema has required fields.
  *
- * In-transaction call site for query helpers that must atomically write the
- * row alongside other mutations (e.g. `query_accept_offer`). Request handlers
- * reach for `AppDeps.audit.emit` instead, which picks the transaction or the
- * pool by outcome.
+ * For query helpers that write the row in the transaction of other mutations
+ * (`query_accept_offer`). No listener hears of it: pass the row to
+ * `AuditEmitter.notify` after the commit. Request handlers call
+ * `AppDeps.audit.emit` instead, which picks the transaction or the pool by
+ * outcome.
  *
- * @param deps - query dependencies and the logger the drift is reported on
- * @param input - the audit event to record
- * @param config - audit-log config. Defaults to `builtin_audit_log_config`.
- * @returns the inserted audit log row
+ * @param config - pass the consumer's own when the event is one of its
+ *   `extra_events`
  * @mutates `audit_log` table - inserts the new row
- * @mutates drift counters - bumps `audit_unknown_event_type_failures` and/or `audit_metadata_validation_failures` on mismatch
+ * @mutates drift counters - bumps `audit_unknown_event_type_failures` and/or
+ *   `audit_metadata_validation_failures` on mismatch
  */
 export const query_audit_log = async <T extends string>(
 	deps: AuditLogQueryDeps,
@@ -174,13 +157,7 @@ export const query_audit_log = async <T extends string>(
 	return assert_row(rows[0], 'INSERT INTO audit_log');
 };
 
-/**
- * List audit log entries, newest first.
- *
- * @param deps - query dependencies
- * @param options - filters and pagination
- * @returns matching audit log entries
- */
+/** List audit log entries, newest first. */
 export const query_audit_log_list = async (
 	deps: QueryDeps,
 	options?: AuditLogListOptions
@@ -228,13 +205,7 @@ export const query_audit_log_list = async (
 	);
 };
 
-/**
- * List audit log entries with resolved usernames, newest first.
- *
- * @param deps - query dependencies
- * @param options - filters and pagination
- * @returns matching audit log entries with `username` and `target_username`
- */
+/** `query_audit_log_list` with each row's `username` and `target_username` resolved. */
 export const query_audit_log_list_with_usernames = async (
 	deps: QueryDeps,
 	options?: AuditLogListOptions
@@ -278,12 +249,9 @@ export const query_audit_log_list_with_usernames = async (
 	const limit = options?.limit ?? AUDIT_LOG_LIST_LIMIT_DEFAULT;
 	const offset = options?.offset ?? 0;
 
-	// Chain through `actor` when `actor_id` / `target_actor_id` is set (audit
-	// events stamped post-Stage-4), falling back to the direct
-	// `account_id` / `target_account_id` JOIN for events whose principal
-	// has no actor binding (admin password reset, session revoke, etc.).
-	// Under v1 1:1 the two branches resolve to the same username; the
-	// chain is forensic future-proofing for N:1 multi-actor.
+	// An actor id resolves through its actor's account. The direct `account_id`
+	// / `target_account_id` JOIN covers a row with no actor id, such as a login
+	// or a session revoke.
 	return deps.db.query<AuditLogEventWithUsernamesJson>(
 		`SELECT ${qualify_columns(AUDIT_LOG_COLUMNS, 'al', audit_log_expr('al'))},
 			COALESCE(origin_act_acc.username, origin_acc.username) AS username,
@@ -301,21 +269,15 @@ export const query_audit_log_list_with_usernames = async (
 };
 
 /**
- * List role_grant grant/revoke events with resolved usernames.
- *
- * @param deps - query dependencies
- * @param limit - maximum entries to return
- * @param offset - number of entries to skip
- * @returns role_grant history events with `username` and `target_username`
+ * List `role_grant_create` and `role_grant_revoke` events with resolved
+ * usernames, newest first, refused attempts (`outcome` `'failure'`) included.
  */
 export const query_audit_log_list_role_grant_history = async (
 	deps: QueryDeps,
 	limit = AUDIT_LOG_LIST_LIMIT_DEFAULT,
 	offset = 0
 ): Promise<Array<RoleGrantHistoryEventJson>> => {
-	// Same actor-chained JOIN as `query_audit_log_list_with_usernames` —
-	// see the comment there for rationale (forensic future-proofing for
-	// N:1 multi-actor; v1 1:1 picks the same username via either branch).
+	// the actor-chained JOIN of `query_audit_log_list_with_usernames`
 	return deps.db.query<RoleGrantHistoryEventJson>(
 		`SELECT ${qualify_columns(AUDIT_LOG_COLUMNS, 'al', audit_log_expr('al'))},
 			COALESCE(origin_act_acc.username, origin_acc.username) AS username,
@@ -334,28 +296,12 @@ export const query_audit_log_list_role_grant_history = async (
 };
 
 /**
- * Delete up to `limit` audit rows of one outcome older than `max_age_days`,
- * oldest first, returning how many it deleted — one batch of the retention
- * sweep (`cleanup_expired_audit_log`).
+ * Delete up to `limit` audit rows of one outcome older than `max_age_days` by
+ * the database's clock, oldest first, and return how many: one batch of the
+ * retention sweep (`cleanup_expired_audit_log`).
  *
- * The cutoff is computed by the database (`NOW() - $2::int * INTERVAL '1 day'`),
- * never from this process's clock, so every spine sweeping one database
- * agrees on it. The `id IN (... ORDER BY created_at LIMIT $3)` subquery
- * bounds the batch, since Postgres has no `DELETE ... LIMIT`: each batch
- * deletes the oldest expired rows first, a range scan of the
- * `(outcome, created_at)` index that stops at the limit. The batch locks its
- * rows `FOR UPDATE` in that order before deleting them, so two sweepers on one
- * database (two instances, a rolling deploy) meet in one order and the second
- * waits rather than deadlocks. Twin of the Rust
- * `query_audit_log_delete_expired`, which runs the same statement; this one
- * adds `RETURNING id` to count, since `Db.query` reports rows, not an
- * affected-row count.
+ * Twin of the Rust `query_audit_log_delete_expired`.
  *
- * @param deps - query dependencies
- * @param outcome - the outcome whose rows expire
- * @param max_age_days - rows created more than this many days ago expire
- * @param limit - the most rows one call deletes
- * @returns the number of rows deleted
  * @mutates `audit_log` table - deletes up to `limit` expired rows of `outcome`
  */
 export const query_audit_log_delete_expired = async (
@@ -364,6 +310,8 @@ export const query_audit_log_delete_expired = async (
 	max_age_days: number,
 	limit: number
 ): Promise<number> => {
+	// Postgres has no DELETE ... LIMIT, so a subquery bounds the batch. It locks in
+	// created_at order, so two sweepers on one database wait rather than deadlock.
 	const rows = await deps.db.query<{ id: string }>(
 		`DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE outcome = $1 AND created_at < NOW() - $2::int * INTERVAL '1 day' ORDER BY created_at LIMIT $3 FOR UPDATE) RETURNING id`,
 		[outcome, max_age_days, limit]

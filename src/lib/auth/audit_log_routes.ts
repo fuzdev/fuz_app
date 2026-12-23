@@ -1,13 +1,11 @@
 /**
- * Audit log SSE stream route.
+ * The optional audit log SSE stream route, `GET /audit/stream`.
  *
- * The two list-reads (`audit_log_list`, `audit_log_role_grant_history`) moved to
- * RPC in `auth/admin_actions.ts`, and the admin session listing moved to
- * `admin_session_list` on the same file. What remains here is the optional
- * `GET /audit/stream` SSE route — streams aren't an action-kind, so they
- * stay on REST. The event payload broadcast on the stream surfaces via
- * `audit_log_event_specs` (one `EventSpec` per audit event type) declared
- * alongside the broadcaster in `realtime/audit_log_sse.ts`.
+ * It is REST because a stream is no action kind. The audit log's list and
+ * history reads and the admin session listing are RPC actions
+ * (`auth/admin_actions.ts`). The stream's events are declared as
+ * `audit_log_event_specs`, one `EventSpec` per builtin audit event type, in
+ * `realtime/audit_log_sse.ts`.
  *
  * @module
  */
@@ -36,17 +34,21 @@ import {
 import { schedule_credential_deadline } from './credential_deadline.ts';
 import { AUDIT_LOG_CHANNEL } from '../realtime/audit_log_sse.ts';
 
-/** Options for audit log route specs. */
 export interface AuditLogRouteOptions {
-	/** Role required to access audit routes. Default `'admin'`. */
+	/**
+	 * The role required to open the stream.
+	 *
+	 * @default DEFAULT_AUDIT_STREAM_ROLE
+	 */
 	required_role?: string;
 	/**
 	 * When provided, includes an SSE route at `/audit/stream` for realtime audit
 	 * events. The route registers each stream on `registry` under the
 	 * subscriber's session hash (`scope`) and account id (`groups`, with the
-	 * API token id beside it for a bearer) — the keys `close_by_identity()`
-	 * closes on for auth revocation. An `AuditLogSse`
-	 * (`create_audit_log_sse`, or `AppServerContext.audit_sse`) satisfies it.
+	 * API token id beside it for a bearer) — the keys
+	 * `SseRegistry.close_by_identity` closes on for auth revocation. An
+	 * `AuditLogSse` (`create_audit_log_sse`, or `AppServerContext.audit_sse`)
+	 * satisfies it.
 	 */
 	stream?: {
 		registry: SseRegistry<SseNotification>;
@@ -62,51 +64,33 @@ export interface AuditLogRouteOptions {
 }
 
 /**
- * Create the optional audit-log SSE route spec.
- *
- * Returns an empty array when `options.stream` is not set — no REST routes
- * live here apart from the stream.
+ * The audit-log SSE route spec, alone in its array, which is empty when
+ * `options.stream` is not set.
  *
  * ## Admission
  *
- * A stream is authorized once, so the handler must not open one on a
- * credential or role revoked while the request was in flight. The route's
- * gates (401, credential channel, token scope, acting actor, role) run in the
- * route-spec pipeline, before the handler and so before any stream is
- * registered — a revocation landing after them would close nothing. So the
- * handler registers the stream **pending**
- * (`SseRegistry.subscribe_pending`), then re-reads the credential, the
- * acting actor, and its role grants (`recheck_admission`, which the WebSocket
- * upgrade shares), and only then admits (`SseRegistry.admit`). A
- * revocation that committed before those reads is seen by them —
- * `401 authentication_required` for a dead credential or an acting actor
- * deleted since the gates ran, `403 insufficient_permissions` for a lost
- * role — and one whose
- * close ran after the registration found the pending entry: admission then
- * fails, and the response is a `200` whose body is the connect comment and
- * nothing else — to an `EventSource`, a stream closed an instant after it
- * opened (the client's reconnect is answered by the gates, with the precise
- * status). A pending registration receives no audit row, counts toward no cap,
- * and is removed when a re-read refuses the request. Once the server is
- * shutting down (`SseRegistry` class doc, "Shutdown") the registration
- * is born closed, the re-reads are skipped, and the answer is that same
- * connect comment alone — as it is when the shutdown closes a registration
- * whose re-read is in flight, even if the re-read then fails. The twin of the
- * Rust spine's `audit_stream_router`, which runs the same order through its
- * `recheck_admission`.
+ * A stream is authorized once, so a revocation that lands while the request is
+ * in flight must not leave one open. The handler registers the stream
+ * **pending** (`SseRegistry.subscribe_pending`), re-reads the credential, the
+ * acting actor, and its role grants (`recheck_admission`), and then admits it
+ * (`SseRegistry.admit`). `docs/security.md` §Connection Admission has the
+ * reasoning. What the handler answers when it doesn't admit:
+ *
+ * - `401 authentication_required`: the credential is dead, or the acting actor
+ *   deleted.
+ * - `403 insufficient_permissions`: the role is lost.
+ * - `500` or `503`: the re-read failed, and the server isn't shutting down.
+ * - `200` with the connect comment alone as its body: no re-read refused it,
+ *   but a revocation's close or the shutdown had ended the registration. An
+ *   `EventSource` sees a stream closed as it opened, and reconnects.
+ *
+ * Twin of the Rust spine's `audit_stream_router`.
  *
  * ## Credential deadline
  *
- * Expiry writes nothing a revocation listener could hear, so an admitted
- * stream watches its own credential's expiry
- * (`ResolvedAuth.credential_deadline` — for the session-only stock route, the
- * earlier of the cookie's and the row's) and is closed at it, as a revoked
- * stream is: the body ends with no final frame, and the client's reconnect
- * meets the gates. The wait is `schedule_credential_deadline`'s chain of
- * bounded timers, cancelled when the stream closes.
- *
- * @param options - optional stream wiring + role override
- * @returns the SSE route spec (when `options.stream` is provided) or an empty array
+ * An admitted stream is closed when its credential expires
+ * (`ResolvedAuth.credential_deadline`), which no audit row announces. The body
+ * ends with no final frame, and the client's reconnect meets the gates.
  */
 export const create_audit_log_route_specs = (options?: AuditLogRouteOptions): Array<RouteSpec> => {
 	if (!options?.stream) return [];

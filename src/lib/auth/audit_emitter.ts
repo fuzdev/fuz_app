@@ -1,36 +1,12 @@
 /**
- * Bound audit-emit capability.
+ * The bound audit-emit capability, `AppDeps.audit`.
  *
- * `AuditEmitter` closes over the pool-level `Db`, its registered
- * listeners, and the optional `AuditLogConfig`. Built by the
- * consumer's `audit_factory` callback on `CreateAppBackendOptions` —
- * `create_app_backend` invokes the factory once with its constructed
- * `{db, log}` and lands the result on `AppDeps.audit`. Consumers reach
- * for `await deps.audit.emit(ctx, input)`; the emitter picks where the row
- * is written (see "Where a row is written").
- *
- * These methods cover every fan-out shape the auth domain needs
- * (`add_listener` and `listener_count` manage the listener chain):
- *
- * - `emit(ctx, input)` — the request-scoped emit. A success row is written
- *   in the request's transaction and the promise rejects when the INSERT
- *   fails — or when no transaction is open; a failure row is a
- *   fire-and-forget pool write whose in-flight promise goes on
- *   `ctx.pending_effects`, and the returned promise resolves at once.
- * - `emit_role_grant_target(ctx, auth, input)` — wrapper that lifts the
- *   `actor_id` / `account_id` / `ip` boilerplate every role-grant-shape audit
- *   site repeated. Delegates to `emit`.
- * - `emit_pool(input)` — awaitable pool write for code paths without a
- *   request (maintenance scripts). Writes, then notifies.
- * - `notify(event)` — fan out an already-written audit row (e.g. rows
- *   returned by `query_accept_offer` that were inserted in-transaction by
- *   the query layer, or the offer-expiry rows `auth/cleanup.ts` writes in
- *   its sweep transaction). Runs every registered listener; per-listener
- *   throws are isolated.
- * - `drain_inflight()` — await every pool write in flight: what
- *   `AppServer.close` waits on (bounded) before the database closes, and the
- *   barrier behind the `_testing_drain_effects` test action.
- * - `inflight_count()` — how many pool writes are in flight now.
+ * `AuditEmitter` closes over the pool-level `Db`, its registered listeners, and
+ * the `AuditLogConfig`. The consumer's `audit_factory` callback on
+ * `CreateAppBackendOptions` builds it, and `create_app_backend` invokes that
+ * factory once with its constructed `{db, log}`. A request handler calls
+ * `await deps.audit.emit(ctx, input)`, and the emitter picks where the row is
+ * written.
  *
  * ## Where a row is written
  *
@@ -39,27 +15,15 @@
  *
  * - A **success** row is written **in the request's transaction** — an action
  *   with `side_effects`, a route with `transaction: true`, or the transaction a
- *   `transaction: false` route opens around just its writes (`/login`,
- *   `/password`, signup, bootstrap, through
- *   `http/pending_effects.ts`'s `transaction_with_post_commit_rollback`),
- *   last before its commit. The change and the row that reports it commit
- *   together or not at all. The INSERT is awaited, and a failed one rejects
- *   `emit`, so the handler throws and its transaction rolls back — a
- *   committed change is never left unaudited, and a response, once sent, has
- *   its row committed. With no transaction open, `emit` refuses a success row
- *   by throwing, writing nothing (counted for `install_audit_drift_guard`,
- *   `get_audit_success_outside_transaction`).
+ *   `transaction: false` route opens around just its writes (such as `/login`
+ *   and `/password`, through `transaction_with_post_commit_rollback`). The
+ *   change and the row that reports it commit together or not at all.
  * - A **failure** row is written on the pool, outside the request's
  *   transaction, so it survives the rollback that usually follows it — the
  *   forensic record of a refused attempt. No response waits for it;
  *   `AppServer.close` does, bounded (`drain_inflight`).
  *
- * `seq` is a `BIGSERIAL`, taken at INSERT: rows are numbered in INSERT order,
- * not commit order, so a reader paging by `seq` can see a gap fill in when a
- * transaction that inserted earlier commits later. What holds is that a
- * success row is visible exactly when its change is.
- *
- * A pool write is fail-open: a failed one is counted
+ * A pool write is fail-open: a refused INSERT is counted
  * (`get_audit_write_failures`) and logged as one `error` line carrying the
  * whole row, secret metadata masked (`to_dropped_audit_row`), and the request
  * goes on. Its checkout waits the backend's audit bound
@@ -68,10 +32,7 @@
  * than a request's, so a pool saturated enough to shed requests with a 503
  * does not also drop the failure rows recording them.
  *
- * This is the Rust spine's split: `fuz_auth`'s `route_audit_emit` writes a
- * success row in the request transaction (`emit_in_tx`) — its REST handlers'
- * and the db-admin row delete's included — and every failure row on the pool
- * (`emit`).
+ * Twin of `fuz_auth`'s `route_audit_emit`.
  *
  * ## When listeners hear about a row
  *
@@ -79,20 +40,11 @@
  *   attempt, which happened whether or not the request's transaction commits.
  * - A **success** row is announced only after the request's transaction
  *   commits, and never when it rolls back: the fan-out is queued on
- *   `ctx.post_commit_effects`, discarded on a rollback. A success row reports a state change, and the
- *   listeners act on it — the revocation listeners close connections, the
- *   audit stream broadcasts it. Announced before the commit, a close could run
- *   while the revoked credential still reads as valid, and a rolled-back
- *   revocation would close connections anyway.
- *
- * Listeners are a documented registration seam — `create_app_server`
- * registers additional listeners via `add_listener` after the backend is
- * built (the factory-managed audit-log SSE, the revocation guard) before the
- * first request
- * runs, and removes each through the remover `add_listener` returns when its
- * assembly fails or the server closes. Consumers can also register
- * listeners directly on the emitter they return from `audit_factory` for
- * setups that don't pass through `create_app_server`.
+ *   `ctx.post_commit_effects`, discarded on a rollback. A success row reports a
+ *   state change, and the listeners act on it — the revocation guard closes
+ *   connections, the audit stream broadcasts it. Announced before the commit, a
+ *   close could run while the revoked credential still reads as valid, and a
+ *   rolled-back revocation would close connections anyway.
  *
  * @module
  */
@@ -118,30 +70,22 @@ import {
 } from './audit_log_schema.ts';
 
 /**
- * Per-request context required by `AuditEmitter.emit` — the request's `db`
- * and its two side-effect queues. The bound emitter carries its own `log`
- * reference inside the closure, so per-call contexts don't need one.
+ * What `AuditEmitter.emit` needs of a request: its `db` and its two side-effect
+ * queues. `RouteContext`, `ActionContext`, and the context
+ * `transaction_with_post_commit_rollback` hands its callback all satisfy it.
  *
- * `db` is where a success row is written — it must be a transaction
- * (`db.in_transaction`), or `emit` refuses the row (module doc, "Where a row
- * is written"). A failure row's pool write is eager — the emitter fires it
- * immediately and pushes the in-flight `Promise<void>` onto
- * `pending_effects`. A success row's listener fan-out goes on
- * `post_commit_effects` (module doc, "When listeners hear about a row").
+ * `db` is where a success row is written, and must be a transaction
+ * (`db.in_transaction`), or `emit` refuses the row.
  *
- * Both `RouteContext` and `ActionContext` structurally satisfy this
- * shape, so handlers pass `route` / `ctx` directly, and so does the context
- * `transaction_with_post_commit_rollback` hands its callback. Never pass one
- * from a post-commit thunk: its transaction has ended.
+ * Never pass one from a post-commit thunk: its transaction has ended.
  */
 export interface AuditEmitterContext extends EmitAfterCommitContext, QueryDeps {
 	pending_effects: Array<Promise<void>>;
 }
 
 /**
- * Context required by `AuditEmitter.emit_role_grant_target` — adds
- * `client_ip` so the helper can lift the `ip: ctx.client_ip`
- * boilerplate every role-grant-shape emit site repeated.
+ * The context of `AuditEmitter.emit_role_grant_target`, whose `client_ip`
+ * becomes the row's `ip`.
  */
 export interface AuditEmitRoleGrantContext extends AuditEmitterContext {
 	/** Resolved client IP from the trusted-proxy middleware — `'unknown'` if not resolved. */
@@ -149,57 +93,51 @@ export interface AuditEmitRoleGrantContext extends AuditEmitterContext {
 }
 
 /**
- * Input to `AuditEmitter.emit_role_grant_target` — the event fields that
- * vary per call site; `actor_id`, `account_id`, and `ip` are lifted from
- * the auth and request contexts.
+ * The event fields of `AuditEmitter.emit_role_grant_target`. It takes
+ * `actor_id`, `account_id`, and `ip` from the auth and request contexts.
  */
 export interface AuditEmitRoleGrantInput<T extends string> {
 	event_type: T;
 	target_account_id: Uuid | null;
 	target_actor_id: Uuid | null;
 	metadata: AuditLogInput<T>['metadata'];
-	/** Default `'success'`, as for `emit`. */
+	/** @default 'success' */
 	outcome?: 'success' | 'failure';
 }
 
 /**
- * Bound audit-emit capability. Built once at backend assembly via
- * `create_audit_emitter`; lives on `AppDeps.audit` so factories never see
+ * The bound audit-emit capability, built once at backend assembly
+ * (`create_audit_emitter`). It lives on `AppDeps.audit`, so factories never see
  * the pool.
  */
 export interface AuditEmitter {
 	/**
-	 * Write an audit row for a request, routed by outcome and `ctx.db` (module
-	 * doc, "Where a row is written").
+	 * Write an audit row for a request, routed by outcome (module doc, "Where a
+	 * row is written").
 	 *
-	 * A success row is written in the request's transaction: the promise
-	 * settles once the INSERT has run, and rejects when it fails — or when
-	 * `ctx.db` is no transaction — so the handler throws and the change rolls
-	 * back with its row. A failure row is a fire-and-forget pool write: its in-flight promise goes on
-	 * `ctx.pending_effects` (so tests with `await_pending_effects: true` can
-	 * assert it inline), its errors are logged and counted, never thrown, and
-	 * the returned promise resolves at once.
+	 * Always `await` it. A success row is inserted in the request's
+	 * transaction, and a rejection fails the handler, so the change rolls back
+	 * with its row. For a failure row the promise resolves at once, and a
+	 * refused INSERT is logged and counted, not thrown.
 	 *
-	 * A written row fans out to every listener on the chain (`notify`): a
-	 * failure row as soon as it is written, a success row from
-	 * `ctx.post_commit_effects` — after the request's transaction commits, and
-	 * never when the handler throws.
+	 * Listeners hear a failure row once it is written, and a success row after
+	 * the commit.
 	 *
-	 * Always `await` it — the twin of the Rust `ctx.audit_emit(db, input).await?`.
+	 * Twin of the Rust `ctx.audit_emit(db, input).await?`.
 	 *
-	 * @mutates `audit_log` table - inserts the row in `ctx.db`'s transaction or via the captured pool
-	 * @mutates `ctx.pending_effects` - appends a pool write's in-flight settled promise
-	 * @mutates `ctx.post_commit_effects` - appends a success row's listener fan-out
-	 * @throws Error when an in-transaction INSERT fails, or a success row is emitted with no transaction open
+	 * @mutates `audit_log` table - inserts the row in `ctx.db`'s transaction or
+	 *   via the captured pool
+	 * @mutates `ctx.pending_effects` - appends a failure row's in-flight write,
+	 *   which a test with `await_pending_effects: true` waits on
+	 * @mutates `ctx.post_commit_effects` - appends a success row's listener
+	 *   fan-out
+	 * @throws Error when an in-transaction INSERT fails, or a success row is
+	 *   emitted with no transaction open
 	 */
 	emit<T extends string>(ctx: AuditEmitterContext, input: AuditLogInput<T>): Promise<void>;
 	/**
-	 * Emit a role-grant-shape audit event with `actor_id` / `account_id` /
-	 * `ip` lifted from `auth` + `ctx`. Delegates to `emit`.
-	 *
-	 * Use for any event populating one of the `target_*_id` columns.
-	 * Reach for the lower-level `emit` only when the event is non-role-grant
-	 * shape (e.g. `app_settings_update`, bootstrap, signup).
+	 * `emit` with the row's `actor_id`, `account_id`, and `ip` taken from
+	 * `auth` and `ctx`. For role-grant and offer events.
 	 */
 	emit_role_grant_target<T extends string>(
 		ctx: AuditEmitRoleGrantContext,
@@ -207,22 +145,17 @@ export interface AuditEmitter {
 		input: AuditEmitRoleGrantInput<T>
 	): Promise<void>;
 	/**
-	 * Awaitable pool write for code paths without a request — a maintenance
-	 * script.
+	 * Write a row on the pool, then notify the listeners, for code without a
+	 * request such as a maintenance script. Await it to sequence writes: a
+	 * refused INSERT is logged and counted, and the promise still resolves.
 	 *
-	 * Writes, then notifies the listeners, whatever the outcome — there is no
-	 * request transaction to order the fan-out against. Tracked by
-	 * `drain_inflight` like `emit`'s pool writes. Errors are logged and
-	 * swallowed (resolved void), so callers can sequence writes with
-	 * `await audit.emit_pool(...)` without try/catch boilerplate.
-	 *
-	 * Not for a success audit paired with a state mutation: the pool write
-	 * can't roll back with the state, and a swallowed error leaves the
-	 * mutation unaudited. Write those in the mutation's transaction — `emit`
-	 * with a transaction context, or `query_audit_log` against the tx and
-	 * `notify` after the commit, the shape `auth/cleanup.ts`'s offer sweep and
-	 * `query_accept_offer` use. A success row written here is counted for
-	 * `install_audit_drift_guard` (`get_audit_success_outside_transaction`).
+	 * Not for a success row paired with a state mutation: the pool write can't
+	 * roll back with the state, and a lost row leaves the mutation unaudited.
+	 * Write those in the mutation's transaction — `emit` with a transaction
+	 * context, or `query_audit_log` against the tx and `notify` after the
+	 * commit, as `auth/cleanup.ts`'s offer sweep does. A success row written
+	 * here is counted for `install_audit_drift_guard`
+	 * (`get_audit_success_outside_transaction`).
 	 *
 	 * @mutates `audit_log` table - inserts the row via the captured pool
 	 */
@@ -230,37 +163,31 @@ export interface AuditEmitter {
 	/**
 	 * Fan out an already-written audit row to the registered listeners.
 	 *
-	 * Use only when the row was inserted in-transaction by a query helper
-	 * that returned the `AuditLogEvent` (e.g. `query_accept_offer.audit_events`).
-	 * Per-listener exceptions are caught and logged; one failing listener
-	 * does not starve siblings.
+	 * Only for a row inserted without this emitter, by a query that returned
+	 * its `AuditLogEvent` (`query_accept_offer`'s `audit_events`), and only
+	 * after its transaction commits. A listener that throws is logged, and the
+	 * rest still run.
 	 */
 	notify(event: AuditLogEvent): void;
 	/**
 	 * Register an audit-event listener. Listeners fire in registration order
-	 * for every row `emit` / `emit_pool` wrote and on every `notify`.
+	 * for every row `emit` or `emit_pool` announces, and on every `notify`.
 	 *
-	 * Returns a remover that unregisters this registration. Each call is its
-	 * own registration: the same function registered twice fires twice, and
-	 * each remover takes out only the registration it was returned for,
-	 * leaving the others in place and in order. Calling a remover again is a
-	 * no-op. A `notify` already in progress still runs a listener removed
-	 * during its fan-out — it iterates a snapshot — and the next one does not.
+	 * Each call is its own registration: the same function registered twice
+	 * fires twice, and each remover takes out only the registration it was
+	 * returned for. A `notify` already in progress still runs a listener
+	 * removed during its fan-out — it iterates a snapshot — and the next one
+	 * does not.
 	 *
-	 * `create_app_server` registers the factory-managed audit-log SSE
-	 * listener and the one revocation guard (`create_revocation_guard`) here so
-	 * SSE + WS fan-out compose on top of the consumer's `on_audit_event`
-	 * callback without shallow-copying `AppDeps`, and removes them when its
-	 * assembly fails or the server closes. Consumers can also register
-	 * listeners directly for setups that don't run through
-	 * `create_app_server`. The `on_audit_event` passed at construction has
-	 * no remover — it lives as long as the emitter.
+	 * `create_app_server` registers the audit-log SSE listener and the
+	 * revocation guard (`create_revocation_guard`) here, and removes them when
+	 * its assembly fails or the server closes. A setup without it registers its
+	 * own. The `on_audit_event` passed at construction has no remover.
 	 *
 	 * Twin of the Rust `fuz_auth` `AuditEmitter::add_listener` in what
 	 * registration means — firing order, snapshot-at-notify.
 	 *
-	 * @param listener - called with each announced audit row
-	 * @returns a remover for this registration, idempotent
+	 * @returns a remover for this registration, a no-op when called again
 	 */
 	add_listener(listener: (event: AuditLogEvent) => void): () => void;
 	/**
@@ -270,20 +197,14 @@ export interface AuditEmitter {
 	listener_count(): number;
 	/**
 	 * Await every pool write in flight — `emit`'s failure rows and every
-	 * `emit_pool` — which no handler awaits. `AppServer.close` waits on it,
-	 * bounded, before the database closes, so a row a request just started is
-	 * not lost to the shutdown; it is also the deterministic barrier behind
-	 * the `_testing_drain_effects` test action.
+	 * `emit_pool`. `AppServer.close` waits on it, bounded, before the database
+	 * closes, so a row a request just started is not lost to the shutdown.
 	 *
-	 * Waits until no pool write is outstanding, so a write that starts
-	 * while the drain is waiting (an emit from a post-commit thunk) is awaited
-	 * too. Once it resolves, a following `audit_log_list` read sees every row
-	 * whose `emit` ran before the drain was called. A write that starts after
-	 * the drain resolves is not covered. A success row's listener fan-out runs
-	 * as a post-commit effect and is not tracked, so an SSE broadcast or an
-	 * auth-guard close driven by one isn't guaranteed done when the drain
-	 * resolves — the row itself is. A success row is written in its request's
-	 * transaction, which the request awaits, so it is never in flight here.
+	 * A write that starts while the drain is waiting is awaited too.
+	 *
+	 * A success row `emit` writes is not covered: its request awaits the
+	 * INSERT. Nor is its listener fan-out, so an SSE broadcast or a guard's
+	 * close driven by one isn't guaranteed done when the drain resolves.
 	 *
 	 * Twin of the Rust `fuz_auth` `AuditEmitter::drain_inflight`.
 	 */
@@ -296,66 +217,51 @@ export interface AuditEmitter {
 	inflight_count(): number;
 }
 
-/**
- * Signature of `AuditEmitter.emit` — captured by the inner closure so
- * `emit_role_grant_target` reaches the decorated function rather than
- * a `this.emit` lookup. Exposed as a type so `EmitDecorator` can name
- * the inner / outer slot.
- */
+/** The signature of `AuditEmitter.emit`, what an `EmitDecorator` takes and returns. */
 export type AuditEmitFn = <T extends string>(
 	ctx: AuditEmitterContext,
 	input: AuditLogInput<T>
 ) => Promise<void>;
 
 /**
- * Wrap the bound `emit` before it gets captured by `emit_role_grant_target`'s
- * closure and exposed on the returned `AuditEmitter`. Test instrumentation
- * uses this to record `emit` invocations against external markers on a
- * frozen emitter, whose slots can't be patched after construction.
- *
- * Because the inner closure captures the decorated function (not the
- * outer slot reference), `emit_role_grant_target` also routes through
- * the wrap — the decorator sees role-grant-shape emissions, not just bare
- * `emit` calls. Production never sets this.
+ * Wraps `emit` at construction, for test instrumentation: the emitter is
+ * frozen, so its slots can't be patched afterward. `emit_role_grant_target`
+ * calls the wrapped function too, so the decorator sees every `emit`.
+ * Production never sets one.
  */
 export type EmitDecorator = (inner: AuditEmitFn) => AuditEmitFn;
 
-/** Options for `create_audit_emitter`. */
 export interface CreateAuditEmitterOptions {
-	/** Pool-level `Db`. Captured by every emit call. */
+	/**
+	 * The pool-level `Db`, where failure rows and `emit_pool` write. A success
+	 * row goes to `ctx.db`.
+	 */
 	db: Db;
 	/** Logger for write + listener-callback failures. */
 	log: Logger;
 	/**
-	 * Initial listener — registered as the first listener when set. Omit for
-	 * backends that compose listeners post-assembly (e.g. via `audit_log_sse`).
+	 * The first listener. Omit it for a backend that registers its listeners
+	 * after assembly (`AuditEmitter.add_listener`).
 	 */
 	on_audit_event?: ((event: AuditLogEvent) => void) | null;
 	/**
-	 * Audit-log config. Defaults to `builtin_audit_log_config`. Consumer-
-	 * extended configs from `create_audit_log_config({extra_events})` get
-	 * registered here once at backend assembly.
+	 * The event types and metadata schemas rows are checked against. A mismatch
+	 * is logged and counted, and the row is written anyway. Pass the result of
+	 * `create_audit_log_config` to register the consumer's own events.
+	 *
+	 * @default builtin_audit_log_config
 	 */
 	audit_log_config?: AuditLogConfig;
-	/**
-	 * Test-only hook to wrap `emit` at construction time. The decorated
-	 * function is captured by `emit_role_grant_target`'s closure and is
-	 * the function exposed on the returned `AuditEmitter`, so both call
-	 * shapes route through it — see `EmitDecorator` for the rationale.
-	 *
-	 * Leave unset in production — it is a test instrumentation seam.
-	 */
+	/** Test-only wrapper for `emit` (`EmitDecorator`). Leave unset in production. */
 	emit_decorator?: EmitDecorator;
 }
 
 /**
- * Process-wide counter for audit rows an emitter failed to write on the pool.
- * The pool write behind `emit` / `emit_pool` / `emit_role_grant_target` is
- * fail-open — a refused `INSERT` is logged and the request proceeds — so a
- * lost row is otherwise visible only in the log. An in-transaction write is
- * not counted: its failure rejects `emit` and fails the request. Same posture and lifetime as the drift
- * counters in `auth/audit_log_queries.ts`: in-process, resets on restart, and
- * asserted zero per test by `install_audit_drift_guard`.
+ * Audit rows an emitter failed to write on the pool since process start. Such a
+ * write is fail-open, so a lost row is otherwise visible only in the log. An
+ * in-transaction write is not counted: its failure rejects `emit`.
+ * `install_audit_drift_guard` asserts this zero per test, as it does the drift
+ * counters in `auth/audit_log_queries.ts`.
  */
 let audit_write_failures = 0;
 
@@ -373,26 +279,16 @@ const is_secret_field = (schema: AnySchema, key: string): boolean => {
 };
 
 /**
- * The whole row a dropped pool write would have inserted, as the one JSON
- * object its `audit row dropped` log line carries: `event_type`, `outcome`, the
- * four id columns, `ip`, and `metadata` — with each metadata field whose
- * schema in `config` is marked `sensitivity: 'secret'` replaced by
- * `MASKED_VALUE`. No builtin event declares a secret field, so a builtin row
- * logs whole, as the Rust twin's `fuz_auth::dropped_row_json` does.
+ * The row a failed pool write would have inserted, as the object its
+ * `audit row dropped` log line carries. `MASKED_VALUE` replaces each metadata
+ * field whose schema in `config` is marked `sensitivity: 'secret'`. No builtin
+ * event declares a secret field, so a builtin row logs whole, as the Rust
+ * twin's `fuz_auth::dropped_row_json` does.
  *
- * The masking reads only the entries an object metadata schema declares
- * (`find_schema_sensitivity` over the entries `get_schema_entries` finds
- * under any wrapper), a key matching only an own entry, never a name the
- * entries inherit such as `constructor`. A secret field nested under an
- * object field, a field of a union or tagged union metadata schema, a
- * `sensitivity: 'secret'` on the object schema itself, and a key only a rest
- * schema covers are logged in clear, and so is every
- * `sensitivity: 'personal'` field. Keep secrets out of audit metadata — they
+ * Only a mark on a top-level field of an object metadata schema masks: a nested
+ * secret, a field of a union metadata schema, and a `sensitivity: 'personal'`
+ * field are logged in clear. Keep secrets out of audit metadata, since they
  * would land in `audit_log` too.
- *
- * @param input - the row's input
- * @param config - the emitter's `AuditLogConfig`, whose event schemas mark secret fields
- * @returns the row, ready to `JSON.stringify`
  */
 export const to_dropped_audit_row = <T extends string>(
 	input: AuditLogInput<T>,
@@ -421,12 +317,10 @@ export const to_dropped_audit_row = <T extends string>(
 };
 
 /**
- * Process-wide counter for success rows written outside a transaction: an
- * `emit` of one with no transaction open (which throws as well), and every
- * `emit_pool` of one. A success row reports a change and belongs in that
- * change's transaction; `install_audit_drift_guard` asserts this zero per
- * test, so a pool-written success row fails the test that wrote it even when
- * its caller swallowed the throw. Same lifetime as `audit_write_failures`.
+ * Success rows emitted outside a transaction since process start: an `emit` of
+ * one with no transaction open (which throws as well), and every `emit_pool` of
+ * one. `install_audit_drift_guard` asserts this zero per test, so such a row
+ * fails its test even when its caller swallowed the throw.
  */
 let audit_success_outside_transaction = 0;
 
@@ -439,7 +333,7 @@ export const reset_audit_success_outside_transaction = (): void => {
 	audit_success_outside_transaction = 0;
 };
 
-/** Number of audit rows an emitter failed to write since process start. */
+/** Number of audit rows an emitter failed to write on the pool since process start. */
 export const get_audit_write_failures = (): number => audit_write_failures;
 
 /** Reset the counter — for tests only. */
@@ -448,13 +342,8 @@ export const reset_audit_write_failures = (): void => {
 };
 
 /**
- * Build a bound `AuditEmitter`. Typical caller is the consumer's
- * `audit_factory` callback on `CreateAppBackendOptions` —
- * `create_app_backend` invokes that callback with its constructed
- * `{db, log}` and lands the result on `AppDeps.audit`.
- *
- * @param options - pool, logger, optional initial subscriber, optional config
- * @returns the bound emitter; closes over the pool + config + listener chain
+ * Build a bound `AuditEmitter`, frozen, typically in the consumer's
+ * `audit_factory` callback on `CreateAppBackendOptions`.
  */
 export const create_audit_emitter = (options: CreateAuditEmitterOptions): AuditEmitter => {
 	const { db, log, audit_log_config = builtin_audit_log_config, emit_decorator } = options;
@@ -480,8 +369,10 @@ export const create_audit_emitter = (options: CreateAuditEmitterOptions): AuditE
 		}
 	};
 
-	// The pool write. Never rejects: a failed write is counted and logged with
-	// the whole row, and resolves `null`, so there is no row to announce.
+	/**
+	 * The pool write. A refused INSERT is counted and logged with the whole row,
+	 * and resolves `null`, so there is no row to announce.
+	 */
 	const write = async <T extends string>(
 		input: AuditLogInput<T>
 	): Promise<AuditLogEvent | null> => {
@@ -489,6 +380,8 @@ export const create_audit_emitter = (options: CreateAuditEmitterOptions): AuditE
 			return await query_audit_log({ db, log }, input, audit_log_config);
 		} catch (err) {
 			audit_write_failures++;
+			// TODO: metadata `JSON.stringify` refuses (a bigint, a cycle) throws again
+			// here, so this rejects with the row not logged
 			log.error(
 				`audit row dropped: ${JSON.stringify(to_dropped_audit_row(input, audit_log_config))} error: ${to_error_message(err)}`
 			);
@@ -502,8 +395,7 @@ export const create_audit_emitter = (options: CreateAuditEmitterOptions): AuditE
 	};
 
 	// Pool writes in flight — each removed as it settles, so the set is empty
-	// exactly when nothing is outstanding. No tracked promise rejects (`write`
-	// and `notify` log their failures).
+	// exactly when nothing is outstanding.
 	const inflight: Set<Promise<unknown>> = new Set();
 	const track = <T>(promise: Promise<T>): Promise<T> => {
 		inflight.add(promise);
@@ -530,11 +422,11 @@ export const create_audit_emitter = (options: CreateAuditEmitterOptions): AuditE
 		if (input.outcome !== 'failure') audit_success_outside_transaction++;
 		return track(write_and_notify(input));
 	};
-	// the routed failure write, which is not counted
+	/** The routed failure write, which is not counted in `audit_success_outside_transaction`. */
 	const emit_failure_pool = <T extends string>(input: AuditLogInput<T>): Promise<void> =>
 		track(write_and_notify(input));
 
-	// The routing — see the module doc, "Where a row is written".
+	/** The routing (module doc, "Where a row is written"). */
 	const base_emit: AuditEmitFn = async (ctx, input) => {
 		if (input.outcome === 'failure') {
 			// an attempt happened whether or not the transaction commits
@@ -542,24 +434,15 @@ export const create_audit_emitter = (options: CreateAuditEmitterOptions): AuditE
 			return;
 		}
 		if (!ctx.db.in_transaction) {
-			// a success row reports a change, and is written with it — a row on
-			// the pool could land for a change that rolls back, or be lost for
-			// one that commits
 			audit_success_outside_transaction++;
 			throw new Error(
 				`audit: a '${input.event_type}' success row was emitted with no transaction open — write it in the transaction of the change it reports`
 			);
 		}
-		// Written in the request's transaction, so it commits or rolls back
-		// with the change it reports; a throw here fails the handler. The
-		// fan-out waits for the commit and is discarded on rollback.
 		const event = await query_audit_log({ db: ctx.db, log }, input, audit_log_config);
 		emit_after_commit(ctx, () => notify(event));
 	};
-	// The decorated `emit` is what `emit_role_grant_target` captures below
-	// and what gets exposed on the returned object — both call shapes
-	// route through any `emit_decorator` the caller supplied. Production
-	// passes no decorator, so this collapses to `base_emit`.
+	// `emit_role_grant_target` calls this one too, so a decorator sees both.
 	const emit: AuditEmitFn = emit_decorator ? emit_decorator(base_emit) : base_emit;
 
 	const emit_role_grant_target = <T extends string>(
@@ -588,15 +471,6 @@ export const create_audit_emitter = (options: CreateAuditEmitterOptions): AuditE
 	};
 	const listener_count = (): number => listeners.length;
 
-	// Freeze the slot layout so consumers cannot hot-patch `emit` /
-	// `emit_role_grant_target` / `emit_pool` / `notify` after construction —
-	// a patched `emit` would miss role-grant-shape emits anyway, since
-	// `emit_role_grant_target` calls the closed-over inner `emit`, not
-	// `this.emit`. Tests that need instrumentation pass `emit_decorator` so the
-	// wrap is captured by the closure before the freeze. The listener list stays
-	// closure-private; it changes only through `add_listener` and the remover
-	// it returns (`create_app_server` registers its SSE + WS listeners after
-	// the emitter is built, by design, and removes them on close).
 	return Object.freeze({
 		emit,
 		emit_role_grant_target,

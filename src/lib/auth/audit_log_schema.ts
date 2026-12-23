@@ -1,29 +1,20 @@
 /**
- * Audit log types and client-safe `@fuzdev/fuz_schema` schemas: the
- * event-type and outcome vocabularies, the builtin metadata schemas, and the
- * wire rows.
+ * Audit log types and client-safe schemas: the event-type and outcome
+ * vocabularies, the builtin metadata schemas, and the wire rows.
  *
- * Records auth mutations (login, logout, grant, revoke, etc.) for
- * security monitoring and operational visibility.
+ * Records auth mutations (login, logout, grant, revoke, etc.) for security
+ * monitoring and operational visibility.
  *
- * The table is created by `auth/migrations/full_auth_schema.sql`. What its
- * envelope columns assume of multi-actor accounts:
+ * The table is created by `auth/migrations/full_auth_schema.sql`. When
+ * `actor_id` and `account_id` are both set, they refer to the same account
+ * (derivable via `actor.account_id`). Denormalized for indexed audit queries;
+ * do not let them disagree.
  *
- * - `actor_id` + `account_id`, when both populated, refer to the same
- *   account (derivable via `actor.account_id`). Denormalized for indexed
- *   audit queries; do not let them disagree.
- * - `target_actor_id` + `target_account_id`, same rule when both populated.
- * - `target_account_id` is the SSE/WS socket-close key: sessions are
- *   account-grain, so this column carries the routing identity even on
- *   actor-bound events.
- * - `target_actor_id` is populated iff the event subject is actor-bound
- *   (`AuditLogEvent.target_actor_id` has the rule).
- *
- * The four identity columns carry no foreign key. An audit log is an
- * append-only historical record, not a live relational entity, and
- * `ON DELETE SET NULL` would erase the attribution it exists to preserve. A
- * soft-deleted account's ids JOIN-resolve; after a hard purge the raw id
- * survives, and the purge's audit event snapshots the identity into metadata.
+ * The four identity columns carry no foreign key. An audit log is a historical
+ * record, not a live relational entity, and `ON DELETE SET NULL` would erase
+ * the attribution it exists to preserve. A soft-deleted account's ids
+ * JOIN-resolve; after a hard purge the raw id survives, and the purge's audit
+ * event snapshots the identity into metadata.
  *
  * @module
  */
@@ -60,23 +51,15 @@ import { BUILTIN_CREDENTIAL_TYPES } from './credential_type_schema.ts';
 import { NAME_LENGTH_MAX } from './name_schema.ts';
 
 /**
- * Defense-in-depth audit field — records the credential channel
- * (`session` / `api_token` / `daemon_token`) the request arrived on.
- * Recorded by the self-service credential-lifecycle and password events
- * so forensics survive a future loosening or bypass of the spec gate.
- * See `docs/security.md` §Credential-channel gating.
+ * The `credential_type` metadata field of the self-service credential-lifecycle
+ * and password events. See `docs/security.md` §Credential-channel gating.
  */
 const credential_type_meta = meta(optional(literals(BUILTIN_CREDENTIAL_TYPES)), {
 	description:
 		'Credential channel the request arrived on. Defense in depth — the spec gate restricts to `session`, but the row preserves what actually authenticated the request in case the gate is loosened or bypassed in a future refactor.'
 });
 
-/**
- * All tracked auth event types. Frozen to convert accidental in-process
- * mutation (test cross-contamination, cast escapes) into loud TypeErrors.
- * Not a security boundary — in-process code has many other paths to subvert
- * audit logging.
- */
+/** Every builtin audit event type. Frozen, so an accidental mutation throws. */
 export const AUDIT_EVENT_TYPES = Object.freeze([
 	'login',
 	'logout',
@@ -127,30 +110,14 @@ export type AuditEventType = (typeof AUDIT_EVENT_TYPES)[number];
  *   `metadata.role`, when the revoked grant was global
  *   (`to_global_role_revocation`).
  *
- * The scope says what the row invalidated; the listener acts on every scope
- * alike, for every transport. On `role` that matters for the WebSocket too: per-message dispatch
- * re-authorizes each request against its own action, but a socket admitted by
- * a role gate also receives every server push its endpoint sends, which no
- * dispatch ever re-checks — so a socket that lost the gating role is closed,
- * like a stream.
- *
  * Twin of the Rust spine's `RevocationScope`.
  */
 export type RevocationScope = 'none' | 'session' | 'token' | 'account' | 'role';
 
 /**
- * The `RevocationScope` of every builtin audit event — declared once, the one
- * answer the revocation listener reads, and the twin of the Rust spine's table. Typed over `AuditEventType`, so a new event type does not compile
- * until it declares its scope here.
- *
- * A scope other than `none` marks an event whose success invalidates a live
- * connection's credential or access: `password_change`,
- * `session_revoke_all`, `token_revoke_all`, `account_delete`, and
- * `account_purge` are account-wide, `session_revoke`, `logout` and
- * `token_revoke` name the one credential they ended, and `role_grant_revoke`
- * names the lost role.
- * Granting access revokes nothing, and neither does an event about a subject
- * other than a connection's identity.
+ * The `RevocationScope` of every builtin audit event, which the revocation
+ * listener reads. Typed over `AuditEventType`, so a new event type does not
+ * compile until it declares its scope here.
  *
  * Twin of the `revocation_scope` column of the Rust spine's
  * `AUDIT_EVENT_SPECS`.
@@ -203,23 +170,20 @@ export const to_revocation_scope = (event_type: string): RevocationScope =>
 		: 'none';
 
 /**
- * The account and role a successful `role`-scope row took away, when the
- * revoked grant was **global** — `null` otherwise.
+ * The account and role a successful `role`-scope row took away, or `null` when
+ * the row names no role or target, or revoked a scoped grant.
  *
  * A role gate (`register_action_ws`'s `required_roles`, the audit stream's
  * `require_role`) admits on global grants only, so revoking a scoped grant
  * takes away nothing a gate admitted on and closes nothing. A row with no
  * `metadata.scope_id` reads as global: when unsure, closing is the safe side.
  * The target is `target_account_id ?? account_id`, as for the `account` scope.
- * The revocation guard reads it for every transport, so a socket and a
- * stream gated on one role close on the same rows.
  *
  * Twin of the role arm of the Rust spine's
  * `ConnectionCloseTarget::from_audit_event`.
  *
- * @param event - a row whose scope is `role` (the caller dispatched on it)
- * @returns the account and role to close on, or `null` when the row names no
- *   role or target, or revoked a scoped grant
+ * @param event - a row whose outcome is `success` and scope is `role`, which
+ *   this doesn't check
  */
 export const to_global_role_revocation = (
 	event: AuditLogEvent
@@ -234,11 +198,9 @@ export const to_global_role_revocation = (
 };
 
 /**
- * Letter start, then letters, digits, `_`, `.`, `/`, `-`. Accepts snake_case,
- * dotted, and namespaced consumer conventions; rejects empty strings, leading
- * separators, whitespace, and control characters. The audit event type's own
- * grammar, wider than the shared name grammar (`auth/name_schema.ts`), whose
- * length cap `AuditEventTypeName` takes.
+ * The audit event type's own grammar, wider than the shared name grammar
+ * (`auth/name_schema.ts`): it admits snake_case, dotted, and namespaced
+ * consumer conventions. `AuditEventTypeName` adds the length cap.
  */
 export const AUDIT_EVENT_TYPE_NAME_REGEX = /^[A-Za-z][A-Za-z0-9_./-]*$/;
 
@@ -251,11 +213,8 @@ export const AUDIT_EVENT_TYPE_NAME_PATTERN_MESSAGE =
 
 /**
  * Valid audit event-type name strings: `AUDIT_EVENT_TYPE_NAME_REGEX`, at most
- * `NAME_LENGTH_MAX` UTF-16 code units. A string it refuses gets
- * `AUDIT_EVENT_TYPE_NAME_LENGTH_MESSAGE` or
- * `AUDIT_EVENT_TYPE_NAME_PATTERN_MESSAGE`, the length one alone for a string
- * both too long and off the grammar; a value that is no string, fuz_schema's
- * message. Twin of the Rust spine's `is_valid_audit_event_type_name`.
+ * `NAME_LENGTH_MAX` UTF-16 code units. Twin of the Rust spine's
+ * `is_valid_audit_event_type_name`.
  */
 export const AuditEventTypeName = pipe(
 	bounded_string({ max: NAME_LENGTH_MAX, max_message: AUDIT_EVENT_TYPE_NAME_LENGTH_MESSAGE }),
@@ -263,15 +222,14 @@ export const AuditEventTypeName = pipe(
 );
 export type AuditEventTypeName = Infer<typeof AuditEventTypeName>;
 
-/** Audit event outcome. */
 export const AuditOutcome = literals(['success', 'failure']);
 export type AuditOutcome = Infer<typeof AuditOutcome>;
 
 /**
- * Per-event-type metadata schemas, `@fuzdev/fuz_schema` `loose_object`s so
- * consumers can add fields while known ones are validated. The record is
- * frozen to catch mutation bugs at the key level (e.g. tests that try to swap
- * in a stub schema); freeze isn't a security boundary.
+ * The metadata schema of each builtin event type, a `loose_object` (nullable
+ * for `login`, `bootstrap`, and `password_change`), so a consumer can add
+ * fields while the known ones are validated. Frozen, so a test that swaps in a
+ * stub schema throws.
  */
 export const audit_metadata_schemas = Object.freeze({
 	login: nullable(
@@ -332,10 +290,6 @@ export const audit_metadata_schemas = Object.freeze({
 		credential_type: credential_type_meta
 	}),
 	session_revoke_all: loose_object({
-		// Omitted on `outcome='failure'` (no revocation attempted — e.g. target
-		// account not found); `reason` carries the failure category, and
-		// `attempted_account_id` preserves the probed id (the `target_account_id`
-		// column is null in that case: it names only an account acted on).
 		count: meta(optional(number), {
 			description:
 				'Number of sessions revoked. Omitted on `outcome=failure` because no revocation was attempted.'
@@ -359,7 +313,6 @@ export const audit_metadata_schemas = Object.freeze({
 		credential_type: credential_type_meta
 	}),
 	token_revoke_all: loose_object({
-		// Same shape as `session_revoke_all` for failures.
 		count: meta(optional(number), {
 			description:
 				'Number of tokens revoked. Omitted on `outcome=failure` because no revocation was attempted.'
@@ -372,12 +325,6 @@ export const audit_metadata_schemas = Object.freeze({
 				'Probed account id when the target lookup missed (`target_account_id` is null in that case: it names only an account acted on).'
 		})
 	}),
-	// `role_grant_id` is optional on `role_grant_create` because failed grants
-	// (e.g. admin-grant-path denied) never produce a role_grant row.
-	// `self_service: true` is set by the self-service role toggle in
-	// `self_service_role_actions.ts` — declared explicitly rather than
-	// riding on `loose_object` permissiveness so the field is part of
-	// the documented schema surface.
 	role_grant_create: loose_object({
 		role: meta(string, { description: 'Role being granted.' }),
 		role_grant_id: meta(optional(Uuid), {
@@ -422,8 +369,6 @@ export const audit_metadata_schemas = Object.freeze({
 				'The revoked anchor grant whose `RoleSpec.revoked_with` cascade revoked this one. Omitted on a direct revoke.'
 		})
 	}),
-	// `offer_id` is optional because failed creates (e.g. admin-grant-path
-	// denied, `authorize` callback denied) never produce an offer row.
 	role_grant_offer_create: loose_object({
 		offer_id: meta(optional(Uuid), {
 			description: 'Id of the created offer row. Omitted when the create failed before insert.'
@@ -434,10 +379,8 @@ export const audit_metadata_schemas = Object.freeze({
 		}),
 		to_account_id: meta(Uuid, { description: 'Account the offer is directed to.' })
 	}),
-	// `role_grant_create` is emitted alongside on accept — two events per accept by
-	// design: offer-lifecycle audit + role-grant-lifecycle audit. A refused
-	// accept (a builtin-role offer that must not mint) is an `outcome=failure`
-	// row with no `role_grant_id` (nothing was minted) and the wire `reason`.
+	// A successful accept also writes a `role_grant_create` row: one for the
+	// offer's lifecycle, one for the grant's.
 	role_grant_offer_accept: loose_object({
 		offer_id: meta(Uuid, { description: 'Id of the accepted (or refused) offer.' }),
 		role_grant_id: meta(optional(Uuid), {
@@ -505,9 +448,6 @@ export const audit_metadata_schemas = Object.freeze({
 		email: meta(nullable(string), { description: 'Invited email address; null when not set.' }),
 		username: meta(nullable(string), { description: 'Invited username; null when not set.' })
 	}),
-	// A delete of an id naming no unclaimed invite writes an `outcome=failure`
-	// row with no `invite_id`: `reason` carries the failure category and
-	// `attempted_invite_id` the probed id.
 	invite_delete: loose_object({
 		invite_id: meta(optional(Uuid), {
 			description: 'Id of the deleted invite. Omitted on `outcome=failure`.'
@@ -520,13 +460,13 @@ export const audit_metadata_schemas = Object.freeze({
 				'Probed invite id when no unclaimed invite matched. Set only on `outcome=failure`.'
 		})
 	}),
-	// Account/actor deletion snapshots identity into metadata so the
-	// identity behind a now-orphaned audit id survives a purge (the
-	// `audit_log` id columns carry no FK). `delete` = soft (reversible
-	// tombstone), `purge` = hard (irreversible cascading removal). Known
-	// fields are optional so the same schema validates the success
-	// snapshot and the not-found failure shape (`reason` /
-	// `attempted_account_id`). See `auth/CLAUDE.md` §Admin actions.
+	// Account/actor deletion snapshots identity into metadata so the identity
+	// behind a now-orphaned audit id survives a purge (the `audit_log` id
+	// columns carry no FK). `delete` = soft (reversible tombstone), `purge` =
+	// hard (irreversible cascading removal). Known fields are optional so the
+	// same schema validates the success snapshot and the failure shapes:
+	// `reason`, with `attempted_account_id` when the account was not found. See
+	// `auth/CLAUDE.md` §Admin actions.
 	account_delete: loose_object({
 		username: meta(optional(string), { description: 'Username at soft-delete time.' }),
 		email: meta(optional(nullable(string)), {
@@ -551,11 +491,6 @@ export const audit_metadata_schemas = Object.freeze({
 			description: 'Probed account id when the target was missing (`outcome=failure`).'
 		})
 	}),
-	// `account_undelete` / `actor_undelete` are the reactivation events
-	// (clearing the soft-delete tombstone). Same identity-snapshot shape as
-	// the delete events so reviewers see who was reactivated; `reason` /
-	// `attempted_account_id` carry the not-found failure shape. Admin-only —
-	// the self path is unreachable (a tombstoned account can't authenticate).
 	account_undelete: loose_object({
 		username: meta(optional(string), { description: 'Username at reactivation time.' }),
 		email: meta(optional(nullable(string)), {
@@ -582,11 +517,9 @@ export const audit_metadata_schemas = Object.freeze({
 		old_value: meta(unknown, { description: 'Setting value before the update.' }),
 		new_value: meta(unknown, { description: 'Setting value after the update.' })
 	}),
-	// Row deleted through the generic db-admin table browser
-	// (`http/db_routes.ts` / the Rust spine's `fuz_db_admin`), attributed to
-	// the acting actor the role gate admitted and its account. Emitted only on
-	// a successful delete; post-composite-refusal the delete is provably
-	// single-row, so no count.
+	// A row deleted through the db-admin table browser (`http/db_routes.ts`).
+	// Success only. A composite primary key is refused, so it is always one row
+	// and needs no count.
 	db_admin_row_delete: loose_object({
 		table: meta(string, { description: 'Table the row was deleted from.' }),
 		pk_column: meta(string, {
@@ -597,10 +530,6 @@ export const audit_metadata_schemas = Object.freeze({
 				"Primary-key value of the deleted row, as the row's canonical `::text` rendering."
 		})
 	}),
-	// An admin cleared an account's login and password-change failure buckets
-	// (`account_lockout_clear`). Nothing on a success but the target column;
-	// a miss carries the failure category and the probed id, as the
-	// revoke-alls do.
 	account_lockout_clear: loose_object({
 		reason: meta(optional(string), {
 			description: 'Failure category. Set only on `outcome=failure`.'
@@ -610,11 +539,10 @@ export const audit_metadata_schemas = Object.freeze({
 				'Probed account id when the target lookup missed (`target_account_id` is null in that case: it names only an account acted on).'
 		})
 	}),
-	// A mutation refused at its pre-commit role snapshot reconfirm (403
-	// `role_revoked`): a grant it was authorized on was revoked or expired
-	// before its commit, so its writes — and the success rows written with
-	// them — rolled back. Always `outcome=failure`, on the pool; the
-	// acting actor and its account in the columns.
+	// A request refused (403 `role_revoked`) because authority it was admitted
+	// on ended before its commit, so its writes — and the success rows written
+	// with them — rolled back. Always `outcome=failure`, on the pool; the acting
+	// actor and its account in the columns.
 	role_snapshot_refused: loose_object({
 		surface: meta(literals(['action', 'route']), {
 			description: 'What was dispatched: an RPC/WebSocket action, or a REST route.'
@@ -651,47 +579,43 @@ export interface AuditLogEvent {
 	 * the offer.
 	 */
 	actor_id: Uuid | null;
+	/**
+	 * The initiator's account. Null when there is none to name, such as a login
+	 * with an unknown username, and on `role_grant_offer_expire`, which a sweep
+	 * writes.
+	 */
 	account_id: Uuid | null;
+	/**
+	 * The account the event targets, which is the initiator's own on a
+	 * self-service role toggle. Null when it targets none, as on
+	 * `session_revoke`, and when an admin action such as a purge finds no
+	 * account to act on, which puts the probed id in `metadata`. A refused
+	 * `role_grant_assign` or `role_grant_offer_create` carries the id the caller
+	 * sent, which may name no account.
+	 *
+	 * An `account`- or `role`-scoped connection close (`RevocationScope`) keys
+	 * on `target_account_id ?? account_id`.
+	 */
 	target_account_id: Uuid | null;
 	/**
-	 * Actor-grain target — populated when the event subject is bound to
-	 * a specific actor.
+	 * The actor the event is about, when it is about one.
 	 *
-	 * Concretely:
-	 * - Always populated: `role_grant_revoke` and `role_grant_create`
-	 *   (admin direct-grant, self-service toggle, and in-tx
-	 *   `role_grant_offer_accept` all populate both target columns — the
-	 *   role_grant's grantee is the actor-grain subject regardless of who
-	 *   initiated the grant), `role_grant_offer_accept` on accept (the
-	 *   accept binds the actor deterministically), `role_grant_offer_decline`
-	 *   (the grantor actor — decline is *to* the offering actor).
-	 * - Conditionally populated: offer-shape events
-	 *   (`role_grant_offer_create`, `_expire`, `_retract`, `_supersede`)
-	 *   carry the actor when the offer was actor-targeted at create time
-	 *   (`role_grant_offer.to_actor_id` set), null when the offer was
-	 *   account-grain (any actor on `to_account_id` may accept).
-	 * - Populated with the removed actor: the per-actor `actor_delete` /
-	 *   `actor_purge` / `actor_undelete` rows an account removal or
-	 *   reactivation writes.
-	 * - Not populated: other admin actions and account-shape events
-	 *   (login, logout, signup, bootstrap, password_change, session/token
-	 *   revoke, app_settings_update, invite events) — subject is the
-	 *   account or no specific resource, not an actor-bound role_grant.
-	 * - Not populated: events whose principal isn't an actor-bound
-	 *   resource (e.g. consumer events that name a non-actor scope in
-	 *   metadata).
+	 * - `role_grant_create` and `role_grant_revoke`: the grantee, whoever
+	 *   initiated. Null only on a refused `role_grant_assign` that names no
+	 *   actor.
+	 * - `role_grant_offer_accept`: the accepting actor.
+	 * - `role_grant_offer_decline`: the actor that made the offer.
+	 * - The actor the offer names, null when it names only an account:
+	 *   `role_grant_offer_create`, `role_grant_offer_retract`,
+	 *   `role_grant_offer_expire`, and `role_grant_offer_supersede`.
+	 * - The removed or reactivated actor: `actor_delete`, `actor_purge`, and
+	 *   `actor_undelete`.
+	 * - Null on every other builtin event.
 	 *
-	 * Multi-actor invariants this column relies on: when both
-	 * `target_actor_id` and `target_account_id` are populated they refer
-	 * to the same account (`actor.account_id`-derivable). The invariant
-	 * holds uniformly across every populated event including decline
-	 * (the grantor's account is joined into the decline RETURNING) and
-	 * the supersede cascade (the recipient account is known on
-	 * `role_grant_offer.to_account_id`). An `account`- or
-	 * `role`-scoped connection close keys on `target_account_id ??
-	 * account_id`, since sessions are account-grain; a `session` or `token`
-	 * close keys on the row's metadata (`to_connection_close_target` in
-	 * `actions/connection_closer.ts`).
+	 * On a success row with both targets, `target_actor_id` is an actor of
+	 * `target_account_id`. A refused `role_grant_assign` or
+	 * `role_grant_offer_create` row carries both ids as the caller sent them,
+	 * so they can disagree.
 	 */
 	target_actor_id: Uuid | null;
 	ip: string | null;
@@ -699,9 +623,9 @@ export interface AuditLogEvent {
 	metadata: Record<string, unknown> | null;
 }
 
-/** Input for creating an audit log entry. */
 export interface AuditLogInput<T extends string = AuditEventType> {
 	event_type: T;
+	/** @default 'success' */
 	outcome?: AuditOutcome;
 	actor_id?: Uuid | null;
 	account_id?: Uuid | null;
@@ -709,9 +633,9 @@ export interface AuditLogInput<T extends string = AuditEventType> {
 	target_actor_id?: Uuid | null;
 	ip?: string | null;
 	/**
-	 * Per-event-type metadata. Builtin `T` narrows to `AuditMetadataMap[T]`;
-	 * consumer strings widen to a generic record (validation runs against
-	 * `AuditLogConfig.metadata_schemas` at insert time).
+	 * Builtin `T` narrows to `AuditMetadataMap[T]`; a consumer's event type
+	 * widens to a generic record. Validated against
+	 * `AuditLogConfig.metadata_schemas` at insert time, unless null or omitted.
 	 */
 	metadata?: T extends AuditEventType
 		? (AuditMetadataMap[T] & Record<string, unknown>) | null
@@ -737,14 +661,10 @@ export interface RoleGrantAuditGrant {
  * Every such row carries the grant's `role`, its `role_grant_id` when it has
  * one, and its scope as `scope_kind` and `scope_id` (both `null` for a global
  * grant), so a reader of either event finds a scoped grant's kind beside its
- * id; then the site's own fields from `extra` (`reason`, `cause_id`,
- * `source_offer_id`, `self_service`), leaving out a `null` or `undefined`
- * one, as the Rust twin leaves out a `null`. Twin of the Rust spine's
- * `role_grant_audit_metadata`.
+ * id. Twin of the Rust spine's `role_grant_audit_metadata`.
  *
- * @param grant - the grant the row names
- * @param extra - the site's own fields
- * @returns the row's metadata
+ * @param extra - the site's own fields (`reason`, `cause_id`,
+ *   `source_offer_id`, `self_service`); a `null` or `undefined` one is left out
  */
 export const role_grant_audit_metadata = <
 	G extends RoleGrantAuditGrant,
@@ -777,22 +697,8 @@ export type RoleGrantAuditMetadata<G extends RoleGrantAuditGrant> = {
 } & (G extends { role_grant_id: Uuid } ? { role_grant_id: Uuid } : { role_grant_id?: Uuid });
 
 /**
- * Configuration bundle for audit-log event types and metadata schemas.
- *
- * Lets consumers extend the closed `AUDIT_EVENT_TYPES` enum with their own
- * event strings (and `@fuzdev/fuz_schema` metadata schemas) without
- * forking. Pass to
- * `create_audit_emitter` (or `query_audit_log` for in-tx call sites) as the
- * optional `config` argument; both default to `builtin_audit_log_config`.
- *
- * The DB column is `TEXT NOT NULL` and never enforced an enum, so consumer
- * event types round-trip through `query_audit_log_list` and SSE identically
- * to builtins.
- *
- * Constructed configs are deep-frozen (wrapper, `event_types`,
- * `metadata_schemas`) to catch accidental mutation bugs early. Not a
- * security boundary against in-process code, which can subvert audit
- * logging through other paths.
+ * The audit event types a backend recognizes, and their metadata schemas.
+ * `create_audit_log_config` adds a consumer's own events to the builtins.
  */
 export interface AuditLogConfig {
 	/** All recognized event-type strings — fuz_app builtins plus consumer extras. */
@@ -810,34 +716,27 @@ export const builtin_audit_log_config: AuditLogConfig = Object.freeze({
 	metadata_schemas: audit_metadata_schemas
 });
 
-/** Options for `create_audit_log_config`. */
 export interface CreateAuditLogConfigOptions {
 	/**
-	 * Extra event types keyed by event-type string. Value is a metadata
-	 * schema (`@fuzdev/fuz_schema`), or `null` to register the type
-	 * without validation (row still written, metadata stored as raw JSONB).
-	 *
-	 * Collisions with builtin event-type strings throw at construction, and so
-	 * does a value that is neither `null` nor a schema.
-	 * Schemas are run via `parse` at insert time; mismatches log + count
-	 * but never throw (fail-open — see the drift counters in `auth/audit_log_queries.ts`).
+	 * The consumer's event types: each key an `AuditEventTypeName` that no
+	 * builtin uses, its value a metadata schema (`@fuzdev/fuz_schema`), or
+	 * `null` to register the type without validation. Metadata a schema refuses
+	 * at insert time is logged and counted, and the row is written anyway (the
+	 * drift counters in `auth/audit_log_queries.ts`).
 	 */
 	extra_events?: Readonly<Record<string, AnySchema | null>>;
 }
 
 /**
- * Build an `AuditLogConfig` by merging fuz_app builtins with consumer extras.
+ * Build an `AuditLogConfig` of the builtins and `options.extra_events`, frozen.
+ * With no extras it is `builtin_audit_log_config` itself.
  *
- * Throws when an `extra_events` key collides with a builtin event type, or
- * fails `AuditEventTypeName` format validation.
+ * Call once at startup, and pass the result to `create_audit_emitter` as
+ * `audit_log_config` in the consumer's `audit_factory`.
  *
- * Call once at startup; pass the result into the consumer's `audit_factory`
- * body — typically `({db, log}) => create_audit_emitter({db, log,
- * audit_log_config, ...})` — so it gets captured inside the bound
- * `AppDeps.audit` emitter. Builtin handlers omit the `audit_log_config`
- * slot and pick up `builtin_audit_log_config`.
- *
- * @throws Error when an `extra_events` key collides with a builtin event type or fails `AuditEventTypeName` format validation, or its value is neither `null` nor a schema
+ * @throws Error when an `extra_events` key collides with a builtin event type
+ *   or fails `AuditEventTypeName` format validation, or its value is neither
+ *   `null` nor a schema
  */
 export const create_audit_log_config = (options?: CreateAuditLogConfigOptions): AuditLogConfig => {
 	const extras = options?.extra_events;
@@ -876,21 +775,23 @@ export const create_audit_log_config = (options?: CreateAuditLogConfigOptions): 
 /** Default page size for audit log listings. */
 export const AUDIT_LOG_LIST_LIMIT_DEFAULT = 50;
 
-/** Options for listing audit log entries. */
 export interface AuditLogListOptions {
+	/** @default AUDIT_LOG_LIST_LIMIT_DEFAULT */
 	limit?: number;
 	offset?: number;
 	/**
-	 * Event-type filter. Accepts any string — builtins or consumer-registered
-	 * via `create_audit_log_config({extra_events})`. The DB column is
-	 * `TEXT NOT NULL` with no CHECK, so unknown strings simply match nothing.
+	 * Any string, a builtin or a consumer's own type. An empty string filters
+	 * nothing. With `event_type_in`, a row has to match both.
 	 */
 	event_type?: string;
+	/** Matches any of these types. An empty array filters nothing. */
 	event_type_in?: Array<string>;
+	/** Matches the event's `account_id` or its `target_account_id`. */
 	account_id?: Uuid;
 	outcome?: AuditOutcome;
 	/**
-	 * When set, only return events with `seq` greater than this value. Enables
+	 * When set, only return events with `seq` greater than this value, still
+	 * newest first, so a gap wider than `limit` loses its oldest rows. Enables
 	 * SSE reconnection gap fill. `seq` is assigned at INSERT; an in-transaction
 	 * row commits later, so a row can become visible after a higher `seq` — a
 	 * gap fill can miss one that commits while the stream is down.
@@ -899,17 +800,12 @@ export interface AuditLogListOptions {
 }
 
 /**
- * Client-safe audit log event, a `@fuzdev/fuz_schema` schema.
+ * The client-safe wire row of an audit event.
  *
- * `event_type` is `AuditEventTypeName` (regex-validated string, at most
- * `NAME_LENGTH_MAX` characters) — matches
- * the `AuditLogEvent` row and the DB's `TEXT NOT NULL` column. Consumer
- * types registered via `create_audit_log_config({extra_events})` round-trip
- * through queries, `on_audit_event` callbacks, and JSON-RPC responses
- * identically to builtins. `AuditLogInput<T>` stays parameterized on the
- * write side so `AuditMetadataMap` narrows metadata per event type. `seq` is
- * an integer within `Number.MAX_SAFE_INTEGER`, the integers a JSON number
- * holds exactly.
+ * `event_type` is any `AuditEventTypeName`, not only a builtin, so a consumer's
+ * types (`CreateAuditLogConfigOptions.extra_events`) parse as builtins do.
+ * `seq` is an integer within `Number.MAX_SAFE_INTEGER`, the integers a JSON
+ * number holds exactly.
  */
 export const AuditLogEventJson = object({
 	id: Uuid,
@@ -926,7 +822,12 @@ export const AuditLogEventJson = object({
 });
 export type AuditLogEventJson = Infer<typeof AuditLogEventJson>;
 
-/** Audit log events with resolved usernames, a `@fuzdev/fuz_schema` schema. */
+/**
+ * `AuditLogEventJson` with usernames. `username` is the initiator's, found
+ * through `actor_id`, then `account_id`. `target_username` is the target's,
+ * found the same way. `null` when neither id matches a row, such as after a
+ * purge.
+ */
 export const AuditLogEventWithUsernamesJson = object({
 	...AuditLogEventJson.def,
 	username: nullable(string),
@@ -934,7 +835,7 @@ export const AuditLogEventWithUsernamesJson = object({
 });
 export type AuditLogEventWithUsernamesJson = Infer<typeof AuditLogEventWithUsernamesJson>;
 
-/** Role_grant history events with resolved usernames, a `@fuzdev/fuz_schema` schema. */
+/** Role_grant history events with resolved usernames. */
 export const RoleGrantHistoryEventJson = object({
 	...AuditLogEventJson.def,
 	username: nullable(string),
@@ -944,10 +845,7 @@ export type RoleGrantHistoryEventJson = Infer<typeof RoleGrantHistoryEventJson>;
 
 const { is_current: _, ...admin_session_entries } = AuthSessionJson.def;
 
-/**
- * Admin session listing (session + username, without `is_current`), a
- * `@fuzdev/fuz_schema` schema. `username` is a plain string.
- */
+/** Admin session listing (session + username, without `is_current`). */
 export const AdminSessionJson = object({
 	...admin_session_entries,
 	username: string

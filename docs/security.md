@@ -999,10 +999,10 @@ after it commits, so every revocation is one or the other.
 - **Audit SSE stream.** A dead credential answers `401
   authentication_required` and a lost role `403 insufficient_permissions`,
   the statuses the gates would have given a moment later; a failed re-read
-  answers `500`. A registration closed while pending answers `200` with a
-  body that is the connect comment and nothing else — to an `EventSource`, a
-  stream closed the instant it opened — and the client's reconnect is answered
-  by the gates.
+  answers `500` or `503`, unless the server is shutting down. A registration
+  closed while pending answers `200` with a body that is the connect comment
+  and nothing else — to an `EventSource`, a stream closed the instant it opened
+  — and the client's reconnect is answered by the gates.
 
 **Frames sent before admission.** Frames a client sends after the handshake
 are queued, dispatched in arrival order once the connection is admitted, and
@@ -2766,6 +2766,9 @@ Client IP is resolved from `X-Forwarded-For` before auth and rate limiting:
   and a `/0` entry (`0.0.0.0/0`, `::/0`) is refused naming the entry: it would
   trust every client as a proxy, letting any caller's `X-Forwarded-For` pick
   the IP every per-IP limiter keys on
+- An entry that is not a bare IP or a range of one is refused at parse time: a
+  port, brackets, or a zone. So is a range of IPv4-mapped addresses
+  (`::ffff:10.0.0.0/104`), which is written as IPv4
 
 **Cross-impl parity**: the `login_security` cross-backend suite pins XFF
 resolution end-to-end on both spines — distinct `X-Forwarded-For` IPs get

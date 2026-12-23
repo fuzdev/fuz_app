@@ -1,12 +1,7 @@
 /**
- * Hono-free wire schemas + route shape for the audit-log SSE stream.
- *
- * Split from `audit_log_routes.ts` (whose handler pulls `hono/streaming` via
- * `realtime/sse`) so cross-process test suites can build the audit-stream
- * route shape without dragging the in-process SSE handler, and its optional
- * `hono` peer, onto a backend-spawning consumer. `audit_log_routes.ts` imports
- * these back and attaches the live SSE handler; single source of truth for the
- * wire shape.
+ * The wire schemas and route shape of the audit-log SSE stream, apart from the
+ * handler, so a cross-process test suite can build the route surface without
+ * importing it. `auth/audit_log_routes.ts` attaches the handler.
  *
  * @module
  */
@@ -17,8 +12,8 @@ import { define_route_shape, type RouteShape } from '../http/route_spec.ts';
 import { ActingActor } from '../primitive_schemas.ts';
 
 /**
- * Query schema for the audit-log SSE route, a `@fuzdev/fuz_schema` `object`
- * that refuses unknown keys — multi-actor admins pass `?acting=<uuid>`.
+ * Query schema for the audit-log SSE route. It refuses unknown keys, and
+ * multi-actor admins pass `?acting=<uuid>`.
  */
 export const AuditStreamQuery = object({ acting: ActingActor });
 export type AuditStreamQuery = Infer<typeof AuditStreamQuery>;
@@ -26,7 +21,10 @@ export type AuditStreamQuery = Infer<typeof AuditStreamQuery>;
 /** Default role required to access the audit-log SSE route. */
 export const DEFAULT_AUDIT_STREAM_ROLE = 'admin';
 
-/** The audit stream's `auth`: the gates its handler may itself answer as. */
+/**
+ * The audit stream's `auth`. Its type decides which gate errors the route's
+ * handler may answer (`RouteHandlerResult`).
+ */
 export interface AuditStreamAuth {
 	account: 'required';
 	actor: 'required';
@@ -36,13 +34,11 @@ export interface AuditStreamAuth {
 }
 
 /**
- * The `GET /audit/stream` SSE route shape minus its handler — pure hono-free
- * data. `create_audit_log_route_specs` attaches the live SSE handler to it
- * (`attach_route_handler`); cross-process surface builders attach a stub. The
- * output is `literal(null)` because SSE streams have no JSON response body.
+ * The `GET /audit/stream` SSE route shape minus its handler, free of Hono.
+ * `create_audit_log_route_specs` attaches the live SSE handler to it
+ * (`attach_route_handler`); cross-process surface builders attach a stub.
  *
- * @param required_role - role gating the stream (default `DEFAULT_AUDIT_STREAM_ROLE`)
- * @returns the SSE route shape minus its handler
+ * @param required_role - the role gating the stream, held as a global grant
  */
 export const create_audit_log_route_shape = (
 	required_role: string = DEFAULT_AUDIT_STREAM_ROLE

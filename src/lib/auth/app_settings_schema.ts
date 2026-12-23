@@ -1,5 +1,5 @@
 /**
- * App settings types and client-safe schemas, `@fuzdev/fuz_schema` schemas.
+ * App settings types and client-safe schemas.
  *
  * Single-row table for global app configuration (e.g. open signup toggle).
  *
@@ -25,7 +25,10 @@ export const AppSettingsJson = object({
 });
 export type AppSettingsJson = Infer<typeof AppSettingsJson>;
 
-/** Admin app settings with the updater's username resolved. */
+/**
+ * Admin app settings. `updated_by_username` is the updater's actor name, `null`
+ * when no actor matches `updated_by`.
+ */
 export const AppSettingsWithUsernameJson = object({
 	...AppSettingsJson.def,
 	updated_by_username: nullable(string)
