@@ -1,8 +1,6 @@
 /**
  * Audit log completeness tests — wires the composable suite against fuz_app's standard routes.
  *
- * Verifies that every auth mutation route produces the expected audit log event.
- *
  * @module
  */
 

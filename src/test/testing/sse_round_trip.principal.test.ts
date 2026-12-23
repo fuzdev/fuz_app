@@ -1,7 +1,7 @@
 /**
  * Tests for `pick_sse_route_principal`: a route admitting both the daemon
- * token and a session is opened with a session, and a stream no session
- * revoke can close throws while the revoke is asserted.
+ * token and a session is opened with a session, and a stream opened as the
+ * daemon token or with no credential throws while the revoke is asserted.
  *
  * @module
  */

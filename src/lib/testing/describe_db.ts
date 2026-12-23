@@ -79,7 +79,7 @@ const resolve_describe_db_exclusions = (
 	}
 	const defaults: Record<string, string> = { ...DESCRIBE_DB_DEFAULT_INVARIANT_EXCLUSIONS };
 	for (const name of options?.include_db_invariants ?? []) {
-		if (!(name in defaults)) {
+		if (!Object.hasOwn(DESCRIBE_DB_DEFAULT_INVARIANT_EXCLUSIONS, name)) {
 			throw new Error(`${label}: include_db_invariants '${name}' is not excluded by default`);
 		}
 		delete defaults[name];

@@ -98,6 +98,13 @@ describe('ErrorCoverageCollector', () => {
 		);
 	});
 
+	test("a HEAD response covers its GET route's rows", () => {
+		const collector = new ErrorCoverageCollector(spec.route_error_maps);
+		collector.record([route], 'HEAD', '/api/things/x', 404, 'thing_not_found');
+		collector.record([route], 'HEAD', '/api/things/x', 401, null);
+		assert.deepStrictEqual(rows(collector), ['400 invalid_route_params', '403 gate_refused']);
+	});
+
 	test('assert_and_record refuses a consumed body without a code', async () => {
 		const collector = new ErrorCoverageCollector(spec.route_error_maps);
 		const response = new Response(JSON.stringify({ error: 'gate_refused' }), {

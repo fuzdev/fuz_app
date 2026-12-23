@@ -58,7 +58,11 @@ export const to_field_json_schema = (field_schema: AnySchema): Record<string, un
 		const branches = (json.anyOf as Array<Record<string, unknown>>).filter(
 			(branch) => branch.type !== 'null'
 		);
-		if (branches.length === 1) return branches[0]!;
+		if (branches.length === 1) {
+			const branch = branches[0]!;
+			// a default sits beside the `anyOf`
+			return Object.hasOwn(json, 'default') ? { ...branch, default: json.default } : branch;
+		}
 	}
 	if (Array.isArray(json.type)) {
 		const types = (json.type as Array<unknown>).filter((t) => t !== 'null');

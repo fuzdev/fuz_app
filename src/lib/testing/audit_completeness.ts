@@ -17,7 +17,8 @@ import { ROLE_ADMIN } from '../auth/role_schema.ts';
 import {
 	AUDIT_EVENT_TYPES,
 	type AuditEventType,
-	type AuditLogEventWithUsernamesJson
+	type AuditLogEventWithUsernamesJson,
+	type AuditOutcome
 } from '../auth/audit_log_schema.ts';
 import type { TestAccount } from './test_app.ts';
 import { create_test_request_headers } from './test_origin.ts';
@@ -140,6 +141,22 @@ const assert_event_credential_type = (
 	);
 };
 
+/** Assert that the newest event of a type records `outcome`. */
+const assert_event_outcome = (
+	events: ReadonlyArray<AuditLogEventWithUsernamesJson>,
+	expected: AuditEventType,
+	outcome: AuditOutcome,
+	context: string
+): void => {
+	const match = events.find((e) => e.event_type === expected);
+	assert.ok(match, `Expected '${expected}' audit event after ${context}`);
+	assert.strictEqual(
+		match.outcome,
+		outcome,
+		`Expected '${expected}' audit outcome === '${outcome}' after ${context}`
+	);
+};
+
 /** Headers for unauthenticated JSON requests (login, signup). */
 const UNAUTHENTICATED_JSON_HEADERS: Record<string, string> = create_test_request_headers({
 	'content-type': 'application/json'
@@ -201,7 +218,7 @@ export const describe_audit_completeness_tests = (options: AuditCompletenessTest
 				assert.strictEqual(res.status, 200);
 
 				const events = await read_audit_log({ request: fixture.transport }, rpc_path, observer);
-				assert_has_event(events, 'login', 'POST /login (success)');
+				assert_event_outcome(events, 'login', 'success', 'POST /login (success)');
 			});
 
 			test('login failure produces login event with failure outcome', async () => {
@@ -221,7 +238,7 @@ export const describe_audit_completeness_tests = (options: AuditCompletenessTest
 				assert.strictEqual(res.status, 401);
 
 				const events = await read_audit_log({ request: fixture.transport }, rpc_path, observer);
-				assert_has_event(events, 'login', 'POST /login (failure)');
+				assert_event_outcome(events, 'login', 'failure', 'POST /login (failure)');
 			});
 
 			test('logout produces logout event', async () => {

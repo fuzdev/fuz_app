@@ -12,6 +12,7 @@ import { Hono } from 'hono';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import { apply_route_specs, type RouteSpec } from '../http/route_spec.ts';
+import { get_request_path } from '../http/request_target.ts';
 import { format_route_key } from '../http/surface_query.ts';
 import { is_public_auth, type RouteAuth } from '../http/auth_shape.ts';
 import {
@@ -52,7 +53,8 @@ export const create_test_app_from_specs = (
 	auth_ctx?: RequestContext,
 	credential_type?: BuiltinCredentialType
 ): Hono => {
-	const app = new Hono();
+	// routes on the raw path, as the assembled server does
+	const app = new Hono({ getPath: get_request_path });
 	const db = create_stub_db();
 	const log = new Logger('test', { level: 'off' });
 	app.use('/*', async (c, next) => {

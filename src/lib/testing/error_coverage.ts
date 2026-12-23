@@ -102,8 +102,9 @@ export class ErrorCoverageCollector {
 	readonly observed: Set<string> = new Set();
 
 	/**
-	 * Record an observed error response, unchecked, under the template of the route
-	 * `find_route_spec` finds. A path that matches no route is recorded and covers nothing.
+	 * Record an observed error response, unchecked, under the method and template of the
+	 * route `find_route_spec` finds, so a `HEAD` covers the `GET` route's errors. A path that
+	 * matches no route is recorded and covers nothing.
 	 *
 	 * @param path - the request path, or the route's template
 	 * @param code - the body's `error` code, which covers that code alone. `null`, for a
@@ -117,8 +118,7 @@ export class ErrorCoverageCollector {
 		code: string | null
 	): void {
 		const spec = find_route_spec(route_specs, method, path);
-		const spec_path = spec ? spec.path : path;
-		const base_key = `${method} ${spec_path}:${status}`;
+		const base_key = `${format_route_key(spec ?? { method, path })}:${status}`;
 		this.observed.add(code === null ? base_key : `${base_key}:${code}`);
 	}
 

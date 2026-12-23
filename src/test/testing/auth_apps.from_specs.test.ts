@@ -6,7 +6,7 @@
 
 import { route_ok } from '#lib/http/route_result.ts';
 import { describe, assert, test } from 'vitest';
-import { literal, object } from '@fuzdev/fuz_schema/schema.ts';
+import { literal, object, pipe, regex, string } from '@fuzdev/fuz_schema/schema.ts';
 import { create_test_app_from_specs } from '#lib/testing/auth_apps.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
 import { define_route, type RouteSpec } from '#lib/http/route_spec.ts';
@@ -71,5 +71,22 @@ describe('create_test_app_from_specs', () => {
 		const app = create_test_app_from_specs(test_specs, ctx);
 		const res = await app.request('/admin', { method: 'POST', headers: JSON_HEADERS });
 		assert.strictEqual(res.status, 200);
+	});
+
+	test('a param pattern is matched against the percent-encoded value, as the server matches it', async () => {
+		const app = create_test_app_from_specs([
+			define_route({
+				method: 'GET',
+				path: '/things/:name{\\S+}',
+				auth: { account: 'none', actor: 'none' },
+				handler: () => route_ok({ ok: true }),
+				description: 'A route whose pattern refuses a decoded space',
+				params: object({ name: pipe(string, regex(/^[a-z]+$/)) }),
+				input: literal(null),
+				output: object({ ok: literal(true) })
+			})
+		]);
+		assert.strictEqual((await app.request('/things/a')).status, 200);
+		assert.strictEqual((await app.request('/things/a%20b')).status, 400);
 	});
 });

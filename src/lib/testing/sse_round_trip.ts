@@ -311,7 +311,7 @@ export const describe_sse_route_tests = (options: SseRouteTestOptions): void => 
 								const closed = await sse.wait_for_close(2000);
 								assert.ok(
 									closed,
-									`${route_config.path}: stream did not close within 2s after session_revoke_all`
+									`${route_config.path}: stream did not close within 2s after ${account_session_revoke_all_action_spec.method}`
 								);
 							}
 						} finally {

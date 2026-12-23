@@ -69,6 +69,16 @@ describe('generate_valid_string_param', () => {
 		assert.ok(s.parse(FactHashSchema, value).ok);
 	});
 
+	test('a patterned field gets its default, nullable or not', () => {
+		const Zz = s.pipe(s.string, s.regex(/^zz\d$/));
+		const Params = s.object({
+			plain: s.with_default(Zz, 'zz1'),
+			nullable: s.with_default(s.nullable(Zz), 'zz1')
+		});
+		assert.strictEqual(string_of(Params, 'plain'), 'zz1');
+		assert.strictEqual(string_of(Params, 'nullable'), 'zz1');
+	});
+
 	test('a field no candidate passes is null', () => {
 		const Params = s.object({
 			never: s.pipe(
