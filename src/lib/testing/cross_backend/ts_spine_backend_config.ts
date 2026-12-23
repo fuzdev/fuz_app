@@ -7,9 +7,8 @@ import '../assert_dev_env.ts';
  * The TS analog of `rust_spine_stub_backend_config` (which spawns the Rust spine):
  * these spawn fuz_app's own TS impl over real HTTP with no domain layer, so
  * the `cross_backend_ts_node` / `cross_backend_ts_bun` self-test projects
- * verify fuz_app's wire path in its own repo on both JS runtimes. All run
- * against in-memory pglet (`memory://`) — no external Postgres, unlike the
- * Rust path.
+ * verify fuz_app's wire path in its own repo on both JS runtimes. Each runs over
+ * in-memory pglet unless `database_url` names another database.
  *
  * The binary writes its daemon token to `{FUZ_TESTING_TS_SPINE_DIR}/run/daemon_token`;
  * anchoring the dir to `paths.root` makes that equal `paths.daemon_token_path`,
@@ -39,23 +38,11 @@ import {
 } from './spine_surface_constants.ts';
 
 /**
- * What the TS spine binary declares as any backend would —
- * `ts_default_capabilities` with every `MountFlag` stated, all `true`: `ws`
- * (the binary mounts `/api/ws` through `create_app_server`'s `ws_endpoints`),
- * `cell_crud` + `cell_relations` (`full_spine_mount` live-mounts the full cell
- * surface over the `fuz_cell` namespace), `fact_serving` (the cell-gated serve
- * route, the `fuz_facts` namespace and `_testing_put_fact`),
- * `fact_serving_admin_hash` (the admin bare-hash route), `sse`
- * (the binary wires `audit_log_sse`), `ready` (the binary live-mounts the
- * `/ready` deploy gate in `build_spine_app`), `peer_request` (the backend
- * WS transport's `request_connection` path drives server→client `peer/ping`),
- * `ws_account_actions` (the binary mounts its full action set on `/api/ws`,
- * the account actions among them), `ws_role_gated` (the binary mounts the
- * role-gated WS endpoint at `SPINE_ROLE_GATED_WS_PATH`), and every
- * `CONSUMER_TESTING_BACKDOOR_METHODS` entry as `testing_backdoors`
- * (`full_spine_mount` mounts them all, on `/api/rpc` and `/api/ws`). The Node
- * binary's; `ws_refusal_body` stays `false`, as `@hono/node-server` drops a
- * refused upgrade's body.
+ * What the Node spine binary declares, as any backend would:
+ * `ts_default_capabilities`, with every `MountFlag` `true` and every
+ * `CONSUMER_TESTING_BACKDOOR_METHODS` entry, since the binary mounts them all.
+ * `ws_refusal_body` stays `false`, as `@hono/node-server` drops a refused
+ * upgrade's body.
  */
 const ts_spine_declared_capabilities: ConsumerCapabilities = Object.freeze({
 	...ts_default_capabilities,
@@ -73,13 +60,9 @@ const ts_spine_declared_capabilities: ConsumerCapabilities = Object.freeze({
 });
 
 /**
- * Capabilities for the TS spine binary — its declared ones with every
- * reference policy `true` (`to_reference_spine_capabilities`):
- * `cell_gated_create` (`full_spine_mount` mounts the
- * `test_cell_gated_create_authorize` policy), `rooms` and `presence`
- * (`full_spine_mount` mounts the room and presence verbs on its WS endpoints
- * with `create_test_room_authorize` and `create_test_presence_authorize`),
- * and the reference-spine backdoors beside them.
+ * Capabilities for the Node spine binary: its declared ones, with every reference
+ * policy `true` and the reference backdoors added
+ * (`to_reference_spine_capabilities`). `full_spine_mount.ts` mounts them.
  */
 const ts_spine_capabilities: BackendCapabilities = to_reference_spine_capabilities(
 	ts_spine_declared_capabilities
@@ -115,6 +98,10 @@ export const TS_SPINE_NODE_ENTRY = 'src/test/cross_backend/testing_spine_server_
 /** Entry module spawned for the Bun TS spine binary. */
 export const TS_SPINE_BUN_ENTRY = 'src/test/cross_backend/testing_spine_server_bun.ts';
 
+/**
+ * Options of the TS spine presets. The limiter and timing fields mirror
+ * `SpineStubBackendConfigOptions`: edit both.
+ */
 export interface TsSpineBackendConfigOptions {
 	/** Listening port. Defaults per runtime (`1178` Node, `1180` Bun). */
 	readonly port?: number;
@@ -124,78 +111,66 @@ export interface TsSpineBackendConfigOptions {
 	 * Backend name — labels the spawn in errors and logs, and names its
 	 * directory under `os.tmpdir()` (`default_test_backend_paths`, namespaced
 	 * by the running repo). Defaults per runtime (`ts_spine_node`,
-	 * `ts_spine_bun`). Give each
-	 * backend spawned alongside another of its runtime its own name, so their
-	 * bootstrap and daemon-token files don't collide.
+	 * `ts_spine_bun`). Give each backend spawned alongside another of its
+	 * runtime its own name, so their bootstrap and daemon-token files don't
+	 * collide.
 	 */
 	readonly name?: string;
 	/**
-	 * Enable the per-IP + per-account login rate limiters on the spawned binary
-	 * (`FUZ_LOGIN_RATE_LIMIT_ENABLED=true`). Off by default — the standard cross
-	 * suites fire many loopback logins a live limiter would 429. Set `true` only
-	 * for the dedicated login-security cross project (`global_setup_login_security.ts`),
-	 * which drives the 429 + `Retry-After` path and XFF-keyed bucketing over the
-	 * wire (`login_security.ts`). The binary always wires `trusted_proxies` for
-	 * `127.0.0.1`/`::1`, so the limiter keys on the resolved `X-Forwarded-For`
-	 * client IP. Mirrors `SpineStubBackendConfigOptions.enable_login_rate_limit`.
+	 * Enable the login rate limiters (per-IP, per-account failures, and per-account
+	 * successes) and the bootstrap one (`FUZ_LOGIN_RATE_LIMIT_ENABLED=true`). Off by
+	 * default, since the standard cross suites send many logins from loopback, which
+	 * a live limiter would answer 429. The binary always trusts `127.0.0.1` and
+	 * `::1` as proxies, so the per-IP limiters key on the client IP that
+	 * `X-Forwarded-For` names.
 	 */
 	readonly enable_login_rate_limit?: boolean;
 	/**
-	 * Enable the action rate limiters (`FUZ_ACTION_RATE_LIMIT_ENABLED=true`) —
-	 * one per-IP and one per-account limiter shared by the RPC and WS
-	 * endpoints. Off by default, like `enable_login_rate_limit`; set only for
-	 * the dedicated security cross project, which drives them through
-	 * `ws_action_rate_limit.ts`. Mirrors `SpineStubBackendConfigOptions.enable_action_rate_limit`.
+	 * Enable the action rate limiters (`FUZ_ACTION_RATE_LIMIT_ENABLED=true`): one
+	 * per-IP, one per-account, and one per-account mutation limiter, shared by the
+	 * RPC and WS endpoints. Off by default, like `enable_login_rate_limit`.
 	 */
 	readonly enable_action_rate_limit?: boolean;
 	/**
 	 * Replace every action limiter's `max_attempts` — IP, account and mutation
 	 * (`FUZ_ACTION_RATE_LIMIT_MAX_ATTEMPTS`) so a suite reaches the cap in a few
 	 * calls. Requires `enable_action_rate_limit` — the binary refuses to boot
-	 * otherwise. Mirrors `SpineStubBackendConfigOptions.action_rate_limit_max_attempts`.
+	 * otherwise.
 	 */
 	readonly action_rate_limit_max_attempts?: number;
 	/**
 	 * Put a per-method budget of this many attempts on
 	 * `ACTION_METHOD_RATE_LIMIT_METHOD` (`FUZ_ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS`),
 	 * stacked on its class limiter. Requires `enable_action_rate_limit` — the
-	 * binary refuses to boot otherwise. Mirrors
-	 * `SpineStubBackendConfigOptions.action_method_rate_limit_max_attempts`.
+	 * binary refuses to boot otherwise.
 	 */
 	readonly action_method_rate_limit_max_attempts?: number;
 	/**
 	 * Replace the audit stream's keep-alive interval
 	 * (`FUZ_AUDIT_SSE_KEEP_ALIVE_MS`), so a suite sees keep-alives without
-	 * waiting out the 15 s default. Mirrors
-	 * `SpineStubBackendConfigOptions.audit_sse_keep_alive_ms`.
+	 * waiting out the 15 s default.
 	 */
 	readonly audit_sse_keep_alive_ms?: number;
 	/**
 	 * Replace the WS endpoints' receive timeout (`FUZ_WS_RECEIVE_TIMEOUT_MS`),
 	 * so a suite sees a silent socket closed without waiting out the 60 s
-	 * default. Mirrors `SpineStubBackendConfigOptions.ws_receive_timeout_ms`.
+	 * default.
 	 */
 	readonly ws_receive_timeout_ms?: number;
 	/**
-	 * Replace the request pool checkout bound (`FUZ_DB_CHECKOUT_TIMEOUT_MS`).
-	 * Postgres only — over `memory://` the binary warns and runs unbounded.
-	 * Mirrors `SpineStubBackendConfigOptions.db_checkout_timeout_ms`.
+	 * Replace the request pool checkout bound, 5 s by default
+	 * (`FUZ_DB_CHECKOUT_TIMEOUT_MS`). Postgres only — over `memory://` the binary
+	 * warns and runs unbounded.
 	 */
 	readonly db_checkout_timeout_ms?: number;
 	/**
-	 * Replace the audit write pool checkout bound
-	 * (`FUZ_DB_AUDIT_CHECKOUT_TIMEOUT_MS`), Postgres only. Mirrors
-	 * `SpineStubBackendConfigOptions.db_audit_checkout_timeout_ms`.
+	 * Replace the audit write pool checkout bound, 30 s by default
+	 * (`FUZ_DB_AUDIT_CHECKOUT_TIMEOUT_MS`), Postgres only.
 	 */
 	readonly db_audit_checkout_timeout_ms?: number;
 }
 
-/**
- * `extra_env` carrying the login-rate-limit toggle when enabled. The TS binary
- * reads `FUZ_LOGIN_RATE_LIMIT_ENABLED` directly (a test-only flag, not in
- * `BaseServerEnv`); the same env-var name the Rust spine-stub reads, so one
- * backend-config option drives both impls.
- */
+/** `extra_env` with the login-rate-limit toggle, when enabled. Both spine binaries read it. */
 const login_rate_limit_env = (enable: boolean | undefined): Record<string, string> =>
 	enable ? { [LOGIN_RATE_LIMIT_ENABLED_ENV]: 'true' } : {};
 

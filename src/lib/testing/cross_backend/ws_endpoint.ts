@@ -4,14 +4,9 @@ import '../assert_dev_env.ts';
  * Where a spawned backend's WebSocket endpoint is, and how the cross suites
  * open a socket on it as one account's session.
  *
- * The socket-driving cross suites take `WsEndpointTarget` as their endpoint
- * options (flat, or nested as `ws` on a suite whose socket cases are
- * optional), and open a socket on a fixture account's session through
- * `open_session_ws`, so the cookie read, the missing-cookie assertion and the
- * transport choice are written once. A refused upgrade is asserted at its
- * status with `assert_ws_upgrade_refused`. Sockets on another credential — a daemon
- * token, a bearer, a session a case logged in on its own transport — and the
- * raw-socket cases open their own way.
+ * `open_session_ws` covers a fixture account's session. A socket on another
+ * credential, such as a daemon token or a bearer, opens with
+ * `create_ws_transport` or `create_admitted_ws_transport`.
  *
  * @module
  */
@@ -58,12 +53,7 @@ export interface OpenSessionWsOptions extends Pick<
 	readonly admitted: boolean;
 }
 
-/**
- * The account's session cookie (`<name>=<value>`), asserted present.
- *
- * @param account - the account whose session headers carry the cookie
- * @returns the `Cookie` header value
- */
+/** The account's session cookie (`<name>=<value>`), asserted present. */
 export const to_session_cookie = (account: WsSessionAccount): string => {
 	const { cookie } = account.create_session_headers();
 	assert.ok(cookie, 'expected a session cookie for the WS upgrade');
@@ -78,12 +68,8 @@ export const to_session_cookie = (account: WsSessionAccount): string => {
  * whatever `fixture.transport`'s jar holds now, so a case that rotates the
  * session through `fixture.transport` first upgrades on the stale cookie.
  *
- * @param target - the backend's WebSocket endpoint
- * @param account - the account whose session the socket upgrades on
- * @param options - whether to wait for admission, plus transport extras
- * @returns the open socket
- * @throws Error if the account carries no session cookie, or the upgrade (or
- *   the admission heartbeat) fails
+ * @throws Error if the account carries no session cookie, before a promise is
+ *   returned. A failed upgrade or admission heartbeat rejects instead
  */
 export const open_session_ws = (
 	target: WsEndpointTarget,
@@ -106,8 +92,6 @@ export const open_session_ws = (
  * network error, and not a refusal at another status. Matching the status on
  * the error's message would also match a port or path in the URL it names.
  *
- * @param open - opens the socket the server must refuse
- * @param status - the refusal's expected HTTP status
  * @returns the refusal, for a case asserting its body
  */
 export const assert_ws_upgrade_refused = async (

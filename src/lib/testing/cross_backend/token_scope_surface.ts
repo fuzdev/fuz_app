@@ -1,70 +1,23 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend parity suite for **token scoping's non-RPC surface rule** —
- * *a narrowed api token is RPC-only*.
+ * Cross-backend parity suite for what a narrowed API token gets outside RPC:
+ * **no surface but RPC admits it**. The cases are HTTP routes. The WebSocket
+ * upgrade's denial is `transport_composition.ts`'s.
  *
- * ## Why this suite exists
+ * - **The bare-hash fact read** refuses it with a 403 whose flat body is compared
+ *   whole: `error`, and `required_scope: 'surface:fact_bare'`. The scope gate
+ *   answers ahead of the role gate, so a token whose account also lacks the role
+ *   gets the same body, not `insufficient_permissions`.
+ * - **The audit stream** takes sessions only on both spines, and that gate runs
+ *   ahead of the scope gate. Any bearer is refused `credential_type_required`, so
+ *   `surface:audit_stream` is unreachable on the default mount.
+ * - **The account status read** answers a narrowed token as it answers an
+ *   anonymous caller: a 401 with the same body, byte for byte.
  *
- * Every existing cross-impl token-scope assertion is the `rpc:<method>` arm
- * (the `token_scope_cases` batch in the conformance security slate). The
- * `surface:<name>` arm had **none** — and it is the load-bearing half of the
- * design. Both spines implement it, at the same named surfaces, returning a
- * denial body that is an explicit cross-impl contract
- * (`token_scope_denied_body` ↔ `fuz_auth::token_scope_surface_denied_response`),
- * and nothing compared the two.
- *
- * That gap has the shape this control family keeps finding: the per-method arm
- * was the one everybody looked at, so it was the one that got a gate. The
- * surface arm is where a divergence could sit indefinitely — the schema gate
- * can't see it (no column), the action-manifest gate can't see it (no method),
- * and the spec-derived suites can't see it (these are REST routes, not the
- * declared RPC surface).
- *
- * ## What it pins
- *
- * - **The denial body, byte for byte** — status, `error`, and the exact
- *   `required_scope` capability string, per surface. A spine that renamed a
- *   surface, dropped the `surface:` prefix, or emitted the JSON-RPC envelope
- *   from a REST route fails here.
- * - **The audit stream's channel denial** — that surface is gated to
- *   `credential_types: ['session']` on both spines, so a bearer never reaches
- *   its scope gate and the observable is `credential_type_required` instead.
- *   The case is kept here rather than moved: it is still the bearer-vs-surface
- *   probe, and what it now pins is the coarser-gate-first ordering both spines
- *   run (a spine that checked scope first would answer `token_scope_required`).
- *   `surface:audit_stream`'s own capability string is consequently unreachable
- *   on the default mount and has no cross-impl pin — each spine's census holds
- *   its declaration, the way the WS upgrade's is held.
- * - **The account status read answers a narrowed token as anonymous** —
- *   `GET /api/account/status` answers anonymous callers, so rule 3 there is the
- *   anonymous answer (`401` plus the bootstrap flag), byte for byte, never the
- *   account's email, its verification, or its role grants. A full-scope bearer
- *   reading the account is the control.
- * - **Scope outranks role** — a narrowed token whose account *also* lacks the
- *   gating role must hear `token_scope_required`, not
- *   `insufficient_permissions`. This is the observable the TS↔Rust ordering
- *   divergence produced before both spines converged on running the surface
- *   gate ahead of the role gate; it was explicitly *invisible* to the
- *   cross-backend suites, because every scoped-token probe used a token whose
- *   account happened to hold the role.
- *
- * Two non-vacuity controls hold the negatives honest: the narrowed token must
- * still reach the RPC method it *does* name (otherwise a spine that rejected
- * the credential outright would pass every denial), and a **full** bearer must
- * reach `fact_bare` (otherwise a route broken for all bearers would pass too).
- * The second has no audit-stream twin by construction — refusing every bearer
- * is exactly what that route's channel gate is for.
- *
- * ## Why the WS upgrade isn't here
- *
- * Rule 3's third probeable surface is the WebSocket upgrade, and it is
- * deliberately omitted: `create_ws_transport` threads cookies, not bearer
- * headers, and a refused upgrade surfaces as a thrown connection error whose
- * body — the thing this suite exists to compare — isn't readable. The HTTP
- * surfaces are where a denial body is observable, which is what the parity
- * gate needs. The WS gate keeps its per-spine coverage (fuz_app's surface
- * census pins the call site; the Rust census pins its own).
+ * A spine that refused every bearer would pass those cases, so three controls go
+ * with them: a narrowed token reaches the RPC method it names, a full one gets
+ * past the scope gate on the fact route, and a full one reads the account status.
  *
  * @module
  */
@@ -103,7 +56,11 @@ export interface TokenScopeSurfaceCrossTestOptions extends RpcPathCapabilityGate
 	readonly sse_path?: string;
 }
 
-/** The flat denial body both spines must return, for a given surface. */
+/**
+ * The flat denial body both spines must return, for a given surface. An
+ * independent copy of `token_scope_denied_body`'s shape, whose Rust twin is
+ * `fuz_auth`'s `token_scope_surface_denied_response`.
+ */
 const surface_denial_body = (surface: string): Record<string, unknown> => ({
 	error: ERROR_TOKEN_SCOPE_REQUIRED,
 	required_scope: `surface:${surface}`
@@ -138,11 +95,8 @@ const assert_surface_denied = async (
  * gate — the shape a surface takes once it declares
  * `credential_types: ['session']`.
  *
- * Distinct from `assert_surface_denied` on purpose: a channel-gated surface
- * refuses **every** bearer, narrow or full, so the denial cannot name a scope.
- * A narrowed token is still the right probe — it proves the channel gate runs
- * *first*, since a scope-gated route would have answered
- * `token_scope_required` instead.
+ * Probe it with a narrowed token, which shows the channel gate runs first: the
+ * scope gate would answer `token_scope_required`.
  */
 const assert_channel_denied = async (
 	fresh_transport: (options?: { readonly origin?: string | null }) => FetchTransport,
@@ -162,6 +116,11 @@ const assert_channel_denied = async (
 	);
 };
 
+/**
+ * Register the token-scope surface cases. The fact cases gate on
+ * `capabilities.fact_serving_admin_hash`, the audit stream's on `sse`, and the
+ * status read's on `account_status`. The RPC control always runs.
+ */
 export const describe_token_scope_surface_cross_tests = (
 	options: TokenScopeSurfaceCrossTestOptions
 ): void => {
@@ -170,11 +129,6 @@ export const describe_token_scope_surface_cross_tests = (
 	const sse_path = options.sse_path ?? SPINE_SSE_PATH;
 
 	describe('token scope non-RPC surface parity', () => {
-		/**
-		 * The non-vacuity control for every denial below: a narrowed token is
-		 * still a working credential. Without this, a spine that rejected the
-		 * token outright — or never minted it — would pass all four negatives.
-		 */
 		test_if(true, 'a narrowed token still reaches the method it names', async () => {
 			const fixture = await setup_test();
 			const token = await mint_narrowed_api_token({
@@ -228,14 +182,9 @@ export const describe_token_scope_surface_cross_tests = (
 			}
 		);
 
-		/**
-		 * The surface-level non-vacuity control. A **full** bearer on the same
-		 * route must get past the scope gate — proving the denial above is the
-		 * scope refusing a narrowed token, not the route refusing every bearer.
-		 * A 404 (no such fact) is the expected outcome; anything that isn't the
-		 * scope denial satisfies the property, so the assertion is on what the
-		 * response must *not* be.
-		 */
+		// The control for the denial above. The expected answer is a 404 (no such
+		// fact), but any answer other than the scope denial shows the token got past
+		// the scope gate, so only that is asserted.
 		test_if(
 			requires(capabilities, ['fact_serving_admin_hash']),
 			'a full token is not refused by the scope gate on the same route',
@@ -254,12 +203,6 @@ export const describe_token_scope_surface_cross_tests = (
 			}
 		);
 
-		/**
-		 * The status read answers anonymous callers, so a narrowed token is
-		 * answered as one — byte for byte, status and body — rather than refused.
-		 * The full-scope bearer of the same account reads the account, so the
-		 * 401 is the scope, not the bearer.
-		 */
 		test_if(
 			requires(capabilities, ['account_status']),
 			'a narrowed token reads the account status as the anonymous caller',
@@ -295,19 +238,10 @@ export const describe_token_scope_surface_cross_tests = (
 			}
 		);
 
-		/**
-		 * **Scope outranks role**, and this is the case that had no cross-impl
-		 * pin while the two spines disagreed about it.
-		 *
-		 * The surfaces are role-gated, so a narrowed token on an account without
-		 * the role could be refused by either gate. The scope gate must answer:
-		 * it is the coarser fact about a credential that was never going to be
-		 * admitted, and `insufficient_permissions` would instead report on the
-		 * deployment's role structure to that credential. Every other
-		 * scoped-token probe in the slate uses the keeper's token, whose account
-		 * *holds* the role — so both orderings look identical there, which is
-		 * exactly why this divergence survived as long as it did.
-		 */
+		// The bare-hash read is admin-only, so either gate could refuse this token.
+		// `insufficient_permissions` would tell a credential that can't be admitted
+		// which role the route wants. The keeper's token can't show the order, since
+		// its account holds the role.
 		test_if(
 			requires(capabilities, ['fact_serving_admin_hash']),
 			'scope outranks role — a narrowed token lacking the role hears about its scope',

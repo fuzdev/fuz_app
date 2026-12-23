@@ -12,8 +12,8 @@ import '../assert_dev_env.ts';
  * closed with `WS_CLOSE_CONNECTION_LIMIT` and `WS_CLOSE_CONNECTION_LIMIT_REASON`.
  * A client reads that close as "superseded": closed until the user acts, not
  * revoked and not reconnecting (`FrontendWebsocketClient.superseded`). The
- * code, the reason, and which socket closes are therefore wire contract, and
- * this suite is the pin that runs on both. Two cases:
+ * code, the reason, and which socket closes are therefore wire contract. Two
+ * cases:
  *
  * - **the oldest is superseded, and it is not a revocation** — on one session,
  *   opening one socket past the cap closes exactly the first with the
@@ -33,11 +33,8 @@ import '../assert_dev_env.ts';
  * the handshake alone doesn't order them).
  *
  * **Consumer-agnostic**, like `describe_cross_process_ws_tests`: it drives
- * only the `heartbeat` protocol action, present on every WS endpoint. Gated on
- * `capabilities.ws`; cross-process only (`create_ws_transport` needs a real
- * bound socket). Each case opens more than a cap's worth of real sockets,
- * which is why it's a separate call rather than more cases on the WS
- * round-trip suite.
+ * only the `heartbeat` protocol action, present on every WS endpoint.
+ * Cross-process only (`create_ws_transport` needs a real bound socket).
  *
  * @module
  */
@@ -70,16 +67,13 @@ export interface WsConnectionCapCrossTestOptions extends WsEndpointTarget {
 	 * Defaults to `DEFAULT_MAX_CONNECTIONS_PER_ACCOUNT`, the cap both spines
 	 * apply unless overridden; pass the consumer's value when it sets one, or
 	 * `null` (a backend with the cap disabled) to skip the cases.
+	 *
+	 * At least 2: at 1, the slot case's next socket supersedes the one it holds,
+	 * and the case fails.
 	 */
 	readonly max_connections_per_account?: number | null;
 }
 
-/**
- * Register the WebSocket connection-cap parity suite over a real upgrade:
- * one connection past the cap closes the account's oldest with
- * `WS_CLOSE_CONNECTION_LIMIT` and nothing else, and a closed connection
- * frees its slot.
- */
 export const describe_ws_connection_cap_cross_tests = (
 	options: WsConnectionCapCrossTestOptions
 ): void => {
@@ -90,10 +84,6 @@ export const describe_ws_connection_cap_cross_tests = (
 			: options.max_connections_per_account;
 	const enabled = requires(capabilities, ['ws'], max !== null);
 
-	/**
-	 * Open a socket the backend has admitted (a `heartbeat` round trip), so
-	 * the connections are registered in the order they were opened.
-	 */
 	const open_registered = (fixture: TestFixture): Promise<WsClient> =>
 		open_session_ws(options, fixture, {
 			admitted: true,
@@ -180,8 +170,7 @@ export const describe_ws_connection_cap_cross_tests = (
 			const held = await open_registered(fixture);
 			try {
 				// A cap's worth of connections, one at a time, each closed before
-				// the next opens — the account never holds more than a few at once,
-				// however late the backend notices each close.
+				// the next opens.
 				for (let i = 0; i < max!; i++) {
 					const client = await open_registered(fixture);
 					await client.close();

@@ -4,20 +4,21 @@ import '../assert_dev_env.ts';
  * Cross-process suite for the WebSocket read loop's **frame envelope** — what
  * each spine answers to a frame before anything dispatches, pinned over a real
  * upgrade. The HTTP twin is `rpc_adversarial`'s envelope cases
- * (`create_rpc_envelope_cases`); a socket classifies its frames in its own
- * loop (TS `register_action_ws`, Rust `fuz_realtime`'s `ws_endpoint`), so the
- * HTTP pins say nothing about it.
+ * (`create_rpc_envelope_cases`). Both transports run one classifier
+ * (`classify_jsonrpc_message`; Rust: `fuz_http`'s `classify`), but a socket never
+ * answers a notification or a response, which HTTP refuses.
  *
  * **The id is half the contract.** A refusal echoes the frame's id when it
  * carries a usable one, falsy ids (`0`, `''`) included, or the client can't
  * settle the request it sent. Every refused row states the id it expects,
  * `null` where the frame yields none.
  *
- * - **a parse error** — a frame that is not JSON answers `parse_error` with
- *   `id: null`, and the socket keeps serving
+ * - **a parse error** — a frame that is not JSON, or that both spines refuse as
+ *   JSON though `JSON.parse` accepts it (`SERDE_REFUSED_PARAMS_JSON`), answers
+ *   `parse_error` with `id: null`, and the socket keeps serving
  * - **a malformed envelope** — a missing or other `jsonrpc` version, no method
- *   and no response shape, `result` beside `error`, a `null` or array `params`,
- *   and a `null` or boolean id answer `invalid_request`
+ *   and no response shape, `result` beside `error`, a `null` or array `params`
+ *   on a request, and a `null` or boolean id answer `invalid_request`
  * - **a non-object frame** — a JSON scalar answers `invalid_request` with
  *   `id: null` (the scalar is not read as its own id)
  * - **a batch array** — answers one `invalid_request` with `id: null`; batches
@@ -33,9 +34,8 @@ import '../assert_dev_env.ts';
  * - **`cancel`** — the notification answers no frame: for an unknown id, for
  *   malformed params, and for a request in flight, which keeps running and
  *   answers under its id once it completes (neither spine's `peer/ping`
- *   observes its signal, so the cancel's effect is invisible here; consumer
- *   suites with a signal-observing seam pin it). Sent with an id it is a
- *   request for a method no one serves: `method_not_found`
+ *   observes its signal, so the cancel's effect is invisible here). Sent with an
+ *   id it is a request for a method no one serves: `method_not_found`
  *
  * **Silence is asserted positively**: each case marks the received-message
  * count, sends its frames, then round-trips a `heartbeat` probe and reads back
@@ -44,8 +44,7 @@ import '../assert_dev_env.ts';
  * proof the socket survived the frame.
  *
  * Wire codes are independent copies of the producers' constants — parity by
- * test. Gated on `capabilities.ws`; the in-flight cancel also on
- * `capabilities.peer_request` (it holds a request with `peer/ping`).
+ * test.
  *
  * Cross-process only: `create_ws_transport` needs a real bound socket, so wire
  * it from a `*.cross.test.ts` file.
@@ -280,10 +279,6 @@ const SILENT_FRAME_CASES: ReadonlyArray<{ name: string; frames: ReadonlyArray<Ou
 	}
 ];
 
-/**
- * Register the WS frame-envelope cases. Gated on `capabilities.ws`; the
- * in-flight cancel also on `capabilities.peer_request`.
- */
 export const describe_ws_envelope_cross_tests = (options: WsEnvelopeCrossTestOptions): void => {
 	const { setup_test, capabilities } = options;
 

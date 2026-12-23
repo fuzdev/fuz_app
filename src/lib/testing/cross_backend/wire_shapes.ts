@@ -22,9 +22,6 @@ import { ISO8601_SECONDS } from '../../timestamp.ts';
  * the `iso8601_timestamp_column` SQL projection (`db/sql_columns.ts`) and
  * `to_iso8601_seconds` (`timestamp.ts`); the Rust spine from
  * `fuz_db::iso8601_timestamp_column` and `fuz_sys::rfc3339_now`.
- *
- * @param value - the field read off a wire response
- * @param label - the field's name, for the failure message
  */
 export const assert_iso8601_seconds = (value: unknown, label: string): void => {
 	assert.isTrue(
@@ -38,9 +35,6 @@ export const assert_iso8601_seconds = (value: unknown, label: string): void => {
  * Assert `value` is either `null` or a canonical second-precision UTC
  * timestamp — the shape of every nullable timestamp on the wire
  * (`expires_at`, `deleted_at`, `updated_at`, …).
- *
- * @param value - the field read off a wire response
- * @param label - the field's name, for the failure message
  */
 export const assert_iso8601_seconds_nullable = (value: unknown, label: string): void => {
 	if (value === null) return;

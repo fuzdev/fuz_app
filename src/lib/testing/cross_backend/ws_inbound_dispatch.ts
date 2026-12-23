@@ -1,8 +1,8 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-process suite for the two refusals a WebSocket request can meet ahead
- * of dispatch — the same on both spines, pinned over a real upgrade:
+ * Cross-process suite for three refusals a WebSocket request can meet ahead of
+ * dispatch — the same on both spines, pinned over a real upgrade:
  *
  * - a request whose id names a request still running on the socket is
  *   answered `invalid_request` with `data.reason: 'duplicate_request_id'` and
@@ -12,19 +12,18 @@ import '../assert_dev_env.ts';
  *   answered `queue_overflow` with its id and not dispatched; the socket stays
  *   open, the running requests still answer, and the duplicate check comes
  *   first
- *
  * - past the per-socket in-flight byte budget a new request is answered
  *   `queue_overflow` with its id and not dispatched; the socket stays open,
  *   the running requests still answer, and once they have the budget is
  *   credited back. A request is charged its UTF-8 bytes plus 256 per JSON
- *   token, against `max(16 MiB, the worst charge of one message at the cap)`
- *   — so requests padded with whitespace near the message cap fill it in a
- *   handful, well under the in-flight ceiling
+ *   token, against `max(16 MiB, the worst charge of one message at the cap)`.
+ *   Requests padded with whitespace to near the default message cap fill it well
+ *   under the in-flight ceiling
  *
  * A request has to stay in flight for any of them to be observable, so the suite
  * holds requests with `peer/ping`: the server's handler pings the client back
  * and waits for the echo, and the client's responder withholds it until the
- * test releases it. Gated on `capabilities.peer_request` for that reason.
+ * test releases it.
  *
  * The wire literals are deliberate independent copies of the producers'
  * constants (`ERROR_DUPLICATE_REQUEST_ID`,
@@ -88,7 +87,8 @@ export interface WsInboundDispatchCrossTestOptions extends WsEndpointTarget {
 	readonly capabilities: BackendCapabilities;
 	/**
 	 * The backend's cap on one inbound message, in bytes — what the byte-budget
-	 * case sizes its requests by, and the socket's budget is derived from.
+	 * case sizes its requests by, and the socket's budget is derived from. Below
+	 * about 135 KB that case fails, since the in-flight ceiling would refuse first.
 	 *
 	 * @default DEFAULT_WS_MAX_MESSAGE_BYTES
 	 */
@@ -114,11 +114,7 @@ const padded_ping = (id: number, size: number): { text: string; charge: number }
 /**
  * A client responder that withholds every server-initiated `peer/ping` echo
  * until `release` — so each client `peer/ping` stays in flight on the server —
- * and answers at once after it. Shared with the WS envelope suite's cancel
- * cases.
- *
- * @returns the responder, its `release`, and `pinged(count)`, resolving once
- *   `count` pings have reached the client
+ * and answers at once after it.
  */
 export const create_holding_peer_ping_responder = (): {
 	responder: WsRequestResponder;
@@ -178,10 +174,6 @@ const is_error_for =
 	(msg: unknown): boolean =>
 		is_response_for(id)(msg) && 'error' in (msg as object);
 
-/**
- * Register the duplicate-id and in-flight-ceiling cases. Gated on
- * `capabilities.peer_request` (the cases hold requests with `peer/ping`).
- */
 export const describe_ws_inbound_dispatch_cross_tests = (
 	options: WsInboundDispatchCrossTestOptions
 ): void => {

@@ -1,69 +1,34 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend parity suite for the **API token lifetime** axis of
- * `account_token_create` — the round-trip that keeps a one-sided landing
- * impossible.
+ * Cross-backend parity suite for the limits `account_token_create` puts on a
+ * token (`lifetime`, `name`, and the size of its scope), and for which credential
+ * a request acts on when it carries a token beside another one.
  *
- * ## Why this suite exists
+ * The action-manifest parity gate holds no input schema, so a spine that ignored
+ * `lifetime` would pass it, and answer the mint with a 200 and an eternal token.
+ * The lifetime cases read `expires_at` back off the wire for that reason.
  *
- * The action-manifest parity gate captures `{method, side_effects, auth}` and
- * **no param schemas**, while the TS spine validates params against a strict
- * `object` and the Rust spine hand-parses with `params.get(...)`. So a
- * spine that silently ignored the `lifetime` field would answer the same mint
- * request with a **200 and an eternal token** — same method, same status,
- * nothing red anywhere. The forcing function has to observe the *stored*
- * state: mint with a TTL, then read `expires_at` back off the wire.
+ * - **Lifetime** — a `ttl` mint returns an `expires_at` near `now + days`, and
+ *   `account_token_list` reports one too. An `eternal` mint reads `null` on both.
+ *   An omitted lifetime and `days: 0` are each `invalid_params`.
+ * - **The `name` cap** — `API_TOKEN_NAME_LENGTH_MAX` counts UTF-16 code units on
+ *   both spines. Names of astral characters on each side of the cap catch a spine
+ *   counting characters or bytes.
+ * - **The scope cap** — `MAX_TOKEN_SCOPE_BYTES` counts the UTF-8 bytes of the
+ *   compact document on both spines, at mint and at read. One case is under the
+ *   cap in code units and a byte past it in UTF-8. Two are within the cap, and
+ *   past it as the database prints them (`scope::text`).
+ * - **Credential order** — both spines try the daemon token, then the session
+ *   cookie, then the bearer, and the first that authenticates wins. A bearer
+ *   beside a winning credential is never looked up, so its `last_used_at` stays
+ *   `null`. A daemon token that isn't the current one is passed over, and the
+ *   bearer beside it authenticates.
  *
- * ## What it pins
- *
- * - **A TTL mint stores a bounded expiry** — `account_token_create` with
- *   `{kind:'ttl', days}` returns a non-null `expires_at` (create output *and*
- *   `account_token_list`), landing within a generous window around
- *   `now + days`. A spine that dropped the field returns `null` and fails.
- * - **An eternal mint stores NULL** — the control: `{kind:'eternal'}` yields
- *   `expires_at: null` on both reads.
- * - **An omitted lifetime is refused** — `lifetime` is required; a mint
- *   without it must 400 `invalid_params` on both spines. This is the direct
- *   pin on the silently-ignoring-unknown-shapes hazard.
- * - **Out-of-range days are refused** — `days: 0` 400s identically, so the
- *   two hand-rolled bounds checks can't drift.
- * - **The `name` cap** — the same blind spot on another field of the same
- *   mint: a name of exactly `API_TOKEN_NAME_LENGTH_MAX` UTF-16 code units
- *   mints and reads back whole, and one unit past it is `invalid_params`,
- *   with an astral-plane name at each side of the boundary so the two spines
- *   count the same unit.
- * - **The scope cap** — `MAX_TOKEN_SCOPE_BYTES` counts UTF-8 bytes of the
- *   compact document on both spines, at mint and at read: a two-byte scope at
- *   the cap mints, authenticates as a bearer for a method it lists, and lists
- *   as `N methods`, though Postgres prints it past the cap, and so does an
- *   ASCII scope under the cap whose printed text is past it; one byte past the
- *   cap, far under it in UTF-16 code units, is `invalid_params` with
- *   `ERROR_TOKEN_SCOPE_INVALID`. A spine counting code units mints the one
- *   past the cap, and one measuring the printed `scope::text` fails the
- *   others closed — `unreadable` in the list, an anonymous bearer.
- * - **A token sent beside a winning daemon token is never used** — the
- *   credential legs run daemon token → session cookie → bearer on both
- *   spines, the first that authenticates winning, so a request carrying the
- *   daemon token and a bearer never validates the bearer: its
- *   `last_used_at` stays `null`. A spine resolving the bearer first (or both)
- *   bumps it. The positive control is a second token used alone, read back
- *   with a `last_used_at` — sent after the first request, so by the time its
- *   touch is visible the first's has had longer to land (the touches are
- *   independent writes; nothing stronger orders them).
- * - **A token sent beside a winning session is never used** — the session
- *   leg runs ahead of the bearer leg, so a request carrying one account's
- *   session cookie and another account's bearer, with no `Origin` to discard
- *   the bearer as browser context, acts as the session's account and leaves
- *   the bearer's `last_used_at` `null`. The session is proven alone first; a
- *   second token sent alone after the combined request is the control, its
- *   touch landing; and the token sent beside the session, used alone last,
- *   authenticates as its own account, so it was live all along.
- * - **An invalid daemon token falls through to the bearer beside it** — the
- *   daemon leg soft-fails a token that is not the current one, so the bearer
- *   leg still runs: the request authenticates on the token, which records its
- *   last use. A spine hard-failing the daemon token refuses the request; one
- *   stopping at the failed leg leaves the request anonymous.
+ * Both spines record a token's last use in a fire-and-forget write. A case that
+ * asserts a token stayed unused then uses a second token alone and waits for that
+ * one's `last_used_at`. The two writes are independent, so a spine that wrongly
+ * used the first token could still record it after the read.
  *
  * @module
  */
@@ -88,18 +53,17 @@ import type { SetupTest } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
 /**
- * Options for the token-lifetime parity suite. Ungated — the mint + list pair
- * is on every spine's standard surface, so there is no capability flag (the
- * sibling of `identity_parity.ts` rather than the cell suites).
+ * Options for the token-lifetime parity suite. No case is gated: the mint and
+ * list methods are on every spine's standard surface.
  */
 export interface TokenLifetimeCrossTestOptions {
-	/** Per-test fixture-producing function (fresh keeper + db per call). */
+	/** Per-test fixture-producing function with a fresh keeper on each call (`SetupTest`). */
 	readonly setup_test: SetupTest;
 	/** RPC endpoint path the methods are mounted on. Default `/api/rpc`. */
 	readonly rpc_path?: string;
 }
 
-/** How long the last-used case waits for the positive control's touch to land. */
+/** How long `read_until` waits for a token's last use to be recorded. */
 const LAST_USED_WAIT_MS = 5000;
 
 /**
@@ -122,14 +86,12 @@ const read_until = async <T>(read: () => Promise<T>, ready: (value: T) => boolea
  */
 const WRONG_DAEMON_TOKEN = 'A'.repeat(43);
 
-/** TTL used by the bounded-mint case. */
 const TTL_DAYS = 30;
 
 /**
- * Window slack around `now + days` for the expiry assertion — generous (1h)
- * because the TS spine computes the expiry from the handler clock while the
- * Rust spine binds a `SystemTime` computed at dispatch; only gross divergence
- * (wrong unit, wrong sign, silently-dropped field) should fail.
+ * Slack around `now + days` for the expiry assertion: an hour, since the
+ * backend's clock sets the expiry and this process's clock checks it. Only a
+ * gross divergence, such as a wrong unit or sign, should fail.
  */
 const EXPIRY_SLACK_MS = 60 * 60 * 1000;
 
@@ -316,7 +278,6 @@ export const describe_token_lifetime_cross_tests = (
 			);
 			assert.ok(on_bearer.ok, 'the bearer alone authenticates the request');
 
-			// the touch is fire-and-forget on both spines, so wait for the control's
 			const after = await read_until(
 				read_last_used,
 				(last_used) => last_used.get(alone.id) !== null
@@ -408,7 +369,6 @@ export const describe_token_lifetime_cross_tests = (
 				'the bearer authenticates as its own account'
 			);
 
-			// the touch is fire-and-forget on both spines, so wait for the control's
 			const after = await read_until(
 				read_last_used,
 				(last_used) => last_used.get(alone.id) !== null
@@ -467,7 +427,6 @@ export const describe_token_lifetime_cross_tests = (
 				`the bearer authenticates past the discarded daemon token: ${JSON.stringify(res.error)}`
 			);
 
-			// the touch is fire-and-forget on both spines
 			const last_used = await read_until(read_last_used, (value) => value !== null);
 			assert.ok(last_used, 'the bearer leg validated the token, so it records its last use');
 		});

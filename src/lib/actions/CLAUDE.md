@@ -536,7 +536,8 @@ the upgrade's auth shape `{account: 'required', actor: 'required', roles?,
 required_scope: 'surface:ws_upgrade'}`: origin (403), auth (401), token scope
 (a narrowed token cannot hold a socket), the authorization phase (the acting
 actor from `?acting=`), `required_roles` when gated (any-of), then the
-upgrade. Any other method on the path is the app's 405. Returns `{registry}`.
+upgrade. Any method but `GET` and `HEAD` on the path is the app's 405. Returns
+`{registry}`.
 Consumers reach for `ws_endpoints`; call it directly only outside
 `create_app_server`. `create_ws_test_harness` drives the dispatcher without
 the guards.

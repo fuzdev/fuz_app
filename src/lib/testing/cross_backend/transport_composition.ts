@@ -4,13 +4,13 @@ import '../assert_dev_env.ts';
  * Cross-backend front-door contract: what every transport answers before its
  * request reaches per-action dispatch.
  *
- * Each spine composes its front door differently. The TS spine mounts one
- * stack at `/api/*` — body limit, then origin, then session and bearer — and
- * each surface adds its own gates behind it. The Rust spine stacks global
- * layers (body limit, then origin) and has each handler resolve its credential
- * and run its own gates. Two compositions can agree on every per-surface suite
- * and still disagree on which refusal answers when a request trips several, so
- * this suite pins the answer per transport as a table:
+ * Both spines run the body limit, then the host gate, then the origin check, and
+ * compose the rest differently. The TS spine resolves the credential in
+ * middleware on `/api/*`, and each surface adds its own gates behind it. On the
+ * Rust spine each handler resolves its credential and runs its own gates. Two
+ * compositions can agree on every per-surface suite and still disagree on which
+ * refusal answers when a request trips several, so this suite pins the answer
+ * per transport as a table:
  *
  * | surface | foreign `Origin` | unreadable `Origin` | duplicated `Origin` | over cap + foreign `Origin` | no credential | narrowed token |
  * | --- | --- | --- | --- | --- | --- | --- |
@@ -35,13 +35,13 @@ import '../assert_dev_env.ts';
  * - **over cap + foreign `Origin`** declares a `Content-Length` one byte over
  *   the route's cap — the shared 1 MiB default, or `rpc_max_body_bytes` on the
  *   RPC row — and carries no credential: the cap answers on the header, ahead
- *   of both the origin check and auth. Only the surfaces that take a body have
- *   the column.
+ *   of both the origin check and auth.
  * - **no credential** sends an allowed `Origin` and nothing else.
  * - **WS path, no upgrade** is a `GET` on the WebSocket path with no
  *   `Upgrade` header: the gates answer it as they answer an upgrade, and one
- *   they admit is the JSON `route_not_found` 404; any method but `GET` is the
- *   405 (its own cases below the table).
+ *   they admit is the JSON `route_not_found` 404. Past the origin check, any
+ *   method but `GET` and `HEAD` is the 405, which one `POST` case outside the
+ *   table checks.
  * - **narrowed token** sends a bearer minted with a method-scoped scope, and no
  *   `Origin` (a bearer in a browser context is discarded, not refused). The RPC
  *   probe calls a method the scope doesn't name. A narrowed token reaches no
@@ -49,30 +49,22 @@ import '../assert_dev_env.ts';
  *   first — the REST probe is session-only `/logout`, and the audit stream is
  *   session-only on both spines.
  *
- * Each case asserts the status and the refusal body: a flat `{error}` (plus
- * its named fields) or, past the RPC front door, the JSON-RPC error envelope
- * with the reason on `error.data.reason`. A WebSocket refusal's body is
- * required where the backend declares `capabilities.ws_refusal_body`; where it
- * doesn't (Node's `@hono/node-server` drops a refused upgrade's body), an empty
- * body passes on its status and a body that is sent is still asserted.
+ * Each row but the WebSocket path's without an upgrade asserts the status, an
+ * `application/json` content type, and the refusal body: a flat `{error}` (plus
+ * its named fields) or, past the RPC front door, the JSON-RPC error envelope with
+ * the reason on `error.data.reason`. Where a backend doesn't declare
+ * `capabilities.ws_refusal_body`, an upgrade's refusal may have an empty body.
+ * The cases without an upgrade assert the status and, but for the foreign
+ * `Origin` one, the body's `error`.
  *
- * **Transport.** Given a `base_url`, every probe is written to the socket
- * (`raw_http_send`): an upgrade has to be, and an over-cap request sends
- * its head alone, as `body_size.ts` explains — the 413 must arrive without a
- * body byte. With `base_url: null` the probes go through the fixture's
- * in-process transport, whole bodies included, and only the WebSocket
- * upgrade rows skip (there is no socket to upgrade): the WebSocket-path rows
- * that ask for no upgrade gate on `capabilities.ws` alone.
+ * **Transport.** Given a `base_url`, an over-cap request sends its head alone, as
+ * `testing/cross_backend/body_size.ts` explains: the 413 must arrive without a
+ * body byte. In-process the whole body is sent. The cases of the WebSocket path
+ * without an upgrade run either way, gated on `capabilities.ws` alone.
  *
- * **Multi-actor upgrade.** One more WS row needs a keeper seeded with a
- * second actor (`extra_actors`), so it runs only given `multi_actor` (without
- * it the row registers as a gated skip): a
+ * **Multi-actor upgrade.** Given `multi_actor`, one more WS row runs: a
  * multi-actor keeper's session upgrading with no `?acting=` → 400
- * `actor_required`, the flat body both spines' upgrade-time actor resolution
- * answers. The upgrade resolves an actor there, and a multi-actor account
- * must name one. A backend whose upgrade resolves no actor admits
- * the socket instead; `multi_actor.xfail` runs the row as `xfail_until` for
- * it.
+ * `actor_required`, as a flat body.
  *
  * Wire it for any backend that serves the spine's account routes, RPC
  * endpoint, WebSocket endpoint and audit stream; the WS and SSE rows gate on
@@ -183,7 +175,11 @@ const UNAUTHENTICATED: TransportCompositionExpect = {
 	error: ERROR_AUTHENTICATION_REQUIRED
 };
 
-/** The front-door table — one case per cell of the module doc's matrix. */
+/**
+ * The front-door table's cases, one per filled cell, without the row of the
+ * WebSocket path that asks for no upgrade:
+ * `describe_transport_composition_cross_tests` registers that one itself.
+ */
 export const transport_composition_cases: ReadonlyArray<TransportCompositionCase> = [
 	{ surface: 'rest_post', probe: 'foreign_origin', expect: FORBIDDEN_ORIGIN },
 	{ surface: 'rest_post', probe: 'unreadable_origin', expect: FORBIDDEN_ORIGIN },
@@ -256,7 +252,8 @@ export interface TransportCompositionCrossTestOptions extends RpcPathCapabilityG
 	/**
 	 * Base URL the spawned backend is reachable at, or `null` for an in-process
 	 * run. Given a URL, every probe is written to the socket; with `null` the
-	 * probes go through the fixture's transport and the WebSocket rows skip.
+	 * probes go through the fixture's transport and the WebSocket upgrade rows
+	 * skip.
 	 */
 	readonly base_url: string | null;
 	/**
@@ -278,8 +275,8 @@ export interface TransportCompositionCrossTestOptions extends RpcPathCapabilityG
 	/**
 	 * The backend's request-body cap on `rpc_path`, in bytes; the RPC row's
 	 * over-cap probe declares a length one past it. Default
-	 * `SPINE_BODY_LIMIT_DEFAULT_BYTES`. The REST rows probe past that default,
-	 * the cap a backend keeps off its RPC path.
+	 * `SPINE_BODY_LIMIT_DEFAULT_BYTES`. The `rest_path` row probes past that
+	 * default whatever this is set to.
 	 */
 	readonly rpc_max_body_bytes?: number;
 }
@@ -354,12 +351,8 @@ const assert_refusal_body = (c: TransportCompositionCase, body: unknown, text: s
 };
 
 /**
- * Register the front-door table's cases — one test per cell, each on a fresh
- * fixture.
- *
- * This is the front-door contract: a backend that wires it answers each
- * transport's probes as the table says — when one request trips several
- * refusals, the one the table names answers.
+ * Register the front-door table's cases, the cases of the WebSocket path without
+ * an upgrade, and the multi-actor rows, each on a fresh fixture.
  */
 export const describe_transport_composition_cross_tests = (
 	options: TransportCompositionCrossTestOptions
@@ -530,8 +523,7 @@ export const describe_transport_composition_cross_tests = (
 			'application/json',
 			`${case_name(c)}: content type`
 		);
-		// a backend that declares no WS refusal body (Node's `@hono/node-server`)
-		// may answer with an empty one; a body it does send is still asserted
+		// an upgrade's refusal may have no body (`ws_refusal_body`)
 		if (c.surface === 'ws_upgrade' && !capabilities.ws_refusal_body && res.text === '') return;
 		assert_refusal_body(c, raw_http_parse_json(res.text), res.text);
 	};
@@ -559,12 +551,6 @@ export const describe_transport_composition_cross_tests = (
 		for (const c of transport_composition_cases) {
 			test_if(gate_case(c), case_name(c), () => run_case(c, setup_test));
 		}
-		// The WebSocket path serves `GET` alone, and its gates run before the
-		// upgrade is looked at: any other method is the 405 every routed path
-		// answers, a `GET` asking for no upgrade is refused by the gates like an
-		// upgrade is, and one the gates admit is the `route_not_found` 404 —
-		// never an upgrade refusal answered ahead of auth. None of them upgrades,
-		// so they run in-process too.
 		const ws_runnable = requires(capabilities, ['ws']);
 		test_if(ws_runnable, 'ws path × POST with a session → 405', async () => {
 			const fixture = await setup_test();

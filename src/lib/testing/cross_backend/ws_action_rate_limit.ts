@@ -4,77 +4,41 @@ import '../assert_dev_env.ts';
  * Cross-backend parity suite for **action rate limiting over a real
  * WebSocket**, and its budget shared with HTTP RPC.
  *
- * An action spec's `rate_limit` class (`'ip'` / `'account'` / `'both'` /
- * `'mutation'`) is
- * charged by the dispatcher on both transports, and a server holds one
- * limiter per axis, so an action's budget is per caller, not per transport.
- * The in-process tests pin that through an assembled app; this suite pins it
- * over the wire, against backends spawned with small shared limiters (the
- * action rate-limit toggles — `ACTION_RATE_LIMIT_ENABLED_ENV` and
- * `ACTION_RATE_LIMIT_MAX_ATTEMPTS_ENV` — see `global_setup_login_security.ts`):
+ * The dispatcher charges an action's `rate_limit` class (`'ip'` / `'account'` /
+ * `'both'` / `'mutation'`) on both transports, and a server holds one limiter per
+ * axis, so a budget is per caller, not per transport. The suite runs against a
+ * backend spawned with small caps (`ACTION_RATE_LIMIT_ENABLED_ENV`,
+ * `ACTION_RATE_LIMIT_MAX_ATTEMPTS_ENV`).
  *
- * - **account axis over WS** — `account_token_create` (`rate_limit:
- *   'account'` on both spines) with malformed params: the first `max_attempts`
- *   calls each answer `invalid_params` (the throttle runs before params
- *   validation, so a malformed call still charges), and the next answers
- *   `rate_limited` with a `retry_after`.
- * - **one account bucket across transports** — calls split between HTTP RPC and
- *   WS exhaust one budget: the call past the cap is refused on WS and on HTTP
- *   (`429`).
- * - **IP axis, keyed by the resolved client IP** — `peer/ping` (`rate_limit:
- *   'ip'`, public) with malformed params, from one `X-Forwarded-For` address
- *   over anonymous HTTP and over a WS whose upgrade carried the same header:
- *   the call past the cap is refused on both, while a second address keeps its
- *   own budget on both. Over HTTP, IPv6 addresses bucket by their `/64`:
- *   another address in the same `/64` is refused once one has spent the
- *   budget, while one in the next `/64` keeps its own.
- * - **account axis at the dispatchers** — `cell_create` (`rate_limit:
- *   'account'`, on both spines' RPC and WS mounts) with malformed params: the
- *   call past the cap answers `429` over HTTP and `rate_limited` over WS, calls
- *   split between the two transports exhaust one budget, and a budget split
- *   between `cell_create` and `account_token_create` is one bucket.
+ * Every probe sends malformed params. Both spines charge a call after
+ * authorization and ahead of params validation, so one under the cap answers
+ * `invalid_params` and is still charged, a malformed `acting` selector included.
  *
- * - **the mutation budget is its own** — `cell_update` (`rate_limit:
- *   'mutation'` on both spines) with malformed params: calls split between
- *   HTTP RPC and WS exhaust the account's mutation budget, the call past it is
- *   refused on both, and an `'account'`-classed `cell_create` on the same
- *   account still answers under its cap.
- *
- * - **a per-method budget stacks on its class** (when `method_max_attempts`
- *   is given) — `ACTION_METHOD_RATE_LIMIT_METHOD` (`cell_get`, `'ip'`-classed),
- *   budgeted below the class cap by `ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS_ENV`,
- *   with malformed params from one forwarded address: calls split between
- *   HTTP RPC and WS spend the method budget, the call past it is refused on
- *   both (and on an RPC `GET`) with the class refusal's shape, another `'ip'`
- *   method from the same address still has exactly the class budget the
- *   method's charged calls left (the refused calls charged it nothing), and a
- *   second address has a method budget of its own.
- *
- * - **the throttle precedes the dispatcher's own params checks** —
- *   `account_token_create` with a malformed `acting` selector, which each
- *   spine refuses in its dispatcher (TS's input schema, Rust's
- *   `check_acting_selector`) rather than in the handler: the call past the cap
- *   still answers `rate_limited`, so the refusals charged.
+ * - **Account axis** — `account_token_create` and `cell_create` (`'account'`) are
+ *   refused past the cap over WS and over HTTP. Calls split between the two
+ *   transports, or between the two methods, spend one budget.
+ * - **Mutation axis** — `cell_update` (`'mutation'`) spends one budget across both
+ *   transports, and leaves the same account's `'account'` budget untouched.
+ * - **IP axis** — `peer/ping` (`'ip'`, public) is keyed by the client IP that
+ *   `X-Forwarded-For` resolves to, on an HTTP call and on a WS upgrade alike. A
+ *   second address has its own budget. IPv6 addresses share one by `/64`, which
+ *   one case checks over HTTP.
+ * - **A per-method budget** (when `method_max_attempts` is given) — on
+ *   `ACTION_METHOD_RATE_LIMIT_METHOD`, below the class cap, and shared by WS, RPC
+ *   `POST` and RPC `GET`. Its charged calls also spend the class budget, and its
+ *   refused calls don't.
  *
  * Every HTTP refusal answers `429` with `Retry-After: ceil(data.retry_after)`,
  * as REST's 429 does, and every HTTP call under the cap carries no
- * `Retry-After`; a WS frame has no headers and carries `data.retry_after` alone.
+ * `Retry-After`. A WS frame has no headers and carries `data.retry_after` alone.
  *
- * **Charge site.** Both spines charge every classed action — the auth
- * families included — in the shared dispatch core (`perform_action`), after
- * authorization and ahead of params validation. `account_token_create` pins
- * the auth families' class, `peer/ping` the IP axis, and `cell_create` the
- * account axis of a consumer-shaped spec, over RPC and WS.
+ * **Isolation.** The limiters are in memory and `_testing_reset` doesn't clear
+ * them, so each case reads buckets no other case touches. The account and mutation
+ * cases run on the fresh keeper the reset seeds. The IP-keyed cases each send
+ * addresses of their own, fixed in this module, so a vitest retry of one starts
+ * with its budget spent and fails.
  *
- * **Isolation.** Limiter state is in-memory and `_testing_reset` wipes only
- * the database, so every case reads a bucket no other case touched: the
- * account cases each run on the fresh keeper the reset seeds (a new account
- * id), and the IP case uses addresses no other case sends. Login limiters are
- * also on in this project; nothing here logs in.
- *
- * Cross-process only: the composition under test is the spawned binary's
- * (`create_app_server` threading one limiter per axis to both mounts on TS; the
- * stub's dispatcher states on Rust).
+ * Cross-process only: the composition under test is the spawned binary's.
  *
  * @module
  */
@@ -104,46 +68,37 @@ const CODE_RATE_LIMITED = -32006;
 
 /** An `account`-classed action on both spines (session-only, side-effecting). */
 const ACCOUNT_LIMITED_METHOD = 'account_token_create';
-/** Unknown key — refused by both spines' strict params decode, after the throttle. */
+/** Unknown key — refused by both spines' strict params decode, on each method sent it here. */
 const ACCOUNT_LIMITED_BAD_PARAMS = { not_a_param: true };
 /**
  * A malformed `acting` selector — refused by both spines' dispatchers ahead of
- * the handler (TS's input schema, Rust's `check_acting_selector`), after the
- * throttle.
+ * the handler (TS's input schema, Rust's `check_acting_selector`).
  */
 const ACCOUNT_LIMITED_BAD_ACTING = { acting: 'not-a-uuid' };
 
 /**
- * An `account`-classed consumer-shaped action (not an auth family, unlike
- * `ACCOUNT_LIMITED_METHOD`), mounted on both spines' RPC and WS. Actor-grain,
- * so the keeper's actor resolves before the throttle; the same unknown-key
- * params are refused by both spines' strict decode, after it.
+ * An `account`-classed action outside the auth families. Actor-grain, so the
+ * keeper's actor resolves before the throttle.
  */
 const DISPATCHER_ACCOUNT_LIMITED_METHOD = 'cell_create';
 
-/**
- * A `mutation`-classed action on both spines' RPC and WS mounts, actor-grain
- * like `cell_create`; the same unknown-key params are refused after the
- * throttle.
- */
+/** A `mutation`-classed action, actor-grain like `cell_create`. */
 const MUTATION_LIMITED_METHOD = 'cell_update';
 
 /** The `ip`-classed public protocol action on both spines. */
 const IP_LIMITED_METHOD = 'peer/ping';
-/** Wrong-typed `nonce` — refused by both spines' params decode, after the throttle. */
+/** Wrong-typed `nonce` — refused by both spines' params decode. */
 const IP_LIMITED_BAD_PARAMS = { nonce: 'not_a_number' };
 
 /**
  * RFC 5737 TEST-NET-2 (`198.51.100.0/24`) documentation addresses, spoofed
  * via `X-Forwarded-For` (both spines trust the loopback peer in this project).
- * Distinct from `login_security.ts`'s TEST-NET-3 addresses, though the login
- * and action limiters keep separate buckets anyway.
  */
 const XFF_IP_EXHAUSTED = '198.51.100.1';
 const XFF_IP_FRESH = '198.51.100.2';
 /**
  * RFC 3849 documentation addresses: two in one `/64` — the second differs past
- * bit 64 only — and one in the next `/64`. Distinct from `login_security.ts`'s.
+ * bit 64 only — and one in the next `/64`.
  */
 const XFF_V6_EXHAUSTED = '2001:db8:e3a:1::1';
 const XFF_V6_SAME_64 = '2001:db8:e3a:1:8000::2';
@@ -151,7 +106,7 @@ const XFF_V6_OTHER_64 = '2001:db8:e3a:2::1';
 /** TEST-NET-2 addresses for the per-method case alone. */
 const XFF_METHOD_EXHAUSTED = '198.51.100.3';
 const XFF_METHOD_FRESH = '198.51.100.4';
-/** Unknown key — refused by both spines' strict `cell_get` decode, after the throttle. */
+/** Unknown key — refused by both spines' strict `cell_get` decode. */
 const METHOD_LIMITED_BAD_PARAMS = { not_a_param: true };
 
 /** Generous per-response wait — the cases assert the server's answer, not a timeout. */
@@ -159,7 +114,7 @@ const RESPONSE_TIMEOUT_MS = 5000;
 
 /** Options for `describe_ws_action_rate_limit_cross_tests`. */
 export interface WsActionRateLimitCrossTestOptions extends WsEndpointTarget {
-	/** Per-test fixture producer (cross-process only — see the module doc). */
+	/** Per-test fixture producer (`default_cross_process_setup(handle)`). */
 	readonly setup_test: SetupTest;
 	/** JSON-RPC endpoint path. Default `/api/rpc` (the spine convention). */
 	readonly rpc_path?: string;
@@ -200,9 +155,12 @@ const outcome_from_frame = (
 });
 
 /**
- * Register the action rate-limit suite: the account axis over WS, one account
- * bucket across HTTP RPC and WS, the separate mutation budget, the per-IP axis keyed by `X-Forwarded-For`
- * across both transports, and the account axis at the RPC and WS dispatchers.
+ * Register the action rate-limit cases. No capability gates one: the backend must
+ * mount `account_token_create`, `cell_create`, `cell_update` and `peer/ping` over
+ * both RPC and WS.
+ *
+ * @throws Error if `max_attempts` or `method_max_attempts` is outside the range its
+ *   option states
  */
 export const describe_ws_action_rate_limit_cross_tests = (
 	options: WsActionRateLimitCrossTestOptions
@@ -529,9 +487,6 @@ export const describe_ws_action_rate_limit_cross_tests = (
 		});
 
 		test('an IP-limited action is keyed by the forwarded client IP on both transports', async () => {
-			// the addresses are fixed per process and their bucket outlives
-			// `_testing_reset`, so a vitest retry of this case would start
-			// exhausted and fail
 			const fixture = await setup_test();
 			const exhausted = { 'x-forwarded-for': XFF_IP_EXHAUSTED };
 			// anonymous HTTP — `peer/ping` is public, so only the IP axis applies
@@ -578,7 +533,6 @@ export const describe_ws_action_rate_limit_cross_tests = (
 			'a per-method budget stacks on its class budget across HTTP RPC and WS',
 			async () => {
 				const method_cap = method_max_attempts!;
-				// addresses fixed per process, as in the IP case: no retry
 				const fixture = await setup_test();
 				const exhausted = { 'x-forwarded-for': XFF_METHOD_EXHAUSTED };
 				const http_calls = Math.floor(method_cap / 2);
