@@ -78,7 +78,7 @@ import {
 	PGLET_SERVER_BIN_ENV,
 	prepare_pglet_server_binary
 } from '#lib/testing/cross_backend/test_database.ts';
-import { FUZ_TEST_POSTGRES_URL_ENV } from '#lib/testing/db.ts';
+import { FUZ_TEST_POSTGRES_URL_ENV, to_test_postgres_url } from '#lib/testing/db.ts';
 import { FUZ_TEST_CROSS_BACKEND_ENV } from '#lib/testing/cross_backend/make_cross_backend_project.ts';
 
 import {
@@ -319,7 +319,7 @@ parent_poll.unref();
 
 const started_at = performance.now();
 
-const postgres_url = process.env[FUZ_TEST_POSTGRES_URL_ENV] || undefined;
+const postgres_url = to_test_postgres_url(process.env[FUZ_TEST_POSTGRES_URL_ENV]);
 
 await rm(CROSS_RUN_RECORD_PATH, { force: true });
 

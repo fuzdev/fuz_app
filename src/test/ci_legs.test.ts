@@ -12,11 +12,11 @@
 
 import { test, assert } from 'vitest';
 
-import { FUZ_TEST_POSTGRES_URL_ENV } from '#lib/testing/db.ts';
+import { FUZ_TEST_POSTGRES_URL_ENV, to_test_postgres_url } from '#lib/testing/db.ts';
 
 test.runIf(process.env.CI)('CI runs the PostgreSQL legs', () => {
 	assert.ok(
-		process.env[FUZ_TEST_POSTGRES_URL_ENV],
+		to_test_postgres_url(process.env[FUZ_TEST_POSTGRES_URL_ENV]),
 		`${FUZ_TEST_POSTGRES_URL_ENV} is unset, so every PostgreSQL leg of this run skipped itself`
 	);
 });

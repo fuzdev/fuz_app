@@ -49,12 +49,13 @@ import {
 	create_test_postgres_database,
 	drop_test_postgres_database,
 	FUZ_TEST_POSTGRES_URL_ENV,
-	TEST_DATABASE_PREFIX
+	TEST_DATABASE_PREFIX,
+	to_test_postgres_url
 } from '#lib/testing/db.ts';
 
 // the server's admin database itself: every case here only reads and ends connections,
 // but for the migration's, in a database of its own
-const url = process.env[FUZ_TEST_POSTGRES_URL_ENV];
+const url = to_test_postgres_url(process.env[FUZ_TEST_POSTGRES_URL_ENV]);
 
 /** A pool of one client whose checkouts give up after `checkout_timeout_ms`. */
 const create_one_client_pool = async (

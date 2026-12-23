@@ -17,6 +17,7 @@ import {
 	log_db_factory_status,
 	set_default_db_factory,
 	TEST_DATABASE_PREFIX,
+	to_test_postgres_url,
 	type DbFactory,
 	type DbFactoryBuilder
 } from '#lib/testing/db.ts';
@@ -282,7 +283,7 @@ describe('set_default_db_factory', () => {
 	});
 });
 
-const postgres_url = process.env[FUZ_TEST_POSTGRES_URL_ENV];
+const postgres_url = to_test_postgres_url(process.env[FUZ_TEST_POSTGRES_URL_ENV]);
 
 /** The databases named `prefix…` on the server, through the admin connection. */
 const list_databases = async (prefix: string): Promise<Array<string>> => {
@@ -298,7 +299,34 @@ const list_databases = async (prefix: string): Promise<Array<string>> => {
 	}
 };
 
+describe('to_test_postgres_url', () => {
+	test('passes on an unset variable and a URL', () => {
+		assert.strictEqual(to_test_postgres_url(undefined), undefined);
+		assert.strictEqual(
+			to_test_postgres_url('postgres://localhost/postgres'),
+			'postgres://localhost/postgres'
+		);
+	});
+
+	test('refuses a blank value, naming the variable and the fix', () => {
+		for (const value of ['', ' \t']) {
+			assert.throws(
+				() => to_test_postgres_url(value),
+				/^FUZ_TEST_POSTGRES_URL is set but blank: unset it, or set it to/,
+				JSON.stringify(value)
+			);
+		}
+	});
+});
+
 describe('create_pg_factory', () => {
+	test('refuses a blank postgres_url rather than skipping', () => {
+		assert.throws(
+			() => create_pg_factory(noop_init, '', { suite: 'pg_factory' }),
+			/FUZ_TEST_POSTGRES_URL is set but blank/
+		);
+	});
+
 	test('skips when no postgres_url is provided', () => {
 		const factory = create_pg_factory(noop_init, undefined, { suite: 'pg_factory' });
 		assert.strictEqual(factory.name, 'pg');

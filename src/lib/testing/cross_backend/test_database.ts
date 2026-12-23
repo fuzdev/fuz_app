@@ -40,7 +40,8 @@ import {
 	drop_test_postgres_database,
 	FUZ_TEST_POSTGRES_URL_ENV,
 	reset_public_schema,
-	TEST_DATABASE_PREFIX
+	TEST_DATABASE_PREFIX,
+	to_test_postgres_url
 } from '../db.ts';
 import type { BackendConfig } from './backend_config.ts';
 import { prepare_cargo_binary } from './cargo_binary.ts';
@@ -81,7 +82,7 @@ export interface OpenTestDatabaseOptions {
 	/**
 	 * The PostgreSQL server to create the database on, through a role with
 	 * `CREATEDB` — `process.env[FUZ_TEST_POSTGRES_URL_ENV]`. `undefined` for a
-	 * pglet server.
+	 * pglet server; blank is refused.
 	 */
 	readonly postgres_url: string | undefined;
 	/**
@@ -127,13 +128,15 @@ export const to_test_database_name = (name: string): string => {
  * @returns the database; `close()` it after the backends' teardown
  * @throws Error when the pglet server doesn't start, when the PostgreSQL
  *   database can't be created (naming the variable, or the missing `CREATEDB`),
- *   when another run holds the PostgreSQL database's name, or when a
- *   PostgreSQL-only database (`pglet_server_bin: null`) has no `postgres_url`
+ *   when another run holds the PostgreSQL database's name, when `postgres_url`
+ *   is blank, or when a PostgreSQL-only database (`pglet_server_bin: null`) has
+ *   none
  */
 export const open_test_database = async (
 	options: OpenTestDatabaseOptions
 ): Promise<TestDatabase> => {
-	const { name, postgres_url } = options;
+	const { name } = options;
+	const postgres_url = to_test_postgres_url(options.postgres_url);
 	if (postgres_url) {
 		const database = to_test_database_name(name);
 		// The name is stable, so another run of the same project (or a clone in a

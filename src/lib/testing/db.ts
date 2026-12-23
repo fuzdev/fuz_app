@@ -300,9 +300,30 @@ export const create_default_db_factory: DbFactoryBuilder = (init_schema) =>
  * — a URL whose role has `CREATEDB`, e.g. `postgres://localhost/postgres`. The
  * variable the Rust spine's `fuz_testing` reads, so one setting turns on the
  * PostgreSQL leg of both. Unset, the PostgreSQL leg is skipped (or, for a
- * PostgreSQL-only project, fails naming the variable).
+ * PostgreSQL-only project, fails naming the variable). Set but blank, it is an
+ * error on both (`to_test_postgres_url`).
  */
 export const FUZ_TEST_POSTGRES_URL_ENV = 'FUZ_TEST_POSTGRES_URL';
+
+/**
+ * Pass on the value of `FUZ_TEST_POSTGRES_URL`, refusing a blank one, which
+ * would otherwise read as unset and skip the PostgreSQL leg.
+ * `create_pg_factory` and `open_test_database` apply it to their
+ * `postgres_url`; a test that reads the variable itself calls it.
+ *
+ * @param value - `process.env[FUZ_TEST_POSTGRES_URL_ENV]`
+ * @returns `value`, `undefined` when the variable is unset
+ * @throws Error naming the variable when `value` is empty or only whitespace
+ */
+export const to_test_postgres_url = (value: string | undefined): string | undefined => {
+	if (value?.trim() === '') {
+		throw new Error(
+			`${FUZ_TEST_POSTGRES_URL_ENV} is set but blank: unset it, or set it to a PostgreSQL ` +
+				`server's URL (e.g. postgres://localhost/postgres)`
+		);
+	}
+	return value;
+};
 
 /**
  * What every database the test harness creates on PostgreSQL begins with — the
@@ -465,7 +486,7 @@ let next_test_database = 0;
  *   throws naming the variable when `postgres_url` is unset (despite the
  *   `skip: true` flag — defense against direct invocation), and says the role
  *   needs `CREATEDB` when it may not create databases.
- * @throws Error when `options.suite` breaks the naming rule
+ * @throws Error when `options.suite` breaks the naming rule, or `postgres_url` is blank
  */
 export const create_pg_factory = (
 	init_schema: (db: Db) => Promise<void>,
@@ -473,6 +494,7 @@ export const create_pg_factory = (
 	options: PgFactoryOptions
 ): DbFactory => {
 	const { suite } = options;
+	to_test_postgres_url(postgres_url);
 	assert_test_database_name_part('test suite name', suite, TEST_SUITE_NAME_LENGTH_MAX);
 	// each database this factory created and has not closed, by the `Db` on it
 	const open: Map<Db, { pool: DbCheckoutPool; name: string }> = new Map();

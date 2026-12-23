@@ -154,7 +154,8 @@ describe_db(
 
 `pg_factory` auto-skips when `FUZ_TEST_POSTGRES_URL` is not set — the variable
 the Rust spine's `fuz_testing` reads too, naming a PostgreSQL server and a role
-with `CREATEDB` (`postgres://localhost/postgres`). The default factory
+with `CREATEDB` (`postgres://localhost/postgres`). Set but blank, it is an
+error naming it, not a skip. The default factory
 always runs: pglet-wasm (`@fuzdev/pglet-wasm`, an optional peer — install it as a
 devDependency), or the driver a `set_default_db_factory` call installed before it
 was built (§Switching the default driver).

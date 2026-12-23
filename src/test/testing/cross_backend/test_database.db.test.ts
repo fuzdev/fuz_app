@@ -18,11 +18,11 @@ import {
 	to_test_database_name,
 	type TestDatabase
 } from '#lib/testing/cross_backend/test_database.ts';
-import { FUZ_TEST_POSTGRES_URL_ENV } from '#lib/testing/db.ts';
+import { FUZ_TEST_POSTGRES_URL_ENV, to_test_postgres_url } from '#lib/testing/db.ts';
 import { POSTGRES_ONLY_TAG } from '../../db_tags.ts';
 
 const pglet_server_bin = process.env[PGLET_SERVER_BIN_ENV];
-const postgres_url = process.env[FUZ_TEST_POSTGRES_URL_ENV];
+const postgres_url = to_test_postgres_url(process.env[FUZ_TEST_POSTGRES_URL_ENV]);
 
 describe('to_test_database_name', () => {
 	afterEach(() => {
@@ -60,6 +60,18 @@ describe('open_test_database', () => {
 		await assert_rejects(
 			() => open_test_database({ name: 'parity', postgres_url: undefined, pglet_server_bin: null }),
 			/runs only on PostgreSQL: set FUZ_TEST_POSTGRES_URL/
+		);
+	});
+
+	test('a blank PostgreSQL URL is refused rather than run on pglet', async () => {
+		await assert_rejects(
+			() =>
+				open_test_database({
+					name: 'parity',
+					postgres_url: '',
+					pglet_server_bin: () => assert.fail('a blank URL reaches no pglet server')
+				}),
+			/FUZ_TEST_POSTGRES_URL is set but blank/
 		);
 	});
 

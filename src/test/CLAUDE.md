@@ -130,7 +130,7 @@ default factory's driver, the other two add legs to the four-driver set:
 | --------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `FUZ_TEST_DB_DEFAULT` | `pglet-wasm` (unset), `pglite`, or `pglet-server` (needs `PGLET_SERVER_BIN`); the four-driver set is unaffected |
 | `PGLET_SERVER_BIN`    | path to a built `pglet_server`; un-skips the `pglet-server` leg                                             |
-| `FUZ_TEST_POSTGRES_URL` | a PostgreSQL server and a role with `CREATEDB` (`postgres://localhost/postgres`); un-skips the `pg` leg |
+| `FUZ_TEST_POSTGRES_URL` | a PostgreSQL server and a role with `CREATEDB` (`postgres://localhost/postgres`); un-skips the `pg` leg; blank is an error |
 
 `FUZ_TEST_DB_DEFAULT` is applied by `db_default.ts`, the `db` project's
 `setupFiles` entry, through `set_default_db_factory`; the run prints

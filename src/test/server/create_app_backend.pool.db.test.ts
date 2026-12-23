@@ -21,11 +21,12 @@ import {
 	create_test_postgres_database,
 	drop_test_postgres_database,
 	FUZ_TEST_POSTGRES_URL_ENV,
-	TEST_DATABASE_PREFIX
+	TEST_DATABASE_PREFIX,
+	to_test_postgres_url
 } from '#lib/testing/db.ts';
 import { create_test_keyring } from '../auth/session_test_helpers.ts';
 
-const postgres_url = process.env[FUZ_TEST_POSTGRES_URL_ENV];
+const postgres_url = to_test_postgres_url(process.env[FUZ_TEST_POSTGRES_URL_ENV]);
 
 /** The database the backend migrates — its own, so the server's admin database stays untouched. */
 const SCRATCH_DATABASE = `${TEST_DATABASE_PREFIX}app_backend_pool_${process.pid}`;
