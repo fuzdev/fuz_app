@@ -1,31 +1,17 @@
 import '../assert_dev_env.ts';
 
 /**
- * Runtime-agnostic core for spawnable cross-process **test** server
- * binaries.
+ * Runtime-agnostic core for spawnable cross-process test server binaries: a fuz_app-derived
+ * surface over a real HTTP socket, for the cross-backend suites to drive as they drive the
+ * Rust spine.
  *
- * A test binary mounts a fuz_app-derived surface over a real HTTP socket so
- * the `cross_backend/*` suites (and the cross-impl bench) can drive it the
- * same way they drive the Rust spine. This module owns the runtime-neutral
- * orchestration — stale-daemon check, daemon-info write, serve, graceful
- * shutdown — and delegates the runtime-boundary primitives (HTTP serve, WS
- * upgrade, signals, pid, exit) to a `TestingServerAdapter`. The shipped
- * adapters are `testing/cross_backend/testing_server_node.ts` (`@hono/node-server` + `ws`)
- * and `testing/cross_backend/testing_server_bun.ts` (`Bun.serve` + `@hono/bun`).
+ * `start_testing_server` owns the lifecycle: the bind-host check, `daemon.json`, serving, and
+ * the graceful shutdown. What differs by runtime is a `TestingServerAdapter`, from
+ * `testing/cross_backend/testing_server_node.ts` or
+ * `testing/cross_backend/testing_server_bun.ts`. The app itself is the caller's
+ * `StartTestingServerOptions.build_app`, so nothing here knows its domain.
  *
- * The app itself — routes, RPC, DB, `_testing_reset`, WS endpoints — is the
- * caller's `StartTestingServerOptions.build_app` seam, so this core
- * stays domain-free. WebSocket endpoints mount through `create_app_server`'s
- * `ws_endpoints`: `build_app` asks its context to prepare the runtime's
- * upgrade helper and passes it as `upgrade_websocket`; the adapter threads
- * the prepared frame cap into `serve`. fuz_app's own `testing_spine_server` passes a
- * no-domain build; consumers (fuz_forge) pass their domain build.
- *
- * **NEVER ships in a release.** This module lives under `cross_backend/` and
- * opens with `import '../assert_dev_env.ts';`, which throws on
- * production-bundle load. The runtime adapters reach for the optional
- * `@hono/node-server` / `ws` / `@hono/bun` peer deps; only test
- * binaries import them.
+ * Never ships in a release: `testing/assert_dev_env.ts` throws when a production bundle loads it.
  *
  * @module
  */
@@ -41,9 +27,8 @@ import { shutdown_gave_up, type ShutdownDrainGivenUp } from '../../server/shutdo
 /**
  * Adapter-built handle to a bound HTTP server.
  *
- * `shutdown` stops accepting new connections at once and settles when the
- * in-flight ones have drained — the core starts it, closes the app (which
- * ends live WebSockets), then awaits it.
+ * `shutdown` stops accepting new connections at once, and settles when the requests in flight
+ * and the live WebSockets have ended.
  */
 export interface ServeHandle {
 	shutdown: () => Promise<void>;
@@ -52,17 +37,15 @@ export interface ServeHandle {
 /** Options for `TestingServerAdapter.prepare_websocket`. */
 export interface PrepareWebsocketOptions {
 	/**
-	 * Largest inbound WebSocket message, in bytes — pass the largest
-	 * `WsEndpointSpec.max_message_bytes` of the mounted endpoints; a smaller
-	 * value refuses messages the endpoint would accept. Node and Bun take twice
-	 * it as their frame cap (`ws`'s `maxPayload`, Bun's `maxPayloadLength`):
-	 * past its cap `ws` closes with no reason and Bun drops the socket without a
-	 * close frame, so the headroom leaves a message just over the limit to the
-	 * per-message check `register_action_ws` makes, while a grossly oversized
-	 * one is still refused before it is buffered whole. Both close a message
-	 * just over the limit with `WS_CLOSE_MESSAGE_TOO_BIG`. The default sits far
-	 * below `ws`'s own 100 MiB and Bun's 16 MiB, so a build raising an
-	 * endpoint's cap must pass it here too.
+	 * Largest inbound WebSocket message, in bytes. Pass the largest
+	 * `WsEndpointSpec.max_message_bytes` of the mounted endpoints, so a build
+	 * that raises an endpoint's cap must raise this too.
+	 *
+	 * The runtime's own frame cap is twice this. A message past the frame cap
+	 * closes the socket with `WS_CLOSE_MESSAGE_TOO_BIG` before it is buffered
+	 * whole, even where the endpoint would accept it. One between an endpoint's
+	 * limit and the frame cap is refused by the endpoint, with
+	 * `WS_CLOSE_MESSAGE_TOO_BIG_REASON`.
 	 *
 	 * @default DEFAULT_WS_MAX_MESSAGE_BYTES
 	 */
@@ -70,17 +53,14 @@ export interface PrepareWebsocketOptions {
 }
 
 /**
- * Runtime adapter contract for the test-binary entry. Each adapter
- * (`testing/cross_backend/testing_server_node.ts`,
- * `testing/cross_backend/testing_server_bun.ts`) implements this and hands the shape to
- * `start_testing_server`.
+ * What `start_testing_server` needs of a runtime. `create_node_testing_adapter` and
+ * `create_bun_testing_adapter` build one.
  */
 export interface TestingServerAdapter {
-	/** Human-readable runtime label for log output (e.g. `"Node"`, `"Bun"`). */
+	/** Runtime name for log output, such as `Node`. */
 	runtime_label: string;
-	/** `RuntimeDeps` capability bundle from `create_node_runtime`. */
 	runtime: RuntimeDeps;
-	/** Extract the raw TCP connection IP from a Hono context. */
+	/** The raw TCP peer IP, which no forwarding header changes. */
 	get_connection_ip: (c: Context) => string | undefined;
 	/**
 	 * Prepare WebSocket support for the next `serve` — the frame cap, and on
@@ -88,78 +68,72 @@ export interface TestingServerAdapter {
 	 * helper. Called before `serve`, at most once.
 	 */
 	prepare_websocket: (options?: PrepareWebsocketOptions) => UpgradeWebSocket;
-	/** Bind `app.fetch` to `port` on `hostname`; return a `ServeHandle`. */
+	/** Bind `fetch` to `port` on `hostname`, an IPv6 one without brackets. */
 	serve: (options: { fetch: Hono['fetch']; port: number; hostname: string }) => ServeHandle;
-	/** Current process pid (for `daemon.json`). */
 	pid: number;
-	/** Register SIGINT/SIGTERM listeners that invoke `handler` once each. */
-	register_shutdown_signals: (handler: () => Promise<void>) => void;
 	/**
-	 * Forceful exit on graceful-shutdown completion or fatal error: `0` for a
-	 * shutdown that drained everything, `1` for one that gave up or threw.
-	 *
-	 * A give-up's exit still waits for `BuiltTestingApp.close` to return, and
-	 * that closes the database: on `pg`, `pool.end()` waits for a client a
-	 * wedged handler holds, so the exit can wait past teardown's SIGKILL. The
-	 * harness's default databases (pglet, PGlite) have no pool to wait on.
+	 * Call `handler` on every SIGINT and SIGTERM, not only the first: a second
+	 * signal during a shutdown makes `start_testing_server` exit at once.
 	 */
+	register_shutdown_signals: (handler: () => Promise<void>) => void;
+	/** End the process now. `start_testing_server` lists the codes it passes. */
 	exit: (code: number) => never;
 }
 
 /** What the core hands a `StartTestingServerOptions.build_app` seam. */
 export interface BuildTestingAppContext {
 	/**
-	 * Prepare the runtime adapter's WebSocket support and return its
-	 * `upgradeWebSocket` helper, to pass to `create_app_server` as
-	 * `upgrade_websocket`; the adapter threads what it prepared into `serve`,
-	 * so a build that mounts `ws_endpoints` needs nothing else. Call it only
-	 * when mounting: on Node a prepared server routes every `Upgrade:
-	 * websocket` request through the upgrade path, refusing one to a plain
-	 * HTTP route with a bodiless status. Call it at most once per build: the server takes
-	 * one frame cap, the last preparation's.
+	 * Prepare the runtime's WebSocket support and return its `upgradeWebSocket`
+	 * helper, to pass to `create_app_server` as `upgrade_websocket`. A build that
+	 * mounts `ws_endpoints` needs nothing else.
+	 *
+	 * Call it at most once: the server takes one frame cap, the last
+	 * preparation's. Don't call it in a build with no WebSocket endpoint: on Node
+	 * it also changes plain HTTP routes, which answer an `Upgrade: websocket`
+	 * request with their status and no body.
 	 */
 	prepare_websocket: (options?: PrepareWebsocketOptions) => UpgradeWebSocket;
 }
 
-/** The assembled app a `StartTestingServerOptions.build_app` seam returns. */
+/** What a `StartTestingServerOptions.build_app` seam returns. */
 export interface BuiltTestingApp {
-	/** The assembled Hono app (HTTP routes, RPC, and WS endpoints already mounted). */
 	app: Hono;
 	/**
-	 * Tear down backend(s) + DB + the daemon-token file on graceful shutdown. Called
-	 * after the listener stops accepting connections and before its drain is
-	 * awaited, so it must end live WebSockets (`AppServer.close` does).
-	 * Resolves what the shutdown gave up on — `AppServer.close`'s report — and
-	 * a report that gave up on anything exits the process `1`.
+	 * Tear down what the build made: the backend, its database, and the
+	 * daemon-token file. Called on the shutdown signal, after the listener stops
+	 * accepting connections and before its drain is awaited, so it must end live
+	 * WebSockets, as `AppServer.close` does.
+	 *
+	 * The exit waits for it to settle, unless a second signal comes. On `pg`,
+	 * `pool.end()` waits for a client that a wedged handler holds, so the
+	 * harness's SIGKILL can come first.
+	 *
+	 * @returns `AppServer.close`'s report. One that gave up on anything exits the
+	 *   process `1`
 	 */
 	close: () => Promise<ShutdownDrainGivenUp>;
 }
 
-/** Options for `start_testing_server`. */
 export interface StartTestingServerOptions {
-	/** Runtime-boundary adapter (Node or Bun). */
 	adapter: TestingServerAdapter;
 	/**
-	 * Daemon-info namespace — the app name the `daemon.json` is
-	 * written under (e.g. `'fuz_app_spine'`). The cross-process harness
-	 * reads the daemon token from its token file, not this; `daemon.json`
-	 * is for stale-process detection + parity with production daemon
-	 * lifecycle.
+	 * The app name `daemon.json` is written under, `~/.{name}/run/daemon.json`,
+	 * and the default `log`'s label. That file is only for noticing a server
+	 * already running. The daemon token isn't in it.
 	 */
 	daemon_name: string;
-	/** Bind host (e.g. `'localhost'`). */
+	/** A loopback host (`is_loopback_bind_host`), an IPv6 one with or without brackets. */
 	host: string;
-	/** Bind port. */
 	port: number;
-	/** App version recorded in `daemon.json`. */
-	app_version?: string;
 	/**
-	 * Build the app. Closes over the entry's runtime + connection-IP getter
-	 * + password deps + resolved config — so this core never touches the
-	 * domain. Returns the assembled app and a `close` teardown.
+	 * Recorded in `daemon.json`.
+	 *
+	 * @default '0.0.0-test'
 	 */
+	app_version?: string;
+	/** Build the app and its teardown. Called once, before the server binds. */
 	build_app: (context: BuildTestingAppContext) => Promise<BuiltTestingApp>;
-	/** Optional logger; defaults to a `[daemon_name]`-namespaced `Logger`. */
+	/** @default a `Logger` labeled with `daemon_name` */
 	log?: LoggerType;
 }
 
@@ -167,13 +141,12 @@ export interface StartTestingServerOptions {
 const unwrap_ipv6_host = (host: string): string => host.replace(/^\[(.*)\]$/, '$1');
 
 /**
- * Loopback bind hosts — the only ones the test binary may serve on. It ships
- * deterministic dev secrets (fixed cookie keys + bootstrap token in
- * `default_secrets.ts`), so binding any network-reachable interface would let
- * anyone who knows those fixed keys forge cookies against it. An allowlist
- * (not an `0.0.0.0`/`::` blocklist) closes the gap a concrete LAN/public
- * interface IP — e.g. `--host 192.168.1.50` — would otherwise slip through.
- * Covers `localhost`, the IPv4 loopback `127.0.0.0/8`, and IPv6 `::1`.
+ * Whether a host is one the test binary may bind: `localhost`, `::1`, or `127.` and three
+ * more groups of one to three digits, bracketed or not.
+ *
+ * The binary ships deterministic dev secrets (`testing/cross_backend/default_secrets.ts`), so
+ * on a reachable interface anyone could forge a session cookie for it. An allowlist, since a
+ * blocklist of `0.0.0.0` and `::` would pass a LAN address.
  */
 export const is_loopback_bind_host = (host: string): boolean => {
 	const h = unwrap_ipv6_host(host);
@@ -181,16 +154,20 @@ export const is_loopback_bind_host = (host: string): boolean => {
 };
 
 /**
- * Boot a test-mode server using the supplied runtime adapter.
+ * Build the app, serve it, and shut it down on SIGINT or SIGTERM. Resolves once the bind is
+ * started, which on Node is before the port accepts. The process then runs until a signal.
  *
- * Mirrors a production `start_server` at the surface level — stale-daemon
- * check, daemon-info write, bind, graceful shutdown, exiting `1` when the
- * shutdown gave up on work still running or threw, without waiting for the
- * listener's drain behind a request it gave up on — but the app is the
- * caller's no-domain (or domain) `StartTestingServerOptions.build_app`
- * and the runtime boundary is the `TestingServerAdapter`. Refuses any
- * non-loopback bind host (the test binary must stay on loopback — see
- * `is_loopback_bind_host`).
+ * With the port in use, this rejects on Bun. On Node it resolves, and an `EADDRINUSE` follows
+ * as an uncaught exception.
+ *
+ * - A bind host that isn't loopback logs an error and exits `1`, before the build
+ *   (`is_loopback_bind_host`).
+ * - A `daemon.json` left by an earlier server only logs a warning, whether or not its process
+ *   still runs. The boot overwrites it.
+ * - A shutdown exits `0` once `BuiltTestingApp.close` and the listener's drain are done. It
+ *   exits `1` when `close` threw or gave up on work still running, without waiting for the
+ *   drain.
+ * - A second signal during a shutdown exits `1` at once, cutting off requests in flight.
  */
 export const start_testing_server = async (options: StartTestingServerOptions): Promise<void> => {
 	const { adapter, daemon_name, host, port, app_version, build_app } = options;

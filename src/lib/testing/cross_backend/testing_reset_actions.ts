@@ -1,84 +1,31 @@
 import '../assert_dev_env.ts';
 
 /**
- * Test-binary RPC actions for cross-process integration tests.
+ * The `_testing_*` RPC actions a test binary mounts for cross-process integration tests:
+ * their specs, and the builders of their handlers. Only the daemon token may call one
+ * (`TESTING_ACTION_AUTH`), and each has a mirror in the Rust `fuz_testing` crate.
  *
- * The daemon-token-authed actions bundled by `create_testing_actions`:
- * **`_testing_reset`** (DB wipe + keeper re-seed), **`_testing_drain_effects`**
- * (effects barrier), **`_testing_mint_session`** (forge an
- * expired-by-construction server-side session on any account, a dead session
- * no wire path leaves — the database-invariant twin check's session on a
- * deleted account), **`_testing_put_fact`** (seed an embedded fact for the fact-serving
- * suite), **`_testing_schema_snapshot`** (introspect the live schema for
- * cross-impl parity diffing against a Rust backend's `fuz_db` snapshot),
- * **`_testing_migration_tracker`** (dump the `schema_version` tracker rows for
- * cross-impl migration-identity parity — the provenance half the snapshot gate
- * excludes by design), **`_testing_db_invariants`** (run the database
- * invariant statement for the per-test check), and
- * **`_testing_flood_notifications`** (queue a burst
- * of notifications onto the caller's own WebSocket connection, to push its
- * outbound queue past its byte budget).
+ * `create_testing_actions` bundles all but these, which a binary appends itself, as
+ * `build_full_spine_rpc_actions` does:
  *
- * Two further daemon-token actions live here but are **not** bundled by
- * `create_testing_actions`, and are appended at the full-mount layer
- * (`build_full_spine_rpc_actions`) instead: **`_testing_action_manifest`**
- * (dump the live RPC registry for cross-impl method-set + auth-shape parity —
- * it must enumerate *every* mounted method, so it goes where the complete list
- * exists) and **`_testing_shorten_credential_expiry`** (pull an account's
- * credential expiries in to seconds from now, shorten-only, for the
- * credential-deadline cases) — the latter kept out of the bundle so a consumer
- * whose Rust binary doesn't mount its mirror keeps a green manifest gate.
- * `_testing_origin_check`, mounted the same way, lives in the hono-free
- * `testing_origin_check.ts`.
+ * - `_testing_shorten_credential_expiry`;
+ * - `_testing_origin_check` and `_testing_credential_read`, from
+ *   `testing/cross_backend/testing_origin_check.ts` and
+ *   `testing/cross_backend/testing_credential_read.ts`;
+ * - the room, presence and gate ones, which only fuz_app's reference spines mount
+ *   (`REFERENCE_TESTING_BACKDOOR_METHODS`);
+ * - `_testing_action_manifest`, last, since it lists the methods mounted before it.
  *
- * `_testing_reset` — full DB wipe + keeper re-seed + optional
- * secondary-account seeding. The
- * handler first fires the consumer-supplied domain-state callback (domain
- * rows depend on auth rows, so a domain table with a restricting FK to
- * `actor` empties before the rows it references go), then wipes every
- * auth-namespace row (no keeper-preserve filter),
- * flips `bootstrap_lock` back to its post-bootstrap shape, seeds a
- * fresh keeper account inline (reusing `create_test_account_with_credentials`
- * so cross-process matches in-process write semantics), queues the
- * daemon-token cache refresh to point at the new keeper once the reset
- * commits, and seeds any caller-requested `extra_accounts` (also
- * direct-inserted at this setup step). The
- * new keeper + secondary credentials return as the action output so
- * the per-test fixture closes over them.
+ * Where a Rust binary is held to the same action manifest, append one only when that binary
+ * mounts its mirror, or the parity gate (`assert_action_manifests_equal`) fails.
  *
- * In-process and cross-process keeper lifetimes match: both modes run
- * against a freshly bootstrapped keeper per test, so mutation-cascade
- * tests (password change, revoke-all, hardcoded-username signup
- * uniqueness) and direct keeper-vs-admin probes work uniformly
- * cross-process.
+ * **No action grants a role to an existing account.** With one, a test could skip the side
+ * effects of the production consent flow (the audit row, the WS fan-out) and hide a bug in
+ * them. `_testing_reset` grants roles directly, but only to the accounts it seeds, as
+ * `bootstrap_account` does for the first keeper. An account created later gets a role through
+ * the production actions, such as `role_grant_offer_create` and `role_grant_offer_accept`.
  *
- * **Keeper ≠ admin.** The `keeper` and `admin` roles are independent.
- * Keeper authorizes daemon-token / bootstrap paths; admin authorizes
- * the user-facing admin RPC surface. `_testing_reset` seeds the keeper
- * account with `[ROLE_KEEPER, ROLE_ADMIN]` by default — matching the
- * production `bootstrap_account` flow — plus any roles passed via
- * `extra_keeper_roles`. Tests probing the keeper-vs-admin separation
- * (a keeper-only account must 403 on admin RPCs) declare a secondary
- * via `extra_accounts: [{username, roles: [ROLE_KEEPER]}]` so the
- * account is seeded at this same bootstrap-equivalent step.
- *
- * **No free-form runtime bypass.** There is no action for arbitrary
- * direct role grants: a runtime bypass would let tests skip the
- * production consent flow's side-effects (audit emit, WS fan-out) and
- * silently mask bugs in those paths. The bypass that does exist —
- * `extra_accounts` — is framed as bootstrap-time seeding, the same
- * shape `bootstrap_account` itself uses to grant the initial
- * `KEEPER` + `ADMIN` pair. Tests that want a role on a *post-bootstrap*
- * account must route through `role_grant_offer_create` +
- * `role_grant_offer_accept` (the production path); they observe the
- * full event chain.
- *
- * Production safety: this module lives under `cross_backend/` and starts
- * with `import '../assert_dev_env.ts';` — production bundles either
- * tree-shake the module out or throw at startup. The Rust mirror
- * (`fuz_testing` crate) ships a parallel action; `cargo xtask
- * check-release` blocks `fuz_testing` from entering production dep
- * graphs.
+ * What keeps these out of production is in `docs/security.md` §Test Backdoor Actions.
  *
  * @module
  */
@@ -179,29 +126,28 @@ export const RESET_SESSION_CLOCK_STAMP_SQL =
 	'UPDATE auth_session SET created_at = clock_timestamp() WHERE account_id = $1';
 
 /**
- * The `_testing_reset` action spec.
+ * `_testing_reset` — wipe the auth rows and the consumer's own state, seed a fresh keeper, and
+ * answer the credentials of every account seeded.
+ *
+ * It runs in one transaction: the consumer's `reset_state`
+ * (`CreateTestingActionsOptions.reset_state`), the wipe of every auth row
+ * (`reset_auth_state`), then the seeds. The daemon token acts as the new keeper once the
+ * transaction commits.
  *
  * Input:
- * - `extra_keeper_roles` — roles to grant the fresh keeper *in addition
- *   to* `[ROLE_KEEPER, ROLE_ADMIN]` (matching production bootstrap).
- * - `extra_accounts` — additional accounts to seed at this same
- *   bootstrap-equivalent step. Each entry's `roles` are direct-granted
- *   (bypassing offer/accept) because the seed is *part of bootstrap*,
- *   not a post-bootstrap action. Use this for accounts whose required
- *   roles aren't admin-grantable via offer/accept (e.g. `ROLE_KEEPER`,
- *   whose `RoleSpec.grant_paths` is bootstrap-only). For
- *   admin-grantable roles, prefer `fixture.create_account({roles})`
- *   (offer/accept production path).
+ * - `extra_keeper_roles` — roles the keeper gets beside `DEFAULT_TEST_KEEPER_ROLES` (keeper
+ *   and admin, as a production bootstrap grants).
+ * - `extra_accounts` — more accounts to seed, their `roles` granted directly, with no offer to
+ *   accept. Use it for a role no offer can grant, such as `ROLE_KEEPER`, and for a keeper that
+ *   isn't an admin. For an admin-grantable role prefer `fixture.create_account({roles})`,
+ *   which takes the production path. A username is stored lowercased, and `keeper` is taken.
+ *   The password defaults to `DEFAULT_TEST_PASSWORD`.
+ * - `extra_actors` — names of more actors for the keeper's account, for a test of an account
+ *   with several, which no production wire path makes.
  *
- * Output: keeper credentials plus a parallel array of seeded
- * `extra_accounts` (same order as input). The per-test fixture closes
- * over the returned values; subsequent calls in the same test see the
- * fresh keeper and any requested secondaries.
+ * Role names aren't checked, so a misspelled one is granted with no error.
  *
- * `auth` gates on the daemon-token credential — the keeper holds it
- * exclusively. The action is internally privileged (it runs direct
- * DB writes the production wire never exposes); daemon-token auth is
- * the structural fence.
+ * The output's `extra_accounts` and `extra_actors` are in input order.
  */
 export const testing_reset_action_spec = {
 	method: '_testing_reset',
@@ -220,21 +166,11 @@ export const testing_reset_action_spec = {
 				})
 			)
 		),
-		/**
-		 * Additional actor names to seed on the **keeper** account, beyond
-		 * its single bootstrap actor. Drives the multi-actor `acting`
-		 * selector branches (omitted `acting` + >1 actor ⇒ `actor_required`
-		 * with the `available[]` list) that are otherwise unreachable
-		 * cross-process — account creation only ever mints one actor, and no
-		 * production wire path adds a second. Bootstrap-cradle seeding, same
-		 * rationale as `extra_accounts`.
-		 */
 		extra_actors: optional(array(string))
 	}),
 	output: object({
 		...SeededAccountShape.def,
 		extra_accounts: array(SeededAccountShape),
-		/** The keeper's additional actors (from input `extra_actors`), in order. */
 		extra_actors: array(object({ id: Uuid, name: string }))
 	}),
 	async: true,
@@ -243,32 +179,17 @@ export const testing_reset_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * `_testing_drain_effects` — await in-flight fire-and-forget work so a
- * following `audit_log_list` or database read is authoritative. The
- * deterministic barrier the cross-backend conformance suite uses in place of
- * a poll/sleep before asserting on audit rows.
+ * `_testing_drain_effects` — wait for the effects of the requests already answered, so that a
+ * following `audit_log_list` or database read sees them. Use it in place of a poll or a sleep.
  *
- * The handler waits, repeating until both are empty, for the effect flushes
- * on `AppDeps.request_tracker` (`RequestTracker.drain_flushes`: each
- * request's eager `pending_effects` — the bearer leg's token touch among
- * them — and its post-commit thunks) and for the pool writes of
- * `AppDeps.audit` (`AuditEmitter.drain_inflight`) — a thunk can start an
- * audit write, and a write's listener fan-out runs in a thunk. It matters
- * whatever the transport: both test binaries settle an **HTTP** answer's
- * effects before it responds (the TS binary through
- * `await_pending_effects: true`, the Rust stub through its
- * `await_background_writes_layer`), but a **WS** mutation is answered
- * before its effects flush (reply-then-close for a self-revocation), so its
- * audit write or post-commit effect can still be running when the caller
- * reads the reply. The Rust spine awaits the same work on its one tracker,
- * `BackgroundWrites`.
+ * A WS mutation is answered before its effects flush, so its audit write or post-commit effect
+ * can still be running when the caller reads the reply. Over HTTP a TS binary
+ * answers first too, unless `AppServerOptions.await_pending_effects` is set.
  *
- * Covered: every flush and `emit` that started before the drain was
- * dispatched, and any started while it waits. Not a handler still running —
- * the drain's own request is one, and its flush starts only after it answers
- * — nor work that starts after the drain resolves.
- *
- * `auth` gates on the daemon-token credential, matching `_testing_reset`.
+ * It waits for the effect flushes (`RequestTracker.drain_flushes`) and the pool writes of the
+ * audit emitter (`AuditEmitter.drain_inflight`), those started before the drain and those
+ * started while it waits. It doesn't wait for a handler still running, its own included, nor
+ * for work that starts after it answers.
  */
 export const testing_drain_effects_action_spec = {
 	method: '_testing_drain_effects',
@@ -284,34 +205,12 @@ export const testing_drain_effects_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * `_testing_mint_session` — mint an expired-by-construction server-side
- * session for an existing account and return its signed cookie value.
+ * `_testing_mint_session` — insert a session row that has already expired, for any existing
+ * account, a deleted one included, and answer its signed cookie value.
  *
- * `expires_in_seconds` is **constrained negative** (a safe integer at most `-1`)
- * so the action is structurally incapable of minting a *usable* session: it
- * can only produce an already-backdated, already-dead `auth_session` row. The
- * daemon-token gate + loopback binding already fence the backdoor, but the
- * negative constraint is the make-impossible-states floor — even a misuse
- * can't forge a valid session for an arbitrary `account_id`. The Rust mirror
- * (`fuz_testing::create_testing_mint_session_action_spec`) enforces the same
- * floor.
- *
- * The minted `auth_session` row's `expires_at` is backdated while the
- * returned cookie's own signed payload stays valid (future). Cross-process
- * auth resolution therefore passes the
- * cookie-payload gate (`parse_session_from_cookies`) and is refused by the authoritative
- * DB-row gate (`query_session_get_valid` — `WHERE expires_at > NOW()`) —
- * the gate the in-process payload-expiry tests never reach. It forges a dead
- * session no wire path leaves (the database-invariant twin check's session on
- * a deleted account); a session that lived and then expired is the
- * `expired_session` principal's, over `_testing_shorten_credential_expiry`.
- *
- * `auth` gates on the daemon-token credential, matching `_testing_reset` —
- * effectively keeper-only. Like its siblings the action is internally
- * privileged (a direct `auth_session` insert the production wire never
- * exposes); daemon-token auth is the structural fence and the module's
- * `assert_dev_env` import (TS) plus the Rust `cargo xtask check-release`
- * dep-graph audit keep the `_testing_` surface out of every shipped build.
+ * The cookie itself is valid: auth resolution gets past `parse_session_from_cookies`, and
+ * `query_session_get_valid` refuses the row. For a session that was live and then expired, use
+ * `_testing_shorten_credential_expiry`.
  */
 export const testing_mint_session_action_spec = {
 	method: '_testing_mint_session',
@@ -337,20 +236,13 @@ export const testing_mint_session_action_spec = {
 
 /** What `_testing_drain_effects` waits on — `AppDeps` satisfies it. */
 export interface TestingDrainEffectsDeps {
-	/** The backend's request tracker, whose effect flushes the action awaits. */
 	request_tracker: Pick<RequestTracker, 'drain_flushes' | 'flush_count'>;
-	/** The backend's emitter, whose in-flight pool writes the action awaits. */
 	audit: Pick<AuditEmitter, 'drain_inflight' | 'inflight_count'>;
 }
 
 /**
- * Build the standalone `_testing_drain_effects` action over the backend's
- * deps — the tracker its requests are held on and the emitter its handlers
- * emit through. Mount it on any test endpoint whose suite asserts on audit
- * rows or effects (the spine binary bundles it via `create_testing_actions`;
- * in-process suites mount it directly). Answers `{ok: true}`.
- *
- * @param deps - the backend's `request_tracker` and `audit`
+ * `_testing_drain_effects` on its own, for an in-process endpoint whose suite asserts on audit
+ * rows or effects. `create_testing_actions` bundles it.
  */
 export const create_testing_drain_effects_action = (deps: TestingDrainEffectsDeps): RpcAction =>
 	rpc_action(testing_drain_effects_action_spec, async () => {
@@ -365,24 +257,18 @@ export const create_testing_drain_effects_action = (deps: TestingDrainEffectsDep
 	});
 
 /**
- * `_testing_put_fact` — seed an **embedded** fact (`fact.bytes`) for the
- * cross-process fact-serving suite, which drives over real HTTP and has no
- * `PgFactStore` to call. Hashes the UTF-8 `content` (blake3, via
- * `fact_hash_bytes` — the same hash the Rust `_testing_put_fact` computes),
- * inserts the row idempotently, and returns `{hash}`. `holder` names the actor
- * the put is on behalf of — recorded in `fact_holder` (deduplicated puts
- * included), as a real upload records its uploader, so the suites can drive
- * cell ref admission; absent, the put is a system put with no holder. The
- * referencing cell is seeded separately via the `cell_create` RPC. Embedded is
- * enough for the authz assertions (cell-scoped admit, cross-owner-no-leak,
- * 404-mask, bare-hash admin-only); external / X-Accel parity stays covered by
- * the forge's own gate. `external_url`, when given, writes the row the way a
- * writer past the store could — no bytes, that URL verbatim, unvalidated — so
- * the suite can prove a serve refuses a URL that is not its hash's own address.
+ * `_testing_put_fact` — seed a fact row for the UTF-8 bytes of `content`, embedded or (with
+ * `external_url`) external, and answer its `hash`. The cell that references it is seeded
+ * separately, with `cell_create`.
  *
- * `auth` gates on the daemon-token credential, matching `_testing_reset` — the
- * action does a direct `fact` insert the production wire never exposes. The
- * Rust mirror is `fuz_testing::create_testing_put_fact_action_spec`.
+ * - `external_url` — stored verbatim and unvalidated, with no bytes, as a writer past the store
+ *   could leave it, so a suite can prove that a serve refuses a URL that isn't its hash's own
+ *   address.
+ * - `holder` — the actor the put is for, recorded in `fact_holder` even when the content was
+ *   already stored. Without it the put records none.
+ *
+ * Content already stored keeps its row: a repeat put's `content_type` and `external_url` are
+ * ignored.
  */
 export const testing_put_fact_action_spec = {
 	method: '_testing_put_fact',
@@ -408,11 +294,9 @@ export const testing_put_fact_action_spec = {
 export const TESTING_FLOOD_NOTIFICATION_METHOD = '_testing_flood';
 
 /**
- * The most notifications one `_testing_flood_notifications` call queues.
- * Empty ones at this count are charged more than
- * `DEFAULT_WS_OUTBOUND_QUEUE_BYTES` between them — each frame's envelope and
- * its overhead — so a burst of tiny frames can overflow a connection on a
- * default transport too. Same value as the Rust spine's.
+ * The most notifications one `_testing_flood_notifications` call queues. That many empty ones
+ * pass `DEFAULT_WS_OUTBOUND_QUEUE_BYTES`, so a burst of tiny frames can overflow a connection on
+ * a default transport too. Same value as the Rust spine's.
  */
 export const TESTING_FLOOD_MAX_COUNT = 65_536;
 
@@ -431,33 +315,24 @@ export const TESTING_FLOOD_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 export const ERROR_TESTING_FLOOD_NO_CONNECTION = 'no_connection';
 
 /**
- * `_testing_flood_notifications` — queue a burst of notifications onto the
- * **caller's own WebSocket connection**, all in one synchronous run, so a suite
- * driving the server from outside can push a connection's outbound queue past
- * its byte budget deterministically — without a second producer, and whether
- * or not its client is reading: the connection's write pump gets no turn while
- * the handler runs, so the burst waits at once. Past the budget the server
- * closes the socket with `WS_CLOSE_OUTBOUND_OVERFLOW`.
+ * `_testing_flood_notifications` — queue `count` notifications onto the caller's own WebSocket
+ * connection in one synchronous run, so a suite can push the connection past its outbound
+ * budget.
+ *
+ * When a notification or the response doesn't fit the budget
+ * (`ConnectionRegistryOptions.outbound_queue_bytes`), the server closes the socket with
+ * `WS_CLOSE_OUTBOUND_OVERFLOW` and never writes the response. The notifications that arrive are
+ * in order, ahead of the response.
  *
  * Each notification is
  * `{"jsonrpc":"2.0","method":"_testing_flood","params":{"index":<i>,"payload":"<size × 'x'>"}}`
  * with `index` counting from 0, so every frame is a little longer than `size`
  * bytes and a client can tell which frames reached it.
  *
- * The result is `{queued: count}` — the number asked for, not the number that
- * fit: when the burst overflows the queue the connection is closed and this
- * response is never written. A burst that fits arrives in order, ahead of the
- * response.
- *
  * A call past `TESTING_FLOOD_MAX_COUNT`, `TESTING_FLOOD_MAX_SIZE`, or
  * `TESTING_FLOOD_MAX_TOTAL_BYTES` (`count` × `size`) is refused with
- * `invalid_params` and queues nothing. Over HTTP there is no connection to
- * queue onto, so the call is refused with `invalid_params`, reason
- * `ERROR_TESTING_FLOOD_NO_CONNECTION`, rather than answering as though it had
- * flooded something.
- *
- * `auth` gates on the daemon-token credential, matching `_testing_reset`. The
- * Rust mirror is `fuz_testing::create_testing_flood_notifications_action_spec`.
+ * `invalid_params` and queues nothing. Within those limits, a call over HTTP is refused with
+ * `invalid_params`, reason `ERROR_TESTING_FLOOD_NO_CONNECTION`.
  */
 export const testing_flood_notifications_action_spec = {
 	method: '_testing_flood_notifications',
@@ -486,10 +361,8 @@ export const testing_flood_notifications_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * Build the standalone `_testing_flood_notifications` action (see the spec
- * doc). The spine binary bundles it via `create_testing_actions`; mount it
- * directly on an in-process WS endpoint whose suite drives an outbound
- * overflow.
+ * `_testing_flood_notifications` on its own, for an in-process WS endpoint whose suite drives an
+ * outbound overflow. `create_testing_actions` bundles it.
  */
 export const create_testing_flood_notifications_action = (): RpcAction =>
 	// not `async`: the burst must be queued in one synchronous run
@@ -512,10 +385,7 @@ export const create_testing_flood_notifications_action = (): RpcAction =>
 		return { queued: count };
 	});
 
-/**
- * What `_testing_room_evict` evicts — `RoomEvictTarget` on the wire, a
- * `tagged_union` on `kind` of strict objects.
- */
+/** What `_testing_room_evict` evicts, `RoomEvictTarget` on the wire. */
 export const TestingRoomEvictTarget = tagged_union('kind', [
 	object({ kind: literal('actor'), actor_id: Uuid }),
 	object({ kind: literal('actor_in_scope'), actor_id: Uuid, scope: string }),
@@ -526,16 +396,8 @@ export const TestingRoomEvictTarget = tagged_union('kind', [
 export type TestingRoomEvictTarget = Infer<typeof TestingRoomEvictTarget>;
 
 /**
- * `_testing_room_evict` — call the backend's room registry's `evict`, as a
- * consumer does after its own authority change commits, so the cross suites
- * pin eviction on both spines without a consumer's domain to drive it. The
- * answer is the registry's `RoomEvicted` count: the seats and watches it
- * removed and the joins and watches in flight it reached.
- *
- * Without side effects, like the room verbs: the registry is memory, so no
- * transaction opens. `auth` gates on the daemon-token credential, matching
- * `_testing_reset`. The Rust mirror is
- * `fuz_testing::create_testing_room_action_specs`.
+ * `_testing_room_evict` — call `RoomRegistry.evict` on the backend's room registry and answer
+ * its `RoomEvicted` count.
  */
 export const testing_room_evict_action_spec = {
 	method: '_testing_room_evict',
@@ -563,7 +425,6 @@ export type TestingGateOp = Infer<typeof TestingGateOp>;
 export const TestingGateName = pipe(string, regex(/^[^:]+$/, 'a gate name: non-empty, no ":"'));
 export type TestingGateName = Infer<typeof TestingGateName>;
 
-/** A gate backdoor's input, `{gate, op}`, strict: `gate` a gate's name. */
 export const TestingGateInput = object({
 	gate: TestingGateName,
 	op: TestingGateOp
@@ -577,7 +438,6 @@ export const TestingGateOutput = union([
 ]);
 export type TestingGateOutput = Infer<typeof TestingGateOutput>;
 
-/** Run a gate backdoor's `op` on `gate` (`testing_gate.ts`). */
 const run_testing_gate = async (
 	gate: TestingGate,
 	input: TestingGateInput
@@ -588,18 +448,14 @@ const run_testing_gate = async (
 };
 
 /**
- * `_testing_gate` — drive the gate the backend's test room and presence
- * authorizers park a `gate:<name>:<rest>` room or set on (`testing_gate.ts`):
- * `wait` answers `{parked}` once a join, watch, or hold batch is parked on
- * `gate`, refusing `timeout` (`ERROR_TESTING_GATE_WAIT_TIMEOUT`) past
- * `TESTING_GATE_WAIT_TIMEOUT_MS`; `release` releases every one parked on it
- * now and answers `{released}`. So the rooms and presence suites land an
- * eviction, a leave, a move, a withdrawal, or a close while a request is in
- * flight on both spines.
+ * `_testing_gate` — drive the gate that the backend's test room and presence authorizers park a
+ * `gate:<name>:<rest>` room or set on, so a suite can land an eviction or a close while a request
+ * is in flight (`testing/cross_backend/testing_gate.ts`).
  *
- * Without side effects: the gate is memory. `auth` gates on the daemon-token
- * credential, matching `_testing_reset`. The Rust mirror is
- * `fuz_testing::create_testing_gate_action_spec`.
+ * - `wait` answers `{parked}` once a request is parked on `gate`. When none parks within
+ *   `TESTING_GATE_WAIT_TIMEOUT_MS` it refuses with `timeout`, reason
+ *   `ERROR_TESTING_GATE_WAIT_TIMEOUT`.
+ * - `release` releases every request parked on `gate` now and answers `{released}`.
  */
 export const testing_gate_action_spec = {
 	method: '_testing_gate',
@@ -617,41 +473,27 @@ export const testing_gate_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * Build the gate backdoor, `_testing_gate` (`TESTING_GATE_BACKDOOR_METHODS`),
- * over the one gate the backend's test room and presence authorizers
- * (`create_test_room_authorize`, `create_test_presence_authorize`) park on.
- * Not bundled by `create_testing_actions`: a backend without rooms or presence
- * has nothing to park, so the full-mount layer (`build_full_spine_rpc_actions`)
- * appends it once beside their backdoors, and releases the gate on its reset.
- * The Rust mirror is `fuz_testing::create_testing_gate_action_spec`.
+ * Build `_testing_gate` over the one gate the backend's test room and presence authorizers park
+ * on. Not bundled by `create_testing_actions`: only a backend with those authorizers has
+ * anything to park.
  *
- * @param gate - the gate the test authorizers park on
- * @returns the gate backdoor's actions, in `TESTING_GATE_BACKDOOR_METHODS`' order
+ * Have the binary's `reset_state` call `TestingGate.release_all`, so no request stays parked
+ * past its test.
  */
 export const create_testing_gate_actions = (gate: TestingGate): Array<RpcAction> => [
 	rpc_action(testing_gate_action_spec, (input) => run_testing_gate(gate, input))
 ];
 
 /**
- * Build the room backdoors, `_testing_room_evict`
- * (`ROOM_TESTING_BACKDOOR_METHODS`), over the registry the backend's room verbs
- * run on. Not bundled by `create_testing_actions`: a backend without rooms has
- * no registry to drive, so the full-mount layer (`build_full_spine_rpc_actions`)
- * appends them beside its room verbs; `_testing_gate`
- * (`create_testing_gate_actions`) lands an eviction while a join or watch is in
- * flight. The Rust mirror is `fuz_testing::create_testing_room_action_specs`.
- *
- * @param registry - the backend's room registry
- * @returns the room backdoors' actions, in `ROOM_TESTING_BACKDOOR_METHODS`' order
+ * Build the room backdoors (`ROOM_TESTING_BACKDOOR_METHODS`) over the registry the backend's
+ * room verbs run on. Not bundled by `create_testing_actions`: a backend without
+ * rooms has no registry.
  */
 export const create_testing_room_actions = (registry: RoomRegistry): Array<RpcAction> => [
 	rpc_action(testing_room_evict_action_spec, ({ target, reason }) => registry.evict(target, reason))
 ];
 
-/**
- * What `_testing_presence_evict` evicts — `PresenceEvictTarget` on the wire, a
- * `tagged_union` on `kind` of strict objects.
- */
+/** What `_testing_presence_evict` evicts, `PresenceEvictTarget` on the wire. */
 export const TestingPresenceEvictTarget = tagged_union('kind', [
 	object({ kind: literal('actor'), actor_id: Uuid }),
 	object({ kind: literal('actor_in_scope'), actor_id: Uuid, scope: string }),
@@ -662,8 +504,8 @@ export const TestingPresenceEvictTarget = tagged_union('kind', [
 export type TestingPresenceEvictTarget = Infer<typeof TestingPresenceEvictTarget>;
 
 /**
- * A fenced presence eviction's fence, `{set_id, gate}`, strict: the set whose
- * publish fence it holds, and the gate it parks on while holding it.
+ * A fenced presence eviction's fence: the set whose publish fence it holds, and the gate it
+ * parks on while holding it.
  */
 export const TestingPresenceEvictFence = object({
 	set_id: PresenceSetId,
@@ -672,22 +514,13 @@ export const TestingPresenceEvictFence = object({
 export type TestingPresenceEvictFence = Infer<typeof TestingPresenceEvictFence>;
 
 /**
- * `_testing_presence_evict` — call the backend's presence registry's `evict`,
- * as a consumer does after its own authority change commits, so the cross
- * suites pin eviction on both spines without a consumer's domain to drive it.
- * The answer is the registry's `PresenceEvicted` count: the holds and watches
- * it removed and the holds and watches in flight it reached.
+ * `_testing_presence_evict` — call `PresenceRegistry.evict` on the backend's presence registry
+ * and answer its `PresenceEvicted` count.
  *
- * With `fence` it is a removal in flight: it acquires the set's publish fence
- * (`PresenceRegistry.fence`), parks on the gate until `_testing_gate` releases
- * it, then evicts and only then releases the fence, as a consumer's removal
- * holds it from inside its transaction to its eviction, so a cross case
- * publishes while it is held.
- *
- * Without side effects, like the presence verbs: the registry is memory, so no
- * transaction opens. `auth` gates on the daemon-token credential, matching
- * `_testing_reset`. The Rust mirror is
- * `fuz_testing::create_testing_presence_action_specs`.
+ * With `fence` it acts as a removal in flight. It takes the set's publish fence
+ * (`PresenceRegistry.fence`) and parks on the gate. Once the gate is released it evicts, then
+ * releases the fence, and only then answers. So don't await it before calling `_testing_gate`
+ * to release the gate.
  */
 export const testing_presence_evict_action_spec = {
 	method: '_testing_presence_evict',
@@ -713,17 +546,9 @@ export const testing_presence_evict_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * `_testing_presence_withdraw` — call the backend's presence registry's
- * `withdraw`, as a consumer does when an actor takes back a hold it chose, so
- * the cross suites pin withdrawal (the holds end, each told `withdrawn`; the
- * watches stay) on both spines without a consumer's domain to drive it. The
- * answer is the registry's `PresenceWithdrawn` count: the holds it removed and
- * the holds in flight it refused.
- *
- * Without side effects, like the presence verbs: the registry is memory, so no
- * transaction opens. `auth` gates on the daemon-token credential, matching
- * `_testing_reset`. The Rust mirror is
- * `fuz_testing::create_testing_presence_action_specs`.
+ * `_testing_presence_withdraw` — call `PresenceRegistry.withdraw` on the backend's presence
+ * registry and answer its `PresenceWithdrawn` count. The actor's holds of the set end, and its
+ * watches stay.
  */
 export const testing_presence_withdraw_action_spec = {
 	method: '_testing_presence_withdraw',
@@ -743,19 +568,13 @@ export const testing_presence_withdraw_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * `_testing_presence_publish` — call the backend's presence registry's
- * `publish` with `TESTING_PRESENCE_PUBLISHED_METHOD` and `params` as given, or
- * its `publish_to_actors` when the call names `actor_ids`, as a consumer does
- * after its own write commits, so the cross suites pin who a publish reaches
- * (every watch, or the named actors' alone, once per connection, no hold, and
- * no one evicted before it) on both spines without a consumer's domain to
- * drive it. The answer is `sent`, how many connections took the frame (`0` for
- * a set no one watches, or an empty `actor_ids`).
+ * `_testing_presence_publish` — send `params` as a `TESTING_PRESENCE_PUBLISHED_METHOD`
+ * notification to every watcher of the set (`PresenceRegistry.publish`), or with `actor_ids` to
+ * those actors' watches alone (`PresenceRegistry.publish_to_actors`), once per connection.
+ * While the set's publish fence is held, the send waits for its release.
  *
- * Without side effects, like the presence verbs: the registry is memory, so no
- * transaction opens. `auth` gates on the daemon-token credential, matching
- * `_testing_reset`. The Rust mirror is
- * `fuz_testing::create_testing_presence_action_specs`.
+ * Answers `sent`, how many connections took the frame: `0` for a set no one watches, or an empty
+ * `actor_ids`.
  */
 export const testing_presence_publish_action_spec = {
 	method: '_testing_presence_publish',
@@ -776,20 +595,11 @@ export const testing_presence_publish_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * Build the presence backdoors, `_testing_presence_evict`,
- * `_testing_presence_withdraw`, and `_testing_presence_publish`
- * (`PRESENCE_TESTING_BACKDOOR_METHODS`), over the registry the backend's
- * presence verbs run on, and the gate its test authorizers park on, which a
- * fenced eviction parks on too (see each spec's doc). Not bundled by
- * `create_testing_actions`: a backend without presence has no registry to
- * drive, so the full-mount layer (`build_full_spine_rpc_actions`) appends them
- * beside its presence verbs; `_testing_gate` (`create_testing_gate_actions`)
- * lands one while a batch is in flight. The Rust mirror is
- * `fuz_testing::create_testing_presence_action_specs`.
+ * Build the presence backdoors (`PRESENCE_TESTING_BACKDOOR_METHODS`) over the registry the
+ * backend's presence verbs run on. Not bundled by `create_testing_actions`: a backend without
+ * presence has no registry.
  *
- * @param registry - the backend's presence registry
- * @param gate - the gate a fenced eviction parks on
- * @returns the presence backdoors' actions, in `PRESENCE_TESTING_BACKDOOR_METHODS`' order
+ * @param gate - the gate `_testing_gate` drives, which a fenced eviction parks on
  */
 export const create_testing_presence_actions = (
 	registry: PresenceRegistry,
@@ -823,19 +633,14 @@ export const create_testing_presence_actions = (
 ];
 
 /**
- * `_testing_schema_snapshot` — introspect the live database into a normalized
- * `SchemaSnapshot` for cross-impl parity diffing. The cross-backend harness
- * calls this on each backend, then `assert_schema_snapshots_equal`s the
- * results (a Rust backend answers from `fuz_db::query_schema_snapshot`; the
- * shapes match by design). Optional `exclude_tables` drops documented
- * divergences from both sides before comparison.
+ * `_testing_schema_snapshot` — introspect the live database into a normalized `SchemaSnapshot`.
+ * Two backends' snapshots are compared with `assert_schema_snapshots_equal`.
  *
- * A backend running on pglet (a TS backend config's `memory://` default)
- * answers with an error when its schema holds an index: the snapshot exists
- * to be compared, and pglet's index definitions omit the modifiers a
- * comparison needs (`query_schema_snapshot`). Run the backend on PostgreSQL.
+ * `exclude_tables` leaves those tables out, though not their sequences or enum types.
  *
- * `auth` gates on the daemon-token credential, matching `_testing_reset`.
+ * A backend on pglet (a TS backend config's `memory://` default) answers with an error when the
+ * snapshot holds an index, since pglet's index definitions can't be compared
+ * (`query_schema_snapshot`). Run the backend on PostgreSQL.
  */
 export const testing_schema_snapshot_action_spec = {
 	method: '_testing_schema_snapshot',
@@ -851,9 +656,8 @@ export const testing_schema_snapshot_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * Build the standalone `_testing_schema_snapshot` action. No deps —
- * introspects `ctx.db` via `query_schema_snapshot`. Bundled by
- * `create_testing_actions`; mount directly for in-process use.
+ * `_testing_schema_snapshot` on its own, for an in-process mount. `create_testing_actions`
+ * bundles it.
  */
 export const create_testing_schema_snapshot_action = (): RpcAction =>
 	rpc_action(testing_schema_snapshot_action_spec, async (input, ctx) =>
@@ -861,17 +665,12 @@ export const create_testing_schema_snapshot_action = (): RpcAction =>
 	);
 
 /**
- * `_testing_migration_tracker` — dump the `schema_version` tracker rows as a
- * normalized `MigrationTracker` (`[{namespace, name, sequence, checksum}]`) for
- * cross-impl migration-identity diffing. The provenance half of
- * `_testing_schema_snapshot`: where that captures the resulting *schema*
- * (and excludes the tracker by design), this captures the tracker *itself*,
- * so the cross-backend harness can assert the two spines record byte-identical
- * migration identity: two spines with one schema and different recorded names
- * can't be swapped over one database (`name-divergence-at-N` at boot).
+ * `_testing_migration_tracker` — dump the `schema_version` tracker rows as a `MigrationTracker`,
+ * which `_testing_schema_snapshot` leaves out.
  *
- * `auth` gates on the daemon-token credential, matching `_testing_reset`. The
- * Rust mirror is `fuz_testing::create_testing_migration_tracker_action_spec`.
+ * It lets a suite assert that two spines record the same migration identity. Two with one schema
+ * and different recorded names can't be swapped over one database (`name-divergence-at-N` at
+ * boot).
  */
 export const testing_migration_tracker_action_spec = {
 	method: '_testing_migration_tracker',
@@ -888,9 +687,8 @@ export const testing_migration_tracker_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * Build the standalone `_testing_migration_tracker` action. No deps — reads
- * `ctx.db`'s `schema_version` via `query_migration_tracker`. Bundled by
- * `create_testing_actions`; mount directly for in-process use.
+ * `_testing_migration_tracker` on its own, for an in-process mount. `create_testing_actions`
+ * bundles it.
  */
 export const create_testing_migration_tracker_action = (): RpcAction =>
 	rpc_action(testing_migration_tracker_action_spec, async (_input, ctx) =>
@@ -898,18 +696,12 @@ export const create_testing_migration_tracker_action = (): RpcAction =>
 	);
 
 /**
- * `_testing_db_invariants` — run the database invariant statement
- * (`DB_INVARIANTS_SQL`, the one `db_invariants.sql` holds) and answer every
- * violating row, `{rows: [{invariant, row}]}`, unfiltered: the harness drops
- * the invariants its setup excludes. The per-test check of a cross-process
- * setup reads it, so a backend whose database the test process can't reach
- * (`memory://`) is checked like one it can. Read-only, writing no audit row.
- * A row's key order is not part of the contract (the spines' JSON maps order
- * keys differently); compare rows as objects.
+ * `_testing_db_invariants` — run the database invariant statement (`DB_INVARIANTS_SQL`) and
+ * answer every violating row, `{rows: [{invariant, row}]}`, unfiltered: the harness drops the
+ * invariants its setup excludes. Through it a cross-process setup checks a backend whose
+ * database the test process can't reach (`memory://`).
  *
- * `auth` gates on the daemon-token credential, matching `_testing_reset`. The
- * Rust mirror, in `fuz_testing`, runs the same statement from its
- * byte-identical copy of the file.
+ * Compare rows as objects: the spines order a row's keys differently.
  */
 export const testing_db_invariants_action_spec = {
 	method: '_testing_db_invariants',
@@ -926,9 +718,8 @@ export const testing_db_invariants_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * Build the standalone `_testing_db_invariants` action. No deps — reads
- * `ctx.db` via `query_db_invariant_rows`. Bundled by
- * `create_testing_actions`; mount directly for in-process use.
+ * `_testing_db_invariants` on its own, for an in-process mount. `create_testing_actions` bundles
+ * it.
  */
 export const create_testing_db_invariants_action = (): RpcAction =>
 	rpc_action(testing_db_invariants_action_spec, async (_input, ctx) => ({
@@ -946,37 +737,26 @@ export const TESTING_SHORTEN_CREDENTIAL_EXPIRY_MIN_SECONDS = 1;
 export const TESTING_SHORTEN_CREDENTIAL_EXPIRY_MAX_SECONDS = 60;
 
 /**
- * The new expiry: `$2` seconds from now, unless the row is due sooner. The
- * `COALESCE` gives an eternal token (`NULL`) the near expiry too.
+ * The new expiry: `$2` seconds from now, unless the row is due sooner. An eternal token
+ * (`NULL`) gets the near expiry too.
  */
 const SHORTEN_EXPIRES_AT_SQL =
 	"LEAST(COALESCE(expires_at, 'infinity'::timestamptz), NOW() + ($2::int4 * INTERVAL '1 second'))";
 
 /**
- * `_testing_shorten_credential_expiry` — pull the expiry of an account's
- * stored credentials (every `auth_session` and `api_token` row it owns) in to
- * `seconds` from now, so the cross-backend credential-deadline suite can open
- * a WebSocket or audit stream on a credential that expires a moment later and
- * watch it close at the deadline (`ResolvedAuth.credential_deadline`) without
- * waiting out a real lifetime.
+ * `_testing_shorten_credential_expiry` — pull the expiry of every `auth_session` and `api_token`
+ * row of an account in to `seconds` from now, so a suite can watch a WebSocket or an audit stream
+ * close at its credential's deadline (`ResolvedAuth.credential_deadline`) without waiting out a
+ * real lifetime.
  *
- * Applied **before the open**: it rewrites the stored rows, and a connection
- * reads its deadline when its credential resolves, so only one opened
- * afterwards sees the near deadline.
+ * Call it before the open: a connection reads its deadline when its credential resolves.
  *
- * **Shorten-only.** The new expiry is `LEAST(expires_at, NOW() + seconds)` —
- * an eternal token gains one, and nothing already due sooner moves later, so
- * the action can neither extend a credential's life nor revive an expired one;
- * `seconds` is an integer from `TESTING_SHORTEN_CREDENTIAL_EXPIRY_MIN_SECONDS`
- * to `TESTING_SHORTEN_CREDENTIAL_EXPIRY_MAX_SECONDS`. The Rust mirror is
- * in `fuz_testing`.
+ * It only shortens. An eternal token gains an expiry, and a row due sooner, or expired already,
+ * keeps its own. The answer counts every session and API token the account has, those that kept
+ * their expiry included.
  *
- * Like `_testing_origin_check`, it is **not** bundled by
- * `create_testing_actions`: a consumer whose Rust binary doesn't mount the
- * mirror would fail its action-manifest parity gate. The spine test binary
- * appends it at the full-mount layer (`build_full_spine_rpc_actions`).
- *
- * `auth` gates on the daemon-token credential, matching `_testing_reset`.
+ * Not bundled by `create_testing_actions`: append it with
+ * `create_testing_shorten_credential_expiry_action`.
  */
 export const testing_shorten_credential_expiry_action_spec = {
 	method: '_testing_shorten_credential_expiry',
@@ -1011,19 +791,12 @@ export const testing_shorten_credential_expiry_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * The writes behind `_testing_shorten_credential_expiry`: every `auth_session`
- * and `api_token` row of the account gets `LEAST(expires_at, NOW() + seconds)`,
- * so nothing moves later and an eternal token gains an expiry.
+ * The writes behind `_testing_shorten_credential_expiry`, for a caller with a `Db`. Only the
+ * action's input holds `seconds` to a range: a negative one expires the credentials.
  *
- * Shared by the action and the in-process fixture's `mint_expired_token` and
- * `mint_expired_session`, so both fixtures expire a credential with one
- * statement. Unbounded here; the
- * action's input holds `seconds` to its range.
- *
- * @param db - the database, a request transaction or the pool
- * @param account_id - the account whose credentials expire
- * @param seconds - the new expiry's offset from the database's `NOW()`
- * @returns how many sessions and API tokens the statement rewrote
+ * @param seconds - the new expiry's offset from the database's `NOW()`, for a row not due sooner
+ * @returns how many sessions and API tokens the account has, those that
+ *   kept their expiry included
  * @mutates `auth_session` and `api_token` - the account's rows' `expires_at`
  */
 export const query_shorten_credential_expiry = async (
@@ -1043,33 +816,18 @@ export const query_shorten_credential_expiry = async (
 	return { sessions: sessions.length, api_tokens: api_tokens.length };
 };
 
-/** Build the standalone `_testing_shorten_credential_expiry` action (see the spec doc). */
 export const create_testing_shorten_credential_expiry_action = (): RpcAction =>
 	rpc_action(testing_shorten_credential_expiry_action_spec, async (input, ctx) =>
 		query_shorten_credential_expiry(ctx.db, input.account_id, input.seconds)
 	);
 
 /**
- * `_testing_action_manifest` — dump the backend's live RPC method set as a
- * normalized `ActionManifest` (one entry per method: `{method, input,
- * side_effects, account, actor, roles, credential_types, rate_limit}`) for
- * cross-impl parity diffing.
- * The action-surface twin of `_testing_schema_snapshot`: where that
- * introspects the live *database*, this introspects the live *RPC registry*.
- * The cross-backend harness calls it on each backend, then
- * `assert_action_manifests_equal`s the results (the Rust mirror is
- * `fuz_testing::testing_action_manifest_factory`'s, whose normalization
- * matches by design). Complements the in-repo
- * `spine_method_coverage` gate (mounted ⟹ covered) by proving the TS
- * mount-set ≡ the Rust mount-set, method-for-method and auth-shape-for-shape.
+ * `_testing_action_manifest` — dump the backend's live RPC method set as a normalized
+ * `ActionManifest`, one `ActionManifestEntry` per method. Two backends' manifests are compared
+ * with `assert_action_manifests_equal`.
  *
- * Unlike its `_testing_*` siblings this action is **not** bundled by
- * `create_testing_actions` — the manifest must enumerate *every* mounted
- * method, which `create_testing_actions` (one sub-factory among many) can't
- * see. It's appended at the full-mount layer (`build_full_spine_rpc_actions`)
- * via `create_testing_action_manifest_action`, where the complete list exists.
- *
- * `auth` gates on the daemon-token credential, matching `_testing_reset`.
+ * Not bundled by `create_testing_actions`, which can't see every mounted method: append it with
+ * `create_testing_action_manifest_action`.
  */
 export const testing_action_manifest_action_spec = {
 	method: '_testing_action_manifest',
@@ -1087,38 +845,21 @@ export const testing_action_manifest_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * The protocol methods (`heartbeat` / `cancel` / `peer/ping`) the
- * `_testing_action_manifest` dump leaves out, so the cross-impl diff stays
- * apples-to-apples: the two impls organize them differently (`peer/ping` is
- * on the TS spine's WS **and** HTTP-RPC endpoints; heartbeat/cancel WS-only;
- * the Rust stub compiles one shared registry serving both transports), so
- * including them would be a spurious divergence (see `action_manifest.ts`
- * §Scope). The exclusion set is the live `protocol_action_specs` bundle —
- * kept in lockstep with the static `PROTOCOL_ACTION_METHODS` by a drift-guard
- * test — so this stays off the heavyweight `action_codegen` module the spawned
- * binary would otherwise pull in.
+ * The protocol methods (`heartbeat` / `cancel` / `peer/ping`), which the
+ * `_testing_action_manifest` dump leaves out (`testing/cross_backend/action_manifest.ts`).
  */
 const PROTOCOL_METHODS: ReadonlySet<string> = new Set(
 	protocol_action_specs.map((spec) => spec.method)
 );
 
 /**
- * Build the `_testing_action_manifest` action over a backend's full live RPC
- * mount. The handler closes over a manifest computed once at assembly time
- * from every `mounted` spec except the protocol methods (`PROTOCOL_METHODS`)
- * **plus this action's own spec** — the manifest action is itself a live
- * method, so it must appear in the dump it serves. `mounted` excludes it
- * (it's appended to the mount *after* the rest is assembled, in
- * `build_full_spine_rpc_actions`), so its static spec is folded in here; the
- * Rust mirror folds in its own descriptor the same way.
- *
- * `ws_only` are the domain actions the backend serves on its WebSocket
- * endpoint alone (the room verbs), listed with `transport: 'ws'`
- * (`action_manifest.ts`) — the Rust stub's `ws_only` specs, which its one
- * registry carries on both transports and its RPC dispatcher refuses.
+ * Build `_testing_action_manifest` over a backend's full live RPC mount. Append it last: the
+ * manifest is computed here, from `mounted` less the protocol methods and from this action's own
+ * spec, so a method mounted later isn't listed.
  *
  * @param mounted - every other action on the backend's live RPC mount
- * @param ws_only - the actions only its WebSocket endpoint serves
+ * @param ws_only - the domain actions only its WebSocket endpoint serves (the room and presence
+ *   verbs), listed with `transport: 'ws'`
  */
 export const create_testing_action_manifest_action = (
 	mounted: ReadonlyArray<RpcAction>,
@@ -1134,48 +875,32 @@ export const create_testing_action_manifest_action = (
 	return rpc_action(testing_action_manifest_action_spec, async () => manifest);
 };
 
-/** Options for `create_testing_actions`. */
 export interface CreateTestingActionsOptions {
 	/**
-	 * Daemon-token runtime state — the reset action points
-	 * `state.keeper_account_id` at the freshly seeded keeper once its
-	 * transaction commits (a post-commit effect, so a reset that rolls back
-	 * leaves the previous keeper cached). Pass the same `DaemonTokenState`
-	 * instance the daemon-token middleware reads.
+	 * The `DaemonTokenState` instance the daemon-token middleware reads.
+	 * `_testing_reset` points its `keeper_account_id` at the keeper it seeds once
+	 * its transaction commits, so a reset that rolls back keeps the previous one.
 	 */
 	readonly daemon_token_state: DaemonTokenState;
 	/**
-	 * Consumer-supplied callback invoked first, before the auth-table wipe and
-	 * keeper re-seed, passed the same transactional `Db` the auth wipes then
-	 * run on. It runs while the previous test's accounts and actors still
-	 * exist, so a domain table with a restricting FK to `actor` / `account`
-	 * empties before the auth wipe deletes what it references; it must not
-	 * depend on the fresh keeper, which doesn't exist yet. DB-domain consumers
-	 * (e.g. fuz_forge truncating its cell / fact / file tables) MUST use this
-	 * `db` rather than a separately-pooled connection — under the in-memory
-	 * drivers' single connection (pglet, PGlite) a second connection deadlocks
-	 * against this still-open transaction. `testing_zzz_server` clears
-	 * in-memory workspace registry + terminals + scoped-FS scratch (ignores
-	 * `db`); the spine binaries (`testing/cross_backend/full_spine_mount.ts` and
-	 * the Rust `testing_spine_stub`) empty the cell and fact tables. Runs inside
-	 * the same RPC dispatch as the auth-table writes, so a throw rolls the whole
-	 * reset back and surfaces to the caller as a JSON-RPC error and the per-test
-	 * fixture short-circuits.
+	 * Clears the consumer's own state, at the start of `_testing_reset`. The
+	 * previous test's accounts and actors still exist, so a domain table with a
+	 * restricting FK to `actor` or `account` empties before the auth wipe deletes
+	 * what it references. The fresh keeper doesn't exist yet.
+	 *
+	 * Run its queries on `db`, the reset's transaction. The in-memory drivers
+	 * (pglet, PGlite) have one connection, so a query on the backend's own `Db`
+	 * waits forever for this transaction to end.
+	 *
+	 * A throw fails the reset, and the caller gets a JSON-RPC error. The database
+	 * rolls back, but whatever the callback cleared in memory stays cleared.
 	 */
 	readonly reset_state?: (db: Db) => Promise<void> | void;
 }
 
 /**
- * Build the testing RPC actions for a test binary's registry.
- *
- * Returns the bundled `_testing_*` actions (module doc). The test binary
- * calls this at server-assembly time and registers the result on its
- * dispatcher. `_testing_drain_effects` drains `deps.request_tracker` and
- * `deps.audit`.
- *
- * The reset action's auth wipe is `reset_auth_state` from `testing/db.ts`,
- * over `auth_integration_truncate_tables` — the one list of auth tables a
- * between-test reset clears, which `describe_db` truncates too.
+ * Build the bundled `_testing_*` actions, for a test binary's registry. The module comment lists
+ * the ones it leaves out.
  */
 export const create_testing_actions = (
 	deps: AppDeps,
@@ -1187,42 +912,21 @@ export const create_testing_actions = (
 		rpc_action(testing_reset_action_spec, async (input, ctx) => {
 			log.info('[_testing_reset] resetting domain + auth state + re-seeding keeper');
 
-			// 1. Fire domain-state reset (zzz workspaces/terminals/scratch,
-			//    fuz_forge cell/fact/file truncation, the spine binaries' cell +
-			//    fact wipe) first: domain rows depend on auth rows, so a domain
-			//    table with a restricting FK to `actor` would make the auth wipe
-			//    below fail once it holds a row.
-			//    Pass the transactional `ctx.db` so DB-domain truncation runs
-			//    on the same connection — a separate pool connection deadlocks
-			//    against this open transaction under the in-memory drivers.
+			// 1. The consumer's state, before the auth rows it may reference
+			//    (`CreateTestingActionsOptions.reset_state`).
 			if (reset_state) await reset_state(ctx.db);
 
-			// 2. Wipe every auth-namespace row and restore the singletons
-			//    (`app_settings` defaults, `bootstrap_lock` unset) — the same
-			//    reset `describe_db` and the in-process test backend run. No
-			//    keeper-preserve filter: the fresh-keeper-per-test contract
-			//    means mutation-cascade tests (password change, revoke-all) and
-			//    hardcoded-username signup-uniqueness tests can't leak between
-			//    cases.
+			// 2. Every auth row and the singletons, the previous keeper included,
+			//    so a test that changes its password or revokes its credentials
+			//    can't leak into the next.
 			await reset_auth_state(ctx.db);
 
-			// 3. Flip `bootstrap_lock` to its post-bootstrap shape. Production
-			//    `bootstrap_account` flips this to `true` on success; the
-			//    in-process `bootstrap_test_keeper` mirrors the flip. We're
-			//    about to seed the keeper here, so the final state needs to
-			//    be `bootstrapped = true` — nothing reads it between the
-			//    reset and this UPDATE.
+			// 3. `bootstrap_lock` as `bootstrap_account` leaves it, since the
+			//    keeper is seeded next.
 			await ctx.db.query('UPDATE bootstrap_lock SET bootstrapped = true WHERE id = 1');
 
-			// 4. Seed the fresh keeper inline. Reuses the same primitive
-			//    in-process tests use (`create_test_account_with_credentials`)
-			//    so cross-process and in-process write semantics stay in
-			//    parity — same hash, same account+actor+role_grants+
-			//    api_token+session_cookie shape.
-			//
-			//    Roles default to `DEFAULT_TEST_KEEPER_ROLES` (keeper and
-			//    admin) to match production `bootstrap_account`.
-			//    `extra_keeper_roles` adds on top.
+			// 4. The fresh keeper, through the primitive in-process tests use, so
+			//    both modes write the same rows.
 			const keeper = await create_test_account_with_credentials({
 				db: ctx.db,
 				keyring: deps.keyring,
@@ -1232,22 +936,17 @@ export const create_testing_actions = (
 			});
 			await ctx.db.query(RESET_SESSION_CLOCK_STAMP_SQL, [keeper.account.id]);
 
-			// 5. Refresh the daemon-token cache so subsequent daemon-token
-			//    requests resolve to the freshly seeded keeper. The
-			//    middleware never re-reads the keeper, so the reset sets it —
-			//    after the commit, queued as
-			//    soon as the keeper exists, so a reset that rolls back after it
-			//    (a failing extra seed, a failed COMMIT) leaves the cache on the
-			//    keeper still in the database rather than one that never
-			//    landed, and the next reset can still authenticate.
+			// 5. Point the daemon-token cache at the new keeper, since the
+			//    middleware never re-reads it. After the commit, so a reset that
+			//    rolls back (a failing extra seed, a failed COMMIT) leaves the cache
+			//    on the keeper still in the database, and the next reset can
+			//    authenticate.
 			const keeper_account_id = keeper.account.id;
 			emit_after_commit(ctx, () => {
 				daemon_token_state.keeper_account_id = keeper_account_id;
 			});
 
-			// 6. Seed any caller-requested extras. These are bootstrap-time
-			//    secondaries — the bypass exists in the same cradle the
-			//    keeper does, not as a free-form runtime action.
+			// 6. The extra accounts.
 			const extras: Array<SeededAccount> = [];
 			for (const spec of input.extra_accounts ?? []) {
 				const seeded = await create_test_account_with_credentials({
@@ -1262,12 +961,8 @@ export const create_testing_actions = (
 				extras.push(to_seeded_account(seeded));
 			}
 
-			// 7. Seed any additional keeper actors. Same bootstrap-cradle
-			//    bypass as extra_accounts — no production wire path mints a
-			//    second actor, so the multi-actor `acting` branches need this
-			//    direct insert. Order-preserving so the fixture can address
-			//    them positionally, and seeded at the wall clock so they sort
-			//    after the keeper's bootstrap actor in insert order
+			// 7. The keeper's extra actors, seeded at the wall clock so they sort
+			//    after its bootstrap actor in insert order
 			//    (`create_test_extra_actor`), as on the Rust spine
 			//    (`query_create_actor_with_clock_timestamp`).
 			const extra_actors: Array<{ id: Uuid; name: string }> = [];

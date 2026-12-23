@@ -1,18 +1,11 @@
 import '../assert_dev_env.ts';
 
 /**
- * Node runtime adapter for spawnable cross-process test server binaries.
+ * Node runtime adapter for spawnable cross-process test server binaries, over
+ * `@hono/node-server` and `ws`. `testing/cross_backend/testing_server_core.ts` owns the rest,
+ * and `testing/cross_backend/testing_server_bun.ts` is the Bun twin.
  *
- * Binds `@hono/node-server`'s `serve()` and module-level `upgradeWebSocket`.
- * `prepare_websocket` builds the `ws` `WebSocketServer` that upgrades the
- * sockets, and `serve` hands it to `@hono/node-server`, which upgrades only
- * on a server given one. The shared `testing/cross_backend/testing_server_core.ts`
- * owns the rest. A test binary builds this adapter and hands it to
- * `start_testing_server` alongside its `build_app` seam.
- *
- * `@hono/node-server` + `ws` are **optional** peer deps — only test binaries
- * import them; production bundles never reach this module (the
- * `assert_dev_env` guard throws on prod load).
+ * Both packages are optional peer deps.
  *
  * @module
  */
@@ -41,13 +34,10 @@ const node_serve_handle = (server: ServerType): ServeHandle => ({
 });
 
 /**
- * How far above the endpoint's message limit the `ws` frame cap sits. Past
- * `maxPayload`, `ws` closes with `WS_CLOSE_MESSAGE_TOO_BIG` but no reason, so
- * the cap leaves headroom for the per-message check in `register_action_ws` to
- * answer a message just over the limit with the code and
- * `WS_CLOSE_MESSAGE_TOO_BIG_REASON`, as the other backends do, and still
- * refuses a grossly oversized one before buffering it toward `ws`'s 100 MiB
- * default.
+ * The `ws` frame cap, as a multiple of the endpoint's message limit. The headroom leaves a
+ * message just over the limit to `register_action_ws`, which closes with
+ * `WS_CLOSE_MESSAGE_TOO_BIG_REASON`, where `ws` gives no reason. `ws`'s default cap is 100 MiB.
+ * Twin of `BUN_WS_MAX_PAYLOAD_MULTIPLIER`.
  */
 const NODE_WS_MAX_PAYLOAD_MULTIPLIER = 2;
 
@@ -59,6 +49,8 @@ export const create_node_testing_adapter = (): TestingServerAdapter => {
 		runtime_label: 'Node',
 		runtime: create_node_runtime(),
 		get_connection_ip: (c) => getConnInfo(c).remote.address,
+		// `@hono/node-server` upgrades only on a server given a `ws` one, so `serve`
+		// passes on what this builds
 		prepare_websocket: (options) => {
 			wss = new WebSocketServer({
 				noServer: true,

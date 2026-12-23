@@ -1,22 +1,12 @@
 import '../assert_dev_env.ts';
 
 /**
- * Bun runtime adapter for spawnable cross-process test server binaries.
+ * Bun runtime adapter for spawnable cross-process test server binaries, over `Bun.serve` and
+ * `@hono/bun`. `testing/cross_backend/testing_server_core.ts` owns the rest, and
+ * `testing/cross_backend/testing_server_node.ts` is the Node twin.
  *
- * Binds `Bun.serve` and `@hono/bun`'s module-level `upgradeWebSocket` +
- * `websocket` handler. The shared `testing/cross_backend/testing_server_core.ts` owns the rest.
- * Sibling to `testing/cross_backend/testing_server_node.ts` — together the two
- * isolate the JS-runtime axis (Node V8 / Bun JSC) on identical TS surfaces,
- * and the Rust spine binary covers the cross-language axis.
- *
- * Needs the optional `@hono/bun` peer dep (the Bun counterpart to Node's
- * `@hono/node-server` + `ws`); `Bun.serve` is built in.
- * `RuntimeDeps` reuse `create_node_runtime` — Bun
- * implements the `node:fs` / `node:process` surface `RuntimeDeps` +
- * `testing/daemon_info.ts` touch.
- *
- * `Bun.serve` is declared locally so this module typechecks under fuz_app's
- * Node-based config without `@types/bun`. It is only ever *run* under Bun.
+ * `@hono/bun` is an optional peer dep. The adapter reuses `create_node_runtime`, since Bun
+ * implements the `node:` modules it needs.
  *
  * @module
  */
@@ -28,10 +18,10 @@ import { DEFAULT_WS_MAX_MESSAGE_BYTES } from '../../actions/transports.ts';
 import { create_node_runtime } from '../../runtime/node.ts';
 import type { ServeHandle, TestingServerAdapter } from './testing_server_core.ts';
 
-// Minimal Bun API surface this adapter touches. This module is only ever
-// imported by a Bun-run test binary; the declaration keeps it typecheckable
-// under the Node toolchain. (pid / exit / signals come from `node:process`,
-// which Bun implements.)
+/**
+ * The part of Bun's API this adapter uses, declared here so the module typechecks without
+ * Bun's types.
+ */
 declare const Bun: {
 	serve: (options: {
 		fetch: (request: Request, server: unknown) => Response | Promise<Response>;
@@ -42,13 +32,10 @@ declare const Bun: {
 };
 
 /**
- * How far above the endpoint's message limit Bun's own frame cap sits. Bun
- * drops a socket past `maxPayloadLength` without a close frame (the client sees
- * 1006), where Node's `ws` closes with `WS_CLOSE_MESSAGE_TOO_BIG` but no reason —
- * so, as on Node, the cap leaves headroom for the per-message check in
- * `register_action_ws` to answer a message just over the limit with that code
- * and `WS_CLOSE_MESSAGE_TOO_BIG_REASON`, and still refuses a
- * grossly oversized one before buffering it toward Bun's 16 MiB default.
+ * Bun's frame cap, as a multiple of the endpoint's message limit. The headroom leaves a
+ * message just over the limit to `register_action_ws`, which closes with
+ * `WS_CLOSE_MESSAGE_TOO_BIG_REASON`, where Bun gives a reason of its own. Bun's default cap is
+ * 16 MiB. Twin of `NODE_WS_MAX_PAYLOAD_MULTIPLIER`.
  */
 const BUN_WS_MAX_PAYLOAD_MULTIPLIER = 2;
 
@@ -83,9 +70,9 @@ export const create_bun_testing_adapter = (): TestingServerAdapter => {
 				// `false` stops accepting and lets the requests in flight finish, as
 				// Node's `server.close()` does; `true` would reset them, losing a
 				// response the shutdown drain is waiting to send. It settles once
-				// every connection is gone: the core's `built.close()` ends the live
-				// WebSockets, and a shutdown that gave up skips the wait. Verified on
-				// Bun 1.5.0, the tested floor.
+				// those requests and the live WebSockets have ended: the core's
+				// `built.close()` ends the sockets, and a shutdown that gave up skips
+				// the wait.
 				shutdown: () => Promise.resolve(server.stop(false))
 			};
 			return handle;

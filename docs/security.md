@@ -635,7 +635,7 @@ The keeper credential, `X-Daemon-Token`:
 
 Cross-process integration tests need a few privileged operations the production
 wire never exposes — wiping auth tables between tests, forging an expired
-session to exercise the DB-row expiry gate, seeding a content-addressed fact
+session on a deleted account, seeding a content-addressed fact
 without a store handle, flooding a connection past its outbound budget. These
 live as the `_testing_*` RPC actions `TESTING_BACKDOOR_METHODS` lists
 (`testing/cross_backend/spine_surface_constants.ts`)
