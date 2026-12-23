@@ -149,6 +149,12 @@ export class RoleGrantOffersState {
 	readonly retract = new KeyedAsyncSlot<string>();
 
 	#offers: Map<string, RoleGrantOfferJson> = $state.raw(new Map());
+	/**
+	 * Counts resets. An RPC's answer is merged only when none came since its call.
+	 * The slot's signal can't tell: it also aborts on supersession, and a superseded
+	 * call's answer still belongs in the cache.
+	 */
+	#reset_count = 0;
 
 	/** Pending offers for the current account, soonest-expiring first. */
 	readonly incoming: Array<RoleGrantOfferJson> = $derived.by(() => {
@@ -215,7 +221,9 @@ export class RoleGrantOffersState {
 	/** Seed the cache with the recipient-side pending inbox. */
 	async fetch(): Promise<void> {
 		await this.list.run(async () => {
+			const reset_count = this.#reset_count;
 			const { offers } = await this.#rpc.list();
+			if (reset_count !== this.#reset_count) return;
 			this.#merge_offers(offers);
 		});
 	}
@@ -223,7 +231,9 @@ export class RoleGrantOffersState {
 	/** Seed both-directions history (includes terminal rows). */
 	async fetch_history(options?: { limit?: number; offset?: number }): Promise<void> {
 		await this.list_history.run(async () => {
+			const reset_count = this.#reset_count;
 			const { offers } = await this.#rpc.history(options);
+			if (reset_count !== this.#reset_count) return;
 			this.#merge_offers(offers);
 		});
 	}
@@ -244,8 +254,9 @@ export class RoleGrantOffersState {
 				// the refusal the server would send, so the slot's error reads the same
 				throw jsonrpc_errors.invalid_params(GRANT_SCOPE_PAIRED_MESSAGE);
 			}
+			const reset_count = this.#reset_count;
 			const { offer } = await this.#rpc.create(params);
-			this.#merge_offers([offer]);
+			if (reset_count === this.#reset_count) this.#merge_offers([offer]);
 			return offer;
 		});
 	}
@@ -253,7 +264,9 @@ export class RoleGrantOffersState {
 	/** Accept an offer; stamps it terminal in the cache and drops any siblings the server superseded. */
 	async submit_accept(offer_id: Uuid): Promise<void> {
 		await this.accept.run(offer_id, async () => {
+			const reset_count = this.#reset_count;
 			const result = await this.#rpc.accept({ offer_id });
+			if (reset_count !== this.#reset_count) return;
 			this.#merge_offers([result.offer]);
 			// siblings are authoritatively superseded server-side; the
 			// corresponding WS notifications will also arrive, but dropping
@@ -267,7 +280,9 @@ export class RoleGrantOffersState {
 	/** Decline an offer; stamps the declined offer the server returns into the cache. */
 	async submit_decline(offer_id: Uuid, reason?: string | null): Promise<void> {
 		await this.decline.run(offer_id, async () => {
+			const reset_count = this.#reset_count;
 			const { offer } = await this.#rpc.decline({ offer_id, reason });
+			if (reset_count !== this.#reset_count) return;
 			this.#merge_offers([offer]);
 		});
 	}
@@ -275,7 +290,9 @@ export class RoleGrantOffersState {
 	/** Retract an offer; stamps the retracted offer the server returns into the cache. */
 	async submit_retract(offer_id: Uuid): Promise<void> {
 		await this.retract.run(offer_id, async () => {
+			const reset_count = this.#reset_count;
 			const { offer } = await this.#rpc.retract({ offer_id });
+			if (reset_count !== this.#reset_count) return;
 			this.#merge_offers([offer]);
 		});
 	}
@@ -321,8 +338,9 @@ export class RoleGrantOffersState {
 		}
 	}
 
-	/** Clear the cache and reset every slot. */
+	/** Clear the cache and reset every slot. An RPC still in flight merges nothing when it answers. */
 	reset(): void {
+		this.#reset_count++;
 		this.list.reset();
 		this.list_history.reset();
 		this.create.reset();

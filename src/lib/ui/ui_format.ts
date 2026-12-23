@@ -43,7 +43,8 @@ export const format_relative_time = (
 	if (abs_days < 7) return `${prefix}${abs_days}d${suffix}`;
 	if (abs_weeks < 5) return `${prefix}${abs_weeks}w${suffix}`;
 	if (abs_months < 12) return `${prefix}${abs_months}mo${suffix}`;
-	return `${prefix}${abs_years}y${suffix}`;
+	// 12 months of 30 days fall short of a year of 365
+	return `${prefix}${Math.max(1, abs_years)}y${suffix}`;
 };
 
 /**

@@ -678,4 +678,63 @@ describe('RoleGrantOffersState — reset', () => {
 		assert.strictEqual(state.list.loading, false);
 		assert.strictEqual(state.list.status, 'initial');
 	});
+
+	test('an answer that lands after a reset stays out of the cleared cache', async () => {
+		const offer = pending_offer();
+		const declined: RoleGrantOfferJson = { ...offer, declined_at: new Date().toISOString() };
+		const accepted: RoleGrantOfferJson = { ...offer, accepted_at: new Date().toISOString() };
+		const retracted: RoleGrantOfferJson = { ...offer, retracted_at: new Date().toISOString() };
+		let release!: () => void;
+		const answered = new Promise<void>((resolve) => (release = resolve));
+		const state = create_state({
+			list: () => answered.then(() => ({ offers: [offer] })),
+			history: () => answered.then(() => ({ offers: [offer] })),
+			create: () => answered.then(() => ({ offer })),
+			accept: () =>
+				answered.then(() => ({
+					role_grant_id: next_uuid(),
+					offer: accepted,
+					superseded_offer_ids: []
+				})),
+			decline: () => answered.then(() => ({ offer: declined })),
+			retract: () => answered.then(() => ({ offer: retracted }))
+		});
+		const calls: Record<string, () => Promise<unknown>> = {
+			fetch: () => state.fetch(),
+			fetch_history: () => state.fetch_history(),
+			submit_create: () => state.submit_create({ to_account_id: RECIPIENT_ID, role: 'admin' }),
+			submit_accept: () => state.submit_accept(offer.id),
+			submit_decline: () => state.submit_decline(offer.id),
+			submit_retract: () => state.submit_retract(offer.id)
+		};
+
+		const refilled: Array<string> = [];
+		for (const [name, call] of Object.entries(calls)) {
+			const pending = call();
+			state.reset();
+			release();
+			await pending;
+			if (state.history.length > 0) refilled.push(name);
+			state.reset();
+		}
+
+		assert.deepStrictEqual(refilled, []);
+	});
+
+	test('a create superseded by another still lands in the cache', async () => {
+		const first = pending_offer();
+		const second = pending_offer();
+		const answers = [first, second];
+		const state = create_state({ create: async () => ({ offer: answers.shift()! }) });
+
+		await Promise.all([
+			state.submit_create({ to_account_id: RECIPIENT_ID, role: 'admin' }),
+			state.submit_create({ to_account_id: RECIPIENT_ID, role: 'teacher' })
+		]);
+
+		assert.sameMembers(
+			state.history.map((o) => o.id),
+			[first.id, second.id]
+		);
+	});
 });

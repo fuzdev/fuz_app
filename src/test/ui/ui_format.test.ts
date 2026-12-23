@@ -88,6 +88,15 @@ describe('format_relative_time', () => {
 		);
 	});
 
+	test('returns one year from 12 months, before 365 days are up', () => {
+		const now = t('2027-01-15T12:00:00Z');
+		const days_ago = (days: number): number => now - days * 86_400_000;
+		assert.strictEqual(format_relative_time(days_ago(359), now), '11mo ago');
+		assert.strictEqual(format_relative_time(days_ago(360), now), '1y ago');
+		assert.strictEqual(format_relative_time(days_ago(364), now), '1y ago');
+		assert.strictEqual(format_relative_time(days_ago(-360), now), 'in 1y');
+	});
+
 	test('returns "just now" for invalid date string', () => {
 		assert.strictEqual(format_relative_time('garbage', Date.now()), 'just now');
 	});
