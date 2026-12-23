@@ -15,7 +15,9 @@
  * (`error_with_code`, "Not found. (role_grant_not_found)"). A status no
  * category answers reads as the status and code (`response_error_code`). A
  * request that got no answer reads as `connection_error`, a client-side
- * failure (`unexpected`) as `request_internal_error`.
+ * failure (`unexpected`) as `request_internal_error`. A rate limit reads as
+ * its wait (`rate_limited_moment`, `rate_limited_seconds`,
+ * `rate_limited_minutes`), or as `rate_limited` when it named none.
  *
  * @module
  */
@@ -33,25 +35,22 @@ import type { FuzAppTexts } from './fuz_app_texts.ts';
 
 /**
  * Why a request failed, as data: `format_request_error` words it in the
- * reader's language.
+ * reader's language. A `message` is prose for the app to log, never shown.
  */
 export type RequestError =
 	/** A rate limit refused it, with its `retry_after` in seconds when it carried one. */
 	| { kind: 'rate_limited'; retry_after: number | null }
 	/**
-	 * Any other failed response: its HTTP status, its machine-readable `code`
-	 * (a REST body's `error`, a JSON-RPC error's `data.reason`, else its code's
-	 * name; `null` when the status alone answers), which the wording may show, and its `message`, prose in the
-	 * server's language (or the client's English), kept on the error for the
-	 * app to log rather than shown.
+	 * Any other failed response. `code` is machine-readable: a REST body's
+	 * `error`, or a JSON-RPC error's `data.reason` or code name. It is `null` when
+	 * the failure carried none, and the wording may show it.
 	 */
 	| { kind: 'response'; status: number; code: string | null; message: string | null }
-	/** The request never got an answer; `message` is the cause's, kept for the app to log. */
+	/** The request never got an answer. */
 	| { kind: 'connection'; message: string | null }
 	/**
-	 * Something other than the request failed — a client bug, a success body
-	 * the client couldn't read; `message` is the cause's, kept for the app to
-	 * log.
+	 * Something other than the request failed, such as a success body the client
+	 * couldn't read.
 	 */
 	| { kind: 'unexpected'; message: string | null };
 
@@ -62,10 +61,12 @@ export type RequestError =
  *
  * @example
  * ```ts
- * await this.list.run(async () => {
+ * await this.list.run(async (signal) => {
  * 	const response = await ui_fetch('/api/things');
  * 	if (!response.ok) throw new ThrownRequestError(await to_request_error_from_response(response));
- * 	this.things = await response.json();
+ * 	const data = await response.json();
+ * 	if (signal.aborted) return;
+ * 	this.things = data;
  * });
  * ```
  */
@@ -132,21 +133,22 @@ const to_nonempty_string = (value: unknown): string | null =>
  * and `KeyedAsyncSlot`.
  *
  * - A `ThrownRequestError` (from any copy of fuz_app) gives its `request_error`.
- * - A JSON-RPC error (a throw carrying an integer `code` in the JSON-RPC
- *   range, as `to_rpc_call_error` and `ThrownJsonrpcError` shape it) is
- *   `rate_limited` for the `rate_limited` code, with `data.retry_after`, and
- *   `connection` for the HTTP transport's own `internal_error` marking a
- *   request that got no answer (`data.reason` is `ERROR_CONNECTION_FAILED`);
- *   otherwise a `response` whose `status` is the one the code answers and
- *   whose `code` is `data.reason`, else the code's name (`null` for a
- *   consumer code, which has none). A failed response the transport read
- *   without a JSON-RPC body carries the status it saw (`data.http_status`):
- *   its code was made up from that status, so it's dropped and the status
- *   decides the wording.
- * - A `TypeError`, `AbortError`, or `TimeoutError` is the request getting no
- *   answer (`connection`) — what `fetch` rejects with.
- * - Any other throw is `unexpected`: a client bug, or a success body the
- *   client couldn't read.
+ * - A JSON-RPC error, any throw with an integer `code` from -32768 to -32000:
+ *   - The `rate_limited` code gives `rate_limited`, with `data.retry_after`.
+ *   - `internal_error` with `ERROR_CONNECTION_FAILED` as its `data.reason`, from
+ *     the HTTP transport when a request got no answer, gives `connection`.
+ *   - One with `data.http_status`, from the HTTP transport when a failed response
+ *     had no JSON-RPC body, gives a `response` with that status. Its `code` is
+ *     `data.reason` or `null`, since the transport made the error's own code up
+ *     from the status.
+ *   - Any other gives a `response` with the status its code answers. Its `code`
+ *     is `data.reason`, else the error code's name, or `null` for a consumer
+ *     code, which has none.
+ * - A `TypeError`, `AbortError`, or `TimeoutError` is `connection`: what `fetch`
+ *   rejects with when the request gets no answer. A client bug that throws a
+ *   `TypeError` reads the same.
+ * - Any other throw is `unexpected`, such as a success body the client couldn't
+ *   read.
  *
  * @param e - what the request threw
  */
@@ -223,7 +225,8 @@ export const to_request_error_from_response = async (response: Response): Promis
 /**
  * Texts for the codes a call site words itself — a refusal's `data.reason`
  * (or a REST body's `error`), or a category's name — keyed by code. A code
- * not in here reads as its category.
+ * not in here reads as its category. Only a `response` failure is looked up, not
+ * a `rate_limited` one.
  */
 export type RequestErrorReasons = Readonly<Partial<Record<string, () => string>>>;
 
@@ -233,9 +236,9 @@ export type RequestErrorReasons = Readonly<Partial<Record<string, () => string>>
  * share an HTTP status share a wording — a failure with a `data.reason` reads
  * its category from its status, so a distinction between them would come and
  * go with the reason — which puts the `400`s together and `method_not_found`
- * with `not_found`. `queue_overflow` is the exception: the client makes it,
- * never with a reason, so it always reads as itself — a service too busy to
- * take the request — not as the rate limit its `429` answers.
+ * with `not_found`. `queue_overflow` is the exception: without a reason it reads
+ * as a service too busy to take the request, and with one as the rate limit its
+ * `429` answers.
  */
 const REQUEST_ERROR_CATEGORY_TEXTS: Readonly<
 	Record<JsonrpcErrorName, (texts: FuzAppTexts) => string>
@@ -272,9 +275,8 @@ const to_category = (status: number, code: string | null): JsonrpcErrorName | nu
 };
 
 /**
- * A rate limit's wording. A short wait reads as one — the spines answer
- * `retry_after: 1` when the cap is held only by attempts still in flight —
- * rather than rounding up to a minute.
+ * A rate limit's wording. The shortest waits read as a moment: the spines answer
+ * `retry_after: 1` when the cap is held only by attempts still in flight.
  */
 const format_rate_limited = (retry_after: number | null, texts: FuzAppTexts): string => {
 	if (retry_after === null) return texts.rate_limited();

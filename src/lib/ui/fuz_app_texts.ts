@@ -1,45 +1,41 @@
 /**
- * The text fuz_app's UI components show on their own — the auth forms,
- * `LogoutButton`, `AccountSessions`, the role-grant offer inbox, form, and
- * history, `Datatable`'s empty state, the admin components (`AdminOverview`,
- * `AdminAccounts`, `AdminSessions`, `AdminInvites`, `AdminAuditLog`,
- * `AdminRoleGrantHistory`, `AdminSettings`,
- * `OpenSignupToggle`, `AdminSurface`, `SurfaceExplorer`) — and the wording of
- * a failed request (`RequestError`, `AuthError`), which every component
- * showing one renders through `format_request_error`. Content a caller passes
- * in (a button's `label`, a formatted role) isn't here, nor is data: role
- * names, usernames, ids, audit event types, a surface's auth kinds (the
- * filter's options but `all`, and the route chips, `other` included) and
- * schemas. The audit log's metadata column words its summaries through the
- * `admin_audit_*` texts (`format_audit_metadata`), keeping the values in it
- * as data.
+ * The text fuz_app's UI components show on their own, and the wording of a
+ * failed request (`format_request_error`, `format_auth_error`). Content a
+ * caller passes in (a button's `label`, a formatted role) isn't here, nor is
+ * data: role names, usernames, ids, audit event types, a surface's auth kinds
+ * and schemas.
  *
  * An app in another language sets `fuz_app_texts_context` once, at its root.
- * Every key is required, so a text fuz_app adds is a type error where an app
- * translates, rather than English left silently on its pages.
+ * It adds its languages with `extend_texts(FUZ_APP_TEXT_SET, translations)`,
+ * from fuz_util's `create_text_definers`. Every key is required, `null` for a
+ * text not yet translated, so a text fuz_app adds is a type error where an app
+ * translates, rather than English left silently on its pages. The app supplies
+ * the one formatter, `relative_time`, beside the texts. A text's `{time}` is
+ * what it returns.
  *
- * The English is data, `FUZ_APP_TEXT_SET`, a fuz_util text set, as fuz_ui's
- * is (`FUZ_UI_TEXT_SET`): every text is a function, of nothing (`log_in()`)
- * or of one object of named values (`username_rule({min, max})`, `count`
- * where a plural turns on it). An app adds its languages with
- * `extend_texts(FUZ_APP_TEXT_SET, translations)`, from fuz_util's
- * `create_text_definers` over its languages, which requires every key
- * (`null` for a text not yet translated). The one formatter, `relative_time`,
- * is the app's to supply beside the texts.
+ * Every text is a function, of nothing (`log_in()`) or of one object of named
+ * values (`username_rule({min, max})`), with `count` where a plural turns on it.
  *
- * Naming: a field's title is its bare key and a differing placeholder takes
- * `_placeholder`; where a text has a bare form and a variant carrying more,
- * the variant is the bare key suffixed by what it adds (`response_error`,
- * `response_error_code`); a server refusal's text is its error code
- * (`role_grant_offer_self_target`), and a failure category's is its JSON-RPC
- * error code name prefixed `request_` (`request_forbidden`); a count shown
- * while more pages exist is suffixed `_at_least` (`admin_more_at_least`),
- * except a bare number standing alone (`AdminOverview`'s figures), whose `+`
- * isn't a text; a
- * sentence with a value rendered as markup is one text, split around it with
- * fuz_util's `split_text` (`admin_last_changed_by`); a text only the
- * admin components show is prefixed `admin_` (`SurfaceExplorer`'s
- * `admin_surface_`). The keys are disjoint from `FuzUiTexts`'.
+ * Naming a key:
+ *
+ * - A field's title is the bare key, and a placeholder that differs takes
+ *   `_placeholder`.
+ * - A variant carrying more than a bare form is suffixed by what it adds
+ *   (`response_error`, `response_error_code`).
+ * - A server refusal's text is its error code (`role_grant_offer_self_target`),
+ *   except `invalid_bootstrap_token` (`invalid_token`) and
+ *   `username_or_email_taken` (`signup_conflict`).
+ * - A failure category's text is its JSON-RPC error code name prefixed
+ *   `request_` (`request_forbidden`), except `rate_limited` and
+ *   `request_cancelled`.
+ * - A count shown while more pages exist is suffixed `_at_least`
+ *   (`admin_more_at_least`). A bare number standing alone, as in
+ *   `AdminOverview`, takes a `+` that isn't a text.
+ * - A sentence with a value rendered as markup is one text, split around it
+ *   with fuz_util's `split_text` (`admin_last_changed_by`).
+ * - A text only the admin components show is prefixed `admin_`
+ *   (`SurfaceExplorer`'s `admin_surface_`).
+ * - No key is also one of `FuzUiTexts`.
  *
  * @module
  */
@@ -86,7 +82,7 @@ export const FUZ_APP_TEXT_SET = define_texts({
 	no_pending_offers: { en: 'No pending offers.' },
 	/** An offer's sender, given its formatted actor. */
 	offer_from: { en: 'from {actor}' },
-	/** When an offer lapses, given its `expires_at` as `relative_time` words it. */
+	/** When an offer lapses. */
 	offer_expires: { en: 'expires {time}' },
 	offer_for_another_actor: { en: 'for another of your actors — act as it to accept or decline' },
 	accept: { en: 'accept' },
@@ -99,7 +95,7 @@ export const FUZ_APP_TEXT_SET = define_texts({
 	global_scope: { en: 'global' },
 	/** An accept or decline refused because the offer's time ran out. */
 	role_grant_offer_expired: { en: 'This offer has expired.' },
-	/** An accept or decline refused because the offer was declined, retracted, or superseded. */
+	/** An accept or decline refused because the offer was already answered, retracted, or superseded. */
 	role_grant_offer_terminal: { en: 'This offer was already answered or withdrawn.' },
 	// `RoleGrantOfferForm`
 	role: { en: 'role' },
@@ -191,8 +187,7 @@ export const FUZ_APP_TEXT_SET = define_texts({
 	admin_overview_unique_users: { en: { one: 'unique user', other: 'unique users' } },
 	/**
 	 * The newest session, given its account's username and when it was
-	 * created, as `relative_time` words it: each stands where its markup
-	 * renders (see fuz_util's `split_text`).
+	 * created: each stands where its markup renders (see fuz_util's `split_text`).
 	 */
 	admin_newest_session: { en: 'newest session: {username} {time}' },
 	admin_public_signup: { en: 'public signup' },
@@ -209,7 +204,7 @@ export const FUZ_APP_TEXT_SET = define_texts({
 	admin_failed_logins_in_window: {
 		en: { one: 'failed login in the last {hours}h', other: 'failed logins in the last {hours}h' }
 	},
-	/** The newest failed login, given when as `relative_time` words it. */
+	/** The newest failed login, given when it happened. */
 	admin_latest: { en: 'latest {time}' },
 	/** Beside the count of role grant changes, shown on its own, given the window's `hours`. */
 	admin_role_grant_changes_in_window: {
@@ -219,8 +214,8 @@ export const FUZ_APP_TEXT_SET = define_texts({
 		}
 	},
 	/**
-	 * When the settings last changed, as `relative_time` words it: `time`
-	 * stands where its markup renders (see fuz_util's `split_text`).
+	 * When the settings last changed: `time` stands where its markup renders
+	 * (see fuz_util's `split_text`).
 	 */
 	admin_last_changed: { en: 'last changed: {time}' },
 	/** `admin_last_changed`, given who changed them too. */
@@ -242,7 +237,6 @@ export const FUZ_APP_TEXT_SET = define_texts({
 	/** What open signup means while it's off. */
 	admin_open_signup_off: { en: 'account creation requires an invite' },
 	// `AdminAccounts`
-	/** The count of accounts. */
 	admin_account_count: { en: { one: '{count} account', other: '{count} accounts' } },
 	admin_show_deleted: { en: 'show deleted' },
 	/** What delete does, under the show-deleted toggle. */
@@ -256,15 +250,15 @@ export const FUZ_APP_TEXT_SET = define_texts({
 	admin_manage: { en: 'manage' },
 	admin_email_verified: { en: 'verified' },
 	admin_email_unverified: { en: 'unverified' },
-	/** When an account was created, given the time as `relative_time` words it. */
+	/** When an account was created. */
 	admin_joined: { en: 'joined {time}' },
-	/** When an account last changed, given the time as `relative_time` words it. */
+	/** When an account last changed. */
 	admin_updated: { en: 'updated {time}' },
-	/** When a role grant lapses, given the time as `relative_time` words it. */
+	/** When a role grant lapses. */
 	admin_expires: { en: 'expires {time}' },
 	/** The revoke confirm's title, given the role. */
 	admin_revoke_role: { en: 'revoke {role}' },
-	/** A pending offer's title, given when it lapses as `relative_time` words it. */
+	/** A pending offer's title, given when it lapses. */
 	admin_offer_awaiting: { en: 'awaiting acceptance — expires {time}' },
 	/** A pending offer, given its role and its sender's username. */
 	admin_offer_pending: { en: '{role} (pending from @{username})' },
@@ -276,7 +270,7 @@ export const FUZ_APP_TEXT_SET = define_texts({
 	admin_offer_role: { en: 'offer {role}' },
 	/** The grant confirm's button, given the role and the recipient's username. */
 	admin_offer_role_to: { en: 'offer {role} to @{username}' },
-	/** When an account was soft-deleted, given the time as `relative_time` words it. */
+	/** When an account was soft-deleted. */
 	admin_deleted: { en: 'deleted {time}' },
 	admin_reactivate: { en: 'reactivate' },
 	/** The delete confirm's title, given the username. */
@@ -365,7 +359,6 @@ export const FUZ_APP_TEXT_SET = define_texts({
 	admin_audit_token_count: { en: { one: '{count} token', other: '{count} tokens' } },
 	/** A granted or revoked role, given its name. */
 	admin_audit_role: { en: 'role: {role}' },
-	/** An invite's email. */
 	admin_audit_email: { en: 'email: {email}' },
 	/** A deleted invite, given its truncated id. */
 	admin_audit_invite: { en: 'invite: {id}' },
@@ -447,7 +440,7 @@ export const FUZ_APP_TEXT_SET = define_texts({
 	admin_surface_source: { en: 'source' },
 	// `RequestError`, as `format_request_error` words it
 	rate_limited_moment: { en: 'Too many attempts. Try again in a moment.' },
-	/** A `429`'s wait under a minute, in whole seconds. */
+	/** A `429`'s wait of over 5 seconds and under a minute, in whole seconds. */
 	rate_limited_seconds: {
 		en: {
 			one: 'Too many attempts. Try again in {count} second.',
@@ -468,7 +461,7 @@ export const FUZ_APP_TEXT_SET = define_texts({
 	 * is more specific than the category ("Not found. (role_grant_not_found)").
 	 */
 	error_with_code: { en: '{message} ({code})' },
-	/** A server-side failure (`internal_error`). */
+	/** A server-side failure (`internal_error`), or a client-side one (`unexpected`). */
 	request_internal_error: { en: 'Something went wrong.' },
 	/**
 	 * A request the server refused as it stands: `invalid_request`, and the
@@ -495,13 +488,16 @@ export const FUZ_APP_TEXT_SET = define_texts({
 	/** `BootstrapForm`'s `401`: the token isn't the one on disk. */
 	invalid_bootstrap_token: { en: 'That bootstrap token is not valid.' },
 	/**
-	 * `BootstrapForm`'s `403`: the window is closed, because the server is set
-	 * up or because it has had no readable token file since it started.
+	 * `BootstrapForm`'s `403`: the window is closed, such as by a finished setup or
+	 * by a token file the server couldn't read when it started.
 	 */
 	already_bootstrapped: {
 		en: "Setup isn't open on this server: it's already set up, or it started without a bootstrap token file."
 	},
-	/** `BootstrapForm`'s `404`: the server has no token file, and needs a restart once it does. */
+	/**
+	 * `BootstrapForm`'s `404`: the token file is missing, or was refused when read,
+	 * such as for its length. It takes a restart once fixed.
+	 */
 	token_file_missing: {
 		en: 'The server has no bootstrap token file. Add the file, then restart the server.'
 	},

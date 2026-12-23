@@ -1,18 +1,14 @@
-/**
- * Formatting utilities for UI display.
- *
- * Value formatting, relative timestamps, uptime display,
- * absolute timestamp formatting, and audit metadata formatting.
- *
- * @module
- */
-
 import type { FuzAppTexts } from './fuz_app_texts.ts';
 
 /**
- * Format a timestamp as a relative time string.
+ * Format a timestamp as a relative time string, such as "2m ago", "3w ago",
+ * "2mo ago", or "in 5m" for a future one. Under a minute either way, or for a
+ * date that doesn't parse, it is "just now".
  *
- * @returns human-friendly relative time (e.g. "2m ago", "3h ago", "5d ago", "2mo ago", "1y ago")
+ * Units round down, with a month of 30 days and a year of 365. 360 to
+ * 364 days read as `1y`.
+ *
+ * @param timestamp - epoch milliseconds when a number
  */
 export const format_relative_time = (
 	timestamp: string | number | Date,
@@ -48,9 +44,8 @@ export const format_relative_time = (
 };
 
 /**
- * Format milliseconds as a human-friendly uptime string.
- *
- * @returns human-friendly duration (e.g. "45s", "12m", "3h 15m", "2d 5h")
+ * Format a duration in milliseconds as its one or two largest units, rounded
+ * down, such as "45s", "12m", "3h 15m", or "2d 5h".
  */
 export const format_uptime = (ms: number): string => {
 	if (ms < 0) return `-${format_uptime(-ms)}`;
@@ -67,10 +62,8 @@ export const format_uptime = (ms: number): string => {
 };
 
 /**
- * Truncate a string by keeping the start and end, with a separator in the middle.
- *
- * @param max_length - total length including separator
- * @returns the truncated string, or the original if it fits
+ * Shorten a string to `max_length`, separator included, by cutting its middle.
+ * One that fits is returned as it is.
  */
 export const truncate_middle = (str: string, max_length: number, separator = '…'): string => {
 	if (str.length <= max_length) return str;
@@ -81,15 +74,14 @@ export const truncate_middle = (str: string, max_length: number, separator = '�
 	return str.slice(0, start_length) + separator + str.slice(str.length - end_length);
 };
 
-/**
- * Truncate a UUID for display, keeping start and end visible.
- *
- * @returns a 12-character truncated UUID like `a1b2c…7890`
- */
+/** Truncate a UUID to 12 characters for display, like `a1b2c3…27890`. */
 export const truncate_uuid = (uuid: string): string => truncate_middle(uuid, 12);
 
 /**
- * Format an arbitrary value for table cell display.
+ * Format an arbitrary value for table cell display: `null` as `NULL`, an object
+ * as its JSON, anything else as its string.
+ *
+ * @throws TypeError when an object has no JSON, such as one holding a bigint or a cycle
  */
 export const format_value = (value: unknown): string => {
 	if (value === null) return 'NULL';
@@ -105,9 +97,10 @@ export const format_value = (value: unknown): string => {
 };
 
 /**
- * Format a timestamp as an absolute datetime string for title attributes.
+ * Format a timestamp as an absolute datetime string for title attributes, in
+ * UTC despite the name.
  *
- * @returns readable absolute datetime like `"2026-03-21 14:30:00 UTC"`
+ * @returns a datetime like `"2026-03-21 14:30:00 UTC"`, or `''` for a date that doesn't parse
  */
 export const format_datetime_local = (timestamp: string | number | Date): string => {
 	const date = timestamp instanceof Date ? timestamp : new Date(timestamp);
@@ -124,10 +117,7 @@ export const format_datetime_local = (timestamp: string | number | Date): string
  * the window off — the list is full and its oldest row is still inside the
  * window.
  *
- * @param rows - newest-first rows, as a capped list query returns them
- * @param window_start - the window's start, in epoch milliseconds
- * @param cap - the row limit the list was fetched with
- * @returns the count and its display label
+ * @param window_start - epoch milliseconds
  */
 export const count_in_window = (
 	rows: ReadonlyArray<{ created_at: string }>,
@@ -143,15 +133,13 @@ export const count_in_window = (
 };
 
 /**
- * Format audit event metadata for display based on event type, worded
- * through the texts' `admin_audit_*` entries. Values that are data (a
- * setting's old and new values, a deleted row's table and key, an unknown
- * event's JSON) read as they are, and the separators (`, ` between a
- * summary's pieces, `: `, `→`) are fixed.
+ * Summarize an audit event's metadata by event type, worded through the texts'
+ * `admin_audit_*` entries. `app_settings_update` and `db_admin_row_delete` show
+ * only data, in a fixed format. Ids and a deleted row's key are truncated. An
+ * event type with no summary of its own, builtin or consumer, reads as the
+ * metadata's JSON.
  *
- * @param event_type - builtin or consumer-registered audit event type
- * @param texts - the texts to word the summary with, `FUZ_APP_TEXTS_EN` in English
- * @returns the summary, or `''` when the metadata holds nothing to show
+ * @returns the summary, or `''` when `metadata` is `null` or has nothing its event type's summary shows
  */
 export const format_audit_metadata = (
 	event_type: string,

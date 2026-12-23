@@ -1,30 +1,16 @@
 /**
- * Keyed sibling of `AsyncSlot` — fans the per-instance supersession
- * machinery out across an open set of keys.
+ * Keyed sibling of `AsyncSlot`, for an operation that runs once per row: each
+ * key has its own slot, so a second `run` on a key aborts only that key's call,
+ * and each key keeps its own error.
  *
- * Each key gets its own lazily-created `AsyncSlot`, so concurrent
- * `run(key_a, ...)` and `run(key_b, ...)` calls are independent: a
- * second `run()` on `key_a` aborts only `key_a`'s in-flight call,
- * leaving `key_b` running. The keyed shape replaces the
- * `AsyncSlot` + `SvelteSet<id>` pair that state classes previously
- * carried for per-row in-flight tracking, with two genuine wins:
- *
- * - **Cross-key supersession is correct** — clicking row B while row
- *   A is in flight no longer aborts A; each row has its own
- *   AbortController.
- * - **Per-key error surfacing** — `error(key)` carries the failure
- *   for that key only, instead of the last-error-wins shape of a
- *   shared slot.
- *
- * The backing `SvelteMap` keeps entries even after a `run()` resolves
- * — components can read `error(key)` to render an inline per-row
- * failure indicator. Call `delete(key)` to dismiss an entry, or
- * `reset()` to clear everything (e.g. on page leave).
+ * A key's entry is created by its first `run` and stays after the run settles
+ * or is aborted, so a component can show `error(key)` beside its row. `delete`
+ * drops one entry, and `reset` all of them.
  *
  * The writes (`run`, `abort`, `abort_all`, `delete`, `reset`) read the map
  * untracked, so one called from an `$effect` doesn't make the effect depend
- * on the map it changes; the getters are the reactive reads, and whatever
- * `fn` reads before its first await.
+ * on the map it changes. Whatever `run`'s `fn` reads before its first await is
+ * still tracked.
  *
  * @example
  * ```ts
@@ -32,7 +18,9 @@
  *   readonly remove = new KeyedAsyncSlot<Uuid>();
  *
  *   async submit_delete(id: Uuid): Promise<void> {
- *     await this.remove.run(id, () => this.#rpc().delete({invite_id: id}));
+ *     await this.remove.run(id, async () => {
+ *       await this.#rpc().delete({invite_id: id});
+ *     });
  *     if (this.remove.succeeded(id)) await this.fetch();
  *   }
  * }
@@ -41,8 +29,9 @@
  * //   <button disabled={state.remove.loading(row.id)}>
  * //     {state.remove.loading(row.id) ? 'deleting…' : 'delete'}
  * //   </button>
- * //   {#if state.remove.error(row.id)}
- * //     <p>{format_request_error(state.remove.error(row.id), texts)}</p>
+ * //   {@const remove_error = state.remove.error(row.id)}
+ * //   {#if remove_error}
+ * //     <p>{format_request_error(remove_error, texts)}</p>
  * //   {/if}
  * ```
  *
@@ -56,25 +45,20 @@ import { AsyncSlot, type AsyncSlotOptions, type RunOptions } from './async_slot.
 import type { RequestError } from './request_error.ts';
 
 /**
- * Constructor options for `KeyedAsyncSlot`. Propagated to every child
- * `AsyncSlot` at lazy creation time.
- *
- * `initial` from `AsyncSlotOptions` is deliberately omitted —
- * keyed slots have no per-key seed concept (the entries don't exist
- * until `run()` creates them).
+ * The options every key's `AsyncSlot` is created with. There is no `initial`,
+ * since an entry doesn't exist until `run` creates it.
  */
 export type KeyedAsyncSlotOptions<T, E = RequestError> = Omit<AsyncSlotOptions<T, E>, 'initial'>;
 
 /**
- * Reactive container for many concurrent async operations keyed by `K`.
+ * Reactive container for many concurrent async operations, one `AsyncSlot` a key.
  *
- * @typeParam K - The key type. Map identity is SameValueZero — branded
- *   strings (`Uuid`) work directly. For composite keys, stringify at
- *   the call site (e.g. "`${account_id}:${role}`").
- * @typeParam T - The success payload type. Use `void` for write-only
- *   actions whose response isn't worth retaining.
- * @typeParam E - The shape of per-key `error(key)`. Defaults to
- *   `RequestError` (set by the default `map_error`, `to_request_error`).
+ * Keys compare as a `Map`'s do, so join a composite key into one string, such as
+ * the account id, a colon, and the role: a fresh object or array never matches
+ * an earlier one. Use `void` for `T` when the response isn't worth keeping. `E`
+ * is what `map_error` returns.
+ *
+ * Every getter and iterator is reactive.
  */
 export class KeyedAsyncSlot<K, T = void, E = RequestError> {
 	readonly #slots: SvelteMap<K, AsyncSlot<T, E>> = new SvelteMap();
@@ -84,75 +68,69 @@ export class KeyedAsyncSlot<K, T = void, E = RequestError> {
 		this.#options = options;
 	}
 
-	/** Total number of keys with state (pending OR resolved). Reactive. */
+	/** How many keys have an entry, whatever its status. */
 	get size(): number {
 		return this.#slots.size;
 	}
 
-	/** Reactive — true once `run(key, ...)` has been called and the entry hasn't been deleted. */
+	/** Whether `key` has an entry: `run` was called for it, with no `delete` or `reset` since. */
 	has(key: K): boolean {
 		return this.#slots.has(key);
 	}
 
 	/**
-	 * Direct access to the underlying `AsyncSlot` for `key`, or
-	 * `undefined` if no `run()` has been issued for it yet. Reactive on
-	 * map population and on the slot's `$state.raw` fields.
+	 * The `AsyncSlot` for `key`, or `undefined` with no entry.
 	 *
-	 * Prefer the sugar getters (`loading`, `error`) for
-	 * templates; reach for `get(key)` when you need `error_data`, `data`,
-	 * or to call `abort()` / `set()` / `reset()` on the underlying slot.
+	 * For what the getters here leave out, such as `data`, `error_data`, and `set`.
 	 */
 	get(key: K): AsyncSlot<T, E> | undefined {
 		return this.#slots.get(key);
 	}
 
-	/** Reactive — `false` for keys that have never been used. */
+	/** Whether a run for `key` is in flight, `false` with no entry. */
 	loading(key: K): boolean {
 		return this.#slots.get(key)?.loading ?? false;
 	}
 
-	/** Reactive — `null` when the key has no entry or hasn't failed. */
+	/**
+	 * The error `key`'s slot holds, `null` with no entry. A retry clears it as it
+	 * starts, unless `preserve_error_on_retry` is set.
+	 */
 	error(key: K): E | null {
 		return this.#slots.get(key)?.error ?? null;
 	}
 
-	/** Reactive — `false` for keys that have never been used. */
+	/** Whether `key`'s last run failed, `false` with no entry. */
 	failed(key: K): boolean {
 		return this.#slots.get(key)?.failed ?? false;
 	}
 
-	/** Reactive — `false` for keys that have never been used. */
+	/**
+	 * Whether `key`'s slot is at `'success'`, `false` with no entry. Aborting a run
+	 * returns the slot there when an earlier one succeeded.
+	 */
 	succeeded(key: K): boolean {
 		return this.#slots.get(key)?.succeeded ?? false;
 	}
 
-	/** Reactive iterator over every key with state. */
 	keys(): IterableIterator<K> {
 		return this.#slots.keys();
 	}
 
-	/** Reactive iterator over every slot. */
 	values(): IterableIterator<AsyncSlot<T, E>> {
 		return this.#slots.values();
 	}
 
-	/** Reactive iterator over `[key, slot]` pairs. */
 	entries(): IterableIterator<[K, AsyncSlot<T, E>]> {
 		return this.#slots.entries();
 	}
 
 	/**
-	 * Run an async operation for `key`. Lazily creates an `AsyncSlot`
-	 * for the key on first use, inheriting the constructor's
-	 * `map_error` / `preserve_error_on_retry` options.
-	 *
-	 * Supersession is scoped to `key`: a second `run(key, ...)` aborts
-	 * the first's signal AND drops its commit. Calls on different keys
-	 * are fully independent (each has its own `AbortController`).
+	 * Run an async operation for `key`, as `AsyncSlot.run()` does. A second
+	 * `run` on the same key aborts the first's signal and drops its result.
 	 *
 	 * @returns the resolved value on success; `undefined` on failure,
-	 *   abort, or supersession.
+	 *   abort, or supersession
 	 */
 	async run(
 		key: K,
@@ -171,17 +149,15 @@ export class KeyedAsyncSlot<K, T = void, E = RequestError> {
 	}
 
 	/**
-	 * Abort the in-flight run for `key`, if any. No-op when the key has
-	 * no entry. The slot stays in the map at its prior resolved status —
-	 * call `delete` to remove the entry entirely.
+	 * Abort the in-flight run for `key`, if any. The entry stays, with the
+	 * status `AsyncSlot.abort()` leaves; `delete` removes it.
 	 */
 	abort(key: K, reason?: unknown): void {
 		untrack(() => this.#slots.get(key)?.abort(reason));
 	}
 
 	/**
-	 * Abort every in-flight run. Resolved entries stay in the map —
-	 * call `reset` to clear them too.
+	 * Abort every in-flight run. Every entry stays; `reset` clears them too.
 	 */
 	abort_all(reason?: unknown): void {
 		untrack(() => {
@@ -192,14 +168,10 @@ export class KeyedAsyncSlot<K, T = void, E = RequestError> {
 	}
 
 	/**
-	 * Abort the in-flight run for `key` (if any) and remove the entry
-	 * from the map. After `delete(key)`, `has(key)` returns `false` and
-	 * the sugar getters report the no-entry defaults — typically how a
-	 * UI dismisses a per-row error indicator.
+	 * Abort the in-flight run for `key`, if any, and remove its entry, which
+	 * is how a UI dismisses a row's error.
 	 *
-	 * @returns `true` if the key had an entry.
-	 *
-	 * @mutates `this`
+	 * @returns whether the key had an entry
 	 */
 	delete(key: K): boolean {
 		return untrack(() => {
@@ -210,12 +182,7 @@ export class KeyedAsyncSlot<K, T = void, E = RequestError> {
 		});
 	}
 
-	/**
-	 * Abort every in-flight run and clear the map. The keyed slot looks
-	 * like a fresh instance afterwards.
-	 *
-	 * @mutates `this`
-	 */
+	/** Abort every in-flight run and remove every entry. */
 	reset(): void {
 		untrack(() => {
 			for (const slot of this.#slots.values()) {

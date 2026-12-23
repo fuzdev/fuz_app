@@ -259,7 +259,7 @@ destructive actions.
   `format_request_error(error, texts, reasons?)` words it: a code in the
   call site's `reasons` as its text, else the category's message (by
   JSON-RPC code name, or the one the status answers; names sharing a status
-  share a wording, but for the client-made `queue_overflow`), then the code
+  share a wording, but for `queue_overflow`), then the code
   when it is more specific
   (`error_with_code`); a status no category answers reads as
   `response_error` / `response_error_code`.
@@ -368,7 +368,7 @@ destructive actions.
   `showing_start`/`showing_end`/`has_prev`/`has_next`, plus
   `can_delete` (`deletable && primary_key !== null`) — gate the
   delete affordance on that, not on `primary_key`, or a
-  policy-excluded table shows a button that only ever refuses.
+  policy-excluded table can show a button that does nothing.
   Methods: `fetch`, `go_prev`/`go_next`, `delete_row`. `delete_row` uses
   plain try/catch + scalar `deleting` / `delete_error` fields (no
   slot — error must survive past `list.run()` retries). Both failures are
@@ -532,8 +532,8 @@ for a plural), read in the locale at each call;
 `relative_time` is the one formatter, which `RoleGrantOfferInbox` feeds to
 `offer_expires({time})`. Naming rules (a field's title bare, `_placeholder`
 for its placeholder; a variant suffixed by what it adds where a bare form
-exists; a server refusal's text is its error code; a failure category's is
-its JSON-RPC code name prefixed `request_`; a count shown while more pages
+exists; a server refusal's text is its error code, and a failure category's its
+JSON-RPC code name prefixed `request_`, with a few exceptions; a count shown while more pages
 exist suffixed `_at_least`; keys disjoint from fuz_ui's) are in the module
 TSDoc.
 
@@ -609,6 +609,6 @@ username) is called with a marker in the value's place and split around it.
   - `format_value(value)` — table-cell stringifier (NULL / undefined /
     JSON / primitive).
   - `format_audit_metadata(event_type, metadata, texts)` — event-type-
-    specific metadata summary, worded through the `admin_audit_*` texts
+    specific metadata summary, mostly worded through the `admin_audit_*` texts
     (bespoke cases for the common event types, JSON-stringified fallback
     for the rest).

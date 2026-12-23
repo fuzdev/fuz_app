@@ -3,9 +3,9 @@
  * rows, the cursor of the page after them, and the two fetches.
  *
  * A state class holds one per paged list and keeps its own slots for its
- * writes. `fetch` loads the first page into the `list` slot, replacing what
- * was loaded; `fetch_more` appends the page `next_cursor` names, in the
- * `more` slot. A reload aborts a page in flight and clears its error, so a
+ * writes. `fetch` loads the first page into `items`, through the `list` slot,
+ * replacing what was loaded; `fetch_more` appends the page `next_cursor` names,
+ * through the `more` slot. A reload aborts a page in flight and clears its error, so a
  * stale page never lands on the new first one. A write that removes rows
  * drops them with `remove`, keeping the loaded pages: a cursor names a
  * position, so the next page still starts after the last row loaded.
@@ -16,7 +16,6 @@
 import type { ListPage } from '../db/list_page.ts';
 import { AsyncSlot } from './async_slot.svelte.ts';
 
-/** Options for `ListPager`. */
 export interface ListPagerOptions<T> {
 	/**
 	 * Fetch one page: the first when `cursor` is `null`, else the page after
@@ -36,17 +35,20 @@ export class ListPager<T> {
 
 	/** The rows loaded so far, in the list's order. */
 	items: Array<T> = $state.raw([]);
-	/** The cursor of the page after the loaded ones, `null` once every row is loaded. */
+	/** The cursor of the page after the loaded ones, `null` before the first page and once every row is loaded. */
 	next_cursor: string | null = $state.raw(null);
 
-	/** Whether a page past the loaded ones exists. */
+	/** Whether a page past the loaded ones exists, `false` before the first page loads. */
 	readonly has_more: boolean = $derived(this.next_cursor !== null);
 
 	constructor(options: ListPagerOptions<T>) {
 		this.#fetch_page = options.fetch_page;
 	}
 
-	/** Load the first page, replacing what was loaded and dropping a page in flight, and its error with it. */
+	/**
+	 * Load the first page, replacing what was loaded. It drops a later page in
+	 * flight, and its error. A failed load keeps the rows already there.
+	 */
 	async fetch(): Promise<void> {
 		this.more.reset();
 		await this.list.run(async (signal) => {
@@ -57,7 +59,11 @@ export class ListPager<T> {
 		});
 	}
 
-	/** Append the next page, if there is one and no first page is loading. */
+	/**
+	 * Append the next page, if there is one and no first page is loading. A call
+	 * while a page is loading aborts that request and starts it again. After a
+	 * failure, the next call retries the same page.
+	 */
 	async fetch_more(): Promise<void> {
 		const cursor = this.next_cursor;
 		if (cursor === null || this.list.loading) return;

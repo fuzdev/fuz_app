@@ -14,36 +14,32 @@ import { create_context } from '@fuzdev/fuz_ui/context_helpers.ts';
 import { truncate_uuid } from './ui_format.ts';
 
 /**
- * Render a `{scope_id, role}` pair as a human label. Return `null` to fall
- * back to the truncated scope uuid (`truncate_uuid`; or a caller-chosen
- * `global_label` when `scope_id` is `null`).
+ * A human label for the scope of a role grant or offer. Return `null` for an id
+ * you can't name (stale cache, revoked resource), and components show the
+ * truncated uuid.
  *
- * Returning `null` for unknown scope ids (stale cache, revoked resource) is
- * the recommended pattern — components show the truncated uuid rather than a
- * misleading blank.
+ * `resolve_scope_label` answers a global grant itself, so it never calls this
+ * with a `null` `scope_id`.
  */
 export type FormatScope = (args: { scope_id: string | null; role: string }) => string | null;
 
-/** Default `FormatScope` — always returns `null` so callers fall back to the truncated uuid. */
+/** The default `FormatScope`: `null` for every scope. */
 export const default_format_scope: FormatScope = () => null;
 
 /**
- * Svelte context carrying a getter for the consumer's `FormatScope`.
- * Provisioned by `provide_admin_rpc_contexts` from its `format_scope` option.
- * Default getter returns `default_format_scope` so unprovisioned trees render
- * the truncated uuid.
+ * A getter for the app's `FormatScope`, set by `provide_admin_rpc_contexts` when
+ * given its `format_scope` option. Unset, it returns `default_format_scope`.
  */
 export const format_scope_context = create_context<() => FormatScope>(
 	() => () => default_format_scope
 );
 
 /**
- * Resolve a scope label across the context → truncated-uuid fallback chain.
+ * A scope's label: `global_label` for a `null` `scope_id`, else what
+ * `format_scope` returns, else the truncated uuid.
  *
- * `global_label` is returned for `scope_id === null`. Callers pass `null`
- * to render no chip (admin tables — global is the implicit default) or
- * `'global'` for explicit labels (offer surfaces). The return type
- * propagates `null` only when `global_label` is `null`.
+ * @param global_label - the label of a global grant, usually the texts'
+ *   `global_scope`, or `null` to show none
  */
 export const resolve_scope_label = <G extends string | null>(
 	scope_id: string | null,

@@ -1,42 +1,22 @@
 /**
- * Reactive state for database table pagination and data fetching.
- *
- * Holds one `AsyncSlot` — `list` (the paginated row fetch). Per-row delete
- * uses plain try/catch + scalar `deleting` / `delete_error` fields (no slot
- * — `delete_error` must persist past `list.run()` retries so the failure
- * stays visible while the user refetches). Both failures are `RequestError`s,
- * with the status and the body's `error` code, worded by
- * `format_request_error`.
+ * Reactive state for browsing a database table: a page of rows, its pagination,
+ * and row deletes.
  *
  * @example
  * ```ts
  * const table = new TableState();
- * await table.fetch('accounts', 0, 50);
+ * await table.fetch('posts', 0, 50);
  *
  * // pagination
- * if (table.has_next) table.go_next();
- * await table.fetch(table.table_name, table.offset, table.limit);
+ * if (table.has_next) {
+ * 	table.go_next();
+ * 	await table.fetch(table.table_name, table.offset, table.limit);
+ * }
  *
  * // deletion
- * const deleted = await table.delete_row(table.rows[0]);
- * ```
- *
- * @example
- * ```svelte
- * <script lang="ts">
- * 	import {TableState} from '@fuzdev/fuz_app/ui/table_state.svelte.ts';
- *
- * 	const table = new TableState();
- * 	table.fetch('accounts');
- * </script>
- *
- * {#if table.list.loading}
- * 	<p>loading…</p>
- * {:else if table.list.error}
- * 	<p>{format_request_error(table.list.error, texts)}</p>
- * {:else}
- * 	<p>showing {table.showing_start}–{table.showing_end} of {table.total}</p>
- * {/if}
+ * if (table.can_delete) {
+ * 	const deleted = await table.delete_row(table.rows[0]);
+ * }
  * ```
  *
  * @module
@@ -68,23 +48,30 @@ export class TableState {
 	limit = $state.raw(DB_TABLE_ROWS_DEFAULT_LIMIT);
 	primary_key: string | null = $state.raw(null);
 	/**
-	 * Whether the server will accept a row `DELETE` on this table. False for a
-	 * table with no single-column primary key *and* for one the server excludes
-	 * by policy (the audit trail, singleton bookkeeping rows), which `primary_key`
-	 * alone can't distinguish — it reports the key shape, not the policy.
+	 * Whether the server accepts a row `DELETE` on this table. `false` without a
+	 * single-column primary key, and for a table it excludes by policy, such as
+	 * the audit trail.
 	 */
 	deletable = $state.raw(false);
+	/**
+	 * The key of the row being deleted, as `format_value` writes it, so compare it
+	 * with `format_value(row[primary_key])`. It tracks one delete: with two in
+	 * flight, the first to finish clears it.
+	 */
 	deleting: string | null = $state.raw(null);
+	/**
+	 * Why the last delete failed. It stays through a `fetch`, one of another table
+	 * included, until a later `delete_row` makes its request.
+	 */
 	delete_error: RequestError | null = $state.raw(null);
 
 	/**
 	 * Whether to offer a delete affordance at all. Gate rendering on this rather
-	 * than on `primary_key`, or a policy-excluded table shows a button whose only
-	 * outcome is a `table_not_deletable` refusal.
+	 * than on `primary_key`, which a policy-excluded table can have too: its button
+	 * would do nothing, since `delete_row` returns `false` without a request.
 	 */
 	readonly can_delete = $derived(this.deletable && this.primary_key !== null);
 
-	// Pagination computed values
 	readonly showing_start = $derived(this.total === 0 ? 0 : this.offset + 1);
 	readonly showing_end = $derived(Math.min(this.offset + this.rows.length, this.total));
 	readonly has_prev = $derived(this.offset > 0);
@@ -92,14 +79,15 @@ export class TableState {
 
 	/**
 	 * Fetch a page of rows for `table_name` from `GET /api/db/tables/{table_name}`.
-	 * `limit` is clamped to `[1, DB_TABLE_ROWS_LIMIT_MAX]` — the same bounds
-	 * the route 400s on, single-sourced so the client guard can't drift into
-	 * sending a request the server refuses.
+	 * `limit` is clamped to `[1, DB_TABLE_ROWS_LIMIT_MAX]`, the bounds the route
+	 * takes. `offset` isn't, and the route refuses a negative one.
 	 *
 	 * Fetching another table clears the last one's rows at once, so none is shown, or offered
-	 * for deletion, under the new table's name. A superseded fetch changes nothing.
+	 * for deletion, under the new table's name.
 	 *
-	 * @mutates `this`
+	 * `table_name`, `offset`, and `limit` are set at the call. When a fetch of the
+	 * same table fails, they name the page it asked for and `rows` still holds the
+	 * one before. A superseded fetch's answer is dropped.
 	 */
 	async fetch(table_name: string, offset = 0, limit = 100): Promise<void> {
 		if (table_name !== this.table_name) {
@@ -129,21 +117,24 @@ export class TableState {
 		});
 	}
 
+	/** Move `offset` back a page, to 0 at least. It fetches nothing: call `fetch` after. */
 	go_prev(): void {
 		this.offset = Math.max(0, this.offset - this.limit);
 	}
 
+	/** Move `offset` on a page, unchecked against `has_next`. It fetches nothing: call `fetch` after. */
 	go_next(): void {
 		this.offset += this.limit;
 	}
 
 	/**
 	 * Delete a row by its primary key via `DELETE /api/db/tables/{table_name}/rows/{pk}`.
-	 * Optimistically drops it from `rows` and decrements `total` on success;
-	 * surfaces server errors on `delete_error`.
+	 * Once the server confirms, it is dropped from `rows` and `total` goes down
+	 * by one.
 	 *
-	 * @returns `true` when the row was removed; `false` when the table isn't deletable or the server refused
-	 * @mutates `this`
+	 * @returns `true` when the row was deleted. `false` with `delete_error` set when the
+	 *   request failed, and `false` with no request made when `can_delete` is false or the
+	 *   row's key is `null` or missing.
 	 */
 	async delete_row(row: Record<string, unknown>): Promise<boolean> {
 		const { table_name, primary_key } = this;
