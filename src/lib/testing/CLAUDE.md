@@ -1317,13 +1317,13 @@ have files of their own.
   suite's keeper ≠ admin probe reads; an entry taking it must hold `ROLE_KEEPER`
   without `ROLE_ADMIN`, or the helper throws.
 
-- `testing/cross_backend/capabilities.ts` — `BackendCapabilities`, `GatingCapability` (every boolean flag but the answer-picking `AnswerCapability`s), `requires(capabilities, flags, residue?)` → `CapabilityGate`, `test_if(cond, name, fn)` (a skipped case registered through `test_skip_gated`, tagged with the flags a gate lacks, so `check_declared_skips` holds it to a declaration), `in_process_capabilities`. A new gated case passes `requires(capabilities, [...flags])`, an option-derived part as its residue; a plain boolean is for an option-derived predicate alone. A flag exists only if a suite reads it. `MountFlag`s and `testing_backdoors` have no family default (`FamilyDefaultCapabilities` omits them, and `capabilities` is required on `make_default_{ts,rust}_backend_config`), so a config leaving one out fails typecheck by name, and `capability_mounts` probes each mount a request observes, so a `false` beside a mounted surface fails too. The reference policies (`REFERENCE_POLICY_CAPABILITIES`: `cell_gated_create`, `rooms`, `presence`) are the spine's: a consumer states `ConsumerCapabilities`, which has none of them and takes its `testing_backdoors` from `CONSUMER_TESTING_BACKDOOR_METHODS`; the builders set each `false` (`to_consumer_backend_capabilities`), the reference presets each `true` with the reference-spine backdoors (`to_reference_spine_capabilities`), and their skips need no declaration (`REFERENCE_POLICY_SKIP_REASONS`) — declaring one throws. Each field's TSDoc carries its meaning and what it gates; the table is the map.
+- `testing/cross_backend/capabilities.ts` — `BackendCapabilities`, `GatingCapability` (every boolean flag but the answer-picking `AnswerCapability`s), `requires(capabilities, flags, residue?)` → `CapabilityGate`, `test_if(cond, name, fn)` (a skipped case registered through `test_skip_gated`, tagged with the flags a gate lacks, so `check_declared_skips` holds it to a declaration), `in_process_capabilities`. A new gated case passes `requires(capabilities, [...flags])`, an option-derived part as its residue; a plain boolean is for an option-derived predicate alone. A flag exists only if a suite reads it. `MountFlag`s and `testing_backdoors` have no family default (`FamilyDefaultCapabilities` omits them, and `capabilities` is required on `make_default_{ts,rust}_backend_config`), so a config leaving one out fails typecheck by name, and `capability_mounts` probes each mount a request observes, so a `false` beside a mounted surface fails too. The reference policies (`REFERENCE_POLICY_CAPABILITIES`: `cell_gated_create`, `rooms`, `presence`) are the spine's: a consumer states `ConsumerCapabilities`, which has none of them and takes its `testing_backdoors` from `CONSUMER_TESTING_BACKDOOR_METHODS`; the builders set each `false` (`to_consumer_backend_capabilities`), the reference presets each `true` with the reference-spine backdoors (`to_reference_spine_capabilities`), and their skips need no declaration (`REFERENCE_POLICY_SKIP_REASONS`) — declaring one throws. Each field's TSDoc carries its meaning; the table is the map.
 
   | flags | kind | TS / Rust default | in-process |
   | --- | --- | --- | --- |
   | `ws`, `sse`, `cell_crud`, `cell_relations`, `fact_serving`, `fact_serving_admin_hash`, `ready` | mount | none (stated per config) | `true` |
   | `peer_request`, `ws_account_actions`, `ws_role_gated` | mount, cross-process only | none | `false` |
-  | `cell_gated_create`, `rooms`, `presence` | reference policy, cross-process only | `false`, never declared | `false` |
+  | `cell_gated_create`, `rooms`, `presence` | reference policy | `false`, never declared | `false` |
   | `account_lifecycle`, `account_status`, `spine_fallback`, `host_gate` | declared spine surface / config | `true` / `true` | `true` |
   | `ws_handshake_pipelining` | runtime | `true` / `true` | `false` |
   | `ws_refusal_body` | runtime, not a gate | `false` (Bun `true`) / `true` | `true` |
@@ -1331,8 +1331,9 @@ have files of their own.
   | `runtime_resolves_dot_segments` | runtime, not a gate | `true` / `false` | `true` |
   | `testing_backdoors` | list (§Testing-backdoor declaration) | none | `[]` |
 
-  `cell_gated_create`, `rooms`, and `presence` are `true` only on the
-  reference spines, which mount the test policies (`test_cell_gated_create_authorize`,
+  `cell_gated_create`, `rooms`, and `presence` are `true` on the reference
+  spines, which mount the test policies (`test_cell_gated_create_authorize`,
+  `test_cell_grant_steward_revoke_authorize`,
   `create_test_room_authorize` with the test ICE env `test_room_ice`,
   `create_test_presence_authorize`, each room and presence one over a
   `TestingGate` its gate backdoor drives) — the
@@ -1873,8 +1874,8 @@ What the suites share:
   `_testing_gate` releases it, then decide
   `<rest>`, so a suite lands an eviction, a leave, a move, or a close while a
   join, watch, or hold is in flight. A suite gated on
-  `cell_gated_create`, `rooms`, or `presence` assumes them, which is why those flags are
-  cross-only.
+  `cell_gated_create`, `rooms`, or `presence` assumes them, which is why no
+  consumer declares those flags.
 - **Shared fixtures** — `cross_backend/credential_conformance.json` is the
   statement of how both spines read the three credential headers: read rows
   (`{name, lines, read, authenticates, clears_session_cookie}` — raw header
@@ -2030,7 +2031,8 @@ Conventions that hold across them:
   to skip it, and returns its path; `resolve_cargo_binary_path(options)` is the
   path alone, for a config's `start_command` — under the `target_directory`
   `cargo metadata` reports (memoized per process per workspace), in the
-  profile's directory (`to_cargo_profile_dir`: `dev` → `debug`;
+  profile's directory (`to_cargo_profile_dir`: `dev` and `test` → `debug`,
+  `bench` → `release`, any other its own name;
   `to_cargo_binary_path` reads it from the metadata JSON). Run by
   `create_cross_backend_global_setup` (`cargo_binaries`), the build happens
   before the spawn's startup window, with its output shown. fuz_app's own stub

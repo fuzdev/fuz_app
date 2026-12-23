@@ -1099,9 +1099,9 @@ capabilities: {
 ```
 
 The reference policies (`REFERENCE_POLICY_CAPABILITIES`: `cell_gated_create`,
-`rooms`, `presence`) are no backend's to declare: each names a test
-authorizer only fuz_app's reference spines mount, which the reference suites
-drive and no request can tell from your own authorizer over the same verbs.
+`rooms`, `presence`) aren't yours to declare: they stand for fuz_app's own
+test authorizers, which the reference suites drive and no request can tell
+from your own authorizer over the same verbs.
 `ConsumerCapabilities` has no such flag, so stating one fails typecheck; the
 config builders set each `false`, and the spine declares their skips
 (`REFERENCE_POLICY_SKIP_REASONS`), so `expected_capability_skips` names none
