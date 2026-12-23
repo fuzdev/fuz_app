@@ -1,19 +1,12 @@
 import './assert_dev_env.ts';
 
 /**
- * DB-backed entity factories for tests that need real `account` + `actor`
- * rows in the database.
+ * Factories that write auth rows to a real database, for query-level tests. For
+ * in-memory entities, use `testing/entities.ts`.
  *
- * Companion to `testing/entities.ts` — that file ships in-memory factories
- * (`create_test_account`, `create_test_actor`) for tests that mock the
- * DB; this file ships factories that hit a real `Db` so query-level
- * tests don't reimplement the same `query_create_account_with_actor`
- * wrapper in every file.
- *
- * For full-fledged test accounts that also need an API token + signed
- * session cookie + role_grants, use `bootstrap_test_keeper` (keeper) or
- * `create_test_account_with_credentials` (additional accounts) from
- * `testing/app_server.ts` instead.
+ * For an account with an API token, a signed session cookie and role grants, use
+ * `bootstrap_test_keeper` (the keeper) or `create_test_account_with_credentials` (any
+ * other account) from `testing/app_server.ts`.
  *
  * @module
  */
@@ -28,22 +21,18 @@ import type { Account, Actor, CreateRoleGrantInput, RoleGrant } from '../auth/ac
 import type { Db } from '../db/db.ts';
 import { assert_username_not_email_shaped } from '../primitive_schemas.ts';
 
-/** The `{account, actor}` row pair returned by `create_test_account_with_actor`. */
 export interface TestAccountWithActor {
 	account: Account;
 	actor: Actor;
 }
 
 /**
- * Create an `account` + `actor` row pair in the database for tests.
+ * Insert an account and its actor, both named `username` lowercased, as the
+ * `account_username_lowercase` CHECK requires.
  *
- * Wraps `query_create_account_with_actor` with a default `password_hash`
- * so suites that don't exercise password verification can stay terse.
- * Replaces the per-file `create_user` / `create_test_actor` /
- * `create_test_account` helpers that had accumulated across the auth
- * test suite. The username is stored lowercased, as every production
- * creation path stores it and the `account_username_lowercase` CHECK
- * requires; one holding `@` is refused (`assert_username_not_email_shaped`).
+ * @param options.password_hash - stored as given; the default, `'hash'`, is no Argon2 hash,
+ *   so pass a real one to test a password
+ * @throws Error when the username holds an `@` (`assert_username_not_email_shaped`)
  */
 export const create_test_account_with_actor = async (
 	db: Db,
@@ -57,24 +46,13 @@ export const create_test_account_with_actor = async (
 };
 
 /**
- * Materialize a `role_grant` directly via `query_create_role_grant`,
- * bypassing the production offer/accept consent flow.
+ * Write a role grant straight to the database through `query_create_role_grant`,
+ * without the offer and accept flow, its audit rows, or its notifications. When the
+ * actor already holds an active grant of the role and scope, returns that one unchanged.
  *
- * **In-process only.** This helper takes a raw `Db` handle and seeds
- * rows without firing audit fan-out, WebSocket broadcasts, or the
- * `_supersede` notification chain a real grant emits. Cross-process
- * suites must instead drive `role_grant_offer_create_action_spec` +
- * `role_grant_offer_accept_action_spec` via
- * `testing/role_grant_helpers.ts`'s `role_grant_offer_and_accept` so the
- * fixture observes the full post-commit fan-out the way production
- * does — otherwise tests would mask real divergence between the TS
- * and Rust spines.
- *
- * Use this helper for query-level (`*.db.test.ts`) tests that
- * exercise revoke or isolation semantics — not the consent path
- * itself. The schema's `source_offer_id = null` shape is an
- * intentional admin-direct escape; this helper exposes it so
- * suites don't reimplement the same direct-seed wrapper.
+ * For query-level tests of revoke or isolation. A test of the consent flow, or one that
+ * runs against a spawned backend, grants through `role_grant_offer_and_accept`
+ * (`testing/role_grant_helpers.ts`), which goes over the wire as production does.
  */
 export const create_test_role_grant_direct = async (
 	db: Db,
@@ -82,25 +60,19 @@ export const create_test_role_grant_direct = async (
 ): Promise<RoleGrant> => query_create_role_grant({ db }, input);
 
 /**
- * Add a second `actor` to an existing test account — the multi-actor edge.
+ * Add another actor to an existing account, so that the account's actors list in insert
+ * order, even when all are seeded in one transaction.
  *
- * Its `created_at` is read from the wall clock (`clock_timestamp()`), or is a
- * microsecond past the account's newest actor when the clock hasn't passed
- * that one, rather than the transaction-fixed `NOW()` default the production
- * `query_create_actor` relies on. Actors listed for an account sort by
- * `created_at ASC, id ASC`, so an extra actor seeded in the transaction that
- * created the account's first one would share its `created_at` and order by
- * random id, and the multi-actor `actor_required` `available` list would come
- * out in a random order. Seeded through here, the first actor sorts first and
- * the extras in insert order. The bootstrap-cradle seeding of `extra_actors`
- * uses it — the `_testing_reset` action and the in-process setup — as the Rust
- * reset seeds them with `query_create_actor_with_clock_timestamp`.
+ * `query_actors_by_account` lists actors by `created_at`, then by id, and the column's
+ * `NOW()` default is fixed for a transaction, so actors that `query_create_actor` adds
+ * in one tie and list in a random order. This one's `created_at` is the wall clock
+ * (`clock_timestamp()`), or a microsecond past the account's newest actor when the
+ * clock hasn't passed that one.
+ *
+ * The Rust reset seeds its extra actors with `query_create_actor_with_clock_timestamp`,
+ * which reads the clock alone.
  *
  * @param db - the database, or the transaction the account was seeded in
- * @param account_id - the account the actor joins
- * @param name - the actor's name
- * @returns the created actor
- * @mutates `actor` table - inserts the new row
  */
 export const create_test_extra_actor = async (
 	db: Db,
@@ -124,10 +96,12 @@ export const create_test_extra_actor = async (
 };
 
 /**
- * Soft-delete (tombstone) one actor via the production `query_actor_soft_delete`
- * — returns `true` when an active row flipped. The TS twin of the Rust
- * `query_actor_soft_delete` the guard tests use, for seeding the latent
- * multi-actor tombstone state directly (no per-actor-delete RPC ships yet).
+ * Tombstone one actor and leave its account as it is, through the production
+ * `query_actor_soft_delete`. Returns `false` when the actor is gone or already tombstoned.
+ *
+ * With the account live this breaks the `actor_tombstone_disagrees_with_account` invariant,
+ * so a test that `describe_db` or `create_test_app` checks fails when it finishes, unless
+ * its `exclude_db_invariants` covers that invariant.
  */
 export const soft_delete_test_actor = async (db: Db, actor_id: string): Promise<boolean> =>
 	query_actor_soft_delete({ db }, actor_id, null);
@@ -139,11 +113,7 @@ export const soft_delete_test_actor = async (db: Db, actor_id: string): Promise<
  * `query_create_session` (always a full `AUTH_SESSION_LIFETIME_MS`) can't
  * write. The same statement as the Rust `_testing_mint_session`.
  *
- * @param db - the database
  * @param token_hash - the session's id, the token's hash (`hash_session_token`)
- * @param account_id - the account the session belongs to
- * @param expires_in_seconds - the expiry's offset from `NOW()`, in seconds
- * @mutates `db` — inserts one `auth_session` row
  */
 export const create_test_session_row = async (
 	db: Db,

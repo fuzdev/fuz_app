@@ -51,9 +51,6 @@ import {
 import { pg_error_code } from '../db/pg_error.ts';
 import { redact_database_url, with_database_name } from '../db/postgres_url.ts';
 
-/**
- * Factory interface for creating test database instances.
- */
 export interface DbFactory {
 	name: string;
 	create: () => Promise<Db>;
@@ -71,33 +68,24 @@ export interface DbFactory {
 }
 
 /**
- * Reset a test database to a clean slate by dropping and recreating the `public` schema.
+ * Drop a test database's `public` schema and recreate it empty. The migration tracker goes
+ * with it, so the next `run_migrations` starts from nothing.
  *
- * `DROP SCHEMA public CASCADE; CREATE SCHEMA public` in plain SQL, so it resets
- * every driver: `create_pglite_factory` calls it on each `create()`, where one
- * instance serves every suite. (`create_pglet_wasm_factory` and
- * `create_pg_factory` need none: each `create()` hands out a fork or a new
- * database.) Drift-proof — it wipes every table, type, and sequence regardless of
- * namespace, so it needs no upkeep when the schema gains a table. The database
- * instance remains usable after reset, though a pg pool that already ran a
- * `prepared_sql` statement returning a recreated type (the one cell read's
- * `visibility`) is refused it after (`0A000`): reset before the pool's first
- * read, or open a new pool.
- *
- * @mutates db - drops the `public` schema and recreates it; all rows in all
- *   tables are gone after this returns.
+ * On a pg pool, a `prepared_sql` statement that already ran and returns a type this drops,
+ * such as an enum, fails once the type is recreated (`PreparedSql`). Reset before the
+ * pool's first read, or open a new pool.
  */
 export const reset_public_schema = async (db: Db): Promise<void> => {
 	await db.query('DROP SCHEMA public CASCADE');
 	await db.query('CREATE SCHEMA public');
 };
 
-/**
- * Builds a `DbFactory` from a schema initializer — the shape of every factory builder here.
- */
 export type DbFactoryBuilder = (init_schema: (db: Db) => Promise<void>) => DbFactory;
 
-// The module-level PGlite instance the PGlite factories share, created on first use.
+/**
+ * The PGlite instance every PGlite factory shares, created on first use. A promise rather
+ * than a value, so two concurrent first `create()` calls build one instance.
+ */
 let pglite_db: Promise<Db> | null = null;
 
 const resolve_pglite_db = (): Promise<Db> =>
@@ -107,22 +95,15 @@ const resolve_pglite_db = (): Promise<Db> =>
 	})());
 
 /**
- * Create a PGlite (in-memory) database factory for tests.
+ * Create a PGlite (in-memory) database factory for tests. It is never skipped, and needs the
+ * optional `@electric-sql/pglite` peer installed.
  *
- * Always enabled — needs the optional `@electric-sql/pglite` peer installed.
- * Shares one module-level PGlite WASM instance across the PGlite factories this
- * module builds: the first `create()` creates it, and each `create()` resets its
- * `public` schema (`reset_public_schema`) and runs `init_schema`, so only the
- * first pays the WASM cold start. Every `create()` returns that one instance, so
- * a `create()` resets the database an earlier one returned; `close()` is a no-op.
+ * Every PGlite factory shares one instance, so only the first `create()` pays the WASM cold
+ * start. Each `create()` resets that instance (`reset_public_schema`), runs `init_schema` on
+ * it and returns it, so a `create()` wipes the database an earlier one returned. `close()`
+ * does nothing: the instance lives as long as this module stays loaded.
  *
- * The instance lives as long as this module stays loaded — under the `db`
- * project's `isolate: false` + `fileParallelism: false` that is the whole run;
- * a project that isolates its files gets one per worker. A promise rather than
- * a value, so two concurrent first `create()` calls build one instance, and a
- * failed first load is the error every later `create()` reports.
- *
- * @param init_schema - callback to initialize the database schema
+ * When PGlite fails to load, every later `create()` reports the same error.
  */
 export const create_pglite_factory: DbFactoryBuilder = (init_schema) => ({
 	name: 'pglite',
@@ -135,8 +116,7 @@ export const create_pglite_factory: DbFactoryBuilder = (init_schema) => ({
 		return db;
 	},
 	async close() {
-		// No-op: the instance is module-level, so it lives as long as this module
-		// stays loaded. Nothing frees it earlier.
+		// a no-op: the other PGlite factories share the instance
 	}
 });
 
@@ -179,23 +159,20 @@ const resolve_pglet_wasm_base = (init_schema: (db: Db) => Promise<void>): Promis
 };
 
 /**
- * Create a pglet-wasm (in-memory) database factory for tests.
+ * Create a pglet-wasm (in-memory) database factory for tests. It is never skipped, and needs
+ * the optional `@fuzdev/pglet-wasm` peer installed.
  *
- * Always enabled — needs the optional `@fuzdev/pglet-wasm` peer installed.
- * Migrates once per `init_schema`: the first `create()` creates a pglet
- * instance (with fuz_app's value coercion, `PGLET_COERCION`) and runs
- * `init_schema` on it, and that migrated base is shared by every pglet-wasm
- * factory built with the same `init_schema` function. Each `create()` returns a
- * `fork()` of the base — a copy-on-write branch that shares the base's pages
- * until written — so every database it returns is isolated from the base and
- * from every other, and a `create()` never re-runs `init_schema`.
+ * It migrates once per `init_schema`. The first `create()` creates a pglet instance (with
+ * fuz_app's value coercion, `PGLET_COERCION`) and runs `init_schema` on it, and every
+ * pglet-wasm factory built with the same `init_schema` function shares that base. Pass a
+ * module-level function, since a new closure migrates again. When pglet fails to load or
+ * `init_schema` fails, every later `create()` with that `init_schema` reports the same error.
  *
- * `close(db)` closes that fork; a fork is resident until then, so close every
- * database this returns (`create_describe_db` does). Closing one twice is a
- * no-op; closing a database this factory did not create throws. The base is never closed: it lives
+ * Each `create()` returns a `fork()` of the base, a copy-on-write branch isolated from the
+ * base and from every other fork. A fork stays in memory until `close(db)`, so close every
+ * database this returns (`create_describe_db` does). Closing one twice is a no-op, and
+ * closing a database this factory did not create throws. The base is never closed: it lives
  * as long as `init_schema` is reachable.
- *
- * @param init_schema - callback to initialize the database schema, run once per function on the base
  */
 export const create_pglet_wasm_factory: DbFactoryBuilder = (init_schema) => {
 	// each live fork's close, keyed by the `Db` handed out
@@ -226,7 +203,7 @@ export const create_pglet_wasm_factory: DbFactoryBuilder = (init_schema) => {
 	};
 };
 
-// The builder `create_default_db_factory` uses, `null` for pglet-wasm.
+/** The builder `create_default_db_factory` uses, `null` for pglet-wasm. */
 let default_db_factory_builder: DbFactoryBuilder | null = null;
 
 /**
@@ -289,8 +266,6 @@ export const install_unit_db_guard = (): DbFactoryBuilder | null =>
  * (`create_test_app_server`, `describe_rate_limiting_tests`,
  * `describe_sse_route_tests`). Call `create_pglite_factory` or
  * `create_pglet_wasm_factory` directly to pin a driver.
- *
- * @param init_schema - callback to initialize the database schema
  */
 export const create_default_db_factory: DbFactoryBuilder = (init_schema) =>
 	(default_db_factory_builder ?? create_pglet_wasm_factory)(init_schema);
@@ -398,7 +373,8 @@ const run_admin_statement = async (postgres_url: string, sql: string): Promise<v
  * `template0`, so it holds nothing a template added.
  *
  * @param postgres_url - the server, through a role with `CREATEDB` (`FUZ_TEST_POSTGRES_URL`)
- * @param name - the database to create, a name `assert_test_database_name_part` admits
+ * @param name - the database to create, a name `assert_test_database_name_part` admits: it
+ *   goes into the SQL unquoted and unchecked
  * @throws Error naming the variable when the server can't be reached, and
  *   saying the role needs `CREATEDB` when it may not create databases
  */
@@ -429,7 +405,10 @@ export const create_test_postgres_database = async (
  * terminations and the drop (`55006`).
  *
  * @param postgres_url - the server, through a role with `CREATEDB` (`FUZ_TEST_POSTGRES_URL`)
- * @param name - the database to drop
+ * @param name - the database to drop, a name `assert_test_database_name_part` admits: it goes
+ *   into the SQL unquoted and unchecked
+ * @throws Error naming the variable when the server can't be reached, and the last refusal
+ *   when the retries run out
  */
 export const drop_test_postgres_database = async (
 	postgres_url: string,
@@ -448,10 +427,9 @@ export const drop_test_postgres_database = async (
 	}
 };
 
-/** Options for `create_pg_factory`. */
 export interface PgFactoryOptions {
 	/**
-	 * Names the factory's databases, `fuz_testing_<suite>_<pid>_<thread id>_<n>` —
+	 * Names the factory's databases, `fuz_testing_<suite>_<pid>_<thread id>_<n>`:
 	 * lowercase ASCII, digits and `_`, starting with a letter, at most 24 bytes.
 	 */
 	readonly suite: string;
@@ -464,29 +442,21 @@ export interface PgFactoryOptions {
 let next_test_database = 0;
 
 /**
- * Create a pg (PostgreSQL) database factory for tests.
+ * Create a PostgreSQL database factory for tests, skipped when `postgres_url` is `undefined`
+ * or empty. Calling a skipped factory's `create()` throws.
  *
- * Skipped when `postgres_url` is not provided — callers pass
- * `process.env[FUZ_TEST_POSTGRES_URL_ENV]`; the factory never reads the
- * environment. `postgres_url` names a server and a role with `CREATEDB`, and
- * is used only as the admin connection: each `create()` creates a database of
- * its own there, `fuz_testing_<suite>_<pid>_<thread id>_<n>` from
- * `template0` (the thread id, from `node:worker_threads`, keeps names apart
- * under a threads pool), opens production's pool on it and runs
- * `init_schema`; `close()` ends the pool and drops the database
- * `WITH (FORCE)`. The Rust spine's `fuz_testing` creates and drops its
- * databases the same way under the same prefix (its names carry no thread
- * id), so a run of either killed before its `close()` leaves `fuz_testing_*`
- * databases — drop them by that prefix.
+ * Each `create()` creates a database of its own from `template0`, opens production's pool on
+ * it (`create_pg_pool`) and runs `init_schema`. When a step fails, it drops the database and
+ * rethrows. `close(db)` ends the pool and drops the database, and does nothing for one it
+ * already closed or didn't create.
  *
- * @param init_schema - callback to initialize the database schema
- * @param postgres_url - the server to create databases on (`FUZ_TEST_POSTGRES_URL`), or `undefined` to skip
- * @param options - the suite name the databases are named for
- * @returns a factory that creates pg databases. The returned `create()`
- *   throws naming the variable when `postgres_url` is unset (despite the
- *   `skip: true` flag — defense against direct invocation), and says the role
- *   needs `CREATEDB` when it may not create databases.
- * @throws Error when `options.suite` breaks the naming rule, or `postgres_url` is blank
+ * A run killed before its `close()` leaves its databases on the server. Drop them by their
+ * prefix, `TEST_DATABASE_PREFIX`, which the Rust spine's `fuz_testing` shares.
+ *
+ * @param postgres_url - the server to create databases on, through a role with `CREATEDB`;
+ *   pass `process.env[FUZ_TEST_POSTGRES_URL_ENV]`, which this never reads itself
+ * @throws Error when `options.suite` breaks the rule on `PgFactoryOptions.suite`, or
+ *   `postgres_url` is blank
  */
 export const create_pg_factory = (
 	init_schema: (db: Db) => Promise<void>,
@@ -549,9 +519,8 @@ export const create_pg_factory = (
 
 /**
  * The auth namespace's row tables, in an order a `DELETE` per table can run
- * in: each table before the tables it references, and `role_grant_offer`
- * ahead of `role_grant` (the two reference each other, and the offer's side
- * is the one that blocks). `TRUNCATE … CASCADE` takes them in any order.
+ * in: each table before the tables it references. `TRUNCATE … CASCADE` takes
+ * them in any order.
  *
  * Excludes `audit_log` (`auth_integration_truncate_tables` adds it) and the
  * singleton rows `app_settings` and `bootstrap_lock`, which a reset restores
@@ -572,9 +541,6 @@ export const auth_truncate_tables = [
  * Auth tables including `audit_log` — every auth namespace table with rows a
  * test adds, what `reset_auth_state` empties. For suites that exercise the
  * full middleware stack (login, admin, rate limiting).
- *
- * Separate from `auth_truncate_tables` because unit-level DB tests that don't
- * touch audit logging don't need to truncate it.
  */
 export const auth_integration_truncate_tables = [...auth_truncate_tables, 'audit_log'];
 
@@ -582,11 +548,10 @@ export const auth_integration_truncate_tables = [...auth_truncate_tables, 'audit
  * Restore the auth namespace's singleton rows to their state on a fresh
  * database with no account: `app_settings` at its defaults (signup closed, never
  * updated) and `bootstrap_lock` not bootstrapped. Writes only a row that
- * differs. What every between-test reset runs beside emptying the row tables,
- * so a test that opens signup or bootstraps doesn't leak into the next.
+ * differs. Run it beside emptying the row tables between tests, so a test that
+ * opens signup or bootstraps doesn't leak into the next.
  *
  * @param db - a database with the auth namespace migrated
- * @mutates the `app_settings` and `bootstrap_lock` rows
  */
 export const reset_auth_singletons = async (db: Db): Promise<void> => {
 	await db.query(
@@ -606,7 +571,6 @@ export const reset_auth_singletons = async (db: Db): Promise<void> => {
  * `_testing_reset` backdoor's auth wipe.
  *
  * @param db - a database with the auth namespace migrated
- * @mutates every auth row table and the singleton rows
  */
 export const reset_auth_state = async (db: Db): Promise<void> => {
 	for (const table of auth_integration_truncate_tables) {
@@ -615,9 +579,7 @@ export const reset_auth_state = async (db: Db): Promise<void> => {
 	await reset_auth_singletons(db);
 };
 
-/**
- * Log factory status to console.
- */
+/** Print one line naming the enabled drivers, then the skipped ones with their reasons. */
 export const log_db_factory_status = (factories: Array<DbFactory>): void => {
 	const enabled = factories.filter((f) => !f.skip).map((f) => f.name);
 	const skipped = factories.filter((f) => f.skip).map((f) => `${f.name} (${f.skip_reason})`);

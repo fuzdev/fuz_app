@@ -5,9 +5,7 @@ import type { Gen } from '@fuzdev/gro/gen.ts';
 import { DB_INVARIANTS_SQL } from './db_invariant_queries.ts';
 
 /**
- * Writes `db_invariants.sql`, the statement `DB_INVARIANTS_SQL` composes —
- * the copy the Rust spine's `fuz_testing` embeds byte for byte for its
- * `_testing_db_invariants` backdoor.
+ * Writes `db_invariants.sql` from `DB_INVARIANTS_SQL`.
  *
  * @nodocs
  */

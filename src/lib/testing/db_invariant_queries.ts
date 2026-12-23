@@ -12,19 +12,16 @@ import './assert_dev_env.ts';
  *
  * Two kinds:
  *
- * - **State** — over the live rows: no credential of a tombstoned account, no
- *   pending offer or unclaimed invite with a dead party, a bootstrapped
- *   database keeps a live keeper and a live admin and an unbootstrapped one
- *   has no account, an actor's tombstone agrees with its account's, and the
- *   structural pairings the writes keep.
- * - **History** — over `audit_log`, so an undelete can't hide a cascade that
- *   missed: no pending offer, unclaimed invite or live credential that a
- *   successful removal of its account should have ended.
+ * - **State** — the rows as they stand, such as no credential of a tombstoned
+ *   account.
+ * - **History** — the rows against the removals in `audit_log`, which an undelete
+ *   leaves in place.
  *
  * An invite's issuer is its `created_by` actor's account, or — once a purge's
  * cascade has nulled `created_by` — the `account_id` of the invite's
  * successful `invite_create` audit row (`metadata.invite_id`; both spines
- * write it). `account_purge` counts as a removal only for invites: a purge's
+ * write it). An invite with neither has no known issuer, and nothing checks
+ * its issuer. `account_purge` counts as a removal only for invites: a purge's
  * cascade deletes the account's offers, sessions and tokens with it, so for
  * those a purge leaves nothing to check.
  *
@@ -34,44 +31,32 @@ import './assert_dev_env.ts';
  * removal's audit `seq` is compared with the creation row's — exact, whatever
  * the clocks: the creation row is written under the account lock the removal
  * takes, in the creating transaction. Otherwise (sessions, and rows written
- * without the action, as the in-process fixture writes them) the timestamps
- * are compared, and a removal in the same clock tick as the creation counts as
- * after it: the database clock may tick in milliseconds (pglet), and a
- * creation tied with the removal that should have ended it is the leak the
- * check exists for, while the opposite order — a removal, an undelete, and a
- * fresh creation in one tick — is not a sequence the tests drive.
+ * without the action, as a fixture writes them) the timestamps are compared.
+ * A removal in the same clock tick as the creation counts as after it: the
+ * database clock may tick in milliseconds, and a creation tied with the
+ * removal that should have ended it is the leak the check exists for. The
+ * cost is that a removal, an undelete, and a fresh creation all in one tick
+ * are misflagged.
  *
  * **The long-transaction walk.** A timestamp is its transaction's start
  * (`created_at` defaults to `NOW()`), not when the row was written, so a
- * timestamp comparison misflags one legal sequence: a login's transaction
+ * timestamp comparison misflags one more legal sequence: a login's transaction
  * begins, a delete and then an undelete of its account commit, and only then
- * does the login take the account lock, find the account live, and insert —
- * a session minted after the undelete, its `created_at` before the delete.
- * Nothing drives it: the login must stall between its transaction's start and
- * the account lock while two admin actions commit, which only a test stalling
- * the login's connection between its `BEGIN` and its lock statement could
- * arrange, on Postgres, and none does. Sessions keep this false positive:
- * their creation is audited by `login` (or `signup`, `bootstrap`), whose rows
- * carry no `session_id` to order by, and adding one would change an audit
- * shape on both spines — not taken. An API token minted by
- * `account_token_create` is ordered by its `token_create` row, so the walk
- * can't misflag one — nor could it reach one: that mint re-reads its
- * authorizing session under the account lock, and a delete revokes every
- * session. A token minted without that row (a fixture, a consumer's own mint)
- * falls back to `created_at`.
+ * does the login take the account lock, find the account live, and insert.
+ * Its session was minted after the undelete, with a `created_at` before the
+ * delete. Sessions keep this false positive: their creation is audited by
+ * `login` (or `signup`, `bootstrap`), whose rows carry no `session_id` to
+ * order by, and adding one would change an audit shape on both spines.
  *
  * Not invariants, by design: the role grants of a tombstoned actor (kept
  * through delete and undelete, inert while no credential authenticates) and
  * expired credentials no sweep has removed.
  *
- * The whole set is one statement, `DB_INVARIANTS_SQL`, binding the role names
- * as `$1` (keeper) and `$2` (admin). `db_invariants.gen.sql.ts` writes it to
- * `db_invariants.sql`, which the Rust spine's `fuz_testing` embeds byte for
- * byte: the `_testing_db_invariants` backdoor runs it on either spine, so a
- * cross-process harness checks a database it can't reach. Each violation
- * comes back as its invariant's name and the row as JSON text
- * (`jsonb_build_object(...)::text`), parsed on the reading side; exclusions
- * filter the parsed rows (`to_db_invariant_violations`).
+ * The whole set is one statement, `DB_INVARIANTS_SQL`.
+ * `db_invariants.gen.sql.ts` writes it to `db_invariants.sql`, which the Rust
+ * spine's `fuz_testing` embeds byte for byte, so a change here goes to that
+ * copy too. The `_testing_db_invariants` backdoor runs it on either spine, so a
+ * cross-process harness checks a database it can't reach.
  *
  * Vitest-free, so a test binary can mount the backdoor; the per-test hooks
  * live in `db_invariants.ts`.
@@ -310,10 +295,8 @@ export const DB_INVARIANTS = [
 				'account_purge'
 			])}`
 	},
-	// A token is ordered by its `token_create` row's `seq`, a session by its
-	// `created_at` — which misflags a login whose transaction began before a
-	// delete and an undelete it then waited out; the module doc's
-	// long-transaction walk says why that is legal, undriven, and kept.
+	// a session is ordered by `created_at` alone, so the module comment's
+	// long-transaction walk is a known false positive here
 	{
 		name: 'credential_outlived_account_removal',
 		columns: ['kind', 'id', 'account_id'],
@@ -349,18 +332,17 @@ export const DB_INVARIANTS_EXCLUDE_ALL = 'all';
  * fails it whatever the marker expects: exclude that invariant on the setup
  * the marked test uses, with the marker's tracking id in the reason.
  *
- * `all` turns the whole check off, with its reason, and stands alone: a cross-process backend
- * that doesn't serve `_testing_db_invariants` must say so this way, and a
- * setup refuses it otherwise.
+ * `all` turns the whole check off, with its reason, and stands alone. A
+ * cross-process backend that doesn't serve `_testing_db_invariants` must say so
+ * this way, and a setup refuses it otherwise.
  */
 export type DbInvariantExclusions = Readonly<
 	Partial<Record<DbInvariantName | typeof DB_INVARIANTS_EXCLUDE_ALL, string>>
 >;
 
 /**
- * Refuse an exclusion naming no invariant or carrying no reason.
+ * Check a setup's exclusions. `undefined` passes.
  *
- * @param exclude - the exclusions to check
  * @param label - names the caller in the error
  * @throws Error naming the first unknown invariant or empty reason, or a
  *   named invariant beside `all`, which already excludes it
@@ -390,8 +372,7 @@ export const validate_db_invariant_exclusions = (
 /**
  * Every invariant in one statement, `$1` the keeper role and `$2` the admin
  * role: one `{invariant, row}` per violating row, `row` its columns as JSON
- * text. What `db_invariants.sql` holds, and what `_testing_db_invariants` runs
- * on both spines.
+ * text.
  */
 export const DB_INVARIANTS_SQL = `WITH${SHARED_CTES_SQL}
 ${DB_INVARIANTS.map(
@@ -417,7 +398,6 @@ export type DbInvariantRows = Infer<typeof DbInvariantRows>;
 /**
  * Run `DB_INVARIANTS_SQL`, parsing each row's JSON text.
  *
- * @param deps - the database to read
  * @returns every violating row, in no promised order
  */
 export const query_db_invariant_rows = async (deps: QueryDeps): Promise<Array<DbInvariantRow>> => {
@@ -435,7 +415,6 @@ export const query_db_invariant_rows = async (deps: QueryDeps): Promise<Array<Db
  * Group violating rows by invariant, dropping the excluded ones.
  *
  * @param rows - what `query_db_invariant_rows` or `_testing_db_invariants` returned
- * @param exclude - invariants to skip, each with its reason
  * @returns one entry per broken invariant, in `DB_INVARIANTS` order; empty when all hold
  * @throws Error on a row naming no invariant (a reader out of step with the statement)
  */
@@ -462,10 +441,8 @@ export const to_db_invariant_violations = (
 };
 
 /**
- * Query every invariant not excluded, returning those with violating rows.
+ * The invariants the database breaks, less the excluded ones. Excluding `all` runs no query.
  *
- * @param deps - the database to read
- * @param exclude - invariants to skip, each with its reason
  * @returns one entry per broken invariant, in `DB_INVARIANTS` order; empty when all hold
  */
 export const query_db_invariant_violations = async (

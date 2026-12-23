@@ -32,9 +32,8 @@ const announced_db_invariant_exclusions = new Set<string>();
  * and logs a label's set once per module instance, since a direct
  * `create_test_app` caller builds an app per test. Silent when there are none.
  *
- * @param exclude - the setup's exclusions
  * @param label - names the setup
- * @throws Error on an unknown invariant or an empty reason
+ * @throws Error on exclusions `validate_db_invariant_exclusions` refuses
  */
 export const announce_db_invariant_exclusions = (
 	exclude: DbInvariantExclusions | undefined,
@@ -57,8 +56,7 @@ export const announce_db_invariant_exclusions = (
  *
  * @param rows - every violating row
  * @param label - names the database in the message
- * @param exclude - invariants to skip, each with its reason
- * @throws Error listing every broken invariant and its rows
+ * @throws Error listing every broken invariant and its rows, or on a row naming no invariant
  */
 export const assert_db_invariant_rows = (
 	rows: ReadonlyArray<DbInvariantRow>,
@@ -72,9 +70,7 @@ export const assert_db_invariant_rows = (
 /**
  * Throw when any invariant not excluded is broken.
  *
- * @param deps - the database to read
  * @param label - names the database in the message
- * @param exclude - invariants to skip, each with its reason
  * @throws Error listing every broken invariant and its rows
  */
 export const assert_db_invariants = async (
@@ -87,26 +83,19 @@ export const assert_db_invariants = async (
 };
 
 /**
- * Run `check` when the current test finishes — the per-test hook the
- * cross-process setup registers from `setup_test()`, with `check` the
- * fixture's `assert_db_invariants`. `create_test_app` runs the same check in a
- * hook of its own, which closes the app after it (and so every
- * `default_in_process_setup` fixture).
- *
- * Runs after the test body and its `afterEach` hooks, before the next test's
- * setup resets the database. A test that already failed is left as it
- * failed: its state proves nothing more. Outside a test — an app or fixture built in
- * `beforeAll`, shared by a describe's tests — nothing is registered, and the
- * suite checks the fixture once its tests are done
- * (`check_db_invariants_after_all`).
+ * Run `check` when the current test finishes: after its `afterEach` hooks, and
+ * before the next test's setup resets the database. A test that already failed
+ * isn't checked. An app `create_test_app` builds in a test registers its own
+ * check.
  *
  * Under `describe.concurrent` the hook attaches to whichever test vitest
  * names current, and two tests' rows share one database, so a violation can
- * fail a sibling of the test that left it; the shipped concurrent suite
- * builds its fixture in `beforeAll` and is checked once after all its tests.
+ * fail a sibling of the test that left it. Build a concurrent suite's fixture in
+ * `beforeAll` instead, and check it once after all its tests.
  *
  * @param check - throws on a violation
- * @returns whether a hook was registered — `false` outside a test
+ * @returns `false` outside a test, such as in `beforeAll`, where nothing is
+ *   registered: check that fixture with `check_db_invariants_after_all`
  */
 export const register_db_invariants_check = (check: () => Promise<void>): boolean => {
 	if (!TestRunner.getCurrentTest()) return false;
@@ -193,15 +182,14 @@ export const check_db_invariants_after_suite = async (
 };
 
 /**
- * Check a describe-scoped fixture's database once the describe's tests are
- * done — the suite-level twin of the per-test hook, for a fixture built in
- * `beforeAll` and shared by the describe (the per-describe round-trip and
- * exposure suites), or a `create_test_app` app built there, which registers
- * no per-test hook. Skipped when a test of the describe failed, or when no
- * fixture was built. Call inside the `describe`, at collection. It registers
- * an `afterAll` of its own, so it reads a fixture nothing closes in another
- * `afterAll`; a describe that closes its app or database there calls
- * `check_db_invariants_after_suite` in that hook, ahead of the close.
+ * Check a fixture that a describe's tests share, such as one built in
+ * `beforeAll`, in an `afterAll` this registers. Skipped when a test of the
+ * describe failed, or when no fixture was built. Call it inside the `describe`,
+ * at collection.
+ *
+ * Use it only for a fixture that no other `afterAll` closes. For one the
+ * describe closes, use `check_db_invariants_and_close_after_all`, or call
+ * `check_db_invariants_after_suite` in the closing hook, ahead of the close.
  *
  * @param get_fixture - the shared fixture, `null` or `undefined` until built
  */
@@ -224,8 +212,7 @@ export interface ClosableDbInvariantsFixture {
 /**
  * Check a describe-scoped fixture (`check_db_invariants_after_suite`), then
  * close it whatever the check found: a violation is thrown ahead of a failing
- * close (`close_after_error`). The body of
- * `check_db_invariants_and_close_after_all`'s hook.
+ * close (`close_after_error`).
  *
  * @param suite - the describe's task, the `afterAll` hook's second argument
  * @param fixture - the shared fixture, `null` or `undefined` until built

@@ -39,19 +39,21 @@ export const DESCRIBE_DB_DEFAULT_INVARIANT_EXCLUSIONS = {
 	account_without_bootstrap: "query-level suites write accounts without the spine's bootstrap"
 } as const satisfies DbInvariantExclusions;
 
-/** Options for one `describe_db` suite. */
 export interface DescribeDbOptions {
 	/**
 	 * Database invariants left unchecked after each of this suite's tests, each
 	 * with the reason the suite's state is deliberate — rows a query-level test
 	 * writes by hand without the cascade the spine would run. Added to
 	 * `DESCRIBE_DB_DEFAULT_INVARIANT_EXCLUSIONS`; `{all: reason}` alone turns
-	 * the check off. Same shape as `create_test_app`'s.
+	 * the check off. `describe_db` checks nothing without `account` among the
+	 * truncate tables.
 	 */
 	exclude_db_invariants?: DbInvariantExclusions;
 	/**
 	 * Invariants of `DESCRIBE_DB_DEFAULT_INVARIANT_EXCLUSIONS` this suite checks
-	 * after all — a suite whose tests bootstrap every account they write.
+	 * after all — a suite whose tests bootstrap every account they write. One
+	 * that `exclude_db_invariants` names too stays unchecked. `describe_db`
+	 * checks nothing without `account` among the truncate tables.
 	 */
 	include_db_invariants?: ReadonlyArray<keyof typeof DESCRIBE_DB_DEFAULT_INVARIANT_EXCLUSIONS>;
 }
@@ -85,7 +87,12 @@ const resolve_describe_db_exclusions = (
 	return { ...defaults, ...exclude };
 };
 
-/** A `describe_db` bound to its factories and truncate tables. */
+/**
+ * A `describe_db` bound to its factories and truncate tables.
+ *
+ * `get_db` returns `undefined` until the suite's `beforeAll` has run, so call it
+ * in a test or a hook, not at collection.
+ */
 export type DescribeDb = (
 	name: string,
 	fn: (get_db: () => Db) => void,
@@ -93,32 +100,29 @@ export type DescribeDb = (
 ) => void;
 
 /**
- * Create a `describe_db` function bound to specific factories and truncate tables.
+ * Create a `describe_db` function, which runs a suite once per factory.
  *
- * Returns a `(name, fn, options?)` function that runs the test suite against
- * each factory. Each factory gets its own `describe` block with a shared
- * database instance, automatic `beforeEach` reset, and `afterAll` cleanup.
- * Skipped factories use `describe.skip`. A factory's `tags` are the block's
- * vitest tags, inherited by every test in it.
+ * Each factory gets its own `describe` block, skipped when the factory is. Its
+ * tests share one database, created in `beforeAll` and closed in `afterAll`,
+ * with the `truncate_tables` emptied before each test. A factory's `tags` are
+ * the block's vitest tags, inherited by every test in it.
  *
- * When `truncate_tables` includes the auth namespace's `account`, the suite
- * resets the auth state whole: after the truncate, `reset_auth_singletons`
- * restores `app_settings` and `bootstrap_lock`, and each test is held to the
- * database invariants (`assert_db_invariants`) when it finishes, unless it
- * failed or built a `create_test_app` app on the suite's database (whose own
- * check, with the test's exclusions, runs instead). The invariants of
- * `DESCRIBE_DB_DEFAULT_INVARIANT_EXCLUSIONS` are left out unless the suite
- * passes `include_db_invariants`; opt out of more per invariant, or `all`,
- * with the suite's `exclude_db_invariants`.
+ * When `truncate_tables` includes the auth namespace's `account`,
+ * `reset_auth_singletons` also restores `app_settings` and `bootstrap_lock`
+ * before each test, and the database invariants are checked when each test
+ * finishes (`assert_db_invariants`), less the suite's exclusions
+ * (`DescribeDbOptions`).
  *
- * @param factories - one or more database factories to run suites against
- * @param truncate_tables - tables to truncate between tests, in one `TRUNCATE … CASCADE`
- * @returns the bound `describe_db`
- * @throws Error from the returned function on an `exclude_db_invariants`
- *   entry naming no invariant or carrying no reason
- * @mutates the underlying database between tests — `beforeEach` issues
- *   `TRUNCATE <truncate_tables> CASCADE` against the shared instance, then
- *   resets the auth singleton rows when the list holds the auth tables
+ * A test that failed isn't checked. One that built a `create_test_app` app on
+ * the suite's database is checked by that app instead, with the app's own
+ * exclusions.
+ *
+ * @param truncate_tables - tables to empty before each test, in one `TRUNCATE … CASCADE`,
+ *   which empties every table that references them too
+ * @throws Error when a `truncate_tables` entry isn't a plain SQL identifier
+ *   (`assert_valid_sql_identifier`). The returned function throws, at collection, on
+ *   exclusions `validate_db_invariant_exclusions` refuses, and on an
+ *   `include_db_invariants` name that isn't excluded by default or sits beside `all`.
  */
 export const create_describe_db = (
 	factories: DbFactory | Array<DbFactory>,
@@ -168,19 +172,14 @@ export const create_describe_db = (
 };
 
 /**
- * Assert a `*_COLUMNS` projection const names exactly the live columns of
- * `table` — the drift guard for an exported const (`ACCOUNT_COLUMNS`,
- * `CELL_COLUMNS`, a consumer's own).
+ * Assert that a `*_COLUMNS` projection const names exactly the live columns of `table`, in
+ * any order. A column dropped from the table fails each query that names it, but one added
+ * to the table and not to the const would silently be missing from every row read.
  *
- * This is the reverse of the fail-loud read: a named projection makes a
- * *dropped* column fail loud at query time, but a column *added* to the table
- * and not to the projection would silently vanish from every row read. Both
- * directions are covered by the equality here. It guards one const; it can't
- * see a table that has *no* const — for that, keep a table → const registry
- * and assert its key set against `query_public_columns` (fuz_app's own is
- * `src/test/db/column_projections.db.test.ts`).
+ * It guards one const. To catch a table that has none, keep a table → const registry and
+ * assert its keys against `query_public_columns`.
  *
- * @param db - a bootstrapped test database
+ * @param db - a database with the schema migrated
  * @param table - the `public`-schema table the const projects
  * @param columns - the projection const's column names
  */

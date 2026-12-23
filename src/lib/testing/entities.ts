@@ -1,14 +1,12 @@
 import './assert_dev_env.ts';
 
 /**
- * Shared test entity factories for `AccountRow`, `Actor`, `RoleGrant`, `AuditLogEvent`,
- * `RequestContext`, and API tokens.
+ * In-memory auth entities for tests that mock the database. For rows in a real one, use
+ * `testing/db_entities.ts`.
  *
- * Override types widen branded `Uuid` fields to `string` so tests can pass
- * literal ids without per-call-site casts. The factory brands internally.
- *
- * Uses `create_test_*` names to avoid collisions with real
- * `create_account_with_actor` from `auth/account_queries.ts`.
+ * Override types widen branded `Uuid` fields to `string`, all but an actor's `deleted_by`,
+ * so tests can pass literal ids without per-call-site casts. The default ids, such as
+ * `acct-test`, are not UUIDs, so the `Uuid` schema refuses them.
  *
  * @module
  */
@@ -22,29 +20,22 @@ import { API_TOKEN_BODY_LENGTH, API_TOKEN_PREFIX } from '../auth/api_token.ts';
 import type { ValidatedApiToken } from '../auth/api_token_queries.ts';
 import { token_scope_full } from '../auth/token_scope.ts';
 
-/** Override type for `create_test_account` — the id accepts a plain `string`. */
 export type TestAccountOverrides = Partial<Omit<AccountRow, 'id'>> & {
 	id?: string;
 };
 
-/**
- * Create a test `AccountRow` — the account a request context holds — with
- * sensible defaults.
- */
 export const create_test_account = (overrides?: TestAccountOverrides): AccountRow => ({
 	id: 'acct-test' as Uuid,
 	username: 'test_user',
 	...(overrides as Partial<AccountRow>)
 });
 
-/** Override type for `create_test_actor` — id-like fields accept plain `string`. */
 export type TestActorOverrides = Partial<Omit<Actor, 'id' | 'account_id' | 'updated_by'>> & {
 	id?: string;
 	account_id?: string;
 	updated_by?: string | null;
 };
 
-/** Create a test `Actor` with sensible defaults. */
 export const create_test_actor = (overrides?: TestActorOverrides): Actor => ({
 	id: 'actor-test' as Uuid,
 	account_id: 'acct-test' as Uuid,
@@ -57,7 +48,6 @@ export const create_test_actor = (overrides?: TestActorOverrides): Actor => ({
 	...(overrides as Partial<Actor>)
 });
 
-/** Override type for `create_test_role_grant` — id-like fields accept plain `string`. */
 export type TestRoleGrantOverrides = Partial<
 	Omit<
 		RoleGrant,
@@ -73,7 +63,7 @@ export type TestRoleGrantOverrides = Partial<
 	source_offer_id?: string | null;
 };
 
-/** Create a test `RoleGrant` with sensible defaults. */
+/** Create a test `RoleGrant`, by default an active global `admin` one. */
 export const create_test_role_grant = (overrides?: TestRoleGrantOverrides): RoleGrant => {
 	const base: RoleGrant = {
 		id: 'role-grant-test' as Uuid,
@@ -95,8 +85,9 @@ export const create_test_role_grant = (overrides?: TestRoleGrantOverrides): Role
 /**
  * Create a test `RequestActorContext` (a `RequestContext` with a resolved
  * actor) with role_grants from partial overrides — none by default, so a
- * test that needs a role names it (`[{role: ROLE_ADMIN}]`). The account,
- * actor and each grant share the `create_test_*` default ids.
+ * test that needs a role names it (`[{role: ROLE_ADMIN}]`). The account and
+ * actor are the `create_test_*` defaults, and so is each field a grant leaves
+ * out: two grants without an `id` have the same one.
  */
 export const create_test_context = (
 	role_grants: Array<TestRoleGrantOverrides> = []
@@ -106,7 +97,6 @@ export const create_test_context = (
 	role_grants: role_grants.map((p) => create_test_role_grant(p))
 });
 
-/** Override type for `create_test_audit_event` — id-like fields accept plain `string`. */
 export type TestAuditEventOverrides = Partial<
 	Omit<AuditLogEvent, 'id' | 'actor_id' | 'account_id' | 'target_account_id' | 'target_actor_id'>
 > & {
@@ -117,7 +107,7 @@ export type TestAuditEventOverrides = Partial<
 	target_actor_id?: string | null;
 };
 
-/** Create a test `AuditLogEvent` with sensible defaults. */
+/** Create a test `AuditLogEvent`, by default a successful `login`. */
 export const create_test_audit_event = (overrides?: TestAuditEventOverrides): AuditLogEvent => ({
 	id: 'evt-test' as Uuid,
 	seq: 1,
@@ -136,10 +126,10 @@ export const create_test_audit_event = (overrides?: TestAuditEventOverrides): Au
 /**
  * Create a well-formed raw API token for tests that need a bearer value to
  * pass the `is_api_token_shaped` precheck and reach token validation. The
- * body is `label` padded with `A` to the generated length, so distinct labels
- * give distinct tokens and a token in a failure message reads back to its
- * test. Not a real credential — it authenticates only where a test mocks the
- * lookup.
+ * body is `label` padded with `A` to the generated length, so a token in a
+ * failure message reads back to its test. Labels that differ only in trailing
+ * `A`s give the same token. Not a real credential: it authenticates only where
+ * a test mocks the lookup or stores a row for it.
  *
  * @param label - base64url characters (`A-Z a-z 0-9 - _`) that start the token body
  * @returns `API_TOKEN_PREFIX` plus an `API_TOKEN_BODY_LENGTH`-char body
@@ -154,7 +144,6 @@ export const create_test_raw_api_token = (label = 'test'): string => {
 	return API_TOKEN_PREFIX + label.padEnd(API_TOKEN_BODY_LENGTH, 'A');
 };
 
-/** Override type for `create_test_validated_api_token` — `account_id` accepts plain `string`. */
 export type TestValidatedApiTokenOverrides = Partial<Omit<ValidatedApiToken, 'account_id'>> & {
 	account_id?: string;
 };
