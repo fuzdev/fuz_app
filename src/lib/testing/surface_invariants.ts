@@ -556,7 +556,7 @@ export const assert_sensitive_routes_rate_limited = (
 ): void => {
 	for (const route of surface.routes) {
 		const matches = sensitive_patterns.some((pattern) =>
-			typeof pattern === 'string' ? route.path.includes(pattern) : pattern.test(route.path)
+			typeof pattern === 'string' ? route.path.includes(pattern) : route.path.search(pattern) !== -1
 		);
 		if (!matches) continue;
 		const has_rate_limit =

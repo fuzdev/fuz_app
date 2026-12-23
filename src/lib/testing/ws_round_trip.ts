@@ -486,12 +486,6 @@ export const create_ws_test_harness = (options: CreateWsTestHarnessOptions): WsT
 			get: (key: string) => ctx_store.get(key)
 		} as unknown as Context;
 
-		// Reply path for a server-initiated request — assigned to the
-		// client→server send below once `send_impl` exists. A `let` (not a
-		// direct `send_impl` reference) keeps the `WSContext.send` closure
-		// TDZ-safe; it stays a no-op until a responder + server-initiated
-		// request are both in play (deferred for the in-process TS server).
-		let reply_to_server: (message: unknown) => void = () => {};
 		// The close waiters are resolved by the `WSContext.close` callback
 		// below (`resolve_close`), so `wait_for_close` resolves
 		// whether the dispatcher (e.g. an auth-guard revocation) or the
@@ -506,6 +500,23 @@ export const create_ws_test_harness = (options: CreateWsTestHarnessOptions): WsT
 		// Captured in `ws.close` below; `client.close(...)` returns it so
 		// tests can await async `on_socket_close` cleanup.
 		let close_pending: Promise<void> | null = null;
+
+		const send_impl = async (message: unknown): Promise<void> => {
+			if (is_closed) throw new Error('send after close');
+			const message_event = createWSMessageEvent(JSON.stringify(message));
+			// `onMessage` is typed as returning void by Hono, but
+			// `register_action_ws` implements it as async — cast so
+			// tests await the full dispatch (auth, validation,
+			// handler, send).
+			await (events.onMessage?.(message_event, ws) as Promise<void> | void);
+		};
+
+		// The responder's reply takes the path of any other client send, from the
+		// first frame `on_socket_open` sends. One that settles after the socket
+		// closed is dropped, as `create_ws_transport` drops it.
+		const reply_to_server = (message: unknown): void => {
+			if (!is_closed) void send_impl(message);
+		};
 
 		// Real WSContext backed by test-owned send/close. Parsing is done
 		// on receive so tests can assert against structured messages.
@@ -547,22 +558,6 @@ export const create_ws_test_harness = (options: CreateWsTestHarnessOptions): WsT
 		// onOpen is typed as `void` by Hono but `register_action_ws`
 		// returns a promise when `on_socket_open` does async bootstrap.
 		await (events.onOpen?.(new Event('open'), ws) as Promise<void> | void);
-
-		const send_impl = async (message: unknown): Promise<void> => {
-			if (is_closed) throw new Error('send after close');
-			const message_event = createWSMessageEvent(JSON.stringify(message));
-			// `onMessage` is typed as returning void by Hono, but
-			// `register_action_ws` implements it as async — cast so
-			// tests await the full dispatch (auth, validation,
-			// handler, send).
-			await (events.onMessage?.(message_event, ws) as Promise<void> | void);
-		};
-
-		// A responder's reply to a server-initiated request goes back to the
-		// server over the same client→server path as any other send.
-		reply_to_server = (message) => {
-			void send_impl(message);
-		};
 
 		return {
 			get messages() {

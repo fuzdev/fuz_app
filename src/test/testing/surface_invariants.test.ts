@@ -477,6 +477,29 @@ describe('assert_sensitive_routes_rate_limited', () => {
 			assert.throws(() => assert_sensitive_routes_rate_limited(surface), /no rate limiting/);
 		}
 	);
+
+	test('a pattern is matched from the start of every route and left unwritten', () => {
+		const specs: Array<RouteSpec> = ['/api/a/pin', '/api/b/pin'].map((path, i) =>
+			define_route({
+				method: 'POST',
+				path,
+				auth: { account: 'none', actor: 'none' },
+				handler: stub_handler,
+				description: 'Pin',
+				input: object({ pin: string }),
+				output: literal(null),
+				...(i === 0 && { rate_limit: 'ip' })
+			})
+		);
+		const surface = generate_app_surface({ middleware_specs: [], route_specs: specs });
+		for (const pattern of [/\/pin$/g, Object.freeze(/\/pin$/)]) {
+			assert.throws(
+				() => assert_sensitive_routes_rate_limited(surface, [pattern]),
+				/POST \/api\/b\/pin .*no rate limiting/
+			);
+			assert.strictEqual(pattern.lastIndex, 0);
+		}
+	});
 });
 
 describe('assert_no_unexpected_public_mutations', () => {
