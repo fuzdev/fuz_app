@@ -49,10 +49,9 @@ no-op stubs only when a dep is known to be reached with a don't-care result.
 ### `entities.ts` — test entity factories
 
 Plain `(overrides?) => Entity` constructors with sensible defaults — callers
-set only the fields the test cares about. `create_test_*` prefix avoids
-collisions with real `account_queries.ts` factories. Override types widen
-branded `Uuid` fields to `string` so tests pass literal ids without per-site
-casts — the factory brands internally. Exported as `TestAccountOverrides` /
+set only the fields the test cares about. Override types widen branded `Uuid`
+fields to `string` (all but an actor's `deleted_by`) so tests pass literal ids
+without per-site casts — the factory brands internally. Exported as `TestAccountOverrides` /
 `TestActorOverrides` / `TestRoleGrantOverrides` / `TestAuditEventOverrides` /
 `TestValidatedApiTokenOverrides`.
 
@@ -60,7 +59,7 @@ casts — the factory brands internally. Exported as `TestAccountOverrides` /
 - `create_test_actor(overrides?)` — `{id: 'actor-test', account_id: 'acct-test', …}`
 - `create_test_role_grant(overrides?)` — `{id: 'role-grant-test', actor_id: 'actor-test', role: 'admin', scope_id: null, …}`
 - `create_test_context(role_grants?)` — `{account, actor, role_grants}`, no role grants by default; pass `[{role: 'admin'}]` for one role, `[{role: 'keeper'}, {role: 'admin'}]` for multi-role.
-- `create_test_raw_api_token(label?)` — a well-formed raw bearer value (`secret_fuz_token_` + `label` padded with `A` to 43 chars) that passes `is_api_token_shaped`, so a mocked-lookup test reaches token validation; distinct labels give distinct tokens.
+- `create_test_raw_api_token(label?)` — a well-formed raw bearer value (`secret_fuz_token_` + `label` padded with `A` to 43 chars) that passes `is_api_token_shaped`, so a mocked-lookup test reaches token validation.
 - `create_test_validated_api_token(overrides?)` — a `ValidatedApiToken` (what `query_validate_api_token` returns) with a `full` scope; override `scope` to test a narrowed one.
 - `create_test_audit_event(overrides?)` — `{id: 'evt-test', event_type: 'login', outcome: 'success', …}`, for revocation-guard / audit tests.
 
@@ -86,15 +85,16 @@ but not a full session/token bundle. For tests also needing an API token +
 session cookie + role_grants, use `bootstrap_test_keeper` from `app_server.ts`.
 
 `create_test_extra_actor(db, account_id, name)` adds an actor with
-`created_at` from `clock_timestamp()`, so a multi-actor account's actors list
-in insert order (lists sort `created_at, id`). The in-process seed and
+`created_at` from `clock_timestamp()`, kept past the account's newest actor's,
+so a multi-actor account's actors list in insert order (lists sort
+`created_at, id`). The in-process seed and
 `_testing_reset` use it, as the Rust reset uses
 `query_create_actor_with_clock_timestamp`, so both spines list them alike.
 `query_admin_account_list` is the exception: it sorts `created_at, name, id`
 to keep one actor per account the same on both backends.
-`_testing_reset` stamps each seeded account's session the same way
-(`RESET_SESSION_CLOCK_STAMP_SQL`, `cross_backend/testing_reset_actions.ts`,
-byte for byte the Rust reset's), so the seeded sessions list in seed order on
+`_testing_reset` stamps each seeded account's session with a plain
+`clock_timestamp()` (`RESET_SESSION_CLOCK_STAMP_SQL`,
+`cross_backend/testing_reset_actions.ts`, byte for byte the Rust reset's), so the seeded sessions list in seed order on
 both spines rather than tying on one transaction's `NOW()`.
 
 `create_test_session_row(db, token_hash, account_id, expires_in_seconds)`
@@ -106,8 +106,7 @@ test needing a lifetime other than `query_create_session`'s full one.
 `create_test_role_grant_direct(db, input)` wraps `query_create_role_grant`
 for tests needing an active role_grant seeded directly, bypassing the
 production offer/accept consent flow. Use only when the test focuses on
-revoke or isolation semantics rather than the consent path — the schema
-permits null `source_offer_id` for exactly this case. For tests exercising
+revoke or isolation semantics rather than the consent path. For tests exercising
 the production grant flow, drive `role_grant_offer_and_accept` from
 `role_grant_helpers.ts` instead.
 
@@ -132,7 +131,7 @@ mismatch.
 ### `audit_drift_guard.ts` — audit-emission validation
 
 - `create_test_app` runs this check itself: the counters reset at the first app a test builds, and are zero-checked when that test finishes (after the app's close drains its audit writes; skipped when the test failed). A suite over apps built in its tests needs no install; a test that moves a counter on purpose resets it (`reset_audit_write_failures` and kin) once it has asserted it.
-- `install_audit_drift_guard()` — `beforeEach` resets (`reset_audit_drift_counters`) + `afterEach` zero-checks the `audit_metadata_validation_failures` + `audit_unknown_event_type_failures` counters from `auth/audit_log_queries.ts` and the emitter's write-failure counter (`get_audit_write_failures` in `auth/audit_emitter.ts`). Call once at the top of a `describe_db` block firing audit emits outside an app built in its tests (its own deps, an app built in `beforeAll`) — production validation and the emitter's write are fail-open, so without this any regression shipping a typo'd `event_type` or undeclared metadata field, or losing a row the database refused, is silent. A test that fails a write on purpose resets the counter (`reset_audit_write_failures`) once it has asserted it. It also zero-checks the success-outside-a-transaction counter (`get_audit_success_outside_transaction`; `reset_audit_success_outside_transaction` for a test that writes one on purpose).
+- `install_audit_drift_guard()` — `beforeEach` resets (`reset_audit_drift_counters`) + `afterEach` zero-checks the `audit_metadata_validation_failures` + `audit_unknown_event_type_failures` counters from `auth/audit_log_queries.ts` and the emitter's write-failure counter (`get_audit_write_failures` in `auth/audit_emitter.ts`). Call once at the top of a `describe_db` block firing audit emits outside an app built in its tests (its own deps, an app built in `beforeAll`) — production validation and the emitter's write are fail-open, so without this any regression shipping a typo'd `event_type` or a missing or mistyped metadata field, or losing a row the database refused, is silent. An undeclared field passes: the builtin schemas are loose. A test that fails a write on purpose resets the counter (`reset_audit_write_failures`) once it has asserted it. It also zero-checks the success-outside-a-transaction counter (`get_audit_success_outside_transaction`; `reset_audit_success_outside_transaction` for a test that writes one on purpose).
 - `assert_audit_event_metadata(event, {reject_unknown_keys?})` — the wire-side twin: parses a read audit row's `metadata` against its builtin event type's `audit_metadata_schemas` entry as declared, so a mistyped, `null`, or missing field fails while a consumer-added key passes (the schemas are fuz_schema `loose_object`s, and a builtin's schema can't be overridden, so added keys are a consumer's only extension path). `reject_unknown_keys` closes the world, each `loose_object`'s `def` spread into an `object`: an undeclared key fails too, for a suite whose backend adds none. The wire schema leaves `metadata` a loose record and only the TS spine validates it, at insert and fail-open, so this is what holds every spine's rows to their event's contract. A consumer-registered event type passes unexamined. `list_audit_events` and the admin suite run it on every row they read, with `reject_unknown_keys` from the fixture's `reject_unknown_audit_metadata_keys` (a setup option on `default_cross_process_setup`, `default_in_process_setup` and `default_in_process_suite_options`); fuz_app's own spine wiring turns it on.
 - `assert_no_audit_drift()` — the zero-check itself, for a test that manages the counters. Pair with `await_pending_effects: true`.
 - `create_recording_audit_emitter(calls_ref?)` — no-op `AuditEmitter` pushing every `emit`, `emit_pool` and `emit_role_grant_target` call into `calls`. Pass `calls_ref` to write into a caller-owned array; omit to let the helper allocate. Returns `{emitter, calls}` — destructure `emitter` as the `audit` dep and read `calls` to assert. `add_listener` records (never fires) and returns a remover with the production semantics, so `listener_count` tracks what a server registered and released.
@@ -142,9 +141,8 @@ mismatch.
 
 `install_logged_error_gate(options?)` — call at the top level of a vitest
 `setupFiles` module (fuz_app's: `src/test/logged_error_gate.ts`, on the `unit`
-and `db` projects). Wraps `Logger.prototype.error` and `console.error` once per
-process (state on `globalThis`, since an isolated project re-evaluates the
-module per file), buffers what each test logs, and fails the test in its last
+and `db` projects). Wraps `Logger.prototype.error` and `console.error`,
+buffers what each test logs, and fails the test in its last
 `onTestFinished` hook — after its `afterEach` hooks and a `create_test_app`
 close — on any error not declared; a test that already failed is skipped. A
 call counts whatever the logger's level. Errors logged outside a test fail the
@@ -247,7 +245,7 @@ factories accept any migration namespace set.
 - `install_unit_db_guard()` — the misnamed-DB-test guard: installs (`set_default_db_factory`) a builder whose factories refuse `create()` with the fix (name the file `*.db.test.ts`), so a test opening the default database in a unit project fails rather than starting a WASM instance in a parallel worker. Call it from the unit project's `setupFiles` module (fuz_app's: `src/test/unit_db_guard.ts`). Refuses in `create()`, not when built, since modules build default factories at import.
 - `create_pg_factory(init_schema, postgres_url, {suite})` — PostgreSQL; `skip: true` when `postgres_url` is unset (callers pass `process.env[FUZ_TEST_POSTGRES_URL_ENV]`; the factory reads no env) and an error when it is blank. `postgres_url` names a server and a role with `CREATEDB` and is only the admin connection: each `create()` creates `fuz_testing_<suite>_<pid>_<thread id>_<n>` from `template0` (the thread id keeps names apart under a threads pool), opens production's pool on it and runs `init_schema`; `close()` ends the pool and drops it `WITH (FORCE)` — the Rust spine's `fuz_testing` prefix and drop (its names carry no thread id). `suite` is lowercase ASCII, digits and `_`, starting with a letter, at most 24 bytes. A role without `CREATEDB` fails saying so; an unreachable server names the variable. A run killed before its `close()` leaves `fuz_testing_*` databases — drop them by that prefix.
 - `FUZ_TEST_POSTGRES_URL_ENV` (`'FUZ_TEST_POSTGRES_URL'`) — the one variable that turns on the PostgreSQL leg, the TS harness's and the Rust spine's; set but blank, it is an error on both. `to_test_postgres_url(value)` is that rule: `create_pg_factory` and `open_test_database` apply it, and a test that reads the variable itself calls it. `TEST_DATABASE_PREFIX` (`fuz_testing_`), `create_test_postgres_database(postgres_url, name)` / `drop_test_postgres_database(postgres_url, name)` (from `template0`; `IF EXISTS … WITH (FORCE)`, retrying the passing refusals `42501` and `55006` as Rust does) and `assert_test_database_name_part` are the pieces it and `cross_backend/test_database.ts` share; a test needing a scratch database of its own uses them too.
-- `auth_truncate_tables` — the auth namespace's row tables in an order a `DELETE` per table runs in (`role_grant_offer` ahead of `role_grant`, the cycle's blocking side). Excludes `audit_log` and the singleton rows.
+- `auth_truncate_tables` — the auth namespace's row tables in an order a `DELETE` per table runs in (each table before the ones it references). Excludes `audit_log` and the singleton rows.
 - `auth_integration_truncate_tables` — `auth_truncate_tables + ['audit_log']`: every auth table with rows a test adds.
 - `reset_auth_singletons(db)` — `app_settings` back to its defaults and `bootstrap_lock` unset, writing only a row that differs. Run by `describe_db` (with the auth tables listed) and by `create_test_app_server` on a supplied `db`, so an `open_signup` a test flips doesn't leak.
 - `reset_auth_state(db)` — a `DELETE` per `auth_integration_truncate_tables` table, then `reset_auth_singletons`: the auth wipe of `_testing_reset`. `DELETE`, not `TRUNCATE`, so it runs in the request's transaction without table locks; it follows the referencing tables' `ON DELETE` actions and refuses on a consumer foreign key with no action — empty those first.
@@ -300,7 +298,7 @@ rows a backend answered), `register_db_invariants_check`,
 `check_db_invariants_and_close`: check, then the fixture's `close` whatever
 the check found, a violation thrown ahead of a failing close).
 
-- `close_after_error(close, error)` (`close_after_error.ts`, a vitest-free leaf, so `db_invariants.ts` and the suites reach it without `app_server.ts`'s import graph) — run `close` after a failed step, then rethrow `error`, or an `AggregateError` of it and the close's failure. `create_test_app_server` (a failed keeper bootstrap) and `create_test_app` (a failed `create_app_server` or app close) and the invariant hooks and `describe_sse_route_tests` use it so a failure doesn't leak the fork.
+- `close_after_error(close, error)` (`close_after_error.ts`, a vitest-free leaf, so `db_invariants.ts` and the suites reach it without `app_server.ts`'s import graph) — run `close` after a failed step, then rethrow `error`, or an `AggregateError` of it and the close's failure. `create_test_app_server` (a throwing `audit_factory` or a failed keeper bootstrap) and `create_test_app` (a failed `create_app_server` or app close) and the invariant hooks and `describe_sse_route_tests` use it so a failure doesn't leak the fork.
 
 `create_test_app` runs its `assert_db_invariants` when the test that built it
 finishes (only inside a running test — its body or a `beforeEach`; skipped
@@ -344,13 +342,13 @@ Key module-scope values:
 - `create_loopback_app_server_options()` — the loopback `create_app_server` options an in-process test server takes (`TEST_ORIGIN` allowed, the loopback proxy trusted, an empty env schema), fresh per call; `create_test_app` spreads it under its own defaults (`rate_limiters: 'disabled_for_testing'`, `await_pending_effects: true`).
 - `TEST_COOKIE_SECRET` — 64-hex-char deterministic cookie secret. Produces a valid `Keyring` via `create_keyring`. Never used in production — the stub guard plus fixed value is the contract.
 - `init_test_auth_schema` — the auth-only `init_schema` (`AUTH_MIGRATION_NS`) the fallback factory, `describe_rate_limiting_tests` and `describe_sse_route_tests` pass to `create_default_db_factory`: one module-level function, so on pglet-wasm they share one base.
-- `fallback_db_factory` — module-level auth-only default factory (`create_default_db_factory`) `create_test_app_server` uses when no `db` is passed (on pglet-wasm, a fork of a base migrated once for the run), closed by the backend's `close`. When `migration_namespaces` is supplied, a memoized sibling factory (keyed by namespace set) migrating `[AUTH_MIGRATION_NS, ...migration_namespaces]` is used instead — a base of its own, extra tables. `create_test_app` defers that close for an app built in a test until the invariant check when the test finishes has run, so a test that called `cleanup` itself is still checked; reading the database after `cleanup` rejects.
+- `fallback_db_factory` — module-level auth-only default factory (`create_default_db_factory`) `create_test_app_server` uses when no `db` is passed (on pglet-wasm, a fork of a base migrated once for the run), closed by the backend's `close`. When `migration_namespaces` is supplied, a memoized sibling factory (one for each distinct list of namespace objects, in order) migrating `[AUTH_MIGRATION_NS, ...migration_namespaces]` is used instead — a base of its own, extra tables. `create_test_app` defers that close for an app built in a test until the invariant check when the test finishes has run, so a test that called `cleanup` itself is still checked; reading the database after `cleanup` rejects.
 - `DEFAULT_TEST_PASSWORD` (`test_credentials.ts`, a hono-free leaf so a cross-process setup imports it without the Hono test app) — the password the in-process and cross-process fixtures bootstrap and log in with.
 
 Two helpers share the "insert account + actor + roles + API token + session +
 cookie" flow, split by intent:
 
-- `bootstrap_test_keeper(options)` — keeper path used by `create_test_app_server`. Same body as the general helper plus a lock flip (`UPDATE bootstrap_lock SET bootstrapped = true ...`) so test DB state matches a real bootstrap completion, letting production code trust the lock as the single signal.
+- `bootstrap_test_keeper(options)` — keeper path used by `create_test_app_server`. The general helper with `roles` defaulting to `DEFAULT_TEST_KEEPER_ROLES`, plus a lock flip (`UPDATE bootstrap_lock SET bootstrapped = true ...`) so test DB state matches a real bootstrap completion, letting production code trust the lock as the single signal.
 - `create_test_account_with_credentials(options)` — general path used by `TestApp.create_account` for additional non-keeper accounts. Same body, no lock interaction (additional accounts aren't bootstraps).
 
 Both take `{db, keyring, password, username?, password_value?, roles?, email?, api_token_scope?}`
@@ -420,9 +418,9 @@ middleware never sets `TEST_CONTEXT_PRESET_KEY`, and only the symbol counts
 (`has_test_context_preset`), so the escape hatch is test-only by construction.
 
 - `create_test_app_from_specs(specs, auth_ctx?, credential_type?)` — Hono app with pre-set context + `apply_route_specs`. `credential_type` defaults to `'session'` when an auth context is supplied — override for `'daemon_token'` / `'api_token'` tests.
-- `AuthTestApps` — `{public, authed, keeper, by_role: Map<string, Hono>}`.
+- `AuthTestApps` — `{public, authed, keeper, by_credential_type: Map<BuiltinCredentialType, Hono>, by_role: Map<string, Hono>}`.
 - `create_auth_test_apps(specs, roles)` — builds one app per auth level. Keeper app uses `credential_type: 'daemon_token'` so `require_credential_types(['daemon_token'])` passes.
-- `select_auth_app(apps, auth)` — map `RouteAuth` → matching Hono app. Throws for missing `role:*` entries.
+- `select_auth_app(apps, auth)` — map `RouteAuth` → matching Hono app. Throws when it picks by role and the first role listed has no app, and when a gate without `'session'` admits no builtin credential type or comes with roles that leave out keeper.
 - `create_route_skip_filter(owner, skip_routes, routes)` — the `'METHOD /path'` skip predicate the three adversarial sub-suites apply from their `skip_routes` option; throws on an entry naming none of `routes` (`assert_skip_entries_known`).
 
 ## Cross-impl schema parity
@@ -598,7 +596,7 @@ and `passes_admin_gate`.
 - `assert_full_middleware_stack(surface, prefix, mws)` — every route under `prefix` has exactly `mws` as its middleware chain, less each layer that carves it out (a layer whose `path` and one of whose `carve_outs` apply to the route, `middleware_carves_out`, with no other layer of its name running there) — the rule `applicable_middleware` and the route error map read. A route missing a layer no carve-out explains fails, and so does a carved-out route still listing it.
 - `get_route_error_schema(lookup, route, status)` — reads the route's error map (`lookup` is `AppSurfaceSpec.route_error_maps`) at a status, a fuz_schema schema.
 - `assert_error_schema_valid(lookup, route, status, body)` — assert the route declares the status, and the body parses against the status's schema (`parse`), a union of its definitions' `literal(code)` bodies, so a code the route doesn't declare at the status fails the parse; a mismatch throws an `Error` carrying the issues. Every adversarial refusal runs through it.
-- `assert_error_response_declared(errors, jsonrpc, response, label)` — a JSON error response (400 and up) is one the route's map declares, by `check_route_error` (the DEV error check's rule: 500 `internal_error` / 503 `service_unavailable` always accepted, a JSON-RPC envelope on a `jsonrpc` route skipped, a success or non-JSON response passing); what the attack-surface suite's `correct auth passes guard` holds each answer to.
+- `assert_error_response_declared(errors, jsonrpc, response, label)` — a JSON error response (400 and up) is one the route's map declares, by `check_route_error` (the DEV error check's rule: 500 `internal_error` / 503 `service_unavailable` always accepted, a JSON-RPC envelope on a `jsonrpc` route skipped, a success, a non-JSON response or an unparseable body passing); what the attack-surface suite's `correct auth passes guard` holds each answer to.
 
 ### `surface_invariants.ts` — structural + policy invariants
 
@@ -649,7 +647,7 @@ Aggregate runners (called by the standard attack-surface suite):
 each code of each route's error map (`resolve_route_error_map`), one path per
 (status, code), read from its definitions. `new ErrorCoverageCollector(route_error_maps?)`
 takes the maps (`AppSurfaceSpec.route_error_maps`, middleware included); without
-them a route's own map is read. The standard suites pass
+them a route's own map is read. The integration suite and the middleware gates' pass
 `surface_source.route_error_maps`.
 Observations live in a `Set<string>` keyed by `"METHOD /spec-path:STATUS:CODE"`
 for an observation with a code, which covers that path alone (a
@@ -665,14 +663,14 @@ Methods:
   `code` is the body's `error`, `null` only for a response that has none.
 - `assert_and_record(specs, method, path, response, code?)` — wraps
   `assert_response_matches_spec` and reads `body.error` from the JSON body via
-  `response.clone()` (`null` when there is none). Pass `code` when the body was
-  already consumed; without it a consumed body throws.
+  `response.clone()` (`null` when there is none). The body has to be
+  unread; `code` is recorded in place of its own.
 - `uncovered(specs, options?)` — one `{method, path, status, code}` row per declared code never observed.
 
 Support functions:
 
 - `assert_error_coverage(collector, specs, options?)` — logs `[error coverage] covered/total (N.M%)` with uncovered list; fails when `min_coverage > 0` and the ratio falls below.
-- `DEFAULT_INTEGRATION_ERROR_COVERAGE = 0.2` — conservative baseline for the standard integration/admin suites; consumers tighten as their own test coverage matures.
+- `DEFAULT_INTEGRATION_ERROR_COVERAGE = 0.2` — conservative baseline for the standard integration suite; consumers tighten as their own test coverage matures.
 
 ### `schema_generators.ts` — valid-value generation
 
@@ -695,15 +693,15 @@ adversarial/round-trip tests. A value that is no schema throws, naming it.
 
 - `find_route_spec(specs, method, path)` — the first spec in list (mount) order whose method and path template match, as Hono dispatches (the hono-free `find_mounted_route`; the DEV check reads Hono's own router), `HEAD` read as `GET`, the path read as the router reads it (the raw pathname, nothing decoded); a template passed as the path (a segment that is `*` or starts with `:`) finds its own spec first, outranking mount order.
 - `find_auth_route(specs, suffix, method)` — suffix-ending match for REST auth routes; decouples tests from consumer prefix. `suffix` is typed as `RestAuthRouteSuffix` (`rest_auth_route_suffixes`: login, logout, password, signup, bootstrap) and throws at runtime on unknown values.
-- `assert_response_matches_spec(specs, method, path, response, route_error_maps?)` — 2xx → validates against `spec.output`; an error status (400 and up) → `assert_error_response_declared` against the route's error map — the one in `route_error_maps` (`AppSurfaceSpec.route_error_maps`, middleware included), else the route's own: a status the map lacks throws (`Undeclared error status (S): METHOD path: …`), as does a body off its schema, with the DEV error check's exemptions (500 `internal_error`, 503 `service_unavailable`, a JSON-RPC envelope on a `jsonrpc` route). Non-JSON responses allowed only when no schema applies. The round trips and `ErrorCoverageCollector.assert_and_record` run through it. An answer no route gave — the app's 405 `method_not_allowed`, its JSON `route_not_found` 404, the plain-text `404 Not Found` — fails outright, even where the route declares a 404: a route on the surface that the backend doesn't mount is never a pass.
+- `assert_response_matches_spec(specs, method, path, response, route_error_maps?)` — 2xx → validates against `spec.output`; an error status (400 and up) → `assert_error_response_declared` against the route's error map — the one in `route_error_maps` (`AppSurfaceSpec.route_error_maps`, middleware included), else the route's own: a status the map lacks throws (`Undeclared error status (S): METHOD path: …`), as does a body off its schema, with the DEV error check's exemptions (500 `internal_error`, 503 `service_unavailable`, a JSON-RPC envelope on a `jsonrpc` route). Non-JSON responses allowed only when no schema applies. The round trips and `ErrorCoverageCollector.assert_and_record` run through it. The server's answers for no route — the app's 405 `method_not_allowed`, its JSON `route_not_found` 404, the plain-text `404 Not Found` — fail outright, even where the route declares a 404.
 - `assert_no_error_info_leakage(body, context)` — rejects field-name patterns (`stack`, `trace`, `sql`, …) + value patterns (`node_modules`, stack-like `at …`, `.ts:NN`).
 - `assert_rate_limit_retry_after_header(response, body)` — `Retry-After` numeric header equals `Math.ceil(body.retry_after)`.
 - `sensitive_field_blocklist` — `['password_hash', 'token_hash']`; never in any response body.
-- `admin_only_field_blocklist` — `['updated_by', 'created_by']`; never in non-admin response bodies.
+- `admin_only_field_blocklist` — `['updated_by', 'created_by']`; refused by default in the output of a route a non-admin can reach; RPC and WebSocket outputs may carry them.
 - `collect_json_keys_recursive(value)` — deep walk; returns `Set<string>` of every key at every nesting depth.
 - `assert_no_sensitive_fields_in_json(body, blocklist, context)` — rejects any key in the blocklist at any depth.
 - `to_principal_transport(principal, fixture)` — the transport a principal's request goes through, so it carries that principal's credential and nothing else: cookie-free with no `Origin` for the daemon token, cookie-free for a public call, the fixture's own for a session principal (whose `Cookie` header replaces the jar's). An anonymous probe over the fixture's transport authenticates as the keeper, whose cookie its jar carries, and a bearer one throws (`fetch_transport.ts`) — send those through `fixture.fresh_transport()`.
-- `pick_auth_headers(spec, test_app, authed_account, admin_account)` — `RouteAuth` → appropriate test credentials; role `admin` uses `admin_account`, other roles use bootstrapped keeper, `keeper` uses daemon token.
+- `pick_auth_headers(spec, test_app, authed_account, admin_account)` — the request headers of the principal `pick_auth_principal` picks for the route's auth.
 - `to_principal_headers(principal, keeper, authed_account, admin_account)` — the request headers carrying a principal's credential (the principal `pick_auth_principal` chose).
 
 ## Attack surface suites
@@ -769,16 +767,12 @@ accepts (`assert_error_schema_valid`).
 The generators live in the hono-free `adversarial_input_cases.ts`, so the
 cross-process suites reuse them:
 
-- `generate_input_test_cases(input_schema, options?)` → `InputTestCase[]` — whole-body structural cases, missing required fields, an undeclared key (`acting` among them, `generate_undeclared_key_cases`), and per field a wrong type, `null`, the near-misses of its format or pattern (`uuid` spellings, a pattern's length and letter case), the same on an array's items, and boundary cases, read from its input-side JSON Schema (`to_field_json_schema`). Every per-field case is **single-fault** — a valid base (`generate_valid_object`, or `options.base`) with only that field broken — emitted only when the schema refuses it, and names its field (`InputTestCase.field`). A void or null input gets none; any other non-object input throws. The case list is the module's TSDoc.
-- `expected_invalid_reason(input_schema, test_case)` → `string | undefined` — the `data.reason` an RPC refusal of the case owes: the broken field's `invalid_reason` (`schema_meta.ts`), resolved by the same `resolve_invalid_reason` the dispatcher resolves through, or none for an undeclared field or a whole-body case.
-- `generate_params_test_cases(params_schema)` → `ParamsTestCase[]` — format violations only (unconstrained string params accept anything), each one the field refuses.
+- `generate_input_test_cases(input_schema, options?)` → `InputTestCase[]` — whole-body structural cases, missing required fields, an undeclared key (`acting` among them, `generate_undeclared_key_cases`), and per field a wrong type, `null`, the near-misses of its format or pattern (`uuid` spellings, a pattern's length and letter case), the same on an array's items, and boundary cases, read from its input-side JSON Schema (`to_field_json_schema`). Every per-field case is **single-fault** — a valid base (`generate_valid_object`, or `options.base`) with only that field broken — emitted only when the schema refuses it, and names its field (`InputTestCase.field`). A void or null input gets none; any other non-object input throws. The case list is the function's TSDoc.
+- `expected_invalid_reason(input_schema, test_case)` → `string | undefined` — the `data.reason` an RPC refusal of the case owes: the broken field's `invalid_reason` (`schema_meta.ts`), resolved by the same `resolve_invalid_reason` the dispatcher resolves through, or none for a field that declares none or a whole-body case.
+- `generate_params_test_cases(params_schema, param_values?)` → `ParamsTestCase[]` — format violations only (unconstrained string params accept anything), each one the field refuses.
 - `generate_query_test_cases(query_schema)` → `QueryTestCase[]` — missing required fields the field refuses to go without (a preprocessed field with a default accepts its absence) + format violations the field refuses.
 
-Both build their base from `generate_valid_string_param` and check it against the whole schema, throwing when a field has no string it accepts or the record fails, so each case breaks one field of a valid record (a URL-sourced integer such as `db_routes`' `offset` / `limit` gets `'1'`, not a `test_value` it refuses).
-
-GET-with-input routes hit the RPC `?params=` query convention; invalid-JSON
-arrays there collapse to `ERROR_INVALID_REQUEST_BODY` (schema failure)
-rather than `ERROR_INVALID_JSON_BODY`.
+Both build their base from `generate_valid_string_param` (a params field's `param_values` entry first) and check it against the whole schema, throwing when no string is found for a field or the record fails, so each case breaks one field of a valid record (a URL-sourced integer such as `db_routes`' `offset` / `limit` gets `'1'`, not a `test_value` it refuses).
 
 ### `adversarial_404.ts` — 404 schema conformance
 
@@ -787,7 +781,7 @@ a 404 definition of its own in `errors`, replaces the handler with a stub
 returning the first 404 definition's code with its fields generated from its
 schema (`generate_valid_object`; fields it can't generate throw at collection,
 naming the route), fires with
-nil-UUID params, asserts 404, a code the route error map declares at 404, and a body its 404
+valid params, asserts 404, a code the route error map declares at 404, and a body its 404
 accepts (`assert_error_schema_valid`, `AppSurfaceSpec.route_error_maps`). No DB needed.
 
 ### `adversarial_headers.ts` — header injection suite
@@ -811,18 +805,17 @@ own test file.
 7. bearer + allowed Referer (no Origin) → bearer silently discarded (browser context)
 
 Each case declares `validate_expectation: 'called' | 'not_called'` so the
-suite asserts that short-circuit middleware actually fires before token
-validation. Extra cases append to the standard list.
+suite asserts whether the token was looked up. Extra cases append to the standard list.
 `create_standard_adversarial_cases(allowed_origin)` returns the standard
 cases alone.
 
 ## Middleware stack — `middleware.ts`
 
-Module-level `vi.mock()` for the query modules bearer auth touches:
-`api_token_queries`, `account_queries`, `role_grant_queries`. Because
-`vi.mock()` is hoisted, these run before any imports resolve — so any test
-file that imports from `middleware.ts`, directly or through
-`adversarial_headers.ts`, gets these mocks globally. Pair with
+Module-level `vi.mock()` for `api_token_queries` and `account_queries`, which
+bearer auth reads, and `role_grant_queries`, which it doesn't. They take effect
+when `middleware.ts` loads, directly or through `adversarial_headers.ts`: a test
+file's later imports of those modules get the mocks, which hold only the queries
+`middleware.ts` stubs, and an earlier import keeps the real module. Pair with
 `vi.restoreAllMocks()` in `afterEach` when mixing into `.db.test.ts` files.
 
 - `BearerAuthTestOptions`, `BearerAuthTestCase` — test-case table shape for the bearer auth runner.
@@ -830,7 +823,7 @@ file that imports from `middleware.ts`, directly or through
 - `create_bearer_auth_test_app(tc)` — Hono app with bearer middleware + echo route at `/api/test` returning `{ok, resolved_auth, request_context_set}` — the `ResolvedAuth` bearer auth writes (`null` for none), its `credential_deadline` as how far ahead it lies (`null` for none; `BearerAuthTestCase.expected_credential_deadline_ms` asserts it), plus a flag for tests that pre-populate `REQUEST_CONTEXT_KEY` via `pre_context`. `assert_account_set` holds the value to exactly the `api_token` arm's fields.
 - `describe_bearer_auth_cases(suite_name, cases)` — table-driven runner; one `test()` per case; asserts status, error, body fields, `api_token_id`, context preservation.
 - `TEST_MIDDLEWARE_PATH = '/api/test'` — path used by the echo route in the stack factory.
-- `create_test_middleware_stack_app(options?)` — real proxy + origin + bearer middleware for integration-shape testing. Echo route returns `{ok, client_ip, has_context}`.
+- `create_test_middleware_stack_app(options?)` — real proxy + origin + bearer middleware for integration-shape testing. Echo route returns `{ok, client_ip, account_id}`, the id `null` for no credential.
 
 The echo route under `create_bearer_auth_test_app` deliberately surfaces
 the middleware-written `ResolvedAuth` (`get_resolved_auth`) — bearer middleware writes
@@ -894,9 +887,8 @@ the 401 and `credential_type_required` check above.
 
 A side-effecting method picked for the authed account runs on a fresh account
 of its own (`round_trip_uses_fresh_account`, keyed on the spec's
-`side_effects`): generated params omit optional fields, and an omitted target
-on a self-service method is the caller — `account_delete` with no
-`account_id` deletes it, `account_session_revoke_all` ends its session — which
+`side_effects`): a self-service method acts on the caller — `account_delete`
+with no `account_id` deletes it, `account_session_revoke_all` ends its session — which
 on the shared account would turn every later account method into a 401. Keyed
 on `side_effects` rather than a list of known destroyers, so a consumer's
 self-targeting method is covered without registering it. The keeper, its
@@ -1007,12 +999,13 @@ The groups:
 2. **runtime** (DB-backed via `create_test_app`):
    - `unauthenticated error responses contain no sensitive fields`
    - `admin routes return 403 for non-admin user` — cross-privilege check
-   - `all 2xx responses pass field blocklists` — GETs sorted before POSTs so data-returning routes fire before destructive ones (logout, revoke-all) invalidate sessions; a mutation sent as the authed account runs on a fresh one (`round_trip_uses_fresh_account`); a public route is sent anonymously and again as an authenticated account (a fresh one for a mutation), since it may answer a caller with more; fails when a route that requires a credential refuses the one sent as unauthenticated (`is_unauthenticated_refusal`), naming the route — a public route's 401 is its own answer — and when no 2xx JSON response carried a key besides `ok` at any depth, so a sweep that checked nothing never passes
+   - `all 2xx responses pass field blocklists` — GETs sorted before POSTs so data-returning routes fire before destructive ones; a mutation sent as the authed account runs on a fresh one (`round_trip_uses_fresh_account`); a public route is sent anonymously and again as an authenticated account (a fresh one for a mutation), since it may answer a caller with more; fails when a route that requires a credential refuses the one sent as unauthenticated (`is_unauthenticated_refusal`), naming the route — a public route's 401 may be its own answer — and when no 2xx JSON response carried a key besides `ok` at any depth, so a sweep that checked nothing never passes; a route that refuses the picked credential with a 403 (`pick_auth_principal`) goes unchecked
 
 Support functions: `collect_json_schema_property_names(schema)` (walks
 `properties`/`patternProperties`/`additionalProperties`/`items`/`prefixItems`/`contains`,
 `allOf`/`anyOf`/`oneOf`/`not`/`if`/`then`/`else`, and `$defs`/`definitions`
-values, where a schema's body may sit behind a `$ref`),
+values, where a schema's body may sit behind a `$ref`, and counts the keys
+`propertyNames` lists),
 `assert_output_schemas_no_sensitive_fields(surface_source, fields?, skip_routes?)`,
 `assert_non_admin_schemas_no_admin_fields(surface_source, fields?, skip_routes?)`.
 Both read each output from its spec on both sides (`schema_to_surface`): the
@@ -1070,7 +1063,7 @@ cookies + bearer tokens. Its `describe` blocks, by theme:
 8. Bearer auth + browser-context discard on mutations
 9. Token revocation + cross-account isolation
 10. Response body schema validation + error-response information leakage
-11. Signup invite edge cases + expired credential rejection + error-coverage breadth
+11. Signup invite edge cases + error-coverage breadth
 
 An `ErrorCoverageCollector` runs across groups; `afterAll` filters to
 the routes it counts — login, logout, password, signup (when wired) and the
@@ -1083,7 +1076,7 @@ check's 403, the body limit's 413 and 400, and the host gate's 403 where the
 surface declares it), counted per (route, status, code), so
 every error response a test asserts is recorded. The gates' own refusals
 (`MIDDLEWARE_GATE_ERROR_CODES`, `integration_helpers.ts`) are left out of the
-count: `describe_middleware_gate_tests` (below) probes them. Override with
+count: they are `describe_middleware_gate_tests`' (below). Override with
 `error_coverage_min?: number` (set to `0` to skip the assertion — useful for
 minimal route sets whose declared error codes outpace the suite's
 denial-path drivers).
@@ -1186,7 +1179,8 @@ surface's coverage is `describe_rpc_round_trip_tests`'.
 
 ### `audit_completeness.ts` — `describe_audit_completeness_tests`
 
-Verifies every auth mutation produces the expected `audit_log` row.
+Verifies the auth mutations produce their `audit_log` rows, every type in
+`AUDIT_EVENT_TYPES` covered by a test or excluded with a reason in the source.
 Mutations fire over the real middleware stack; reads go back through the
 `audit_log_list` RPC (the same path the admin UI consumes) — intentional
 end-to-end coverage of emit → persist → query → wire response. For
@@ -1208,9 +1202,8 @@ log via RPC. Decoupling the observer from the subject keeps the helper
 shape uniform across every test — even mutations that revoke the
 bootstrapped admin's credentials (logout, session_revoke, password_change).
 
-Bootstrap audit logging is excluded because `create_test_app` doesn't
-provide the filesystem token state; covered separately in
-`bootstrap_account.db.test.ts`.
+Excluded: `bootstrap`, the ends of an offer other than its accept,
+`db_admin_row_delete`, and `role_snapshot_refused`.
 
 ## RPC helpers
 
@@ -1259,11 +1252,11 @@ The groups:
    - unauthenticated → `unauthenticated` (code -32001)
    - wrong role → `forbidden` (-32002)
    - authenticated without role → `forbidden`
-   - **keeper rejects non-daemon credentials** — session and api_token credentials are rejected even when the account has the keeper role (only `daemon_token` passes). The credential-type gate fires before the role gate (see `auth/CLAUDE.md` §Keeper auth shape).
+   - **keeper rejects non-daemon credentials** — on a method that admits `daemon_token`, each other builtin credential type its gate omits is rejected even when the account has the keeper role. The credential-type gate fires before the role gate (see `auth/CLAUDE.md` §Keeper auth shape).
    - correct auth passes — valid params (`input_overrides` or generated) reach the method's handler, a recording stub answering a generated schema-valid output, at 200
    - GET unauthenticated for `side_effects: false` reads
 2. **RPC adversarial envelopes** — the fixed cases of `create_rpc_envelope_cases(endpoint, {skip_methods?})` (hono-free `rpc_envelope_cases.ts`, shared with the cross-process `describe_rpc_adversarial_cross_tests`): malformed and response-shaped envelopes, batches, unknown methods, the GET read restriction and its query parsing, and anonymous ordering cases (an anonymous GET mutation or batch is `invalid_request`, never 401; params validation runs after authorization). Each is sent by an app its method admits and pinned — status, code, echoed `id`, `data.reason` — by `assert_rpc_envelope_refusal`. The case list is the module's TSDoc.
-3. **RPC adversarial params** — `generate_rpc_params_test_cases(input, options?)` (`rpc_envelope_cases.ts`): `generate_input_test_cases` minus its structural cases (a non-object `params` is refused at the envelope, not at params validation), taking the same `{base?, label?}`; a void input gets the undeclared-key cases. Every case expects 400 `invalid_params` with `data.reason` the broken field's declared `invalid_reason` (`expected_invalid_reason`), absent for an undeclared field. Shared with the cross-process suite. `input_overrides` (method name → valid params) seeds a method's cases from that base; an override its schema refuses throws at collection, naming the method.
+3. **RPC adversarial params** — `generate_rpc_params_test_cases(input, options?)` (`rpc_envelope_cases.ts`): `generate_input_test_cases` minus its structural cases (a non-object `params` is refused at the envelope, not at params validation), taking the same `{base?, label?}`; a void input gets the undeclared-key cases. Every case expects 400 `invalid_params` with `data.reason` the broken field's declared `invalid_reason` (`expected_invalid_reason`), absent for an undeclared field. Shared with the cross-process suite. `input_overrides` (method name → valid params) seeds a method's cases from that base, and is the params of its auth cases that send any; an override its schema refuses throws at collection, naming the method.
 
 With `surface.rpc_endpoints` empty, registers one skipped test naming the
 reason. Uses stub deps — no
@@ -2309,7 +2302,7 @@ binary (the TS analog of the Rust `testing_spine_stub`), so consumers don't
 re-roll the serve / daemon-info / drain boilerplate:
 
 - `testing/cross_backend/testing_server_core.ts` — `start_testing_server({adapter, daemon_name, host, port, app_version?, build_app})`. Owns the runtime-neutral orchestration: open-host refusal, stale-daemon check, daemon-info write, `serve`, graceful shutdown. Domain-free — the app is the caller's `build_app(context: BuildTestingAppContext): Promise<BuiltTestingApp>` seam (`{app, close}`). WebSocket endpoints mount through `create_app_server`'s `ws_endpoints` on every runtime: the build calls `context.prepare_websocket({max_message_bytes?})`, which has the adapter prepare its WebSocket support for `serve` and returns the runtime's `upgradeWebSocket`, to pass as `upgrade_websocket`. Shutdown starts the listener's `shutdown` (stop accepting), runs `close` — which must end live WebSockets, as `AppServer.close` does, and resolve its `ShutdownDrainGivenUp` report — then, on a clean close, awaits the drain, since open sockets would otherwise hold it, and exits `0`; it exits `1` without that wait when the report gave up on anything (`shutdown_gave_up`) — a given-up request still holds its connection — or the close threw, twin of the Rust spine's `StartupError::ShutdownGivenUp`. On `pg` a give-up's `close` can still wait on `pool.end()` for a client a wedged handler holds; the harness defaults to pglet and PGlite. Exports the `TestingServerAdapter` (`prepare_websocket: (options?: PrepareWebsocketOptions) => UpgradeWebSocket`) / `ServeHandle` / `PrepareWebsocketOptions` / `BuildTestingAppContext` interfaces.
-- `testing/daemon_info.ts` — the `~/.{name}/run/daemon.json` plumbing the core's stale-daemon check and daemon-info write use: `DaemonInfo` (a strict `@fuzdev/fuz_schema` object), `get_app_dir`, `get_daemon_info_path`, `write_daemon_info` (atomic), `read_daemon_info`, `is_daemon_running` (`probe_process`, signal 0 with no program spawned; another user's process or a pid naming no single process reads as not running).
+- `testing/daemon_info.ts` — the `~/.{name}/run/daemon.json` plumbing the core's stale-daemon check and daemon-info write use: `DaemonInfo` (a strict `@fuzdev/fuz_schema` object), `get_app_dir`, `get_daemon_info_path`, `write_daemon_info` (atomic), `read_daemon_info`, `is_daemon_running` (`probe_process`, signal 0 with no program spawned; a process it may not signal or a pid naming no single process reads as not running).
 - `testing/cross_backend/testing_server_node.ts` — `create_node_testing_adapter()` (`@hono/node-server`'s `serve` and module-level `upgradeWebSocket`, over a `ws` `WebSocketServer`). Both are optional peer deps. `prepare_websocket` builds the `ws` server (`noServer: true`) with `maxPayload` at twice `max_message_bytes` (default `DEFAULT_WS_MAX_MESSAGE_BYTES`; `ws`'s own default is 100 MiB), and `serve` hands it to `@hono/node-server`, so a grossly oversized message is refused at the frame layer (`WS_CLOSE_MESSAGE_TOO_BIG` with no reason) before it is buffered whole, while one just over the limit reaches the per-message check, which sends `WS_CLOSE_MESSAGE_TOO_BIG_REASON` as every other backend does. Bun's adapter sets the same multiple as its frame cap (see below).
 - `testing/cross_backend/testing_server_bun.ts` — `create_bun_testing_adapter()` (`Bun.serve` + `@hono/bun`'s module-level `getConnInfo`, `upgradeWebSocket`, and `websocket`; `Bun.serve` declared locally so it typechecks under the Node toolchain). Needs the optional `@hono/bun` peer dep (the counterpart to Node's `@hono/node-server` + `ws`; `Bun.serve` is built in). Reuses `create_node_runtime` (Bun implements the `node:fs`/`node:process` surface). WS is module-level + stateless — the `websocket` handler is threaded into `serve`, where `Bun.serve` wants it. It carries `maxPayloadLength` at twice `max_message_bytes` rather than Bun's 16 MiB default: past its cap Bun closes with `WS_CLOSE_MESSAGE_TOO_BIG` and a reason of its own, so the headroom leaves a message just over the limit to the per-message check, which sends `WS_CLOSE_MESSAGE_TOO_BIG_REASON`, while a grossly oversized one is refused before Bun buffers it whole.
 - `testing/cross_backend/default_spine_surface.ts` — the canonical no-domain spine surface (account/admin/audit/signup + bootstrap): `spine_roles`, `create_spine_route_specs`, `create_spine_ready_route_spec` (the `/ready` route over the committed `expected_schema.json`), `spine_rpc_endpoints`, `create_spine_surface_spec`. This is the **declared** surface — the `create_standard_rpc_actions` bundle the spec-derived suites auto-enumerate. It passes `daemon_token: true` (both spine binaries mount the daemon-token layer) and leaves `GET /api/surface` at its default, off — the TS spine binary does too, and the Rust `testing_spine_stub` serves none. Shared by the spine_stub cross test, the TS cross tests, and the binary.

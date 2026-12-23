@@ -190,6 +190,6 @@ export const assert_columns_match_live = async (
 	columns: ReadonlyArray<string>
 ): Promise<void> => {
 	const live = await query_public_columns(db, { table });
-	assert.ok(live[table], `table "${table}" is not in the live public schema`);
+	assert.ok(Object.hasOwn(live, table), `table "${table}" is not in the live public schema`);
 	assert.deepEqual([...columns].sort(), live[table]);
 };

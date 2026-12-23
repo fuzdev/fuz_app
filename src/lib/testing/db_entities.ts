@@ -84,8 +84,9 @@ export const create_test_role_grant_direct = async (
 /**
  * Add a second `actor` to an existing test account — the multi-actor edge.
  *
- * Its `created_at` is read from the wall clock (`clock_timestamp()`) rather
- * than the transaction-fixed `NOW()` default the production
+ * Its `created_at` is read from the wall clock (`clock_timestamp()`), or is a
+ * microsecond past the account's newest actor when the clock hasn't passed
+ * that one, rather than the transaction-fixed `NOW()` default the production
  * `query_create_actor` relies on. Actors listed for an account sort by
  * `created_at ASC, id ASC`, so an extra actor seeded in the transaction that
  * created the account's first one would share its `created_at` and order by
@@ -109,7 +110,11 @@ export const create_test_extra_actor = async (
 	// two steps: the actor projection's timestamp expression is private to
 	// `account_queries.ts`, so the row is read back through `query_actor_by_id`
 	const inserted = await db.query_one<{ id: string }>(
-		`INSERT INTO actor (account_id, name, created_at) VALUES ($1, $2, clock_timestamp()) RETURNING id`,
+		// PGlite's clock ticks in milliseconds, so two inserts can read one value
+		`INSERT INTO actor (account_id, name, created_at)
+		 SELECT $1::uuid, $2::text, GREATEST(clock_timestamp(), MAX(created_at) + INTERVAL '1 microsecond')
+		 FROM actor WHERE account_id = $1::uuid
+		 RETURNING id`,
 		[account_id, name]
 	);
 	if (!inserted) throw new Error('create_test_extra_actor: INSERT returned no row');
