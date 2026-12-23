@@ -5,7 +5,7 @@
  * Its own module, free of any server framework, so a process that serves the
  * app (`testing/cross_backend/testing_server_core.ts`) reads the report
  * without loading the server. Twin of the Rust spine's shutdown drain
- * (`fuz_http::serve_with_shutdown` and its `ServeShutdown`).
+ * (`fuz_http::serve_with_shutdown`).
  *
  * @module
  */
@@ -28,7 +28,8 @@ export const DEFAULT_SHUTDOWN_DRAIN_TIMEOUT_MS = 10_000;
  * (`drain_effects_on_shutdown`), each counted on its own: a request still
  * waiting on its audit writes has those writes counted in `audit_writes` too,
  * so the counts are not summed. Every count `0` is a shutdown that drained
- * everything. Twin of the Rust spine's `fuz_http::ServeShutdown`.
+ * everything. Twin of the Rust spine's `fuz_http::ServeShutdown`, which also
+ * reports the connections and live closes it gave up on.
  */
 export interface ShutdownDrainGivenUp {
 	/**
@@ -57,20 +58,13 @@ export const shutdown_gave_up = (report: ShutdownDrainGivenUp): boolean =>
 	report.requests > 0 || report.audit_writes > 0 || report.upkeep > 0;
 
 /**
- * Wait for the upkeep stops (the auth cleanup's pass in progress), then the
- * requests held (HTTP requests, WS messages and WS upgrades still opening,
- * one tracker — each until its handler has returned and its flush settled)
- * and then the audit emitter's pool writes, until none is left or
- * `timeout_ms` passes — then log an error naming what was given up on. One
- * bound for all of it. Never rejects. The Rust shutdown joins its upkeep after
- * the request drain; both wait concurrently against one deadline, so only the
- * wait order differs.
+ * Wait for the work in flight, up to `timeout_ms` for all of it: first the
+ * upkeep stops, then the requests held and the audit emitter's pool writes,
+ * until neither has any. When the bound passes with work left, log an error
+ * with the counts given up on.
  *
- * @param requests - the request tracker
- * @param audit - the audit emitter
- * @param upkeep - each upkeep task's stop, already requested; one still pending at the bound is counted
+ * @param upkeep - each upkeep task's stop, already requested. One still pending at the bound is counted
  * @param timeout_ms - the bound, capped at `PERIODIC_INTERVAL_MS_MAX`
- * @param log - where a give-up is logged
  * @returns what was given up on, every count `0` when everything settled
  */
 export const drain_effects_on_shutdown = async (

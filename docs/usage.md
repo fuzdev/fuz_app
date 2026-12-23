@@ -1629,8 +1629,8 @@ create_serve_fact_route_spec(serve_options); // GET /api/facts/:hash — admin o
 ```
 
 `GET /api/cells/:cell_id/facts/:hash` admits the caller only when the named
-cell references the hash and the caller can view the cell; every refusal is the same `404`; the bare-hash route is admin-only. Embedded facts stream from
-Postgres; external facts answer an `X-Accel-Redirect` in production (nginx
+cell references the hash and the caller can view the cell; failing either is the same `404`; the bare-hash route is admin-only. Embedded facts are read
+whole from Postgres; external facts answer an `X-Accel-Redirect` in production (nginx
 serves the bytes) or stream from disk in dev and tests. The fact directory
 and the redirect prefix are the app's own env vars (extend `BaseServerEnv`);
 the spine reads neither. The nginx rules and an example block are

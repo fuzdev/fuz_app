@@ -1,5 +1,5 @@
 /**
- * What a request no route answers gets: the assembled server's not-found
+ * What a request nothing else answers gets: the assembled server's not-found
  * handler, twin of the Rust spine's method fallback (`fuz_http::compose_stack`)
  * and fallback group (`fuz_actions::server::unmatched_route_response`).
  *
@@ -12,17 +12,17 @@
  *   A route that passed the request on (the WebSocket path's `GET` asking for
  *   no upgrade) answers the same.
  *
- * The methods a path serves are read from the app's own router — every route
- * registered on it, a spec's, a WebSocket upgrade's or one a consumer adds to
+ * The methods a path serves are those of `ROUTE_METHODS` with a route in the
+ * app's own router: a spec's, a WebSocket upgrade's or one a consumer adds to
  * the assembled app, and never a middleware (`ALL`).
  *
  * Both decide on the raw path the router matched (`get_request_path`), so
  * `/%61pi/x` is outside the auth scope, as on the Rust spine. Hono runs this
- * after every middleware, so the host gate and the origin check answer
- * first, and ahead of authentication, which only the routes enforce: an
- * anonymous `PUT` on the RPC path is the 405, not a 401. The answer is built
- * through the context, so the session middleware's clear of a cookie that
- * doesn't verify rides it like any other.
+ * after every middleware, so the host gate and the origin check answer first.
+ * Only the routes enforce authentication, so an anonymous `PUT` on the RPC
+ * path is the 405, not a 401. The answer is built through the context, so the
+ * session middleware's clear of a cookie that doesn't verify rides it like any
+ * other.
  *
  * @module
  */
@@ -57,11 +57,12 @@ const serves = (router: UnmatchedRouteRouter, method: string, path: string): boo
 	router.match(method, path)[0].some(([[, route]]) => route.method === method);
 
 /**
- * Build the not-found handler (module doc) over the app's router.
+ * The app's not-found handler, for `app.notFound`: a 405 with `Allow` when the
+ * path has routes but none for the request's method, else a 404. The module
+ * comment has the cases.
  *
  * @param router - the assembled app's router, `app.router`, read at request
  *   time, so a route added after assembly is seen too
- * @returns the handler for `app.notFound`
  */
 export const create_unmatched_route_handler = (router: UnmatchedRouteRouter): NotFoundHandler => {
 	return (c) => {

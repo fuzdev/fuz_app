@@ -349,14 +349,14 @@ settings read throw, so `app_settings` is one of `http/db_routes.ts`'s
 handlers for SvelteKit static builds:
 
 - **Step 1**: Exact path match (handles `/`, assets, images)
-- **Step 2**: `.html` fallback for clean URLs (`/about` → `/about.html`)
+- **Step 2**: `.html` fallback for clean URLs (`/about` → `/about.html`), for a path with no `.` in it and no trailing `/`
 - **Step 3** (optional): SPA fallback for client-side routes (`spa_fallback: '/200.html'`)
 
 The app routes on the raw path, and Hono's `serveStatic` refuses a request
 path holding a `%`, so a path with an escape is decoded once by
 `to_static_file_path` and handed over as the file to serve
 (`ServeStaticOptions.path`) — no file if a segment doesn't decode or decodes
-to a `/` or `%`, or the decoded path holds a dot or empty segment, a
+to a `/` or `%`, or the decoded path holds a dot segment, a doubled slash, a
 backslash or a NUL; a path with no escape goes to `serveStatic` as is. The
 `.html` step and the SPA step name their files outright, so the SPA fallback
 is served whatever the client route's spelling. A request nothing here serves falls

@@ -28,11 +28,9 @@
 export const FACT_X_CONTENT_TYPE_OPTIONS = 'nosniff';
 
 /**
- * `Content-Security-Policy` for fact responses. A fact stored as (or sniffable
- * to) `text/html` would otherwise execute as stored XSS for any reader of a
- * referencing cell. `default-src 'none'; sandbox` neutralizes script execution
- * and sub-resource loads even when a fact is rendered inline; harmless for
- * directly-served images (they load no sub-resources).
+ * `Content-Security-Policy` for fact responses. It blocks script execution and
+ * sub-resource loads even when a fact is rendered inline, and is harmless for
+ * directly served images, which load no sub-resources.
  */
 export const FACT_CONTENT_SECURITY_POLICY = "default-src 'none'; sandbox";
 
@@ -43,9 +41,9 @@ export const FACT_CONTENT_SECURITY_POLICY = "default-src 'none'; sandbox";
 export const FACT_CACHE_CONTROL = 'private, max-age=300';
 
 /**
- * The fact hardening headers, in render order. `Content-Disposition:
- * attachment` is deliberately absent — it would force-download and break
- * legitimate inline image rendering.
+ * The fact hardening headers, in render order.
+ * `Content-Disposition: attachment` is deliberately absent — it would
+ * force-download and break legitimate inline image rendering.
  */
 export const FACT_SECURITY_HEADERS = {
 	'X-Content-Type-Options': FACT_X_CONTENT_TYPE_OPTIONS,
@@ -55,10 +53,7 @@ export const FACT_SECURITY_HEADERS = {
 /**
  * The exact nginx `add_header … always;` lines the internal facts location must
  * carry, rendered from `FACT_SECURITY_HEADERS`. `always` makes nginx add the
- * header on every status, not just 2xx/3xx. The X-Accel validator refuses a
- * facts location missing any of them.
- *
- * @returns one `add_header` directive per header, each ending in `always;`
+ * header on every status, not just 2xx/3xx.
  */
 export const fact_security_header_directives = (): Array<string> =>
 	Object.entries(FACT_SECURITY_HEADERS).map(

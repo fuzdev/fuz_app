@@ -1,31 +1,25 @@
 /**
  * Fail-loud validation of the X-Accel facts nginx location.
  *
- * The `X-Accel-Redirect` serving path's confidentiality depends on the facts
- * nginx location being `internal;` — only the authz'd handler's redirect (an
- * internal subrequest) may reach it. A *public* facts location would serve any
- * fact's bytes to anyone who guesses the `<shard>/<rest>` path, bypassing every
- * cell-visibility check. A location with its own `add_header` also stops the
- * server-level headers from applying, so the facts location must carry the fact
- * hardening headers itself (`fact_security_header_directives` in
- * `server/fact_security_headers.ts`).
+ * Fact bytes served through `X-Accel-Redirect` are only as private as the facts
+ * nginx location. It must be `internal;`, so that nginx refuses a request from
+ * outside and the authorized handler's redirect still reaches it. A *public*
+ * facts location would serve any fact's bytes to anyone who guesses the
+ * `<shard>/<rest>` path, bypassing every cell-visibility check. A location with
+ * its own `add_header` also stops the server-level headers from applying, so the
+ * facts location must carry the fact hardening headers itself
+ * (`fact_security_header_directives` in `server/fact_security_headers.ts`).
  *
- * `XAccelConfig` makes these assertions structural: a consumer can only obtain
- * the redirect prefix by building an `XAccelConfig`, which runs
- * `validate_facts_internal_location` and throws **loudly** on any violation — it
- * cannot silently fall closed.
+ * `create_x_accel_config` checks both at boot and throws on any violation.
  *
  * ## Rules
  *
- * The config is tokenized as nginx reads it (`ngx_conf_read_token`): whitespace
- * is exactly space, tab, CR and LF; an unquoted word ends only at those or at
- * `;` / `{` (a `}` inside a word is part of it, and so is a `{` straight after
- * `$`); `#` starts a comment only where a token would start; quoted strings are
- * one word, with nginx's backslash escapes. It is then parsed into nested
- * blocks, and every `location` at any depth, in every `server` block, is
- * classified against the prefix (trailing slashes ignored). A location *serves
- * the prefix* when it is a prefix-type location (no modifier, or `^~`) whose
- * path is the prefix or below it. Each one must:
+ * The config is tokenized as nginx reads it (`ngx_conf_read_token`), comments,
+ * quoting and escapes included, and parsed into nested blocks. Every `location`
+ * at any depth, in every `server` block, is classified against the prefix
+ * (trailing slashes ignored). A location *serves the prefix* when it is a
+ * prefix-type location (no modifier, or `^~`) whose path is the prefix or below
+ * it. Each one must:
  *
  * - use `^~` — a plain prefix location is refused;
  * - be a direct child of a `server` block — one nested in another location is
@@ -44,18 +38,15 @@
  * The first two rules are what keep regex locations out: nginx never evaluates
  * regex locations for a path whose longest prefix match is a `^~` location at
  * server level, and because every prefix location at or below the prefix must
- * be such a location, the longest match for any redirected path always is. (A
- * longer plain location below the prefix can't exist — the `^~` rule refuses
- * it.)
+ * be such a location, the longest match for any redirected path always is.
  *
- * The prefix may appear only in its own location lines and their bodies:
+ * The prefix may appear only in its own location lines and their bodies.
  * `internal;` admits every internal redirect and subrequest, so any other
- * directive with a word naming the prefix (trailing slash trimmed, so
+ * directive with a word containing the prefix (trailing slash trimmed, so
  * `/_facts$uri` counts) is refused, in any block at any depth — a `rewrite`,
  * `try_files`, `error_page`, `index`, `add_before_body`, or a `set` / `map`
- * value that a redirect later reads. The only exemptions are each `location`'s
- * own modifier and path words and the bodies of the locations serving the
- * prefix.
+ * value that a redirect later reads. Exempt are the words of a `location`
+ * directive and the bodies of the locations serving the prefix.
  *
  * The prefix itself must be an absolute path ending in exactly one `/` — the
  * server appends `<shard>/<rest>` straight onto it, so `/_facts` would redirect
@@ -67,8 +58,8 @@
  *
  * Module directives that undo those guarantees are refused too:
  *
- * - `ssi` with any value but `off`, anywhere in the config. SSI `include
- *   virtual` is a subrequest, which `internal;` admits, so an SSI-processed
+ * - `ssi` with any value but `off`, anywhere in the config. SSI's
+ *   `include virtual` is a subrequest, which `internal;` admits, so an SSI-processed
  *   response — a fact inheriting `ssi on` from `http` or `server`, or any page
  *   carrying user content — could include another fact's bytes.
  * - `more_set_headers` / `more_clear_headers` (headers-more) everywhere except
@@ -79,29 +70,16 @@
  *
  * Also refused: an `=` location on the prefix or below it (it can't serve the
  * nested paths the redirect emits); a regex location (`~` / `~*`) whose pattern
- * spells out the prefix (after unescaping `\/`, ASCII case-folded for `~*`) —
- * dead under the rules above, refused for the clearer message; a config with no
- * location at the prefix; and blocks nested more than 64 deep (a parse error, so
- * the walks can't exhaust the stack). `include` at server level is allowed, but
- * its file is not read — keep facts-related locations and the directives above
- * out of included files.
+ * contains the prefix (after unescaping `\/`, ASCII case-folded for `~*`), even
+ * one for another path, such as `~ ^/_factsheet/`; and blocks nested more than 64
+ * deep. `include` at server level is allowed, but its file is not read — keep
+ * facts-related locations and the directives above out of included files.
  *
  * The threat model is operator mistakes, not an adversarial config author: the
  * prefix check is textual, so a value assembled from pieces (`/_fac$1`) evades
- * it. Beyond the config text:
- *
- * - The validator checks URL paths only — another `root` or `alias` that maps
- *   onto the facts directory would serve its files publicly, so keep the facts
- *   directory outside every other location's root.
- * - nginx honours `X-Accel-Redirect` from any proxied upstream (`proxy_pass`,
- *   `fastcgi_pass`, `uwsgi_pass`, `scgi_pass`, `grpc_pass`), so every upstream in
- *   the server is trusted to point into the prefix; an untrusted one needs
- *   `proxy_ignore_headers X-Accel-Redirect;` (or the `fastcgi_` / `uwsgi_` /
- *   `scgi_` equivalent).
- * - Other module code can redirect internally too (njs `internalRedirect`, perl,
- *   echo), or strip the hardening headers as headers-more can (njs
- *   `js_header_filter`, lua-nginx-module `header_filter_by_lua*`), and the
- *   check sees none of it, so run trusted modules and content only.
+ * it. What the operator must check by hand (another `root` over the facts
+ * directory, an untrusted upstream's own `X-Accel-Redirect`, module code) is in
+ * `docs/security.md` §Fact Access Control.
  *
  * The Rust twin is `fuz_fact_serving`'s `nginx.rs`, held to the same rules and
  * the same fixture corpus.
@@ -131,18 +109,18 @@ import { FACT_SECURITY_HEADERS, fact_security_header_directives } from './fact_s
 export interface NginxFactsValidation {
 	/** `true` when every rule passes. */
 	ok: boolean;
-	/** Fatal issues, each naming the offending location. */
+	/** What is wrong, empty when `ok`. */
 	errors: Array<string>;
 }
 
 /**
  * Assert the nginx config serves the X-Accel facts prefix only from `internal;`
  * locations carrying the fact hardening headers. See the module docs for the
- * rules; every violation is collected, so one call reports them all.
+ * rules. A malformed prefix, or a config that doesn't parse, is reported alone;
+ * otherwise one call reports every violation.
  *
- * @param config - the nginx config string to check
- * @param facts_location - the facts location path the redirect prefix points at (e.g. `/_facts/`)
- * @returns `{ok, errors}` — `ok` is `true` only when every rule passes
+ * @param config - the text of the nginx config, not a path to it
+ * @param facts_location - the redirect prefix, ending in one `/` (e.g. `/_facts/`)
  */
 export const validate_facts_internal_location = (
 	config: string,
@@ -303,20 +281,15 @@ const collect_errors = (config: string, facts_location: string): Array<string> =
 };
 
 /**
- * A validated X-Accel redirect configuration — the only handle that enables the
- * `X-Accel-Redirect` serving path in `server/serve_fact_route.ts`.
+ * The redirect prefix that turns on the `X-Accel-Redirect` serving path in
+ * `server/serve_fact_route.ts`.
  *
- * The redirect prefix can be obtained **only** by passing the nginx config
- * through `validate_facts_internal_location` (via `create_x_accel_config`), so
- * X-Accel serving is impossible to enable without proving at boot that the
- * facts location is `internal;` and carries the fact hardening headers — a
- * public facts location would bypass every cell-visibility check. A
- * branded `@fuzdev/fuz_schema` `object`: the brand can't be forged without an
- * explicit cast, so the factory is the only ordinary construction path.
+ * Build one with `create_x_accel_config`, which checks the nginx config.
+ * Parsing a value with this schema returns the branded type with no such check.
  */
 export const XAccelConfig = brand(
 	object({
-		/** The validated redirect prefix the serving path prepends (e.g. `/_facts/`). */
+		/** What the serving path prepends to `<shard>/<rest>` (e.g. `/_facts/`). */
 		redirect_prefix: string
 	}),
 	'XAccelConfig'
@@ -328,7 +301,7 @@ export type XAccelConfig = Infer<typeof XAccelConfig>;
  * `create_x_accel_config`.
  */
 export class XAccelConfigError extends Error {
-	/** The validator errors that made the location unsafe. */
+	/** The `errors` of `validate_facts_internal_location`. */
 	readonly errors: Array<string>;
 	constructor(errors: Array<string>) {
 		super(`X-Accel facts location is not safely \`internal;\`: ${errors.join('; ')}`);
@@ -338,19 +311,13 @@ export class XAccelConfigError extends Error {
 }
 
 /**
- * Build a validated `XAccelConfig`, asserting the nginx config serves
- * `redirect_prefix` only from safe locations (the module-level rules).
+ * Build an `XAccelConfig`, asserting the nginx config serves `redirect_prefix`
+ * only from safe locations (the module-level rules).
  *
- * The make-impossible-states gate: serving can only emit `X-Accel-Redirect`
- * into a location proven `internal;` and header-carrying at boot.
- *
- * @param redirect_prefix - the X-Accel redirect prefix, ending in `/` (e.g. `/_facts/`)
- * @param nginx_config - the nginx config string to validate against
- * @returns the validated `XAccelConfig` carrying `redirect_prefix`
- * @throws `XAccelConfigError` carrying every violation
- *   `validate_facts_internal_location` finds — a prefix not ending in `/`, a
- *   missing, public, header-less, re-headered, exact-match, or regex-shadowed
- *   facts location, or `ssi` / headers-more reaching it.
+ * @param redirect_prefix - ending in one `/` (e.g. `/_facts/`)
+ * @param nginx_config - the text of the nginx config, not a path to it
+ * @throws XAccelConfigError when `validate_facts_internal_location` finds a
+ *   violation, carrying its `errors`
  */
 export const create_x_accel_config = (
 	redirect_prefix: string,
@@ -407,10 +374,7 @@ const SEPARATE_MODIFIERS: ReadonlyMap<string, LocationModifier> = new Map([
 	['~*', 'regex_caseless']
 ]);
 
-/**
- * The modifiers nginx accepts glued to the path (`=/x`), longest first so `^~`
- * / `~*` aren't read as `~`.
- */
+/** The modifiers nginx accepts glued to the path (`=/x`), `~*` ahead of `~` so it isn't read as one. */
 const GLUED_MODIFIERS: Array<[string, LocationModifier]> = [
 	['^~', 'prefix_no_regex'],
 	['~*', 'regex_caseless'],
@@ -453,13 +417,8 @@ const parse_location_args = (
 };
 
 /**
- * Refuse every directive, in any block at any depth, with a word containing the
- * prefix (trailing slash trimmed, so `/_facts$uri` counts) — the prefix may
- * appear only in its own location lines and their bodies. Exempt: each
- * `location` directive's own modifier and path words, and the bodies of the
- * locations serving the prefix (held to simple directives elsewhere). A textual
- * heuristic against operator mistakes: a value assembled from pieces
- * (`/_fac$1`) is not caught.
+ * Refuse every directive naming the prefix outside the places the module doc
+ * exempts. The bodies it skips are held to simple directives in `collect_errors`.
  */
 const collect_prefix_mention_errors = (
 	directives: Array<NginxDirective>,
@@ -500,18 +459,9 @@ const HEADERS_MORE_DIRECTIVES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Refuse the module directives that undo the facts location's guarantees:
- *
- * - `ssi` with any value but `off`, in any block at any depth. SSI `include
- *   virtual` is a subrequest, which `internal;` admits, so an SSI-processed
- *   response — a fact served from the facts location (inheriting `ssi on` from
- *   `http` or `server`), or any page carrying user content — could include
- *   another fact's bytes by its path. A sibling location's `ssi on` is as
- *   dangerous as an inherited one, so the rule is config-wide.
- * - a headers-more directive anywhere except inside a `location` that doesn't
- *   serve the prefix (or a block within one): in the facts location's body, or
- *   at any level above it (`http`, `server`, top level, and any block there such
- *   as `if` or another `server`).
+ * Refuse the module directives that undo the facts location's guarantees (the
+ * module doc's rules for `ssi` and headers-more). A sibling location's `ssi on`
+ * is as dangerous as an inherited one, so that rule is config-wide.
  *
  * `reaches_facts` is `true` while the walk is in a scope the facts location
  * inherits from or is.

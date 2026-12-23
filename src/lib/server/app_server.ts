@@ -1415,8 +1415,7 @@ const assemble_app_server = async (
 			request_tracker,
 			deps.audit,
 			upkeep,
-			// a timer past the longest delay fires at once, which would skip the wait
-			Math.min(shutdown_drain_timeout_ms, PERIODIC_INTERVAL_MS_MAX),
+			shutdown_drain_timeout_ms,
 			log
 		);
 		// then what assembly acquired — the audit listeners and closer members

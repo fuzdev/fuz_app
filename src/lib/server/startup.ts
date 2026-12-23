@@ -1,24 +1,18 @@
-/**
- * Composable startup summary helpers.
- *
- * Logs a human-readable summary from an `AppSurface`.
- *
- * @module
- */
-
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import { format_env_display_value } from '../env/mask.ts';
 import type { AppSurface } from '../http/surface.ts';
 
 /**
- * Log a startup summary from an `AppSurface`.
+ * Log a startup summary of an `AppSurface`.
  *
- * Logs route count, middleware count, env breakdown (when non-empty),
- * and event/channel counts (when non-empty). When `env_values` is provided,
- * non-secret values are logged and secrets are masked with `***`.
+ * Logs the route and middleware counts, and, for each that is non-empty, the
+ * counts of RPC endpoints, WS endpoints, env vars and events. Diagnostics of
+ * level `warning` are logged in full, at `warn`; the others are not logged.
  *
- * @param env_values - optional env values to log (secrets are masked)
+ * @param env_values - the loaded env, to log the value of each var in
+ *   `surface.env`. Only a `'secret'` var is masked: a `'personal'` one is
+ *   logged in clear. A key `surface.env` doesn't list is skipped.
  */
 export const log_startup_summary = (
 	surface: AppSurface,
@@ -29,10 +23,7 @@ export const log_startup_summary = (
 		`Surface: ${surface.routes.length} routes, ${surface.middleware.length} middleware layers`
 	);
 
-	// Endpoint surfaces — logged when non-empty so operators can confirm
-	// auto-mount picked up the expected actions (and so a factory that
-	// silently returns `[]` is loud at boot instead of a method_not_found
-	// at first call).
+	// the counts let operators confirm auto-mount picked up their actions
 	if (surface.rpc_endpoints.length) {
 		const rpc_method_count = surface.rpc_endpoints.reduce((sum, ep) => sum + ep.methods.length, 0);
 		log.info(`RPC: ${surface.rpc_endpoints.length} endpoint(s), ${rpc_method_count} method(s)`);

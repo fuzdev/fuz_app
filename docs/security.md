@@ -2307,10 +2307,9 @@ GET /api/facts/:hash    # admin only
 
 An admin's reach already spans every cell, so serving by bare hash grants an
 admin no escalation — the union concern that makes bare-hash reads a cross-owner
-leak for non-admins is vacuous for an admin. Non-admin callers are rejected at
-the auth phase (401 unauthenticated / 403 wrong role) and never reach the
-handler; the handler additionally re-checks the admin role as fail-closed
-defense-in-depth. Confidential non-admin reads always go through the
+leak for non-admins is vacuous for an admin. Non-admin callers are refused
+before the handler. The handler additionally re-checks the admin role as
+fail-closed defense-in-depth. Confidential non-admin reads always go through the
 cell-scoped route; no fact is world-readable by hash.
 
 **External-fact paths are re-validated and bound to the hash.** External
@@ -2344,9 +2343,9 @@ location ^~ /_facts/ {
 }
 ```
 
-The redirect prefix is gated behind a validated `XAccelConfig`
-(`server/x_accel.ts`): it can only be constructed via `create_x_accel_config`,
-which runs `validate_facts_internal_location` and **fails boot** unless every
+The redirect prefix comes from an `XAccelConfig` (`server/x_accel.ts`). Build it
+with `create_x_accel_config`, never by parsing the schema, which checks nothing:
+the function runs `validate_facts_internal_location` and **fails boot** unless every
 location serving the prefix is shaped like the block above — `^~` at server
 level (which keeps regex locations out), `internal;`, both header lines and no
 competing `add_header` for those names — and nothing else in the config can
@@ -2668,10 +2667,9 @@ There is no general nginx-config validator: the recipes, not a checker, own
 the rest of the config.
 
 The one nginx property that *is* checked is the facts location, because
-confidentiality depends on it: `XAccelConfig` (`server/x_accel.ts`) can only be
-constructed by passing the config through a check that the facts location is
-`internal;` and carries the fact hardening headers, so X-Accel fact serving
-cannot be enabled un-validated. See §Fact Access Control.
+confidentiality depends on it: `create_x_accel_config` (`server/x_accel.ts`)
+throws unless the facts location is `internal;` and carries the fact hardening
+headers. See §Fact Access Control.
 
 Recommended locations:
 

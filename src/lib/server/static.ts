@@ -3,25 +3,21 @@
  *
  * Multi-step static serving:
  * - Step 1: Exact path match (handles /, assets, images)
- * - Step 2: `.html` fallback for clean URLs (`/about` → `/about.html`)
+ * - Step 2: `.html` fallback for clean URLs (`/about` → `/about.html`), for a
+ *   path with no `.` in it and no trailing `/`
  * - Step 3 (optional): SPA fallback for client-side routes
  *
  * The server routes on the raw request path (`get_request_path`), and a
  * runtime's `serveStatic` refuses a path holding a `%` — it expects one the
  * router already decoded. So a path with an escape is decoded here first
  * (`to_static_file_path`) and handed to `serveStatic` as the file to serve;
- * one with no escape goes to it as is. The SPA fallback names its file
- * outright, so no step but the exact match hands `serveStatic` the request
- * path.
+ * one with no escape goes to it as is.
  *
  * @module
  */
 
 import type { MiddlewareHandler } from 'hono';
 
-/**
- * Options for `serve_static` factory functions (matches Hono's `serveStatic` signature).
- */
 export interface ServeStaticOptions {
 	root: string;
 	rewriteRequestPath?: (path: string) => string;
@@ -37,17 +33,14 @@ export interface ServeStaticOptions {
  */
 export type ServeStaticFactory = (options: ServeStaticOptions) => MiddlewareHandler;
 
-/** A dot segment, an empty segment, a backslash or a NUL — what `serveStatic` refuses too, the NUL aside. */
+/** A dot segment, a doubled slash, a backslash or a NUL — what `serveStatic` refuses too, the NUL aside. */
 const UNSAFE_STATIC_PATH = /(?:^|[/\\])\.{1,2}(?:$|[/\\])|[/\\]{2,}|\\|\0/;
 
 /**
  * The file a raw request path names, each segment percent-decoded by
  * `decodeURIComponent` — or `null`, no file, for an escape that doesn't
- * decode, a segment that decodes to a `/` or a `%` (which `serveStatic`
- * never served: it refused the router's decoded path holding either), and a
- * decoded path holding a dot segment, an empty segment, a backslash or a NUL.
- *
- * @param path - the raw request path
+ * decode, a segment that decodes to text holding a `/` or a `%`, and a decoded
+ * path holding a dot segment, a doubled slash, a backslash or a NUL.
  */
 export const to_static_file_path = (path: string): string | null => {
 	const segments: Array<string> = [];
@@ -65,17 +58,24 @@ export const to_static_file_path = (path: string): string | null => {
 	return UNSAFE_STATIC_PATH.test(file) ? null : file;
 };
 
-/** Default SPA route filter — serves the SPA fallback for all paths except `/api` and `/api/…`. */
+/** The default `is_spa_route`. The path is raw, so `/%61pi/x` gets the fallback. */
 const is_spa_route_default = (path: string): boolean =>
 	path !== '/api' && !path.startsWith('/api/');
 
 /**
  * Create static file serving middleware for SvelteKit static builds.
  *
- * Returns an array of middleware handlers to register on `'/*'`.
+ * Returns the handlers to register on `'/*'`, in order. A request none of them
+ * serves goes on to the next handler.
  *
  * @param serve_static - runtime-specific `serveStatic` factory
- * @param options - optional root directory and SPA fallback path
+ * @param options.root - the directory served, `'./build'` by default
+ * @param options.spa_fallback - the file served, with a 200, for a `GET` or
+ *   `HEAD` of a path the other steps don't serve, a missing asset
+ *   (`/missing.js`) included. Omit for no fallback
+ * @param options.is_spa_route - whether a path gets the fallback, given the raw
+ *   request path, nothing decoded. By default every path but `/api` and those
+ *   under `/api/`
  */
 export const create_static_middleware = (
 	serve_static: ServeStaticFactory,
@@ -84,8 +84,7 @@ export const create_static_middleware = (
 	const root = options?.root ?? './build';
 	const handlers: Array<MiddlewareHandler> = [];
 
-	// Step 1: exact path match — a path with an escape decoded here, since
-	// `serve_static` refuses a `%`
+	// Step 1: exact path match
 	const serve_exact = serve_static({ root });
 	handlers.push(async (c, next) => {
 		const path = c.req.path;

@@ -1,9 +1,7 @@
 /**
- * Base server environment schema and validation.
- *
- * Provides `BaseServerEnv` — a shared `@fuzdev/fuz_schema` object schema for
- * common server env vars that apps can use directly or extend with
- * app-specific fields.
+ * The env vars common to servers on fuz_app (`BaseServerEnv`), and their validation
+ * into what `create_app_backend` and `create_app_server` take
+ * (`validate_server_env`).
  *
  * Generic env loading lives in `env/load.ts`, and the value schemas
  * (`env_integer`, `EnvStringbool`) in `env/env_schemas.ts`.
@@ -40,14 +38,9 @@ const DEFAULT_HOST = 'localhost';
 /**
  * Base schema for server environment variables, a strict `object`.
  *
- * Declares only what the spine reads — server config, database and its pool
- * checkout bounds, cookie keys, allowed origins and the wildcard opt-in, and
- * the bootstrap token path — matching the Rust spine's `BaseServerEnv`. The
- * numeric vars read as the Rust twin reads them (`env_integer`: trimmed,
- * then decimal digits after at most one `+`, so `5e3` and a blank value are
- * refused on both, as is one out of range). Anything else (fact storage, X-Accel delivery, public
- * URLs) is the app's own var: extend by spreading `def` into a new `object`,
- * `object({...BaseServerEnv.def, MY_VAR: ...})`.
+ * Declares the vars common to servers on fuz_app. Anything else (fact storage,
+ * X-Accel delivery, public URLs) is the app's own var: extend by spreading `def` into a
+ * new `object`, `object({...BaseServerEnv.def, MY_VAR: ...})`.
  *
  * Each field's description and `sensitivity` are `meta`, read by
  * `env_schema_to_surface`.
@@ -110,9 +103,7 @@ export const BaseServerEnv = object({
 });
 export type BaseServerEnv = Infer<typeof BaseServerEnv>;
 
-/**
- * Validated server env config — the artifacts `create_app_server()` needs.
- */
+/** What `validate_server_env` makes of the env, for `create_app_backend` and `create_app_server`. */
 export interface ValidatedServerEnv {
 	keyring: Keyring;
 	allowed_origins: Array<RegExp>;
@@ -121,13 +112,11 @@ export interface ValidatedServerEnv {
 	 * `allow_origin_wildcards`, which refuses a wildcard entry without it.
 	 */
 	allow_origin_wildcards: boolean;
-	/** `FUZ_BOOTSTRAP_TOKEN_PATH`, `~` expanded (`expand_tilde`). */
+	/** `FUZ_BOOTSTRAP_TOKEN_PATH`, `~` expanded (`expand_tilde`), or `null` when unset. */
 	bootstrap_token_path: string | null;
 }
 
-/**
- * Error from `validate_server_env` — keyring or origin validation failed.
- */
+/** Error from `validate_server_env` — keyring or origin validation failed. */
 export interface ServerEnvValidationError {
 	field: 'SECRET_FUZ_COOKIE_KEYS' | 'FUZ_ALLOWED_ORIGINS';
 	errors: Array<string>;
@@ -136,19 +125,13 @@ export interface ServerEnvValidationError {
 /**
  * Validate a loaded `BaseServerEnv` and produce the artifacts needed for server init.
  *
- * Handles keyring validation, origin parsing (every refused allowlist entry is
- * reported, each on its own line), the wildcard opt-in (a wildcard entry
- * without `FUZ_ALLOW_ORIGIN_WILDCARDS=true` is refused with
- * `admit_origin_wildcards`' text, as `create_app_server` would), and the
- * bootstrap token path, `~` expanded against `home` as the Rust spine's
- * `BaseServerEnv` expands it.
- * Returns a Result so callers handle errors their own way (exit, logging, etc).
+ * The keyring is checked first, and a bad one is reported alone. Then every
+ * refused allowlist entry is reported, one error to an entry. Then a wildcard
+ * entry without `FUZ_ALLOW_ORIGIN_WILDCARDS=true` is refused, as
+ * `create_app_server` would refuse it.
  *
- * @param env - a loaded and validated `BaseServerEnv`
  * @param home - the process's `HOME` (`runtime.env_get('HOME')`), for `~` in
  *   `FUZ_BOOTSTRAP_TOKEN_PATH`
- * @returns `{ok: true, keyring, allowed_origins, allow_origin_wildcards, bootstrap_token_path}`
- *   or `{ok: false, field, errors}`
  */
 export const validate_server_env = (
 	env: BaseServerEnv,
@@ -191,12 +174,9 @@ export const validate_server_env = (
  *
  * Only a leading `~` component expands: `~user/x`, an embedded `foo/~/bar`,
  * and every other path are returned unchanged. A `home` that is unset, empty,
- * or relative is unusable, as `fuz_sys::home_dir` refuses it, and leaves the
- * path literal — the Rust form's rule, so the twins agree on every input.
+ * or relative is unusable, and leaves the path literal.
  *
- * @param path - the path to expand
  * @param home - the home directory, typically `runtime.env_get('HOME')`
- * @returns the expanded path, or `path` unchanged
  */
 export const expand_tilde = (path: string, home: string | undefined): string => {
 	let rest: string;
