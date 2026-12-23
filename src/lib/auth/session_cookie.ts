@@ -1,7 +1,8 @@
 /**
  * The signed session cookie: its name, value format, verification, and the
- * exact `Set-Cookie` strings that set and clear it — byte for byte the Rust
- * spine's `fuz_auth::session_cookie`.
+ * exact `Set-Cookie` strings that set and clear it. Twin of the Rust
+ * `fuz_auth::session_cookie`, where each export here has the same name and the
+ * strings match byte for byte.
  *
  * Cookie value: `keyring.sign("${session_token}:${expires_at}")`. The signed
  * payload carries the raw session token (whose blake3 hash is the
@@ -15,30 +16,29 @@ import type { Keyring } from './keyring.ts';
 import { read_session_cookie_value } from './credential_headers.ts';
 
 /**
- * The prefix every session cookie name carries — the Rust spine's
- * `HOST_COOKIE_PREFIX`. A browser stores a `__Host-` cookie only when it is
- * `Secure`, has `Path=/` and no `Domain`, and only from a secure origin, so no
- * other host (a sibling subdomain included) can plant or shadow it.
+ * The prefix every session cookie name carries. A browser stores a `__Host-`
+ * cookie only when it is `Secure`, has `Path=/` and no `Domain`, and only from
+ * a secure origin, so no other host (a sibling subdomain included) can plant or
+ * shadow it.
  * `create_app_server` refuses a session cookie name without it; the
  * attributes the spine writes always qualify.
  */
 export const HOST_COOKIE_PREFIX = '__Host-';
 
 /**
- * The default session cookie name — the Rust spine's `SESSION_COOKIE_NAME`,
- * so a cookie either spine mints reads on both. An app with its own name
- * passes it as `session_cookie_name` wherever the spine takes one, and that
- * name starts with `HOST_COOKIE_PREFIX`.
+ * The default session cookie name. An app with its own name passes it as
+ * `session_cookie_name` wherever the spine takes one, and that name starts with
+ * `HOST_COOKIE_PREFIX`.
  */
 export const SESSION_COOKIE_NAME = '__Host-fuz_session';
 
 /**
- * Cookie max age in seconds (30 days — aligned with AUTH_SESSION_LIFETIME_MS).
+ * The session cookie's lifetime in seconds, 30 days. Keep it equal to
+ * `AUTH_SESSION_LIFETIME_MS`, the row's.
  *
- * This is an **absolute** session lifetime: the cookie is signed once at
- * mint (`expires_at = mint + SESSION_AGE_MAX`) and never re-signed, matching the DB
- * row's fixed `expires_at`. There is deliberately no sliding renewal on
- * either leg — see `docs/security.md` §Session Security.
+ * An **absolute** lifetime: the cookie is signed once, at mint, and never
+ * re-signed. Its expiry is on this server's clock, and the row's on the database's.
+ * Why neither is renewed is in `docs/security.md` §Session Security.
  */
 export const SESSION_AGE_MAX = 60 * 60 * 24 * 30;
 
@@ -52,13 +52,12 @@ const EXPIRES_AT_INTEGER_RE = /^\d+$/;
 const EXPIRES_AT_MAX = 18446744073709551615n;
 
 /**
- * The attributes every session `Set-Cookie` carries, in the order written —
- * the Rust spine's `SESSION_COOKIE_ATTRIBUTES`, byte for byte. Fixed: the
- * spine writes one cookie.
+ * The attributes every session `Set-Cookie` carries, in the order written.
+ * Fixed: the spine writes one cookie.
  *
  * - `Path=/` - sent to every path of the origin
  * - `HttpOnly` - out of reach of page script
- * - `Secure` - HTTPS only (Chrome and Firefox treat `localhost` as secure)
+ * - `Secure` - HTTPS only
  * - `SameSite=Strict` - never sent on a cross-site request
  */
 export const SESSION_COOKIE_ATTRIBUTES = 'Path=/; HttpOnly; Secure; SameSite=Strict';
@@ -71,29 +70,23 @@ const COOKIE_VALUE_REGEX = /^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*$/;
 
 /**
  * Whether `name` is an RFC 6265 `cookie-name` — an HTTP `token`: visible
- * ASCII less the separators (`=`, `;`, `,`, space, quotes, brackets and the
- * rest). Twin of the Rust spine's `is_cookie_name`.
+ * ASCII less the separators (`=`, `;`, `,`, space, the double quote, brackets
+ * and the rest). The empty string is not one.
  *
- * Anything but a string is refused, whatever its type says: the name is a
- * consumer's option, and a regex alone would read `undefined` as the text
- * `undefined`.
- *
- * @param name - a cookie name
+ * Anything but a string is refused, whatever its type says.
  */
 export const is_cookie_name = (name: string): boolean =>
+	// the name is a consumer's option, and a regex alone would read `undefined` as
+	// the text `undefined`
 	typeof name === 'string' && COOKIE_NAME_REGEX.test(name);
 
 /**
  * Whether `value` is an RFC 6265 `cookie-value` in its unquoted form — only
  * `cookie-octet`s: visible ASCII less `"`, `,`, `;` and `\`. Such a value
  * reads back out of a `Cookie` header exactly as it was written, which is
- * what a reader that decodes nothing needs. Twin of the Rust spine's
- * `is_cookie_value`.
+ * what a reader that decodes nothing needs. The empty string is one.
  *
- * Anything but a string is refused, whatever its type says: a regex alone
- * would read `undefined` as the text `undefined`.
- *
- * @param value - a cookie value
+ * Anything but a string is refused, whatever its type says.
  */
 export const is_cookie_value = (value: string): boolean =>
 	typeof value === 'string' && COOKIE_VALUE_REGEX.test(value);
@@ -101,7 +94,6 @@ export const is_cookie_value = (value: string): boolean =>
 /**
  * Refuse a session cookie name the `Cookie` grammar cannot carry.
  *
- * @param cookie_name - the session cookie's name
  * @throws Error when `cookie_name` is not an RFC 6265 `cookie-name`
  */
 const assert_cookie_name = (cookie_name: string): void => {
@@ -114,16 +106,12 @@ const assert_cookie_name = (cookie_name: string): void => {
 
 /**
  * Build the `Set-Cookie` header value that sets the session cookie:
- * `<name>=<value>; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=<max_age>`,
- * the Rust spine's string. The value is written as given — never
- * percent-encoded or quoted — so the cookie either spine mints verifies on
- * both.
+ * `<name>=<value>; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=<max_age>`.
+ * The value is written as given, never percent-encoded or quoted.
  *
- * @param cookie_name - the session cookie's name
  * @param value - the signed cookie value (`create_session_cookie_value`)
  * @param max_age - the cookie's lifetime in seconds
- * @returns the `Set-Cookie` header value
- * @throws Error when the name is not an RFC 6265 `cookie-name`, the value holds anything but `cookie-octet`s (a space, a `;`, a non-ASCII character), or `max_age` is not a non-negative safe integer — a header that would read back differently is never written
+ * @throws Error when the name is not an RFC 6265 `cookie-name`, the value holds anything but `cookie-octet`s (a space, a `;`, a non-ASCII character), or `max_age` is not a non-negative safe integer
  */
 export const format_session_set_cookie = (
 	cookie_name: string,
@@ -148,11 +136,8 @@ export const format_session_set_cookie = (
 
 /**
  * Build the `Set-Cookie` header value that clears the session cookie:
- * `<name>=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`, the Rust
- * spine's string.
+ * `<name>=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`.
  *
- * @param cookie_name - the session cookie's name
- * @returns the `Set-Cookie` header value
  * @throws Error when the name is not an RFC 6265 `cookie-name`
  */
 export const format_session_clear_cookie = (cookie_name: string): string => {
@@ -163,14 +148,9 @@ export const format_session_clear_cookie = (cookie_name: string): string => {
 /**
  * Sign a session token into a session cookie value: the keyring's signature
  * of `${session_token}:${expires_at}`, the expiry `SESSION_AGE_MAX` from now —
- * what a `Cookie` header carries after `<name>=`. Signed once, at mint: the
- * lifetime is absolute, never renewed (`docs/security.md` §Session Security).
- * Twin of the Rust `create_session_cookie_value`.
+ * what a `Cookie` header carries after `<name>=`.
  *
- * @param keyring - key ring for signing
- * @param session_token - the raw session token
  * @param now_seconds - current time in seconds (for testing)
- * @returns the signed cookie value
  */
 export const create_session_cookie_value = async (
 	keyring: Keyring,
@@ -186,12 +166,8 @@ export const create_session_cookie_value = async (
  * under `cookie_name` — `format_session_set_cookie` over
  * `create_session_cookie_value`, with `SESSION_AGE_MAX` as its lifetime. What
  * a success that mints a session carries (`route_ok(value, {set_cookie})`).
- * Twin of the Rust `sign_session_cookie`.
  *
- * @param keyring - key ring for signing
  * @param session_token - the raw session token (`create_capped_session`'s `token`)
- * @param cookie_name - the session cookie's name
- * @returns the `Set-Cookie` header value
  * @throws Error when the cookie name, or the signed value, is outside the RFC 6265 grammar
  */
 export const sign_session_cookie = async (
@@ -207,7 +183,7 @@ export const sign_session_cookie = async (
 
 /**
  * A verified, unexpired session cookie: the raw session token it carries and
- * the expiry signed beside it. Twin of the Rust `SessionCookie`.
+ * the expiry signed beside it.
  */
 export interface SessionCookie {
 	/** The raw session token — its blake3 hash is the `auth_session` row id. */
@@ -218,8 +194,7 @@ export interface SessionCookie {
 
 /**
  * How a request's `Cookie` lines read for the session cookie — what the
- * cookie alone shows, before any database work. Twin of the Rust
- * `SessionCookieRead`.
+ * cookie alone shows, before any database work.
  *
  * - `absent` — no pair names the cookie
  * - `invalid` — a pair names it and its value fails verification: unreadable,
@@ -271,21 +246,13 @@ const verify_session_cookie_value = async (
  * verified under the keyring, its signed expiry checked, its session token
  * answered with that expiry.
  *
- * The three answers are what the cookie alone shows (`SessionCookieRead`). An
- * empty value (`name=`) is a cookie sent with none: present and invalid. A
- * valid cookie whose `auth_session` row is gone is still valid here; nothing
- * clears it. There is deliberately no refresh: a re-sign would compute a
- * fresh expiry past the row's fixed `expires_at`, so the lifetime is the one
- * signing at mint, on both spines.
+ * `valid` says nothing about the `auth_session` row (`SessionCookieRead`).
  *
  * Twin of the Rust `parse_session_from_cookies`, which takes the request's
  * headers.
  *
  * @param cookie_lines - the request's `Cookie` header lines
- * @param keyring - key ring for verification
- * @param cookie_name - the session cookie's name
  * @param now_seconds - current time in seconds (for testing)
- * @returns the cookie's reading
  */
 export const parse_session_from_cookies = async (
 	cookie_lines: ReadonlyArray<string>,

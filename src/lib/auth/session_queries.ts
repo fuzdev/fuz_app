@@ -1,8 +1,10 @@
 /**
- * Auth session database queries.
+ * Auth session queries, over rows keyed by the blake3 hash of the session token. The
+ * cookie carries the raw token, and the database stores only the hash, so a parameter or
+ * result named `token_hash`, or a session's `id`, is that hash (`hash_session_token`).
  *
- * Server-side sessions keyed by blake3 hash of the session token.
- * The cookie contains the raw token; the database stores only the hash.
+ * Deleting a session doesn't end the connections it opened. The caller closes them once
+ * the transaction commits (`queue_connection_close`).
  *
  * @module
  */
@@ -32,33 +34,21 @@ import { EXPIRES_IN_MS_SQL } from './credential_deadline.ts';
 const AUTH_SESSION_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
 
 /**
- * Session lifetime in milliseconds (30 days).
+ * Session lifetime in milliseconds, 30 days. Keep `SESSION_AGE_MAX`, the cookie's, equal
+ * to it.
  *
- * An **absolute** cap: `expires_at` is set once at mint and never extended —
- * there is deliberately no touch/renewal query on either spine (a sliding
- * window renews a leaked cookie forever; see `docs/security.md` §Session
- * Security). The cookie's `SESSION_AGE_MAX` mirrors this value.
+ * An **absolute** cap: `expires_at` is set once, at mint, and never extended, since a
+ * sliding window would renew a leaked cookie forever (`docs/security.md` §Session
+ * Security).
  */
 export const AUTH_SESSION_LIFETIME_MS = AUTH_SESSION_LIFETIME_SECONDS * 1000;
 
-/**
- * Hash a session token to its storage key using blake3.
- *
- * The sole minting point for `SessionId` — `hash_blake3` returns bare hex, so
- * the brand is applied here, where the value gains its meaning.
- *
- * @param token - the raw session token
- * @returns hex-encoded blake3 hash
- */
+/** Hash a raw session token to its storage key, the hex blake3 hash. The one place a token becomes a `SessionId`. */
 export const hash_session_token = (token: string): SessionId => {
 	return hash_blake3(token) as SessionId;
 };
 
-/**
- * Generate a cryptographically random session token.
- *
- * @returns a 32-byte base64url-encoded token
- */
+/** A cryptographically random session token: 32 bytes, base64url-encoded. */
 export const generate_session_token = (): string => {
 	return generate_random_base64url();
 };
@@ -73,16 +63,10 @@ export const generate_session_token = (): string => {
 const AUTH_SESSION_LIFETIME_SQL = `INTERVAL '${AUTH_SESSION_LIFETIME_SECONDS} seconds'`;
 
 /**
- * Create a new auth session, expiring `AUTH_SESSION_LIFETIME_MS` after the
- * database's `NOW()` — the clock the validity check (`expires_at > NOW()`)
- * reads, and the one `created_at` takes, so the expiry sits a whole lifetime
- * past the row's creation and every session one transaction creates shares
- * it. Twin of the Rust `query_create_session`, same statement.
- *
- * @param deps - query dependencies
- * @param token_hash - blake3 hash of the session token (use `hash_session_token`)
- * @param account_id - the account this session belongs to
- * @mutates `auth_session` table - inserts a row keyed by `token_hash`
+ * Insert a session, expiring `AUTH_SESSION_LIFETIME_MS` after the database's `NOW()`, the
+ * clock `query_session_get_valid` checks it on. `create_capped_session` is the mint to
+ * call: it generates the token and applies the cap. Twin of the Rust
+ * `query_create_session`.
  */
 export const query_create_session = async (
 	deps: QueryDeps,
@@ -97,14 +81,10 @@ export const query_create_session = async (
 };
 
 /**
- * The full `auth_session` column set, named explicitly so a row read fails
- * loud on schema drift — `SELECT *` would silently carry a dropped or
- * leftover column into the strict-validated wire shapes (see
- * `ACCOUNT_COLUMNS` in `auth/account_queries.ts` for the outage class this
- * discipline exists to prevent; the Rust twin already names columns at every
- * session site). Keep in sync with `AuthSession` and the migration chain's
- * end state — not the frozen `auth/migrations/full_auth_schema.sql`, which still
- * creates `last_seen_at` for the appended drop migration to remove.
+ * The full `auth_session` column set, which reads name instead of `SELECT *`
+ * (`ACCOUNT_COLUMNS` has why). Keep it in sync with `AuthSession` and the migration
+ * chain's end state: `auth/migrations/full_auth_schema.sql` still creates `last_seen_at`,
+ * which a later migration drops.
  */
 export const AUTH_SESSION_COLUMNS = [
 	'id',
@@ -119,30 +99,17 @@ const auth_session_expr = iso8601_timestamp_expr(AUTH_SESSION_COLUMNS, [
 	'expires_at'
 ]);
 
-/**
- * A live `auth_session` row as `query_session_get_valid` returns it, with how
- * long it has left.
- */
+/** A live `auth_session` row and how long it has left. */
 export interface ValidAuthSession extends AuthSession {
 	/**
-	 * Milliseconds until the session expires — `expires_at - NOW()`, measured on
-	 * the database clock in the statement that found it unexpired
-	 * (`EXPIRES_IN_MS_SQL`).
+	 * Milliseconds until the session expires, on the database clock, read in the statement
+	 * that found it unexpired. So it agrees with that check whatever this server's clock
+	 * says.
 	 */
 	expires_in_ms: number;
 }
 
-/**
- * Get a session if it exists, is not expired, and has not been revoked, with
- * how long it has left.
- *
- * The remaining lifetime is read in the same statement that checks the
- * expiry, on the database clock, so it agrees with the check whatever the
- * server's clock says (`auth/credential_deadline.ts`).
- *
- * @param deps - query dependencies
- * @param token_hash - blake3 hash of the session token
- */
+/** A session that exists and has not expired. A revoked session has no row, so it reads `undefined` like an unknown one. */
 export const query_session_get_valid = async (
 	deps: QueryDeps,
 	token_hash: string
@@ -154,23 +121,18 @@ export const query_session_get_valid = async (
 };
 
 /**
- * Whether the session that authorized a credential mint still lives, read in
- * the mint's transaction after `query_account_lock_live`.
+ * Whether a session still lives: it exists, belongs to the account, and has not expired.
  *
- * The session was resolved before the transaction, so a password change can
- * commit in between and revoke it. The account lock orders the two — the
- * change writes the account row before it revokes — so this read either sees
- * the change's revoke (it committed before the lock was granted) or runs
- * ahead of it (the change then waits on the lock, and its revoke takes what
- * the mint wrote). The row is not locked: a plain revoke of one session
- * touches no account row, and a token minted just before a logout outlives it
- * anyway, so ordering against one buys nothing. Twin of the Rust
- * `fuz_auth::query_session_is_live`.
+ * It is the re-read for a write a session authorized, such as a token mint. The session
+ * was resolved before the transaction, so a password change can have revoked it since. Run
+ * it in the write's transaction, after `query_account_lock_live`: a change that committed
+ * before the lock was granted is seen here, and a later one waits for this transaction and
+ * then revokes what it wrote.
  *
- * @param deps - query dependencies (must be the mint's transaction)
+ * The session row is not locked, and a logout takes no account lock, so a logout can still
+ * commit right after this read. Twin of the Rust `fuz_auth::query_session_is_live`.
+ *
  * @param id - the session's id, its token hash
- * @param account_id - the account the session must belong to
- * @returns `true` when the session exists, belongs to the account, and has not expired
  */
 export const query_session_is_live = async (
 	deps: QueryDeps,
@@ -185,27 +147,19 @@ export const query_session_is_live = async (
 };
 
 /**
- * The password hash of the account a live session belongs to — the hash a
- * password change verifies `current_password` against.
+ * The password hash of the account a live session belongs to, or `undefined` when the
+ * session is no longer live or isn't `account_id`'s. A password change verifies
+ * `current_password` against it.
  *
- * The change's credential was resolved before this read, and its account row
- * with it in a separate statement, so a change, a delete or a purge can commit
- * between the two reads or after them. Each revokes the account's sessions in
- * the transaction of its write, so while the session lives, the stored hash is
- * the one the session was resolved under; once it is gone, the credential died
- * mid-request and there is no hash to verify. Bound to the session in one
- * statement, the read answers one or the other, never a later change's hash
- * beside a dead session. The read is no lock: a session that dies after it is
- * caught by the change's transaction, which takes the account row and then
- * reads the session again (`query_session_is_live`). No tombstone filter: a
- * delete revokes the sessions, and the change's transaction refuses a
- * tombstone itself. Twin of the Rust
+ * A password change, a delete, or a purge revokes the account's sessions in the
+ * transaction that writes the account. So one statement that finds the session live reads
+ * the hash it was resolved under, never a later change's.
+ *
+ * It locks nothing. The write that follows takes the account row and reads the session
+ * again (`query_session_is_live`). Twin of the Rust
  * `fuz_auth::query_session_live_password_hash`.
  *
- * @param deps - query dependencies
  * @param id - the session's id, its token hash
- * @param account_id - the account the session must belong to
- * @returns the account's password hash, or `undefined` when the session is no longer live
  */
 export const query_session_live_password_hash = async (
 	deps: QueryDeps,
@@ -221,16 +175,12 @@ export const query_session_live_password_hash = async (
 };
 
 /**
- * Revoke (delete) a session by its token hash, with no account scoping.
+ * Revoke (delete) a session by its token hash, whichever account it belongs to. The
+ * connections it opened stay open (module doc).
  *
- * The `_unscoped` suffix is the safety signal — there is no `account_id`
- * constraint, so callers must guarantee the hash came from a trusted
- * source (the authenticated session cookie path is the only safe production
- * caller — see `auth/account_routes.ts` `/logout`). For user-facing revocation
- * of a specific session by ID, use `query_session_revoke_for_account`
- * (IDOR-guarded).
- *
- * @mutates `auth_session` table - deletes the row keyed by `token_hash`
+ * `_unscoped`: nothing checks the owner, so take the hash from the request's own
+ * authenticated session, as a logout does. For a session id a user supplies, call
+ * `query_session_revoke_for_account`.
  */
 export const query_session_revoke_by_hash_unscoped = async (
 	deps: QueryDeps,
@@ -240,15 +190,10 @@ export const query_session_revoke_by_hash_unscoped = async (
 };
 
 /**
- * Revoke a session only if it belongs to the specified account.
+ * Revoke (delete) a session if it belongs to the account. The connections it opened stay
+ * open (module doc).
  *
- * Prevents cross-account session revocation.
- *
- * @param deps - query dependencies
- * @param token_hash - blake3 hash of the session token
- * @param account_id - the account that must own the session
- * @returns `true` if a session was revoked, `false` if not found or wrong account
- * @mutates `auth_session` table - deletes the row when account ownership matches
+ * @returns `true` if a session was revoked, `false` if none has that hash or it is another account's
  */
 export const query_session_revoke_for_account = async (
 	deps: QueryDeps,
@@ -263,17 +208,13 @@ export const query_session_revoke_for_account = async (
 };
 
 /**
- * Revoke all sessions for an account.
+ * Revoke (delete) every session of an account, and return how many there were. The
+ * connections they opened stay open (module doc).
  *
- * Locks its rows in id order before it deletes them (`ORDER BY id FOR
- * UPDATE`), as every multi-row delete of `auth_session` rows does — the cap's
- * eviction, the expiry sweep, the revoke-all — so two of them reaching the
- * same rows wait one on the other instead of deadlocking in the opposite
- * orders their plans would otherwise walk. Twin of the Rust
+ * Locks its rows in id order before it deletes them (`ORDER BY id FOR UPDATE`), as every
+ * multi-row delete of `auth_session` rows here does. So two that reach the same rows wait
+ * one on the other, where the orders their plans walk could deadlock. Twin of the Rust
  * `fuz_auth::query_session_revoke_all_for_account`.
- *
- * @returns the number of sessions revoked
- * @mutates `auth_session` table - deletes every row for `account_id`
  */
 export const query_session_revoke_all_for_account = async (
 	deps: QueryDeps,
@@ -289,7 +230,8 @@ export const query_session_revoke_all_for_account = async (
 };
 
 /**
- * List sessions for an account, newest first.
+ * The newest `limit` sessions of an account, newest first. Expired sessions are included
+ * until the auth cleanup deletes them, unlike in `query_session_list_all_active`.
  */
 export const query_session_list_for_account = async (
 	deps: QueryDeps,
@@ -303,63 +245,20 @@ export const query_session_list_for_account = async (
 };
 
 /**
- * Enforce a per-account session limit by evicting the oldest sessions, never
- * the one just minted.
+ * Enforce a per-account session cap by deleting the oldest sessions, never `keep_id`, the
+ * one just minted. It keeps `keep_id` and the newest `max_sessions - 1` others, so a cap
+ * below 1 keeps `keep_id` alone. Expired sessions not yet swept count toward the cap.
  *
- * `keep_id` is the minted session (its token hash), excluded from the
- * eviction candidates: the cap keeps it and the newest `max_sessions - 1`
- * others, deleting the rest. A `max_sessions` below 1 keeps `keep_id` alone
- * (`create_account_route_specs` refuses one at construction).
+ * Run it in the transaction that inserted the session. For an account that already existed,
+ * that transaction first locks the account row (`query_account_lock_verified`): without
+ * the lock, two concurrent mints don't see each other's row, and both commit above the cap.
  *
- * Race safety: this function must run inside a transaction alongside the
- * INSERT that created the new session. Its one caller is
- * `create_capped_session`, which `POST /login`, `POST /bootstrap` and
- * `POST /signup` each run in a transaction of their own.
+ * Close the returned sessions' connections once the transaction commits (module doc).
  *
- * The transaction makes one creator's INSERT + enforce_limit pair atomic, but it
- * does **not** serialize concurrent creators. Under Read Committed, two
- * transactions can't see each other's uncommitted session row, so each computes
- * its `OFFSET` eviction against a stale count, each preserves its own row, and
- * both commit above `max_sessions` — and their two `DELETE`s lock the same old
- * rows in orders the plan picks, so they can deadlock. A transaction is
- * necessary here but not sufficient: a creator for an existing account first
- * takes its account row `FOR NO KEY UPDATE` (`query_account_lock_verified`),
- * which makes the creators of one account take turns, each counting the rows
- * the one before committed. A creator for an account its own transaction just
- * made needs none — no other can reach the account.
+ * Twin of the Rust `query_session_enforce_limit`.
  *
- * Among the others, ordering is `created_at DESC, id DESC`. The `id` leg is a
- * **stability** tie-breaker, not a recency one: `created_at` defaults to
- * `NOW()`, the *transaction* timestamp, so two sessions born in one
- * transaction — or in two transactions that started in the same microsecond —
- * tie, and an untied `OFFSET` may keep a different set on two evaluations of
- * the same rows. `id` is the blake3 token hash, so the tie-break is arbitrary
- * but deterministic. Neither the ordering nor the account lock makes the row
- * just inserted a survivor: a login whose transaction began before another's
- * but took the account lock after it carries the older timestamp. The
- * `keep_id` exclusion does.
- *
- * Expired-but-unreaped rows count toward the cap (the predicate is `account_id`
- * alone). Matches the Rust twin `query_session_enforce_limit`.
- *
- * The victims are locked in id order before the delete (`ORDER BY id FOR
- * UPDATE`), as every multi-row delete of `auth_session` rows locks them: a
- * revoke-all or the expiry sweep reaching the same rows waits on the eviction,
- * or the eviction on it, instead of the two deadlocking in whatever orders
- * their plans walk (`query_session_revoke_all_for_account`).
- *
- * Deleting a session row does not end the connections it opened: a WebSocket
- * keeps the authority it resolved at upgrade and an SSE stream never rechecks.
- * The returned ids are the token hashes those connections are registered
- * under, so the caller closes them once the transaction commits
- * (`queue_connection_close`) — `POST /login` does.
- *
- * @param deps - query dependencies (must be transaction-scoped)
- * @param account_id - the account to enforce the limit for
- * @param keep_id - the token hash of the session just minted, never evicted
- * @param max_sessions - maximum number of sessions to keep, `keep_id` included
- * @returns the evicted sessions' ids (their token hashes), empty when nothing was evicted
- * @mutates `auth_session` table - deletes the oldest rows past the cap, never `keep_id`
+ * @param keep_id - excluded by id because it may not be the newest by `created_at`, which is the transaction's start: a mint that waited for the account lock can carry the older time
+ * @returns the evicted sessions' ids
  */
 export const query_session_enforce_limit = async (
 	deps: QueryDeps,
@@ -368,6 +267,9 @@ export const query_session_enforce_limit = async (
 	max_sessions: number
 ): Promise<Array<string>> => {
 	const rows = await deps.db.query<{ id: string }>(
+		// `id` breaks `created_at` ties, so the `OFFSET` keeps the same rows on each
+		// evaluation; the victims are then locked in id order
+		// (`query_session_revoke_all_for_account`)
 		`DELETE FROM auth_session
 		 WHERE id IN (
 		   SELECT id FROM auth_session
@@ -387,17 +289,11 @@ export const query_session_enforce_limit = async (
 };
 
 /**
- * A page of the active sessions across all accounts, usernames joined in,
- * newest first (`db/list_page.ts`, the id a session's token digest).
+ * A page of the unexpired sessions of every account, newest first, each with its account's
+ * username (`db/list_page.ts`). Twin of the Rust `query_session_list_all_active`.
  *
- * Only live sessions are listed: the `expires_at` filter stays in the
- * `WHERE` beside the page predicate, so a cursor names a position only.
- * Twin of the Rust `query_session_list_all_active`.
- *
- * @param deps - query dependencies
  * @param limit - the most sessions the page holds
  * @param after - the position to read after, `null` for the first page
- * @returns a page of active sessions joined with account usernames
  */
 export const query_session_list_all_active = async (
 	deps: QueryDeps,
@@ -423,32 +319,16 @@ export const query_session_list_all_active = async (
 };
 
 /**
- * Delete every expired session, returning the ids (token hashes) of the rows
- * it deleted.
+ * Delete every expired session, and return their ids. Call `cleanup_expired_sessions`
+ * (`auth/cleanup.ts`) instead, which also closes the connections those sessions opened:
+ * the delete doesn't end them, and with the row gone `account_session_revoke` can't.
  *
- * The ids are the `session_hash` of the `session` close target
- * (`ConnectionCloser.close_connections`).
- * A row past `expires_at` already fails `query_session_get_valid`, but
- * deleting it does not end the connections it opened: a WebSocket keeps the
- * authority it resolved at upgrade and an SSE stream never rechecks. The row
- * was also the only per-session handle on those connections —
- * `account_session_revoke` closes only for a row it deleted — so the caller
- * closes each returned session's connections once the delete has committed.
- * `cleanup_expired_sessions` (`auth/cleanup.ts`) is that caller; reach for it
- * rather than this query.
+ * Run it in a transaction and close after the commit, so the ids are in hand before the
+ * delete is final: on a pool-level `Db`, a connection lost on the response leaves the rows
+ * deleted and their ids unread. Concurrent calls return disjoint sets.
  *
- * One statement, so the returned ids are exactly the rows this call removed:
- * a concurrent pass gets a disjoint set. Run it in a transaction, as the
- * caller above does, so the ids are in hand before the delete commits — on a
- * pool-level `Db` a connection lost on the response leaves the rows deleted
- * and their ids unread. Served by `idx_auth_session_expires`. The rows are
- * locked in id order before the delete, as every multi-row delete of
- * `auth_session` rows locks them (`query_session_revoke_all_for_account`). Twin
- * of the Rust `query_session_cleanup_expired`.
- *
- * @param deps - query dependencies (transaction-scoped, see above)
- * @returns the deleted sessions' ids (their token hashes), empty when nothing had expired
- * @mutates `auth_session` table - deletes every row past `expires_at`
+ * Locks its rows in id order (`query_session_revoke_all_for_account`). Twin of the Rust
+ * `query_session_cleanup_expired`.
  */
 export const query_session_cleanup_expired = async (deps: QueryDeps): Promise<Array<string>> => {
 	const rows = await deps.db.query<{ id: string }>(
@@ -459,15 +339,11 @@ export const query_session_cleanup_expired = async (deps: QueryDeps): Promise<Ar
 	return rows.map((row) => row.id);
 };
 
-/**
- * Options for `create_capped_session`.
- */
 export interface CreateCappedSessionOptions {
-	/** Query deps (needs db for session creation). */
+	/** The transaction that locked or created the account (`create_capped_session`). */
 	deps: QueryDeps;
-	/** The account to create a session for. */
 	account_id: string;
-	/** Per-account session cap (`null` to skip enforcement). */
+	/** The most sessions the account keeps, the new one included. `null` or omitted evicts nothing. */
 	max_sessions?: number | null;
 }
 
@@ -480,27 +356,20 @@ export interface CappedSession {
 }
 
 /**
- * Mint an auth session: generate a token, persist its hashed row, and enforce
- * the per-account cap when given one — without touching a response. The
- * caller signs the token into its `Set-Cookie` line (`sign_session_cookie`)
- * and sets it on its success, so a session minted inside a transaction gets
- * its cookie only once that transaction has succeeded. Twin of the Rust
- * `fuz_auth::create_capped_session`.
+ * Mint a session: generate a token, insert its hashed row, and enforce the account's cap
+ * when given one. Sign the token into a `Set-Cookie` line (`sign_session_cookie`) and
+ * return it on the route's success, so the cookie is sent only once the transaction has
+ * committed.
  *
- * The cap deletes the sessions it evicts, but not the connections they
- * opened. A caller that passes `max_sessions` closes the returned sessions'
- * connections once its transaction commits — `queue_connection_close` with a
- * `session` target, as `POST /login` does. A caller that mints for an account
- * created in the same transaction (signup, bootstrap) evicts nothing.
+ * For an account that already exists, first take its row lock in the same transaction
+ * (`query_account_lock_verified`), and refuse on `false`. That orders the mint against a
+ * password change or a delete, and makes the account's mints take turns, which the cap
+ * rests on.
  *
- * A caller minting for an existing account first takes its row lock in the
- * same transaction (`query_account_lock_verified`) and refuses on `false`: a
- * password change or a delete in flight is ordered against the mint, and the
- * account's mints take turns, which the cap counts on
- * (`query_session_enforce_limit`).
+ * With a cap, close the evicted sessions' connections once the transaction commits
+ * (`queue_connection_close` with a `session` target): the eviction deletes only their rows.
  *
- * @returns the raw session token and the evicted sessions' token hashes
- * @mutates `auth_session` table - inserts the new session row (and evicts older rows when `max_sessions` is set)
+ * Twin of the Rust `fuz_auth::create_capped_session`.
  */
 export const create_capped_session = async (
 	options: CreateCappedSessionOptions

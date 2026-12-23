@@ -1,12 +1,10 @@
 /**
- * Signup route spec for account creation.
+ * The `POST /signup` route, which creates an account and signs it in.
  *
- * Public endpoint that creates an account. When `open_signup` is disabled
- * (default), a matching unclaimed invite is required. When enabled, anyone
- * can sign up without an invite. An open read is read again inside the
- * transaction, so a switch to invite-only made while a signup waits on its
- * hash governs that signup: it needs an invite. Follows the
- * `auth/bootstrap_routes.ts` pattern.
+ * It needs a matching unclaimed invite unless the `open_signup` app setting is on. The
+ * setting is read from the database on each request, and an open one again inside the
+ * transaction, so a switch to invite-only made while a signup waits on its hash governs
+ * that signup.
  *
  * @module
  */
@@ -40,68 +38,57 @@ import type { AuthSessionRouteOptions } from './account_routes.ts';
 import { start_fail_floor, warn_if_fail_floor_disabled } from './fail_floor.ts';
 
 /**
- * Default minimum wall-clock time (ms) for a signup denial (403 / 409) response.
+ * Default time in milliseconds, before jitter, that a signup denial (403 or 409) takes at
+ * least.
  *
- * Parallel to login's `DEFAULT_LOGIN_FAIL_FLOOR_MS`. Every attempt pays the
- * Argon2 hash before the transaction, but `ERROR_NO_MATCHING_INVITE` and
- * `ERROR_SIGNUP_CONFLICT` do different transaction work, which response time
- * could tell apart as a username-enumeration oracle without a floor. Picked
- * to exceed the p99 of every denial code path (Argon2id dominates at
- * ~100ms, plus DB + overhead). 429 stays fast by design (same precedent
- * as login) so rate-limit DoS handling stays cheap.
+ * The two denials do different transaction work, which response time could tell apart as a
+ * username-enumeration oracle (`auth/fail_floor.ts`). So the floor has to exceed what
+ * either normally takes, the Argon2 hash included.
  */
 export const DEFAULT_SIGNUP_FAIL_FLOOR_MS = 250;
 
-/**
- * Default uniform jitter window (±ms) layered on the floor.
- *
- * Random jitter prevents a stable clamp point from leaking whenever a
- * path occasionally exceeds the floor. `Math.random` is sufficient —
- * we only need unpredictability of the exact delay, not cryptographic
- * guarantees.
- */
+/** Default jitter in milliseconds, uniform on either side of the floor (`start_fail_floor` has why). */
 export const DEFAULT_SIGNUP_FAIL_JITTER_MS = 25;
 
-/**
- * Per-factory configuration for signup route specs.
- */
 export interface SignupRouteOptions extends AuthSessionRouteOptions {
 	/**
-	 * Rate limiter for signup attempts, keyed by client IP. Pass `null` to
-	 * disable. Its own instance, not login's: signup failures bound username
-	 * *enumeration* (the 403/409 split), not credential guessing, and an
-	 * open-signup deployment lets any unauthenticated caller spend this budget
-	 * — which must not cost anyone their login attempts. Charged by every
-	 * classified failure and by every successful open signup (an invite-gated
-	 * success spends an invite instead); never refunded on success (see
-	 * `RateLimiter.reset`). Mirrors the Rust spine's `signup_ip_rate_limiter`.
+	 * Rate limiter for signup attempts, keyed by client IP (`rate_limit_ip_key`), `null` to
+	 * disable. Pass an instance of its own, not login's: where signup is open, any
+	 * unauthenticated caller can spend this budget, which must not cost anyone their login
+	 * attempts.
+	 *
+	 * Charged by each 403 and 409 and each successful open signup. A success on an invite is
+	 * free, since it spends the invite. No success refunds it (`RateLimiter.reset`). Twin of
+	 * the Rust spine's `signup_ip_rate_limiter`.
 	 */
 	signup_ip_rate_limiter: RateLimiter | null;
-	/** Rate limiter for signup attempts, keyed by submitted username. Pass `null` to disable. */
+	/**
+	 * Rate limiter for signup attempts, keyed by the submitted username in lowercase, `null`
+	 * to disable. Charged by each 403 and 409, and cleared by a success.
+	 */
 	signup_account_rate_limiter: RateLimiter | null;
 	/**
-	 * Minimum wall-clock time (ms) for signup denial responses (403 / 409).
-	 * Set to `0` or a negative number to disable (e.g., in tests) — announced
-	 * once on stderr (`SIGNUP_FAIL_FLOOR_DISABLED_BANNER`). Default
-	 * `DEFAULT_SIGNUP_FAIL_FLOOR_MS`. 429 responses are not floored.
+	 * The time in milliseconds, before jitter, that a denial (403 or 409) takes at least. A
+	 * 429 is not floored. `0` or less disables the floor, for tests, and prints a warning
+	 * (`warn_if_fail_floor_disabled`).
+	 *
+	 * @default DEFAULT_SIGNUP_FAIL_FLOOR_MS
 	 */
 	signup_fail_floor_ms?: number;
 	/**
-	 * Uniform jitter window (±ms) layered on the floor. Set to `0` to
-	 * disable jitter while keeping the floor. Default
-	 * `DEFAULT_SIGNUP_FAIL_JITTER_MS`.
+	 * Jitter in milliseconds, uniform on either side of the floor. `0` or less keeps the floor
+	 * exact.
+	 *
+	 * @default DEFAULT_SIGNUP_FAIL_JITTER_MS
 	 */
 	signup_fail_jitter_ms?: number;
 }
-// `create_signup_route_specs` attaches the live handler to the shape
-// below.
 
 /**
- * Create signup route specs for account creation.
+ * Create the `POST /signup` route spec, as a list of one.
  *
- * @param deps - stateless capabilities
- * @param options - per-factory configuration
- * @returns route specs (not yet applied to Hono)
+ * Audits every success, 403, and 409, and an unexpected failure as `internal_error`. A 429
+ * writes no row, nor does a 503 from the hash or from the settings read before it.
  */
 export const create_signup_route_specs = (
 	deps: RouteFactoryDeps,
@@ -123,12 +110,10 @@ export const create_signup_route_specs = (
 				signup_account_rate_limited: signup_account_rate_limiter !== null
 			}),
 			async (route) => {
-				// Per-IP rate limit (before any work). 429 stays fast. Reserved,
-				// not checked: the attempt counts against the cap until it settles
-				// below, so a concurrent burst can't all pass before any of it
-				// records — and the Argon2 hash every attempt pays is bounded with
-				// it. The `finally` releases whatever no branch recorded.
-				// keyed by the address's rate-limit key (an IPv6 client's /64)
+				// Per-IP rate limit, before any work. Reserved, not checked: the attempt
+				// counts against the cap until it settles below, so a concurrent burst
+				// can't all pass before any of it records, and the Argon2 hash is bounded
+				// with it. The `finally` releases whatever no branch recorded.
 				const ip_key = signup_ip_rate_limiter ? rate_limit_ip_key(route.client_ip) : null;
 				const ip_reserved = await reserve_optional(signup_ip_rate_limiter, ip_key, {
 					signal: route.signal
@@ -141,7 +126,6 @@ export const create_signup_route_specs = (
 					const { username, password: pw, email } = route.input;
 
 					// Per-account rate limit (after input parsing, before DB work).
-					// 429 stays fast — same precedent as login.
 					const account_key = username.toLowerCase();
 					const account_reserved = await reserve_optional(
 						signup_account_rate_limiter,
@@ -155,20 +139,17 @@ export const create_signup_route_specs = (
 					}
 					account_reservation = account_reserved.reservation;
 
-					// Load the open-signup toggle fresh from the DB on every
-					// request — the authoritative source, so multiple server
-					// processes never serve a stale in-memory value. Its cost, and
-					// the hash below, are bounded per address by the per-IP
-					// reservation above: every classified failure and every
-					// successful open signup records it. What escapes is an
-					// invite-gated success (which spends an invite), a 5xx, and a
-					// request with no resolved client IP. The per-account limiter
-					// bounds retries of one username only.
+					// Read the open-signup setting from the database on every request, so
+					// several server processes never serve a stale value. Its cost, and the
+					// hash's below, are bounded per address by the reservation above. What
+					// escapes is an invite-gated success (which spends an invite) and a 5xx.
+					// Requests with no resolved client IP share one bucket.
 					//
 					// A failure before the transaction (the settings load, the hash,
 					// the `BEGIN`) leaves the `internal_error` row Rust's
-					// pre-transaction failures write: no `invite_id` (no find has
-					// run) and no `open_signup` (the load may be what failed). 5xx
+					// pre-transaction failures write, except a 503 from the load or
+					// the hash (the catch below). The row has no `invite_id` (no find
+					// has run) and no `open_signup` (the load may be what failed). 5xx
 					// is not floored. Both failure-row helpers log an emit that
 					// throws rather than throwing, so the answer is always the
 					// original error or refusal, never the emit's.
@@ -197,22 +178,17 @@ export const create_signup_route_specs = (
 					try {
 						({ open_signup } = await query_app_settings_load(route));
 
-						// Start the denial-time floor concurrently with failure work.
-						// Observed response time for 403 / 409 is `max(work, delay)`
-						// so `no_match` (the invite find returns nothing) and
-						// `signup_conflict` (the insert fails), which do different
-						// transaction work, converge — closes the username-enumeration
-						// timing oracle. The same `start_fail_floor` as login. Started
-						// after rate-limit checks so 429 stays fast.
+						// Started before the hash and awaited after the transaction, so a denial
+						// takes `max(work, delay)`, and after the rate limits, so a 429 stays fast.
 						delay = start_fail_floor(signup_fail_floor_ms, signup_fail_jitter_ms);
 
-						// Hash before the transaction so the connection isn't held
-						// across the ~100ms Argon2id. Paid on every attempt that gets
-						// here — bounded as described above.
+						// before the transaction, so no connection is held across the hash
 						password_hash = await password.hash_password(pw);
 					} catch (e: unknown) {
-						// a hash refused at admission is load, not a fault: no row, as
-						// login and the password change write none
+						// a hash refused at admission is load, not a fault: no row, as login and
+						// the password change write none
+						// TODO: a settings load that finds the database unavailable (a failed
+						// checkout, a timeout) writes none either, where the Rust spine's does
 						if (!is_service_unavailable_error(e)) await emit_pre_tx_failure_audit();
 						throw e;
 					}
@@ -259,13 +235,9 @@ export const create_signup_route_specs = (
 							if (open_signup) {
 								({ open_signup } = await query_app_settings_load(tx_ctx));
 							}
-							// Find + claim run inside the same transaction so the
-							// row lock makes them atomic. Concurrent signups for
-							// the same (username, email) tuple block on the lock
-							// and observe the post-commit state on retry — the
-							// loser's `find_for_update` returns no row (winner
-							// flipped `claimed_at`) and falls through to
-							// `ERROR_NO_MATCHING_INVITE`. No race window.
+							// Find and claim in one transaction, so the row lock makes them atomic.
+							// A concurrent signup whose oldest match is the same invite waits here,
+							// then gets the next invite that matches it, or none.
 							if (!open_signup) {
 								invite = await query_invite_find_unclaimed_match_for_update(
 									tx_ctx,
@@ -341,23 +313,14 @@ export const create_signup_route_specs = (
 							await delay;
 							return route_fail(REST_SIGNUP_CONFLICT);
 						}
-						// Unclassified failure (e.g. session create error, Argon2
-						// fault on hash, DB outage mid-tx). Tx is rolled back so
-						// no account persists, but the *attempt* should leave a
-						// forensic trail — emit `outcome: 'failure'` with reason
-						// `internal_error` before rethrowing. 5xx responses are
-						// not floored: they aren't response-time-controlled
-						// enumeration oracles.
+						// Unclassified failure: a session create error, a DB outage, or a failed
+						// commit, whose writes may have landed. The attempt still leaves a failure
+						// row. A 5xx is not floored: it doesn't tell a caller which denial it met.
 						await (tx_began ? emit_failure_audit('internal_error') : emit_pre_tx_failure_audit());
 						throw e;
 					}
 
-					// Clear the account-grain bucket only — the IP aggregate stands.
-					// This is the cheapest version of the spray path `RateLimiter.reset`
-					// describes: where login at least costs the attacker a credential,
-					// an open-signup deployment let an *unauthenticated* caller zero a
-					// shared IP budget by creating throwaway accounts, and the
-					// per-account limiter never applies to the attacker's own signups.
+					// the account bucket only: the IP budget stands (`signup_ip_rate_limiter`)
 					account_reservation?.release();
 					if (signup_account_rate_limiter) signup_account_rate_limiter.reset(account_key);
 					// A successful *open* signup is charged to the IP bucket like a
@@ -386,9 +349,5 @@ export const create_signup_route_specs = (
 	];
 };
 
-/**
- * Thrown inside the signup transaction to signal `ERROR_NO_MATCHING_INVITE`
- * when the FOR UPDATE find returns no row (and `open_signup` is off).
- * Caught by the handler to roll back the tx and emit the failure audit.
- */
+/** Thrown inside the signup transaction to roll it back when no invite matches. */
 class NoMatchingInviteError extends Error {}

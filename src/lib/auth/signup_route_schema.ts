@@ -1,13 +1,8 @@
 /**
- * Hono-free wire schemas + route shape for `POST /signup`.
+ * The schemas and route shape of `POST /signup`, without its handler.
  *
- * Split from `signup_routes.ts` (whose handler mints the new session through
- * `session_middleware` and the query layer) so cross-process test
- * suites can build the signup route shape — and assert on the response shape
- * — without dragging the in-process session handler and its queries
- * onto a backend-spawning consumer. `signup_routes.ts` imports
- * these back and attaches the live handler; single source of truth for the
- * wire shape.
+ * Split from `auth/signup_routes.ts`, whose handler pulls in the query layer, so a
+ * cross-process test suite can build the route's surface without it.
  *
  * @module
  */
@@ -21,8 +16,9 @@ import { define_route_shape, type RouteShape } from '../http/route_spec.ts';
 import { REST_NO_MATCHING_INVITE, REST_SIGNUP_CONFLICT } from '../http/error_schemas.ts';
 
 /**
- * Input for `POST /signup`, a `@fuzdev/fuz_schema` schema. `email` is optional
- * (absent or `null` = no email) and must match any referenced invite.
+ * Input for `POST /signup`. Unless signup is open, `email` and `username` must match an
+ * unclaimed invite (`query_invite_find_unclaimed_match_for_update`). Without an email,
+ * only a username-only invite matches.
  */
 export const SignupInput = object({
 	username: Username,
@@ -32,12 +28,8 @@ export const SignupInput = object({
 export type SignupInput = Infer<typeof SignupInput>;
 
 /**
- * Output for `POST /signup`, a `@fuzdev/fuz_schema` schema.
- *
- * Session cookie is the operative side effect. The returned `account` and
- * `actor` mirror `BootstrapOutput` so cross-process per-test setup can read
- * the per-test identity straight off the signup response. Its `username` is
- * the account row's, `UsernameCanonical`.
+ * Output for `POST /signup`, the shape of `BootstrapOutput`. The response also sets the
+ * session cookie.
  */
 export const SignupOutput = object({
 	ok: literal(true),
@@ -46,18 +38,15 @@ export const SignupOutput = object({
 });
 export type SignupOutput = Infer<typeof SignupOutput>;
 
-/** Option inputs that shape the signup route metadata (not its handler). */
 export interface SignupRouteShapeOptions {
-	/** Whether a per-account signup rate limiter is wired — toggles `rate_limit`. */
+	/** Whether a per-username signup limiter is wired: declares the route's `rate_limit` as `'both'`, not `'ip'`. */
 	signup_account_rate_limited: boolean;
 }
 
 /**
- * The `POST /signup` route shape minus its handler — pure hono-free data.
- * `create_signup_route_specs` attaches the live handler to it
- * (`attach_route_handler`); cross-process surface builders attach a stub
- * (`stub_route_spec`). Single source
- * of truth — the shape can't drift between the live route and the surface.
+ * The `POST /signup` route minus its handler. `create_signup_route_specs` attaches the
+ * live one (`attach_route_handler`), and a cross-process surface builder a stub
+ * (`stub_route_spec`).
  */
 export const create_signup_route_shape = (
 	options: SignupRouteShapeOptions

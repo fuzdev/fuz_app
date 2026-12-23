@@ -1,9 +1,8 @@
 /**
- * Unified self-service role toggle action spec — schemas, error reasons,
- * and the codegen-ready registry.
+ * The `self_service_role_set` action's spec, schemas, and error reasons.
  *
- * Client-safe: no query-layer or audit-write imports. Handler factory
- * lives in `auth/self_service_role_actions.ts`.
+ * Client-safe: the handler and its query imports are in
+ * `auth/self_service_role_actions.ts`.
  *
  * @module
  */
@@ -15,17 +14,16 @@ import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 import { ActingActor } from '../primitive_schemas.ts';
 import { RoleName } from './role_schema.ts';
 
-/** Error reason — caller asked to self-toggle a role outside the configured allowlist. */
+/** Error reason: the role is outside the deployment's eligible set (`SelfServiceRoleActionsOptions.eligible_roles`). */
 export const ERROR_ROLE_NOT_SELF_SERVICE_ELIGIBLE = 'role_not_self_service_eligible' as const;
 
 /**
- * Error reason — caller asked to self-enable a role an admin revoked from the
- * account, and no admin has granted it since
+ * Error reason: the caller asked to enable a role an admin revoked from the
+ * account, and no one outside the account has granted it since
  * (`query_account_global_role_revoke_stands`).
  */
 export const ERROR_ROLE_SELF_SERVICE_REVOKED = 'role_self_service_revoked' as const;
 
-/** Input for `self_service_role_set`, a `@fuzdev/fuz_schema` schema. */
 export const SelfServiceRoleSetInput = object({
 	role: meta(RoleName, { description: 'Role to toggle. Must be in the configured allowlist.' }),
 	enabled: meta(boolean, {
@@ -37,10 +35,12 @@ export const SelfServiceRoleSetInput = object({
 export type SelfServiceRoleSetInput = Infer<typeof SelfServiceRoleSetInput>;
 
 /**
- * Output for `self_service_role_set`, a `@fuzdev/fuz_schema` schema. `enabled`
- * echoes the post-call state (always equals the input `enabled` on success).
- * `changed` is `true` only when the call mutated — re-grants / re-revokes
- * return `false`.
+ * Output for `self_service_role_set`. `enabled` repeats the input, and `changed` is
+ * `false` when the call wrote nothing.
+ *
+ * Both rest on the grants loaded before the call's transaction, so they can be wrong
+ * when two calls race: two enables can both answer `changed: true` for the one grant,
+ * and a disable can answer `enabled: false` over a grant an enable has just made.
  */
 export const SelfServiceRoleSetOutput = object({
 	ok: literal(true),
@@ -50,17 +50,14 @@ export const SelfServiceRoleSetOutput = object({
 export type SelfServiceRoleSetOutput = Infer<typeof SelfServiceRoleSetOutput>;
 
 /**
- * `rate_limit: 'account'` bounds audit-row churn. The toggle is idempotent
- * (`changed: false` re-grants/re-revokes), but every call still writes a
- * `role_grant_create` or `role_grant_revoke` audit row with
- * `self_service: true`. Without the cap, a caller could flap the role in
- * a loop to inflate the audit log and obscure other activity.
+ * Toggles one of the caller's own global roles. The rules are in
+ * `auth/self_service_role_actions.ts`.
  *
- * `credential_types: ['session']` — see `docs/security.md` §Credential-channel
- * gating. Self-toggling a role moves the caller's own authority, the same
- * privilege-pivot shape as `role_grant_offer_accept`. The verb exists to serve
- * a UI affordance, so the bearer channel buys nothing and a leaked
- * account-wide token self-granting an eligible role is what the gate refuses.
+ * `rate_limit: 'account'` bounds the audit rows a caller can write by flapping the role:
+ * each change, and each refusal of an admin-revoked role, writes at least one.
+ *
+ * Session-only, so a leaked API token can't use it to grant its account a role
+ * (`docs/security.md` §Credential-channel gating).
  */
 export const self_service_role_set_action_spec = {
 	method: 'self_service_role_set',
@@ -76,11 +73,7 @@ export const self_service_role_set_action_spec = {
 	rate_limit: 'account'
 } satisfies RequestResponseActionSpec;
 
-/**
- * All self-service role action specs — a codegen-ready registry. Single-element
- * post-unification, kept for symmetry with the other `all_*_action_specs`
- * exports so codegen and frontend bundles import the same shape.
- */
+/** The self-service role action specs, for codegen and frontend registries. */
 export const all_self_service_role_action_specs: ReadonlyArray<RequestResponseActionSpec> = [
 	self_service_role_set_action_spec
 ];

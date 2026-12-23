@@ -46,8 +46,8 @@ output.
 - `auth/name_schema.ts` — the one name grammar the auth vocabularies share (runs of lowercase letters joined by single underscores, capped at `NAME_LENGTH_MAX`) and `create_name_schema(label)`, so each domain keeps its own label in messages. Twin of the Rust `fuz_auth::is_valid_name`.
 - `auth/role_schema.ts` — `RoleName`, `RoleSpec` (with `revoked_with`, the role an admin's revoke of a global grant cascades from), the builtins (`ROLE_KEEPER`, `ROLE_ADMIN`, `is_builtin_role`), `create_role_registry`, and the lookups (`role_has_grant_path`, `list_roles_with_grant_path`, `list_roles_revoked_with`).
 - `auth/scope_kind_schema.ts`, `auth/credential_type_schema.ts`, `auth/grant_path_schema.ts` — the other open name registries (§Open-registry composition) and their builtins. A `scope_kind` is copied into the row and its audit metadata; the grammar keeps out the partial unique indexes' `'GLOBAL'` token. Each scope kind carries a required `exists` resolver, which the grant verbs run (`auth/grant_scope.ts`).
-- `auth/token_lifetime.ts` — `TokenLifetimeInput` (`eternal` or `ttl`), required on `account_token_create`: no default, so `expires_at IS NULL` always means deliberately eternal.
-- `auth/token_scope.ts` — per-credential authority narrowing on `api_token.scope`: `TokenScope` / `TokenScopeInput`, `parse_stored_token_scope` (fail-closed, byte-capped at mint and read as on the Rust spine), and the `<section>:<id>` capability vocabulary (`rpc:<method>`, `surface:<name>`). Not an open registry — ../../../docs/security.md §Token scoping says why.
+- `auth/token_lifetime.ts` — `TokenLifetimeInput` (`eternal` or `ttl`), required on `account_token_create`: no default, so a request without one is refused.
+- `auth/token_scope.ts` — per-credential authority narrowing on `api_token.scope`: `TokenScope` / `TokenScopeInput`, `parse_stored_token_scope` (fail-closed, byte-capped at mint and read as on the Rust spine), and the `<section>:<id>` capability vocabulary (`rpc:<method>`, `surface:<name>`). A consumer names its own surface, with no registration (../../../docs/security.md §Token scoping).
 - `auth/audit_log_schema.ts` — `AUDIT_EVENT_TYPES` (the builtins; read the frozen constant, not a copy), `AuditEventTypeName`, `audit_metadata_schemas`, `AuditLogEvent` (its `actor_id` / `target_actor_id` TSDoc has the rules by event), `create_audit_log_config`, `role_grant_audit_metadata` (the one shape of a `role_grant_create` / `role_grant_revoke` row's metadata, twin of the Rust spine's), the revocation scopes (§Audit emitter), and the wire rows. The table's `seq BIGSERIAL` is for cursor-based gap fill (`create_db` parses int8 so `seq` reads as a number).
 - `auth/invite_schema.ts`, `auth/app_settings_schema.ts` (a single-row table, `CHECK (id = 1)`) — rows and wire shapes.
 - `auth/role_grant_offer_schema.ts` — `RoleGrantOffer`, `RoleGrantOfferJson`, `to_role_grant_offer_json`.
@@ -118,7 +118,7 @@ does not compile until it declares its scope. Twin of the Rust
 
 - `auth/account_routes.ts` — `POST /login`, `/logout`, `/password`, `GET /status`. Rules on `create_account_route_specs`; the close-after-commit split is below.
 - `auth/bootstrap_routes.ts` — `POST /bootstrap`, `is_bootstrap_available` (the boot report), the `BootstrapStatus` ref. A success sets the daemon-token keeper (`daemon_token_state`) after its commit. The lock-race loser answers with no audit row.
-- `auth/signup_routes.ts` — `POST /signup`, open or invite-gated; the success row last in its transaction, an unclassified failure a `signup` failure row with reason `internal_error`.
+- `auth/signup_routes.ts` — `POST /signup`, open or invite-gated; the success row last in its transaction, an unclassified failure a `signup` failure row with reason `internal_error`, except a 503 from the hash or the settings read before it.
 - `auth/audit_log_routes.ts` — the optional `GET /audit/stream` (SSE); list and history are RPC. Admission is two-phase (register pending, re-read the credential and role grants, admit), so a revocation racing the request opens no stream.
 - `auth/auth_guard_resolver.ts` — `fuz_auth_guard_resolver`, injected into `apply_route_specs` so `http/` stays auth-agnostic; the one site every route spec passes, so it also refuses a malformed `required_scope` and one on an unrestricted route. Its `before_commit`, on a route with `auth.actor !== 'none'`, is the role snapshot reconfirm.
 
@@ -613,7 +613,8 @@ them as `EventSpec`s for a consumer broadcasting them over SSE of its own.
 spreads the admin, role-grant-offer and account factories into one
 `Array<RpcAction>`; the frontend mirror is `all_standard_action_specs`
 (`auth/standard_action_specs.ts`). Option routing: `roles` → admin and
-role-grant-offer; `default_ttl_ms` and `authorize` → role-grant-offer;
+role-grant-offer; `default_ttl_ms`, `authorize` and
+`reauthorize` → role-grant-offer;
 `login_account_rate_limiter` (required) → admin; `max_tokens` → account.
 `deps.connection_closer` reaches all three.
 
