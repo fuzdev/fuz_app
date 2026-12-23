@@ -1,49 +1,20 @@
 /**
- * `actor_lookup` RPC spec — authenticated batched id → username/display_name
- * resolver, keyed by actor id.
+ * The `actor_lookup` action, which resolves a batch of actor ids to usernames and display
+ * names, for surfaces that show actor ids, such as bylines and owner columns.
  *
- * Labels the surfaces that stamp an actor id (bylines, owner columns,
- * grantor labels, audit-log "by" cells). One round trip resolves an array of
- * ids to display strings.
+ * Any signed-in account may resolve any actor id, so what an answer gives away is bounded:
  *
- * ## Auth + rate-limit posture
+ * - **Volume**: by the per-account rate limit (`default_action_account_rate_limit`) and
+ *   `ACTOR_LOOKUP_IDS_MAX`. Actor ids are random UUIDs, so a caller can't guess one.
+ * - **Fields**: a row leaves out `account_id`, the email, timestamps, and anything about
+ *   roles or sessions.
+ * - **Absence**: an id that never existed, a purged actor, and a soft-deleted one all answer
+ *   the same way, with no row.
  *
- * `{account: 'required', actor: 'none'}` + `rate_limit: 'account'`.
- * Account-grain — only that the caller is signed in matters, not which
- * actor is calling, so resolution skips the actor phase. The auth gate
- * + per-account rate limit (default 1200/15min) + the
- * per-call cap (`ACTOR_LOOKUP_IDS_MAX`) bound the batched
- * username-enumeration surface that the `cell_list` ↔ `actor_lookup`
- * pair would otherwise present.
+ * A page for anonymous visitors needs labels of its own, such as ones rendered on the server.
+ * Don't loosen this action's auth for one.
  *
- * If a public-surface byline ever lands (e.g. an unauthenticated
- * gallery), it should resolve via a separate public-safe mechanism
- * (SSR-stamped labels or a per-cell embedded actor label), **not** by
- * loosening this gate.
- *
- * ## Wire shape — info-leak audit
- *
- * Output: `{actors: [{id, username, display_name?}]}`. Deliberately
- * omitted:
- *
- * - `account_id` — the actor↔account join is a control-plane detail
- * - `email`, password/credential fields — never queried
- * - `created_at` / `updated_at` — timing-oracle avoidance
- * - role / role_grants / session state — separation of concern
- *
- * `display_name` is omitted (not `null`) when `actor.name` is blank, so
- * clients see `undefined` rather than a sentinel string. Unknown ids are
- * silently absent from the response — by construction this is an
- * existence-oracle (the caller can diff response ids against request
- * ids), bounded by:
- *
- * 1. rate-limit (per-account, see above),
- * 2. `ACTOR_LOOKUP_IDS_MAX` cap per call,
- * 3. actor-uuid intractability (122-bit random),
- * 4. hard-deleted actors are indistinguishable from never-existed (no
- *    tombstone oracle — see `auth/actor_lookup_queries.ts`).
- *
- * Response order is unspecified — callers index by `id` when needed.
+ * Twin of the Rust `fuz_auth/src/actor_lookup_action_specs.rs`.
  *
  * @module
  */
@@ -65,15 +36,12 @@ import type {} from '../id_access.ts';
 
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 
-/**
- * Hard cap on the number of ids resolvable in one call. Bounds the
- * batched username-enumeration surface.
- */
+/** Most ids one call may resolve. It bounds how many usernames a caller can enumerate. */
 export const ACTOR_LOOKUP_IDS_MAX = 50;
 
 /**
- * One resolved actor row, a `@fuzdev/fuz_schema` schema. `display_name`
- * omitted when blank.
+ * One resolved actor. `username` is its account's. `display_name` is the actor's name,
+ * trimmed, and absent when that is blank.
  */
 export const ActorLookupEntryJson = object({
 	id: Uuid,
@@ -82,7 +50,6 @@ export const ActorLookupEntryJson = object({
 });
 export type ActorLookupEntryJson = Infer<typeof ActorLookupEntryJson>;
 
-/** Input for `actor_lookup`, a `@fuzdev/fuz_schema` schema. */
 export const ActorLookupInput = object({
 	ids: meta(pipe(array(Uuid), min_length(1), max_length(ACTOR_LOOKUP_IDS_MAX)), {
 		id_access: { kind: 'public' },
@@ -93,7 +60,10 @@ export const ActorLookupInput = object({
 });
 export type ActorLookupInput = Infer<typeof ActorLookupInput>;
 
-/** Output for `actor_lookup`, a `@fuzdev/fuz_schema` schema. */
+/**
+ * The actors found, in no particular order. An id with no live actor has no entry, and a
+ * repeated id has one.
+ */
 export const ActorLookupOutput = object({
 	actors: array(ActorLookupEntryJson)
 });
@@ -115,9 +85,7 @@ export const actor_lookup_action_spec = {
 } satisfies RequestResponseActionSpec;
 
 /**
- * All actor_lookup action specs — independent opt-in registry. Consumers
- * spread alongside `all_standard_action_specs` if they label actor ids; not
- * folded into the standard bundle because consumers without a byline surface
- * can skip it.
+ * The specs `create_actor_lookup_actions` handles. They aren't in
+ * `all_standard_action_specs`: spread them beside it when the server mounts these actions.
  */
 export const all_actor_lookup_action_specs = [actor_lookup_action_spec] as const;

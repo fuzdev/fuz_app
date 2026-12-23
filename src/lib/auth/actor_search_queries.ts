@@ -1,56 +1,5 @@
 /**
- * Prefix-based actor search.
- *
- * Sibling to `auth/actor_lookup_queries.ts` — that resolves a batch of ids to
- * labels; this resolves a partial name to candidate actors. Same row
- * shape (`ActorLookupRow`) so a consumer labels both results the same way.
- *
- * Case-insensitive LIKE-prefix on `actor.name` backed by the
- * `idx_actor_name_lower` functional index. LIKE wildcards (`%`, `_`,
- * `\`) in the query string are escaped at the JS layer so the
- * prefix-only contract is enforceable — an unescaped `%xyz` would
- * widen the surface to full-LIKE and defeat the per-call cap as a
- * binding bound.
- *
- * ## Reach
- *
- * `ActorSearchReach` states whose actors a search may return, so no empty
- * array can stand for "everyone":
- *
- * - `all` — no `role_grant` join. The handler admits only an admin.
- * - `scopes` — actors holding an **active** role_grant on one of `scope_ids`.
- *   The handler uses it for an admin who names scopes.
- * - `held_scopes` — actors holding one on a scope where an active actor of
- *   `account_id` holds an active role_grant itself, narrowed to `scope_ids`
- *   when given. A scope the account holds nothing on contributes no row,
- *   whoever its members are, and with none held there are no rows.
- *
- * Active is `role_grant_active_sql` (`auth/role_grant_sql.ts`) on both the
- * searched actor's grant and the account's own: a revoked or expired grant
- * makes nobody visible and lends no reach. `held_scopes` checks the account's
- * grants in the search's own statement, so a revoke can't land between the
- * check and the read. A scope is matched by `scope_id` alone — any role, any
- * `scope_kind`.
- *
- * The `DISTINCT` on `actor.id` collapses the case where an actor holds
- * multiple matching role_grants in the supplied scope set into one row.
- *
- * Every reach returns only active actors of active accounts: a soft-deleted
- * actor, or any actor of a soft-deleted account, is never a search result.
- *
- * ## Info-leak posture (see `auth/actor_search_action_specs.ts` §audit)
- *
- * - Row shape **omits** `account_id` — the join is control-plane, not
- *   wire-visible. Identical to `auth/actor_lookup_queries.ts`.
- * - Hard-deleted actors (cascade-orphaned via `actor.account_id` FK)
- *   drop out silently.
- * - No `created_at` / `updated_at` projected (timing-oracle avoidance).
- * - The row never says which scope matched, and an unheld scope, an unknown
- *   scope and a held scope with no match answer alike: no rows.
- *
- * Caller bounds `limit` (the action-spec layer enforces
- * `ACTOR_SEARCH_LIMIT_MAX`); SQL clamps to that cap on the call site
- * before reaching this query.
+ * The read behind `actor_search` (`auth/actor_search_action_specs.ts`), and whom it may reach.
  *
  * @module
  */
@@ -61,36 +10,53 @@ import type { QueryDeps } from '../db/query_deps.ts';
 import type { ActorLookupRow } from './actor_lookup_queries.ts';
 import { role_grant_live_sql } from './role_grant_sql.ts';
 
-/** Whose actors a search may return (module doc, "Reach"). */
+/**
+ * Whose actors a search may return. `kind` says it outright, so an empty `scope_ids` matches
+ * no one and can't be read as everyone.
+ *
+ * - `all`: every actor.
+ * - `scopes`: the actors holding an active role grant on one of `scope_ids`.
+ * - `held_scopes`: the actors holding one on a scope where an active actor of `account_id`
+ *   also holds one. The account's grants are checked in the search's own statement, so a revoke
+ *   can't land between the check and the read.
+ *
+ * `all` and `scopes` are for an admin alone, which the query doesn't check.
+ *
+ * A scope is matched by `scope_id` alone, so a grant of any role counts, on either side.
+ * Twin of the Rust `ActorSearchReach` (`fuz_auth/src/actor_search_queries.rs`).
+ */
 export type ActorSearchReach =
 	| { readonly kind: 'all' }
 	| { readonly kind: 'scopes'; readonly scope_ids: ReadonlyArray<Uuid> }
 	| {
 			readonly kind: 'held_scopes';
-			/** The searching account. */
 			readonly account_id: Uuid;
 			/** Narrows the held scopes to these; omitted is all of them. */
 			readonly scope_ids?: ReadonlyArray<Uuid>;
 	  };
 
-/** Inputs for `query_actor_search`. */
 export interface ActorSearchQueryInput {
-	/** Case-insensitive prefix string. Must be non-empty (action layer enforces `min(1)`). */
+	/**
+	 * The prefix, matched case-insensitively. `%` and `_` in it are literal, so don't escape
+	 * them. An empty one matches every name: the action's schema refuses it, not the query.
+	 */
 	query: string;
 	reach: ActorSearchReach;
-	/** Maximum rows to return. The handler clamps to `ACTOR_SEARCH_LIMIT_MAX`. */
+	/** Most rows to return. Not capped here: the action's schema does it (`ACTOR_SEARCH_LIMIT_MAX`). */
 	limit: number;
 }
 
 /**
- * Escape LIKE wildcards in a user-supplied query string so the SQL
- * prefix-match cannot be widened by user input. The `\` escape char is
- * declared on the LIKE expression via `ESCAPE '\'`.
+ * Escape the `LIKE` wildcards `%` and `_`, and `\` itself, so a query can't widen its prefix
+ * match. The `LIKE` must declare `ESCAPE '\'`.
  */
 const escape_like_pattern = (s: string): string => s.replace(/[\\%_]/g, '\\$&');
 
 /**
- * Search actors by case-insensitive prefix on `actor.name`, within `reach`.
+ * Search the names of live actors by prefix, within `reach`. A soft-deleted actor, or one of a
+ * soft-deleted account, is never returned.
+ *
+ * One row an actor, ordered by name and then id. Names compare under the database's collation.
  */
 export const query_actor_search = async (
 	deps: QueryDeps,

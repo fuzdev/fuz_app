@@ -1,21 +1,10 @@
 /**
- * Account route specs for cookie-based session management.
+ * The account's cookie-session REST routes: `GET /status`, `POST /login`, `POST /logout`, and
+ * `POST /password`.
  *
- * Returns `RouteSpec[]` — caller applies them to Hono via `apply_route_specs`.
- *
- * These REST flows remain here, each with a concrete reason to stay REST
- * rather than moving to `auth/account_actions.ts`:
- *
- * - `POST /login` — issues a signed `Set-Cookie` and pre-handler rate-limits
- *   by IP + per-canonical-account before password hashing.
- * - `POST /logout` — clears the session cookie.
- * - `POST /password` — cookie clear + revoke-all cascade; rate-limit-shaped
- *   error envelope on 429.
- *
- * Session listing/revocation and API token CRUD are on the RPC endpoint —
- * see `auth/account_actions.ts`. Signup is in `auth/signup_routes.ts`. Defaults are
- * closed/safe: accounts are created through bootstrap, admin action, or
- * invite.
+ * The `POST` routes set or clear the session cookie, so they are REST. Listing and revoking
+ * sessions, and API tokens, are RPC actions (`auth/account_actions.ts`). Signup is
+ * `auth/signup_routes.ts`.
  *
  * @module
  */
@@ -75,28 +64,16 @@ import {
 } from './account_rate_keys.ts';
 
 /**
- * Create the account status route spec.
+ * The `GET /status` route: the signed-in account, its acting actor, and that actor's active
+ * role grants. The actor is `null`, and the grants empty, when none resolves
+ * (`AccountStatusOutput`). `create_account_route_specs` includes the route, so don't mount
+ * both.
  *
- * Handles both authenticated and unauthenticated requests:
- * - Authenticated: returns `{account}` with 200
- * - Unauthenticated: returns 401 with optional `bootstrap_available` flag
- *
- * A scope-narrowed API token is answered as the unauthenticated caller, byte
- * for byte. A narrowed token reaches no non-RPC surface
- * (`token_scope_admits_non_rpc`), and this one hands out the account's email,
- * its verification state, and the acting actor's role grants; the route
- * already answers anonymous callers, so that answer is the refusal — a 403
- * would tell the holder nothing that dropping the header doesn't. The handler
- * reads the credential through `get_public_account`, which applies it.
- *
- * This eliminates the need for a separate `/health` fetch on page load —
- * the frontend gets both session state and bootstrap availability in one request.
- *
- * @param options - optional configuration (bootstrap_status for bootstrap detection)
- * @returns a single account status route spec
+ * An anonymous caller gets a 401, with `bootstrap_available: true` while bootstrap is open,
+ * so a frontend learns both from one request. A scope-narrowed API token gets the same
+ * answer (`get_public_account`). A signed-in caller whose query doesn't decode gets a 400.
  */
 export const create_account_status_route_spec = (options?: AccountStatusOptions): RouteSpec => {
-	// the anonymous caller's 401, with the bootstrap status when one is open
 	const fail_anonymous = () =>
 		options?.bootstrap_status?.available
 			? route_fail(REST_AUTHENTICATION_REQUIRED_BOOTSTRAP, { bootstrap_available: true })
@@ -107,15 +84,11 @@ export const create_account_status_route_spec = (options?: AccountStatusOptions)
 			path: options?.path ?? account_status_route_shape.path
 		},
 		async (route) => {
-			// a narrowed token is the anonymous caller here, never a refusal
 			const account_id = get_public_account(route)?.id;
 			if (!account_id) return fail_anonymous();
-			// Resolve actor + role_grants when the caller is unambiguous (single-actor
-			// account, or supplied `?acting=<uuid>`). On multi-actor accounts
-			// without `acting`, fall back to account-only so the frontend can
-			// surface a persona picker. The selector goes through the `ActingActor`
-			// schema, lowercased; a malformed value is a missing persona —
-			// account-only, never a default-actor resolve (as on the Rust spine).
+			// The selector goes through the `ActingActor` schema, lowercased; a
+			// malformed value is a missing persona — account-only, never a
+			// default-actor resolve (as on the Rust spine).
 			// A query that doesn't decode is refused here, where it is read —
 			// after the anonymous 401, so a caller with no account learns nothing
 			// of the query.
@@ -162,142 +135,107 @@ export const create_account_status_route_spec = (options?: AccountStatusOptions)
 	);
 };
 
-/** Options for the account status route spec. */
 export interface AccountStatusOptions {
-	/** Override the default path (`/api/account/status`). */
+	/**
+	 * The route's path, before any prefix.
+	 *
+	 * @default '/status'
+	 */
 	path?: string;
-	/** Runtime bootstrap status — when available, 401 responses include `bootstrap_available`. */
+	/**
+	 * Whether bootstrap is open, read on each request. While `available`, the 401 carries
+	 * `bootstrap_available: true`. Omitted, it never does.
+	 */
 	bootstrap_status?: { available: boolean };
 }
 
 /**
- * Default minimum wall-clock time (ms) for a login failure (401) response.
+ * Default floor of a login's 401, in milliseconds (`start_fail_floor`).
  *
- * Picked to exceed the p99 of every 401 code path (Argon2id dominates at
- * ~100ms, plus DB + overhead). The handler races failure work against
- * `sleep(floor + jitter)` via `await`, so observed response time = max(work,
- * delay). Found-vs-not-found and rate-limit-skipped-vs-not paths converge.
- * Only 401 is padded — 429 stays fast by design to keep rate-limit DoS
- * handling cheap.
+ * Keep it above what a 401 normally takes, the Argon2 verify included. A 401 that outruns
+ * the floor answers as soon as its work ends, and that time can tell a known username from
+ * an unknown one. Retune it with the Rust `DEFAULT_LOGIN_FAIL_FLOOR_MS`
+ * (`fuz_auth/src/account_login.rs`).
  */
 export const DEFAULT_LOGIN_FAIL_FLOOR_MS = 250;
 
 /**
- * Default uniform jitter window (±ms) layered on the floor.
- *
- * Random jitter prevents a stable clamp point from leaking whenever a path
- * occasionally exceeds the floor. `Math.random` is sufficient — we only need
- * unpredictability of the exact delay, not cryptographic guarantees.
+ * Default jitter on either side of the login floor, in milliseconds (`start_fail_floor`).
+ * Retune it with the Rust `DEFAULT_LOGIN_FAIL_JITTER_MS` (`fuz_auth/src/account_login.rs`).
  */
 export const DEFAULT_LOGIN_FAIL_JITTER_MS = 25;
 
 /**
- * Shared options for route factories that create sessions.
+ * The options shared by the route factories that create sessions.
  *
- * Extended by `AccountRouteOptions` and `SignupRouteOptions`.
- * Consumers can destructure these from `AppServerContext` once and spread into multiple factories.
- *
- * The per-IP limiter is deliberately *not* here. Each auth surface names its
- * own (`login_ip_rate_limiter`, `signup_ip_rate_limiter`,
- * `bootstrap_ip_rate_limiter`) because the buckets are monotone within their
- * window — see `RateLimiter.reset`. A shared base field made one instance the
- * path of least resistance, which let a failure on any surface spend the
- * budget that bounds guessing on every other one.
+ * A per-IP limiter isn't among them. Each surface names its own, such as
+ * `login_ip_rate_limiter`, so failures on one don't spend the budget of another.
  */
 export interface AuthSessionRouteOptions {
 	session_cookie_name: string;
 }
 
-/**
- * Per-factory configuration for account route specs.
- */
 export interface AccountRouteOptions extends AuthSessionRouteOptions {
 	/**
-	 * Rate limiter for login + password-change attempts, keyed by client IP.
-	 * Pass `null` to disable. The distributed-spray backstop: login is the one
-	 * surface that guesses *other* accounts' credentials, so this bucket is
-	 * never refunded on success (see `RateLimiter.reset`). Password change
-	 * shares it — it is password-bearing on the same account grain, and the
-	 * Rust spine shares the same instance across both.
+	 * Limits failed logins and failed password changes by client IP. `null` disables it.
+	 *
+	 * A login can guess at any account's password, so no success refunds this bucket
+	 * (`RateLimiter.reset`).
 	 */
 	login_ip_rate_limiter: RateLimiter | null;
 	/**
-	 * Per-account failure limiter for login and password change, one bucket
-	 * per key space of `auth/account_rate_keys.ts`: a login's resolved
-	 * account (or its submitted identifier on a miss), and each account's
-	 * password changes apart from its logins. Pass `null` to disable.
+	 * Limits failed logins and failed password changes by account, in separate buckets
+	 * (`auth/account_rate_keys.ts`). A success resets the bucket it used. `null` disables it.
 	 */
 	login_account_rate_limiter: RateLimiter | null;
 	/**
-	 * Rate limiter for successful logins, keyed by the resolved account's id.
-	 * Pass `null` to disable. Bounds the sessions and `login` audit rows one
-	 * account's credentials can mint: a slot is reserved before the password
-	 * is verified and recorded only once a session is minted, so a wrong
-	 * password never charges it, and a full bucket refuses even a right one
-	 * (429, no fail floor, no audit row). Nothing resets it. Independent of
-	 * `login_account_rate_limiter`, which counts failures and resets on
-	 * success. No default here: pass `ctx.login_success_rate_limiter`, which
-	 * `create_app_server` builds from `default_login_success_rate_limit`.
+	 * Limits successful logins by account id, which bounds the sessions and `login` audit rows
+	 * one account's credentials can mint. `null` disables it. Pass
+	 * `ctx.login_success_rate_limiter`.
+	 *
+	 * A full bucket refuses even a right password, with a 429 and no audit row. Only a login
+	 * that mints a session is charged, and nothing resets the bucket.
 	 */
 	login_success_rate_limiter: RateLimiter | null;
 	/**
-	 * Max active sessions per account. A login past it evicts the oldest
-	 * others, never the session it mints. Default `DEFAULT_MAX_SESSIONS`,
-	 * `null` disables; anything but `null` or a positive safe integer throws
-	 * at construction.
+	 * The most sessions an account keeps, a positive safe integer. A login past it evicts the
+	 * oldest others. `null` removes the cap.
+	 *
+	 * @default DEFAULT_MAX_SESSIONS
 	 */
 	max_sessions?: number | null;
 	/**
-	 * Minimum wall-clock time (ms) for login 401 responses. Set to `0` or a
-	 * negative number to disable (e.g., in tests) — announced once on stderr
-	 * (`LOGIN_FAIL_FLOOR_DISABLED_BANNER`). Default
-	 * `DEFAULT_LOGIN_FAIL_FLOOR_MS`.
+	 * The least time a login's 401 takes, in milliseconds, give or take the jitter
+	 * (`start_fail_floor`). `0` or less disables it, for tests only: that prints
+	 * `LOGIN_FAIL_FLOOR_DISABLED_BANNER` to stderr.
+	 *
+	 * @default DEFAULT_LOGIN_FAIL_FLOOR_MS
 	 */
 	login_fail_floor_ms?: number;
 	/**
-	 * Uniform jitter window (±ms) layered on the floor. Set to `0` to disable
-	 * jitter while keeping the floor. Default `DEFAULT_LOGIN_FAIL_JITTER_MS`.
+	 * The jitter on either side of the floor, in milliseconds. `0` or less adds none.
+	 *
+	 * @default DEFAULT_LOGIN_FAIL_JITTER_MS
 	 */
 	login_fail_jitter_ms?: number;
 	/**
-	 * Runtime bootstrap status for the bundled `GET /status` route — when
-	 * `available`, its unauthenticated 401 carries `bootstrap_available: true`
-	 * so a fresh frontend can route to the bootstrap flow. Pass
-	 * `ctx.bootstrap_status` (the live `BootstrapStatus` ref) so the flag tracks
-	 * the one-shot bootstrap completing. Omit when no bootstrap flow is wired —
-	 * `/status` is still served, just without the flag.
+	 * Whether bootstrap is open, for the 401 of `GET /status`
+	 * (`AccountStatusOptions.bootstrap_status`). Pass `ctx.bootstrap_status` itself, not a
+	 * copy: the server updates it when bootstrap closes.
 	 */
 	bootstrap_status?: { available: boolean };
 }
-// `create_account_route_specs` attaches the live handler to each shape
-// below.
 
 /**
- * Create account route specs for session-based auth.
+ * The account's REST routes: `/status`, `/login`, `/logout`, and `/password`, with relative
+ * paths for `prefix_route_specs('/api/account', …)`.
  *
- * The returned specs cover the account surface's REST flows:
- * `/status` (account info + bootstrap availability), `/login`, `/logout`,
- * `/password`. `/status` is bundled
- * here (relative path, prefixed to `/api/account/status` by the caller) so
- * every account surface serves it, matching the Rust `account_router`.
- * Self-service session/token management is on `auth/account_actions.ts`.
+ * A route that ends sessions closes their live connections once that has committed:
+ * `/login` those of the sessions its cap evicts, `/logout` those of the session it ends, and
+ * `/password` all of the account's. They close too when the commit step itself fails, since
+ * it may have landed. The success audit row is written in the same transaction, so when it
+ * is refused the change rolls back and nothing closes.
  *
- * `/login` closes the connections of the sessions its cap evicts, `/logout`
- * those of the session it ends, and `/password` the account's, each once its
- * revocation has committed: `/logout` through the route transaction's
- * post-commit queue (`queue_connection_close`), `/login` and `/password` —
- * which open their own transaction around just their writes — straight after it
- * commits (`close_connections_after_commit`, which logs a failing close rather
- * than failing the committed request), so a later throw can't drop a close a
- * committed revocation owes. All three close also when the commit step itself
- * fails (`TransactionCommitError`), then answer the 500. All on
- * `deps.connection_closer`. Each success audit row is written last in the
- * transaction of the change it reports, so a refused row rolls the change back
- * and closes nothing.
- *
- * @param deps - capabilities (keyring, password, log, audit, connection_closer)
- * @param options - per-factory configuration (session_cookie_name, login_ip_rate_limiter, login_account_rate_limiter, login_success_rate_limiter, bootstrap_status)
- * @returns route specs (not yet applied to Hono)
  * @throws Error when `max_sessions` is neither `null` nor a positive safe integer
  */
 export const create_account_route_specs = (
@@ -327,10 +265,6 @@ export const create_account_route_specs = (
 	});
 
 	return [
-		// `/status` is bundled into the account family (relative path, prefixed
-		// to `/api/account/status` by the caller) so every account surface serves
-		// it — matching the Rust `account_router`. The standalone
-		// `create_account_status_route_spec` stays the building block.
 		create_account_status_route_spec({ bootstrap_status }),
 		attach_route_handler(login_shape, async (route) => {
 			// Per-IP rate limit (before any DB/password work). Reserved, not
@@ -343,7 +277,8 @@ export const create_account_route_specs = (
 			// the account bucket keeps the IP slot: it belongs to the same
 			// address, the wait is bounded, and giving it up would let that
 			// address exceed its cap meanwhile. The `finally` releases whatever
-			// no branch recorded.
+			// no branch settled.
+			//
 			// keyed by the address's rate-limit key (an IPv6 client's /64)
 			const ip_key = login_ip_rate_limiter ? rate_limit_ip_key(route.client_ip) : null;
 			const ip_reserved = await reserve_optional(login_ip_rate_limiter, ip_key, {
@@ -355,11 +290,8 @@ export const create_account_route_specs = (
 			let account_reservation: RateLimitReservation | null = null;
 			let success_reservation: RateLimitReservation | null = null;
 			try {
-				// `UsernameProvided` canonicalizes via `.trim().toLowerCase()` at
-				// parse time — the validated value lands canonical in
-				// `route.input`, so the per-account rate-limit key,
-				// DB lookup, and audit metadata see one form. See
-				// `primitive_schemas.ts` for the schema-layer canonicalization.
+				// `username` is already canonical (`UsernameProvided`), so the
+				// rate-limit key, the lookup, and the audit row see one form.
 				const { username, password: pw } = route.input;
 
 				// Started before the account lookup and awaited on each 401, so the
@@ -376,7 +308,7 @@ export const create_account_route_specs = (
 					? login_account_rate_key(account.id)
 					: login_name_rate_key(username);
 
-				// Per-account rate limit (after DB lookup so the key is canonical)
+				// Per-account rate limit
 				const account_reserved = await reserve_optional(
 					login_account_rate_limiter,
 					account_rate_key,
@@ -389,14 +321,10 @@ export const create_account_route_specs = (
 				}
 				account_reservation = account_reserved.reservation;
 
-				// Per-account success budget, keyed by the resolved account's id —
-				// an unknown username has no account to mint for, so it reserves
-				// nothing. Reserved before the verify, so a full bucket refuses a
-				// right password too and a burst can't all mint before any of it
-				// records; recorded only once a session is minted, and released by
-				// the `finally` on every other path, so a wrong password never
-				// charges it. Its refusal is the plain 429: no fail floor, no audit
-				// row.
+				// Per-account success budget (`login_success_rate_limiter`). An
+				// unknown username has no account to mint for, so it reserves
+				// nothing. Reserved before the verify, so a burst can't all mint
+				// before any of it records.
 				const success_reserved = await reserve_optional(
 					login_success_rate_limiter,
 					account ? account.id : null,
@@ -411,7 +339,8 @@ export const create_account_route_specs = (
 
 				if (!account) {
 					// enumeration prevention: verify_dummy equalizes Argon2id timing;
-					// the fail floor equalizes every other path difference.
+					// the fail floor hides the other path differences, unless the work
+					// outruns it (`DEFAULT_LOGIN_FAIL_FLOOR_MS`).
 					await password.verify_dummy(pw);
 					ip_reserved.reservation.record();
 					account_reservation?.record();
@@ -440,6 +369,7 @@ export const create_account_route_specs = (
 				// refuses rolls the session back, and rides the success, which is
 				// answered only once the commit has landed. The audit row is
 				// written last, so a refused row mints no session.
+
 				// the hashes the cap evicted, read once the eviction ran — what a
 				// failed commit step still closes
 				let evicting: Array<string> = [];
@@ -508,21 +438,16 @@ export const create_account_route_specs = (
 				}
 				const { evicted, set_cookie } = minted;
 
-				// Successful login — clear the account-grain failure history only.
-				// The IP aggregate is deliberately left standing: it is the
-				// distributed-spray backstop, so a success on one account must not
-				// refund the budget shared by every other account reachable from
-				// that address. See `RateLimiter.reset`. A success records nothing
-				// on the failure buckets: both reservations are released. It
-				// records its slot in the success bucket, which nothing resets.
+				// Successful login: forgive the account's failures only. The IP bucket
+				// stands (`login_ip_rate_limiter`), and the success bucket records its
+				// slot.
 				ip_reserved.reservation.release();
 				account_reservation?.release();
 				success_reservation?.record();
 				if (login_account_rate_limiter) login_account_rate_limiter.reset(account_rate_key);
 				// The sessions the cap evicted are gone from the table, but not
-				// from the connections they opened — a WebSocket keeps the
-				// authority it resolved at upgrade, and an SSE stream never
-				// rechecks. Close them now the eviction has committed — inline, not
+				// from the connections they opened — neither a WebSocket nor an
+				// SSE stream checks its session again. Close them now the eviction has committed — inline, not
 				// queued: with no route transaction, a throw later in the handler
 				// would drop a queued close while the eviction stands. No audit
 				// row of their own: there is no eviction event, and the `login`
@@ -553,17 +478,17 @@ export const create_account_route_specs = (
 			await query_session_revoke_by_hash_unscoped(route, session_hash);
 			// Close the live connections of the session this logout ends, once
 			// the revoke has committed — queued, so it never runs before the
-			// commit or on rollback, and it does not depend on the audit row below
-			// (written in the route transaction, so it commits with the revoke).
+			// commit or on rollback. The audit row below is written in the route
+			// transaction, so a refused row rolls the revoke back and drops the
+			// close.
 			// Only that session's: logout ends one credential, and the account's
 			// other sessions, its API tokens and the daemon token stay valid, so
 			// their connections stay open. The audit listeners repeat the same
 			// close on the announced `logout` row, which names the session;
 			// closing is idempotent. The Rust `account_logout` closes the same.
 			queue_connection_close(route, connection_closer, { kind: 'session', session_hash });
-			// Account-grain operation — no `actor_id` (which actor was
-			// resolved per-request is incidental to "this account ended
-			// its session"). Mirrors `login`. `session_id` names the ended
+			// Account-grain operation — no `actor_id`, since the route
+			// resolves no actor. Mirrors `login`. `session_id` names the ended
 			// session, as a `session_revoke` row does — what the revocation
 			// guard closes by.
 			await deps.audit.emit(route, {
@@ -580,11 +505,9 @@ export const create_account_route_specs = (
 			);
 		}),
 		attach_route_handler(password_shape, async (route) => {
-			// Per-IP rate limit (before argon2 work). Reserved, not checked:
-			// the attempt counts against the shared login limiters from here
-			// until it settles, so a concurrent burst of guesses at
-			// `current_password` can't all pass before any of it records. The
-			// `finally` releases whatever no branch recorded.
+			// Per-IP rate limit, before the Argon2 work. Reserved, not checked, as
+			// in login above.
+			//
 			// keyed by the address's rate-limit key (an IPv6 client's /64)
 			const ip_key = login_ip_rate_limiter ? rate_limit_ip_key(route.client_ip) : null;
 			const ip_reserved = await reserve_optional(login_ip_rate_limiter, ip_key, {
@@ -597,12 +520,13 @@ export const create_account_route_specs = (
 			try {
 				const ctx = route.auth;
 				const { current_password, new_password } = route.input;
-				// Defense in depth — see `docs/security.md` §Credential-channel gating.
+				// for the audit rows, defense in depth behind the session gate — see
+				// `docs/security.md` §Credential-channel gating
 				const credential_type = route.credential?.credential_type;
 
 				// per-account rate limit (after context resolution, before argon2 work),
-				// in a key space apart from login's, so failed logins against the
-				// username don't block its owner here
+				// in a key space apart from login's, so failed logins to the
+				// account don't spend its owner's budget here
 				const account_reserved = await reserve_optional(
 					login_account_rate_limiter,
 					password_change_rate_key(ctx.account.id),
@@ -615,11 +539,10 @@ export const create_account_route_specs = (
 				}
 				account_reservation = account_reserved.reservation;
 
-				// Lost to a concurrent change, a delete or a purge: the caller's
-				// `current_password` may have been right when the request was
-				// authorized, so the row says so rather than "user typoed".
-				// Sessions and tokens were already revoked by the winner; no
-				// cookie clear here either.
+				// The race was lost: since the request was authorized, the password
+				// changed, the account was removed, or this session ended.
+				// `current_password` may have been right then, so the row says so
+				// rather than "user typoed". No cookie clear here either.
 				const lost_race = async () => {
 					ip_reserved.reservation.record();
 					account_reservation?.record();
@@ -667,16 +590,10 @@ export const create_account_route_specs = (
 					return route_fail(REST_INVALID_CREDENTIALS);
 				}
 
-				// Verify succeeded — do the throw-y operations FIRST so a fault
-				// (Argon2 OOM, native binding error, DB outage on the UPDATE)
-				// can't wipe the rate-limit history of a caller observing 500s.
-				// Resets happen below, after both calls have settled.
 				const new_hash = await password.hash_password(new_password);
 				// Conditional UPDATE keyed on the verified hash: closes the
 				// verify-write race with a concurrent password change that
-				// commits after the hash was read. Account-grain
-				// operation — `updated_by` stays null (the per-request actor is
-				// incidental; password is account-level state).
+				// commits after the hash was read.
 				//
 				// The UPDATE, the two revocations, and the `password_change`
 				// success row are the route's writes, and commit together or not
@@ -689,11 +606,11 @@ export const create_account_route_specs = (
 				// UPDATE matched nothing — a concurrent change committed first.
 				const change = await transaction_with_post_commit_rollback(route, async (tx_ctx) => {
 					// The account row first, then the session again under it. The
-					// session died between the hash read and here when a delete
-					// (an undelete since makes the row live again, with the
-					// verified hash) or a logout or a session revoke committed —
-					// before the lock was granted, so this read sees it. A change
-					// by a revoked session would otherwise land. A logout or a
+					// session can have ended since the hash read, such as by a
+					// logout or a session revoke, or by a delete (an undelete
+					// since makes the row live again, with the verified hash).
+					// This read sees whatever committed before it. A change by an
+					// ended session would otherwise land. A logout or a
 					// session revoke takes no account row: one after this read
 					// meets the revoke-all at the session row, which ends that
 					// session with the rest. The same pair the token mint takes.
@@ -719,10 +636,8 @@ export const create_account_route_specs = (
 						tx_ctx,
 						ctx.account.id
 					);
-					// Account-grain operation — no `actor_id`. The password is
-					// account-level state; which per-request actor was resolved
-					// has no semantic bearing on "this account changed its
-					// password". Mirrors `login`/`logout`.
+					// Account-grain operation — no `actor_id`, since the route
+					// resolves no actor. Mirrors `login`/`logout`.
 					await deps.audit.emit(tx_ctx, {
 						event_type: 'password_change',
 						account_id: ctx.account.id,
@@ -748,26 +663,16 @@ export const create_account_route_specs = (
 					throw err;
 				});
 
-				// Verify-success contract — the caller proved knowledge, so wipe
-				// their account-grain failure history. The race-loser branch below
-				// re-records one on top of the wiped slate so net cost stays 1 on
-				// that bucket. Deferring from "after verify" to "after UPDATE
-				// settled" closes a bypass — a throw between reset and the UPDATE
-				// could have wiped an attacker's budget.
-				//
-				// The IP aggregate is deliberately not cleared: it is the same
-				// instance login uses, so refunding it here reopens the spray path
-				// through a route that only needs the caller's *own* password. Its
-				// record on the race-loser branch below therefore accumulates
-				// rather than netting out, which is the intent.
+				// `current_password` was right, so its account bucket is forgiven.
+				// Only now, since a fault in the hash or the UPDATE must not wipe
+				// the history. `lost_race` below then records one on the cleared
+				// bucket. The IP bucket stands (`login_ip_rate_limiter`).
 				if (login_account_rate_limiter) {
 					login_account_rate_limiter.reset(password_change_rate_key(ctx.account.id));
 				}
 
-				// A concurrent password change committed after the hash was read —
-				// our `current_password` was correct then, but the row's
-				// `password_hash` no longer matches — or a delete or a purge did,
-				// and the row is a tombstone or gone.
+				// `current_password` was right when the hash was read, so this is a
+				// lost race, not a wrong password.
 				if (!change) return await lost_race();
 
 				const { sessions_revoked, tokens_revoked } = change;

@@ -197,8 +197,9 @@ Beyond the constant-time Argon2id baseline, every 401 response is floored to
 `DEFAULT_LOGIN_FAIL_FLOOR_MS` (250ms) plus `DEFAULT_LOGIN_FAIL_JITTER_MS`
 (±25ms) random jitter. The handler starts the floor timer, then awaits it after
 the work, so observed response time is `max(work, delay)` — found-vs-not-found and
-rate-limit-skipped-vs-not paths all converge. 429 responses are intentionally
-not padded: padding would let blocked attackers hold server resources open.
+rate-limit-skipped-vs-not paths all converge, unless the work outruns the delay.
+429 responses are intentionally not padded: padding would let blocked attackers
+hold server resources open.
 Both floor and jitter are configurable via `login_fail_floor_ms` /
 `login_fail_jitter_ms` on `AccountRouteOptions` — tests set them to `0`. A
 floor of `0` or less turns the defense off, so the route factory announces it
@@ -2065,10 +2066,10 @@ admin-only** (a global `admin` grant on any of the caller's actors). Anyone else
 reaches the scopes on which an active actor of their account holds an _active_
 grant. Any role does, so every holder on a scope can search it, and sees the
 actors holding an active grant there. `scope_ids` narrows either reach, so an
-empty list matches no one; a scope the account doesn't hold answers as an unknown
-one does. The result cap (`ACTOR_SEARCH_LIMIT_MAX`) and the per-account rate
-limit bound enumeration within a held scope. `actor_lookup` needs no
-gate: it resolves only ids the caller already holds, and its rows omit
+empty list matches no one; for a non-admin, a scope the account doesn't hold
+answers as an unknown one does. The result cap (`ACTOR_SEARCH_LIMIT_MAX`) and
+the per-account rate limit bound enumeration within a held scope. `actor_lookup`
+needs no gate: it resolves only ids the caller already holds, and its rows omit
 `account_id`, `email`, timestamps and role state.
 
 **Duplicate prevention**: A partial unique index on
@@ -3062,8 +3063,8 @@ two transactions back, as above.
   spec requires be constant-time.
   Password-path timing defense is separate: `verify_dummy()` equalizes Argon2id
   timing across found/not-found login paths, and an additional 250ms ±25ms
-  floor on 401 responses equalizes every other path difference (DB lookup,
-  rate-limit branches). See Account Enumeration Prevention above.
+  floor on login's 401 responses hides the other path differences, such as the
+  DB lookup, unless the work outruns it. See Account Enumeration Prevention above.
 
 ## Known Limitations
 

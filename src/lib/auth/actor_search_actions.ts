@@ -1,29 +1,5 @@
 /**
- * `actor_search` RPC handler.
- *
- * Pure read — no audit, no side effects. Auth (`account: 'required'`,
- * `actor: 'none'`) + rate-limit (`account`-grain) enforced at the spec
- * layer; see `auth/actor_search_action_specs.ts` for the info-leak audit
- * and threat model.
- *
- * The handler decides the search's reach, which the spec layer can't express:
- *
- * - **Admin** — an account-grain check (any **active** actor on the caller's
- *   account holds a global `admin` role_grant), since the `actor: 'none'`
- *   posture doesn't load `auth.role_grants` for an in-memory check. An admin
- *   reaches everyone.
- * - **Anyone else** — reaches the scopes on which an active actor of the
- *   caller's account holds an active role_grant.
- *
- * `scope_ids` narrows either to the scopes it names. One the caller doesn't hold
- * is dropped silently, so naming only those, or an empty list, answers `[]`.
- *
- * The schema bounds `limit` and `scope_ids`; the handler picks the default
- * `limit` when omitted.
- *
- * `display_name` is omitted (not `null`) when `actor.name` is blank,
- * matching the wire shape `ActorLookupEntryJson.display_name?` — same
- * convention as `auth/actor_lookup_actions.ts`.
+ * The handler of `actor_search`, whose contract is in `auth/actor_search_action_specs.ts`.
  *
  * @module
  */
@@ -43,7 +19,6 @@ import {
 	type ActorSearchOutput
 } from './actor_search_action_specs.ts';
 
-/** Dependencies for `create_actor_search_actions`. */
 export interface ActorSearchActionDeps {
 	log: Logger;
 }
@@ -54,10 +29,10 @@ export const create_actor_search_actions = (_deps: ActorSearchActionDeps): Array
 		ctx: ActionAuthContext
 	): Promise<ActorSearchOutput> => {
 		const { scope_ids } = input;
-		// The tombstone-aware query is what every admission gate reads:
-		// soft-delete leaves `role_grant` rows intact (undelete restores them),
-		// so the blind sibling would admit an account whose only admin grant
-		// hangs off a tombstoned actor.
+		// Read here because `actor: 'none'` loads no role grants. Not
+		// `query_account_has_global_role`: a soft delete leaves `role_grant`
+		// rows intact, so that one would admit an account whose only admin
+		// grant hangs off a tombstoned actor.
 		const is_admin = await query_account_has_active_global_role(
 			ctx,
 			ctx.auth.account.id,

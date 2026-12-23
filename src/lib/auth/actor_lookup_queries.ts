@@ -1,29 +1,5 @@
 /**
- * Batched actor-by-id resolver.
- *
- * Joins `actor` ⨝ `account` so callers see `(username, display_name)` for
- * each actor row. The byline / owner-column / grantor surfaces stamp an
- * actor id, so resolving "who is this actor?" lands the human label in
- * one round trip.
- *
- * Accounts may host multiple actors.
- * The inner join still resolves one row per actor — `actor.account_id`
- * is `NOT NULL` so every actor has exactly one account.
- *
- * Info-leak posture (see `auth/actor_lookup_action_specs.ts` §audit):
- *
- * - Row shape **omits** `account_id` — the join is control-plane,
- *   not wire-visible.
- * - Hard-deleted actors (or account-cascade-orphaned rows) drop out
- *   silently — indistinguishable from never-existed (no tombstone
- *   oracle).
- * - No `created_at` / `updated_at` projected (timing-oracle avoidance).
- * - Response order is unspecified — `WHERE id = ANY(...)` returns
- *   index-scan order in practice but callers must not depend on it.
- *
- * Caller is responsible for capping `ids.length` — the SQL itself does
- * not enforce a bound; the action-spec layer surfaces `invalid_params`
- * via `ACTOR_LOOKUP_IDS_MAX`.
+ * The read behind `actor_lookup` (`auth/actor_lookup_action_specs.ts`).
  *
  * @module
  */
@@ -32,7 +8,7 @@ import type { Uuid } from '../primitive_schemas.ts';
 
 import type { QueryDeps } from '../db/query_deps.ts';
 
-/** Row shape returned to handlers — wire mapping happens at the action layer. */
+/** A resolved actor, before the action trims or drops a blank `display_name`. */
 export interface ActorLookupRow {
 	id: Uuid;
 	username: string;
@@ -40,10 +16,12 @@ export interface ActorLookupRow {
 }
 
 /**
- * Resolve a batch of actor ids to `(id, username, display_name)`. Empty
- * input fast-paths to `[]`. Hard-deleted and soft-deleted actors — and the
- * actors of a soft-deleted account — drop out of the result silently,
- * indistinguishable from never-existed.
+ * Resolve actor ids to their account's username and their own name, in no particular order.
+ *
+ * An actor that is gone or soft-deleted, or whose account is soft-deleted, is left out. A
+ * repeated id gives one row.
+ *
+ * @param ids - not capped here: the action's schema does it (`ACTOR_LOOKUP_IDS_MAX`)
  */
 export const query_actors_by_ids = async (
 	deps: QueryDeps,
