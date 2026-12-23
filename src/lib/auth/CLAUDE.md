@@ -65,7 +65,7 @@ read projects through its table's `*_COLUMNS` const (../../../docs/architecture.
 §Query Modules), pinned to the live schema by
 `src/test/db/column_projections.db.test.ts`.
 
-- `auth/account_queries.ts` — account CRUD (no read returns the hash but `query_account_with_password_hash`, the login lookup; `query_account_by_id` projects `id, username`, `query_account_summary` the `SessionAccount` that `/status` and `account_verify` answer), actor resolution, password update with a verify-write race guard, the admin listing, and the account-row locks (§Row locks).
+- `auth/account_queries.ts` — account CRUD (only `query_account_with_password_hash`, the login lookup, returns the hash here; `/password` reads it through its session, `query_session_live_password_hash`; `query_account_by_id` projects `id, username`, `query_account_summary` the `SessionAccount` that `/status` and `account_verify` answer), actor resolution, password update with a verify-write race guard, the admin listing, and the account-row locks (§Row locks).
 - `auth/actor_lookup_queries.ts` / `auth/actor_search_queries.ts` — batched id → label and prefix search; active actors of active accounts only.
 - `auth/role_grant_queries.ts` — idempotent create, scope-aware lookups, `query_role_grant_revoke_for_scope` (parent-scope cascade), `query_role_grant_lock_active` (the pre-commit reconfirm's lock: the named grants `FOR SHARE`, those still standing).
 - `auth/role_grant_offer_queries.ts` — the offer lifecycle, atomic `query_accept_offer` with sibling supersede, `query_revoke_role_grant` (every revoke's one supersede rule: the revokee's incoming siblings and each offer its actor made that fails the re-check, an `OfferGrantorCheck`), `query_actor_authority_context`, the offer-row lockers, and the `RoleGrantOffer*Error` classes.
@@ -132,8 +132,8 @@ shapes without the handlers and what they import. Shared limits (`DEFAULT_MAX_SE
 
 **`POST /login` timing floor.** Login 401s are floored (`start_fail_floor`,
 `auth/fail_floor.ts`, shared with signup's 403 / 409; twin of the Rust
-`fuz_auth::timing`) so found-wrong-password and not-found converge; 429
-stays fast by design. A disabled floor is announced once per process.
+`fuz_auth::timing`) so found-wrong-password and not-found converge, unless the
+work outruns the floor; 429 stays fast by design. A disabled floor is announced once per process.
 
 **`POST /login` success budget.** `login_success_rate_limiter` (required on
 `AccountRouteOptions`; `default_login_success_rate_limit`) is keyed by the

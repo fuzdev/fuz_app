@@ -225,6 +225,64 @@ describe('login denial timing floor', () => {
 			`expected elapsed (${elapsed.toFixed(1)}ms) >= ${FLOOR_MS - 10}ms (floor=${FLOOR_MS})`
 		);
 	});
+
+	test('a slow account lookup counts toward the floor', async () => {
+		const floor_ms = 600;
+		const lookup_ms = 500;
+		// `Object.create` keeps every other member of the route and its `db` as they are
+		const with_slow_lookup = (spec: RouteSpec): RouteSpec => ({
+			...spec,
+			handler: (route) => {
+				const slow_db = Object.create(route.db, {
+					query_one: {
+						value: async (text: string, values?: Array<unknown>) => {
+							await new Promise((resolve) => setTimeout(resolve, lookup_ms));
+							return route.db.query_one(text, values);
+						}
+					}
+				});
+				return spec.handler(Object.create(route, { db: { value: slow_db } }));
+			}
+		});
+		const test_app = await create_test_app({
+			session_cookie_name,
+			create_route_specs: (ctx) =>
+				prefix_route_specs(
+					'/api/account',
+					create_account_route_specs(ctx.deps, {
+						session_cookie_name,
+						login_ip_rate_limiter: ctx.login_ip_rate_limiter,
+						login_account_rate_limiter: ctx.login_account_rate_limiter,
+						login_success_rate_limiter: ctx.login_success_rate_limiter,
+						login_fail_floor_ms: floor_ms,
+						login_fail_jitter_ms: 0
+					}).map((spec) => (spec.path === '/login' ? with_slow_lookup(spec) : spec))
+				)
+		});
+		try {
+			for (const username of ['nonexistent-slow', test_app.backend.account.username]) {
+				const t0 = performance.now();
+				const res = await test_app.app.request('/api/account/login', {
+					method: 'POST',
+					headers: login_headers,
+					body: JSON.stringify({ username, password: 'wrong-password-1234' })
+				});
+				const elapsed = performance.now() - t0;
+				assert.strictEqual(res.status, 401, username);
+				assert.ok(
+					elapsed >= floor_ms - 10,
+					`${username}: ${elapsed.toFixed(1)}ms, under the floor`
+				);
+				// a floor started after the lookup would take the sum of the two
+				assert.ok(
+					elapsed < floor_ms + lookup_ms - 100,
+					`${username}: ${elapsed.toFixed(1)}ms, the lookup added to the floor`
+				);
+			}
+		} finally {
+			await test_app.cleanup();
+		}
+	});
 });
 
 describe('login refused at password admission', () => {

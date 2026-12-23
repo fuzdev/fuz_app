@@ -362,6 +362,12 @@ export const create_account_route_specs = (
 				// `primitive_schemas.ts` for the schema-layer canonicalization.
 				const { username, password: pw } = route.input;
 
+				// Started before the account lookup and awaited on each 401, so the
+				// lookup, the account and success waits for a slot, and the verify all
+				// count toward it: a 401 takes `max(work, delay)` from here, found or
+				// not. A 429 never awaits it.
+				const delay = start_fail_floor(login_fail_floor_ms, login_fail_jitter_ms);
+
 				// DB lookup first so we can key the per-account rate limit by a canonical value
 				// (account.id) rather than the submitted identifier. Otherwise an attacker could
 				// alternate between username and email to double the per-account bucket.
@@ -402,11 +408,6 @@ export const create_account_route_specs = (
 					});
 				}
 				success_reservation = success_reserved.reservation;
-
-				// Start the minimum-delay timer concurrently with failure work.
-				// Observed response time is max(work, delay) so all 401 paths
-				// (found-wrong-pw, not-found) return in similar time.
-				const delay = start_fail_floor(login_fail_floor_ms, login_fail_jitter_ms);
 
 				if (!account) {
 					// enumeration prevention: verify_dummy equalizes Argon2id timing;

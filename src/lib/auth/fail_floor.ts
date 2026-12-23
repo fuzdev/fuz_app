@@ -8,8 +8,8 @@
  * delay and the loud warning when a floor is turned off. Twin of the Rust
  * spine's `fuz_auth::timing`.
  *
- * 429 responses take no floor: they are answered before it starts, and padding
- * one would let a blocked client hold server resources open.
+ * 429 responses take no floor: padding one would let a blocked client hold
+ * server resources open.
  *
  * @module
  */
