@@ -106,6 +106,7 @@ import { prefix_route_specs } from '#lib/http/route_spec.ts';
 import { create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { GRANT_PATH_ADMIN, GRANT_PATH_SELF_SERVICE } from '#lib/auth/grant_path_schema.ts';
 import { query_create_role_grant } from '#lib/auth/role_grant_queries.ts';
+import { DEFAULT_AUDIT_STREAM_ROLE } from '#lib/auth/audit_log_route_schema.ts';
 import type { AuditLogEvent } from '#lib/auth/audit_log_schema.ts';
 import type { SseNotification, SseStream } from '#lib/realtime/sse.ts';
 
@@ -1205,7 +1206,7 @@ describe_db('connection_closer wiring', (get_db) => {
 				closes,
 				failing,
 				committed,
-				audit_role: sse.required_role,
+				audit_role: DEFAULT_AUDIT_STREAM_ROLE,
 				connect: (identity) => {
 					const ws = create_fake_ws();
 					registry.add_connection(
@@ -1222,7 +1223,8 @@ describe_db('connection_closer wiring', (get_db) => {
 						scope: identity.session_hash,
 						groups: identity.api_token_id
 							? [identity.account_id, identity.api_token_id]
-							: [identity.account_id]
+							: [identity.account_id],
+						required_roles: [DEFAULT_AUDIT_STREAM_ROLE]
 					});
 					return { ws, stream };
 				}

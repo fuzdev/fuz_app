@@ -408,13 +408,13 @@ export interface AppServerOptions {
 	 * this option is set, the field is non-null. Use `require_audit_sse(ctx)` to
 	 * assert the invariant in route factories that depend on it.
 	 *
-	 * Pass `true` for defaults (admin role). `{role}` names the role whose
-	 * revocation closes the streams; pass the same one as the route's
-	 * `required_role`. `keep_alive_ms` sets the streams' keep-alive interval (a test server
-	 * shortens it; default `SSE_KEEP_ALIVE_INTERVAL_MS`). Omit to wire audit SSE
+	 * Pass `true` for defaults. `keep_alive_ms` sets the streams' keep-alive
+	 * interval (a test server shortens it; default
+	 * `SSE_KEEP_ALIVE_INTERVAL_MS`). The role that opens a stream is the
+	 * route's (`AuditLogRouteOptions.required_role`). Omit to wire audit SSE
 	 * manually.
 	 */
-	audit_log_sse?: true | { role?: string; keep_alive_ms?: number | null };
+	audit_log_sse?: true | { keep_alive_ms?: number | null };
 
 	/**
 	 * Whether the auth cleanup runs beside the server — required, with no
@@ -712,9 +712,7 @@ export interface AppServer {
  */
 export const require_audit_sse = (source: { audit_sse: AuditLogSse | null }): AuditLogSse => {
 	if (!source.audit_sse) {
-		throw new Error(
-			'audit_sse is null — pass `audit_log_sse: true` (or `{role}`) in `AppServerOptions`'
-		);
+		throw new Error('audit_sse is null — pass `audit_log_sse: true` in `AppServerOptions`');
 	}
 	return source.audit_sse;
 };
@@ -1215,17 +1213,13 @@ const assemble_app_server = async (
 		? create_audit_log_sse({
 				log,
 				...(typeof options.audit_log_sse === 'object'
-					? { role: options.audit_log_sse.role, keep_alive_ms: options.audit_log_sse.keep_alive_ms }
+					? { keep_alive_ms: options.audit_log_sse.keep_alive_ms }
 					: null),
 				connection_closer: null
 			})
 		: null;
 	if (audit_sse) {
-		releases.push(
-			deps.connection_closer.add(
-				create_sse_connection_closer(audit_sse.registry, audit_sse.required_role)
-			)
-		);
+		releases.push(deps.connection_closer.add(create_sse_connection_closer(audit_sse.registry)));
 		releases.push(deps.audit.add_listener(audit_sse.on_audit_event));
 	}
 

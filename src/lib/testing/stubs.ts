@@ -35,7 +35,6 @@ import type { WsEndpointSpec } from '../actions/ws_endpoint_spec.ts';
 import type { EventSpec, SseNotification } from '../realtime/sse.ts';
 import { AUDIT_LOG_SSE_MAX_PER_SCOPE, type AuditLogSse } from '../realtime/audit_log_sse.ts';
 import { SseRegistry } from '../realtime/sse_registry.ts';
-import { ROLE_ADMIN } from '../auth/role_schema.ts';
 import {
 	AUTH_MIDDLEWARE_PATH,
 	ORIGIN_MIDDLEWARE_PATH,
@@ -207,8 +206,7 @@ export const create_stub_audit_sse = (): AuditLogSse => {
 	return {
 		log: new Logger('test:audit_sse', { level: 'off' }),
 		on_audit_event: () => {},
-		registry,
-		required_role: ROLE_ADMIN
+		registry
 	};
 };
 
@@ -433,9 +431,9 @@ export interface CreateTestAppSurfaceSpecOptions {
 	max_body_size?: number | null;
 	/**
 	 * Symmetric with `AppServerOptions.audit_log_sse` — when set, the context's
-	 * `audit_sse` is a stub stream (`create_stub_audit_sse`, with `role` as its
-	 * `required_role`), so `require_audit_sse` passes in `create_route_specs`,
-	 * and the surface lists the audit event specs as the live server's does.
+	 * `audit_sse` is a stub stream (`create_stub_audit_sse`), so
+	 * `require_audit_sse` passes in `create_route_specs`, and the surface lists
+	 * the audit event specs as the live server's does.
 	 */
 	audit_log_sse?: AppServerOptions['audit_log_sse'];
 	/**
@@ -482,14 +480,7 @@ export interface CreateTestAppSurfaceSpecOptions {
 export const create_test_app_surface_spec = (
 	options: CreateTestAppSurfaceSpecOptions
 ): AppSurfaceSpec => {
-	const audit_sse = options.audit_log_sse
-		? {
-				...create_stub_audit_sse(),
-				...(typeof options.audit_log_sse === 'object' && options.audit_log_sse.role !== undefined
-					? { required_role: options.audit_log_sse.role }
-					: null)
-			}
-		: null;
+	const audit_sse = options.audit_log_sse ? create_stub_audit_sse() : null;
 	const ctx = create_stub_app_server_context(options.session_cookie_name, audit_sse);
 	// the stack's shape: the host gate at `'*'`, a stub `trusted_proxy` at `'*'`,
 	// then the stub auth stack

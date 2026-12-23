@@ -18,7 +18,8 @@
  * the re-read then fails.
  *
  * An admitted stream's keep-alive interval comes from the server's
- * `audit_log_sse` option, through `AuditLogSse` to the route.
+ * `audit_log_sse` option, through `AuditLogSse` to the route. The role whose
+ * revocation closes it is the one the route was gated on.
  *
  * @module
  */
@@ -31,7 +32,7 @@ import { create_audit_log_route_specs } from '#lib/auth/audit_log_routes.ts';
 import { query_revoke_role_grant } from '#lib/auth/role_grant_offer_queries.ts';
 import { query_role_grant_find_active_for_actor } from '#lib/auth/role_grant_queries.ts';
 import { query_actor_soft_delete } from '#lib/auth/account_queries.ts';
-import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
+import { ROLE_ADMIN, ROLE_KEEPER } from '#lib/auth/role_schema.ts';
 import type { Db } from '#lib/db/db.ts';
 import {
 	ERROR_AUTHENTICATION_REQUIRED,
@@ -467,6 +468,40 @@ describe_db('audit log stream keep-alive', (get_db) => {
 		} finally {
 			await sse.cancel();
 		}
+	});
+
+	test("revoking the route's own required_role closes its open streams", async () => {
+		const test_app = await create_test_app({
+			session_cookie_name,
+			db: get_db(),
+			app_options: { audit_log_sse: true },
+			create_route_specs: (ctx) =>
+				prefix_route_specs(
+					'/api/admin',
+					create_audit_log_route_specs({
+						stream: require_audit_sse(ctx),
+						required_role: ROLE_KEEPER
+					})
+				)
+		});
+		const { registry } = require_audit_sse(test_app.server);
+		const closer = test_app.backend.deps.connection_closer;
+		const { account, create_session_headers } = await test_app.create_account({
+			username: `stream_keeper_${admin_counter++}`,
+			roles: [ROLE_KEEPER]
+		});
+		const res = await test_app.app.request(STREAM_PATH, { headers: create_session_headers() });
+		assert.strictEqual(res.status, 200);
+		assert.strictEqual(registry.count, 1);
+
+		const close = (role: string): number =>
+			closer.close_connections({ kind: 'role', account_id: account.id, role });
+		assert.strictEqual(close(ROLE_ADMIN), 0, 'a role the route is not gated on closes nothing');
+		assert.strictEqual(close(ROLE_KEEPER), 1);
+		assert.strictEqual(registry.count, 0);
+		const sse = create_sse_frame_reader(res.body!.getReader());
+		assert.strictEqual((await sse.read_frame()) + '\n\n', SSE_CONNECTED_COMMENT);
+		await sse.wait_for_close();
 	});
 
 	test('a keep_alive_ms that is not positive fails assembly', async () => {

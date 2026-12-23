@@ -222,7 +222,7 @@ describe('SseRegistry', () => {
 		registry.subscribe(before, { scope: 'session_a' });
 		registry.subscribe(failing, { scope: 'session_a' });
 		registry.subscribe(after, { scope: 'session_a' });
-		const pending = registry.subscribe_pending({ scope: 'session_a' });
+		const pending = registry.subscribe_pending({ scope: 'session_a', required_roles: [] });
 		registry.subscribe(bystander, { scope: 'session_b' });
 
 		assert.throws(() => registry.close_by_identity('session_a'), boom);
@@ -286,7 +286,7 @@ describe('SseRegistry.close_all', () => {
 		registry.subscribe(scoped, { scope: 'session_a' });
 		registry.subscribe(grouped, { groups: ['account_a'] });
 		registry.subscribe(anonymous);
-		const pending = registry.subscribe_pending({ scope: 'session_b' });
+		const pending = registry.subscribe_pending({ scope: 'session_b', required_roles: [] });
 
 		assert.strictEqual(registry.close_all(), 4);
 		assert.ok(scoped.closed && grouped.closed && anonymous.closed);
@@ -327,7 +327,11 @@ describe('SseRegistry born-closed registrations', () => {
 		registry.close_all();
 		assert.strictEqual(registry.closing, true);
 
-		const pending = registry.subscribe_pending({ scope: 'session_a', groups: ['account_a'] });
+		const pending = registry.subscribe_pending({
+			scope: 'session_a',
+			groups: ['account_a'],
+			required_roles: []
+		});
 		assert.strictEqual(registry.pending_count, 0, 'never registered');
 		const stream = create_mock_stream<string>();
 		assert.strictEqual(registry.admit(pending, stream), false);
@@ -457,7 +461,11 @@ describe('SseRegistry max_per_scope', () => {
 		);
 		const newcomer = create_mock_stream<string>();
 
-		const pending = registry.subscribe_pending({ channels: ['ch'], scope: 'session_a' });
+		const pending = registry.subscribe_pending({
+			channels: ['ch'],
+			scope: 'session_a',
+			required_roles: []
+		});
 		assert.strictEqual(registry.admit(pending, newcomer), true, 'admitted despite the throw');
 
 		assert.strictEqual(registry.count, 1, 'the evicted stream is gone');
@@ -482,7 +490,11 @@ describe('SseRegistry two-phase registration', () => {
 	test('a pending subscription receives nothing until admitted', () => {
 		const registry: SseRegistry<string> = new SseRegistry();
 		const stream = create_mock_stream<string>();
-		const pending = registry.subscribe_pending({ channels: ['ch'], scope: 'session_a' });
+		const pending = registry.subscribe_pending({
+			channels: ['ch'],
+			scope: 'session_a',
+			required_roles: []
+		});
 
 		assert.strictEqual(registry.count, 0, 'a pending registration is not an open stream');
 		assert.strictEqual(registry.pending_count, 1);
@@ -499,9 +511,21 @@ describe('SseRegistry two-phase registration', () => {
 
 	test('every close reaches a pending subscription', () => {
 		const registry: SseRegistry<string> = new SseRegistry();
-		const by_scope = registry.subscribe_pending({ scope: 'session_a', groups: ['account_a'] });
-		const by_group = registry.subscribe_pending({ scope: 'session_b', groups: ['account_b'] });
-		const untouched = registry.subscribe_pending({ scope: 'session_c', groups: ['account_c'] });
+		const by_scope = registry.subscribe_pending({
+			scope: 'session_a',
+			groups: ['account_a'],
+			required_roles: []
+		});
+		const by_group = registry.subscribe_pending({
+			scope: 'session_b',
+			groups: ['account_b'],
+			required_roles: []
+		});
+		const untouched = registry.subscribe_pending({
+			scope: 'session_c',
+			groups: ['account_c'],
+			required_roles: []
+		});
 
 		assert.strictEqual(registry.close_by_identity('session_a'), 1);
 		assert.strictEqual(registry.close_by_identity('account_b'), 1);
@@ -517,7 +541,11 @@ describe('SseRegistry two-phase registration', () => {
 		const registry: SseRegistry<string> = new SseRegistry({ max_per_scope: 1 });
 		const live = create_mock_stream<string>();
 		registry.subscribe(live, { scope: 'session_a', groups: ['account_a'] });
-		const pending = registry.subscribe_pending({ scope: 'session_a', groups: ['tab_b'] });
+		const pending = registry.subscribe_pending({
+			scope: 'session_a',
+			groups: ['tab_b'],
+			required_roles: []
+		});
 
 		assert.strictEqual(registry.close_by_identity('tab_b'), 1);
 		const stream = create_mock_stream<string>();
@@ -534,7 +562,7 @@ describe('SseRegistry two-phase registration', () => {
 		const live = create_mock_stream<string>();
 		registry.subscribe(live, { scope: 'session_a' });
 
-		const pending = registry.subscribe_pending({ scope: 'session_a' });
+		const pending = registry.subscribe_pending({ scope: 'session_a', required_roles: [] });
 		assert.ok(!live.closed, 'registering pending closes nothing');
 
 		assert.strictEqual(registry.admit(pending, create_mock_stream<string>()), true);
@@ -546,7 +574,8 @@ describe('SseRegistry two-phase registration', () => {
 		const registry: SseRegistry<string> = new SseRegistry({ max_per_scope: 2 });
 		const live = create_mock_stream<string>();
 		registry.subscribe(live, { scope: 'session_a' });
-		for (let i = 0; i < 5; i++) registry.subscribe_pending({ scope: 'session_a' });
+		for (let i = 0; i < 5; i++)
+			registry.subscribe_pending({ scope: 'session_a', required_roles: [] });
 
 		registry.subscribe(create_mock_stream<string>(), { scope: 'session_a' });
 
@@ -558,7 +587,7 @@ describe('SseRegistry two-phase registration', () => {
 	test('the cap never evicts a pending subscription', () => {
 		const registry: SseRegistry<string> = new SseRegistry({ max_per_scope: 1 });
 		// registered first, so it is the scope's oldest entry
-		const pending = registry.subscribe_pending({ scope: 'session_a' });
+		const pending = registry.subscribe_pending({ scope: 'session_a', required_roles: [] });
 		const first = create_mock_stream<string>();
 		registry.subscribe(first, { scope: 'session_a' });
 		const second = create_mock_stream<string>();
@@ -575,7 +604,7 @@ describe('SseRegistry two-phase registration', () => {
 
 	test('unsubscribe removes a pending registration, and its admission is refused', () => {
 		const registry: SseRegistry<string> = new SseRegistry();
-		const pending = registry.subscribe_pending({ scope: 'session_a' });
+		const pending = registry.subscribe_pending({ scope: 'session_a', required_roles: [] });
 
 		pending.unsubscribe();
 
@@ -587,7 +616,7 @@ describe('SseRegistry two-phase registration', () => {
 	test('unsubscribe removes an admitted subscription', () => {
 		const registry: SseRegistry<string> = new SseRegistry();
 		const stream = create_mock_stream<string>();
-		const pending = registry.subscribe_pending({ channels: ['ch'] });
+		const pending = registry.subscribe_pending({ channels: ['ch'], required_roles: [] });
 		registry.admit(pending, stream);
 
 		pending.unsubscribe();
@@ -600,7 +629,7 @@ describe('SseRegistry two-phase registration', () => {
 	test('admit refuses a pending subscription from another registry', () => {
 		const registry: SseRegistry<string> = new SseRegistry();
 		const other: SseRegistry<string> = new SseRegistry();
-		const pending = other.subscribe_pending({ scope: 'session_a' });
+		const pending = other.subscribe_pending({ scope: 'session_a', required_roles: [] });
 
 		assert.strictEqual(registry.admit(pending, create_mock_stream<string>()), false);
 		assert.strictEqual(registry.count, 0);
@@ -611,7 +640,7 @@ describe('SseRegistry two-phase registration', () => {
 		const registry: SseRegistry<string> = new SseRegistry();
 		const first = create_mock_stream<string>();
 		const second = create_mock_stream<string>();
-		const pending = registry.subscribe_pending({ channels: ['ch'] });
+		const pending = registry.subscribe_pending({ channels: ['ch'], required_roles: [] });
 
 		assert.strictEqual(registry.admit(pending, first), true);
 		assert.strictEqual(registry.admit(pending, second), false);

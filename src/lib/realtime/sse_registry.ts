@@ -5,7 +5,8 @@
  * A stream carries two kinds of identity, since the cap and the close want different ones.
  * `scope` is a single, capped identity, the narrowest the stream belongs to (the session
  * hash on the audit stream, so the cap is tabs per session). `groups` are any number of
- * uncapped ones (the account id). A close matches either.
+ * uncapped ones (the account id). A close matches either, and a revoked role's close also
+ * needs the role among the stream's `required_roles`.
  *
  * @module
  */
@@ -14,23 +15,22 @@ import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import type { SseStream } from './sse.ts';
 
-/** One admitted subscriber, as `SseRegistry.broadcast` sees it. */
-export interface Subscriber<T> {
-	stream: SseStream<T>;
+/** A registry entry, pending or admitted. */
+interface SubscriberEntry<T> {
+	/** `null` while the entry is pending admission, so there is nothing to deliver to. */
+	stream: SseStream<T> | null;
 	/** Channels this subscriber listens to. `null` means all channels. */
 	channels: Set<string> | null;
 	/** Primary (capped) identity. `null` when none. */
 	scope: string | null;
 	/** Grouping identities for `close_by_identity`. `null` when none. */
 	groups: Set<string> | null;
+	/** The roles the stream's route was gated on, for `close_by_role`. Empty when ungated. */
+	required_roles: ReadonlyArray<string>;
 }
 
-/**
- * A registry entry: a `Subscriber` whose `stream` is `null` while it is
- * pending admission. No stream, nothing to deliver to — a pending entry is
- * inert by construction.
- */
-type SubscriberEntry<T> = Omit<Subscriber<T>, 'stream'> & { stream: SseStream<T> | null };
+const matches_identity = <T>(subscriber: SubscriberEntry<T>, identity: string): boolean =>
+	subscriber.scope === identity || !!subscriber.groups?.has(identity);
 
 export interface SseRegistryOptions {
 	/**
@@ -64,6 +64,11 @@ export interface SubscribeOptions {
 	 * not subject to the cap.
 	 */
 	groups?: ReadonlyArray<string>;
+	/**
+	 * The roles the route was gated on (any-of). Matched by `close_by_role`, so a
+	 * role-gated route that leaves them out keeps its streams open when the role is revoked.
+	 */
+	required_roles?: ReadonlyArray<string>;
 }
 
 /**
@@ -97,9 +102,9 @@ export interface PendingSubscription {
  *
  * So a route that authenticated a revocable credential registers in two phases.
  * `subscribe_pending` registers the subscription **un-admitted**, where
- * `close_by_identity` already reaches it. The route then re-reads the credential and the
- * role, and `admit` attaches the stream, or refuses when a revocation closed the
- * registration in between.
+ * `close_by_identity` and `close_by_role` already reach it. The route then re-reads the
+ * credential and the role, and `admit` attaches the stream, or refuses when a revocation
+ * closed the registration in between.
  *
  * ## Shutdown
  *
@@ -124,9 +129,13 @@ export interface PendingSubscription {
  * ```ts
  * // two-phase, for a route behind a revocable credential:
  * // scope = session hash (capped), groups = [account id] (close-only)
- * const pending = registry.subscribe_pending({scope: session_hash, groups: [account_id]});
+ * const pending = registry.subscribe_pending({
+ *   scope: session_hash,
+ *   groups: [account_id],
+ *   required_roles: ['admin'] // what the route is gated on, `[]` for none
+ * });
  * // a throw before `admit` must call `pending.unsubscribe()` too
- * if (!(await credential_is_still_live())) {
+ * if (!(await credential_and_role_are_still_live())) {
  *   pending.unsubscribe();
  *   return route_fail(REST_AUTHENTICATION_REQUIRED);
  * }
@@ -228,13 +237,18 @@ export class SseRegistry<T> {
 	/**
 	 * Register a subscription **un-admitted**, the first phase of the two (class doc).
 	 *
-	 * `close_by_identity` reaches it at once. Until `admit` it receives no broadcast, is not
-	 * counted, and evicts nothing. A caller that then refuses the request calls the returned
-	 * handle's `unsubscribe`.
+	 * `close_by_identity` and `close_by_role` reach it at once. Until `admit` it receives no
+	 * broadcast, is not counted, and evicts nothing. A caller that then refuses the request
+	 * calls the returned handle's `unsubscribe`.
 	 *
 	 * Once the registry is closing nothing is registered, and `admit` refuses the handle.
+	 *
+	 * @param options - `required_roles` has to be stated here, empty for a route no role
+	 *   gates, since a revoked role closes only the streams that list it
 	 */
-	subscribe_pending(options?: SubscribeOptions): PendingSubscription {
+	subscribe_pending(
+		options: SubscribeOptions & { required_roles: ReadonlyArray<string> }
+	): PendingSubscription {
 		const subscriber = this.#create_entry(options);
 		if (!this.#closing) this.#subscribers.add(subscriber);
 		const pending: PendingSubscription = {
@@ -287,8 +301,20 @@ export class SseRegistry<T> {
 	 */
 	close_by_identity(identity: string): number {
 		// never filter on admission: a pending registration has to be reachable
+		return this.#close_where((subscriber) => matches_identity(subscriber, identity));
+	}
+
+	/**
+	 * Close and remove every subscriber, pending or admitted, that `identity` matches as in
+	 * `close_by_identity` and whose `required_roles` include `role`, for a revoked role.
+	 *
+	 * @returns the number of subscribers removed
+	 * @throws the first error a stream's `close` threw, after every match was attempted
+	 */
+	close_by_role(identity: string, role: string): number {
 		return this.#close_where(
-			(subscriber) => subscriber.scope === identity || !!subscriber.groups?.has(identity)
+			(subscriber) =>
+				subscriber.required_roles.includes(role) && matches_identity(subscriber, identity)
 		);
 	}
 
@@ -336,7 +362,8 @@ export class SseRegistry<T> {
 			stream: null,
 			channels: options?.channels && options.channels.length > 0 ? new Set(options.channels) : null,
 			scope: options?.scope ?? null,
-			groups: options?.groups && options.groups.length > 0 ? new Set(options.groups) : null
+			groups: options?.groups && options.groups.length > 0 ? new Set(options.groups) : null,
+			required_roles: [...(options?.required_roles ?? [])]
 		};
 	}
 

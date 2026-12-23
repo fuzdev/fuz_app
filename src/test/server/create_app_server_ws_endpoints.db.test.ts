@@ -943,7 +943,7 @@ describe('create_app_server.ws_endpoints', () => {
 				close: () => log_of_stream.push('close'),
 				on_close: () => {}
 			},
-			{ scope: 'session_hash_stream_only', groups: [account_id] }
+			{ scope: 'session_hash_stream_only', groups: [account_id], required_roles: [ROLE_ADMIN] }
 		);
 
 		audit.notify(

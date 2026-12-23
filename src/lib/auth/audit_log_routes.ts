@@ -36,7 +36,7 @@ import { AUDIT_LOG_CHANNEL } from '../realtime/audit_log_sse.ts';
 
 export interface AuditLogRouteOptions {
 	/**
-	 * The role required to open the stream.
+	 * The role required to open the stream. Revoking it closes the account's open ones.
 	 *
 	 * @default DEFAULT_AUDIT_STREAM_ROLE
 	 */
@@ -45,8 +45,8 @@ export interface AuditLogRouteOptions {
 	 * When provided, includes an SSE route at `/audit/stream` for realtime audit
 	 * events. The route registers each stream on `registry` under the
 	 * subscriber's session hash (`scope`) and account id (`groups`, with the
-	 * API token id beside it for a bearer) — the keys
-	 * `SseRegistry.close_by_identity` closes on for auth revocation. An
+	 * API token id beside it for a bearer) and `required_role` — what a
+	 * revocation's close matches on. An
 	 * `AuditLogSse` (`create_audit_log_sse`, or `AppServerContext.audit_sse`)
 	 * satisfies it.
 	 */
@@ -122,7 +122,8 @@ export const create_audit_log_route_specs = (options?: AuditLogRouteOptions): Ar
 			const pending = registry.subscribe_pending({
 				channels: [AUDIT_LOG_CHANNEL],
 				scope: session_hash ?? undefined,
-				groups: api_token_id === null ? [ctx.account.id] : [ctx.account.id, api_token_id]
+				groups: api_token_id === null ? [ctx.account.id] : [ctx.account.id, api_token_id],
+				required_roles: [required_role]
 			});
 			// The pending registration is released on every path that does not
 			// admit it — a refusal, a failed re-read, a throw while building the

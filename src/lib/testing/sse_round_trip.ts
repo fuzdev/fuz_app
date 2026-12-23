@@ -93,7 +93,7 @@ export interface SseRouteTestOptions {
 	/**
 	 * Backend audit event callback — threaded to `create_test_app_server`.
 	 * Use to wire a close-on-revoke guard for consumer SSE registries (e.g.
-	 * `create_revocation_guard(create_sse_connection_closer(registry, role), log)`)
+	 * `create_revocation_guard(create_sse_connection_closer(registry), log)`)
 	 * so `session_revoke_all` closes the tested streams — not needed for a
 	 * registry the route joined to `ctx.deps.connection_closer`, which the
 	 * revoking handler closes itself.

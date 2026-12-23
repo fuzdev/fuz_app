@@ -583,7 +583,8 @@ const subscribe_spec = define_route({
 		const pending = registry.subscribe_pending({
 			channels: ['things'],
 			scope: resolved_auth_session_hash(resolved) ?? undefined,
-			groups: [route.auth.account.id]
+			groups: [route.auth.account.id],
+			required_roles: [] // no role gates this route
 		});
 		// …then re-read the credential: one revoked while the request ran is refused
 		let live: boolean;
@@ -621,7 +622,9 @@ revocation's `close_by_identity` matches. A stream is authorized once, at
 open, so a revocation ends it only by closing it, which is why the handler
 registers in two phases: `subscribe_pending` before the credential re-read,
 `admit` after it. A route that gates on a role re-reads the role there too
-(`refresh_role_grants`), as the audit-log stream does.
+(`refresh_role_grants`), as the audit-log stream does, and registers it in
+`required_roles`, which a revoked role's `close_by_role` matches beside the
+account id.
 `registry.subscribe(stream, options)` is the one-step form, for a stream with
 no revocable credential behind it. The rules are ./security.md §SSE Connection
 Security and §Connection Admission.
@@ -631,7 +634,7 @@ The audit-log stream is factory-managed on `create_app_server`:
 ```typescript
 const { app, audit_sse } = await create_app_server({
 	// ...other options...
-	audit_log_sse: true, // or {role, keep_alive_ms}; pass the same role to the route as `required_role`
+	audit_log_sse: true, // or {keep_alive_ms}; to gate on a role other than admin, pass the route `required_role`
 	create_route_specs: (ctx) => [
 		...prefix_route_specs('/api/admin', create_audit_log_route_specs({ stream: require_audit_sse(ctx) }))
 		// ...other routes
@@ -689,8 +692,9 @@ revocation guard on that closer repeats the close when the audit row is
 announced. What each revocation closes — a logout or `session_revoke` only
 that session's streams, the account-wide events every stream of the account
 — is the table in ./security.md §Closing on Revocation. For lower-level
-control, adapt an `SseRegistry` with `create_sse_connection_closer(registry,
-required_role)` and add it to the closer.
+control, adapt an `SseRegistry` with `create_sse_connection_closer(registry)`
+and add it to the closer. A role-gated route registers its streams with
+`required_roles`, which is what a revoked role closes on.
 
 **Event specs** declare SSE event types with `EventSpec` (its `params` a
 `@fuzdev/fuz_schema` schema) for surface introspection

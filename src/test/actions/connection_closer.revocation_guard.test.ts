@@ -834,18 +834,21 @@ describe('create_revocation_guard: over a RealtimeCloser', () => {
 /** The guard over one SSE registry, as `create_app_server` reaches it through the closer. */
 const create_sse_guard = <T>(
 	registry: SseRegistry<T>,
-	required_role: string | null,
 	log: Logger
 ): ((event: AuditLogEvent) => void) =>
-	create_revocation_guard(create_sse_connection_closer(registry, required_role), log);
+	create_revocation_guard(create_sse_connection_closer(registry), log);
 
 describe('create_revocation_guard: over an SSE registry', () => {
 	test('closes stream when role_grant_revoke matches required role and target account', () => {
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
-		registry.subscribe(stream, { channels: ['audit_log'], groups: ['target-account-1'] });
+		registry.subscribe(stream, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['target-account-1']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		guard(
 			create_test_audit_event({
@@ -863,9 +866,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 		// the stream's role gate admits on global grants only
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
-		registry.subscribe(stream, { channels: ['audit_log'], groups: ['target-account-1'] });
+		registry.subscribe(stream, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['target-account-1']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		guard(
 			create_test_audit_event({
@@ -892,9 +899,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 	test('does not close stream when revoked role does not match required role', () => {
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
-		registry.subscribe(stream, { channels: ['audit_log'], groups: ['target-account-1'] });
+		registry.subscribe(stream, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['target-account-1']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		guard(
 			create_test_audit_event({
@@ -911,9 +922,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 	test('does not close stream when target_account_id does not match', () => {
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
-		registry.subscribe(stream, { channels: ['audit_log'], groups: ['account-a'] });
+		registry.subscribe(stream, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-a']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		guard(
 			create_test_audit_event({
@@ -931,12 +946,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
 		registry.subscribe(stream, {
+			required_roles: ['admin'],
 			channels: ['audit_log'],
 			scope: 'session-hash-1',
 			groups: ['target-account-1']
 		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		for (const event_type of AUDIT_EVENT_TYPES) {
 			if (audit_event_revocation_scopes[event_type] !== 'none') continue;
@@ -957,9 +973,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 	test('ignores an event type fuz_app does not define', () => {
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
-		registry.subscribe(stream, { scope: 'session-hash-1', groups: ['target-account-1'] });
+		registry.subscribe(stream, {
+			required_roles: ['admin'],
+			scope: 'session-hash-1',
+			groups: ['target-account-1']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 		guard(
 			create_test_audit_event({
 				event_type: 'consumer_session_revoke',
@@ -976,11 +996,19 @@ describe('create_revocation_guard: over an SSE registry', () => {
 		test(`${event_type} closes the target account's streams and no other's`, () => {
 			const registry = new SseRegistry<string>();
 			const target = create_mock_stream<string>();
-			registry.subscribe(target, { scope: 'session-hash-1', groups: ['target-account-1'] });
+			registry.subscribe(target, {
+				required_roles: ['admin'],
+				scope: 'session-hash-1',
+				groups: ['target-account-1']
+			});
 			const actor = create_mock_stream<string>();
-			registry.subscribe(actor, { scope: 'session-hash-2', groups: ['admin-account-1'] });
+			registry.subscribe(actor, {
+				required_roles: ['admin'],
+				scope: 'session-hash-2',
+				groups: ['admin-account-1']
+			});
 
-			const guard = create_sse_guard(registry, 'admin', silent_log);
+			const guard = create_sse_guard(registry, silent_log);
 			guard(
 				create_test_audit_event({
 					event_type,
@@ -997,11 +1025,19 @@ describe('create_revocation_guard: over an SSE registry', () => {
 	test('token_revoke closes the stream registered under the revoked token id', () => {
 		const registry = new SseRegistry<string>();
 		const bearer = create_mock_stream<string>();
-		registry.subscribe(bearer, { scope: 'tok_revoked', groups: ['account-1'] });
+		registry.subscribe(bearer, {
+			required_roles: ['admin'],
+			scope: 'tok_revoked',
+			groups: ['account-1']
+		});
 		const session = create_mock_stream<string>();
-		registry.subscribe(session, { scope: 'session-hash-1', groups: ['account-1'] });
+		registry.subscribe(session, {
+			required_roles: ['admin'],
+			scope: 'session-hash-1',
+			groups: ['account-1']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 		guard(
 			create_test_audit_event({
 				event_type: 'token_revoke',
@@ -1017,9 +1053,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 	test('skips token_revoke with outcome=failure', () => {
 		const registry = new SseRegistry<string>();
 		const bearer = create_mock_stream<string>();
-		registry.subscribe(bearer, { scope: 'tok_guessed', groups: ['account-1'] });
+		registry.subscribe(bearer, {
+			required_roles: ['admin'],
+			scope: 'tok_guessed',
+			groups: ['account-1']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 		guard(
 			create_test_audit_event({
 				event_type: 'token_revoke',
@@ -1035,9 +1075,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 	test('skips an outcome outside the enum — only a success revokes', () => {
 		const registry = new SseRegistry<string>();
 		const bearer = create_mock_stream<string>();
-		registry.subscribe(bearer, { scope: 'tok_revoked', groups: ['account-1'] });
+		registry.subscribe(bearer, {
+			required_roles: ['admin'],
+			scope: 'tok_revoked',
+			groups: ['account-1']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 		guard({
 			...create_test_audit_event({
 				event_type: 'token_revoke',
@@ -1053,9 +1097,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 	test('ignores events with null target_account_id', () => {
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
-		registry.subscribe(stream, { channels: ['audit_log'], groups: ['account-a'] });
+		registry.subscribe(stream, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-a']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		guard(
 			create_test_audit_event({
@@ -1071,9 +1119,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 	test('ignores role_grant_revoke with null metadata', () => {
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
-		registry.subscribe(stream, { channels: ['audit_log'], groups: ['account-a'] });
+		registry.subscribe(stream, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-a']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		guard(
 			create_test_audit_event({
@@ -1089,9 +1141,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 	test('ignores role_grant_revoke with metadata missing role field', () => {
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
-		registry.subscribe(stream, { channels: ['audit_log'], groups: ['account-a'] });
+		registry.subscribe(stream, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-a']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		guard(
 			create_test_audit_event({
@@ -1104,12 +1160,12 @@ describe('create_revocation_guard: over an SSE registry', () => {
 		assert.ok(!stream.closed);
 	});
 
-	test('null required_role skips role_grant_revoke but still closes on session/password events', () => {
+	test('a stream registered with no role stays open on role_grant_revoke but closes on session/password events', () => {
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
 		registry.subscribe(stream, { channels: ['audit_log'], groups: ['account-a'] });
 
-		const guard = create_sse_guard(registry, null, silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		// role_grant_revoke is ignored — stream not gated by any role
 		guard(
@@ -1135,10 +1191,18 @@ describe('create_revocation_guard: over an SSE registry', () => {
 		const registry = new SseRegistry<string>();
 		const stream1 = create_mock_stream<string>();
 		const stream2 = create_mock_stream<string>();
-		registry.subscribe(stream1, { channels: ['audit_log'], groups: ['account-a'] });
-		registry.subscribe(stream2, { channels: ['audit_log'], groups: ['account-a'] });
+		registry.subscribe(stream1, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-a']
+		});
+		registry.subscribe(stream2, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-a']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		guard(
 			create_test_audit_event({
@@ -1157,10 +1221,18 @@ describe('create_revocation_guard: over an SSE registry', () => {
 		const registry = new SseRegistry<string>();
 		const stream_a = create_mock_stream<string>();
 		const stream_b = create_mock_stream<string>();
-		registry.subscribe(stream_a, { channels: ['audit_log'], groups: ['account-a'] });
-		registry.subscribe(stream_b, { channels: ['audit_log'], groups: ['account-b'] });
+		registry.subscribe(stream_a, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-a']
+		});
+		registry.subscribe(stream_b, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-b']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		guard(
 			create_test_audit_event({
@@ -1178,9 +1250,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 	test('handles login event without crashing', () => {
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
-		registry.subscribe(stream, { channels: ['audit_log'], groups: ['account-a'] });
+		registry.subscribe(stream, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-a']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		guard(
 			create_test_audit_event({
@@ -1196,9 +1272,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 	test('session_revoke_all closes streams via target_account_id (admin action)', () => {
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
-		registry.subscribe(stream, { channels: ['audit_log'], groups: ['account-a'] });
+		registry.subscribe(stream, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-a']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		// admin revoking another user's sessions — sets target_account_id
 		guard(
@@ -1217,9 +1297,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 	test('session_revoke_all closes streams via account_id (self-service)', () => {
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
-		registry.subscribe(stream, { channels: ['audit_log'], groups: ['account-a'] });
+		registry.subscribe(stream, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-a']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		// user revoking own sessions — only account_id set, no target_account_id
 		guard(
@@ -1239,10 +1323,18 @@ describe('create_revocation_guard: over an SSE registry', () => {
 		const registry = new SseRegistry<string>();
 		const stream_a = create_mock_stream<string>();
 		const stream_b = create_mock_stream<string>();
-		registry.subscribe(stream_a, { channels: ['audit_log'], groups: ['account-a'] });
-		registry.subscribe(stream_b, { channels: ['audit_log'], groups: ['account-b'] });
+		registry.subscribe(stream_a, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-a']
+		});
+		registry.subscribe(stream_b, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-b']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		guard(
 			create_test_audit_event({
@@ -1264,12 +1356,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
 		registry.subscribe(stream, {
+			required_roles: ['admin'],
 			channels: ['audit_log'],
 			scope: 'session-hash-a',
 			groups: ['account-a']
 		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		guard(
 			create_test_audit_event({
@@ -1289,9 +1382,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 		// valid. No reason to close their SSE stream.
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
-		registry.subscribe(stream, { channels: ['audit_log'], groups: ['account-a'] });
+		registry.subscribe(stream, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-a']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		guard(
 			create_test_audit_event({
@@ -1313,17 +1410,19 @@ describe('create_revocation_guard: over an SSE registry', () => {
 			const session_y_stream = create_mock_stream<string>();
 			// another subscriber for the same account but a different session hash
 			registry.subscribe(session_x_stream, {
+				required_roles: ['admin'],
 				channels: ['audit_log'],
 				scope: 'session-hash-x',
 				groups: ['account-a']
 			});
 			registry.subscribe(session_y_stream, {
+				required_roles: ['admin'],
 				channels: ['audit_log'],
 				scope: 'session-hash-y',
 				groups: ['account-a']
 			});
 
-			const guard = create_sse_guard(registry, 'admin', silent_log);
+			const guard = create_sse_guard(registry, silent_log);
 
 			guard(
 				create_test_audit_event({
@@ -1344,12 +1443,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
 		registry.subscribe(stream, {
+			required_roles: ['admin'],
 			channels: ['audit_log'],
 			scope: 'session-hash-x',
 			groups: ['account-a']
 		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		// outcome=success but metadata is malformed — guard must not crash
 		// and must not attempt any close
@@ -1371,9 +1471,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 		const stream = create_mock_stream<string>();
 		// subscriber that only tracks account identity (no session hash) — e.g. a
 		// legacy or non-session-keyed subscription. session_revoke must not affect it.
-		registry.subscribe(stream, { channels: ['audit_log'], groups: ['account-a'] });
+		registry.subscribe(stream, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-a']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		guard(
 			create_test_audit_event({
@@ -1391,9 +1495,13 @@ describe('create_revocation_guard: over an SSE registry', () => {
 	test('password_change closes streams via account_id (self-service)', () => {
 		const registry = new SseRegistry<string>();
 		const stream = create_mock_stream<string>();
-		registry.subscribe(stream, { channels: ['audit_log'], groups: ['account-a'] });
+		registry.subscribe(stream, {
+			required_roles: ['admin'],
+			channels: ['audit_log'],
+			groups: ['account-a']
+		});
 
-		const guard = create_sse_guard(registry, 'admin', silent_log);
+		const guard = create_sse_guard(registry, silent_log);
 
 		// password_change is self-service — only account_id set, no target_account_id
 		guard(
@@ -1428,7 +1536,7 @@ describe('create_revocation_guard: one guard over a WS connection registry and a
 		const registry = new SseRegistry<string>();
 		const closer = create_realtime_closer();
 		closer.add(connection_registry);
-		closer.add(create_sse_connection_closer(registry, ROLE));
+		closer.add(create_sse_connection_closer(registry));
 		return {
 			closer,
 			connection_registry,
@@ -1455,7 +1563,8 @@ describe('create_revocation_guard: one guard over a WS connection registry and a
 		registry.subscribe(stream, {
 			channels: ['audit_log'],
 			scope: HASH_A,
-			groups: [ACCOUNT_A, TOKEN_A]
+			groups: [ACCOUNT_A, TOKEN_A],
+			required_roles: [ROLE]
 		});
 		return { socket, stream };
 	};

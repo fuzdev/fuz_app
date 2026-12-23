@@ -31,7 +31,7 @@ const create_audit_event = create_test_audit_event;
 describe('create_sse_connection_closer', () => {
 	test('each close reaches the streams registered under that identity, pending included', () => {
 		const registry = new SseRegistry<string>();
-		const closer = create_sse_connection_closer(registry, 'admin');
+		const closer = create_sse_connection_closer(registry);
 		const account_id = create_uuid();
 		const other_account_id = create_uuid();
 
@@ -41,7 +41,11 @@ describe('create_sse_connection_closer', () => {
 		registry.subscribe(sibling_stream, { scope: 'session-hash-2', groups: [account_id] });
 		const token_stream = create_mock_stream<string>();
 		registry.subscribe(token_stream, { scope: 'tok_abc', groups: [other_account_id] });
-		const pending = registry.subscribe_pending({ scope: 'session-hash-3', groups: [account_id] });
+		const pending = registry.subscribe_pending({
+			scope: 'session-hash-3',
+			groups: [account_id],
+			required_roles: []
+		});
 
 		assert.strictEqual(
 			closer.close_connections({ kind: 'session', session_hash: 'session-hash-1' }),
@@ -64,41 +68,64 @@ describe('create_sse_connection_closer', () => {
 		assert.strictEqual(registry.pending_count, 0);
 	});
 
-	test('a role target closes the account streams when the role is the gating one', () => {
+	test('a role target closes the account streams gated on that role, pending included', () => {
 		const registry = new SseRegistry<string>();
-		const closer = create_sse_connection_closer(registry, 'admin');
+		const closer = create_sse_connection_closer(registry);
 		const account_id = create_uuid();
 		const stream = create_mock_stream<string>();
-		registry.subscribe(stream, { scope: 'session-hash-1', groups: [account_id] });
+		registry.subscribe(stream, {
+			scope: 'session-hash-1',
+			groups: [account_id],
+			required_roles: ['admin']
+		});
 		const other = create_mock_stream<string>();
-		registry.subscribe(other, { scope: 'session-hash-2', groups: [create_uuid()] });
+		registry.subscribe(other, {
+			scope: 'session-hash-2',
+			groups: [create_uuid()],
+			required_roles: ['admin']
+		});
+		const other_role = create_mock_stream<string>();
+		registry.subscribe(other_role, {
+			scope: 'session-hash-3',
+			groups: [account_id],
+			required_roles: ['steward']
+		});
+		const ungated = create_mock_stream<string>();
+		registry.subscribe(ungated, { scope: 'session-hash-4', groups: [account_id] });
+		const pending = registry.subscribe_pending({
+			groups: [account_id],
+			required_roles: ['steward', 'admin']
+		});
 
 		assert.strictEqual(closer.close_connections({ kind: 'role', account_id, role: 'keeper' }), 0);
 		assert.ok(!stream.closed, 'a role the streams are not gated on closes nothing');
-		assert.strictEqual(closer.close_connections({ kind: 'role', account_id, role: 'admin' }), 1);
+		assert.strictEqual(closer.close_connections({ kind: 'role', account_id, role: 'admin' }), 2);
 		assert.ok(stream.closed);
-		assert.ok(!other.closed);
+		assert.strictEqual(registry.admit(pending, create_mock_stream<string>()), false);
+		assert.ok(!other.closed && !other_role.closed && !ungated.closed);
+	});
 
-		// a registry whose streams are not role-gated has nothing to close by role
-		const ungated_registry = new SseRegistry<string>();
-		const ungated = create_mock_stream<string>();
-		ungated_registry.subscribe(ungated, { scope: 'session-hash-3', groups: [account_id] });
-		const ungated_closer = create_sse_connection_closer(ungated_registry, null);
-		assert.strictEqual(
-			ungated_closer.close_connections({ kind: 'role', account_id, role: 'admin' }),
-			0
-		);
-		assert.ok(!ungated.closed);
+	test('a registration keeps a copy of its roles', () => {
+		const registry = new SseRegistry<string>();
+		const closer = create_sse_connection_closer(registry);
+		const account_id = create_uuid();
+		const required_roles = ['admin'];
+		registry.subscribe(create_mock_stream<string>(), { groups: [account_id], required_roles });
+		registry.subscribe_pending({ groups: [account_id], required_roles });
+		required_roles[0] = 'keeper';
+
+		assert.strictEqual(closer.close_connections({ kind: 'role', account_id, role: 'keeper' }), 0);
+		assert.strictEqual(closer.close_connections({ kind: 'role', account_id, role: 'admin' }), 2);
 	});
 
 	test('close_all_connections closes every stream of the registry', () => {
 		const registry = new SseRegistry<string>();
-		const closer = create_sse_connection_closer(registry, 'admin');
+		const closer = create_sse_connection_closer(registry);
 		const scoped = create_mock_stream<string>();
 		registry.subscribe(scoped, { scope: 'session-hash-1', groups: [create_uuid()] });
 		const anonymous = create_mock_stream<string>();
 		registry.subscribe(anonymous);
-		registry.subscribe_pending({ scope: 'session-hash-2' });
+		registry.subscribe_pending({ scope: 'session-hash-2', required_roles: [] });
 
 		assert.strictEqual(closer.close_all_connections(), 3);
 		assert.ok(scoped.closed && anonymous.closed);
@@ -145,7 +172,8 @@ describe('create_audit_log_sse', () => {
 		const stream = create_mock_stream<SseNotification>();
 		const pending = audit_sse.registry.subscribe_pending({
 			channels: ['audit_log'],
-			groups: ['account-a']
+			groups: ['account-a'],
+			required_roles: []
 		});
 
 		audit_sse.on_audit_event(create_audit_event({ event_type: 'login', account_id: 'account-b' }));
@@ -181,7 +209,8 @@ describe('create_audit_log_sse', () => {
 		const pending = audit_sse.registry.subscribe_pending({
 			channels: ['audit_log'],
 			scope: 'session-a',
-			groups: ['account-a']
+			groups: ['account-a'],
+			required_roles: []
 		});
 
 		guard(
@@ -197,39 +226,16 @@ describe('create_audit_log_sse', () => {
 		assert.strictEqual(audit_sse.registry.count, 0);
 	});
 
-	test('the role option is the role its closer closes on', () => {
-		const connection_closer = create_realtime_closer();
-		const audit_sse = create_audit_log_sse({ role: 'steward', log, connection_closer });
-		const stream = create_mock_stream<SseNotification>();
-		audit_sse.registry.subscribe(stream, { channels: ['audit_log'], groups: ['account-a'] });
-
-		assert.strictEqual(
-			connection_closer.close_connections({
-				kind: 'role',
-				account_id: 'account-a' as any,
-				role: 'admin'
-			}),
-			0
-		);
-		assert.ok(!stream.closed);
-		assert.strictEqual(
-			connection_closer.close_connections({
-				kind: 'role',
-				account_id: 'account-a' as any,
-				role: 'steward'
-			}),
-			1
-		);
-		assert.ok(stream.closed);
-		assert.strictEqual(audit_sse.required_role, 'steward');
-	});
-
 	test('in the emitter order create_app_server registers, the row reaches the stream before the close', () => {
 		const connection_closer = create_realtime_closer();
 		const audit_sse = create_audit_log_sse({ log, connection_closer });
 		const guard = create_revocation_guard(connection_closer, log);
 		const stream = create_mock_stream<SseNotification>();
-		audit_sse.registry.subscribe(stream, { channels: ['audit_log'], groups: ['account-a'] });
+		audit_sse.registry.subscribe(stream, {
+			channels: ['audit_log'],
+			groups: ['account-a'],
+			required_roles: ['admin']
+		});
 
 		const event = create_audit_event({
 			event_type: 'role_grant_revoke',

@@ -34,19 +34,13 @@ export const AUDIT_LOG_CHANNEL = 'audit_log';
  * A `session`, `token` or `account` target closes the streams registered under its id,
  * as their `scope` or in their `groups`, pending registrations included. So a route
  * that admits bearer tokens has to register the API token id for a `token` target to
- * reach it. A `role` target closes the account's streams when its role is
- * `required_role`, and nothing otherwise.
+ * reach it. A `role` target closes the account's streams registered with that role in
+ * their `required_roles`.
  *
  * Twin of the Rust spine's `ConnectionCloser` impl on `SseRegistry`
- * (`fuz_realtime/src/sse.rs`), where each stream carries its own roles.
- *
- * @param required_role - the role every stream of `registry` was gated on, or `null`
- *   when they are not role-gated
+ * (`fuz_realtime/src/sse.rs`).
  */
-export const create_sse_connection_closer = <T>(
-	registry: SseRegistry<T>,
-	required_role: string | null
-): ConnectionCloser => ({
+export const create_sse_connection_closer = <T>(registry: SseRegistry<T>): ConnectionCloser => ({
 	close_connections: (target) => {
 		switch (target.kind) {
 			case 'session':
@@ -56,9 +50,7 @@ export const create_sse_connection_closer = <T>(
 			case 'account':
 				return registry.close_by_identity(target.account_id);
 			case 'role':
-				return required_role !== null && target.role === required_role
-					? registry.close_by_identity(target.account_id)
-					: 0;
+				return registry.close_by_role(target.account_id, target.role);
 			default:
 				throw new UnreachableError(target);
 		}
@@ -77,11 +69,6 @@ export interface AuditLogSse {
 	 * audit emitter, and a hand wiring registers it itself.
 	 */
 	on_audit_event: (event: AuditLogEvent) => void;
-	/**
-	 * The role whose revocation closes the account's streams, for a caller that adapts
-	 * `registry` with `create_sse_connection_closer`.
-	 */
-	required_role: string;
 	/**
 	 * Each stream's keep-alive interval (`SseStreamOptions.keep_alive_ms`), read by the
 	 * audit stream route.
@@ -153,21 +140,12 @@ export const AUDIT_LOG_SSE_MAX_PER_SCOPE = 10;
  * ```
  */
 export const create_audit_log_sse = (options: {
-	/**
-	 * The role the stream's route is gated on. Revoking it closes the account's streams.
-	 *
-	 * Pass the route the same one, as `AuditLogRouteOptions.required_role`. It isn't read
-	 * from here.
-	 *
-	 * @default 'admin'
-	 */
-	role?: string;
 	log: Logger;
 	/**
 	 * The backend's `deps.connection_closer`. The new registry is added to it for good.
 	 *
 	 * With `null` no revocation closes these streams until the caller adds
-	 * `create_sse_connection_closer(registry, required_role)` itself, which is how to keep
+	 * `create_sse_connection_closer(registry)` itself, which is how to keep
 	 * the remover `add` returns.
 	 */
 	connection_closer: RealtimeCloser | null;
@@ -187,15 +165,13 @@ export const create_audit_log_sse = (options: {
 	keep_alive_ms?: number | null;
 }): AuditLogSse => {
 	validate_sse_keep_alive_ms(options.keep_alive_ms);
-	const role = options.role ?? 'admin';
 	const max_per_scope =
 		options.max_per_scope === undefined ? AUDIT_LOG_SSE_MAX_PER_SCOPE : options.max_per_scope;
 	const registry = new SseRegistry<SseNotification>({ max_per_scope, log: options.log });
-	options.connection_closer?.add(create_sse_connection_closer(registry, role));
+	options.connection_closer?.add(create_sse_connection_closer(registry));
 
 	return {
 		log: options.log,
-		required_role: role,
 		keep_alive_ms: options.keep_alive_ms,
 		on_audit_event: (event: AuditLogEvent): void => {
 			registry.broadcast(AUDIT_LOG_CHANNEL, { method: event.event_type, params: event });

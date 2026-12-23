@@ -220,7 +220,7 @@ const surface_cases: Array<[label: string, surface_case: SurfaceCase]> = [
 	['surface_route false', { options: { surface_route: false } }],
 	['surface_route true', { options: { surface_route: true } }],
 	['audit_log_sse true', { options: { audit_log_sse: true } }],
-	['audit_log_sse with a role', { options: { audit_log_sse: { role: ROLE_KEEPER } } }],
+	['audit_log_sse with keep_alive_ms', { options: { audit_log_sse: { keep_alive_ms: 1000 } } }],
 	['post_route_middleware', { options: { post_route_middleware: [post_route_spec] } }],
 	[
 		'origin_carve_outs',
