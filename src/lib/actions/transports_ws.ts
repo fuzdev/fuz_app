@@ -1,19 +1,7 @@
 /**
- * Frontend WebSocket transport — thin adapter over `WebsocketRpcConnection`.
- *
- * Delegates request/response correlation, the durable queue, the heartbeat,
- * and `AbortSignal`-driven cancel to the underlying connection (the
- * canonical implementation is `FrontendWebsocketClient`). The transport's
- * own job is the `Transport` contract: route inbound server-pushed
- * messages into `peer.receive`, send the resulting response back over the
- * socket (the server→client ActionPeer receive loop), and translate the
- * connection's `Promise<R>`/`ThrownJsonrpcError` shape into
- * `JsonrpcResponseOrError` envelopes. No parallel pending-request map.
- *
- * An inbound `peer/ping` whose `id` is a string or number is answered directly
- * via the built-in `peer_ping_responder` — a protocol-liveness concern that
- * works with zero consumer wiring, the same way the server runs the
- * `heartbeat` echo.
+ * The WebSocket transport, `FrontendWebsocketTransport`, over a connection that correlates
+ * responses, queues requests, and sends heartbeats itself (`WebsocketRpcConnection`, which
+ * `FrontendWebsocketClient` implements).
  *
  * @module
  */
@@ -53,16 +41,11 @@ import { PEER_PING_METHOD, peer_ping_responder } from './peer_ping.ts';
 import { resolve_action_log, type ActionLog } from './action_event_types.ts';
 
 /**
- * The WebSocket URL of `path` on the page's own origin — `ws:` for an `http:`
- * page, `wss:` for `https:` — the shape a backend served behind the same origin
- * as the frontend (nginx in production, the Vite dev proxy in dev) is reached
- * at. Absolute because older browsers reject a relative WebSocket URL.
+ * The WebSocket URL of `path` on the page's own origin: `ws:` on an `http:` page, `wss:` on
+ * `https:`. Absolute, because older browsers reject a relative WebSocket URL. Without a page (SSR,
+ * prerender), `path` unchanged.
  *
- * Off the browser (SSR, prerender) there is no page origin and nothing
- * connects, so `path` comes back unchanged.
- *
- * @param path - the endpoint path, e.g. `/api/ws`
- * @returns the absolute same-origin WebSocket URL in a browser, else `path`
+ * @param path - starts with `/`, such as `/api/ws`
  */
 export const to_same_origin_ws_url = (path: string): string => {
 	if (typeof location === 'undefined') return path;
@@ -70,9 +53,6 @@ export const to_same_origin_ws_url = (path: string): string => {
 	return `${protocol}//${location.host}${path}`;
 };
 
-/**
- * Minimal interface for a WebSocket connection, decoupled from the concrete Socket Cell.
- */
 export interface WebsocketConnection {
 	send: (data: object) => boolean;
 	readonly connected: boolean;
@@ -81,25 +61,21 @@ export interface WebsocketConnection {
 }
 
 /**
- * RPC-capable WebSocket connection — a `WebsocketConnection` that also
- * handles request/response correlation with timeout, queue,
- * `AbortSignal` cancel, and explicit-id support. Required by
- * `FrontendWebsocketTransport` so it can delegate the pending-map
- * bookkeeping to one canonical implementation
- * (`FrontendWebsocketClient`) instead of running a parallel one.
- *
- * Consumer wrappers around `FrontendWebsocketClient` (e.g. zzz's
- * `Socket`) implement this by adding a one-line delegate to the
- * underlying client's `request`.
+ * A `WebsocketConnection` that also sends requests and matches each to its response.
+ * `FrontendWebsocketClient` implements it, and a wrapper around that client delegates `request` and
+ * `will_reconnect` to it.
  */
 export interface WebsocketRpcConnection extends WebsocketConnection {
 	/**
-	 * Whether the connection is down but opening on its own (connecting, or
-	 * waiting out a scheduled reconnect), so a request queued now will be
-	 * sent without a `connect()` call. `FrontendWebsocketTransport` queues
-	 * only while this holds.
+	 * Whether the connection is down but opening on its own (connecting, or waiting out a scheduled
+	 * reconnect), so a request queued now doesn't wait on a `connect()` call.
+	 * `FrontendWebsocketTransport.queues` returns it.
 	 */
 	readonly will_reconnect: boolean;
+	/**
+	 * Send a request and resolve with its `result`. `FrontendWebsocketTransport` answers a rejection
+	 * with the code of its `ThrownJsonrpcError`, or `internal_error` for most other errors.
+	 */
 	request: (
 		method: string,
 		params: unknown,
@@ -107,17 +83,15 @@ export interface WebsocketRpcConnection extends WebsocketConnection {
 	) => Promise<unknown>;
 }
 
-/** Options for `FrontendWebsocketTransport`. */
 export interface FrontendWebsocketTransportOptions {
 	/**
-	 * Largest outbound message, in UTF-8 bytes of its JSON encoding. A larger
-	 * request or notification is refused with an `invalid_request` error
-	 * (`data.reason` `payload_too_large`) without being sent — the server
-	 * closes the socket on an oversized one (failing every request in flight
-	 * on it) rather than replying with an error. Defaults to
-	 * `DEFAULT_WS_MAX_MESSAGE_BYTES`, the server's default cap; a consumer
-	 * that raises the server's `max_message_bytes` passes the same value
-	 * here. `null` skips the measurement; any other value that isn't a safe
+	 * Largest message `send` sends, in UTF-8 bytes of its JSON encoding. A larger request or
+	 * notification is refused with an `invalid_request` error (`data.reason` `payload_too_large`)
+	 * without being sent, since the server closes the socket on an oversized one, failing every request
+	 * in flight on it. The answer to a request from the server is not measured.
+	 *
+	 * The default is the server's default cap. A consumer that raises the server's `max_message_bytes`
+	 * passes the same value here. `null` skips the measurement; any other value that isn't a safe
 	 * integer 0 or more makes the constructor throw.
 	 *
 	 * @default DEFAULT_WS_MAX_MESSAGE_BYTES
@@ -149,27 +123,22 @@ export const create_message_too_large_error = (
 });
 
 /**
- * Thin adapter over `WebsocketRpcConnection` (canonical implementation:
- * `FrontendWebsocketClient`). Routes inbound server-pushed requests and
- * notifications into the supplied `receive` callback and sends the request
- * response back over the socket; an inbound `peer/ping` whose `id` is a string
- * or number is answered by the built-in responder, not by `receive`. Responses
- * to requests *we* sent are owned by the connection's own `request()` pending
- * map and are ignored here.
- * An oversized outbound message (`max_message_bytes`) fails with an error
- * envelope instead of being sent (see
- * `FrontendWebsocketTransportOptions`).
+ * Sends over a `WebsocketRpcConnection`, and passes the requests and notifications the server sends
+ * to `receive` (normally `ActionDispatcher.receive`), sending its answer to a request back over the
+ * socket. A `peer/ping` whose `id` is a string or number is answered here instead, with no handler
+ * needed.
+ *
+ * `send` answers a request the connection rejects with an error response, keeping the code. A
+ * notification while disconnected answers `service_unavailable`, whatever `queue` says.
  */
 export class FrontendWebsocketTransport implements Transport {
 	readonly transport_name = 'frontend_websocket_rpc' as const;
 
 	/**
-	 * A request sent with `queue: true` waits in the connection's durable queue
-	 * while disconnected — but only while the connection `will_reconnect` on
-	 * its own. After a close that won't reopen (superseded, permission revoked,
-	 * `disconnect()`, auto-reconnect off) this is `false`, so
-	 * `Transports.get_transport` falls back to a ready transport (HTTP) rather
-	 * than leave the request waiting on a `connect()` nobody may call.
+	 * Whether the connection `will_reconnect` on its own. `false` after a close that won't
+	 * reopen, such as a supersede or a `disconnect()`, so `Transports.get_transport` falls back to a
+	 * ready transport (HTTP) rather than leave the request waiting on a `connect()` nobody may call.
+	 * `send` doesn't check it, so a direct call with `queue: true` can still wait on one.
 	 */
 	get queues(): boolean {
 		return this.#connection.will_reconnect;
@@ -213,13 +182,6 @@ export class FrontendWebsocketTransport implements Transport {
 				const data = JSON.parse(event.data);
 
 				if (is_jsonrpc_request(data)) {
-					// Built-in protocol responder — answer a server-initiated
-					// `peer/ping` liveness probe over the same socket with zero
-					// consumer wiring (the production twin of the cross-process
-					// test transport's echo responder). Without this the server's
-					// server→client `peer/ping` round-trip would always time out
-					// against a real frontend.
-					//
 					// `is_jsonrpc_request` checks only that `id` is a key: a ping whose id
 					// isn't a string or number goes to `receive`, where
 					// `ActionDispatcher.receive` answers `invalid_request`.
@@ -229,11 +191,6 @@ export class FrontendWebsocketTransport implements Transport {
 						);
 						return;
 					}
-					// Any other server-initiated request: dispatch through the peer
-					// and send its response back over the socket — completing the
-					// server→client receive loop. (Previously the response was
-					// computed and dropped, so a consumer-handled server request
-					// never got a reply.)
 					const response = await this.#receive(data);
 					if (response !== null && typeof response === 'object') {
 						this.#connection.send(response);
@@ -244,7 +201,6 @@ export class FrontendWebsocketTransport implements Transport {
 				if (is_jsonrpc_notification(data)) {
 					await this.#receive(data);
 				}
-				// Responses are owned by `connection.request()` — ignore here.
 			} catch (error) {
 				this.#log?.error('[ws_transport] error parsing WebSocket message:', error);
 			}
@@ -272,12 +228,8 @@ export class FrontendWebsocketTransport implements Transport {
 		// silently dropping would masquerade as success at the rpc_client
 		// layer (caller would see `{ok: true}` for a lost message).
 		//
-		// Requests have no such gate here: `connection.request()` throws
-		// `ThrownJsonrpcError` with the right code (`service_unavailable`
-		// when not connected, `queue_overflow` when the durable queue is
-		// full, `request_cancelled` on abort, server's wire code for peer
-		// error frames), and the catch block below preserves that code
-		// verbatim in the error envelope. Queuing is routed via `queue`.
+		// Requests need no gate: `connection.request()` rejects, and the catch
+		// below keeps the rejection's code.
 		const queue = options?.queue ?? false;
 		if (this.#max_message_bytes !== null) {
 			// TODO measure where the frame is serialized (the connection's `send`)
@@ -336,8 +288,6 @@ export class FrontendWebsocketTransport implements Transport {
 	 * Detach the inbound message and error handlers registered on the
 	 * connection. Idempotent — subsequent calls no-op. Does not close the
 	 * underlying connection (that lifecycle is owned by the caller).
-	 *
-	 * @mutates this - clears the two stored unsubscribe references after invoking them
 	 */
 	dispose(): void {
 		if (this.#remove_message_handler) {

@@ -1141,7 +1141,7 @@ closes only connections an endpoint gated on the revoked role
 (`required_roles`), and only for a global grant — a role gate admits on global
 grants alone, so a scoped revoke closes nothing. An endpoint gated on several
 roles closes on the loss of any of them, whether or not the account still
-holds another; its client can then connect again.
+holds another; its client may connect again, and the role gate decides.
 Nothing is sent on a socket after its close. On the Rust spine a role
 revocation's handler queues no close of its own: its audit row, emitted in the
 transaction, queues the close its revocation scope names, which a failed
@@ -2473,7 +2473,7 @@ server, that means every other local dev server, notebook, or
 isn't `raw_body` requires `Content-Type: application/json`, bodyless or not
 (logout), and a `raw_body` route refuses a `POST` with no `Content-Type` or a
 CORS-safelisted one (`text/plain`, form-encoded, multipart) — 415
-`unsupported_content_type`, before reading a credential or the body. A
+`unsupported_content_type`, before the route's auth check. A
 `Content-Type` sent twice, empty, or off the grammar is refused the same way,
 read from the lines the client sent. Those are the requests a browser sends
 cross-origin without a preflight, cookie attached; any other type is

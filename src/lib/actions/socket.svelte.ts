@@ -1,30 +1,10 @@
 /**
- * Frontend WebSocket client — portable, Svelte-reactive, implements `WebsocketConnection`.
+ * A reactive WebSocket client for the browser, the connection `FrontendWebsocketTransport` sends
+ * over.
  *
- * Plain class with `$state` runes (no Cell inheritance, no app coupling).
- * Drop into any SvelteKit frontend as the underlying connection for
- * `FrontendWebsocketTransport`. Handles auto-reconnect with exponential
- * backoff, respects `WS_CLOSE_SESSION_REVOKED` (no reconnect loop after the
- * server revokes auth), `WS_CLOSE_CONNECTION_LIMIT` (no reconnect after the
- * server closes this socket to admit a newer one — closed until the user
- * acts), and `WS_CLOSE_PERMISSION_REVOKED` (no reconnect after the account
- * lost the role the endpoint requires — closed until the user acts), exposes
- * reactive status for UI indicators, and ships three
- * correctness primitives default-on:
- *
- * - `FrontendWebsocketClient.request` — promise-based JSON-RPC with
- *   auto-assigned ids and a pending-id map. Intercepts responses on the
- *   message path so request/response correlation is transport-level rather
- *   than re-invented per consumer.
- * - **Durable queue** — `request()` calls made while disconnected buffer up
- *   to `DEFAULT_QUEUE_MAX_SIZE` requests and flush on reopen. Overflow
- *   rejects with `queue_overflow`. Raw `FrontendWebsocketClient.send`
- *   is drop-on-disconnect (fire-and-forget notifications want that).
- * - **Activity-aware heartbeat** — a shared `heartbeat` request fires when
- *   either direction has been idle for the interval; receive-silence past
- *   the receive timeout (`DEFAULT_HEARTBEAT_RECEIVE_TIMEOUT`, never less
- *   than `HEARTBEAT_RECEIVE_TIMEOUT_MIN_FACTOR` × the interval) closes with
- *   `WS_CLOSE_CLIENT_HEARTBEAT_TIMEOUT` and lets auto-reconnect pick back up.
+ * `FrontendWebsocketClient` sends JSON-RPC requests as promises, queues them while disconnected,
+ * reconnects with exponential backoff, and keeps an idle socket alive with a heartbeat. The queue,
+ * the reconnect, and the heartbeat are on by default (`FrontendWebsocketClientOptions`).
  *
  * @module
  */
@@ -60,7 +40,11 @@ export const DEFAULT_RECONNECT_DELAY = 1000;
 export const DEFAULT_RECONNECT_DELAY_MAX = 10000;
 /** Exponential backoff factor: delay = base * factor^(attempt-1). */
 export const DEFAULT_BACKOFF_FACTOR = 1.5;
-/** Idle interval before sending a heartbeat (ms). */
+/**
+ * Idle interval before sending a heartbeat (ms). Keep 1.5 × this under the server's
+ * `DEFAULT_WS_RECEIVE_TIMEOUT` (`actions/register_action_ws.ts`), or the server can close an idle
+ * client.
+ */
 export const DEFAULT_HEARTBEAT_INTERVAL = 30_000;
 /**
  * Max receive silence before closing with `WS_CLOSE_CLIENT_HEARTBEAT_TIMEOUT`
@@ -70,11 +54,11 @@ export const DEFAULT_HEARTBEAT_RECEIVE_TIMEOUT = 60_000;
 /**
  * Minimum ratio of the heartbeat receive timeout to the heartbeat interval.
  *
- * A heartbeat goes out once a direction has been idle for `interval`, and the
- * check runs every `interval / 2`, so on an idle socket it can leave up to
- * 1.5 × `interval` after the last receive — and its response needs a round
- * trip on top. A receive timeout under 2 × `interval` can close a healthy
- * idle socket before its heartbeat is answered, so it's clamped up to this.
+ * A heartbeat goes out once a direction has been idle for `interval`, and for an interval of
+ * 200 ms or more the check runs every `interval / 2`. So on an idle socket it can leave up to
+ * 1.5 × `interval` after the last receive, and its response needs a round trip on top. A receive
+ * timeout under 2 × `interval` can close a healthy idle socket before its heartbeat is answered,
+ * so it's clamped up to this.
  */
 export const HEARTBEAT_RECEIVE_TIMEOUT_MIN_FACTOR = 2;
 
@@ -97,31 +81,33 @@ const is_serializable = (value: unknown): boolean => {
 };
 
 /**
- * Resolve the effective heartbeat receive timeout for `interval`: the given
- * `receive_timeout` (or `DEFAULT_HEARTBEAT_RECEIVE_TIMEOUT`), raised to at
- * least `HEARTBEAT_RECEIVE_TIMEOUT_MIN_FACTOR` × `interval`.
- *
- * @param interval - heartbeat idle interval in ms
- * @param receive_timeout - requested receive timeout in ms
- * @returns the receive timeout in ms the client enforces
+ * The receive timeout in ms that the client enforces for a heartbeat `interval` in ms:
+ * `receive_timeout`, raised to at least `HEARTBEAT_RECEIVE_TIMEOUT_MIN_FACTOR` × `interval`.
  */
 export const resolve_heartbeat_receive_timeout = (
 	interval: number,
 	receive_timeout: number = DEFAULT_HEARTBEAT_RECEIVE_TIMEOUT
 ): number => Math.max(receive_timeout, interval * HEARTBEAT_RECEIVE_TIMEOUT_MIN_FACTOR);
-/** Default bound on buffered requests while disconnected. Overflow rejects. */
+/**
+ * Default bound on buffered requests while disconnected. Overflow rejects.
+ *
+ * Stays under `MAX_PRE_ADMISSION_FRAMES` (`actions/ws_socket_session.ts`): the queue is flushed as
+ * the socket opens, and the server closes a socket that sends more frames than that before it's
+ * admitted.
+ */
 export const DEFAULT_QUEUE_MAX_SIZE = 100;
 
 /**
  * Client-side WebSocket status.
  *
- * - `initial` — never connected; `connect()` has not been called.
+ * - `initial` — before the first `connect()`, which does nothing off the browser.
  * - `connecting` — WebSocket `readyState === CONNECTING`.
- * - `connected` — WebSocket `readyState === OPEN`.
- * - `reconnecting` — close fired; waiting out backoff before next attempt.
- * - `closed` — socket is not open, and nothing is scheduled to reopen it.
- *   Terminal only when `revoked` is `true`; otherwise `connect()` reopens,
- *   including after a `superseded` or permission-revoked close.
+ * - `connected` — opened, and its close event hasn't arrived, so a socket that is closing still
+ *   reads `connected`.
+ * - `reconnecting` — waiting out the backoff before the next attempt, after a close or a
+ *   `WebSocket` that couldn't be constructed.
+ * - `closed` — not open, and nothing is scheduled to reopen it. `connect()` does, unless the client
+ *   is `revoked`.
  */
 export type SocketStatus = 'initial' | 'connecting' | 'connected' | 'reconnecting' | 'closed';
 
@@ -129,30 +115,43 @@ export type SocketMessageHandler = (event: MessageEvent) => void;
 export type SocketErrorHandler = (event: Event) => void;
 
 export interface FrontendWebsocketReconnectOptions {
-	/** Base reconnect delay in ms. Defaults to 1000. */
+	/**
+	 * Base reconnect delay in ms.
+	 *
+	 * @default DEFAULT_RECONNECT_DELAY
+	 */
 	delay?: number;
-	/** Max reconnect delay in ms (cap on exponential backoff). Defaults to 10000. */
+	/**
+	 * Max reconnect delay in ms (cap on exponential backoff).
+	 *
+	 * @default DEFAULT_RECONNECT_DELAY_MAX
+	 */
 	delay_max?: number;
-	/** Exponential backoff factor. Defaults to 1.5. */
+	/**
+	 * Exponential backoff factor.
+	 *
+	 * @default DEFAULT_BACKOFF_FACTOR
+	 */
 	factor?: number;
 }
 
 export interface FrontendWebsocketHeartbeatOptions {
 	/**
-	 * Idle duration (ms) after which a heartbeat is sent — when either nothing
-	 * has been sent or nothing has been received for this long, so both ends'
-	 * silence detectors stay fed. Traffic in both directions defers it, so
-	 * chatty connections never emit extras. Defaults to
-	 * `DEFAULT_HEARTBEAT_INTERVAL`.
+	 * Idle duration (ms) after which a heartbeat is sent, when either nothing has been sent or nothing
+	 * has been received for this long. Traffic in both directions defers it.
+	 *
+	 * Keep 1.5 × this under the server's `receive_timeout` (`DEFAULT_WS_RECEIVE_TIMEOUT` unless the
+	 * endpoint sets one), or the server can close an idle socket before its heartbeat goes out.
+	 *
+	 * @default DEFAULT_HEARTBEAT_INTERVAL
 	 */
 	interval?: number;
 	/**
-	 * Receive-silence (ms) after which the client closes the socket with
-	 * `WS_CLOSE_CLIENT_HEARTBEAT_TIMEOUT`, letting auto-reconnect kick
-	 * in. Defaults to `DEFAULT_HEARTBEAT_RECEIVE_TIMEOUT`; either way it's
-	 * raised to at least `HEARTBEAT_RECEIVE_TIMEOUT_MIN_FACTOR` × `interval`
-	 * (see `resolve_heartbeat_receive_timeout`), so a long `interval` alone
-	 * is safe.
+	 * Receive silence (ms) after which the client closes the socket with
+	 * `WS_CLOSE_CLIENT_HEARTBEAT_TIMEOUT` and reconnects. Raised to at least
+	 * `HEARTBEAT_RECEIVE_TIMEOUT_MIN_FACTOR` × `interval`.
+	 *
+	 * @default DEFAULT_HEARTBEAT_RECEIVE_TIMEOUT
 	 */
 	receive_timeout?: number;
 }
@@ -161,31 +160,29 @@ export interface FrontendWebsocketQueueOptions {
 	/**
 	 * Maximum number of requests held while the socket is disconnected.
 	 * Enqueue past this rejects the new call with a `queue_overflow` error.
-	 * Defaults to `DEFAULT_QUEUE_MAX_SIZE`.
+	 *
+	 * @default DEFAULT_QUEUE_MAX_SIZE
 	 */
 	max_size?: number;
 }
 
 export interface FrontendWebsocketClientOptions {
 	/**
-	 * Auto-reconnect policy. `false` disables reconnect entirely; `true` or
-	 * omit for default timing; pass an object to customize.
+	 * Automatic reconnects. `true`, `null`, or omit for the default timing; pass an object to
+	 * customize it. `false` leaves the client `closed` after any close, until `connect()`.
 	 */
 	reconnect?: boolean | FrontendWebsocketReconnectOptions | null;
 	/**
-	 * Activity-aware heartbeat. `true`/`null`/omit for defaults; `false` disables
-	 * the timer entirely (only do this if the server side is also running
-	 * without heartbeat); pass an object to tune `interval` / `receive_timeout`.
+	 * Activity-aware heartbeat. `true`, `null`, or omit for defaults; pass an object to tune it.
+	 * `false` sends none and never closes a silent socket. The server then closes an idle one after
+	 * its own `receive_timeout`, unless that is off too.
 	 */
 	heartbeat?: boolean | FrontendWebsocketHeartbeatOptions | null;
 	/**
-	 * Durable queue for `FrontendWebsocketClient.request`. `true` or omit
-	 * for defaults; `false` disables buffering (requests while disconnected
-	 * reject immediately). Raw `FrontendWebsocketClient.send` is never
-	 * queued — use `request()` for RPC semantics.
+	 * Durable queue for `FrontendWebsocketClient.request`. `true` or omit for defaults; `false`
+	 * disables buffering (requests while disconnected reject immediately). `send` never queues.
 	 */
 	queue?: boolean | FrontendWebsocketQueueOptions;
-	/** Optional logger for diagnostic messages. */
 	log?: Logger | null;
 }
 
@@ -218,27 +215,20 @@ interface TeardownOptions {
 }
 
 /**
- * Reactive WebSocket client implementing `WebsocketConnection`.
+ * A reactive WebSocket client for one URL. Nothing opens until `connect()`.
  *
- * Construct with a URL and optional config; call `connect()` to open the
- * socket and begin auto-reconnect. Register message/error handlers via
- * `add_message_handler` / `add_error_handler` — both return unsubscribe
- * functions. `FrontendWebsocketTransport` consumes this as its connection.
+ * A close the caller didn't ask for reconnects with exponential backoff. It rejects the requests
+ * in flight with `service_unavailable` and keeps the queued ones for the next socket. With
+ * auto-reconnect off, it leaves the client `closed` and rejects both.
  *
- * Session-revocation close codes (`WS_CLOSE_SESSION_REVOKED`) put the client
- * in a permanently-closed state; reconnecting would just loop on 401.
+ * Three closes never reconnect, and reject the requests in flight and the queued ones:
  *
- * A connection-limit close (`WS_CLOSE_CONNECTION_LIMIT`) leaves the client
- * closed with `superseded` set and no reconnect scheduled — the server closed
- * this socket to admit a newer one on the same account, and reconnecting
- * would close that one in turn. An explicit `connect()` reopens.
- *
- * A permission-revoked close (`WS_CLOSE_PERMISSION_REVOKED`) leaves the client
- * closed with no reconnect scheduled, and neither `revoked` nor `superseded`
- * set: the credential is still good, but the account lost the role the
- * endpoint requires, so a reconnect would be refused at its role gate. Pending
- * and queued requests reject `forbidden`. `last_close_code` says why; an
- * explicit `connect()` reopens, for when the role has been granted again.
+ * - `WS_CLOSE_SESSION_REVOKED` sets `revoked`, for good. They reject as `unauthenticated`.
+ * - `WS_CLOSE_CONNECTION_LIMIT` sets `superseded` and leaves the client `closed` until a
+ *   `connect()`. They reject as `service_unavailable`.
+ * - `WS_CLOSE_PERMISSION_REVOKED` leaves the client `closed` until a `connect()`, which the server
+ *   refuses while the account holds none of the endpoint's roles. Neither flag is set, so
+ *   `last_close_code` is what tells it. They reject as `forbidden`.
  */
 export class FrontendWebsocketClient implements WebsocketConnection, Disposable {
 	readonly #url: string;
@@ -271,15 +261,27 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	ws: WebSocket | null = $state.raw(null);
 	status: SocketStatus = $state.raw('initial');
 
+	/**
+	 * Reconnects scheduled in a row without a socket opening, the current one included. A
+	 * `disconnect()` also resets it to 0.
+	 */
 	reconnect_count: number = $state.raw(0);
+	/** The backoff in ms of the last reconnect scheduled, 0 whenever `reconnect_count` is. */
 	current_reconnect_delay: number = $state.raw(0);
 	/** Epoch ms of the most recent successful open. Never cleared on close. */
 	last_connect_time: number | null = $state.raw(null);
-	/** Epoch ms of the most recent close event or client-initiated close. */
+	/**
+	 * Epoch ms of the last close: a close event, or a `connect()` or `disconnect()` that closed an open
+	 * or connecting socket. `null` until one. A `connect()` or `disconnect()` while the socket
+	 * is already closing records nothing.
+	 */
 	last_close_time: number | null = $state.raw(null);
-	/** Close code from the most recent close. Initial `null` means "never closed." */
+	/** The code of the close at `last_close_time`, `null` until one. */
 	last_close_code: number | null = $state.raw(null);
-	/** Reason string from the most recent close event (may be empty). */
+	/**
+	 * The reason of the close at `last_close_time`, `null` until one. It is `''` when none was given,
+	 * as when `connect()` or `disconnect()` closed the socket.
+	 */
 	last_close_reason: string | null = $state.raw(null);
 	/**
 	 * Epoch ms of the most recent frame written to the socket — requests,
@@ -293,13 +295,8 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	 */
 	last_receive_time: number | null = $state.raw(null);
 	/**
-	 * The error thrown by the most recent attempted `send()`, or `null` if the
-	 * most recent attempt succeeded or none has been attempted yet. Populated
-	 * when the underlying `ws.send` throws (e.g., buffer full, serialization
-	 * error); reset to `null` on the next successful send. Not touched when
-	 * `send()` short-circuits because the socket is not connected — consult
-	 * `connected` for that case. Wrappers surfacing per-message failure
-	 * reasons can read this after a `false` return from `send()`.
+	 * What the last `send()` attempt threw, such as for data that doesn't serialize, or `null` when it
+	 * succeeded or there was none. A `send()` while disconnected is no attempt and leaves this as it was.
 	 */
 	last_send_error: Error | null = $state.raw(null);
 
@@ -325,12 +322,8 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	readonly connected: boolean = $derived(this.status === 'connected');
 
 	/**
-	 * Whether the socket is down but opening on its own — `connecting`, or
-	 * `reconnecting` (waiting out a scheduled reconnect) — so a request queued
-	 * now is sent without anyone calling `connect()`. `false` when connected,
-	 * and when `closed` or `initial`: after a close that schedules no reconnect
-	 * (`superseded`, permission revoked, `revoked`, auto-reconnect off),
-	 * `disconnect()`, or `cancel_reconnect()`.
+	 * Whether the socket is `connecting` or `reconnecting`, so a request queued now doesn't wait on a
+	 * `connect()` call.
 	 */
 	readonly will_reconnect: boolean = $derived(
 		this.status === 'connecting' || this.status === 'reconnecting'
@@ -363,27 +356,16 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	}
 
 	/**
-	 * Swap the auto-reconnect policy in place. Accepts the same shape as the
-	 * constructor's `reconnect` option: `false` disables reconnect, `true` or
-	 * `null`/omitted restores the defaults, or a config object customizes
-	 * specific fields (missing fields fall back to defaults, not "keep
-	 * current" — each call defines the whole policy atomically, same as the
-	 * constructor).
+	 * Replace the reconnect policy, in the shape of the constructor's `reconnect` option. A field left
+	 * out of the object takes its default, not its current value.
 	 *
-	 * In-flight reconnect schedules are **monotonically shortened**: the
-	 * effective total wait from arm-time never exceeds what the new policy
-	 * prescribes. If the new target is already past the time already
-	 * elapsed, the reconnect fires immediately (on the next tick). The wait
-	 * is never extended.
+	 * A reconnect already waiting is only ever moved earlier: it fires once the new policy's delay
+	 * for this attempt has passed since the wait began, at once if it already has. A longer delay
+	 * applies from the next close.
 	 *
-	 * Turning reconnect off while a reconnect timer is pending cancels that
-	 * timer and transitions status to `closed` (since the lie of
-	 * `'reconnecting'` would be visible to UI indicators). Turning it back on
-	 * does not synthesize a reconnect — wait for the next close.
-	 *
-	 * @mutates this - replaces the reconnect policy fields; may also reset
-	 *   `status`, `reconnect_count`, and `current_reconnect_delay` when an
-	 *   in-flight reconnect timer is cancelled or rescheduled
+	 * `false` cancels a waiting reconnect and leaves the client `closed`, where requests already queued
+	 * stay queued until a `connect()` or `disconnect()`. Turning it back on starts no reconnect: call
+	 * `connect()`.
 	 */
 	set_reconnect(reconnect: boolean | FrontendWebsocketReconnectOptions | null = null): void {
 		const next_auto = reconnect !== false;
@@ -402,9 +384,6 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 			return;
 		}
 
-		// Auto-reconnect still on: monotonically shorten the pending wait if
-		// the new policy would produce a shorter total wait from arm-time.
-		// Never extends.
 		const scheduled_at = this.#reconnect_scheduled_at ?? Date.now();
 		const elapsed = Math.max(0, Date.now() - scheduled_at);
 		const remaining = Math.max(0, this.current_reconnect_delay - elapsed);
@@ -429,19 +408,9 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	}
 
 	/**
-	 * Swap the heartbeat policy in place. Accepts the same shape as the
-	 * constructor's `heartbeat` option: `false` disables the timer, `true` or
-	 * `null`/omitted restores the defaults, or a config object customizes
-	 * specific fields (missing fields fall back to defaults, not "keep
-	 * current" — each call defines the whole policy atomically, same as the
-	 * constructor and `set_reconnect`).
-	 *
-	 * When connected, the live timer is restarted immediately so the new
-	 * `interval` / `receive_timeout` take effect without a reconnect; when
-	 * disconnected, just stashes the policy for the next open.
-	 *
-	 * @mutates this - replaces the heartbeat policy fields; restarts the
-	 *   live heartbeat timer when connected
+	 * Replace the heartbeat policy, in the shape of the constructor's `heartbeat` option. A field left
+	 * out of the object takes its default, not its current value. On a connected client it applies at
+	 * once and restarts the idle and silence counts.
 	 */
 	set_heartbeat(heartbeat: boolean | FrontendWebsocketHeartbeatOptions | null = null): void {
 		this.#heartbeat_enabled = heartbeat !== false;
@@ -460,20 +429,11 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	}
 
 	/**
-	 * Cancel a scheduled reconnect without closing the client or disabling
-	 * auto-reconnect. Transitions status from `reconnecting` → `closed` and
-	 * resets the backoff counters — the next close still triggers a fresh
-	 * reconnect cycle under the current policy. No-op when no reconnect is
-	 * pending.
+	 * Cancel a scheduled reconnect and leave the client `closed`, with the backoff reset. No-op when no
+	 * reconnect is pending.
 	 *
-	 * Use this when UI state asks "stop trying for now" without the finality
-	 * of `disconnect` (which also rejects pending/queued requests and
-	 * clears heartbeat) or the policy change of `set_reconnect(false)`
-	 * (which disables future reconnects). The queue stays intact so that
-	 * calling `connect` later flushes buffered work.
-	 *
-	 * @mutates this - clears the pending reconnect timer, sets `status` to
-	 *   `closed`, resets `reconnect_count` and `current_reconnect_delay`
+	 * Unlike `disconnect`, it keeps queued requests for a later `connect()`. Unlike
+	 * `set_reconnect(false)`, it leaves auto-reconnect on for the next close.
 	 */
 	cancel_reconnect(): void {
 		if (this.#reconnect_timeout === null) return;
@@ -487,47 +447,41 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	}
 
 	/**
-	 * Whether the server has permanently closed the session. Once `true`, all
-	 * `connect()` calls are no-ops. Distinct from `status:'closed'`, which
-	 * reflects any closed state (incl. user-initiated `disconnect()`).
+	 * Whether the server closed the socket with `WS_CLOSE_SESSION_REVOKED`, as for a revoked or expired
+	 * credential. Nothing resets it: `connect()` is then a no-op and `request` rejects
+	 * `unauthenticated`, so a new login needs a new client.
 	 */
 	get revoked(): boolean {
 		return this.#revoked;
 	}
 
 	/**
-	 * Whether the server closed this client's socket to admit a newer
-	 * connection on the same account (`WS_CLOSE_CONNECTION_LIMIT`) and it
-	 * hasn't been reopened since. While `true` the client is `closed` and
-	 * schedules no reconnect — reconnecting on its own would supersede a newer
-	 * socket in turn, and clients past the cap would close each other in a loop.
+	 * Whether the server closed this client's socket to admit a newer connection on the same account
+	 * (`WS_CLOSE_CONNECTION_LIMIT`). The client is then `closed` and schedules no reconnect, since
+	 * reconnecting on its own would close a newer socket in turn, and clients past the cap would close
+	 * each other in a loop.
 	 *
-	 * Unlike `revoked` this is not terminal: the credential is still good, and
-	 * the next `connect()` clears it and reopens — only `connect()` does;
-	 * `disconnect()` leaves it set. Requests in flight or queued at the close
-	 * reject with `service_unavailable`; ones made afterwards buffer in the
-	 * durable queue like any other call on a closed client. Reactive, so UI can
-	 * say why the connection is closed and offer the reconnect.
+	 * Not terminal, unlike `revoked`: `connect()` clears it and reopens, so a UI can say why the
+	 * connection is closed and offer that. `disconnect()` leaves it set. A revocation that arrives late
+	 * clears it and sets `revoked`.
 	 *
-	 * `socket_status_to_async_status` reads a superseded client as `initial`,
-	 * the same as one that was never connected. An app that connects on its
-	 * own when its status reads `initial` must also check `superseded`, or it
-	 * rebuilds the loop.
+	 * An app that connects on its own when `socket_status_to_async_status` reads `initial` must check
+	 * this first, or it rebuilds the loop.
 	 */
 	get superseded(): boolean {
 		return this.#superseded;
 	}
 
 	/**
-	 * Open the WebSocket. No-op on SSR, or if the session has been revoked.
-	 * Cancels any pending reconnect and tears down any existing connection first;
-	 * an open prior socket is closed with a normal-closure code. Reopens after
-	 * a `superseded` close, clearing the flag.
+	 * Open the WebSocket, replacing the current one if there is one. No-op off the browser, or once
+	 * `revoked`.
 	 *
-	 * @mutates this - replaces `ws`, clears `superseded`, sets `status` to
-	 *   `connecting` (or `closed` on construction failure), and on construction
-	 *   failure may schedule a reconnect (mutating `reconnect_count` /
-	 *   `current_reconnect_delay`)
+	 * Replacing a socket closes it with `DEFAULT_CLOSE_CODE` and rejects its requests in flight with
+	 * `service_unavailable`. Queued requests stay, and are sent when the new socket opens. A pending
+	 * reconnect is cancelled and `superseded` is cleared.
+	 *
+	 * Never throws: a `WebSocket` that can't be constructed is logged, and retried as a close is, or
+	 * leaves the client `closed` with auto-reconnect off.
 	 */
 	connect(): void {
 		if (!BROWSER) return;
@@ -563,20 +517,17 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	}
 
 	/**
-	 * Close the WebSocket, cancel any pending reconnect, and reset the reconnect
-	 * backoff counters. Puts the client in `closed` status; call `connect()` to
-	 * reopen. Safe to call more than once.
+	 * Close the WebSocket, cancel any pending reconnect, and reject every request in flight or queued
+	 * with `service_unavailable`. The client is then `closed` until `connect()`. Safe to call more than
+	 * once.
 	 *
 	 * @param code - the close code sent to the server: 1000 or an integer in
 	 *   3000–4999, the codes a browser's `WebSocket.close` accepts
-	 * @throws RangeError for any other `code`, before any state changes — a browser
-	 *   refuses it mid-teardown, after the listeners are dropped, which would
-	 *   leave the socket open and untracked
-	 * @mutates this - clears `ws`, heartbeat, and reconnect timers; sets
-	 *   `status` to `closed`; rejects every pending and queued request with
-	 *   `service_unavailable`
+	 * @throws RangeError for any other `code`, before any state changes
 	 */
 	disconnect(code: number = DEFAULT_CLOSE_CODE): void {
+		// a browser refuses it mid-teardown, after the listeners are dropped, which
+		// would leave the socket open and untracked
 		if (!is_client_close_code(code)) {
 			throw new RangeError(`invalid close code ${code}: must be 1000 or an integer in 3000-4999`);
 		}
@@ -597,6 +548,11 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		this.disconnect();
 	}
 
+	/**
+	 * Write `data` to the socket as one JSON frame, with no response tracked. `true` means the socket
+	 * took the frame, not that it arrived. `false` means it was dropped: the client isn't connected, or
+	 * the write threw (`last_send_error`). Never queued.
+	 */
 	send(data: object): boolean {
 		if (!this.connected || !this.ws) return false;
 		try {
@@ -614,49 +570,35 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	}
 
 	/**
-	 * Promise-based JSON-RPC over the socket. Auto-assigns a monotonic request
-	 * id (or uses an explicit one supplied via `options.id` — used by
-	 * `FrontendWebsocketTransport` which delegates to this method and has its
-	 * own peer-minted UUID), tracks the pending promise, and resolves when the
-	 * server sends a matching response.
+	 * Send a JSON-RPC request and resolve with the `result` of its response, not checked against `R`.
+	 * There is no timeout: pass a `signal` to stop waiting.
 	 *
-	 * An `undefined` `params` is omitted from the frame rather than sent as
-	 * `{}` — the absent form is the parameterless call every server admits
-	 * for a void input, including servers that refuse `{}`.
+	 * While disconnected the request is queued and sent when a socket opens. On a client that is
+	 * `closed` or `initial` it waits until someone calls `connect()`. `{queue: false}` rejects at once
+	 * instead.
 	 *
-	 * Callers supplying an explicit `options.id` are responsible for
-	 * uniqueness — the pending map is keyed by id, and a duplicate silently
-	 * overwrites the prior entry. Auto-minted ids are monotonic and never
-	 * collide with themselves or with peer-minted UUIDs (the types differ:
-	 * integer vs string).
+	 * Aborting `signal` rejects the promise. If the request was already sent, it also sends the `cancel`
+	 * notification (`cancel_action_spec`), so the server can abort the handler's `ctx.signal`.
 	 *
-	 * While the socket is disconnected, the request is buffered in a bounded
-	 * queue (default-on, `DEFAULT_QUEUE_MAX_SIZE`) and flushed on reopen. Pass
-	 * `{queue: false}` to reject immediately when disconnected — used
-	 * internally by the heartbeat, which must not fight the queue for the
-	 * disconnect-detection slot.
-	 *
-	 * On `AbortSignal` fire: rejects the local promise *and* sends the shared
-	 * `cancel` notification (`cancel_action_spec.method`) so the server-side
-	 * dispatcher can abort the matching handler's `ctx.signal`. Suppressed
-	 * for queued-but-never-sent (server doesn't know about it) and
-	 * response-beat-cancel races.
-	 *
-	 * @mutates this - inserts the new pending entry into `#pending` (or
-	 *   buffers into `#queue` when disconnected) and may bump
-	 *   `#next_request_id`, `last_send_time`, `last_send_error`
+	 * @param params - `undefined` is omitted from the frame, not sent as `{}`
+	 * @param options.id - the request's id, an incrementing integer when omitted. It must be unique
+	 *   among the client's unsettled requests: a duplicate replaces the earlier entry, whose promise may
+	 *   never settle
 	 * @throws ThrownJsonrpcError on the returned promise — never thrown
 	 *   synchronously. Rejection codes:
-	 *   - `unauthenticated` — session revoked (entry check or close code)
+	 *   - `unauthenticated` — session revoked, before the call or while it waits
 	 *   - `request_cancelled` — caller's `AbortSignal` fired
 	 *   - `queue_overflow` — durable queue full
-	 *   - `service_unavailable` — socket not connected / closed / torn down
-	 *     mid-flight, including a `superseded` close
+	 *   - `service_unavailable` — not connected with the queue off, the socket closed or was replaced
+	 *     with the request in flight, or `disconnect()` or a close that doesn't reconnect dropped the
+	 *     queue
 	 *   - `forbidden` — in flight or queued at a `WS_CLOSE_PERMISSION_REVOKED`
 	 *     close
 	 *   - `internal_error` — the frame doesn't serialize, or `ws.send` threw with
-	 *     the queue off or while flushing it
-	 *   - server's wire code verbatim — JSON-RPC error frame from peer
+	 *     the queue off or while flushing it. With the queue on, a request whose `ws.send` threw waits
+	 *     for the next socket to open
+	 *   - the server's own code, message, and `data` — it answered with an error. A code outside
+	 *     `JsonrpcErrorCode` becomes `internal_error`
 	 */
 	request<R = unknown>(
 		method: string,
@@ -679,10 +621,6 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 			}
 
 			const id = options.id ?? ++this.#next_request_id;
-			// an `undefined` `params` is omitted, never defaulted to `{}` — the
-			// absent form is JSON-RPC 2.0 §4.2's parameterless call and the one
-			// shape every server admits for a void input, including
-			// servers that refuse `{}`
 			const frame: QueuedRequest['frame'] =
 				params === undefined
 					? { jsonrpc: JSONRPC_VERSION, id, method }
@@ -745,11 +683,19 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		});
 	}
 
+	/**
+	 * Register a handler for every inbound frame except the responses `request` consumes. What it throws
+	 * is logged. Returns the function that removes it.
+	 */
 	add_message_handler(handler: SocketMessageHandler): () => void {
 		this.#message_handlers.add(handler);
 		return () => this.#message_handlers.delete(handler);
 	}
 
+	/**
+	 * Register a handler for the socket's `error` events. What it throws is logged. Returns the function
+	 * that removes it.
+	 */
 	add_error_handler(handler: SocketErrorHandler): () => void {
 		this.#error_handlers.add(handler);
 		return () => this.#error_handlers.delete(handler);
@@ -841,9 +787,9 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	}
 
 	#reject_pending_only(reason: string, make_error: (message: string) => ThrownJsonrpcError): void {
-		// Socket closed but auto-reconnect will try again — pending requests were
-		// in flight on the old socket so we can't correlate them after reopen;
-		// queued requests haven't been sent yet and stay buffered for the flush.
+		// The requests in flight went out on a socket that is gone, so no response
+		// can be correlated to them. Queued requests haven't been sent and are left
+		// alone.
 		const pending = this.#pending;
 		this.#pending = new Map();
 		for (const [id, p] of pending) {
@@ -858,9 +804,7 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		const now = Date.now();
 		this.#heartbeat_send_mark = now;
 		this.#heartbeat_receive_mark = now;
-		// Run the check at half the interval so any event-loop blockage pauses
-		// the timer itself; a dead-because-blocked socket is close enough to
-		// dead-because-unresponsive that closing is arguably correct.
+		// `HEARTBEAT_RECEIVE_TIMEOUT_MIN_FACTOR` assumes a check at half the interval
 		const tick = Math.max(100, Math.floor(this.#heartbeat_interval / 2));
 		this.#heartbeat_timer = setInterval(() => this.#heartbeat_tick(), tick);
 	}
@@ -895,17 +839,14 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		// Heartbeat when either direction has gone quiet: receive-only silence
 		// would trip this client's receive timeout, send-only silence the
 		// server's. Traffic both ways keeps both fed.
-		// One outstanding heartbeat at a time — its response feeds the receive
-		// side, and if it never comes the receive timeout above closes the socket.
+		// One outstanding heartbeat at a time — its response feeds the receive side.
 		const last_send = this.#heartbeat_send_mark ?? now;
 		if (
 			!this.#heartbeat_in_flight &&
 			now - Math.min(last_send, last_receive) >= this.#heartbeat_interval
 		) {
-			// Fire-and-forget the heartbeat. If it fails (network, serialization),
-			// receive-silence detection above will close the socket on the next
-			// tick. No queue — the heartbeat is the thing that tells us the
-			// queue needs flushing, it must not fight the queue for the slot.
+			// Not queued, since a heartbeat sent on a later socket says nothing about
+			// this one.
 			this.#heartbeat_in_flight = true;
 			void this.request(heartbeat_action_spec.method, undefined, { queue: false })
 				.catch((error: unknown) => {
@@ -1044,7 +985,6 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		this.ws = null;
 		this.#record_close(event.code, event.reason);
 		this.#cancel_heartbeat();
-		// Session revocation is terminal — reconnecting would 401 in a loop.
 		if (event.code === WS_CLOSE_SESSION_REVOKED) {
 			this.#revoked = true;
 			// terminal, so not also superseded: a supersede that came first is moot
@@ -1055,12 +995,8 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 			this.#reject_all('session revoked', jsonrpc_errors.unauthenticated);
 			return;
 		}
-		// The server closed this socket to admit a newer one on the same account.
-		// Reconnecting would supersede that one in turn — two clients past the cap
-		// would close each other in a loop — so stay closed until `connect()` is
-		// called. Not a revocation: the credential is still good. Nothing will
-		// reopen the socket on its own, so the queue is rejected with the pending
-		// requests, as when auto-reconnect is off.
+		// After a connection-limit or permission close nothing reopens the socket on
+		// its own, so the queue is rejected with the pending requests.
 		if (event.code === WS_CLOSE_CONNECTION_LIMIT) {
 			this.#superseded = true;
 			this.status = 'closed';
@@ -1069,11 +1005,6 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 			this.#reject_all('connection superseded', jsonrpc_errors.service_unavailable);
 			return;
 		}
-		// The account lost a role the endpoint requires. Reconnecting would be
-		// refused at the role gate, so stay closed until `connect()` is called.
-		// Not a revocation: the credential is still good, and nothing will
-		// reopen the socket on its own, so the queue is rejected with the pending
-		// requests.
 		if (event.code === WS_CLOSE_PERMISSION_REVOKED) {
 			this.status = 'closed';
 			this.#cancel_reconnect();
@@ -1081,8 +1012,6 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 			this.#reject_all('permission revoked', jsonrpc_errors.forbidden);
 			return;
 		}
-		// Pending in-flight requests can't be correlated post-reconnect; reject
-		// them. Queue stays so the flush on reopen replays unsent work.
 		this.#reject_pending_only(
 			`connection closed (code ${event.code})`,
 			jsonrpc_errors.service_unavailable
@@ -1123,9 +1052,6 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	 * socket is treated as crossing it; and once a `connect()` clears a
 	 * supersede, a supersede still on its way to a socket dropped before is
 	 * stale, so only a revocation there is heeded.
-	 *
-	 * Its teardown of the socket opened since leaves that socket's requests in
-	 * flight to `#handle_close`, which rejects them with the verdict's error.
 	 *
 	 * @param event - the dropped socket's close
 	 * @param supersede - whether a supersede on it is heeded: it was closing
@@ -1216,24 +1142,17 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 }
 
 /**
- * Project `SocketStatus` onto fuz_util's `AsyncStatus` — the
- * 5-way → 4-way mapping every consumer re-derives to surface connection state
- * to UI (loading indicators, retry banners). Collapses `reconnecting` into
- * `failure` (UI shows "lost, retrying") and splits `closed` by `revoked` so
- * a terminal session-revocation read as `failure` while a clean client-
- * initiated close reads as `initial` (the "not connected, not trying" state).
- * A `superseded` close reads as `initial` too — the client is not trying and
- * an explicit `connect()` reopens it; read `FrontendWebsocketClient.superseded`
- * to tell the user why, and before connecting on an `initial` status without
- * the user asking (connecting a superseded client on its own closes a newer
- * socket in turn, which is the loop the close code exists to stop). A
- * `WS_CLOSE_PERMISSION_REVOKED` close reads as `initial` the same way, with
- * neither flag set: check `FrontendWebsocketClient.last_close_code` before
- * connecting on your own, since without the role the upgrade is refused at
- * the gate.
+ * `SocketStatus` as fuz_util's `AsyncStatus`, for a loading indicator or a retry banner:
+ * `connecting` is `pending`, `connected` is `success`, `reconnecting` is `failure`, and `closed` is
+ * `failure` when `revoked`, else `initial`.
  *
- * @param revoked - whether the session has been permanently revoked
- *   (typically `FrontendWebsocketClient.revoked`)
+ * So a client the server closed for the connection limit or a lost role reads `initial`, like one
+ * that never connected. Before connecting on `initial` without the user asking, check
+ * `FrontendWebsocketClient.superseded`, since that reconnect closes a newer socket in turn, and
+ * `FrontendWebsocketClient.last_close_code` for `WS_CLOSE_PERMISSION_REVOKED`, since the server
+ * refuses the upgrade while the account holds none of the endpoint's roles.
+ *
+ * @param revoked - `FrontendWebsocketClient.revoked`
  */
 export const socket_status_to_async_status = (
 	status: SocketStatus,

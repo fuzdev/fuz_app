@@ -261,7 +261,8 @@ export interface FrontendRpcClient<TApi> {
  * `null` value, whatever its `output` schema says.
  *
  * @throws Error when `action_handlers` and `lookup_action_handler` are both given, or
- *   `transports` with any of `ws`, `http_headers`, and `max_get_url_length`
+ *   `transports` with any of `ws`, `http_headers`, and `max_get_url_length`, or a
+ *   `ws.max_message_bytes` that `FrontendWebsocketTransport` refuses
  */
 export const create_frontend_rpc_client = <TApi extends object>(
 	options: CreateFrontendRpcClientOptions<TApi>

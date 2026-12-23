@@ -1,8 +1,6 @@
 /**
- * Transport abstraction for action communication.
- *
- * Provides the `Transport` interface and `Transports` registry for managing
- * multiple transports with fallback behavior.
+ * The `Transport` interface, the `Transports` registry that picks one for each call, and the
+ * WebSocket close codes and message cap that the client and the server share.
  *
  * @module
  */
@@ -17,12 +15,13 @@ import type {
 } from '../http/jsonrpc.ts';
 
 /**
- * WebSocket close code for session revocation — and for a credential that
- * expired while the socket was open (`WS_CLOSE_CREDENTIAL_EXPIRED_REASON`).
+ * WebSocket close code for a revoked credential, such as a session or an API token, and for one
+ * that expired while the socket was open (`WS_CLOSE_CREDENTIAL_EXPIRED_REASON`).
+ * `FrontendWebsocketClient` then stays closed for good (`revoked`), as it does for no other code.
  *
  * Also the close for an upgrade refused at admission because its credential
- * was revoked while the upgrade was in flight (`register_action_ws`) — the
- * same outcome, reached a moment earlier.
+ * was revoked, or its acting actor deleted, while the upgrade was in flight
+ * (`register_action_ws`).
  */
 export const WS_CLOSE_SESSION_REVOKED = 4001;
 /**
@@ -40,7 +39,10 @@ export const WS_CLOSE_SESSION_REVOKED_REASON = 'Session revoked';
  * sends the same text.
  */
 export const WS_CLOSE_CREDENTIAL_EXPIRED_REASON = 'Credential expired';
-/** WebSocket close code — client timed out waiting for a response. */
+/**
+ * WebSocket close code — the client received nothing from the server for its heartbeat receive
+ * timeout.
+ */
 export const WS_CLOSE_CLIENT_HEARTBEAT_TIMEOUT = 4002;
 /**
  * The close reason `FrontendWebsocketClient` sends with
@@ -60,12 +62,9 @@ export const WS_CLOSE_SERVER_HEARTBEAT_TIMEOUT_REASON = 'server heartbeat timeou
  * connection on the same account, past the per-account connection cap
  * (`ConnectionRegistry`'s `max_connections_per_account`, evict-oldest).
  *
- * Distinct from `WS_CLOSE_SESSION_REVOKED`: the credential is still good, so
- * a client must not enter its `revoked` state — but it must not auto-reconnect
- * either, since a reconnect would supersede a newer socket in turn and two
- * tabs past the cap would close each other in a loop. `FrontendWebsocketClient`
- * treats it as closed until the user acts (`superseded`). The twin of the Rust
- * spine's `WS_CLOSE_CONNECTION_LIMIT`.
+ * `FrontendWebsocketClient` then stays closed until `connect()` (`superseded`). Reconnecting on its
+ * own would supersede a newer socket in turn, and two tabs past the cap would close each other in a
+ * loop. The twin of the Rust spine's `WS_CLOSE_CONNECTION_LIMIT`.
  */
 export const WS_CLOSE_CONNECTION_LIMIT = 4004;
 /**
@@ -81,9 +80,6 @@ export const WS_CLOSE_CONNECTION_LIMIT_REASON = 'connection limit';
  * frame that did not fit and everything still waiting are dropped, so the
  * close is the client's notice that it missed messages.
  *
- * Distinct from `WS_CLOSE_SESSION_REVOKED`: the credential is still good, so a
- * client must not enter its `revoked` state. Unlike
- * `WS_CLOSE_CONNECTION_LIMIT`, nothing took the connection's place:
  * `FrontendWebsocketClient` reconnects under its ordinary backoff, and the
  * consumer re-reads whatever state it tracks. A client that reads nothing at
  * all may never see the frame — a socket whose write makes no progress is
@@ -97,17 +93,13 @@ export const WS_CLOSE_OUTBOUND_OVERFLOW = 4005;
  */
 export const WS_CLOSE_OUTBOUND_OVERFLOW_REASON = 'outbound queue overflow';
 /**
- * WebSocket close code — the socket's account lost a role its endpoint
- * requires (`register_action_ws`'s `required_roles`): a global grant of one
- * of those roles was revoked while the socket was open, or while its upgrade
- * was in flight (the admission re-read, `register_action_ws`). Nothing more
- * is sent on the socket.
+ * WebSocket close code — a grant of a role the socket's endpoint is gated on was lost, while the
+ * socket was open or while its upgrade was in flight (`RegisterActionWsOptions.required_roles` says
+ * when).
  *
- * Distinct from `WS_CLOSE_SESSION_REVOKED`: the credential is still good, so
- * a client must not enter its `revoked` state — but a reconnect would be
- * refused at the role gate, so `FrontendWebsocketClient` stays closed until
- * `connect()` is called and rejects its pending work as `forbidden`. The twin
- * of the Rust spine's `WS_CLOSE_PERMISSION_REVOKED`.
+ * `FrontendWebsocketClient` then rejects its pending work as `forbidden` and stays closed until
+ * `connect()`, which the role gate may refuse. The twin of the Rust spine's
+ * `WS_CLOSE_PERMISSION_REVOKED`.
  */
 export const WS_CLOSE_PERMISSION_REVOKED = 4006;
 /**
@@ -119,8 +111,8 @@ export const WS_CLOSE_PERMISSION_REVOKED_REASON = 'Permission revoked';
  * WebSocket close code — the server is shutting down (RFC 6455 §7.4.1 "Going
  * Away"). Sent to every live socket by `close_all_connections`, which
  * `AppServer.close` runs, and to an upgrade the shutdown refuses — one
- * pending at the close-all, or born closed after it. Not a revocation: the credential is still good, so a
- * client reconnects under its ordinary backoff once a server is back.
+ * pending at the close-all, or born closed after it. The client reconnects
+ * under its ordinary backoff.
  */
 export const WS_CLOSE_GOING_AWAY = 1001;
 /** The close reason sent with `WS_CLOSE_GOING_AWAY`. */
@@ -139,8 +131,8 @@ export const WS_CLOSE_MESSAGE_TOO_BIG_REASON = 'message too big';
  * WebSocket close code — the server closed a socket that sent too much while
  * it was still opening: past `MAX_PRE_ADMISSION_FRAMES` frames or the
  * `PRE_ADMISSION_QUEUE_BYTES_FACTOR` byte budget, before its admission and
- * `on_socket_open` had completed (RFC 6455 §7.4.1 "Policy Violation"). Not a
- * revocation: the client reconnects under its ordinary backoff.
+ * `on_socket_open` had completed (RFC 6455 §7.4.1 "Policy Violation"). The
+ * client reconnects under its ordinary backoff.
  */
 export const WS_CLOSE_POLICY_VIOLATION = 1008;
 /**
@@ -150,17 +142,10 @@ export const WS_CLOSE_POLICY_VIOLATION = 1008;
  */
 export const WS_CLOSE_PRE_ADMISSION_OVERFLOW_REASON = 'too much sent before the socket opened';
 /**
- * WebSocket close code — the server hit an unexpected condition (RFC 6455
- * §7.4.1 "Internal Error").
- *
- * Sent when an upgraded socket can't be admitted because its credential
- * re-check itself failed (a database error), when an `on_socket_open` hook
- * throws, and when a frame arrives on a socket whose connection was removed
- * from the registry without a close (a bare `remove_connection`). The
- * handshake has already answered `101`, so an HTTP `500` is no longer
- * available. Not a revocation: the client's credential may be fine, so it
- * reconnects under its ordinary backoff rather than entering its `revoked`
- * state. The twin of the Rust spine's `WS_CLOSE_INTERNAL_ERROR`.
+ * WebSocket close code — the server hit an unexpected condition (RFC 6455 §7.4.1 "Internal
+ * Error"). The reason says which: `WS_CLOSE_INTERNAL_ERROR_REASON`,
+ * `WS_CLOSE_SOCKET_OPEN_FAILED_REASON`, or `WS_CLOSE_CONNECTION_UNREGISTERED_REASON`. The client
+ * reconnects under its ordinary backoff. The twin of the Rust spine's `WS_CLOSE_INTERNAL_ERROR`.
  */
 export const WS_CLOSE_INTERNAL_ERROR = 1011;
 /**
@@ -196,13 +181,8 @@ export const DEFAULT_WS_MAX_MESSAGE_BYTES = 1024 * 1024;
 const text_encoder = new TextEncoder();
 
 /**
- * The UTF-8 byte length of `text` when it exceeds `max_bytes`, else `null`.
- * Skips encoding when the UTF-16 length alone rules it out — a code unit
- * takes at most 3 UTF-8 bytes.
- *
- * @param text - the string to measure
- * @param max_bytes - the byte cap
- * @returns the UTF-8 byte length when it exceeds `max_bytes`, else `null`
+ * The UTF-8 byte length of `text` when it exceeds `max_bytes`, else `null`. Skips encoding when the
+ * UTF-16 length alone rules it out: a code unit takes at most 3 UTF-8 bytes.
  */
 export const utf8_length_over = (text: string, max_bytes: number): number | null => {
 	if (text.length * 3 <= max_bytes) return null;
@@ -210,46 +190,32 @@ export const utf8_length_over = (text: string, max_bytes: number): number | null
 	return size > max_bytes ? size : null;
 };
 
-/**
- * The UTF-8 byte length of `text`.
- *
- * @param text - the string to measure
- * @returns its length in UTF-8 bytes
- */
+/** The UTF-8 byte length of `text`. */
 export const utf8_length = (text: string): number => text_encoder.encode(text).byteLength;
 
 // TODO figure out the symmetry of frontend and backend transports (none/partial/full?) --
 // we may also need orthogonal abstractions to clarify the transport role
 
-/** A transport's name — not branded, for convenience: an unknown one fails at runtime. */
+/**
+ * A transport's name. One that isn't registered is no error: `Transports.get_transport` falls back
+ * to a ready transport.
+ */
 export type TransportName = string;
 
-/**
- * Per-call options accepted by every transport's `send`. Optional and
- * extensible — adding a field is non-breaking. Source of truth for the
- * shared option shape; `ActionDispatcherSendOptions` and `RpcClientCallOptions`
- * extend it.
- */
 export interface TransportSendOptions {
 	/**
-	 * Per-call cancellation. Bottoms out at
-	 * `FrontendWebsocketClient.request({signal})` on the WS path (sends the
-	 * shared `cancel` notification on abort) and at `fetch({signal})` on
-	 * HTTP.
+	 * Aborting it cancels a request, which answers `request_cancelled`. Over a WebSocket, a request
+	 * already sent also sends the `cancel` notification. Over HTTP it aborts the `fetch`. A
+	 * WebSocket notification ignores it.
 	 */
 	signal?: AbortSignal;
 	/**
-	 * Per-call durable-queue opt-in. Names the **client-authoritative vs
-	 * server-authoritative** distinction — server-authoritative consumers
-	 * (e.g. zzz completion calls) fail fast with `service_unavailable` when
-	 * the transport is down; client-authoritative consumers (games,
-	 * real-time apps) buffer and replay on reconnect because the user
-	 * already committed to the action at click time. Honored only by
-	 * `FrontendWebsocketTransport` on the `request_response` path (default
-	 * `false`), and by `Transports.get_transport`, which chooses a transport
-	 * that `queues` for such a request even while it is disconnected. HTTP
-	 * ignores it; WS notifications also ignore it and always fail-fast when
-	 * disconnected (fire-and-forget `connection.send` has no queue semantic).
+	 * Whether a request may wait for a disconnected transport that `queues`, such as a WebSocket about
+	 * to reconnect. Otherwise it goes out on a ready transport, or fails at once with
+	 * `service_unavailable`.
+	 *
+	 * Unset is off, unless `ActionDispatcherOptions.default_send_options` turns it on. HTTP ignores
+	 * this, and so does a WebSocket notification, which fails while disconnected.
 	 */
 	queue?: boolean;
 }
@@ -268,22 +234,18 @@ export interface Transport {
 	): Promise<JsonrpcMessageFromServerToClient | null>;
 	is_ready: () => boolean;
 	/**
-	 * Whether a request sent with `queue: true` waits while the transport is
-	 * not ready — buffered and sent once it is — rather than failing. Read at
-	 * each choice, so it can change: `FrontendWebsocketTransport` queues (its
-	 * connection's durable queue) only while its connection will reopen on its
-	 * own. A transport that leaves this unset never does, and is chosen only
-	 * when ready.
+	 * Whether `Transports.get_transport` may choose this transport while it isn't ready, for a request
+	 * sent with `queue: true`. Its `send` then has to hold the request until it is ready. Read at each
+	 * choice, so it can change. When unset, the transport is chosen only when ready.
 	 */
 	readonly queues?: boolean;
 	dispose?: () => void;
 }
 
-/** Options for `Transports.get_transport`. */
 export interface GetTransportOptions {
 	/**
-	 * The call is a request sent with `queue: true` — a transport that
-	 * `queues` is chosen even while not ready, so the request waits for it.
+	 * Whether the call is a request sent with `queue: true`, which can wait for a preferred transport
+	 * that `queues`.
 	 */
 	queue?: boolean;
 }
@@ -296,12 +258,7 @@ export class Transports {
 	#default_transport: Transport | null = null;
 	#transport_by_name: Map<TransportName, Transport> = new Map();
 
-	/**
-	 * Registers a transport. The first transport registered is the default.
-	 *
-	 * @mutates this - inserts into `#transport_by_name`; sets the default if
-	 *   none is set
-	 */
+	/** Registers a transport. The first transport registered is the default. */
 	register_transport(transport: Transport): void {
 		this.#transport_by_name.set(transport.transport_name, transport); // TODO maybe ensure unregistering of any previous transport?
 
@@ -316,8 +273,6 @@ export class Transports {
 	 * when it is not but `options.queue` is set and it `queues` (the call
 	 * waits for it); otherwise the first ready transport, the default first.
 	 *
-	 * @param transport_name - the transport the call prefers; the default when omitted
-	 * @param options - whether the call is a queued request
 	 * @returns the resolved transport, or `null` when none can take the call
 	 */
 	get_transport(transport_name?: TransportName, options?: GetTransportOptions): Transport | null {

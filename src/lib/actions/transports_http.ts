@@ -35,22 +35,21 @@ import type { Transport, TransportSendOptions } from './transports.ts';
 import type { ActionSpecUnion } from './action_spec.ts';
 import { schema_has_sensitive_field } from '../schema_meta.ts';
 
-/** Headers every request carries unless the caller's replace them. */
+/** The headers of a `POST`, unless the caller's replace them. A `GET` drops `content-type`. */
 const DEFAULT_HEADERS: Readonly<Record<string, string>> = {
 	'content-type': 'application/json',
 	accept: 'application/json'
 };
 
 /**
- * The longest path and query a read is sent as a `GET` with — 4096
- * characters. Past it the call goes as a `POST`: a `cell_list` naming its
+ * The longest path and query, in characters, a read is sent as a `GET`
+ * with. Past it the call goes as a `POST`: a `cell_list` naming its
  * full id cap runs over it, and proxies refuse a request line past their own
  * limit (nginx's default 8 KiB buffer) with a `414` the RPC client could not
  * read.
  */
 export const DEFAULT_MAX_GET_URL_LENGTH = 4096;
 
-/** Options for `FrontendHttpTransport`. */
 export interface FrontendHttpTransportOptions {
 	/** The JSON-RPC endpoint, absolute or relative to the page. */
 	url: string;
@@ -62,11 +61,12 @@ export interface FrontendHttpTransportOptions {
 	headers?: Record<string, string>;
 	/**
 	 * The spec of a method, which decides how its calls are sent: a request for
-	 * a read (`side_effects: false`) is a `GET`, unless its input carries a
-	 * `'secret'` or `'personal'` value at any depth (`schema_has_sensitive_field`)
-	 * — a `GET` puts the params in the URL, which proxies and server logs
-	 * record, so that input stays in a `POST` body. Every other call is a
-	 * `POST`, including one for a method the lookup doesn't know.
+	 * a read (`side_effects: false`) is a `GET`, unless its path and query
+	 * are longer than `max_get_url_length` or its input carries a `'secret'` or
+	 * `'personal'` value at any depth (`schema_has_sensitive_field`) — a `GET` puts
+	 * the params in the URL, which proxies and server logs record, so that input
+	 * stays in a `POST` body. Every other call is a `POST`, including one
+	 * for a method the lookup doesn't know.
 	 * `create_frontend_rpc_client` passes its registry's lookup; a hand-built
 	 * transport passes the same one its dispatcher environment uses.
 	 */
@@ -81,22 +81,23 @@ export interface FrontendHttpTransportOptions {
 }
 
 /**
- * Thin `fetch` adapter for the JSON-RPC endpoint. `POST` by default; a
- * request for a read — its spec (`lookup_action_spec`) has `side_effects:
- * false` — is a `GET` with `method`, `id`, and `params` in the query string
- * (matching `create_rpc_endpoint`'s GET convention), unless its input carries
- * a sensitive value (`schema_has_sensitive_field`, checked once per spec) or
- * its path and query run past `max_get_url_length`. A notification, and a
- * call for a method without a spec, is always a `POST`. Always reports ready.
+ * Sends each message to a JSON-RPC endpoint with `fetch`: a `POST`, or for some reads a `GET` with
+ * `method`, `id`, and `params` in the query string, as `create_rpc_endpoint` reads them
+ * (`FrontendHttpTransportOptions.lookup_action_spec` says which). A notification is always a
+ * `POST`, and `create_rpc_endpoint` refuses it. Always reports ready.
  *
- * On non-OK HTTP responses, a body that is a JSON-RPC error response for this
- * request (same `id`, or `null` when the server couldn't read one) is returned
- * as-is, so the server's `code`, `message`, and `data` reach the caller — the
- * status → code map is lossy (`queue_overflow` and `rate_limited` share 429).
- * Any other body (HTML from a proxy, empty, malformed) gets a synthesized
- * envelope whose code comes from `http_status_to_jsonrpc_error_code`.
- * A 2xx whose body isn't a JSON-RPC response (an HTML fallback page, say)
- * becomes an `internal_error` naming the status and content type.
+ * What `send` resolves with, by what came back:
+ *
+ * - **A JSON-RPC error on a non-2xx status**, with the request's `id` or `null`: that error as-is,
+ *   since the status alone can't tell its code (`queue_overflow` and `rate_limited` share 429).
+ * - **Anything else on a non-2xx status**, such as a proxy's HTML: an error whose code comes from
+ *   `http_status_to_jsonrpc_error_code`, with the status in `data.http_status`.
+ * - **A JSON-RPC response or error on a 2xx status**: as-is, its `id` not compared.
+ * - **Anything else on a 2xx status**, such as an HTML fallback page or an empty body: an
+ *   `internal_error` naming the status and content type.
+ * - **No answer, since the `fetch` failed**: an `internal_error` with `data.reason`
+ *   `ERROR_CONNECTION_FAILED`.
+ * - **The caller's `signal` aborted**: `request_cancelled`.
  */
 export class FrontendHttpTransport implements Transport {
 	readonly transport_name = 'frontend_http_rpc' as const;
@@ -258,7 +259,7 @@ export class FrontendHttpTransport implements Transport {
 }
 
 /**
- * Read a response body as JSON, or `undefined` when it's empty or not JSON.
+ * Read a response body as JSON, or `undefined` when it's empty, not JSON, or its read failed.
  *
  * @throws the read's own error when `signal` aborted it, so the send answers
  *   `request_cancelled` rather than a body it never read
@@ -275,8 +276,8 @@ const read_json_body = async (response: Response, signal?: AbortSignal): Promise
 /**
  * `body` as a well-formed JSON-RPC error response answering the request with
  * `id` — echoing it, or `null` when the server couldn't read one — else `null`.
- * Ids compare as strings: the GET convention sends the id as a query param,
- * so a numeric id comes back as its string form.
+ * Ids compare as strings: a `GET` carries the id as text, which the server may
+ * read as a number, so a request sent with `'42'` can be answered with `42`.
  */
 const to_error_response_for = (
 	body: unknown,
