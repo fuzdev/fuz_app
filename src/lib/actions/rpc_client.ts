@@ -1,12 +1,7 @@
 /**
- * Typed RPC client — creates a Proxy-based API from action specs.
- *
- * Two tiers of usage:
- * - **Tier 1** (simple, for tx): transport send/receive, Result return. No `environment`.
- * - **Tier 2** (full, for zzz): ActionEvent lifecycle with `environment`.
- *
- * Pass the consumer's generated `ActionsApi` interface as `<TApi>` to flow
- * full type safety through without an explicit cast at the call site.
+ * The typed RPC client over action specs: `create_rpc_client`, whose async
+ * methods answer a `Result`, and `create_throwing_api`, which wraps it so they
+ * throw instead. `create_frontend_rpc_client` builds both from one call.
  *
  * @module
  */
@@ -33,8 +28,9 @@ import { jsonrpc_error_messages } from '../http/jsonrpc_errors.ts';
 import type { JsonrpcErrorObject } from '../http/jsonrpc.ts';
 
 /**
- * Optional per-method transport selector. Return the transport to use for a
- * given method, or `undefined` to let the peer pick via its fallback rules.
+ * Picks the transport a method prefers, by name, or `undefined` for the
+ * dispatcher's default. When the preferred one can't take the call, another
+ * ready one does (`Transports.get_transport`).
  *
  * Useful when methods are registered on different backend dispatchers — e.g.
  * a streaming action mounted on the WebSocket endpoint while the rest of the
@@ -51,46 +47,44 @@ export interface CreateRpcClientOptions<TApi extends object = object> {
 	peer: ActionDispatcher;
 	environment: ActionEventEnvironment;
 	/**
-	 * Optional callback fired once per dispatched action with the live
-	 * `ActionEvent`. Consumers wire reactive state here — e.g. zzz's `Actions`
-	 * cell calls `add_from_json` + `listen_to_action_event` inside the
-	 * callback so its history stays decoupled from the rpc_client surface.
-	 *
-	 * `event.spec.method` and `event.data.method` narrow to
-	 * `keyof TApi & string` — drop the `as ActionMethod` cast at the call
-	 * site when `TApi` is a generated `ActionsApi` interface.
+	 * Called with each `ActionEvent` the client's calls create, before the call's
+	 * input is parsed. Follow the event with `ActionEvent.observe`, such as to keep
+	 * a reactive history. If the callback throws, the call rejects with that error,
+	 * or throws it when the method is sync.
 	 */
 	on_action_event?: (event: ActionEvent<keyof TApi & string>) => void;
 	/**
-	 * Optional per-method transport selector. When provided, the client calls
-	 * `peer.send(msg, {transport_name})` with the returned transport for each
-	 * `request_response` / `remote_notification` dispatch. Returning `undefined`
-	 * falls back to the peer's default selection.
+	 * Picks the transport each `request_response` and `remote_notification` call
+	 * prefers (`TransportForMethod`). A call's own
+	 * `RpcClientCallOptions.transport_name` wins over it.
 	 */
 	transport_for_method?: TransportForMethod;
 }
 
 /**
- * Creates a Proxy-based API from action specs.
+ * Creates a Proxy-based API with a method for each spec the environment looks
+ * up. What a call does depends on the spec's kind:
+ * - `request_response` sends the request and answers its response as a `Result`.
+ * - `remote_notification` sends the notification and answers whether it was sent,
+ *   as a `Result` with no value.
+ * - `local_call` runs its `'execute'` handler here. An async one answers a
+ *   `Result`. A sync one returns its value, or throws a plain `Error` with no
+ *   `code` or `data`. With no handler the value is `null`, whatever `spec.output`
+ *   says.
  *
- * Method calls are dynamically dispatched based on the action spec's kind:
- * - `request_response` → send request, await response, return Result
- * - `remote_notification` → send notification, return Result
- * - `local_call` → execute locally (sync or async), return Result or throw
+ * Input that doesn't parse is an `invalid_params` error with nothing sent, or a
+ * throw from a sync `local_call`.
  *
- * Generic `TApi` is the consumer's typed Proxy interface (typically a
- * codegen-derived `ActionsApi`). Required — no default, so forgetting it
- * is a type error rather than a silent slide into `any`. The `as unknown
- * as TApi` coercion lives inside this function so call sites get a typed
- * return without a cast at the seam. `TApi` is a type-layer promise about
- * what the Proxy responds to; the runtime walks `specs` (kept in sync by
- * the consumer, codegen recommended).
+ * Calling a method that only the other side may initiate throws, rejecting when
+ * the method is async.
+ *
+ * `TApi` is the consumer's typed interface, usually the generated
+ * `FrontendActionsApi`. It is a cast: nothing checks it against the specs, and a
+ * method with no spec is `undefined`.
  *
  * ```ts
- * const api_result = create_rpc_client<MyActionsApi>({peer, environment});
+ * const api_result = create_rpc_client<FrontendActionsApi>({peer, environment});
  * ```
- *
- * @returns a Proxy typed as `TApi` that responds to any method name found in the environment's specs
  */
 export const create_rpc_client = <TApi extends object>(
 	options: CreateRpcClientOptions<TApi>
@@ -158,7 +152,7 @@ const create_action_method = (
 	}
 };
 
-/** Sync local-call dispatch — returns the value directly; throws on error (no Result wrapping). */
+/** Sync local-call dispatch — returns the value directly; throws a plain `Error` on error (no Result wrapping). */
 const create_sync_local_call_method = (
 	environment: ActionEventEnvironment,
 	spec: LocalCallActionSpec,
@@ -174,27 +168,20 @@ const create_sync_local_call_method = (
 		if (result.ok) {
 			return result.value;
 		} else {
-			// Sync methods must throw on error (cannot return Result synchronously)
 			throw new Error(`${spec.method} failed: ${result.error.message}`);
 		}
 	};
 };
 
 /**
- * Per-call options accepted by every typed Proxy method. Same shape as
- * `ActionDispatcherSendOptions` — the client threads these through unchanged
- * to the underlying peer. `transport_name` overrides the per-method
- * `transport_for_method` selector for this call.
+ * Per-call options of every method but a sync `local_call`, which takes none.
+ * `transport_name` wins over `CreateRpcClientOptions.transport_for_method`. An
+ * async `local_call` reads only `signal`, and only before it starts. A
+ * notification never queues, whatever `queue` says.
  */
 export interface RpcClientCallOptions extends ActionDispatcherSendOptions {}
 
-/**
- * Async local-call dispatch — returns Result.
- *
- * Local calls don't traverse a transport, so `transport_name` is ignored and
- * `signal` can only short-circuit before the synchronous handler runs (no
- * cooperative interrupt mid-handler).
- */
+/** Async local-call dispatch — returns Result. */
 const create_async_local_call_method = (
 	environment: ActionEventEnvironment,
 	spec: LocalCallActionSpec,
@@ -276,7 +263,6 @@ const create_request_response_method = (
 	};
 };
 
-/** Fire-and-forget remote notification — returns `Result<{value: void}>` for consistency with `request_response`. */
 const create_remote_notification_method = (
 	peer: ActionDispatcher,
 	environment: ActionEventEnvironment,
@@ -315,25 +301,12 @@ const create_remote_notification_method = (
 };
 
 /**
- * Maps a typed `ActionsApi` to a throwing variant.
- *
- * For each method whose return type matches the `create_rpc_client` shape
- * (`Promise<Result<{value: T}, {error: JsonrpcErrorObject}>>`), the wrapped
- * method returns `Promise<T>` directly. Other shapes (notifications typed
- * as `=> void`, sync `local_call` methods) pass through unchanged — there
- * is nothing to unwrap.
- *
- * Input + options parameters are preserved verbatim via `...args: infer TArgs`
- * so the conditional matches both required-input (`input: T`) and
- * optional-input (`input?: T` / nullary) signatures uniformly. Required-input
- * shapes (e.g. `admin_session_revoke_all(input: AdminSessionRevokeAllInput)`)
- * are not assignable to a `(input?: TInput) => …` pattern under
- * `--strictFunctionTypes`, so an earlier `(input?, options?) =>` form
- * silently fell through to `TApi[K]` and left those methods Result-shaped —
- * `create_admin_rpc_adapters(api)` would then reject the typed throwing
- * Proxy because half its surface still returned `Result<...>`. The rest-args
- * form preserves both required and optional parameters and resolves the gap.
+ * `TApi` as `create_throwing_api` returns it: a method that returns a promise of
+ * a `Result`, as every async method of `create_rpc_client` does, returns a
+ * promise of its value instead. Any other member, such as a sync `local_call`,
+ * keeps its type.
  */
+// rest args, so a method whose input is required matches too
 export type ThrowingApi<TApi> = {
 	[K in keyof TApi]: TApi[K] extends (
 		...args: infer TArgs
@@ -346,10 +319,7 @@ export type ThrowingApi<TApi> = {
  * The `Error` a `ThrowingApi` call throws for a JSON-RPC error: the error's
  * `message`, with only its `code` and `data` copied on, so an attacker-shaped
  * error can't overwrite `name` or `stack`. Catch blocks read
- * `err.data?.reason`.
- *
- * @param error - the JSON-RPC error the call answered
- * @returns the error to throw
+ * `err.data?.reason`, since `data` is optional.
  */
 export const to_rpc_call_error = (
 	error: JsonrpcErrorObject
@@ -368,43 +338,16 @@ const unwrap_result = (result: unknown): unknown => {
 };
 
 /**
- * Wrap a typed RPC client so every async call resolves to its unwrapped value or
- * throws an `Error` carrying the JSON-RPC `{code, message, data?}` shape.
+ * Wraps the client `create_rpc_client` returns, so every async call resolves to
+ * the value of its `Result`, or rejects with the `Result`'s error as an `Error`
+ * with its `code` and `data` (`to_rpc_call_error`). A call that rejects
+ * underneath rejects with that same error, which may have no `code`.
  *
- * Implementation is a Proxy because the underlying `create_rpc_client`
- * return is itself a Proxy with no concrete keys — a key-by-key wrap would
- * need to enumerate the typed surface, which only the consumer's generated
- * `ActionsApi` interface knows.
+ * A sync `local_call` is unchanged.
  *
- * Only a returned promise is unwrapped: every async method answers a
- * `Result`, while a sync `local_call` method returns its value or throws
- * (`create_sync_local_call_method`), and that value passes through as it is,
- * still synchronously, even when it is shaped like a `Result`. A promise of
- * anything but a `Result` passes through too.
- *
- * Only `{code, data}` cross onto the thrown Error (`to_rpc_call_error`) —
- * `name` / `stack` are left as the Error's own properties so attacker-shaped
- * `result.error` payloads cannot overwrite them.
- *
- * Recommended consumer convention: `create_frontend_rpc_client` ships
- * both shapes by default — `api` (throwing) for hot-path call sites and
- * `api_result` (Result) for sites that inspect `error.data.reason`
- * without try/catch. Result is the protocol primitive; this wrapper is
- * the ergonomic layer over it. Picking is per call site — both Proxies
- * share the same underlying transport.
- *
- * Catch blocks read `err.data?.reason` — optional chaining required
- * because JSON-RPC `data` is spec-level optional.
- *
- * On unknown string-keyed methods, the get trap returns a function that
- * throws `"rpc method not found: <prop>"` on invocation — clearer than
- * the JS default `"api.foo is not a function"`. Symbol props and `then`
- * stay undefined so the Proxy isn't accidentally treated as a thenable
- * (`await api` would otherwise probe `then` and trip the thrower).
- *
- * @param api_result - typed Result-returning RPC client from
- *   `create_rpc_client<ActionsApi>(...)`. The "_result" suffix names
- *   what the underlying calls return (`Result<{value}, {error}>`).
+ * An unknown string key, `then` aside, reads as a function that throws
+ * `rpc method not found` when called, though `in` answers `false` for it. That
+ * covers `toString` and `toJSON`, so stringifying the Proxy throws.
  */
 export const create_throwing_api = <TApi extends object>(api_result: TApi): ThrowingApi<TApi> => {
 	return new Proxy(api_result as Record<string | symbol, unknown>, {

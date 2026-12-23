@@ -37,9 +37,9 @@ import {
 } from './ws_request_rpc.ts';
 
 /**
- * The room verbs over one socket, and the socket's identity — what
+ * The room verbs over one socket, and which connection it has open — what
  * `RoomClient` needs of the connection. `create_room_rpc` builds it over a
- * `WsRequestSocket`; a test passes a fake.
+ * `WsRequestSocket`.
  */
 export interface RoomRpc {
 	room_join: (input: RoomJoinInput) => Promise<WsRpcResult<RoomJoinOutput>>;
@@ -52,18 +52,16 @@ export interface RoomRpc {
 	 * The open connection — a value that changes each time the socket opens,
 	 * compared by identity — or `null` while the socket is down. Seats and
 	 * watches belong to one connection; when this changes they are gone.
-	 * Reactive when it reads reactive state, so an `$effect` calling
-	 * `RoomClient.sync_connection` reruns on a change.
+	 * When it reads reactive state, `RoomClient` follows it in the browser on its
+	 * own. Otherwise call `RoomClient.sync_connection` after a change.
 	 */
 	readonly connection: object | null;
 }
 
 /**
- * The room verbs straight over the socket's `request` (`create_ws_rpc_call`:
- * never queued, never over HTTP, each answer parsed forward-compatibly).
- *
- * @param socket - the socket the room verbs go over
- * @returns the verbs, and `connection` — the open connection, else `null`
+ * The room verbs straight over the socket's `request` (`create_ws_rpc_call`).
+ * They never throw and never queue, so each answers an error while the socket is
+ * down.
  */
 export const create_room_rpc = (socket: WsRequestSocket): RoomRpc => ({
 	room_join: create_ws_rpc_call(socket, room_join_action_spec.method, room_join_action_spec.output),
@@ -101,18 +99,14 @@ export const is_room_notification_method = (method: string): method is RoomNotif
 
 /**
  * A `receive` handler for every room notification, each handing its params to
- * `receive` (`RoomClient.receive`). Keyed by `RoomNotificationMethod`, so a
- * consumer's generated `FrontendActionHandlers` takes it as a spread, and a
- * notification the spine adds reaches the client with no list to keep:
+ * `receive` (`RoomClient.receive`), to spread into a consumer's generated
+ * `FrontendActionHandlers`:
  *
  * ```ts
  * const handlers: FrontendActionHandlers = {
  *   ...to_room_notification_handlers((method, params) => rooms.receive(method, params))
  * };
  * ```
- *
- * @param receive - the client's `receive`
- * @returns a handler per room notification
  */
 export const to_room_notification_handlers = (
 	receive: (method: RoomNotificationMethod, params: unknown) => void

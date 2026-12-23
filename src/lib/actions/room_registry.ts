@@ -9,54 +9,41 @@
  * with one state, its id in the room a random `MemberId` that clients address
  * each other by (a connection id never reaches the wire), and its state a
  * small client-encoded string. An actor holds **one seat across the
- * registry**: a newer join, in this room or another, takes it over (module
- * doc, "One seat per actor"). A connection whose requests act as different
- * actors of one account (the dispatcher's `acting` selector) holds a seat per
- * actor, and a leave, send, or state set touches only the acting actor's own
- * seat; an event skips the seat that caused it, not its connection. A watch
- * sees the members without joining; it is one per connection and room,
- * whichever actor last asked for it. The registry relays opaque payloads
- * between members and knows nothing of what they carry. Rooms live in memory
- * and die with the process: a restart drops every room and clients rejoin.
+ * registry**: a newer join, in this room or another, takes it over. A
+ * connection whose requests act as different actors of one account (the
+ * dispatcher's `acting` selector) holds a seat per actor, and a leave, send, or
+ * state set touches only the acting actor's own seat; an event skips the seat
+ * that caused it, not its connection. A watch sees the members without joining;
+ * it is one per connection and room, whichever actor last asked for it. The
+ * registry relays opaque payloads between members and knows nothing of what
+ * they carry. Rooms live in memory and die with the process: a restart drops
+ * every room and clients rejoin.
  *
  * Who is present — a person present while any of their tabs is — is not a
  * room's job but the presence registry's (`actions/presence_registry.ts`),
- * which also carries a consumer's own notifications to those it holds.
+ * which also carries a consumer's own notifications to a set's watchers.
  *
  * The verbs over it — the specs, the authorizer hook, the per-connection
- * limiter — are `actions/room_action_specs.ts` and `actions/room_actions.ts`;
- * this module holds the state, composed of the building blocks below.
- *
- * The registry is composed of the building blocks for a registry over the
- * connection registry: the work in flight (`actions/hub_flight.ts`), a
- * watch bound and its admissible entry (`actions/hub_batch.ts`), the
- * eviction target (`actions/hub_target.ts`), the disconnect waiter
- * (`actions/hub_waiter.ts`), the watchers (`actions/hub_watchers.ts`), and the
- * fan-out (`actions/hub_fanout.ts`). What is a room's alone lives here: the
- * seats and their members, the room's `seq` and its events, the one seat per
- * actor and the rejoin guard, and the one step and its state.
+ * limiter — are `actions/room_action_specs.ts` and `actions/room_actions.ts`.
+ * What it shares with the presence registry is in `actions/realtime_scope.ts`
+ * and the `actions/hub_*.ts` modules.
  *
  * ## One step, one order
  *
- * The Rust registry holds rooms, seats, watches, joins in flight, and the
- * per-connection and per-actor indexes under one lock, since an actor's one
- * seat and eviction span rooms. Here every method runs to completion without an
- * `await`, so JavaScript's single thread gives the same guarantee: no check is
- * ever separated from the mutation it guards. Every notification is queued
- * inside that step through `ConnectionRegistry.send_to`, which never waits, so
- * each room's events carry a `seq` that orders them: one counter per room,
- * bumped by every event in the room. A room with no seats and no watches is
- * deleted; a new one starts its `seq` again at zero.
+ * Every method runs to completion without an `await`, so no check is ever
+ * separated from the mutation it guards. Every notification is queued inside
+ * that step through `ConnectionRegistry.send_to`, which never waits. A
+ * recipient whose outbound budget a frame overflows is closed by the connection
+ * registry (`WS_CLOSE_OUTBOUND_OVERFLOW`), and its seats are then released as on
+ * any other disconnect.
  *
- * `seq` orders a room's events, and lets a client drop the events at or below
- * the snapshot a join or watch answered; it is not contiguous per client (an
- * addressed message bumps it, and only the addressee sees that one), and it
- * restarts when a room is deleted and created again. Event order across rooms
- * is unspecified; within a room it is the `seq`.
- *
- * Nothing here waits: a recipient that cannot take a frame is closed for the
- * overflow (`WS_CLOSE_OUTBOUND_OVERFLOW`) by the connection registry, and its
- * seats are then released like any other disconnect.
+ * Each room has a counter, `seq`, that orders its member events: a join, a
+ * departure, a state set, and a message each bump it and carry it.
+ * `room_seat_lost` and `room_watch_ended` don't. A client drops the events at
+ * or below the snapshot a join or watch answered. `seq` is not contiguous per
+ * client: an addressed message bumps it, and only the addressee sees that one.
+ * A room with no seats and no watches is deleted, and one created again starts
+ * over at zero.
  *
  * ## Two-phase join
  *
@@ -64,41 +51,23 @@
  * reserve puts the join **in flight** before the authorizer reads anything,
  * refused when the socket has already closed, and returns a `PendingSeat`;
  * `admit_seat` always consumes it, and a caller that never reaches the admit
- * calls `cancel` (in a `finally` — the Rust guard's drop). While in flight
- * the join is reachable: an eviction that names its actor or room refuses it,
- * one that names a scope marks it, so the admit refuses when the verdict's
- * scope is that one, and the connection's own `leave` of the room refuses it
- * as superseded. That closes the race of an eviction against an authorizer: a
- * consumer evicts after its write commits, and its authorizer reads under READ
- * COMMITTED, so the eviction either precedes the reserve — then its commit
- * precedes the authorizer's read, which denies — or follows it and reaches the
- * join in flight.
+ * calls its `cancel`.
  *
- * The argument holds only for authority the authorizer **reads inside that
- * window**, after the reserve, from the database. Anything loaded before the
- * reserve — the request's own role grants, which the dispatcher reads before
- * the handler runs — may predate an eviction that also precedes the reserve
- * and so found nothing in flight to reach: the stale read would admit an
- * evicted actor. The authorizer hook (`RoomAuthorize`) therefore gets the
- * caller's ids and the database, never the request's grants. Watches run the
- * same two phases (`reserve_watch`, `admit_watch`).
+ * While in flight the join is reachable. An eviction by its actor, its room, or
+ * its actor in its room refuses it. One by a scope, or by its actor in a scope,
+ * marks it, so the admit refuses when the verdict's scope is that one. The
+ * actor's own `leave` of the room on that connection refuses it as superseded.
  *
- * Unlike the Rust join, whose request future is dropped when its socket
- * closes, a TS join keeps running after the close: the admit refuses it, since
- * the close marks every join in flight on the connection and the admit reads
- * the socket's signal.
+ * That closes the race of an eviction against an authorizer: a consumer evicts
+ * after its write commits, and its authorizer reads under READ COMMITTED, so the
+ * eviction either precedes the reserve — then its commit precedes the
+ * authorizer's read, which denies — or follows it and reaches the join in
+ * flight. The argument holds only for authority the authorizer reads from the
+ * database inside that window, so `RoomAuthorize` gets the caller's ids and the
+ * database, never the request's grants.
  *
- * The admit seats the member unless it was refused meanwhile, its socket
- * closed, or the room is full. A refused join displaces nothing.
- *
- * ## Watches
- *
- * A watch is one room on one connection, its bound counted at the reserve and
- * again at the admit, so two watches in flight side by side at the bound admit
- * one. A watch an eviction reached in flight (refused, or marked with the
- * scope its verdict names) is refused as a denied room is. Watching many
- * groups in one request is the presence registry's job
- * (`actions/presence_registry.ts`, whose watches and holds run in batches).
+ * A refused join displaces nothing. Watches run the same two phases
+ * (`reserve_watch`, `admit_watch`).
  *
  * ## One seat per actor, and the rejoin guard
  *
@@ -110,39 +79,44 @@
  *
  * A seat whose socket died never hears that it moved. Its client, on
  * reconnecting, rejoins naming the seat it held (`rejoin_of`), and must not
- * take back the seat its actor holds now. So the registry keeps a
- * short per-actor **tombstone** of seats that ended without a leave: each seat
- * moved away, and each released by its disconnect, or taken back by a rejoin
- * naming it before its socket's close was seen, which counts as moved once
- * the actor is seated again by any other join. A rejoin naming a moved seat is
- * refused (`seat_moved`) instead of seated; one naming a seat released (by its
- * disconnect or a rejoin) and not moved since is seated, as is any other. A rejoin keeps the
- * tombstone it names as it was: a client whose rejoin answer was lost with its
- * socket names the same seat again, and is seated again until another join
- * seats the actor, after which it is refused, so it never takes the seat back
- * from a newer tab. Tombstones last
- * `ROOM_REJOIN_TOMBSTONE_TTL_MS` (a moved one from the join that moved it), at most `ROOM_REJOIN_TOMBSTONES_PER_ACTOR`
- * per actor; past either bound a rejoin is seated like a fresh join.
+ * take back the seat its actor holds now. So the registry keeps a short
+ * per-actor list of **tombstones**, one for each seat a join displaced or a
+ * disconnect released:
+ *
+ * - A displaced seat counts as moved at once, unless the join that displaced
+ *   it was a rejoin naming it, made before its old socket's close was seen.
+ *   That seat counts as released.
+ * - A released seat counts as moved once the actor is seated by a join that
+ *   doesn't name it.
+ *
+ * A rejoin naming a moved seat is refused (`seat_moved`); one naming any other
+ * seat is seated like a fresh join. That includes a seat that was left or
+ * evicted, which has no tombstone. A rejoin keeps the tombstone it names as it
+ * was: a client whose rejoin answer was lost with its socket names the same
+ * seat again, and is seated again until another join seats the actor, after
+ * which it is refused.
+ *
+ * Tombstones last `ROOM_REJOIN_TOMBSTONE_TTL_MS` (a moved one from the join
+ * that moved it), at most `ROOM_REJOIN_TOMBSTONES_PER_ACTOR` per actor; past
+ * either bound a rejoin is seated like a fresh join.
  *
  * ## Disconnect
  *
  * The first seat or watch a connection reserves adds **one** listener to the
- * connection's socket signal (`ConnectionRegistry.socket_signal` — the signal
- * every close path aborts), and the connection keeps it for its life, however
- * many joins and leaves it makes. When the signal aborts, the registry
- * releases every seat (the room hears `room_member_left`), watch, and join in
- * flight the connection holds — on the next microtask, as the Rust
- * waiter runs as its own task, so a close made inside a fan-out (an overflow)
- * never re-enters the registry mid-step.
+ * connection's socket signal (`ConnectionRegistry.socket_signal`), and the
+ * connection keeps it for its life, however many joins and leaves it makes.
+ * When the signal aborts, the registry releases every seat (the room hears
+ * `room_member_left`) and watch the connection holds, and refuses what it has
+ * in flight. It does so on the next microtask, so a close made inside a fan-out
+ * (an overflow) never re-enters the registry mid-step.
  *
  * ## Eviction
  *
  * `evict` is the consumer's call when its own authority changes, made after
- * the change commits: by actor, by actor within a scope, by actor within a
- * room, by room, or by scope (`RoomEvictTarget`), covering seats, watches, and joins in flight alike, so
- * an evicted actor keeps neither a seat nor a watch. Its socket still hears the
- * room while another actor of the same account is seated there or holds the
- * watch, on that actor's own authority.
+ * the change commits. It covers the seats, the watches, and the joins and
+ * watches in flight that its target names (`RoomEvictTarget`). An evicted
+ * actor's socket still hears the room while another actor of the same account is
+ * seated there or holds the watch, on that actor's own authority.
  *
  * ## Who hears why
  *
@@ -153,17 +127,12 @@
  * (`room_seat_lost`, `RoomSeatLostReason`) or the watch (`room_watch_ended`,
  * `RoomWatchEndedReason`), so a room never learns of a member's moderation or a
  * room it moved to. A member's own leave, unwatch, and disconnect tell its
- * connection nothing: it asked, or it is gone. In each room a step reaches,
- * every seat and watch it ends there is removed before anyone is told; then,
- * seat by seat, the room hears its departure and the seat's own connection its
- * `room_seat_lost`, and after every seat each removed watch hears its
- * `room_watch_ended`.
+ * connection no reason.
  *
- * ## Bounds
- *
- * Seats are bounded by the rooms' cap and by one per actor,
- * watches per connection, joins in flight by the connection's in-flight
- * request cap, listeners at one per connection, and tombstones as above.
+ * An eviction removes every seat and watch it ends in a room before it tells
+ * anyone there. Then, seat by seat, the room hears the departure and the seat's
+ * own connection its `room_seat_lost`, and after every seat each removed watch
+ * hears its `room_watch_ended`.
  *
  * @module
  */
@@ -215,9 +184,9 @@ import { admissible_watches, batch_fits } from './hub_batch.ts';
 import { tell_watches_ended, Watchers } from './hub_watchers.ts';
 
 /**
- * How long the registry remembers a seat that ended without a leave,
- * for the rejoin guard (module doc). Twin of the Rust
- * `ROOM_REJOIN_TOMBSTONE_TTL` (15 minutes).
+ * How long the registry remembers a seat that a join displaced or a disconnect
+ * released, for the rejoin guard (module doc). Twin of the Rust
+ * `ROOM_REJOIN_TOMBSTONE_TTL`.
  */
 export const ROOM_REJOIN_TOMBSTONE_TTL_MS = 15 * 60 * 1000;
 
@@ -225,21 +194,21 @@ export const ROOM_REJOIN_TOMBSTONE_TTL_MS = 15 * 60 * 1000;
 export const ROOM_REJOIN_TOMBSTONES_PER_ACTOR = 8;
 
 /**
- * The fewest actors the tombstone map holds before it sweeps expired entries;
- * it sweeps again at twice what a sweep leaves.
+ * The tombstone map sweeps its expired entries once it holds more than this
+ * many actors, and again past twice what the last sweep left, never below this.
  */
 const TOMBSTONE_SWEEP_FLOOR = 64;
 
 /**
  * A room operation's refusal — the twin of the Rust `RoomError`:
  *
- * - `connection_closed` — the connection is gone or closing, so nothing is seated on it
- * - `revoked` — the join or watch can't be admitted: an eviction or a `clear` reached it in flight, or its ticket was already spent or cancelled
- * - `join_superseded` — the connection left the room while its join was in flight
- * - `seat_moved` — the seat a rejoin names moved elsewhere since
- * - `full` — the room seats its maximum already
- * - `not_joined` — the connection holds no seat in the room
- * - `member_not_found` — the addressee is not a member of the room
+ * - `connection_closed` — the connection is gone, closing, not admitted yet, or registered without an abort controller (`ConnectionRegistry.socket_signal`)
+ * - `revoked` — an eviction or a `clear` refused the join or watch in flight, an eviction named its verdict's scope meanwhile, or its `PendingSeat` or `PendingWatch` was already spent or cancelled, or is another registry's
+ * - `join_superseded` — the actor left the room on the connection while its join was in flight
+ * - `seat_moved` — a newer join of the actor has replaced the seat a rejoin names
+ * - `full` — the room is at its cap, the registry's or the authorizer's lower one for this join
+ * - `not_joined` — the actor holds no seat in the room on the connection
+ * - `member_not_found` — the addressee is not a member of the room, or is the sender's own seat
  * - `payload_too_large` — the payload is over `max_payload_bytes`
  * - `state_too_large` — the state is over `max_state_bytes`
  * - `watch_limit` — the connection watches `max_watches_per_connection` rooms already
@@ -259,31 +228,44 @@ export type RoomError =
 /** A room operation's outcome: its value, or its refusal. */
 export type RoomResult<T> = Result<{ value: T }, { error: RoomError }>;
 
-/**
- * A `RoomRegistry`'s bounds; each omitted field takes its default. An actor's
- * one seat across the registry is no option: it is what a room is (module doc).
- */
+/** A `RoomRegistry`'s bounds; each omitted field takes its default. */
 export interface RoomRegistryOptions {
 	/**
-	 * The most members a room seats, a positive integer; an authorizer's
-	 * verdict may lower it for one join, never raise it. Default
-	 * `DEFAULT_ROOM_MAX_MEMBERS`.
+	 * The most members a room seats, a positive integer.
+	 * `RoomSeatAdmit.max_members` lowers it for one join.
+	 *
+	 * @default DEFAULT_ROOM_MAX_MEMBERS
 	 */
 	readonly max_members_per_room?: number;
-	/** The longest message payload, in UTF-8 bytes. Default `DEFAULT_ROOM_MAX_PAYLOAD_BYTES`. */
+	/**
+	 * The longest message payload, in UTF-8 bytes.
+	 *
+	 * @default DEFAULT_ROOM_MAX_PAYLOAD_BYTES
+	 */
 	readonly max_payload_bytes?: number;
-	/** The longest member state, in UTF-8 bytes. Default `DEFAULT_ROOM_MAX_STATE_BYTES`. */
+	/**
+	 * The longest member state, in UTF-8 bytes.
+	 *
+	 * @default DEFAULT_ROOM_MAX_STATE_BYTES
+	 */
 	readonly max_state_bytes?: number;
 	/**
-	 * The most rooms one connection watches at once. Default
-	 * `DEFAULT_ROOM_MAX_WATCHES_PER_CONNECTION`.
+	 * The most rooms one connection watches at once.
+	 *
+	 * @default DEFAULT_ROOM_MAX_WATCHES_PER_CONNECTION
 	 */
 	readonly max_watches_per_connection?: number;
-	/** What the join answers as the room's topology. Default `'mesh'`. */
+	/**
+	 * What the join answers as the room's topology.
+	 *
+	 * @default 'mesh'
+	 */
 	readonly topology?: RoomTopology;
 	/**
-	 * The monotonic clock the tombstones age by, in ms. Default
-	 * `performance.now`; a test passes its own to drive the expiry.
+	 * The monotonic clock the tombstones age by, in ms. A test passes its own to
+	 * drive the expiry.
+	 *
+	 * @default performance.now
 	 */
 	readonly now?: () => number;
 }
@@ -311,11 +293,14 @@ export interface RoomSeatRequest {
 
 /** What the authorizer's verdict and the request add at admission. */
 export interface RoomSeatAdmit {
-	/** The authority the seat is admitted under, for eviction. */
+	/**
+	 * The authority the seat is admitted under. Without one, no eviction by scope
+	 * reaches the seat.
+	 */
 	readonly scope?: RealtimeScope | null;
 	/**
-	 * This join's member cap, a non-negative integer, below the registry's;
-	 * omitted keeps the registry's.
+	 * This join's member cap, a non-negative integer. It only lowers the
+	 * registry's: a higher one changes nothing.
 	 */
 	readonly max_members?: number | null;
 	/** The member's initial state. */
@@ -356,10 +341,8 @@ export interface RoomEvicted {
 	/** Watches removed. */
 	watches: number;
 	/**
-	 * Joins and watches in flight it reached: refused outright by an actor,
-	 * actor-in-room, or room target (a join or watch in flight already names
-	 * its actor and room); marked by a scope or actor-in-scope target (refused
-	 * at admission only if their verdict names the scope).
+	 * Joins and watches in flight it reached: those it refused, and those it only
+	 * marked with a scope, which may still be admitted (`RoomRegistry.evict`).
 	 */
 	pending: number;
 }
@@ -462,22 +445,13 @@ const to_evict_target = (target: RoomEvictTarget): EvictTarget<RoomId> => {
 interface Tombstone {
 	member_id: MemberId;
 	at: number;
-	/**
-	 * Moved away, or released by a disconnect (or taken back by a rejoin naming
-	 * it before its socket's close was seen) and the actor seated since by a
-	 * join that didn't name it.
-	 */
+	/** Whether a rejoin naming it is refused (module doc, "One seat per actor, and the rejoin guard"). */
 	moved: boolean;
 }
 
 /**
- * Why seats and watchers leave a room, which decides what `#remove` tells:
- * the room hears `room_member_left` for each removed seat, with no reason
- * (module doc, "Who hears why"); a move also tells each removed seat
- * `room_seat_lost` (`moved_to` its new room), and an eviction tells each
- * removed seat `room_seat_lost` and each removed watcher `room_watch_ended`.
- * A leave and a disconnect tell the removed no more. An eviction's reason
- * reaches the removed as `to_room_ended_reason` words it.
+ * Why seats and watchers leave a room, which decides what `#remove` tells them
+ * (`departure_seat_lost`, `departure_watch_ended`).
  */
 type Departure =
 	| { kind: 'left' }
@@ -580,7 +554,7 @@ const recipients_of = (room: Room, except: MemberId | null): Set<Uuid> => {
 	return ids;
 };
 
-/** A positive integer option, or its default; anything else throws. */
+/** An integer option of at least `min`, or its default; anything else throws. */
 const resolve_count = (name: string, value: number | undefined, fallback: number, min: number) => {
 	const resolved = value ?? fallback;
 	if (!Number.isSafeInteger(resolved) || resolved < min) {
@@ -590,13 +564,15 @@ const resolve_count = (name: string, value: number | undefined, fallback: number
 };
 
 /**
- * The room registry: see the module doc.
+ * The rooms of one connection registry: their seats, watches, and what is in
+ * flight (module doc).
  *
- * Build one over the connection registry its WebSocket endpoint uses
- * (`new RoomRegistry(connections, options)`); a connection id from any other
- * registry names no socket here, so its reserves refuse as
- * `connection_closed`. Two WS endpoints sharing one connection registry share
- * one room registry.
+ * Build one over the connection registry its WebSocket endpoint uses. A
+ * connection id from any other registry names no socket here, so its reserves
+ * refuse as `connection_closed`.
+ *
+ * Endpoints that share a connection registry must share one room registry too.
+ * With two, an actor can hold a seat in each.
  */
 export class RoomRegistry {
 	/** The registry's resolved bounds and rules. */
@@ -612,9 +588,9 @@ export class RoomRegistry {
 	readonly #flight: Flight<RoomId, PendingKind> = new Flight(MAX_POISONED_SCOPES);
 	/** Each actor's one seat. */
 	readonly #seat_of_actor: Map<Uuid, { room_id: RoomId; member_id: MemberId }> = new Map();
-	/** Seats ended without a leave, per actor. */
+	/** Each actor's seats that a join displaced or a disconnect released, in the order they ended. */
 	readonly #tombstones: Map<Uuid, Array<Tombstone>> = new Map();
-	/** The actor count past which the tombstones sweep. */
+	/** The actor count past which the tombstones sweep, when over `TOMBSTONE_SWEEP_FLOOR`. */
 	#tombstone_sweep_at = 0;
 
 	/**
@@ -656,11 +632,11 @@ export class RoomRegistry {
 
 	/**
 	 * Phase one of a join: put it in flight before the authorizer runs (module
-	 * doc, "Two-phase join").
+	 * doc, "Two-phase join"). The registry doesn't bound the joins in flight: the
+	 * socket's cap on running requests does (`MAX_INBOUND_DISPATCHES_PER_CONNECTION`).
 	 *
-	 * @returns the join in flight, or `connection_closed` when the connection
-	 *   is gone or closing, or `seat_moved` when the request is a rejoin of a
-	 *   seat that has moved
+	 * @returns the join in flight, or `connection_closed`, or `seat_moved` when
+	 *   the request is a rejoin of a seat that has moved
 	 * @mutates this - records the join in flight, and on the connection's first
 	 *   reserve adds its one disconnect listener
 	 */
@@ -687,19 +663,18 @@ export class RoomRegistry {
 	 * Phase two of a join: seat the member (module doc). Consumes `pending`,
 	 * whatever it answers.
 	 *
-	 * Moves the actor's one seat, wherever it is, to this one: it hears
-	 * `room_seat_lost` with reason `moved`, its room `room_member_left`. Then
-	 * the room hears `room_member_joined`.
+	 * An actor already seated, in whatever room, loses that seat: its connection
+	 * hears `room_seat_lost` with reason `moved`, and that room `room_member_left`.
+	 * Then the joined room hears `room_member_joined`.
 	 *
 	 * @returns the seat and the room, or `state_too_large`; `revoked`,
 	 *   `join_superseded`, or `connection_closed` when the join was refused in
 	 *   flight or its socket closed; `seat_moved` for a rejoin of a moved seat;
 	 *   `full` when the room seats its cap (the lower of the registry's and
 	 *   `admit.max_members`) after the move this join makes
-	 * @throws Error when `admit.max_members` is not a non-negative integer (a
-	 *   consumer's authorizer bug), checked once the join passes its other
-	 *   refusals; `pending` is consumed all the same
-	 * @mutates this - seats the member, moving what the join displaces
+	 * @throws Error when `admit.max_members` is not a non-negative integer.
+	 *   `pending` is consumed all the same. A join refused for anything but `full`
+	 *   answers that refusal instead.
 	 */
 	admit_seat(pending: PendingSeat, admit: RoomSeatAdmit = {}): RoomResult<RoomJoined> {
 		const ticket = flight_handle_take(pending, this);
@@ -772,7 +747,6 @@ export class RoomRegistry {
 	 * connection is untouched. Idempotent.
 	 *
 	 * @returns `true` when it ended or refused anything
-	 * @mutates this - removes the seat, marks the joins in flight
 	 */
 	leave(connection_id: Uuid, actor_id: Uuid, room_id: RoomId): boolean {
 		const conn = this.#by_connection.get(connection_id);
@@ -788,11 +762,11 @@ export class RoomRegistry {
 	/**
 	 * Relay `payload` from `actor_id`'s seat in the room on the connection to
 	 * the member `to`, or with `null` to every other member (`room_message`).
-	 * Watchers get no messages.
+	 * A watch gets no messages.
 	 *
 	 * @returns the message's `seq`, or `payload_too_large`, `not_joined`, or
-	 *   `member_not_found` when `to` names no member of the room — or names the
-	 *   sender's own seat: a seat never addresses itself
+	 *   `member_not_found` when `to` names no member of the room or is the
+	 *   sender's own seat
 	 */
 	send(
 		connection_id: Uuid,
@@ -882,14 +856,12 @@ export class RoomRegistry {
 	 * Phase two of a watch: from now on the connection hears the room's member
 	 * events. Watching a room already watched answers its occupancy again and
 	 * takes the new scope and actor. Consumes `pending`, whatever it answers.
-	 * The bound counts the watches admitted while this one was in flight, so two
-	 * watches reserved side by side at the bound admit one.
 	 *
-	 * @returns the room's occupancy; or `revoked` when an eviction refused the
-	 *   watch in flight or marked it with `scope` (or it is another registry's);
-	 *   or `connection_closed` when its socket closed; or `watch_limit` when the
-	 *   connection's watches reached the bound meanwhile
-	 * @mutates this - records the watch
+	 * @param scope - as `RoomSeatAdmit.scope`
+	 * @returns the room's occupancy; or `revoked`, such as when an eviction
+	 *   refused the watch in flight or marked it with `scope`; or
+	 *   `connection_closed` when its socket closed; or `watch_limit` when watches
+	 *   admitted since the reserve took the connection to its bound
 	 */
 	admit_watch(
 		pending: PendingWatch,
@@ -926,13 +898,16 @@ export class RoomRegistry {
 
 	/**
 	 * Remove the seats and watches `target` names, and refuse its joins and
-	 * watches in flight (module doc, "Eviction"). Each removed seat hears
-	 * `room_seat_lost` and each removed watch `room_watch_ended`, with
-	 * `reason`; the room hears `room_member_left`, with no reason.
+	 * watches in flight (module doc, "Eviction"). Call it after the authority
+	 * change commits, as `queue_room_evict` does. Each removed seat hears
+	 * `room_seat_lost` and each removed watch `room_watch_ended`, with `reason`
+	 * (`closed` as `room_closed`); the room hears `room_member_left`, with no
+	 * reason.
 	 *
-	 * A join in flight has no scope until its verdict, so a scope target marks
-	 * it instead, and its admit refuses when its verdict's scope is that one; a
-	 * join marked by more scopes than `MAX_POISONED_SCOPES` is refused outright.
+	 * A join or watch in flight has no scope until its verdict, so a target with a
+	 * scope marks it instead, and its admit refuses when its verdict's scope is
+	 * that one. One marked by more scopes than `MAX_POISONED_SCOPES` is refused
+	 * outright.
 	 *
 	 * @returns what it removed and reached
 	 */
@@ -972,8 +947,6 @@ export class RoomRegistry {
 	 * Drop every room, seat, watch, and tombstone, telling no one, and refuse
 	 * every join and watch in flight (`revoked`). For a test server's reset
 	 * between cases; the connections' disconnect listeners stay.
-	 *
-	 * @mutates this - empties the registry
 	 */
 	clear(): void {
 		this.#rooms.clear();
@@ -987,9 +960,9 @@ export class RoomRegistry {
 	}
 
 	/**
-	 * Connections the registry tracks — each that reserved a seat or watch and
-	 * has not closed — each holding the one disconnect listener. For tests and
-	 * telemetry.
+	 * Connections the registry holds a disconnect listener on, each until it
+	 * closes. One that holds nothing may count, such as after a `leave` or a
+	 * reserve refused as `watch_limit`. For tests and telemetry.
 	 */
 	connection_count(): number {
 		return this.#by_connection.size;
@@ -997,7 +970,7 @@ export class RoomRegistry {
 
 	/**
 	 * The connection's entry, created — with its disconnect listener — on its
-	 * first reserve; `null` when the connection is gone or closing.
+	 * first reserve; `null` when it is closing, or when `arm_waiter` arms nothing.
 	 */
 	#connection_entry(connection_id: Uuid): ConnectionRooms | null {
 		const existing = this.#by_connection.get(connection_id);
@@ -1141,7 +1114,7 @@ export class RoomRegistry {
 		return tombstones?.some((t) => t.member_id === member_id && t.moved) ?? false;
 	}
 
-	/** Remember a seat of `actor_id` that ended without a leave. */
+	/** Remember a seat of `actor_id` that a join displaced or a disconnect released. */
 	#push_tombstone(actor_id: Uuid, member_id: MemberId, now: number, moved: boolean): void {
 		const tombstones = (this.#tombstones.get(actor_id) ?? []).filter(
 			(t) => !tombstone_expired(t, now)
@@ -1160,13 +1133,9 @@ export class RoomRegistry {
 	}
 
 	/**
-	 * `actor_id` was just seated (by a rejoin of `rejoin_of`, or fresh): every
-	 * seat it lost but the rejoined one now counts as moved. The rejoined
-	 * seat's tombstone stays as it is, since the client that named it may
-	 * never have heard the answer and name it again; once another join seats
-	 * the actor, it counts as moved too. A tombstone this turns moved ages from
-	 * now, so the guard lasts a TTL from the join that moved it. Nothing is
-	 * deleted here: the TTL and the per-actor bound prune.
+	 * `actor_id` was just seated: every tombstone but `rejoin_of`'s now counts as
+	 * moved. One this turns moved ages from now, so the guard lasts a TTL from the
+	 * join that moved it.
 	 */
 	#settle_tombstones(actor_id: Uuid, rejoin_of: MemberId | null, now: number): void {
 		const tombstones = this.#live_tombstones(actor_id, now);

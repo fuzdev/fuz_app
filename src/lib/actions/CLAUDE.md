@@ -644,7 +644,7 @@ holds the detail; the shape:
   lost it: `room_seat_lost` (`RoomSeatLostReason`: `moved` with `moved_to`,
   an eviction's `removed`, `access_ended`, or `room_closed`)
   and `room_watch_ended` (`RoomWatchEndedReason`: an eviction's). A leave,
-  unwatch, or disconnect tells its own connection nothing.
+  unwatch, or disconnect sends neither.
 - **The verbs** — `create_room_actions` returns the `room_*` actions,
   **WS-only**: mount them on a `ws_endpoints` entry (with
   `room_notification_actions` for the surface), never an RPC endpoint.
@@ -884,13 +884,12 @@ returns its value and throws. `on_action_event` hears every live
 history here);
 `transport_for_method` picks a transport per method.
 
-**Throwing variants** sit above the `Result` primitive:
-`create_throwing_rpc_call` (`(method, input?) => Promise<T>`, for adapter
-wiring like `ui/admin_rpc_adapters.ts`) and `create_throwing_api` (a typed
-Proxy, `ThrowingApi<TApi>`, for direct call sites). Use `Result` where the
-call site inspects `error.data.reason` or overhead matters, throwing where it
-doesn't. Only `{code, data}` cross onto the thrown Error, so an
-attacker-shaped `result.error` can't overwrite `name` or `stack`.
+**`create_throwing_api`** wraps that client in a typed Proxy
+(`ThrowingApi<TApi>`), for direct call sites and for the adapters of
+`ui/admin_rpc_adapters.ts`. Use `Result` where the call site inspects
+`error.data.reason` or overhead matters, throwing where it doesn't.
+Only `{code, data}` cross onto the thrown Error, so an attacker-shaped
+`result.error` can't overwrite `name` or `stack`.
 
 ### Frontend factory (`actions/frontend_rpc_client.ts`)
 
