@@ -1,12 +1,16 @@
 /**
- * The liveness predicates of `role_grant` and `role_grant_offer` — one
- * spelling each, so a new terminal state or liveness condition lands in one
- * place instead of at every query that filters on it.
+ * The liveness predicates `role_grant` and `role_grant_offer` queries share, so
+ * a new terminal state or liveness condition lands here instead of at every
+ * query that filters on it.
+ *
+ * A query that means an unrevoked grant, expired or not, tests `revoked_at`
+ * alone: an expired grant keeps its slot in the unique index until it is
+ * revoked.
  *
  * Twins of the Rust spine's `role_grant_active_sql`, `role_grant_live_sql`, and
  * `offer_pending_predicate` (with its `OFFER_TERMINAL_COLUMNS`). The frozen
- * partial-index DDL (`auth/migrations/`)
- * keeps its literal predicate text, since a migration body never changes.
+ * partial-index DDL (`auth/migrations/`) keeps its literal predicate text,
+ * since a migration body never changes.
  *
  * @module
  */
@@ -40,11 +44,9 @@ export const role_grant_active_sql = (alias: string): string => {
  * and held by a live actor of a live account, neither soft-deleted.
  *
  * A soft delete keeps the grants of the actor or account it tombstones (an
- * undelete restores them), so a grant counts toward a role only through this
- * predicate: a member, an owner, a keeper, or an admin is a live grant. The
- * caller joins `grant`'s actor as `actor` and that actor's account as
- * `account`, in whichever direction its read runs, and adds this to the
- * `WHERE`.
+ * undelete restores them), so a read that lists or admits holders of a role
+ * needs this predicate, not `role_grant_active_sql`. The caller joins `grant`'s
+ * actor as `actor` and that actor's account as `account`.
  *
  * @param grant - the alias of the `role_grant` row
  * @param actor - the alias of the grant's `actor` row
@@ -83,15 +85,18 @@ export const offer_pending_predicate = (alias: string): string =>
  * The predicate a multi-row write of `role_grant_offer` takes its rows
  * through: `id` in an id-ordered locking subselect over `where`.
  *
- * Every transaction that writes several offer rows locks them in id order —
- * in one statement like this, or, when it writes them across statements or
- * after another table's row, all of them first in one id-ordered lock, and
- * then writes only rows that lock took: it either holds the account rows that
- * keep a new offer out (an offer create takes both parties' rows — a removal
- * holds its account's, a revoke its revokee's, an accept its recipient's), or
- * names the locked ids (a scope teardown) — so two such transactions never
- * hold rows the other waits on, whatever plan the database picks. A row
- * changed by a transaction it waited on is re-checked against `where` and
+ * Every transaction that writes several pending offer rows locks them in id
+ * order, so two of them never wait on each other's pending rows in opposite
+ * orders, whatever plan the database picks. A write that takes one statement does it with this.
+ *
+ * A transaction that writes them across statements, or after another table's
+ * row, locks all of them first in one id-ordered statement, then writes only
+ * pending rows that lock took. To keep a new offer out of the later writes, it holds an
+ * account row that an offer create takes (a removal its account's, a revoke its
+ * revokee's, an accept its recipient's), or names the locked ids (a scope
+ * teardown).
+ *
+ * A row changed by a transaction it waited on is re-checked against `where` and
  * drops out when it no longer matches. Twin of the Rust
  * `offer_rows_locked_in_id_order`.
  *

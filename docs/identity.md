@@ -12,7 +12,7 @@ properties, rate limiting, and known limitations.
 ```
 Account  — who you are (authentication)
 Actor    — what acts in the system (ownership, actions, audit)
-Role grant — what you can do (time-bounded role assignment)
+Role grant — what you can do (revocable role assignment, optional expiry)
 ```
 
 ### Why account and actor are separate
@@ -31,7 +31,7 @@ single-actor accounts; supply on multi-actor).
 ### Why role_grants, not flags
 
 The system uses role_grants instead of flags like `is_admin`. Every capability comes from a
-time-bounded, revocable role_grant with a `granted_by` field tracking who granted it.
+revocable role_grant with an optional expiry and a `granted_by` field tracking who granted it.
 
 - No role_grant = no capability (safe by default)
 - Role grants are tangible UI objects users can see and manage
@@ -143,9 +143,8 @@ The choices that most affect consumers:
    registry). Authorization reads stay uniform regardless of path —
    request-actor checks go through the in-memory
    `has_scoped_role` / `has_any_scoped_role` helpers on the
-   `RequestContext` snapshot (scope-only — `(role, scope_kind)`
-   compatibility is informative metadata; INSERT-time enforcement is not
-   built); arbitrary-actor checks read
+   `RequestContext` snapshot (scope-only: the grant verbs have already
+   refused a scope kind the role doesn't list); arbitrary-actor checks read
    `query_role_grant_find_active_for_actor(actor)`
 5. **Username immutable, case-insensitive unique** — username is identity (logs, URLs,
    mental models). Stored lowercase, the form `Username` canonicalizes every

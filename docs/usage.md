@@ -1378,7 +1378,7 @@ Gate the admin shell on `AuthState.is_admin`, and any other role-gated UI on
 Both read the **global** grants (`AuthState.global_roles` — active grants
 whose `scope_id` is `null`), the rule the server's role gates apply. A grant
 scoped to one resource confers its role there only, and a scoped `admin`
-grant confers nothing, so matching a grant on its role name alone would show
+grant passes no role gate, so matching a grant on its role name alone would show
 admin UI to an account the server refuses. For a scoped check, read
 `auth.active_role_grants` by `scope_id`. The gate shapes the UI; the admin
 actions stay role-gated server-side.

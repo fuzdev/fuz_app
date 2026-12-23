@@ -1600,8 +1600,8 @@ validation on both spines, counted in UTF-16 code units (`bounded_string`,
 | `admin`     | Bootstrap, or web (by admin)                            | App-level: users, role_grants, audit, config          |
 | App-defined | Web (by admin, a consumer `authorize`, or self-service) | App-specific (`teacher`, `approved`, etc.)            |
 
-**Role grants vs flags**: Every capability comes from a time-bounded, revocable role_grant
-with a `granted_by` field. No role_grant = no capability (safe by default).
+**Role grants vs flags**: Every capability comes from a revocable role_grant
+with an optional expiry and a `granted_by` field. No role_grant = no capability (safe by default).
 
 **Grant authority enforcement**: The admin-grant-path gate
 (`RoleSpec.grant_paths` includes `'admin'`) is checked server-side on every
@@ -1629,7 +1629,7 @@ It needs manage (a global admin or the cell's owner), so an `editor` grant on
 the cell can't end the scope's grants. It takes the cell's scope lock exclusive
 before its row (`query_cell_delete` alone takes none), so a grant, assign or
 accept racing the delete either commits first or waits and reads the cell gone.
-It then revokes every active grant at the cell and supersedes every pending
+It then revokes every unrevoked grant at the cell and supersedes every pending
 offer there, reason `scope_destroyed`
 (`query_role_grant_revoke_for_scope`), writing a `role_grant_revoke` row per
 grant and a `role_grant_offer_supersede` row per offer
@@ -2119,7 +2119,7 @@ Admin surface hardening on the offer flow:
 - **Self-target rejection** (400 `role_grant_offer_self_target`), audited as a
   failed `role_grant_offer_create`, so self-grant probes leave a trail.
 - **Builtin roles are global-only, and every builtin gate reads the global
-  grant** — a scoped `admin` row confers nothing, no grant path mints one
+  grant** — a scoped `admin` row passes none, no grant path mints one
   (400 `role_grant_builtin_scoped`), and offering a builtin needs a
   global-admin caller whatever the consumer `authorize` says.
 - **An offer carries its grantor's authority.** Accept re-runs the offer
@@ -2134,11 +2134,11 @@ Admin surface hardening on the offer flow:
   a role (403 `role_self_service_revoked`) while an actor outside the account
   has revoked the account's global grant of it and no one outside the account
   has granted it since (`query_account_global_role_revoke_stands`). An expiry
-  and the account's own disable never stick; an admin's `role_grant_assign`
-  or an accepted admin offer clears it. This makes the provenance stamps
-  `role_grant.revoked_by` and `granted_by` an input to an authorization
-  decision: a stamp whose actor is gone (purged) counts as not the
-  account's, so the revoke still sticks. Each refusal writes a
+  and the account's own disable never stick; a later grant from outside the
+  account (`role_grant_assign`, an accepted offer) clears it. This makes the
+  provenance stamps `role_grant.revoked_by` and `granted_by` an input to an
+  authorization decision: a stamp whose actor is gone (purged) counts as not the
+  account's, so a purged admin's revoke still sticks. Each refusal writes a
   `role_grant_create` failure row.
 - **A role can be revoked with another** (`RoleSpec.revoked_with`): an admin's
   `role_grant_revoke` of an actor's global grant of the anchor role revokes the
@@ -2948,12 +2948,12 @@ guard).
   revoked in its own transaction as standing.
 - **Multi-row writes lock first, in id order.** Every multi-row delete of
   `auth_session` or `api_token` rows (the revoke-alls, the cap evictions,
-  the expiry sweep), every transaction writing more than one offer row
+  the expiry sweep), every transaction writing more than one pending offer row
   (an accept's claim, a delete, a purge, a revoke, a scope teardown, the
   expiry sweep), and a scope teardown's revoke of the grants at its scope
-  locks those rows in one id-ordered statement first and
-  writes only rows it holds: a scope teardown supersedes only the offers it
-  locked, and a purge revokes the account's credentials before its
+  locks those rows in one id-ordered statement first and,
+  of those rows, writes only the ones it holds: a scope teardown supersedes
+  only the offers it locked, and a purge revokes the account's credentials before its
   `DELETE`, so the cascade finds none to lock.
 - **A grantor's authority is read under its account row.** An accept reads
   the grantor's current grants under the grantor's `FOR SHARE`, which every
@@ -3005,8 +3005,8 @@ the active admins with `SELECT … FOR NO KEY UPDATE` inside the removal's
 transaction, locking the counted account, actor and grant rows, in that order
 and in id order. Two concurrent removals targeting the last two active admins
 serialize: the second waits for the first to commit, re-reads the rows it
-changed, counts one, and is refused. The lock conflicts with another guard and
-with every write that can lower the count (a revoke's or a soft delete's
+changed, no longer counts the one removed, and is refused. The lock conflicts
+with another guard and with every write that can lower the count (a revoke's or a soft delete's
 `UPDATE`, a purge's `DELETE`), and not with the foreign-key key share of an
 insert naming a counted row, which can only add an admin — the count fails
 closed. No web path grants admin back once the last active admin is gone, so

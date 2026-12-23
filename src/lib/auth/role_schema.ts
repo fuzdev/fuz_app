@@ -1,22 +1,11 @@
 /**
- * Role system — builtin roles, role specs, and extensible role registry factory.
+ * Role system — builtin roles, role specs, and the extensible role registry.
  *
- * Defines the authorization policy vocabulary: which roles exist, their
- * required credential types, the scope kinds each role applies to, and
- * the grant paths through which each role can be granted. Each role
- * gets a structured `RoleSpec`; the factory `create_role_registry` merges
- * builtins with consumer-declared specs and validates every cross-axis
- * field against the corresponding open registries
- * (`create_credential_type_registry`, `create_scope_kind_registry`,
- * `create_grant_path_registry`) at construction time so misconfigurations
- * fire at server startup, not at first call.
- *
- * `RoleSpec` carries the four cross-axis fields that the dispatcher
- * branches on: credential type, scope kind, grant path, and the
- * role-name itself. v1 keeps the cross-axis fields informative-only
- * (registry-membership validation, no INSERT-time enforcement); v2 may
- * add `(role, scope_kind)` enforcement once the shape is clear from
- * real consumer usage.
+ * A `RoleSpec` says what a role is: its name, the scope kinds it applies at, the
+ * paths that can grant it, and the credential types meant to exercise it.
+ * `create_role_registry` merges the builtins with a consumer's specs and checks
+ * them at construction, so a misconfiguration fails at server startup, not at
+ * the first call.
  *
  * @module
  */
@@ -48,21 +37,22 @@ export const ROLE_NAME_PATTERN_MESSAGE = format_name_pattern_message('Role');
 /**
  * Valid role name: the shared name grammar (`auth/name_schema.ts`), lowercase
  * letters and underscores, no leading, trailing or consecutive underscores, at
- * most `NAME_LENGTH_MAX` characters. A role string is caller-chosen text until
- * it passes the grammar, and the grant verbs record the role they refuse in a
- * failure audit row, so the grammar bounds its length too. A string it
- * refuses gets `ROLE_NAME_LENGTH_MESSAGE` or `ROLE_NAME_PATTERN_MESSAGE`; a
- * value that is no string, fuz_schema's message.
+ * most `NAME_LENGTH_MAX` characters. A string it refuses gets
+ * `ROLE_NAME_LENGTH_MESSAGE` or `ROLE_NAME_PATTERN_MESSAGE`; a value that is no
+ * string, fuz_schema's message.
  */
 export const RoleName = create_name_schema('Role');
 export type RoleName = Infer<typeof RoleName>;
 
 // Builtin roles — provided by fuz_app, always available.
 
-/** System-level role. Requires daemon token (filesystem proof). Controls the keep. */
+/**
+ * System-level role. Controls the keep. The role alone doesn't require a daemon
+ * token: a keeper route or action declares that in its `auth.credential_types`.
+ */
 export const ROLE_KEEPER = 'keeper';
 
-/** App-level administrative role. Granted via the admin path. */
+/** App-level administrative role. Granted at bootstrap, then through the admin grant path. */
 export const ROLE_ADMIN = 'admin';
 
 /** The builtin role names as a const tuple. */
@@ -76,77 +66,52 @@ export type BuiltinRole = (typeof BUILTIN_ROLES)[number];
  *
  * Builtin roles are **global-only**: no grant path binds one to a scope
  * (`role_grant_assign`, `role_grant_offer_create`, and
- * `role_grant_offer_accept` refuse it), and every gate that reads one checks
- * the global grant, so a scoped builtin row confers nothing.
- *
- * @param name - the role name to check
- * @returns `true` for `keeper` or `admin`
+ * `role_grant_offer_accept` refuse it), and every gate that asks for one checks
+ * the global grant, so a scoped builtin row passes none of them.
  */
 export const is_builtin_role = (name: string): name is BuiltinRole =>
 	name === ROLE_KEEPER || name === ROLE_ADMIN;
 
 /**
- * Configuration for a role.
- *
- * Each role declares the credential types its holders are meant to use, the
- * scope kinds it applies to, and the grant paths through which it can
- * be granted. Every cross-axis field is an open-registry string array —
- * `required_credential_types` against `create_credential_type_registry`,
- * `applicable_scope_kinds` against `create_scope_kind_registry`,
- * `grant_paths` against `create_grant_path_registry`. Pass the registry
- * results to `create_role_registry` and every entry is checked at
- * construction time.
- *
- * Empty arrays carry meaning:
- *
- * - `required_credential_types: []` — any authenticated credential type
- *   may exercise the role (the default for app-defined roles).
- * - `applicable_scope_kinds: []` — the role applies at the global scope
- *   only: the grant verbs refuse any `scope_kind` for it. This is the
- *   default for app-defined roles; consumers add scope kinds explicitly.
- * - `grant_paths: []` — the role has no grant path declared in this
- *   registry; it is unreachable through admin / self-service / system
- *   flows. Only useful for diagnostic snapshotting.
- *
- * Builtins (`keeper`, `admin`) ship preconfigured in
- * `builtin_role_specs`.
+ * Configuration for a role, passed to `create_role_registry`. The builtins'
+ * are `builtin_role_specs`.
  */
 export interface RoleSpec {
 	/** Unique role name. Must match `RoleName` — the name grammar and its length cap; collisions with builtins throw. */
 	name: string;
-	/** Admin-UI-facing copy describing the role's intent. */
+	/** The role's intent, for a consumer's own UI: fuz_app displays none of it. */
 	description?: string;
 	/**
-	 * Credential types whose holders are meant to exercise this role.
-	 * Informative only: each entry is checked at construction time against
-	 * the `credential_types` registry passed to `create_role_registry`, but no
-	 * middleware or dispatcher reads it per request — a route or action
-	 * gates credentials with its own `auth.credential_types` (the keeper
-	 * verbs declare `['daemon_token']` there). Empty array = any
-	 * authenticated credential type.
+	 * Credential types meant to exercise this role. Informative only: no
+	 * middleware or dispatcher reads it, so a non-empty list restricts nothing. A
+	 * route or action gates credentials with its own `auth.credential_types` (the
+	 * keeper verbs declare `['daemon_token']` there). Each entry is checked at
+	 * construction when `create_role_registry` is passed a `credential_types`
+	 * registry.
 	 */
 	required_credential_types?: ReadonlyArray<string>;
 	/**
 	 * Scope kinds at which this role's role_grants may be granted, besides
-	 * the global scope. Each entry must be registered in the `scope_kinds`
-	 * registry passed to `create_role_registry`. Enforced by the grant verbs
-	 * (`role_grant_offer_create`, `role_grant_assign`, and an offer's re-check
-	 * at accept): a scoped grant or offer of a kind the role doesn't list is
-	 * refused `role_grant_scope_kind_not_applicable`
-	 * (`grant_scope_kind_applies`). Empty array = global only. Twin of the
-	 * Rust `RoleSpec::applicable_scope_kinds`.
+	 * the global scope. Empty or omitted, the role is global-only. Each entry must
+	 * be registered in the `scope_kinds` registry passed to `create_role_registry`.
+	 *
+	 * Enforced by the grant verbs (`grant_scope_kind_applies`):
+	 * `role_grant_offer_create` and `role_grant_assign` refuse a kind the role
+	 * doesn't list as `role_grant_scope_kind_not_applicable`, and an accept refuses a
+	 * pending offer of one as `role_grant_offer_not_authorized`. Twin of the Rust
+	 * `RoleSpec::applicable_scope_kinds`.
 	 */
 	applicable_scope_kinds?: ReadonlyArray<string>;
 	/**
-	 * Grant paths through which this role can be granted. Each entry is
-	 * checked at construction time against the `grant_paths` registry
-	 * passed to `create_role_registry`. Drives downstream defaults:
+	 * Grant paths through which this role can be granted. Each entry is checked at
+	 * construction when `create_role_registry` is passed a `grant_paths` registry.
+	 * Two of them gate something:
 	 *
-	 * - `admin_actions.grantable_roles` ⊇ {role : `'admin'` ∈ grant_paths}
-	 * - `self_service_role_actions` default eligibility ⊇ {role : `'self_service'` ∈ grant_paths}
-	 *
-	 * Empty array = role is not granted via any registered path (only
-	 * exists for diagnostic / future use).
+	 * - `'admin'`: `role_grant_offer_create`, `role_grant_assign`, and
+	 *   `role_grant_revoke` refuse a role without it.
+	 * - `'self_service'`: the roles with it are the ones `self_service_role_set`
+	 *   toggles, unless `SelfServiceRoleActionsOptions.eligible_roles` replaces that
+	 *   default.
 	 */
 	grant_paths?: ReadonlyArray<string>;
 	/**
@@ -159,8 +124,7 @@ export interface RoleSpec {
 	 *
 	 * Fires on the admin verb only: a self-service disable of the anchor, a
 	 * scoped anchor grant's revoke, and a consumer's direct
-	 * `query_revoke_role_grant` cascade nothing, and a grant of this role
-	 * made without the anchor is never touched by it. The anchor must be a
+	 * `query_revoke_role_grant` cascade nothing. The anchor must be a
 	 * registered role other than this one, and must not itself declare
 	 * `revoked_with` (no chains) — `create_role_registry` throws otherwise.
 	 */
@@ -182,12 +146,8 @@ export const ROLE_GRANT_REVOKED_WITH_REASON = 'role_grant_revoked_with';
 export const ROLE_GRANT_SCOPE_DESTROYED_REASON = 'scope_destroyed';
 
 /**
- * Builtin role specs, keyed by role name. Not overridable by consumers
- * — read once at startup by `create_role_registry` and the action
- * factories that fall back to builtins when no consumer `roles` is
- * supplied. `ReadonlyMap` encodes the contract; runtime mutation has
- * no effect on already-built role registries (the factory copies entries
- * into a fresh `Map`).
+ * Builtin role specs, keyed by role name. A consumer can't override one:
+ * `create_role_registry` throws on a builtin's name.
  */
 export const builtin_role_specs: ReadonlyMap<string, RoleSpec> = new Map<string, RoleSpec>([
 	[
@@ -214,7 +174,7 @@ export const builtin_role_specs: ReadonlyMap<string, RoleSpec> = new Map<string,
 	]
 ]);
 
-/** Optional registries to validate `RoleSpec` cross-axis fields against at construction time. */
+/** The registries `create_role_registry` checks `RoleSpec` entries against. */
 export interface CreateRoleRegistryOptions {
 	/** Pass `create_credential_type_registry()` to validate `RoleSpec.required_credential_types` entries. */
 	credential_types?: CredentialTypeRegistry;
@@ -268,45 +228,14 @@ const validate_registry_membership = (
 };
 
 /**
- * Create the role spec map that extends the builtins with app-defined
- * roles.
+ * Create the role registry: the builtin roles first, then the app-defined ones.
+ * Call once at server init, and pass the result as the `roles` option of the
+ * action factories.
  *
- * Call once at server init. The `role_specs` map is read by the admin / self-service factories to derive
- * their default eligibility filters from `RoleSpec.grant_paths`, and by the
- * cell grant verbs to refuse an unregistered role principal.
- * `RoleSpec.required_credential_types` is validated here but enforced
- * nowhere — credential gating lives on each route's and action's
- * `auth.credential_types`.
- *
- * Construction-time guards (all fire on misconfiguration):
- *
- * 1. Every `consumer_roles[i].name` matches `RoleName` — the name grammar
- *    and its `NAME_LENGTH_MAX` length cap.
- * 2. No two consumer roles share a name.
- * 3. No consumer role collides with a builtin (`keeper` / `admin`).
- * 4. When `options.credential_types` is supplied, every entry in
- *    `required_credential_types` is registered in that map.
- * 5. Every entry in `applicable_scope_kinds` is registered in
- *    `options.scope_kinds` — so a role listing a kind needs the registry.
- *    (Builtins declare empty `applicable_scope_kinds`, so they pass.)
- * 6. When `options.grant_paths` is supplied, every entry in
- *    `grant_paths` is registered in that map. (Builtins use only
- *    `'admin'` and `'bootstrap'`, both of which are builtin grant
- *    paths, so they pass the default registry from
- *    `create_grant_path_registry()`.)
- * 7. A `revoked_with` names a registered role (a builtin included) other
- *    than the role itself, and that role declares no `revoked_with` of its
- *    own (no chains).
- *
- * @param consumer_roles - app-defined role specs
- * @param options - optional registries for cross-axis validation
- * @returns `{role_specs, scope_kinds}` — the full spec map, and the scope kinds the grant verbs check against
- *
- * @throws Error if any `consumer_roles` entry fails any of the construction-time guards above
+ * @throws Error on a name that fails `RoleName`, repeats, or is a builtin's; on a credential type, scope kind, or grant path missing from the registry passed for it; on a scope kind when `options.scope_kinds` is omitted; or on a `revoked_with` that breaks its rules (`RoleSpec.revoked_with`)
  *
  * @example
  * ```ts
- * // visiones — opt into all four registries for full construction-time validation
  * const credential_types = create_credential_type_registry();
  * const scope_kinds = create_scope_kind_registry({
  *   classroom: {
@@ -316,7 +245,7 @@ const validate_registry_membership = (
  * });
  * const grant_paths = create_grant_path_registry();
  *
- * const {role_specs} = create_role_registry(
+ * const roles = create_role_registry(
  *   [
  *     {
  *       name: 'teacher',
@@ -397,12 +326,8 @@ export const create_role_registry = (
 };
 
 /**
- * The roles that declare `anchor` as their `RoleSpec.revoked_with` — what an
- * admin's revoke of a global `anchor` grant revokes with it.
- *
- * @param role_specs - the registry's spec map
- * @param anchor - the revoked grant's role
- * @returns the dependent role names, in registry order
+ * The roles that declare `anchor` as their `RoleSpec.revoked_with`, in registry
+ * order — what an admin's revoke of a global `anchor` grant revokes with it.
  */
 export const list_roles_revoked_with = (
 	role_specs: ReadonlyMap<string, RoleSpec>,
@@ -415,13 +340,7 @@ export const list_roles_revoked_with = (
 	return out;
 };
 
-/**
- * Predicate over a `RoleSpec` map: does the named role include the given
- * grant path? Returns `false` for unknown roles. Used by
- * `admin_actions.create_admin_actions` (path = `'admin'`) and
- * `self_service_role_actions.create_self_service_role_actions` (path =
- * `'self_service'`) to derive their default eligibility filters.
- */
+/** Whether `role`'s `grant_paths` includes `grant_path`. `false` for an unknown role. */
 export const role_has_grant_path = (
 	role_specs: ReadonlyMap<string, RoleSpec>,
 	role: string,
@@ -431,7 +350,7 @@ export const role_has_grant_path = (
 	return !!spec?.grant_paths?.includes(grant_path);
 };
 
-/** Filter helper: list every role whose `grant_paths` includes the given path. */
+/** The roles whose `grant_paths` includes `grant_path`, in registry order. */
 export const list_roles_with_grant_path = (
 	role_specs: ReadonlyMap<string, RoleSpec>,
 	grant_path: string

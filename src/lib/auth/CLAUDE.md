@@ -302,9 +302,9 @@ its scope lock and before the teardown's offer and grant rows. Every writer
 of an account takes its row first (two mints of one account take turns
 there, so the caps hold) — a
 delete and a purge after their last-admin guard, which an admin target's row
-is locked within, then the guards again; a multi-row write locks its rows in
-one id-ordered statement before writing; the pre-commit role snapshot
-reconfirm takes the request's grants `FOR SHARE` last, after every lock its
+is locked within, then the guards again; the multi-row writes the rule set
+lists lock their rows in one id-ordered statement before writing; the
+pre-commit role snapshot reconfirm takes the request's grants `FOR SHARE` last, after every lock its
 handler took.
 Each lock's strength and reason is on its query's TSDoc; the rule set:
 ../../../docs/security.md §Row Locks. `lock_pins.cross.test.ts` pins them on

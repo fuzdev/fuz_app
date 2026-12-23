@@ -354,7 +354,7 @@ destructive actions.
   `has_global_role(role)`, the client form of the server's
   `has_scoped_role(ctx, role, null)`. There is no scope-blind list of role
   names: matching a grant on its role alone reads one scoped to a single
-  resource as global (and a scoped `admin` grant confers nothing). A scoped
+  resource as global (and a scoped `admin` grant passes no role gate). A scoped
   check reads `active_role_grants` by `scope_id`; outside the class, the pure
   `has_global_role(role_grants, role)` (`auth/account_schema.ts`) answers the
   same question over any grant list.

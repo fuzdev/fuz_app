@@ -13,16 +13,13 @@
  * `scope_kind` is encoded as nullable paired with the existing nullable
  * `scope_id` — both null for global, both non-null for scoped, mismatch
  * rejected at the DB layer by the `role_grant_scope_kind_paired` /
- * `role_grant_offer_scope_kind_paired` CHECK constraints. There is no
- * `'global'` magic-string value; the global case is unambiguously
- * `(scope_kind=NULL, scope_id=NULL)`.
+ * `role_grant_offer_scope_kind_paired` CHECK constraints.
  *
  * Open registry, no builtins. Consumers declare their kinds via
  * `create_scope_kind_registry(consumer_kinds)` and pass the result to
  * `create_role_registry`, which checks every `RoleSpec.applicable_scope_kinds`
- * entry against it and carries it to the grant verbs. Mirrors the
- * open-string registry pattern used for `RoleName`, `AuditEventTypeName`, and
- * `CredentialTypeName`. Twin of the Rust `fuz_auth::scope_kind`.
+ * entry against it and carries it to the grant verbs. Twin of the Rust
+ * `fuz_auth::scope_kind`.
  *
  * The literal `'GLOBAL'` (uppercase) appears as an index expression
  * inside the partial unique indexes on `role_grant` and `role_grant_offer`
@@ -54,14 +51,12 @@ export const SCOPE_KIND_NAME_LENGTH_MESSAGE = format_name_length_message('Scope-
 export const SCOPE_KIND_NAME_PATTERN_MESSAGE = format_name_pattern_message('Scope-kind');
 
 /**
- * Valid scope-kind name strings: a registered name, and the
- * `scope_kind` the grant inputs take. The shared name grammar
- * (`auth/name_schema.ts`), at most `NAME_LENGTH_MAX` UTF-16 code units, which
- * bounds a registered name and the tag where it enters — the grant inputs
- * (`role_grant_offer_create`, `role_grant_assign`) copy it into the row and
- * its audit metadata — so no registry declares a kind the grant inputs would
- * refuse. Off the grammar is the index-side `'GLOBAL'` token. A string it
- * refuses gets `SCOPE_KIND_NAME_LENGTH_MESSAGE` or
+ * Valid scope-kind name: the shared name grammar (`auth/name_schema.ts`), at
+ * most `NAME_LENGTH_MAX` UTF-16 code units. A registered name and the
+ * `scope_kind` the grant inputs take are both held to it, so no registry
+ * declares a name the grant inputs would refuse as malformed.
+ *
+ * A string it refuses gets `SCOPE_KIND_NAME_LENGTH_MESSAGE` or
  * `SCOPE_KIND_NAME_PATTERN_MESSAGE`; a value that is no string, fuz_schema's
  * message. Twin of the Rust spine's `is_valid_name`.
  */
@@ -77,21 +72,22 @@ export type ScopeKindName = Infer<typeof ScopeKindName>;
  * revoke (`OfferGrantorCheck.scope_exists`).
  *
  * `deps` is the request's transaction: read through it, so the answer sees the
- * request's snapshot. **Read-only**, as `RoleGrantOfferCreateAuthorize` is.
+ * request's own writes. **Read-only**, as `RoleGrantOfferCreateAuthorize` is. A
+ * throw aborts the request, answered 500 for an ordinary error, and a revoke
+ * whose re-check throws revokes nothing.
+ *
  * Under the scope lock (create, assign, accept) a teardown that committed first
- * is seen and one still to come waits — given a teardown that ends the scope's
- * grants (`query_role_grant_revoke_for_scope`) or takes
+ * is seen and one still to come waits. That holds only for a teardown that ends
+ * the scope's grants (`query_role_grant_revoke_for_scope`) or takes
  * `query_scope_lock_exclusive` before it removes the scope's row, as
- * `cell_delete` does for a cell-backed kind (`create_cell_scope_kind`), whose
- * delete is that teardown. A throw aborts the request: the verb answers a 500,
- * and a revoke whose re-check throws revokes nothing. Twin of the Rust
- * `fuz_auth::scope_kind::ScopeExists`.
+ * `cell_delete` does for a cell-backed kind (`create_cell_scope_kind`). Twin of
+ * the Rust `fuz_auth::scope_kind::ScopeExists`.
  */
 export type ScopeExists = (deps: QueryDeps, scope_id: Uuid) => Promise<boolean>;
 
-/** Per-scope-kind metadata. */
+/** What a consumer declares for a scope kind. */
 export interface ScopeKindMeta {
-	/** Admin-UI-facing copy (mirrors `RoleSpec.description`). */
+	/** What the kind is, for a consumer's own UI: fuz_app displays none of it. */
 	description?: string;
 	/**
 	 * Whether a scope of this kind exists. Required: a kind the spine can't
@@ -112,36 +108,22 @@ export interface ScopeKindMeta {
 
 /** The result of `create_scope_kind_registry` — the metadata map. */
 export interface ScopeKindRegistry {
-	/**
-	 * Map of every registered scope-kind to its metadata. Keyed by name.
-	 * Read by `create_role_registry` to check every
-	 * `RoleSpec.applicable_scope_kinds` entry, and by the grant verbs through
-	 * the role registry (`RoleRegistry.scope_kinds`).
-	 */
+	/** Every registered scope kind's metadata, keyed by name. */
 	scope_kinds: ReadonlyMap<string, ScopeKindMeta>;
 }
 
 /**
  * Create a scope-kind registry from the consumer-declared set.
  *
- * Open registry — no builtins. The `'GLOBAL'` token used inside the
- * partial unique indexes on `role_grant` and `role_grant_offer` is not a
- * registry entry (it's an index expression only), and no consumer can
- * declare it because the regex rejects uppercase.
+ * Call once at server init, and pass the result as `create_role_registry`'s
+ * `scope_kinds` option.
  *
- * Call once at server init. Pass the result into `create_role_registry`'s
- * `scope_kinds` option: it checks each role's `applicable_scope_kinds`
- * against this set, and the role registry carries it to the grant verbs.
- *
- * @param consumer_kinds - the consumer-declared scope-kind set with optional metadata
- * @returns `{scope_kinds}` — the metadata map
- *
- * @throws Error if any `consumer_kinds` key fails `ScopeKindName` (its grammar or its length cap) or appears more than once, or a kind has no `exists` function
+ * @param consumer_kinds - each kind's `ScopeKindMeta`, keyed by its name
+ * @throws Error if a name fails `ScopeKindName`, or a kind has no `exists` function
  *
  * @example
  * ```ts
- * // visiones
- * const {scope_kinds} = create_scope_kind_registry({
+ * const scope_kinds = create_scope_kind_registry({
  *   classroom: {
  *     description: 'A classroom — teacher and student role_grants scope here.',
  *     exists: (deps, scope_id) => query_classroom_exists(deps, scope_id),
