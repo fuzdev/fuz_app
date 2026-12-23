@@ -1,26 +1,24 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-process **role-gated WebSocket** suite — a socket admitted by an
- * endpoint's role gate (`register_action_ws`'s `required_roles`) loses it
- * with the role.
+ * Cross-process **role-gated WebSocket** suite: a revoked global grant of a
+ * gating role closes the sockets that the gate (`register_action_ws`'s
+ * `required_roles`) admitted.
  *
  * A role gate decides who may hold a socket, and so who receives the
- * endpoint's server pushes, which reach every admitted connection with no
- * per-recipient filter. So both spines record the gating roles on each
- * registration and close the account's gated sockets when a global grant of a
- * listed role is revoked — with `WS_CLOSE_PERMISSION_REVOKED`, not the
- * session-revoked code, since the credential is still good — and send nothing
- * after the close. The ungated sockets of the same account, on the same
- * registry, stay open: the gate is per endpoint, not per account. A scoped
- * grant never admits at a role gate, so revoking one closes nothing.
+ * endpoint's server pushes: those are not filtered by role or token scope. So both
+ * spines record the gating roles on each registration and close the account's
+ * gated sockets when a global grant of a listed role is revoked — with
+ * `WS_CLOSE_PERMISSION_REVOKED`, not the session-revoked code, since the
+ * credential is still good — and send nothing after the close. The ungated
+ * sockets of the same account, on the same registry, stay open: the gate is
+ * per endpoint, not per account. A scoped grant never admits at a role gate,
+ * so revoking one closes nothing.
  *
  * Runs against a backend that mounts, beside its ungated `ws_path`, a second
- * endpoint at `gated_ws_path` gated on `gated_roles` — which must include
- * `ROLE_ADMIN` (the revoked global grant) and a role that can be granted both
- * globally and scoped (the scoped revoke). fuz_app's spine binaries mount
- * `SPINE_ROLE_GATED_WS_PATH` gated on `SPINE_ROLE_GATED_WS_ROLES`. Gated on
- * `capabilities.ws` and `capabilities.ws_role_gated`; cross-process only.
+ * endpoint at `gated_ws_path` gated on `gated_roles`. fuz_app's spine binaries
+ * mount `SPINE_ROLE_GATED_WS_PATH` gated on `SPINE_ROLE_GATED_WS_ROLES`.
+ * Cross-process only.
  *
  * @module
  */
@@ -58,7 +56,6 @@ import {
 /** How long a socket that must stay open is watched for a close it must not get. */
 const STAYS_OPEN_MS = 1500;
 
-/** Configuration for `describe_ws_role_gated_cross_tests`. */
 export interface WsRoleGatedCrossTestOptions extends WsEndpointTarget {
 	/** The ungated WebSocket endpoint path (e.g. `/api/ws`). */
 	readonly ws_path: string;
@@ -75,14 +72,25 @@ export interface WsRoleGatedCrossTestOptions extends WsEndpointTarget {
 	readonly gated_roles: ReadonlyArray<string>;
 	/** A role in `gated_roles` an admin can grant both globally and scoped. */
 	readonly scoped_role: string;
-	/** A scope kind `scoped_role` applies at. Default `SPINE_SCOPE_KIND`. */
+	/**
+	 * A scope kind `scoped_role` applies at. One other than the default needs its
+	 * own `create_scope`.
+	 *
+	 * @default SPINE_SCOPE_KIND
+	 */
 	readonly scope_kind?: string;
 	/**
 	 * Makes a live scope of `scope_kind` — the grant verbs refuse a scope that
-	 * doesn't exist. Default `create_spine_space_scope` (a `space` cell).
+	 * doesn't exist.
+	 *
+	 * @default create_spine_space_scope(rpc_path)
 	 */
 	readonly create_scope?: CreateTestScope;
-	/** JSON-RPC endpoint path. Default `SPINE_RPC_PATH`. */
+	/**
+	 * JSON-RPC endpoint path.
+	 *
+	 * @default SPINE_RPC_PATH
+	 */
 	readonly rpc_path?: string;
 }
 
@@ -93,9 +101,8 @@ export interface WsRoleGatedCrossTestOptions extends WsEndpointTarget {
  * a re-upgrade is refused at the gate; a scoped revoke of a gating role
  * closes nothing.
  *
- * That the closed registration is sent nothing more is beyond what a client
- * can observe once it has read the close frame, so the suite does not claim
- * it: each spine's own transport tests pin it.
+ * @throws Error at registration, when both capabilities are on and `gated_roles`
+ *   lacks `ROLE_ADMIN` or `scoped_role`
  */
 export const describe_ws_role_gated_cross_tests = (options: WsRoleGatedCrossTestOptions): void => {
 	const {
@@ -160,8 +167,9 @@ export const describe_ws_role_gated_cross_tests = (options: WsRoleGatedCrossTest
 					assert.strictEqual(gated.close_code, WS_CLOSE_PERMISSION_REVOKED);
 					assert.strictEqual(gated.close_reason, WS_CLOSE_PERMISSION_REVOKED_REASON);
 
-					// a push to the account still reaches its ungated socket, and the
-					// closed client records nothing more
+					// a push to the account still reaches its ungated socket. The count
+					// on the closed client can't show that the server stopped sending,
+					// since a client reads nothing past the close frame
 					const received_before = gated.messages.length;
 					await create_pending_role_grant_offer(
 						fixture,

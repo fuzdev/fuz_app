@@ -1,24 +1,11 @@
 import '../assert_dev_env.ts';
 
 /**
- * `xfail_until` — mark a deferred-by-design gap as an expected failure.
+ * Expected failures for gaps deferred by design. The case runs, and passes while
+ * it fails the tracked way, where a `.skip` would say nothing once the gap
+ * closed. An in-scope gap gets no marker and fails as a normal red `test`.
  *
- * Registers a plain `test` that runs the body and requires it to fail the
- * tracked way. Three properties make it the right tool for declared gaps
- * (distinct from in-scope gaps, which fail loud as a normal red `test`):
- *
- * - **Visible** — the case shows in the report with its tracking id and
- *   reason in the label, not as a silent `.skip`, so a deferred gap never
- *   disappears from view.
- * - **Specific** — the failure must be the tracked one (`XfailMarker.fails_with`).
- *   Any other throw — a typo'd method, a fixture error, an unrelated
- *   regression — is red, so the marker can't hide a failure it doesn't name.
- * - **Self-cleaning** — the test turns **red** the moment the body stops
- *   throwing (the impl starts passing), forcing whoever closed the gap to
- *   delete the marker. A `.skip` would rot silently; this can't.
- *
- * Sibling to `test_if` in `testing/cross_backend/capabilities.ts`. No taxonomy — a
- * tracking id, a reason, and the failure expected, nothing more.
+ * Sibling to `test_if` in `testing/cross_backend/capabilities.ts`.
  *
  * @module
  */
@@ -41,16 +28,17 @@ export interface XfailMarker {
 	readonly tracking_id: string;
 	/** Why the case is deferred-by-design. */
 	readonly reason: string;
-	/** The failure the gap shows; any other failure is red. */
+	/**
+	 * The failure the gap shows; any other failure is red.
+	 *
+	 * A `RegExp` reads the message alone, and assertions such as
+	 * `assert.strictEqual` shorten a long value in theirs. To match on the end of
+	 * one, throw the text with `assert.fail`.
+	 */
 	readonly fails_with: XfailMatcher;
 }
 
-/**
- * Whether `error` is the failure `matcher` describes.
- *
- * @param matcher - the marker's `fails_with`
- * @param error - the value the body threw
- */
+/** Whether `error`, the value a body threw, is the failure `matcher` describes. */
 export const xfail_matches = (matcher: XfailMatcher, error: unknown): boolean => {
 	if (typeof matcher === 'function') return matcher(error);
 	const message = error instanceof Error ? error.message : String(error);
@@ -59,14 +47,11 @@ export const xfail_matches = (matcher: XfailMatcher, error: unknown): boolean =>
 };
 
 /**
- * Run `fn` as an expected failure: resolves when it throws the tracked
- * failure, throws when it throws anything else (wrapping the original as
- * `cause`) or when it succeeds (the gap closed).
+ * Run `fn` as an expected failure: resolves when it throws the tracked failure.
  *
- * @param marker - the tracked gap
- * @param fn - the body, expected to throw the tracked failure until the gap closes
- * @throws Error naming `marker.tracking_id` when `fn` succeeds or fails another way,
- *   or when the matcher throws (the matcher's error as `cause`)
+ * @throws Error naming `marker.tracking_id` when `fn` succeeds (the gap closed),
+ *   when it throws anything else (the original as `cause`), or when the matcher
+ *   throws (the matcher's error as `cause`)
  */
 export const run_xfail = async (
 	marker: XfailMarker,
@@ -107,9 +92,7 @@ export const run_xfail = async (
  * tracked failure; **fails** on any other failure, and once `fn` succeeds
  * (signalling the gap closed and the marker should be removed).
  *
- * @param marker - the tracked gap, with the failure it must show
- * @param name - the assertion / test label
- * @param fn - the test body (expected to throw the tracked failure until the gap closes)
+ * @param name - the test's label, which `marker`'s id and reason are appended to
  */
 export const xfail_until = (
 	marker: XfailMarker,

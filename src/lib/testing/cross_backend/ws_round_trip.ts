@@ -1,87 +1,25 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-process WebSocket round-trip suite — the cross-process counterpart
- * to the in-process `testing/ws_round_trip.ts` harness.
+ * Cross-process WebSocket round-trip suite: a real `WebSocket` upgrade against a
+ * spawned backend, where the in-process harness (`testing/ws_round_trip.ts`)
+ * drives `register_action_ws` against a fake Hono upgrade.
  *
- * Where the in-process harness drives `register_action_ws` against a fake
- * Hono upgrade (no wire), this suite performs a **real** `WebSocket`
- * upgrade against a spawned backend via `create_ws_transport` (the `ws`
- * npm package), so the actual upgrade handshake + per-connection auth +
- * JSON-RPC dispatch over the socket are exercised end-to-end. It is the
- * only coverage of the spawned binary's live WS path: the standard suites
- * (`describe_standard_auth_cross_tests`, `describe_standard_cross_tests`)
- * open no socket.
+ * **Consumer-agnostic**: over the socket it calls only `heartbeat`, a protocol
+ * action every WS endpoint should mount
+ * (`assert_ws_endpoints_include_protocol_actions`), apart from the cases gated
+ * on `capabilities.ws_account_actions`. The cases gated on `rpc_path` use the
+ * standard account and admin actions there and the REST login, logout, and
+ * password routes.
  *
- * **Consumer-agnostic**, apart from the cases `rpc_path` and
- * `capabilities.ws_account_actions` gate. Every other case drives the
- * `heartbeat` protocol action, which
- * `assert_ws_endpoints_include_protocol_actions` guarantees is present on
- * every WS endpoint — so the suite needs no knowledge of a consumer's domain
- * WS methods. It validates the transport, not the domain.
+ * A socket's session or token is checked as it opens and not on each message,
+ * so a revocation ends an open socket only by closing it, once its transaction
+ * commits. The revocation cases assert `WS_CLOSE_SESSION_REVOKED` and its
+ * reason. A revoked role closes with another code, in
+ * `testing/cross_backend/ws_role_gated.ts`.
  *
- * Three cases mirror the upgrade route `register_action_ws` mounts (origin
- * check → `require_auth` → dispatch): an authenticated upgrade round-trips
- * `heartbeat` (the first case), an anonymous upgrade is refused 401, and a
- * disallowed-origin upgrade carrying the keeper's valid session is refused 403
- * (after the spine-parity cases). Per-connection auth is enforced at upgrade
- * time (not per message), so the negative cases assert the upgrade itself is
- * refused, at its status (`WsUpgradeRefusedError`), rather than a per-message
- * error frame.
- *
- * Spine-parity cases follow the first. Both spines admit a connection only after
- * re-reading its credential, and requests that arrive first wait for that
- * rather than being dropped: requests sent the moment the socket opens are all
- * answered, and — gated on `capabilities.ws_handshake_pipelining`, with the
- * ordering forced — so are frames written in the same TCP write as the upgrade
- * request (driven through `connect_raw_ws`, since a client library sends
- * nothing before its `open` event). `heartbeat` answers the parameterless
- * shapes (absent, `{}`) and refuses a declared param with `invalid_params`, and a
- * message over the backend's cap (`max_message_bytes`, default
- * `DEFAULT_WS_MAX_MESSAGE_BYTES`) closes the socket with
- * `WS_CLOSE_MESSAGE_TOO_BIG` and `WS_CLOSE_MESSAGE_TOO_BIG_REASON`.
- *
- * The cases after the refused upgrades (gated on `rpc_path`) cover
- * server-initiated close.
- * Per-message dispatch never re-checks credential validity, so an open socket
- * ends only when a revocation closes it — which every revocation does, once
- * its transaction commits, and every close here is asserted with
- * `WS_CLOSE_SESSION_REVOKED` and `WS_CLOSE_SESSION_REVOKED_REASON`, so a
- * dropped connection can't pass for one. An authenticated socket is dropped
- * when the account's sessions are revoked over the keeper's session channel
- * (`account_session_revoke_all`), and when its account is deleted
- * (`account_delete`, also gated on `capabilities.account_lifecycle`). The
- * rest of the revocation table follows, each closing a second account's
- * socket:
- * `account_token_revoke` closes the revoked token's bearer socket and leaves
- * a socket on the account's other token open; `admin_token_revoke_all`,
- * `POST /password`, and `account_purge` (also gated on
- * `capabilities.account_lifecycle`) close the account's bearer and session
- * sockets, and `POST /logout` and `account_session_revoke` of the caller's own
- * session close only the socket of the session they end,
- * the account's bearer socket and a second session's socket each answering a
- * request after it — the rows `create_account_revocations` shares with the SSE
- * suite;
- * and a token the per-account cap evicts (`max_tokens` further mints) has its
- * bearer socket closed. Omit `rpc_path` to skip them
- * (consumers without the standard account and admin actions on their RPC
- * endpoint).
- *
- * The last cases are gated on `capabilities.ws_account_actions` — the backend's
- * WS endpoint mounts the self-service account actions: a socket that revokes
- * its own sessions *over that socket* is closed with
- * `WS_CLOSE_SESSION_REVOKED` after reading the reply to its request — both
- * spines answer the revoking request ahead of the close, so the caller is
- * never left without an answer. Under the same gate (and
- * `rpc_path`), a socket mints an API token over WS and the token's
- * `token_create` audit row is read back after `_testing_drain_effects` — the
- * barrier a WS mutation needs, since a WS reply can precede its audit write.
- * The binary's `create_testing_actions` mount provides the drain.
- *
- * Gated on `capabilities.ws` — backends without an end-to-end WS transport
- * skip (the cases still surface as `.skip` in the report). Cross-process
- * only: `create_ws_transport` needs a real bound socket, so wire it from a
- * `*.cross.test.ts` file, never an in-process setup.
+ * Cross-process only: `create_ws_transport` needs a real bound socket, so wire it
+ * from a `*.cross.test.ts` file, never an in-process setup.
  *
  * @module
  */
@@ -143,65 +81,79 @@ import {
 /** Origin guaranteed to fail the `http://localhost:*` allowlist the test backends run with. */
 const DISALLOWED_ORIGIN = 'http://disallowed.example';
 
-/** Configuration for `describe_cross_process_ws_tests`. */
 export interface CrossProcessWsTestOptions extends WsEndpointTarget {
-	/**
-	 * Per-test fixture producer (`default_cross_process_setup(handle)`).
-	 * The authenticated cases upgrade on the fresh-per-test keeper's session
-	 * cookie (`open_session_ws`).
-	 */
+	/** Per-test fixture producer (`default_cross_process_setup(handle)`). */
 	readonly setup_test: SetupTest;
 	/** Backend capability flags; every case gates on `capabilities.ws`. */
 	readonly capabilities: BackendCapabilities;
 	/**
-	 * RPC endpoint path (e.g. `/api/rpc`) used by the close-on-revoke case to
-	 * fire `account_session_revoke_all` over the keeper's session channel.
-	 * When omitted, that case is skipped — it depends on the standard account
-	 * actions being mounted on the RPC endpoint.
+	 * RPC endpoint path (e.g. `/api/rpc`), which must mount the standard account
+	 * and admin actions, and `_testing_drain_effects` for the audit-row case.
+	 * Omitted, the revocation cases are skipped, all but the self-revoking
+	 * socket's, and so is the audit-row case.
 	 */
 	readonly rpc_path?: string;
 	/**
 	 * The backend's inbound WebSocket message cap, in bytes — the
-	 * oversized-message case sends a message just past it. Defaults to
-	 * `DEFAULT_WS_MAX_MESSAGE_BYTES`; pass the consumer's value when it raises
-	 * the server cap.
+	 * oversized-message case sends a message just past it. Pass the consumer's
+	 * value when it raises the server cap.
+	 *
+	 * @default DEFAULT_WS_MAX_MESSAGE_BYTES
 	 */
 	readonly max_message_bytes?: number;
-	/** REST logout route path, for the logout close case. Default `/api/account/logout`. */
+	/**
+	 * REST logout route path, for the logout close case.
+	 *
+	 * @default '/api/account/logout'
+	 */
 	readonly logout_path?: string;
 	/**
-	 * REST login route path, for the logout case's second session of the
-	 * account. Default `/api/account/login`.
+	 * REST login route path, for the second session of the account in the logout
+	 * and `account_session_revoke` cases.
+	 *
+	 * @default '/api/account/login'
 	 */
 	readonly login_path?: string;
-	/** REST password-change route path, for its close case. Default `/api/account/password`. */
+	/**
+	 * REST password-change route path, for its close case.
+	 *
+	 * @default '/api/account/password'
+	 */
 	readonly password_path?: string;
 	/**
 	 * The backend's per-account API token cap, which the token-cap close case
-	 * mints past. Defaults to `DEFAULT_MAX_TOKENS`; `null` (a backend with the
-	 * cap disabled) skips the case.
+	 * mints past. `null` (a backend with the cap disabled) skips the case.
+	 *
+	 * @default DEFAULT_MAX_TOKENS
 	 */
 	readonly max_tokens?: number | null;
 	/**
 	 * Roles each second account whose socket a revocation case watches is created
-	 * with, for a
-	 * backend whose WS upgrade requires a role (an admin-gated `/api/ws`
+	 * with, for a backend whose WS upgrade requires a role (an admin-gated `/api/ws`
 	 * refuses a roleless account's upgrade). Each must be admin-grantable — the
-	 * fixture offers it. Default none.
+	 * fixture offers it.
+	 *
+	 * @default []
 	 */
 	readonly ws_account_roles?: ReadonlyArray<string>;
 }
 
 /**
- * Register the cross-process WS round-trip suite over a real upgrade: authed
- * `heartbeat` round-trip, `heartbeat`'s parameterless-shape contract, an
- * oversized message closing with `WS_CLOSE_MESSAGE_TOO_BIG`, anonymous-upgrade
- * refusal, disallowed-origin refusal, and — when `rpc_path` is supplied —
- * each listed revocation (session and token revokes, admin revoke-all, logout,
- * password change, token-cap eviction, account delete and purge) closing the
- * live socket, plus a
- * self-revoking socket reading its reply before its close, and a WS mutation's
- * audit row read back after `_testing_drain_effects`.
+ * Register the cross-process WS round-trip suite over a real upgrade:
+ *
+ * - **the upgrade** — an authenticated one round-trips `heartbeat`; an anonymous
+ *   one is refused 401 and a disallowed origin 403.
+ * - **early frames** — requests sent as the socket opens are answered, and so are
+ *   frames written with the handshake (`capabilities.ws_handshake_pipelining`).
+ * - **messages** — `heartbeat` refuses any param, and an oversized message closes
+ *   the socket with `WS_CLOSE_MESSAGE_TOO_BIG`.
+ * - **revocations** (`rpc_path`) — session and token revokes, an admin's token
+ *   revoke-all, logout, a password change, a token-cap eviction, and an account
+ *   delete and purge (both `capabilities.account_lifecycle`) each close the live
+ *   socket.
+ * - **account actions over the socket** (`capabilities.ws_account_actions`) — a
+ *   socket that revokes its own sessions reads its reply before its close, and
+ *   (with `rpc_path`) a WS mutation's audit row is read back.
  */
 export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptions): void => {
 	const {
@@ -321,9 +273,9 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 			}
 		);
 
-		// `heartbeat` is parameterless on both spines (`s.void` /
-		// `require_void_params`): the empty shapes are the no-arg call, and a
-		// declared param is `invalid_params`, not ignored.
+		// `heartbeat` is parameterless on both spines (the `void` schema /
+		// `require_void_params`): the empty shapes are the no-arg call, and any
+		// param is `invalid_params`, not ignored.
 		test_if(
 			requires(capabilities, ['ws']),
 			'heartbeat admits only the parameterless shapes',
@@ -361,8 +313,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 		);
 
 		// Both spines cap an inbound message (`DEFAULT_WS_MAX_MESSAGE_BYTES` by
-		// default) and close the socket on a larger one rather than replying,
-		// lingering so the close frame and its reason arrive.
+		// default) and close the socket on a larger one rather than replying.
 		test_if(
 			requires(capabilities, ['ws']),
 			'an oversized message closes the socket with WS_CLOSE_MESSAGE_TOO_BIG',
@@ -426,8 +377,8 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 			}
 		);
 
-		// Every revocation closes with 4001 "Session revoked" — the code and its
-		// reason, so a dropped connection (1006) or a crash can't pass for one.
+		// Every credential revocation closes with 4001 "Session revoked" — the code
+		// and its reason, so a dropped connection (1006) or a crash can't pass for one.
 		const assert_revoked_close = async (client: WsClient, label: string): Promise<void> => {
 			assert.ok(await client.wait_for_close(2000), `socket did not close within 2s after ${label}`);
 			assert.strictEqual(client.close_code, WS_CLOSE_SESSION_REVOKED, label);
@@ -480,11 +431,8 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 			}
 		};
 
-		// Per-message dispatch never re-checks credential validity, so a live
-		// socket drops only when a revocation closes it. Revoke the keeper's
-		// sessions over its own session channel → the handler's post-commit
-		// close ends the socket. Gated on `rpc_path` (depends on the standard
-		// account actions on the RPC endpoint).
+		// Revoke the keeper's sessions over its own session channel → the
+		// handler's post-commit close ends the socket.
 		test_if(
 			requires(capabilities, ['ws'], rpc_path !== undefined),
 			'session revocation closes the live socket',
@@ -549,9 +497,8 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 			}
 		);
 
-		// The rest of the revocation table (docs/security.md §Closing on
-		// Revocation), one case per revocation, each closing a socket of a second
-		// account with 4001 "Session revoked".
+		// More of the revocation table (docs/security.md §Closing on Revocation),
+		// each case closing a socket of a second account.
 
 		/** Mint a token for `account` over its own session. */
 		const mint_token = async (
@@ -608,12 +555,9 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 			}
 		);
 
-		// The revocations of `revocation_drivers.ts`, shared with the SSE suite.
-		// An account-wide one closes the account's connections — its bearer
-		// socket, and its session socket too. A session-scoped one (logout, a
-		// revoke of the current session) closes the socket of the session it was sent on, and leaves the
-		// account's bearer socket and another session's socket open, each proven
-		// by a reply after the close.
+		// The revocations of `revocation_drivers.ts`, shared with the SSE suite,
+		// asserted by what each closes (`AccountRevocationCloses`). A socket that
+		// must stay open is proven by a reply after the close.
 		// Without `rpc_path` the rows still register, as skipped cases, and never
 		// run — so the empty path is never sent.
 		const revocations = create_account_revocations({
@@ -722,9 +666,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 		);
 
 		// A socket that revokes the session it is running on. Its request is
-		// answered first, the close following from behind the revocation's
-		// commit. A caller left with only the close cannot tell a completed
-		// revocation from a dropped connection.
+		// answered first, the close following from behind the revocation's commit.
 		test_if(
 			requires(capabilities, ['ws', 'ws_account_actions']),
 			'a socket that revokes its own sessions reads the reply, then the revocation close',
@@ -754,9 +696,8 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 			}
 		);
 
-		// A WS mutation is answered before its effects flush, so its audit row
-		// can land after the reply. `_testing_drain_effects` is the barrier: once
-		// it returns, the row is visible on either spine.
+		// The mint's success row commits before the reply, so this read would pass
+		// without the drain.
 		test_if(
 			requires(capabilities, ['ws', 'ws_account_actions'], rpc_path !== undefined),
 			"a WS mutation's audit row is visible after _testing_drain_effects",

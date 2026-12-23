@@ -182,8 +182,8 @@ export const testing_reset_action_spec = {
  * `_testing_drain_effects` — wait for the effects of the requests already answered, so that a
  * following `audit_log_list` or database read sees them. Use it in place of a poll or a sleep.
  *
- * A WS mutation is answered before its effects flush, so its audit write or post-commit effect
- * can still be running when the caller reads the reply. Over HTTP a TS binary
+ * A WS request is answered before its effects flush, so a failure's audit row or a post-commit
+ * effect can still be running when the caller reads the reply. Over HTTP a TS binary
  * answers first too, unless `AppServerOptions.await_pending_effects` is set.
  *
  * It waits for the effect flushes (`RequestTracker.drain_flushes`) and the pool writes of the

@@ -63,8 +63,8 @@ const ACTION_RATE_LIMIT_MAX_ATTEMPTS = 4;
 const ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS = 2;
 
 // The generic "spawn two backends, provide two handles" maker. Both backends
-// enable the login and action limiters; the Rust side also opts into XFF
-// resolution (the TS binary wires `trusted_proxies` unconditionally).
+// enable the login and action limiters, and both trust the loopback proxy, the
+// stub by default too.
 const create_dual_spawn = (probes: Map<string, BootstrapRateLimitProbe>) =>
 	create_dual_spawn_global_setup({
 		configs: {

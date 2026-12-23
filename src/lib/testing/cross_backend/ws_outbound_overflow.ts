@@ -4,61 +4,32 @@ import '../assert_dev_env.ts';
  * Cross-backend parity suite for the **per-connection outbound bound** over a
  * real upgrade.
  *
- * Both spines hold what waits to be written to one WebSocket to a byte budget
- * (`ConnectionRegistry`'s `outbound_queue_bytes` on the TS side, the
- * Rust `fuz_realtime` outbound queue on the other; both default to 4 MiB, each
- * waiting frame charged its UTF-8 length plus 64 bytes). A frame that does not
- * fit closes the socket with `WS_CLOSE_OUTBOUND_OVERFLOW` and
- * `WS_CLOSE_OUTBOUND_OVERFLOW_REASON`; the credential stays good, so a client reconnects
- * under its ordinary backoff. The code and the reason are therefore wire
- * contract, and this suite is the pin that runs on both.
+ * Both spines hold what waits to be written to one WebSocket to a byte budget,
+ * 4 MiB by default (`ConnectionRegistryOptions.outbound_queue_bytes`, and the
+ * Rust `fuz_realtime` outbound queue). A frame that doesn't fit closes the socket
+ * with `WS_CLOSE_OUTBOUND_OVERFLOW` and `WS_CLOSE_OUTBOUND_OVERFLOW_REASON`, which
+ * are wire contract.
  *
  * It drives the backend's `_testing_flood_notifications` action, which queues
  * a burst of notifications onto the caller's own connection in one synchronous
- * run — so the burst waits at once whether or not the client is reading, and
- * the overflow is deterministic. The cases:
- *
- * - **within the budget** — a small burst arrives whole and in order, ahead of
- *   its response, and the socket stays open.
- * - **large, within the budget** — a burst of a few mebibytes, most of the
- *   default budget, arrives the same way: every frame whole, in order, the
- *   response last. Megabyte frames can outrun a socket's buffer, and where
- *   they do, the frames behind the first wait on the backend's write pump
- *   (Node and Bun write the burst through, as observed).
- * - **overflow** — a burst far past the budget closes the socket with the code
- *   and the exact reason; the response of the flooding request never arrives;
- *   any flood frames that did arrive form a contiguous prefix of the burst.
- *   A second connection on the same account keeps dispatching throughout.
- * - **refusal** — a burst past the action's own size limit is refused with
- *   `invalid_params`, and the socket stays open.
- * - **no connection** — over HTTP RPC the action refuses with `invalid_params`
- *   and reason `no_connection`, rather than answering as though it flooded.
- * - **the action's limits** — over HTTP RPC a call at each of the action's
- *   limits (`count`, `size`, `count` × `size`) is refused for having no
- *   connection, and a call one past each is refused `invalid_params` with no
- *   reason. Both spines check the limits before they look for the connection
- *   and before they build a payload, so the boundaries are read off the
- *   refusal and no burst is ever allocated — which pins the two spines'
- *   limits equal.
- * - **integral spellings** — over HTTP RPC a `count` written `3.0`, `1e1` or
- *   `-0` is the integer it spells, refused for having no connection, and one
- *   written `1.5` is refused `invalid_params` with no reason, as the TS
- *   twin's safe-integer check reads them.
+ * run, so the overflow is deterministic whether or not the client is reading.
+ * The bursts are sized for the default budget: one of 3 MiB has to fit, and one
+ * of 32 MiB has to overflow.
  *
  * What the suite does **not** assert, because it is each implementation's own:
  * how many frames accepted before the overflow reach the client (the Rust
  * spine discards them all; the TS spine may deliver the first), and the exact
  * boundary a burst of tiny frames overflows at.
  *
- * The wire literals are deliberate independent copies of the producers'
- * constants — parity by test, so a value changed on one side fails here
- * instead of moving both at once.
+ * The flood action's method names, limits, and refusal reason are independent
+ * copies of the producers' constants, so a value changed on one side fails here.
+ * The close code and reason are imported from `actions/transports.ts`, so this
+ * suite catches a change to those only when run against the Rust spine.
  *
  * The flood action is gated on the daemon token, so the flooding socket
  * upgrades with it and no `Origin` (both spines discard a daemon token
- * presented in a browser context). Gated on `capabilities.ws`; cross-process
- * only (`create_ws_transport` needs a real bound socket), and only for a
- * backend that mounts `_testing_flood_notifications` on its WS endpoint.
+ * presented in a browser context). Cross-process only (`create_ws_transport`
+ * needs a real bound socket).
  *
  * @module
  */
@@ -93,11 +64,12 @@ const REASON_NO_CONNECTION = 'no_connection';
 
 const MIB = 1024 * 1024;
 
-/** A burst within any budget. */
+/** A burst far inside the default budget. */
 const FITS = { count: 3, size: 8 } as const;
 /**
- * A burst of 3 MiB in megabyte frames: charged a little over 3 MiB with its
- * envelopes and overhead, inside the 4 MiB default budget.
+ * A burst of 3 MiB in megabyte frames: charged at most a little over 3 MiB with
+ * its envelopes and overhead, inside the 4 MiB default budget. Frames this large
+ * can back up the socket, and the later ones then wait for it to drain.
  */
 const LARGE_FITS = { count: 3, size: MIB } as const;
 /** A burst of 32 MiB — eight times the default budget. */
@@ -119,9 +91,10 @@ const FLOOD_MAX_TOTAL_BYTES = 64 * MIB;
 const FLOOD_ONE_BYTE_PAST_TOTAL = { count: 265, size: 253_241 } as const;
 
 /**
- * Calls at and one past each of the flood action's limits. Each "past" call
- * holds the other axis at zero, or both axes within their own limit, so one
- * limit alone decides it.
+ * Calls at and one past each of the flood action's limits, sent over HTTP. Both
+ * spines check the limits, then the connection, then build the payload, so no
+ * burst is allocated. Each "past" call holds the other axis at zero, or both axes
+ * within their own limit, so one limit alone decides it.
  */
 const FLOOD_LIMIT_CASES: ReadonlyArray<{
 	readonly name: string;
@@ -149,7 +122,7 @@ const FLOOD_LIMIT_CASES: ReadonlyArray<{
 	},
 	{
 		// the smallest step past the product limit: the row above overshoots it by
-		// `FLOOD_MAX_COUNT` bytes, so alone it admits a limit that many bytes loose
+		// `FLOOD_MAX_COUNT` bytes, so alone it misses a limit loose by fewer
 		name: 'count × size one byte past its limit',
 		params: FLOOD_ONE_BYTE_PAST_TOTAL,
 		within: false
@@ -172,21 +145,17 @@ const FLOOD_SPELLING_CASES: ReadonlyArray<{
 	{ params_json: '{"count":-1.0,"size":0}', within: false }
 ];
 
-/** How long the test waits for the megabyte burst and its response. */
 const LARGE_BURST_TIMEOUT_MS = 15_000;
-
-/** How long the test waits for the overflow close. */
 const CLOSE_TIMEOUT_MS = 15_000;
 
-/** Options for the outbound-overflow parity suite. */
 export interface WsOutboundOverflowCrossTestOptions extends WsEndpointTarget {
 	/** Per-test fixture producer (`default_cross_process_setup(handle)`). */
 	readonly setup_test: SetupTest;
-	/** Backend capability flags; every WebSocket case gates on `capabilities.ws`. */
+	/** Backend capability flags. The socket cases gate on `ws`, the over-HTTP ones on `rpc_path` alone. */
 	readonly capabilities: BackendCapabilities;
 	/**
-	 * The backend's RPC endpoint path, for the over-HTTP refusal. Omitted, that
-	 * case is skipped.
+	 * The backend's RPC endpoint path, which must mount
+	 * `_testing_flood_notifications` too. Omitted, the over-HTTP cases are skipped.
 	 */
 	readonly rpc_path?: string;
 }
@@ -195,7 +164,11 @@ export interface WsOutboundOverflowCrossTestOptions extends WsEndpointTarget {
  * Register the outbound-overflow parity suite over a real upgrade: a burst
  * within the budget arrives whole, one past it closes the socket with
  * `WS_CLOSE_OUTBOUND_OVERFLOW` and no response, and the account's other
- * connection is unaffected.
+ * connection is unaffected. A burst past the flood action's own limits is
+ * refused, and the socket stays open.
+ *
+ * The backend must mount `_testing_flood_notifications` on `ws_path`: without it
+ * the cases fail, they don't skip.
  */
 export const describe_ws_outbound_overflow_cross_tests = (
 	options: WsOutboundOverflowCrossTestOptions
