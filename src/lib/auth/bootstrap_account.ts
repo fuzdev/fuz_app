@@ -1,10 +1,9 @@
 /**
  * Bootstrap flow for creating the first account.
  *
- * Uses an atomic `bootstrap_lock` table to prevent TOCTOU race conditions.
- * The lock flip, the account, its keeper and admin grants, its session, and
- * the burn of the one-shot token file all happen in one transaction, the burn
- * last — so a live token never outlives a successful bootstrap, and a
+ * An atomic `bootstrap_lock` row prevents TOCTOU races. Everything the bootstrap
+ * writes, and the burn of the one-shot token file, happens in one transaction,
+ * the burn last. So a live token never outlives a successful bootstrap, and a
  * bootstrap whose token can't be burned never happened.
  *
  * @module
@@ -38,6 +37,7 @@ import { DEFAULT_MAX_SESSIONS } from './account_route_schema.ts';
 
 /** Input for the bootstrap account creation. */
 export interface BootstrapAccountInput {
+	/** A parsed `Username`: its length and grammar aren't checked here. */
 	username: string;
 	password: string;
 }
@@ -53,42 +53,37 @@ export interface BootstrapAccountSuccess {
 	session_token: string;
 	account: Account;
 	actor: Actor;
-	/**
-	 * The `Set-Cookie` line of the session minted in the bootstrap
-	 * transaction, formatted inside it, for the caller to set on its
-	 * response — it exists only because the transaction committed.
-	 */
+	/** The session's `Set-Cookie` line, for the caller to set on its response. */
 	set_cookie: string;
 }
 
-/** Bootstrap failure result. */
+/**
+ * Bootstrap failure result, by `error`:
+ *
+ * - `ERROR_TOKEN_FILE_MISSING`: the token file is missing, refused by the store,
+ *   or shorter than `BOOTSTRAP_TOKEN_MIN_BYTES`; the log has the reason
+ * - `ERROR_INVALID_TOKEN`: the provided token doesn't match the file's
+ * - `ERROR_ALREADY_BOOTSTRAPPED`: the `bootstrap_lock` row is already flipped, or
+ *   missing; this call burns nothing
+ * - `ERROR_TOKEN_FILE_UNDELETABLE`: the burn failed, so everything rolled back
+ */
 export type BootstrapAccountFailure =
 	| { ok: false; error: typeof ERROR_ALREADY_BOOTSTRAPPED; status: 403 }
 	| { ok: false; error: typeof ERROR_TOKEN_FILE_MISSING; status: 404 }
 	| { ok: false; error: typeof ERROR_INVALID_TOKEN; status: 401 }
 	| { ok: false; error: typeof ERROR_TOKEN_FILE_UNDELETABLE; status: 500 };
 
-/** Bootstrap account result — either success or a bootstrap verification failure. */
 export type BootstrapAccountResult = BootstrapAccountSuccess | BootstrapAccountFailure;
 
-/**
- * Dependencies for `bootstrap_account`.
- */
 export interface BootstrapAccountDeps {
 	/** Writes the `bootstrap` success row in the bootstrap transaction. */
 	audit: Pick<AuditEmitter, 'emit'>;
-	/**
-	 * The one-shot token: read through the hardened secret read (a symlinked,
-	 * non-regular, group/other-readable, multiply-linked, or oversized file is
-	 * refused — every refusal reads as `TOKEN_FILE_MISSING`), burned last inside the
-	 * transaction.
-	 */
+	/** The one-shot token. A file it can't read answers `ERROR_TOKEN_FILE_MISSING`. */
 	token_store: BootstrapTokenStore;
 	/** Only hashing is needed — verification happens separately during login. */
 	password: Pick<PasswordHashDeps, 'hash_password'>;
 	/** Signs the session cookie minted in the transaction. */
 	keyring: Keyring;
-	/** Structured logger instance. */
 	log: Logger;
 }
 
@@ -103,7 +98,6 @@ export interface BootstrapAccountContext extends RequestEffectsContext {
 	client_ip: string;
 }
 
-/** Static options for `bootstrap_account`. */
 export interface BootstrapAccountOptions {
 	/** The session cookie's name for the session the bootstrap mints. */
 	session_cookie_name: string;
@@ -141,15 +135,11 @@ const strip_one_trailing_newline = (bytes: Uint8Array): Uint8Array =>
 export const BOOTSTRAP_TOKEN_MIN_BYTES = 32;
 
 /**
- * Read the bootstrap token the way both the availability check and the
- * request-time compare need it: the store's hardened read, less one trailing
- * LF, refused when shorter than `BOOTSTRAP_TOKEN_MIN_BYTES`. A short token
- * logs an error naming the file before the throw — it is a misconfiguration
- * the operator must fix, never a quiet "unavailable". Twin of the Rust
- * `bootstrap_token_from_file`.
+ * Read the bootstrap token: the store's read, less one trailing LF, refused when
+ * shorter than `BOOTSTRAP_TOKEN_MIN_BYTES`. A short token logs an error naming
+ * the file before the throw — it is a misconfiguration the operator must fix,
+ * never a quiet "unavailable". Twin of the Rust `bootstrap_token_from_file`.
  *
- * @param deps - the token store and a logger for the short-token error
- * @returns the token bytes the provided token is compared against
  * @throws Error when the store refuses the file or the token is too short
  */
 export const read_bootstrap_token = async (
@@ -168,37 +158,30 @@ export const read_bootstrap_token = async (
 /**
  * Bootstrap the first account with keeper and admin privileges.
  *
- * 1. Read and verify the bootstrap token (before the transaction) — the
- *    file's raw bytes less one optional trailing LF, at least
- *    `BOOTSTRAP_TOKEN_MIN_BYTES` long, compared in constant time
- * 2. Hash the password (CPU-intensive, before the transaction)
+ * 1. Read the bootstrap token (`read_bootstrap_token`) and compare the provided
+ *    one with it, byte for byte
+ * 2. Hash the password (CPU-intensive, so before the transaction)
  * 3. In one transaction: flip the `bootstrap_lock` atomically (zero rows is
  *    the race loser, `already_bootstrapped`, nothing burned); create the
- *    account + actor; grant keeper and admin (no expiry, `granted_by =
- *    null`); mint the session through the capped minter login uses (the cap
- *    evicts nothing on a new account) and format its `Set-Cookie` line; write
- *    the `bootstrap` success audit row; then burn the token file, last, just
- *    before the commit
+ *    account + actor; grant keeper and admin (no expiry, no granter); mint the
+ *    session and format its `Set-Cookie` line; write the `bootstrap` success
+ *    audit row; then burn the token file, just before the commit
  *
- * The burn comes after the lock, so only the lock winner burns (its row lock
- * is held across the unlink, so a concurrent attempt waits on its UPDATE);
- * after the inserts, so a failed insert spends nothing; last, so the window
- * between a burn and a failed commit is one round trip. The audit row is
- * written before the burn, so a refused row rolls the bootstrap back with the
- * token unburned and the window open, as a failed insert does; its listener
- * fan-out is discarded with any rollback. A burn that fails
- * rolls everything back and answers `token_file_undeletable`: nothing was
- * created and the token is still valid, so the operator fixes the directory
- * and retries. A commit that fails after the burn is logged as an error — the
- * token is gone and a new one must be written. Twin of the Rust
- * `bootstrap_handler`.
+ * The burn comes after the lock, so only the lock winner burns: its row lock is
+ * held across the unlink, and a concurrent attempt waits on its UPDATE. It comes
+ * after the inserts, so a failed insert, the audit row's included, spends no token
+ * and leaves the window open. It comes last, so little can fail between the burn
+ * and the commit.
  *
- * @param deps - token store, password hashing, keyring, audit emitter, and logger
- * @param ctx - the request's pool `db`, side-effect queues, and client IP
- * @param provided_token - the bootstrap token from the user
- * @param input - username and password
- * @param options - the session cookie configuration
- * @returns the created account and actor, and the session's `Set-Cookie` line — or a bootstrap failure
+ * A burn that fails rolls everything back and answers `token_file_undeletable`,
+ * for the operator to fix the directory and retry. The retry needs a new token
+ * when the burn failed after its unlink, on the directory's fsync. A commit that
+ * fails after the burn is logged and rethrown, with the token gone.
+ *
+ * Twin of the Rust `bootstrap_handler`.
+ *
+ * @param provided_token - the token as the user sent it, without the file's trailing newline
+ * @throws Error on any failure that isn't a `BootstrapAccountFailure`, such as a taken username, a cookie name the formatter refuses, or a failed commit
  * @mutates `bootstrap_lock` row - flips `bootstrapped` to `true` atomically
  * @mutates `account` / `actor` / `role_grant` / `auth_session` / `audit_log` tables - inserts the bootstrap account, actor, keeper + admin role_grants, session, and success row
  * @mutates `ctx.post_commit_effects` - appends the success row's listener fan-out, discarded on rollback
@@ -213,11 +196,9 @@ export const bootstrap_account = async (
 ): Promise<BootstrapAccountResult> => {
 	const { token_store, password, keyring, audit, log } = deps;
 
-	// 1. Read and verify token (non-destructive, before transaction). The
-	// secure read fails loud on a symlink / non-regular file / permissive mode /
-	// second hard link / oversized file, and the read refuses a token under the minimum length —
-	// every refusal masks as the same TOKEN_FILE_MISSING the wire always
-	// carried, with the specific reason logged for the operator.
+	// 1. Read and verify token (non-destructive, before transaction). Every
+	// refusal of the file masks as the same TOKEN_FILE_MISSING, with the specific
+	// reason logged for the operator.
 	let expected_token: Uint8Array;
 	try {
 		expected_token = await read_bootstrap_token({ token_store, log });
@@ -284,9 +265,7 @@ export const bootstrap_account = async (
 				options.session_cookie_name
 			);
 
-			// The success row, in the transaction and ahead of the burn: a refused
-			// INSERT rolls the bootstrap back with the token unburned and the
-			// window open, as a failed insert above does.
+			// the success row, ahead of the burn so a refused INSERT spends no token
 			await audit.emit(tx_ctx, {
 				event_type: 'bootstrap',
 				actor_id: actor.id,

@@ -2,7 +2,7 @@
  * Bootstrap route spec for first-time account creation.
  *
  * One-shot endpoint: exchanges a bootstrap token + credentials for
- * an account with keeper privileges and a session cookie.
+ * an account with the keeper and admin roles and a session cookie.
  *
  * @module
  */
@@ -39,13 +39,6 @@ export interface BootstrapStatus {
 	available: boolean;
 }
 
-/**
- * Per-factory configuration for bootstrap route specs.
- *
- * `bootstrap_status` and `daemon_token_state` are runtime state (mutable refs),
- * not deps or options values — passed through so the route handler can flip
- * the one and set the other's keeper.
- */
 export interface BootstrapRouteOptions {
 	session_cookie_name: string;
 	/** Shared mutable reference — flipped to false when the window closes. */
@@ -66,22 +59,16 @@ export interface BootstrapRouteOptions {
 	daemon_token_state: DaemonTokenState | null;
 	/**
 	 * Rate limiter for bootstrap attempts, keyed by client IP. Pass `null` to
-	 * disable. Its own instance, not login's: bootstrap is one-shot and its
-	 * bucket is never refunded on success (see `RateLimiter.reset`), so a
-	 * fumbled token would otherwise leave the operator's *login* budget nearly
-	 * spent on a deployment where their new account is the only one that
-	 * exists. The token is 32 bytes of CSPRNG compared in constant time, so
-	 * guessing is not what it bounds: the `invalid_token` and
-	 * `token_file_undeletable` legs write an unauthenticated audit row each and
-	 * leave the window open, and the limiter bounds them. Twin of the Rust
+	 * disable. Its own instance, not login's: a success never refunds its bucket
+	 * (see `RateLimiter.reset`), so a fumbled token would otherwise spend the
+	 * operator's login budget. What it bounds is audit writes, more than
+	 * guessing: a wrong token and an undeletable token file each write an
+	 * unauthenticated audit row and leave the window open. Twin of the Rust
 	 * `BootstrapOptions.bootstrap_ip_rate_limiter`.
 	 */
 	bootstrap_ip_rate_limiter: RateLimiter | null;
 }
 
-/**
- * Dependencies for `is_bootstrap_available`.
- */
 export interface IsBootstrapAvailableDeps {
 	/** Only the single-row `bootstrap_lock` read — narrower than the full `Db`. */
 	db: Pick<Db, 'query_one'>;
@@ -92,10 +79,9 @@ export interface IsBootstrapAvailableDeps {
  * Whether bootstrap is available — read once at startup into the
  * `BootstrapStatus` ref.
  *
- * Bootstrap is available when a token store is configured, the
- * `bootstrap_lock` row shows `bootstrapped = false`, and the token file
- * passes the same `read_bootstrap_token` the request makes — so "bootstrap
- * is available" and "the token file can actually be read" can't drift apart.
+ * Bootstrap is available when the `bootstrap_lock` row shows
+ * `bootstrapped = false` and the token file passes the same
+ * `read_bootstrap_token` the request makes.
  *
  * The lock is read first, so the report fits the state:
  *
@@ -108,13 +94,12 @@ export interface IsBootstrapAvailableDeps {
  * - not bootstrapped and the file unreadable: a `warn` with the reason (and
  *   the `error` a short token logs)
  *
- * Twin of the Rust spine's `is_bootstrap_available`, which logs the same
- * states at the same levels. A failed lock read throws here (boot fails)
- * where the Rust twin reads it as unavailable.
+ * No token store is `false`, with nothing read or logged.
  *
- * @param deps - the lock read and a logger
- * @param options - the token store, `null` when bootstrap is not configured
- * @returns whether the bootstrap window is open
+ * Twin of the Rust spine's `is_bootstrap_available`, which logs the same
+ * states at the same levels.
+ *
+ * @throws Error when the lock read fails, which fails the boot
  */
 export const is_bootstrap_available = async (
 	deps: IsBootstrapAvailableDeps,
@@ -164,11 +149,17 @@ export const is_bootstrap_available = async (
 };
 
 /**
- * Create bootstrap route specs for first-time account creation.
+ * Create the `POST /bootstrap` route spec over `bootstrap_account`.
  *
- * @param deps - stateless capabilities (keyring, password, audit, log)
- * @param options - per-factory configuration (session, token store, bootstrap status, limiter)
- * @returns route specs (not yet applied to Hono)
+ * Once the window is closed, or with no token store, it answers
+ * `already_bootstrapped` and writes no audit row. The window closes on a success,
+ * on losing the lock race, and on an unreadable token file, and can reopen
+ * only at the next boot. A wrong token and a failed burn leave it open. The lock-race
+ * loser writes no audit row and isn't charged to the limiter; every other
+ * `BootstrapAccountFailure` is.
+ *
+ * @mutates `options.bootstrap_status` - set unavailable when the window closes
+ * @mutates `options.daemon_token_state` - its `keeper_account_id`, on a success
  */
 export const create_bootstrap_route_specs = (
 	deps: RouteFactoryDeps,
@@ -233,10 +224,9 @@ export const create_bootstrap_route_specs = (
 					// The lock-race loser — the window open here, the lock already
 					// flipped in the database. Close the window so the next caller
 					// takes the short-circuit, and write nothing and charge nothing:
-					// it is reachable only by a concurrent legitimate attempt, and
-					// folding it into the silent closed-window refusal keeps the
-					// post-bootstrap probe channel write-free. Twin of the Rust
-					// spine's `bootstrap_handler`.
+					// it is reachable only with the right token, and folding it into the
+					// silent closed-window refusal keeps the post-bootstrap probe channel
+					// write-free. Twin of the Rust spine's `bootstrap_handler`.
 					if (result.error === ERROR_ALREADY_BOOTSTRAPPED) {
 						bootstrap_status.available = false;
 						return route_fail(REST_ALREADY_BOOTSTRAPPED);

@@ -82,27 +82,27 @@ export { cell_audit_list_action_spec };
 
 // -- Error reasons ----------------------------------------------------------
 
-/** Error reason — cell id did not resolve, or caller can't view it. */
+/**
+ * Error reason — no live cell has the id or path, or the caller lacks the access the
+ * verb needs. A viewer gets it on an edit verb, as a stranger does. `cell_create`
+ * also answers it when the parent's root is deleted, and `cell_member_move` for a
+ * slot that shows the caller no member.
+ */
 export const ERROR_CELL_NOT_FOUND = 'cell_not_found' as const;
 
-/** Error reason — caller is not an admin and supplied a `path` write. */
+/** Error reason — a caller who is not an admin supplied `path` (`CellCreateInput`, `CellUpdateInput`). */
 export const ERROR_CELL_PATH_ADMIN_ONLY = 'cell_path_admin_only' as const;
 
 /**
  * Error reason — a `path` write collided with an existing active cell's
- * path. `path` is globally unique on active rows (`idx_cell_path_unique`);
- * the create / update handlers translate the unique-index violation into
- * this `conflict` (409) reason rather than leaking a raw internal error.
- * Soft-deleted rows free their path (the index is partial on
- * `deleted_at IS NULL`), so reusing a deleted cell's path does not collide.
+ * path. A **409** `conflict`. A soft-deleted cell's path is free to reuse.
  */
 export const ERROR_CELL_PATH_TAKEN = 'cell_path_taken' as const;
 
 /**
- * Error reason — caller tried to write `cell.visibility` without the
- * manage tier (admin / owner). Editor-grant holders
- * may edit `data` but cannot flip a cell's visibility — that is a
- * manage-tier-only operation.
+ * Error reason — caller tried to change `cell.visibility` without the manage
+ * tier (admin / owner). An editor-grant holder may edit `data`, and may resend
+ * the visibility the cell already has.
  */
 export const ERROR_CELL_VISIBILITY_MANAGE_ONLY = 'cell_visibility_manage_only' as const;
 
@@ -112,25 +112,22 @@ export const ERROR_CELL_GET_REQUIRES_ID_OR_PATH = 'cell_get_requires_id_or_path'
 /**
  * Error reason — a `kind` key was supplied inside `data`. `kind` is a
  * top-level column (`cell.kind`), not content metadata; accepting it inside
- * `data` would create two sources of truth. Rejected fail-loud at the
- * create / update / clone-patch boundary so the column stays canonical.
+ * `data` would create two sources of truth. Refused on create, update, and a
+ * clone's patch.
  */
 export const ERROR_CELL_KIND_IN_DATA = 'cell_kind_in_data' as const;
 
 /**
- * Error reason — `cell_create` was given an empty-string `kind`. `kind` is a
- * non-empty capability tag or absent (`null` = typeless cell); `""` (a tag
- * that tags nothing) is rejected fail-loud so `kind` stays a clean
- * `null | non-empty-string` (twin of the Rust `ERROR_CELL_KIND_EMPTY`).
+ * Error reason — `cell_create` was given an empty-string `kind`. A typeless cell
+ * has a `null` one.
  */
 export const ERROR_CELL_KIND_EMPTY = 'cell_kind_empty' as const;
 
 /**
- * Error reason — the parent-aware `CellCreateAuthorize` denied the create for a
- * **viewable** parent (or a root creation): "you see it, you can't create
- * here." A **403** `forbidden`, distinct from the create-path **404** mask used
- * when the parent itself isn't viewable (twin of the Rust
- * `ERROR_CELL_CREATE_FORBIDDEN`).
+ * Error reason — the mounted `CellCreateAuthorize` denied a create, at the root or
+ * under a parent the caller can view. A **403** `forbidden`; a parent the caller
+ * can't view is `ERROR_CELL_NOT_FOUND`. `cell_clone` answers it too: each cell it
+ * writes is authorized as a parentless create.
  */
 export const ERROR_CELL_CREATE_FORBIDDEN = 'cell_create_forbidden' as const;
 
@@ -143,8 +140,7 @@ export const ERROR_CELL_CREATE_FORBIDDEN = 'cell_create_forbidden' as const;
  * source row's refs on each row `cell_clone` writes — and held when the acting
  * actor has put the fact's bytes (a `fact_holder` row). The answer reads holder
  * rows only, so it is the same for a fact that is stored and one that isn't.
- * The gate is `auth/cell_ref_admission.ts` (twin of the Rust
- * `ERROR_CELL_REF_NOT_HELD`).
+ * The gate is `auth/cell_ref_admission.ts`.
  */
 export const ERROR_CELL_REF_NOT_HELD = 'cell_ref_not_held' as const;
 
@@ -160,9 +156,8 @@ export const ERROR_CELL_CLONE_TOO_LARGE = 'cell_clone_too_large' as const;
 /**
  * Error reason — a `cell_list` caller with no acting actor passed a
  * `created_by` filter: an unauthenticated caller, or an account-grain one (an
- * account with several actors naming none in `acting`). The filter is a soft
- * account-id enumeration vector ("does account X have any public cells?"), so
- * it needs a caller acting as an actor.
+ * account with several actors naming none in `acting`). The filter would let one
+ * probe actor ids ("does actor X have any public cells?").
  */
 export const ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH =
 	'cell_list_created_by_requires_auth' as const;
@@ -178,27 +173,20 @@ export const ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH =
 
 /**
  * Error reason — `cell_list` was given `ids` beside `limit`, `cursor`,
- * `order_by` or `order_direction`. An `ids` batch is never paged: it answers
- * every live cell it names that the caller may view, up to
- * `CELL_LIST_LIMIT_MAX` ids, with `next_cursor: null`, so a page field beside
- * it would only cut the batch short.
+ * `order_by` or `order_direction`. An `ids` batch is never paged, so a page field
+ * beside it would only cut the batch short. A `null` `cursor` passes.
  */
 export const ERROR_CELL_LIST_IDS_UNPAGED = 'cell_list_ids_unpaged' as const;
 
 // -- Shared schemas ---------------------------------------------------------
 
-/**
- * Soft cap on the size of a `cell_list` page, and on an `ids` batch. Larger
- * pages chew memory both server- and client-side; combined with the
- * visibility predicate's filter cost, 200 is a safe ceiling.
- */
+/** The most cells a `cell_list` page asks for, and the most ids in an `ids` batch. More is refused. */
 export const CELL_LIST_LIMIT_MAX = 200;
 export const CELL_LIST_LIMIT_DEFAULT = 50;
 
 /**
- * The `cell_list` cursor grammar (`db/list_page.ts`): one tag per order it
- * serves, `cell_` and the order (`cell_list_order_tag`) — `cell_cd`,
- * `cell_ca`, `cell_ud`, `cell_ua` — over the cell's UUID. Twin of the Rust
+ * The `cell_list` cursor grammar (`db/list_page.ts`): one tag per order
+ * (`cell_list_order_tag`), over the cell's UUID. Twin of the Rust
  * `CELL_LIST_CURSOR_GRAMMAR`.
  */
 export const CELL_LIST_CURSOR_GRAMMAR: ListPageCursorGrammar = {
@@ -215,11 +203,8 @@ export const CellListCursor = list_page_cursor_schema(CELL_LIST_CURSOR_GRAMMAR);
 export type CellListCursor = Infer<typeof CellListCursor>;
 
 /**
- * Hard cap on bundled relation arrays in `cell_get` (per-relation
- * `LIMIT`, counting the edges the caller may view). Beyond this the response
- * sets `*_truncated: true` and the client pages the relation with
- * `cell_member_list({list_id, cursor})` / `cell_field_list({source_id,
- * cursor})`.
+ * The most `fields`, and the most `members`, that `cell_get` bundles, counting
+ * the edges the caller may view (`CellGetOutput`).
  *
  * Also the most fields, and the most members, one `cell_clone` copies; past it
  * the clone is `ERROR_CELL_CLONE_TOO_LARGE`.
@@ -230,10 +215,10 @@ export const CELL_RELATIONS_BUNDLE_LIMIT = 500;
  * Bound on the `data` one `cell_clone` writes: the new root's, its patch
  * merged, and in a deep clone each member cell, in bytes of jsonb text.
  *
- * About a default request body, so a clone, which spends the same budget as a
- * create, can't write many times what a create can, nor grow a cell one patch
- * at a time. jsonb text can exceed the body a cell was written from, so a cell
- * near the limit may not clone. Past it the clone is
+ * The default request body limit (`DEFAULT_BODY_LIMIT_BYTES`), so a clone, which
+ * spends the same budget as a create, can't write many times what a create can,
+ * nor grow a cell one patch at a time. jsonb text can exceed the body a cell was
+ * written from, so a cell near the limit may not clone. Past it the clone is
  * `ERROR_CELL_CLONE_TOO_LARGE`.
  */
 export const CELL_CLONE_DATA_BYTES_MAX = 1024 * 1024;
@@ -241,9 +226,9 @@ export const CELL_CLONE_DATA_BYTES_MAX = 1024 * 1024;
 // -- cell_create ------------------------------------------------------------
 
 /**
- * Input for `cell_create`. `created_by` is NOT on the wire — the handler
- * stamps it from auth.actor.id. `path` is admin-only; non-admin callers
- * supplying `path` get `ERROR_CELL_PATH_ADMIN_ONLY` (forbidden).
+ * Input for `cell_create`. `created_by` is not on the wire: the handler stamps it
+ * from the acting actor. A non-`null` `path` is admin-only
+ * (`ERROR_CELL_PATH_ADMIN_ONLY`).
  */
 export const CellCreateInput = object({
 	data: meta(CellData, {
@@ -275,12 +260,9 @@ export type CellCreateOutput = Infer<typeof CellCreateOutput>;
 // -- cell_get ---------------------------------------------------------------
 
 /**
- * Input for `cell_get`. Pass `id` OR `path` (exactly one expected; both
- * accepted, `id` takes precedence). Neither is `invalid_params` with
- * `ERROR_CELL_GET_REQUIRES_ID_OR_PATH`, from the handler (the schema leaves
- * both optional). The handler responds with 404 when no
- * row matches OR when the view rule rejects the caller — same code so
- * private-cell existence doesn't leak.
+ * Input for `cell_get`: `id` or `path`, and `id` wins when both are given. Giving
+ * neither is `invalid_params` (`ERROR_CELL_GET_REQUIRES_ID_OR_PATH`). A miss and a
+ * cell the caller can't view answer the same 404.
  */
 export const CellGetInput = meta(
 	object({
@@ -293,15 +275,16 @@ export const CellGetInput = meta(
 export type CellGetInput = Infer<typeof CellGetInput>;
 
 /**
- * Output for `cell_get`. Bundles relation arrays (`fields` + `members`)
- * server-side via JOINs so the common "show this cell with its
- * members" flow needs one round-trip. Only edges whose far end the
- * caller may view are read (strict target-visibility), the filter applied
- * before the per-relation `LIMIT CELL_RELATIONS_BUNDLE_LIMIT`, so a hidden
- * edge neither takes a slot nor counts: `*_truncated` means more edges the
- * caller may view. Clients page the relation with
- * `cell_member_list({list_id, cursor})` / `cell_field_list({source_id,
- * cursor})` when truncated.
+ * Output for `cell_get`, with the cell's relations (`fields` and `members`)
+ * bundled so the common "show this cell with its members" flow needs one
+ * round-trip. Only edges whose far end the caller may view are read, up to
+ * `CELL_RELATIONS_BUNDLE_LIMIT` of each, so a hidden edge neither takes a slot nor
+ * counts: `*_truncated` means more edges the caller may view. The bundle has no
+ * cursor, so a client reads a truncated relation from its first page, with
+ * `cell_field_list` or `cell_member_list`.
+ *
+ * `can_grant` is whether the caller manages the cell (admin / owner), which an
+ * editor-grant holder with `can_edit` doesn't.
  */
 export const CellGetOutput = object({
 	cell: CellJson,
@@ -317,12 +300,11 @@ export type CellGetOutput = Infer<typeof CellGetOutput>;
 // -- cell_update ------------------------------------------------------------
 
 /**
- * Input for `cell_update`. Fields left undefined keep their existing value.
- * `path` writes are admin-only (handler-enforced); non-admin callers
- * supplying `path` get `ERROR_CELL_PATH_ADMIN_ONLY` even if no other field
- * is changing. `visibility` writes require the manage tier
- * (admin / owner) — editor-grant holders editing
- * `data` cannot flip visibility (`ERROR_CELL_VISIBILITY_MANAGE_ONLY`).
+ * Input for `cell_update`. Fields left undefined keep their existing value, and
+ * `data` replaces the whole of it, unmerged. `path` is admin-only, and `null` clears
+ * it. From anyone else the key is refused, `null` included
+ * (`ERROR_CELL_PATH_ADMIN_ONLY`). Changing `visibility` needs the manage tier
+ * (`ERROR_CELL_VISIBILITY_MANAGE_ONLY`).
  */
 export const CellUpdateInput = object({
 	cell_id: meta(Uuid, { id_access: { kind: 'edit' }, description: 'Cell to update.' }),
@@ -346,6 +328,7 @@ export const CellDeleteInput = object({
 });
 export type CellDeleteInput = Infer<typeof CellDeleteInput>;
 
+/** Output for `cell_delete`. `deleted` is always `true`: a miss is the `cell_not_found` 404. */
 export const CellDeleteOutput = object({
 	ok: literal(true),
 	deleted: boolean
@@ -356,14 +339,13 @@ export type CellDeleteOutput = Infer<typeof CellDeleteOutput>;
 
 /**
  * Input for `cell_list`. Filters are optional and combine with AND. The
- * handler applies the SQL-side visibility predicate from
- * `query_cell_list` so a page holds only rows the caller may view —
- * post-filtering in JS would silently truncate pages.
+ * view rule is applied in the query, so no later filter cuts a page short.
  *
- * A keyset page (`db/list_page.ts`): `limit` rows from `cursor` (the previous
- * page's `next_cursor`, absent or `null` for the first page) in the order
- * `order_by` / `order_direction` name — `created_at`, or `updated_at`, which
- * reads `COALESCE(updated_at, created_at)` so a never-edited cell sorts by its
+ * A keyset page (`db/list_page.ts`): `limit` rows (default
+ * `CELL_LIST_LIMIT_DEFAULT`) from `cursor` (the previous page's `next_cursor`,
+ * absent or `null` for the first page) in the order `order_by` /
+ * `order_direction` name — `created_at`, or `updated_at`, which reads
+ * `COALESCE(updated_at, created_at)` so a never-edited cell sorts by its
  * creation; newest first by default; the id breaks ties. A cursor names the
  * order that minted it, so one sent under another order is refused
  * (`cursor_invalid`). Under `updated_at`, an edit moves its row: newest
@@ -372,23 +354,15 @@ export type CellDeleteOutput = Infer<typeof CellDeleteOutput>;
  * oldest first, a row already read comes again at the end, so a client keys
  * by id.
  *
- * `ids` is the batch-read filter — pass a list of cell ids to fetch them
- * in one round-trip (avoids N+1 when rendering a list's `members[]`).
- * The visibility predicate still runs, so callers passing ids they can't
- * view simply get fewer rows back. Capped at `CELL_LIST_LIMIT_MAX`. An
- * empty list names no cell, so it matches nothing. A batch is never paged:
- * it answers every live, viewable cell it names with `next_cursor: null`, so
- * `limit`, `cursor`, `order_by` and `order_direction` beside it are refused
- * (`ERROR_CELL_LIST_IDS_UNPAGED`); the other filters combine with it.
+ * `ids` fetches a batch in one round-trip, at most `CELL_LIST_LIMIT_MAX` ids. It
+ * answers every live cell named that the caller may view, each once and newest
+ * first, not in the order of `ids`. An empty list matches nothing. A batch is never
+ * paged: `next_cursor` is `null`, and `limit`, `cursor`, `order_by` and
+ * `order_direction` beside it are refused (`ERROR_CELL_LIST_IDS_UNPAGED`). The other
+ * filters combine with it.
  *
- * `shared_with: 'me'` narrows to cells that admit the caller via a
- * `cell_grant` row (actor-shaped or role-shaped principal) AND that
- * the caller does not own. It needs an acting actor; combine with
- * `kind` / `path_prefix` etc. to scope further. Combining with
- * `created_by: <my-actor-id>` produces an empty result by definition
- * (owner is implicit, never appears as a grant principal); we don't
- * reject the combination at the schema layer because SQL emptiness is
- * correct.
+ * `shared_with: 'me'` leaves out the caller's own cells for an admin too, so with
+ * `created_by` naming the caller's own actor the result is empty.
  *
  * Every id filter declares `view`: it narrows a view-filtered set.
  */
@@ -450,8 +424,8 @@ export type CellListInput = Infer<typeof CellListInput>;
 
 /**
  * Output for `cell_list`: a keyset page of cells (`db/list_page.ts`'s
- * `{items, next_cursor}`), with `cell_grants` beside it on the
- * `shared_with: 'me'` path — the caller's own grants on each listed cell.
+ * `{items, next_cursor}`). `cell_grants` is set only for `shared_with: 'me'` with
+ * a non-empty page: the grants that admit the caller, keyed by cell id.
  */
 export const CellListOutput = object({
 	items: array(CellJson),
@@ -463,11 +437,15 @@ export type CellListOutput = Infer<typeof CellListOutput>;
 // -- cell_clone -------------------------------------------------------------
 
 /**
- * Input for `cell_clone`. Source must be viewable by the caller
- * (404 otherwise — IDOR mask). The clone is owned by the caller; `path`
- * is always nulled (admin-only paths can't auto-clone). Provenance lives
- * only in the `cell_clone` audit row's `source_id` — no provenance
- * fields are stamped into `data`.
+ * Input for `cell_clone`. A source the caller can't view is a 404. The clone is
+ * owned by the caller and keeps the source's `kind` and `visibility`, so a clone of
+ * a public cell is public at once. It has no parent and no `path`.
+ *
+ * The clone gets the source's fields, pointing at the same targets, and its
+ * members: the same cells, or copies of them when `deep`. A copy keeps its
+ * original's `kind` and `visibility`, but none of the original's fields or members.
+ * Edges to cells the caller can't view are left out, with nothing saying so. The
+ * source is recorded only in the `cell_clone` audit row's `source_id`.
  */
 export const CellCloneInput = object({
 	source_id: meta(Uuid, { id_access: { kind: 'view' }, description: 'Cell to clone.' }),

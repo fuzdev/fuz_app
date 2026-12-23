@@ -1,11 +1,10 @@
 /**
  * Narrow filesystem seam for bootstrap token I/O.
  *
- * Bootstrap reads a one-shot token file on each request and burns it inside
- * the transaction the token authorized, just before the commit. The store
- * scopes to exactly those two operations so tests can swap in an in-memory
- * one without reaching for a general filesystem abstraction. Twin of the Rust
- * spine's `fuz_auth::BootstrapTokenStore`.
+ * Bootstrap reads a one-shot token file at boot and on each attempt while the
+ * window is open, and `bootstrap_account` burns it. The store holds exactly those
+ * two operations, so tests can swap in an in-memory one without a general
+ * filesystem abstraction.
  *
  * @module
  */
@@ -17,7 +16,7 @@ import type { BurnOutcome, SecureReadOptions } from '../runtime/secure_file.ts';
  * Two-operation seam for the one-shot bootstrap token file.
  *
  * Implementations must not trim or normalize the bytes `read_token` returns —
- * the caller strips one trailing LF and compares in constant time.
+ * the caller strips one trailing LF and compares the rest exactly.
  *
  * Twin of the Rust `BootstrapTokenStore` trait, which has no `path`: the Rust
  * `is_bootstrap_available` takes the path itself, while the TS one reads
@@ -34,10 +33,8 @@ export interface BootstrapTokenStore {
 	read_token: () => Promise<Uint8Array>;
 	/**
 	 * Burn the token so it can never be presented again. Required, not
-	 * best-effort: `bootstrap_account` calls it last inside the bootstrap
-	 * transaction, and a throw rolls the bootstrap back
-	 * (`token_file_undeletable`). `'already_gone'` — nothing was there — is a
-	 * burn: the token can't be presented either way.
+	 * best-effort: a throw rolls the bootstrap back. `'already_gone'` (nothing
+	 * was there) counts as a burn.
 	 *
 	 * @throws Error when the token can't be durably removed
 	 */
@@ -55,18 +52,13 @@ const BOOTSTRAP_TOKEN_READ_OPTIONS: SecureReadOptions = Object.freeze({
 });
 
 /**
- * The production `BootstrapTokenStore`: the hardened secret read
- * (`read_secure_file` — a symlinked, non-regular, group/other-readable,
- * multiply-linked, or oversized file is refused, never read) and the durable
- * burn (`burn_secure_file` — unlink, then fsync the directory). The read
- * alone of the runtime's secure reads asks for a single link
- * (`BOOTSTRAP_TOKEN_READ_OPTIONS`): both of bootstrap's reads, the boot check
- * (`is_bootstrap_available`) and the request's, go through it. Twin of the
- * Rust `FileBootstrapTokenStore`.
+ * The production `BootstrapTokenStore`: the runtime's hardened secret read, which
+ * here also refuses a file with a second hard link
+ * (`BOOTSTRAP_TOKEN_READ_OPTIONS`), and its durable burn. `runtime/secure_file.ts`
+ * says what each refuses. Twin of the Rust `FileBootstrapTokenStore`.
  *
  * @param deps - the runtime's secure read and burn (`create_node_runtime()` satisfies both)
  * @param path - the bootstrap token file, `FUZ_BOOTSTRAP_TOKEN_PATH`
- * @returns a store over the file at `path`
  */
 export const create_file_bootstrap_token_store = (
 	deps: FsSecureReadDeps & FsSecureBurnDeps,

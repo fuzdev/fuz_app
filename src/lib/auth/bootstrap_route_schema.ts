@@ -1,15 +1,11 @@
 /**
  * Hono-free wire shape + schemas for `POST /bootstrap`.
  *
- * Split from `bootstrap_routes.ts` so the route's declared shape (method,
- * path, auth, input/output/error schemas) is importable **without** the
- * hono-coupled handler (which sets a session cookie and reads the client
- * IP off the Hono context). `create_bootstrap_route_specs` attaches the live
- * handler to `bootstrap_route_shape` (`attach_route_handler`); the test surface
- * builder (`create_test_app_surface_spec`) attaches a stub handler so
- * attack-surface generation reads the real shape without pulling the
- * in-process Hono app onto cross-process consumers. Single source of truth —
- * the shape can't drift between the live route and the surface.
+ * Split from `bootstrap_routes.ts` so the route's declared shape is importable
+ * without the handler and what it imports. `create_bootstrap_route_specs`
+ * attaches the live handler to `bootstrap_route_shape`, and the test surface
+ * builder (`create_test_app_surface_spec`) attaches a stub, so the live route and
+ * the attack surface read one shape.
  *
  * @module
  */
@@ -48,9 +44,9 @@ import {
 export const BOOTSTRAP_TOKEN_LENGTH_MAX = 4096;
 
 /**
- * Input for `POST /bootstrap`, a `@fuzdev/fuz_schema` schema. `token` is the
- * one-shot token file contents, 1 to `BOOTSTRAP_TOKEN_LENGTH_MAX` UTF-16 code
- * units.
+ * Input for `POST /bootstrap`. `token` is the one-shot token file's contents,
+ * less one trailing newline when the file ends in one: sent with it, the token
+ * doesn't match.
  */
 export const BootstrapInput = object({
 	token: meta(pipe(string, min_length(1), max_length(BOOTSTRAP_TOKEN_LENGTH_MAX)), {
@@ -61,11 +57,7 @@ export const BootstrapInput = object({
 });
 export type BootstrapInput = Infer<typeof BootstrapInput>;
 
-/**
- * Output for `POST /bootstrap`, a `@fuzdev/fuz_schema` schema. Session cookie
- * is the operative side effect. Its `username` is the account row's,
- * `UsernameCanonical`.
- */
+/** Output for `POST /bootstrap`. The response also sets the session cookie. */
 export const BootstrapOutput = object({
 	ok: literal(true),
 	account: object({ id: Uuid, username: UsernameCanonical }),
@@ -73,12 +65,7 @@ export const BootstrapOutput = object({
 });
 export type BootstrapOutput = Infer<typeof BootstrapOutput>;
 
-/**
- * The `POST /bootstrap` route shape minus its handler — pure hono-free data.
- * `create_bootstrap_route_specs` attaches the live handler to it
- * (`attach_route_handler`); surface generation attaches a stub (handlers are never run
- * during surface assembly, only the shape is read).
- */
+/** The `POST /bootstrap` route minus its handler (`attach_route_handler`). */
 export const bootstrap_route_shape = define_route_shape({
 	method: 'POST',
 	path: '/bootstrap',
