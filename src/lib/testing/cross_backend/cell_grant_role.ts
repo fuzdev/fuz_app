@@ -1,41 +1,15 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend parity suite for **role-shaped** `cell_grant`s.
+ * Cross-backend parity suite for role-shaped `cell_grant`s: a grant admits a
+ * holder of its role at the grant's level, and not a non-holder. A role outside
+ * the registry is refused at create (`cell_grant_unknown_role`), not stored.
  *
- * The cell CRUD / relations suites exercise only actor-shaped grant
- * principals. This suite covers the role-shaped path and its closed-registry
- * gate — the security-correctness property that the Rust spine previously
- * lacked (it created inert grant rows for any role string). Both spines now
- * validate the role against a closed registry at create.
+ * The role's holder is seeded through `extra_accounts`
+ * (`CELL_ROLE_HOLDER_USERNAME`): the default `CELL_EDITOR_ROLE` has no grant path,
+ * so an admin can't offer or assign it.
  *
- * - **role grant admits a holder; excludes a non-holder** — an owner grants
- *   `{role}` on a private cell; an account holding that role can `cell_get`
- *   it (200), an account without it gets the IDOR-mask 404.
- * - **unknown role rejected at create (security-correctness)** — granting a
- *   role outside the registry is `invalid_params` / `cell_grant_unknown_role`,
- *   not a silent inert row.
- * - **editor-level role grant admits edit** — a holder of an `editor`-level
- *   role grant can `cell_update` the cell's content.
- * - **editor-level role grant can't delete** — `cell_delete` needs manage, so
- *   the holder's delete gets the IDOR-mask 404, the cell stays live, and its
- *   owner can still delete it.
- *
- * The holder is seeded via `extra_accounts` under `CELL_ROLE_HOLDER_USERNAME`
- * holding the suite's `role` — `CELL_EDITOR_ROLE` by default, which has no
- * grant path, so it can't be offered and the bootstrap-cradle seed is the only
- * path. Both legs configure that seed and register `CELL_EDITOR_ROLE` in their
- * role registry; the same membership is in the Rust stub's `RoleRegistry`
- * (which the cell spec set also reads). A backend with only the builtin roles passes `ROLE_KEEPER`
- * (no admin reach, so every arm still turns on the grant); `ROLE_ADMIN` is
- * refused, since an admin reaches every cell whatever its grants.
- *
- * Cites `security.md` §Authorization (role-shaped cell-grant validation).
- * Runs both legs via the shared `{setup_test}` protocol: in-process
- * (`auth/cell_grant_role_parity.db.test.ts`) + cross-process
- * (`cross_backend/spine_suites.cross.test.ts`). Gated on
- * `capabilities.cell_relations` (`true` on the in-process app and fuz_app's
- * spine presets; a consumer states it like every `MountFlag`).
+ * Gated on `capabilities.cell_relations`.
  *
  * @module
  */
@@ -59,7 +33,7 @@ import { cross_rpc_call, error_reason, expect_output } from './cross_rpc.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
 import { SPINE_CELL_EDITOR_ROLE, SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
-/** App role the holder is seeded with; matches the spine's registered role. */
+/** The suite's default `role`, registered by both reference spines. */
 export const CELL_EDITOR_ROLE = SPINE_CELL_EDITOR_ROLE;
 
 /** Username the fixture seeds (via `extra_accounts`) holding the suite's `role`. */
@@ -68,15 +42,15 @@ export const CELL_ROLE_HOLDER_USERNAME = 'cell_role_holder';
 /** A role string deliberately absent from the registry. */
 const UNREGISTERED_ROLE = 'not_a_registered_role';
 
-/** Options for `describe_cell_grant_role_cross_tests`. */
 export interface CellGrantRoleCrossTestOptions extends RpcPathCapabilityGatedCrossSuiteOptions {
 	/**
-	 * The role the grants name, which the `CELL_ROLE_HOLDER_USERNAME` account
-	 * the setup seeds must hold and the backend's cell role registry must
-	 * know. Default `CELL_EDITOR_ROLE`. It must not be `ROLE_ADMIN`: a global
-	 * admin views and edits every cell, so the holder arms would pass without
-	 * the grant — the call throws. `ROLE_KEEPER` serves a backend with only
-	 * the builtin roles, since keeper reach is not admin reach.
+	 * The role the grants name. Default `CELL_EDITOR_ROLE`. The
+	 * `CELL_ROLE_HOLDER_USERNAME` account must hold it, and the backend's cell
+	 * role registry must know it.
+	 *
+	 * The call throws on `ROLE_ADMIN`: a global admin views and edits every cell without
+	 * a grant. `ROLE_KEEPER` serves a backend with only the builtin roles, since keeper
+	 * reach is not admin reach.
 	 */
 	readonly role?: string;
 }
@@ -156,15 +130,8 @@ export const describe_cell_grant_role_cross_tests = (
 			requires(capabilities, ['cell_relations']),
 			"cell_list shared_with:'me' admits through the role branch of the grant predicate",
 			async () => {
-				// The role-admit arm of the shared-with predicate (the
-				// `caller_role_grants` branch of the CTE in the Rust
-				// `query_cell_list` / the TS list query) — pinned nowhere else:
-				// the actor-shaped `shared_with:'me'` case in `cell_relations.ts`
-				// runs the CTE but its role branch never matches, and the
-				// storage-half copy in `fuz_cell/tests` is a textually separate
-				// EXISTS the CTE can silently drift from. An ungranted control
-				// cell keeps the semi-join non-vacuous (dropping it must change
-				// the result), and a non-holder proves the branch keys on the
+				// The ungranted control cell catches a list answering with no
+				// grant check, and the non-holder proves the branch keys on the
 				// role, not on authentication.
 				const fixture = await setup_test();
 				const t = fixture.transport;

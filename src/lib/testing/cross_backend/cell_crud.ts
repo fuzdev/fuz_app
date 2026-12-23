@@ -1,67 +1,22 @@
 import '../assert_dev_env.ts';
 
 /**
- * Dedicated stateful cell-CRUD parity suite for the cross-backend harness.
+ * Cross-backend parity suite for the cell CRUD verbs: the lifecycle, the access
+ * matrix, `cell_list`'s paging and filters, and the order of refusals.
  *
- * The generic `describe_rpc_round_trip_tests` can't cover cells: the verbs
- * are stateful (update / delete / get-by-id need a real cell id threaded
- * from a prior create) and `cell_get`'s input has a top-level `check`.
- * So cells stay off the standard declared surface (`create_spine_surface_spec`)
- * — exactly like ws / sse — and this suite plus its sibling
- * `describe_cell_relations_cross_tests` (grant / field / member / clone / audit)
- * are the cell validators. This one gates on `capabilities.cell_crud`; it runs
- * against any backend that live-mounts the cell surface (the TS spine binary,
- * the in-process Hono app, and the Rust `testing_spine_stub`).
+ * The verbs are stateful: an update, a delete, or a get by id needs the id of a
+ * cell created first. The generic `describe_rpc_round_trip_tests` can't thread
+ * one, so the cell verbs stay off the declared surface
+ * (`create_spine_surface_spec`), and this suite and
+ * `describe_cell_relations_cross_tests` (grant, field, member, clone, audit)
+ * drive them instead.
  *
- * Drives the full lifecycle (create → get → update → delete → list, threading
- * the created id) plus the authz matrix the wire contract guarantees. Every
- * success response is parsed against the verb's declared **output** schema
- * (`CellCreateOutput` / `CellGetOutput` / …), so a TS↔Rust envelope drift —
- * not just a `CellJson` field drift — fails the suite:
+ * The order of refusals is part of the contract: a caller who can't edit a cell
+ * gets the same answer to a malformed `cell_update` whether or not the cell exists.
  *
- * - owner does full CRUD; responses match the output schemas exactly;
- * - anon sees `public` cells only — `private` is 404 (existence not leaked);
- * - a non-owner non-admin editing / reading / deleting another's private cell
- *   gets 404 (IDOR mask), never 403;
- * - admin reaches any cell;
- * - `cell_list` pages by cursor, and a page is visible rows: a newer run of
- *   cells the caller can't see never crowds the visible ones out, for a
- *   non-owner and for anon, and an admin's pages tile every row in each order;
- *   a row added between two fetches shifts no page, an edit moves a cell to
- *   the front of `updated_at`, and a cursor of another order or another verb
- *   is `cursor_invalid`;
- * - an `ids` batch at its cap answers every live, viewable id with no cursor,
- *   and a page field beside it is `cell_list_ids_unpaged`; `parent_id` lists
- *   the viewable children of one cell;
- * - `updated_by` is `null` below edit and `grant_count` below manage, on
- *   `cell_get` and `cell_list` alike, for an owner, an admin, a viewer,
- *   anonymous, and an editor by grant (with `cell_relations`);
- * - an account-grain caller (a multi-actor account naming no actor) is
- *   refused `created_by` and `shared_with` (with `setup_test_multi_actor`);
- * - duplicate active `path` → 409 (`cell_path_taken`);
- * - `path` write by a non-admin → 403 (`cell_path_admin_only`), on both create
- *   and update (even by the owner);
- * - `cell_get` with neither `id` nor `path` → `invalid_params`;
- * - null-auth `cell_list` with `created_by` → `invalid_params`;
- * - a denied caller (non-editor update / non-admin path create) carrying a
- *   `kind` inside `data` still gets the authz error (404 / 403), never the
- *   kind error — authz runs before the input-shape checks, on both spines;
- * - an empty-string `kind` is rejected on create (`cell_kind_empty`) and is
- *   accepted as a list filter that matches nothing;
- * - a `kind` of exactly `CELL_KIND_LENGTH_MAX` UTF-16 code units is stored
- *   whole, and one unit past it is `invalid_params` on create and as a list
- *   filter;
- * - a `data` that is no `CellData` — not an object, or a `label` / `summary`
- *   that is no string — is 400 `invalid_params` with the generic message and
- *   no reason on `cell_create`, `cell_update` and (with
- *   `capabilities.cell_relations`) `cell_clone`'s `with_data_patch`, ahead of
- *   every cell check (a missing or hidden cell refuses it the same way, never
- *   with the 404 mask), and writes no cell.
- *
- * The visibility-manage-tier 403 (`cell_visibility_manage_only`) needs a
- * non-owner editor, which only a `cell_grant` can produce, so it lives in
- * `describe_cell_relations_cross_tests` alongside the grant verbs rather than
- * here.
+ * Gated on `capabilities.cell_crud`, and the cases using a grant or a clone on
+ * `capabilities.cell_relations` as well. The 403 on a visibility write by a
+ * non-owner editor needs a grant, so `describe_cell_relations_cross_tests` has it.
  *
  * @module
  */
@@ -96,8 +51,8 @@ import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
 /**
  * `data` values that are no `CellData` — not an object, or an object whose
- * `label` / `summary` is no string. Twin of the Rust spine's mistyped-data
- * table in its cell authz tests.
+ * `label` / `summary` is no string. Twin of `bad_data` in the Rust
+ * `fuz_cell_actions/tests/cell_authz.rs`.
  */
 const MISTYPED_CELL_DATA: ReadonlyArray<unknown> = [
 	'not_an_object',
@@ -148,7 +103,6 @@ const assert_cell_not_found = (r: RpcResult, label: string): void => {
 	assert.strictEqual(error_reason(r), 'cell_not_found', detail);
 };
 
-/** Options for `describe_cell_crud_cross_tests`. */
 export interface CellCrudCrossSuiteOptions extends RpcPathCapabilityGatedCrossSuiteOptions {
 	/**
 	 * A fixture whose keeper account holds a second actor, for the
@@ -194,7 +148,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 				assert_iso8601_seconds_nullable(created.cell.deleted_at, 'cell_create.deleted_at');
 				const cell_id = created.cell.id;
 
-				// get by id — full CellGetOutput envelope; relations empty in the first cut
+				// get by id — full CellGetOutput envelope; the cell has no relations
 				const got = expect_output(
 					await cross_rpc_call(t, rpc_path, 'cell_get', { id: cell_id }, owner_headers),
 					CellGetOutput
@@ -1084,7 +1038,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 					fixture.create_session_headers()
 				);
 				assert.ok(!bad.ok, 'cell_get with empty params succeeded');
-				// -32602 invalid_params (refine or handler guard).
+				// -32602 invalid_params
 				assert.strictEqual(bad.error?.code, -32602);
 			}
 		);
@@ -1125,9 +1079,9 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 					),
 					CellCreateOutput
 				).cell;
-				// `can_edit` (404 IDOR mask) must fire before `reject_kind_in_data`
-				// on both spines — a denied caller can't tell a malformed payload
-				// from a missing cell.
+				// The 404 mask (`lock_editable_cell`) must answer before
+				// `reject_kind_in_data` on both spines, so a denied caller gets the
+				// answer a missing cell gives.
 				const edit = await cross_rpc_call(
 					t,
 					rpc_path,
@@ -1179,9 +1133,8 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 				assert.ok(!empty.ok, 'an empty kind was stored');
 				assert.strictEqual(error_reason(empty), 'cell_kind_empty');
 
-				// The list filter accepts '' on both spines (TS dropped the
-				// min-length Rust never had) and matches nothing — no cell carries
-				// an empty kind.
+				// The list filter accepts '' on both spines and matches nothing — no
+				// cell carries an empty kind.
 				const note = expect_output(
 					await cross_rpc_call(
 						t,

@@ -5,72 +5,36 @@ import '../assert_dev_env.ts';
  * both directions.
  *
  * A capability flag gates the suites that need its surface: `true` runs them,
- * `false` skips them. Nothing in those suites checks a `false` — a backend
+ * `false` skips them. Nothing in those suites checks a `false`. A backend
  * declaring `cell_crud: false` while mounting the cell verbs skips the cell
- * suites, and its cell surface goes untested with no failure anywhere. And on a
- * backend declaring every flag `true`, as fuz_app's own spine presets do, a
- * check of the `false` direction alone would never run. So each flag a request
- * can observe is probed once, and the observation must equal the declaration:
- * `true` must answer as mounted, `false` as unmounted.
+ * suites, and its cell surface goes untested with no failure anywhere. So each
+ * flag in `PROBED_CAPABILITIES` is probed once, and the answer must match the
+ * declaration. An answer that is neither the mounted nor the unmounted one fails
+ * the probe.
  *
- * Each probe is the cheapest honest request — anonymous, so no setup state
- * shapes the answer — and none of them answers a mounted surface with a `404`.
- * An unmounted path under `/api` answers `404`: the spine's JSON
- * `route_not_found`, or, for a refused upgrade only, no body where the runtime
- * drops it (`ws_refusal_body`).
+ * No probe takes a `404` for a mounted surface. Each is anonymous, so no setup
+ * state shapes the answer, except `ws_account_actions`, which sends on the
+ * keeper's session socket. With `ws` declared `false` there is no socket:
+ * declaring `ws_account_actions` `true` then fails, `false` skips its probe, and
+ * its control is skipped either way.
  *
- * - **RPC verbs** (`cell_crud`: `cell_create`, `cell_relations`:
- *   `cell_grant_create`) — both spines look a method up before they
- *   authenticate the caller, so a mounted verb refuses an anonymous call `401`
- *   and an unmounted one answers `method_not_found` (`404`).
- * - **Auth-gated routes** (`sse` on `sse_path`, `account_status`) — a mounted
- *   route refuses an anonymous `GET` `401`.
- * - **The fact routes** (`fact_serving`, `fact_serving_admin_hash`) — a
- *   malformed `hash` param: both spines validate a route's params ahead of
- *   auth, so a mounted route answers `400` `invalid_route_params`. (The cell
- *   route's masked `404` for a cell no row names can't tell itself from an
- *   unmatched `404`.)
- * - **`ready`** — `GET /ready` answers `200 {ready: true}`, or `503` with
- *   `schema_drift` / `db_unreachable` (mounted, if drifted — the readiness
- *   suite fails that); unmounted, a `404` (any body — the spine fallback's
- *   plain text) or a `200` that isn't JSON (a static page).
- * - **WebSocket endpoints** (`ws` on `ws_path`, `ws_role_gated` on the gated
- *   path) — a mounted endpoint refuses an anonymous upgrade `401`.
- * - **`ws_account_actions`** — `account_verify` sent on the keeper's session
- *   socket answers unless the endpoint lacks it (`method_not_found`). Needs
- *   `ws`: with `ws` declared `false` the probe is skipped when the flag is
- *   `false` too, and fails when it is `true`.
+ * **Unmounted controls.** On a backend declaring every probed flag `true`, no
+ * probe meets an unmounted surface, so a classifier reading every answer as
+ * mounted would pass. Each probe is therefore also sent where nothing is mounted
+ * (`CAPABILITY_MOUNTS_ABSENT`), and must read as unmounted whatever the flag
+ * declares.
  *
- * An answer that is neither the mounted nor the unmounted one fails the probe.
+ * The suite rests on how the spine answers what isn't mounted:
+ * `method_not_found` for an RPC method, and the JSON `route_not_found` `404` for
+ * a path under `/api`. A backend with a catch-all under `/api`, or an RPC
+ * dispatcher answering an unknown method, fails the controls.
  *
- * **Unmounted controls.** On a backend declaring every probed flag `true`, as
- * fuz_app's spine presets do, no probe meets an unmounted surface, so a
- * classifier reading every answer as mounted would pass. Each flag's own probe
- * is also sent to its surface moved where no backend mounts anything
- * (`CAPABILITY_MOUNTS_ABSENT` — the path under an absent segment, the method
- * renamed), and must read as unmounted, on every backend. So a backend with a
- * catch-all under `/api`, or an RPC dispatcher answering an unknown method,
- * fails the controls: the suite rests on the spine's `404` and
- * `method_not_found` for what isn't mounted.
+ * This suite checks the declarations the other suites gate on, so
+ * `describe_spine_cross_suites` refuses to exclude it or one of its cases, or to
+ * change its options. It takes the gated WebSocket path and the readiness path
+ * from the options of the `ws_role_gated` and `ready` suites: set them there.
  *
- * The other flags are listed in `UNPROBED_CAPABILITIES` with why no request
- * checks them, and each shows in the run as a skipped test carrying that
- * reason. `ProbedCapability` and `UNPROBED_CAPABILITIES` together are
- * exhaustive over `BackendCapabilities` by their types, so a new flag fails to
- * compile until it is classified.
- *
- * `describe_spine_cross_suites` runs this suite on every backend and refuses to
- * exclude it, exclude one of its cases, or override any of its options: it
- * checks the declarations every other suite gates on, so each path it probes
- * is the one the suites gated on that flag send to — the backend config's,
- * `ws_role_gated`'s `gated_ws_path`, `ready`'s `ready_path`, and the
- * `SPINE_ACCOUNT_STATUS_PATH` that `query_shape`, `token_scope_surface` and
- * `request_target_conformance_wire` (each gated on `account_status`) send to.
- * A probe whose sibling suite the call excludes falls back to the spine
- * default, and its failure names the remedy (`path_notes`). It runs cross-process
- * only — in-process apps are assembled per test file, each mounting what its
- * suite needs, so no one in-process declaration describes them, and the WS
- * probes need a real socket.
+ * Cross-process only: the WebSocket probes need a real socket.
  *
  * @module
  */
@@ -103,7 +67,7 @@ import {
 } from './spine_surface_constants.ts';
 import { open_session_ws } from './ws_endpoint.ts';
 
-/** The capability flags a request can observe, each probed in both directions. */
+/** The capability flags the suite probes, each in both directions. */
 export type ProbedCapability = keyof Pick<
 	BackendCapabilities,
 	| 'ws'
@@ -151,17 +115,24 @@ export const UNPROBED_CAPABILITIES: Readonly<Record<UnprobedCapability, string>>
 		'a list, checked against the backend in both directions by the testing-backdoor suite'
 });
 
-/** Options for the capability mount suite. */
 export interface CapabilityMountsCrossTestOptions extends RpcPathCapabilityGatedCrossSuiteOptions {
 	/** Base URL the backend is reachable at (e.g. `http://localhost:1178`), for the upgrade probes. */
 	readonly base_url: string;
-	/** WebSocket endpoint path. Default `SPINE_WS_PATH`. */
+	/**
+	 * WebSocket endpoint path. Default `SPINE_WS_PATH`. Keep it under `/api`, even where it is
+	 * mounted. The unmounted control moves a path outside `/api` to another outside it, and the
+	 * spine answers an unmatched one there with a plain-text `404`. That fails the control, unless
+	 * the runtime drops a refused upgrade's body (`ws_refusal_body`).
+	 */
 	readonly ws_path?: string;
-	/** Audit-log SSE stream path. Default `SPINE_SSE_PATH`. */
+	/** Audit-log SSE stream path, under `/api` as `ws_path` is. Default `SPINE_SSE_PATH`. */
 	readonly sse_path?: string;
-	/** Role-gated WebSocket endpoint path. Default `SPINE_ROLE_GATED_WS_PATH`. */
+	/**
+	 * Role-gated WebSocket endpoint path, under `/api` as `ws_path` is. Default
+	 * `SPINE_ROLE_GATED_WS_PATH`.
+	 */
 	readonly gated_ws_path?: string;
-	/** Readiness route path. Default `/ready`. */
+	/** Readiness route path, under `/api` or not. Default `/ready`. */
 	readonly ready_path?: string;
 	/**
 	 * A note per flag, added to that probe's failure — where its path came from
@@ -182,7 +153,7 @@ interface MountObservation {
  * of these is a declaration as much as a flag is: a probe sent to the wrong
  * path finds nothing mounted there.
  *
- * @internal Used by the suite's own tests and `describe_spine_cross_suites` — not stable API.
+ * @internal
  */
 export interface CapabilityMountsTarget {
 	readonly base_url: string;
@@ -196,10 +167,7 @@ export interface CapabilityMountsTarget {
 /**
  * Resolve the suite's paths, each option's default filled.
  *
- * @param options - the suite's options
- * @returns where every probe sends
- * @internal Used by the suite's own tests and `describe_spine_cross_suites`, which derives the
- *   suite's options resolved — not stable API.
+ * @internal
  */
 export const resolve_capability_mounts_target = (
 	options: Omit<CapabilityMountsCrossTestOptions, 'setup_test' | 'capabilities'>
@@ -246,8 +214,8 @@ const PROBE_CELL_ID = '00000000-0000-4000-8000-000000000000';
 const PROBE_MALFORMED_FACT_HASH = 'not-a-hash';
 
 /**
- * The name the unmounted controls send to: a path segment, RPC method and WS
- * method no backend mounts.
+ * The name the unmounted controls send to, as a path segment and as the prefix
+ * of a method name. No backend mounts anything under it.
  */
 export const CAPABILITY_MOUNTS_ABSENT = 'capability_mounts_absent';
 
@@ -283,10 +251,7 @@ const error_of = (json: unknown): unknown =>
 const describe_answer = (status: number, text: string): string =>
 	`${status} ${text === '' ? '(no body)' : text.slice(0, 200)}`;
 
-/**
- * Whether an answer is an unmatched path's `404` under `/api`: the spine's JSON
- * `route_not_found`. No probe's mounted answer is a `404`.
- */
+/** Whether an answer is an unmatched path's `404` under `/api`: the spine's JSON `route_not_found`. */
 const is_unmatched_404 = (status: number, text: string): boolean =>
 	status === 404 && error_of(parse_json(text)) === ERROR_ROUTE_NOT_FOUND;
 
@@ -302,7 +267,10 @@ const is_unmatched_upgrade_404 = (status: number, text: string): boolean =>
 
 const UNMATCHED_UPGRADE_404 = `404 (${ERROR_ROUTE_NOT_FOUND} or no body)`;
 
-/** An anonymous RPC call: `401` mounted, `method_not_found` unmounted. */
+/**
+ * An anonymous RPC call: `401` mounted, `method_not_found` unmounted. Both
+ * spines look a method up before they authenticate the caller.
+ */
 const rpc_probe = (declared_method: string): MountProbe => ({
 	request: (t, absent) =>
 		`anonymous \`${absent ? to_absent_method(declared_method) : declared_method}\` on ${t.rpc_path}`,
@@ -387,9 +355,10 @@ const upgrade_probe = (path_of: (t: CapabilityMountsTarget) => string): MountPro
 });
 
 /**
- * `GET` of a readiness route outside `/api`: `200 {ready: true}`, or `503`
- * with a drift code, mounted; a `404` (any body — the fallback's plain text
- * included) or a `200` that isn't JSON (a static page) unmounted.
+ * `GET` of the readiness route. Mounted: `200 {ready: true}`, or a `503` with
+ * `schema_drift` or `db_unreachable`, which the `ready` suite fails. Unmounted:
+ * a `404` with any body, since the route may sit outside `/api`, or a `200`
+ * that isn't JSON (a static page).
  */
 const ready_probe = (path_of: (t: CapabilityMountsTarget) => string): MountProbe => ({
 	request: (t, absent) => `GET ${locate(path_of, t, absent)}`,
@@ -470,7 +439,7 @@ export const PROBED_CAPABILITIES: ReadonlyArray<ProbedCapability> = Object.freez
 /**
  * One test the suite registers: its describe group, name, and whether it runs.
  *
- * @internal Used by the suite's own tests — not stable API.
+ * @internal
  */
 export interface CapabilityMountRow {
 	readonly group:
@@ -478,7 +447,7 @@ export interface CapabilityMountRow {
 	readonly name: string;
 	/**
 	 * `run` sends and checks; `fail` fails at once (a contradictory
-	 * declaration); `skip` is shown skipped (a flag no request observes);
+	 * declaration); `skip` is shown skipped (an `UNPROBED_CAPABILITIES` entry);
 	 * `gated_skip` is a skip the backend's declarations cause, registered
 	 * through `test_skip_gated` so `check_declared_skips` holds it.
 	 */
@@ -494,11 +463,8 @@ export interface CapabilityMountRow {
  * `describe_capability_mounts_cross_tests` registers, as data, so the
  * classification is checkable without a backend.
  *
- * @param capabilities - the backend's declarations
- * @param target - where the probes send
- * @param path_notes - a note per flag added to its probe's failure
  * @returns every row, in registration order
- * @internal Used by the suite's own tests — not stable API.
+ * @internal
  */
 export const plan_capability_mount_rows = (
 	capabilities: BackendCapabilities,
@@ -605,8 +571,6 @@ export const plan_capability_mount_rows = (
  * asserting the backend's answer matches its declaration, the same probe again
  * as an unmounted control, and one skipped test per `UNPROBED_CAPABILITIES`
  * entry naming why.
- *
- * @param options - the fixture, the backend's capabilities, and its paths
  */
 export const describe_capability_mounts_cross_tests = (
 	options: CapabilityMountsCrossTestOptions

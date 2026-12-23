@@ -1,44 +1,25 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend parity suite for the **parent-aware cell-creation authorizer**
- * (`CellCreateAuthorize`) — the directory model.
+ * Cross-backend parity suite for the parent-aware cell-creation authorizer
+ * (`CellCreateAuthorize`).
  *
  * The authorizer adds no method, column, or wire shape, so the schema-snapshot
- * and action-manifest parity gates are **blind** to a TS↔Rust authorizer
- * divergence (the authorizer in the wrong phase, a different deny shape, the
- * 404/403 split). This behavioral cross case is the only gate that catches
- * one — proven *here in fuz_app*, against both reference spines.
+ * and action-manifest parity gates are blind to a TS↔Rust divergence in it: the
+ * authorizer in the wrong phase, a different deny shape, the 404/403 split. This
+ * suite compares the behavior.
  *
- * Both spines mount the same directory-model policy (the TS spine binary via
- * `test_cell_gated_create_authorize`, the Rust `testing_spine_stub` via
- * `TestCellGatedCreateAuthorize`): admin bypasses; a non-admin creating a
- * `kind: 'space'` **root** is denied (admin-only); under a space or a post
- * only the listed edges are allowed, to a `participant`; plain parentless
- * creates stay open. The suite asserts all spines agree on:
+ * Both spines mount the same directory-model policy, which says who may create
+ * what (`test_cell_gated_create_authorize`, and `TestCellGatedCreateAuthorize` in
+ * the Rust `testing_spine_stub`). Around it, the suite holds the split between two
+ * refusals:
  *
- * - **root-create admin-only** — a non-admin `space` root → **403**
- *   `cell_create_forbidden`; admin → succeeds.
- * - **a contribution gated by its edge** — under a public space, an
- *   unauthorized stranger → **403**; a `participant` → succeeds, at the
- *   author's visibility; a kind the edge doesn't list →
- *   **403**.
- * - **404 on a hidden parent vs 403 on a visible one** — a contribution under a
- *   **private** space the caller can't view → **404** `cell_not_found` (the
- *   parent is masked); under a **public** space → **403** (you see it, you
- *   can't contribute).
- * - **a deep contribution** — a comment under a post records the space as
- *   its governing root, and a stranger who views the public post is refused
- *   the comment edge → **403** `cell_create_forbidden`.
- * - **a soft-deleted root refuses contributions** — soft delete doesn't
- *   cascade, so a live post can sit under a deleted space; a comment under it
- *   → **404** `cell_not_found`, the same shape as a missing parent (the
- *   authorizer never sees a root id without its data).
+ * - **404 `cell_not_found`** — a missing parent, one the caller can't view, or a
+ *   soft-deleted governing root. It answers before the authorizer is asked.
+ * - **403 `cell_create_forbidden`** — the policy refuses a root, or a cell under
+ *   a parent the caller can view.
  *
- * Gated on `capabilities.cell_gated_create` — `true` only on the reference
- * spine binaries that mount the policy, so it skips for generic consumers and
- * the in-process default app (the authorizer hook's in-process coverage is the
- * standalone `auth/cell_create_authorize.db.test.ts`).
+ * Gated on `capabilities.cell_gated_create`.
  *
  * @module
  */
@@ -346,7 +327,7 @@ export const describe_cell_gated_create_cross_tests = (
 				assert.ok(!refused.ok, 'a contribution under a deleted root must be refused');
 				assert.strictEqual(error_reason(refused), 'cell_not_found');
 				assert.strictEqual(refused.status, 404);
-				// Byte-identical to the missing-parent refusal.
+				// The same answer as a missing parent's.
 				const missing_parent = await cross_rpc_call(
 					fixture.transport,
 					rpc_path,

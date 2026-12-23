@@ -12,10 +12,6 @@ import '../assert_dev_env.ts';
  * `cargo_binaries`), and the config's `start_command` names the built binary
  * (`resolve_cargo_binary_path`), so the spawn starts at once.
  *
- * The binary's path comes from `cargo metadata`: under the workspace's
- * resolved `target_directory`, so `CARGO_TARGET_DIR` and `build.target-dir`
- * are honoured, in the profile's output directory.
- *
  * @module
  */
 
@@ -24,17 +20,12 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
- * Env var skipping the build, for iteration on a known-current binary: `1` or
- * `true` skips it, any other value (`0`, `false`, empty) builds.
+ * Env var skipping the build, for iteration on a known-current binary: `1`, or
+ * `true` in any case, skips it, and any other value (`0`, `false`, empty) builds.
  */
 export const NO_REBUILD_ENV = 'FUZ_TESTING_NO_REBUILD';
 
-/**
- * Whether an `NO_REBUILD_ENV` value asks to skip the build — only an explicit
- * `1` / `true`, so `FUZ_TESTING_NO_REBUILD=0` still builds.
- *
- * @param value - the variable's value, `undefined` when unset
- */
+/** Whether a `NO_REBUILD_ENV` value asks to skip the build. */
 export const is_no_rebuild_requested = (value: string | undefined): boolean =>
 	value === '1' || value?.toLowerCase() === 'true';
 
@@ -54,8 +45,6 @@ export interface CargoBinaryOptions {
  * The directory under the target directory a profile's output lands in —
  * `debug` for `dev` and `test`, `release` for `release` and `bench`, a custom
  * profile's own name otherwise.
- *
- * @param profile - the Cargo profile
  */
 export const to_cargo_profile_dir = (profile: string): string => {
 	if (profile === 'dev' || profile === 'test') return 'debug';
@@ -64,13 +53,10 @@ export const to_cargo_profile_dir = (profile: string): string => {
 };
 
 /**
- * The binary path `cargo build --profile <profile> --bin <bin>` writes, from
- * `cargo metadata --no-deps --format-version 1` output.
+ * The absolute path `cargo build --profile <profile> --bin <bin>` writes when no
+ * `build.target` is configured, from `cargo metadata --no-deps --format-version 1`
+ * output.
  *
- * @param metadata_json - the `cargo metadata` output
- * @param bin - the binary's name
- * @param profile - the Cargo profile
- * @returns the binary's absolute path
  * @throws Error when the output carries no `target_directory`
  */
 export const to_cargo_binary_path = (
@@ -86,7 +72,7 @@ export const to_cargo_binary_path = (
 };
 
 /**
- * Per-process memo of each workspace's target directory metadata. On
+ * Per-process memo of each workspace's `cargo metadata` output. On
  * `globalThis` rather than in module scope, so every project's `globalSetup` in
  * one vitest process shares it whether or not they share this module's
  * instance.
@@ -143,13 +129,15 @@ const read_cargo_metadata = (workspace_dir: string): string => {
 };
 
 /**
- * The path of a Cargo-built binary, without building it — what a config's
- * `start_command` names. Runs `cargo metadata` once per process per workspace,
- * so it needs cargo on PATH.
+ * The absolute path of a Cargo-built binary, without building it — what a
+ * config's `start_command` names. It is under the target directory `cargo metadata`
+ * reports, so `CARGO_TARGET_DIR` and `build.target-dir` are honoured. A configured
+ * `build.target` is not: Cargo then writes to a directory this path leaves out.
  *
- * @param options - the workspace, package, binary and profile
- * @returns the binary's absolute path
- * @throws Error when the workspace is missing or `cargo metadata` fails
+ * Runs `cargo metadata`, so it needs cargo on PATH. The output is memoized per
+ * workspace for the life of the process.
+ *
+ * @throws Error when the workspace is missing, or `cargo metadata` fails or names no `target_directory`
  */
 export const resolve_cargo_binary_path = (options: CargoBinaryOptions): string => {
 	const { workspace_dir, package: pkg, bin = pkg, profile = 'dev' } = options;
@@ -158,17 +146,12 @@ export const resolve_cargo_binary_path = (options: CargoBinaryOptions): string =
 
 /**
  * Build a Cargo binary before its backend spawns, unless `NO_REBUILD_ENV`
- * asks to skip it, and return its path. The build's output is inherited, so a
- * cold build shows its progress, and a failed build throws — the project fails
- * loudly rather than spawning a stale binary. `cargo build` is incremental, so
- * a build with nothing changed is quick.
+ * asks to skip it, and return its path (`resolve_cargo_binary_path`). The
+ * build's output is inherited, so a cold build shows its progress. A failed
+ * build throws rather than leaving a stale binary to spawn.
  *
- * Synchronous: vitest awaits each project's `globalSetup` in turn, so one
- * invocation selecting several projects builds once, then finds the build
- * current.
+ * With the build skipped, nothing checks that the binary exists.
  *
- * @param options - the workspace, package, binary and profile
- * @returns the binary's absolute path (`resolve_cargo_binary_path`)
  * @throws Error when the workspace is missing, the build fails, or `cargo metadata` fails
  */
 export const prepare_cargo_binary = (options: CargoBinaryOptions): string => {
