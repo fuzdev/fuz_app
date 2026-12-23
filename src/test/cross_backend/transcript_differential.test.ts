@@ -9,7 +9,7 @@ import {
 	find_recording_problems,
 	type TranscriptEntryWhere
 } from './transcript_differential.ts';
-import { normalize_transcript, OWN_TOUCH } from './transcript_normalize.ts';
+import { diff_transcripts, normalize_transcript, OWN_TOUCH } from './transcript_normalize.ts';
 import {
 	close_transcript_window,
 	install_transcript_fetch_patch,
@@ -472,4 +472,26 @@ describe('normalize_transcript: list-page cursors', () => {
 		const untagged = normalized(page(`v1.1767225600000000.${ID}`, '2026-01-01T00:00:00Z'));
 		assert.match(untagged.response.body.result.next_cursor, /^v1\.<t\+0m>\./);
 	});
+});
+
+test('normalize_transcript keeps a `__proto__` field, so one side leaking it differs', () => {
+	const normalized = (body: string): Array<Record<string, unknown>> =>
+		normalize_transcript(
+			[
+				{
+					request: { method: 'GET', path: '/x', header_names: [], body: null },
+					response: { status: 200, headers: {}, set_cookies: [], body: JSON.parse(body) }
+				}
+			],
+			'__Host-fuz_session'
+		).entries;
+	const { diffs, misalignment } = diff_transcripts(
+		normalized('{"ok":true,"__proto__":{"leaked":1}}'),
+		normalized('{"ok":true}')
+	);
+	assert.isNull(misalignment);
+	assert.deepStrictEqual(
+		diffs.map((d) => d.path),
+		['response.body.__proto__.leaked']
+	);
 });

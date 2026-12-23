@@ -68,6 +68,12 @@ export interface SocketTabOptions {
 	readonly id_prefix?: string;
 }
 
+/**
+ * What `WsClient.send` throws on a closing or closed socket, in both
+ * `testing/transports/ws_transport.ts` and `testing/ws_round_trip.ts`.
+ */
+const SEND_AFTER_CLOSE_MESSAGE = 'send after close';
+
 let next_socket_tab_id = 0;
 
 /** One tab's socket over the harness's sockets — see the module doc. */
@@ -132,9 +138,8 @@ export class SocketTab implements WsRequestSocket {
 	 *
 	 * @throws ThrownJsonrpcError on a refusal, with its code and `data`, as the
 	 *   browser socket's `request` does, or with `service_unavailable` when the
-	 *   tab has no socket, or it closed before the answer
-	 * @throws Error when no answer arrives within `SocketTabOptions.wait_ms`, or the
-	 *   socket is already closing when the request is made
+	 *   tab has no socket, or it was closing already or closed before the answer
+	 * @throws Error when no answer arrives within `SocketTabOptions.wait_ms`
 	 */
 	async request(method: string, params: unknown): Promise<unknown> {
 		const socket = this.socket;
@@ -142,7 +147,18 @@ export class SocketTab implements WsRequestSocket {
 			throw new ThrownJsonrpcError(JSONRPC_ERROR_CODES.service_unavailable, 'the socket is down');
 		}
 		const id = `${this.#id_prefix}_${++next_socket_tab_id}`;
-		await socket.send({ jsonrpc: '2.0', id, method, params });
+		try {
+			await socket.send({ jsonrpc: '2.0', id, method, params });
+		} catch (error) {
+			// a closing socket has no `close_code` yet, so only its send tells
+			if (error instanceof Error && error.message === SEND_AFTER_CLOSE_MESSAGE) {
+				throw new ThrownJsonrpcError(
+					JSONRPC_ERROR_CODES.service_unavailable,
+					'the socket is closing'
+				);
+			}
+			throw error;
+		}
 		const is_answer = is_response_for(id);
 		await Promise.race([
 			socket.wait_for(is_answer, this.#wait_ms),

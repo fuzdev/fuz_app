@@ -25,10 +25,10 @@ const format_thrown_value = (value: unknown): string => {
 const format_error_chain = (err: unknown): string => {
 	const lines: Array<string> = [];
 	let current: unknown = err;
-	while (current !== undefined && lines.length < 8) {
+	do {
 		lines.push(current instanceof Error ? current.message : format_thrown_value(current));
 		current = current instanceof Error ? current.cause : undefined;
-	}
+	} while (current !== undefined && lines.length < 8);
 	return lines.join('\n  caused by: ');
 };
 

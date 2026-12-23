@@ -57,6 +57,14 @@ describe('with_legible_setup_failure', () => {
 		}
 	});
 
+	test('a setup that rejects with undefined still reports a value', async () => {
+		// eslint-disable-next-line prefer-promise-reject-errors, @typescript-eslint/prefer-promise-reject-errors
+		const setup = with_legible_setup_failure('x', () => Promise.reject(undefined));
+		const error = await assert_rejects(() => setup());
+		assert.strictEqual(error.message, 'x global setup failed: undefined');
+		assert.deepStrictEqual(written, [`${error.message}\n`]);
+	});
+
 	test('a failure an inner wrapper reported passes through once', async () => {
 		const inner = with_legible_setup_failure('inner', async () => {
 			throw new Error('boom');

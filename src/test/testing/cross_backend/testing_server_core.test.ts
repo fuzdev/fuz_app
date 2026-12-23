@@ -60,9 +60,15 @@ describe('is_loopback_bind_host', () => {
 	});
 
 	test('refuses a DNS name that merely starts with `127.`', () => {
-		// The IPv4 arm is a strict dotted-quad match, not a prefix check, so a
-		// resolvable name like this can't masquerade as loopback.
+		// The IPv4 arm parses the whole address, so a resolvable name like this
+		// can't masquerade as loopback.
 		assert.ok(!is_loopback_bind_host('127.evil.example.com'));
+	});
+
+	test('refuses four groups of digits that are no IPv4 address', () => {
+		for (const host of ['127.999.1.1', '127.0.0.256', '127.0.0.01', '[127.0.0.999]']) {
+			assert.ok(!is_loopback_bind_host(host), `${host} is no address and must be refused`);
+		}
 	});
 });
 
@@ -230,4 +236,43 @@ describe('start_testing_server shutdown', () => {
 		await handled;
 		assert.deepStrictEqual(exits, [0]);
 	});
+});
+
+test('the listening line names a URL a client can open, an IPv6 host in brackets', async () => {
+	for (const [host, url] of [
+		['::1', 'http://[::1]:4902'],
+		['[::1]', 'http://[::1]:4902'],
+		['127.0.0.1', 'http://127.0.0.1:4902'],
+		['localhost', 'http://localhost:4902']
+	] as const) {
+		const runtime = create_mock_runtime();
+		runtime.mock_env.set('HOME', '/home/test');
+		const lines: Array<string> = [];
+		const recording = new Logger('test', { level: 'info' });
+		recording.info = (...args) => {
+			lines.push(args.join(' '));
+		};
+		await start_testing_server({
+			adapter: {
+				runtime_label: 'fake',
+				runtime,
+				get_connection_ip: () => undefined,
+				prepare_websocket: () => {
+					throw new Error('no websocket in this test');
+				},
+				serve: () => ({ shutdown: async () => {} }),
+				pid: 4242,
+				register_shutdown_signals: () => {},
+				exit: (code) => {
+					throw new MockExitError(code);
+				}
+			},
+			daemon_name: 'testing_server_core_test',
+			host,
+			port: 4902,
+			build_app: async () => ({ app: new Hono(), close: async () => CLEAN }),
+			log: recording
+		});
+		assert.deepStrictEqual(lines, [`Listening on ${url} (fake, test mode)`], host);
+	}
 });

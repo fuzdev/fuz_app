@@ -99,4 +99,17 @@ describe('xfail_matches', () => {
 		assert.ok(xfail_matches(matcher, error));
 		assert.ok(xfail_matches(matcher, error));
 	});
+
+	test('a frozen regex matches, and a global one keeps its own lastIndex', () => {
+		for (const flags of ['', 'g', 'y']) {
+			assert.ok(
+				xfail_matches(Object.freeze(new RegExp('boom', flags)), 'boom'),
+				`flags '${flags}'`
+			);
+		}
+		const matcher = /boom/g;
+		matcher.lastIndex = 2;
+		assert.ok(xfail_matches(matcher, 'boom'));
+		assert.strictEqual(matcher.lastIndex, 2);
+	});
 });

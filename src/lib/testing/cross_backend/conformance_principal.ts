@@ -167,15 +167,17 @@ export const resolve_conformance_principal = async (
 				suppress_default_origin: true,
 				actor_id: fixture.actor.id
 			};
-		case 'invalid_daemon':
+		case 'invalid_daemon': {
+			// the cookie alone: in-process the session headers carry an `Origin` too
+			const { cookie } = fixture.create_session_headers();
+			if (!cookie) throw new Error(`conformance: principal 'invalid_daemon' found no cookie`);
 			return {
 				transport: fixture.fresh_transport({ origin: null }),
-				headers: fixture.create_session_headers({
-					[DAEMON_TOKEN_HEADER]: INVALID_DAEMON_TOKEN_VALUE
-				}),
+				headers: { cookie, [DAEMON_TOKEN_HEADER]: INVALID_DAEMON_TOKEN_VALUE },
 				suppress_default_origin: true,
 				actor_id: fixture.actor.id
 			};
+		}
 		case 'daemon_browser':
 			// the Origin stays: it is what gets the valid token discarded
 			return {

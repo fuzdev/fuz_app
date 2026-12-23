@@ -163,7 +163,8 @@ export const load_request_header_conformance = (): RequestHeaderConformance => {
 		JSON.parse(readFileSync(REQUEST_HEADER_CONFORMANCE_URL, 'utf8'))
 	);
 	for (const row of table.rows) {
-		const wire = row.post !== undefined && row.upgrade !== undefined;
+		const wire =
+			row.post !== undefined && row.upgrade !== undefined && row.wire_reason === undefined;
 		const unit_only =
 			row.wire_reason !== undefined && row.post === undefined && row.upgrade === undefined;
 		if (wire === unit_only) {

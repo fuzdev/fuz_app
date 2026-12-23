@@ -85,7 +85,7 @@ export interface LoginSecurityCrossTestOptions {
 	 * burst-of-correct-logins case holds the account to. A backend that
 	 * overrides `max_sessions` on the TS side passes its value here. A cap
 	 * over twice the per-IP login cap, which the burst can't fill, throws at
-	 * collection, even when that case is skipped.
+	 * collection when `concurrent_transactions` runs that case.
 	 *
 	 * @default DEFAULT_MAX_SESSIONS
 	 */
@@ -173,7 +173,7 @@ export const describe_login_security_cross_tests = (
 	);
 	// The concurrent correct-login burst counts on filling the session cap.
 	assert(
-		ip_limit * 2 >= max_sessions,
+		!concurrent_transactions || ip_limit * 2 >= max_sessions,
 		`the login burst (${ip_limit * 2}) must reach the session cap (${max_sessions})`
 	);
 

@@ -21,6 +21,7 @@ import type { UpgradeWebSocket } from 'hono/ws';
 import { Logger, type Logger as LoggerType } from '@fuzdev/fuz_util/log.ts';
 
 import { write_daemon_info, read_daemon_info, is_daemon_running } from '../daemon_info.ts';
+import { parse_ipv4_bits } from '../../http/ip_canonical.ts';
 import type { RuntimeDeps } from '../../runtime/deps.ts';
 import { shutdown_gave_up, type ShutdownDrainGivenUp } from '../../server/shutdown_drain.ts';
 
@@ -141,8 +142,8 @@ export interface StartTestingServerOptions {
 const unwrap_ipv6_host = (host: string): string => host.replace(/^\[(.*)\]$/, '$1');
 
 /**
- * Whether a host is one the test binary may bind: `localhost`, `::1`, or `127.` and three
- * more groups of one to three digits, bracketed or not.
+ * Whether a host is one the test binary may bind: `localhost`, `::1`, or an IPv4 address in
+ * `127.0.0.0/8`, bracketed or not.
  *
  * The binary ships deterministic dev secrets (`testing/cross_backend/default_secrets.ts`), so
  * on a reachable interface anyone could forge a session cookie for it. An allowlist, since a
@@ -150,7 +151,9 @@ const unwrap_ipv6_host = (host: string): string => host.replace(/^\[(.*)\]$/, '$
  */
 export const is_loopback_bind_host = (host: string): boolean => {
 	const h = unwrap_ipv6_host(host);
-	return h === 'localhost' || h === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+	if (h === 'localhost' || h === '::1') return true;
+	const ipv4 = parse_ipv4_bits(h);
+	return ipv4 !== null && ipv4 >>> 24 === 127;
 };
 
 /**
@@ -203,11 +206,13 @@ export const start_testing_server = async (options: StartTestingServerOptions): 
 		app_version: app_version ?? '0.0.0-test'
 	});
 
-	log.info(`Listening on http://${host}:${port} (${adapter.runtime_label}, test mode)`);
+	const hostname = unwrap_ipv6_host(host);
+	const url_host = hostname.includes(':') ? `[${hostname}]` : hostname;
+	log.info(`Listening on http://${url_host}:${port} (${adapter.runtime_label}, test mode)`);
 	const server = adapter.serve({
 		fetch: built.app.fetch,
 		port,
-		hostname: unwrap_ipv6_host(host)
+		hostname
 	});
 
 	let shutting_down = false;

@@ -164,10 +164,15 @@ export const create_cross_backend_global_setup = (
 		}
 		project.provide('backend_handle', serialize_bootstrapped_handle(bootstrapped));
 		return async () => {
-			try {
-				await bootstrapped.teardown();
-			} finally {
-				await database?.close();
+			// the database closes whether or not the teardown failed
+			const failures: Array<unknown> = [];
+			await bootstrapped.teardown().catch((error: unknown) => failures.push(error));
+			await database?.close().catch((error: unknown) => failures.push(error));
+			if (failures.length === 1) throw failures[0];
+			if (failures.length > 1) {
+				throw new Error(
+					failures.map((f) => (f instanceof Error ? f.message : String(f))).join('\n')
+				);
 			}
 		};
 	});

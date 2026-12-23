@@ -11,7 +11,7 @@
 import { afterEach, assert, describe, test, vi } from 'vitest';
 import { createServer, type Server } from 'node:net';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -47,8 +47,8 @@ import { free_port, is_process_running } from './process_test_helpers.ts';
  *
  * `healthy`, `healthy_late_token`, `healthy_then_exit` and `stubborn_grandchild` exit on
  * SIGTERM with `SIGTERM_EXIT_CODE` (default `0`), writing a stderr marker first, and
- * `SHUTDOWN_LOG_LINE` to stdout when set. The `healthy` modes write each `[stream, line]` of
- * `LOG_LINES` (JSON) before the token.
+ * `SHUTDOWN_LOG_LINE` to stdout when set. `healthy`, `ignore_sigterm`, `no_sigterm_handler` and
+ * `stubborn_grandchild` write each `[stream, line]` of `LOG_LINES` (JSON) before the token.
  */
 
 /**
@@ -190,6 +190,15 @@ const make_config = async (
 	};
 };
 
+/** This process's open descriptors on `path`, empty where `/proc` is missing. */
+const open_files_named = async (path: string): Promise<Array<string>> => {
+	const fds = await readdir('/proc/self/fd').catch(() => []);
+	const targets = await Promise.all(
+		fds.map((fd) => readlink(`/proc/self/fd/${fd}`).catch(() => ''))
+	);
+	return targets.filter((target) => target === path);
+};
+
 const rejection = async (promise: Promise<unknown>): Promise<Error> => {
 	try {
 		await promise;
@@ -328,6 +337,20 @@ describe('spawn_backend', () => {
 		assert.include(error.message, command);
 		// the health wait's next probe, and a teardown with nothing to wait for
 		assert.ok(elapsed < 1_000, `took ${elapsed}ms`);
+	});
+
+	test('a command Node refuses to spawn fails startup naming the backend, its log closed', async () => {
+		const base = await make_config(await free_port(), 'healthy', {
+			start_command: [process.execPath, 'null\0byte']
+		});
+		const config = {
+			...base,
+			log: { path: join(base.bootstrap.token_path, '../backend.log'), allow_errors: [] }
+		};
+		const error = await rejection(spawn_backend(config));
+		assert.ok(error.message.startsWith(`spawn_backend(${config.name}) failed: `), error.message);
+		assert.include(error.message, 'null bytes');
+		assert.deepStrictEqual(await open_files_named(config.log.path), []);
 	});
 
 	test("deletes a previous run's daemon token, so only the spawned binary's is read", async () => {

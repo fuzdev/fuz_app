@@ -101,10 +101,10 @@ const map_value = (
 	if (typeof value === 'string') return on_string(value);
 	if (Array.isArray(value)) return value.map((v) => map_value(v, on_string, on_object));
 	if (value !== null && typeof value === 'object') {
-		const out: Record<string, unknown> = {};
-		for (const [k, v] of Object.entries(value)) {
-			out[on_string(k)] = map_value(v, on_string, on_object);
-		}
+		// `fromEntries` keeps a `__proto__` key, which an assignment would drop
+		const out: Record<string, unknown> = Object.fromEntries(
+			Object.entries(value).map(([k, v]) => [on_string(k), map_value(v, on_string, on_object)])
+		);
 		return on_object ? on_object(out) : out;
 	}
 	return value;

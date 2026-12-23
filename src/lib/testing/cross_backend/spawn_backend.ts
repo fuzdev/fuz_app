@@ -347,13 +347,21 @@ export const spawn_backend = async (config: BackendConfig): Promise<BackendHandl
 
 	const [command, ...args] = config.start_command;
 	const spawned_at = performance.now();
-	const child = spawn(command!, args, {
-		env: { ...process.env, ...config.env },
-		// own process group, so a signal to the negative pid reaches the
-		// descendants still in it
-		detached: true,
-		stdio: ['ignore', 'pipe', 'pipe']
-	});
+	let child: ChildProcess;
+	try {
+		child = spawn(command!, args, {
+			env: { ...process.env, ...config.env },
+			// own process group, so a signal to the negative pid reaches the
+			// descendants still in it
+			detached: true,
+			stdio: ['ignore', 'pipe', 'pipe']
+		});
+	} catch (err) {
+		// some failures throw here (an argument too long, a null byte), where a
+		// missing command emits `'error'`
+		await log_stream_closed();
+		throw new Error(`spawn_backend(${config.name}) failed: ${(err as Error).message}`);
+	}
 
 	const stderr_tail = create_output_tail(STDERR_TAIL_MAX_BYTES);
 	// `'close'` follows the exit once the child's stdio has ended, so its last

@@ -8,12 +8,14 @@
 
 import { describe, test, assert } from 'vitest';
 import type { TestProject } from 'vitest/node';
+import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
 import {
 	create_cross_backend_global_setup,
 	type CrossBackendGlobalSetupDeps
 } from '#lib/testing/cross_backend/create_cross_backend_global_setup.ts';
 import type { BackendConfig } from '#lib/testing/cross_backend/backend_config.ts';
+import type { BootstrappedBackendHandle } from '#lib/testing/cross_backend/setup.ts';
 
 const unused_config = (): BackendConfig => {
 	throw new Error('not built in these tests');
@@ -190,5 +192,53 @@ describe('create_cross_backend_global_setup', () => {
 			'open rust on pglet',
 			'close rust'
 		]);
+	});
+
+	test('a teardown and a database close that both fail are both reported, one alone as itself', async () => {
+		const run_teardown = async (
+			teardown_error: Error | null,
+			close_error: Error | null
+		): Promise<{ error: Error; calls: Array<string> }> => {
+			const calls: Array<string> = [];
+			const deps = recording_deps(calls);
+			const setup = create_cross_backend_global_setup(
+				{ configs: { rust: stub_config }, cargo_binaries: { rust: CARGO_BINARY } },
+				{
+					...deps,
+					open_test_database: async (options) => ({
+						...(await deps.open_test_database(options)),
+						close: async () => {
+							calls.push('close');
+							if (close_error) throw close_error;
+						}
+					}),
+					bootstrap_backend: async (config) =>
+						({
+							config,
+							keeper_cookies: [],
+							teardown: async () => {
+								calls.push('teardown');
+								if (teardown_error) throw teardown_error;
+							}
+						}) as unknown as BootstrappedBackendHandle
+				}
+			);
+			const teardown = await setup({
+				name: 'cross_backend_rust',
+				provide: () => {}
+			} as unknown as TestProject);
+			calls.length = 0;
+			return { error: await assert_rejects(teardown), calls };
+		};
+		const teardown_error = new Error('exited (code=1) at teardown');
+		const close_error = new Error('database close failed');
+
+		const both = await run_teardown(teardown_error, close_error);
+		assert.include(both.error.message, teardown_error.message);
+		assert.include(both.error.message, close_error.message);
+		assert.deepStrictEqual(both.calls, ['teardown', 'close']);
+
+		assert.strictEqual((await run_teardown(teardown_error, null)).error, teardown_error);
+		assert.strictEqual((await run_teardown(null, close_error)).error, close_error);
 	});
 });

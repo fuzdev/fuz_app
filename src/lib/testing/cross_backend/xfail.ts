@@ -42,8 +42,8 @@ export interface XfailMarker {
 export const xfail_matches = (matcher: XfailMatcher, error: unknown): boolean => {
 	if (typeof matcher === 'function') return matcher(error);
 	const message = error instanceof Error ? error.message : String(error);
-	matcher.lastIndex = 0; // a `g` or `y` flag would otherwise carry state across calls
-	return matcher.test(message);
+	// a copy, since with a `g` or `y` flag `test` reads and writes `lastIndex`
+	return new RegExp(matcher).test(message);
 };
 
 /**

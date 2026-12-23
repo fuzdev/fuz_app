@@ -9,10 +9,10 @@ import '../assert_dev_env.ts';
  * Its grants are actor-shaped. Role-shaped grants are
  * `describe_cell_grant_role_cross_tests`'.
  *
- * Every case is gated on `capabilities.cell_relations` alone. The backend must let
- * a non-admin create a root cell. Whatever its other flags say, it must also mount
- * the plain cell verbs, `account_delete`, `audit_log_list` and
- * `_testing_drain_effects`.
+ * Every case is gated on `capabilities.cell_relations`, and the one that deletes
+ * accounts on `account_lifecycle` too. The backend must let a non-admin create a
+ * root cell. Whatever its other flags say, it must also mount the plain cell verbs,
+ * `audit_log_list` and `_testing_drain_effects`.
  *
  * @module
  */
@@ -268,7 +268,7 @@ export const describe_cell_relations_cross_tests = (
 		);
 
 		test_if(
-			requires(capabilities, ['cell_relations']),
+			requires(capabilities, ['cell_relations', 'account_lifecycle']),
 			'a grant to a missing or deleted actor is refused 404 actor not found, after the manage mask',
 			async () => {
 				const fixture = await setup_test();

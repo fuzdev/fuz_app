@@ -197,7 +197,8 @@ export interface LiveBackend {
  * unexpected error in the log) rejects. When `body` rejects, its error is
  * rethrown and a teardown failure is only logged.
  *
- * @param live - holds the handle while `body` runs, and `null` once teardown starts
+ * @param live - holds the handle while `body` runs, and `null` once teardown starts,
+ *   unless a later call has put its own handle there
  */
 export const with_live_backend = async <T>(
 	config: BackendConfig,
@@ -206,15 +207,19 @@ export const with_live_backend = async <T>(
 ): Promise<T> => {
 	const handle = await spawn_backend(config);
 	live.handle = handle;
+	/** Clears `live`, unless this call's test timed out and a later one holds it. */
+	const release = (): void => {
+		if (live.handle === handle) live.handle = null;
+	};
 	let result: T;
 	try {
 		result = await body(handle);
 	} catch (err) {
-		live.handle = null;
+		release();
 		await handle.teardown().catch((teardown_error: unknown) => console.error(teardown_error));
 		throw err;
 	}
-	live.handle = null;
+	release();
 	await handle.teardown();
 	return result;
 };
