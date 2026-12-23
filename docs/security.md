@@ -698,12 +698,14 @@ enforcement:
   single scope. Audit log SSE defaults to `AUDIT_LOG_SSE_MAX_PER_SCOPE = 10`
   (i.e., up to 10 tabs per session). Groups are never capped, so an
   account's total streams is bounded transitively by
-  `max_sessions × max_per_scope`. Overflow closes the oldest FIFO. The cap
+  `max_sessions × max_per_scope`, unless either is `null`; a stream with no
+  session hash isn't capped. Overflow closes the oldest FIFO. The cap
   counts admitted streams and is applied at admission, so a request that is
   refused never closes another stream.
-- **Outbound budget**: what one stream holds unread for its client is bounded
-  by `SSE_OUTBOUND_QUEUE_BYTES` (1 MiB) — see
-  [Outbound Bounds](#outbound-bounds). A frame past it ends the stream.
+- **Outbound budget**: the frames waiting in one stream are bounded by
+  `SSE_OUTBOUND_QUEUE_BYTES` (1 MiB) — see
+  [Outbound Bounds](#outbound-bounds). A frame that does not fit ends the
+  stream.
 - **Handler close**: every revocation handler closes the connections of what
   it revoked through `deps.connection_closer`, after its transaction commits
   (see [Closing on Revocation](#closing-on-revocation)). A registry reaches
@@ -910,10 +912,10 @@ What the WebSocket bound leaves:
 - **One frame of any size.** A frame is accepted when nothing is waiting,
   whatever its size.
 
-**SSE.** `create_sse_stream` holds what a stream has written and its client
-has not read to `SSE_OUTBOUND_QUEUE_BYTES` (1 MiB, fixed), with the same charge
-and the same rule. A frame that does not fit ends the stream: what was unread
-is dropped, the body ends with no final frame, and its registration is removed.
+**SSE.** `create_sse_stream` holds the frames its response body has not taken
+yet to `SSE_OUTBOUND_QUEUE_BYTES` (1 MiB, fixed), with the same charge and the
+same rule. A frame that does not fit ends the stream: the waiting frames are
+dropped, the body ends with no final frame, and its registration is removed.
 A client that is reading reconnects and misses the rows in between — the audit
 log itself is the record. One warning names the account; no audit row is
 written, since each one would itself be fanned to every stream.

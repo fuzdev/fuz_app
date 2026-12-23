@@ -600,8 +600,8 @@ const subscribe_spec = define_route({
 		// opened through the route, so it exists before it is admitted; the
 		// response is built when the route answers with it
 		const stream = route.open_sse<SseNotification>({ log });
-		// first: a client already gone closes the stream, its listener runs at
-		// once, and `admit` refuses the removed registration
+		// first: if the client's leaving already closed the stream, the listener
+		// runs at once, and `admit` refuses the removed registration
 		stream.on_close(pending.unsubscribe);
 		if (!registry.admit(pending, stream)) {
 			stream.close(); // a revocation closed it while it was pending
@@ -631,7 +631,7 @@ The audit-log stream is factory-managed on `create_app_server`:
 ```typescript
 const { app, audit_sse } = await create_app_server({
 	// ...other options...
-	audit_log_sse: true, // or {role: 'custom_role', keep_alive_ms}
+	audit_log_sse: true, // or {role, keep_alive_ms}; pass the same role to the route as `required_role`
 	create_route_specs: (ctx) => [
 		...prefix_route_specs('/api/admin', create_audit_log_route_specs({ stream: require_audit_sse(ctx) }))
 		// ...other routes
