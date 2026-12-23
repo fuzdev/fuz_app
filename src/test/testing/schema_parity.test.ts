@@ -405,6 +405,44 @@ describe('diff_schema_snapshots', () => {
 	});
 });
 
+describe('diff_schema_snapshots over names an object inherits', () => {
+	const name = 'constructor';
+
+	test('a table on one side is table_only_in', () => {
+		const other = create_snapshot({ tables: { [name]: create_table() } });
+		assert.deepStrictEqual(diff_schema_snapshots(create_snapshot(), other), [
+			{ kind: 'table_only_in', where: 'b', table: name }
+		]);
+		assert.deepStrictEqual(diff_schema_snapshots(other, create_snapshot()), [
+			{ kind: 'table_only_in', where: 'a', table: name }
+		]);
+	});
+
+	test('a column on one side is column_only_in', () => {
+		const bare = create_snapshot({ tables: { t: create_table() } });
+		const other = create_snapshot({
+			tables: { t: create_table({ columns: { [name]: create_column() } }) }
+		});
+		assert.deepStrictEqual(diff_schema_snapshots(bare, other), [
+			{ kind: 'column_only_in', where: 'b', table: 't', column: name }
+		]);
+	});
+
+	test('a sequence on one side is sequence_only_in', () => {
+		const other = create_snapshot({ sequences: { [name]: { data_type: 'bigint' } } });
+		assert.deepStrictEqual(diff_schema_snapshots(create_snapshot(), other), [
+			{ kind: 'sequence_only_in', where: 'b', sequence: name }
+		]);
+	});
+
+	test('an enum on one side is enum_only_in', () => {
+		const other = create_snapshot({ enums: { [name]: { labels: ['a'] } } });
+		assert.deepStrictEqual(diff_schema_snapshots(create_snapshot(), other), [
+			{ kind: 'enum_only_in', where: 'b', enum_name: name }
+		]);
+	});
+});
+
 describe('format_schema_diffs', () => {
 	test('empty diffs render an empty string', () => {
 		assert.strictEqual(format_schema_diffs([]), '');

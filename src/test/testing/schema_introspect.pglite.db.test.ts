@@ -1,13 +1,14 @@
 /**
- * Tests for what `query_schema_snapshot` captures of an index definition and
- * of a column's default, identity and nullability — pinned to PGlite.
+ * Tests for what `query_schema_snapshot` captures of an index definition, of
+ * a column's default, identity and nullability, and of names that need quotes
+ * or that an object inherits — pinned to PGlite.
  *
  * The four-driver suite in `schema_introspect.db.test.ts` cannot hold these:
  * pglet leaves sort direction, `NULLS` placement, operator classes and
  * `NULLS NOT DISTINCT` out of the `indexdef` it renders, so an index differing
  * only in one of them snapshots the same there. PGlite renders them as
  * PostgreSQL does, which is what the cross-backend parity gate compares. The
- * column cases run here only to sit beside them.
+ * column and enum cases run here only to sit beside them.
  *
  * @module
  */
@@ -111,6 +112,33 @@ describe('query_schema_snapshot index definitions (PGlite)', () => {
 			definition_of('audit_log', 'idx_audit_log_metadata'),
 			'CREATE INDEX idx_audit_log_metadata ON public.audit_log USING gin (metadata jsonb_path_ops)'
 		);
+	});
+});
+
+describe('query_schema_snapshot quoted names (PGlite)', () => {
+	// pglet leaves the reserved word `user` unquoted in a regclass, so PGlite holds that case
+	test('a table whose name needs quotes keeps its constraints', async () => {
+		for (const name of ['user', 'SnapshotProbe']) {
+			await db.query(`CREATE TABLE "${name}" (id INTEGER PRIMARY KEY)`);
+			try {
+				const snap = await query_schema_snapshot(db);
+				assert.deepStrictEqual(snap.tables[name]?.constraints, [
+					{ name: `${name}_pkey`, type: 'PRIMARY KEY', definition: 'PRIMARY KEY (id)' }
+				]);
+			} finally {
+				await db.query(`DROP TABLE "${name}"`);
+			}
+		}
+	});
+
+	test('an enum type named like an inherited member is captured', async () => {
+		await db.query(`CREATE TYPE constructor AS ENUM ('b', 'a')`);
+		try {
+			const snap = await query_schema_snapshot(db);
+			assert.deepStrictEqual<unknown>(snap.enums.constructor, { labels: ['b', 'a'] });
+		} finally {
+			await db.query('DROP TYPE constructor');
+		}
 	});
 });
 

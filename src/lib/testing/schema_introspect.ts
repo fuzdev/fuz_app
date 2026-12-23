@@ -333,21 +333,23 @@ export const query_schema_snapshot = async (
 		[schema]
 	);
 
-	// Constraints — pg_get_constraintdef produces a canonical text rendering.
+	// Constraints — pg_get_constraintdef produces a canonical text rendering, and
+	// relname the bare table name, which `conrelid::regclass::text` would quote
+	// or schema-qualify.
 	// Skip NOT NULL constraints (`contype = 'n'`): a named `pg_constraint` row
 	// per NOT NULL column is something an engine may or may not catalog
 	// (PostgreSQL 18, PGlite 0.5 and pglet 0.1 each do), and nullability is
 	// already captured per-column by `is_nullable` — including the rows would
 	// report an engine-cataloging difference as drift between two backends.
 	const constraint_rows = await db.query<ConstraintRow>(
-		`SELECT c.conrelid::regclass::text AS table_name,
+		`SELECT cls.relname AS table_name,
 		        c.conname,
 		        c.contype::text,
 		        pg_get_constraintdef(c.oid) AS definition
 		 FROM pg_constraint c
 		 JOIN pg_namespace n ON n.oid = c.connamespace
+		 JOIN pg_class cls ON cls.oid = c.conrelid
 		 WHERE n.nspname = $1
-		   AND c.conrelid != 0
 		   AND c.contype != 'n'
 		 ORDER BY table_name ASC, conname ASC`,
 		[schema]
@@ -392,10 +394,7 @@ export const query_schema_snapshot = async (
 			.filter((r) => r.tablename === name)
 			.map((r) => ({ name: r.indexname, definition: r.indexdef }));
 		const constraints = constraint_rows
-			// `conrelid::regclass::text` returns either bare (`foo`) or schema-
-			// qualified (`public.foo`) depending on the connection's search_path,
-			// so accept both forms here.
-			.filter((r) => r.table_name === name || r.table_name === `${schema}.${name}`)
+			.filter((r) => r.table_name === name)
 			.map((r) => ({
 				name: r.conname,
 				type: contype_to_kind(r.contype),
@@ -409,9 +408,12 @@ export const query_schema_snapshot = async (
 		sequences[row.sequence_name] = { data_type: row.data_type };
 	}
 
-	const enums: Record<string, EnumTypeSnapshot> = {};
+	// a `Map`, since a type can be named `constructor`
+	const enums: Map<string, EnumTypeSnapshot> = new Map();
 	for (const row of enum_rows) {
-		(enums[row.enum_name] ??= { labels: [] }).labels.push(row.label);
+		const existing = enums.get(row.enum_name);
+		if (existing) existing.labels.push(row.label);
+		else enums.set(row.enum_name, { labels: [row.label] });
 	}
 
 	if (
@@ -434,6 +436,6 @@ export const query_schema_snapshot = async (
 	return {
 		tables: sort_keys(tables),
 		sequences: sort_keys(sequences),
-		enums: sort_keys(enums)
+		enums: sort_keys(Object.fromEntries(enums))
 	};
 };

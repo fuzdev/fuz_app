@@ -108,6 +108,10 @@ export type SchemaDiff =
 			readonly b: ReadonlyArray<string>;
 	  };
 
+/** The entry `name` of a snapshot's record, never an inherited member such as `constructor`. */
+const get_own = <T>(record: Record<string, T>, name: string): T | undefined =>
+	Object.hasOwn(record, name) ? record[name] : undefined;
+
 /**
  * Structural diff between two snapshots — empty array means parity holds.
  *
@@ -120,8 +124,8 @@ export const diff_schema_snapshots = (a: SchemaSnapshot, b: SchemaSnapshot): Arr
 
 	const all_tables = new Set([...Object.keys(a.tables), ...Object.keys(b.tables)]);
 	for (const table of [...all_tables].sort()) {
-		const ta = a.tables[table];
-		const tb = b.tables[table];
+		const ta = get_own(a.tables, table);
+		const tb = get_own(b.tables, table);
 		if (!ta) {
 			diffs.push({ kind: 'table_only_in', where: 'b', table });
 			continue;
@@ -135,8 +139,8 @@ export const diff_schema_snapshots = (a: SchemaSnapshot, b: SchemaSnapshot): Arr
 
 	const all_sequences = new Set([...Object.keys(a.sequences), ...Object.keys(b.sequences)]);
 	for (const sequence of [...all_sequences].sort()) {
-		const sa = a.sequences[sequence];
-		const sb = b.sequences[sequence];
+		const sa = get_own(a.sequences, sequence);
+		const sb = get_own(b.sequences, sequence);
 		if (!sa) {
 			diffs.push({ kind: 'sequence_only_in', where: 'b', sequence });
 			continue;
@@ -150,8 +154,8 @@ export const diff_schema_snapshots = (a: SchemaSnapshot, b: SchemaSnapshot): Arr
 
 	const all_enums = new Set([...Object.keys(a.enums), ...Object.keys(b.enums)]);
 	for (const enum_name of [...all_enums].sort()) {
-		const ea = a.enums[enum_name];
-		const eb = b.enums[enum_name];
+		const ea = get_own(a.enums, enum_name);
+		const eb = get_own(b.enums, enum_name);
 		if (!ea) {
 			diffs.push({ kind: 'enum_only_in', where: 'b', enum_name });
 			continue;
@@ -183,8 +187,8 @@ const diff_table = (
 ): void => {
 	const all_columns = new Set([...Object.keys(a.columns), ...Object.keys(b.columns)]);
 	for (const column of [...all_columns].sort()) {
-		const ca = a.columns[column];
-		const cb = b.columns[column];
+		const ca = get_own(a.columns, column);
+		const cb = get_own(b.columns, column);
 		if (!ca) {
 			out.push({ kind: 'column_only_in', where: 'b', table, column });
 			continue;

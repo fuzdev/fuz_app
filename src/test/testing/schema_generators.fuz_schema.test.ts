@@ -14,6 +14,8 @@ import {
 	check,
 	integer,
 	iso_datetime,
+	keyed_record,
+	lazy,
 	literal,
 	loose_object,
 	max_length,
@@ -37,7 +39,8 @@ import {
 	tagged_union,
 	void as fuz_void,
 	with_default,
-	type AnySchema
+	type AnySchema,
+	type Schema
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import {
@@ -122,6 +125,39 @@ describe('generate_valid_body over fuz_schema', () => {
 		const body = generate_valid_body(input);
 		assert.deepEqual(body, { tags: {}, n: 1 });
 		assert.ok(parse(input, body).ok);
+	});
+
+	test('a keyed_record field generates an empty record', () => {
+		const schema = object({ data: keyed_record(literals(['a', 'b']), string) });
+		assert.deepStrictEqual(generate_valid_body(schema), { data: {} });
+	});
+
+	test('a recursive optional field the schema can do without is left out', () => {
+		interface Tree {
+			name: string;
+			child?: Tree;
+		}
+		const Tree: Schema<Tree> = object({ name: string, child: optional(lazy(() => Tree)) });
+		assert.deepStrictEqual(Object.keys(generate_valid_body(Tree)!), ['name']);
+	});
+
+	test('a refinement needing several optional fields generates each value once', () => {
+		const depth = 6;
+		// each generation of a nested object tries it empty once
+		let empty_tries = 0;
+		let schema: AnySchema = object({ x: string });
+		for (let i = 0; i < depth; i++) {
+			schema = pipe(
+				object({ a: optional(schema), b: optional(string) }),
+				check((v) => {
+					if (v.a === undefined && v.b === undefined) empty_tries++;
+					return v.a !== undefined && v.b !== undefined;
+				})
+			);
+		}
+		const body = generate_valid_body(schema);
+		assert.strictEqual(empty_tries, depth);
+		assert.ok(parse(schema, body).ok);
 	});
 
 	test('a void field generates undefined', () => {

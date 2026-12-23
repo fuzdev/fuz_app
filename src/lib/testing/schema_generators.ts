@@ -422,6 +422,7 @@ export const generate_valid_value = (field: SchemaFieldInfo, field_schema: AnySc
 		case 'void':
 			return undefined;
 		case 'record':
+		case 'keyed_record':
 			return {};
 		case 'union':
 		case 'tagged_union': {
@@ -492,11 +493,11 @@ const generate_valid_object_from_view = (
 	schema: AnySchema
 ): GeneratedObject => {
 	const base: Record<string, unknown> = {};
-	const optional: Array<[string, unknown]> = [];
+	const optional: Array<OptionalCandidate> = [];
 	for (const field of view.fields) {
-		const value = generate_valid_value(field, view.field_schema(field.name)!);
-		if (is_optional_field(field)) optional.push([field.name, value]);
-		else base[field.name] = value;
+		const generate = (): unknown => generate_valid_value(field, view.field_schema(field.name)!);
+		if (is_optional_field(field)) optional.push([field.name, generate]);
+		else base[field.name] = generate();
 	}
 	return fill_optional_fields(schema, base, optional);
 };
@@ -506,31 +507,41 @@ const is_optional_field = (field: SchemaFieldInfo): boolean =>
 	!field.required && !field.has_default;
 
 /**
+ * An optional field's name and the generator of its value, run only after
+ * the schema has refused the object without it: a recursive field
+ * (`child: optional(lazy(() => Node))`) generated up front would never end.
+ */
+type OptionalCandidate = readonly [name: string, generate: () => unknown];
+
+/**
  * `start` as is when `schema` accepts it; else `start` plus each candidate
  * alone, in order, taking the first that parses; else the candidates added
  * one at a time, in order, until it parses.
  *
  * @param schema - the schema the object must satisfy
  * @param start - the fields every result keeps
- * @param candidates - optional fields and their values, in declaration order
+ * @param candidates - the optional fields, in declaration order
  * @returns the object and its last parse
  */
 const fill_optional_fields = (
 	schema: AnySchema,
 	start: Record<string, unknown>,
-	candidates: ReadonlyArray<readonly [string, unknown]>
+	candidates: ReadonlyArray<OptionalCandidate>
 ): GeneratedObject => {
 	let result = parse(schema, start);
 	if (result.ok) return { value: start, result };
 	// each optional field alone, so one the refinement doesn't need stays out
-	for (const [name, field_value] of candidates) {
+	const generated: Array<readonly [string, unknown]> = [];
+	for (const [name, generate] of candidates) {
+		const field_value = generate();
+		generated.push([name, field_value]);
 		const value = { ...start, [name]: field_value };
 		const single_result = parse(schema, value);
 		if (single_result.ok) return { value, result: single_result };
 	}
 	// then cumulatively, for a refinement needing several
 	const value = { ...start };
-	for (const [name, field_value] of candidates) {
+	for (const [name, field_value] of generated) {
 		value[name] = field_value;
 		result = parse(schema, value);
 		if (result.ok) break;
@@ -575,9 +586,9 @@ export const generate_valid_object_with_field = (
 			: generate_valid_value(f, view.field_schema(f.name)!);
 	const field_value = value_of(field);
 	// the field joins the base, which keeps its optional fields
-	const absent: Array<[string, unknown]> = fields
+	const absent: Array<OptionalCandidate> = fields
 		.filter((f) => f.name !== field.name && is_optional_field(f) && !Object.hasOwn(base, f.name))
-		.map((f) => [f.name, value_of(f)]);
+		.map((f) => [f.name, () => value_of(f)]);
 	const joined = fill_optional_fields(schema, { ...base, [field.name]: field_value }, absent);
 	if (joined.result.ok) return joined.value;
 	// the field in place of the base's optional fields, which are refilled around it
@@ -587,9 +598,9 @@ export const generate_valid_object_with_field = (
 		if (!optional_names.has(k)) core[k] = v;
 	}
 	core[field.name] = field_value;
-	const others: Array<[string, unknown]> = fields
+	const others: Array<OptionalCandidate> = fields
 		.filter((f) => f.name !== field.name && is_optional_field(f))
-		.map((f) => [f.name, value_of(f)]);
+		.map((f) => [f.name, () => value_of(f)]);
 	const replaced = fill_optional_fields(schema, core, others);
 	return replaced.result.ok ? replaced.value : null;
 };
