@@ -87,6 +87,15 @@ export const HEARTBEAT_RECEIVE_TIMEOUT_MIN_FACTOR = 2;
 const is_client_close_code = (code: number): boolean =>
 	Number.isInteger(code) && (code === DEFAULT_CLOSE_CODE || (code >= 3000 && code <= 4999));
 
+const is_serializable = (value: unknown): boolean => {
+	try {
+		JSON.stringify(value);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
 /**
  * Resolve the effective heartbeat receive timeout for `interval`: the given
  * `receive_timeout` (or `DEFAULT_HEARTBEAT_RECEIVE_TIMEOUT`), raised to at
@@ -645,7 +654,8 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	 *     mid-flight, including a `superseded` close
 	 *   - `forbidden` — in flight or queued at a `WS_CLOSE_PERMISSION_REVOKED`
 	 *     close
-	 *   - `internal_error` — `ws.send` threw (serialization, buffer full)
+	 *   - `internal_error` — the frame doesn't serialize, or `ws.send` threw with
+	 *     the queue off or while flushing it
 	 *   - server's wire code verbatim — JSON-RPC error frame from peer
 	 */
 	request<R = unknown>(
@@ -713,10 +723,11 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 					this.#pending.set(id, pending);
 					return;
 				}
-				// Send failed mid-connected (serialization, buffer full). Requeue if
-				// the queue is on, otherwise reject — this socket is in an odd
-				// state but the caller asked for non-durable semantics.
-				if (should_queue) {
+				// Send failed mid-connected. Requeue if the queue is on, otherwise
+				// reject — this socket is in an odd state but the caller asked for
+				// non-durable semantics. A frame that doesn't serialize rejects
+				// either way, since every flush would fail the same.
+				if (should_queue && is_serializable(frame)) {
 					this.#enqueue({ ...pending, id, frame });
 					return;
 				}

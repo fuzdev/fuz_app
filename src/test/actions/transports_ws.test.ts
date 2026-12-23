@@ -195,6 +195,16 @@ describe('FrontendWebsocketTransport max_message_bytes', () => {
 		});
 		assert.strictEqual(fake.request_calls.length, 1);
 	});
+
+	// `NaN` compares false against every size, so it would send any message
+	test.each([NaN, Infinity, 1.5, -1])('refuses a cap of %s', (max_message_bytes) => {
+		const fake = create_fake_connection();
+		assert.throws(
+			() =>
+				new FrontendWebsocketTransport(fake.connection, async () => null, { max_message_bytes }),
+			/max_message_bytes must be null or a safe integer 0 or more/
+		);
+	});
 });
 
 describe('FrontendWebsocketTransport', () => {
@@ -572,6 +582,28 @@ describe('FrontendWebsocketTransport server→client receive', () => {
 		]);
 		transport.dispose();
 	});
+
+	test.each([null, {}, true])(
+		'hands a peer/ping whose id is %j to receive, which answers for it',
+		async (id) => {
+			const received: Array<unknown> = [];
+			const refusal = { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'refused' } };
+			const fake = create_fake_connection();
+			const transport = new FrontendWebsocketTransport(fake.connection, async (data) => {
+				received.push(data);
+				return refusal;
+			});
+			const ping = { jsonrpc: '2.0', id, method: PEER_PING_METHOD, params: { nonce: 42 } };
+
+			fake.fire_message(ping);
+			await Promise.resolve();
+			await Promise.resolve();
+
+			assert.deepStrictEqual(received, [ping]);
+			assert.deepStrictEqual(fake.sent_messages, [refusal]);
+			transport.dispose();
+		}
+	);
 
 	test('sends a consumer-handled server request response back over the socket', async () => {
 		const fake = create_fake_connection();

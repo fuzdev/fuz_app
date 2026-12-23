@@ -10,9 +10,10 @@
  * connection's `Promise<R>`/`ThrownJsonrpcError` shape into
  * `JsonrpcResponseOrError` envelopes. No parallel pending-request map.
  *
- * Inbound `peer/ping` requests are answered directly via the built-in
- * `peer_ping_responder` — a protocol-liveness concern that works with zero
- * consumer wiring, the same way the server runs the `heartbeat` echo.
+ * An inbound `peer/ping` whose `id` is a string or number is answered directly
+ * via the built-in `peer_ping_responder` — a protocol-liveness concern that
+ * works with zero consumer wiring, the same way the server runs the
+ * `heartbeat` echo.
  *
  * @module
  */
@@ -116,7 +117,8 @@ export interface FrontendWebsocketTransportOptions {
 	 * on it) rather than replying with an error. Defaults to
 	 * `DEFAULT_WS_MAX_MESSAGE_BYTES`, the server's default cap; a consumer
 	 * that raises the server's `max_message_bytes` passes the same value
-	 * here. `null` skips the measurement.
+	 * here. `null` skips the measurement; any other value that isn't a safe
+	 * integer 0 or more makes the constructor throw.
 	 *
 	 * @default DEFAULT_WS_MAX_MESSAGE_BYTES
 	 */
@@ -150,9 +152,10 @@ export const create_message_too_large_error = (
  * Thin adapter over `WebsocketRpcConnection` (canonical implementation:
  * `FrontendWebsocketClient`). Routes inbound server-pushed requests and
  * notifications into the supplied `receive` callback and sends the request
- * response back over the socket; an inbound `peer/ping` is answered by the
- * built-in responder before `receive`. Responses to requests *we* sent are
- * owned by the connection's own `request()` pending map and are ignored here.
+ * response back over the socket; an inbound `peer/ping` whose `id` is a string
+ * or number is answered by the built-in responder, not by `receive`. Responses
+ * to requests *we* sent are owned by the connection's own `request()` pending
+ * map and are ignored here.
  * An oversized outbound message (`max_message_bytes`) fails with an error
  * envelope instead of being sent (see
  * `FrontendWebsocketTransportOptions`).
@@ -189,6 +192,17 @@ export class FrontendWebsocketTransport implements Transport {
 		const max_message_bytes = options?.max_message_bytes;
 		this.#max_message_bytes =
 			max_message_bytes === undefined ? DEFAULT_WS_MAX_MESSAGE_BYTES : max_message_bytes;
+		// a `NaN` cap compares false against every size, so it would send any message
+		if (
+			this.#max_message_bytes !== null &&
+			(!Number.isSafeInteger(this.#max_message_bytes) || this.#max_message_bytes < 0)
+		) {
+			throw new Error(
+				`FrontendWebsocketTransport: max_message_bytes must be null or a safe integer 0 or more, got ${
+					this.#max_message_bytes
+				}`
+			);
+		}
 		this.#log = resolve_action_log(options);
 
 		// Inbound dispatch — only server-pushed requests/notifications need
@@ -205,7 +219,11 @@ export class FrontendWebsocketTransport implements Transport {
 					// test transport's echo responder). Without this the server's
 					// server→client `peer/ping` round-trip would always time out
 					// against a real frontend.
-					if (data.method === PEER_PING_METHOD) {
+					//
+					// `is_jsonrpc_request` checks only that `id` is a key: a ping whose id
+					// isn't a string or number goes to `receive`, where
+					// `ActionDispatcher.receive` answers `invalid_request`.
+					if (data.method === PEER_PING_METHOD && to_jsonrpc_message_id(data) !== null) {
 						this.#connection.send(
 							create_jsonrpc_response(data.id, peer_ping_responder(data.params))
 						);

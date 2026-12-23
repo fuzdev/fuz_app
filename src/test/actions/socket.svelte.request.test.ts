@@ -383,6 +383,29 @@ describe('request()', () => {
 		assert.strictEqual(await p, 'ok');
 	});
 
+	test('params that do not serialize reject at once with queue on, never requeued', async () => {
+		const client = new FrontendWebsocketClient(TEST_URL);
+		client.connect();
+		last_ws().fire_open();
+
+		// every flush would fail the same way
+		let error: unknown;
+		client.request('echo', { value: 1n }).catch((e: unknown) => {
+			error = e;
+		});
+		await Promise.resolve();
+		await Promise.resolve();
+
+		assert.instanceOf(error, ThrownJsonrpcError);
+		assert.strictEqual(error.code, JSONRPC_ERROR_CODES.internal_error);
+		const { last_send_error } = client;
+		assert.instanceOf(last_send_error, TypeError);
+
+		// a flush would fail to send it again, with an error of its own
+		last_ws().fire_open();
+		assert.strictEqual(client.last_send_error, last_send_error);
+	});
+
 	test('send failure mid-flight with queue: false — rejects immediately', async () => {
 		const client = new FrontendWebsocketClient(TEST_URL, { queue: false });
 		client.connect();

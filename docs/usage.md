@@ -922,8 +922,8 @@ completes, and a revocation closes it after its commit
 `FrontendWebsocketClient` reacts to three closes:
 
 - **`WS_CLOSE_PERMISSION_REVOKED`** — it stays closed until `connect()` is
-  called (a reconnect would be refused at the role gate), and rejects its
-  pending and queued requests with `forbidden`; `last_close_code` says why.
+  called (the role gate may refuse a reconnect), and rejects its pending and
+  queued requests with `forbidden`; `last_close_code` says why.
 - **`WS_CLOSE_CONNECTION_LIMIT`** — the account held more connections than the
   endpoint's `max_connections_per_account` (`DEFAULT_MAX_CONNECTIONS_PER_ACCOUNT`),
   and this, its oldest, was closed to make room. The client doesn't reconnect
@@ -1123,13 +1123,14 @@ from the JSON-RPC error; `api_result` returns `Result<{value}, {error:
 JsonrpcErrorObject}>`. Both share one transport; pick per call site.
 
 The HTTP transport sends a read (`side_effects: false`) as a `GET` — unless
-its input carries a sensitive value or its URL exceeds `max_get_url_length`,
-which go as `POST`. A read's params ride in the URL, which proxies and server
-logs record, so tag a credential-like read input `meta(…, {sensitivity:
-'secret'})`, or `'personal'` for personal data such as a search term about
-people, and this client sends it in a `POST` body. The tag binds this client
-alone: the server still answers a `GET` from any other. Pass `path` to override
-the default `/api/rpc`, `http_headers` for extra headers.
+its input carries a sensitive value or its path and query exceed
+`max_get_url_length`, which go as `POST`. A read's params ride in the URL,
+which proxies and server logs record, so tag a credential-like read
+input `meta(…, {sensitivity: 'secret'})`, or `'personal'` for personal data
+such as a search term about people, and this client sends it in a `POST`
+body. The tag binds this client alone: the server still answers a `GET` from
+any other. Pass `path` to override the default `/api/rpc`, `http_headers` for
+extra headers.
 
 Pass `ws` for a WebSocket lane: you build the client, and every
 `request_response` method routes to it, with HTTP as the fallback while it is
