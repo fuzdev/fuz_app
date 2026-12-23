@@ -343,11 +343,16 @@ export const describe_rpc_adversarial_cross_tests = (
 		}
 	});
 
-	if (off_surface) {
-		describe('RPC adversarial envelopes, live-mounted methods off the declared surface (cross-process)', () => {
-			for (const c of create_rpc_envelope_cases(off_surface.endpoint, {
+	const off_surface_cases = off_surface
+		? create_rpc_envelope_cases(off_surface.endpoint, {
 				skip_methods: skip_on(off_surface.endpoint)
-			})) {
+			})
+		: [];
+	// a live mount can add no method an envelope case uses, such as only
+	// `_testing_*` ones, and vitest fails a describe holding no test
+	if (off_surface_cases.length > 0) {
+		describe('RPC adversarial envelopes, live-mounted methods off the declared surface (cross-process)', () => {
+			for (const c of off_surface_cases) {
 				test(c.name, async () => {
 					const fixture = await setup_test();
 					const { url, init } = to_rpc_envelope_request(rpc_path, c);
