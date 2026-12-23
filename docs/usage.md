@@ -405,7 +405,8 @@ account; `create_account_route_specs` requires it — pass
 `action_account_rate_limiter` 1200/15min, and `action_mutation_rate_limiter`
 2400/15min (the `'mutation'` class, per account). The `action_*` limiters back the
 per-action `rate_limit?` field on `ActionSpec` and are shared by the HTTP RPC
-and WebSocket dispatchers — one budget per action across transports.
+and WebSocket dispatchers — one budget per key across transports,
+shared by every action the limiter charges.
 `action_method_rate_limits` adds a budget of its own to a named method,
 stacked on its class's (./security.md §Rate Limiting):
 

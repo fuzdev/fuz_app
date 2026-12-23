@@ -451,7 +451,7 @@ a mounting surface; protocol specs excluded.
   `credential_type` in their metadata.
 - **Rate limits.** Admin specs, the spam-prone surfaces and the session and
   token revokes and offer decline / retract declare `rate_limit: 'account'`,
-  which records every invocation whatever its outcome
+  which records every invocation it admits, whatever its outcome
   (`default_action_account_rate_limit`, keyed per account). The cell writes
   (`cell_update`, `cell_delete`, grants, fields, members) declare `'mutation'`,
   a per-account budget of its own (`default_action_mutation_rate_limit`).

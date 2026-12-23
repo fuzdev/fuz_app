@@ -1139,7 +1139,7 @@ closes only connections an endpoint gated on the revoked role
 (`required_roles`), and only for a global grant — a role gate admits on global
 grants alone, so a scoped revoke closes nothing. An endpoint gated on several
 roles closes on the loss of any of them, whether or not the account still
-holds another; its client reconnects into the gate when it still qualifies.
+holds another; its client can then connect again.
 Nothing is sent on a socket after its close. On the Rust spine a role
 revocation's handler queues no close of its own: its audit row, emitted in the
 transaction, queues the close its revocation scope names, which a failed
