@@ -8,7 +8,7 @@
  * Every checkout from a `create_pg_pool` pool — the wait for a free client, or
  * a new client's connect — gives up after `checkout_timeout_ms` (pg-pool's
  * `connectionTimeoutMillis`) and throws a `DbCheckoutError`
- * (`db/db_checkout_error.ts`), which every request surface answers with a 503.
+ * (`db/db_checkout_error.ts`), answered as `service_unavailable`, a 503 over HTTP.
  * A query that fails on a client already checked out throws the driver's error.
  * Per-statement `pool.query` and each transaction's `pool.connect()` both check
  * out through the pool's `connect`, so both are bounded. One bound covers the
@@ -27,9 +27,10 @@
  * user of the pool is bounded, a CLI included. `psql` and `pg_dump` are not,
  * since nothing is set on the role. A pooler that refuses unknown startup
  * parameters (PgBouncer's default) refuses the connection. A request surface
- * answers the first two with a 503 (`is_db_unavailable_error`); an idle
- * transaction's end reaches the caller as a closed connection (or its `25P03`,
- * when the process was too busy to hear the close first), a 500. The migration
+ * answers the first two as `service_unavailable` too (`is_db_unavailable_error`);
+ * an idle transaction's end reaches the caller as a closed connection (or its
+ * `25P03`, when the process was too busy to hear the close first), an
+ * `internal_error`. The migration
  * runner exempts its transactions (`db/migrate.ts`). A URL that sets one is
  * refused, since pg lets a URL's parameter override the code's, and so is one
  * that sets `options`, whose own timeouts these would override. Twin of the Rust
@@ -56,6 +57,7 @@ import {
 	type PreparedSql
 } from './db.ts';
 import { DbCheckoutError } from './db_checkout_error.ts';
+import { PERIODIC_INTERVAL_MS_MAX } from '../periodic.ts';
 
 /** Default bound on one request's pool checkout — Rust `fuz_db::DEFAULT_CHECKOUT_TIMEOUT`. */
 export const DEFAULT_DB_CHECKOUT_TIMEOUT_MS = 5_000;
@@ -106,6 +108,9 @@ const POOL_STARTUP_PARAMS: ReadonlyArray<string> = [
 
 /** A Postgres timeout setting: at least 1 ms, since 0 turns the timeout off. */
 const to_timeout_setting = (ms: number): number => Math.max(1, Math.ceil(ms));
+
+/** A bound as pg-pool hands it to `setTimeout`, which fires at once past the longest delay. */
+const to_checkout_timeout = (ms: number): number => Math.min(ms, PERIODIC_INTERVAL_MS_MAX);
 
 /**
  * Refuse a URL that sets one of `POOL_STARTUP_PARAMS`. The message names
@@ -187,7 +192,7 @@ export const create_pg_pool = (
 	const session_timeouts = options.session_timeouts ?? DEFAULT_DB_SESSION_TIMEOUTS;
 	const config: PoolConfig = {
 		connectionString: options.connection_string,
-		connectionTimeoutMillis: options.checkout_timeout_ms,
+		connectionTimeoutMillis: to_checkout_timeout(options.checkout_timeout_ms),
 		statement_timeout: to_timeout_setting(session_timeouts.statement_ms),
 		lock_timeout: to_timeout_setting(session_timeouts.lock_ms),
 		idle_in_transaction_session_timeout: to_timeout_setting(session_timeouts.idle_in_transaction_ms)
@@ -231,7 +236,7 @@ export const create_pg_pool = (
 			// swapped for the synchronous span of `query` → `connect`, where pg-pool
 			// reads it to arm the queue wait's timer or a new client's connect timer
 			const previous = this.options.connectionTimeoutMillis;
-			this.options.connectionTimeoutMillis = timeout_ms;
+			this.options.connectionTimeoutMillis = to_checkout_timeout(timeout_ms);
 			try {
 				const result: Promise<unknown> =
 					typeof text === 'string'

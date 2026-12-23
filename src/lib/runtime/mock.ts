@@ -119,6 +119,18 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 	const fetch_calls: Array<{ input: string | URL | Request; init?: RequestInit }> = [];
 	const mock_fetch_responses: Map<string, Response> = new Map();
 
+	const is_file = (path: string): boolean => mock_fs.has(path) || mock_fs_bytes.has(path);
+
+	/** Throws node's `EISDIR` when `path` is a directory. */
+	const assert_not_directory = (path: string): void => {
+		if (!mock_dirs.has(path)) return;
+		const error: NodeJS.ErrnoException = new Error(
+			`EISDIR: illegal operation on a directory: ${path}`
+		);
+		error.code = 'EISDIR';
+		throw error;
+	};
+
 	const runtime: MockRuntime = {
 		args,
 		mock_env,
@@ -167,13 +179,21 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 			return null;
 		},
 		mkdir: async (path, options) => {
+			// the directory and its parents, topmost first
+			const parts = path.split('/').filter(Boolean);
+			const root = path.startsWith('/') ? '/' : '';
+			const dirs = parts.map((_, i) => root + parts.slice(0, i + 1).join('/'));
+			const file = dirs.find(is_file);
+			if (file !== undefined) {
+				const exists = file === dirs.at(-1);
+				const error: NodeJS.ErrnoException = new Error(
+					exists ? `EEXIST: file already exists: ${path}` : `ENOTDIR: not a directory: ${path}`
+				);
+				error.code = exists ? 'EEXIST' : 'ENOTDIR';
+				throw error;
+			}
 			if (options?.recursive) {
-				const parts = path.split('/').filter(Boolean);
-				let current = '';
-				for (const part of parts) {
-					current += '/' + part;
-					mock_dirs.add(current);
-				}
+				for (const dir of dirs) mock_dirs.add(dir);
 			} else {
 				mock_dirs.add(path);
 			}
@@ -182,14 +202,15 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 			const content = mock_fs.get(path);
 			if (content !== undefined) return content;
 			const bytes = mock_fs_bytes.get(path);
-			if (bytes !== undefined) return new TextDecoder().decode(bytes);
+			if (bytes !== undefined) return new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
 			const error: NodeJS.ErrnoException = new Error(`ENOENT: no such file or directory: ${path}`);
 			error.code = 'ENOENT';
 			throw error;
 		},
 		read_file: async (path) => {
 			const bytes = mock_fs_bytes.get(path);
-			if (bytes !== undefined) return bytes;
+			// a copy here and at each op that takes or gives bytes, as on a disk
+			if (bytes !== undefined) return new Uint8Array(bytes);
 			const content = mock_fs.get(path);
 			if (content !== undefined) return new TextEncoder().encode(content);
 			const error: NodeJS.ErrnoException = new Error(`ENOENT: no such file or directory: ${path}`);
@@ -216,18 +237,12 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 				assert_secure_link_count(path, mock_fs_links.get(path) ?? 1);
 			}
 			assert_secure_size(path, bytes.length);
-			return bytes;
+			return new Uint8Array(bytes);
 		},
 		burn_secure_file: async (path) => {
 			// a directory is refused, never recursed into, as `unlink` refuses it
-			if (mock_dirs.has(path)) {
-				const error: NodeJS.ErrnoException = new Error(
-					`EISDIR: illegal operation on a directory: ${path}`
-				);
-				error.code = 'EISDIR';
-				throw error;
-			}
-			const present = mock_fs.has(path) || mock_fs_bytes.has(path);
+			assert_not_directory(path);
+			const present = is_file(path);
 			mock_fs.delete(path);
 			mock_fs_bytes.delete(path);
 			mock_fs_modes.delete(path);
@@ -248,7 +263,7 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 				error.code = 'ENOENT';
 				throw error;
 			}
-			const data = bytes;
+			const data = new Uint8Array(bytes);
 			return new ReadableStream<Uint8Array>({
 				start(controller) {
 					controller.enqueue(data);
@@ -277,7 +292,7 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 			if (bytes_to_read === 0) return { content: '', bytes_read: 0, file_size };
 			const slice = bytes.subarray(offset, offset + bytes_to_read);
 			return {
-				content: new TextDecoder().decode(slice),
+				content: new TextDecoder('utf-8', { ignoreBOM: true }).decode(slice),
 				bytes_read: slice.length,
 				file_size
 			};
@@ -304,22 +319,25 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 			return Array.from(seen).sort();
 		},
 		write_text_file: async (path, content, options) => {
-			const exists = mock_fs.has(path) || mock_fs_bytes.has(path);
+			const exists = is_file(path);
 			if (options?.exclusive && (exists || mock_dirs.has(path))) {
 				const error: NodeJS.ErrnoException = new Error(`EEXIST: file already exists: ${path}`);
 				error.code = 'EEXIST';
 				throw error;
 			}
+			assert_not_directory(path);
 			mock_fs.set(path, content);
 			mock_fs_bytes.delete(path);
 			// an existing file keeps its mode, as `O_CREAT` leaves it
 			if (!exists && options?.mode !== undefined) mock_fs_modes.set(path, options.mode);
 		},
 		write_file: async (path, data) => {
-			mock_fs_bytes.set(path, data);
+			assert_not_directory(path);
+			mock_fs_bytes.set(path, new Uint8Array(data));
 			mock_fs.delete(path);
 		},
 		write_file_stream: async (path, data) => {
+			assert_not_directory(path);
 			// drain the stream into one buffer
 			const chunks: Array<Uint8Array> = [];
 			let total = 0;
@@ -348,6 +366,15 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 			const bytes = mock_fs_bytes.get(old_path);
 			// no file to move, so the target keeps its content, mode, links, and owner
 			if (content === undefined && bytes === undefined) return;
+			if (mock_dirs.has(new_path) && old_path.startsWith(`${new_path}/`)) {
+				// the kernel tells a directory that holds `old_path` apart
+				const error: NodeJS.ErrnoException = new Error(
+					`ENOTEMPTY: directory not empty: ${new_path}`
+				);
+				error.code = 'ENOTEMPTY';
+				throw error;
+			}
+			assert_not_directory(new_path);
 			// the target is replaced, in whichever map holds it
 			mock_fs.delete(new_path);
 			mock_fs_bytes.delete(new_path);

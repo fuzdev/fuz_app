@@ -199,17 +199,27 @@ export const with_database_name = (database_url: string, database: string): stri
 	return url.href;
 };
 
+/** What `redact_database_url` returns for a URL it hides, as `display_db_url` (`db/status.ts`) prints it. */
+const HIDDEN_DATABASE_URL = '(not a URL; hidden)';
+
 /**
- * A database URL with the password in its userinfo and in its `password` query
- * parameter each replaced by `REDACTED`, for a message.
+ * A database URL for a message, with the password in its userinfo and its
+ * `password` and `sslpassword` query parameters each replaced by `REDACTED`.
+ *
+ * It is `(not a URL; hidden)` for a URL with a fragment, or with an unencoded `@`
+ * after its host and port, since either can be left by a password whose `/`, `?`,
+ * or `#` isn't encoded.
  *
  * @param database_url - a `postgres://` URL
  * @throws TypeError when `database_url` doesn't parse
  */
 export const redact_database_url = (database_url: string): string => {
 	const url = parse_database_url(database_url);
+	if (url.hash || (url.pathname + url.search).includes('@')) return HIDDEN_DATABASE_URL;
 	if (url.password) url.password = 'REDACTED';
 	// the raw pairs, so every other parameter prints as written
-	rewrite_query_pairs(url, (pair, key) => (key === 'password' ? 'password=REDACTED' : pair));
+	rewrite_query_pairs(url, (pair, key) =>
+		key === 'password' || key === 'sslpassword' ? `${key}=REDACTED` : pair
+	);
 	return url.href;
 };

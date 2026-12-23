@@ -85,6 +85,26 @@ const cases: Record<string, (dir: Dir) => Promise<void>> = {
 		assert.strictEqual(await kind_of(dir.rename('g/', 'new')), 'not_a_directory');
 		assert.strictEqual(await dir.stat('new'), null);
 	},
+	'write names the handle itself, or a directory with no parent': async (dir) => {
+		await dir.write('f', '', CREATE);
+		assert.strictEqual(await dir.write('', 'x', CREATE), 'exists');
+		assert.strictEqual(await dir.write('.', 'x', CREATE), 'exists');
+		assert.strictEqual(await dir.write('./', 'x', CREATE), 'exists');
+		assert.strictEqual(await kind_of(dir.write('new/x/..', '', CREATE)), 'is_a_directory');
+		assert.strictEqual(await kind_of(dir.write('no/x/', '', CREATE)), 'not_found');
+		assert.strictEqual(await kind_of(dir.write('f/x/', '', CREATE)), 'not_a_directory');
+	},
+	'a rename takes the way to both ends before a trailing slash': async (dir) => {
+		await dir.write('f', '', CREATE);
+		assert.strictEqual(await kind_of(dir.rename('f/', 'd/e/f')), 'not_found');
+		assert.strictEqual(await kind_of(dir.rename('no/x', 'f/y')), 'not_found');
+		assert.strictEqual(await kind_of(dir.rename('f/', 'new')), 'not_a_directory');
+	},
+	'a rename onto the directory that holds the file': async (dir) => {
+		await dir.mkdir('d');
+		await dir.write('d/a', '', CREATE);
+		assert.strictEqual(await kind_of(dir.rename('d/a', 'd')), 'not_empty');
+	},
 	'rename onto itself changes nothing': async (dir) => {
 		await dir.write('f', 'text', { create_new: true, mode: 0o600 });
 		await dir.mkdir('d');

@@ -220,6 +220,92 @@ describe('file system', () => {
 		assert.strictEqual((err as NodeJS.ErrnoException).code, 'EEXIST');
 	});
 
+	test('a file never takes the place of a directory, as on node', async () => {
+		const rt = create_mock_runtime();
+		await rt.mkdir('/dir');
+		await rt.write_text_file('/file', 'text');
+		await rt.write_file('/bytes', new Uint8Array([1]));
+		const ops: Record<string, () => Promise<void>> = {
+			write_text_file: () => rt.write_text_file('/dir', 'x'),
+			write_file: () => rt.write_file('/dir', new Uint8Array([1])),
+			write_file_stream: () => rt.write_file_stream('/dir', stream_of([new Uint8Array([1])])),
+			'rename of text': () => rt.rename('/file', '/dir'),
+			'rename of bytes': () => rt.rename('/bytes', '/dir')
+		};
+		for (const [name, op] of Object.entries(ops)) {
+			const err = await assert_rejects(op);
+			assert.strictEqual((err as NodeJS.ErrnoException).code, 'EISDIR', name);
+			assert.isTrue((await rt.stat('/dir'))?.is_directory, name);
+		}
+		// a directory that holds the file has its own code
+		await rt.write_text_file('/dir/a', 'text');
+		const err = await assert_rejects(() => rt.rename('/dir/a', '/dir'));
+		assert.strictEqual((err as NodeJS.ErrnoException).code, 'ENOTEMPTY');
+		assert.strictEqual(await rt.read_text_file('/file'), 'text');
+		assert.deepStrictEqual(await rt.read_file('/bytes'), new Uint8Array([1]));
+	});
+
+	test('mkdir refuses a path a file holds, or one through a file', async () => {
+		const rt = create_mock_runtime();
+		await rt.write_text_file('/file', 'text');
+		await rt.write_file('/bytes', new Uint8Array([1]));
+		const cases: Array<[path: string, recursive: boolean, code: string]> = [
+			['/file', false, 'EEXIST'],
+			['/file', true, 'EEXIST'],
+			['/bytes', false, 'EEXIST'],
+			['/bytes', true, 'EEXIST'],
+			['/file/a/b', true, 'ENOTDIR']
+		];
+		for (const [path, recursive, code] of cases) {
+			const label = `${path} recursive=${recursive}`;
+			const err = await assert_rejects(() => rt.mkdir(path, { recursive }));
+			assert.strictEqual((err as NodeJS.ErrnoException).code, code, label);
+		}
+		assert.strictEqual(rt.mock_dirs.size, 0);
+	});
+
+	test('mkdir recursive keeps a relative path relative', async () => {
+		const rt = create_mock_runtime();
+
+		await rt.mkdir('a/b', { recursive: true });
+
+		assert.deepStrictEqual([...rt.mock_dirs], ['a', 'a/b']);
+		assert.isTrue((await rt.stat('a/b'))?.is_directory);
+	});
+
+	test('a text read keeps a BOM, as on node', async () => {
+		const rt = create_mock_runtime();
+		await rt.write_file('/bom', new Uint8Array([0xef, 0xbb, 0xbf, 0x41]));
+
+		assert.strictEqual(await rt.read_text_file('/bom'), '\uFEFFA');
+		assert.strictEqual((await rt.read_text_from_offset('/bom', 0)).content, '\uFEFFA');
+	});
+
+	test('changing the bytes written or read leaves the file as it was', async () => {
+		const rt = create_mock_runtime();
+		const original = new Uint8Array([1, 2]);
+		// a `Buffer`, whose own `slice` shares its memory
+		const written = Buffer.from(original);
+		await rt.write_file('/a', written);
+		rt.mock_fs_modes.set('/a', 0o600);
+		written[0] = 9;
+		assert.deepStrictEqual(await rt.read_file('/a'), original);
+
+		const reads: Record<string, () => Promise<Uint8Array>> = {
+			read_file: () => rt.read_file('/a'),
+			read_secure_file: () => rt.read_secure_file('/a'),
+			read_file_stream: async () => {
+				const { value } = await (await rt.read_file_stream('/a')).getReader().read();
+				assert.ok(value);
+				return value;
+			}
+		};
+		for (const [name, read] of Object.entries(reads)) {
+			(await read())[0] = 9;
+			assert.deepStrictEqual(await rt.read_file('/a'), original, name);
+		}
+	});
+
 	test('mkdir recursive creates intermediate dirs', async () => {
 		const rt = create_mock_runtime();
 

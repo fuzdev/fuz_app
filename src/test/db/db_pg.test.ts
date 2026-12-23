@@ -191,6 +191,34 @@ describe('create_pg_db with_checkout_timeout', () => {
 	});
 });
 
+describe('create_pg_pool — the checkout bound', () => {
+	test('a bound past the longest timer delay is capped at it, and 0 stays 0', async () => {
+		// the bound pg-pool would hand `setTimeout`, which fires at once past the longest delay
+		const armed: Array<number | undefined> = [];
+		class RecordingPool extends pg.Pool {
+			override connect(callback?: unknown): any {
+				armed.push(this.options.connectionTimeoutMillis);
+				const err = new Error('recorded');
+				if (typeof callback !== 'function') return Promise.reject(err);
+				callback(err, undefined, () => {});
+			}
+		}
+		const create = (checkout_timeout_ms: number) =>
+			create_pg_db(
+				create_pg_pool(
+					{ Pool: RecordingPool },
+					{ connection_string: 'postgres://u@localhost/db', checkout_timeout_ms }
+				)
+			).db;
+		for (const ms of [2 ** 31, Infinity, 2 ** 31 - 1, 0]) {
+			await assert_rejects(() => create(ms).query('SELECT 1'));
+			await assert_rejects(() => create(1000).with_checkout_timeout(ms).query('SELECT 1'));
+		}
+		const longest = 2 ** 31 - 1;
+		assert.deepStrictEqual(armed, [longest, longest, longest, longest, longest, longest, 0, 0]);
+	});
+});
+
 describe('create_pg_pool — the session timeouts', () => {
 	const create = (
 		connection_string: string,

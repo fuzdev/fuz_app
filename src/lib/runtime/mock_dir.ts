@@ -78,10 +78,14 @@ export const create_mock_dir = (
 	const names_dir = (requested: string): boolean =>
 		requested !== '' && /(^|\/)(\.{1,2})?$/.test(requested);
 	/** Throws as the real handle does for a path through a file. */
-	const assert_walkable = (key: string, requested: string): void => {
+	const assert_ancestors = (key: string, requested: string): void => {
 		for (let at = parent_of(key); at !== ''; at = parent_of(at)) {
 			if (mock_files.has(at)) throw new MockDirError('not_a_directory', requested);
 		}
+	};
+	/** Throws for a path through a file, and for a file named as a directory. */
+	const assert_walkable = (key: string, requested: string): void => {
+		assert_ancestors(key, requested);
 		if (names_dir(requested) && mock_files.has(key)) {
 			throw new MockDirError('not_a_directory', requested);
 		}
@@ -140,8 +144,12 @@ export const create_mock_dir = (
 		write: async (requested, data, options) => {
 			const key = to_key(requested);
 			if (options.mode !== undefined) assert_mode(options.mode, 0o7777);
-			// a trailing `/` or `/.` names a directory, and a `..` is resolved first
-			if (/(^|\/)\.?$/.test(requested)) throw new MockDirError('is_a_directory', requested);
+			// the handle itself is there, however it's named
+			if (key !== '' && names_dir(requested)) {
+				assert_ancestors(key, requested);
+				assert_parent(key);
+				throw new MockDirError('is_a_directory', requested);
+			}
 			assert_walkable(key, requested);
 			if (mock_files.has(key) || mock_dirs.has(key)) return 'exists';
 			assert_parent(key);
@@ -181,13 +189,22 @@ export const create_mock_dir = (
 			const source = to_key(from);
 			const target = to_key(to);
 			if (source === '' || target === '') throw new MockDirError('io_error', to);
-			assert_walkable(source, from);
-			assert_walkable(target, to);
+			// the way to each end is taken before a trailing `/` is read
+			assert_ancestors(source, from);
+			assert_parent(source);
+			assert_ancestors(target, to);
 			assert_parent(target);
+			if (mock_files.has(source)) {
+				if (names_dir(from)) throw new MockDirError('not_a_directory', from);
+				if (names_dir(to)) throw new MockDirError('not_a_directory', to);
+			}
 			if (source === target && (mock_files.has(source) || mock_dirs.has(source))) return;
 			if (mock_files.has(source)) {
-				if (names_dir(to)) throw new MockDirError('not_a_directory', to);
-				if (mock_dirs.has(target)) throw new MockDirError('is_a_directory', to);
+				if (mock_dirs.has(target)) {
+					// the kernel tells a directory that holds `source` apart
+					const holds_source = source.startsWith(`${target}/`);
+					throw new MockDirError(holds_source ? 'not_empty' : 'is_a_directory', to);
+				}
 			} else if (mock_dirs.has(source)) {
 				if (mock_files.has(target)) throw new MockDirError('not_a_directory', to);
 				if (target === source || target.startsWith(`${source}/`)) {

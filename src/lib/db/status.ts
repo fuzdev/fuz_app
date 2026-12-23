@@ -358,8 +358,7 @@ const display_host = (host: string): string | null => {
  * without its password, query, or fragment.
  *
  * As in node-postgres, a `user`, `host`, or `port` query parameter overrides the
- * URL's own, and a `dbname` one is ignored. When one of those three is repeated, the
- * first is read, where node-postgres reads the last. The scheme prints as `postgres://`
+ * URL's own, and a `dbname` one is ignored. The scheme prints as `postgres://`
  * for `postgresql://` too. A URL with no port prints `5432`, even where `PGPORT` sends
  * node-postgres to another.
  *
@@ -397,19 +396,19 @@ export const display_db_url = (url: string): string => {
 		}
 		// a password with an unencoded `/`, `?`, or `#` leaves the separator here
 		if ((parsed.pathname + parsed.search + parsed.hash).includes('@')) return UNPARSEABLE_DB_URL;
-		const params = parsed.searchParams;
-		const user = params.get('user') || decodeURIComponent(parsed.username);
-		const param_host = params.get('host');
+		// the last of a repeated parameter, as node-postgres reads it
+		const get_param = (name: string): string | undefined => parsed.searchParams.getAll(name).at(-1);
+		const user = get_param('user') || decodeURIComponent(parsed.username);
+		const param_host = get_param('host');
 		const host = display_host(
 			param_host || decodeURIComponent(parsed.hostname.replace(/^\[(.*)\]$/, '$1'))
 		);
-		const port = params.get('port') || parsed.port || DEFAULT_PG_PORT;
+		const port = get_param('port') || parsed.port || DEFAULT_PG_PORT;
 		// pg-connection-string moves an encoded socket host into the path when a
 		// query `host=` replaces it
-		// TODO prepend a `/`, since the `slice(1)` below drops the hostname's `%`
 		const pathname =
 			param_host && /^%2f/i.test(parsed.hostname)
-				? parsed.hostname + parsed.pathname
+				? `/${parsed.hostname}${parsed.pathname}`
 				: parsed.pathname;
 		const dbname = decodeURI(pathname.slice(1));
 		if (host === null || MISPARSED_USER.test(user) || !PORT.test(port) || Number(port) > 65535) {

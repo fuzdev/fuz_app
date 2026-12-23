@@ -248,6 +248,35 @@ describe('redact_database_url', () => {
 		);
 	});
 
+	test('replaces an `sslpassword` parameter, one with an encoded key included', () => {
+		assert.strictEqual(
+			redact_database_url('postgres://h/app?sslkey=/k&sslpassword=s3cr3t&sslp%61ssword=s3cr3t'),
+			'postgres://h/app?sslkey=/k&sslpassword=REDACTED&sslpassword=REDACTED'
+		);
+	});
+
+	test('hides a URL with a fragment, or with an unencoded `@` after its host and port', () => {
+		for (const url of [
+			// a password `new URL` reads as a port and the text after it
+			'postgres://user:12/s3cr3t@host/db',
+			'postgres://user:12?s3cr3t@host/db',
+			'postgres://user:12#s3cr3t@host/db',
+			'postgres://u:p@b:5/s3cr3t@h/db',
+			// maybe with no password in it
+			'postgres://h/a@b',
+			// a fragment, which may be a parameter's tail
+			'postgres://u@h/db?password=a#s3cr3t',
+			'postgres://u@h/db?sslpassword=a#s3cr3t'
+		]) {
+			assert.strictEqual(redact_database_url(url), '(not a URL; hidden)', url);
+		}
+		// before the host, or encoded, it shows
+		assert.strictEqual(
+			redact_database_url('postgres://u:p@ss@h/a%40b'),
+			'postgres://u:REDACTED@h/a%40b'
+		);
+	});
+
 	test('leaves a URL with no password as it was', () => {
 		assert.strictEqual(redact_database_url('postgres://localhost/app'), 'postgres://localhost/app');
 	});

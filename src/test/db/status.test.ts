@@ -245,8 +245,29 @@ describe('display_db_url', () => {
 			display_db_url('postgres://h/db?host=/run/pg'),
 			'postgres://%2Frun%2Fpg:5432/db'
 		);
+		// an encoded socket host that a query host replaces moves into the database name
+		assert.strictEqual(
+			display_db_url('postgres://u@%2Frun%2Fpg/db?host=b'),
+			'postgres://u@b:5432/%252Frun%252Fpg%2Fdb'
+		);
 		assert.strictEqual(display_db_url('postgres://h/db?port=x'), '(not a URL; hidden)');
 		assert.strictEqual(display_db_url('postgres://h/db?host=a%20b'), '(not a URL; hidden)');
+	});
+
+	test('reads the last of a repeated query parameter, as node-postgres does', () => {
+		const cases: Array<[query: string, expected: string]> = [
+			['host=a&host=b', 'postgres://u@b:5432/db'],
+			['port=1&port=2', 'postgres://u@h:2/db'],
+			['user=a&user=b', 'postgres://b@h:5432/db'],
+			// an empty one is read as absent, wherever it stands
+			['host=&host=b', 'postgres://u@b:5432/db'],
+			['host=a&host=', 'postgres://u@h:5432/db'],
+			['port=1&port=', 'postgres://u@h:5432/db'],
+			['user=a&user=', 'postgres://u@h:5432/db']
+		];
+		for (const [query, expected] of cases) {
+			assert.strictEqual(display_db_url(`postgres://u@h/db?${query}`), expected, query);
+		}
 	});
 
 	test('`new URL` rejects what only tokio-postgres parses → the placeholder', () => {
