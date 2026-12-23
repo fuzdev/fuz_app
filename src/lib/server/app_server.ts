@@ -408,8 +408,9 @@ export interface AppServerOptions {
 	 * this option is set, the field is non-null. Use `require_audit_sse(ctx)` to
 	 * assert the invariant in route factories that depend on it.
 	 *
-	 * Pass `true` for defaults (admin role), or `{role: 'custom'}` for a custom
-	 * role; `keep_alive_ms` sets the streams' keep-alive interval (a test server
+	 * Pass `true` for defaults (admin role). `{role}` names the role whose
+	 * revocation closes the streams; pass the same one as the route's
+	 * `required_role`. `keep_alive_ms` sets the streams' keep-alive interval (a test server
 	 * shortens it; default `SSE_KEEP_ALIVE_INTERVAL_MS`). Omit to wire audit SSE
 	 * manually.
 	 */
@@ -448,7 +449,7 @@ export interface AppServerOptions {
 	 */
 	auth_cleanup: AuthCleanupSchedule;
 
-	/** SSE event specs for surface generation. Defaults to `[]` (no SSE events). */
+	/** SSE event specs for surface generation. Defaults to `[]`. `audit_log_sse` adds its own. */
 	event_specs?: Array<EventSpec>;
 
 	/**

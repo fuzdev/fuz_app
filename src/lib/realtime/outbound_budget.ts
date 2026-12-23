@@ -8,27 +8,17 @@
  * only — its owner holds the frames and decides what "waiting" means for its
  * connection (`WsOutboundWriter` for a WebSocket, `create_sse_stream` for an SSE stream).
  *
- * - **The charge.** Each waiting frame is charged its payload bytes — the
- *   UTF-8 length of its text — plus `OUTBOUND_FRAME_OVERHEAD_BYTES`.
- * - **The rule.** A frame is admitted when the charges already waiting plus
- *   its own stay within the budget — and, whatever its size, when nothing is
- *   waiting, so a single message larger than the whole budget is deliverable.
- *
- * Nothing counts frames: any number may wait while their charges fit. The twin
- * of the Rust spine's `fuz_realtime` outbound queue, with the same charge and
- * the same rule.
+ * Twin of the Rust spine's outbound queue (`fuz_realtime/src/outbound_queue.rs`), with the
+ * same charge and the same rule.
  *
  * @module
  */
 
 /**
- * What a waiting frame is charged against its budget on top of its payload
- * bytes.
- *
- * It stands for what a queued frame costs beyond its text, so a frame with
- * little or no payload is not free: a budget of `B` never holds more than `B`
- * divided by this many frames, whatever their size. A fixed charge, not a
- * measurement of memory use. Same value as the Rust spine's constant.
+ * What a waiting frame is charged against its budget on top of its payload bytes, so a
+ * frame with little or no payload is not free: a budget of `B` never holds more than `B`
+ * divided by this many frames, or one if that is more. A fixed charge, not a measurement
+ * of memory use.
  */
 export const OUTBOUND_FRAME_OVERHEAD_BYTES = 64;
 
@@ -43,13 +33,10 @@ export interface OutboundOverflow {
 }
 
 /**
- * The accounting for one connection's waiting frames (module doc).
- *
- * `admit` charges a frame that fits, `release` frees the charge of one that is
- * no longer waiting, and `clear` frees them all.
+ * The accounting for one connection's waiting frames, each charged its payload bytes plus
+ * `OUTBOUND_FRAME_OVERHEAD_BYTES`. `admit` has the rule.
  */
 export class OutboundBudget {
-	/** The budget, in bytes. */
 	readonly max_bytes: number;
 
 	#bytes = 0;
@@ -79,10 +66,10 @@ export class OutboundBudget {
 	/**
 	 * Charge a frame of `frame_bytes` payload bytes if it fits: when nothing is
 	 * waiting, or when the charges waiting plus its own stay within the budget.
+	 * So one frame larger than the whole budget is still deliverable.
 	 *
 	 * @param frame_bytes - the frame's payload length in UTF-8 bytes
 	 * @returns whether the frame was admitted and charged
-	 * @mutates this - adds the frame's charge when it is admitted
 	 */
 	admit(frame_bytes: number): boolean {
 		if (
@@ -98,31 +85,23 @@ export class OutboundBudget {
 	}
 
 	/**
-	 * Free the charge of one admitted frame that is no longer waiting.
+	 * Free the charge of one admitted frame that is no longer waiting. Nothing checks the
+	 * call: a second one for a frame, or one after `clear`, leaves the counts too low.
 	 *
 	 * @param frame_bytes - the payload length the frame was admitted with
-	 * @mutates this - removes the frame's charge
 	 */
 	release(frame_bytes: number): void {
 		this.#bytes -= frame_bytes;
 		this.#frames--;
 	}
 
-	/**
-	 * Free every charge — the owner discarded what was waiting.
-	 *
-	 * @mutates this - removes every charge
-	 */
+	/** Free every charge, for an owner that discarded what was waiting. */
 	clear(): void {
 		this.#bytes = 0;
 		this.#frames = 0;
 	}
 
-	/**
-	 * What is waiting, for the log line of a frame that did not fit.
-	 *
-	 * @param frame_bytes - the payload length of the frame that did not fit
-	 */
+	/** What is waiting, for the log line of a frame that did not fit. */
 	to_overflow(frame_bytes: number): OutboundOverflow {
 		return { queued_bytes: this.#bytes, queued_frames: this.#frames, frame_bytes };
 	}
